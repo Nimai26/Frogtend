@@ -1127,6 +1127,18 @@ sans Galaxy. Relevés : sujet du certificat « GOG  sp. z o.o » (comparaison no
 (prévient GOG Galaxy en sortant) → journal d'Inno + vérification font foi ; installation finie sans « ⬇ Installer »
 possible → rattrapage à la relecture du PC (relu par l'expert installation). Reste : libellé du journal « rattrapée
 sous un autre profil » quand la note est d'avant la 0.231.4 (dire « profil inconnu ») ; étapes 5 à 7 plus tard.
+**✅ C4c-3 lancé par Seb (28/11) — fenêtre d'attente de la lecture d'un compte GOG.** Avis de l'expert interface
+(28/11) : nouvelle sorte de fenêtre maison « attente » (barre animée, un seul bouton « Annuler » focalisé d'office,
+Entrée/A/Échap/B l'appuient, clic sur le voile sans effet, Annuler ignoré 0,5 s après l'ouverture), en deux temps :
+« 🔑 Connexion à GOG » tant que la page de GOG est ouverte (Annuler la ferme, rien ne change), puis « ⏳ Lecture de tes
+jeux GOG… » (Annuler → « Arrêt… », fenêtre fermée seulement quand le cœur s'est arrêté). Arrêt RÉEL dans le cœur
+(drapeau sous garde retirée par Drop, comme l'installation GOG) : entre deux fiches, entre deux comptes, avant le
+rangement ; ce qui est lu reste, la suite à la prochaine mise à jour ; la file des lectures vidée. Déclencheurs :
+« ➕ Ajouter un compte GOG », « 🔄 Mettre à jour mes jeux GOG », retour de connexion (Se connecter, Me reconnecter,
+jeu offert). La lecture DISCRÈTE à l'ouverture du profil reste sans fenêtre. **Décision de Seb (28/11)** : un ajout
+annulé PENDANT la lecture GARDE le compte avec les jeux déjà lus (« Compte GOG ajouté, lecture de ses jeux arrêtée »),
+la suite à la prochaine « Mettre à jour mes jeux GOG ». Suite possible notée : la même fenêtre pour « Lire mes jeux
+par GOG Galaxy » (/importer).
 
 **Ordre en cours (Seb, 22/11)** : lot **S** (S1 livré en 0.220.0-0.220.1 ; puis S2 à S7) → lot **R** (recompilations,
 ci-dessous) → **C4c** (installer et lancer les jeux GOG sans Galaxy, fenêtre d'attente GOG).
