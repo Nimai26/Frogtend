@@ -17,7 +17,7 @@
 - (28/11, 0.231.3 : la carte montrait déjà ▶ Jouer (relue du registre) ; installeur de 123 Mo resté, pas de marque — rattrapage à la relecture du PC en 0.231.4.)
 - [ ] 3. Recommencer et répondre OUI : progression, « Installation… », puis « ✅ … est installé : ▶ Jouer » ; aucune
       fenêtre de l'installeur à cliquer ; ▶ Jouer lance le jeu directement, sans Galaxy.
-- [ ] 4. Le dossier du jeu existe là où l'accord l'a dit ; l'installeur a été effacé.
+- [x] 4. Le dossier du jeu existe là où l'accord l'a dit ; l'installeur a été effacé. (vérifié le 28/11 après le rattrapage 0.231.4 : marque et journal d'Inno dans .frogtend-gog, dossier des installeurs retiré)
 - [ ] 5. (Plus tard) Un jeu plus gros : « ⏹ Arrêter l'installation » pendant le téléchargement, fermer Frogtend,
       rouvrir, « ⬇ Installer » : ça reprend là où c'était.
 - [ ] 6. (Plus tard) Un jeu avec un DLC possédé : proposé et coché, installé après le jeu.
