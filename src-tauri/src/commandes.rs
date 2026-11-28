@@ -6421,7 +6421,9 @@ pub async fn boutiques_relire_pc(app: AppHandle, noyau: State<'_, Noyau>, possed
     for (cle, profil) in rattrapes {
         let id = crate::ludotheque::id_boutique("gog", &cle);
         if profil.is_empty() || actif.as_deref() != Some(profil.as_str()) {
-            noyau.journaliser(&format!("installation GOG : jeu {cle} : rattrapée sous un autre profil, parties restaurées pas reposées"));
+            // Note d'avant la 0.231.4 : le profil n'y est pas (essai du 28/11, « autre profil » trompait).
+            let qui = if profil.is_empty() { "profil inconnu" } else { "sous un autre profil" };
+            noyau.journaliser(&format!("installation GOG : jeu {cle} : rattrapée ({qui}), parties restaurées pas reposées"));
             continue;
         }
         // Lu d'abord : le registre n'est jamais tenu pendant l'attente.
@@ -7313,6 +7315,9 @@ pub struct ImportGog {
     pub erreur: Option<String>,
     /// Lot C4b : combien de comptes ont été lus (0 : rien n'a été lu, l'interface n'annonce pas « Rien de nouveau »).
     pub lus: usize,
+    /// Lot C4c-3 : la personne a arrêté la lecture (« Annuler ») ; ce qui a été lu est écrit et rangé, la suite à la
+    /// prochaine mise à jour.
+    pub annule: bool,
 }
 
 /// Ce que la lecture d'un compte GOG ajouté a donné (lot C4b), sans aucun jeton.
@@ -7344,7 +7349,7 @@ const DELAI_GOG_PLAFOND: std::time::Duration = std::time::Duration::from_secs(60
 /// la vraie boutique ; son script (`gog-jeux.js`) demande la liste à GOG (mêmes cookies, même navigateur) et la remet
 /// par des navigations vers frogtend.invalid, interceptées et annulées : le compte, puis les morceaux que le cœur
 /// demande un à un. Rend `None` si le compte n'est pas connecté (« reconnecte-toi »). Rien du compte n'est journalisé.
-async fn lire_jeux_gog(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path) -> Resultat<Option<(String, Vec<crate::gratuits::JeuGogLu>)>> {
+async fn lire_jeux_gog(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, arret: &ArretGog) -> Resultat<Option<(String, Vec<crate::gratuits::JeuGogLu>)>> {
     // Un profil sans navigateur ne s'est jamais connecté à GOG par Frogtend.
     if !crate::gratuits::dossier_navigateur(dossier).is_dir() {
         return Ok(None);
@@ -7382,28 +7387,38 @@ async fn lire_jeux_gog(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path
         .map_err(|e| Erreur::Disque(format!("La lecture de ton compte GOG ne s'ouvre pas ({e}).")))?;
     // Les remises, une à une, jusqu'à la fin ou au délai : chaque morceau reçu, le suivant est demandé à la page.
     let page_js = w.clone();
+    // Lot C4c-3 : « Annuler » ferme la fenêtre cachée aussitôt (rien de la page n'est écrit).
+    let arret = arret.clone();
     let suite = tauri::async_runtime::spawn_blocking(move || {
         let fin = std::time::Instant::now() + DELAI_GOG_PLAFOND;
         let mut r = crate::gratuits::ReceptionGog::default();
         loop {
             // Le délai repart à chaque nouvelle de la page, dans la limite du plafond.
-            let reste = fin.saturating_duration_since(std::time::Instant::now()).min(DELAI_GOG_SANS_NOUVELLE);
-            let Ok(remise) = reception.recv_timeout(reste) else { return (None, r.recus(), r.bilan()) };
+            let limite = fin.min(std::time::Instant::now() + DELAI_GOG_SANS_NOUVELLE);
+            let remise = match attendre_ou_arret(&reception, limite, &arret) {
+                Attendu::Recu(x) => x,
+                Attendu::Fin => return (None, r.recus(), r.bilan(), false),
+                Attendu::Arret => return (None, r.recus(), r.bilan(), true),
+            };
             match r.recevoir(remise) {
                 crate::gratuits::SuiteGog::Demander(k) => {
                     let _ = page_js.eval(&format!("window.__frogtendGog && window.__frogtendGog({k})"));
                 }
                 crate::gratuits::SuiteGog::Attendre => {}
-                s => return (Some(s), r.recus(), r.bilan()),
+                s => return (Some(s), r.recus(), r.bilan(), false),
             }
         }
     })
     .await;
     let _ = w.close();
-    let (suite, recus, bilan) = suite.map_err(|_| Erreur::Disque("La lecture de ton compte GOG s'est arrêtée brutalement.".into()))?;
+    let (suite, recus, bilan, arrete) = suite.map_err(|_| Erreur::Disque("La lecture de ton compte GOG s'est arrêtée brutalement.".into()))?;
     // 0.217.1 (Seb 21/11 : deux jeux de son compte manquaient) : ce que GOG a envoyé et ce qui a été écarté.
     if let Some(b) = bilan {
         noyau.journaliser(&format!("import GOG (connexion) : bilan de la page ({b})"));
+    }
+    if arrete {
+        noyau.journaliser(&format!("import GOG (connexion) : lecture du site arrêtée par la personne ({recus} morceau(x) reçu(s)) ; rien n'est écrit"));
+        return Err(Erreur::Refus(MOTIF_LECTURE_GOG_ARRETEE.into()));
     }
     match suite {
         Some(crate::gratuits::SuiteGog::Fini(compte, jeux)) => {
@@ -7452,6 +7467,109 @@ static COMPTES_GOG: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const MOTIF_GOG_OCCUPE: &str = "Frogtend lit tes comptes GOG en ce moment : attends qu'il finisse, puis réessaie.";
 
+// ───────────────────────────── GOG : arrêter une lecture (lot C4c-3) ─────────────────────────────
+
+/// Les lectures et ajouts de comptes GOG en cours (dossier de données de Frogtend, arrêt demandé). « Annuler » de la
+/// fenêtre d'attente lève le drapeau ; il est vérifié entre deux fiches, entre deux comptes et dans l'attente des
+/// fenêtres de GOG (lecture cachée du site, connexion), qui se ferment alors.
+type LectureGogEnCours = (std::path::PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>);
+static LECTURES_GOG: std::sync::Mutex<Vec<LectureGogEnCours>> = std::sync::Mutex::new(Vec::new());
+
+/// Retirée à la fin de la lecture (ou de l'ajout), même après une erreur.
+struct GardeLectureGog(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl GardeLectureGog {
+    fn prendre(donnees: &std::path::Path) -> Self {
+        let arret = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        LECTURES_GOG.lock().unwrap_or_else(|e| e.into_inner()).push((donnees.to_path_buf(), arret.clone()));
+        GardeLectureGog(arret)
+    }
+
+    /// La personne a demandé l'arrêt.
+    fn arret(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Le drapeau de CETTE lecture, transmis à chaque étape (jamais celui d'une autre lecture du même dossier).
+    fn drapeau(&self) -> &ArretGog {
+        &self.0
+    }
+}
+
+/// Le drapeau d'arrêt d'une lecture GOG (lot C4c-3), transmis en paramètre de la garde jusqu'à chaque étape.
+type ArretGog = std::sync::Arc<std::sync::atomic::AtomicBool>;
+
+/// L'arrêt est-il demandé ?
+fn arret_demande(arret: &std::sync::atomic::AtomicBool) -> bool {
+    arret.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+impl Drop for GardeLectureGog {
+    fn drop(&mut self) {
+        // Seulement SA ligne (une autre lecture du même dossier peut attendre son tour).
+        LECTURES_GOG.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| !std::sync::Arc::ptr_eq(&x.1, &self.0));
+    }
+}
+
+/// Demande l'arrêt des lectures GOG en cours pour ce dossier (celle qui tourne et celle qui attend son tour). `false` :
+/// rien en cours (une annulation arrivée après la fin est sans effet). Pur, testé.
+pub(crate) fn annuler_lecture_gog(donnees: &std::path::Path) -> bool {
+    let l = LECTURES_GOG.lock().unwrap_or_else(|e| e.into_inner());
+    let mut fait = false;
+    for x in l.iter().filter(|x| x.0 == donnees) {
+        x.1.store(true, std::sync::atomic::Ordering::SeqCst);
+        fait = true;
+    }
+    fait
+}
+
+/// Lot C4c-3 : « Annuler » de la fenêtre d'attente d'une lecture (ou d'un ajout) de compte GOG. Les fenêtres de GOG se
+/// ferment, la lecture s'arrête à la prochaine étape ; ce qui a été lu reste. `false` : aucune lecture en cours.
+#[tauri::command]
+pub fn boutique_gog_lecture_annuler(noyau: State<'_, Noyau>) -> Resultat<bool> {
+    let fait = annuler_lecture_gog(&noyau.dossier);
+    if fait {
+        noyau.journaliser("lecture GOG : arrêt demandé par la personne");
+    }
+    Ok(fait)
+}
+
+/// La tranche d'attente des fenêtres de GOG : assez courte pour qu'un arrêt demandé soit vu aussitôt.
+const TRANCHE_ARRET_GOG: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Ce qu'une attente sur une fenêtre de GOG a donné.
+#[derive(Debug, PartialEq)]
+enum Attendu<T> {
+    Recu(T),
+    /// Le délai est passé (ou la fenêtre a disparu).
+    Fin,
+    /// La personne a demandé l'arrêt.
+    Arret,
+}
+
+/// Attend la prochaine nouvelle de `reception` jusqu'à `fin`, par tranches de 250 ms pour voir un arrêt demandé (vu
+/// avant toute nouvelle). Pur, testé.
+fn attendre_ou_arret<T>(reception: &std::sync::mpsc::Receiver<T>, fin: std::time::Instant, arret: &std::sync::atomic::AtomicBool) -> Attendu<T> {
+    use std::sync::mpsc::RecvTimeoutError;
+    loop {
+        if arret.load(std::sync::atomic::Ordering::SeqCst) {
+            return Attendu::Arret;
+        }
+        let reste = fin.saturating_duration_since(std::time::Instant::now());
+        if reste.is_zero() {
+            return reception.try_recv().map_or(Attendu::Fin, Attendu::Recu);
+        }
+        match reception.recv_timeout(reste.min(TRANCHE_ARRET_GOG)) {
+            Ok(v) => return Attendu::Recu(v),
+            Err(RecvTimeoutError::Disconnected) => return Attendu::Fin,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// Le motif d'une lecture du site arrêtée par la personne (jamais montré comme une erreur : `annule`).
+const MOTIF_LECTURE_GOG_ARRETEE: &str = "Lecture de tes jeux GOG arrêtée.";
+
 /// Ce que la fenêtre de connexion façon Galaxy voit.
 enum VuConnexionGog {
     Retour(crate::gog_galaxy::RetourConnexion),
@@ -7481,7 +7599,7 @@ struct FenetreGog {
 /// dans un dossier temporaire. La redirection finale (`…/on_login_success?code=…`) est interceptée et ANNULÉE : rien
 /// n'est chargé. Sans session : en lecture discrète (`montrer` faux), rien n'est montré (`None`, « reconnecte-toi ») ;
 /// sinon la fenêtre s'affiche pour que la personne se connecte (5 minutes au plus). Le code ne vit qu'en mémoire.
-async fn code_connexion_gog(app: &AppHandle, noyau: &Noyau, profil: &str, f: FenetreGog) -> Resultat<Option<crate::gog_galaxy::CodeGog>> {
+async fn code_connexion_gog(app: &AppHandle, noyau: &Noyau, profil: &str, f: FenetreGog, arret: &ArretGog) -> Resultat<Option<crate::gog_galaxy::CodeGog>> {
     if !f.ajout && !f.donnees.is_dir() {
         return Ok(None);
     }
@@ -7490,6 +7608,12 @@ async fn code_connexion_gog(app: &AppHandle, noyau: &Noyau, profil: &str, f: Fen
     }
     if app.get_webview_window(FENETRE_GOG).is_some() {
         return Err(Erreur::Refus("Termine d'abord ce qui se passe dans la fenêtre de GOG (connexion ou jeu offert), puis réessaie.".into()));
+    }
+    // Lot C4c-3 : l'arrêt demandé avant l'ouverture n'ouvre rien ; pendant, il ferme la fenêtre (comme la personne).
+    let arret = arret.clone();
+    if arret_demande(&arret) {
+        noyau.journaliser("import GOG (connexion façon Galaxy) : pas de code (arret-demande)");
+        return Ok(None);
     }
     let (ajout, montrer) = (f.ajout, f.montrer || f.ajout);
     let (envoi, reception) = std::sync::mpsc::channel::<VuConnexionGog>();
@@ -7536,8 +7660,12 @@ async fn code_connexion_gog(app: &AppHandle, noyau: &Noyau, profil: &str, f: Fen
         let mut montree = ajout;
         let mut google_dit = false;
         loop {
-            let reste = fin.saturating_duration_since(std::time::Instant::now());
-            match reception.recv_timeout(reste) {
+            let vu = match attendre_ou_arret(&reception, fin, &arret) {
+                Attendu::Recu(v) => Ok(v),
+                Attendu::Fin => Err(()),
+                Attendu::Arret => return Err("arret-demande"),
+            };
+            match vu {
                 Ok(VuConnexionGog::Retour(r)) => return Ok(r),
                 Ok(VuConnexionGog::RefusGoogle) => {
                     // Dit une fois ; la fenêtre reste ouverte (la personne peut se connecter par adresse et mot de passe).
@@ -7591,7 +7719,7 @@ async fn code_connexion_gog(app: &AppHandle, noyau: &Noyau, profil: &str, f: Fen
 /// valable, la connexion silencieuse par sa session gog.com) ; `None` pour un compte ajouté (seul son jeton le relit :
 /// jamais la session du navigateur du profil, qui est celle d'un autre compte). Le nouveau jeton de renouvellement va au
 /// coffre ; le jeton d'accès ne vit qu'en mémoire. `None` : pas de connexion (la raison au journal, sans aucun jeton).
-async fn jeton_acces_gog(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, profil: &str, secret: &str, compte: &str, connexion: Option<(bool, String)>) -> Option<String> {
+async fn jeton_acces_gog(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, profil: &str, secret: &str, compte: &str, connexion: Option<(bool, String)>, arret: &ArretGog) -> Option<String> {
     let journal = |m: &str| noyau.journaliser(m);
     // Le jeton rangé (lot C4c-2 : factorisé dans gog_galaxy::jetons_du_coffre, même comportement).
     match crate::gog_galaxy::jetons_du_coffre(&*noyau.coffre, &journal, crate::gog_galaxy::AUTH, secret, compte).await {
@@ -7601,7 +7729,13 @@ async fn jeton_acces_gog(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Pa
     }
     let (montrer, attendu) = connexion?;
     let f = FenetreGog { etiquette: FENETRE_GOG_GALAXY, donnees: crate::gratuits::dossier_navigateur(dossier), montrer, ajout: false, attendu };
-    let code = match code_connexion_gog(app, noyau, profil, f).await {
+    let code = code_connexion_gog(app, noyau, profil, f, arret).await;
+    // Lot C4c-3 : la fenêtre de connexion (peut-être montrée) est fermée : la fenêtre d'attente revient à « Lecture de
+    // tes jeux GOG » (les comptes ajoutés sont lus ensuite), sauf après un arrêt demandé.
+    if montrer && !arret_demande(arret) {
+        let _ = app.emit("gog-lecture-commence", serde_json::json!({"profil": profil}));
+    }
+    let code = match code {
         Ok(Some(c)) => c,
         Ok(None) => return None,
         Err(e) => {
@@ -7653,7 +7787,13 @@ async fn bibliotheque_gog(
     acces: String,
     page: &[crate::boutiques::JeuBoutique],
     ranges: &[crate::boutiques::JeuBoutique],
+    arret: &ArretGog,
 ) -> Option<BibliothequeResolue> {
+    // Lot C4c-3 : arrêt demandé : la bibliothèque n'est pas demandée (les jeux déjà rangés restent).
+    if arret_demande(arret) {
+        noyau.journaliser("import GOG (bibliothèque Galaxy) : arrêt demandé avant la lecture ; les jeux déjà rangés restent");
+        return None;
+    }
     let bib = match crate::gog_galaxy::lire_bibliotheque(crate::gog_galaxy::BIBLIOTHEQUE, compte, &acces).await {
         Ok(b) => b,
         Err(e) => {
@@ -7669,44 +7809,79 @@ async fn bibliotheque_gog(
     let mut fiches = crate::boutiques::lire_source(dossier, "gog").map(|c| c.fiches_gog).unwrap_or_default();
     let maintenant = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let a_demander = crate::gog_galaxy::fiches_a_demander(&bib.ids, &fiches, maintenant);
-    let mut demandees = 0;
-    // Un seul client pour toutes les fiches ; au plus 3 minutes ; arrêt après 10 échecs de suite ; 429 : arrêt
-    // jusqu'à la prochaine lecture (sans attendre ici). Un jeu sans fiche est gardé (`choisir`).
+    // Un seul client pour toutes les fiches. Un jeu sans fiche est gardé (`choisir`).
     let client = crate::gog_galaxy::client().ok();
+    let journal = |m: &str| noyau.journaliser(m);
+    let demandees = match &client {
+        Some(c) => {
+            let pause = std::time::Duration::from_millis(crate::gog_galaxy::PAUSE_FICHES_MS);
+            lire_fiches_gog(&a_demander, &mut fiches, arret, DELAI_FICHES_GOG, pause, &journal, |id| async move { crate::gog_galaxy::fiche(c, crate::gog_galaxy::GAMESDB, crate::gog_galaxy::PRODUITS, &id, maintenant).await }).await
+        }
+        None => 0,
+    };
+    let (jeux, bilan) = crate::gog_galaxy::choisir(&bib.ids, &fiches, page, ranges);
+    noyau.journaliser(&format!("import GOG (bibliothèque Galaxy) : {}", crate::gog_galaxy::texte_bilan(&bib, &bilan, demandees, jeux.len())));
+    Some(BibliothequeResolue { jeux, fiches, ids: bib.ids })
+}
+
+/// Les fiches de la base publique, une à une (`demander`), rangées dans `fiches` au fur et à mesure : au plus `delai` ;
+/// `pause` entre deux ; arrêt après 10 échecs de suite ; 429 : arrêt jusqu'à la prochaine lecture (sans attendre ici) ;
+/// lot C4c-3 : arrêt demandé par la personne (`arret`), vu avant chaque fiche. Chaque fois, ce qui est déjà lu RESTE
+/// dans `fiches` (gardé au cache), la suite à la lecture d'après. Rend le nombre de fiches demandées. Sans réseau, testé.
+async fn lire_fiches_gog<F, Fut>(
+    a_demander: &[String],
+    fiches: &mut std::collections::BTreeMap<String, crate::gog_galaxy::FicheGog>,
+    arret: &std::sync::atomic::AtomicBool,
+    delai: std::time::Duration,
+    pause: std::time::Duration,
+    journal: &(dyn Fn(&str) + Sync),
+    mut demander: F,
+) -> usize
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<crate::gog_galaxy::FicheGog, crate::gog_galaxy::EchecFiche>>,
+{
+    let mut demandees = 0;
     let debut = std::time::Instant::now();
     let mut echecs_de_suite = 0;
     for (i, id) in a_demander.iter().enumerate() {
-        let Some(c) = &client else { break };
-        if debut.elapsed() > DELAI_FICHES_GOG {
-            noyau.journaliser(&format!("import GOG (bibliothèque Galaxy) : {demandees} fiche(s) lue(s) en {} s ; la suite à la prochaine lecture", DELAI_FICHES_GOG.as_secs()));
+        if arret.load(std::sync::atomic::Ordering::SeqCst) {
+            journal(&format!("import GOG (bibliothèque Galaxy) : arrêt demandé après {demandees} fiche(s) ; la suite à la prochaine lecture"));
             break;
         }
-        if i > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(crate::gog_galaxy::PAUSE_FICHES_MS)).await;
+        if debut.elapsed() > delai {
+            journal(&format!("import GOG (bibliothèque Galaxy) : {demandees} fiche(s) lue(s) en {} s ; la suite à la prochaine lecture", delai.as_secs()));
+            break;
+        }
+        if i > 0 && !pause.is_zero() {
+            tokio::time::sleep(pause).await;
+            // « Annuler » pendant la pause : aucune requête de plus.
+            if arret.load(std::sync::atomic::Ordering::SeqCst) {
+                journal(&format!("import GOG (bibliothèque Galaxy) : arrêt demandé après {demandees} fiche(s) ; la suite à la prochaine lecture"));
+                break;
+            }
         }
         demandees += 1;
-        match crate::gog_galaxy::fiche(c, crate::gog_galaxy::GAMESDB, crate::gog_galaxy::PRODUITS, id, maintenant).await {
+        match demander(id.clone()).await {
             Ok(f) => {
                 echecs_de_suite = 0;
                 fiches.insert(id.clone(), f);
             }
             Err(crate::gog_galaxy::EchecFiche::TropDeDemandes) => {
-                noyau.journaliser(&format!("import GOG (bibliothèque Galaxy) : la base publique demande d'attendre après {demandees} fiche(s) ; la suite à la prochaine lecture"));
+                journal(&format!("import GOG (bibliothèque Galaxy) : la base publique demande d'attendre après {demandees} fiche(s) ; la suite à la prochaine lecture"));
                 break;
             }
             Err(crate::gog_galaxy::EchecFiche::Autre) => {
-                noyau.journaliser(&format!("import GOG (bibliothèque Galaxy) : fiche du jeu n° {id} illisible (jeu gardé)"));
+                journal(&format!("import GOG (bibliothèque Galaxy) : fiche du jeu n° {id} illisible (jeu gardé)"));
                 echecs_de_suite += 1;
                 if echecs_de_suite >= ECHECS_FICHES_GOG_MAX {
-                    noyau.journaliser("import GOG (bibliothèque Galaxy) : la base publique ne répond plus ; la suite à la prochaine lecture");
+                    journal("import GOG (bibliothèque Galaxy) : la base publique ne répond plus ; la suite à la prochaine lecture");
                     break;
                 }
             }
         }
     }
-    let (jeux, bilan) = crate::gog_galaxy::choisir(&bib.ids, &fiches, page, ranges);
-    noyau.journaliser(&format!("import GOG (bibliothèque Galaxy) : {}", crate::gog_galaxy::texte_bilan(&bib, &bilan, demandees, jeux.len())));
-    Some(BibliothequeResolue { jeux, fiches, ids: bib.ids })
+    demandees
 }
 
 /// Le pseudo public d'un compte (numéro Galaxy) ; `None` si inconnu ou illisible.
@@ -7798,11 +7973,11 @@ fn poser_jetons_apres_ecriture(noyau: &Noyau, profil: &str, provisoire: Option<&
 /// son vrai compte (`abriter_jeton_profil`) ; 2. le nouveau compte est lu avec un jeton sous un nom PROVISOIRE (celui du
 /// compte ajouté fondu y est copié) ; 3. la liste est écrite ; 4. SEULEMENT ensuite le jeton provisoire prend le nom
 /// principal et le nom du compte fondu est oublié. Une lecture interrompue à n'importe quelle étape se rejoue sans perte.
-async fn importer_compte_gog_profil(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, profil: &str, comptes: &[crate::boutiques::CompteGog], montrer: bool) -> Resultat<Option<bool>> {
+async fn importer_compte_gog_profil(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, profil: &str, comptes: &[crate::boutiques::CompteGog], montrer: bool, arret: &ArretGog) -> Resultat<Option<bool>> {
     use crate::boutiques::NavigateurGog;
     let ancien = comptes.iter().find(|x| x.navigateur == NavigateurGog::Profil);
     let avant = ancien.map(|x| x.id_site.clone()).unwrap_or_default();
-    let Some((remis, lus)) = lire_jeux_gog(app, noyau, dossier).await? else {
+    let Some((remis, lus)) = lire_jeux_gog(app, noyau, dossier, arret).await? else {
         noyau.journaliser(&format!("import GOG (connexion) : pas connecté à GOG pour le profil {profil}"));
         return Ok(None);
     };
@@ -7831,11 +8006,11 @@ async fn importer_compte_gog_profil(app: &AppHandle, noyau: &Noyau, dossier: &st
     let ce_compte = if change { fondu } else { ancien };
     let ranges: Vec<crate::boutiques::JeuBoutique> = ce_compte.map(|x| x.jeux.clone()).unwrap_or_default();
     let attendu = ce_compte.map(|x| x.nom.clone()).unwrap_or_default();
-    let acces = jeton_acces_gog(app, noyau, dossier, profil, &secret, &galaxy, Some((montrer, attendu))).await;
+    let acces = jeton_acces_gog(app, noyau, dossier, profil, &secret, &galaxy, Some((montrer, attendu)), arret).await;
     // Le numéro Galaxy n'est retenu que s'il est sûr : remis par la page, ou vérifié par la connexion façon Galaxy.
     let galaxy_sur = galaxy != site || acces.is_some();
     let biblio = match acces {
-        Some(a) => bibliotheque_gog(noyau, dossier, &secret, &galaxy, a, &page, &ranges).await,
+        Some(a) => bibliotheque_gog(noyau, dossier, &secret, &galaxy, a, &page, &ranges, arret).await,
         None => None,
     };
     let lue = biblio.is_some();
@@ -7879,25 +8054,29 @@ async fn importer_compte_gog_profil(app: &AppHandle, noyau: &Noyau, dossier: &st
 }
 
 // Relit un compte GOG AJOUTÉ par son seul jeton de renouvellement (jamais la session du navigateur du profil) et range
-/// SES jeux. Une lecture ratée ne touche à rien (ses jeux déjà rangés restent).
-async fn importer_compte_gog_ajoute(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, profil: &str, x: &crate::boutiques::CompteGog) -> ResultatCompteGog {
+/// SES jeux. Une lecture ratée ne touche à rien (ses jeux déjà rangés restent). Lot C4c-3 : `None` quand la personne a
+/// arrêté la lecture avant sa bibliothèque (rien de lui n'a changé : ni « partiel », ni « à reconnecter »).
+async fn importer_compte_gog_ajoute(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, profil: &str, x: &crate::boutiques::CompteGog, arret: &ArretGog) -> Option<ResultatCompteGog> {
     let mut res = ResultatCompteGog { cle: x.cle(), nom: x.nom.clone(), numero: x.numero, ..Default::default() };
     if x.id_galaxy.is_empty() {
         res.reconnecter = true;
-        return res;
+        return Some(res);
     }
     let secret = crate::boutiques::secret_gog_ajoute(profil, &x.id_galaxy);
     let perdu = |noyau: &Noyau| !noyau.coffre.lire(&secret).is_ok_and(|s| s.is_some());
-    let Some(acces) = jeton_acces_gog(app, noyau, dossier, profil, &secret, &x.id_galaxy, None).await else {
+    let Some(acces) = jeton_acces_gog(app, noyau, dossier, profil, &secret, &x.id_galaxy, None, arret).await else {
         res.reconnecter = perdu(noyau);
         res.partiel = !res.reconnecter;
         noyau.journaliser(&format!("import GOG (compte ajouté) : pas de connexion ({})", if res.reconnecter { "à reconnecter" } else { "nouvel essai plus tard" }));
-        return res;
+        return Some(res);
     };
-    let Some(b) = bibliotheque_gog(noyau, dossier, &secret, &x.id_galaxy, acces, &[], &x.jeux).await else {
+    let Some(b) = bibliotheque_gog(noyau, dossier, &secret, &x.id_galaxy, acces, &[], &x.jeux, arret).await else {
+        if arret_demande(arret) {
+            return None;
+        }
         res.reconnecter = perdu(noyau);
         res.partiel = !res.reconnecter;
-        return res;
+        return Some(res);
     };
     let nom = pseudo_gog(&x.id_galaxy).await;
     if let Some(n) = &nom {
@@ -7918,7 +8097,7 @@ async fn importer_compte_gog_ajoute(app: &AppHandle, noyau: &Noyau, dossier: &st
             res.partiel = true;
         }
     }
-    res
+    Some(res)
 }
 
 /// Lot C4a (décisions de Seb du 21/11) : importe les jeux POSSÉDÉS du compte GOG connecté dans le navigateur du profil
@@ -7929,8 +8108,14 @@ async fn importer_compte_gog_ajoute(app: &AppHandle, noyau: &Noyau, dossier: &st
 /// par son seul jeton ; la lecture ratée d'un compte ne touche jamais les autres. Tout est rangé UNE fois à la fin.
 #[tauri::command]
 pub async fn boutique_gog_importer_connecte(app: AppHandle, noyau: State<'_, Noyau>, montrer: Option<bool>, reconnexion: Option<bool>) -> Resultat<ImportGog> {
+    // Lot C4c-3 : « Annuler » arrête aussi une lecture qui attend son tour (garde prise AVANT le verrou).
+    let garde = GardeLectureGog::prendre(&noyau.dossier);
     // Une lecture de tous les comptes à la fois (les suivantes attendent son tour).
     let _un_seul = COMPTES_GOG.lock().await;
+    if garde.arret() {
+        noyau.journaliser("import GOG : arrêtée par la personne avant de commencer");
+        return Ok(ImportGog { annule: true, ..Default::default() });
+    }
     // La session AU DÉBUT : la liste lue ne va qu'au profil qui l'a demandée.
     let s = noyau.session().await?;
     let p = s.profil.clone();
@@ -7945,11 +8130,15 @@ pub async fn boutique_gog_importer_connecte(app: AppHandle, noyau: State<'_, Noy
     if oublie && reconnexion != Some(true) {
         noyau.journaliser(&format!("import GOG (connexion) : compte du navigateur oublié pour le profil {} : sa session n'est pas relue", p.id));
     } else {
-        match importer_compte_gog_profil(&app, &noyau, &dossier, &p.id, &comptes(&dossier), montrer.unwrap_or(false)).await {
+        match importer_compte_gog_profil(&app, &noyau, &dossier, &p.id, &comptes(&dossier), montrer.unwrap_or(false), garde.drapeau()).await {
             Ok(Some(b)) => {
                 lus += 1;
                 r.bibliotheque_galaxy = b;
             }
+            // Lot C4c-3 : arrêtée par la personne : ni « reconnecte-toi » ni erreur (elle l'a voulu). Une VRAIE erreur
+            // (disque, coffre, GOG injoignable…) reste dite, même après un arrêt.
+            Ok(None) if garde.arret() => {}
+            Err(Erreur::Refus(m)) if m == MOTIF_LECTURE_GOG_ARRETEE => {}
             Ok(None) => r.reconnecter = true,
             Err(e) => {
                 r.erreur = Some(e.to_string());
@@ -7959,7 +8148,15 @@ pub async fn boutique_gog_importer_connecte(app: AppHandle, noyau: State<'_, Noy
     }
     // Les comptes ajoutés, relus APRÈS l'écriture du compte `Profil` (un changement de compte a pu en créer un).
     for x in comptes(&dossier).into_iter().filter(|x| x.navigateur == crate::boutiques::NavigateurGog::Ajoute) {
-        let res = importer_compte_gog_ajoute(&app, &noyau, &dossier, &p.id, &x).await;
+        // Lot C4c-3 : arrêt demandé : les comptes suivants attendent la prochaine mise à jour (rien d'eux ne change).
+        if garde.arret() {
+            noyau.journaliser("import GOG : arrêtée par la personne ; les comptes suivants à la prochaine mise à jour");
+            break;
+        }
+        let Some(res) = importer_compte_gog_ajoute(&app, &noyau, &dossier, &p.id, &x, garde.drapeau()).await else {
+            noyau.journaliser("import GOG : arrêtée par la personne avant la bibliothèque d'un compte ajouté ; la suite à la prochaine mise à jour");
+            break;
+        };
         if !res.reconnecter && !res.partiel {
             lus += 1;
         }
@@ -7971,6 +8168,8 @@ pub async fn boutique_gog_importer_connecte(app: AppHandle, noyau: State<'_, Noy
         }
     }
     r.lus = lus;
+    // Lot C4c-3 (préférence de Seb) : à l'arrêt, ce qui a été lu est écrit ET rangé, comme la coupure des 180 s.
+    r.annule = garde.arret();
     if lus == 0 {
         return Ok(r);
     }
@@ -8021,6 +8220,9 @@ pub struct AjoutGog {
     pub nouveaux: usize,
     pub nouveaux_installes: usize,
     pub galaxy: bool,
+    /// Lot C4c-3 : la personne a cliqué « Annuler » : pendant la connexion (`fait` faux, rien n'a changé), ou pendant la
+    /// lecture (`fait` vrai : le compte est GARDÉ avec ses jeux déjà lus, décision de Seb du 28/11).
+    pub annule: bool,
 }
 
 /// Le dossier des navigateurs temporaires des ajouts de comptes GOG d'un profil.
@@ -8100,6 +8302,8 @@ pub async fn boutique_gog_ajouter_compte(app: AppHandle, noyau: State<'_, Noyau>
     if app.get_webview_window(FENETRE_GOG_JEUX).is_some() {
         return Err(Erreur::Refus(MOTIF_GOG_OCCUPE.into()));
     }
+    // Lot C4c-3 : « Annuler » ferme la fenêtre de connexion (rien ne change), ou arrête la lecture (compte gardé).
+    let garde = GardeLectureGog::prendre(&noyau.dossier);
     let s = noyau.session().await?;
     let p = s.profil.clone();
     let dossier = dossier_profil_de(&noyau, &p.id);
@@ -8109,7 +8313,7 @@ pub async fn boutique_gog_ajouter_compte(app: AppHandle, noyau: State<'_, Noyau>
     let donnees = racine.join(format!("ajout-{horodatage}"));
     std::fs::create_dir_all(&donnees)?;
     let f = FenetreGog { etiquette: FENETRE_GOG_AJOUT, donnees: donnees.clone(), montrer: true, ajout: true, attendu: String::new() };
-    let code = code_connexion_gog(&app, &noyau, &p.id, f).await;
+    let code = code_connexion_gog(&app, &noyau, &p.id, f, garde.drapeau()).await;
     // La fenêtre est fermée : son dossier part (WebView2 peut le tenir encore un instant : quelques essais).
     let mut efface = Err("pas-essaye");
     for _ in 0..8 {
@@ -8123,9 +8327,10 @@ pub async fn boutique_gog_ajouter_compte(app: AppHandle, noyau: State<'_, Noyau>
         noyau.journaliser(&format!("ajout de compte GOG : dossier temporaire pas encore effacé ({raison}) ; nouvel essai au prochain ajout"));
     }
     let Some(code) = code? else {
-        noyau.journaliser("ajout de compte GOG : fenêtre fermée sans connexion");
-        return Ok(AjoutGog::default());
+        return Ok(fin_ajout_gog_sans_code(&noyau, &p.id, garde.arret()));
     };
+    // Lot C4c-3 : connecté : la fenêtre d'attente passe à « Lecture de tes jeux GOG » (un arrêt GARDE le compte).
+    let _ = app.emit("gog-lecture-commence", serde_json::json!({"profil": p.id}));
     let j = crate::gog_galaxy::jetons_par_code(crate::gog_galaxy::AUTH, &code).await?;
     drop(code);
     let id = j.user_id.clone();
@@ -8142,7 +8347,7 @@ pub async fn boutique_gog_ajouter_compte(app: AppHandle, noyau: State<'_, Noyau>
     let provisoire = secret_gog_provisoire(&p.id, "ajout");
     noyau.coffre.ranger(&provisoire, &j.renouvellement).map_err(|_| Erreur::Coffre("Le coffre de Windows refuse la connexion de ce compte GOG : réessaie.".into()))?;
     let ranges = existant.map(|x| x.jeux.clone()).unwrap_or_default();
-    let biblio = bibliotheque_gog(&noyau, &dossier, &provisoire, &id, j.acces, &[], &ranges).await;
+    let biblio = bibliotheque_gog(&noyau, &dossier, &provisoire, &id, j.acces, &[], &ranges, garde.drapeau()).await;
     let nom = pseudo_gog(&id).await;
     let partiel = biblio.is_none();
     let (jeux, fiches, ids) = match biblio {
@@ -8199,7 +8404,17 @@ pub async fn boutique_gog_ajouter_compte(app: AppHandle, noyau: State<'_, Noyau>
         nouveaux: nouveaux.len(),
         nouveaux_installes: nouveaux_installes("gog", &l, &nouveaux),
         galaxy,
+        annule: garde.arret(),
     })
+}
+
+/// Lot C4c-3 : un ajout de compte GOG fini SANS connexion (fenêtre fermée par la personne, ou « Annuler » pendant la
+/// connexion) : rien n'a changé, et aucun jeton provisoire d'ajout ne reste au coffre (un reste d'une fois précédente
+/// interrompue part aussi). Testé.
+fn fin_ajout_gog_sans_code(noyau: &Noyau, profil: &str, annule: bool) -> AjoutGog {
+    let _ = noyau.coffre.oublier(&secret_gog_provisoire(profil, "ajout"));
+    noyau.journaliser(if annule { "ajout de compte GOG : annulé pendant la connexion, aucun compte ajouté" } else { "ajout de compte GOG : fenêtre fermée sans connexion" });
+    AjoutGog { annule, ..Default::default() }
 }
 
 // Ce que « Oublier ce compte » GOG a fait (lot C4b) : le compte est TOUJOURS retiré de la liste ; son jeton n'est dit
@@ -14115,6 +14330,157 @@ mod tests {
         super::poser_jetons_apres_ecriture(&n, "p1", None, Some("7700"));
         assert_eq!(n.coffre.lire(&principal).unwrap().as_deref(), Some("B2"));
         assert!(super::ranger_si_libre(&n, &principal, "Z") && n.coffre.lire(&principal).unwrap().as_deref() == Some("B2"));
+    }
+
+    /// Lot C4c-3 : « Annuler » sans lecture en cours ne fait rien (`false`) ; pendant une lecture, il lève le drapeau
+    /// de CE dossier seulement (celle qui tourne et celle qui attend son tour) ; la garde partie, plus rien à arrêter.
+    #[test]
+    fn annuler_une_lecture_gog_seulement_quand_elle_tourne() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        assert!(!super::annuler_lecture_gog(a.path()), "rien en cours : false, sans effet");
+        let g1 = super::GardeLectureGog::prendre(a.path());
+        let g2 = super::GardeLectureGog::prendre(a.path());
+        let autre = super::GardeLectureGog::prendre(b.path());
+        assert!(!g1.arret());
+        assert!(super::annuler_lecture_gog(a.path()));
+        assert!(g1.arret() && g2.arret() && super::arret_demande(g1.drapeau()));
+        assert!(!autre.arret(), "jamais la lecture d'un autre dossier de données");
+        // Une garde NEUVE inscrite après l'arrêt (une autre lecture demandée) ne fait jamais « oublier » l'arrêt à la
+        // lecture arrêtée : chaque étape lit le drapeau de SA garde.
+        let g3 = super::GardeLectureGog::prendre(a.path());
+        assert!(!g3.arret());
+        assert!(g1.arret() && super::arret_demande(g1.drapeau()) && super::arret_demande(g2.drapeau()));
+        drop(g1);
+        // La lecture qui attendait son tour garde son arrêt (la file est vidée, rien ne repart seul).
+        assert!(g2.arret());
+        drop((g2, g3));
+        assert!(!super::annuler_lecture_gog(a.path()), "une annulation arrivée après la fin : false");
+        // Une nouvelle lecture repart d'un drapeau baissé.
+        let g4 = super::GardeLectureGog::prendre(a.path());
+        assert!(!g4.arret());
+        drop((g4, autre));
+    }
+
+    /// Lot C4c-3 : l'arrêt demandé pendant la pause entre deux fiches : aucune requête de plus.
+    #[tokio::test]
+    async fn un_arret_pendant_la_pause_des_fiches_ne_demande_plus_rien() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let ids: Vec<String> = (1..=3).map(|i| i.to_string()).collect();
+        let arret = std::sync::Arc::new(AtomicBool::new(false));
+        let leve = arret.clone();
+        let journal = |_: &str| {};
+        let mut fiches = std::collections::BTreeMap::new();
+        let demandes = std::sync::Mutex::new(Vec::<String>::new());
+        // « Annuler » arrive 20 ms après la 1re fiche, pendant la pause de 150 ms.
+        let minuteur = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            leve.store(true, Ordering::SeqCst);
+        });
+        let n = super::lire_fiches_gog(&ids, &mut fiches, &arret, std::time::Duration::from_secs(60), std::time::Duration::from_millis(150), &journal, |id| {
+            demandes.lock().unwrap().push(id.clone());
+            async move { Ok(crate::gog_galaxy::FicheGog::default()) }
+        })
+        .await;
+        minuteur.await.unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(*demandes.lock().unwrap(), vec!["1".to_string()]);
+        assert_eq!(fiches.len(), 1);
+    }
+
+    /// Lot C4c-3 : l'attente des fenêtres de GOG voit un arrêt demandé aussitôt (avant même une nouvelle déjà là), rend
+    /// les nouvelles, et finit au délai ou quand la fenêtre disparaît.
+    #[test]
+    fn l_attente_des_fenetres_de_gog_voit_l_arret_demande() {
+        use super::Attendu;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let arret = AtomicBool::new(false);
+        let (envoi, reception) = std::sync::mpsc::channel::<u32>();
+        envoi.send(7).unwrap();
+        let loin = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        assert_eq!(super::attendre_ou_arret(&reception, loin, &arret), Attendu::Recu(7));
+        // Délai passé : une nouvelle déjà là est encore rendue, sinon la fin.
+        envoi.send(8).unwrap();
+        assert_eq!(super::attendre_ou_arret(&reception, std::time::Instant::now(), &arret), Attendu::Recu(8));
+        assert_eq!(super::attendre_ou_arret(&reception, std::time::Instant::now() + std::time::Duration::from_millis(30), &arret), Attendu::Fin);
+        // L'arrêt levé PENDANT l'attente (par un autre fil) est vu en une tranche, bien avant le délai.
+        let debut = std::time::Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                arret.store(true, Ordering::SeqCst);
+            });
+            assert_eq!(super::attendre_ou_arret(&reception, loin, &arret), Attendu::Arret);
+        });
+        assert!(debut.elapsed() < std::time::Duration::from_secs(5));
+        // Arrêt levé : vu avant une nouvelle déjà là.
+        envoi.send(9).unwrap();
+        assert_eq!(super::attendre_ou_arret(&reception, loin, &arret), Attendu::Arret);
+        // La fenêtre a disparu (plus d'expéditeur) : la fin, sans attendre le délai.
+        arret.store(false, Ordering::SeqCst);
+        let _ = reception.try_recv();
+        drop(envoi);
+        assert_eq!(super::attendre_ou_arret(&reception, loin, &arret), Attendu::Fin);
+    }
+
+    /// Lot C4c-3 : un arrêt demandé pendant les fiches GARDE celles déjà lues (elles vont au cache), sans demander la
+    /// suivante ; la coupure de temps et le 429 gardent aussi ce qui est lu. Aucune requête réseau.
+    #[tokio::test]
+    async fn un_arret_pendant_les_fiches_garde_les_fiches_lues() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let ids: Vec<String> = (1..=5).map(|i| i.to_string()).collect();
+        let arret = AtomicBool::new(false);
+        let lignes = std::sync::Mutex::new(Vec::<String>::new());
+        let journal = |m: &str| lignes.lock().unwrap().push(m.to_string());
+        let mut fiches = std::collections::BTreeMap::new();
+        let demandes = std::sync::Mutex::new(Vec::<String>::new());
+        let n = super::lire_fiches_gog(&ids, &mut fiches, &arret, std::time::Duration::from_secs(60), std::time::Duration::ZERO, &journal, |id| {
+            demandes.lock().unwrap().push(id.clone());
+            // « Annuler » arrive pendant la 2e fiche.
+            if id == "2" {
+                arret.store(true, Ordering::SeqCst);
+            }
+            async move { Ok(crate::gog_galaxy::FicheGog { titre: format!("Jeu {id}"), ..Default::default() }) }
+        })
+        .await;
+        assert_eq!(n, 2);
+        assert_eq!(*demandes.lock().unwrap(), vec!["1".to_string(), "2".to_string()], "la 3e fiche n'est jamais demandée");
+        assert_eq!(fiches.keys().cloned().collect::<Vec<_>>(), vec!["1".to_string(), "2".to_string()], "les fiches lues restent");
+        assert!(lignes.lock().unwrap().iter().any(|l| l.contains("arrêt demandé après 2 fiche(s)")));
+        // Déjà arrêtée : rien n'est demandé, rien n'est perdu.
+        let n = super::lire_fiches_gog(&ids, &mut fiches, &arret, std::time::Duration::from_secs(60), std::time::Duration::ZERO, &journal, |_| async { Err(crate::gog_galaxy::EchecFiche::Autre) }).await;
+        assert_eq!((n, fiches.len()), (0, 2));
+        // 429 (pas une annulation) : arrêt, ce qui est lu reste.
+        arret.store(false, Ordering::SeqCst);
+        let mut fiches = std::collections::BTreeMap::new();
+        let n = super::lire_fiches_gog(&ids, &mut fiches, &arret, std::time::Duration::from_secs(60), std::time::Duration::ZERO, &journal, |id| async move {
+            if id == "3" {
+                Err(crate::gog_galaxy::EchecFiche::TropDeDemandes)
+            } else {
+                Ok(crate::gog_galaxy::FicheGog::default())
+            }
+        })
+        .await;
+        assert_eq!((n, fiches.len()), (3, 2));
+        // Jamais un titre au journal : des numéros et des nombres seulement.
+        assert!(lignes.lock().unwrap().iter().all(|l| !l.contains("Jeu ")));
+    }
+
+    /// Lot C4c-3 : un ajout de compte GOG annulé pendant la connexion ne change rien et ne laisse aucun jeton provisoire
+    /// au coffre (pas même le reste d'une fois précédente) ; les jetons des comptes restent.
+    #[test]
+    fn un_ajout_annule_pendant_la_connexion_ne_laisse_aucun_jeton_provisoire() {
+        let (_d, n) = noyau_memoire();
+        let provisoire = super::secret_gog_provisoire("p1", "ajout");
+        let compte = crate::boutiques::secret_gog_ajoute("p1", "7700");
+        n.coffre.ranger(&provisoire, "RESTE").unwrap();
+        n.coffre.ranger(&compte, "B").unwrap();
+        let r = super::fin_ajout_gog_sans_code(&n, "p1", true);
+        assert!(!r.fait && r.annule && r.cle.is_empty());
+        assert_eq!(n.coffre.lire(&provisoire).unwrap(), None);
+        assert_eq!(n.coffre.lire(&compte).unwrap().as_deref(), Some("B"));
+        // Fenêtre fermée par la personne : pareil, mais pas « annulé ».
+        let r = super::fin_ajout_gog_sans_code(&n, "p1", false);
+        assert!(!r.fait && !r.annule);
     }
 
     /// Lot C4b : le dossier temporaire d'un ajout ne s'efface qu'avec preuve (nom, place, pas de lien).

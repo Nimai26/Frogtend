@@ -1,6 +1,6 @@
 <script lang="ts">
   // Affiche la pile des fenêtres maison et les toasts. À poser une seule fois, dans la mise en page.
-  import { annulerDessus, fermerToast, pile, type Dialogue } from './fenetres.svelte';
+  import { annulerDessus, fermerToast, MESSAGE_ARRET_ATTENTE, pile, type Dialogue } from './fenetres.svelte';
   import { retenirFocus } from './focus';
   import { filtrerOptions, SEUIL_FILTRE } from './filtre';
 
@@ -77,6 +77,8 @@
     } else if (d.sorte === 'confirmer') d.fermer(true);
     else if (d.sorte === 'demander') d.fermer(saisies[d.id] ?? d.valeur);
     else if (d.sorte === 'informer') d.fermer();
+    // Lot C4c-3 : Entrée (ou A) sur une fenêtre d'attente qui a perdu le focus : « Annuler », son seul bouton.
+    else if (d.sorte === 'attente') annulerDessus();
   }
 
   // Seule la fenêtre du dessus écoute le clavier.
@@ -97,17 +99,24 @@
 <svelte:window onkeydown={surTouche} />
 
 {#each pile.dialogues as d (d.id)}
-  <div class="voile" role="presentation" onclick={(e) => e.target === e.currentTarget && d === dessus && annulerDessus()}>
+  <!-- Lot C4c-3 : le voile d'une fenêtre d'attente ne fait rien (un clic à côté n'arrête jamais un travail). -->
+  <div class="voile" role="presentation" onclick={(e) => e.target === e.currentTarget && d === dessus && d.sorte !== 'attente' && annulerDessus()}>
     <div
       class="boite"
-      role={d.sorte === 'confirmer' || d.sorte === 'informer' || d.sorte === 'conflit' || d.sorte === 'cestToi' ? 'alertdialog' : 'dialog'}
+      role={d.sorte === 'confirmer' || d.sorte === 'informer' || d.sorte === 'conflit' || d.sorte === 'cestToi' || d.sorte === 'attente' ? 'alertdialog' : 'dialog'}
       aria-modal="true"
+      aria-busy={d.sorte === 'attente' ? 'true' : undefined}
       aria-labelledby="dlg-titre-{d.id}"
+      aria-describedby={d.sorte === 'attente' ? `dlg-message-${d.id}` : undefined}
       inert={d !== dessus}
       use:retenirFocus
     >
       <h2 id="dlg-titre-{d.id}">{d.titre}</h2>
-      {#if d.message}<p class="message">{d.message}</p>{/if}
+      {#if d.sorte === 'attente'}
+        <!-- Lot C4c-3 : la phrase (celle de l'arrêt après « Annuler ») et une barre « en cours », sans valeur. -->
+        <p class="message" id="dlg-message-{d.id}" aria-live="polite">{d.enArret ? MESSAGE_ARRET_ATTENTE : (d.message ?? '')}</p>
+        <div class="bar indeterminee" role="progressbar" aria-label={d.titre} aria-valuemin="0" aria-valuemax="100"><span></span></div>
+      {:else if d.message}<p class="message">{d.message}</p>{/if}
 
       {#if d.sorte === 'demander'}
         {#if d.multiligne}
@@ -199,6 +208,9 @@
           <button class="btn primary" data-premier onclick={() => d.fermer('ici')}>Garder celle de ce PC</button>
           <button class="btn" onclick={() => d.fermer('firehouse')}>Reprendre celle de Firehouse</button>
           <button class="btn" onclick={() => d.fermer('plus_tard')}>Décider plus tard</button>
+        {:else if d.sorte === 'attente'}
+          <!-- Lot C4c-3 : le seul bouton, focalisé d'office ; pendant l'arrêt, il garde le focus mais ne fait plus rien. -->
+          <button class="btn" data-premier aria-disabled={d.enArret ? 'true' : undefined} onclick={annulerDessus}>{d.enArret ? 'Arrêt…' : 'Annuler'}</button>
         {:else if d.sorte === 'cestToi'}
           <!-- Lot S7 : « Décider plus tard » a le focus d'office (jamais une réponse pour quelqu'un d'autre par deux appuis). -->
           <button class="btn primary" onclick={() => d.fermer('oui')}>Oui, c’est moi</button>
@@ -276,6 +288,13 @@
     white-space: pre-line;
     /* Un long chemin de dossier, sans espaces, passe à la ligne au lieu de sortir de la fenêtre. */
     overflow-wrap: anywhere;
+  }
+  .boite > .bar {
+    margin: 0 0 calc(14 * var(--u));
+  }
+  [aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: progress;
   }
   .attente {
     margin: 0 0 calc(14 * var(--u));

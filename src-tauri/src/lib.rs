@@ -739,6 +739,7 @@ pub fn run() {
             commandes::boutique_gog_etat,
             commandes::boutique_gog_importer_connecte,
             commandes::boutique_gog_ajouter_compte,
+            commandes::boutique_gog_lecture_annuler,
             commandes::boutique_gog_oublier_compte,
             commandes::boutique_gog_avertissement_installation,
             commandes::gog_installation_preparer,

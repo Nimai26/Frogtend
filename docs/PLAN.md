@@ -1139,6 +1139,12 @@ jeu offert). La lecture DISCRÈTE à l'ouverture du profil reste sans fenêtre. 
 annulé PENDANT la lecture GARDE le compte avec les jeux déjà lus (« Compte GOG ajouté, lecture de ses jeux arrêtée »),
 la suite à la prochaine « Mettre à jour mes jeux GOG ». Suite possible notée : la même fenêtre pour « Lire mes jeux
 par GOG Galaxy » (/importer).
+**C4c-3 codé le 28/11 (0.232.0)** : garde LECTURES_GOG (drapeau transmis à chaque étape, jamais repris dans la liste),
+commande boutique_gog_lecture_annuler, attente par tranches de 250 ms des fenêtres de GOG, fiches sorties dans
+lire_fiches_gog (arrêt relu après la pause), événement gog-lecture-commence, champ `annule` ; fenêtre maison
+« attente » (Dialogues). Relu par les experts interface et installation (0 bloquant ; 4 importants corrigés : erreurs
+avalées après arrêt, drapeau de la dernière garde, « connecté » noté sans rien lu, « Liste partielle » après arrêt).
+Choix gardé (approuvé par l'expert interface) : Annuler arrête AUSSI une lecture discrète qui tournait devant.
 
 **Ordre en cours (Seb, 22/11)** : lot **S** (S1 livré en 0.220.0-0.220.1 ; puis S2 à S7) → lot **R** (recompilations,
 ci-dessous) → **C4c** (installer et lancer les jeux GOG sans Galaxy, fenêtre d'attente GOG).

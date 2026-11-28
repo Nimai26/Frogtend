@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import Dialogues from './Dialogues.svelte';
-import { attendreTouche, choisir, cocher, confirmer, deciderConflit, demander, demanderSiCestToi, informer, pile, toast } from './fenetres.svelte';
+import { attendreTouche, attente, choisir, cocher, confirmer, deciderConflit, demander, demanderSiCestToi, GRACE_ATTENTE_MS, informer, MESSAGE_ARRET_ATTENTE, pile, toast } from './fenetres.svelte';
 
 afterEach(() => {
   cleanup();
@@ -336,5 +336,119 @@ describe('C’est toi qui as joué ? (lot S7)', () => {
     await tick();
     await fireEvent.click(screen.getByRole('button', { name: 'Non' }));
     expect(await r2).toBe('non');
+  });
+});
+
+// Lot C4c-3 : la fenêtre d'attente (lecture d'un compte GOG) : bloquante, un seul bouton « Annuler ».
+describe('Attente (lot C4c-3)', () => {
+  /** L'horloge des fenêtres (Date.now), avancée à la main : « Annuler » est ignoré 0,5 s après l'ouverture. */
+  let maintenant = 1_000_000;
+  beforeEach(() => {
+    maintenant = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => maintenant);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function ouvrir(surAnnuler = vi.fn()) {
+    render(Dialogues);
+    const a = attente('⏳ Lecture de tes jeux GOG…', { message: 'Frogtend range tes jeux GOG.', surAnnuler });
+    await tick();
+    return { a, surAnnuler };
+  }
+
+  it('une barre animée, le focus d’office sur « Annuler » ; reconnue comme fenêtre maison (manette)', async () => {
+    const { fenetreOuverte } = await import('$lib/taodbox/manette.svelte');
+    await ouvrir();
+    const boite = screen.getByRole('alertdialog', { name: '⏳ Lecture de tes jeux GOG…' });
+    expect(boite.getAttribute('aria-busy')).toBe('true');
+    // La phrase décrit la fenêtre (lue par un lecteur d'écran avec le titre).
+    expect(document.getElementById(boite.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Frogtend range tes jeux GOG.');
+    expect(document.querySelector('.bar.indeterminee')).toBeTruthy();
+    expect(screen.getByText('Frogtend range tes jeux GOG.')).toBeTruthy();
+    expect(document.activeElement?.textContent?.trim()).toBe('Annuler');
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(fenetreOuverte()).toBe(true);
+  });
+
+  it('« Annuler » est ignoré pendant 0,5 s après l’ouverture', async () => {
+    const { surAnnuler } = await ouvrir();
+    maintenant += GRACE_ATTENTE_MS - 1;
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(surAnnuler).not.toHaveBeenCalled();
+    maintenant += 1;
+    await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(surAnnuler).toHaveBeenCalledTimes(1);
+  });
+
+  it('Échap annule SANS fermer : « Arrêt… » (désactivé, focus gardé), la phrase de l’arrêt ; une seule fois', async () => {
+    const { a, surAnnuler } = await ouvrir();
+    maintenant += GRACE_ATTENTE_MS;
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await tick();
+    expect(surAnnuler).toHaveBeenCalledTimes(1);
+    expect(pile.dialogues).toHaveLength(1);
+    const b = screen.getByRole('button', { name: 'Arrêt…' });
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(b);
+    expect(screen.getByText(MESSAGE_ARRET_ATTENTE)).toBeTruthy();
+    expect(a.enArret()).toBe(true);
+    // Un 2e appui (Échap, clic) ne refait rien ; une mise à jour du titre garde la phrase de l'arrêt.
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await fireEvent.click(b);
+    expect(surAnnuler).toHaveBeenCalledTimes(1);
+    a.maj('⏳ Autre titre', 'Autre phrase');
+    await tick();
+    expect(screen.getByText(MESSAGE_ARRET_ATTENTE)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '⏳ Autre titre' })).toBeTruthy();
+    // Seul le programme la ferme.
+    a.fermer();
+    await tick();
+    expect(pile.dialogues).toHaveLength(0);
+  });
+
+  it('B et A de la manette annulent sans fermer', async () => {
+    const { appliquer } = await import('$lib/taodbox/manette.svelte');
+    const { surAnnuler } = await ouvrir();
+    maintenant += GRACE_ATTENTE_MS;
+    appliquer('retour');
+    await tick();
+    expect(surAnnuler).toHaveBeenCalledTimes(1);
+    expect(pile.dialogues).toHaveLength(1);
+    // A (et Entrée) sur une autre fenêtre d'attente : « Annuler », son seul bouton.
+    pile.dialogues = [];
+    await tick();
+    const autre = vi.fn();
+    attente('🔑 Connexion à GOG', { surAnnuler: autre });
+    await tick();
+    maintenant += GRACE_ATTENTE_MS;
+    appliquer('valider');
+    await tick();
+    expect(autre).toHaveBeenCalledTimes(1);
+    expect(pile.dialogues).toHaveLength(1);
+  });
+
+  it('un clic sur le voile est SANS effet', async () => {
+    const { surAnnuler } = await ouvrir();
+    maintenant += GRACE_ATTENTE_MS;
+    await fireEvent.click(document.querySelector('.voile')!);
+    expect(surAnnuler).not.toHaveBeenCalled();
+    expect(pile.dialogues).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Annuler' })).toBeTruthy();
+  });
+
+  it('le titre et la phrase changent (connexion, puis lecture) ; « arret() » passe en « Arrêt… » sans prévenir le travail', async () => {
+    const { a, surAnnuler } = await ouvrir();
+    a.maj('🔑 Connexion à GOG', 'Connecte-toi à ton compte GOG dans la fenêtre de GOG.');
+    await tick();
+    expect(screen.getByRole('alertdialog', { name: '🔑 Connexion à GOG' })).toBeTruthy();
+    expect(screen.getByText('Connecte-toi à ton compte GOG dans la fenêtre de GOG.')).toBeTruthy();
+    a.arret();
+    await tick();
+    expect(screen.getByRole('button', { name: 'Arrêt…' })).toBeTruthy();
+    expect(surAnnuler).not.toHaveBeenCalled();
+    a.fermer();
+    a.maj('rien');
+    expect(pile.dialogues).toHaveLength(0);
   });
 });

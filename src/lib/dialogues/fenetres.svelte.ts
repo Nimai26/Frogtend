@@ -57,7 +57,35 @@ export type Dialogue =
       /** Pourquoi une touche n'est pas possible (`null` : acceptée). */
       verifier: (t: ToucheLue) => string | null;
       fermer: (r: ToucheLue | 'liste' | 'rien' | null) => void;
+    })
+  | (Base & {
+      /** Lot C4c-3 : un travail qui bloque (lecture d'un compte GOG), une barre animée et un seul bouton « Annuler ».
+       * Elle ne se ferme que par le programme (`fermer`), jamais au clic sur le voile. */
+      sorte: 'attente';
+      /** « Annuler » a été appuyé (ou `arret()`) : « Arrêt… », la fenêtre attend que le travail s'arrête. */
+      enArret: boolean;
+      /** L'heure d'ouverture (ms) : « Annuler » est ignoré pendant `GRACE_ATTENTE_MS` (un appui qui a ouvert la fenêtre). */
+      ouverteA: number;
+      surAnnuler?: () => void;
+      fermer: () => void;
     });
+
+/** Lot C4c-3 : « Annuler » d'une fenêtre d'attente est ignoré pendant ce temps après son ouverture. */
+export const GRACE_ATTENTE_MS = 500;
+
+/** La phrase d'une fenêtre d'attente pendant l'arrêt. */
+export const MESSAGE_ARRET_ATTENTE = 'Frogtend s’arrête proprement, un instant…';
+
+/** Ce que rend `attente` : la mettre à jour, la passer en « Arrêt… », la fermer. */
+export interface Attente {
+  /** Change le titre et (ou) la phrase ; pendant l'arrêt, la phrase de l'arrêt reste. */
+  maj: (titre?: string, message?: string) => void;
+  /** Passe en « Arrêt… » (sans appeler `surAnnuler`). */
+  arret: () => void;
+  fermer: () => void;
+  /** « Annuler » a été appuyé (ou `arret()`). */
+  enArret: () => boolean;
+}
 
 /** Une colonne de la fenêtre de conflit (lot S5). `recente` : le badge « ⭐ la plus récente », seulement quand c'est sûr. */
 export interface ColonneConflit {
@@ -197,6 +225,32 @@ export function attendreTouche(titre: string, options: { message?: string; verif
   return ouvrir<ToucheLue | 'liste' | 'rien' | null>((id, fermer) => ({ id, sorte: 'touche', titre, message: options.message, verifier: options.verifier, fermer }));
 }
 
+/** Lot C4c-3 : une fenêtre BLOQUANTE pendant un travail (barre animée, un seul bouton « Annuler », focalisé d'office).
+ * Annuler (bouton, Entrée, A, Échap, B) appelle `surAnnuler` et passe en « Arrêt… » ; ignoré pendant 0,5 s après
+ * l'ouverture. Le clic sur le voile est sans effet. Elle ne se ferme que par `fermer()` (le `finally` de l'appelant). */
+export function attente(titre: string, o: { message?: string; surAnnuler?: () => void } = {}): Attente {
+  const id = ++compteur;
+  const trouver = () => pile.dialogues.find((d): d is Extract<Dialogue, { sorte: 'attente' }> => d.id === id && d.sorte === 'attente');
+  const fermer = () => {
+    pile.dialogues = pile.dialogues.filter((d) => d.id !== id);
+  };
+  pile.dialogues.push({ id, sorte: 'attente', titre, message: o.message, enArret: false, ouverteA: Date.now(), surAnnuler: o.surAnnuler, fermer });
+  return {
+    maj(t, m) {
+      const d = trouver();
+      if (!d) return;
+      if (t !== undefined) d.titre = t;
+      if (m !== undefined) d.message = m;
+    },
+    arret() {
+      const d = trouver();
+      if (d) d.enArret = true;
+    },
+    fermer,
+    enArret: () => trouver()?.enArret ?? false,
+  };
+}
+
 /** Un compte rendu bref, qui ne bloque rien. Le type se déduit du message s'il n'est pas donné. */
 export function toast(message: string, type?: TypeToast, options: { jusquaFermeture?: boolean } = {}): number {
   const id = ++compteur;
@@ -224,11 +278,16 @@ export function fermerToast(id: number) {
   pile.toasts = pile.toasts.filter((t) => t.id !== id);
 }
 
-/** Annule la fenêtre du dessus (Échap, bouton B de la manette, clic sur le voile). */
+/** Annule la fenêtre du dessus (Échap, bouton B de la manette, clic sur le voile). Une fenêtre d'attente ne se ferme
+ * pas : elle passe en « Arrêt… » et prévient son travail (une seule fois, jamais dans la 1re demi-seconde). */
 export function annulerDessus() {
   const d = pile.dialogues.at(-1);
   if (!d) return false;
-  if (d.sorte === 'confirmer') d.fermer(false);
+  if (d.sorte === 'attente') {
+    if (d.enArret || Date.now() - d.ouverteA < GRACE_ATTENTE_MS) return true;
+    d.enArret = true;
+    d.surAnnuler?.();
+  } else if (d.sorte === 'confirmer') d.fermer(false);
   else if (d.sorte === 'informer') d.fermer();
   else if (d.sorte === 'conflit') d.fermer('plus_tard');
   else if (d.sorte === 'cestToi') d.fermer('plus_tard');

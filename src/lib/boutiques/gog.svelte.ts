@@ -6,7 +6,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { api, type AjoutGog, type CompteGogEtat, type EtatGog, type ImportGog, type OubliGog } from '$lib/api';
-import { confirmer, fermerToast, toast } from '$lib/dialogues/fenetres.svelte';
+import { attente, confirmer, toast, type Attente } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { etat } from '$lib/etat.svelte';
 import { partie } from '$lib/ludotheque/jeu.svelte';
@@ -127,6 +127,12 @@ export function messageOubliGog(r: OubliGog, nom: string): { texte: string; ton?
 /** Le message de fin de « ➕ Ajouter un compte GOG » (lot C4b, pur, testé). */
 export function messageAjoutGog(r: AjoutGog): { texte: string; ton?: 'alerte' } {
   const nom = nomCompteGog(r, Math.max(0, (r.numero ?? 1) - 1));
+  // Lot C4c-3 (décision de Seb, 28/11) : « Annuler » pendant la lecture GARDE le compte avec ses jeux déjà lus.
+  if (r.annule)
+    return {
+      texte: `Compte GOG « ${nom} » ${r.reconnexion ? 'reconnecté' : 'ajouté'}, mais la lecture de ses jeux a été arrêtée : clique « 🔄 Mettre à jour mes jeux GOG » pour la finir.`,
+      ton: 'alerte',
+    };
   const tete = `✅ Compte GOG « ${nom} » ${r.reconnexion ? 'reconnecté' : 'ajouté'}.`;
   const nouveaux = messageNouveaux([['gog', r.nouveaux, r.nouveaux_installes]]);
   const corps = nouveaux ? (r.galaxy ? nouveaux : sansGalaxy(nouveaux)) : 'Rien de nouveau : ses jeux sont déjà dans ta ludothèque.';
@@ -134,9 +140,64 @@ export function messageAjoutGog(r: AjoutGog): { texte: string; ton?: 'alerte' } 
   return { texte: `${tete} ${corps}${fin}`, ton: r.partiel ? 'alerte' : undefined };
 }
 
-/** Le message d'attente de « ➕ Ajouter un compte GOG » (pur, testé) : « ton autre compte » seulement s'il y en a déjà un. */
-export function messageAttenteAjoutGog(dejaUnCompte: boolean): string {
-  return `🔑 Connecte-toi à ${dejaUnCompte ? 'ton autre compte GOG' : 'ton compte GOG'} dans la fenêtre qui s’ouvre, puis attends : ses jeux arriveront ensuite. Frogtend ne voit jamais ton mot de passe.`;
+/** Lot C4c-3 : la fenêtre d'attente, au temps de la connexion (la page de GOG est ouverte). */
+export const TITRE_GOG_CONNEXION = '🔑 Connexion à GOG';
+/** Lot C4c-3 : la fenêtre d'attente, au temps de la lecture. */
+export const TITRE_GOG_LECTURE = '⏳ Lecture de tes jeux GOG…';
+export const MESSAGE_GOG_LECTURE = 'Frogtend range tes jeux GOG dans ta ludothèque. La première fois, ça peut prendre quelques minutes.';
+
+/** La phrase de la fenêtre d'attente pendant la connexion (pur, testé) : « ton autre compte » à l'ajout s'il y en a
+ * déjà un ; le compte attendu nommé quand Frogtend connaît son pseudo (jamais un nombre). */
+export function messageConnexionGog(o: { autre?: boolean; attendu?: unknown } = {}): string {
+  const nom = typeof o.attendu === 'string' ? o.attendu.trim().slice(0, 40) : '';
+  const compte = o.autre ? 'ton autre compte GOG' : nom ? `ton compte GOG « ${nom} »` : 'ton compte GOG';
+  return `Connecte-toi à ${compte} dans la fenêtre de GOG. Frogtend ne voit jamais ton mot de passe.`;
+}
+
+/** Lot C4c-3 : la lecture arrêtée par « Annuler » (ce qui est lu reste). */
+export const MESSAGE_GOG_ARRETEE = 'Lecture de tes jeux GOG arrêtée. Les jeux déjà lus restent dans ta ludothèque ; les autres arriveront à la prochaine mise à jour.';
+/** Lot C4c-3 : l'ajout annulé pendant la connexion (rien n'a changé). */
+export const MESSAGE_AJOUT_GOG_ANNULE = 'Ajout annulé : aucun compte GOG ajouté.';
+
+/** La fenêtre d'attente GOG ouverte (une seule à la fois) et combien de lectures la tiennent ouverte. */
+let fenetreGog: Attente | null = null;
+let tenues = 0;
+/** Le nombre d'annulations : une lecture qui attendait son tour ne repart pas après une annulation (file vidée). */
+let annulations = 0;
+
+/** Ouvre la fenêtre d'attente GOG (ou rejoint celle qui est ouverte) ; rend la fonction qui la rend (fermée quand plus
+ * personne ne la tient). */
+function tenirFenetreGog(phase: 'connexion' | 'lecture', autre = false): () => void {
+  tenues++;
+  // Une lecture NEUVE (demandée après « Annuler ») ne rejoint jamais une fenêtre restée en « Arrêt… » : une fenêtre neuve,
+  // avec son bouton « Annuler » actif.
+  if (fenetreGog?.enArret()) {
+    fenetreGog.fermer();
+    fenetreGog = null;
+  }
+  if (!fenetreGog)
+    fenetreGog =
+      phase === 'connexion'
+        ? attente(TITRE_GOG_CONNEXION, { message: messageConnexionGog({ autre }), surAnnuler: annulerLectureGog })
+        : attente(TITRE_GOG_LECTURE, { message: MESSAGE_GOG_LECTURE, surAnnuler: annulerLectureGog });
+  let rendue = false;
+  return () => {
+    if (rendue) return;
+    rendue = true;
+    tenues = Math.max(0, tenues - 1);
+    if (tenues === 0) {
+      fenetreGog?.fermer();
+      fenetreGog = null;
+    }
+  };
+}
+
+/** Lot C4c-3 : « Annuler » de la fenêtre d'attente GOG. La fenêtre passe en « Arrêt… », la file des lectures est vidée,
+ * et le cœur arrête VRAIMENT la lecture (fenêtres de GOG fermées) ; la fenêtre se ferme quand la lecture a fini. */
+export function annulerLectureGog() {
+  annulations++;
+  fenetreGog?.arret();
+  void api.gogLectureAnnuler().catch(() => false);
 }
 
 /** La ligne quand GOG Galaxy est ouvert sur un autre compte que ceux de Frogtend (lot C4b). */
@@ -185,9 +246,6 @@ export function sansGalaxy(texte: string): string {
   return texte.replace(/Il s’installe avec ⬇ Installer\.$/, 'Installe GOG Galaxy pour l’installer.').replace(/(Ils|Les autres) s’installent avec ⬇ Installer\.$/, 'Installe GOG Galaxy pour les installer.');
 }
 
-/** Le message d'attente d'une lecture (lot C5 : la première fois, Frogtend lit la fiche de chaque jeu). */
-export const MESSAGE_GOG_ATTENTE = '⏳ Lecture de tes jeux GOG… (jusqu’à quelques minutes la première fois)';
-
 /** La ligne d'état quand la bibliothèque de GOG Galaxy n'a pas pu être lue en entier (pas une erreur : rien n'est
  * perdu). */
 export const MESSAGE_GOG_PARTIEL = 'Liste partielle de GOG pour l’instant : clique « 🔄 Mettre à jour mes jeux GOG » (GOG peut te demander de confirmer ta connexion).';
@@ -226,10 +284,11 @@ function cleExpireGog(profil: string, cle?: string): string {
 
 /** Attend la fin de la récupération du jeu offert de GOG (au plus `plafondMs`) ; faux si le profil a changé ou si elle
  * dure trop. */
-async function attendreFinRecolte(profil: string | null, plafondMs = 6 * 60_000): Promise<boolean> {
+async function attendreFinRecolte(profil: string | null, gen: number, plafondMs = 6 * 60_000): Promise<boolean> {
   const fin = Date.now() + plafondMs;
   while (gratuits.boutique === 'gog') {
-    if (Date.now() > fin || !toujoursLeMeme(profil, etat.profilOuvert?.id)) return false;
+    // Lot C4c-3 : « Annuler » pendant l'attente : rien ne repart.
+    if (Date.now() > fin || annulations !== gen || !toujoursLeMeme(profil, etat.profilOuvert?.id)) return false;
     await new Promise((ok) => setTimeout(ok, 500));
   }
   return toujoursLeMeme(profil, etat.profilOuvert?.id);
@@ -238,18 +297,37 @@ async function attendreFinRecolte(profil: string | null, plafondMs = 6 * 60_000)
 /** La lecture en cours (une seule promesse à la fois) et le profil pour lequel elle tourne. */
 let courant: { profil: string | null; promesse: Promise<boolean> } | null = null;
 
-/** Met à jour les jeux du compte GOG (lot C4a) : à la main ou juste après la connexion, avec un message d'attente qui
- * reste jusqu'à la fin ; discrètement à l'ouverture de Frogtend. Une lecture déjà en cours : la discrète du même profil
- * la rejoint ; les autres attendent sa fin PUIS relancent. Le profil changé pendant l'attente : silence. Rend vrai si la
- * liste a été mise à jour. */
+/** Met à jour les jeux du compte GOG (lot C4a) : à la main ou juste après la connexion, dans une fenêtre d'attente
+ * bloquante avec « Annuler » (lot C4c-3) qui reste jusqu'à la fin, même pendant l'attente d'une autre lecture ;
+ * discrètement à l'ouverture de Frogtend (sans fenêtre). Une lecture déjà en cours : la discrète du même profil la
+ * rejoint ; les autres attendent sa fin PUIS relancent (sauf après « Annuler »). Le profil changé pendant l'attente :
+ * silence (la fenêtre se ferme quand même). Rend vrai si la liste a été mise à jour. */
 export async function mettreAJourGog(mode: ModeImportGog = 'main'): Promise<boolean> {
+  const tenue: { rendre: (() => void) | null } = { rendre: null };
+  const montrer = () => {
+    if (mode !== 'discret' && !tenue.rendre) tenue.rendre = tenirFenetreGog('lecture');
+  };
+  try {
+    return await mettreAJourGogEnFile(mode, annulations, montrer);
+  } finally {
+    tenue.rendre?.();
+  }
+}
+
+async function mettreAJourGogEnFile(mode: ModeImportGog, gen: number, montrer: () => void): Promise<boolean> {
   const profil = etat.profilOuvert?.id ?? null;
   if (courant) {
     if (mode === 'discret' && courant.profil === profil) return courant.promesse;
+    montrer();
     await courant.promesse.catch(() => false);
-    return mettreAJourGog(mode);
+    // Lot C4c-3 : « Annuler » pendant l'attente vide la file : rien ne repart seul.
+    if (annulations !== gen) {
+      if (mode !== 'discret' && toujoursLeMeme(profil, etat.profilOuvert?.id)) toast(MESSAGE_GOG_ARRETEE);
+      return false;
+    }
+    return mettreAJourGogEnFile(mode, gen, montrer);
   }
-  const promesse = importerConnecte(mode, profil);
+  const promesse = importerConnecte(mode, profil, gen, montrer);
   courant = { profil, promesse };
   try {
     return await promesse;
@@ -260,6 +338,12 @@ export async function mettreAJourGog(mode: ModeImportGog = 'main'): Promise<bool
 
 /** Ce qui suit une lecture (ou une récupération du jeu offert qui a vu le compte déconnecté) : l'état, le message. */
 async function conclure(r: ImportGog, mode: ModeImportGog, profil: string | null, connuAvant: boolean) {
+  // Lot C4c-3 : arrêtée avant d'avoir rien lu : rien n'est su de la connexion (ni « expirée », ni erreur effacée) ;
+  // seul l'arrêt est dit.
+  if (arretSansLecture(r)) {
+    if (mode !== 'discret') toast(MESSAGE_GOG_ARRETEE);
+    return;
+  }
   gog.erreurProfil = profil;
   // Lot C4b : un profil qui n'a QUE des comptes ajoutés (jamais connecté par son navigateur) : « pas connecté » n'est
   // pas une connexion expirée (sauf juste après « Se connecter », qui le dit autrement).
@@ -291,6 +375,8 @@ export function annonceConclusionGog(
 ): { texte: string; ton?: 'alerte' } | null {
   const discret = mode === 'discret';
   if (discret && o.enPartie) return null;
+  // Lot C4c-3 : arrêtée par « Annuler » : une seule phrase (ce qui est lu reste) ; jamais rien en lecture discrète.
+  if (r.annule) return discret ? null : { texte: MESSAGE_GOG_ARRETEE };
   const morceaux: string[] = [];
   let alerte = false;
   const lu = r.lus === undefined ? !r.reconnecter && !r.erreur : r.lus > 0;
@@ -322,12 +408,25 @@ export function annonceConclusionGog(
   return morceaux.length ? { texte: morceaux.join(' '), ton: alerte ? 'alerte' : undefined } : null;
 }
 
+/** Lot C4c-3 : la lecture a été arrêtée par « Annuler » avant d'avoir lu un seul compte (pur, testé). */
+export function arretSansLecture(r: ImportGog): boolean {
+  return r.annule === true && !r.lus;
+}
+
+/** Ce qu'une lecture apprend de la connexion du compte du navigateur (pur, testé) : `connexion` (vu déconnecté),
+ * `connecte` (au moins un compte lu), ou rien (échec, ou arrêt avant toute lecture). */
+export function connexionVueGog(r: ImportGog): 'connexion' | 'connecte' | null {
+  if (r.erreur || arretSansLecture(r)) return null;
+  if (r.reconnecter) return 'connexion';
+  return r.lus === undefined || r.lus > 0 ? 'connecte' : null;
+}
+
 /** Un compte ajouté a-t-il été lu (lot C4b) ? */
 function unAjouteLu(r: ImportGog): boolean {
   return (r.comptes ?? []).some((c) => !c.reconnecter && !c.partiel);
 }
 
-async function importerConnecte(mode: ModeImportGog, profil: string | null): Promise<boolean> {
+async function importerConnecte(mode: ModeImportGog, profil: string | null, gen: number, montrer: () => void): Promise<boolean> {
   // À l'ouverture : revérifié juste avant d'ouvrir la fenêtre cachée (une partie a pu commencer entre-temps).
   if (mode === 'discret' && partie.enJeu !== null) return false;
   const aLaMain = mode !== 'discret';
@@ -336,7 +435,11 @@ async function importerConnecte(mode: ModeImportGog, profil: string | null): Pro
   // connexion, on ATTEND sa fin (une première connexion doit importer) ; à la main, on le dit ; au démarrage, rien.
   if (gratuits.boutique === 'gog') {
     if (mode === 'connexion') {
-      if (!(await attendreFinRecolte(profil))) return false;
+      montrer();
+      if (!(await attendreFinRecolte(profil, gen))) {
+        if (annulations !== gen && toujoursLeMeme(profil, etat.profilOuvert?.id)) toast(MESSAGE_GOG_ARRETEE);
+        return false;
+      }
     } else {
       if (aLaMain) toast('⏳ Frogtend récupère le jeu offert de GOG : réessaie dans un moment.', 'alerte');
       return false;
@@ -348,10 +451,13 @@ async function importerConnecte(mode: ModeImportGog, profil: string | null): Pro
     await conclure({ reconnecter: true, total: 0, nouveaux: 0, nouveaux_installes: 0, galaxy: true }, mode, profil, connuAvant);
     return false;
   }
+  // Lot C4c-3 : la fenêtre d'attente (à la main et juste après la connexion), jamais en lecture discrète.
+  montrer();
+  // L'écoute des annonces du cœur (la fenêtre change de temps) est prête AVANT la lecture.
+  if (aLaMain) await ecouterFermetures();
   gog.enCours = true;
   gog.profilImport = profil;
   gratuits.lectureGog = true;
-  const attente = aLaMain ? toast(MESSAGE_GOG_ATTENTE, undefined, { jusquaFermeture: true }) : null;
   try {
     // La page de connexion façon Galaxy peut s'afficher quand la personne est là (« Se connecter » ou « 🔄 Mettre à jour
     // mes jeux GOG » — Seb 21/11 : sinon la lecture à la main abandonnait en silence), jamais en lecture discrète ni
@@ -361,11 +467,15 @@ async function importerConnecte(mode: ModeImportGog, profil: string | null): Pro
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return false;
     // Un seul état de connexion GOG (jeu offert et jeux du compte) : ce que la lecture a vu le met à jour (une lecture
     // en ÉCHEC du compte du navigateur ne dit rien de sa connexion : rien n'est noté).
-    if (!r.erreur) await noterConnexion('gog', r.reconnecter ? 'connexion' : 'connecte', profil);
-    if (!r.reconnecter && !r.erreur) gratuits.gogDeconnecte = false;
-    if (attente !== null) fermerToast(attente);
+    // Lot C4c-3 : « connecté » seulement si un compte a été lu ; un arrêt avant toute lecture ne note rien.
+    const vu = connexionVueGog(r);
+    if (vu) await noterConnexion('gog', vu, profil);
+    if (vu === 'connecte') gratuits.gogDeconnecte = false;
     await conclure(r, mode, profil, connuAvant);
-    gog.partiel = !r.reconnecter && !r.erreur && r.bibliotheque_galaxy === false;
+    // Rien n'a été lu ni rangé : rien à relire.
+    if (arretSansLecture(r)) return false;
+    // Un arrêt voulu n'est pas une « liste partielle » (la suite viendra à la prochaine mise à jour, déjà dit).
+    gog.partiel = !r.annule && !r.reconnecter && !r.erreur && r.bibliotheque_galaxy === false;
     if ((r.reconnecter || r.erreur) && !unAjouteLu(r)) {
       // Lot C4b : l'état des comptes ajoutés (connexion perdue…) se relit quand même.
       if (r.comptes?.length) await lireGog();
@@ -383,7 +493,6 @@ async function importerConnecte(mode: ModeImportGog, profil: string | null): Pro
     if (aLaMain) toast(gog.erreur, 'erreur');
     return false;
   } finally {
-    if (attente !== null) fermerToast(attente);
     gratuits.lectureGog = false;
     if (gog.profilImport === profil) {
       gog.enCours = false;
@@ -462,18 +571,26 @@ async function ecouterFermetures(): Promise<boolean> {
     }),
     // Lot C5 : GOG demande de se connecter dans la fenêtre de la connexion façon Galaxy, qui vient de s'afficher.
     listen<{ profil: string; compte?: string }>('gog-connexion-montree', (e) => {
-      if (fermeturePourMoi({ boutique: 'gog', profil: e.payload?.profil }, etat.profilOuvert?.id)) toast(messageGogFenetre(e.payload?.compte), 'alerte');
+      if (!fermeturePourMoi({ boutique: 'gog', profil: e.payload?.profil }, etat.profilOuvert?.id)) return;
+      // Lot C4c-3 : la fenêtre d'attente passe au temps de la connexion (le compte attendu nommé) ; sans elle, un message.
+      if (fenetreGog) fenetreGog.maj(TITRE_GOG_CONNEXION, messageConnexionGog({ attendu: e.payload?.compte }));
+      else toast(messageGogFenetre(e.payload?.compte), 'alerte');
+    }),
+    // Lot C4c-3 : connecté (ou fenêtre de connexion fermée) : la fenêtre d'attente revient à la lecture.
+    listen<{ profil: string }>('gog-lecture-commence', (e) => {
+      if (fermeturePourMoi({ boutique: 'gog', profil: e.payload?.profil }, etat.profilOuvert?.id)) fenetreGog?.maj(TITRE_GOG_LECTURE, MESSAGE_GOG_LECTURE);
     }),
     // Lot C4b : Google refuse la connexion dans la fenêtre (navigateur intégré) : la marche à suivre.
     listen<{ profil: string }>('gog-google-refuse', (e) => {
       if (fermeturePourMoi({ boutique: 'gog', profil: e.payload?.profil }, etat.profilOuvert?.id)) toast(MESSAGE_GOG_GOOGLE, 'alerte');
     }),
   ])
-    .then(([a, b, c]) => {
+    .then(([a, b, c, d]) => {
       arreterEcoute = () => {
         a();
         b();
         c();
+        d();
       };
       return true;
     })
@@ -518,15 +635,16 @@ export async function ajouterCompteGog(): Promise<boolean> {
   }
   const profil = etat.profilOuvert?.id ?? null;
   gog.ajoutEnCours = true;
-  const attente = toast(messageAttenteAjoutGog(comptesGogAffiches().length > 0), undefined, { jusquaFermeture: true });
+  // Lot C4c-3 : la fenêtre d'attente, d'abord au temps de la connexion ; « Annuler » y ferme la page de GOG.
+  const rendre = tenirFenetreGog('connexion', comptesGogAffiches().length > 0);
   try {
     // L'écoute des annonces du cœur (Google qui refuse la fenêtre…).
     await ecouterFermetures();
     const r = await api.gogAjouterCompte();
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return false;
-    fermerToast(attente);
+    rendre();
     if (!r.fait) {
-      toast('Fenêtre fermée : aucun compte GOG ajouté.');
+      toast(r.annule ? MESSAGE_AJOUT_GOG_ANNULE : 'Fenêtre fermée : aucun compte GOG ajouté.');
       return false;
     }
     delete gog.comptes[r.cle];
@@ -546,7 +664,7 @@ export async function ajouterCompteGog(): Promise<boolean> {
     if (toujoursLeMeme(profil, etat.profilOuvert?.id)) toast(`Impossible d’ajouter ce compte GOG : ${motifDuRefus(err)}`, 'erreur');
     return false;
   } finally {
-    fermerToast(attente);
+    rendre();
     gog.ajoutEnCours = false;
   }
 }

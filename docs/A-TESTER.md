@@ -6,7 +6,18 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
-## ⬇ Installer un jeu GOG sans Galaxy (0.231.0, lot C4c-2)
+## ⏳ Fenêtre d'attente de la lecture GOG (0.232.0, lot C4c-3)
+- [ ] 1. Mettre à jour. Page Boutiques ▸ « 🔄 Mettre à jour mes jeux GOG » : une fenêtre « ⏳ Lecture de tes jeux
+      GOG… » apparaît avec une barre qui bouge et le bouton « Annuler » déjà choisi ; elle se ferme seule à la fin,
+      puis le message habituel.
+- [ ] 2. Recommencer et appuyer sur « Annuler » pendant la lecture : le bouton dit « Arrêt… », la fenêtre se ferme
+      peu après, message « Lecture de tes jeux GOG arrêtée… » ; aucune ligne « Liste partielle » ; les jeux sont
+      toujours là ; un nouveau « Mettre à jour » marche normalement.
+- [ ] 3. « ➕ Ajouter un compte GOG », puis « Annuler » dans Frogtend AVANT de te connecter : la page de GOG se ferme,
+      message « Ajout annulé : aucun compte GOG ajouté. »
+- [ ] 4. Cliquer à côté de la fenêtre d'attente : rien ne se passe (seul Annuler arrête).
+- [ ] 5. (canapé, plus tard) Au bureau à la manette : B arrête comme Annuler.
+
 - [x] 1. Mettre à jour. Sur la carte d'un PETIT jeu GOG possédé et pas installé (Another World 20th), « ⬇ Installer » :
       la fenêtre d'accord dit la taille, la langue, le dossier et l'autorisation de Windows ; Annuler ne fait rien.
 - (28/11 : 1er essai refusé « pas signé par GOG » à tort — corrigé en 0.231.1, sujet réel « GOG  sp. z o.o ».)

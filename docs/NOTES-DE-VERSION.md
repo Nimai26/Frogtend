@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.232.0 — une fenêtre d'attente pendant la lecture d'un compte GOG
+
+- Nouveau : quand Frogtend lit tes jeux GOG (« ➕ Ajouter un compte GOG », « 🔄 Mettre à jour mes jeux GOG », ou juste
+  après t'être connecté), une fenêtre « ⏳ Lecture de tes jeux GOG… » montre que le travail avance. Tant que la page de
+  connexion de GOG est ouverte, elle dit « 🔑 Connexion à GOG ». La lecture discrète à l'ouverture d'un profil reste
+  sans fenêtre.
+- Son bouton « Annuler » (souris, clavier, Échap, ou B à la manette) ARRÊTE vraiment la lecture : les jeux déjà lus
+  restent dans ta ludothèque, les autres arriveront à la prochaine mise à jour. Pendant la connexion, Annuler ferme la
+  page de GOG et rien ne change. Un compte qu'on ajoute et dont on arrête la lecture est gardé avec ses jeux déjà lus.
+- Corrigé : le journal disait « rattrapée sous un autre profil » pour une installation GOG lancée avant la 0.231.4 ;
+  il dit maintenant « profil inconnu ».
+
 ## 0.231.4 — une installation GOG finie est toujours rattachée
 
 - Corrigé : quand un jeu GOG s'est installé mais que Frogtend ne l'a pas su (installeur qui plante en sortant, Frogtend

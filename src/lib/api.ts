@@ -902,6 +902,8 @@ export interface ImportGog extends ImportSteam {
   erreur?: string | null;
   /** Lot C4b : combien de comptes ont été lus (0 : rien n'a été lu). */
   lus?: number;
+  /** Lot C4c-3 : la personne a arrêté la lecture ; ce qui a été lu est rangé, la suite à la prochaine mise à jour. */
+  annule?: boolean;
 }
 
 /** Ce que la lecture d'un compte GOG ajouté a donné (lot C4b). */
@@ -960,6 +962,9 @@ export interface AjoutGog {
   nouveaux: number;
   nouveaux_installes: number;
   galaxy: boolean;
+  /** Lot C4c-3 : « Annuler » : pendant la connexion (`fait` faux, rien n'a changé), ou pendant la lecture (`fait` vrai :
+   * le compte est gardé avec ses jeux déjà lus). */
+  annule?: boolean;
 }
 
 /** Ce que « Oublier ce compte » GOG a fait (lot C4b). */
@@ -1506,6 +1511,8 @@ export const api = {
   gogInstallationAnnuler: (cle: string) => appeler<boolean>('gog_installation_annuler', { cle }),
   /** Lot C4b : « ➕ Ajouter un compte GOG » (fenêtre de connexion de GOG, montrée, navigation privée). */
   gogAjouterCompte: () => appeler<AjoutGog>('boutique_gog_ajouter_compte'),
+  /** Lot C4c-3 : « Annuler » de la fenêtre d'attente d'une lecture (ou d'un ajout) de compte GOG ; `false` : rien en cours. */
+  gogLectureAnnuler: () => appeler<boolean>('boutique_gog_lecture_annuler'),
   /** Lot C4b : « Oublier ce compte » GOG (ses jeux restent dans la ludothèque). */
   gogOublierCompte: (cle: string) => appeler<OubliGog>('boutique_gog_oublier_compte', { cle }),
   /** Import automatique (lot A) : relit les jeux installés de toutes les boutiques de ce PC et les range. */

@@ -25,6 +25,40 @@ const noter = vi.fn(async (_b: string, e: string) => {
 const ajouter = vi.fn(async (): Promise<AjoutGog> => ({ fait: true, cle: '7700', nom: 'Seb', numero: 2, premier: false, reconnexion: false, jeux: 197, partiel: false, nouveaux: 197, nouveaux_installes: 2, galaxy: true }));
 const oublier = vi.fn(async (_cle: string): Promise<OubliGog> => ({ profil: false, secret_oublie: true, navigateur_deconnecte: false }));
 const confirmer = vi.fn(async (..._a: unknown[]) => true);
+// Lot C4c-3 : la fenêtre d'attente (fausse) : son titre, sa phrase, « Arrêt… », fermée ou non.
+interface FenetreVue {
+  titre: string;
+  message?: string;
+  surAnnuler?: () => void;
+  ouverte: boolean;
+  arretee: boolean;
+}
+const fenetres: FenetreVue[] = [];
+const attente = vi.fn((titre: string, o: { message?: string; surAnnuler?: () => void } = {}) => {
+  const f: FenetreVue = { titre, message: o.message, surAnnuler: o.surAnnuler, ouverte: true, arretee: false };
+  fenetres.push(f);
+  return {
+    maj: (t?: string, m?: string) => {
+      if (t !== undefined) f.titre = t;
+      if (m !== undefined) f.message = m;
+    },
+    arret: () => void (f.arretee = true),
+    fermer: () => void (f.ouverte = false),
+    enArret: () => f.arretee,
+  };
+});
+const annulerLecture = vi.fn(async () => true);
+/** Laisse passer les promesses en cours (l'écoute des annonces du cœur est attendue avant la lecture). */
+const laisser = () => new Promise((ok) => setTimeout(ok, 0));
+// Les annonces du cœur, écoutées par Frogtend (lot C4c-3 : la fenêtre change de temps).
+const ecoutes = new Map<string, (e: { payload: unknown }) => void>();
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (nom: string, f: (e: { payload: unknown }) => void) => {
+    ecoutes.set(nom, f);
+    return () => ecoutes.delete(nom);
+  },
+}));
 vi.mock('$lib/api', () => ({
   api: {
     gogEtat: async () => etatGog,
@@ -35,9 +69,15 @@ vi.mock('$lib/api', () => ({
     },
     gogAjouterCompte: () => ajouter(),
     gogOublierCompte: (cle: string) => oublier(cle),
+    gogLectureAnnuler: () => annulerLecture(),
   },
 }));
-vi.mock('$lib/dialogues/fenetres.svelte', () => ({ toast: (...a: unknown[]) => toast(...a), fermerToast: (id: number) => fermerToast(id), confirmer: (...a: unknown[]) => confirmer(...a) }));
+vi.mock('$lib/dialogues/fenetres.svelte', () => ({
+  toast: (...a: unknown[]) => toast(...a),
+  fermerToast: (id: number) => fermerToast(id),
+  confirmer: (...a: unknown[]) => confirmer(...a),
+  attente: (t: string, o?: { message?: string; surAnnuler?: () => void }) => attente(t, o),
+}));
 vi.mock('$lib/dialogues/messages', () => ({ motifDuRefus: () => 'GOG ne répond pas' }));
 vi.mock('$lib/etat.svelte', () => ({ etat: etatFaux }));
 vi.mock('$lib/ludotheque/jeu.svelte', () => ({ partie: partieFausse }));
@@ -48,7 +88,14 @@ const {
   ajouterCompteGog,
   annonceConclusionGog,
   comptesGogAffiches,
-  messageAttenteAjoutGog,
+  messageConnexionGog,
+  arretSansLecture,
+  connexionVueGog,
+  MESSAGE_AJOUT_GOG_ANNULE,
+  MESSAGE_GOG_ARRETEE,
+  MESSAGE_GOG_LECTURE,
+  TITRE_GOG_CONNEXION,
+  TITRE_GOG_LECTURE,
   messageGogComptesExpires,
   confirmationOubliGog,
   ligneCompteGog,
@@ -66,7 +113,6 @@ const {
   gogAuDemarrage,
   gogOccupe,
   importGogEnCours,
-  MESSAGE_GOG_ATTENTE,
   MESSAGE_GOG_EXPIRE,
   listeGogPartielle,
   messageGogPasConnecte,
@@ -148,7 +194,8 @@ describe('lecture des jeux du compte GOG', () => {
     } catch {
       // Rien.
     }
-    for (const f of [importer, toast, fermerToast, rafraichir, noter]) f.mockClear();
+    for (const f of [importer, toast, fermerToast, rafraichir, noter, attente, annulerLecture]) f.mockClear();
+    fenetres.length = 0;
   });
 
   it('à l’ouverture : discret sans nouveauté, la grille relue, Taodbox prévenu', async () => {
@@ -214,12 +261,14 @@ describe('lecture des jeux du compte GOG', () => {
     gog.etat = etatGog;
     importer.mockResolvedValueOnce(expire);
     expect(await mettreAJourGog('connexion')).toBe(false);
-    expect(toast.mock.calls[0][0]).toBe(MESSAGE_GOG_ATTENTE);
+    // Lot C4c-3 : la fenêtre d'attente (temps de la lecture), fermée à la fin ; plus de message d'attente.
+    expect(fenetres).toMatchObject([{ titre: TITRE_GOG_LECTURE, message: MESSAGE_GOG_LECTURE, ouverte: false }]);
+    expect(toast).toHaveBeenCalledTimes(1);
     expect(toast).toHaveBeenLastCalledWith(messageGogPasConnecte(false), 'alerte');
     expect(connexionGogExpiree()).toBe(false);
     toast.mockClear();
     expect(await mettreAJourGog('connexion')).toBe(true);
-    expect(String(toast.mock.calls[1][0])).toMatch(/^✅ Connecté à GOG\./);
+    expect(String(toast.mock.calls[0][0])).toMatch(/^✅ Connecté à GOG\./);
     expect(etatFaux.profil.gratuits.connectes.gog).toBe(true);
   });
 
@@ -301,8 +350,9 @@ describe('lecture des jeux du compte GOG', () => {
       return { ...expire, nouveaux: 5 };
     });
     await mettreAJourGog('main');
-    expect(toast).toHaveBeenCalledTimes(1);
-    expect(fermerToast).toHaveBeenCalledWith(7);
+    expect(toast).not.toHaveBeenCalled();
+    // La fenêtre d'attente se ferme quand même.
+    expect(fenetres).toMatchObject([{ ouverte: false }]);
     expect(noter).not.toHaveBeenCalled();
     expect(gog.erreur).toBeNull();
     expect(rafraichir).not.toHaveBeenCalled();
@@ -330,12 +380,145 @@ describe('lecture des jeux du compte GOG', () => {
     expect(listeGogPartielle()).toBe(false);
   });
 
-  it('à la main : un message d’attente qui reste, refermé, puis « Rien de nouveau »', async () => {
-    await mettreAJourGog('main');
-    expect(toast.mock.calls[0][2]).toEqual({ jusquaFermeture: true });
-    expect(fermerToast).toHaveBeenCalledWith(7);
-    expect(String(toast.mock.calls[1][0])).toContain('Rien de nouveau');
+  it('à la main : une fenêtre d’attente qui reste, refermée, puis « Rien de nouveau » ; jamais en discret', async () => {
+    let finir: (r: ImportGog) => void = () => {};
+    importer.mockImplementationOnce(() => new Promise<ImportGog>((r) => (finir = r)));
+    const p = mettreAJourGog('main');
+    await laisser();
+    expect(fenetres).toMatchObject([{ titre: TITRE_GOG_LECTURE, ouverte: true }]);
+    finir(rien);
+    await p;
+    expect(fenetres[0].ouverte).toBe(false);
+    expect(String(toast.mock.calls[0][0])).toContain('Rien de nouveau');
     expect(gog.enCours).toBe(false);
+    await mettreAJourGog('discret');
+    expect(attente).toHaveBeenCalledTimes(1);
+  });
+
+  // Lot C4c-3 : « Annuler » de la fenêtre d'attente.
+  it('« Annuler » pendant la lecture : arrêt demandé au cœur, « Arrêt… », la fenêtre attend la fin ; message d’arrêt, ludothèque relue', async () => {
+    let finir: (r: ImportGog) => void = () => {};
+    importer.mockImplementationOnce(() => new Promise<ImportGog>((r) => (finir = r)));
+    const avant = gog.imports;
+    const p = mettreAJourGog('main');
+    await laisser();
+    fenetres[0].surAnnuler?.();
+    expect(annulerLecture).toHaveBeenCalledTimes(1);
+    expect(fenetres[0]).toMatchObject({ ouverte: true, arretee: true });
+    finir({ ...rien, annule: true, lus: 1, nouveaux: 4 });
+    expect(await p).toBe(true);
+    expect(fenetres[0].ouverte).toBe(false);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenLastCalledWith(MESSAGE_GOG_ARRETEE, undefined);
+    // Ce qui est lu est rangé : la ludothèque et Taodbox sont relus.
+    expect(rafraichir).toHaveBeenCalledTimes(1);
+    expect(gog.imports).toBe(avant + 1);
+  });
+
+  it('« Annuler » avant toute lecture : rien n’est noté (ni « connecté », ni expiration ou erreur effacées) ; seul l’arrêt est dit', async () => {
+    gog.expire = true;
+    gog.erreurProfil = 'seb';
+    gog.erreur = 'ancienne erreur';
+    gratuitsFaux.gogDeconnecte = true;
+    const avant = gog.imports;
+    importer.mockResolvedValueOnce({ ...rien, annule: true, lus: 0 });
+    expect(await mettreAJourGog('main')).toBe(false);
+    expect(noter).not.toHaveBeenCalled();
+    expect(gog.expire).toBe(true);
+    expect(gog.erreur).toBe('ancienne erreur');
+    expect(gratuitsFaux.gogDeconnecte).toBe(true);
+    expect(toast.mock.calls.map((c) => c[0])).toEqual([MESSAGE_GOG_ARRETEE]);
+    expect(rafraichir).not.toHaveBeenCalled();
+    expect(gog.imports).toBe(avant);
+    gratuitsFaux.gogDeconnecte = false;
+  });
+
+  it('un arrêt voulu n’est jamais une « liste partielle »', async () => {
+    importer.mockResolvedValueOnce({ ...rien, annule: true, lus: 1, bibliotheque_galaxy: false });
+    await mettreAJourGog('main');
+    expect(listeGogPartielle()).toBe(false);
+    expect(noter).toHaveBeenCalledWith('gog', 'connecte');
+    // Une coupure (pas un arrêt) reste « partielle ».
+    importer.mockResolvedValueOnce({ ...rien, lus: 1, bibliotheque_galaxy: false });
+    await mettreAJourGog('main');
+    expect(listeGogPartielle()).toBe(true);
+  });
+
+  it('une lecture neuve après « Annuler » ne rejoint pas une fenêtre restée en « Arrêt… » : une fenêtre neuve', async () => {
+    let finir: (r: ImportGog) => void = () => {};
+    importer.mockImplementationOnce(() => new Promise<ImportGog>((r) => (finir = r)));
+    const premiere = mettreAJourGog('main');
+    await laisser();
+    fenetres[0].surAnnuler?.();
+    expect(fenetres[0].arretee).toBe(true);
+    // Une nouvelle demande pendant que la première s'arrête.
+    const neuve = mettreAJourGog('connexion');
+    await laisser();
+    expect(fenetres).toHaveLength(2);
+    expect(fenetres[0].ouverte).toBe(false);
+    expect(fenetres[1]).toMatchObject({ titre: TITRE_GOG_LECTURE, ouverte: true, arretee: false });
+    finir({ ...rien, annule: true, lus: 1 });
+    await premiere;
+    // La neuve tient encore sa fenêtre, puis la ferme à sa fin.
+    expect(fenetres[1].ouverte).toBe(true);
+    expect(await neuve).toBe(true);
+    expect(fenetres[1].ouverte).toBe(false);
+  });
+
+  it('« Annuler » arrivé après la fin (le cœur n’arrêtait rien) : le message habituel', async () => {
+    annulerLecture.mockResolvedValueOnce(false);
+    let finir: (r: ImportGog) => void = () => {};
+    importer.mockImplementationOnce(() => new Promise<ImportGog>((r) => (finir = r)));
+    const p = mettreAJourGog('main');
+    await laisser();
+    fenetres[0].surAnnuler?.();
+    finir(rien);
+    await p;
+    expect(String(toast.mock.calls[0][0])).toContain('Rien de nouveau');
+  });
+
+  it('« Annuler » VIDE la file : une lecture qui attendait son tour ne repart pas seule ; la fenêtre se montre pendant l’attente', async () => {
+    let finir: (r: ImportGog) => void = () => {};
+    importer.mockImplementationOnce(() => new Promise<ImportGog>((r) => (finir = r)));
+    const discrete = mettreAJourGog('discret');
+    await laisser();
+    expect(attente).not.toHaveBeenCalled();
+    // Retour de la fenêtre de connexion pendant la lecture discrète : la fenêtre d'attente s'ouvre tout de suite.
+    const apres = mettreAJourGog('connexion');
+    await laisser();
+    expect(fenetres).toMatchObject([{ titre: TITRE_GOG_LECTURE, ouverte: true }]);
+    fenetres[0].surAnnuler?.();
+    expect(annulerLecture).toHaveBeenCalledTimes(1);
+    finir({ ...rien, annule: true, lus: 0 });
+    await discrete;
+    expect(await apres).toBe(false);
+    expect(importer).toHaveBeenCalledTimes(1);
+    expect(fenetres[0].ouverte).toBe(false);
+    // La discrète arrêtée ne dit rien ; celle qui attendait dit l'arrêt, une fois.
+    expect(toast.mock.calls.map((c) => c[0])).toEqual([MESSAGE_GOG_ARRETEE]);
+    // Une nouvelle demande ensuite repart normalement.
+    expect(await mettreAJourGog('main')).toBe(true);
+    expect(importer).toHaveBeenCalledTimes(2);
+  });
+
+  it('la fenêtre passe au temps de la connexion quand la page de GOG s’affiche (compte attendu nommé), puis revient à la lecture', async () => {
+    await gogAuDemarrage('seb');
+    await new Promise((ok) => setTimeout(ok, 0));
+    let finir: (r: ImportGog) => void = () => {};
+    importer.mockImplementationOnce(() => new Promise<ImportGog>((r) => (finir = r)));
+    const p = mettreAJourGog('main');
+    await laisser();
+    const f = fenetres.at(-1)!;
+    ecoutes.get('gog-connexion-montree')?.({ payload: { profil: 'seb', compte: 'Seb' } });
+    expect(f).toMatchObject({ titre: TITRE_GOG_CONNEXION, message: messageConnexionGog({ attendu: 'Seb' }) });
+    // Un autre profil : rien ne change.
+    ecoutes.get('gog-lecture-commence')?.({ payload: { profil: 'lea' } });
+    expect(f.titre).toBe(TITRE_GOG_CONNEXION);
+    ecoutes.get('gog-lecture-commence')?.({ payload: { profil: 'seb' } });
+    expect(f).toMatchObject({ titre: TITRE_GOG_LECTURE, message: MESSAGE_GOG_LECTURE });
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('Connecte-toi'), 'alerte');
+    finir(rien);
+    await p;
   });
 });
 
@@ -406,7 +589,8 @@ describe('plusieurs comptes GOG (lecture, ajout, oubli)', () => {
     } catch {
       // Rien.
     }
-    for (const f of [importer, toast, fermerToast, rafraichir, noter, ajouter, oublier, confirmer]) f.mockClear();
+    for (const f of [importer, toast, fermerToast, rafraichir, noter, ajouter, oublier, confirmer, attente, annulerLecture]) f.mockClear();
+    fenetres.length = 0;
   });
 
   it('une seule annonce pour le total ; la connexion perdue d’un compte ajouté est dite avec son nom', async () => {
@@ -451,7 +635,8 @@ describe('plusieurs comptes GOG (lecture, ajout, oubli)', () => {
   it('« ➕ Ajouter un compte GOG » : attente, message nommé, ludothèque et Taodbox relus ; fenêtre fermée : rien', async () => {
     const avant = gog.imports;
     expect(await ajouterCompteGog()).toBe(true);
-    expect(toast.mock.calls[0][2]).toEqual({ jusquaFermeture: true });
+    // Lot C4c-3 : la fenêtre d'attente, au temps de la connexion ; fermée à la fin.
+    expect(fenetres.at(-1)).toMatchObject({ titre: TITRE_GOG_CONNEXION, ouverte: false });
     expect(toast.mock.calls.some((c) => String(c[0]).startsWith('✅ Compte GOG « Seb » ajouté.'))).toBe(true);
     expect(gog.imports).toBe(avant + 1);
     expect(rafraichir).toHaveBeenCalledTimes(1);
@@ -459,6 +644,30 @@ describe('plusieurs comptes GOG (lecture, ajout, oubli)', () => {
     ajouter.mockResolvedValueOnce({ fait: false, cle: '', nom: '', numero: 0, premier: true, reconnexion: false, jeux: 0, partiel: false, nouveaux: 0, nouveaux_installes: 0, galaxy: true });
     expect(await ajouterCompteGog()).toBe(false);
     expect(String(toast.mock.calls.at(-1)?.[0])).toBe('Fenêtre fermée : aucun compte GOG ajouté.');
+  });
+  it('lot C4c-3 : « Annuler » pendant la connexion : « Ajout annulé », rien n’est relu ; pendant la lecture : le compte est GARDÉ', async () => {
+    const vide: AjoutGog = { fait: false, cle: '', nom: '', numero: 0, premier: true, reconnexion: false, jeux: 0, partiel: false, nouveaux: 0, nouveaux_installes: 0, galaxy: true, annule: true };
+    let finir: (r: AjoutGog) => void = () => {};
+    ajouter.mockImplementationOnce(() => new Promise<AjoutGog>((r) => (finir = r)));
+    const p = ajouterCompteGog();
+    await new Promise((ok) => setTimeout(ok, 0));
+    const f = fenetres.at(-1)!;
+    expect(f).toMatchObject({ titre: TITRE_GOG_CONNEXION, ouverte: true });
+    f.surAnnuler?.();
+    expect(annulerLecture).toHaveBeenCalledTimes(1);
+    expect(f.arretee).toBe(true);
+    finir(vide);
+    expect(await p).toBe(false);
+    expect(f.ouverte).toBe(false);
+    expect(String(toast.mock.calls.at(-1)?.[0])).toBe(MESSAGE_AJOUT_GOG_ANNULE);
+    expect(rafraichir).not.toHaveBeenCalled();
+    // Pendant la lecture : compte gardé, ludothèque et Taodbox relus.
+    const avant = gog.imports;
+    ajouter.mockResolvedValueOnce({ fait: true, cle: '7700', nom: 'Seb', numero: 2, premier: false, reconnexion: false, jeux: 12, partiel: false, nouveaux: 12, nouveaux_installes: 0, galaxy: true, annule: true });
+    expect(await ajouterCompteGog()).toBe(true);
+    expect(toast).toHaveBeenLastCalledWith('Compte GOG « Seb » ajouté, mais la lecture de ses jeux a été arrêtée : clique « 🔄 Mettre à jour mes jeux GOG » pour la finir.', 'alerte');
+    expect(gog.imports).toBe(avant + 1);
+    expect(rafraichir).toHaveBeenCalledTimes(1);
   });
   it('un ajout refusé (compte déjà là) : le motif est dit ; jamais deux opérations à la fois', async () => {
     ajouter.mockRejectedValueOnce(new Error('Ce compte GOG est déjà dans Frogtend.'));
@@ -538,6 +747,24 @@ describe('le message unique d’une lecture GOG (revue du lot C4b)', () => {
     );
     expect(m?.ton).toBe('alerte');
   });
+  it('lot C4c-3 : ce qu’une lecture apprend de la connexion ; un arrêt sans lecture n’apprend rien', () => {
+    expect(arretSansLecture({ ...rien, annule: true, lus: 0 })).toBe(true);
+    expect(arretSansLecture({ ...rien, annule: true })).toBe(true);
+    expect(arretSansLecture({ ...rien, annule: true, lus: 1 })).toBe(false);
+    expect(arretSansLecture({ ...rien, lus: 0 })).toBe(false);
+    expect(connexionVueGog({ ...rien, annule: true, lus: 0 })).toBeNull();
+    expect(connexionVueGog({ ...rien, annule: true, lus: 1 })).toBe('connecte');
+    expect(connexionVueGog(rien)).toBe('connecte');
+    expect(connexionVueGog({ ...rien, lus: 0 })).toBeNull();
+    expect(connexionVueGog(expire)).toBe('connexion');
+    expect(connexionVueGog({ ...rien, erreur: 'x', lus: 1 })).toBeNull();
+  });
+  it('lot C4c-3 : lecture arrêtée par « Annuler » : une seule phrase ; rien en discret ; une coupure (partiel) n’est pas un arrêt', () => {
+    expect(annonceConclusionGog({ ...rien, annule: true, nouveaux: 3, lus: 1, comptes: [seb] }, 'main', true, o())).toEqual({ texte: MESSAGE_GOG_ARRETEE });
+    expect(annonceConclusionGog({ ...rien, annule: true, lus: 0 }, 'connexion', true, o())).toEqual({ texte: MESSAGE_GOG_ARRETEE });
+    expect(annonceConclusionGog({ ...rien, annule: true, lus: 1 }, 'discret', true, o())).toBeNull();
+    expect(annonceConclusionGog({ ...rien, bibliotheque_galaxy: false, lus: 1 }, 'main', true, o())?.texte).not.toBe(MESSAGE_GOG_ARRETEE);
+  });
   it('à l’ouverture : jamais pendant une partie, les connexions perdues une fois par jour, jamais l’erreur', () => {
     expect(annonceConclusionGog({ ...rien, nouveaux: 2, lus: 1, comptes: [seb] }, 'discret', true, o(true))).toBeNull();
     expect(annonceConclusionGog({ ...rien, lus: 1, comptes: [seb] }, 'discret', true, o(false, false))).toBeNull();
@@ -545,8 +772,13 @@ describe('le message unique d’une lecture GOG (revue du lot C4b)', () => {
   });
   it('les messages purs : pluriel, Taodbox, premier compte', () => {
     expect(messageGogComptesExpires(['A', 'B'], '/taodbox')).toBe('🔑 La connexion de tes comptes GOG « A », « B » a expiré : au bureau, dans 🛒 Boutiques, reconnecte-les (« ➕ Ajouter un compte GOG »).');
-    expect(messageAttenteAjoutGog(false)).toContain('Connecte-toi à ton compte GOG dans');
-    expect(messageAttenteAjoutGog(true)).toContain('ton autre compte GOG');
+    expect(messageConnexionGog()).toBe('Connecte-toi à ton compte GOG dans la fenêtre de GOG. Frogtend ne voit jamais ton mot de passe.');
+    expect(messageConnexionGog({ autre: true })).toBe('Connecte-toi à ton autre compte GOG dans la fenêtre de GOG. Frogtend ne voit jamais ton mot de passe.');
+    expect(messageConnexionGog({ attendu: ' Seb ' })).toBe('Connecte-toi à ton compte GOG « Seb » dans la fenêtre de GOG. Frogtend ne voit jamais ton mot de passe.');
+    expect(messageConnexionGog({ attendu: 42 })).not.toContain('42');
+    expect(messageAjoutGog({ fait: true, cle: '1', nom: '', numero: 4, premier: false, reconnexion: true, jeux: 0, partiel: false, nouveaux: 0, nouveaux_installes: 0, galaxy: true, annule: true }).texte).toBe(
+      'Compte GOG « Compte GOG 4 » reconnecté, mais la lecture de ses jeux a été arrêtée : clique « 🔄 Mettre à jour mes jeux GOG » pour la finir.',
+    );
     expect(nomCompteGog({ nom: '', numero: 3 }, 0)).toBe('Compte GOG 3');
     expect(messageAjoutGog({ fait: true, cle: '1', nom: '', numero: 4, premier: false, reconnexion: false, jeux: 0, partiel: false, nouveaux: 0, nouveaux_installes: 0, galaxy: true }).texte).toContain('« Compte GOG 4 »');
   });
