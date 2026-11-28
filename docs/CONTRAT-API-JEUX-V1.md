@@ -861,6 +861,18 @@ avant `obtenir` ; `en_cours` relu au rythme du `Retry-After` ; sha256 vérifié 
 **À vérifier par Firehouse avec la clé** : forme d'un refus de clé, limites réelles du Premium, `sizeInBytes` réel,
 `game_id` de Cyberpunk, mods Nexus de RED4ext et ArchiveXL, date de sortie de la 2.50.
 
+**Complément « N4 » (28/11, Firehouse 4.11.0, en service, additif, X-Api-Jeux-Version inchangé)** — route
+`POST /nexus/{jeu}/compatibilite` (et `/renseigne`). Règle 3 bis : le fichier Nexus ne cite pas la version du jeu mais
+l'AUTEUR y donne un lien vers ses notes de version GitHub (`…/releases/tag/<balise>` ou `…/releases`) → Firehouse les
+lit (API GitHub publique, cache 24 h, jamais un lien deviné) ; une note jusqu'à celle du fichier (balise du lien,
+sinon date de dépôt + 1 jour) cite cette version et aucune ne cite plus récent → `compatible: true`, certitude
+« haute » (fichier déposé après la sortie) ou « moyenne » ; aussi tentée pour relever une certitude « basse ».
+Nouvelle valeur `sources[].type = "github_release"` (url = la note, extrait = « <balise> : <ligne citée> », lu_le).
+Règle 7 complétée : une fondation (CET, RED4ext, ArchiveXL, TweakXL, Codeware) déposée après la sortie, sans mention,
+reste `null` (une date seule ne prouve jamais true). Exemple réel : RED4ext 2380 / fichier 176919 sur 2.50 → true,
+« haute », note v1.31.1. Côté Frogtend : route pas encore consommée (M2/M3) ; `sources[].type` sera lu en chaîne
+OUVERTE, « github_release » affiché « note de version de l'auteur », un type inconnu affiché sans planter.
+
 ### 1.50 (22/11, Firehouse 3.306.0, en service depuis 16:56) — repères en texte libre dans les chemins de parties
 Reçu par message de la session Firehouse (22/11, après le cas Age of Empires IV de Seb) ; détail : son BRIEF § journal « 1.50 ».
 1. Ramenés aux jetons fermés : « (UserID) », « [user id] », « <user-id> », « [User] », « (uid) », « (ProfileID) »… →
