@@ -1121,6 +1121,12 @@ gardées : langue dite « contient le français » quand l'installeur est « en 
 avant le 1er installeur (annulation possible jusque-là) ; débit estimé = celui de Firehouse. Restes notés : Alt+F4 sans
 avertissement (rattrapage au prochain Installer) ; « Réessayer les DLC » / « Effacer les installeurs gardés » pas faits ;
 focus d'office sur la 1re case (le jeu) dans l'accord ; profil changé pendant l'installation = parties non reposées.
+**Essai réel du 28/11 (Another World 20th, 0.231.1 → 0.231.4)** : étapes 1 à 4 validées par Seb, ▶ Jouer lance le jeu
+sans Galaxy. Relevés : sujet du certificat « GOG  sp. z o.o » (comparaison normalisée) ; installeurs `asInvoker`
+(Inno 5.6.2) qui s'élèvent seuls → toujours « runas » ; plantage 0xC000041D APRÈS « Installation process succeeded »
+(prévient GOG Galaxy en sortant) → journal d'Inno + vérification font foi ; installation finie sans « ⬇ Installer »
+possible → rattrapage à la relecture du PC (relu par l'expert installation). Reste : libellé du journal « rattrapée
+sous un autre profil » quand la note est d'avant la 0.231.4 (dire « profil inconnu ») ; étapes 5 à 7 plus tard.
 
 **Ordre en cours (Seb, 22/11)** : lot **S** (S1 livré en 0.220.0-0.220.1 ; puis S2 à S7) → lot **R** (recompilations,
 ci-dessous) → **C4c** (installer et lancer les jeux GOG sans Galaxy, fenêtre d'attente GOG).
