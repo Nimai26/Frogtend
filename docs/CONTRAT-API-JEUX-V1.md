@@ -732,6 +732,34 @@ recette ; Firehouse 3.356.0 en tests) :
   Installeur inchangé (même sha256). ⚠ La RÉVISION de la recette, elle, CHANGE (49732c440889a64d) parce que le texte d'une précaution entre dans son empreinte : **côté Frogtend, une réinstallation se décide sur le sha256 / la version de l'installeur et la commande de lancement, JAMAIS sur la seule révision** (un changement de texte n'impose rien).
   **3.364.2 (26/11)** : `revision` = empreinte de ce qui demande une ACTION (actions SANS precautions, a_confirmer, a_la_main, + adresses) ; NOUVEAU `revision_textes` = empreinte de TOUT (textes et infos compris). minecraft-hikari : revision cecd118f39e7033d, revision_textes 5ae60ee130b4c70f. GET /serveurs sert toujours recette.revision (l'action seule).
 
+**Complément du 29/11 (réponses de Firehouse au besoin 63, relevées dans son code)** :
+- **Formes réelles** : clé du type d'action = **`action`** (pas `type`). `poser_fichiers` et `lanceur` sont RÉSERVÉS,
+  jamais produits, sans champs : Frogtend les REFUSE comme inconnus. `/client` → {ok, cle, revision, revision_textes,
+  actions[], infos{}, adresses, motif?}, identique pour tous les grades. `executer_installeur` : url, version, sha256,
+  taille, arguments_silencieux, admin, signature (null), detecter_installe, a_confirmer [+ dossier, argument_dossier,
+  desinstalleur, arguments_desinstallation, precautions[] si l'installeur les accepte]. `lancer` : {programme,
+  arguments[], dossier} ou {boutique, steam_appid, adresse, a_la_main}. `installer_jeu` : {jeu, boutiques{steam}}.
+- **`statut`, liste FERMÉE** : `en_ligne`, `demarre` (conteneur lancé, le jeu ne répond pas encore), `arrete`,
+  `injoignable` (alors depuis, version, motd, joueurs.nombre = null).
+- **Grades** : joueurs.noms = admin seul ; demande.demandeur = avancé et admin ; valider = avancé/admin ; piloter =
+  admin ; demander = tous, seulement si statut == "arrete". Exemple ADMIN réel : palworld, statut arrete, depuis
+  "2026-11-28T04:00:02", joueurs {nombre null, max null, noms null}, demande {id 4, cree_le, mienne false, demandeur},
+  droits tous vrais, recette {revision, url "/api/jeux/v1/serveurs/palworld/client"}.
+- **Demandes** : `demande` n'est servie QUE pour une demande en attente (sa disparition = traitée). POST demander →
+  {ok, demarre: true, motif} (avancé/admin : démarrage immédiat) | {ok, demarre: false, demande: id, motif} |
+  {ok, demarre: false, deja: true, demande: id, motif}. valider → {ok, etat: "demarree"} ; refuser → {ok, etat:
+  "refusee"} ; annuler → {ok: true} ; demarrer/arreter/redemarrer → {ok: true, geste} (admin). 400 avec motif dit
+  (« le serveur tourne déjà », « cette demande n'est plus en attente (déjà traitée) »…).
+- **`mot_de_passe`** = le mot de passe EN CLAIR ("" s'il n'y en a pas), servi à TOUS les grades (décision de Seb du
+  20/11) ; seul Palworld en a un ; jamais celui d'administration. Frogtend : jamais écrit sur disque ni au journal.
+- **Adresse** : le nom EXTÉRIEUR marche aussi depuis la maison (DNS de la maison → 10.20.0.10, vérifié depuis Shyrka) :
+  Frogtend donne TOUJOURS `adresses.exterieur` ; aucun réglage maison/extérieur. Palworld 8211 = UDP.
+- **Dates (aujourd'hui)** : `depuis` = UTC sans « Z », `cree_le` = heure de Paris sans fuseau ; corrigé en 4.16.0.
+- **Relevé conseillé** : liste en cache 20 s côté Firehouse ; 60 s écran ouvert, 20 s pendant un démarrage, plafond 5 min.
+- **Annoncé en 4.16.0 (ajouts compatibles)** : `GET /serveurs/{cle}/image?largeur=` avec ETag (le champ `image` y
+  pointera) ; ETag/304 sur `GET /serveurs` ; `depuis` en UTC avec « Z », `cree_le` avec « +01:00 » ; motif facultatif
+  dans le corps de `refuser`, servi au demandeur.
+
 **Palworld** : [installer_jeu (Steam 1623730), lancer (dans le jeu : « Rejoindre une partie multijoueur », saisir
 l'adresse)].
 

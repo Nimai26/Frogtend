@@ -1087,6 +1087,22 @@ leçon : jamais de `start`, ShellExecute ni explorer dans un test.
 **✅ Seb (29/11) — accord du DÉPLACEMENT d'une installation Hikari existante** : c'est la PERSONNE QUI UTILISE CE PC
 qui décide (règle « accord de l'utilisateur »), pas Seb en plus (le contrat 1.56 écrivait « son accord ET celui de
 Seb » : tranché par Seb, à signaler à Firehouse).
+**✅ Seb (29/11) — DOSSIER de Minecraft Hikari** : un EMPLACEMENT DES JEUX PC « Windows » (choisi par la place libre,
+comme GOG), sous `serveurs\minecraft-hikari` ; le chemin choisi est NOTÉ (avec version et sha256 installés), jamais
+redeviné. Pas de nouveau réglage.
+**Découpage du lot Serveurs (avis des experts contrat, installation, interface, 29/11 ; présenté à Seb)** : SV1 Voir
+(onglet « 🕹 Serveurs » après Catalogue Firehouse + entrée « 🕹 Serveurs » dans la rangée des consoles de Taodbox ;
+cartes : statut en mots simples, joueurs, caractéristiques repliées, mot de passe masqué/afficher/copier ; relevé 60 s
+écran visible, 20 s pendant un démarrage, plafond 5 min ; cache PAR PROFIL sans noms ni demandeur ni mot de passe ;
+hors ligne : dernier état vu, boutons désactivés) → SV2 Demander/valider/refuser/annuler (bureau + manette) → SV3
+Piloter (admin, confirmation) → SV4 Palworld (Steam installer/lancer, adresse en grand + copier) → SV5 Hikari existant
+détecté (HKCU {6F1B…}_is1) et lancé en place (repli si_risque ; essai sur l'installation d'essai de Venkman, lecture
+seule) → SV6 Minecraft neuf (téléchargement vérifié sha256+taille, Inno NON ÉLEVÉ pour admin:false — l'exécuteur GOG
+élève toujours, à doubler —, arguments en liste blanche, /DIR et /LOG posés par Frogtend, preuve journal + exe +
+InstallLocation, session sans jeu suivie depuis prismlauncher) → SV7 Déplacement (abri vérifié de a_garder,
+accounts.json = secret, désinstallation prouvée par l'état, réinstallation, restauration, retour arrière vers l'ancien
+dossier si échec, abri jamais effacé seul). Pas de « Déplacer » au canapé (pare-feu à la souris). Réponses de Firehouse
+au besoin 63 : CONTRAT § 1.56 (complément du 29/11).
 
 **✅ Priorité (Seb, 26/11)** : l'essai des MUSIQUES de Mario Kart 8 Deluxe (contrat 1.55 de Firehouse : amorces + BGM.bars fabriqué par Firehouse, posé à romfs/Audio/Static/BGM.bars dans UN dossier de mod commun « !Firehouse - musiques » (le premier dossier dans l'ordre des noms gagne chez Ryubing et Eden : code ouvert relu le 26/11) ; 1er mod DK Summit gamebanana-ee3c0683c3f6 ; version servie 3.0.1 = 1179648) passe AVANT la suite de C4c-2 ; le relevé GOG en lecture seule (Another World, accord de Seb) se finit d'abord. Texte complet du 1.55 reçu et recopié (CONTRAT § 1.55). **✅ Décisions de Seb (26/11)** : les 41 Mo du BGM.bars sont ANNONCÉS dans la fenêtre d'accord (une refabrication due à une nouvelle version servie suit le réglage « mettre à jour les mods tout seul ») ; si la version utilisée n'est pas EXACTEMENT celle du fichier (X-Version-Jeu), PAS de musique de mod, la fiche dit pourquoi. Avis de l'expert lancement (26/11) : refabriquer au lancement (HEAD 5 s, X-Sha256), précharger à l'allumage dans un cache ; hors ligne, garder si l'ensemble n'a pas changé, sinon retirer ; refuser un BGM.bars venu du dossier d'un mod ; accepter une archive vide quand amorces n'est pas vide ; profils et mods réservés jamais mêlés ; abri des parties quand le BGM change.
 **1.55 codé le 26/11 (0.229.0)** : amorces lues ; dossier commun « !Firehouse - musiques » (Ryubing par profil,
