@@ -466,6 +466,8 @@ impl Noyau {
         }
         let _ = std::fs::remove_file(dossier.join("derniere-sauvegarde.json"));
         let _ = std::fs::remove_file(dossier.join("sauvegarde-reprise.json"));
+        // Contrat 1.56 : la dernière liste des serveurs de jeux (ce qu'un grade voit dépend du jeton).
+        let _ = std::fs::remove_file(crate::serveurs::fichier_cache(dossier));
         self.journaliser(&format!("profil {id} : jeton d'un autre compte Firehouse, ce qui avait été reçu est oublié"));
         Ok(())
     }

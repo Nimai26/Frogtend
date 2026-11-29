@@ -1984,6 +1984,14 @@ async fn contexte_mods_switch(app: &AppHandle, noyau: &Noyau, id: i64) -> Result
     Ok(Some(ContexteMods { base, stock: crate::mods_switch::dossier_stock(&frogtend, base), utilisee }))
 }
 
+/// Les serveurs de jeux de la maison vus par le profil ouvert (contrat 1.56, lot Serveurs SV1 « Voir ») : en ligne, la
+/// liste servie ; hors ligne, la dernière liste de CE profil (sans noms, demandeur ni mot de passe).
+#[tauri::command]
+pub async fn serveurs_lister(noyau: State<'_, Noyau>) -> Resultat<crate::serveurs::Lecture> {
+    profil_ouvert(&noyau).await?;
+    noyau.serveurs().await
+}
+
 /// Les mods Switch d'un jeu (à l'ouverture du panneau) : ce que Firehouse sert (ou la dernière liste lue, hors ligne)
 /// et ce qui est rangé sur ce PC, avec pour chacun son état, sa compatibilité avec la mise à jour choisie et son
 /// interrupteur.

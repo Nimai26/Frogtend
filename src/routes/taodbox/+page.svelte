@@ -17,6 +17,8 @@
   import type { JeuResume } from '$lib/api';
   import IconesBoutiques from '$lib/boutiques/IconesBoutiques.svelte';
   import Jaquette from '$lib/ludotheque/Jaquette.svelte';
+  import ListeServeurs from '$lib/serveurs/ListeServeurs.svelte';
+  import { echapQuitteLesServeurs } from '$lib/serveurs/serveurs';
   import { jeuSurPc, rechargerJeuxDuPc, tele } from '$lib/ludotheque/telechargements.svelte';
   import { chargerNomsCourts, nomAffiche } from '$lib/ludotheque/ludotheque.svelte';
   import { fenetreOuverte, selectionner, taodbox } from '$lib/taodbox/manette.svelte';
@@ -187,7 +189,27 @@
     fondId = id;
   }
 
+  /** 🕹 Les serveurs de jeux de la maison (lot Serveurs SV1) à la place de la grille : les mêmes cartes qu'au bureau. */
+  let vueServeurs = $state(false);
+  function choisirServeurs() {
+    repos.annuler();
+    choisirFond(null);
+    fondSystemeCharge = false;
+    console_ = null;
+    vueServeurs = true;
+  }
+
+  /** Échap (ou B) dans la vue des serveurs : retour à la grille, le focus sur la première carte (sinon « Tout »). */
+  async function toucheServeurs(e: KeyboardEvent) {
+    if (!echapQuitteLesServeurs(e.key, vueServeurs, fenetreOuverte())) return;
+    e.preventDefault();
+    choisirConsole(null);
+    await tick();
+    selectionner(document.querySelector<HTMLElement>('.taodbox .carte') ?? document.querySelector<HTMLElement>('.taodbox [data-tout]'));
+  }
+
   function choisirConsole(c: string | null) {
+    vueServeurs = false;
     repos.annuler();
     choisirFond(null);
     fondSystemeCharge = false;
@@ -309,7 +331,7 @@
 
 <!-- Jamais le menu natif de la page (Précédent, Actualiser…) : la touche Menu ≣ le donne au relâchement, quand le focus
      est déjà dans la fenêtre « Gérer » ; le clic droit sur une carte ouvre « Gérer ». -->
-<svelte:window oncontextmenu={(e) => e.preventDefault()} onresize={() => { poserModeCanape(true); hauteurEcran = hauteurDeLEcran(); }} />
+<svelte:window oncontextmenu={(e) => e.preventDefault()} onkeydown={toucheServeurs} onresize={() => { poserModeCanape(true); hauteurEcran = hauteurDeLEcran(); }} />
 
 <div class="taodbox" class:avec-fond={voile} onfocusin={surFocus}>
   {#if avecFonds && console_ && fondSysteme}
@@ -359,9 +381,10 @@
     {/if}
   </header>
 
-  {#if consoles.length > 1}
+  <!-- Toujours là (même avec une seule console) : l'entrée « 🕹 Serveurs » doit rester joignable à la manette. -->
     <nav class="consoles" aria-label="Consoles">
-      <button class="btn" class:choisie={console_ === null} onclick={() => choisirConsole(null)}>Tout</button>
+      <button class="btn" data-tout class:choisie={console_ === null && !vueServeurs} onclick={() => choisirConsole(null)}>Tout</button>
+      <button class="btn" class:choisie={vueServeurs} onclick={choisirServeurs}>🕹 Serveurs</button>
       {#each consoles as c (c)}
         {@const logo = logoDe(c)}
         <button class="btn" class:choisie={console_ === c} class:avec-logo={logo} aria-label={nomAffiche(c)} title={nomAffiche(c)} onclick={() => choisirConsole(c)}>
@@ -379,9 +402,8 @@
       {/each}
       {#if aDesCredits && console_}<button class="btn" onclick={() => credits(console_!)}>ⓘ Crédits</button>{/if}
     </nav>
-  {/if}
 
-  {#if avecFonds && affiches.length}
+  {#if avecFonds && affiches.length && !vueServeurs}
     <!-- Hauteur FIXE : la grille ne bouge jamais quand le logo ou le titre change. -->
     <div class="bandeau">
       {#if choisi}
@@ -403,7 +425,9 @@
     </div>
   {/if}
 
-  {#if affiches.length === 0 && cartesBoutique.length === 0 && aInstaller.length === 0}
+  {#if vueServeurs}
+    <div class="zone-serveurs"><ListeServeurs canape /></div>
+  {:else if affiches.length === 0 && cartesBoutique.length === 0 && aInstaller.length === 0}
     <p class="vide">Aucun jeu sur ce PC pour l’instant. Ajoute-en depuis le bureau (Catalogue Firehouse).</p>
   {:else}
     <div class="zone-grille"><div class="grille">
@@ -590,6 +614,13 @@
     border-color: var(--accent);
   }
   /* La place restante sous le bandeau : un conteneur, pour que la largeur des cartes suive SA hauteur (cqh). */
+  /* Les serveurs (lot Serveurs SV1) : défilent dans la place de la grille ; une marge pour le contour du focus. */
+  .zone-serveurs {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: calc(8 * var(--u));
+  }
   .zone-grille {
     flex: 1;
     min-height: 0;

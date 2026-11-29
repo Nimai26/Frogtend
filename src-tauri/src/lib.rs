@@ -81,6 +81,7 @@ pub mod references;
 pub mod restauration;
 pub mod reprise_parties;
 pub mod sauvegarde;
+pub mod serveurs;
 pub mod source;
 pub mod telechargements;
 
@@ -188,6 +189,30 @@ fn repondre_document(app: &tauri::AppHandle, chemin: &str, requete: Option<&str>
         Ok(None) => reponse_vide(404),
         Err(e) => {
             noyau.journaliser(&format!("livret {jeu}/{doc} page {page} : {e:?}"));
+            reponse_vide(404)
+        }
+    }
+}
+
+/// `serveur.localhost/<clé>?largeur=N` : l'image d'un serveur de jeux (contrat 1.56) pour le profil OUVERT, seulement si
+/// sa dernière liste la donne sous la forme de l'API ; sinon 404 (l'interface montre un bandeau au nom du jeu).
+fn repondre_serveur(app: &tauri::AppHandle, chemin: &str, requete: Option<&str>) -> tauri::http::Response<Vec<u8>> {
+    let cle = chemin.trim_matches('/');
+    let largeur = parametre(requete, "largeur").and_then(|l| l.parse::<u32>().ok()).unwrap_or(600);
+    let noyau = app.state::<noyau::Noyau>();
+    match tauri::async_runtime::block_on(noyau.image_serveur(cle, largeur)) {
+        Ok(Some(img)) => tauri::http::Response::builder()
+            .status(200)
+            .header("Content-Type", img.type_contenu.unwrap_or_else(|| type_d_image(&img.octets).into()))
+            // Jamais gardée par le navigateur (son cache est commun à tous les profils), comme les jaquettes.
+            .header("Cache-Control", "no-store")
+            .body(img.octets)
+            .unwrap(),
+        Ok(None) => reponse_vide(404),
+        // Hors ligne : rien au journal (chaque carte le redirait à chaque relevé).
+        Err(erreurs::Erreur::Reseau(_)) => reponse_vide(404),
+        Err(e) => {
+            noyau.journaliser(&format!("image du serveur {cle} : {e:?}"));
             reponse_vide(404)
         }
     }
@@ -502,6 +527,17 @@ pub fn run() {
                 repondeur.respond(reponse)
             });
         })
+        .register_asynchronous_uri_scheme_protocol("serveur", |ctx, requete, repondeur| {
+            let app = ctx.app_handle().clone();
+            let chemin = requete.uri().path().to_string();
+            let parametres = requete.uri().query().map(String::from);
+            // Hors du fil de l'interface : l'image vient du réseau.
+            std::thread::spawn(move || {
+                let reponse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| repondre_serveur(&app, &chemin, parametres.as_deref())))
+                    .unwrap_or_else(|_| reponse_vide(500));
+                repondeur.respond(reponse)
+            });
+        })
         .register_asynchronous_uri_scheme_protocol("boutique", |ctx, requete, repondeur| {
             let app = ctx.app_handle().clone();
             let chemin = requete.uri().path().to_string();
@@ -699,6 +735,7 @@ pub fn run() {
             commandes::envois_switch_suivi,
             commandes::envois_switch_annuler,
             commandes::mods_switch_lister,
+            commandes::serveurs_lister,
             commandes::mods_switch_telecharger,
             commandes::mods_switch_suivi,
             commandes::mods_switch_choisir,

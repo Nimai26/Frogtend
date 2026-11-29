@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.233.0 — 🕹 les serveurs de jeux de la maison
+
+- Nouveau : un onglet « 🕹 Serveurs » montre les serveurs de jeux de la famille (Minecraft Hikari no Sekai, Palworld) :
+  allumé ou éteint et depuis quand, combien de joueurs, ses caractéristiques, l'adresse à recopier et, pour Palworld,
+  le mot de passe (caché, à afficher ou copier). L'état se met à jour tout seul. Chacun voit ce que Firehouse lui
+  permet de voir.
+- Au canapé : « 🕹 Serveurs » dans la rangée des consoles de Taodbox, avec les mêmes cartes en grand ; B revient aux
+  jeux.
+- Hors ligne : le dernier état connu reste affiché, avec l'heure où il a été vu (jamais en vert).
+- Demander qu'on allume un serveur, installer et lancer le jeu : dans les prochaines versions.
+
 ## 0.232.0 — une fenêtre d'attente pendant la lecture d'un compte GOG
 
 - Nouveau : quand Frogtend lit tes jeux GOG (« ➕ Ajouter un compte GOG », « 🔄 Mettre à jour mes jeux GOG », ou juste

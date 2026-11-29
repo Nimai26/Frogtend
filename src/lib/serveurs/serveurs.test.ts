@@ -1,0 +1,152 @@
+// 🕹 Serveurs de jeux (contrat 1.56, SV1) : les textes montrés et la cadence du relevé.
+import { describe, expect, it, vi } from 'vitest';
+import {
+  adresseImageServeur,
+  copier,
+  copierParUnChamp,
+  demandeTexte,
+  echapQuitteLesServeurs,
+  depuisTexte,
+  etatAffiche,
+  jeuAffiche,
+  joueursTexte,
+  nomsTexte,
+  prochainReleve,
+  statutAffiche,
+  type LectureServeurs,
+} from './serveurs';
+
+describe('les textes des serveurs', () => {
+  it('le statut en mots simples ; un statut inconnu reste neutre, jamais vert', () => {
+    expect(statutAffiche('en_ligne')).toEqual({ texte: 'Allumé', ton: 'ok' });
+    expect(statutAffiche('demarre')).toEqual({ texte: 'Il démarre…', ton: 'warn' });
+    expect(statutAffiche('arrete')).toEqual({ texte: 'Éteint', ton: '' });
+    expect(statutAffiche('injoignable')).toEqual({ texte: 'Ne répond pas', ton: 'err' });
+    expect(statutAffiche('inconnu')).toEqual({ texte: 'État inconnu', ton: '' });
+    expect(statutAffiche('en_maintenance').ton).toBe('');
+  });
+
+  it('« depuis » en mots', () => {
+    const t = 1_800_000_000;
+    const m = (s: number) => (t + s) * 1000;
+    expect(depuisTexte(null, m(0))).toBe('');
+    expect(depuisTexte(t, m(30))).toBe('depuis moins d’une minute');
+    expect(depuisTexte(t, m(-30))).toBe('depuis moins d’une minute');
+    expect(depuisTexte(t, m(5 * 60))).toBe('depuis 5 min');
+    expect(depuisTexte(t, m(2 * 3600 + 59))).toBe('depuis 2 h');
+    expect(depuisTexte(t, m(86_400))).toBe('depuis 1 jour');
+    expect(depuisTexte(t, m(3 * 86_400))).toBe('depuis 3 jours');
+  });
+
+  it('les joueurs : rien si le nombre n’est pas servi ; les noms seulement s’ils sont servis', () => {
+    expect(joueursTexte({ nombre: 3, max: 20, noms: null })).toBe('👥 3 joueurs sur 20');
+    expect(joueursTexte({ nombre: 0, max: 20, noms: null })).toBe('👥 0 joueur sur 20');
+    expect(joueursTexte({ nombre: 1, max: null, noms: null })).toBe('👥 1 joueur');
+    expect(joueursTexte({ nombre: null, max: null, noms: null })).toBe('');
+    expect(nomsTexte({ nombre: 2, max: 20, noms: null })).toBe('');
+    expect(nomsTexte({ nombre: 0, max: 20, noms: [] })).toBe('');
+    expect(nomsTexte({ nombre: 2, max: 20, noms: ['Seb', 'Léa'] })).toBe('En jeu : Seb, Léa');
+  });
+
+  it('la demande en attente : la mienne, une autre, et son demandeur seulement s’il est servi', () => {
+    expect(demandeTexte(null)).toBe('');
+    expect(demandeTexte({ id: 4, cree_le: null, mienne: true, demandeur: null })).toBe('⏳ Tu as demandé le démarrage');
+    expect(demandeTexte({ id: 4, cree_le: null, mienne: false, demandeur: null })).toBe('⏳ Démarrage demandé');
+    expect(demandeTexte({ id: 4, cree_le: null, mienne: false, demandeur: 'Léa' })).toBe('⏳ Démarrage demandé par Léa');
+  });
+
+  it('l’image ne passe que par le cœur, et seulement si elle est servie par l’API', () => {
+    expect(adresseImageServeur({ cle: 'minecraft-hikari', image: '/api/jeux/v1/serveurs/minecraft-hikari/image' }, 600)).toBe(
+      'http://serveur.localhost/minecraft-hikari?largeur=600',
+    );
+    expect(adresseImageServeur({ cle: 'palworld', image: null }, 600)).toBeNull();
+  });
+
+  it('la ligne d’état : hors ligne (état vu à HH:MM), sans cache, relecture ratée', () => {
+    const vue = Date.UTC(2026, 10, 29, 9, 5) / 1000;
+    const l = (etat: LectureServeurs['etat'], vue_le: number | null = vue): LectureServeurs => ({ etat, vue_le, serveurs: [] });
+    expect(etatAffiche(null, false, 0)).toBe('');
+    expect(etatAffiche(l('ok'), false, vue * 1000)).toBe('');
+    expect(etatAffiche(l('injoignable', null), false, 0)).toBe('Pas de connexion : l’état des serveurs n’est pas disponible pour l’instant.');
+    const hh = new Date(vue * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    expect(etatAffiche(l('hors_ligne'), false, 0)).toBe(`📴 Firehouse ne répond pas : état vu à ${hh}.`);
+    expect(etatAffiche(l('ok'), true, (vue + 7 * 60) * 1000)).toBe('⚠ État d’il y a 7 min.');
+    expect(etatAffiche(l('ok'), true, (vue + 10) * 1000)).toBe('⚠ État d’il y a 1 min.');
+  });
+});
+
+describe('la cadence du relevé', () => {
+  const t = 1_000_000;
+  it('60 s d’ordinaire', () => {
+    expect(prochainReleve({ demarrage: false, echecs: 0, rapideDepuis: null, maintenant: t })).toEqual({ delai: 60_000, rapideDepuis: null });
+  });
+  it('20 s pendant un démarrage, 5 min au plus, puis 60 s ; et la fin du démarrage remet à zéro', () => {
+    const a = prochainReleve({ demarrage: true, echecs: 0, rapideDepuis: null, maintenant: t });
+    expect(a).toEqual({ delai: 20_000, rapideDepuis: t });
+    expect(prochainReleve({ demarrage: true, echecs: 0, rapideDepuis: t, maintenant: t + 4 * 60_000 }).delai).toBe(20_000);
+    expect(prochainReleve({ demarrage: true, echecs: 0, rapideDepuis: t, maintenant: t + 5 * 60_000 })).toEqual({ delai: 60_000, rapideDepuis: t });
+    expect(prochainReleve({ demarrage: false, echecs: 0, rapideDepuis: t, maintenant: t + 6 * 60_000 })).toEqual({ delai: 60_000, rapideDepuis: null });
+  });
+  it('le délai double après chaque échec, plafond 5 min', () => {
+    const d = (echecs: number) => prochainReleve({ demarrage: true, echecs, rapideDepuis: null, maintenant: t }).delai;
+    expect([d(1), d(2), d(3), d(4), d(40)]).toEqual([120_000, 240_000, 300_000, 300_000, 300_000]);
+  });
+});
+
+describe('la copie', () => {
+  it('écrit le texte ; si le presse-papiers refuse, le repli ; et dit quand tout échoue', async () => {
+    const writeText = vi.fn(async () => {});
+    const repli = vi.fn(() => false);
+    expect(await copier('pal-1.ecto1.me:8211', { writeText }, repli)).toBe(true);
+    expect(writeText).toHaveBeenCalledWith('pal-1.ecto1.me:8211');
+    expect(repli).not.toHaveBeenCalled();
+    const refus = { writeText: async () => Promise.reject(new Error('refus')) };
+    expect(await copier('x', refus, repli)).toBe(false);
+    expect(repli).toHaveBeenCalledWith('x');
+    expect(await copier('x', refus, () => true)).toBe(true);
+    expect(await copier('x', null, () => true)).toBe(true);
+    expect(await copier('x', null, () => false)).toBe(false);
+  });
+
+  it('le repli passe par un champ caché et la commande « copier », puis le retire', () => {
+    const exec = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { value: exec, configurable: true });
+    let vu = '';
+    exec.mockImplementation(() => {
+      vu = (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? '';
+      return true;
+    });
+    expect(copierParUnChamp('Pal-Secret-42')).toBe(true);
+    expect(exec).toHaveBeenCalledWith('copy');
+    expect(vu).toBe('Pal-Secret-42');
+    expect(document.querySelector('textarea')).toBeNull();
+    exec.mockImplementation(() => {
+      throw new Error('non');
+    });
+    expect(copierParUnChamp('x')).toBe(false);
+    expect(document.querySelector('textarea')).toBeNull();
+  });
+});
+
+describe('un état ancien et le retour au canapé', () => {
+  it('un état vu il y a un moment n’est jamais en vert, et dit quand il a été vu', () => {
+    const vue = Date.UTC(2026, 10, 29, 9, 5) / 1000;
+    const hh = new Date(vue * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    expect(statutAffiche('en_ligne', vue)).toEqual({ texte: `Allumé (vu à ${hh})`, ton: '' });
+    expect(statutAffiche('injoignable', vue).ton).toBe('');
+  });
+  it('Échap quitte la vue des serveurs, sauf sous une fenêtre maison', () => {
+    expect(echapQuitteLesServeurs('Escape', true, false)).toBe(true);
+    expect(echapQuitteLesServeurs('Escape', true, true)).toBe(false);
+    expect(echapQuitteLesServeurs('Escape', false, false)).toBe(false);
+    expect(echapQuitteLesServeurs('Enter', true, false)).toBe(false);
+  });
+});
+
+describe('jeuAffiche', () => {
+  it('montre la clé servie avec sa majuscule, rien si vide', () => {
+    expect(jeuAffiche('minecraft')).toBe('Minecraft');
+    expect(jeuAffiche('palworld')).toBe('Palworld');
+    expect(jeuAffiche('  ')).toBe('');
+  });
+});

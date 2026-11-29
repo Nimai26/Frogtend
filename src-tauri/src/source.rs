@@ -527,6 +527,38 @@ impl Source {
         }
     }
 
+    /// Les serveurs de jeux de la maison (contrat 1.56, `GET /serveurs`), en OCTETS : l'ordre des caractéristiques compte
+    /// (lu par `serveurs::lire_reponse`). 404 : la route n'existe pas encore chez ce Firehouse — jamais « ne connaît pas
+    /// ce jeu ». En mode simulé : la forme du contrat (`serveurs::REPONSE_SIMULEE`).
+    pub async fn serveurs(&self) -> Resultat<Vec<u8>> {
+        match self {
+            Source::Firehouse(c) => match c.obtenir(crate::serveurs::ROUTE, None).await {
+                Ok(Reponse::Corps { octets, .. }) => Ok(octets),
+                Ok(Reponse::NonModifie) => Err(Erreur::Refus("Firehouse a envoyé une réponse inattendue pour les serveurs.".into())),
+                Err(Erreur::Introuvable(_)) => Err(Erreur::Introuvable("Firehouse ne propose pas encore de serveurs.".into())),
+                Err(e) => Err(e),
+            },
+            Source::Simulee => Ok(crate::serveurs::REPONSE_SIMULEE.as_bytes().to_vec()),
+        }
+    }
+
+    /// L'image d'un serveur (`route` : `/serveurs/{cle}/image?largeur=N`, déjà vérifiée par `Noyau::image_serveur`), lue
+    /// jusqu'à `serveurs::PLAFOND_IMAGE` octets au plus ; rien si ce n'est pas une image (`Content-Type` hors `image/…`).
+    /// 404 → `None`. En mode simulé : aucune.
+    pub async fn image_serveur(&self, route: &str) -> Resultat<Option<Image>> {
+        match self {
+            Source::Firehouse(c) => match c.obtenir_gros(route, None, crate::serveurs::PLAFOND_IMAGE).await {
+                Ok(Reponse::Corps { octets, type_contenu, .. }) => {
+                    let image = type_contenu.as_deref().is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("image/"));
+                    Ok(image.then_some(Image { octets, type_contenu }))
+                }
+                Ok(Reponse::NonModifie) | Err(Erreur::Introuvable(_)) => Ok(None),
+                Err(e) => Err(e),
+            },
+            Source::Simulee => Ok(None),
+        }
+    }
+
     /// Contrat 1.55 : `HEAD /switch/{tid}/bgm-bars?mods=…` (`route` : `mods_switch::route_bgm_bars`), avec un délai COURT
     /// (5 s : on est au lancement d'une partie). La réponse est rendue telle quelle (code, `X-Sha256`, `Content-Length`,
     /// `X-Version-Jeu`, `X-Code`) ; un délai dépassé ou une panne de réseau rendent `Erreur::Reseau`. En mode simulé :

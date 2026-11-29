@@ -6,7 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
-## ⏳ Fenêtre d'attente de la lecture GOG (0.232.0, lot C4c-3)
+## 🕹 Serveurs de jeux : voir (0.233.0, lot Serveurs SV1)
+- [ ] 1. Mettre à jour. Onglet « 🕹 Serveurs » (3e onglet) : deux cartes, Minecraft « Hikari no Sekai » et Palworld,
+      avec leur image, « Allumé » ou « Éteint » et depuis quand, le nombre de joueurs.
+- [ ] 2. Ouvrir « Caractéristiques » d'une carte : la liste s'affiche dans l'ordre (Version, Mode, Difficulté…).
+- [ ] 3. Palworld : « 👁 Afficher » montre le mot de passe, « 📋 Copier » le copie (coller dans le Bloc-notes pour
+      vérifier) ; « 📋 Copier l'adresse » copie pal-1.ecto1.me:8211.
+- [ ] 4. En admin : les pseudos des joueurs connectés s'affichent sous le nombre (s'il y en a).
+- [ ] 5. (canapé, plus tard) Taodbox ▸ « 🕹 Serveurs » dans la rangée des consoles : les cartes en grand, la croix
+      passe d'une carte à l'autre, B revient aux jeux.
+
 - [x] 1. Mettre à jour. Page Boutiques ▸ « 🔄 Mettre à jour mes jeux GOG » : une fenêtre « ⏳ Lecture de tes jeux
       GOG… » apparaît avec une barre qui bouge et le bouton « Annuler » déjà choisi ; elle se ferme seule à la fin,
       puis le message habituel.

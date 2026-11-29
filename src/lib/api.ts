@@ -1612,6 +1612,9 @@ export const api = {
   /** « ✋ Arrêter l'envoi » : les envois pas finis de ce jeu sont retirés (reproposables) ; rend combien. */
   envoisSwitchAnnuler: (id: number) => appeler<number>('envois_switch_annuler', { id }),
   envoisSwitchSuivi: (id: number) => appeler<import('$lib/contenus/envois').SuiviEnvois>('envois_switch_suivi', { id }),
+  /** 🕹 Les serveurs de jeux de la maison (contrat 1.56, lot Serveurs SV1) : en ligne, la liste servie ; hors ligne, la
+   * dernière liste de CE profil (sans noms, demandeur ni mot de passe). */
+  serveursLister: () => appeler<import('$lib/serveurs/serveurs').LectureServeurs>('serveurs_lister'),
   /** Mods Switch (contrat 1.44, ✅ Seb 18/11) : la liste (servis + rangés, compatibilité avec la mise à jour choisie). */
   modsSwitchLister: (id: number) => appeler<ModsSwitch>('mods_switch_lister', { id }),
   /** Après l'accord chiffré (ou « mettre à jour tout seul » : `auto`, réglage du profil `modsSwitch.auto`) : la liste
