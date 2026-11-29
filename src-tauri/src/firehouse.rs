@@ -71,6 +71,12 @@ pub fn origine(adresse: &str) -> Resultat<String> {
     Ok(url.origin().ascii_serialization())
 }
 
+/// Le texte d'un délai dépassé (toutes les routes) : `serveurs::serveur_piloter` le reconnaît pour dire « Firehouse n'a
+/// pas encore répondu » plutôt qu'« impossible de joindre ».
+pub const DELAI_DEPASSE: &str = "Firehouse ne répond pas (délai dépassé). Vérifie ta connexion.";
+/// `poster_long` : la connexion n'a pas pu s'établir (refusée, ou délai de connexion) — aucun octet n'est parti.
+pub const NON_ENVOYE: &str = "Firehouse ne répond pas : rien n'a été envoyé.";
+
 pub struct Client {
     base: String,
     /// `None` : client sans jeton, pour les seules routes publiques (`/themes`, vidéo des skins).
@@ -226,10 +232,21 @@ impl Client {
     }
 
     fn construire(adresse: &str, jeton: Option<String>) -> Resultat<Self> {
+        Self::construire_avec_delais(adresse, jeton, Duration::from_secs(60), Duration::from_secs(90))
+    }
+
+    /// Un client aux délais RÉDUITS, pour les tests seulement : `total` remplace les 60 s du canal ordinaire, `lecture`
+    /// les 90 s sans octet du canal des flux (et de `brute`). Les délais réels ne s'attendent pas dans un test.
+    #[cfg(test)]
+    pub fn avec_delais(adresse: &str, jeton: &str, total: Duration, lecture: Duration) -> Resultat<Self> {
+        Self::construire_avec_delais(adresse, Some(jeton.into()), total, lecture)
+    }
+
+    fn construire_avec_delais(adresse: &str, jeton: Option<String>, total: Duration, lecture: Duration) -> Resultat<Self> {
         let base = verifier_adresse(adresse)?;
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60))
+            .timeout(total)
             .user_agent(concat!("Frogtend/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| Erreur::Reseau("Impossible de préparer la connexion.".into()))?;
@@ -238,7 +255,7 @@ impl Client {
         let http_flux = reqwest::Client::builder()
             .no_gzip()
             .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(90))
+            .read_timeout(lecture)
             .user_agent(concat!("Frogtend/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| Erreur::Reseau("Impossible de préparer la connexion.".into()))?;
@@ -251,7 +268,7 @@ impl Client {
 
     fn erreur_reseau(e: reqwest::Error) -> Erreur {
         if e.is_timeout() {
-            Erreur::Reseau("Firehouse ne répond pas (délai dépassé). Vérifie ta connexion.".into())
+            Erreur::Reseau(DELAI_DEPASSE.into())
         } else {
             Erreur::Reseau("Impossible de joindre Firehouse. Vérifie ta connexion et l'adresse dans les réglages.".into())
         }
@@ -320,6 +337,28 @@ impl Client {
             return Err(erreur_du_statut(statut, &octets));
         }
         Ok(Reponse::Corps { octets, etag, type_contenu })
+    }
+
+    /// `POST` d'un objet JSON dont la réponse arrive TARD (lot Serveurs SV3 : Firehouse ne répond qu'à la fin de
+    /// l'arrêt ou du redémarrage d'un serveur, jusqu'à 7 min). Sur le canal ordinaire (`self.http`, sans délai de
+    /// lecture) avec `delai` pour CETTE seule requête (il remplace les 60 s du client, comme `obtenir_gros`) : jamais
+    /// le canal de `brute`, qui coupe après 90 s sans un octet, attente des en-têtes comprise. Contrôle du jeton et de
+    /// la version comme partout (`envoyer`) ; rend le code HTTP et le corps BRUTS (la route les lit elle-même). Un délai
+    /// dépassé rend `Erreur::Reseau(DELAI_DEPASSE)` ; un échec de CONNEXION (délai de connexion compris : aucun octet de
+    /// la requête n'est parti) rend `Erreur::Reseau(NON_ENVOYE)`. Aucun réessai.
+    pub async fn poster_long(&self, route: &str, corps: &serde_json::Value, delai: Duration) -> Resultat<(u16, Vec<u8>)> {
+        let octets = serde_json::to_vec(corps).map_err(|_| Erreur::Disque("Envoi impossible à préparer.".into()))?;
+        let req = self.http.post(self.url(route)).timeout(delai).header(reqwest::header::CONTENT_TYPE, "application/json").body(octets);
+        // Comme `envoyer`, mais un échec de connexion se distingue (sûr : rien n'a été envoyé).
+        let rep = self
+            .avec_jeton(req)
+            .send()
+            .await
+            .map_err(|e| if e.is_connect() { Erreur::Reseau(NON_ENVOYE.into()) } else { Self::erreur_reseau(e) })?;
+        verifier_version(rep.headers().get("x-api-jeux-version").and_then(|v| v.to_str().ok()))?;
+        let statut = rep.status().as_u16();
+        let octets = rep.bytes().await.map_err(Self::erreur_reseau)?.to_vec();
+        Ok((statut, octets))
     }
 
     /// `GET` d'une adresse complète hors de la base de l'API (la vidéo d'un skin : `origine + video_api`).
@@ -889,5 +928,51 @@ connection: close
         let r = ReglesMorceaux { fini: |v| v["complet"] == true, zero_sans_recu: true };
         let x = c.envoyer_par_morceaux(&e, &r, &mut MorceauxFixes(4)).await;
         assert!(matches!(&x, Err(Erreur::Conflit(m)) if m.contains("n'a pas confirmé")), "{x:?}");
+    }
+
+    /// SV3 : une réponse qui n'arrive qu'à la fin d'un long geste. Preuve, sur un client aux délais réduits (500 ms
+    /// pour le délai total du canal ordinaire ET pour le délai de lecture du canal de `brute`, à la place de 60 s et
+    /// 90 s) et une réponse retardée de 1,5 s : `brute` coupe (son délai de lecture couvre l'attente des en-têtes),
+    /// `poster_long` attend (son délai à lui remplace celui du client, et aucun délai de lecture ne s'y applique) ;
+    /// avec un délai plus court que le retard, `poster_long` rend le délai dépassé reconnaissable.
+    #[tokio::test]
+    async fn poster_long_attend_au_dela_des_delais_ordinaires() {
+        let s = MockServer::start();
+        let m = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/x/arreter").header("authorization", "Bearer j").json_body(serde_json::json!({}));
+            t.status(200).delay(Duration::from_millis(1500)).body(r#"{"ok":true,"geste":"arreter"}"#);
+        });
+        let court = Duration::from_millis(500);
+        let c = Client::avec_delais(&s.base_url(), "j", court, court).unwrap();
+        let b = c.brute(reqwest::Method::POST, "/serveurs/x/arreter", Some(b"{}".to_vec()), &[("content-type", "application/json".into())]).await;
+        assert!(matches!(&b, Err(Erreur::Reseau(t)) if t == DELAI_DEPASSE), "brute coupe : {b:?}");
+        let (statut, octets) = c.poster_long("/serveurs/x/arreter", &serde_json::json!({}), Duration::from_secs(10)).await.unwrap();
+        assert_eq!((statut, octets.as_slice()), (200, br#"{"ok":true,"geste":"arreter"}"#.as_slice()));
+        let e = c.poster_long("/serveurs/x/arreter", &serde_json::json!({}), Duration::from_millis(300)).await.unwrap_err();
+        assert_eq!(e, Erreur::Reseau(DELAI_DEPASSE.into()));
+        m.assert_hits(3);
+    }
+
+    /// SV3 : `poster_long` garde le contrôle de la version du contrat (une autre version majeure → `Erreur::Version`) et
+    /// rend un code d'erreur BRUT (la route le lit elle-même).
+    #[tokio::test]
+    async fn poster_long_controle_la_version_et_rend_le_code_brut() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/v2");
+            t.status(200).header("X-Api-Jeux-Version", "2.0").body("{}");
+        });
+        s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/refus");
+            t.status(400).body(r#"{"ok":false,"code":"refus","detail":"x"}"#);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        assert!(matches!(c.poster_long("/v2", &serde_json::json!({}), Duration::from_secs(5)).await, Err(Erreur::Version(_))));
+        let (statut, octets) = c.poster_long("/refus", &serde_json::json!({}), Duration::from_secs(5)).await.unwrap();
+        assert_eq!((statut, octets.as_slice()), (400, br#"{"ok":false,"code":"refus","detail":"x"}"#.as_slice()));
+        // Personne n'écoute (port 9) : la connexion échoue, rien n'est parti — dit comme tel.
+        let injoignable = Client::nouveau("http://127.0.0.1:9", "j").unwrap();
+        let e = injoignable.poster_long("/x", &serde_json::json!({}), Duration::from_secs(20)).await.unwrap_err();
+        assert_eq!(e, Erreur::Reseau(NON_ENVOYE.into()));
     }
 }

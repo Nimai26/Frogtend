@@ -16,6 +16,7 @@
   import { partie } from '$lib/ludotheque/jeu.svelte';
   import { etat } from '$lib/etat.svelte';
   import CarteServeur from './CarteServeur.svelte';
+  import { brancherListe, listeLue } from './pilotage.svelte';
   import { etatAffiche, prochainReleve, RELEVE, type LectureServeurs } from './serveurs';
 
   let { canape = false }: { canape?: boolean } = $props();
@@ -74,11 +75,15 @@
     }
     enCours = true;
     const profil = etat.profilOuvert?.id ?? null;
+    /** SV3 : une VRAIE lecture (état du jour) a-t-elle eu lieu dans ce relevé ? */
+    let lu = false;
     try {
       const l = await api.serveursLister();
       if (detruit) return;
       maintenant = Date.now();
       if (l.etat === 'ok') {
+        lu = true;
+        listeLue();
         jetonRefuseDit = false;
         echecs = 0;
         erreurRelecture = false;
@@ -126,20 +131,21 @@
       } else {
         planifier();
         // La liste relue est à l'écran : les gestes qui l'attendaient rendent leurs boutons.
-        resoudreAttentes();
+        resoudreAttentes(lu);
       }
     }
   }
 
   /** SV2 : après un geste, relire la liste aussitôt (`demarrage` : forcer le relevé rapide de 20 s, 5 min au plus). Un
-   * relevé déjà en cours : la relecture est refaite juste après. */
-  function relireApresGeste(o: { demarrage?: boolean } = {}): Promise<void> {
-    if (detruit || arrete) return Promise.resolve();
+   * relevé déjà en cours : la relecture est refaite juste après. La promesse rend VRAI si une vraie lecture a eu lieu
+   * (faux : liste en pause — page cachée, partie en cours —, arrêtée ou détruite). */
+  function relireApresGeste(o: { demarrage?: boolean } = {}): Promise<boolean> {
+    if (detruit || arrete) return Promise.resolve(false);
     if (o.demarrage) {
       rapideForceJusqua = Date.now() + RELEVE.rapideMax;
       rapideDepuis = null;
     }
-    const fin = new Promise<void>((r) => attentes.push(r));
+    const fin = new Promise<boolean>((r) => attentes.push(r));
     if (enCours) aRelire = true;
     else {
       clearTimeout(minuteur);
@@ -149,11 +155,11 @@
   }
 
   /** Les gestes qui attendent la fin d'un relevé (voir `relireApresGeste`). */
-  let attentes: (() => void)[] = [];
-  function resoudreAttentes() {
+  let attentes: ((lu: boolean) => void)[] = [];
+  function resoudreAttentes(lu = false) {
     const a = attentes;
     attentes = [];
-    for (const r of a) r();
+    for (const r of a) r(lu);
   }
 
   /** SV2 : un 401 sur une action — le même traitement que la liste : plus aucun relevé, dit une fois ; l'état montré
@@ -175,12 +181,16 @@
     }
   }
 
+  // SV3 : un geste de pilotage (qui survit à la vue) relit la liste montée et lui confie un 401.
+  let debrancher: (() => void) | null = null;
   onMount(() => {
     document.addEventListener('visibilitychange', surVisibilite);
+    debrancher = brancherListe({ relire: relireApresGeste, jetonRefuse: jetonRefuseSurAction });
     relever();
   });
   onDestroy(() => {
     detruit = true;
+    debrancher?.();
     clearTimeout(minuteur);
     resoudreAttentes();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', surVisibilite);

@@ -1137,6 +1137,20 @@ de ce profil (fichier en repli), carte en envoi jusqu'à la relecture (15 s au p
 double A = refus). Limite connue : en mode simulé, la demande reste affichée après « Annuler » (réponse figée).
 **✅ SV2 accepté par Seb le 29/11** (étape 1 : admin « Allumer le serveur » → Il démarre… ; étapes 2–4 sans
 deuxième compte : gardées pour plus tard, « le POC est bon » ; étape 5 au canapé). Suite : SV3 Piloter (admin).
+**SV3 codé le 29/11 (0.235.0)** sur les formes BRUTES du besoin 65 (serveurs_pilotage_exemple_reel.json) : arreter et
+redemarrer seulement (« Allumer » reste `demander` d'un valideur) ; canal à part `poster_long` (délai par requête 420 s :
+pire cas 120 + 180 + 90 s ; proxy public 3600 s ; `brute` inchangé à 90 s) ; contrôle droits.piloter + statut
+en_ligne|demarre avant envoi (arrêter un serveur arrêté répond 200) ; verrou par serveur dans le cœur ET dans
+l'interface (état de module qui survit à la vue, montré à tous les profils) ; confirmation `danger` (Annuler d'office) ;
+« non envoyé » (connexion impossible) distinct de « résultat inconnu » ; journal sans detail (texte ssh). Relu par les
+experts contrat et interface (0 bloquant ; importants corrigés : refus muet d'un 2e profil, aria-live trop large).
+**⚠ Test rouge pendant la livraison 0.235.0 (29/11), à traiter avec l'expert lancement** :
+`lancement::tests::quitter_termine_un_emulateur_reste_en_vie_sans_fenetre` a rendu 0 au lieu de 1 dans la suite
+complète (vert 3 fois sur 3 seul, puis relivré). Sans rapport avec SV3 (lancement.rs non touché depuis 0.228.0).
+Hypothèse NON prouvée : sous charge, `noter_depart` ne voit pas encore le processus et note « maintenant − 5 s » ; cette
+heure ne correspond jamais à l'heure réelle, donc `descendants` croit le numéro REPRIS et écarte la racine →
+`finir_la_partie` ne trouve rien. Si c'est bien ça, le même cas existe dans l'application (« Quitter » ne finirait pas
+un émulateur resté en vie quand le relevé du départ a raté).
 
 **✅ Priorité (Seb, 26/11)** : l'essai des MUSIQUES de Mario Kart 8 Deluxe (contrat 1.55 de Firehouse : amorces + BGM.bars fabriqué par Firehouse, posé à romfs/Audio/Static/BGM.bars dans UN dossier de mod commun « !Firehouse - musiques » (le premier dossier dans l'ordre des noms gagne chez Ryubing et Eden : code ouvert relu le 26/11) ; 1er mod DK Summit gamebanana-ee3c0683c3f6 ; version servie 3.0.1 = 1179648) passe AVANT la suite de C4c-2 ; le relevé GOG en lecture seule (Another World, accord de Seb) se finit d'abord. Texte complet du 1.55 reçu et recopié (CONTRAT § 1.55). **✅ Décisions de Seb (26/11)** : les 41 Mo du BGM.bars sont ANNONCÉS dans la fenêtre d'accord (une refabrication due à une nouvelle version servie suit le réglage « mettre à jour les mods tout seul ») ; si la version utilisée n'est pas EXACTEMENT celle du fichier (X-Version-Jeu), PAS de musique de mod, la fiche dit pourquoi. Avis de l'expert lancement (26/11) : refabriquer au lancement (HEAD 5 s, X-Sha256), précharger à l'allumage dans un cache ; hors ligne, garder si l'ensemble n'a pas changé, sinon retirer ; refuser un BGM.bars venu du dossier d'un mod ; accepter une archive vide quand amorces n'est pas vide ; profils et mods réservés jamais mêlés ; abri des parties quand le BGM change.
 **1.55 codé le 26/11 (0.229.0)** : amorces lues ; dossier commun « !Firehouse - musiques » (Ryubing par profil,

@@ -2013,6 +2013,15 @@ pub async fn serveur_demande_geste(
     noyau.serveur_demande_geste(&profil, id, g, motif.as_deref()).await
 }
 
+/// 🕹 SV3 (admin) : éteindre ou redémarrer le serveur `cle`. `geste` : « arreter » ou « redemarrer » (tout autre mot,
+/// `demarrer` compris, refusé). Attend la fin du geste chez Firehouse (jusqu'à 7 min) ; aucun réessai ; l'interface
+/// relit la liste.
+#[tauri::command]
+pub async fn serveur_piloter(noyau: State<'_, Noyau>, profil: String, cle: String, geste: String) -> Resultat<crate::serveurs::ResultatPilotage> {
+    let p = crate::serveurs::Pilotage::lire(&geste).ok_or_else(|| Erreur::Refus("Ce geste n'est pas reconnu.".into()))?;
+    noyau.serveur_piloter(&profil, &cle, p).await
+}
+
 /// Les mods Switch d'un jeu (à l'ouverture du panneau) : ce que Firehouse sert (ou la dernière liste lue, hors ligne)
 /// et ce qui est rangé sur ce PC, avec pour chacun son état, sa compatibilité avec la mise à jour choisie et son
 /// interrupteur.

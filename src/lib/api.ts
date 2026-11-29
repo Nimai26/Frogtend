@@ -1624,6 +1624,11 @@ export const api = {
    * `id`. Aucun réessai : relire la liste ensuite. */
   serveurDemandeGeste: (profil: string, id: number, geste: 'valider' | 'refuser' | 'annuler', motif: string | null = null) =>
     appeler<import('$lib/serveurs/serveurs').ResultatGeste>('serveur_demande_geste', { profil, id, geste, motif }),
+  /** 🕹 SV3 (admin) : éteindre (« arreter ») ou redémarrer le serveur `cle`. La réponse n'arrive qu'à la FIN du geste
+   * (jusqu'à 7 min). Le cœur refuse sans rien envoyer : autre profil, pas `droits.piloter`, statut ni `en_ligne` ni
+   * `demarre`, geste déjà en cours. Sorte « reseau » : résultat INCONNU. Aucun réessai : relire la liste ensuite. */
+  serveurPiloter: (profil: string, cle: string, geste: import('$lib/serveurs/serveurs').GestePilotage) =>
+    appeler<import('$lib/serveurs/serveurs').ResultatPilotage>('serveur_piloter', { profil, cle, geste }),
   /** Mods Switch (contrat 1.44, ✅ Seb 18/11) : la liste (servis + rangés, compatibilité avec la mise à jour choisie). */
   modsSwitchLister: (id: number) => appeler<ModsSwitch>('mods_switch_lister', { id }),
   /** Après l'accord chiffré (ou « mettre à jour tout seul » : `auto`, réglage du profil `modsSwitch.auto`) : la liste

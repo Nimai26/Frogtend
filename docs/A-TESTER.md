@@ -6,6 +6,17 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🕹 Serveurs de jeux : éteindre, redémarrer (0.235.0, lot Serveurs SV3)
+- [ ] 1. En admin, serveur allumé (personne dessus) : « 🔄 Redémarrer » et « ⏹ Éteindre » sous l'état. « ⏹ Éteindre » :
+      une fenêtre dit « Personne n'est connecté… » et « Annuler » est choisi d'office. Confirmer : la carte dit
+      « ⏹ Il s'arrête… », puis « ✅ Serveur éteint. » et « Éteint » (moins d'une minute).
+- [ ] 2. « ▶ Allumer le serveur » pour le rallumer, puis « 🔄 Redémarrer » : « 🔄 Il redémarre… », puis « Il démarre… »
+      et « Allumé ».
+- [ ] 3. Pendant un arrêt, aller dans un autre onglet puis revenir : la carte dit toujours « Il s'arrête… », et le
+      message de fin s'affiche quand même.
+- [ ] 4. (canapé, plus tard) Taodbox ▸ « 🕹 Serveurs » : les mêmes boutons à la manette ; deux appuis rapides sur A
+      dans la fenêtre n'éteignent pas.
+
 ## 🕹 Serveurs de jeux : demander, accepter, refuser (0.234.0, lot Serveurs SV2)
 Il faut un serveur ÉTEINT (l'arrêter depuis le cockpit de Firehouse) et, pour les étapes 2 à 4, un deuxième compte
 qui n'est ni avancé ni admin (un profil de la famille).

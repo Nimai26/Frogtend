@@ -9,9 +9,13 @@
   // `disabled` sortirait de la navigation manette) et une garde contre le double appui. Après : un toast, puis la liste
   // est relue (`relire`). Le focus est remis sur le bouton qui remplace (sinon sur la carte) quand celui qui l'avait
   // disparaît.
+  //
+  // SV3 (admin) : « 🔄 Redémarrer » puis « ⏹ Éteindre » (en dernier, rouge) dans la même rangée, seulement avec
+  // `droits.piloter` sur un serveur allumé ou qui démarre. Confirmés par une fenêtre maison, puis confiés à
+  // `pilotage.svelte.ts` (le geste survit à la carte) ; pendant le geste, la pastille dit « Il s'arrête… ».
   import { onDestroy, tick, untrack } from 'svelte';
   import { api, estErreurCoeur } from '$lib/api';
-  import { choisir, demander, toast } from '$lib/dialogues/fenetres.svelte';
+  import { choisir, confirmer, demander, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { selectionner } from '$lib/taodbox/manette.svelte';
   import {
@@ -19,24 +23,31 @@
     actionsServeur,
     adresseImageServeur,
     avecMajuscule,
+    confirmationPilotage,
     copier,
     demandeTexte,
     demarrageLance,
     depuisTexte,
     derniereDemandeTexte,
+    estPilotage,
     joueursTexte,
+    ATTENTE_RELECTURE_MS,
     LIBELLE_ENVOI,
     messageApresGeste,
     MOTIF_MAX,
     motifDeRefus,
     MOTIFS_CANAPE,
     nomsTexte,
+    pilotable,
     statutAffiche,
+    statutPendantGeste,
     type ActionServeur,
+    type GestePilotage,
     type ResultatDemande,
     type ResultatGeste,
     type Serveur,
   } from './serveurs';
+  import { piloter, pilotageEnCours } from './pilotage.svelte';
 
   let {
     serveur,
@@ -55,7 +66,7 @@
     profil?: string | null;
     /** Relire la liste tout de suite (`demarrage` : forcer le relevé rapide de 20 s) ; la promesse se résout à la fin
      * du relevé (la garde contre le double appui tient jusque-là). */
-    relire?: (o?: { demarrage?: boolean }) => Promise<void> | void;
+    relire?: (o?: { demarrage?: boolean }) => Promise<unknown> | void;
     /** Un 401 sur une action : la liste arrête ses relevés et le dit une fois. */
     jetonRefuse?: (motif: string) => void;
   } = $props();
@@ -67,7 +78,10 @@
   let detruit = false;
   onDestroy(() => (detruit = true));
 
-  const actions = $derived(profil ? actionsServeur(serveur, vuLe) : { actions: [], horsLigne: false });
+  /** SV3 : le geste de pilotage en cours sur ce serveur (état de module : il survit à la carte), quel que soit le profil
+   * qui l'a lancé. */
+  const pilotage = $derived(pilotageEnCours(serveur.cle));
+  const actions = $derived(profil ? actionsServeur(serveur, vuLe, pilotage) : { actions: [], horsLigne: false });
   /** Une clé SIMPLE (texte) des boutons montrés : les effets de focus n'en dépendent que par elle. */
   const cleActions = $derived(actions.actions.map((a) => a.geste).join(','));
 
@@ -116,10 +130,35 @@
     return motifDeRefus(saisie);
   }
 
-  /** La plus longue attente de la relecture après un geste, avant de rendre les boutons. */
-  const ATTENTE_RELECTURE_MS = 15_000;
+  /** SV3 : une fenêtre de confirmation est ouverte depuis cette carte (jamais une deuxième par-dessus). */
+  let confirmation = false;
+
+  /** SV3 : Éteindre ou Redémarrer — un chemin à part (pas de demande en jeu). Une confirmation (focus sur « Annuler » :
+   * un double appui sur A n'éteint jamais), puis tout est revérifié (un relevé a pu passer pendant la fenêtre) ; le
+   * geste part dans l'état de module (`piloter`) : il survit à la carte. Un geste lancé entre-temps (un autre profil,
+   * une autre vue) : `piloter` refuse et le dit. */
+  async function piloterDepuisCarte(g: GestePilotage) {
+    const p = profil;
+    if (confirmation || enCours !== null || !p || vuLe !== null || pilotage !== null || !pilotable(serveur)) return;
+    // Levé AVANT d'ouvrir la fenêtre : un 2e appui pendant son ouverture n'en ouvre pas une autre.
+    confirmation = true;
+    let oui = false;
+    try {
+      const c = confirmationPilotage(g, serveur);
+      oui = await confirmer(c.titre, { message: c.message, libelleValider: c.libelleValider, danger: true });
+    } finally {
+      confirmation = false;
+    }
+    if (detruit) return;
+    await tick();
+    rendreLeFocus(g);
+    if (!oui) return;
+    if (enCours !== null || profil !== p || vuLe !== null || !pilotable(serveur)) return;
+    piloter(p, serveur.cle, g);
+  }
 
   async function agir(a: ActionServeur) {
+    if (estPilotage(a.geste)) return piloterDepuisCarte(a.geste);
     // Le profil et l'état vus à l'appui : c'est en leur nom que le geste part (jamais celui d'un profil ouvert depuis).
     const p = profil;
     if (enCours !== null || !p || vuLe !== null) return;
@@ -177,8 +216,9 @@
   let imageEnEchec = $state(false);
   let codeAdresse = $state<HTMLElement | null>(null);
   let codeMotDePasse = $state<HTMLElement | null>(null);
-  const statut = $derived(statutAffiche(serveur.statut, vuLe));
-  const depuis = $derived(vuLe === null ? depuisTexte(serveur.depuis, maintenant) : '');
+  // Pendant un pilotage, la liste sert encore l'état d'AVANT : la pastille dit le geste (même si une relecture rate).
+  const statut = $derived(pilotage ? statutPendantGeste(pilotage) : statutAffiche(serveur.statut, vuLe));
+  const depuis = $derived(vuLe === null && !pilotage ? depuisTexte(serveur.depuis, maintenant) : '');
   const joueurs = $derived(joueursTexte(serveur.joueurs));
   const noms = $derived(nomsTexte(serveur.joueurs));
   const demande = $derived(demandeTexte(serveur.demande));
@@ -222,7 +262,8 @@
       {#if serveur.jeu_nom && serveur.jeu_nom !== serveur.nom}<span class="jeu muted">{serveur.jeu_nom}</span>{/if}
     </header>
     <p class="etat">
-      <span class="tag {statut.ton}">{statut.texte}</span>
+      <!-- Seule la pastille est annoncée (« Il s'arrête… ») : jamais « depuis N min » à chaque relevé. -->
+      <span class="tag {statut.ton}" aria-live="polite">{statut.texte}</span>
       {#if depuis}<span class="muted">{depuis}</span>{/if}
     </p>
     {#if actions.actions.length}
@@ -231,6 +272,7 @@
           <button
             class="btn"
             class:primary={a.primaire}
+            class:danger={a.danger}
             data-geste={a.geste}
             aria-disabled={enCours !== null ? 'true' : undefined}
             aria-busy={enCours === a.geste ? 'true' : undefined}

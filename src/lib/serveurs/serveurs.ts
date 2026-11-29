@@ -208,7 +208,20 @@ export interface ResultatGeste {
   etat: string | null;
 }
 
-export type GesteServeur = 'demander' | 'annuler' | 'valider' | 'refuser';
+/** SV3 : ce que rend un pilotage réussi (`serveurs::ResultatPilotage`) : le geste confirmé par Firehouse. */
+export interface ResultatPilotage {
+  geste: string;
+}
+
+/** SV3 (admin) : éteindre ou redémarrer. « Allumer » reste le `demander` de SV2 (jamais `demarrer`). */
+export type GestePilotage = 'arreter' | 'redemarrer';
+
+export type GesteServeur = 'demander' | 'annuler' | 'valider' | 'refuser' | GestePilotage;
+
+/** Un geste de pilotage ? (Ils ont leur propre chemin : confirmation, état qui survit à la vue.) */
+export function estPilotage(g: GesteServeur): g is GestePilotage {
+  return g === 'arreter' || g === 'redemarrer';
+}
 
 /** Un bouton de la rangée d'actions d'une carte. */
 export interface ActionServeur {
@@ -216,7 +229,52 @@ export interface ActionServeur {
   libelle: string;
   /** `btn primary` (sinon `btn` simple). */
   primaire: boolean;
+  /** `btn danger` (Éteindre). */
+  danger?: boolean;
 }
+
+/** SV3 : un serveur peut-il être éteint ou redémarré ? (Arrêter un serveur arrêté répond 200 sans erreur : la DONNÉE
+ * décide, jamais un essai.) */
+export function pilotable(s: Pick<Serveur, 'statut' | 'droits'>): boolean {
+  return s.droits.piloter && (s.statut === 'en_ligne' || s.statut === 'demarre');
+}
+
+/** SV3 : la pastille montrée pendant un geste (à la place du statut servi, qui dit encore l'état d'avant). */
+export function statutPendantGeste(geste: GestePilotage): { texte: string; ton: 'warn' } {
+  return geste === 'arreter'
+    ? { texte: '⏹ Il s’arrête… (jusqu’à une minute)', ton: 'warn' }
+    : { texte: '🔄 Il redémarre… (une minute ou deux)', ton: 'warn' };
+}
+
+/** SV3 : la fenêtre de confirmation. Le nombre de joueurs connectés s'il est servi ; les pseudos seulement s'ils sont
+ * servis et non vides (la DONNÉE décide, jamais le grade local). */
+export function confirmationPilotage(
+  geste: GestePilotage,
+  s: Pick<Serveur, 'nom' | 'joueurs'>,
+): { titre: string; message: string; libelleValider: string } {
+  const j = s.joueurs;
+  const noms = j.noms && j.noms.length ? j.noms : null;
+  const quand = geste === 'arreter' ? 'avant l’arrêt' : 'avant le redémarrage';
+  const prevenus = `Les joueurs connectés sont prévenus en jeu quelques secondes avant ; le monde est sauvegardé ${quand}.`;
+  let message: string;
+  if (j.nombre === null || j.nombre === undefined) message = prevenus;
+  else if (j.nombre === 0) message = `Personne n’est connecté. Le monde est sauvegardé ${quand}.`;
+  else {
+    const n = `${j.nombre} joueur${j.nombre > 1 ? 's' : ''} connecté${j.nombre > 1 ? 's' : ''}`;
+    message = `${noms ? `${n} : ${noms.join(', ')}.` : `${n}.`}\n${prevenus}`;
+  }
+  return geste === 'arreter'
+    ? { titre: `⏹ Éteindre ${s.nom} ?`, message, libelleValider: 'Éteindre' }
+    : { titre: `🔄 Redémarrer ${s.nom} ?`, message, libelleValider: 'Redémarrer' };
+}
+
+/** La plus longue attente de la relecture après un geste, avant de rendre les boutons (SV2) ou de retirer l'état local
+ * d'un pilotage (SV3) : la carte ne reste jamais bloquée. */
+export const ATTENTE_RELECTURE_MS = 15_000;
+
+/** SV3 : une liste en pause (page cachée, partie en cours) n'a rien lu : l'état local d'un pilotage reste jusqu'à la
+ * prochaine VRAIE lecture, pas plus de 2 min. */
+export const ATTENTE_LECTURE_MAX_MS = 2 * 60_000;
 
 /** La ligne montrée à la place des boutons quand l'état est ancien (hors ligne, relecture ratée). */
 export const ACTION_HORS_LIGNE = 'Les boutons reviennent quand Firehouse répond.';
@@ -228,6 +286,8 @@ export const ACTION_HORS_LIGNE = 'Les boutons reviennent quand Firehouse répond
 export function actionsServeur(
   s: Pick<Serveur, 'statut' | 'demande' | 'droits'>,
   vuLe: number | null,
+  /** SV3 : un geste de pilotage en cours sur ce serveur : ni Éteindre ni Redémarrer (la pastille le dit). */
+  pilotageEnCours: GestePilotage | null = null,
 ): { actions: ActionServeur[]; horsLigne: boolean } {
   const actions: ActionServeur[] = [];
   const d = s.demande;
@@ -241,6 +301,11 @@ export function actionsServeur(
     }
   } else if (s.statut === 'arrete' && s.droits.demander) {
     actions.push({ geste: 'demander', libelle: s.droits.valider ? '▶ Allumer le serveur' : '▶ Demander à l’allumer', primaire: true });
+  }
+  // SV3 : « Éteindre » EN DERNIER (le plus lourd), jamais pendant un geste déjà en cours.
+  if (pilotageEnCours === null && pilotable(s)) {
+    actions.push({ geste: 'redemarrer', libelle: '🔄 Redémarrer', primaire: false });
+    actions.push({ geste: 'arreter', libelle: '⏹ Éteindre', primaire: false, danger: true });
   }
   if (vuLe !== null) return { actions: [], horsLigne: actions.length > 0 };
   return { actions, horsLigne: false };
@@ -256,7 +321,7 @@ export function avecMajuscule(t: string): string {
 }
 
 /** Le toast après un geste réussi. */
-export function messageApresGeste(geste: GesteServeur, r: ResultatDemande | ResultatGeste): string {
+export function messageApresGeste(geste: GesteServeur, r: ResultatDemande | ResultatGeste | ResultatPilotage): string {
   switch (geste) {
     case 'demander': {
       const d = r as ResultatDemande;
@@ -270,12 +335,16 @@ export function messageApresGeste(geste: GesteServeur, r: ResultatDemande | Resu
       return 'Demande refusée';
     case 'annuler':
       return 'Demande annulée';
+    case 'arreter':
+      return '✅ Serveur éteint.';
+    case 'redemarrer':
+      return '✅ Le serveur redémarre (environ une minute).';
   }
 }
 
-/** Un démarrage vient-il d'être lancé ? (Le relevé rapide de 20 s est alors forcé.) */
-export function demarrageLance(geste: GesteServeur, r: ResultatDemande | ResultatGeste): boolean {
-  return geste === 'valider' || (geste === 'demander' && (r as ResultatDemande).demarre);
+/** Un démarrage vient-il d'être lancé ? (Le relevé rapide de 20 s est alors forcé.) Un redémarrage réussi aussi. */
+export function demarrageLance(geste: GesteServeur, r: ResultatDemande | ResultatGeste | ResultatPilotage): boolean {
+  return geste === 'valider' || geste === 'redemarrer' || (geste === 'demander' && (r as ResultatDemande).demarre);
 }
 
 /** Le motif d'un refus : 300 caractères au plus (Firehouse coupe aussi). */

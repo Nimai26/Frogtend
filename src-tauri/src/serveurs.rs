@@ -799,6 +799,163 @@ impl Noyau {
     }
 }
 
+// --- SV3 : éteindre, redémarrer un serveur (admin ; contrat 1.56, réponse au besoin 65) ---
+//
+// La réponse de Firehouse ATTEND la fin du geste (arrêt 10 à 40 s, plafonds 120 s de sauvegarde + 180 s d'arrêt ;
+// redémarrage 15 à 50 s) : un délai à part (`DELAI_PILOTAGE`), jamais celui de `brute`. Pendant le geste, la liste sert
+// encore l'état d'avant : l'interface montre « Il s'arrête… » en local. Arrêter un serveur arrêté répond 200 sans
+// erreur : rien ne part si la dernière liste vue ne le dit pas `en_ligne` ou `demarre` avec `droits.piloter`. « Allumer »
+// reste le `demander` de SV2 : `demarrer` n'est JAMAIS envoyé par Frogtend. Aucun réessai ; journal : clé et code.
+
+/// Le délai d'un pilotage : le pire cas annoncé par Firehouse, un REDÉMARRAGE (120 s de sauvegarde + 180 s d'arrêt +
+/// 90 s de démarrage = 390 s), et une marge de 30 s. Le proxy public garde la connexion 3600 s.
+pub const DELAI_PILOTAGE: std::time::Duration = std::time::Duration::from_secs(420);
+
+/// Un geste de pilotage (liste FERMÉE) : `demarrer` n'en fait pas partie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pilotage {
+    Arreter,
+    Redemarrer,
+}
+
+impl Pilotage {
+    /// Lu depuis l'interface : tout autre mot (dont `demarrer`) est refusé.
+    pub fn lire(mot: &str) -> Option<Pilotage> {
+        match mot {
+            "arreter" => Some(Pilotage::Arreter),
+            "redemarrer" => Some(Pilotage::Redemarrer),
+            _ => None,
+        }
+    }
+
+    /// Le mot de la route, de la réponse (`geste`) et du journal.
+    pub fn mot(self) -> &'static str {
+        match self {
+            Pilotage::Arreter => "arreter",
+            Pilotage::Redemarrer => "redemarrer",
+        }
+    }
+
+    /// Le résultat INCONNU propre à ce geste (panne, réponse illisible ou hors contrat, 5xx).
+    pub fn inconnu(self) -> &'static str {
+        match self {
+            Pilotage::Arreter => "Je ne sais pas si le serveur s'est arrêté : la liste est relue.",
+            Pilotage::Redemarrer => "Je ne sais pas si le serveur a redémarré : la liste est relue.",
+        }
+    }
+
+    /// Le délai dépassé : Firehouse travaille peut-être encore.
+    pub fn delai_depasse(self) -> &'static str {
+        match self {
+            Pilotage::Arreter => "Firehouse n'a pas encore répondu ; l'arrêt continue peut-être. La liste est relue.",
+            Pilotage::Redemarrer => "Firehouse n'a pas encore répondu ; le redémarrage continue peut-être. La liste est relue.",
+        }
+    }
+}
+
+/// Un 404 « geste inconnu » servi par Firehouse : les deux versions ne s'entendent pas sur ce geste.
+pub const GESTE_INCONNU: &str = "Cette version de Frogtend et Firehouse ne s'entendent pas sur ce geste.";
+
+/// Ce que rend un pilotage réussi : le geste confirmé par Firehouse.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResultatPilotage {
+    pub geste: String,
+}
+
+/// Les statuts où un serveur peut être éteint ou redémarré.
+fn pilotable(statut: &str) -> bool {
+    matches!(statut, "en_ligne" | "demarre")
+}
+
+/// Lit la réponse d'un pilotage : `lire_geste` (mêmes erreurs que SV2), puis succès SEULEMENT si `geste` servi est le
+/// mot envoyé ; sinon, ou pour un résultat inconnu, le texte propre au geste (et au délai dépassé).
+fn lire_pilotage(r: Resultat<(u16, Vec<u8>)>, p: Pilotage) -> Result<ResultatPilotage, (Erreur, String)> {
+    let inconnu = || (Erreur::Reseau(p.inconnu().into()), "résultat inconnu".to_string());
+    match &r {
+        // La connexion n'a pas pu s'établir : SÛR que rien n'est parti.
+        Err(Erreur::Reseau(m)) if m == crate::firehouse::NON_ENVOYE => {
+            return Err((Erreur::Reseau(crate::firehouse::NON_ENVOYE.into()), "non envoyé".into()));
+        }
+        Err(Erreur::Reseau(m)) if m == crate::firehouse::DELAI_DEPASSE => {
+            return Err((Erreur::Reseau(p.delai_depasse().into()), "résultat inconnu".into()));
+        }
+        // Firehouse ne connaît pas le geste (une autre version) : jamais « ce serveur n'existe plus ».
+        Ok((404, octets)) if crate::firehouse::motif_du_serveur(octets).is_some_and(|d| d.trim() == "geste inconnu") => {
+            return Err((Erreur::Introuvable(GESTE_INCONNU.into()), "refus 404".into()));
+        }
+        _ => {}
+    }
+    let v = match lire_geste(r) {
+        Ok(v) => v,
+        Err((Erreur::Reseau(m), _)) if m == INCONNU => return Err(inconnu()),
+        Err(e) => return Err(e),
+    };
+    if v["geste"].as_str() != Some(p.mot()) {
+        return Err(inconnu());
+    }
+    Ok(ResultatPilotage { geste: p.mot().into() })
+}
+
+/// Les pilotages EN COURS, par (dossier de session, clé) : un 2e geste sur le même serveur est refusé tant que le
+/// premier n'a pas eu sa réponse. Rangé par dossier de session (jamais un état commun à deux profils ou à deux tests).
+static PILOTAGES_EN_COURS: std::sync::Mutex<std::collections::BTreeSet<(PathBuf, String)>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// La garde d'un pilotage en cours : libérée à sa destruction, quoi qu'il arrive (réponse, erreur, abandon).
+struct GardePilotage((PathBuf, String));
+
+impl GardePilotage {
+    fn prendre(dossier: &Path, cle: &str) -> Option<GardePilotage> {
+        let k = (dossier.to_path_buf(), cle.to_string());
+        // Le verrou est RENDU avant de fabriquer la garde : une garde refusée (détruite aussitôt) reprendrait sinon le
+        // verrou encore tenu (interblocage) et retirerait la clé du geste en cours.
+        let pris = PILOTAGES_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone());
+        if pris {
+            Some(GardePilotage(k))
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for GardePilotage {
+    fn drop(&mut self) {
+        PILOTAGES_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+impl Noyau {
+    /// « Éteindre » ou « Redémarrer » (admin) : `POST /serveurs/{cle}/{arreter|redemarrer}`. Refusé SANS rien envoyer
+    /// si un autre profil est ouvert, si la dernière liste de ce profil ne donne pas `droits.piloter` à cette clé avec un
+    /// statut `en_ligne` ou `demarre`, ou si un geste est déjà en cours sur ce serveur. Attend la fin du geste
+    /// (`DELAI_PILOTAGE`) ; journal toujours écrit (clé et code) ; aucun réessai.
+    pub async fn serveur_piloter(&self, profil: &str, cle: &str, p: Pilotage) -> Resultat<ResultatPilotage> {
+        if !cle_sure(cle) {
+            return Err(Erreur::Refus("Ce serveur n'est pas reconnu.".into()));
+        }
+        let s = self.session().await?;
+        if s.profil.id != profil || s.est_perimee() {
+            return Err(session_perimee());
+        }
+        if !self.liste_vue(&s.dossier).iter().any(|x| x.cle == cle && x.droits.piloter && pilotable(&x.statut)) {
+            return Err(Erreur::Refus("Ce serveur ne peut pas être éteint ni redémarré maintenant : la liste est relue.".into()));
+        }
+        let Some(_garde) = GardePilotage::prendre(&s.dossier, cle) else {
+            return Err(Erreur::Refus("Un geste est déjà en cours sur ce serveur.".into()));
+        };
+        let lu = lire_pilotage(s.source.serveur_piloter(cle, p).await, p);
+        // Le geste a eu lieu : il est écrit au journal même si la session a changé entre-temps (jamais le `detail`).
+        let issue = match &lu {
+            Ok(_) => "fait".to_string(),
+            Err((_, j)) => j.clone(),
+        };
+        self.journaliser(&format!("serveurs : {} {cle} → {issue}", p.mot()));
+        if s.est_perimee() {
+            return Err(session_perimee());
+        }
+        lu.map_err(|(e, _)| e)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1596,5 +1753,259 @@ mod tests {
         lent.assert_hits(1);
         let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
         assert!(journal.contains("serveurs : demander minecraft-hikari → démarré"), "{journal}");
+    }
+
+    // --- SV3 : éteindre, redémarrer ---
+
+    /// Les corps BRUTS des vraies routes de pilotage (Firehouse 4.18.0, besoin 65), recopiés mot pour mot.
+    const PILOTAGE: &str = include_str!("serveurs_pilotage_exemple_reel.json");
+
+    fn corps_pilotage(quoi: &str) -> Vec<u8> {
+        brut_de(PILOTAGE, quoi).into_bytes()
+    }
+
+    /// Le texte de l'erreur SSH servi (il peut contenir une adresse de machine : jamais au journal).
+    const SSH: &str = "ssh: connect to host";
+
+    #[test]
+    fn les_gestes_de_pilotage_sont_une_liste_fermee_sans_demarrer() {
+        assert_eq!(Pilotage::lire("arreter"), Some(Pilotage::Arreter));
+        assert_eq!(Pilotage::lire("redemarrer"), Some(Pilotage::Redemarrer));
+        for autre in ["demarrer", "demander", "Arreter", "", "arreter "] {
+            assert_eq!(Pilotage::lire(autre), None, "{autre}");
+        }
+        assert_eq!((Pilotage::Arreter.mot(), Pilotage::Redemarrer.mot()), ("arreter", "redemarrer"));
+        assert!(DELAI_PILOTAGE > std::time::Duration::from_secs(120 + 180 + 90), "pire cas d'un redémarrage : 120 s + 180 s + 90 s");
+        assert!(DELAI_PILOTAGE < std::time::Duration::from_secs(3600), "sous le délai du proxy public");
+    }
+
+    #[test]
+    fn les_reponses_reelles_du_pilotage() {
+        let lire = |statut: u16, quoi: &str, p: Pilotage| lire_pilotage(Ok((statut, corps_pilotage(quoi))), p);
+        assert_eq!(lire(200, "arreter", Pilotage::Arreter).unwrap(), ResultatPilotage { geste: "arreter".into() });
+        assert_eq!(lire(200, "redemarrer", Pilotage::Redemarrer).unwrap(), ResultatPilotage { geste: "redemarrer".into() });
+        // Un `geste` servi qui n'est pas celui envoyé (ou absent) : résultat INCONNU, jamais « fait ».
+        let inconnu = |p: Pilotage| (Erreur::Reseau(p.inconnu().into()), "résultat inconnu".to_string());
+        assert_eq!(lire(200, "redemarrer", Pilotage::Arreter).unwrap_err(), inconnu(Pilotage::Arreter));
+        assert_eq!(lire(200, "demarrer", Pilotage::Redemarrer).unwrap_err(), inconnu(Pilotage::Redemarrer));
+        assert_eq!(lire_pilotage(Ok((200, br#"{"ok":true}"#.to_vec())), Pilotage::Arreter).unwrap_err(), inconnu(Pilotage::Arreter));
+        // Les erreurs réelles : le detail servi pour un refus (montré à l'écran), le code pour le journal.
+        let (e, j) = lire(400, "erreur_400_arret", Pilotage::Arreter).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.starts_with("le serveur ne s'est pas arrêté")), "{e:?}");
+        assert_eq!(j, "refus 400");
+        assert!(!j.contains(SSH));
+        assert_eq!(lire(403, "erreur_403", Pilotage::Redemarrer).unwrap_err(), (Erreur::Refus("accès aux serveurs de jeux non autorisé".into()), "refus 403".into()));
+        assert_eq!(lire(404, "erreur_404_serveur", Pilotage::Arreter).unwrap_err(), (Erreur::Introuvable(DISPARU.into()), "refus 404".into()));
+        // « geste inconnu » : une autre version de Firehouse, jamais « ce serveur n'existe plus ».
+        assert_eq!(lire(404, "erreur_404_geste", Pilotage::Arreter).unwrap_err(), (Erreur::Introuvable(GESTE_INCONNU.into()), "refus 404".into()));
+        // Connexion impossible : rien n'est parti, et c'est dit.
+        let non = lire_pilotage(Err(Erreur::Reseau(crate::firehouse::NON_ENVOYE.into())), Pilotage::Arreter).unwrap_err();
+        assert_eq!(non, (Erreur::Reseau("Firehouse ne répond pas : rien n'a été envoyé.".into()), "non envoyé".into()));
+        // Délai dépassé : Firehouse travaille peut-être encore ; une autre panne, 5xx, illisible : inconnu.
+        let delai = lire_pilotage(Err(Erreur::Reseau(crate::firehouse::DELAI_DEPASSE.into())), Pilotage::Arreter).unwrap_err();
+        assert_eq!(delai, (Erreur::Reseau("Firehouse n'a pas encore répondu ; l'arrêt continue peut-être. La liste est relue.".into()), "résultat inconnu".into()));
+        let delai = lire_pilotage(Err(Erreur::Reseau(crate::firehouse::DELAI_DEPASSE.into())), Pilotage::Redemarrer).unwrap_err();
+        assert!(matches!(&delai.0, Erreur::Reseau(m) if m.contains("le redémarrage continue peut-être")));
+        for r in [Err(Erreur::Reseau("Impossible de joindre Firehouse.".into())), Ok((502, b"<html>".to_vec())), Ok((200, b"<html>".to_vec()))] {
+            assert_eq!(lire_pilotage(r, Pilotage::Arreter).unwrap_err(), inconnu(Pilotage::Arreter));
+        }
+    }
+
+    #[tokio::test]
+    async fn eteindre_et_redemarrer_par_le_vrai_chemin_sans_le_detail_au_journal() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        let arreter = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/minecraft-hikari/arreter").header("authorization", "Bearer jeton-test").json_body(json!({}));
+            t.status(200).body(corps_pilotage("arreter"));
+        });
+        let redemarrer = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/palworld/redemarrer").json_body(json!({}));
+            t.status(400).body(corps_pilotage("erreur_400_arret"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        assert_eq!(n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Arreter).await.unwrap().geste, "arreter");
+        arreter.assert_hits(1);
+        let e = n.serveur_piloter(&id, "palworld", Pilotage::Redemarrer).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(t) if t.contains(SSH)), "le detail est montré : {e:?}");
+        redemarrer.assert_hits(1);
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : arreter minecraft-hikari → fait"), "{journal}");
+        assert!(journal.contains("serveurs : redemarrer palworld → refus 400"), "{journal}");
+        for prive in ["ssh", "No route", "ne s'est pas arrêté", "…", "ecto1", "hikari-no-sekai.fr"] {
+            assert!(!journal.contains(prive), "« {prive} » ne doit pas être au journal");
+        }
+    }
+
+    #[tokio::test]
+    async fn un_403_et_un_404_du_pilotage() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/minecraft-hikari/arreter");
+            t.status(403).body(corps_pilotage("erreur_403"));
+        });
+        m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/palworld/arreter");
+            t.status(404).body(corps_pilotage("erreur_404_serveur"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        assert_eq!(n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Arreter).await.unwrap_err(), Erreur::Refus("accès aux serveurs de jeux non autorisé".into()));
+        assert_eq!(n.serveur_piloter(&id, "palworld", Pilotage::Arreter).await.unwrap_err(), Erreur::Introuvable(DISPARU.into()));
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : arreter minecraft-hikari → refus 403"), "{journal}");
+        assert!(journal.contains("serveurs : arreter palworld → refus 404"), "{journal}");
+    }
+
+    #[tokio::test]
+    async fn rien_ne_part_sans_piloter_ni_sur_un_serveur_arrete() {
+        let m = MockServer::start();
+        let mut l = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(None, None));
+        });
+        let post = m.mock(|w, t| {
+            w.method(POST);
+            t.status(200).body(corps_pilotage("arreter"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        // Rien de lu encore : rien ne part.
+        assert!(matches!(n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Arreter).await, Err(Erreur::Refus(_))));
+        // Arrêté (droits.piloter servi vrai) : arrêter un serveur arrêté répondrait 200 ; rien ne part.
+        n.serveurs().await.unwrap();
+        for p in [Pilotage::Arreter, Pilotage::Redemarrer] {
+            assert!(matches!(n.serveur_piloter(&id, "minecraft-hikari", p).await, Err(Erreur::Refus(_))), "{p:?}");
+        }
+        // En ligne, mais sans `piloter` (un mineur) : rien ne part.
+        l.delete();
+        l = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("mineur"));
+        });
+        n.serveurs().await.unwrap();
+        assert!(matches!(n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Arreter).await, Err(Erreur::Refus(_))));
+        // Un statut injoignable ou inconnu, même avec `piloter` : rien ne part.
+        l.delete();
+        let mut v: Value = serde_json::from_str(&brut("admin")).unwrap();
+        v["serveurs"][0]["statut"] = json!("injoignable");
+        v["serveurs"][1]["statut"] = json!("en_maintenance");
+        l = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(v.to_string());
+        });
+        n.serveurs().await.unwrap();
+        for cle in ["minecraft-hikari", "palworld", "inconnu", "../x", ""] {
+            assert!(matches!(n.serveur_piloter(&id, cle, Pilotage::Arreter).await, Err(Erreur::Refus(_))), "{cle}");
+        }
+        post.assert_hits(0);
+        // `demarre` (droits.piloter) : permis.
+        l.delete();
+        v["serveurs"][0]["statut"] = json!("demarre");
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(v.to_string());
+        });
+        n.serveurs().await.unwrap();
+        // Un autre profil que celui qui a vu la liste : refusé avant d'envoyer.
+        assert!(matches!(n.serveur_piloter("autre-profil", "minecraft-hikari", Pilotage::Arreter).await, Err(Erreur::Perimee(_))));
+        post.assert_hits(0);
+        n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Arreter).await.unwrap();
+        post.assert_hits(1);
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert_eq!(journal.matches("serveurs : arreter").count(), 1, "les refus d'avant l'envoi ne sont pas des gestes : {journal}");
+    }
+
+    #[tokio::test]
+    async fn un_second_geste_sur_le_meme_serveur_est_refuse_pendant_le_premier() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        let lent = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/minecraft-hikari/arreter");
+            t.status(200).delay(std::time::Duration::from_millis(800)).body(corps_pilotage("arreter"));
+        });
+        let autre = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/palworld/redemarrer");
+            t.status(200).body(corps_pilotage("redemarrer"));
+        });
+        let redemarrer = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/minecraft-hikari/redemarrer");
+            t.status(200).body(corps_pilotage("redemarrer"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        let ensuite = async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let deuxieme = n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Redemarrer).await;
+            // Un AUTRE serveur n'est pas bloqué.
+            let ailleurs = n.serveur_piloter(&id, "palworld", Pilotage::Redemarrer).await;
+            (deuxieme, ailleurs)
+        };
+        let (premier, (deuxieme, ailleurs)) = tokio::join!(n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Arreter), ensuite);
+        assert_eq!(premier.unwrap().geste, "arreter");
+        assert_eq!(deuxieme.unwrap_err(), Erreur::Refus("Un geste est déjà en cours sur ce serveur.".into()));
+        assert_eq!(ailleurs.unwrap().geste, "redemarrer");
+        lent.assert_hits(1);
+        autre.assert_hits(1);
+        redemarrer.assert_hits(0);
+        // Libéré à la fin : un nouveau geste part.
+        n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Redemarrer).await.unwrap();
+        redemarrer.assert_hits(1);
+        // Libéré aussi après une erreur (Firehouse injoignable, même profil : rien n'est parti, c'est dit).
+        n.ouvrir(&id, None, &Connexion { adresse: INJOIGNABLE.into(), simule: false }).await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(n.serveur_piloter(&id, "minecraft-hikari", Pilotage::Arreter).await.unwrap_err(), Erreur::Reseau(crate::firehouse::NON_ENVOYE.into()));
+        }
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert_eq!(journal.matches("serveurs : arreter minecraft-hikari → non envoyé").count(), 2, "{journal}");
+    }
+
+    #[tokio::test]
+    async fn un_profil_change_pendant_un_pilotage_ne_rend_rien_mais_le_geste_est_journalise() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        let lent = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/minecraft-hikari/redemarrer");
+            t.status(200).delay(std::time::Duration::from_millis(800)).body(corps_pilotage("redemarrer"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, seb) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        let autre = n.creer_profil("Nièce", None, Some("jeton-autre")).unwrap().id;
+        let changer = async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            n.ouvrir(&autre, None, &Connexion { adresse: m.base_url(), simule: false }).await.unwrap();
+        };
+        let (r, ()) = tokio::join!(n.serveur_piloter(&seb, "minecraft-hikari", Pilotage::Redemarrer), changer);
+        assert!(matches!(r, Err(Erreur::Perimee(_))), "{r:?}");
+        lent.assert_hits(1);
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : redemarrer minecraft-hikari → fait"), "{journal}");
+    }
+
+    #[tokio::test]
+    async fn le_mode_simule_sert_la_forme_reelle_du_pilotage() {
+        let s = crate::source::Source::Simulee;
+        for p in [Pilotage::Arreter, Pilotage::Redemarrer] {
+            let r = s.serveur_piloter("minecraft-hikari", p).await;
+            assert_eq!(lire_pilotage(r, p).unwrap().geste, p.mot());
+        }
     }
 }

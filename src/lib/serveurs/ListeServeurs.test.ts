@@ -7,13 +7,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import type { LectureServeurs, ResultatDemande, ResultatGeste, Serveur } from './serveurs';
 
-const { lister, toast, partie, demanderSv, gesteSv, demanderFenetre, choisirFenetre, etat } = vi.hoisted(() => ({
+const { lister, toast, partie, demanderSv, gesteSv, piloterSv, demanderFenetre, choisirFenetre, confirmerFenetre, etat } = vi.hoisted(() => ({
   lister: vi.fn<() => Promise<LectureServeurs>>(),
   toast: vi.fn(),
   partie: { enJeu: null as number | null },
   demanderSv: vi.fn<(profil: string, cle: string) => Promise<ResultatDemande>>(),
   gesteSv: vi.fn<(profil: string, id: number, geste: string, motif: string | null) => Promise<ResultatGeste>>(),
+  piloterSv: vi.fn<(profil: string, cle: string, geste: string) => Promise<{ geste: string }>>(),
   demanderFenetre: vi.fn<(titre: string, o?: unknown) => Promise<string | null>>(),
+  confirmerFenetre: vi.fn<(titre: string, o?: unknown) => Promise<boolean>>(),
   choisirFenetre: vi.fn<(titre: string, options: { valeur: unknown; libelle: string }[], message?: string) => Promise<unknown>>(),
   etat: { profilOuvert: { id: 'p1' } as { id: string } | null },
 }));
@@ -22,12 +24,14 @@ vi.mock('$lib/api', () => ({
     serveursLister: () => lister(),
     serveurDemander: (p: string, c: string) => demanderSv(p, c),
     serveurDemandeGeste: (p: string, i: number, g: string, m: string | null = null) => gesteSv(p, i, g, m),
+    serveurPiloter: (p: string, c: string, g: string) => piloterSv(p, c, g),
   },
   estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   toast: (...a: unknown[]) => toast(...a),
   demander: (t: string, o?: unknown) => demanderFenetre(t, o),
+  confirmer: (t: string, o?: unknown) => confirmerFenetre(t, o),
   choisir: (t: string, o: { valeur: unknown; libelle: string }[], m?: string) => choisirFenetre(t, o, m),
 }));
 vi.mock('$lib/ludotheque/jeu.svelte', () => ({ partie }));
@@ -41,6 +45,7 @@ vi.mock('$lib/taodbox/manette.svelte', () => ({
 }));
 
 import ListeServeurs from './ListeServeurs.svelte';
+import { piloter, pilotages } from './pilotage.svelte';
 
 const serveur = (x: Partial<Serveur> = {}): Serveur => ({
   cle: 'minecraft-hikari',
@@ -94,6 +99,9 @@ beforeEach(() => {
   toast.mockReset();
   demanderSv.mockReset();
   gesteSv.mockReset();
+  piloterSv.mockReset();
+  confirmerFenetre.mockReset();
+  for (const k of Object.keys(pilotages)) delete pilotages[k];
   demanderFenetre.mockReset();
   choisirFenetre.mockReset();
   partie.enJeu = null;
@@ -636,5 +644,285 @@ describe('SV2 : demander, valider, refuser, annuler', () => {
     await attendre();
     expect(document.querySelector('.bandeau')?.textContent).toBe('Palworld (Steam)');
     expect(texte()).toContain('✖ Ta demande n’a pas été acceptée : pas ce soir');
+  });
+});
+
+describe('SV3 : éteindre, redémarrer', () => {
+  const ADMIN = { voir: true, demander: false, valider: true, piloter: true };
+  /** Minecraft allumé, vu par un admin, 3 joueurs dont les pseudos servis. */
+  const ALLUME = serveur({ droits: ADMIN, joueurs: { nombre: 3, max: 20, noms: ['A', 'B', 'C'] } });
+  const bouton = (nom: string) => screen.queryByRole('button', { name: nom });
+  function enAttente<T>() {
+    let resoudre!: (v: T) => void;
+    let rejeter!: (e: unknown) => void;
+    const p = new Promise<T>((r, j) => {
+      resoudre = r;
+      rejeter = j;
+    });
+    return { p, resoudre, rejeter };
+  }
+
+  it('Redémarrer puis Éteindre (rouge, en dernier) dans la même rangée ; rien sur un serveur éteint ni sans piloter', async () => {
+    lister.mockResolvedValueOnce(ok([ALLUME, { ...PALWORLD, demande: null, droits: ADMIN }, serveur({ cle: 'm2', nom: 'Mineur' })]));
+    render(ListeServeurs);
+    await attendre();
+    const carte = document.querySelector('[data-cle="minecraft-hikari"]')!;
+    const rangee = [...carte.querySelectorAll('.actions button')].map((b) => b.textContent?.trim());
+    expect(rangee).toEqual(['🔄 Redémarrer', '⏹ Éteindre']);
+    expect(carte.querySelector('[data-geste="arreter"]')!.classList.contains('danger')).toBe(true);
+    expect(carte.querySelector('[data-geste="redemarrer"]')!.classList.contains('danger')).toBe(false);
+    expect(document.querySelector('[data-cle="palworld"] [data-geste="arreter"]')).toBeNull();
+    expect(document.querySelector('[data-cle="m2"] [data-geste="arreter"]')).toBeNull();
+    // Seule la pastille est annoncée (jamais « depuis N min » à chaque relevé).
+    expect(carte.querySelector('.etat')!.hasAttribute('aria-live')).toBe(false);
+    expect(carte.querySelector('.etat .tag')!.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('Éteindre : la confirmation (danger), annuler n’envoie rien ; accepter → « Il s’arrête… », le toast, la liste relue', async () => {
+    lister.mockResolvedValueOnce(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    const b = bouton('⏹ Éteindre')!;
+    b.focus();
+    confirmerFenetre.mockResolvedValueOnce(false);
+    await fireEvent.click(b);
+    await attendre();
+    expect(confirmerFenetre).toHaveBeenCalledWith('⏹ Éteindre Hikari no Sekai ?', {
+      message: '3 joueurs connectés : A, B, C.\nLes joueurs connectés sont prévenus en jeu quelques secondes avant ; le monde est sauvegardé avant l’arrêt.',
+      libelleValider: 'Éteindre',
+      danger: true,
+    });
+    expect(piloterSv).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(bouton('⏹ Éteindre'));
+    // Accepter.
+    const envoi = enAttente<{ geste: string }>();
+    piloterSv.mockReturnValueOnce(envoi.p);
+    confirmerFenetre.mockResolvedValueOnce(true);
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    expect(piloterSv).toHaveBeenCalledWith('p1', 'minecraft-hikari', 'arreter');
+    expect(texte()).toContain('⏹ Il s’arrête…');
+    expect(texte()).not.toContain('Allumé');
+    expect(texte()).not.toContain('depuis');
+    expect(bouton('⏹ Éteindre')).toBeNull();
+    expect(bouton('🔄 Redémarrer')).toBeNull();
+    // Le focus n'est pas perdu (la carte).
+    expect(document.activeElement).toBe(document.querySelector('[data-cle="minecraft-hikari"]'));
+    lister.mockResolvedValueOnce(ok([{ ...ALLUME, statut: 'arrete', depuis: null, joueurs: { nombre: null, max: null, noms: null } }]));
+    envoi.resoudre({ geste: 'arreter' });
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('✅ Serveur éteint.', 'ok');
+    expect(lister).toHaveBeenCalledTimes(2);
+    expect(texte()).toContain('Éteint');
+    expect(texte()).not.toContain('Il s’arrête');
+    expect(pilotages).toEqual({});
+  });
+
+  it('Redémarrer : sa confirmation, puis « Il redémarre… » et son toast', async () => {
+    lister.mockResolvedValue(ok([serveur({ droits: ADMIN, joueurs: { nombre: 0, max: 20, noms: [] } })]));
+    render(ListeServeurs);
+    await attendre();
+    confirmerFenetre.mockResolvedValueOnce(true);
+    const envoi = enAttente<{ geste: string }>();
+    piloterSv.mockReturnValueOnce(envoi.p);
+    await fireEvent.click(bouton('🔄 Redémarrer')!);
+    await attendre();
+    expect(confirmerFenetre.mock.calls[0][0]).toBe('🔄 Redémarrer Hikari no Sekai ?');
+    expect(confirmerFenetre.mock.calls[0][1]).toMatchObject({ libelleValider: 'Redémarrer', danger: true });
+    expect((confirmerFenetre.mock.calls[0][1] as { message: string }).message).toBe('Personne n’est connecté. Le monde est sauvegardé avant le redémarrage.');
+    expect(piloterSv).toHaveBeenCalledWith('p1', 'minecraft-hikari', 'redemarrer');
+    expect(texte()).toContain('🔄 Il redémarre…');
+    envoi.resoudre({ geste: 'redemarrer' });
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('✅ Le serveur redémarre (environ une minute).', 'ok');
+  });
+
+  it('le geste SURVIT à la vue : le toast à la réponse, carte détruite ; au retour pendant le geste, « Il s’arrête… »', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    confirmerFenetre.mockResolvedValueOnce(true);
+    const envoi = enAttente<{ geste: string }>();
+    piloterSv.mockReturnValueOnce(envoi.p);
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    cleanup();
+    // Retour dans la vue pendant l'arrêt : l'état local, pas « Éteindre ».
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    expect(texte()).toContain('⏹ Il s’arrête…');
+    expect(bouton('⏹ Éteindre')).toBeNull();
+    cleanup();
+    const appels = lister.mock.calls.length;
+    envoi.resoudre({ geste: 'arreter' });
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('✅ Serveur éteint.', 'ok');
+    expect(lister.mock.calls.length).toBe(appels);
+    // Aucune liste montée n'a lu depuis : l'état local reste (la liste dirait encore « Allumé »)…
+    expect(pilotages['minecraft-hikari']?.geste).toBe('arreter');
+    // … jusqu'à la première vraie lecture, au retour dans la vue.
+    lister.mockResolvedValue(ok([{ ...ALLUME, statut: 'arrete' }]));
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    expect(pilotages).toEqual({});
+    expect(texte()).toContain('Éteint');
+    expect(texte()).not.toContain('Il s’arrête');
+  });
+
+  it('sans aucune vraie lecture, l’état local part au bout de 2 min au plus', async () => {
+    vi.useFakeTimers();
+    piloterSv.mockResolvedValueOnce({ geste: 'arreter' });
+    const { fin } = piloter('p1', 'minecraft-hikari', 'arreter');
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(pilotages['minecraft-hikari']).toBeDefined();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await fin;
+    expect(pilotages).toEqual({});
+  });
+
+  it('liste en pause à la réponse (partie en cours) : l’état local reste jusqu’à une vraie lecture', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    confirmerFenetre.mockResolvedValueOnce(true);
+    const envoi = enAttente<{ geste: string }>();
+    piloterSv.mockReturnValueOnce(envoi.p);
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    partie.enJeu = 110;
+    const appels = lister.mock.calls.length;
+    envoi.resoudre({ geste: 'arreter' });
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('✅ Serveur éteint.', 'ok');
+    expect(lister.mock.calls.length).toBe(appels);
+    expect(texte()).toContain('⏹ Il s’arrête…');
+    expect(bouton('⏹ Éteindre')).toBeNull();
+    // La partie finie, la page revient : une vraie lecture, l'état local part.
+    partie.enJeu = null;
+    lister.mockResolvedValue(ok([{ ...ALLUME, statut: 'arrete' }]));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await attendre();
+    expect(pilotages).toEqual({});
+    expect(texte()).toContain('Éteint');
+  });
+
+  it('un geste lancé par un AUTRE profil : la pastille et le blocage pour tous', async () => {
+    const envoi = enAttente<{ geste: string }>();
+    piloterSv.mockReturnValueOnce(envoi.p);
+    const premier = piloter('p2', 'minecraft-hikari', 'redemarrer');
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    expect(texte()).toContain('🔄 Il redémarre… (une minute ou deux)');
+    expect(bouton('⏹ Éteindre')).toBeNull();
+    envoi.resoudre({ geste: 'redemarrer' });
+    await premier.fin;
+    await attendre();
+    expect(bouton('⏹ Éteindre')).not.toBeNull();
+  });
+
+  it('une 2e fenêtre de confirmation ne s’ouvre jamais par-dessus la première', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    const fenetre = enAttente<boolean>();
+    confirmerFenetre.mockReturnValueOnce(fenetre.p);
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await fireEvent.click(bouton('🔄 Redémarrer')!);
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    expect(confirmerFenetre).toHaveBeenCalledTimes(1);
+    fenetre.resoudre(false);
+    await attendre();
+    confirmerFenetre.mockResolvedValueOnce(false);
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    expect(confirmerFenetre).toHaveBeenCalledTimes(2);
+    expect(piloterSv).not.toHaveBeenCalled();
+  });
+
+  it('le refus du verrou du cœur est dit, jamais muet', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    confirmerFenetre.mockResolvedValueOnce(true);
+    piloterSv.mockRejectedValueOnce({ sorte: 'refus', motif: 'Un geste est déjà en cours sur ce serveur.' });
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('⚠ Un geste est déjà en cours sur ce serveur.', 'alerte');
+  });
+
+  it('un 2e geste sur le même serveur pendant le premier : rien ne part, et c’est dit', async () => {
+    const envoi = enAttente<{ geste: string }>();
+    piloterSv.mockReturnValueOnce(envoi.p);
+    const premier = piloter('p1', 'minecraft-hikari', 'arreter');
+    expect(premier.lance).toBe(true);
+    const deuxieme = piloter('p1', 'minecraft-hikari', 'redemarrer');
+    expect(deuxieme.lance).toBe(false);
+    expect(toast).toHaveBeenCalledWith('⚠ Un geste est déjà en cours sur ce serveur.', 'alerte');
+    // Un autre profil non plus.
+    expect(piloter('p2', 'minecraft-hikari', 'arreter').lance).toBe(false);
+    expect(piloterSv).toHaveBeenCalledTimes(1);
+    // La carte montée pendant ce temps ne propose rien (et le dit).
+    lister.mockResolvedValueOnce(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('🔄 Redémarrer')).toBeNull();
+    expect(texte()).toContain('⏹ Il s’arrête…');
+    lister.mockResolvedValueOnce(ok([ALLUME]));
+    envoi.resoudre({ geste: 'arreter' });
+    await premier.fin;
+    await attendre();
+    expect(bouton('🔄 Redémarrer')).not.toBeNull();
+  });
+
+  it('revérifié après la fenêtre : un relevé passé entre-temps (serveur éteint) ou un profil changé → rien ne part', async () => {
+    lister.mockResolvedValueOnce(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    const fenetre = enAttente<boolean>();
+    confirmerFenetre.mockReturnValueOnce(fenetre.p);
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    // Un relevé pendant la fenêtre : le serveur s'est éteint.
+    lister.mockResolvedValueOnce(ok([{ ...ALLUME, statut: 'arrete' }]));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await attendre();
+    fenetre.resoudre(true);
+    await attendre();
+    expect(piloterSv).not.toHaveBeenCalled();
+    cleanup();
+    // Le profil changé pendant la fenêtre (la liste relue pour un autre).
+    lister.mockResolvedValueOnce(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    const f2 = enAttente<boolean>();
+    confirmerFenetre.mockReturnValueOnce(f2.p);
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    etat.profilOuvert = { id: 'p2' };
+    lister.mockResolvedValueOnce(ok([ALLUME]));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await attendre();
+    f2.resoudre(true);
+    await attendre();
+    expect(piloterSv).not.toHaveBeenCalled();
+  });
+
+  it('un refus servi est dit ; un profil changé pendant le geste : silence', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    confirmerFenetre.mockResolvedValue(true);
+    piloterSv.mockRejectedValueOnce({ sorte: 'refus', motif: 'le serveur ne s’est pas arrêté (ssh: …)' });
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('⚠ Le serveur ne s’est pas arrêté (ssh: …)', 'alerte');
+    expect(bouton('⏹ Éteindre')).not.toBeNull();
+    toast.mockReset();
+    piloterSv.mockRejectedValueOnce({ sorte: 'perimee', motif: 'Le profil a changé' });
+    await fireEvent.click(bouton('⏹ Éteindre')!);
+    await attendre();
+    expect(toast).not.toHaveBeenCalled();
   });
 });

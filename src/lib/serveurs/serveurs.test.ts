@@ -4,6 +4,11 @@ import {
   ACTION_HORS_LIGNE,
   actionsServeur,
   adresseImageServeur,
+  confirmationPilotage,
+  estPilotage,
+  pilotable,
+  statutPendantGeste,
+  type GestePilotage,
   copier,
   copierParUnChamp,
   demandeTexte,
@@ -236,5 +241,61 @@ describe('SV2 : les messages, le motif', () => {
     // Le serveur allumé (ou qui démarre) depuis : la ligne est sans objet.
     for (const statut of ['en_ligne', 'demarre']) expect(derniereDemandeTexte({ ...dd('echec', 'x'), statut }, null)).toBe('');
     for (const statut of ['injoignable', 'inconnu']) expect(derniereDemandeTexte({ ...dd('echec', 'x'), statut }, null)).not.toBe('');
+  });
+});
+
+describe('SV3 : éteindre, redémarrer', () => {
+  type S = Parameters<typeof actionsServeur>[0];
+  const droits = (piloter: boolean, valider = true) => ({ voir: true, demander: false, valider, piloter });
+  const gestes = (s: S, vuLe: number | null = null, enCours: GestePilotage | null = null) =>
+    actionsServeur(s, vuLe, enCours).actions.map((a) => `${a.geste}:${a.libelle}:${a.danger ? 'd' : a.primaire ? 'p' : 's'}`);
+
+  it('allumé ou qui démarre, avec piloter : Redémarrer puis Éteindre (rouge, en dernier)', () => {
+    for (const statut of ['en_ligne', 'demarre']) {
+      expect(gestes({ statut, demande: null, droits: droits(true) })).toEqual(['redemarrer:🔄 Redémarrer:s', 'arreter:⏹ Éteindre:d']);
+    }
+  });
+  it('jamais sur un serveur arrêté, injoignable ou inconnu, ni sans piloter, ni avec un état ancien, ni pendant un geste', () => {
+    for (const statut of ['arrete', 'injoignable', 'inconnu', 'en_maintenance']) {
+      expect(gestes({ statut, demande: null, droits: droits(true) })).toEqual([]);
+    }
+    expect(gestes({ statut: 'en_ligne', demande: null, droits: droits(false) })).toEqual([]);
+    expect(actionsServeur({ statut: 'en_ligne', demande: null, droits: droits(true) }, 1_800_000_000)).toEqual({ actions: [], horsLigne: true });
+    expect(gestes({ statut: 'en_ligne', demande: null, droits: droits(true) }, null, 'arreter')).toEqual([]);
+    // Arrêté avec demande d'allumage : le pilotage n'y ajoute rien.
+    expect(gestes({ statut: 'arrete', demande: null, droits: { voir: true, demander: true, valider: true, piloter: true } })).toEqual([
+      'demander:▶ Allumer le serveur:p',
+    ]);
+    expect(pilotable({ statut: 'demarre', droits: droits(true) })).toBe(true);
+    expect(pilotable({ statut: 'arrete', droits: droits(true) })).toBe(false);
+  });
+  it('la confirmation selon les joueurs servis (la donnée décide, jamais le grade)', () => {
+    const c = (nombre: number | null, noms: string[] | null, g: GestePilotage = 'arreter') =>
+      confirmationPilotage(g, { nom: 'Hikari no Sekai', joueurs: { nombre, max: 20, noms } });
+    const fin = 'Les joueurs connectés sont prévenus en jeu quelques secondes avant ; le monde est sauvegardé avant l’arrêt.';
+    expect(c(null, null)).toEqual({ titre: '⏹ Éteindre Hikari no Sekai ?', message: fin, libelleValider: 'Éteindre' });
+    expect(c(0, []).message).toBe('Personne n’est connecté. Le monde est sauvegardé avant l’arrêt.');
+    expect(c(0, null, 'redemarrer').message).toBe('Personne n’est connecté. Le monde est sauvegardé avant le redémarrage.');
+    expect(c(null, null, 'redemarrer').message).toBe(
+      'Les joueurs connectés sont prévenus en jeu quelques secondes avant ; le monde est sauvegardé avant le redémarrage.',
+    );
+    expect(c(1, null).message).toBe(`1 joueur connecté.\n${fin}`);
+    expect(c(1, ['Zoé']).message).toBe(`1 joueur connecté : Zoé.\n${fin}`);
+    expect(c(3, ['A', 'B', 'C']).message).toBe(`3 joueurs connectés : A, B, C.\n${fin}`);
+    expect(c(3, null).message).toBe(`3 joueurs connectés.\n${fin}`);
+    expect(c(3, []).message).toBe(`3 joueurs connectés.\n${fin}`);
+    const r = c(2, null, 'redemarrer');
+    expect(r.titre).toBe('🔄 Redémarrer Hikari no Sekai ?');
+    expect(r.libelleValider).toBe('Redémarrer');
+    expect(r.message).toBe('2 joueurs connectés.\nLes joueurs connectés sont prévenus en jeu quelques secondes avant ; le monde est sauvegardé avant le redémarrage.');
+  });
+  it('la pastille pendant le geste, les toasts, et le relevé rapide après un redémarrage', () => {
+    expect(statutPendantGeste('arreter')).toEqual({ texte: '⏹ Il s’arrête… (jusqu’à une minute)', ton: 'warn' });
+    expect(statutPendantGeste('redemarrer')).toEqual({ texte: '🔄 Il redémarre… (une minute ou deux)', ton: 'warn' });
+    expect(messageApresGeste('arreter', { geste: 'arreter' })).toBe('✅ Serveur éteint.');
+    expect(messageApresGeste('redemarrer', { geste: 'redemarrer' })).toBe('✅ Le serveur redémarre (environ une minute).');
+    expect(demarrageLance('redemarrer', { geste: 'redemarrer' })).toBe(true);
+    expect(demarrageLance('arreter', { geste: 'arreter' })).toBe(false);
+    expect(estPilotage('arreter') && estPilotage('redemarrer') && !estPilotage('demander')).toBe(true);
   });
 });

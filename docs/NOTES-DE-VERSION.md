@@ -1,5 +1,15 @@
 # Notes de version de Frogtend
 
+## 0.235.0 — 🕹 éteindre et redémarrer un serveur (admins)
+
+- Nouveau pour les admins : sur un serveur allumé, « 🔄 Redémarrer » et « ⏹ Éteindre ». Une fenêtre demande de
+  confirmer et dit qui est connecté ; « Annuler » est choisi d'office (deux appuis sur A n'éteignent jamais).
+- Firehouse prévient les joueurs en jeu et sauvegarde le monde avant d'éteindre. Pendant ce temps, la carte dit
+  « ⏹ Il s'arrête… » ou « 🔄 Il redémarre… », même si on change d'onglet ; un message dit quand c'est fini.
+- Un seul geste à la fois sur un serveur. Si Firehouse ne répond pas, Frogtend le dit honnêtement et relit l'état,
+  sans jamais renvoyer le geste tout seul.
+- Au canapé : les mêmes boutons à la manette.
+
 ## 0.234.0 — 🕹 demander qu'on allume un serveur
 
 - Nouveau : quand un serveur est éteint, sa carte propose « ▶ Demander à l'allumer ». La demande part à Firehouse, et

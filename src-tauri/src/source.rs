@@ -582,6 +582,19 @@ impl Source {
         }
     }
 
+    /// SV3 (contrat 1.56, besoin 65) : `POST /serveurs/{cle}/{arreter|redemarrer}`, corps `{}` (admin). La réponse
+    /// n'arrive qu'à la FIN du geste (jusqu'à plusieurs minutes) : `Client::poster_long` avec
+    /// `serveurs::DELAI_PILOTAGE`, jamais `brute` (90 s sans octet). `cle` déjà vérifiée par `serveurs::cle_sure`. Code
+    /// HTTP et corps BRUTS ; aucun réessai. En mode simulé : la forme réelle (`{"ok":true,"geste":"<mot>"}`).
+    pub async fn serveur_piloter(&self, cle: &str, p: crate::serveurs::Pilotage) -> Resultat<(u16, Vec<u8>)> {
+        match self {
+            Source::Firehouse(c) => {
+                c.poster_long(&format!("{}/{cle}/{}", crate::serveurs::ROUTE, p.mot()), &json!({}), crate::serveurs::DELAI_PILOTAGE).await
+            }
+            Source::Simulee => Ok((200, json!({"ok": true, "geste": p.mot()}).to_string().into_bytes())),
+        }
+    }
+
     /// L'image d'un serveur (`route` : `/serveurs/{cle}/image?largeur=N`, déjà vérifiée par `Noyau::image_serveur`), lue
     /// jusqu'à `serveurs::PLAFOND_IMAGE` octets au plus ; rien si ce n'est pas une image (`Content-Type` hors `image/…`).
     /// 404 → `None`. En mode simulé : aucune.
