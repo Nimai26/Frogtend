@@ -9,7 +9,7 @@
 ## 🕹 Serveurs de jeux : voir (0.233.0, lot Serveurs SV1)
 - [x] 1. Mettre à jour. Onglet « 🕹 Serveurs » (3e onglet) : deux cartes, Minecraft « Hikari no Sekai » et Palworld,
       avec leur image, « Allumé » ou « Éteint » et depuis quand, le nombre de joueurs.
-- [ ] 2. Ouvrir « Caractéristiques » d'une carte : la liste s'affiche dans l'ordre (Version, Mode, Difficulté…).
+- [x] 2. Ouvrir « Caractéristiques » d'une carte : la liste s'affiche dans l'ordre (Version, Mode, Difficulté…).
 - [ ] 3. Palworld : « 👁 Afficher » montre le mot de passe, « 📋 Copier » le copie (coller dans le Bloc-notes pour
       vérifier) ; « 📋 Copier l'adresse » copie pal-1.ecto1.me:8211.
 - [ ] 4. En admin : les pseudos des joueurs connectés s'affichent sous le nombre (s'il y en a).
