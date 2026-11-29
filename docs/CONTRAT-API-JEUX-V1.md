@@ -760,6 +760,34 @@ recette ; Firehouse 3.356.0 en tests) :
   pointera) ; ETag/304 sur `GET /serveurs` ; `depuis` en UTC avec « Z », `cree_le` avec « +01:00 » ; motif facultatif
   dans le corps de `refuser`, servi au demandeur.
 
+**Réponse de Firehouse au besoin 64 (29/11, 4.16.1 ; corps BRUTS des vraies routes sur une copie de la base, comptes
+fictifs ; recopiés dans `src-tauri/src/serveurs_demandes_exemple_reel.json`)** :
+- **Liste avec une demande en attente** : admin et avancé voient `demande {id, cree_le "…+01:00", mienne, demandeur}` ;
+  l'AUTEUR mineur voit `{id, cree_le, mienne: true}` SANS `demandeur` ; un autre mineur `{…, mienne: false}` sans
+  `demandeur`. `demander` vrai seulement si `statut == "arrete"`. Serveur ARRÊTÉ : `depuis` null, joueurs.nombre et
+  max null, `caracteristiques` {}, `version` et `motd` "". Chez un non-admin la clé `noms` est ABSENTE.
+- **demander** : 1re fois `{ok, demarre: false, demande: 1, motif: "demande envoyée"}` ; déjà la sienne `{…, deja:
+  true, demande: 1, motif: "une demande est déjà en attente"}` ; déjà celle d'un autre `{…, deja: true, demande: 1,
+  motif: "… (faite par quelqu'un d'autre)"}` ; par un avancé/admin `{ok, demarre: true, motif: "démarrage lancé"}`
+  (SANS `demande` ; les demandes en attente sont servies du même geste).
+- **valider** `{ok, etat: "demarree"}` ; **refuser** (avec ou sans motif) `{ok, etat: "refusee"}` ; **annuler**
+  `{ok: true}`.
+- **Erreurs** : 400 `{ok: false, code: "refus", detail}` (« le serveur tourne déjà », « le serveur est en train de
+  démarrer », « la machine du serveur ne répond pas — réessaie plus tard », « cette demande n'est plus en attente (déjà
+  traitée) », « aucune demande en attente à ton nom », « le serveur n'a pas démarré (…) ») ; 403 `droits` (un mineur
+  qui valide) ; 404 `introuvable` (« serveur inconnu », « geste inconnu ») ; 401 `connexion`. Échec du démarrage
+  pendant `valider` : 400 « le serveur n'a pas démarré (…) », la demande passe à `echec` (pas de retour en attente).
+- **Cache** : les 20 s ne concernent QUE l'état du serveur ; `demande` est relue en base à CHAQUE GET (apparaît ou
+  disparaît aussitôt) ; un démarrage (valider, ou demander par un valideur) VIDE le cache d'état de ce serveur ;
+  l'ETag change à chaque geste. Pas d'état local nécessaire hors « en cours » pendant le POST.
+- **Annuler** : seulement son AUTEUR (sinon 400 « aucune demande en attente à ton nom ») ; un valideur retire une
+  demande par « refuser ».
+- **Motif** : 300 caractères au plus (coupé sans erreur après strip) ; gardé seulement pour un refus.
+- **Retour du motif au demandeur** : aujourd'hui seulement par un avis Firehouse (appli ou Telegram). Champ PROPOSÉ par
+  Firehouse et ACCEPTÉ par Frogtend (29/11), PAS ENCORE SERVI : `derniere_demande {id, etat: refusee|echec|demarree|
+  annulee, motif, traite_le}` à son auteur seul, dernière demande traitée de moins de 24 h, null sinon, jamais le nom
+  de celui qui a tranché. À lire seulement après un extrait brut réel.
+
 **Palworld** : [installer_jeu (Steam 1623730), lancer (dans le jeu : « Rejoindre une partie multijoueur », saisir
 l'adresse)].
 

@@ -1,0 +1,21 @@
+{
+  "_origine": "Corps BRUTS recopiés mot pour mot du message de Firehouse du 29/11 (besoin 64) : vraies routes 4.16.1 sur une copie de serveurs_jeux.db, comptes fictifs (seb admin, papa avancé, zoe et lou mineurs). Ne pas modifier.",
+  "liste_admin": {"cle":"minecraft-hikari","nom":"Hikari no Sekai","jeu":"minecraft","jeu_nom":"Minecraft","description":"…","image":"/api/jeux/v1/serveurs/minecraft-hikari/image","statut":"arrete","depuis":null,"version":"","motd":"","caracteristiques":{},"mot_de_passe":"","adresses":{"maison":"10.20.0.10:25565","exterieur":"mc1.hikari-no-sekai.fr:25565"},"joueurs":{"nombre":null,"max":null,"noms":null},"demande":{"id":1,"cree_le":"2026-11-29T17:43:35+01:00","mienne":false,"demandeur":"zoe"},"droits":{"voir":true,"demander":true,"valider":true,"piloter":true},"recette":{"revision":"2f967dc55dfac85f","url":"/api/jeux/v1/serveurs/minecraft-hikari/client"}},
+  "demande_avance": {"id":1,"cree_le":"2026-11-29T17:43:35+01:00","mienne":false,"demandeur":"zoe"},
+  "droits_avance": {"voir":true,"demander":true,"valider":true,"piloter":false},
+  "demande_mineur_auteur": {"id":1,"cree_le":"2026-11-29T17:43:35+01:00","mienne":true},
+  "droits_mineur": {"voir":true,"demander":true,"valider":false,"piloter":false},
+  "demande_autre_mineur": {"id":1,"cree_le":"2026-11-29T17:43:35+01:00","mienne":false},
+  "demander_premiere": {"ok":true,"demarre":false,"demande":1,"motif":"demande envoyée"},
+  "demander_deja_mienne": {"ok":true,"demarre":false,"deja":true,"demande":1,"motif":"une demande est déjà en attente"},
+  "demander_deja_autre": {"ok":true,"demarre":false,"deja":true,"demande":1,"motif":"une demande est déjà en attente (faite par quelqu'un d'autre)"},
+  "demander_valideur": {"ok":true,"demarre":true,"motif":"démarrage lancé"},
+  "valider": {"ok":true,"etat":"demarree"},
+  "refuser": {"ok":true,"etat":"refusee"},
+  "annuler": {"ok":true},
+  "erreur_400": {"ok":false,"code":"refus","detail":"le serveur tourne déjà"},
+  "erreur_400_annuler_autre": {"ok":false,"code":"refus","detail":"aucune demande en attente à ton nom"},
+  "erreur_403": {"ok":false,"code":"droits","detail":"accès aux serveurs de jeux non autorisé"},
+  "erreur_404": {"ok":false,"code":"introuvable","detail":"serveur inconnu"},
+  "erreur_401": {"ok":false,"code":"connexion","detail":"connexion requise"}
+}
