@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## ⏳ Fenêtre d'attente de la lecture GOG (0.232.0, lot C4c-3)
-- [ ] 1. Mettre à jour. Page Boutiques ▸ « 🔄 Mettre à jour mes jeux GOG » : une fenêtre « ⏳ Lecture de tes jeux
+- [x] 1. Mettre à jour. Page Boutiques ▸ « 🔄 Mettre à jour mes jeux GOG » : une fenêtre « ⏳ Lecture de tes jeux
       GOG… » apparaît avec une barre qui bouge et le bouton « Annuler » déjà choisi ; elle se ferme seule à la fin,
       puis le message habituel.
 - [ ] 2. Recommencer et appuyer sur « Annuler » pendant la lecture : le bouton dit « Arrêt… », la fenêtre se ferme
