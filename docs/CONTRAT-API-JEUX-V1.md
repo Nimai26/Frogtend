@@ -787,6 +787,12 @@ fictifs ; recopiés dans `src-tauri/src/serveurs_demandes_exemple_reel.json`)** 
   Firehouse et ACCEPTÉ par Frogtend (29/11), PAS ENCORE SERVI : `derniere_demande {id, etat: refusee|echec|demarree|
   annulee, motif, traite_le}` à son auteur seul, dernière demande traitée de moins de 24 h, null sinon, jamais le nom
   de celui qui a tranché. À lire seulement après un extrait brut réel.
+- **✅ 4.17.0 EN SERVICE le 29/11 (commit 26751fb3)** : `derniere_demande` servi dans `GET /serveurs` (ajout seulement).
+  Extrait brut réel (admin, vrais serveurs) : `"derniere_demande": null` sur les deux. Forme (tests de Firehouse) :
+  `{"id": 7, "etat": "refusee", "motif": "pas ce soir", "traite_le": "2026-11-29T20:05:12+01:00"}` ; EXACTEMENT 4 clés,
+  jamais `traite_par` ; `motif` "" si aucun (annulee, demarree, refus sans motif) ; pour `echec`, le texte du detail ;
+  seulement pour son AUTEUR et sa dernière demande traitée de moins de 24 h sur CE serveur ; `demarree` couvre aussi un
+  valideur qui allume lui-même pendant que la demande attendait. Recopié dans serveurs_demandes_exemple_reel.json.
 
 **Palworld** : [installer_jeu (Steam 1623730), lancer (dans le jeu : « Rejoindre une partie multijoueur », saisir
 l'adresse)].
