@@ -816,6 +816,9 @@ recopiés dans `src-tauri/src/serveurs_pilotage_exemple_reel.json`)** — pilota
 - **Demandes en attente** : aujourd'hui `demarrer` ne les sert PAS (trou). Proposé par Firehouse et ACCEPTÉ par
   Frogtend (29/11) : `demarrer` et `redemarrer` les serviront comme `demander` d'un valideur (réponse inchangée) — à
   noter ici quand c'est livré.
+- **Proxy public (29/11, vérifié par Firehouse dans la config NPM)** : `/api/jeux/v1/` a proxy_read_timeout et
+  proxy_send_timeout de 3600 s (toutes les routes v1) ; uvicorn sans plafond. Pire cas d'un `redemarrer` : 120 s
+  (sauvegarde) + 180 s (arrêt) + 90 s (démarrage) = 390 s → délai client du pilotage 420 s.
 
 **Palworld** : [installer_jeu (Steam 1623730), lancer (dans le jeu : « Rejoindre une partie multijoueur », saisir
 l'adresse)].
