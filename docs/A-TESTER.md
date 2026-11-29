@@ -10,7 +10,7 @@
 - [x] 1. Mettre à jour. Page Boutiques ▸ « 🔄 Mettre à jour mes jeux GOG » : une fenêtre « ⏳ Lecture de tes jeux
       GOG… » apparaît avec une barre qui bouge et le bouton « Annuler » déjà choisi ; elle se ferme seule à la fin,
       puis le message habituel.
-- [ ] 2. Recommencer et appuyer sur « Annuler » pendant la lecture : le bouton dit « Arrêt… », la fenêtre se ferme
+- [x] 2. Recommencer et appuyer sur « Annuler » pendant la lecture : le bouton dit « Arrêt… », la fenêtre se ferme
       peu après, message « Lecture de tes jeux GOG arrêtée… » ; aucune ligne « Liste partielle » ; les jeux sont
       toujours là ; un nouveau « Mettre à jour » marche normalement.
 - [ ] 3. « ➕ Ajouter un compte GOG », puis « Annuler » dans Frogtend AVANT de te connecter : la page de GOG se ferme,
