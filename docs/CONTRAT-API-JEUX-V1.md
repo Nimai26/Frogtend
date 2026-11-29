@@ -814,8 +814,14 @@ recopiés dans `src-tauri/src/serveurs_pilotage_exemple_reel.json`)** — pilota
   quelques secondes (sauvegarde du monde). »), sans attendre ensuite. La confirmation de Frogtend montre le nombre de
   joueurs connectés (et les pseudos en admin).
 - **Demandes en attente** : aujourd'hui `demarrer` ne les sert PAS (trou). Proposé par Firehouse et ACCEPTÉ par
-  Frogtend (29/11) : `demarrer` et `redemarrer` les serviront comme `demander` d'un valideur (réponse inchangée) — à
-  noter ici quand c'est livré.
+  Frogtend (29/11) : `demarrer` et `redemarrer` les serviront comme `demander` d'un valideur (réponse inchangée).
+  **✅ LIVRÉ en 4.18.1 (29/11, commit a4f7d6bc)** : après un `demarrer` ou `redemarrer` RÉUSSI, chaque demande
+  `en_attente` de ce serveur passe à `demarree`, son auteur est prévenu par Firehouse (sauf l'admin lui-même), et sa
+  `derniere_demande` devient `{"etat": "demarree", "motif": "", …}` ; `demande` repasse à null. Réponse inchangée
+  `{"ok": true, "geste": …}` ; `arreter` ne touche à aucune demande. Extrait brut réel juste après la mise en service
+  (aucune demande ce soir-là) : `[{"cle":"minecraft-hikari","statut":"en_ligne","demande":null,"derniere_demande":null},
+  {"cle":"palworld","statut":"en_ligne","demande":null,"derniere_demande":null}]`. Rien à changer côté Frogtend : la
+  liste est relue après chaque geste, et la forme servie est celle du besoin 64 déjà recopiée.
 - **Proxy public (29/11, vérifié par Firehouse dans la config NPM)** : `/api/jeux/v1/` a proxy_read_timeout et
   proxy_send_timeout de 3600 s (toutes les routes v1) ; uvicorn sans plafond. Pire cas d'un `redemarrer` : 120 s
   (sauvegarde) + 180 s (arrêt) + 90 s (démarrage) = 390 s → délai client du pilotage 420 s.
