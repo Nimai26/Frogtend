@@ -1111,6 +1111,23 @@ le JSON BRUT RÉEL de Firehouse 4.16.0 (src-tauri/src/serveurs_exemple_reel.json
 interface (1 bloquant : B au canapé ; importants corrigés : image non bornée, état ancien en vert, copie du mot de
 passe masqué, carte inatteignable à la manette). Reste : `jeu` servi en clé (« minecraft ») montré avec majuscule ;
 nom lisible demandé à Firehouse → servi en 4.16.1 (`jeu_nom`) : à lire dans SV2 (repli : clé avec majuscule).
+**✅ SV1 VALIDÉ par Seb le 29/11** (0.233.0 étapes 1–4 ; étape 5, Taodbox, à la prochaine séance canapé).
+**SV2 — avis des experts contrat et interface (29/11), avant codage** : POST par `Client::envoyer_json` (aucun réessai ;
+panne réseau sur un POST = résultat INCONNU → « je relis la liste », jamais renvoyé) ; erreurs propres à ces routes (404
+= « ce serveur ou cette demande n'existe plus », 429 réécrit, 200 `ok:false` = refus) ; la commande reçoit le PROFIL de
+l'écran et refuse s'il n'est plus actif ; clé par `cle_sure`, id = entier > 0 pris dans la dernière liste de CE profil
+avec le droit lu dans la donnée ; état LOCAL par carte après un geste (jamais sur disque) jusqu'à confirmation par la
+liste (cache Firehouse 20 s), relevé rapide forcé ; journal : clé, id, résultat — jamais demandeur ni motif ; motif
+servi montré en texte, borné à l'écran ; `jeu_nom` lu par le cœur avec `#[serde(default)]` (ancien cache lisible) ;
+focus remis à la main après un geste (bouton qui disparaît → la manette repartirait en haut). Besoin 64 envoyé à
+Firehouse (réponses brutes des POST, cache après POST, qui annule, longueur et retour du motif).
+**Choix par défaut pris pour SV2 (29/11, à corriger par Seb s'il le veut)** : libellés « ▶ Demander à l'allumer »
+(peut demander) / « ▶ Allumer le serveur » (peut valider : Firehouse allume aussitôt) / « Annuler ma demande » /
+« ✅ Accepter et allumer » / « ✖ Refuser » ; pas de fenêtre de confirmation pour demander, annuler, accepter ; refuser
+ouvre une fenêtre avec un mot facultatif (« il sera montré à la personne qui a demandé ») ; au CANAPÉ, pas de clavier
+virtuel : le motif se choisit dans une courte liste toute faite (ou « sans motif ») ; HORS LIGNE ou état ancien : les
+actions sont CACHÉES (un bouton désactivé est invisible à la manette) avec la ligne « possible quand Firehouse répond »
+(le découpage disait « boutons désactivés »).
 
 **✅ Priorité (Seb, 26/11)** : l'essai des MUSIQUES de Mario Kart 8 Deluxe (contrat 1.55 de Firehouse : amorces + BGM.bars fabriqué par Firehouse, posé à romfs/Audio/Static/BGM.bars dans UN dossier de mod commun « !Firehouse - musiques » (le premier dossier dans l'ordre des noms gagne chez Ryubing et Eden : code ouvert relu le 26/11) ; 1er mod DK Summit gamebanana-ee3c0683c3f6 ; version servie 3.0.1 = 1179648) passe AVANT la suite de C4c-2 ; le relevé GOG en lecture seule (Another World, accord de Seb) se finit d'abord. Texte complet du 1.55 reçu et recopié (CONTRAT § 1.55). **✅ Décisions de Seb (26/11)** : les 41 Mo du BGM.bars sont ANNONCÉS dans la fenêtre d'accord (une refabrication due à une nouvelle version servie suit le réglage « mettre à jour les mods tout seul ») ; si la version utilisée n'est pas EXACTEMENT celle du fichier (X-Version-Jeu), PAS de musique de mod, la fiche dit pourquoi. Avis de l'expert lancement (26/11) : refabriquer au lancement (HEAD 5 s, X-Sha256), précharger à l'allumage dans un cache ; hors ligne, garder si l'ensemble n'a pas changé, sinon retirer ; refuser un BGM.bars venu du dossier d'un mod ; accepter une archive vide quand amorces n'est pas vide ; profils et mods réservés jamais mêlés ; abri des parties quand le BGM change.
 **1.55 codé le 26/11 (0.229.0)** : amorces lues ; dossier commun « !Firehouse - musiques » (Ryubing par profil,
