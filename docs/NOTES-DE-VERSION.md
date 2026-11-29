@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.234.0 — 🕹 demander qu'on allume un serveur
+
+- Nouveau : quand un serveur est éteint, sa carte propose « ▶ Demander à l'allumer ». La demande part à Firehouse, et
+  « Annuler ma demande » permet de la retirer.
+- Pour un avancé ou un admin : « ▶ Allumer le serveur » l'allume tout de suite ; sur la demande de quelqu'un d'autre,
+  « ✅ Accepter et allumer » ou « ✖ Refuser » (avec un mot facultatif, montré à la personne qui a demandé).
+- La personne qui a demandé voit sur la carte si sa demande n'a pas été acceptée (avec le mot laissé), ou si le serveur
+  n'a pas pu démarrer.
+- Au canapé : les mêmes boutons à la manette ; pour refuser, un motif se choisit dans une courte liste.
+- Sans connexion à Firehouse : pas de boutons (« Les boutons reviennent quand Firehouse répond »).
+- Le nom du jeu affiché est maintenant celui donné par Firehouse.
+
 ## 0.233.0 — 🕹 les serveurs de jeux de la maison
 
 - Nouveau : un onglet « 🕹 Serveurs » montre les serveurs de jeux de la famille (Minecraft Hikari no Sekai, Palworld) :

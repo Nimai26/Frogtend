@@ -120,10 +120,11 @@
 
       {#if d.sorte === 'demander'}
         {#if d.multiligne}
-          <textarea rows="5" value={d.valeur} oninput={(e) => (saisies[d.id] = e.currentTarget.value)}></textarea>
+          <textarea rows="5" value={d.valeur} maxlength={d.longueurMax} oninput={(e) => (saisies[d.id] = e.currentTarget.value)}></textarea>
         {:else}
           <input
             type={d.masque ? 'password' : 'text'}
+            maxlength={d.longueurMax}
             autocomplete="off"
             spellcheck="false"
             value={d.valeur}

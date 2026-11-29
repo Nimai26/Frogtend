@@ -24,6 +24,8 @@ export type Dialogue =
       /** Saisie masquée (code PIN, jeton) : rien ne s'affiche en clair. */
       masque: boolean;
       libelleValider: string;
+      /** Nombre de caractères au plus (`maxlength`) ; absent : aucune limite. */
+      longueurMax?: number;
       fermer: (r: string | null) => void;
     })
   | (Base & { sorte: 'choisir'; options: OptionChoix<unknown>[]; fermer: (r: unknown | null) => void })
@@ -151,7 +153,7 @@ export function confirmer(
 /** Saisir un texte. Rend le texte, ou `null` si la personne annule. */
 export function demander(
   titre: string,
-  options: { message?: string; valeur?: string; multiligne?: boolean; masque?: boolean; libelleValider?: string } = {},
+  options: { message?: string; valeur?: string; multiligne?: boolean; masque?: boolean; libelleValider?: string; longueurMax?: number } = {},
 ): Promise<string | null> {
   return ouvrir<string | null>((id, fermer) => ({
     id,
@@ -162,6 +164,7 @@ export function demander(
     multiligne: options.multiligne ?? false,
     masque: options.masque ?? false,
     libelleValider: options.libelleValider ?? 'Valider',
+    longueurMax: options.longueurMax,
     fermer,
   }));
 }

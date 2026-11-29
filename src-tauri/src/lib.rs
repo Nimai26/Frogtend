@@ -736,6 +736,8 @@ pub fn run() {
             commandes::envois_switch_annuler,
             commandes::mods_switch_lister,
             commandes::serveurs_lister,
+            commandes::serveur_demander,
+            commandes::serveur_demande_geste,
             commandes::mods_switch_telecharger,
             commandes::mods_switch_suivi,
             commandes::mods_switch_choisir,

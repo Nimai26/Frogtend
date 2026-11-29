@@ -14,6 +14,7 @@
   import { toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { partie } from '$lib/ludotheque/jeu.svelte';
+  import { etat } from '$lib/etat.svelte';
   import CarteServeur from './CarteServeur.svelte';
   import { etatAffiche, prochainReleve, RELEVE, type LectureServeurs } from './serveurs';
 
@@ -30,6 +31,12 @@
   let arrete = false;
   let detruit = false;
   let enCours = false;
+  /** SV2 : une relecture demandée (après un geste) pendant un relevé déjà en cours : refaite juste après. */
+  let aRelire = false;
+  /** SV2 : après un démarrage lancé, le relevé rapide (20 s) est forcé jusqu'à cette heure (ms). */
+  let rapideForceJusqua = 0;
+  /** Le profil qui a lu la liste montrée (les gestes partent en son nom ; le cœur refuse si un autre est ouvert). */
+  let profilLu = $state<string | null>(null);
 
   const ligneEtat = $derived(etatAffiche(lecture, erreurRelecture, maintenant));
   /** L'état montré est ancien (hors ligne, relecture ratée) : l'heure où il a été vu, sinon `null`. */
@@ -43,7 +50,7 @@
     clearTimeout(minuteur);
     if (detruit || arrete) return;
     const p = prochainReleve({
-      demarrage: lecture?.serveurs.some((s) => s.statut === 'demarre') ?? false,
+      demarrage: (lecture?.serveurs.some((s) => s.statut === 'demarre') ?? false) || Date.now() < rapideForceJusqua,
       echecs,
       rapideDepuis,
       maintenant: Date.now(),
@@ -53,14 +60,20 @@
   }
 
   async function relever() {
-    if (detruit || arrete || enCours) return;
+    if (enCours) return;
+    if (detruit || arrete) {
+      resoudreAttentes();
+      return;
+    }
     // Page cachée ou partie en cours : aucun relevé ; on regarde de nouveau plus tard.
     if (enPause()) {
       clearTimeout(minuteur);
       minuteur = setTimeout(relever, RELEVE.normal);
+      resoudreAttentes();
       return;
     }
     enCours = true;
+    const profil = etat.profilOuvert?.id ?? null;
     try {
       const l = await api.serveursLister();
       if (detruit) return;
@@ -71,6 +84,7 @@
         erreurRelecture = false;
         erreur = null;
         lecture = l;
+        profilLu = profil;
       } else {
         echecs++;
         // Une liste fraîche déjà montrée (avec ce qui ne se garde pas sur le disque) reste, marquée « il y a N min ».
@@ -78,6 +92,7 @@
         else {
           lecture = l;
           erreur = null;
+          profilLu = profil;
         }
       }
     } catch (e) {
@@ -86,6 +101,7 @@
       // Le profil ou son jeton a changé pendant la lecture : rien de ce qui était montré ne reste.
       if (estErreurCoeur(e) && e.sorte === 'perimee') {
         lecture = null;
+        profilLu = null;
         erreurRelecture = false;
         return;
       }
@@ -101,8 +117,54 @@
       else erreur = motifDuRefus(e);
     } finally {
       enCours = false;
-      planifier();
+      // Un geste a demandé une relecture pendant ce relevé : refaite tout de suite (l'état d'avant le geste vient
+      // d'être lu).
+      if (aRelire && !detruit && !arrete) {
+        aRelire = false;
+        clearTimeout(minuteur);
+        queueMicrotask(relever);
+      } else {
+        planifier();
+        // La liste relue est à l'écran : les gestes qui l'attendaient rendent leurs boutons.
+        resoudreAttentes();
+      }
     }
+  }
+
+  /** SV2 : après un geste, relire la liste aussitôt (`demarrage` : forcer le relevé rapide de 20 s, 5 min au plus). Un
+   * relevé déjà en cours : la relecture est refaite juste après. */
+  function relireApresGeste(o: { demarrage?: boolean } = {}): Promise<void> {
+    if (detruit || arrete) return Promise.resolve();
+    if (o.demarrage) {
+      rapideForceJusqua = Date.now() + RELEVE.rapideMax;
+      rapideDepuis = null;
+    }
+    const fin = new Promise<void>((r) => attentes.push(r));
+    if (enCours) aRelire = true;
+    else {
+      clearTimeout(minuteur);
+      relever();
+    }
+    return fin;
+  }
+
+  /** Les gestes qui attendent la fin d'un relevé (voir `relireApresGeste`). */
+  let attentes: (() => void)[] = [];
+  function resoudreAttentes() {
+    const a = attentes;
+    attentes = [];
+    for (const r of a) r();
+  }
+
+  /** SV2 : un 401 sur une action — le même traitement que la liste : plus aucun relevé, dit une fois ; l'état montré
+   * devient ancien (plus aucun bouton). */
+  function jetonRefuseSurAction(motif: string) {
+    arrete = true;
+    clearTimeout(minuteur);
+    if (!jetonRefuseDit) toast(`⛔ ${motif}`, 'erreur');
+    jetonRefuseDit = true;
+    if (lecture) erreurRelecture = true;
+    resoudreAttentes();
   }
 
   function surVisibilite() {
@@ -120,6 +182,7 @@
   onDestroy(() => {
     detruit = true;
     clearTimeout(minuteur);
+    resoudreAttentes();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', surVisibilite);
   });
 </script>
@@ -135,7 +198,7 @@
   {:else}
     <div class="grille">
       {#each lecture.serveurs as s (s.cle)}
-        <CarteServeur serveur={s} {canape} {maintenant} {vuLe} />
+        <CarteServeur serveur={s} {canape} {maintenant} {vuLe} profil={profilLu} relire={relireApresGeste} jetonRefuse={jetonRefuseSurAction} />
       {/each}
     </div>
   {/if}

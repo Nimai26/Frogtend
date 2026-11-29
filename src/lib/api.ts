@@ -1615,6 +1615,15 @@ export const api = {
   /** 🕹 Les serveurs de jeux de la maison (contrat 1.56, lot Serveurs SV1) : en ligne, la liste servie ; hors ligne, la
    * dernière liste de CE profil (sans noms, demandeur ni mot de passe). */
   serveursLister: () => appeler<import('$lib/serveurs/serveurs').LectureServeurs>('serveurs_lister'),
+  /** 🕹 SV2 : « Demander à l'allumer » (avancé/admin : démarrage tout de suite, `demarre`). `profil` : celui qui a vu la
+   * liste (le cœur refuse sans rien envoyer si un autre est ouvert). Aucun réessai : relire la liste ensuite. Sorte
+   * « reseau » : résultat INCONNU (« Je ne sais pas si c'est parti »). */
+  serveurDemander: (profil: string, cle: string) =>
+    appeler<import('$lib/serveurs/serveurs').ResultatDemande>('serveur_demander', { profil, cle }),
+  /** 🕹 SV2 : valider, refuser (`motif` facultatif, 300 caractères ; absent ou vide = sans motif) ou annuler la demande
+   * `id`. Aucun réessai : relire la liste ensuite. */
+  serveurDemandeGeste: (profil: string, id: number, geste: 'valider' | 'refuser' | 'annuler', motif: string | null = null) =>
+    appeler<import('$lib/serveurs/serveurs').ResultatGeste>('serveur_demande_geste', { profil, id, geste, motif }),
   /** Mods Switch (contrat 1.44, ✅ Seb 18/11) : la liste (servis + rangés, compatibilité avec la mise à jour choisie). */
   modsSwitchLister: (id: number) => appeler<ModsSwitch>('mods_switch_lister', { id }),
   /** Après l'accord chiffré (ou « mettre à jour tout seul » : `auto`, réglage du profil `modsSwitch.auto`) : la liste

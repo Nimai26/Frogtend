@@ -17,5 +17,8 @@
   "erreur_400_annuler_autre": {"ok":false,"code":"refus","detail":"aucune demande en attente à ton nom"},
   "erreur_403": {"ok":false,"code":"droits","detail":"accès aux serveurs de jeux non autorisé"},
   "erreur_404": {"ok":false,"code":"introuvable","detail":"serveur inconnu"},
-  "erreur_401": {"ok":false,"code":"connexion","detail":"connexion requise"}
+  "erreur_401": {"ok":false,"code":"connexion","detail":"connexion requise"},
+  "_origine_4_17_0": "4.17.0 (29/11, message de Firehouse) : liste_4_17_0 = extrait BRUT réel (admin, vrais serveurs, champs choisis par Firehouse) ; derniere_demande_refusee = forme de ses tests sur base temporaire.",
+  "liste_4_17_0": [{"cle":"minecraft-hikari","statut":"en_ligne","demande":null,"derniere_demande":null},{"cle":"palworld","statut":"en_ligne","demande":null,"derniere_demande":null}],
+  "derniere_demande_refusee": {"id":7,"etat":"refusee","motif":"pas ce soir","traite_le":"2026-11-29T20:05:12+01:00"}
 }

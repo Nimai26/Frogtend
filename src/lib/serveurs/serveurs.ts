@@ -6,7 +6,11 @@
 export interface Serveur {
   cle: string;
   nom: string;
+  /** La clé du jeu (« minecraft »). */
   jeu: string;
+  /** Le nom du jeu à MONTRER (« Minecraft ») : servi par Firehouse, sinon la clé avec sa majuscule — calculé par le
+   * cœur (`serveurs::nom_du_jeu`, la seule règle). */
+  jeu_nom: string;
   description: string;
   /** Le chemin d'une image servie par l'API, sinon `null` (un bandeau au nom du jeu). */
   image: string | null;
@@ -25,6 +29,9 @@ export interface Serveur {
   adresse: string | null;
   joueurs: { nombre: number | null; max: number | null; noms: string[] | null };
   demande: { id: number | null; cree_le: number | null; mienne: boolean; demandeur: string | null } | null;
+  /** 4.17.0 : la dernière demande TRAITÉE de la personne (son auteur seul, moins de 24 h) ; jamais gardée hors ligne.
+   * `motif` borné par le cœur, `null` si vide. */
+  derniere_demande?: { id: number | null; etat: 'refusee' | 'echec' | 'demarree' | 'annulee' | string; motif: string | null; traite_le: number | null } | null;
   droits: { voir: boolean; demander: boolean; valider: boolean; piloter: boolean };
 }
 
@@ -58,15 +65,6 @@ function statutDuJour(statut: string): { texte: string; ton: '' | 'ok' | 'warn' 
   }
 }
 
-/**
- * Le jeu à afficher : Firehouse sert une CLÉ en minuscules (« minecraft », « palworld ») ; on la montre avec sa
- * majuscule (en attendant un nom lisible servi, demandé à Firehouse le 29/11). Vide si rien.
- */
-export function jeuAffiche(jeu: string): string {
-  const j = jeu.trim();
-  return j ? j.charAt(0).toLocaleUpperCase('fr') + j.slice(1) : '';
-}
-
 /** « depuis 2 h » (secondes UTC ; `maintenant` en millisecondes). Rien si la date manque. */
 export function depuisTexte(depuis: number | null, maintenant: number): string {
   if (depuis === null || !Number.isFinite(depuis)) return '';
@@ -97,6 +95,19 @@ export function demandeTexte(d: Serveur['demande']): string {
   if (!d) return '';
   if (d.mienne) return '⏳ Tu as demandé le démarrage';
   return d.demandeur ? `⏳ Démarrage demandé par ${d.demandeur}` : '⏳ Démarrage demandé';
+}
+
+/** 4.17.0 : ce qu'est devenue la dernière demande de la personne — seulement sans demande en attente, si l'état est du
+ * jour (`vuLe` nul) et si le serveur n'est pas allumé ou en train de démarrer depuis (la ligne serait sans objet).
+ * Refusée ou échouée : une ligne (avec le motif s'il y en a un, sinon un point final) ; démarrée, annulée, ou un état
+ * inconnu : rien (le statut du serveur suffit). */
+export function derniereDemandeTexte(s: Pick<Serveur, 'statut' | 'demande' | 'derniere_demande'>, vuLe: number | null): string {
+  const d = s.derniere_demande;
+  if (!d || s.demande || vuLe !== null || s.statut === 'en_ligne' || s.statut === 'demarre') return '';
+  const motif = d.motif?.trim() ?? '';
+  const phrase = d.etat === 'refusee' ? '✖ Ta demande n’a pas été acceptée' : d.etat === 'echec' ? '⚠ Le serveur n’a pas pu démarrer' : '';
+  if (!phrase) return '';
+  return motif ? `${phrase} : ${motif}` : `${phrase}.`;
 }
 
 /** L'adresse de l'image d'un serveur, servie par le cœur (protocole `serveur`), ou `null` sans image servie par l'API. */
@@ -179,6 +190,111 @@ export async function copier(
   }
   return repli(texte);
 }
+
+// --- SV2 : demander, valider, refuser, annuler un démarrage (contrat 1.56, besoin 64) ---
+
+/** Ce que rend « demander » (`serveurs::ResultatDemande`). */
+export interface ResultatDemande {
+  /** Avancé ou admin : le démarrage est lancé tout de suite. */
+  demarre: boolean;
+  demande: number | null;
+  /** Une demande était déjà en attente : `motif` le dit. */
+  deja: boolean;
+  motif: string | null;
+}
+
+/** Ce que rend un geste sur une demande (`serveurs::ResultatGeste`). */
+export interface ResultatGeste {
+  etat: string | null;
+}
+
+export type GesteServeur = 'demander' | 'annuler' | 'valider' | 'refuser';
+
+/** Un bouton de la rangée d'actions d'une carte. */
+export interface ActionServeur {
+  geste: GesteServeur;
+  libelle: string;
+  /** `btn primary` (sinon `btn` simple). */
+  primaire: boolean;
+}
+
+/** La ligne montrée à la place des boutons quand l'état est ancien (hors ligne, relecture ratée). */
+export const ACTION_HORS_LIGNE = 'Les boutons reviennent quand Firehouse répond.';
+
+/**
+ * Les actions d'une carte, selon la DONNÉE servie (jamais le grade local) — le même ordre au bureau et au canapé.
+ * `vuLe` non nul (état ancien) : aucun bouton ; `horsLigne` vrai si une action serait possible.
+ */
+export function actionsServeur(
+  s: Pick<Serveur, 'statut' | 'demande' | 'droits'>,
+  vuLe: number | null,
+): { actions: ActionServeur[]; horsLigne: boolean } {
+  const actions: ActionServeur[] = [];
+  const d = s.demande;
+  if (d) {
+    if (d.id !== null && d.id !== undefined) {
+      if (d.mienne) actions.push({ geste: 'annuler', libelle: 'Annuler ma demande', primaire: false });
+      else if (s.droits.valider) {
+        actions.push({ geste: 'valider', libelle: '✅ Accepter et allumer', primaire: true });
+        actions.push({ geste: 'refuser', libelle: '✖ Refuser', primaire: false });
+      }
+    }
+  } else if (s.statut === 'arrete' && s.droits.demander) {
+    actions.push({ geste: 'demander', libelle: s.droits.valider ? '▶ Allumer le serveur' : '▶ Demander à l’allumer', primaire: true });
+  }
+  if (vuLe !== null) return { actions: [], horsLigne: actions.length > 0 };
+  return { actions, horsLigne: false };
+}
+
+/** Le libellé d'un bouton pendant l'envoi. */
+export const LIBELLE_ENVOI = '⏳ Envoi…';
+
+/** Le texte servi avec sa majuscule (Firehouse écrit « le serveur tourne déjà »). */
+export function avecMajuscule(t: string): string {
+  const x = t.trim();
+  return x ? x.charAt(0).toLocaleUpperCase('fr') + x.slice(1) : x;
+}
+
+/** Le toast après un geste réussi. */
+export function messageApresGeste(geste: GesteServeur, r: ResultatDemande | ResultatGeste): string {
+  switch (geste) {
+    case 'demander': {
+      const d = r as ResultatDemande;
+      if (d.demarre) return '✅ Le serveur s’allume (environ une minute)';
+      if (d.deja) return d.motif ? avecMajuscule(d.motif) : 'Une demande est déjà en attente';
+      return '✅ Demande envoyée : elle doit être acceptée avant que le serveur s’allume.';
+    }
+    case 'valider':
+      return '✅ Le serveur s’allume (environ une minute)';
+    case 'refuser':
+      return 'Demande refusée';
+    case 'annuler':
+      return 'Demande annulée';
+  }
+}
+
+/** Un démarrage vient-il d'être lancé ? (Le relevé rapide de 20 s est alors forcé.) */
+export function demarrageLance(geste: GesteServeur, r: ResultatDemande | ResultatGeste): boolean {
+  return geste === 'valider' || (geste === 'demander' && (r as ResultatDemande).demarre);
+}
+
+/** Le motif d'un refus : 300 caractères au plus (Firehouse coupe aussi). */
+export const MOTIF_MAX = 300;
+
+/** Le motif saisi au bureau : `null` = on ne refuse PAS ; `""` = refuser sans motif ; sinon coupé à 300 caractères. */
+export function motifDeRefus(saisie: string | null): string | null {
+  if (saisie === null) return null;
+  return [...saisie.trim()].slice(0, MOTIF_MAX).join('').trim();
+}
+
+/** Au canapé (pas de clavier virtuel) : une sortie « Ne pas refuser » (`null`) EN PREMIER — c'est elle qui a le focus à
+ * l'ouverture : un double appui sur A ne refuse jamais —, puis des motifs tout faits. */
+export const MOTIFS_CANAPE: { valeur: string | null; libelle: string }[] = [
+  { valeur: null, libelle: 'Ne pas refuser' },
+  { valeur: '', libelle: 'Refuser sans motif' },
+  { valeur: 'Pas maintenant', libelle: 'Pas maintenant' },
+  { valeur: 'Il est trop tard', libelle: 'Il est trop tard' },
+];
 
 /** Taodbox : Échap (ou B) dans la vue des serveurs ramène à la grille — sauf si une fenêtre maison est ouverte (elle se
  * ferme d'abord). */

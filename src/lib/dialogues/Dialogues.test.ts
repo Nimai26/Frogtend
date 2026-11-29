@@ -75,6 +75,20 @@ describe('Demander', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
     expect(await reponse).toBeNull();
   });
+
+  it('une longueur maximale seulement si elle est demandée', async () => {
+    render(Dialogues);
+    const reponse = demander('Motif', { longueurMax: 300 });
+    await tick();
+    expect((screen.getByRole('textbox') as HTMLInputElement).getAttribute('maxlength')).toBe('300');
+    await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    await reponse;
+    const autre = demander('Nom');
+    await tick();
+    expect((screen.getByRole('textbox') as HTMLInputElement).hasAttribute('maxlength')).toBe(false);
+    await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    await autre;
+  });
 });
 
 describe('Cocher (plusieurs versions)', () => {

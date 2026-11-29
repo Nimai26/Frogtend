@@ -8,7 +8,8 @@
 //!
 //! Confidentialité : la dernière liste est gardée PAR PROFIL (dossier de la session, écrit sous son verrou par
 //! `Session::garder_fichier` : jamais après un changement de profil ou de jeton), SANS les noms des joueurs, SANS le
-//! demandeur, SANS le mot de passe (jamais sur le disque, jamais au journal). Le journal ne dit que la clé, le statut et
+//! demandeur, SANS le mot de passe, SANS la dernière demande traitée et son motif (jamais sur le disque, jamais au
+//! journal). Le journal ne dit que la clé, le statut et
 //! des nombres.
 
 use crate::erreurs::{Erreur, Resultat};
@@ -91,6 +92,8 @@ struct ServeurRecu {
     cle: Value,
     nom: Value,
     jeu: Value,
+    /// 4.16.1 : le nom lisible du jeu (« Minecraft ») ; `jeu` reste la clé.
+    jeu_nom: Value,
     description: Value,
     image: Value,
     statut: Value,
@@ -102,6 +105,8 @@ struct ServeurRecu {
     adresses: Value,
     joueurs: Value,
     demande: Value,
+    /// 4.17.0 : la dernière demande TRAITÉE de moins de 24 h, à son auteur seul (sinon `null`).
+    derniere_demande: Value,
     droits: Value,
 }
 
@@ -249,6 +254,36 @@ pub struct Demande {
     pub demandeur: Option<String>,
 }
 
+/// Les états d'une demande traitée (contrat 1.56, 4.17.0 : liste FERMÉE ; un autre → la demande n'est pas lue).
+pub const ETATS_TRAITES: [&str; 4] = ["refusee", "echec", "demarree", "annulee"];
+
+/// 4.17.0 : la dernière demande traitée de la personne (moins de 24 h, à son auteur seul). JAMAIS gardée sur le disque
+/// (le motif vient d'une autre personne), jamais au journal.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DerniereDemande {
+    pub id: Option<i64>,
+    /// `refusee`, `echec`, `demarree` ou `annulee`.
+    pub etat: String,
+    /// Le motif servi, borné (300 caractères, « … ») ; `None` si vide.
+    pub motif: Option<String>,
+    /// Secondes UTC.
+    pub traite_le: Option<i64>,
+}
+
+/// Lecture tolérante de `derniere_demande` : `null`, autre chose qu'un objet, ou un état inconnu → rien.
+fn lire_derniere_demande(v: &Value) -> Option<DerniereDemande> {
+    let etat = v.as_object()?.get("etat")?.as_str()?.trim();
+    if !ETATS_TRAITES.contains(&etat) {
+        return None;
+    }
+    Some(DerniereDemande {
+        id: v["id"].as_i64(),
+        etat: etat.to_string(),
+        motif: v["motif"].as_str().and_then(texte_servi_borne),
+        traite_le: v["traite_le"].as_str().and_then(|d| date_firehouse(d, true)),
+    })
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Droits {
     pub voir: bool,
@@ -262,6 +297,10 @@ pub struct Serveur {
     pub cle: String,
     pub nom: String,
     pub jeu: String,
+    /// Le nom du jeu à MONTRER : `jeu_nom` servi (4.16.1), sinon la clé `jeu` avec sa majuscule (`nom_du_jeu`, la seule
+    /// règle). `default` : une liste gardée avant la 4.16.1 n'a pas ce champ (complété à sa lecture, `lire_cache`).
+    #[serde(default)]
+    pub jeu_nom: String,
     pub description: String,
     /// Le chemin d'une image servie par l'API (sinon `None` : un bandeau au nom du jeu).
     pub image: Option<String>,
@@ -283,19 +322,38 @@ pub struct Serveur {
     pub adresse: Option<String>,
     pub joueurs: Joueurs,
     pub demande: Option<Demande>,
+    /// 4.17.0 : la dernière demande traitée de la personne (auteur seul, moins de 24 h). Jamais gardée sur le disque.
+    #[serde(default)]
+    pub derniere_demande: Option<DerniereDemande>,
     pub droits: Droits,
 }
 
 impl Serveur {
-    /// Ce qui peut être gardé sur le disque : ni noms des joueurs, ni demandeur, ni mot de passe.
+    /// Ce qui peut être gardé sur le disque : ni noms des joueurs, ni demandeur, ni mot de passe, ni dernière demande
+    /// traitée (son motif vient d'une autre personne ; hors ligne, elle n'est de toute façon pas montrée).
     fn sans_secrets(&self) -> Serveur {
         let mut s = self.clone();
         s.mot_de_passe = None;
         s.joueurs.noms = None;
+        s.derniere_demande = None;
         if let Some(d) = &mut s.demande {
             d.demandeur = None;
         }
         s
+    }
+}
+
+/// Le nom du jeu à montrer : celui servi s'il n'est pas vide, sinon la clé avec sa majuscule (« minecraft » →
+/// « Minecraft », la même règle que Firehouse pour une clé inconnue) ; vide si rien.
+pub fn nom_du_jeu(servi: Option<&str>, cle_jeu: &str) -> String {
+    if let Some(n) = servi.map(str::trim).filter(|n| !n.is_empty()) {
+        return n.to_string();
+    }
+    let c = cle_jeu.trim();
+    let mut lettres = c.chars();
+    match lettres.next() {
+        Some(p) => p.to_uppercase().chain(lettres).collect(),
+        None => String::new(),
     }
 }
 
@@ -310,9 +368,11 @@ fn lire_serveur(r: ServeurRecu) -> Option<Serveur> {
         demandeur: en_texte(&r.demande["demandeur"]),
     });
     let droit = |n: &str| r.droits[n].as_bool().unwrap_or(false);
+    let jeu = en_texte(&r.jeu).unwrap_or_default();
     Some(Serveur {
         nom: en_texte(&r.nom).unwrap_or_else(|| cle.clone()),
-        jeu: en_texte(&r.jeu).unwrap_or_default(),
+        jeu_nom: nom_du_jeu(en_texte(&r.jeu_nom).as_deref(), &jeu),
+        jeu,
         description: en_texte(&r.description).unwrap_or_default(),
         image: image_sure(&r.image, &cle),
         statut,
@@ -325,6 +385,7 @@ fn lire_serveur(r: ServeurRecu) -> Option<Serveur> {
         adresse: en_texte(&r.adresses["exterieur"]),
         joueurs: Joueurs { nombre: en_nombre(&r.joueurs["nombre"]), max: en_nombre(&r.joueurs["max"]), noms },
         demande,
+        derniere_demande: lire_derniere_demande(&r.derniere_demande),
         droits: Droits { voir: droit("voir"), demander: droit("demander"), valider: droit("valider"), piloter: droit("piloter") },
         cle,
     })
@@ -348,20 +409,21 @@ pub fn lire_reponse(octets: &[u8]) -> Option<Vec<Serveur>> {
 }
 
 /// Une réponse simulée (mode simulé) : la FORME réelle du contrat, des valeurs d'exemple (Palworld vu par un admin,
-/// Minecraft vu par un mineur — l'« Exemple réel » du 1.56).
+/// Minecraft vu par un mineur — l'« Exemple réel » du 1.56 ; SV2 : `jeu_nom` (4.16.1) et, sur Palworld arrêté, une
+/// demande en attente faite par la personne elle-même, sous la forme réelle du besoin 64 — « Annuler ma demande »).
 pub const REPONSE_SIMULEE: &str = r#"{"ok": true, "serveurs": [
- {"cle": "minecraft-hikari", "nom": "Hikari no Sekai", "jeu": "Minecraft", "description": "Le monde de la famille, en survie.",
+ {"cle": "minecraft-hikari", "nom": "Hikari no Sekai", "jeu": "minecraft", "jeu_nom": "Minecraft", "description": "Le monde de la famille, en survie.",
   "image": "/static/serveurs/minecraft.png", "statut": "en_ligne", "depuis": "2026-11-29T08:00:00", "version": "26.3",
   "motd": "Bienvenue sur Hikari no Sekai", "caracteristiques": {"Version": "26.3 (Fabric)", "Mode": "survie",
   "Difficulté": "difficile", "Combats entre joueurs": "oui", "Accès": "sur liste blanche", "Places": "20", "Mémoire": "10G"},
   "mot_de_passe": "", "adresses": {"maison": "10.20.0.10:25565", "exterieur": "mc1.hikari-no-sekai.fr:25565"},
   "joueurs": {"nombre": 0, "max": 20}, "demande": null, "droits": {"voir": true, "demander": false, "valider": false, "piloter": false},
   "recette": {"revision": "8ba428124be54a04", "url": "/api/jeux/v1/serveurs/minecraft-hikari/client"}},
- {"cle": "palworld", "nom": "Palworld", "jeu": "Palworld", "description": "Le serveur Palworld de la maison.",
-  "image": "/static/serveurs/palworld.png", "statut": "arrete", "depuis": "2026-11-28T04:00:02", "version": null, "motd": null,
+ {"cle": "palworld", "nom": "Palworld", "jeu": "palworld", "jeu_nom": "Palworld", "description": "Le serveur Palworld de la maison.",
+  "image": "/static/serveurs/palworld.png", "statut": "arrete", "depuis": null, "version": "", "motd": "",
   "caracteristiques": {"Places": "32", "Difficulté": "normale"}, "mot_de_passe": "exemple",
   "adresses": {"maison": "10.20.0.10:8211", "exterieur": "pal-1.ecto1.me:8211"},
-  "joueurs": {"nombre": null, "max": null, "noms": null}, "demande": null,
+  "joueurs": {"nombre": null, "max": null}, "demande": {"id": 1, "cree_le": "2026-11-29T17:43:35+01:00", "mienne": true},
   "droits": {"voir": true, "demander": true, "valider": false, "piloter": false},
   "recette": {"revision": "0000000000000000", "url": "/api/jeux/v1/serveurs/palworld/client"}}
 ]}"#;
@@ -385,7 +447,14 @@ fn lire_cache(dossier_session: &Path) -> Option<Cache> {
     if std::fs::metadata(&f).ok()?.len() > 4 << 20 {
         return None;
     }
-    serde_json::from_slice(&std::fs::read(f).ok()?).ok()
+    let mut c: Cache = serde_json::from_slice(&std::fs::read(f).ok()?).ok()?;
+    // Une liste gardée avant la 4.16.1 n'a pas de `jeu_nom` : la même règle qu'à la lecture.
+    for s in &mut c.serveurs {
+        if s.jeu_nom.trim().is_empty() {
+            s.jeu_nom = nom_du_jeu(None, &s.jeu);
+        }
+    }
+    Some(c)
 }
 
 /// Ce que donne une lecture des serveurs.
@@ -423,6 +492,15 @@ pub fn resume_journal(l: &[Serveur]) -> String {
 /// Par dossier de session (un profil, et à part son mode simulé) : jamais le résumé d'un profil comparé à celui d'un autre.
 static DERNIER_RESUME: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+/// SV2 : la dernière liste lue EN LIGNE, par dossier de session, SANS secrets (`sans_secrets`) : ce qui sert à vérifier
+/// un geste (clé, droits, demande). Posée sous le verrou de la session vivante ; oubliée avec le compte (`oublier_compte`).
+static DERNIERE_LISTE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Vec<Serveur>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Oublie la liste gardée en mémoire pour ce dossier (le compte du jeton a changé : comme le fichier).
+pub fn oublier_compte(dossier_session: &Path) {
+    DERNIERE_LISTE.lock().unwrap_or_else(|e| e.into_inner()).remove(dossier_session);
+}
+
 impl Noyau {
     /// Les serveurs de jeux vus par le profil ouvert (contrat 1.56). En ligne : la liste servie (gardée sans secrets pour
     /// le hors-ligne de CE profil). Panne de réseau ou 5xx : la dernière liste de ce profil (« hors_ligne », `vue_le`),
@@ -439,6 +517,11 @@ impl Noyau {
                 let l = lire_reponse(&octets).ok_or_else(|| Erreur::Refus("Firehouse a envoyé une liste de serveurs illisible : rien n'est montré.".into()))?;
                 let vue_le = maintenant_secondes();
                 let cache = Cache { vue_le, serveurs: l.iter().map(Serveur::sans_secrets).collect() };
+                {
+                    // Sous le verrou de la session VIVANTE (comme `garder_fichier`) : jamais pour un compte remplacé.
+                    let _vivante = s.verrou_vivant()?;
+                    DERNIERE_LISTE.lock().unwrap_or_else(|e| e.into_inner()).insert(s.dossier.clone(), cache.serveurs.clone());
+                }
                 let o = serde_json::to_vec(&cache).map_err(|e| Erreur::Disque(e.to_string()))?;
                 // Garder est un plus (le hors-ligne) : un disque plein n'empêche pas de montrer ; une session remplacée, si.
                 if let Err(e) = s.garder_fichier(&fichier_cache(&s.dossier), &o) {
@@ -461,6 +544,7 @@ impl Noyau {
             }),
             Err(e @ Erreur::Introuvable(_)) => {
                 let _ = std::fs::remove_file(fichier_cache(&s.dossier));
+                oublier_compte(&s.dossier);
                 Err(e)
             }
             Err(e) => Err(e),
@@ -491,6 +575,230 @@ impl Noyau {
     }
 }
 
+// --- SV2 : demander, valider, refuser, annuler un démarrage (contrat 1.56, réponse au besoin 64) ---
+//
+// Aucun état local : seulement « en cours » pendant le POST (côté interface), puis la liste est relue (Firehouse relit
+// `demande` à chaque GET). Aucun réessai : une panne de réseau ou un délai dépassé = résultat INCONNU, jamais renvoyé.
+// Le journal ne dit que la clé, le numéro de la demande, le geste et le code : jamais le demandeur ni un motif.
+
+/// Le geste sur une demande en attente (liste FERMÉE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Geste {
+    Valider,
+    Refuser,
+    Annuler,
+}
+
+impl Geste {
+    /// Lu depuis l'interface : tout autre mot est refusé.
+    pub fn lire(mot: &str) -> Option<Geste> {
+        match mot {
+            "valider" => Some(Geste::Valider),
+            "refuser" => Some(Geste::Refuser),
+            "annuler" => Some(Geste::Annuler),
+            _ => None,
+        }
+    }
+
+    /// Le mot de la route (et du journal).
+    pub fn mot(self) -> &'static str {
+        match self {
+            Geste::Valider => "valider",
+            Geste::Refuser => "refuser",
+            Geste::Annuler => "annuler",
+        }
+    }
+}
+
+/// Le motif d'un refus : 300 caractères au plus (Firehouse coupe aussi, sans erreur).
+pub const MOTIF_MAX: usize = 300;
+
+/// Le message d'un résultat INCONNU (panne de réseau, délai dépassé, réponse illisible, 5xx) : jamais renvoyé seul.
+pub const INCONNU: &str = "Je ne sais pas si c'est parti : la liste est relue.";
+/// Un 404 sur ces routes.
+pub const DISPARU: &str = "Ce serveur ou cette demande n'existe plus : la liste est relue.";
+
+/// Le motif saisi, prêt à partir : sans espaces autour, coupé à 300 caractères ; vide → aucun (pas de clé `motif`).
+pub fn motif_a_envoyer(motif: Option<&str>) -> Option<String> {
+    let m: String = motif?.trim().chars().take(MOTIF_MAX).collect();
+    let m = m.trim_end().to_string();
+    (!m.is_empty()).then_some(m)
+}
+
+/// Un texte servi par Firehouse (motif, `detail`), borné pour l'écran : jamais un chemin d'API (`/api/…` retiré, comme
+/// `motif_du_serveur`), 300 caractères au plus puis « … » ; vide → rien.
+fn texte_servi_borne(t: &str) -> Option<String> {
+    let propre: String = t.split_whitespace().filter(|m| !m.starts_with("/api/")).collect::<Vec<_>>().join(" ");
+    if propre.is_empty() {
+        return None;
+    }
+    if propre.chars().count() > MOTIF_MAX {
+        let mut c: String = propre.chars().take(MOTIF_MAX).collect();
+        c = c.trim_end().to_string();
+        c.push('…');
+        return Some(c);
+    }
+    Some(propre)
+}
+
+/// Ce que rend « demander » à l'interface.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResultatDemande {
+    /// Avancé ou admin : le démarrage est lancé tout de suite (pas de demande).
+    pub demarre: bool,
+    pub demande: Option<i64>,
+    /// Une demande était déjà en attente (la sienne ou celle d'un autre) : `motif` le dit.
+    pub deja: bool,
+    pub motif: Option<String>,
+}
+
+/// Ce que rend un geste (`etat` : « demarree », « refusee » ; rien pour annuler).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResultatGeste {
+    pub etat: Option<String>,
+}
+
+/// Lit la réponse d'un POST de SV2 : l'objet servi si c'est un succès ; sinon l'erreur ET ce que le journal en dit
+/// (« refus 400 », « résultat inconnu »…, jamais le texte servi).
+fn lire_geste(r: Resultat<(u16, Vec<u8>)>) -> Result<Value, (Erreur, String)> {
+    let inconnu = || (Erreur::Reseau(INCONNU.into()), "résultat inconnu".to_string());
+    let (statut, octets) = match r {
+        Ok(x) => x,
+        // Panne de réseau ou délai dépassé : la demande a pu partir.
+        Err(Erreur::Reseau(_) | Erreur::Serveur(_)) => return Err(inconnu()),
+        // La version du contrat se lit dans la RÉPONSE : le POST a pu être exécuté par Firehouse.
+        Err(Erreur::Version(m)) => return Err((Erreur::Version(format!("{m} La liste est relue.")), "résultat inconnu".into())),
+        Err(e) => return Err((e, "refus".into())),
+    };
+    let detail = || crate::firehouse::motif_du_serveur(&octets).and_then(|d| texte_servi_borne(&d));
+    if !(200..300).contains(&statut) {
+        let e = match statut {
+            401 => crate::firehouse::erreur_du_statut(401, &octets),
+            404 => Erreur::Introuvable(DISPARU.into()),
+            429 => Erreur::Refus("Firehouse reçoit beaucoup de demandes en ce moment : réessaie dans une minute.".into()),
+            400..=499 => Erreur::Refus(detail().unwrap_or_else(|| format!("Firehouse a refusé (code {statut})."))),
+            // 5xx (ou autre) : Firehouse a pu agir avant de tomber.
+            _ => return Err(inconnu()),
+        };
+        return Err((e, format!("refus {statut}")));
+    }
+    let v: Value = match serde_json::from_slice::<Value>(&octets) {
+        Ok(v) if v.is_object() => v,
+        _ => return Err(inconnu()),
+    };
+    if v["ok"].as_bool() == Some(false) {
+        return Err((Erreur::Refus(detail().unwrap_or_else(|| "Firehouse a refusé.".into())), format!("refus {statut}")));
+    }
+    Ok(v)
+}
+
+/// Le résultat d'un « demander » réussi. Une forme sans démarrage NI numéro de demande n'est pas du contrat : inconnu.
+fn resultat_demande(v: &Value) -> Result<ResultatDemande, (Erreur, String)> {
+    let r = ResultatDemande {
+        demarre: v["demarre"].as_bool().unwrap_or(false),
+        demande: v["demande"].as_i64().filter(|n| *n > 0),
+        deja: v["deja"].as_bool().unwrap_or(false),
+        motif: v["motif"].as_str().and_then(texte_servi_borne),
+    };
+    if !r.demarre && r.demande.is_none() {
+        return Err((Erreur::Reseau(INCONNU.into()), "résultat inconnu".into()));
+    }
+    Ok(r)
+}
+
+/// Ce que le journal dit d'un « demander » réussi.
+fn journal_demande(r: &ResultatDemande) -> String {
+    match (r.demarre, r.deja, r.demande) {
+        (true, _, _) => "démarré".into(),
+        (false, true, Some(id)) => format!("déjà en attente {id}"),
+        (false, _, Some(id)) => format!("demande {id}"),
+        _ => "résultat inconnu".into(),
+    }
+}
+
+/// Un `etat` servi n'est gardé (et journalisé) que s'il a la forme d'un mot du contrat (« demarree », « refusee »).
+fn etat_sur(e: &str) -> bool {
+    !e.is_empty() && e.len() <= 32 && e.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
+fn session_perimee() -> Erreur {
+    Erreur::Perimee("Le profil ou son jeton a changé : rien n'est montré (la liste est relue).".into())
+}
+
+impl Noyau {
+    /// La dernière liste lue par CE profil (celle que la personne a vue), pour vérifier un geste AVANT de l'envoyer :
+    /// celle gardée en mémoire (juste après la lecture, même si le fichier n'a pas pu s'écrire), sinon le fichier.
+    fn liste_vue(&self, dossier_session: &Path) -> Vec<Serveur> {
+        let memoire = DERNIERE_LISTE.lock().unwrap_or_else(|e| e.into_inner()).get(dossier_session).cloned();
+        memoire.or_else(|| lire_cache(dossier_session).map(|c| c.serveurs)).unwrap_or_default()
+    }
+
+    /// « Demander à l'allumer » (ou « Allumer » pour un avancé/admin) : `POST /serveurs/{cle}/demander`. `profil` : celui
+    /// qui a vu la liste — refusé sans rien envoyer si un autre profil est ouvert. Refusé aussi sans envoyer si la
+    /// dernière liste de ce profil ne donne pas `droits.demander` à cette clé. Aucun réessai.
+    pub async fn serveur_demander(&self, profil: &str, cle: &str) -> Resultat<ResultatDemande> {
+        if !cle_sure(cle) {
+            return Err(Erreur::Refus("Ce serveur n'est pas reconnu.".into()));
+        }
+        let s = self.session().await?;
+        if s.profil.id != profil || s.est_perimee() {
+            return Err(session_perimee());
+        }
+        if !self.liste_vue(&s.dossier).iter().any(|x| x.cle == cle && x.droits.demander) {
+            return Err(Erreur::Refus("Ce serveur ne peut pas être demandé maintenant : la liste est relue.".into()));
+        }
+        let lu = lire_geste(s.source.serveur_demander(cle).await).and_then(|v| resultat_demande(&v));
+        // Le geste a eu lieu : il est écrit au journal même si la session a changé entre-temps.
+        let issue = match &lu {
+            Ok(r) => journal_demande(r),
+            Err((_, j)) => j.clone(),
+        };
+        self.journaliser(&format!("serveurs : demander {cle} → {issue}"));
+        if s.est_perimee() {
+            return Err(session_perimee());
+        }
+        lu.map_err(|(e, _)| e)
+    }
+
+    /// Valider, refuser ou annuler la demande `id` : `POST /serveurs/demandes/{id}/{geste}`. Refusé sans rien envoyer si
+    /// un autre profil est ouvert, ou si la dernière liste de ce profil n'a pas cette demande avec le droit voulu
+    /// (`droits.valider` pour valider ou refuser ; `demande.mienne` pour annuler). `motif` : refuser seulement (coupé à
+    /// 300 caractères ; vide → aucun). Aucun réessai.
+    pub async fn serveur_demande_geste(&self, profil: &str, id: i64, geste: Geste, motif: Option<&str>) -> Resultat<ResultatGeste> {
+        if id <= 0 {
+            return Err(Erreur::Refus("Cette demande n'est pas reconnue.".into()));
+        }
+        let s = self.session().await?;
+        if s.profil.id != profil || s.est_perimee() {
+            return Err(session_perimee());
+        }
+        let liste = self.liste_vue(&s.dossier);
+        let Some((serveur, demande)) = liste.iter().find_map(|x| x.demande.as_ref().filter(|d| d.id == Some(id)).map(|d| (x, d))) else {
+            return Err(Erreur::Refus("Cette demande n'est plus en attente : la liste est relue.".into()));
+        };
+        let permis = match geste {
+            Geste::Valider | Geste::Refuser => serveur.droits.valider,
+            Geste::Annuler => demande.mienne,
+        };
+        if !permis {
+            return Err(Erreur::Refus("Tu ne peux pas faire ça pour cette demande.".into()));
+        }
+        let cle = serveur.cle.clone();
+        let motif = if geste == Geste::Refuser { motif_a_envoyer(motif) } else { None };
+        let lu = lire_geste(s.source.serveur_demande_geste(id, geste, motif.as_deref()).await)
+            .map(|v| ResultatGeste { etat: v["etat"].as_str().map(str::trim).filter(|e| etat_sur(e)).map(String::from) });
+        let issue = match &lu {
+            Ok(r) => r.etat.clone().unwrap_or_else(|| "ok".into()),
+            Err((_, j)) => j.clone(),
+        };
+        self.journaliser(&format!("serveurs : {} demande {id} ({cle}) → {issue}", geste.mot()));
+        if s.est_perimee() {
+            return Err(session_perimee());
+        }
+        lu.map_err(|(e, _)| e)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,9 +814,20 @@ mod tests {
     /// Le texte BRUT d'une réponse du fichier réel (`"mineur":{…}`), tel quel (l'ordre des clés compte) : l'objet est
     /// découpé à la main, en suivant les accolades hors des chaînes.
     fn brut(quoi: &str) -> String {
-        let debut = REEL.find(&format!("\"{quoi}\":{{")).expect("clé absente du fichier réel") + quoi.len() + 3;
+        brut_de(REEL, quoi)
+    }
+
+    fn brut_de(source: &str, quoi: &str) -> String {
+        // La clé suivie d'un objet (des espaces permis avant l'accolade) : `"valider":true` des droits ne compte pas.
+        let motif = format!("\"{quoi}\":");
+        let debut = source
+            .match_indices(&motif)
+            .map(|(i, _)| i + motif.len())
+            .map(|i| i + (source.len() - i - source[i..].trim_start().len()))
+            .find(|&i| source[i..].starts_with('{'))
+            .expect("clé absente du fichier réel");
         let (mut niveau, mut chaine, mut echappe) = (0i32, false, false);
-        for (i, c) in REEL[debut..].char_indices() {
+        for (i, c) in source[debut..].char_indices() {
             if chaine {
                 match (echappe, c) {
                     (true, _) => echappe = false,
@@ -524,7 +843,7 @@ mod tests {
                 '}' => {
                     niveau -= 1;
                     if niveau == 0 {
-                        return REEL[debut..=debut + i].to_string();
+                        return source[debut..=debut + i].to_string();
                     }
                 }
                 _ => {}
@@ -877,5 +1196,405 @@ mod tests {
         let l = n.serveurs().await.unwrap();
         assert_eq!(l.serveurs.iter().map(|s| s.cle.as_str()).collect::<Vec<_>>(), ["minecraft-hikari", "palworld"]);
         assert_eq!(l.serveurs[0].caracteristiques[0].0, "Version");
+        assert_eq!((l.serveurs[0].jeu.as_str(), l.serveurs[0].jeu_nom.as_str()), ("minecraft", "Minecraft"));
+        let p = &l.serveurs[1];
+        assert_eq!(p.demande.as_ref().map(|d| (d.id, d.mienne)), Some((Some(1), true)), "une demande à soi : « Annuler ma demande »");
+        // Les gestes du mode simulé, sous la forme réelle.
+        let r = n.serveur_demander(&id, "palworld").await.unwrap();
+        assert_eq!((r.demarre, r.demande, r.deja), (false, Some(1), false));
+        assert_eq!(n.serveur_demande_geste(&id, 1, Geste::Annuler, None).await.unwrap(), ResultatGeste { etat: None });
+        assert!(matches!(n.serveur_demande_geste(&id, 1, Geste::Valider, None).await, Err(Erreur::Refus(_))), "pas le droit de valider");
+    }
+
+    // --- SV2 : demander, valider, refuser, annuler ---
+
+    /// Les corps BRUTS des vraies routes (Firehouse 4.16.1, besoin 64), recopiés mot pour mot.
+    const DEMANDES: &str = include_str!("serveurs_demandes_exemple_reel.json");
+
+    fn corps(quoi: &str) -> Vec<u8> {
+        brut_de(DEMANDES, quoi).into_bytes()
+    }
+
+    /// La liste (`GET /serveurs`) du fichier réel : `liste_admin` telle quelle, ou avec la demande et les droits d'un
+    /// autre grade (champs bruts du même fichier).
+    fn liste(demande: Option<&str>, droits: Option<&str>) -> String {
+        let mut s: Value = serde_json::from_str(&brut_de(DEMANDES, "liste_admin")).unwrap();
+        if let Some(d) = demande {
+            s["demande"] = serde_json::from_str(&brut_de(DEMANDES, d)).unwrap();
+        }
+        if let Some(d) = droits {
+            s["droits"] = serde_json::from_str(&brut_de(DEMANDES, d)).unwrap();
+        }
+        json!({"ok": true, "serveurs": [s]}).to_string()
+    }
+
+    #[test]
+    fn la_liste_reelle_avec_une_demande_selon_le_grade() {
+        let l = lire_reponse(liste(None, None).as_bytes()).unwrap();
+        let m = &l[0];
+        assert_eq!((m.jeu.as_str(), m.jeu_nom.as_str(), m.statut.as_str()), ("minecraft", "Minecraft", "arrete"));
+        assert_eq!(m.demande, Some(Demande { id: Some(1), cree_le: date_firehouse("2026-11-29T16:43:35Z", false), mienne: false, demandeur: Some("zoe".into()) }));
+        assert_eq!(m.droits, Droits { voir: true, demander: true, valider: true, piloter: true });
+        assert_eq!((m.version.clone(), m.motd.clone(), m.depuis), (None, None, None), "arrêté : vides servis");
+        let auteur = &lire_reponse(liste(Some("demande_mineur_auteur"), Some("droits_mineur")).as_bytes()).unwrap()[0];
+        assert_eq!(auteur.demande.as_ref().map(|d| (d.mienne, d.demandeur.clone())), Some((true, None)));
+        assert!(!auteur.droits.valider && auteur.droits.demander);
+        let autre = &lire_reponse(liste(Some("demande_autre_mineur"), Some("droits_mineur")).as_bytes()).unwrap()[0];
+        assert_eq!(autre.demande.as_ref().map(|d| (d.mienne, d.demandeur.clone())), Some((false, None)));
+    }
+
+    #[test]
+    fn la_derniere_demande_traitee_se_lit_avec_tolerance() {
+        // L'extrait BRUT réel de la 4.17.0 : `null` sur les deux serveurs.
+        let tout: Value = serde_json::from_str(DEMANDES).unwrap();
+        let reel_4_17 = json!({"ok": true, "serveurs": tout["liste_4_17_0"]}).to_string();
+        let l = lire_reponse(reel_4_17.as_bytes()).unwrap();
+        assert_eq!(l.len(), 2);
+        assert!(l.iter().all(|s| s.derniere_demande.is_none() && s.demande.is_none()));
+        // La forme des tests de Firehouse.
+        let d = lire_derniere_demande(&serde_json::from_str(&brut_de(DEMANDES, "derniere_demande_refusee")).unwrap()).unwrap();
+        assert_eq!(d, DerniereDemande { id: Some(7), etat: "refusee".into(), motif: Some("pas ce soir".into()), traite_le: date_firehouse("2026-11-29T19:05:12Z", false) });
+        // Motif vide : aucun ; état inconnu, null, pas un objet : rien.
+        assert_eq!(lire_derniere_demande(&json!({"id": 8, "etat": "echec", "motif": "", "traite_le": null})).unwrap().motif, None);
+        for v in [json!({"id": 9, "etat": "perdue", "motif": "x"}), json!(null), json!("refusee"), json!({"id": 1}), json!([1])] {
+            assert_eq!(lire_derniere_demande(&v), None, "{v}");
+        }
+        // Un motif trop long est borné.
+        let long = lire_derniere_demande(&json!({"id": 1, "etat": "echec", "motif": "x".repeat(400), "traite_le": ""})).unwrap();
+        assert_eq!(long.motif.unwrap().chars().count(), MOTIF_MAX + 1);
+    }
+
+    #[tokio::test]
+    async fn le_motif_de_la_derniere_demande_n_est_ni_sur_le_disque_ni_au_journal() {
+        const MOTIF: &str = "Motif-Du-Refus-Reconnaissable";
+        let mut v: Value = serde_json::from_str(&liste(None, Some("droits_mineur"))).unwrap();
+        v["serveurs"][0]["demande"] = Value::Null;
+        v["serveurs"][0]["derniere_demande"] = json!({"id": 7, "etat": "refusee", "motif": MOTIF, "traite_le": "2026-11-29T20:05:12+01:00"});
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(v.to_string());
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Zoé").await;
+        let l = n.serveurs().await.unwrap();
+        assert_eq!(l.serveurs[0].derniere_demande.as_ref().and_then(|x| x.motif.as_deref()), Some(MOTIF), "montré à l'écran");
+        let fichier = fichier_cache(&n.session().await.unwrap().dossier);
+        let texte = std::fs::read_to_string(&fichier).unwrap();
+        assert!(!texte.contains(MOTIF) && !texte.contains("refusee"), "{texte}");
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap_or_default();
+        assert!(!journal.contains(MOTIF), "{journal}");
+        // Hors ligne : rien de la dernière demande.
+        n.ouvrir(&id, None, &Connexion { adresse: INJOIGNABLE.into(), simule: false }).await.unwrap();
+        let h = n.serveurs().await.unwrap();
+        assert_eq!(h.etat, "hors_ligne");
+        assert_eq!(h.serveurs[0].derniere_demande, None);
+    }
+
+    #[test]
+    fn le_nom_du_jeu_servi_sinon_la_cle_avec_sa_majuscule() {
+        assert_eq!(nom_du_jeu(Some("Minecraft"), "minecraft"), "Minecraft");
+        assert_eq!(nom_du_jeu(Some("  "), "palworld"), "Palworld");
+        assert_eq!(nom_du_jeu(None, "écho"), "Écho");
+        assert_eq!(nom_du_jeu(None, " "), "");
+        // Firehouse 4.16.0 (sans `jeu_nom`) : la clé avec sa majuscule.
+        assert_eq!(reel("mineur")[0].jeu_nom, "Minecraft");
+    }
+
+    #[test]
+    fn une_liste_gardee_avant_jeu_nom_reste_lisible() {
+        let d = tempfile::tempdir().unwrap();
+        // La forme exacte d'un serveurs.json écrit par la version SV1 (sans `jeu_nom`).
+        let ancien = r#"{"vue_le": 1795898312, "serveurs": [{"cle": "palworld", "nom": "Palworld", "jeu": "palworld",
+            "description": "", "image": null, "statut": "arrete", "depuis": null, "version": null, "motd": null,
+            "caracteristiques": [["Places", "32"]], "mot_de_passe": null, "a_mot_de_passe": true, "adresse": "pal-1.ecto1.me:8211",
+            "joueurs": {"nombre": null, "max": null, "noms": null}, "demande": null,
+            "droits": {"voir": true, "demander": true, "valider": false, "piloter": false}}]}"#;
+        std::fs::write(fichier_cache(d.path()), ancien).unwrap();
+        let c = lire_cache(d.path()).expect("lisible");
+        assert_eq!((c.serveurs[0].jeu.as_str(), c.serveurs[0].jeu_nom.as_str()), ("palworld", "Palworld"));
+    }
+
+    #[test]
+    fn les_reponses_reelles_de_demander() {
+        let d = |quoi: &str| lire_geste(Ok((200, corps(quoi)))).and_then(|v| resultat_demande(&v)).unwrap();
+        let r = d("demander_premiere");
+        assert_eq!(r, ResultatDemande { demarre: false, demande: Some(1), deja: false, motif: Some("demande envoyée".into()) });
+        assert_eq!(journal_demande(&r), "demande 1");
+        let r = d("demander_deja_mienne");
+        assert_eq!((r.demarre, r.demande, r.deja, r.motif.as_deref()), (false, Some(1), true, Some("une demande est déjà en attente")));
+        assert_eq!(journal_demande(&r), "déjà en attente 1");
+        let r = d("demander_deja_autre");
+        assert_eq!(r.motif.as_deref(), Some("une demande est déjà en attente (faite par quelqu'un d'autre)"));
+        let r = d("demander_valideur");
+        assert_eq!(r, ResultatDemande { demarre: true, demande: None, deja: false, motif: Some("démarrage lancé".into()) });
+        assert_eq!(journal_demande(&r), "démarré");
+        // Une forme hors contrat (ni démarrage ni demande) : inconnu, jamais « demande envoyée ».
+        let e = lire_geste(Ok((200, br#"{"ok":true,"demarre":false}"#.to_vec()))).and_then(|v| resultat_demande(&v)).unwrap_err();
+        assert_eq!(e, (Erreur::Reseau(INCONNU.into()), "résultat inconnu".into()));
+    }
+
+    #[test]
+    fn les_reponses_reelles_des_gestes_et_des_erreurs() {
+        assert_eq!(lire_geste(Ok((200, corps("valider")))).unwrap()["etat"], "demarree");
+        assert_eq!(lire_geste(Ok((200, corps("refuser")))).unwrap()["etat"], "refusee");
+        assert_eq!(lire_geste(Ok((200, corps("annuler")))).unwrap(), json!({"ok": true}));
+        let err = |statut: u16, quoi: &str| lire_geste(Ok((statut, corps(quoi)))).unwrap_err();
+        assert_eq!(err(400, "erreur_400"), (Erreur::Refus("le serveur tourne déjà".into()), "refus 400".into()));
+        assert_eq!(err(400, "erreur_400_annuler_autre").0, Erreur::Refus("aucune demande en attente à ton nom".into()));
+        assert_eq!(err(403, "erreur_403"), (Erreur::Refus("accès aux serveurs de jeux non autorisé".into()), "refus 403".into()));
+        assert_eq!(err(404, "erreur_404"), (Erreur::Introuvable(DISPARU.into()), "refus 404".into()));
+        assert!(matches!(err(401, "erreur_401"), (Erreur::JetonRefuse(_), j) if j == "refus 401"));
+        // 200 avec ok:false : un refus, avec le detail servi.
+        assert_eq!(err(200, "erreur_400"), (Erreur::Refus("le serveur tourne déjà".into()), "refus 200".into()));
+        // 429 : un texte neutre (jamais celui de l'assistant).
+        let (e, _) = err(429, "erreur_400");
+        assert!(matches!(&e, Erreur::Refus(m) if !m.contains("question") && m.contains("réessaie")), "{e:?}");
+        // Résultat INCONNU : panne, délai, 5xx, réponse illisible.
+        for r in [
+            Err(Erreur::Reseau("Firehouse ne répond pas (délai dépassé).".into())),
+            Ok((500, b"<html>".to_vec())),
+            Ok((503, Vec::new())),
+            Ok((200, b"<html>".to_vec())),
+            Ok((200, b"[1]".to_vec())),
+        ] {
+            assert_eq!(lire_geste(r).unwrap_err(), (Erreur::Reseau(INCONNU.into()), "résultat inconnu".into()));
+        }
+    }
+
+    #[test]
+    fn le_motif_envoye_et_le_motif_servi_sont_bornes() {
+        assert_eq!(motif_a_envoyer(None), None);
+        assert_eq!(motif_a_envoyer(Some("")), None);
+        assert_eq!(motif_a_envoyer(Some("   ")), None);
+        assert_eq!(motif_a_envoyer(Some("  Pas maintenant  ")).as_deref(), Some("Pas maintenant"));
+        let long = "é".repeat(400);
+        assert_eq!(motif_a_envoyer(Some(&long)).unwrap().chars().count(), MOTIF_MAX);
+        let servi = texte_servi_borne(&"a".repeat(500)).unwrap();
+        assert_eq!(servi.chars().count(), MOTIF_MAX + 1);
+        assert!(servi.ends_with('…'));
+        assert_eq!(texte_servi_borne("voir /api/jeux/v1/serveurs ici").as_deref(), Some("voir ici"));
+        assert_eq!(texte_servi_borne("/api/x"), None);
+    }
+
+    #[tokio::test]
+    async fn demander_puis_valider_refuser_annuler_par_le_vrai_chemin_sans_rien_au_journal_de_prive() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(None, None));
+        });
+        let demander = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/minecraft-hikari/demander").header("authorization", "Bearer jeton-test").json_body(json!({}));
+            t.status(200).body(corps("demander_valideur"));
+        });
+        let valider = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/demandes/1/valider").json_body(json!({}));
+            t.status(200).body(corps("valider"));
+        });
+        const MOTIF: &str = "Motif-Tres-Reconnaissable";
+        let refuser_motif = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/demandes/1/refuser").json_body(json!({"motif": MOTIF}));
+            t.status(200).body(corps("refuser"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        let r = n.serveur_demander(&id, "minecraft-hikari").await.unwrap();
+        assert!(r.demarre);
+        demander.assert_hits(1);
+        assert_eq!(n.serveur_demande_geste(&id, 1, Geste::Valider, Some("ignoré")).await.unwrap().etat.as_deref(), Some("demarree"));
+        valider.assert_hits(1);
+        assert_eq!(n.serveur_demande_geste(&id, 1, Geste::Refuser, Some(&format!("  {MOTIF}  "))).await.unwrap().etat.as_deref(), Some("refusee"));
+        refuser_motif.assert_hits(1);
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : demander minecraft-hikari → démarré"), "{journal}");
+        assert!(journal.contains("serveurs : valider demande 1 (minecraft-hikari) → demarree"), "{journal}");
+        assert!(journal.contains("serveurs : refuser demande 1 (minecraft-hikari) → refusee"), "{journal}");
+        for prive in [MOTIF, "zoe", "démarrage lancé", "ecto1", "hikari-no-sekai.fr", "10.20"] {
+            assert!(!journal.contains(prive), "« {prive} » ne doit pas être au journal");
+        }
+    }
+
+    #[tokio::test]
+    async fn refuser_sans_motif_envoie_un_objet_vide_et_un_refus_servi_est_journalise_par_son_code() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(None, None));
+        });
+        let vide = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/demandes/1/refuser").json_body(json!({}));
+            t.status(400).body(corps("erreur_400"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        for motif in [None, Some(""), Some("   ")] {
+            let e = n.serveur_demande_geste(&id, 1, Geste::Refuser, motif).await.unwrap_err();
+            assert_eq!(e, Erreur::Refus("le serveur tourne déjà".into()));
+        }
+        vide.assert_hits(3);
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : refuser demande 1 (minecraft-hikari) → refus 400"), "{journal}");
+        assert!(!journal.contains("tourne déjà"));
+    }
+
+    #[tokio::test]
+    async fn rien_ne_part_sans_le_droit_vu_dans_la_liste_de_ce_profil() {
+        let m = MockServer::start();
+        let mut l = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(Some("demande_autre_mineur"), Some("droits_mineur")));
+        });
+        let post = m.mock(|w, t| {
+            w.method(POST);
+            t.status(200).body(corps("valider"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Zoé").await;
+        // Rien de lu encore : rien ne part.
+        assert!(matches!(n.serveur_demander(&id, "minecraft-hikari").await, Err(Erreur::Refus(_))));
+        n.serveurs().await.unwrap();
+        // Un mineur : ni valider ni refuser ; annuler seulement SA demande.
+        for g in [Geste::Valider, Geste::Refuser, Geste::Annuler] {
+            assert!(matches!(n.serveur_demande_geste(&id, 1, g, None).await, Err(Erreur::Refus(_))), "{g:?}");
+        }
+        // Une demande inconnue, une clé inconnue, une clé pas sûre, un numéro impossible.
+        assert!(matches!(n.serveur_demande_geste(&id, 2, Geste::Annuler, None).await, Err(Erreur::Refus(_))));
+        assert!(matches!(n.serveur_demande_geste(&id, 0, Geste::Annuler, None).await, Err(Erreur::Refus(_))));
+        assert!(matches!(n.serveur_demande_geste(&id, -1, Geste::Annuler, None).await, Err(Erreur::Refus(_))));
+        assert!(matches!(n.serveur_demander(&id, "palworld").await, Err(Erreur::Refus(_))));
+        for cle in ["../jeu", "minecraft-hikari/../x", "a b", ""] {
+            assert!(matches!(n.serveur_demander(&id, cle).await, Err(Erreur::Refus(_))), "{cle}");
+        }
+        // Un autre profil que celui qui a vu la liste : refusé avant d'envoyer.
+        assert!(matches!(n.serveur_demander("autre-profil", "minecraft-hikari").await, Err(Erreur::Perimee(_))));
+        post.assert_hits(0);
+        // Serveur allumé : `demander` servi faux → rien ne part.
+        l.delete();
+        let mut allume: Value = serde_json::from_str(&liste(None, Some("droits_mineur"))).unwrap();
+        allume["serveurs"][0]["statut"] = json!("en_ligne");
+        allume["serveurs"][0]["droits"]["demander"] = json!(false);
+        l = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(allume.to_string());
+        });
+        n.serveurs().await.unwrap();
+        assert!(matches!(n.serveur_demander(&id, "minecraft-hikari").await, Err(Erreur::Refus(_))));
+        post.assert_hits(0);
+        l.delete();
+        // L'auteur mineur annule la sienne : parti.
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(Some("demande_mineur_auteur"), Some("droits_mineur")));
+        });
+        n.serveurs().await.unwrap();
+        n.serveur_demande_geste(&id, 1, Geste::Annuler, None).await.unwrap();
+        post.assert_hits(1);
+    }
+
+    #[tokio::test]
+    async fn la_liste_fraiche_permet_le_geste_meme_si_son_fichier_n_a_pas_pu_s_ecrire() {
+        let m = MockServer::start();
+        let mut l = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(None, Some("droits_mineur")));
+        });
+        let post = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/demandes/1/annuler");
+            t.status(200).body(corps("annuler"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Zoé").await;
+        // Une première liste (demande d'un autre), gardée sur le disque.
+        n.serveurs().await.unwrap();
+        let fichier = fichier_cache(&n.session().await.unwrap().dossier);
+        assert!(fichier.is_file());
+        // Le fichier ne peut plus s'écrire (un dossier à sa place) ; la liste fraîche dit : la demande est à moi.
+        std::fs::remove_file(&fichier).unwrap();
+        std::fs::create_dir(&fichier).unwrap();
+        l.delete();
+        l = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(Some("demande_mineur_auteur"), Some("droits_mineur")));
+        });
+        let lu = n.serveurs().await.unwrap();
+        assert!(lu.serveurs[0].demande.as_ref().unwrap().mienne, "montrée à l'écran");
+        assert!(fichier.is_dir(), "le fichier n'a pas été écrit");
+        n.serveur_demande_geste(&id, 1, Geste::Annuler, None).await.unwrap();
+        post.assert_hits(1);
+        l.delete();
+    }
+
+    #[tokio::test]
+    async fn une_autre_version_du_contrat_dans_la_reponse_est_un_resultat_inconnu() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(None, None));
+        });
+        let post = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/minecraft-hikari/demander");
+            t.status(200).header("X-Api-Jeux-Version", "2.0").body(corps("demander_valideur"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        match n.serveur_demander(&id, "minecraft-hikari").await {
+            Err(Erreur::Version(msg)) => {
+                assert!(msg.contains("contrat 2.0"), "{msg}");
+                assert!(msg.ends_with("La liste est relue."), "{msg}");
+            }
+            autre => panic!("{autre:?}"),
+        }
+        post.assert_hits(1);
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : demander minecraft-hikari → résultat inconnu"), "{journal}");
+    }
+
+    #[tokio::test]
+    async fn une_panne_pendant_l_envoi_donne_un_resultat_inconnu_jamais_renvoye() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(Some("demande_mineur_auteur"), Some("droits_mineur")));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Zoé").await;
+        n.serveurs().await.unwrap();
+        // Le même profil, Firehouse injoignable : la liste vue reste celle de ce profil.
+        n.ouvrir(&id, None, &Connexion { adresse: INJOIGNABLE.into(), simule: false }).await.unwrap();
+        assert_eq!(n.serveur_demander(&id, "minecraft-hikari").await.unwrap_err(), Erreur::Reseau(INCONNU.into()));
+        assert_eq!(n.serveur_demande_geste(&id, 1, Geste::Annuler, None).await.unwrap_err(), Erreur::Reseau(INCONNU.into()));
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : demander minecraft-hikari → résultat inconnu"), "{journal}");
+        assert!(journal.contains("serveurs : annuler demande 1 (minecraft-hikari) → résultat inconnu"), "{journal}");
+    }
+
+    #[tokio::test]
+    async fn un_profil_change_pendant_l_envoi_ne_rend_rien_mais_le_geste_est_journalise() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste(None, None));
+        });
+        let lent = m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/serveurs/minecraft-hikari/demander");
+            t.status(200).delay(std::time::Duration::from_millis(800)).body(corps("demander_valideur"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, seb) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        let autre = n.creer_profil("Nièce", None, Some("jeton-autre")).unwrap().id;
+        let changer = async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            n.ouvrir(&autre, None, &Connexion { adresse: m.base_url(), simule: false }).await.unwrap();
+        };
+        let (r, ()) = tokio::join!(n.serveur_demander(&seb, "minecraft-hikari"), changer);
+        assert!(matches!(r, Err(Erreur::Perimee(_))), "{r:?}");
+        lent.assert_hits(1);
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : demander minecraft-hikari → démarré"), "{journal}");
     }
 }

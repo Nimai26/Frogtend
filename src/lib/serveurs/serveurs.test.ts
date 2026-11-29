@@ -1,15 +1,22 @@
 // 🕹 Serveurs de jeux (contrat 1.56, SV1) : les textes montrés et la cadence du relevé.
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ACTION_HORS_LIGNE,
+  actionsServeur,
   adresseImageServeur,
   copier,
   copierParUnChamp,
   demandeTexte,
+  demarrageLance,
+  derniereDemandeTexte,
   echapQuitteLesServeurs,
   depuisTexte,
   etatAffiche,
-  jeuAffiche,
   joueursTexte,
+  messageApresGeste,
+  motifDeRefus,
+  MOTIFS_CANAPE,
+  type ResultatDemande,
   nomsTexte,
   prochainReleve,
   statutAffiche,
@@ -143,10 +150,91 @@ describe('un état ancien et le retour au canapé', () => {
   });
 });
 
-describe('jeuAffiche', () => {
-  it('montre la clé servie avec sa majuscule, rien si vide', () => {
-    expect(jeuAffiche('minecraft')).toBe('Minecraft');
-    expect(jeuAffiche('palworld')).toBe('Palworld');
-    expect(jeuAffiche('  ')).toBe('');
+describe('SV2 : les actions d’une carte', () => {
+  type S = Parameters<typeof actionsServeur>[0];
+  const droits = (demander: boolean, valider: boolean) => ({ voir: true, demander, valider, piloter: false });
+  const autre = { id: 1, cree_le: null, mienne: false, demandeur: null };
+  const mienne = { id: 1, cree_le: null, mienne: true, demandeur: null };
+  const gestes = (s: S, vuLe: number | null = null) => actionsServeur(s, vuLe).actions.map((a) => `${a.geste}:${a.libelle}:${a.primaire ? 'p' : 's'}`);
+
+  it('arrêté, sans demande : demander (mineur) ou allumer (avancé/admin)', () => {
+    expect(gestes({ statut: 'arrete', demande: null, droits: droits(true, false) })).toEqual(['demander:▶ Demander à l’allumer:p']);
+    expect(gestes({ statut: 'arrete', demande: null, droits: droits(true, true) })).toEqual(['demander:▶ Allumer le serveur:p']);
+  });
+  it('rien à demander quand Firehouse ne le permet pas (la donnée décide, pas le statut seul)', () => {
+    expect(gestes({ statut: 'arrete', demande: null, droits: droits(false, true) })).toEqual([]);
+    for (const statut of ['en_ligne', 'demarre', 'injoignable', 'inconnu']) {
+      expect(gestes({ statut, demande: null, droits: droits(true, true) })).toEqual([]);
+    }
+  });
+  it('ma demande : l’annuler ; celle d’un autre : accepter puis refuser (valideur), sinon rien', () => {
+    expect(gestes({ statut: 'arrete', demande: mienne, droits: droits(true, false) })).toEqual(['annuler:Annuler ma demande:s']);
+    expect(gestes({ statut: 'arrete', demande: autre, droits: droits(true, true) })).toEqual([
+      'valider:✅ Accepter et allumer:p',
+      'refuser:✖ Refuser:s',
+    ]);
+    expect(gestes({ statut: 'arrete', demande: autre, droits: droits(true, false) })).toEqual([]);
+    expect(gestes({ statut: 'arrete', demande: { ...autre, id: null }, droits: droits(true, true) })).toEqual([]);
+  });
+  it('un état ancien : aucun bouton, et la ligne « les boutons reviennent » seulement si une action le serait', () => {
+    for (const s of [
+      { statut: 'arrete', demande: null, droits: droits(true, false) },
+      { statut: 'arrete', demande: mienne, droits: droits(true, false) },
+      { statut: 'arrete', demande: autre, droits: droits(true, true) },
+    ]) {
+      expect(actionsServeur(s, 1_800_000_000)).toEqual({ actions: [], horsLigne: true });
+    }
+    expect(actionsServeur({ statut: 'en_ligne', demande: null, droits: droits(false, false) }, 1_800_000_000)).toEqual({ actions: [], horsLigne: false });
+    expect(actionsServeur({ statut: 'arrete', demande: autre, droits: droits(true, false) }, 1_800_000_000).horsLigne).toBe(false);
+    expect(ACTION_HORS_LIGNE).toBe('Les boutons reviennent quand Firehouse répond.');
+  });
+});
+
+describe('SV2 : les messages, le motif', () => {
+  const dem = (x: Partial<ResultatDemande>): ResultatDemande => ({ demarre: false, demande: 1, deja: false, motif: null, ...x });
+  it('le toast après chaque geste', () => {
+    expect(messageApresGeste('demander', dem({ motif: 'demande envoyée' }))).toBe('✅ Demande envoyée : elle doit être acceptée avant que le serveur s’allume.');
+    expect(messageApresGeste('demander', dem({ demarre: true, demande: null, motif: 'démarrage lancé' }))).toBe('✅ Le serveur s’allume (environ une minute)');
+    expect(messageApresGeste('demander', dem({ deja: true, motif: 'une demande est déjà en attente (faite par quelqu’un d’autre)' }))).toBe(
+      'Une demande est déjà en attente (faite par quelqu’un d’autre)',
+    );
+    expect(messageApresGeste('demander', dem({ deja: true }))).toBe('Une demande est déjà en attente');
+    expect(messageApresGeste('valider', { etat: 'demarree' })).toBe('✅ Le serveur s’allume (environ une minute)');
+    expect(messageApresGeste('refuser', { etat: 'refusee' })).toBe('Demande refusée');
+    expect(messageApresGeste('annuler', { etat: null })).toBe('Demande annulée');
+  });
+  it('un démarrage lancé force le relevé rapide', () => {
+    expect(demarrageLance('valider', { etat: 'demarree' })).toBe(true);
+    expect(demarrageLance('demander', dem({ demarre: true }))).toBe(true);
+    expect(demarrageLance('demander', dem({}))).toBe(false);
+    expect(demarrageLance('refuser', { etat: 'refusee' })).toBe(false);
+  });
+  it('le motif : null = ne pas refuser, "" = sans motif, coupé à 300 caractères', () => {
+    expect(motifDeRefus(null)).toBeNull();
+    expect(motifDeRefus('')).toBe('');
+    expect(motifDeRefus('   ')).toBe('');
+    expect(motifDeRefus('  Pas ce soir  ')).toBe('Pas ce soir');
+    expect([...motifDeRefus('é'.repeat(400))!].length).toBe(300);
+    expect([...motifDeRefus('🐸'.repeat(301))!].length).toBe(300);
+  });
+  it('au canapé : la sortie d’abord (un double A ne refuse jamais), puis trois motifs tout faits', () => {
+    expect(MOTIFS_CANAPE.map((m) => m.libelle)).toEqual(['Ne pas refuser', 'Refuser sans motif', 'Pas maintenant', 'Il est trop tard']);
+    expect(MOTIFS_CANAPE[0].valeur).toBeNull();
+    expect(MOTIFS_CANAPE[1].valeur).toBe('');
+  });
+  it('la dernière demande traitée : seulement sans demande en attente et si l’état est du jour', () => {
+    const dd = (etat: string, motif: string | null) => ({ statut: 'arrete', demande: null, derniere_demande: { id: 7, etat, motif, traite_le: null } });
+    expect(derniereDemandeTexte(dd('refusee', 'pas ce soir'), null)).toBe('✖ Ta demande n’a pas été acceptée : pas ce soir');
+    expect(derniereDemandeTexte(dd('refusee', null), null)).toBe('✖ Ta demande n’a pas été acceptée.');
+    expect(derniereDemandeTexte(dd('refusee', '  '), null)).toBe('✖ Ta demande n’a pas été acceptée.');
+    expect(derniereDemandeTexte(dd('echec', 'la machine ne répond pas'), null)).toBe('⚠ Le serveur n’a pas pu démarrer : la machine ne répond pas');
+    expect(derniereDemandeTexte(dd('echec', null), null)).toBe('⚠ Le serveur n’a pas pu démarrer.');
+    for (const etat of ['demarree', 'annulee', 'perdue']) expect(derniereDemandeTexte(dd(etat, 'x'), null)).toBe('');
+    expect(derniereDemandeTexte(dd('refusee', 'x'), 1_800_000_000)).toBe('');
+    expect(derniereDemandeTexte({ ...dd('refusee', 'x'), demande: { id: 8, cree_le: null, mienne: true, demandeur: null } }, null)).toBe('');
+    expect(derniereDemandeTexte({ statut: 'arrete', demande: null, derniere_demande: null }, null)).toBe('');
+    // Le serveur allumé (ou qui démarre) depuis : la ligne est sans objet.
+    for (const statut of ['en_ligne', 'demarre']) expect(derniereDemandeTexte({ ...dd('echec', 'x'), statut }, null)).toBe('');
+    for (const statut of ['injoignable', 'inconnu']) expect(derniereDemandeTexte({ ...dd('echec', 'x'), statut }, null)).not.toBe('');
   });
 });

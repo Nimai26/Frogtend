@@ -1128,6 +1128,13 @@ ouvre une fenêtre avec un mot facultatif (« il sera montré à la personne qui
 virtuel : le motif se choisit dans une courte liste toute faite (ou « sans motif ») ; HORS LIGNE ou état ancien : les
 actions sont CACHÉES (un bouton désactivé est invisible à la manette) avec la ligne « possible quand Firehouse répond »
 (le découpage disait « boutons désactivés »).
+**SV2 codé le 29/11 (0.234.0)** sur les formes BRUTES du besoin 64 (serveurs_demandes_exemple_reel.json) et
+`derniere_demande` (4.17.0, motif jamais sur disque ni au journal) : POST sans réessai, « résultat inconnu » honnête
+(réseau, 5xx, version reçue après l'envoi), profil vérifié avant et après, droits lus dans la dernière liste EN MÉMOIRE
+de ce profil (fichier en repli), carte en envoi jusqu'à la relecture (15 s au plus), focus rendu après un geste,
+« Ne pas refuser » en premier au canapé, `demander()` accepte `longueurMax`. Relu par les experts contrat et interface
+(0 bloquant ; 4 importants corrigés : liste en cache non à jour, version après envoi, double envoi avant relecture,
+double A = refus). Limite connue : en mode simulé, la demande reste affichée après « Annuler » (réponse figée).
 
 **✅ Priorité (Seb, 26/11)** : l'essai des MUSIQUES de Mario Kart 8 Deluxe (contrat 1.55 de Firehouse : amorces + BGM.bars fabriqué par Firehouse, posé à romfs/Audio/Static/BGM.bars dans UN dossier de mod commun « !Firehouse - musiques » (le premier dossier dans l'ordre des noms gagne chez Ryubing et Eden : code ouvert relu le 26/11) ; 1er mod DK Summit gamebanana-ee3c0683c3f6 ; version servie 3.0.1 = 1179648) passe AVANT la suite de C4c-2 ; le relevé GOG en lecture seule (Another World, accord de Seb) se finit d'abord. Texte complet du 1.55 reçu et recopié (CONTRAT § 1.55). **✅ Décisions de Seb (26/11)** : les 41 Mo du BGM.bars sont ANNONCÉS dans la fenêtre d'accord (une refabrication due à une nouvelle version servie suit le réglage « mettre à jour les mods tout seul ») ; si la version utilisée n'est pas EXACTEMENT celle du fichier (X-Version-Jeu), PAS de musique de mod, la fiche dit pourquoi. Avis de l'expert lancement (26/11) : refabriquer au lancement (HEAD 5 s, X-Sha256), précharger à l'allumage dans un cache ; hors ligne, garder si l'ensemble n'a pas changé, sinon retirer ; refuser un BGM.bars venu du dossier d'un mod ; accepter une archive vide quand amorces n'est pas vide ; profils et mods réservés jamais mêlés ; abri des parties quand le BGM change.
 **1.55 codé le 26/11 (0.229.0)** : amorces lues ; dossier commun « !Firehouse - musiques » (Ryubing par profil,

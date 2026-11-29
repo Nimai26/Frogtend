@@ -1992,6 +1992,27 @@ pub async fn serveurs_lister(noyau: State<'_, Noyau>) -> Resultat<crate::serveur
     noyau.serveurs().await
 }
 
+/// 🕹 SV2 : « Demander à l'allumer » (avancé/admin : « Allumer le serveur », démarrage tout de suite). `profil` : celui
+/// qui a vu la liste (refusé sans rien envoyer si un autre est ouvert). Aucun réessai ; l'interface relit la liste.
+#[tauri::command]
+pub async fn serveur_demander(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<crate::serveurs::ResultatDemande> {
+    noyau.serveur_demander(&profil, &cle).await
+}
+
+/// 🕹 SV2 : valider, refuser (motif facultatif, 300 caractères) ou annuler la demande de démarrage `id`. `geste` :
+/// « valider », « refuser » ou « annuler » (tout autre mot refusé). Aucun réessai ; l'interface relit la liste.
+#[tauri::command]
+pub async fn serveur_demande_geste(
+    noyau: State<'_, Noyau>,
+    profil: String,
+    id: i64,
+    geste: String,
+    motif: Option<String>,
+) -> Resultat<crate::serveurs::ResultatGeste> {
+    let g = crate::serveurs::Geste::lire(&geste).ok_or_else(|| Erreur::Refus("Ce geste n'est pas reconnu.".into()))?;
+    noyau.serveur_demande_geste(&profil, id, g, motif.as_deref()).await
+}
+
 /// Les mods Switch d'un jeu (à l'ouverture du panneau) : ce que Firehouse sert (ou la dernière liste lue, hors ligne)
 /// et ce qui est rangé sur ce PC, avec pour chacun son état, sa compatibilité avec la mise à jour choisie et son
 /// interrupteur.

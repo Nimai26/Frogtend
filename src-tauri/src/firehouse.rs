@@ -154,7 +154,7 @@ pub struct Flux {
 }
 
 /// Le motif envoyé par Firehouse (`{"detail": "..."}`), s'il y en a un lisible.
-fn motif_du_serveur(corps: &[u8]) -> Option<String> {
+pub(crate) fn motif_du_serveur(corps: &[u8]) -> Option<String> {
     let v: serde_json::Value = serde_json::from_slice(corps).ok()?;
     let d = v.get("detail").or_else(|| v.get("message")).or_else(|| v.get("erreur"))?;
     let texte = match d {

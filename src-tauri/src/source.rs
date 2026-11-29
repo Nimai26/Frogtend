@@ -65,6 +65,14 @@ pub fn erreur_patchs(e: Erreur) -> Erreur {
     }
 }
 
+/// Un `POST` d'un objet JSON qui rend le code HTTP et le corps BRUTS (une réponse hors 2xx n'est pas traduite ici : la
+/// route la lit elle-même). Une panne de réseau ou un délai dépassé remonte en `Erreur::Reseau`.
+async fn poster_objet(c: &Client, route: &str, corps: &Value) -> Resultat<(u16, Vec<u8>)> {
+    let octets = serde_json::to_vec(corps).map_err(|_| Erreur::Disque("Envoi impossible à préparer.".into()))?;
+    let b = c.brute(reqwest::Method::POST, route, Some(octets), &[("content-type", "application/json".into())]).await?;
+    Ok((b.statut, b.octets))
+}
+
 pub enum Source {
     Firehouse(Client),
     Simulee,
@@ -539,6 +547,38 @@ impl Source {
                 Err(e) => Err(e),
             },
             Source::Simulee => Ok(crate::serveurs::REPONSE_SIMULEE.as_bytes().to_vec()),
+        }
+    }
+
+    /// SV2 (contrat 1.56, besoin 64) : `POST /serveurs/{cle}/demander`, corps `{}`. `cle` déjà vérifiée par
+    /// `serveurs::cle_sure` (jamais encodée : refusée avant). Rend le code HTTP et le corps BRUTS (lus par
+    /// `serveurs::lire_geste`) ; aucun réessai. En mode simulé : la forme réelle d'une première demande.
+    pub async fn serveur_demander(&self, cle: &str) -> Resultat<(u16, Vec<u8>)> {
+        match self {
+            Source::Firehouse(c) => poster_objet(c, &format!("{}/{cle}/demander", crate::serveurs::ROUTE), &json!({})).await,
+            Source::Simulee => Ok((200, r#"{"ok":true,"demarre":false,"demande":1,"motif":"demande envoyée"}"#.as_bytes().to_vec())),
+        }
+    }
+
+    /// SV2 : `POST /serveurs/demandes/{id}/{valider|refuser|annuler}` ; corps TOUJOURS un objet : `{}`, ou `{"motif": …}`
+    /// pour refuser (`motif` déjà coupé et non vide : `serveurs::motif_a_envoyer`). Code HTTP et corps BRUTS ; aucun
+    /// réessai. En mode simulé : la forme réelle de chaque geste.
+    pub async fn serveur_demande_geste(&self, id: i64, geste: crate::serveurs::Geste, motif: Option<&str>) -> Resultat<(u16, Vec<u8>)> {
+        use crate::serveurs::Geste;
+        let corps = match (geste, motif) {
+            (Geste::Refuser, Some(m)) => json!({ "motif": m }),
+            _ => json!({}),
+        };
+        match self {
+            Source::Firehouse(c) => poster_objet(c, &format!("{}/demandes/{id}/{}", crate::serveurs::ROUTE, geste.mot()), &corps).await,
+            Source::Simulee => Ok((
+                200,
+                match geste {
+                    Geste::Valider => br#"{"ok":true,"etat":"demarree"}"#.to_vec(),
+                    Geste::Refuser => br#"{"ok":true,"etat":"refusee"}"#.to_vec(),
+                    Geste::Annuler => br#"{"ok":true}"#.to_vec(),
+                },
+            )),
         }
     }
 

@@ -6,6 +6,19 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🕹 Serveurs de jeux : demander, accepter, refuser (0.234.0, lot Serveurs SV2)
+Il faut un serveur ÉTEINT (l'arrêter depuis le cockpit de Firehouse) et, pour les étapes 2 à 4, un deuxième compte
+qui n'est ni avancé ni admin (un profil de la famille).
+- [ ] 1. En admin, serveur éteint : la carte montre « ▶ Allumer le serveur ». Cliquer : « ✅ Le serveur s'allume »,
+      la carte passe à « Il démarre… » puis « Allumé » (en une ou deux minutes).
+- [ ] 2. Avec l'autre compte, serveur éteint : « ▶ Demander à l'allumer » → « ✅ Demande envoyée… », la carte dit
+      « ⏳ Tu as demandé le démarrage » avec « Annuler ma demande ». Annuler : la demande disparaît.
+- [ ] 3. Redemander avec l'autre compte, puis en admin : la carte montre la demande avec « ✅ Accepter et allumer » et
+      « ✖ Refuser ». Refuser avec un petit mot : chez l'autre compte, « ✖ Ta demande n'a pas été acceptée : <le mot> ».
+- [ ] 4. Redemander, puis en admin « ✅ Accepter et allumer » : le serveur démarre.
+- [ ] 5. (canapé, plus tard) Taodbox ▸ « 🕹 Serveurs » : les mêmes boutons à la manette ; « ✖ Refuser » ouvre une liste
+      dont le premier choix est « Ne pas refuser ».
+
 ## 🕹 Serveurs de jeux : voir (0.233.0, lot Serveurs SV1)
 - [x] 1. Mettre à jour. Onglet « 🕹 Serveurs » (3e onglet) : deux cartes, Minecraft « Hikari no Sekai » et Palworld,
       avec leur image, « Allumé » ou « Éteint » et depuis quand, le nombre de joueurs.

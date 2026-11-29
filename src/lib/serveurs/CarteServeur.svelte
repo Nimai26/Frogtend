@@ -3,17 +3,38 @@
   // l'échelle télé, sans « Copier », l'adresse et le mot de passe en grand). Aucune action sur le serveur ici : seulement
   // afficher ou copier le mot de passe et copier l'adresse. `vuLe` : l'état montré est ANCIEN (hors ligne, relecture
   // ratée) — jamais en vert, jamais « depuis ».
-  import { tick } from 'svelte';
-  import { toast } from '$lib/dialogues/fenetres.svelte';
+  //
+  // SV2 : une rangée d'actions sous la ligne d'état (demander, allumer, accepter, refuser, annuler), calculée par
+  // `actionsServeur` depuis la DONNÉE servie. Pendant l'envoi : « ⏳ Envoi… », `aria-busy`, `aria-disabled` (un bouton
+  // `disabled` sortirait de la navigation manette) et une garde contre le double appui. Après : un toast, puis la liste
+  // est relue (`relire`). Le focus est remis sur le bouton qui remplace (sinon sur la carte) quand celui qui l'avait
+  // disparaît.
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { api, estErreurCoeur } from '$lib/api';
+  import { choisir, demander, toast } from '$lib/dialogues/fenetres.svelte';
+  import { motifDuRefus } from '$lib/dialogues/messages';
+  import { selectionner } from '$lib/taodbox/manette.svelte';
   import {
+    ACTION_HORS_LIGNE,
+    actionsServeur,
     adresseImageServeur,
+    avecMajuscule,
     copier,
     demandeTexte,
+    demarrageLance,
     depuisTexte,
-    jeuAffiche,
+    derniereDemandeTexte,
     joueursTexte,
+    LIBELLE_ENVOI,
+    messageApresGeste,
+    MOTIF_MAX,
+    motifDeRefus,
+    MOTIFS_CANAPE,
     nomsTexte,
     statutAffiche,
+    type ActionServeur,
+    type ResultatDemande,
+    type ResultatGeste,
     type Serveur,
   } from './serveurs';
 
@@ -22,7 +43,135 @@
     canape = false,
     maintenant,
     vuLe = null,
-  }: { serveur: Serveur; canape?: boolean; maintenant: number; vuLe?: number | null } = $props();
+    profil = null,
+    relire = () => {},
+    jetonRefuse = () => {},
+  }: {
+    serveur: Serveur;
+    canape?: boolean;
+    maintenant: number;
+    vuLe?: number | null;
+    /** Le profil qui a lu la liste (le cœur refuse un geste si un autre est ouvert). Sans profil : aucun bouton. */
+    profil?: string | null;
+    /** Relire la liste tout de suite (`demarrage` : forcer le relevé rapide de 20 s) ; la promesse se résout à la fin
+     * du relevé (la garde contre le double appui tient jusque-là). */
+    relire?: (o?: { demarrage?: boolean }) => Promise<void> | void;
+    /** Un 401 sur une action : la liste arrête ses relevés et le dit une fois. */
+    jetonRefuse?: (motif: string) => void;
+  } = $props();
+
+  let article = $state<HTMLElement | null>(null);
+  let rangee = $state<HTMLElement | null>(null);
+  /** Le geste en cours d'envoi (garde contre le double appui). */
+  let enCours = $state<ActionServeur['geste'] | null>(null);
+  let detruit = false;
+  onDestroy(() => (detruit = true));
+
+  const actions = $derived(profil ? actionsServeur(serveur, vuLe) : { actions: [], horsLigne: false });
+  /** Une clé SIMPLE (texte) des boutons montrés : les effets de focus n'en dépendent que par elle. */
+  const cleActions = $derived(actions.actions.map((a) => a.geste).join(','));
+
+  /** Remet le focus (et la sélection manette au canapé) sur le premier bouton de la rangée, sinon sur la carte. */
+  function rendreLeFocus(prefere: ActionServeur['geste'] | null = null) {
+    const bouton =
+      (prefere && rangee?.querySelector<HTMLElement>(`[data-geste="${prefere}"]`)) || rangee?.querySelector<HTMLElement>('button') || article;
+    if (!bouton) return;
+    if (canape) selectionner(bouton);
+    else bouton.focus();
+  }
+
+  // Une relecture qui fait disparaître le bouton qui avait le focus : la manette ne repart pas en haut de la page.
+  // Les deux effets ne dépendent QUE de `cleActions` (texte) : `rangee` est lu sans abonnement (`untrack`), sinon sa
+  // remise à `null` (rangée retirée) relancerait l'effet « avant » APRÈS le retrait et effacerait ce qu'il a vu.
+  let focusDansRangee = false;
+  $effect.pre(() => {
+    void cleActions;
+    untrack(() => {
+      const a = typeof document !== 'undefined' ? document.activeElement : null;
+      focusDansRangee = !!(a && rangee?.contains(a));
+    });
+  });
+  $effect(() => {
+    void cleActions;
+    untrack(() => {
+      if (!focusDansRangee) return;
+      focusDansRangee = false;
+      const a = document.activeElement;
+      if (!a || !article?.contains(a)) rendreLeFocus();
+    });
+  });
+
+  /** Le motif d'un refus : au bureau, un champ facultatif ; au canapé (pas de clavier virtuel), des motifs tout faits.
+   * `null` = on ne refuse pas ; `""` = refuser sans motif. */
+  async function motifDuRefusDemande(): Promise<string | null> {
+    if (canape) {
+      const c = await choisir<string | null>('✖ Refuser la demande', MOTIFS_CANAPE, 'Le motif choisi sera montré à la personne qui a demandé.');
+      return c === null ? null : motifDeRefus(c);
+    }
+    const saisie = await demander('✖ Refuser la demande', {
+      message: `Un mot pour expliquer (facultatif, ${MOTIF_MAX} caractères au plus) : il sera montré à la personne qui a demandé.`,
+      libelleValider: 'Refuser',
+      longueurMax: MOTIF_MAX,
+    });
+    return motifDeRefus(saisie);
+  }
+
+  /** La plus longue attente de la relecture après un geste, avant de rendre les boutons. */
+  const ATTENTE_RELECTURE_MS = 15_000;
+
+  async function agir(a: ActionServeur) {
+    // Le profil et l'état vus à l'appui : c'est en leur nom que le geste part (jamais celui d'un profil ouvert depuis).
+    const p = profil;
+    if (enCours !== null || !p || vuLe !== null) return;
+    const id = serveur.demande?.id ?? null;
+    // Le focus n'est rendu que s'il était dans cette carte (jamais repris à un autre endroit choisi entre-temps).
+    const avaitLeFocus = !!(document.activeElement && article?.contains(document.activeElement));
+    let motif: string | null = null;
+    if (a.geste === 'refuser') {
+      motif = await motifDuRefusDemande();
+      if (detruit) return;
+      await tick();
+      rendreLeFocus(a.geste);
+      if (motif === null) return;
+      // Pendant la fenêtre : un autre appui a pu partir, le profil changer, l'état devenir ancien, la demande partir.
+      if (enCours !== null || profil !== p || vuLe !== null || (serveur.demande?.id ?? null) !== id) return;
+    }
+    if (a.geste !== 'demander' && id === null) return;
+    enCours = a.geste;
+    let demarrage = false;
+    try {
+      const r: ResultatDemande | ResultatGeste =
+        a.geste === 'demander' ? await api.serveurDemander(p, serveur.cle) : await api.serveurDemandeGeste(p, id!, a.geste, motif || null);
+      if (detruit) return;
+      demarrage = demarrageLance(a.geste, r);
+      const m = messageApresGeste(a.geste, r);
+      // « Demande refusée » n'est pas un échec : un ton neutre (jamais deviné depuis le mot « refus »).
+      toast(m, m.startsWith('✅') ? 'ok' : 'neutre');
+    } catch (e) {
+      if (detruit) return;
+      if (estErreurCoeur(e) && e.sorte === 'perimee') {
+        // Le profil a changé : rien à dire, la liste se relit (et se vide).
+      } else if (estErreurCoeur(e) && e.sorte === 'jeton_refuse') {
+        enCours = null;
+        jetonRefuse(e.motif);
+        return;
+      } else {
+        toast(`⚠ ${avecMajuscule(motifDuRefus(e))}`, 'alerte');
+      }
+    }
+    if (detruit) return;
+    // La garde tient jusqu'à la fin de la relecture : entre la réponse et la liste relue, les boutons montrent encore
+    // l'état d'AVANT (un 2e appui renverrait le geste). Jamais plus de 15 s (la carte ne reste pas bloquée).
+    let minuteur: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.resolve(relire({ demarrage })), new Promise<void>((r) => (minuteur = setTimeout(r, ATTENTE_RELECTURE_MS)))]);
+    clearTimeout(minuteur);
+    if (detruit) return;
+    enCours = null;
+    await tick();
+    const actif = document.activeElement;
+    const perdu = !actif || actif === document.body || actif === document.documentElement;
+    if (!detruit && (avaitLeFocus || perdu) && !(actif && article?.contains(actif))) rendreLeFocus(a.geste);
+  }
 
   let motDePasseVisible = $state(false);
   let imageEnEchec = $state(false);
@@ -33,6 +182,7 @@
   const joueurs = $derived(joueursTexte(serveur.joueurs));
   const noms = $derived(nomsTexte(serveur.joueurs));
   const demande = $derived(demandeTexte(serveur.demande));
+  const derniere = $derived(derniereDemandeTexte(serveur, vuLe));
   const image = $derived(imageEnEchec ? null : adresseImageServeur(serveur, canape ? 800 : 600));
   // Une autre image servie (relecture) : on la réessaie.
   $effect(() => {
@@ -55,28 +205,48 @@
   }
 </script>
 
-<!-- Au canapé, la carte elle-même est atteinte par la croix (une carte sans bouton resterait sinon inatteignable). -->
+<!-- Au canapé, la carte elle-même est atteinte par la croix (une carte sans bouton resterait sinon inatteignable) ; au
+     bureau, `tabindex="-1"` : hors de la tabulation, mais focalisable par le code (quand un bouton disparaît). -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<article class="cx-card serveur" class:canape data-cle={serveur.cle} aria-label={serveur.nom} tabindex={canape ? 0 : undefined}>
+<article bind:this={article} class="cx-card serveur" class:canape data-cle={serveur.cle} aria-label={serveur.nom} tabindex={canape ? 0 : -1}>
   <div class="visuel">
     {#if image}
       <img src={image} alt="" onerror={() => (imageEnEchec = true)} />
     {:else}
-      <div class="bandeau" aria-hidden="true">{jeuAffiche(serveur.jeu) || serveur.nom}</div>
+      <div class="bandeau" aria-hidden="true">{serveur.jeu_nom || serveur.nom}</div>
     {/if}
   </div>
   <div class="corps">
     <header>
       <h2>{serveur.nom}</h2>
-      {#if jeuAffiche(serveur.jeu) && jeuAffiche(serveur.jeu) !== serveur.nom}<span class="jeu muted">{jeuAffiche(serveur.jeu)}</span>{/if}
+      {#if serveur.jeu_nom && serveur.jeu_nom !== serveur.nom}<span class="jeu muted">{serveur.jeu_nom}</span>{/if}
     </header>
     <p class="etat">
       <span class="tag {statut.ton}">{statut.texte}</span>
       {#if depuis}<span class="muted">{depuis}</span>{/if}
     </p>
+    {#if actions.actions.length}
+      <div class="actions" bind:this={rangee}>
+        {#each actions.actions as a (a.geste)}
+          <button
+            class="btn"
+            class:primary={a.primaire}
+            data-geste={a.geste}
+            aria-disabled={enCours !== null ? 'true' : undefined}
+            aria-busy={enCours === a.geste ? 'true' : undefined}
+            onclick={() => agir(a)}
+          >
+            {enCours === a.geste ? LIBELLE_ENVOI : a.libelle}
+          </button>
+        {/each}
+      </div>
+    {:else if actions.horsLigne}
+      <p class="muted">{ACTION_HORS_LIGNE}</p>
+    {/if}
     {#if joueurs}<p class="joueurs">{joueurs}</p>{/if}
     {#if noms}<p class="noms">{noms}</p>{/if}
     {#if demande}<p class="demande">{demande}</p>{/if}
+    {#if derniere}<p class="derniere">{derniere}</p>{/if}
     {#if serveur.description}<p class="muted">{serveur.description}</p>{/if}
     {#if serveur.motd}<p class="message muted">« {serveur.motd} »</p>{/if}
 
@@ -173,6 +343,7 @@
     gap: calc(8 * var(--u));
     flex-wrap: wrap;
   }
+  .actions,
   .ligne {
     display: flex;
     align-items: center;

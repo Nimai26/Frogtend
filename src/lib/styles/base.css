@@ -102,6 +102,16 @@ a {
   cursor: default;
   pointer-events: none;
 }
+/* Indisponible un instant (un envoi en cours) mais GARDÉ dans la navigation clavier et manette (un bouton `disabled`
+   en sortirait) : le clic est ignoré par le code. */
+.btn[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: progress;
+}
+.btn[aria-disabled='true']:hover {
+  transform: none;
+  filter: none;
+}
 
 /* ---- Étiquettes et pastilles ---- */
 .tag {
