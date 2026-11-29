@@ -13,7 +13,7 @@
 - [x] 2. Recommencer et appuyer sur « Annuler » pendant la lecture : le bouton dit « Arrêt… », la fenêtre se ferme
       peu après, message « Lecture de tes jeux GOG arrêtée… » ; aucune ligne « Liste partielle » ; les jeux sont
       toujours là ; un nouveau « Mettre à jour » marche normalement.
-- [ ] 3. « ➕ Ajouter un compte GOG », puis « Annuler » dans Frogtend AVANT de te connecter : la page de GOG se ferme,
+- [x] 3. « ➕ Ajouter un compte GOG », puis « Annuler » dans Frogtend AVANT de te connecter : la page de GOG se ferme,
       message « Ajout annulé : aucun compte GOG ajouté. »
 - [ ] 4. Cliquer à côté de la fenêtre d'attente : rien ne se passe (seul Annuler arrête).
 - [ ] 5. (canapé, plus tard) Au bureau à la manette : B arrête comme Annuler.
