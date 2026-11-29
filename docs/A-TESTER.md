@@ -9,7 +9,7 @@
 ## 🕹 Serveurs de jeux : demander, accepter, refuser (0.234.0, lot Serveurs SV2)
 Il faut un serveur ÉTEINT (l'arrêter depuis le cockpit de Firehouse) et, pour les étapes 2 à 4, un deuxième compte
 qui n'est ni avancé ni admin (un profil de la famille).
-- [ ] 1. En admin, serveur éteint : la carte montre « ▶ Allumer le serveur ». Cliquer : « ✅ Le serveur s'allume »,
+- [x] 1. En admin, serveur éteint : la carte montre « ▶ Allumer le serveur ». Cliquer : « ✅ Le serveur s'allume »,
       la carte passe à « Il démarre… » puis « Allumé » (en une ou deux minutes).
 - [ ] 2. Avec l'autre compte, serveur éteint : « ▶ Demander à l'allumer » → « ✅ Demande envoyée… », la carte dit
       « ⏳ Tu as demandé le démarrage » avec « Annuler ma demande ». Annuler : la demande disparaît.
