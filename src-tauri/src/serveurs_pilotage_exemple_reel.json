@@ -1,0 +1,35 @@
+{
+  "_origine": "Corps BRUTS recopiés mot pour mot du message de Firehouse du 29/11 (besoin 65) : vrai code 4.18.0, vraies routes, copie de la base, SSH remplacé. Le detail SSH est abrégé par Firehouse (« … »). Ne pas modifier.",
+  "demarrer": {
+    "ok": true,
+    "geste": "demarrer"
+  },
+  "arreter": {
+    "ok": true,
+    "geste": "arreter"
+  },
+  "redemarrer": {
+    "ok": true,
+    "geste": "redemarrer"
+  },
+  "erreur_400_arret": {
+    "ok": false,
+    "code": "refus",
+    "detail": "le serveur ne s'est pas arrêté (ssh: connect to host … No route to host)"
+  },
+  "erreur_403": {
+    "ok": false,
+    "code": "droits",
+    "detail": "accès aux serveurs de jeux non autorisé"
+  },
+  "erreur_404_geste": {
+    "ok": false,
+    "code": "introuvable",
+    "detail": "geste inconnu"
+  },
+  "erreur_404_serveur": {
+    "ok": false,
+    "code": "introuvable",
+    "detail": "serveur inconnu"
+  }
+}

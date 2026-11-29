@@ -794,6 +794,29 @@ fictifs ; recopiés dans `src-tauri/src/serveurs_demandes_exemple_reel.json`)** 
   seulement pour son AUTEUR et sa dernière demande traitée de moins de 24 h sur CE serveur ; `demarree` couvre aussi un
   valideur qui allume lui-même pendant que la demande attendait. Recopié dans serveurs_demandes_exemple_reel.json.
 
+**Réponse de Firehouse au besoin 65 (29/11, 4.18.0 ; corps BRUTS des vraies routes sur une copie, SSH remplacé ;
+recopiés dans `src-tauri/src/serveurs_pilotage_exemple_reel.json`)** — pilotage (admin) :
+- **Succès** 200 `{"ok": true, "geste": "demarrer"|"arreter"|"redemarrer"}` (le mot de l'URL).
+- **Erreurs** : machine injoignable 400 `refus` « le serveur ne s'est pas arrêté (ssh: …) » (pour demarrer : « le
+  serveur n'a pas démarré (… ») ; non-admin (avancé compris) 403 `droits` ; 404 `introuvable` « geste inconnu » /
+  « serveur inconnu ».
+- ⚠ Démarrer un serveur déjà en ligne ou qui démarre, arrêter un serveur arrêté : **200 ok, PAS d'erreur** (docker ne
+  refuse pas). Frogtend ne propose donc « Allumer » que si `statut == "arrete"`, « Éteindre » / « Redémarrer » que si
+  `en_ligne` ou `demarre`, et seulement avec `droits.piloter`.
+- **Durée** : la réponse ATTEND la fin du geste. demarrer : quelques secondes (puis `demarre` → `en_ligne` : Minecraft
+  1–2 min, Palworld < 1 min) ; arreter : annonce en jeu + sauvegarde du monde + docker stop -t 120 → 10 à 40 s
+  (plafonds 120 s sauvegarde, 180 s arrêt) ; redemarrer : 15 à 50 s + chargement. Délai client conseillé ≈ 5 min, état
+  local « en cours » pendant le POST.
+- **Pendant un arrêt** : pas d'état « s'arrête » ; le GET sert l'état d'avant (cache 20 s, `en_ligne`) ; après le
+  geste, le cache de CE serveur est VIDÉ (le GET suivant relit l'état réel). Afficher « s'arrête… » en local jusqu'à la
+  réponse.
+- **Joueurs** : Firehouse les PRÉVIENT seul en jeu au début de l'arrêt / redémarrage (« Le serveur s'arrête dans
+  quelques secondes (sauvegarde du monde). »), sans attendre ensuite. La confirmation de Frogtend montre le nombre de
+  joueurs connectés (et les pseudos en admin).
+- **Demandes en attente** : aujourd'hui `demarrer` ne les sert PAS (trou). Proposé par Firehouse et ACCEPTÉ par
+  Frogtend (29/11) : `demarrer` et `redemarrer` les serviront comme `demander` d'un valideur (réponse inchangée) — à
+  noter ici quand c'est livré.
+
 **Palworld** : [installer_jeu (Steam 1623730), lancer (dans le jeu : « Rejoindre une partie multijoueur », saisir
 l'adresse)].
 
