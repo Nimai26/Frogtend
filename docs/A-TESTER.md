@@ -12,7 +12,7 @@
 - [x] 2. Ouvrir « Caractéristiques » d'une carte : la liste s'affiche dans l'ordre (Version, Mode, Difficulté…).
 - [x] 3. Palworld : « 👁 Afficher » montre le mot de passe, « 📋 Copier » le copie (coller dans le Bloc-notes pour
       vérifier) ; « 📋 Copier l'adresse » copie pal-1.ecto1.me:8211.
-- [ ] 4. En admin : les pseudos des joueurs connectés s'affichent sous le nombre (s'il y en a).
+- [x] 4. En admin : les pseudos des joueurs connectés s'affichent sous le nombre (s'il y en a).
 - [ ] 5. (canapé, plus tard) Taodbox ▸ « 🕹 Serveurs » dans la rangée des consoles : les cartes en grand, la croix
       passe d'une carte à l'autre, B revient aux jeux.
 
