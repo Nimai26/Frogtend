@@ -12,7 +12,7 @@
       « ⏹ Il s'arrête… », puis « ✅ Serveur éteint. » et « Éteint » (moins d'une minute).
 - [x] 2. « ▶ Allumer le serveur » pour le rallumer, puis « 🔄 Redémarrer » : « 🔄 Il redémarre… », puis « Il démarre… »
       et « Allumé ».
-- [ ] 3. Pendant un arrêt, aller dans un autre onglet puis revenir : la carte dit toujours « Il s'arrête… », et le
+- [x] 3. Pendant un arrêt, aller dans un autre onglet puis revenir : la carte dit toujours « Il s'arrête… », et le
       message de fin s'affiche quand même.
 - [ ] 4. (canapé, plus tard) Taodbox ▸ « 🕹 Serveurs » : les mêmes boutons à la manette ; deux appuis rapides sur A
       dans la fenêtre n'éteignent pas.
