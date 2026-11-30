@@ -7,10 +7,35 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import type { LectureServeurs, ResultatDemande, ResultatGeste, Serveur } from './serveurs';
 
-const { lister, toast, partie, demanderSv, gesteSv, piloterSv, demanderFenetre, choisirFenetre, confirmerFenetre, etat } = vi.hoisted(() => ({
+const {
+  lister,
+  toast,
+  partie,
+  demanderSv,
+  gesteSv,
+  piloterSv,
+  demanderFenetre,
+  choisirFenetre,
+  confirmerFenetre,
+  etat,
+  etatJeuSv,
+  installerSv,
+  preparerSv,
+  informerFenetre,
+  rejoindreFenetre,
+  jouerJeu,
+  recharger,
+} = vi.hoisted(() => ({
   lister: vi.fn<() => Promise<LectureServeurs>>(),
   toast: vi.fn(),
-  partie: { enJeu: null as number | null },
+  partie: { enJeu: null as number | null, lancement: null as number | null },
+  etatJeuSv: vi.fn<(profil: string, cle: string) => Promise<string>>(),
+  installerSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
+  preparerSv: vi.fn<(profil: string, cle: string) => Promise<number>>(),
+  informerFenetre: vi.fn<(titre: string, message?: string) => Promise<void>>(),
+  rejoindreFenetre: vi.fn<(titre: string, o: { message?: string; etapes: { texte: string; valeur?: string }[]; libelleValider: string; copier?: { libelle: string; action: () => void } }) => Promise<boolean>>(),
+  jouerJeu: vi.fn<(id: number) => Promise<void>>(),
+  recharger: vi.fn<() => Promise<void>>(),
   demanderSv: vi.fn<(profil: string, cle: string) => Promise<ResultatDemande>>(),
   gesteSv: vi.fn<(profil: string, id: number, geste: string, motif: string | null) => Promise<ResultatGeste>>(),
   piloterSv: vi.fn<(profil: string, cle: string, geste: string) => Promise<{ geste: string }>>(),
@@ -25,6 +50,9 @@ vi.mock('$lib/api', () => ({
     serveurDemander: (p: string, c: string) => demanderSv(p, c),
     serveurDemandeGeste: (p: string, i: number, g: string, m: string | null = null) => gesteSv(p, i, g, m),
     serveurPiloter: (p: string, c: string, g: string) => piloterSv(p, c, g),
+    serveurEtatJeu: (p: string, c: string) => etatJeuSv(p, c),
+    serveurInstallerJeu: (p: string, c: string) => installerSv(p, c),
+    serveurPreparerPartie: (p: string, c: string) => preparerSv(p, c),
   },
   estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
 }));
@@ -33,8 +61,18 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   demander: (t: string, o?: unknown) => demanderFenetre(t, o),
   confirmer: (t: string, o?: unknown) => confirmerFenetre(t, o),
   choisir: (t: string, o: { valeur: unknown; libelle: string }[], m?: string) => choisirFenetre(t, o, m),
+  informer: (t: string, m?: string) => informerFenetre(t, m),
+  rejoindre: (t: string, o: Parameters<typeof rejoindreFenetre>[1]) => rejoindreFenetre(t, o),
 }));
-vi.mock('$lib/ludotheque/jeu.svelte', () => ({ partie }));
+vi.mock('$lib/ludotheque/jeu.svelte', () => ({
+  partie,
+  lancementImpossible: () => partie.enJeu !== null || partie.lancement !== null,
+  jouer: (id: number) => jouerJeu(id),
+}));
+vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ rechargerJeuxDuPc: () => recharger() }));
+vi.mock('$lib/boutiques/jeu-boutique', () => ({
+  messageInstallationCanape: () => 'La fenêtre d’installation de Steam s’ouvre : valide-la (⊞/Guide pour revenir à Frogtend).',
+}));
 vi.mock('$lib/etat.svelte', () => ({ etat }));
 // jsdom n'a pas `scrollIntoView` : la sélection manette se réduit ici au focus (et sa marque).
 vi.mock('$lib/taodbox/manette.svelte', () => ({
@@ -46,6 +84,7 @@ vi.mock('$lib/taodbox/manette.svelte', () => ({
 
 import ListeServeurs from './ListeServeurs.svelte';
 import { piloter, pilotages } from './pilotage.svelte';
+import { etatsJeu, gestesJeu } from './jouer.svelte';
 
 const serveur = (x: Partial<Serveur> = {}): Serveur => ({
   cle: 'minecraft-hikari',
@@ -105,7 +144,19 @@ beforeEach(() => {
   demanderFenetre.mockReset();
   choisirFenetre.mockReset();
   partie.enJeu = null;
+  partie.lancement = null;
   etat.profilOuvert = { id: 'p1' };
+  etatJeuSv.mockReset();
+  etatJeuSv.mockResolvedValue('pret');
+  installerSv.mockReset();
+  preparerSv.mockReset();
+  informerFenetre.mockReset();
+  rejoindreFenetre.mockReset();
+  jouerJeu.mockReset();
+  recharger.mockReset();
+  recharger.mockResolvedValue();
+  for (const k of Object.keys(etatsJeu)) delete etatsJeu[k];
+  for (const k of Object.keys(gestesJeu)) delete gestesJeu[k];
 });
 afterEach(() => {
   cleanup();
@@ -924,5 +975,233 @@ describe('SV3 : éteindre, redémarrer', () => {
     await fireEvent.click(bouton('⏹ Éteindre')!);
     await attendre();
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('SV4 : 🎮 Pour jouer', () => {
+  /** La recette réelle de Palworld, telle que le cœur la rend. */
+  const JEU = {
+    jeu: 'Palworld',
+    boutique: 'steam',
+    appid: '1623730',
+    adresse: 'pal-1.ecto1.me:8211',
+    a_la_main: 'dans le jeu : « Rejoindre une partie multijoueur », puis saisir l’adresse',
+  };
+  const ALLUME: Serveur = { ...PALWORLD, statut: 'en_ligne', demande: null, jouer: JEU, droits: { voir: true, demander: false, valider: false, piloter: false } };
+  const ETEINT: Serveur = { ...ALLUME, statut: 'arrete', droits: { voir: true, demander: true, valider: false, piloter: false } };
+  const bouton = (nom: string) => screen.queryByRole('button', { name: nom });
+  const principaux = () => [...document.querySelectorAll('article .btn.primary')].map((b) => b.textContent?.trim());
+  const bloc = () => document.querySelector('section.jouer');
+
+  it('allumé et prêt : « ▶ Jouer » est le seul bouton principal ; Minecraft (pas de recette de SV4) : aucun bloc', async () => {
+    lister.mockResolvedValue(ok([serveur(), ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    expect(etatJeuSv).toHaveBeenCalledWith('p1', 'palworld');
+    expect(etatJeuSv).not.toHaveBeenCalledWith('p1', 'minecraft-hikari');
+    expect(document.querySelectorAll('section.jouer')).toHaveLength(1);
+    expect(bloc()?.textContent).toContain('🎮 Pour jouer');
+    expect(principaux()).toEqual(['▶ Jouer']);
+    // Le bloc est AVANT la rangée du serveur, sous la ligne d'état.
+    const carte = bloc()!.closest('article')!;
+    expect(carte.querySelector('.etat')!.compareDocumentPosition(bloc()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('éteint : « Demander » reste le principal, « Installer » à côté si le jeu manque ; jamais « Jouer »', async () => {
+    etatJeuSv.mockResolvedValue('pas_installe');
+    lister.mockResolvedValue(ok([ETEINT]));
+    render(ListeServeurs);
+    await attendre();
+    expect(principaux()).toEqual(['▶ Demander à l’allumer']);
+    expect(bouton('⬇ Installer Palworld')).not.toBeNull();
+    etatJeuSv.mockResolvedValue('pret');
+    window.dispatchEvent(new Event('focus'));
+    await attendre();
+    expect(bloc()).toBeNull();
+    expect(bouton('▶ Jouer')).toBeNull();
+  });
+
+  it('▶ Jouer : la fenêtre « Comment rejoindre » d’abord (mot de passe en clair), puis le chemin normal du jeu Steam', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    preparerSv.mockResolvedValue(-42);
+    rejoindreFenetre.mockResolvedValue(true);
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    const [titre, o] = rejoindreFenetre.mock.calls[0];
+    expect(titre).toBe('🎮 Rejoindre Palworld');
+    expect(o.libelleValider).toBe('▶ Lancer Palworld');
+    expect(o.etapes.map((e) => e.valeur).filter(Boolean)).toEqual(['pal-1.ecto1.me:8211', 'Pal-Secret-42']);
+    expect(o.copier?.libelle).toBe('📋 Copier l’adresse');
+    // Le mot de passe ne part jamais vers le cœur : seule la clé du serveur.
+    expect(preparerSv).toHaveBeenCalledWith('p1', 'palworld');
+    expect(JSON.stringify(preparerSv.mock.calls)).not.toContain('Pal-Secret');
+    expect(recharger).toHaveBeenCalled();
+    expect(jouerJeu).toHaveBeenCalledWith(-42);
+    expect(recharger.mock.invocationCallOrder[0]).toBeLessThan(jouerJeu.mock.invocationCallOrder[0]);
+  });
+
+  it('▶ Jouer annulé dans la fenêtre : rien ne se prépare ; au canapé, rien à copier', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    // Comme la vraie fenêtre : en se fermant, elle rend le focus au bouton, SANS le contour de la manette.
+    rejoindreFenetre.mockImplementation(async () => {
+      document.querySelector<HTMLElement>('[data-geste-jeu="jouer"]')!.focus();
+      return false;
+    });
+    render(ListeServeurs, { props: { canape: true } });
+    await attendre();
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    expect(rejoindreFenetre).toHaveBeenCalledTimes(1);
+    const o = rejoindreFenetre.mock.calls[0][1];
+    expect(o.copier).toBeUndefined();
+    expect(o.etapes[0].texte.startsWith('Appuie')).toBe(true);
+    expect(o.etapes.some((e) => e.valeur === 'Pal-Secret-42')).toBe(true);
+    expect(preparerSv).not.toHaveBeenCalled();
+    expect(jouerJeu).not.toHaveBeenCalled();
+    // La fenêtre refermée : le contour de la manette revient sur « ▶ Jouer ».
+    expect(bouton('▶ Jouer')!.hasAttribute('data-choisi')).toBe(true);
+  });
+
+  it('pendant la fenêtre : « ⏳ Un instant… », un 2e appui n’ouvre rien', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    let fermer!: (v: boolean) => void;
+    rejoindreFenetre.mockImplementation(() => new Promise<boolean>((r) => (fermer = r)));
+    render(ListeServeurs);
+    await attendre();
+    const b = bouton('▶ Jouer')!;
+    await fireEvent.click(b);
+    await attendre();
+    expect(b.textContent?.trim()).toBe('⏳ Un instant…');
+    expect(b.getAttribute('aria-busy')).toBe('true');
+    await fireEvent.click(b);
+    await attendre();
+    expect(rejoindreFenetre).toHaveBeenCalledTimes(1);
+    fermer(false);
+    await attendre();
+    expect(b.textContent?.trim()).toBe('▶ Jouer');
+  });
+
+  it('un refus du cœur au lancement est dit, la liste est relue ; jamais lancé', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    rejoindreFenetre.mockResolvedValue(true);
+    preparerSv.mockRejectedValue({ sorte: 'refus', motif: 'Le serveur n’est pas allumé : la liste est relue.' });
+    render(ListeServeurs);
+    await attendre();
+    const lectures = lister.mock.calls.length;
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('⚠ Le serveur n’est pas allumé : la liste est relue.', 'alerte');
+    expect(jouerJeu).not.toHaveBeenCalled();
+    expect(lister.mock.calls.length).toBeGreaterThan(lectures);
+  });
+
+  it('⬇ Installer : la confirmation maison d’abord ; non → rien ; oui → Steam s’ouvre (seule la clé part)', async () => {
+    etatJeuSv.mockResolvedValue('pas_installe');
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    expect(principaux()).toEqual(['⬇ Installer Palworld']);
+    confirmerFenetre.mockResolvedValueOnce(false);
+    await fireEvent.click(bouton('⬇ Installer Palworld')!);
+    await attendre();
+    expect(confirmerFenetre).toHaveBeenCalledWith('⬇ Installer Palworld ?', { message: 'Steam va t’indiquer la taille et te demander de confirmer.', libelleValider: '⬇ Installer' });
+    expect(installerSv).not.toHaveBeenCalled();
+    confirmerFenetre.mockResolvedValueOnce(true);
+    installerSv.mockResolvedValue();
+    etatJeuSv.mockResolvedValue('en_telechargement');
+    await fireEvent.click(bouton('⬇ Installer Palworld')!);
+    await attendre();
+    expect(installerSv).toHaveBeenCalledWith('p1', 'palworld');
+    expect(toast).toHaveBeenCalledWith('Steam s’ouvre : confirme l’installation de Palworld dans sa fenêtre.', 'neutre');
+    // L'état est relu : Steam installe.
+    const attente = bouton('⏳ Steam installe Palworld…')!;
+    expect(attente.getAttribute('aria-disabled')).toBe('true');
+    expect(attente.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('au canapé, installer dit comment revenir à Frogtend', async () => {
+    etatJeuSv.mockResolvedValue('pas_installe');
+    lister.mockResolvedValue(ok([ALLUME]));
+    confirmerFenetre.mockResolvedValue(true);
+    installerSv.mockResolvedValue();
+    render(ListeServeurs, { props: { canape: true } });
+    await attendre();
+    await fireEvent.click(bouton('⬇ Installer Palworld')!);
+    await attendre();
+    expect((confirmerFenetre.mock.calls[0][1] as { message: string }).message).toContain('⊞/Guide');
+    expect(toast).toHaveBeenCalledWith('La fenêtre d’installation de Steam s’ouvre : valide-la (⊞/Guide pour revenir à Frogtend).', 'neutre');
+  });
+
+  it('Steam installe : un appui explique ; l’état est relu toutes les 5 s, puis « ▶ Jouer » apparaît', async () => {
+    vi.useFakeTimers();
+    etatJeuSv.mockResolvedValue('en_telechargement');
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('⏳ Steam installe Palworld…')!);
+    expect(toast).toHaveBeenCalledWith('⏳ Steam installe Palworld : regarde sa fenêtre Téléchargements.', 'neutre');
+    const avant = etatJeuSv.mock.calls.length;
+    etatJeuSv.mockResolvedValue('pret');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await attendre();
+    expect(etatJeuSv.mock.calls.length).toBeGreaterThan(avant);
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    // Plus de relecture toutes les 5 s une fois prêt.
+    const apres = etatJeuSv.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(etatJeuSv.mock.calls.length).toBe(apres);
+  });
+
+  it('Steam absent : la ligne et « Comment faire » (une explication, rien ne se télécharge)', async () => {
+    etatJeuSv.mockResolvedValue('steam_absent');
+    lister.mockResolvedValue(ok([ALLUME]));
+    informerFenetre.mockResolvedValue();
+    render(ListeServeurs);
+    await attendre();
+    expect(bloc()?.textContent).toContain('⚠ Il faut Steam pour jouer à Palworld');
+    await fireEvent.click(bouton('❓ Comment faire')!);
+    await attendre();
+    expect(informerFenetre).toHaveBeenCalledWith(
+      '❓ Il faut Steam pour jouer à Palworld',
+      'Demande à un adulte d’installer Steam et de s’y connecter.\nEnsuite, reviens ici : le bouton pour installer Palworld apparaîtra.',
+    );
+    expect(installerSv).not.toHaveBeenCalled();
+    expect(principaux()).toEqual([]);
+  });
+
+  it('une partie en cours : « ▶ En cours », un appui l’explique et ne lance rien', async () => {
+    partie.enJeu = 7;
+    lister.mockResolvedValue(ok([ALLUME]));
+    render(ListeServeurs);
+    await attendre();
+    // Pendant une partie, la liste ne relève rien : la carte n'apparaît qu'avec une lecture faite avant.
+    partie.enJeu = null;
+    lister.mockResolvedValue(ok([ALLUME]));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await attendre();
+    etatJeuSv.mockResolvedValue('deja_ouvert');
+    window.dispatchEvent(new Event('focus'));
+    await attendre();
+    const b = bouton('▶ En cours')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(b);
+    expect(toast).toHaveBeenCalledWith('▶ Palworld ou une autre partie est déjà en cours.', 'neutre');
+    expect(rejoindreFenetre).not.toHaveBeenCalled();
+  });
+
+  it('hors ligne : aucun bloc ; une recette hors contrat : une ligne neutre, aucun bouton', async () => {
+    lister.mockResolvedValue({ etat: 'hors_ligne', vue_le: 1, serveurs: [ALLUME] });
+    render(ListeServeurs);
+    await attendre();
+    expect(bloc()).toBeNull();
+    expect(etatJeuSv).not.toHaveBeenCalled();
+    cleanup();
+    lister.mockResolvedValue(ok([{ ...ALLUME, jouer: null, recette_hors_contrat: true }]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bloc()?.textContent).toContain('Frogtend ne sait pas encore préparer ce jeu');
+    expect(bloc()?.querySelector('button')).toBeNull();
   });
 });

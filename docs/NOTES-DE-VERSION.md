@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.236.0 — 🎮 jouer à Palworld depuis la carte du serveur
+
+- Nouveau : sur la carte d'un serveur Palworld, un bloc « 🎮 Pour jouer » : « ⬇ Installer Palworld » (par Steam, qui
+  annonce la taille et demande de confirmer) ou « ▶ Jouer ».
+- « ▶ Jouer » ouvre d'abord une fenêtre « Comment rejoindre » : les étapes dans le jeu, l'adresse et le mot de passe en
+  grand (et « Copier l'adresse » au bureau), puis lance Palworld par Steam. La partie est suivie comme les autres jeux
+  (Firehouse est prévenu, temps de jeu compté).
+- Si Steam télécharge ou met le jeu à jour, la carte le dit ; sans Steam, elle explique quoi faire (rien ne se
+  télécharge).
+- Au premier lancement, seul Palworld est ajouté à la ludothèque, jamais les autres jeux Steam.
+- « ▶ Jouer » n'est proposé que quand le serveur est allumé (ou en train de démarrer).
+
 ## 0.235.0 — 🕹 éteindre et redémarrer un serveur (admins)
 
 - Nouveau pour les admins : sur un serveur allumé, « 🔄 Redémarrer » et « ⏹ Éteindre ». Une fenêtre demande de

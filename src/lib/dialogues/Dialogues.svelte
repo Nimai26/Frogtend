@@ -74,7 +74,7 @@
     if (d.sorte === 'cocher') {
       const v = valeursCochees(d);
       if (v.length && !d.refus?.(v)) d.fermer(v);
-    } else if (d.sorte === 'confirmer') d.fermer(true);
+    } else if (d.sorte === 'confirmer' || d.sorte === 'rejoindre') d.fermer(true);
     else if (d.sorte === 'demander') d.fermer(saisies[d.id] ?? d.valeur);
     else if (d.sorte === 'informer') d.fermer();
     // Lot C4c-3 : Entrée (ou A) sur une fenêtre d'attente qui a perdu le focus : « Annuler », son seul bouton.
@@ -103,7 +103,9 @@
   <div class="voile" role="presentation" onclick={(e) => e.target === e.currentTarget && d === dessus && d.sorte !== 'attente' && annulerDessus()}>
     <div
       class="boite"
-      role={d.sorte === 'confirmer' || d.sorte === 'informer' || d.sorte === 'conflit' || d.sorte === 'cestToi' || d.sorte === 'attente' ? 'alertdialog' : 'dialog'}
+      role={d.sorte === 'confirmer' || d.sorte === 'informer' || d.sorte === 'conflit' || d.sorte === 'cestToi' || d.sorte === 'attente' || d.sorte === 'rejoindre'
+        ? 'alertdialog'
+        : 'dialog'}
       aria-modal="true"
       aria-busy={d.sorte === 'attente' ? 'true' : undefined}
       aria-labelledby="dlg-titre-{d.id}"
@@ -167,6 +169,18 @@
         {/if}
       {/if}
 
+      {#if d.sorte === 'rejoindre'}
+        <!-- SV4 : des étapes numérotées ; une valeur (adresse, mot de passe) en grand, à chasse fixe, sélectionnable. -->
+        <ol class="etapes">
+          {#each d.etapes as e, i (i)}
+            <li>
+              <span>{e.texte}</span>
+              {#if e.valeur}<code class="valeur-grande">{e.valeur}</code>{/if}
+            </li>
+          {/each}
+        </ol>
+      {/if}
+
       {#if d.sorte === 'conflit'}
         <!-- Lot S5 : deux colonnes, jamais un chemin ni une empreinte ; le badge seulement quand c'est sûr. -->
         <div class="conflit">
@@ -212,6 +226,11 @@
         {:else if d.sorte === 'attente'}
           <!-- Lot C4c-3 : le seul bouton, focalisé d'office ; pendant l'arrêt, il garde le focus mais ne fait plus rien. -->
           <button class="btn" data-premier aria-disabled={d.enArret ? 'true' : undefined} onclick={annulerDessus}>{d.enArret ? 'Arrêt…' : 'Annuler'}</button>
+        {:else if d.sorte === 'rejoindre'}
+          <!-- SV4 : « Lancer » a le focus d'office ; « Copier » (bureau) agit sans fermer. -->
+          {#if d.copier}<button class="btn" onclick={() => d.copier?.action()}>{d.copier.libelle}</button>{/if}
+          <button class="btn" onclick={annulerDessus}>Annuler</button>
+          <button class="btn primary" data-valider onclick={() => d.fermer(true)}>{d.libelleValider}</button>
         {:else if d.sorte === 'cestToi'}
           <!-- Lot S7 : « Décider plus tard » a le focus d'office (jamais une réponse pour quelqu'un d'autre par deux appuis). -->
           <button class="btn primary" onclick={() => d.fermer('oui')}>Oui, c’est moi</button>
@@ -324,6 +343,28 @@
     width: 100%;
     justify-content: space-between;
     text-align: left;
+  }
+  .etapes {
+    margin: 0 0 calc(14 * var(--u));
+    padding-left: calc(22 * var(--u));
+    display: grid;
+    gap: calc(10 * var(--u));
+  }
+  .etapes li {
+    overflow-wrap: anywhere;
+  }
+  .valeur-grande {
+    display: block;
+    margin-top: calc(4 * var(--u));
+    font-family: var(--mono);
+    font-size: calc(22 * var(--u));
+    font-weight: 600;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: calc(8 * var(--u));
+    padding: calc(4 * var(--u)) calc(10 * var(--u));
+    user-select: all;
+    overflow-wrap: anywhere;
   }
   .conflit {
     display: grid;

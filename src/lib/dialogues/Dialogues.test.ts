@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import Dialogues from './Dialogues.svelte';
-import { attendreTouche, attente, choisir, cocher, confirmer, deciderConflit, demander, demanderSiCestToi, GRACE_ATTENTE_MS, informer, MESSAGE_ARRET_ATTENTE, pile, toast } from './fenetres.svelte';
+import { attendreTouche, attente, choisir, cocher, confirmer, deciderConflit, demander, demanderSiCestToi, GRACE_ATTENTE_MS, informer, MESSAGE_ARRET_ATTENTE, pile, rejoindre, toast } from './fenetres.svelte';
 
 afterEach(() => {
   cleanup();
@@ -464,5 +464,64 @@ describe('Attente (lot C4c-3)', () => {
     a.fermer();
     a.maj('rien');
     expect(pile.dialogues).toHaveLength(0);
+  });
+});
+
+describe('Rejoindre un serveur (SV4)', () => {
+  const ETAPES = [
+    { texte: 'Clique sur « ▶ Lancer Palworld ».' },
+    { texte: 'Tape l’adresse :', valeur: 'pal-1.ecto1.me:8211' },
+    { texte: 'Puis le mot de passe :', valeur: 'Pal-Secret-42' },
+  ];
+
+  it('des étapes numérotées, les valeurs en grand et en clair ; « Lancer » a le focus d’office ; Entrée lance', async () => {
+    const origine = boutonOrigine();
+    render(Dialogues);
+    const r = rejoindre('🎮 Rejoindre Palworld', { message: 'Le serveur démarre.', etapes: ETAPES, libelleValider: '▶ Lancer Palworld' });
+    await tick();
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    const items = [...document.querySelectorAll('ol.etapes li')];
+    expect(items).toHaveLength(3);
+    expect([...document.querySelectorAll('.valeur-grande')].map((e) => e.textContent)).toEqual(['pal-1.ecto1.me:8211', 'Pal-Secret-42']);
+    expect(document.body.textContent).toContain('Le serveur démarre.');
+    expect(document.activeElement?.textContent?.trim()).toBe('▶ Lancer Palworld');
+    expect((document.activeElement as HTMLElement).classList.contains('primary')).toBe(true);
+    // Pas de copie sans la demander (au canapé).
+    expect(screen.queryByRole('button', { name: /Copier/ })).toBeNull();
+    await fireEvent.keyDown(document.querySelector('.boite')!, { key: 'Enter' });
+    expect(await r).toBe(true);
+    await tick();
+    expect(document.activeElement).toBe(origine);
+  });
+
+  it('Échap (B) et « Annuler » rendent faux ; « Copier » agit SANS fermer', async () => {
+    render(Dialogues);
+    const action = vi.fn();
+    const r = rejoindre('🎮 Rejoindre Palworld', { etapes: ETAPES, libelleValider: '▶ Lancer Palworld', copier: { libelle: '📋 Copier l’adresse', action } });
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: '📋 Copier l’adresse' }));
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(pile.dialogues).toHaveLength(1);
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await r).toBe(false);
+    const r2 = rejoindre('🎮 Rejoindre Palworld', { etapes: ETAPES, libelleValider: '▶ Lancer Palworld' });
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(await r2).toBe(false);
+  });
+
+  it('reconnue comme fenêtre maison (manette) : B annule, A lance', async () => {
+    const { fenetreOuverte, appliquer } = await import('$lib/taodbox/manette.svelte');
+    render(Dialogues);
+    const r = rejoindre('🎮 Rejoindre Palworld', { etapes: ETAPES, libelleValider: '▶ Lancer Palworld' });
+    await tick();
+    expect(fenetreOuverte()).toBe(true);
+    appliquer('retour');
+    expect(await r).toBe(false);
+    await tick();
+    const r2 = rejoindre('🎮 Rejoindre Palworld', { etapes: ETAPES, libelleValider: '▶ Lancer Palworld' });
+    await tick();
+    appliquer('valider');
+    expect(await r2).toBe(true);
   });
 });

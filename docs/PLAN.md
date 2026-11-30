@@ -1162,6 +1162,20 @@ que le jeu apparaisse (premier lancement Steam). Idée à part (IDEES) : Frogten
 **✅ Seb (30/11) — SV4** : (1) la fenêtre « Comment rejoindre » (ouverte par « ▶ Jouer ») montre le mot de passe EN
 CLAIR, au bureau comme au canapé ; sur la carte il reste masqué par défaut. (2) Steam absent : la carte EXPLIQUE
 seulement (« Il faut Steam pour jouer à Palworld »), rien ne se télécharge ; installer Steam par Frogtend → IDEES.
+**✅ Seb (30/11) — SV4, import Steam** : au premier « Jouer », Frogtend range la SEULE carte du jeu du serveur
+(`ranger_un_jeu_steam`), même import automatique de Steam décoché ; jamais les autres jeux Steam.
+**SV4 codé le 30/11 (0.236.0)** : recette lue tout ou rien (serveurs.rs, `Source::recette_serveur`, URL construite et
+comparée, cache PAR PROFIL `serveurs-recettes.json` relu quand la révision ou `LECTEUR_RECETTE` change, refus stables
+non redemandés) ; `etat_app_steam` ; commandes serveur_etat_jeu / serveur_installer_jeu / serveur_preparer_partie ;
+bloc « 🎮 Pour jouer » (un seul principal sur la carte ; Jouer aussi pendant `demarre`, jamais principal ; jamais sur
+un serveur éteint) ; fenêtre maison `rejoindre` (mot de passe en clair, Copier l'adresse au bureau) ; lancement par le
+chemin normal `jouer(id)` ; la carte Steam est toujours re-rangée avant de jouer (installation et dossier à jour).
+Relu par les experts contrat, interface, lancement (0 bloquant). Limites connues : attente de 180 s de
+`lancer_par_la_boutique` (une longue mise à jour Steam → partie non suivie ; lot lancement) ; mise à jour en pause
+affichée « Steam installe… » ; carte rangée seule jamais réécrite si elle existait (« pas installé » possible dans la
+ludothèque) ni réunie à une copie GOG/Xbox jusqu'à la prochaine relecture ; besoin 67 (revision_textes).
+**À faire juste après 0.236.0** : lire `recette.revision_textes` (Firehouse 4.22.1, besoin 67) et relire /client quand
+`revision` OU `revision_textes` change (null = recette illisible).
 **Test rouge `quitter_termine…` — avis de l'expert lancement (30/11)** : l'hypothèse ci-dessus est cohérente avec le
 code mais non prouvée ; 2e cause possible : sysinfo 0.32.1 tue par `taskkill.exe` et lit son code de sortie (échec sous
 charge → 0). Défaut réel possible dans l'application, du côté SÛR (« Quitter » laisserait l'émulateur caché en vie, puis

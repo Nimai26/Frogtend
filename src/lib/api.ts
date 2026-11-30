@@ -1629,6 +1629,14 @@ export const api = {
    * `demarre`, geste déjà en cours. Sorte « reseau » : résultat INCONNU. Aucun réessai : relire la liste ensuite. */
   serveurPiloter: (profil: string, cle: string, geste: import('$lib/serveurs/serveurs').GestePilotage) =>
     appeler<import('$lib/serveurs/serveurs').ResultatPilotage>('serveur_piloter', { profil, cle, geste }),
+  /** 🕹 SV4 : l'état sur ce PC du jeu du serveur `cle` (d'après sa recette) — lecture seule. */
+  serveurEtatJeu: (profil: string, cle: string) => appeler<import('$lib/serveurs/serveurs').EtatJeu>('serveur_etat_jeu', { profil, cle }),
+  /** 🕹 SV4 : installer le jeu du serveur `cle` par Steam (après l'accord de la personne ; le numéro Steam est lu par le
+   * cœur dans la recette, jamais envoyé d'ici). */
+  serveurInstallerJeu: (profil: string, cle: string) => appeler<void>('serveur_installer_jeu', { profil, cle }),
+  /** 🕹 SV4 : prépare la partie (Steam relu sur ce PC) et rend le numéro du jeu dans la ludothèque, à lancer ensuite
+   * par le chemin normal (`jouer`). */
+  serveurPreparerPartie: (profil: string, cle: string) => appeler<number>('serveur_preparer_partie', { profil, cle }),
   /** Mods Switch (contrat 1.44, ✅ Seb 18/11) : la liste (servis + rangés, compatibilité avec la mise à jour choisie). */
   modsSwitchLister: (id: number) => appeler<ModsSwitch>('mods_switch_lister', { id }),
   /** Après l'accord chiffré (ou « mettre à jour tout seul » : `auto`, réglage du profil `modsSwitch.auto`) : la liste

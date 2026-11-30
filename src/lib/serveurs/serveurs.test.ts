@@ -26,6 +26,14 @@ import {
   prochainReleve,
   statutAffiche,
   type LectureServeurs,
+  aideSteam,
+  blocJouer,
+  confirmationInstallation,
+  fenetreRejoindre,
+  messageBoutonInactif,
+  RECETTE_HORS_CONTRAT,
+  type EtatJeu,
+  type JeuServeur,
 } from './serveurs';
 
 describe('les textes des serveurs', () => {
@@ -297,5 +305,99 @@ describe('SV3 : éteindre, redémarrer', () => {
     expect(demarrageLance('redemarrer', { geste: 'redemarrer' })).toBe(true);
     expect(demarrageLance('arreter', { geste: 'arreter' })).toBe(false);
     expect(estPilotage('arreter') && estPilotage('redemarrer') && !estPilotage('demander')).toBe(true);
+  });
+});
+
+describe('SV4 : le bloc « Pour jouer » et la fenêtre « Comment rejoindre »', () => {
+  /** La recette réelle de Palworld, lue par le cœur (`serveurs::JeuServeur`). */
+  const PAL: JeuServeur = {
+    jeu: 'Palworld',
+    boutique: 'steam',
+    appid: '1623730',
+    adresse: 'pal-1.ecto1.me:8211',
+    a_la_main: 'dans le jeu : « Rejoindre une partie multijoueur », puis saisir l’adresse',
+  };
+  const s = (statut: string, jouer: JeuServeur | null = PAL, hors = false) => ({ statut, jouer, recette_hors_contrat: hors, jeu_nom: 'Palworld' });
+  const bloc = (statut: string, etat: EtatJeu | null, o: { vuLe?: number | null; partie?: boolean; ailleurs?: boolean; jouer?: JeuServeur | null; hors?: boolean } = {}) =>
+    blocJouer({ s: s(statut, o.jouer === undefined ? PAL : o.jouer, o.hors), etat, vuLe: o.vuLe ?? null, partieEnCours: o.partie ?? false, primaireAilleurs: o.ailleurs ?? false });
+  const boutons = (b: ReturnType<typeof bloc>) => b?.boutons.map((x) => `${x.libelle}${x.primaire ? ' [P]' : ''}${x.inactif ? ' [inactif]' : ''}`) ?? null;
+
+  it('allumé : Installer ou Jouer est LE bouton principal ; qui démarre : jamais principal ; éteint : jamais Jouer', () => {
+    expect(boutons(bloc('en_ligne', 'pas_installe'))).toEqual(['⬇ Installer Palworld [P]']);
+    expect(boutons(bloc('en_ligne', 'pret'))).toEqual(['▶ Jouer [P]']);
+    expect(boutons(bloc('en_ligne', 'mise_a_jour'))).toEqual(['▶ Jouer (Steam fera d’abord une mise à jour) [P]']);
+    expect(boutons(bloc('demarre', 'pret'))).toEqual(['▶ Jouer']);
+    expect(boutons(bloc('demarre', 'pas_installe'))).toEqual(['⬇ Installer Palworld']);
+    // Éteint : le principal reste « Demander / Allumer » de la rangée du serveur ; Installer possible, Jouer jamais.
+    expect(boutons(bloc('arrete', 'pas_installe'))).toEqual(['⬇ Installer Palworld']);
+    expect(bloc('arrete', 'pret')).toBeNull();
+    expect(bloc('arrete', 'mise_a_jour')).toBeNull();
+    expect(bloc('injoignable', 'pret')).toBeNull();
+    // Un principal déjà dans la rangée du serveur : aucun ici.
+    expect(boutons(bloc('en_ligne', 'pret', { ailleurs: true }))).toEqual(['▶ Jouer']);
+  });
+
+  it('Steam absent, en téléchargement, déjà ouvert, partie en cours : jamais un bouton mort sans explication', () => {
+    expect(bloc('en_ligne', 'steam_absent')).toEqual({
+      ligne: '⚠ Il faut Steam pour jouer à Palworld',
+      boutons: [{ geste: 'aide', libelle: '❓ Comment faire', primaire: false, inactif: false }],
+    });
+    expect(boutons(bloc('arrete', 'steam_absent'))).toEqual(['❓ Comment faire']);
+    expect(boutons(bloc('en_ligne', 'en_telechargement'))).toEqual(['⏳ Steam installe Palworld… [inactif]']);
+    expect(boutons(bloc('en_ligne', 'deja_ouvert'))).toEqual(['▶ En cours [inactif]']);
+    expect(bloc('arrete', 'deja_ouvert')).toBeNull();
+    expect(boutons(bloc('en_ligne', 'pret', { partie: true }))).toEqual(['▶ En cours [inactif]']);
+    // Installer reste possible pendant une partie.
+    expect(boutons(bloc('en_ligne', 'pas_installe', { partie: true }))).toEqual(['⬇ Installer Palworld [P]']);
+    expect(messageBoutonInactif('attente', 'Palworld')).toBe('⏳ Steam installe Palworld : regarde sa fenêtre Téléchargements.');
+    expect(messageBoutonInactif('en_cours', 'Palworld')).toBe('▶ Palworld ou une autre partie est déjà en cours.');
+  });
+
+  it('pas de bloc : état ancien, pas de recette de SV4 (Minecraft), état pas encore lu ; une recette hors contrat : une ligne neutre', () => {
+    expect(bloc('en_ligne', 'pret', { vuLe: 1 })).toBeNull();
+    expect(bloc('en_ligne', 'pret', { jouer: null })).toBeNull();
+    expect(bloc('en_ligne', null)).toBeNull();
+    expect(bloc('en_ligne', null, { jouer: null, hors: true })).toEqual({ ligne: RECETTE_HORS_CONTRAT, boutons: [] });
+    expect(bloc('en_ligne', null, { jouer: null, hors: true, vuLe: 1 })).toBeNull();
+    // Le nom du jeu vient de la recette, sinon du nom servi dans la liste (jamais écrit en dur).
+    expect(boutons(bloc('en_ligne', 'pas_installe', { jouer: { ...PAL, jeu: '' } }))).toEqual(['⬇ Installer Palworld [P]']);
+    expect(boutons(bloc('en_ligne', 'pas_installe', { jouer: { ...PAL, jeu: 'Autre Jeu' } }))).toEqual(['⬇ Installer Autre Jeu [P]']);
+  });
+
+  it('« Comment rejoindre » : les étapes, l’adresse et le mot de passe en clair ; le texte servi repris', () => {
+    const srv = { nom: 'Hikari no Sekai — Palworld', statut: 'en_ligne', mot_de_passe: 'Pal-Secret-42', jeu_nom: 'Palworld' };
+    const f = fenetreRejoindre(srv, PAL, { canape: false, miseAJour: false });
+    expect(f.titre).toBe('🎮 Rejoindre Hikari no Sekai — Palworld');
+    expect(f.libelleValider).toBe('▶ Lancer Palworld');
+    expect(f.message).toBe('');
+    expect(f.etapes).toEqual([
+      { texte: 'Clique sur « ▶ Lancer Palworld » : Palworld s’ouvre par Steam.' },
+      { texte: 'Dans le jeu : « Rejoindre une partie multijoueur », puis saisir l’adresse.' },
+      { texte: 'Tape l’adresse :', valeur: 'pal-1.ecto1.me:8211' },
+      { texte: 'Puis le mot de passe :', valeur: 'Pal-Secret-42' },
+    ]);
+    // Au canapé, le même mot de passe en clair ; serveur qui démarre et mise à jour : dits.
+    const c = fenetreRejoindre({ ...srv, statut: 'demarre' }, PAL, { canape: true, miseAJour: true });
+    expect(c.etapes[0].texte).toBe('Appuie sur « ▶ Lancer Palworld » : Palworld s’ouvre par Steam.');
+    expect(c.etapes[3].valeur).toBe('Pal-Secret-42');
+    expect(c.message).toBe('Le serveur démarre : il sera prêt dans une minute environ.\nSteam fera d’abord une mise à jour : ça peut prendre quelques minutes.');
+    // Sans mot de passe, sans texte servi.
+    const sans = fenetreRejoindre({ ...srv, mot_de_passe: null }, { ...PAL, a_la_main: null }, { canape: false, miseAJour: false });
+    expect(sans.etapes).toHaveLength(3);
+    expect(sans.etapes[1].texte).toBe('Dans Palworld, choisis de rejoindre une partie multijoueur.');
+    expect(fenetreRejoindre(srv, { ...PAL, a_la_main: 'fais ceci !' }, { canape: false, miseAJour: false }).etapes[1].texte).toBe('Fais ceci !');
+  });
+
+  it('Steam absent : une explication, rien ne se télécharge ; installer : Steam dit la taille', () => {
+    expect(aideSteam('Palworld')).toEqual({
+      titre: '❓ Il faut Steam pour jouer à Palworld',
+      message: 'Demande à un adulte d’installer Steam et de s’y connecter.\nEnsuite, reviens ici : le bouton pour installer Palworld apparaîtra.',
+    });
+    expect(confirmationInstallation('Palworld', false, 'CANAPE')).toEqual({
+      titre: '⬇ Installer Palworld ?',
+      message: 'Steam va t’indiquer la taille et te demander de confirmer.',
+      libelleValider: '⬇ Installer',
+    });
+    expect(confirmationInstallation('Palworld', true, 'CANAPE').message).toBe('Steam va t’indiquer la taille et te demander de confirmer.\nCANAPE');
   });
 });

@@ -866,6 +866,70 @@ pub fn installes_steam_dossiers(dossier_steam: &Path) -> std::collections::BTree
     s
 }
 
+/// SV4 (lot Serveurs) : l'état d'UN jeu Steam sur ce PC (liste FERMÉE).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EtatAppSteam {
+    /// Steam n'est pas sur ce PC (pas de `SteamPath`).
+    SteamAbsent,
+    /// Aucun manifeste du jeu (ou « désinstallé »).
+    PasInstalle,
+    /// Un manifeste sans le bit 4 (« entièrement installé ») : Steam le télécharge ou l'installe.
+    EnTelechargement,
+    /// Installé, mais pas prêt : Steam fera d'abord une mise à jour au lancement.
+    MiseAJour,
+    /// Installé et prêt à jouer.
+    Pret,
+    /// Steam le dit en cours (« AppRunning », 64), ou un programme tourne depuis son dossier.
+    DejaOuvert,
+}
+
+/// SV4 : l'état du jeu `appid` d'après ses manifestes `appmanifest_<appid>.acf` dans TOUTES les bibliothèques (SANS le
+/// filtre « installé » de `installes_steam_dossiers`) : lecture seule, 1 Mo au plus par manifeste, `installdir` vérifié
+/// (UN nom sûr). Deux manifestes (deux bibliothèques) : celui qui est installé l'emporte (le dernier, comme
+/// `installes_steam_dossiers`). Installé mais Steam y travaille : « en téléchargement ». `ouvert` : un programme
+/// tourne-t-il depuis ce dossier ? (injecté : les tests ne regardent jamais les processus de ce PC).
+pub fn etat_app_steam(dossier_steam: Option<&Path>, appid: &str, ouvert: &dyn Fn(&Path) -> bool) -> EtatAppSteam {
+    let Some(dossier_steam) = dossier_steam else { return EtatAppSteam::SteamAbsent };
+    if appid.is_empty() || appid.len() > 12 || !appid.bytes().all(|b| b.is_ascii_digit()) {
+        return EtatAppSteam::PasInstalle;
+    }
+    let mut installe: Option<(ManifesteSteam, PathBuf)> = None;
+    let mut en_cours = false;
+    for b in bibliotheques_steam(dossier_steam) {
+        let f = b.join("steamapps").join(format!("appmanifest_{appid}.acf"));
+        if !std::fs::metadata(&f).is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024) {
+            continue;
+        }
+        let Some(m) = std::fs::read(&f).ok().and_then(|o| lire_manifeste_steam(&String::from_utf8_lossy(&o))) else { continue };
+        if m.appid != appid || crate::jeux_pc::nom_de_fichier_sur(&m.installdir).is_err() {
+            continue;
+        }
+        let dossier = b.join("steamapps").join("common").join(&m.installdir);
+        if steam_installe(m.etat) {
+            // Le DERNIER installé l'emporte, comme dans `installes_steam_dossiers` (le dossier que la partie suivra).
+            if dossier.is_dir() {
+                installe = Some((m, dossier));
+            }
+        } else if m.etat & !1 != 0 {
+            // 0 (invalide) ou 1 (« désinstallé ») : rien en cours ; tout autre état sans le bit 4 : Steam y travaille.
+            en_cours = true;
+        }
+    }
+    // Installé, mais Steam y travaille en ce moment (EAppState, SteamKit) : mise à jour démarrée ou en cours (256, 1024),
+    // désinstallation (2048), vérification (131072), déplacement ou ajout de fichiers (262144, 524288), téléchargement
+    // (1048576), mise en place (2097152), écriture (4194304). Jamais « ▶ Jouer » pendant ce temps.
+    const STEAM_Y_TRAVAILLE: u64 = 256 | 1024 | 2048 | 131072 | 262144 | 524288 | 1048576 | 2097152 | 4194304;
+    match installe {
+        Some((m, dossier)) if m.etat & 64 != 0 || ouvert(&dossier) => EtatAppSteam::DejaOuvert,
+        Some((m, _)) if m.etat & STEAM_Y_TRAVAILLE != 0 => EtatAppSteam::EnTelechargement,
+        Some((m, _)) if steam_pret(m.etat) => EtatAppSteam::Pret,
+        Some(_) => EtatAppSteam::MiseAJour,
+        None if en_cours => EtatAppSteam::EnTelechargement,
+        None => EtatAppSteam::PasInstalle,
+    }
+}
+
 
 /// Le dossier de Steam sur ce PC (registre `HKCU\Software\Valve\Steam`, valeur `SteamPath`, LU par l'API de Windows :
 /// un chemin accentué reste juste). Jamais un dossier supposé (lot A, 18/11 : rien ne se suppose sur le PC) : sans
@@ -1907,6 +1971,73 @@ pub async fn image_steam(cache: &Path, appid: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SV4 : l'état d'un jeu Steam, sur des manifestes de test (dossier temporaire ; jamais la vraie bibliothèque, jamais
+    /// les processus de ce PC : `ouvert` est injecté).
+    #[test]
+    fn l_etat_d_un_jeu_steam_se_lit_dans_toutes_les_bibliotheques() {
+        let d = tempfile::tempdir().unwrap();
+        let steam = d.path().join("Steam");
+        let autre = d.path().join("SteamLibrary");
+        std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+        std::fs::create_dir_all(autre.join("steamapps")).unwrap();
+        std::fs::write(
+            steam.join("steamapps/libraryfolders.vdf"),
+            format!("\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n", autre.display().to_string().replace('\\', "\\\\")),
+        )
+        .unwrap();
+        let manifeste = |appid: &str, dir: &str, etat: u64| format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{appid}\"\n\t\"StateFlags\"\t\t\"{etat}\"\n\t\"installdir\"\t\t\"{dir}\"\n}}\n");
+        let ecrire = |b: &Path, appid: &str, dir: &str, etat: u64| {
+            std::fs::write(b.join(format!("steamapps/appmanifest_{appid}.acf")), manifeste(appid, dir, etat)).unwrap();
+        };
+        let jamais = |_: &Path| false;
+        let etat = |appid: &str| etat_app_steam(Some(&steam), appid, &jamais);
+        // Sans Steam ; sans manifeste ; un numéro douteux.
+        assert_eq!(etat_app_steam(None, "1623730", &jamais), EtatAppSteam::SteamAbsent);
+        assert_eq!(etat("1623730"), EtatAppSteam::PasInstalle);
+        assert_eq!(etat("../1"), EtatAppSteam::PasInstalle);
+        // En téléchargement (sans le bit 4, 1026 = mise à jour demandée et en cours) ; « désinstallé » (1) : rien.
+        ecrire(&autre, "1623730", "Palworld", 1026);
+        assert_eq!(etat("1623730"), EtatAppSteam::EnTelechargement);
+        ecrire(&autre, "1623730", "Palworld", 1);
+        assert_eq!(etat("1623730"), EtatAppSteam::PasInstalle);
+        // Installé mais son dossier absent : pas installé (Frogtend ne pourrait pas le suivre).
+        ecrire(&autre, "1623730", "Palworld", 4);
+        assert_eq!(etat("1623730"), EtatAppSteam::PasInstalle);
+        let dossier = autre.join("steamapps/common/Palworld");
+        std::fs::create_dir_all(&dossier).unwrap();
+        assert_eq!(etat("1623730"), EtatAppSteam::Pret);
+        // Une mise à jour attend (6 = installé + mise à jour demandée) ; des fichiers à réparer (4 | 32) : de même.
+        ecrire(&autre, "1623730", "Palworld", 6);
+        assert_eq!(etat("1623730"), EtatAppSteam::MiseAJour);
+        ecrire(&autre, "1623730", "Palworld", 4 | 32);
+        assert_eq!(etat("1623730"), EtatAppSteam::MiseAJour);
+        // Installé, mais Steam y travaille (mise à jour qui télécharge, désinstallation, vérification) : jamais « prêt ».
+        for e in [4 | 1024 | 1_048_576, 4 | 2048, 4 | 131_072, 6 | 256] {
+            ecrire(&autre, "1623730", "Palworld", e);
+            assert_eq!(etat("1623730"), EtatAppSteam::EnTelechargement, "{e}");
+        }
+        // Déjà ouvert : bit 64, ou un programme qui tourne depuis SON dossier.
+        ecrire(&autre, "1623730", "Palworld", 4 | 64);
+        assert_eq!(etat("1623730"), EtatAppSteam::DejaOuvert);
+        ecrire(&autre, "1623730", "Palworld", 4);
+        let d2 = dossier.clone();
+        assert_eq!(etat_app_steam(Some(&steam), "1623730", &move |x: &Path| x == d2), EtatAppSteam::DejaOuvert);
+        // Deux manifestes (deux bibliothèques) : l'installé l'emporte, quel que soit l'ordre.
+        ecrire(&steam, "1623730", "Palworld", 1026);
+        assert_eq!(etat("1623730"), EtatAppSteam::Pret);
+        // Un `installdir` dangereux, un autre numéro dans le fichier, un manifeste trop gros : jamais lus.
+        ecrire(&autre, "1623730", "..", 4);
+        assert_eq!(etat("1623730"), EtatAppSteam::EnTelechargement, "seul reste celui de la 1re bibliothèque");
+        std::fs::write(steam.join("steamapps/appmanifest_1623730.acf"), manifeste("999", "Palworld", 4)).unwrap();
+        assert_eq!(etat("1623730"), EtatAppSteam::PasInstalle);
+        let gros = format!("{}{}", manifeste("1623730", "Palworld", 4), " ".repeat(1024 * 1024));
+        std::fs::write(steam.join("steamapps/appmanifest_1623730.acf"), gros).unwrap();
+        assert_eq!(etat("1623730"), EtatAppSteam::PasInstalle);
+        // La forme vue par l'interface.
+        assert_eq!(serde_json::to_value(EtatAppSteam::EnTelechargement).unwrap(), "en_telechargement");
+        assert_eq!(serde_json::to_value(EtatAppSteam::MiseAJour).unwrap(), "mise_a_jour");
+    }
 
     /// 0.219.1 : seules les fiches classées PAS un jeu, hors de la liste gardée, font retirer une carte.
     #[test]

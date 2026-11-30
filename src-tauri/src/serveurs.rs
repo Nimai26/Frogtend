@@ -108,6 +108,8 @@ struct ServeurRecu {
     /// 4.17.0 : la dernière demande TRAITÉE de moins de 24 h, à son auteur seul (sinon `null`).
     derniere_demande: Value,
     droits: Value,
+    /// SV4 : `{revision, url}` de la recette du client (`GET /serveurs/{cle}/client`).
+    recette: Value,
 }
 
 /// Un élément de la liste : un serveur lisible, ou autre chose (écarté sans faire tomber la liste). `untagged` garde
@@ -165,6 +167,20 @@ fn image_sure(v: &Value, cle: &str) -> Option<String> {
 /// La forme exacte du chemin de l'image d'un serveur.
 fn chemin_image(cle: &str) -> String {
     format!("{PREFIXE_IMAGE}{cle}/image")
+}
+
+/// SV4 : la forme exacte du chemin de la recette d'un serveur (jamais l'adresse servie suivie telle quelle).
+pub fn chemin_recette(cle: &str) -> String {
+    format!("{PREFIXE_IMAGE}{cle}/client")
+}
+
+/// SV4 : la révision de `recette {revision, url}` servie dans la liste, SEULEMENT si `url` est exactement
+/// `chemin_recette(cle)` et la révision un mot sûr (lettres, chiffres, « - », « _ », 64 au plus) ; sinon rien.
+fn revision_recette_sure(v: &Value, cle: &str) -> Option<String> {
+    let url = v["url"].as_str()?.trim();
+    let rev = v["revision"].as_str()?.trim();
+    let sure = !rev.is_empty() && rev.len() <= 64 && rev.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    (url == chemin_recette(cle) && sure).then(|| rev.to_string())
 }
 
 /// Plafond d'une image de serveur (au-delà, rien n'est lu).
@@ -326,6 +342,16 @@ pub struct Serveur {
     #[serde(default)]
     pub derniere_demande: Option<DerniereDemande>,
     pub droits: Droits,
+    /// SV4 : la révision de la recette servie dans la liste, SEULEMENT si son adresse est la forme exacte
+    /// `/api/jeux/v1/serveurs/{cle}/client` de CE serveur (sinon `None` : rien n'est lu).
+    #[serde(default)]
+    pub recette: Option<String>,
+    /// SV4 : de quoi jouer au jeu de ce serveur (recette de forme Palworld : Steam installe, Steam lance), sinon `None`.
+    #[serde(default)]
+    pub jouer: Option<JeuServeur>,
+    /// SV4 : la recette servie sort du contrat connu (action ou boutique inconnue) : refusée EN ENTIER, aucun bouton.
+    #[serde(default)]
+    pub recette_hors_contrat: bool,
 }
 
 impl Serveur {
@@ -387,6 +413,9 @@ fn lire_serveur(r: ServeurRecu) -> Option<Serveur> {
         demande,
         derniere_demande: lire_derniere_demande(&r.derniere_demande),
         droits: Droits { voir: droit("voir"), demander: droit("demander"), valider: droit("valider"), piloter: droit("piloter") },
+        recette: revision_recette_sure(&r.recette, &cle),
+        jouer: None,
+        recette_hors_contrat: false,
         cle,
     })
 }
@@ -425,8 +454,12 @@ pub const REPONSE_SIMULEE: &str = r#"{"ok": true, "serveurs": [
   "adresses": {"maison": "10.20.0.10:8211", "exterieur": "pal-1.ecto1.me:8211"},
   "joueurs": {"nombre": null, "max": null}, "demande": {"id": 1, "cree_le": "2026-11-29T17:43:35+01:00", "mienne": true},
   "droits": {"voir": true, "demander": true, "valider": false, "piloter": false},
-  "recette": {"revision": "0000000000000000", "url": "/api/jeux/v1/serveurs/palworld/client"}}
+  "recette": {"revision": "62e415e3fcc2a073", "url": "/api/jeux/v1/serveurs/palworld/client"}}
 ]}"#;
+
+/// SV4 (mode simulé) : la recette de Palworld, corps BRUT réel de `GET /serveurs/palworld/client` (Firehouse, relevé
+/// recopié dans `serveurs_exemple_reel.json`, clé « palworld »), recopié mot pour mot.
+pub const RECETTE_SIMULEE_PALWORLD: &str = r#"{"ok":true,"cle":"palworld","revision":"62e415e3fcc2a073","revision_textes":"c423868cf20b90ae","actions":[{"action":"installer_jeu","jeu":"Palworld","boutiques":{"steam":"1623730"}},{"action":"lancer","boutique":"steam","steam_appid":"1623730","adresse":"{adresse}","a_la_main":"dans le jeu : « Rejoindre une partie multijoueur », puis saisir l'adresse"}],"infos":{},"adresses":{"maison":"10.20.0.10:8211","exterieur":"pal-1.ecto1.me:8211"}}"#;
 
 // --- Le cache par PROFIL (hors ligne) ---
 
@@ -514,7 +547,9 @@ impl Noyau {
         }
         match r {
             Ok(octets) => {
-                let l = lire_reponse(&octets).ok_or_else(|| Erreur::Refus("Firehouse a envoyé une liste de serveurs illisible : rien n'est montré.".into()))?;
+                let mut l = lire_reponse(&octets).ok_or_else(|| Erreur::Refus("Firehouse a envoyé une liste de serveurs illisible : rien n'est montré.".into()))?;
+                // SV4 : les recettes (relues seulement quand leur révision change), avant de garder la liste.
+                self.relire_recettes(&s, &mut l).await?;
                 let vue_le = maintenant_secondes();
                 let cache = Cache { vue_le, serveurs: l.iter().map(Serveur::sans_secrets).collect() };
                 {
@@ -544,6 +579,7 @@ impl Noyau {
             }),
             Err(e @ Erreur::Introuvable(_)) => {
                 let _ = std::fs::remove_file(fichier_cache(&s.dossier));
+                let _ = std::fs::remove_file(fichier_recettes(&s.dossier));
                 oublier_compte(&s.dossier);
                 Err(e)
             }
@@ -953,6 +989,416 @@ impl Noyau {
             return Err(session_perimee());
         }
         lu.map_err(|(e, _)| e)
+    }
+}
+
+// --- SV4 : jouer au jeu d'un serveur d'après sa RECETTE (contrat 1.56, `GET /serveurs/{cle}/client`) ---
+//
+// Seule la forme Palworld est prise en charge : `installer_jeu` par la boutique Steam, puis `lancer` par Steam avec un
+// texte `a_la_main` (aucune connexion directe connue : Frogtend lance, puis guide). La liste des actions est FERMÉE et
+// lue « tout ou rien » : une action inconnue (`poser_fichiers` et `lanceur` sont réservés, donc inconnus) ou une boutique
+// autre que Steam → la recette est REFUSÉE en entier. Une recette connue mais d'une autre forme (Minecraft :
+// `executer_installeur`, `lancer` d'un programme) n'est pas de SV4 : aucun bouton, rien n'est dit.
+// La recette est relue seulement quand sa révision change dans la liste, depuis une adresse CONSTRUITE (`cle_sure`),
+// jamais l'adresse servie suivie telle quelle. Gardée PAR PROFIL (dossier de la session, sous son verrou) ; elle ne
+// contient aucun secret (jamais le mot de passe, qui n'y est d'ailleurs pas servi). Journal : la clé et des mots.
+
+/// Le fichier des recettes lues, dans le dossier de la SESSION (propre au profil).
+pub const FICHIER_RECETTES: &str = "serveurs-recettes.json";
+/// Un nom de jeu servi : 80 caractères au plus (au-delà, le nom du jeu de la liste).
+const NOM_JEU_MAX: usize = 80;
+
+/// De quoi jouer au jeu d'un serveur (recette de forme Palworld). Rien de secret.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JeuServeur {
+    /// Le nom du jeu (`installer_jeu.jeu`, sinon le `jeu_nom` de la liste) — jamais écrit en dur.
+    pub jeu: String,
+    /// La boutique qui installe et lance (« steam », la seule de SV4).
+    pub boutique: String,
+    /// Le numéro du jeu chez Steam, lu dans la recette (chiffres seulement, 12 au plus).
+    pub appid: String,
+    /// L'adresse à saisir dans le jeu : `{adresse}` remplacée par `adresses.exterieur`, vérifiée « hôte:port ».
+    pub adresse: String,
+    /// Ce qu'il faut faire à la main dans le jeu (texte servi, borné), s'il est servi.
+    pub a_la_main: Option<String>,
+}
+
+/// Ce que donne la lecture d'une recette.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RecetteLue {
+    /// La forme Palworld : de quoi installer et lancer.
+    Jouable(JeuServeur),
+    /// Des actions connues, mais pas de SV4 (Minecraft) : aucun bouton, rien n'est dit.
+    NonPrise,
+    /// Hors du contrat connu (action ou boutique inconnue, forme illisible) : refusée en entier.
+    Refusee,
+}
+
+/// Un numéro Steam sûr (chiffres seulement, 12 au plus).
+fn appid_sur(a: &str) -> bool {
+    !a.is_empty() && a.len() <= 12 && a.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Une adresse « hôte:port » sûre : un nom (ou une IPv4) fait d'étiquettes de lettres, chiffres et « - » (jamais au bord),
+/// 253 caractères au plus, et un port de 1 à 65535.
+pub fn adresse_sure(a: &str) -> bool {
+    let Some((hote, port)) = a.rsplit_once(':') else { return false };
+    let port_ok = !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u32>().is_ok_and(|p| (1..=65535).contains(&p));
+    let hote_ok = !hote.is_empty()
+        && hote.len() <= 253
+        && hote.split('.').all(|e| {
+            !e.is_empty() && e.len() <= 63 && !e.starts_with('-') && !e.ends_with('-') && e.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    port_ok && hote_ok
+}
+
+/// Lit la recette BRUTE d'un serveur (`cle` : celle DEMANDÉE ; le corps doit porter la même). Tout ou rien.
+pub fn lire_recette(octets: &[u8], cle: &str) -> RecetteLue {
+    let Ok(v) = serde_json::from_slice::<Value>(octets) else { return RecetteLue::Refusee };
+    if !v.is_object() || v["ok"].as_bool() != Some(true) || v["cle"].as_str() != Some(cle) {
+        return RecetteLue::Refusee;
+    }
+    let Some(actions) = v["actions"].as_array() else { return RecetteLue::Refusee };
+    // Ce qui est lu de chaque action connue (la forme Palworld : une installation Steam, un lancement Steam).
+    let mut installer: Vec<(String, Option<String>)> = Vec::new();
+    let mut lancer: Vec<&Value> = Vec::new();
+    let mut autre_forme = false;
+    for a in actions {
+        let Some(sorte) = a.as_object().and_then(|o| o.get("action")).and_then(Value::as_str) else { return RecetteLue::Refusee };
+        match sorte {
+            "installer_jeu" => {
+                let Some(boutiques) = a["boutiques"].as_object() else { return RecetteLue::Refusee };
+                let mut steam = None;
+                for (b, id) in boutiques {
+                    // Une boutique autre que Steam : refusée en entier (jamais devinée).
+                    let Some(id) = id.as_str().map(str::trim).filter(|i| b == "steam" && appid_sur(i)) else { return RecetteLue::Refusee };
+                    steam = Some(id.to_string());
+                }
+                let jeu = en_texte(&a["jeu"]).filter(|j| j.chars().count() <= NOM_JEU_MAX);
+                match steam {
+                    Some(id) => installer.push((id, jeu)),
+                    None => autre_forme = true,
+                }
+            }
+            "lancer" => match (a.get("boutique").filter(|b| !b.is_null()), a.get("programme").filter(|p| !p.is_null())) {
+                (Some(b), _) => {
+                    if b.as_str() != Some("steam") || !a["steam_appid"].as_str().map(str::trim).is_some_and(appid_sur) {
+                        return RecetteLue::Refusee;
+                    }
+                    lancer.push(a);
+                }
+                // Le lancement d'un programme (Minecraft) : connu, pas de SV4.
+                (None, Some(_)) => autre_forme = true,
+                (None, None) => return RecetteLue::Refusee,
+            },
+            // Connu (Minecraft), pas de SV4.
+            "executer_installeur" => autre_forme = true,
+            // `poser_fichiers` et `lanceur` sont RÉSERVÉS (jamais produits) : refusés comme tout mot inconnu.
+            _ => return RecetteLue::Refusee,
+        }
+    }
+    if autre_forme || installer.len() != 1 || lancer.len() != 1 {
+        return RecetteLue::NonPrise;
+    }
+    let (appid, jeu) = installer.remove(0);
+    let l = lancer[0];
+    // Deux numéros différents pour le même jeu : incohérent, refusé.
+    if l["steam_appid"].as_str().map(str::trim) != Some(appid.as_str()) {
+        return RecetteLue::Refusee;
+    }
+    // `{adresse}` = TOUJOURS l'adresse extérieure (complément du 29/11), vérifiée « hôte:port ».
+    let exterieur = v["adresses"]["exterieur"].as_str().map(str::trim).unwrap_or_default();
+    // Le champ `adresse` est servi (contrat, relevé réel) : absent, la recette est refusée (jamais devinée).
+    let Some(modele) = l["adresse"].as_str().map(str::trim).filter(|m| !m.is_empty()) else { return RecetteLue::Refusee };
+    let adresse = modele.replace("{adresse}", exterieur);
+    if !adresse_sure(&adresse) {
+        return RecetteLue::Refusee;
+    }
+    RecetteLue::Jouable(JeuServeur {
+        jeu: jeu.unwrap_or_default(),
+        boutique: "steam".into(),
+        appid,
+        adresse,
+        a_la_main: l["a_la_main"].as_str().and_then(texte_servi_borne),
+    })
+}
+
+/// La version du lecteur de recettes : à AUGMENTER à chaque fois que `lire_recette` apprend une forme (SV5 : Minecraft).
+/// Une recette lue par un lecteur plus ancien est relue (sinon « pas encore prise en charge » resterait figé tant que
+/// Firehouse ne change pas sa révision).
+const LECTEUR_RECETTE: u32 = 1;
+
+/// Une recette gardée : sa révision (celle du corps reçu, sinon celle de la liste), le lecteur qui l'a lue, et ce qui
+/// en a été lu.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct RecetteGardee {
+    revision: String,
+    #[serde(default)]
+    lecteur: u32,
+    jouer: Option<JeuServeur>,
+    refusee: bool,
+}
+
+impl RecetteGardee {
+    /// Ce qui est gardé quand rien n'est à lire pour cette révision (404, refus stable) : pas redemandé tant que la
+    /// révision ne change pas.
+    fn vide(revision: &str) -> RecetteGardee {
+        RecetteGardee { revision: revision.to_string(), lecteur: LECTEUR_RECETTE, jouer: None, refusee: false }
+    }
+}
+
+/// Les recettes lues, dans le dossier de la SESSION (propre au profil, et à part en mode simulé).
+pub fn fichier_recettes(dossier_session: &Path) -> PathBuf {
+    dossier_session.join(FICHIER_RECETTES)
+}
+
+fn lire_recettes(dossier_session: &Path) -> std::collections::BTreeMap<String, RecetteGardee> {
+    let f = fichier_recettes(dossier_session);
+    if std::fs::metadata(&f).map(|m| m.len() > 1 << 20).unwrap_or(true) {
+        return Default::default();
+    }
+    std::fs::read(f).ok().and_then(|o| serde_json::from_slice(&o).ok()).unwrap_or_default()
+}
+
+/// La révision servie dans le CORPS d'une recette, si c'est un mot sûr.
+fn revision_du_corps(octets: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(octets).ok()?;
+    let r = v["revision"].as_str()?.trim();
+    (!r.is_empty() && r.len() <= 64 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| r.to_string())
+}
+
+/// Un mot pour le journal à la place d'une erreur (jamais le texte servi par Firehouse).
+fn mot_erreur(e: &Erreur) -> &'static str {
+    match e {
+        Erreur::JetonRefuse(_) => "jeton refusé",
+        Erreur::Introuvable(_) => "absente",
+        Erreur::Reseau(_) => "réseau",
+        Erreur::Serveur(_) => "Firehouse en panne",
+        Erreur::Version(_) => "autre version",
+        _ => "refus",
+    }
+}
+
+/// Ce que le journal dit d'une recette lue.
+fn mot_recette(r: &RecetteLue) -> &'static str {
+    match r {
+        RecetteLue::Jouable(_) => "jouable",
+        RecetteLue::NonPrise => "pas encore prise en charge",
+        RecetteLue::Refusee => "refusée",
+    }
+}
+
+/// Le message quand le jeu d'un serveur ne peut pas être préparé par Frogtend.
+const PAS_DE_RECETTE: &str = "Frogtend ne sait pas préparer le jeu de ce serveur : la liste est relue.";
+
+/// Le message quand Steam n'est pas sur ce PC (rien ne se télécharge : ✅ Seb 30/11).
+pub fn message_steam_absent(jeu: &str) -> String {
+    format!("Il faut Steam pour jouer à {jeu} : demande à un adulte d'installer Steam et de s'y connecter.")
+}
+
+impl Noyau {
+    /// SV4 : relit la recette de chaque serveur dont la révision a changé (ou jamais lue), depuis l'adresse CONSTRUITE,
+    /// puis pose sur chaque serveur ce qu'elle permet (`jouer`, `recette_hors_contrat`). Une panne (réseau, 5xx) garde la
+    /// recette d'avant (réessayée au relevé suivant) ; un 404 ou un refus stable l'oublie pour cette révision ; un 401
+    /// fait échouer la lecture de la liste (dit une fois, plus aucun relevé). Une version plus récente du lecteur
+    /// (`LECTEUR_RECETTE`) relit tout. Rien de ce qui a été reçu n'est gardé ni rendu si la session a changé entre-temps.
+    async fn relire_recettes(&self, s: &crate::noyau::Session, l: &mut [Serveur]) -> Resultat<()> {
+        let avant = lire_recettes(&s.dossier);
+        let mut gardees = avant.clone();
+        gardees.retain(|cle, _| l.iter().any(|x| &x.cle == cle && x.recette.is_some()));
+        for srv in l.iter() {
+            let Some(rev) = &srv.recette else { continue };
+            if gardees.get(&srv.cle).is_some_and(|g| &g.revision == rev && g.lecteur == LECTEUR_RECETTE) {
+                continue;
+            }
+            let r = s.source.recette_serveur(&srv.cle).await;
+            if s.est_perimee() {
+                return Err(session_perimee());
+            }
+            match r {
+                Ok(o) => {
+                    let lu = lire_recette(&o, &srv.cle);
+                    self.journaliser(&format!("serveurs : recette {} lue ({})", srv.cle, mot_recette(&lu)));
+                    let (jouer, refusee) = match lu {
+                        RecetteLue::Jouable(j) => (Some(j), false),
+                        RecetteLue::NonPrise => (None, false),
+                        RecetteLue::Refusee => (None, true),
+                    };
+                    // La révision du CORPS reçu (le cache de 20 s de Firehouse peut servir une liste en retard) : si
+                    // elle diffère de celle de la liste, la recette sera relue au relevé suivant.
+                    let revision = revision_du_corps(&o).unwrap_or_else(|| rev.clone());
+                    gardees.insert(srv.cle.clone(), RecetteGardee { revision, lecteur: LECTEUR_RECETTE, jouer, refusee });
+                }
+                Err(e) => {
+                    self.journaliser(&format!("serveurs : recette {} non lue ({})", srv.cle, mot_erreur(&e)));
+                    match e {
+                        // 401 : dit tout de suite (la liste s'arrête), jamais réessayé en boucle ; rien n'est gardé.
+                        Erreur::JetonRefuse(_) => return Err(e),
+                        // Panne passagère : la recette d'avant reste, réessayée au relevé suivant.
+                        Erreur::Reseau(_) | Erreur::Serveur(_) => {}
+                        // 404 (oubliée, comme la liste) ou refus stable (4xx, autre version) : rien à lire pour cette
+                        // révision, et pas redemandé tant qu'elle ne change pas.
+                        _ => {
+                            gardees.insert(srv.cle.clone(), RecetteGardee::vide(rev));
+                        }
+                    }
+                }
+            }
+        }
+        for srv in l.iter_mut() {
+            if let Some(g) = gardees.get(&srv.cle) {
+                srv.jouer = g.jouer.clone().map(|mut j| {
+                    if j.jeu.trim().is_empty() {
+                        j.jeu = srv.jeu_nom.clone();
+                    }
+                    j
+                });
+                srv.recette_hors_contrat = g.refusee;
+            }
+        }
+        if gardees != avant {
+            let o = serde_json::to_vec(&gardees).map_err(|e| Erreur::Disque(e.to_string()))?;
+            if let Err(e) = s.garder_fichier(&fichier_recettes(&s.dossier), &o) {
+                if matches!(e, Erreur::Perimee(_)) {
+                    return Err(e);
+                }
+                self.journaliser(&format!("serveurs : recettes non gardées ({e})"));
+            }
+        }
+        Ok(())
+    }
+
+    /// SV4 : le serveur `cle` et son jeu, tels que la dernière liste de CE profil les a montrés. Refusé si un autre
+    /// profil est ouvert, ou si ce serveur n'a pas de jeu préparable.
+    async fn jeu_du_serveur(&self, profil: &str, cle: &str) -> Resultat<(Serveur, JeuServeur)> {
+        if !cle_sure(cle) {
+            return Err(Erreur::Refus("Ce serveur n'est pas reconnu.".into()));
+        }
+        let s = self.session().await?;
+        if s.profil.id != profil || s.est_perimee() {
+            return Err(session_perimee());
+        }
+        let srv = self.liste_vue(&s.dossier).into_iter().find(|x| x.cle == cle).ok_or_else(|| Erreur::Refus(PAS_DE_RECETTE.into()))?;
+        let jeu = srv.jouer.clone().filter(|j| j.boutique == "steam" && appid_sur(&j.appid)).ok_or_else(|| Erreur::Refus(PAS_DE_RECETTE.into()))?;
+        Ok((srv, jeu))
+    }
+
+    /// SV4 : l'état du jeu de ce serveur sur ce PC (Steam absent, pas installé, en téléchargement, mise à jour, prêt,
+    /// déjà ouvert). `steam` : le dossier de Steam (`boutiques::dossier_steam`), lu par l'appelant. Lecture seule.
+    pub async fn serveur_etat_jeu(&self, profil: &str, cle: &str, steam: Option<PathBuf>) -> Resultat<crate::boutiques::EtatAppSteam> {
+        let (_, jeu) = self.jeu_du_serveur(profil, cle).await?;
+        tokio::task::spawn_blocking(move || {
+            crate::boutiques::etat_app_steam(steam.as_deref(), &jeu.appid, &|d: &Path| !crate::lancement::processus_du_dossier(d).is_empty())
+        })
+        .await
+        // Jamais un état deviné (« pas installé » ferait proposer d'installer) : une erreur, l'état d'avant reste.
+        .map_err(|_| Erreur::Disque("La lecture de Steam sur ce PC s'est arrêtée brutalement.".into()))
+    }
+
+    /// SV4 : prépare la partie — serveur allumé et jeu installé (`serveur_jeu_a_lancer`), puis la carte et la ligne du
+    /// registre de CE jeu TOUJOURS revues (`serveur_ranger_jeu` : rien n'est écrit si rien n'a changé ; un jeu réinstallé
+    /// ou déplacé par Steam retrouve son installation), puis son numéro LANÇABLE (`serveur_jeu_lancable`).
+    pub async fn serveur_preparer_partie(&self, profil: &str, cle: &str, steam: Option<PathBuf>) -> Resultat<i64> {
+        let appid = self.serveur_jeu_a_lancer(profil, cle, steam.clone()).await?;
+        self.serveur_ranger_jeu(profil, cle, &appid, steam).await?;
+        self.serveur_jeu_lancable(profil, cle, &appid).await
+    }
+
+    /// SV4 : l'adresse `steam://install/<appid>` du jeu de ce serveur (Steam dit ensuite la taille et demande de
+    /// confirmer). Refusé sans Steam, ou si le jeu est déjà installé ou en cours d'installation.
+    pub async fn serveur_adresse_installation(&self, profil: &str, cle: &str, steam: Option<PathBuf>) -> Resultat<String> {
+        use crate::boutiques::EtatAppSteam as E;
+        let (_, jeu) = self.jeu_du_serveur(profil, cle).await?;
+        let appid = jeu.appid.clone();
+        let etat = tokio::task::spawn_blocking(move || crate::boutiques::etat_app_steam(steam.as_deref(), &appid, &|_: &Path| false)).await.unwrap_or(E::SteamAbsent);
+        match etat {
+            E::SteamAbsent => Err(Erreur::Refus(message_steam_absent(&jeu.jeu))),
+            E::EnTelechargement => Err(Erreur::Refus(format!("Steam installe déjà {} : regarde sa fenêtre Téléchargements.", jeu.jeu))),
+            E::PasInstalle => crate::boutiques_pc::adresse("steam", &jeu.appid, crate::boutiques_pc::Action::Installer, None)
+                .ok_or_else(|| Erreur::Refus(PAS_DE_RECETTE.into())),
+            _ => Err(Erreur::Refus(format!("{} est déjà installé sur ce PC.", jeu.jeu))),
+        }
+    }
+
+    /// SV4 : avant de lancer — le serveur doit être allumé ou en train de démarrer (dans la dernière liste de ce profil)
+    /// et le jeu installé (prêt, ou une mise à jour que Steam fera d'abord). Rend son numéro Steam.
+    pub async fn serveur_jeu_a_lancer(&self, profil: &str, cle: &str, steam: Option<PathBuf>) -> Resultat<String> {
+        use crate::boutiques::EtatAppSteam as E;
+        let (srv, jeu) = self.jeu_du_serveur(profil, cle).await?;
+        if !matches!(srv.statut.as_str(), "en_ligne" | "demarre") {
+            return Err(Erreur::Refus("Le serveur n'est pas allumé : la liste est relue.".into()));
+        }
+        let appid = jeu.appid.clone();
+        let etat = tokio::task::spawn_blocking(move || {
+            crate::boutiques::etat_app_steam(steam.as_deref(), &appid, &|d: &Path| !crate::lancement::processus_du_dossier(d).is_empty())
+        })
+        .await
+        .unwrap_or(E::PasInstalle);
+        match etat {
+            E::Pret | E::MiseAJour => Ok(jeu.appid),
+            E::SteamAbsent => Err(Erreur::Refus(message_steam_absent(&jeu.jeu))),
+            E::DejaOuvert => Err(Erreur::Refus(format!("{} est déjà ouvert.", jeu.jeu))),
+            E::EnTelechargement => Err(Erreur::Refus(format!("Steam installe encore {} : regarde sa fenêtre Téléchargements.", jeu.jeu))),
+            E::PasInstalle => Err(Erreur::Refus(format!("{} n'est pas installé sur ce PC.", jeu.jeu))),
+        }
+    }
+
+    /// SV4 (✅ Seb 30/11 : « Ajouter Palworld seul ») : à chaque partie, revoit la carte du jeu de ce serveur — UNE SEULE
+    /// carte, `id_boutique("steam", appid)`, chez ce profil, même si son import automatique de Steam est décoché, sans
+    /// toucher à ses autres jeux Steam. Le jeu est lu dans SON manifeste (`installes_steam_dossiers` : installé, dossier
+    /// présent, `installdir` vérifié) ; sa ligne au registre du PC est remise à jour si son installation a changé
+    /// (réinstallé, déplacé par Steam). Le profil est contrôlé avant ET après. Rend vrai si la carte a été ajoutée.
+    pub async fn serveur_ranger_jeu(&self, profil: &str, cle: &str, appid: &str, steam: Option<PathBuf>) -> Resultat<bool> {
+        let (_, jeu) = self.jeu_du_serveur(profil, cle).await?;
+        if jeu.appid != appid {
+            return Err(Erreur::Refus(PAS_DE_RECETTE.into()));
+        }
+        let Some(steam) = steam else { return Err(Erreur::Refus(message_steam_absent(&jeu.jeu))) };
+        let a = appid.to_string();
+        let lu = tokio::task::spawn_blocking(move || crate::boutiques::installes_steam_dossiers(&steam).remove(&a))
+            .await
+            .map_err(|_| Erreur::Disque("La lecture de Steam sur ce PC s'est arrêtée brutalement.".into()))?;
+        let Some(i) = lu else {
+            return Err(Erreur::Refus(format!("Frogtend ne trouve pas encore {} dans Steam sur ce PC : réessaie dans un instant.", jeu.jeu)));
+        };
+        let jb: crate::boutiques::JeuBoutique = serde_json::from_value(serde_json::json!({
+            "id": appid, "nom": i.nom.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| jeu.jeu.clone()), "minutes": 0, "derniere": 0,
+            "installe": true, "dossier": i.dossier.to_string_lossy(), "pret": i.pret,
+        }))
+        .map_err(|e| Erreur::Disque(e.to_string()))?;
+        let s = self.session().await?;
+        if s.profil.id != profil || s.est_perimee() {
+            return Err(session_perimee());
+        }
+        let ajoutee = self.ranger_un_jeu_steam(&s, &jb)?;
+        if s.est_perimee() {
+            return Err(session_perimee());
+        }
+        if ajoutee {
+            self.journaliser(&format!("serveurs : jouer {cle} → carte du jeu {} ajoutée (elle seule)", crate::ludotheque::id_boutique("steam", appid)));
+        }
+        Ok(ajoutee)
+    }
+
+    /// SV4 : après le rangement de sa carte (`serveur_ranger_jeu`), le numéro dans la ludothèque du jeu de ce
+    /// serveur, s'il est LANÇABLE par ce profil (`jeu_jouable` : le chemin normal d'un jeu Steam). Journal : la clé et
+    /// le numéro.
+    pub async fn serveur_jeu_lancable(&self, profil: &str, cle: &str, appid: &str) -> Resultat<i64> {
+        let (_, jeu) = self.jeu_du_serveur(profil, cle).await?;
+        if jeu.appid != appid {
+            return Err(Erreur::Refus(PAS_DE_RECETTE.into()));
+        }
+        let id = crate::ludotheque::id_boutique("steam", appid);
+        match self.jeu_jouable(id).await {
+            Ok(_) => {
+                self.journaliser(&format!("serveurs : jouer {cle} → jeu {id} prêt à lancer"));
+                Ok(id)
+            }
+            Err(_) => {
+                self.journaliser(&format!("serveurs : jouer {cle} → jeu pas trouvé sur ce PC"));
+                Err(Erreur::Refus(format!("Frogtend ne trouve pas encore {} dans Steam sur ce PC : réessaie dans un instant.", jeu.jeu)))
+            }
+        }
     }
 }
 
@@ -2007,5 +2453,482 @@ mod tests {
             let r = s.serveur_piloter("minecraft-hikari", p).await;
             assert_eq!(lire_pilotage(r, p).unwrap().geste, p.mot());
         }
+    }
+
+    // --- SV4 : la recette du client, et jouer au jeu d'un serveur ---
+
+    /// La recette réelle (corps BRUT de `GET /serveurs/{cle}/client`), modifiée par `f`, en octets.
+    fn recette_modifiee(cle: &str, f: impl FnOnce(&mut Value)) -> Vec<u8> {
+        let mut v: Value = serde_json::from_str(&brut(cle)).unwrap();
+        f(&mut v);
+        v.to_string().into_bytes()
+    }
+
+    #[test]
+    fn la_recette_reelle_de_palworld_est_jouable_et_celle_de_minecraft_n_est_pas_de_sv4() {
+        let attendu = JeuServeur {
+            jeu: "Palworld".into(),
+            boutique: "steam".into(),
+            appid: "1623730".into(),
+            adresse: "pal-1.ecto1.me:8211".into(),
+            a_la_main: Some("dans le jeu : « Rejoindre une partie multijoueur », puis saisir l'adresse".into()),
+        };
+        assert_eq!(lire_recette(brut("palworld").as_bytes(), "palworld"), RecetteLue::Jouable(attendu.clone()));
+        assert_eq!(lire_recette(brut("minecraft-hikari").as_bytes(), "minecraft-hikari"), RecetteLue::NonPrise, "executer_installeur : SV5/SV6");
+        // Le mode simulé sert le même corps, mot pour mot.
+        let simule: Value = serde_json::from_str(RECETTE_SIMULEE_PALWORLD).unwrap();
+        assert_eq!(simule, serde_json::from_str::<Value>(&brut("palworld")).unwrap());
+        // La liste réelle donne la révision (l'adresse servie est la forme exacte).
+        let l = reel("mineur");
+        assert_eq!((l[0].recette.as_deref(), l[1].recette.as_deref()), (Some("2f967dc55dfac85f"), Some("62e415e3fcc2a073")));
+        assert!(l.iter().all(|s| s.jouer.is_none() && !s.recette_hors_contrat), "rien avant d'avoir lu la recette");
+    }
+
+    #[test]
+    fn une_recette_hors_contrat_est_refusee_en_entier() {
+        let refus = |f: fn(&mut Value)| lire_recette(&recette_modifiee("palworld", f), "palworld");
+        // Une action inconnue, ou réservée (jamais produite), même à côté de la forme Palworld.
+        for mot in ["poser_fichiers", "lanceur", "telecharger", ""] {
+            let o = recette_modifiee("palworld", |v| v["actions"].as_array_mut().unwrap().push(json!({"action": mot})));
+            assert_eq!(lire_recette(&o, "palworld"), RecetteLue::Refusee, "{mot}");
+        }
+        // `type` au lieu de `action` (la clé est `action`).
+        assert_eq!(refus(|v| v["actions"][0] = json!({"type": "installer_jeu", "jeu": "Palworld", "boutiques": {"steam": "1623730"}})), RecetteLue::Refusee);
+        // Une boutique autre que Steam, à l'installation ou au lancement.
+        assert_eq!(refus(|v| v["actions"][0]["boutiques"]["epic"] = json!("Palworld")), RecetteLue::Refusee);
+        assert_eq!(refus(|v| v["actions"][1]["boutique"] = json!("epic")), RecetteLue::Refusee);
+        // Des numéros douteux ou différents.
+        assert_eq!(refus(|v| v["actions"][0]["boutiques"]["steam"] = json!("16237x0")), RecetteLue::Refusee);
+        assert_eq!(refus(|v| v["actions"][0]["boutiques"]["steam"] = json!(1623730)), RecetteLue::Refusee, "une chaîne, jamais un nombre");
+        assert_eq!(refus(|v| v["actions"][1]["steam_appid"] = json!("1234567890123")), RecetteLue::Refusee);
+        assert_eq!(refus(|v| v["actions"][1]["steam_appid"] = json!("620")), RecetteLue::Refusee);
+        // Une adresse qui n'est pas « hôte:port ».
+        assert_eq!(refus(|v| v["adresses"]["exterieur"] = json!("pal-1.ecto1.me")), RecetteLue::Refusee);
+        assert_eq!(refus(|v| v["adresses"]["exterieur"] = json!("pal 1;rm:8211")), RecetteLue::Refusee);
+        assert_eq!(refus(|v| v["adresses"]["exterieur"] = Value::Null), RecetteLue::Refusee);
+        // Une autre clé, `ok: false`, une forme illisible.
+        assert_eq!(lire_recette(brut("palworld").as_bytes(), "minecraft-hikari"), RecetteLue::Refusee);
+        assert_eq!(refus(|v| v["ok"] = json!(false)), RecetteLue::Refusee);
+        assert_eq!(refus(|v| { v.as_object_mut().unwrap().remove("ok"); }), RecetteLue::Refusee, "`ok: true` exigé");
+        assert_eq!(refus(|v| { v["actions"][1].as_object_mut().unwrap().remove("adresse"); }), RecetteLue::Refusee, "jamais devinée");
+        assert_eq!(refus(|v| v["actions"] = json!({})), RecetteLue::Refusee);
+        assert_eq!(lire_recette(b"<html>", "palworld"), RecetteLue::Refusee);
+        // Un lancement sans boutique ni programme.
+        assert_eq!(refus(|v| v["actions"][1] = json!({"action": "lancer"})), RecetteLue::Refusee);
+        // Connu mais pas de la forme Palworld : rien (ni bouton, ni message).
+        assert_eq!(refus(|v| v["actions"].as_array_mut().unwrap().truncate(1)), RecetteLue::NonPrise);
+        assert_eq!(refus(|v| v["actions"][0]["boutiques"] = json!({})), RecetteLue::NonPrise);
+        // Sans nom de jeu ni texte : jouable quand même (le nom de la liste servira) ; un texte servi est borné.
+        let o = recette_modifiee("palworld", |v| {
+            v["actions"][0]["jeu"] = Value::Null;
+            v["actions"][1]["a_la_main"] = json!(format!("{} /api/jeux/v1/secret", "x".repeat(400)));
+        });
+        match lire_recette(&o, "palworld") {
+            RecetteLue::Jouable(j) => {
+                assert_eq!(j.jeu, "");
+                let t = j.a_la_main.unwrap();
+                assert!(t.chars().count() == MOTIF_MAX + 1 && !t.contains("/api/"), "{t}");
+            }
+            autre => panic!("{autre:?}"),
+        }
+    }
+
+    #[test]
+    fn une_adresse_sure_est_hote_deux_points_port() {
+        for bonne in ["pal-1.ecto1.me:8211", "10.20.0.10:8211", "mc1.hikari-no-sekai.fr:25565", "localhost:1", "a:65535"] {
+            assert!(adresse_sure(bonne), "{bonne}");
+        }
+        for mauvaise in ["", "pal-1.ecto1.me", ":8211", "pal:0", "pal:65536", "pal:12a", "-pal.me:1", "pal-.me:1", "pal..me:1", "pal me:1", "pal/x:1", "[::1]:8211", "p\u{e9}:1"] {
+            assert!(!adresse_sure(mauvaise), "{mauvaise}");
+        }
+        assert!(!adresse_sure(&format!("{}:1", "a".repeat(64))));
+    }
+
+    #[test]
+    fn la_revision_n_est_lue_que_sous_l_adresse_exacte_de_ce_serveur() {
+        let r = |url: &str, rev: Value| revision_recette_sure(&json!({"revision": rev, "url": url}), "palworld");
+        assert_eq!(r("/api/jeux/v1/serveurs/palworld/client", json!("62e415e3fcc2a073")), Some("62e415e3fcc2a073".into()));
+        for url in ["/api/jeux/v1/serveurs/minecraft-hikari/client", "/api/jeux/v1/serveurs/palworld/installeur", "https://ailleurs.example/api/jeux/v1/serveurs/palworld/client", "/api/jeux/v1/serveurs/palworld/client?x=1", "/api/jeux/v1/serveurs/../client"] {
+            assert_eq!(r(url, json!("1")), None, "{url}");
+        }
+        for rev in [json!(""), json!(12), json!("a b"), json!("x".repeat(65))] {
+            assert_eq!(r("/api/jeux/v1/serveurs/palworld/client", rev.clone()), None, "{rev}");
+        }
+        assert_eq!(revision_recette_sure(&Value::Null, "palworld"), None);
+    }
+
+    /// La liste réelle (admin) avec la révision de la recette de Palworld changée en `rev`.
+    fn liste_avec_revision(rev: &str) -> String {
+        let mut v: Value = serde_json::from_str(&brut("admin")).unwrap();
+        v["serveurs"][1]["recette"]["revision"] = json!(rev);
+        v.to_string()
+    }
+
+    #[tokio::test]
+    async fn la_recette_est_lue_une_fois_par_revision_gardee_par_profil_et_jamais_suivie_ailleurs() {
+        let m = MockServer::start();
+        let mut liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        let pal = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client").header("authorization", "Bearer jeton-test");
+            t.status(200).header("X-Api-Jeux-Version", "1.56").body(brut("palworld"));
+        });
+        let mc = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/client");
+            t.status(200).body(brut("minecraft-hikari"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, id) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        let l = n.serveurs().await.unwrap();
+        let p = l.serveurs.iter().find(|s| s.cle == "palworld").unwrap();
+        let j = p.jouer.as_ref().expect("jouable");
+        assert_eq!((j.jeu.as_str(), j.appid.as_str(), j.adresse.as_str()), ("Palworld", "1623730", "pal-1.ecto1.me:8211"));
+        let mc_srv = l.serveurs.iter().find(|s| s.cle == "minecraft-hikari").unwrap();
+        assert!(mc_srv.jouer.is_none() && !mc_srv.recette_hors_contrat, "Minecraft : rien ne change sur sa carte");
+        // Gardée par profil, sans secret ; le journal ne dit ni l'adresse ni le numéro Steam.
+        let dossier = n.session().await.unwrap().dossier.clone();
+        let texte = std::fs::read_to_string(fichier_recettes(&dossier)).unwrap();
+        assert!(texte.contains("1623730") && !texte.contains("…") && !texte.contains("mot_de_passe"), "{texte}");
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("serveurs : recette palworld lue (jouable)") && journal.contains("serveurs : recette minecraft-hikari lue (pas encore prise en charge)"), "{journal}");
+        assert!(!journal.contains("ecto1") && !journal.contains("1623730"), "{journal}");
+        // Relue seulement quand sa révision change.
+        n.serveurs().await.unwrap();
+        pal.assert_hits(1);
+        mc.assert_hits(1);
+        // … ou quand Frogtend sait lire plus de formes (un lecteur plus récent relit tout, Minecraft compris).
+        let mut g = lire_recettes(&dossier);
+        for x in g.values_mut() {
+            x.lecteur = LECTEUR_RECETTE - 1;
+        }
+        std::fs::write(fichier_recettes(&dossier), serde_json::to_vec(&g).unwrap()).unwrap();
+        n.serveurs().await.unwrap();
+        pal.assert_hits(2);
+        mc.assert_hits(2);
+        n.serveurs().await.unwrap();
+        pal.assert_hits(2);
+        liste.delete();
+        liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_revision("nouvelle"));
+        });
+        n.serveurs().await.unwrap();
+        pal.assert_hits(3);
+        mc.assert_hits(2);
+        // Hors ligne : la dernière liste garde de quoi jouer (sans bouton : l'état est ancien).
+        n.ouvrir(&id, None, &Connexion { adresse: INJOIGNABLE.into(), simule: false }).await.unwrap();
+        let h = n.serveurs().await.unwrap();
+        assert_eq!(h.etat, "hors_ligne");
+        assert!(h.serveurs.iter().any(|s| s.jouer.is_some()));
+        // Un autre profil ne voit jamais la recette lue pour Seb.
+        let autre = n.creer_profil("Nièce", None, Some("jeton-autre")).unwrap().id;
+        n.ouvrir(&autre, None, &Connexion { adresse: m.base_url(), simule: false }).await.unwrap();
+        assert!(!fichier_recettes(&n.session().await.unwrap().dossier).exists());
+        liste.delete();
+        // Une liste dont l'adresse de la recette pointe ailleurs : jamais suivie.
+        let mut v: Value = serde_json::from_str(&brut("admin")).unwrap();
+        v["serveurs"][1]["recette"] = json!({"revision": "autre", "url": "/api/jeux/v1/serveurs/minecraft-hikari/installeur"});
+        let installeur = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/installeur");
+            t.status(200).body("x");
+        });
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(v.to_string());
+        });
+        let l = n.serveurs().await.unwrap();
+        assert!(l.serveurs.iter().find(|s| s.cle == "palworld").unwrap().jouer.is_none());
+        installeur.assert_hits(0);
+    }
+
+    #[tokio::test]
+    async fn une_recette_absente_refusee_ou_injoignable() {
+        let m = MockServer::start();
+        let mut liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        let mut pal = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(200).body(recette_modifiee("palworld", |v| v["actions"][0]["boutiques"]["epic"] = json!("x")));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, _) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        let p = |l: &Lecture| l.serveurs.iter().find(|s| s.cle == "palworld").unwrap().clone();
+        let l = n.serveurs().await.unwrap();
+        assert!(p(&l).recette_hors_contrat && p(&l).jouer.is_none(), "une boutique inconnue : refusée en entier");
+        // La recette devient jouable (nouvelle révision), puis Firehouse tombe pendant la relecture suivante : la
+        // recette d'avant reste ; un 404 l'oublie, et n'est pas redemandé tant que la révision ne change pas.
+        pal.delete();
+        pal = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(200).body(brut("palworld"));
+        });
+        liste.delete();
+        liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_revision("r2"));
+        });
+        assert!(p(&n.serveurs().await.unwrap()).jouer.is_some());
+        pal.delete();
+        pal = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(503).body("{}");
+        });
+        liste.delete();
+        liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_revision("r3"));
+        });
+        assert!(p(&n.serveurs().await.unwrap()).jouer.is_some(), "panne : la recette d'avant reste");
+        assert!(pal.hits() >= 1);
+        pal.delete();
+        let mut absente = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(404).json_body(json!({"ok": false, "code": "introuvable"}));
+        });
+        assert!(p(&n.serveurs().await.unwrap()).jouer.is_none(), "404 : oubliée");
+        assert!(p(&n.serveurs().await.unwrap()).jouer.is_none());
+        absente.assert_hits(1);
+        liste.delete();
+        // Un refus stable (403) : rien à lire pour cette révision, pas redemandé.
+        absente.delete();
+        let refus403 = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(403).json_body(json!({"ok": false, "code": "droits", "detail": "non"}));
+        });
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_revision("r4"));
+        });
+        assert!(p(&n.serveurs().await.unwrap()).jouer.is_none());
+        assert!(p(&n.serveurs().await.unwrap()).jouer.is_none());
+        refus403.assert_hits(1);
+        // Un 401 sur la recette : dit tout de suite (la liste échoue, l'interface s'arrête), une seule demande.
+        let m2 = MockServer::start();
+        m2.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        let refus: Vec<_> = ["minecraft-hikari", "palworld"]
+            .iter()
+            .map(|cle| {
+                m2.mock(|w, t| {
+                    w.method(GET).path(format!("/api/jeux/v1/serveurs/{cle}/client"));
+                    t.status(401).json_body(json!({"ok": false, "code": "connexion"}));
+                })
+            })
+            .collect();
+        let d2 = tempfile::tempdir().unwrap();
+        let (n2, _) = noyau_firehouse(d2.path(), &m2.base_url(), "Seb").await;
+        assert!(matches!(n2.serveurs().await, Err(Erreur::JetonRefuse(_))));
+        assert_eq!(refus.iter().map(|r| r.hits()).sum::<usize>(), 1, "une seule demande, puis plus rien");
+        assert!(!fichier_recettes(&n2.session().await.unwrap().dossier).exists(), "rien de gardé");
+    }
+
+    #[tokio::test]
+    async fn le_mode_simule_donne_de_quoi_jouer_a_palworld() {
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(d.path(), Box::new(CoffreMemoire::default())).unwrap();
+        let id = n.creer_profil("Seb", None, None).unwrap().id;
+        n.ouvrir(&id, None, &Connexion { adresse: String::new(), simule: true }).await.unwrap();
+        let l = n.serveurs().await.unwrap();
+        let p = l.serveurs.iter().find(|s| s.cle == "palworld").unwrap();
+        assert_eq!(p.jouer.as_ref().map(|j| j.appid.as_str()), Some("1623730"));
+        assert!(l.serveurs.iter().find(|s| s.cle == "minecraft-hikari").unwrap().jouer.is_none());
+    }
+
+    /// Un dossier Steam de test (jamais la vraie bibliothèque) : Palworld dans l'état `etat` (`None` : aucun manifeste).
+    fn steam_de_test(d: &Path, etat: Option<u64>) -> PathBuf {
+        let steam = d.join("Steam");
+        std::fs::create_dir_all(steam.join("steamapps/common/Palworld")).unwrap();
+        let f = steam.join("steamapps/appmanifest_1623730.acf");
+        match etat {
+            Some(e) => std::fs::write(&f, format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"1623730\"\n\t\"name\"\t\t\"Palworld\"\n\t\"StateFlags\"\t\t\"{e}\"\n\t\"installdir\"\t\t\"Palworld\"\n}}\n")).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(&f);
+            }
+        }
+        steam
+    }
+
+    /// Un Frogtend dont la dernière liste (admin réelle, recette réelle) a Palworld au statut `statut`.
+    async fn noyau_avec_palworld(d: &Path, statut: &str) -> (Noyau, String, MockServer) {
+        let m = MockServer::start();
+        let mut v: Value = serde_json::from_str(&brut("admin")).unwrap();
+        v["serveurs"][1]["statut"] = json!(statut);
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(v.to_string());
+        });
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(200).body(brut("palworld"));
+        });
+        let (n, id) = noyau_firehouse(d, &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        (n, id, m)
+    }
+
+    #[tokio::test]
+    async fn l_etat_et_l_installation_du_jeu_d_un_serveur() {
+        use crate::boutiques::EtatAppSteam as E;
+        let d = tempfile::tempdir().unwrap();
+        let (n, id, _m) = noyau_avec_palworld(d.path(), "en_ligne").await;
+        let steam = steam_de_test(d.path(), None);
+        assert_eq!(n.serveur_etat_jeu(&id, "palworld", None).await.unwrap(), E::SteamAbsent);
+        assert_eq!(n.serveur_etat_jeu(&id, "palworld", Some(steam.clone())).await.unwrap(), E::PasInstalle);
+        // L'adresse d'installation vient de la recette (jamais de l'interface).
+        assert_eq!(n.serveur_adresse_installation(&id, "palworld", Some(steam.clone())).await.unwrap(), "steam://install/1623730");
+        match n.serveur_adresse_installation(&id, "palworld", None).await {
+            Err(Erreur::Refus(m)) => assert!(m.starts_with("Il faut Steam pour jouer à Palworld"), "{m}"),
+            autre => panic!("{autre:?}"),
+        }
+        steam_de_test(d.path(), Some(1026));
+        assert_eq!(n.serveur_etat_jeu(&id, "palworld", Some(steam.clone())).await.unwrap(), E::EnTelechargement);
+        assert!(matches!(n.serveur_adresse_installation(&id, "palworld", Some(steam.clone())).await, Err(Erreur::Refus(_))));
+        steam_de_test(d.path(), Some(4));
+        assert_eq!(n.serveur_etat_jeu(&id, "palworld", Some(steam.clone())).await.unwrap(), E::Pret);
+        assert!(matches!(n.serveur_adresse_installation(&id, "palworld", Some(steam.clone())).await, Err(Erreur::Refus(_))), "déjà installé");
+        // Minecraft (pas de SV4), une clé inconnue ou douteuse, un autre profil : refusés.
+        for cle in ["minecraft-hikari", "inconnu", "../palworld"] {
+            assert!(matches!(n.serveur_etat_jeu(&id, cle, Some(steam.clone())).await, Err(Erreur::Refus(_))), "{cle}");
+        }
+        assert!(matches!(n.serveur_etat_jeu("autre-profil", "palworld", Some(steam.clone())).await, Err(Erreur::Perimee(_))));
+    }
+
+    #[tokio::test]
+    async fn jouer_seulement_serveur_allume_et_jeu_installe_puis_par_sa_carte_steam() {
+        let d = tempfile::tempdir().unwrap();
+        let (n, id, _m) = noyau_avec_palworld(d.path(), "arrete").await;
+        let steam = steam_de_test(d.path(), Some(4));
+        assert!(matches!(n.serveur_jeu_a_lancer(&id, "palworld", Some(steam.clone())).await, Err(Erreur::Refus(_))), "serveur éteint");
+        let d2 = tempfile::tempdir().unwrap();
+        let (n, id, _m2) = noyau_avec_palworld(d2.path(), "en_ligne").await;
+        let steam = steam_de_test(d2.path(), None);
+        assert!(matches!(n.serveur_jeu_a_lancer(&id, "palworld", Some(steam.clone())).await, Err(Erreur::Refus(_))), "pas installé");
+        steam_de_test(d2.path(), Some(6));
+        assert_eq!(n.serveur_jeu_a_lancer(&id, "palworld", Some(steam.clone())).await.unwrap(), "1623730", "Steam fera la mise à jour");
+        steam_de_test(d2.path(), Some(4 | 64));
+        assert!(matches!(n.serveur_jeu_a_lancer(&id, "palworld", Some(steam.clone())).await, Err(Erreur::Refus(_))), "déjà ouvert");
+        steam_de_test(d2.path(), Some(4));
+        let appid = n.serveur_jeu_a_lancer(&id, "palworld", Some(steam.clone())).await.unwrap();
+        // Sans sa carte Steam dans la ludothèque : dit, jamais lancé (sa carte sera rangée, elle seule).
+        assert!(matches!(n.serveur_jeu_lancable(&id, "palworld", &appid).await, Err(Erreur::Refus(_))));
+        let jid = n.serveur_preparer_partie(&id, "palworld", Some(steam.clone())).await.unwrap();
+        assert_eq!(jid, crate::ludotheque::id_boutique("steam", "1623730"));
+        assert!(n.jeu_jouable(jid).await.is_ok(), "le chemin normal d'un jeu Steam");
+        // Une 2e partie : rien n'est réécrit, le même numéro.
+        assert_eq!(n.serveur_preparer_partie(&id, "palworld", Some(steam.clone())).await.unwrap(), jid);
+        // Un autre numéro que celui de la recette : refusé.
+        assert!(matches!(n.serveur_jeu_lancable(&id, "palworld", "620").await, Err(Erreur::Refus(_))));
+        let journal = std::fs::read_to_string(d2.path().join("journal.txt")).unwrap();
+        assert!(journal.contains(&format!("serveurs : jouer palworld → jeu {jid} prêt à lancer")), "{journal}");
+        assert!(!journal.contains("ecto1"), "{journal}");
+    }
+
+    #[tokio::test]
+    async fn palworld_seul_est_range_jamais_les_autres_jeux_steam_ni_en_double_ni_chez_un_autre_profil() {
+        use crate::boutiques::JeuBoutique;
+        let d = tempfile::tempdir().unwrap();
+        let (n, seb, m) = noyau_avec_palworld(d.path(), "en_ligne").await;
+        // Le Steam de test : Palworld ET Portal 2 installés (import automatique décoché : aucun n'est rangé).
+        let steam = steam_de_test(d.path(), Some(4));
+        std::fs::create_dir_all(steam.join("steamapps/common/Portal 2")).unwrap();
+        std::fs::write(steam.join("steamapps/appmanifest_620.acf"), "\"AppState\"\n{\n\t\"appid\"\t\t\"620\"\n\t\"name\"\t\t\"Portal 2\"\n\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"Portal 2\"\n}\n").unwrap();
+        // Une carte Steam déjà rangée chez Seb (pas installée) : elle ne doit pas bouger.
+        let ancien: JeuBoutique = serde_json::from_value(json!({"id": "400", "nom": "Portal", "minutes": 12, "derniere": 0, "installe": false})).unwrap();
+        let s = n.session().await.unwrap();
+        n.ranger_installes_sans_reunir(&s, "steam", std::slice::from_ref(&ancien)).unwrap();
+        let carte_400 = s.verrou().jeu(crate::ludotheque::id_boutique("steam", "400")).unwrap();
+        assert!(carte_400.is_some());
+        let (pal, portal2) = (crate::ludotheque::id_boutique("steam", "1623730"), crate::ludotheque::id_boutique("steam", "620"));
+        // Un autre profil ouvert entre-temps : rien n'est rangé, ni chez lui ni chez Seb.
+        let niece = n.creer_profil("Nièce", None, Some("jeton-autre")).unwrap().id;
+        n.ouvrir(&niece, None, &Connexion { adresse: m.base_url(), simule: false }).await.unwrap();
+        assert!(matches!(n.serveur_ranger_jeu(&seb, "palworld", "1623730", Some(steam.clone())).await, Err(Erreur::Perimee(_))));
+        assert!(!n.session().await.unwrap().verrou().contient(pal).unwrap(), "rien chez la nièce");
+        assert!(n.registre().jeu(pal).unwrap().is_none(), "ni au registre du PC");
+        n.ouvrir(&seb, None, &Connexion { adresse: m.base_url(), simule: false }).await.unwrap();
+        n.serveurs().await.unwrap();
+        // Palworld seul : sa carte et sa ligne au registre.
+        assert!(n.serveur_ranger_jeu(&seb, "palworld", "1623730", Some(steam.clone())).await.unwrap());
+        let s = n.session().await.unwrap();
+        let carte = s.verrou().jeu(pal).unwrap().expect("la carte de Palworld");
+        assert_eq!((carte.titre.as_str(), carte.source.as_deref(), carte.boutique.as_deref(), carte.installe), ("Palworld", Some("steam"), Some("steam"), Some(true)));
+        assert!(n.registre().jeu(pal).unwrap().is_some_and(|j| j.installation.and_then(|i| i.boutique).is_some_and(|b| b.source == "steam" && b.cle == "1623730")));
+        assert!(n.jeu_jouable(pal).await.is_ok());
+        // Les autres jeux Steam installés NON rangés ; la carte d'avant intacte.
+        assert!(!s.verrou().contient(portal2).unwrap(), "Portal 2 n'est pas rangé");
+        assert!(n.registre().jeu(portal2).unwrap().is_none());
+        assert_eq!(s.verrou().jeu(crate::ludotheque::id_boutique("steam", "400")).unwrap(), carte_400, "intacte");
+        assert_eq!(s.verrou().ids_de_source("steam").unwrap().len(), 2, "Portal (d'avant) et Palworld");
+        // Rien en double si la carte existe déjà : rien n'est réécrit.
+        assert!(!n.serveur_ranger_jeu(&seb, "palworld", "1623730", Some(steam.clone())).await.unwrap());
+        assert_eq!(s.verrou().ids_de_source("steam").unwrap().len(), 2);
+        // Un autre numéro que celui de la recette, Steam absent, jeu pas installé : refusés, rien de rangé.
+        assert!(matches!(n.serveur_ranger_jeu(&seb, "palworld", "620", Some(steam.clone())).await, Err(Erreur::Refus(_))));
+        assert!(matches!(n.serveur_ranger_jeu(&seb, "palworld", "1623730", None).await, Err(Erreur::Refus(_))));
+        // La nièce : jamais la carte rangée chez Seb.
+        n.ouvrir(&niece, None, &Connexion { adresse: m.base_url(), simule: false }).await.unwrap();
+        assert!(!n.session().await.unwrap().verrou().contient(pal).unwrap());
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert_eq!(journal.matches("carte du jeu").count(), 1, "{journal}");
+    }
+
+    /// L'installation notée au registre du PC pour Palworld (son dossier), s'il y en a une.
+    fn dossier_au_registre(n: &Noyau) -> Option<String> {
+        let id = crate::ludotheque::id_boutique("steam", "1623730");
+        n.registre().jeu(id).unwrap().and_then(|j| j.installation).filter(|i| i.boutique.as_ref().is_some_and(|b| b.source == "steam" && b.cle == "1623730")).map(|i| i.dossier)
+    }
+
+    #[tokio::test]
+    async fn desinstalle_hors_de_frogtend_puis_reinstalle_la_partie_redevient_lancable() {
+        let d = tempfile::tempdir().unwrap();
+        let (n, seb, _m) = noyau_avec_palworld(d.path(), "en_ligne").await;
+        let steam = steam_de_test(d.path(), Some(4));
+        let jid = n.serveur_preparer_partie(&seb, "palworld", Some(steam.clone())).await.unwrap();
+        // Ce que fait la synchronisation de Steam quand le jeu a été désinstallé hors de Frogtend avec du temps de jeu :
+        // la ligne reste, SANS installation (`synchroniser_boutique`).
+        n.registre().changer_installation(jid, None).unwrap();
+        assert_eq!(dossier_au_registre(&n), None);
+        // Steam l'a réinstallé : la partie se prépare et l'installation est revenue (jamais « Installe d'abord le jeu »).
+        assert_eq!(n.serveur_preparer_partie(&seb, "palworld", Some(steam.clone())).await.unwrap(), jid);
+        assert_eq!(dossier_au_registre(&n).as_deref(), Some(steam.join("steamapps").join("common").join("Palworld").to_string_lossy().as_ref()));
+        assert!(n.jeu_jouable(jid).await.is_ok());
+        let s = n.session().await.unwrap();
+        assert_eq!(s.verrou().ids_de_source("steam").unwrap().len(), 1, "jamais en double");
+    }
+
+    #[tokio::test]
+    async fn deplace_dans_une_autre_bibliotheque_l_installation_suit() {
+        let d = tempfile::tempdir().unwrap();
+        let (n, seb, _m) = noyau_avec_palworld(d.path(), "en_ligne").await;
+        let steam = steam_de_test(d.path(), Some(4));
+        let jid = n.serveur_preparer_partie(&seb, "palworld", Some(steam.clone())).await.unwrap();
+        assert_eq!(dossier_au_registre(&n).as_deref(), Some(steam.join("steamapps").join("common").join("Palworld").to_string_lossy().as_ref()));
+        // Steam a déplacé Palworld dans une autre bibliothèque (de test).
+        let autre = d.path().join("SteamLibrary");
+        std::fs::create_dir_all(autre.join("steamapps/common/Palworld")).unwrap();
+        std::fs::rename(steam.join("steamapps/appmanifest_1623730.acf"), autre.join("steamapps/appmanifest_1623730.acf")).unwrap();
+        std::fs::remove_dir(steam.join("steamapps/common/Palworld")).unwrap();
+        std::fs::write(
+            steam.join("steamapps/libraryfolders.vdf"),
+            format!("\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n", autre.display().to_string().replace('\\', "\\\\")),
+        )
+        .unwrap();
+        assert_eq!(n.serveur_preparer_partie(&seb, "palworld", Some(steam.clone())).await.unwrap(), jid);
+        assert_eq!(dossier_au_registre(&n).as_deref(), Some(autre.join("steamapps").join("common").join("Palworld").to_string_lossy().as_ref()), "le nouveau dossier est suivi");
+    }
+
+    #[tokio::test]
+    async fn un_jeu_pas_installe_n_est_jamais_range() {
+        let d = tempfile::tempdir().unwrap();
+        let (n, seb, _m) = noyau_avec_palworld(d.path(), "en_ligne").await;
+        let steam = steam_de_test(d.path(), Some(1026));
+        assert!(matches!(n.serveur_ranger_jeu(&seb, "palworld", "1623730", Some(steam)).await, Err(Erreur::Refus(_))));
+        assert!(!n.session().await.unwrap().verrou().contient(crate::ludotheque::id_boutique("steam", "1623730")).unwrap());
     }
 }

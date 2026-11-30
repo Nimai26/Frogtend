@@ -760,6 +760,12 @@ impl Cache {
         Ok(ecrites)
     }
 
+    /// SV4 : ajoute des cartes de boutique (id négatif) SANS toucher aux autres cartes de leur source (jamais
+    /// `remplacer_boutique`, qui efface et réécrit toute la source). Même écriture qu'`ajouter_locaux`.
+    pub fn ajouter_cartes(&mut self, jeux: &[JeuResume]) -> Resultat<usize> {
+        self.ajouter_locaux(jeux)
+    }
+
     /// Ajoute (ou met à jour) des jeux importés du disque (`source` = « local », id négatif), sans toucher aux autres.
     pub fn ajouter_locaux(&mut self, jeux: &[JeuResume]) -> Resultat<usize> {
         let tx = self.db.transaction()?;

@@ -837,6 +837,14 @@ recopiés dans `src-tauri/src/serveurs_pilotage_exemple_reel.json`)** — pilota
   `en_ligne` / `demarre` → heure du démarrage ; null si inconnue ; toujours UTC avec « Z ». Les « demander » sont
   journalisés chez Firehouse. **Confirmé par Frogtend le 30/11** : carte « Éteint depuis 5 min » vue par Seb, cohérente
   avec l'arrêt journalisé à 14:06:48Z.
+- **Besoin 67 — `recette.revision_textes` (✅ 4.22.1 en service le 30/11 à 17:37)** : `revision` ne couvre que ce qui
+  demande une action (installeur, commande, adresses) ; les textes (`a_la_main`, `precautions`, `a_confirmer`, `infos`)
+  ne la font PAS bouger. `GET /serveurs` sert maintenant `recette {revision, revision_textes, url}` (même empreinte que
+  /client) ; relire /client quand l'une OU l'autre change ; recette illisible → les deux null. Extrait brut réel
+  (compte utilisateur, 17:38) : `{"cle":"minecraft-hikari","statut":"en_ligne","recette":{"revision":"2f967dc55dfac85f",
+  "revision_textes":"f27e360321016470","url":"/api/jeux/v1/serveurs/minecraft-hikari/client"}}`,
+  `{"cle":"palworld","statut":"arrete","recette":{"revision":"62e415e3fcc2a073","revision_textes":"c423868cf20b90ae",
+  "url":"/api/jeux/v1/serveurs/palworld/client"}}`. Le texte `a_la_main` de Palworld reste tel quel.
 - **Proxy public (29/11, vérifié par Firehouse dans la config NPM)** : `/api/jeux/v1/` a proxy_read_timeout et
   proxy_send_timeout de 3600 s (toutes les routes v1) ; uvicorn sans plafond. Pire cas d'un `redemarrer` : 120 s
   (sauvegarde) + 180 s (arrêt) + 90 s (démarrage) = 390 s → délai client du pilotage 420 s.

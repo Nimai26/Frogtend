@@ -6,6 +6,20 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎮 Serveurs de jeux : installer et jouer à Palworld (0.236.0, lot Serveurs SV4)
+Toujours avec toi devant l'écran : Frogtend ouvre Steam et le jeu.
+- [ ] 1. Serveur Palworld allumé : la carte a un bloc « 🎮 Pour jouer » avec « ▶ Jouer » (ou « ⬇ Installer Palworld »
+      si le jeu n'est pas installé sur ce PC). Un seul bouton principal sur la carte.
+- [ ] 2. « ▶ Jouer » : une fenêtre « Comment rejoindre » montre les étapes, l'adresse et le mot de passe EN CLAIR, en
+      grand, avec « ▶ Lancer » choisi d'office et « 📋 Copier l'adresse ». « Annuler » ne lance rien.
+- [ ] 3. « ▶ Lancer » : Palworld s'ouvre par Steam (moins de 3 minutes) ; la carte dit « ▶ En cours ». Dans le jeu :
+      « Rejoindre une partie multijoueur », coller l'adresse, taper le mot de passe : tu arrives sur le serveur.
+      Quitter le jeu : la carte revient à « ▶ Jouer ». (Je regarde ensuite le journal : début et fin de session.)
+- [ ] 4. Palworld apparaît dans la ludothèque (jeux du PC), SEUL : aucun autre jeu Steam n'est ajouté.
+- [ ] 5. Serveur éteint : pas de « ▶ Jouer » ; « ▶ Allumer le serveur » reste le bouton principal.
+- [ ] 6. (canapé, plus tard) Taodbox ▸ « 🕹 Serveurs » ▸ Palworld : « ▶ Jouer » à la manette, fenêtre lisible de loin,
+      « Lancer » avec A, B annule.
+
 ## 🕹 Serveurs de jeux : éteindre, redémarrer (0.235.0, lot Serveurs SV3)
 - [x] 1. En admin, serveur allumé (personne dessus) : « 🔄 Redémarrer » et « ⏹ Éteindre » sous l'état. « ⏹ Éteindre » :
       une fenêtre dit « Personne n'est connecté… » et « Annuler » est choisi d'office. Confirmer : la carte dit

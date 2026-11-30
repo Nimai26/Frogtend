@@ -2022,6 +2022,37 @@ pub async fn serveur_piloter(noyau: State<'_, Noyau>, profil: String, cle: Strin
     noyau.serveur_piloter(&profil, &cle, p).await
 }
 
+/// 🕹 SV4 : l'état sur ce PC du jeu du serveur `cle` (d'après sa recette, dans la dernière liste de ce profil) : Steam
+/// absent, pas installé, en téléchargement, mise à jour, prêt, déjà ouvert. Lecture seule.
+#[tauri::command]
+pub async fn serveur_etat_jeu(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<crate::boutiques::EtatAppSteam> {
+    let steam = tauri::async_runtime::spawn_blocking(crate::boutiques::dossier_steam).await.unwrap_or(None);
+    noyau.serveur_etat_jeu(&profil, &cle, steam).await
+}
+
+/// 🕹 SV4 : installer le jeu du serveur `cle` par Steam (`steam://install/<appid>`, l'appid lu dans la recette, jamais
+/// envoyé par l'interface) — APRÈS l'accord de la personne dans l'interface ; Steam dit ensuite la taille et demande de
+/// confirmer. Journal : la clé seulement.
+#[tauri::command]
+pub async fn serveur_installer_jeu(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let steam = tauri::async_runtime::spawn_blocking(crate::boutiques::dossier_steam).await.unwrap_or(None);
+    let url = noyau.serveur_adresse_installation(&profil, &cle, steam).await?;
+    let r = app.opener().open_url(url, None::<&str>).map_err(|_| Erreur::Disque("Steam ne s'ouvre pas : est-il installé ?".into()));
+    noyau.journaliser(&format!("serveurs : installer {cle} → {}", if r.is_ok() { "Steam ouvert" } else { "Steam ne s'ouvre pas" }));
+    r
+}
+
+/// 🕹 SV4 : prépare la partie du jeu du serveur `cle` par le chemin NORMAL d'un jeu Steam : vérifie le serveur et le jeu ;
+/// sa carte est (re)rangée ELLE SEULE (✅ Seb 30/11 : « Ajouter Palworld seul », même import automatique décoché,
+/// jamais les autres jeux Steam) ; puis rend son numéro dans la ludothèque — l'interface le lance ensuite par
+/// `jeu_jouer` (suivi, session Firehouse, menu en jeu, temps de jeu).
+#[tauri::command]
+pub async fn serveur_preparer_partie(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<i64> {
+    let steam = tauri::async_runtime::spawn_blocking(crate::boutiques::dossier_steam).await.unwrap_or(None);
+    noyau.serveur_preparer_partie(&profil, &cle, steam).await
+}
+
 /// Les mods Switch d'un jeu (à l'ouverture du panneau) : ce que Firehouse sert (ou la dernière liste lue, hors ligne)
 /// et ce qui est rangé sur ce PC, avec pour chacun son état, sa compatibilité avec la mise à jour choisie et son
 /// interrupteur.

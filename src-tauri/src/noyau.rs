@@ -468,6 +468,8 @@ impl Noyau {
         let _ = std::fs::remove_file(dossier.join("sauvegarde-reprise.json"));
         // Contrat 1.56 : la dernière liste des serveurs de jeux (ce qu'un grade voit dépend du jeton).
         let _ = std::fs::remove_file(crate::serveurs::fichier_cache(dossier));
+        // SV4 : les recettes reçues par l'ancien jeton.
+        let _ = std::fs::remove_file(crate::serveurs::fichier_recettes(dossier));
         crate::serveurs::oublier_compte(dossier);
         self.journaliser(&format!("profil {id} : jeton d'un autre compte Firehouse, ce qui avait été reçu est oublié"));
         Ok(())
@@ -1191,44 +1193,83 @@ impl Noyau {
         }
         let mut ajoutes = 0;
         for (id, (b, cle, dossier)) in installes {
-            let installation = crate::jeux_pc::Installation {
-                dossier: dossier.clone(),
-                methode: crate::installation::Methode::Aucune,
-                lanceur: None,
-                fichier_du_jeu: None,
-                installe_le: String::new(),
-                versions: vec![],
-                boutique: Some(crate::jeux_pc::LancementBoutique { source: source.into(), cle }),
-                extraits: vec![],
-            };
-            match registre.jeu(id)? {
-                Some(j) if j.installation.as_ref().is_some_and(|i| meme_installation(i, &installation)) => {}
-                // Jamais pendant une partie (le registre du jeu en cours ne bouge pas).
-                Some(_) if self.utilise(id) => {}
-                Some(_) => registre.changer_installation(id, Some(&installation))?,
-                None => {
-                    registre.ajouter(&crate::jeux_pc::JeuPc {
-                        id,
-                        version: crate::import_local::VERSION_IMPORTEE,
-                        titre: b.nom.clone(),
-                        plateforme: "Windows".into(),
-                        dossier: self.dossier.join("boutiques").join(id.unsigned_abs().to_string()).to_string_lossy().into(),
-                        etat: crate::jeux_pc::Etat::Telecharge,
-                        total: 0,
-                        fichiers: vec![],
-                        message: None,
-                        ajoute_le: maintenant(),
-                        ajoute_par: source.into(),
-                        installation: None,
-                        temps_jeu: 0,
-                        derniere_partie: None,
-                    })?;
-                    registre.changer_installation(id, Some(&installation))?;
-                    ajoutes += 1;
-                }
+            if self.inscrire_installe(&registre, source, id, &b.nom, cle, dossier)? {
+                ajoutes += 1;
             }
         }
         Ok((ajoutes, retires))
+    }
+
+    /// Une ligne au registre du PC pour UN jeu installé d'une boutique (`cle` : sa clé dans la boutique, `dossier` : son
+    /// dossier, déjà vérifié) : ajoutée si elle manque, son installation mise à jour si elle a changé (jamais pendant une
+    /// partie). Rend vrai si la ligne a été AJOUTÉE. Ne touche à aucune autre ligne.
+    fn inscrire_installe(&self, registre: &crate::jeux_pc::Registre, source: &str, id: i64, nom: &str, cle: String, dossier: String) -> Resultat<bool> {
+        let installation = crate::jeux_pc::Installation {
+            dossier,
+            methode: crate::installation::Methode::Aucune,
+            lanceur: None,
+            fichier_du_jeu: None,
+            installe_le: String::new(),
+            versions: vec![],
+            boutique: Some(crate::jeux_pc::LancementBoutique { source: source.into(), cle }),
+            extraits: vec![],
+        };
+        match registre.jeu(id)? {
+            Some(j) if j.installation.as_ref().is_some_and(|i| meme_installation(i, &installation)) => Ok(false),
+            // Jamais pendant une partie (le registre du jeu en cours ne bouge pas).
+            Some(_) if self.utilise(id) => Ok(false),
+            Some(_) => {
+                registre.changer_installation(id, Some(&installation))?;
+                Ok(false)
+            }
+            None => {
+                registre.ajouter(&crate::jeux_pc::JeuPc {
+                    id,
+                    version: crate::import_local::VERSION_IMPORTEE,
+                    titre: nom.to_string(),
+                    plateforme: "Windows".into(),
+                    dossier: self.dossier.join("boutiques").join(id.unsigned_abs().to_string()).to_string_lossy().into(),
+                    etat: crate::jeux_pc::Etat::Telecharge,
+                    total: 0,
+                    fichiers: vec![],
+                    message: None,
+                    ajoute_le: maintenant(),
+                    ajoute_par: source.into(),
+                    installation: None,
+                    temps_jeu: 0,
+                    derniere_partie: None,
+                })?;
+                registre.changer_installation(id, Some(&installation))?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// SV4 (✅ Seb 30/11 : « Ajouter Palworld seul ») : range UN SEUL jeu Steam installé — sa ligne au registre du PC et
+    /// sa carte dans la ludothèque du profil de la session `s` —, même si l'import automatique de Steam est décoché, SANS
+    /// toucher aux autres jeux Steam (jamais `remplacer_boutique`). `jeu` : lu dans SON manifeste (`installdir` vérifié).
+    /// Une carte déjà là (même numéro, quelle que soit sa source) n'est ni doublée ni réécrite. Rend vrai si la carte a
+    /// été ajoutée. Session remplacée : rien n'est écrit dans la ludothèque.
+    pub(crate) fn ranger_un_jeu_steam(&self, s: &Session, jeu: &crate::boutiques::JeuBoutique) -> Resultat<bool> {
+        if s.est_perimee() {
+            return Err(perimee());
+        }
+        let id = crate::ludotheque::id_boutique("steam", &jeu.id);
+        let dossier = jeu.dossier.clone().filter(|d| jeu.installe && Path::new(d).is_dir()).ok_or_else(|| Erreur::Refus("Ce jeu Steam n'est pas installé sur ce PC.".into()))?;
+        {
+            let registre = self.registre();
+            // Revérifié juste avant d'écrire au registre (un profil a pu changer pendant la lecture du manifeste).
+            if s.est_perimee() {
+                return Err(perimee());
+            }
+            self.inscrire_installe(&registre, "steam", id, &jeu.nom, jeu.id.clone(), dossier)?;
+        }
+        let mut c = s.verrou_vivant()?;
+        if c.contient(id)? {
+            return Ok(false);
+        }
+        c.ajouter_cartes(&[carte_de_boutique("steam", "steam".into(), jeu.id.clone(), jeu)])?;
+        Ok(true)
     }
 
     /// Une jaquette du profil ouvert, en miniature si `largeur` est donnée : depuis son dossier si elle y est (et que
@@ -1432,6 +1473,27 @@ pub(crate) fn installes_gog_deja_ranges(cartes: &[JeuResume]) -> Vec<crate::bout
         .collect()
 }
 
+/// La carte d'un jeu de boutique dans la ludothèque (`boutique`, `cle` : où il vit ; `source` : qui l'a lu).
+fn carte_de_boutique(source: &str, boutique: String, cle: String, j: &crate::boutiques::JeuBoutique) -> JeuResume {
+    JeuResume {
+        id: crate::ludotheque::id_boutique(&boutique, &cle),
+        titre: j.nom.clone(),
+        plateforme: "Windows".into(),
+        statut: Some("boutique".into()),
+        jaquette: Some(true),
+        source: Some(source.into()),
+        boutique: Some(boutique),
+        cle_boutique: Some(j.id.clone()),
+        installe: Some(j.installe),
+        image: j.image.clone(),
+        minutes: Some(j.minutes),
+        succes: j.succes,
+        // A6c : les copies du même jeu que Galaxy relie (la ludothèque n'en montre qu'une carte).
+        releases: Some(j.releases.clone()).filter(|r| !r.is_empty()),
+        ..Default::default()
+    }
+}
+
 /// Le corps de `ranger_boutique`, sous le verrou du cache déjà pris.
 /// `reunir` : réunir les copies tout de suite (sinon l'appelant le fait une fois, à la fin).
 fn ranger_dans(c: &mut crate::ludotheque::Cache, source: &str, jeux: &[crate::boutiques::JeuBoutique], reunir: bool) -> Resultat<usize> {
@@ -1475,23 +1537,7 @@ fn ranger_dans(c: &mut crate::ludotheque::Cache, source: &str, jeux: &[crate::bo
                 if deja_galaxy.contains(&crate::ludotheque::id_boutique(&boutique, &cle)) {
                     return None;
                 }
-                Some(JeuResume {
-                    id: crate::ludotheque::id_boutique(&boutique, &cle),
-                    titre: j.nom.clone(),
-                    plateforme: "Windows".into(),
-                    statut: Some("boutique".into()),
-                    jaquette: Some(true),
-                    source: Some(source.into()),
-                    boutique: Some(boutique),
-                    cle_boutique: Some(j.id.clone()),
-                    installe: Some(j.installe),
-                    image: j.image.clone(),
-                    minutes: Some(j.minutes),
-                    succes: j.succes,
-                    // A6c : les copies du même jeu que Galaxy relie (la ludothèque n'en montre qu'une carte).
-                    releases: Some(j.releases.clone()).filter(|r| !r.is_empty()),
-                    ..Default::default()
-                })
+                Some(carte_de_boutique(source, boutique, cle, j))
             })
             .collect();
         c.remplacer_boutique_sans_reunir(source, &resumes)?;

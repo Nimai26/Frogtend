@@ -550,6 +550,29 @@ impl Source {
         }
     }
 
+    /// SV4 (contrat 1.56) : la recette du client, `GET /serveurs/{cle}/client`, en OCTETS (lus par
+    /// `serveurs::lire_recette`). `cle` déjà vérifiée par `serveurs::cle_sure` : l'adresse est CONSTRUITE ici
+    /// (`serveurs::chemin_recette`), jamais celle servie dans la liste suivie telle quelle. 404 : un message propre au
+    /// serveur (jamais « ne connaît pas ce jeu »). En mode simulé : la recette réelle de Palworld ; aucune autre.
+    pub async fn recette_serveur(&self, cle: &str) -> Resultat<Vec<u8>> {
+        let absente = || Erreur::Introuvable("Firehouse ne sert pas de recette pour ce serveur.".into());
+        match self {
+            Source::Firehouse(c) => {
+                let Some(route) = crate::serveurs::chemin_recette(cle).strip_prefix(crate::firehouse::PREFIXE).map(String::from) else {
+                    return Err(absente());
+                };
+                match c.obtenir(&route, None).await {
+                    Ok(Reponse::Corps { octets, .. }) => Ok(octets),
+                    Ok(Reponse::NonModifie) => Err(Erreur::Refus("Firehouse a envoyé une réponse inattendue pour la recette.".into())),
+                    Err(Erreur::Introuvable(_)) => Err(absente()),
+                    Err(e) => Err(e),
+                }
+            }
+            Source::Simulee if cle == "palworld" => Ok(crate::serveurs::RECETTE_SIMULEE_PALWORLD.as_bytes().to_vec()),
+            Source::Simulee => Err(absente()),
+        }
+    }
+
     /// SV2 (contrat 1.56, besoin 64) : `POST /serveurs/{cle}/demander`, corps `{}`. `cle` déjà vérifiée par
     /// `serveurs::cle_sure` (jamais encodée : refusée avant). Rend le code HTTP et le corps BRUTS (lus par
     /// `serveurs::lire_geste`) ; aucun réessai. En mode simulé : la forme réelle d'une première demande.

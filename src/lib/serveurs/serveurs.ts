@@ -33,6 +33,26 @@ export interface Serveur {
    * `motif` borné par le cœur, `null` si vide. */
   derniere_demande?: { id: number | null; etat: 'refusee' | 'echec' | 'demarree' | 'annulee' | string; motif: string | null; traite_le: number | null } | null;
   droits: { voir: boolean; demander: boolean; valider: boolean; piloter: boolean };
+  /** SV4 : la révision de la recette du client (lue par le cœur seulement). */
+  recette?: string | null;
+  /** SV4 : de quoi jouer au jeu de ce serveur (recette de forme Palworld), sinon `null`. */
+  jouer?: JeuServeur | null;
+  /** SV4 : la recette servie sort du contrat connu : refusée en entier (une ligne neutre, aucun bouton). */
+  recette_hors_contrat?: boolean;
+}
+
+/** SV4 : de quoi jouer au jeu d'un serveur (`serveurs::JeuServeur`) — tout vient de la recette de Firehouse, jamais
+ * écrit en dur (ni le nom du jeu, ni son numéro Steam). */
+export interface JeuServeur {
+  /** Le nom du jeu (« Palworld »). */
+  jeu: string;
+  /** « steam » (la seule boutique de SV4). */
+  boutique: string;
+  appid: string;
+  /** L'adresse à taper dans le jeu (« hôte:port », vérifiée par le cœur). */
+  adresse: string;
+  /** Ce qu'il faut faire à la main dans le jeu (texte servi, borné), s'il est servi. */
+  a_la_main: string | null;
 }
 
 /** Une lecture (`serveurs::Lecture`). */
@@ -370,3 +390,129 @@ export const MOTIFS_CANAPE: { valeur: string | null; libelle: string }[] = [
 export function echapQuitteLesServeurs(touche: string, vueServeurs: boolean, fenetreOuverte: boolean): boolean {
   return touche === 'Escape' && vueServeurs && !fenetreOuverte;
 }
+
+// --- SV4 : « 🎮 Pour jouer » (recette de forme Palworld : Steam installe, Steam lance) ---
+
+/** L'état du jeu sur ce PC (`boutiques::EtatAppSteam`, liste fermée). */
+export type EtatJeu = 'steam_absent' | 'pas_installe' | 'en_telechargement' | 'mise_a_jour' | 'pret' | 'deja_ouvert';
+
+/** Un bouton du bloc « Pour jouer ». `aide` : « Comment faire » sans Steam ; `attente` : Steam installe ; `en_cours` :
+ * le jeu (ou une autre partie) est déjà ouvert. */
+export type GesteJeu = 'installer' | 'jouer' | 'aide' | 'attente' | 'en_cours';
+
+export interface BoutonJeu {
+  geste: GesteJeu;
+  libelle: string;
+  /** `btn primary` : UN SEUL sur toute la carte (jamais si la rangée du serveur en a déjà un). */
+  primaire: boolean;
+  /** `aria-disabled` (jamais `disabled` : la manette doit pouvoir l'atteindre ; un appui explique). */
+  inactif: boolean;
+}
+
+/** La ligne quand la recette sort du contrat connu (rien ne se devine). */
+export const RECETTE_HORS_CONTRAT = 'Frogtend ne sait pas encore préparer ce jeu : rejoins le serveur depuis le jeu lui-même.';
+
+/**
+ * Le bloc « 🎮 Pour jouer » d'une carte, selon la DONNÉE (recette servie, état du jeu sur ce PC) ; `null` : pas de bloc.
+ * - État ancien (`vuLe`), pas de recette de SV4 (Minecraft), état du jeu pas encore lu : pas de bloc.
+ * - Jouer seulement sur un serveur ALLUMÉ (principal) ou qui DÉMARRE (jamais principal) ; jamais sur un serveur éteint
+ *   (le bouton principal y reste « Demander / Allumer »).
+ * - Installer : principal seulement sur un serveur allumé.
+ * - `primaireAilleurs` : la rangée du serveur a déjà son bouton principal → aucun ici.
+ */
+export function blocJouer(o: {
+  s: Pick<Serveur, 'statut' | 'jouer' | 'recette_hors_contrat' | 'jeu_nom'>;
+  etat: EtatJeu | null;
+  vuLe: number | null;
+  /** Une partie est en cours (ou se lance) dans Frogtend : « ▶ En cours ». */
+  partieEnCours: boolean;
+  primaireAilleurs: boolean;
+}): { ligne: string; boutons: BoutonJeu[] } | null {
+  const { s, etat, vuLe } = o;
+  if (vuLe !== null) return null;
+  if (!s.jouer) return s.recette_hors_contrat ? { ligne: RECETTE_HORS_CONTRAT, boutons: [] } : null;
+  if (etat === null) return null;
+  const jeu = s.jouer.jeu || s.jeu_nom;
+  const allume = s.statut === 'en_ligne';
+  const jouable = allume || s.statut === 'demarre';
+  const principal = allume && !o.primaireAilleurs;
+  const bouton = (geste: GesteJeu, libelle: string, primaire = false, inactif = false): BoutonJeu => ({ geste, libelle, primaire, inactif });
+  switch (etat) {
+    case 'steam_absent':
+      return { ligne: `⚠ Il faut Steam pour jouer à ${jeu}`, boutons: [bouton('aide', '❓ Comment faire')] };
+    case 'pas_installe':
+      return { ligne: '', boutons: [bouton('installer', `⬇ Installer ${jeu}`, principal)] };
+    case 'en_telechargement':
+      return { ligne: '', boutons: [bouton('attente', `⏳ Steam installe ${jeu}…`, false, true)] };
+    case 'deja_ouvert':
+      return jouable ? { ligne: '', boutons: [bouton('en_cours', '▶ En cours', false, true)] } : null;
+    case 'pret':
+    case 'mise_a_jour': {
+      if (!jouable) return null;
+      if (o.partieEnCours) return { ligne: '', boutons: [bouton('en_cours', '▶ En cours', false, true)] };
+      return { ligne: '', boutons: [bouton('jouer', etat === 'pret' ? '▶ Jouer' : '▶ Jouer (Steam fera d’abord une mise à jour)', principal)] };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Une étape de la fenêtre « Comment rejoindre » : un texte, et une valeur montrée EN GRAND (adresse, mot de passe). */
+export interface EtapeRejoindre {
+  texte: string;
+  valeur?: string;
+}
+
+/**
+ * La fenêtre « Comment rejoindre », ouverte par « ▶ Jouer » AVANT le lancement (au canapé, le jeu cache la carte). Le
+ * mot de passe y est EN CLAIR, au bureau comme au canapé (✅ Seb 30/11) — il vient de la liste EN MÉMOIRE, jamais du
+ * disque ni d'une commande. Le texte `a_la_main` servi (borné par le cœur) est repris tel quel.
+ */
+export function fenetreRejoindre(
+  s: Pick<Serveur, 'nom' | 'statut' | 'mot_de_passe' | 'jeu_nom'>,
+  j: JeuServeur,
+  o: { canape: boolean; miseAJour: boolean },
+): { titre: string; message: string; etapes: EtapeRejoindre[]; libelleValider: string } {
+  const jeu = j.jeu || s.jeu_nom;
+  const lancer = `▶ Lancer ${jeu}`;
+  const infos: string[] = [];
+  if (s.statut === 'demarre') infos.push('Le serveur démarre : il sera prêt dans une minute environ.');
+  if (o.miseAJour) infos.push('Steam fera d’abord une mise à jour : ça peut prendre quelques minutes.');
+  const etapes: EtapeRejoindre[] = [
+    { texte: `${o.canape ? 'Appuie' : 'Clique'} sur « ${lancer} » : ${jeu} s’ouvre par Steam.` },
+    { texte: j.a_la_main?.trim() ? avecPoint(avecMajuscule(j.a_la_main)) : `Dans ${jeu}, choisis de rejoindre une partie multijoueur.` },
+    { texte: 'Tape l’adresse :', valeur: j.adresse },
+  ];
+  if (s.mot_de_passe) etapes.push({ texte: 'Puis le mot de passe :', valeur: s.mot_de_passe });
+  return { titre: `🎮 Rejoindre ${s.nom}`, message: infos.join('\n'), etapes, libelleValider: lancer };
+}
+
+/** Un texte servi avec un point final (sauf s'il finit déjà par une ponctuation). */
+function avecPoint(t: string): string {
+  return /[.!?…]$/.test(t) ? t : `${t}.`;
+}
+
+/** La fenêtre « Comment faire » quand Steam manque (rien ne se télécharge : ✅ Seb 30/11). */
+export function aideSteam(jeu: string): { titre: string; message: string } {
+  return {
+    titre: `❓ Il faut Steam pour jouer à ${jeu}`,
+    message: `Demande à un adulte d’installer Steam et de s’y connecter.\nEnsuite, reviens ici : le bouton pour installer ${jeu} apparaîtra.`,
+  };
+}
+
+/** La confirmation avant d'installer : Steam dit lui-même la taille (au canapé, comment revenir à Frogtend). */
+export function confirmationInstallation(jeu: string, canape: boolean, messageCanape: string): { titre: string; message: string; libelleValider: string } {
+  const base = `Steam va t’indiquer la taille et te demander de confirmer.`;
+  return { titre: `⬇ Installer ${jeu} ?`, message: canape ? `${base}\n${messageCanape}` : base, libelleValider: '⬇ Installer' };
+}
+
+/** Le toast d'un appui sur un bouton inactif du bloc. */
+export function messageBoutonInactif(geste: GesteJeu, jeu: string): string {
+  return geste === 'attente' ? `⏳ Steam installe ${jeu} : regarde sa fenêtre Téléchargements.` : `▶ ${jeu} ou une autre partie est déjà en cours.`;
+}
+
+/** Le libellé d'un bouton du bloc pendant un geste (fenêtre ouverte, Steam relu, lancement). */
+export const LIBELLE_UN_INSTANT = '⏳ Un instant…';
+
+/** La relecture de l'état du jeu pendant que Steam l'installe (tant que la carte est visible). */
+export const RELECTURE_ETAT_JEU_MS = 5_000;

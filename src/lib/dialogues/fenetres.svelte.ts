@@ -45,6 +45,15 @@ export type Dialogue =
     })
   | (Base & { sorte: 'informer'; fermer: () => void })
   | (Base & {
+      /** SV4 : « Comment rejoindre » un serveur — des étapes numérotées, des valeurs EN GRAND (adresse, mot de passe),
+       * « Lancer » (focalisé d'office) et « Annuler » ; au bureau, un bouton de copie qui ne ferme pas la fenêtre. */
+      sorte: 'rejoindre';
+      etapes: EtapeFenetre[];
+      libelleValider: string;
+      copier?: { libelle: string; action: () => void };
+      fermer: (r: boolean) => void;
+    })
+  | (Base & {
       sorte: 'conflit';
       /** « Sur ce PC », puis « Chez Firehouse » : des lignes déjà mises en mots (jamais un chemin). */
       colonnes: [ColonneConflit, ColonneConflit];
@@ -208,6 +217,31 @@ export function informer(titre: string, message?: string): Promise<void> {
   return ouvrir<void>((id, fermer) => ({ id, sorte: 'informer', titre, message, fermer: () => fermer() }));
 }
 
+/** Une étape d'une fenêtre « Rejoindre » : un texte, et une valeur montrée en grand (police à chasse fixe). */
+export interface EtapeFenetre {
+  texte: string;
+  valeur?: string;
+}
+
+/** SV4 : « Comment rejoindre » — des étapes, des valeurs en grand, « Lancer » (focalisé d'office) et « Annuler ».
+ * `copier` (au bureau) : un bouton qui agit SANS fermer la fenêtre. Rend vrai si la personne lance ; Échap ou B :
+ * faux. */
+export function rejoindre(
+  titre: string,
+  o: { message?: string; etapes: EtapeFenetre[]; libelleValider: string; copier?: { libelle: string; action: () => void } },
+): Promise<boolean> {
+  return ouvrir<boolean>((id, fermer) => ({
+    id,
+    sorte: 'rejoindre',
+    titre,
+    message: o.message || undefined,
+    etapes: o.etapes,
+    libelleValider: o.libelleValider,
+    copier: o.copier,
+    fermer,
+  }));
+}
+
 /** Lot S5 : une partie de ce PC différente de celle de Firehouse. Deux colonnes, trois boutons ; « Garder celle de ce
  * PC » a le focus d'office (deux appuis sur A ne remplacent jamais une partie) ; Échap ou B : « Décider plus tard ». */
 export function deciderConflit(titre: string, o: { message?: string; ici: ColonneConflit; firehouse: ColonneConflit }): Promise<ChoixConflit> {
@@ -290,7 +324,7 @@ export function annulerDessus() {
     if (d.enArret || Date.now() - d.ouverteA < GRACE_ATTENTE_MS) return true;
     d.enArret = true;
     d.surAnnuler?.();
-  } else if (d.sorte === 'confirmer') d.fermer(false);
+  } else if (d.sorte === 'confirmer' || d.sorte === 'rejoindre') d.fermer(false);
   else if (d.sorte === 'informer') d.fermer();
   else if (d.sorte === 'conflit') d.fermer('plus_tard');
   else if (d.sorte === 'cestToi') d.fermer('plus_tard');

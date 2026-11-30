@@ -13,6 +13,11 @@
   // SV3 (admin) : « 🔄 Redémarrer » puis « ⏹ Éteindre » (en dernier, rouge) dans la même rangée, seulement avec
   // `droits.piloter` sur un serveur allumé ou qui démarre. Confirmés par une fenêtre maison, puis confiés à
   // `pilotage.svelte.ts` (le geste survit à la carte) ; pendant le geste, la pastille dit « Il s'arrête… ».
+  //
+  // SV4 : un bloc « 🎮 Pour jouer » à part, sous la ligne d'état et AVANT la rangée du serveur, calculé par `blocJouer`
+  // depuis la recette servie et l'état du jeu sur ce PC (relu à chaque relevé, au retour sur la fenêtre, et toutes les
+  // 5 s pendant que Steam installe). UN SEUL bouton principal sur toute la carte. « ▶ Jouer » ouvre d'abord la fenêtre
+  // « Comment rejoindre » (adresse et mot de passe en grand), puis lance le jeu par le chemin normal d'un jeu Steam.
   import { onDestroy, tick, untrack } from 'svelte';
   import { api, estErreurCoeur } from '$lib/api';
   import { choisir, confirmer, demander, toast } from '$lib/dialogues/fenetres.svelte';
@@ -21,6 +26,12 @@
   import {
     ACTION_HORS_LIGNE,
     actionsServeur,
+    blocJouer,
+    LIBELLE_UN_INSTANT,
+    messageBoutonInactif,
+    RELECTURE_ETAT_JEU_MS,
+    type BoutonJeu,
+    type GesteJeu,
     adresseImageServeur,
     avecMajuscule,
     confirmationPilotage,
@@ -48,6 +59,8 @@
     type Serveur,
   } from './serveurs';
   import { piloter, pilotageEnCours } from './pilotage.svelte';
+  import { etatJeu, expliquerSteam, gestesJeu, installerJeu, jouerAuServeur, relireEtatJeu } from './jouer.svelte';
+  import { lancementImpossible } from '$lib/ludotheque/jeu.svelte';
 
   let {
     serveur,
@@ -84,6 +97,103 @@
   const actions = $derived(profil ? actionsServeur(serveur, vuLe, pilotage) : { actions: [], horsLigne: false });
   /** Une clé SIMPLE (texte) des boutons montrés : les effets de focus n'en dépendent que par elle. */
   const cleActions = $derived(actions.actions.map((a) => a.geste).join(','));
+
+  // --- SV4 : « 🎮 Pour jouer » ---
+  let blocJeu = $state<HTMLElement | null>(null);
+  /** L'état du jeu sur ce PC, lu pour CE profil (jamais celui lu pour un autre). */
+  const jeuEtat = $derived(etatJeu(serveur.cle, profil));
+  const bloc = $derived(
+    profil
+      ? blocJouer({ s: serveur, etat: jeuEtat, vuLe, partieEnCours: lancementImpossible(), primaireAilleurs: actions.actions.some((a) => a.primaire) })
+      : null,
+  );
+  const cleJeu = $derived(bloc ? bloc.boutons.map((b) => b.geste).join(',') : '');
+  const gesteJeuEnCours = $derived(!!gestesJeu[serveur.cle]);
+
+  // L'état du jeu relu à chaque relevé de la liste (un nouvel objet `serveur` : voulu ici), seulement avec une recette
+  // de SV4, un profil et un état du jour.
+  $effect(() => {
+    const s = serveur;
+    const p = profil;
+    if (!p || vuLe !== null || !s.jouer) return;
+    untrack(() => void relireEtatJeu(p, s.cle));
+  });
+  // Au retour sur la fenêtre de Frogtend (Steam a pu installer ou fermer le jeu entre-temps).
+  $effect(() => {
+    const p = profil;
+    const cle = serveur.cle;
+    if (!p || vuLe !== null || !serveur.jouer) return;
+    const surFocus = () => void relireEtatJeu(p, cle);
+    window.addEventListener('focus', surFocus);
+    return () => window.removeEventListener('focus', surFocus);
+  });
+  // Pendant que Steam installe : relu toutes les 5 s, tant que la carte est là et la page visible.
+  $effect(() => {
+    const p = profil;
+    const cle = serveur.cle;
+    if (!p || vuLe !== null || jeuEtat !== 'en_telechargement') return;
+    const t = setInterval(() => {
+      if (!document.hidden) void relireEtatJeu(p, cle);
+    }, RELECTURE_ETAT_JEU_MS);
+    return () => clearInterval(t);
+  });
+
+  /** Remet le focus (et la sélection manette au canapé) dans le bloc « Pour jouer » — sur le bouton du geste voulu, sinon
+   * le premier, sinon la carte — seulement s'il s'est perdu (jamais repris à un autre endroit choisi entre-temps). */
+  function rendreFocusJeu(prefere: GesteJeu | null = null) {
+    const a = document.activeElement;
+    // Au canapé, une fenêtre refermée rend le focus sans le contour de la manette : il est reposé (sinon « rien ne
+    // semble bouger »).
+    if (canape && a instanceof HTMLElement && article?.contains(a)) {
+      selectionner(a);
+      return;
+    }
+    if (a && a !== document.body && a !== document.documentElement) return;
+    const bouton =
+      (prefere && blocJeu?.querySelector<HTMLElement>(`[data-geste-jeu="${prefere}"]`)) || blocJeu?.querySelector<HTMLElement>('button') || article;
+    if (!bouton) return;
+    if (canape) selectionner(bouton);
+    else bouton.focus();
+  }
+
+  // Un bouton du bloc qui change (Installer → « Steam installe… » → Jouer) : le focus ne repart pas en haut de la page.
+  let focusDansBloc = false;
+  $effect.pre(() => {
+    void cleJeu;
+    untrack(() => {
+      const a = typeof document !== 'undefined' ? document.activeElement : null;
+      focusDansBloc = !!(a && blocJeu?.contains(a));
+    });
+  });
+  $effect(() => {
+    void cleJeu;
+    untrack(() => {
+      if (!focusDansBloc) return;
+      focusDansBloc = false;
+      rendreFocusJeu();
+    });
+  });
+
+  async function agirJeu(b: BoutonJeu) {
+    const p = profil;
+    const j = serveur.jouer;
+    if (!p || !j || vuLe !== null) return;
+    const jeu = j.jeu || serveur.jeu_nom;
+    if (b.inactif) {
+      toast(messageBoutonInactif(b.geste, jeu), 'neutre');
+      return;
+    }
+    if (gesteJeuEnCours) return;
+    if (b.geste === 'aide') await expliquerSteam(jeu);
+    else if (b.geste === 'installer') await installerJeu(p, serveur, canape);
+    else if (b.geste === 'jouer') {
+      // Un refus du cœur (serveur éteint entre-temps, jeu déjà ouvert…) : la liste est relue tout de suite.
+      if ((await jouerAuServeur(p, serveur, canape, jeuEtat === 'mise_a_jour')) === 'refus' && !detruit) void relire();
+    }
+    if (detruit) return;
+    await tick();
+    rendreFocusJeu(b.geste);
+  }
 
   /** Remet le focus (et la sélection manette au canapé) sur le premier bouton de la rangée, sinon sur la carte. */
   function rendreLeFocus(prefere: ActionServeur['geste'] | null = null) {
@@ -266,6 +376,29 @@
       <span class="tag {statut.ton}" aria-live="polite">{statut.texte}</span>
       {#if depuis}<span class="muted">{depuis}</span>{/if}
     </p>
+    {#if bloc}
+      <!-- SV4 : « 🎮 Pour jouer », à part de la rangée du serveur. Jamais `disabled` (la manette doit l'atteindre). -->
+      <section class="jouer" aria-label="Pour jouer" bind:this={blocJeu}>
+        <h3>🎮 Pour jouer</h3>
+        {#if bloc.ligne}<p>{bloc.ligne}</p>{/if}
+        {#if bloc.boutons.length}
+          <div class="actions">
+            {#each bloc.boutons as b (b.geste)}
+              <button
+                class="btn"
+                class:primary={b.primaire}
+                data-geste-jeu={b.geste}
+                aria-disabled={b.inactif || gesteJeuEnCours ? 'true' : undefined}
+                aria-busy={gesteJeuEnCours && !b.inactif ? 'true' : undefined}
+                onclick={() => agirJeu(b)}
+              >
+                {gesteJeuEnCours && !b.inactif ? LIBELLE_UN_INSTANT : b.libelle}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </section>
+    {/if}
     {#if actions.actions.length}
       <div class="actions" bind:this={rangee}>
         {#each actions.actions as a (a.geste)}
@@ -384,6 +517,21 @@
     align-items: center;
     gap: calc(8 * var(--u));
     flex-wrap: wrap;
+  }
+  .jouer {
+    display: grid;
+    gap: calc(6 * var(--u));
+    padding: calc(8 * var(--u)) 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+  .jouer h3 {
+    margin: 0;
+    font-size: calc(14 * var(--u));
+    color: var(--dim);
+  }
+  .canape .jouer h3 {
+    font-size: calc(18 * var(--u));
   }
   .actions,
   .ligne {
