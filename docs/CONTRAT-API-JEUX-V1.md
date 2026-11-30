@@ -827,7 +827,12 @@ recopiés dans `src-tauri/src/serveurs_pilotage_exemple_reel.json`)** — pilota
   « Éteint depuis 9 h » juste après un arrêt). **Correction annoncée en 4.20.2** (forme inchangée) : `arrete` → heure de
   l'ARRÊT (State.FinishedAt) ; conteneur jamais arrêté ou `injoignable` → null ; `en_ligne` / `demarre` → heure du
   démarrage. Toujours UTC avec « Z », ou null ; l'exemple sans « Z » du 26/11 venait du cockpit interne, pas de
-  /api/jeux/v1. Rien à changer côté Frogtend. Extrait brut d'un palworld arrêté : à recevoir au prochain arrêt de Seb.
+  /api/jeux/v1. Rien à changer côté Frogtend. **Relevé du 30/11** (arrêt de Seb par Frogtend à 14:06:47Z, Docker
+  FinishedAt 14:06:47Z, ExitCode 143 = SIGTERM normal) : entrée palworld CALCULÉE par le code 4.20.2 (pas encore servie
+  par la vraie route, qui disait encore 14:03:21Z) : `"statut":"arrete","depuis":"2026-11-30T14:06:47Z","version":"",
+  "motd":"","joueurs":{"nombre":null,"max":null,"noms":null},"demande":null,"derniere_demande":null`, caractéristiques
+  servies même arrêté (Places, Combats entre joueurs, Perdu à la mort, Expérience, Capture, Raids, Accès, Mods ; la
+  réponse au besoin 64 disait `{}` pour un arrêté). À revérifier sur la vraie route après la mise en service de 4.20.2.
 - **Proxy public (29/11, vérifié par Firehouse dans la config NPM)** : `/api/jeux/v1/` a proxy_read_timeout et
   proxy_send_timeout de 3600 s (toutes les routes v1) ; uvicorn sans plafond. Pire cas d'un `redemarrer` : 120 s
   (sauvegarde) + 180 s (arrêt) + 90 s (démarrage) = 390 s → délai client du pilotage 420 s.
