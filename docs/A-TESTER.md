@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🕹 Serveurs de jeux : éteindre, redémarrer (0.235.0, lot Serveurs SV3)
-- [ ] 1. En admin, serveur allumé (personne dessus) : « 🔄 Redémarrer » et « ⏹ Éteindre » sous l'état. « ⏹ Éteindre » :
+- [x] 1. En admin, serveur allumé (personne dessus) : « 🔄 Redémarrer » et « ⏹ Éteindre » sous l'état. « ⏹ Éteindre » :
       une fenêtre dit « Personne n'est connecté… » et « Annuler » est choisi d'office. Confirmer : la carte dit
       « ⏹ Il s'arrête… », puis « ✅ Serveur éteint. » et « Éteint » (moins d'une minute).
 - [ ] 2. « ▶ Allumer le serveur » pour le rallumer, puis « 🔄 Redémarrer » : « 🔄 Il redémarre… », puis « Il démarre… »
