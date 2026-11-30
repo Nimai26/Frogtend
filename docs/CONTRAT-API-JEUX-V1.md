@@ -764,7 +764,7 @@ recette ; Firehouse 3.356.0 en tests) :
 fictifs ; recopiés dans `src-tauri/src/serveurs_demandes_exemple_reel.json`)** :
 - **Liste avec une demande en attente** : admin et avancé voient `demande {id, cree_le "…+01:00", mienne, demandeur}` ;
   l'AUTEUR mineur voit `{id, cree_le, mienne: true}` SANS `demandeur` ; un autre mineur `{…, mienne: false}` sans
-  `demandeur`. `demander` vrai seulement si `statut == "arrete"`. Serveur ARRÊTÉ : `depuis` null, joueurs.nombre et
+  `demandeur`. `demander` vrai seulement si `statut == "arrete"`. Serveur ARRÊTÉ : `depuis` (voir besoin 66 ci-dessous), joueurs.nombre et
   max null, `caracteristiques` {}, `version` et `motd` "". Chez un non-admin la clé `noms` est ABSENTE.
 - **demander** : 1re fois `{ok, demarre: false, demande: 1, motif: "demande envoyée"}` ; déjà la sienne `{…, deja:
   true, demande: 1, motif: "une demande est déjà en attente"}` ; déjà celle d'un autre `{…, deja: true, demande: 1,
@@ -822,6 +822,12 @@ recopiés dans `src-tauri/src/serveurs_pilotage_exemple_reel.json`)** — pilota
   (aucune demande ce soir-là) : `[{"cle":"minecraft-hikari","statut":"en_ligne","demande":null,"derniere_demande":null},
   {"cle":"palworld","statut":"en_ligne","demande":null,"derniere_demande":null}]`. Rien à changer côté Frogtend : la
   liste est relue après chaque geste, et la forme servie est celle du besoin 64 déjà recopiée.
+- **`depuis` d'un serveur ARRÊTÉ (besoin 66, réponse de Firehouse du 30/11)** : la réponse au besoin 64 (« arrêté :
+  `depuis` null ») était FAUSSE. Jusqu'en 4.20.1, `arrete` sert le StartedAt Docker du DERNIER DÉMARRAGE (d'où
+  « Éteint depuis 9 h » juste après un arrêt). **Correction annoncée en 4.20.2** (forme inchangée) : `arrete` → heure de
+  l'ARRÊT (State.FinishedAt) ; conteneur jamais arrêté ou `injoignable` → null ; `en_ligne` / `demarre` → heure du
+  démarrage. Toujours UTC avec « Z », ou null ; l'exemple sans « Z » du 26/11 venait du cockpit interne, pas de
+  /api/jeux/v1. Rien à changer côté Frogtend. Extrait brut d'un palworld arrêté : à recevoir au prochain arrêt de Seb.
 - **Proxy public (29/11, vérifié par Firehouse dans la config NPM)** : `/api/jeux/v1/` a proxy_read_timeout et
   proxy_send_timeout de 3600 s (toutes les routes v1) ; uvicorn sans plafond. Pire cas d'un `redemarrer` : 120 s
   (sauvegarde) + 180 s (arrêt) + 90 s (démarrage) = 390 s → délai client du pilotage 420 s.
