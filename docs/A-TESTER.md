@@ -10,7 +10,7 @@
 - [x] 1. En admin, serveur allumé (personne dessus) : « 🔄 Redémarrer » et « ⏹ Éteindre » sous l'état. « ⏹ Éteindre » :
       une fenêtre dit « Personne n'est connecté… » et « Annuler » est choisi d'office. Confirmer : la carte dit
       « ⏹ Il s'arrête… », puis « ✅ Serveur éteint. » et « Éteint » (moins d'une minute).
-- [ ] 2. « ▶ Allumer le serveur » pour le rallumer, puis « 🔄 Redémarrer » : « 🔄 Il redémarre… », puis « Il démarre… »
+- [x] 2. « ▶ Allumer le serveur » pour le rallumer, puis « 🔄 Redémarrer » : « 🔄 Il redémarre… », puis « Il démarre… »
       et « Allumé ».
 - [ ] 3. Pendant un arrêt, aller dans un autre onglet puis revenir : la carte dit toujours « Il s'arrête… », et le
       message de fin s'affiche quand même.
