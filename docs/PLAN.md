@@ -1144,6 +1144,9 @@ en_ligne|demarre avant envoi (arrêter un serveur arrêté répond 200) ; verrou
 l'interface (état de module qui survit à la vue, montré à tous les profils) ; confirmation `danger` (Annuler d'office) ;
 « non envoyé » (connexion impossible) distinct de « résultat inconnu » ; journal sans detail (texte ssh). Relu par les
 experts contrat et interface (0 bloquant ; importants corrigés : refus muet d'un 2e profil, aria-live trop large).
+**✅ SV3 accepté par Seb le 30/11** (étapes 1 à 3 au bureau : éteindre, rallumer puis redémarrer, arrêt suivi en
+changeant d'onglet ; étape 4 au canapé plus tard). Trouvé pendant l'essai : « Éteint depuis 9 h » juste après un arrêt
+= défaut de Firehouse (besoin 66, correction annoncée en 4.20.2), rien à changer côté Frogtend. Suite : SV4 Palworld.
 **⚠ Test rouge pendant la livraison 0.235.0 (29/11), à traiter avec l'expert lancement** :
 `lancement::tests::quitter_termine_un_emulateur_reste_en_vie_sans_fenetre` a rendu 0 au lieu de 1 dans la suite
 complète (vert 3 fois sur 3 seul, puis relivré). Sans rapport avec SV3 (lancement.rs non touché depuis 0.228.0).
