@@ -1147,6 +1147,24 @@ experts contrat et interface (0 bloquant ; importants corrigés : refus muet d'u
 **✅ SV3 accepté par Seb le 30/11** (étapes 1 à 3 au bureau : éteindre, rallumer puis redémarrer, arrêt suivi en
 changeant d'onglet ; étape 4 au canapé plus tard). Trouvé pendant l'essai : « Éteint depuis 9 h » juste après un arrêt
 = défaut de Firehouse (besoin 66, correction annoncée en 4.20.2), rien à changer côté Frogtend. Suite : SV4 Palworld.
+**SV4 — avis des experts (30/11, avant de coder)** : recette `/serveurs/{cle}/client` déjà relevée BRUTE
+(serveurs_exemple_reel.json, clés palworld et minecraft-hikari ; `steam_appid` et `boutiques.steam` sont des CHAÎNES) ;
+lecture à écrire (`Source::recette_serveur`, URL construite depuis `cle_sure` et comparée à celle servie, tout ou rien :
+action ou boutique inconnue = recette refusée ; `{adresse}` = adresses.exterieur ; cache PAR PROFIL sans mot de passe ;
+relue quand `recette.revision` change). Lancer par le chemin NORMAL d'un jeu Steam (`relire_pc(["steam"])` puis
+`jeu_jouer(id_boutique("steam", appid))`) : suivi, session Firehouse sans media_id, menu en jeu, temps de jeu ; jamais un
+simple `steamOuvrir`. Nouvel état Steam d'une app (`etat_app_steam` : steam absent, pas installé, téléchargement, mise à
+jour, prêt, déjà ouvert). Pas de connexion directe connue pour Palworld (`a_la_main`) : lancer puis guider. Interface :
+bloc « 🎮 Pour jouer » à part (un seul bouton principal sur la carte), fenêtre « Comment rejoindre » AVANT le lancement
+(au canapé, le jeu cache la carte), jamais `disabled`, Jouer seulement si le serveur est `en_ligne`, appid jamais en dur
+(lu dans la recette). Pas de « figer » conseillé pour une partie en ligne (non vérifié). Risque : délai de 180 s avant
+que le jeu apparaisse (premier lancement Steam). Idée à part (IDEES) : Frogtend tape l'adresse dans le jeu.
+**Test rouge `quitter_termine…` — avis de l'expert lancement (30/11)** : l'hypothèse ci-dessus est cohérente avec le
+code mais non prouvée ; 2e cause possible : sysinfo 0.32.1 tue par `taskkill.exe` et lit son code de sortie (échec sous
+charge → 0). Défaut réel possible dans l'application, du côté SÛR (« Quitter » laisserait l'émulateur caché en vie, puis
+« déjà ouvert »). Corrections proposées : heure 0 = inconnue dans `descendants` ; `noter_depart` relit avant le repli ;
+relevé vide confirmé avant de rendre 0 ; `terminer` vérifié par un nouveau relevé ; message d'échec du test enrichi
+(temps écoulé : < 1,5 s = relevé vide, ≥ 1,5 s = taskkill). À faire dans un lot lancement, pas dans SV4.
 **⚠ Test rouge pendant la livraison 0.235.0 (29/11), à traiter avec l'expert lancement** :
 `lancement::tests::quitter_termine_un_emulateur_reste_en_vie_sans_fenetre` a rendu 0 au lieu de 1 dans la suite
 complète (vert 3 fois sur 3 seul, puis relivré). Sans rapport avec SV3 (lancement.rs non touché depuis 0.228.0).
