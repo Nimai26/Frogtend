@@ -1159,6 +1159,9 @@ bloc « 🎮 Pour jouer » à part (un seul bouton principal sur la carte), fen�
 (au canapé, le jeu cache la carte), jamais `disabled`, Jouer seulement si le serveur est `en_ligne`, appid jamais en dur
 (lu dans la recette). Pas de « figer » conseillé pour une partie en ligne (non vérifié). Risque : délai de 180 s avant
 que le jeu apparaisse (premier lancement Steam). Idée à part (IDEES) : Frogtend tape l'adresse dans le jeu.
+**✅ Seb (30/11) — SV4** : (1) la fenêtre « Comment rejoindre » (ouverte par « ▶ Jouer ») montre le mot de passe EN
+CLAIR, au bureau comme au canapé ; sur la carte il reste masqué par défaut. (2) Steam absent : la carte EXPLIQUE
+seulement (« Il faut Steam pour jouer à Palworld »), rien ne se télécharge ; installer Steam par Frogtend → IDEES.
 **Test rouge `quitter_termine…` — avis de l'expert lancement (30/11)** : l'hypothèse ci-dessus est cohérente avec le
 code mais non prouvée ; 2e cause possible : sysinfo 0.32.1 tue par `taskkill.exe` et lit son code de sortie (échec sous
 charge → 0). Défaut réel possible dans l'application, du côté SÛR (« Quitter » laisserait l'émulateur caché en vie, puis

@@ -245,3 +245,10 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **Transmedia (contrat 1.58, en service le 26/11)** : afficher sous la fiche d'un jeu « 🔗 Œuvres liées » et « 🌌 Univers » (repliable) ; un jeu lié ouvre sa fiche Frogtend, le reste ouvre la Médiathèque de Firehouse dans le navigateur. Après MK8, C4c-2 et serveurs (ordre de Seb) ; à confirmer avec Seb.
 - **Collection (contrat 1.59, en service le 26/11)** : sous la fiche d'un jeu, « 🧸 Dans ta collection : … · chez <proprietaire> : … » (objets du jeu, puis ceux de l'univers avec les personnages) ; un clic ouvre l'objet dans la Collection de Firehouse (navigateur). À faire avec la 1.58, même ordre ; à confirmer avec Seb.
 - **Icône près de l'horloge (Seb, 27/11 : « pourquoi pas plus tard »)** : Frogtend réduit dans la zone de notification (suivi des téléchargements et des envois en arrière-plan, Quitter clair). À ne pas confondre avec le défaut du processus resté vivant après fermeture (26/11).
+
+- **Installer Steam par Frogtend** (30/11, SV4) : quand Steam manque et qu'un serveur en a besoin (Palworld), le
+  télécharger depuis le site officiel de Valve après un accord avec la taille annoncée (l'installeur demande les droits
+  administrateur : à annoncer). Pour l'instant, la carte explique seulement (choix de Seb).
+- **Frogtend tape l'adresse du serveur dans le jeu** (30/11, avis de l'expert lancement) : au canapé, la saisie de
+  l'adresse et du mot de passe dans Palworld à la manette est le point faible. Piste : clavier à l'écran de Steam
+  (Big Picture, non vérifié) ou saisie simulée par Frogtend. À étudier, pas dans SV4.
