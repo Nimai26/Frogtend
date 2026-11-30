@@ -10,6 +10,8 @@
 Toujours avec toi devant l'écran : Frogtend ouvre Steam et le jeu.
 - [x] 1. Serveur Palworld allumé : la carte a un bloc « 🎮 Pour jouer » avec « ▶ Jouer » (ou « ⬇ Installer Palworld »
       si le jeu n'est pas installé sur ce PC). Un seul bouton principal sur la carte.
+- [x] 1 bis. « ⬇ Installer Palworld » → confirmation → Steam installe ; la carte dit « ⏳ Steam installe Palworld… »
+      puis passe seule à « ▶ Jouer » (validé par Seb le 30/11 sur Venkman).
 - [ ] 2. « ▶ Jouer » : une fenêtre « Comment rejoindre » montre les étapes, l'adresse et le mot de passe EN CLAIR, en
       grand, avec « ▶ Lancer » choisi d'office et « 📋 Copier l'adresse ». « Annuler » ne lance rien.
 - [ ] 3. « ▶ Lancer » : Palworld s'ouvre par Steam (moins de 3 minutes) ; la carte dit « ▶ En cours ». Dans le jeu :
