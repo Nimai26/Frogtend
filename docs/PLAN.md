@@ -1179,6 +1179,16 @@ au 1er lancement Steam a installé VC++ (VC_redist.x86, ~5 min) : `lancer_par_la
 Palworld s'est ouvert ensuite SANS suivi (pas de session Firehouse, pas de temps de jeu) et le message de Frogtend a
 disparu. Processus du jeu relevés : Palworld.exe et Palworld-Win64-Shipping.exe. → correction dans la version suivante :
 attendre tant que Steam prépare le jeu.
+**Attente des boutiques — avis de l'expert lancement (30/11)** : VC_redist est lancé par Steam depuis
+`steamapps\common\Steamworks Shared\_CommonRedist`, HORS du dossier du jeu (invisible pour `processus_du_dossier`) ;
+l'abandon rendait `Refus` (toast de 6 s, rien au journal). Plan : P1 erreur `Prevenir` + journal, décision pure
+`decider_attente`, signal `est_preparation` (chemin _CommonRedist ou nom connu, lancé après le clic ; StateFlags pour
+Steam), un seul relevé par tour ; P2 événement `attente-boutique` + fenêtre `attente` « Steam prépare le jeu… » avec
+« Arrêter d'attendre », programmes de préparation exclus de `racine_du_dossier` ; P3 rattrapage à la demande, sonde au
+journal. Registre `Running`/`Updating` et fenêtre de Steam : non documentés, jamais décisifs.
+**✅ Seb (30/11) — attente des boutiques** : (1) plafond absolu 20 min (sans aucun signal : abandon à 3 min, chaque
+signal repousse de 3 min) ; (2) RATTRAPAGE : « ▶ Jouer » sur un jeu de boutique déjà ouvert et non suivi le reprend
+(session Firehouse, menu en jeu, temps de jeu à partir de là) au lieu de « Ce jeu tourne déjà ».
 **À faire juste après 0.236.0** : lire `recette.revision_textes` (Firehouse 4.22.1, besoin 67) et relire /client quand
 `revision` OU `revision_textes` change (null = recette illisible).
 **Test rouge `quitter_termine…` — avis de l'expert lancement (30/11)** : l'hypothèse ci-dessus est cohérente avec le
