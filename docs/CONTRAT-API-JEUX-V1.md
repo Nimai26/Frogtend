@@ -833,6 +833,9 @@ recopiés dans `src-tauri/src/serveurs_pilotage_exemple_reel.json`)** — pilota
   "motd":"","joueurs":{"nombre":null,"max":null,"noms":null},"demande":null,"derniere_demande":null`, caractéristiques
   servies même arrêté (Places, Combats entre joueurs, Perdu à la mort, Expérience, Capture, Raids, Accès, Mods ; la
   réponse au besoin 64 disait `{}` pour un arrêté). À revérifier sur la vraie route après la mise en service de 4.20.2.
+  **✅ 4.20.2 EN SERVICE le 30/11 à 15:10 (commit 8d6c432b)** : règle figée — `arrete` → heure de l'ARRÊT ;
+  `en_ligne` / `demarre` → heure du démarrage ; null si inconnue ; toujours UTC avec « Z ». Les « demander » sont
+  journalisés chez Firehouse. À confirmer par une lecture de Frogtend (carte « Éteint depuis … » juste).
 - **Proxy public (29/11, vérifié par Firehouse dans la config NPM)** : `/api/jeux/v1/` a proxy_read_timeout et
   proxy_send_timeout de 3600 s (toutes les routes v1) ; uvicorn sans plafond. Pire cas d'un `redemarrer` : 120 s
   (sauvegarde) + 180 s (arrêt) + 90 s (démarrage) = 390 s → délai client du pilotage 420 s.
