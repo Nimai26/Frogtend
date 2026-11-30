@@ -116,7 +116,7 @@
       <h2 id="dlg-titre-{d.id}">{d.titre}</h2>
       {#if d.sorte === 'attente'}
         <!-- Lot C4c-3 : la phrase (celle de l'arrêt après « Annuler ») et une barre « en cours », sans valeur. -->
-        <p class="message" id="dlg-message-{d.id}" aria-live="polite">{d.enArret ? MESSAGE_ARRET_ATTENTE : (d.message ?? '')}</p>
+        <p class="message" id="dlg-message-{d.id}" aria-live="polite">{d.enArret ? (d.messageArret ?? MESSAGE_ARRET_ATTENTE) : (d.message ?? '')}</p>
         <div class="bar indeterminee" role="progressbar" aria-label={d.titre} aria-valuemin="0" aria-valuemax="100"><span></span></div>
       {:else if d.message}<p class="message">{d.message}</p>{/if}
 
@@ -225,7 +225,7 @@
           <button class="btn" onclick={() => d.fermer('plus_tard')}>Décider plus tard</button>
         {:else if d.sorte === 'attente'}
           <!-- Lot C4c-3 : le seul bouton, focalisé d'office ; pendant l'arrêt, il garde le focus mais ne fait plus rien. -->
-          <button class="btn" data-premier aria-disabled={d.enArret ? 'true' : undefined} onclick={annulerDessus}>{d.enArret ? 'Arrêt…' : 'Annuler'}</button>
+          <button class="btn" data-premier aria-disabled={d.enArret ? 'true' : undefined} onclick={annulerDessus}>{d.enArret ? 'Arrêt…' : (d.libelleAnnuler ?? 'Annuler')}</button>
         {:else if d.sorte === 'rejoindre'}
           <!-- SV4 : « Lancer » a le focus d'office ; « Copier » (bureau) agit sans fermer. -->
           {#if d.copier}<button class="btn" onclick={() => d.copier?.action()}>{d.copier.libelle}</button>{/if}

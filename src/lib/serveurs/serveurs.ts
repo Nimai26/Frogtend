@@ -35,6 +35,8 @@ export interface Serveur {
   droits: { voir: boolean; demander: boolean; valider: boolean; piloter: boolean };
   /** SV4 : la révision de la recette du client (lue par le cœur seulement). */
   recette?: string | null;
+  /** Besoin 67 : la révision des textes de la recette (lue par le cœur seulement ; absente d'une liste plus ancienne). */
+  recette_textes?: string | null;
   /** SV4 : de quoi jouer au jeu de ce serveur (recette de forme Palworld), sinon `null`. */
   jouer?: JeuServeur | null;
   /** SV4 : la recette servie sort du contrat connu : refusée en entier (une ligne neutre, aucun bouton). */
@@ -397,8 +399,9 @@ export function echapQuitteLesServeurs(touche: string, vueServeurs: boolean, fen
 export type EtatJeu = 'steam_absent' | 'pas_installe' | 'en_telechargement' | 'mise_a_jour' | 'pret' | 'deja_ouvert';
 
 /** Un bouton du bloc « Pour jouer ». `aide` : « Comment faire » sans Steam ; `attente` : Steam installe ; `en_cours` :
- * le jeu (ou une autre partie) est déjà ouvert. */
-export type GesteJeu = 'installer' | 'jouer' | 'aide' | 'attente' | 'en_cours';
+ * le jeu (ou une autre partie) est déjà ouvert et suivi par Frogtend ; `reprendre` : le jeu est ouvert mais Frogtend ne
+ * le suit pas (attente des boutiques, 30/11) — il est rattrapé. */
+export type GesteJeu = 'installer' | 'jouer' | 'aide' | 'attente' | 'en_cours' | 'reprendre';
 
 export interface BoutonJeu {
   geste: GesteJeu;
@@ -445,7 +448,11 @@ export function blocJouer(o: {
     case 'en_telechargement':
       return { ligne: '', boutons: [bouton('attente', `⏳ Steam installe ${jeu}…`, false, true)] };
     case 'deja_ouvert':
-      return jouable ? { ligne: '', boutons: [bouton('en_cours', '▶ En cours', false, true)] } : null;
+      // Ouvert mais pas suivi par Frogtend (lancé ailleurs, ou Frogtend a cessé d'attendre) : repris, sans « Comment
+      // rejoindre » ; « ▶ En cours » seulement quand Frogtend suit vraiment une partie.
+      if (!jouable) return null;
+      if (o.partieEnCours) return { ligne: '', boutons: [bouton('en_cours', '▶ En cours', false, true)] };
+      return { ligne: '', boutons: [bouton('reprendre', '▶ Reprendre la partie', principal)] };
     case 'pret':
     case 'mise_a_jour': {
       if (!jouable) return null;

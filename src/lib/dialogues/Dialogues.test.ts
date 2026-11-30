@@ -384,6 +384,22 @@ describe('Attente (lot C4c-3)', () => {
     expect(fenetreOuverte()).toBe(true);
   });
 
+  it('attente des boutiques : un libellé et une phrase d’arrêt propres (« Arrêter d’attendre »), à la manette aussi', async () => {
+    const { appliquer } = await import('$lib/taodbox/manette.svelte');
+    render(Dialogues);
+    const surAnnuler = vi.fn();
+    attente('⏳ Steam prépare « Palworld »… 12 s', { message: 'Frogtend attend.', surAnnuler, libelleAnnuler: 'Arrêter d’attendre', messageArret: 'Frogtend arrête d’attendre…' });
+    await tick();
+    expect(document.activeElement?.textContent?.trim()).toBe('Arrêter d’attendre');
+    maintenant += GRACE_ATTENTE_MS;
+    appliquer('valider');
+    await tick();
+    expect(surAnnuler).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Frogtend arrête d’attendre…')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Arrêt…' }).getAttribute('aria-disabled')).toBe('true');
+    pile.dialogues = [];
+  });
+
   it('« Annuler » est ignoré pendant 0,5 s après l’ouverture', async () => {
     const { surAnnuler } = await ouvrir();
     maintenant += GRACE_ATTENTE_MS - 1;

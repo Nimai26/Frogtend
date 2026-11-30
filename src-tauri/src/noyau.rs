@@ -193,6 +193,12 @@ pub struct Noyau {
     pub(crate) emulateurs_seuls: std::sync::Mutex<Vec<(String, String)>>,
     /// Les lancements de partie en préparation (`jeu_jouer`, jusqu'à son retour) : aucun émulateur ne s'ouvre seul.
     pub(crate) lancements: std::sync::atomic::AtomicUsize,
+    /// Attente des boutiques (30/11) : les jeux de boutique dont Frogtend attend l'ouverture, avec leur drapeau
+    /// « Arrêter d'attendre » (`jeu_arreter_attente`), lu à chaque tour de l'attente.
+    pub(crate) attentes_boutique: std::sync::Mutex<std::collections::HashMap<i64, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    /// Attente des boutiques (m2) : les jeux de boutique adoptés (lancés ou rattrapés), jusqu'à ce qu'ils ne soient plus
+    /// occupés (`liberer` à zéro). Verrou pris APRÈS celui d'`occupes`.
+    pub(crate) parties_boutique: std::sync::Mutex<std::collections::HashSet<i64>>,
     /// Les désinstalleurs d'un jeu retiré qui restait installé ailleurs, proposés à la personne (dossier normalisé →
     /// quand) : lançables UNE fois, peu après, par `desinstaller_reste` (durcissement : jamais un chemin libre).
     pub(crate) desinstalleurs: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
@@ -243,6 +249,8 @@ impl Noyau {
             occupes: std::sync::Mutex::new(Default::default()),
             emulateurs_seuls: std::sync::Mutex::new(Vec::new()),
             lancements: std::sync::atomic::AtomicUsize::new(0),
+            attentes_boutique: std::sync::Mutex::new(Default::default()),
+            parties_boutique: std::sync::Mutex::new(Default::default()),
             desinstalleurs: std::sync::Mutex::new(Default::default()),
             choix: std::sync::Mutex::new(Default::default()),
             abris: std::sync::Mutex::new(None),
@@ -646,6 +654,8 @@ impl Noyau {
             *n -= 1;
             if *n == 0 {
                 o.remove(&id);
+                // Plus occupé : sa partie de boutique n'est plus suivie (verrou pris après `occupes`, comme partout).
+                self.parties_boutique.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             }
         }
     }

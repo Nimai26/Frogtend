@@ -59,7 +59,7 @@
     type Serveur,
   } from './serveurs';
   import { piloter, pilotageEnCours } from './pilotage.svelte';
-  import { etatJeu, expliquerSteam, gestesJeu, installerJeu, jouerAuServeur, relireEtatJeu } from './jouer.svelte';
+  import { etatJeu, expliquerSteam, gestesJeu, installerJeu, jouerAuServeur, relireEtatJeu, reprendreAuServeur } from './jouer.svelte';
   import { lancementImpossible } from '$lib/ludotheque/jeu.svelte';
 
   let {
@@ -189,6 +189,9 @@
     else if (b.geste === 'jouer') {
       // Un refus du cœur (serveur éteint entre-temps, jeu déjà ouvert…) : la liste est relue tout de suite.
       if ((await jouerAuServeur(p, serveur, canape, jeuEtat === 'mise_a_jour')) === 'refus' && !detruit) void relire();
+    } else if (b.geste === 'reprendre') {
+      // Le jeu est ouvert mais pas suivi : repris par le cœur, sans « Comment rejoindre ».
+      if ((await reprendreAuServeur(p, serveur)) === 'refus' && !detruit) void relire();
     }
     if (detruit) return;
     await tick();

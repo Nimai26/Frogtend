@@ -6,6 +6,17 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⏳ Attente des boutiques et reprise d'une partie (0.237.0)
+Steam a déjà installé les composants de Palworld sur Venkman : l'attente longue ne se reproduira pas avec lui (elle a
+été essayée en simulation). Ce qui reste à voir chez toi :
+- [ ] 1. Carte Palworld (serveur allumé) ▸ « ▶ Jouer » ▸ « ▶ Lancer Palworld » : Palworld s'ouvre en quelques secondes,
+      la carte dit « ▶ En cours ». Rejoins le serveur, puis quitte le jeu : la carte revient à « ▶ Jouer ». (Je regarde
+      ensuite le journal : partie suivie, début et fin annoncés à Firehouse.)
+- [ ] 2. Reprise : ouvre Palworld DEPUIS STEAM (pas depuis Frogtend). La carte du serveur propose « ▶ Reprendre la
+      partie » ; un clic : la carte passe à « ▶ En cours ». Quitte le jeu : elle revient à « ▶ Jouer ».
+- [ ] 3. (plus tard, avec un jeu qui installe des composants au premier lancement) la fenêtre « ⏳ Steam prépare… »
+      apparaît, le temps avance, et le jeu est suivi quand il s'ouvre.
+
 ## 🎮 Serveurs de jeux : installer et jouer à Palworld (0.236.0, lot Serveurs SV4)
 Toujours avec toi devant l'écran : Frogtend ouvre Steam et le jeu.
 - [x] 1. Serveur Palworld allumé : la carte a un bloc « 🎮 Pour jouer » avec « ▶ Jouer » (ou « ⬇ Installer Palworld »

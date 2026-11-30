@@ -31,7 +31,7 @@ const {
   partie: { enJeu: null as number | null, lancement: null as number | null },
   etatJeuSv: vi.fn<(profil: string, cle: string) => Promise<string>>(),
   installerSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
-  preparerSv: vi.fn<(profil: string, cle: string) => Promise<number>>(),
+  preparerSv: vi.fn<(profil: string, cle: string, reprise?: boolean) => Promise<number>>(),
   informerFenetre: vi.fn<(titre: string, message?: string) => Promise<void>>(),
   rejoindreFenetre: vi.fn<(titre: string, o: { message?: string; etapes: { texte: string; valeur?: string }[]; libelleValider: string; copier?: { libelle: string; action: () => void } }) => Promise<boolean>>(),
   jouerJeu: vi.fn<(id: number) => Promise<void>>(),
@@ -52,7 +52,7 @@ vi.mock('$lib/api', () => ({
     serveurPiloter: (p: string, c: string, g: string) => piloterSv(p, c, g),
     serveurEtatJeu: (p: string, c: string) => etatJeuSv(p, c),
     serveurInstallerJeu: (p: string, c: string) => installerSv(p, c),
-    serveurPreparerPartie: (p: string, c: string) => preparerSv(p, c),
+    serveurPreparerPartie: (p: string, c: string, r?: boolean) => (r === undefined ? preparerSv(p, c) : preparerSv(p, c, r)),
   },
   estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
 }));
@@ -1171,6 +1171,21 @@ describe('SV4 : 🎮 Pour jouer', () => {
     expect(principaux()).toEqual([]);
   });
 
+  it('Steam dit le jeu ouvert mais Frogtend ne le suit pas : « ▶ Reprendre la partie », actif, sans « Comment rejoindre »', async () => {
+    lister.mockResolvedValue(ok([ALLUME]));
+    etatJeuSv.mockResolvedValue('deja_ouvert');
+    preparerSv.mockResolvedValue(-42);
+    render(ListeServeurs);
+    await attendre();
+    const b = bouton('▶ Reprendre la partie')!;
+    expect(b.getAttribute('aria-disabled')).toBeNull();
+    await fireEvent.click(b);
+    await attendre();
+    expect(rejoindreFenetre).not.toHaveBeenCalled();
+    expect(preparerSv).toHaveBeenCalledWith('p1', 'palworld', true);
+    expect(jouerJeu).toHaveBeenCalledWith(-42);
+  });
+
   it('une partie en cours : « ▶ En cours », un appui l’explique et ne lance rien', async () => {
     partie.enJeu = 7;
     lister.mockResolvedValue(ok([ALLUME]));
@@ -1182,6 +1197,8 @@ describe('SV4 : 🎮 Pour jouer', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await attendre();
     etatJeuSv.mockResolvedValue('deja_ouvert');
+    // Frogtend suit vraiment une partie : « ▶ En cours » (plus « Reprendre »).
+    partie.enJeu = 7;
     window.dispatchEvent(new Event('focus'));
     await attendre();
     const b = bouton('▶ En cours')!;

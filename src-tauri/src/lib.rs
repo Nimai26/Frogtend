@@ -596,6 +596,7 @@ pub fn run() {
             commandes::lancement_candidats,
             commandes::lanceur_choisir,
             commandes::jeu_jouer,
+            commandes::jeu_arreter_attente,
             commandes::emulateur_ouvrir_seul,
             commandes::emulateur_seul_etat,
             commandes::parties_abri,

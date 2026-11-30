@@ -930,6 +930,28 @@ pub fn etat_app_steam(dossier_steam: Option<&Path>, appid: &str, ouvert: &dyn Fn
     }
 }
 
+/// Attente des boutiques (30/11) : la SONDE du journal — les `StateFlags` de tous les manifestes `appid` (une valeur
+/// par bibliothèque, triées), mêmes gardes que `etat_app_steam` (1 Mo au plus, `installdir` sûr). Jamais décisif :
+/// seulement noté au journal quand il change.
+pub fn drapeaux_app_steam(dossier_steam: &Path, appid: &str) -> Vec<u64> {
+    if appid.is_empty() || appid.len() > 12 || !appid.bytes().all(|b| b.is_ascii_digit()) {
+        return vec![];
+    }
+    let mut l: Vec<u64> = bibliotheques_steam(dossier_steam)
+        .into_iter()
+        .filter_map(|b| {
+            let f = b.join("steamapps").join(format!("appmanifest_{appid}.acf"));
+            if !std::fs::metadata(&f).is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024) {
+                return None;
+            }
+            let m = std::fs::read(&f).ok().and_then(|o| lire_manifeste_steam(&String::from_utf8_lossy(&o)))?;
+            (m.appid == appid && crate::jeux_pc::nom_de_fichier_sur(&m.installdir).is_ok()).then_some(m.etat)
+        })
+        .collect();
+    l.sort_unstable();
+    l
+}
+
 
 /// Le dossier de Steam sur ce PC (registre `HKCU\Software\Valve\Steam`, valeur `SteamPath`, LU par l'API de Windows :
 /// un chemin accentué reste juste). Jamais un dossier supposé (lot A, 18/11 : rien ne se suppose sur le PC) : sans
@@ -2037,6 +2059,30 @@ mod tests {
         // La forme vue par l'interface.
         assert_eq!(serde_json::to_value(EtatAppSteam::EnTelechargement).unwrap(), "en_telechargement");
         assert_eq!(serde_json::to_value(EtatAppSteam::MiseAJour).unwrap(), "mise_a_jour");
+    }
+
+    /// Attente des boutiques (30/11) : la sonde du journal lit les `StateFlags` de chaque bibliothèque, triés.
+    #[test]
+    fn la_sonde_lit_les_drapeaux_steam_de_chaque_bibliotheque() {
+        let d = tempfile::tempdir().unwrap();
+        let steam = d.path().join("Steam");
+        let autre = d.path().join("SteamLibrary");
+        std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+        std::fs::create_dir_all(autre.join("steamapps")).unwrap();
+        std::fs::write(
+            steam.join("steamapps/libraryfolders.vdf"),
+            format!("\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n", autre.display().to_string().replace('\\', "\\\\")),
+        )
+        .unwrap();
+        let manifeste = |appid: &str, dir: &str, etat: u64| format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{appid}\"\n\t\"StateFlags\"\t\t\"{etat}\"\n\t\"installdir\"\t\t\"{dir}\"\n}}\n");
+        assert!(drapeaux_app_steam(&steam, "1623730").is_empty());
+        std::fs::write(autre.join("steamapps/appmanifest_1623730.acf"), manifeste("1623730", "Palworld", 1030)).unwrap();
+        std::fs::write(steam.join("steamapps/appmanifest_1623730.acf"), manifeste("1623730", "Palworld", 4)).unwrap();
+        assert_eq!(drapeaux_app_steam(&steam, "1623730"), vec![4, 1030]);
+        // Un numéro douteux, un `installdir` dangereux : rien.
+        assert!(drapeaux_app_steam(&steam, "../1").is_empty());
+        std::fs::write(autre.join("steamapps/appmanifest_1623730.acf"), manifeste("1623730", "..", 6)).unwrap();
+        assert_eq!(drapeaux_app_steam(&steam, "1623730"), vec![4]);
     }
 
     /// 0.219.1 : seules les fiches classées PAS un jeu, hors de la liste gardée, font retirer une carte.

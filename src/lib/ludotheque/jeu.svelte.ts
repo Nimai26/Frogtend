@@ -45,6 +45,7 @@ import { blocVortexVisible } from '$lib/mods/vortex';
 import { aDesEmplacements } from '$lib/parties/parties';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
 import { choisirOuDefaire, OPTION_REFAIRE, refaire, refaireAVerifier } from './refaireInstallation';
+import { commencerAttenteBoutique, direRefusDeJouer, surAttenteBoutique, type EvenementAttente } from './attente-boutique';
 
 /** `affichee` : la fenêtre du jeu en cours est apparue (l'écran de lancement se cache, lot 4c). */
 export const partie = $state<{ enJeu: number | null; installation: number | null; lancement: number | null; affichee: boolean; relance: boolean }>({
@@ -108,6 +109,8 @@ export async function suivreParties() {
   await listen<{ message: string }>('clavier', (e) => toast(`🕹 ${e.payload.message}.`, 'alerte'));
   // Lot C4c-1 : un jeu GOG lancé par GOG Galaxy en secours (dit dès le lancement, avant l'attente du jeu).
   await listen<{ jeu: number }>('lancement-galaxy', () => toast(messageSecoursGalaxy(auCanape()), 'alerte'));
+  // Attente des boutiques (30/11) : la boutique prépare le jeu (fenêtre « ⏳ … » avec « Arrêter d'attendre »).
+  await listen<EvenementAttente>('attente-boutique', (e) => surAttenteBoutique(e.payload));
   // « Garder » l'effet choisi dans le menu en jeu (lot 2) : c'est cette fenêtre qui tient les réglages du profil.
   await listen<{ jeu: number; plateforme: string; effet: string; pour: 'jeu' | 'console' }>('menu-effet-garder', async (e) => {
     const { jeu, plateforme, effet, pour } = e.payload;
@@ -618,10 +621,13 @@ export async function jouer(id: number, emulateur?: string, version?: string, ca
   // UN seul toast ; au canapé (Taodbox), il dit aussi comment revenir si le lanceur prend la main.
   const auCanape = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-taodbox');
   const attente = b ? toast(messageLancementBoutique(nomBoutique, tele.jeux[id]?.titre ?? 'le jeu', auCanape, b.source), 'neutre', { jusquaFermeture: true }) : null;
+  // Attente des boutiques (30/11) : la fenêtre « ⏳ Steam prépare… » s'ouvre sur l'événement du cœur.
+  const finAttente = b ? commencerAttenteBoutique(id, tele.jeux[id]?.titre ?? 'le jeu', nomBoutique, auCanape, attente) : null;
   try {
     await jouerSansAttente(id, emulateur, version, carte);
   } finally {
     if (attente !== null) fermerToast(attente);
+    finAttente?.();
     partie.lancement = null;
   }
 }
@@ -698,9 +704,10 @@ async function jouerSansAttente(id: number, emulateur?: string, version?: string
         });
         if (oui) await mettreDansLaLudotheque(e.cartouche);
         return;
-      } else if (estErreurCoeur(e) && e.sorte === 'prevenir') {
-        // Refusé avant de lancer, avec ce qu'il faut faire : expliqué dans une fenêtre, pas un message qui passe.
-        await informer(`▶ « ${j?.titre ?? 'Le jeu'} » ne peut pas encore se lancer`, e.motif);
+      } else if (estErreurCoeur(e) && (e.sorte === 'prevenir' || e.sorte === 'perimee')) {
+        // Refusé avant de lancer, avec ce qu'il faut faire (ou Frogtend a cessé d'attendre une boutique) : expliqué
+        // dans une fenêtre, pas un message qui passe. « Arrêter d'attendre » (`perimee`) : rien à dire.
+        await direRefusDeJouer(e, j?.titre ?? 'Le jeu', id);
         return;
       } else if (estErreurCoeur(e) && refusModsEnRoute(e)) {
         // Des mods de ce jeu arrivent (✅ Seb 18/11) : une attente, pas une panne ; au canapé, où la suivre.

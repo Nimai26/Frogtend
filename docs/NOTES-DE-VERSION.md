@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.237.0 — ⏳ Frogtend attend que Steam ait fini de préparer un jeu
+
+- Corrigé : au premier lancement d'un jeu de boutique (Steam, Epic, GOG…), la boutique installe parfois d'abord ce dont
+  le jeu a besoin (composants Microsoft, DirectX…). Frogtend abandonnait au bout de 3 minutes, sans rien dire, et la
+  partie n'était pas comptée. Il attend maintenant tant que la boutique travaille (20 minutes au plus).
+- Pendant l'attente, une fenêtre « ⏳ Steam prépare « le jeu »… » avec le temps écoulé et « Arrêter d'attendre ».
+- Si le jeu ne s'ouvre vraiment pas, une fenêtre l'explique (au lieu d'un message qui disparaît).
+- Un jeu de boutique ouvert sans Frogtend se reprend : appuyer sur « ▶ Jouer » (ou « ▶ Reprendre la partie » sur la
+  carte d'un serveur) compte la partie à partir de là et prévient Firehouse.
+- Serveurs : quand Firehouse corrige la consigne pour rejoindre un serveur, Frogtend la relit.
+
 ## 0.236.0 — 🎮 jouer à Palworld depuis la carte du serveur
 
 - Nouveau : sur la carte d'un serveur Palworld, un bloc « 🎮 Pour jouer » : « ⬇ Installer Palworld » (par Steam, qui

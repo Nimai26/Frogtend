@@ -78,6 +78,10 @@ export type Dialogue =
       /** L'heure d'ouverture (ms) : « Annuler » est ignoré pendant `GRACE_ATTENTE_MS` (un appui qui a ouvert la fenêtre). */
       ouverteA: number;
       surAnnuler?: () => void;
+      /** Le libellé du bouton (« Annuler » par défaut ; « Arrêter d'attendre » pour l'attente d'une boutique). */
+      libelleAnnuler?: string;
+      /** La phrase pendant l'arrêt (`MESSAGE_ARRET_ATTENTE` par défaut). */
+      messageArret?: string;
       fermer: () => void;
     });
 
@@ -93,6 +97,8 @@ export interface Attente {
   maj: (titre?: string, message?: string) => void;
   /** Passe en « Arrêt… » (sans appeler `surAnnuler`). */
   arret: () => void;
+  /** Revient à l'état normal (l'arrêt demandé n'a pas pu être transmis) : le bouton redevient utilisable. */
+  retablir: () => void;
   fermer: () => void;
   /** « Annuler » a été appuyé (ou `arret()`). */
   enArret: () => boolean;
@@ -265,13 +271,24 @@ export function attendreTouche(titre: string, options: { message?: string; verif
 /** Lot C4c-3 : une fenêtre BLOQUANTE pendant un travail (barre animée, un seul bouton « Annuler », focalisé d'office).
  * Annuler (bouton, Entrée, A, Échap, B) appelle `surAnnuler` et passe en « Arrêt… » ; ignoré pendant 0,5 s après
  * l'ouverture. Le clic sur le voile est sans effet. Elle ne se ferme que par `fermer()` (le `finally` de l'appelant). */
-export function attente(titre: string, o: { message?: string; surAnnuler?: () => void } = {}): Attente {
+export function attente(titre: string, o: { message?: string; surAnnuler?: () => void; libelleAnnuler?: string; messageArret?: string } = {}): Attente {
   const id = ++compteur;
   const trouver = () => pile.dialogues.find((d): d is Extract<Dialogue, { sorte: 'attente' }> => d.id === id && d.sorte === 'attente');
   const fermer = () => {
     pile.dialogues = pile.dialogues.filter((d) => d.id !== id);
   };
-  pile.dialogues.push({ id, sorte: 'attente', titre, message: o.message, enArret: false, ouverteA: Date.now(), surAnnuler: o.surAnnuler, fermer });
+  pile.dialogues.push({
+    id,
+    sorte: 'attente',
+    titre,
+    message: o.message,
+    enArret: false,
+    ouverteA: Date.now(),
+    surAnnuler: o.surAnnuler,
+    libelleAnnuler: o.libelleAnnuler,
+    messageArret: o.messageArret,
+    fermer,
+  });
   return {
     maj(t, m) {
       const d = trouver();
@@ -282,6 +299,10 @@ export function attente(titre: string, o: { message?: string; surAnnuler?: () =>
     arret() {
       const d = trouver();
       if (d) d.enArret = true;
+    },
+    retablir() {
+      const d = trouver();
+      if (d) d.enArret = false;
     },
     fermer,
     enArret: () => trouver()?.enArret ?? false,

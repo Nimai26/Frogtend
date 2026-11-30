@@ -72,6 +72,27 @@ export async function installerJeu(profil: string, s: Pick<Serveur, 'cle' | 'jeu
   }
 }
 
+/** « ▶ Reprendre la partie » (attente des boutiques, 30/11) : le jeu est déjà ouvert mais Frogtend ne le suit pas — le
+ * même chemin que « ▶ Jouer », SANS la fenêtre « Comment rejoindre » (la personne est déjà dans le jeu) : le cœur
+ * accepte le jeu ouvert (`reprise`), puis `jouer` le rattrape (suivi, session Firehouse, menu en jeu). */
+export async function reprendreAuServeur(profil: string, s: Pick<Serveur, 'cle' | 'jouer'>): Promise<'parti' | 'annule' | 'refus'> {
+  if (!s.jouer || gestesJeu[s.cle] || lancementImpossible()) return 'annule';
+  gestesJeu[s.cle] = true;
+  try {
+    const id = await api.serveurPreparerPartie(profil, s.cle, true);
+    await rechargerJeuxDuPc();
+    await jouer(id);
+    return 'parti';
+  } catch (e) {
+    if (estErreurCoeur(e) && e.sorte === 'perimee') return 'annule';
+    toast(`⚠ ${avecMajuscule(motifDuRefus(e))}`, 'alerte');
+    return 'refus';
+  } finally {
+    delete gestesJeu[s.cle];
+    void relireEtatJeu(profil, s.cle);
+  }
+}
+
 /** « ▶ Jouer » : la fenêtre « Comment rejoindre » d'abord (au canapé, le jeu cachera la carte), puis le jeu est préparé
  * par le cœur (Steam relu sur ce PC) et lancé par le chemin NORMAL d'un jeu Steam (`jouer` : suivi, session Firehouse,
  * menu en jeu, temps de jeu). Rend `parti` (le lancement est confié à `jouer`, qui dit lui-même un échec), `annule`

@@ -183,6 +183,18 @@ fn revision_recette_sure(v: &Value, cle: &str) -> Option<String> {
     (url == chemin_recette(cle) && sure).then(|| rev.to_string())
 }
 
+/// Un mot sûr de révision (lettres, chiffres, « - », « _ », 64 au plus).
+fn mot_de_revision(v: &Value) -> Option<String> {
+    let r = v.as_str()?.trim();
+    (!r.is_empty() && r.len() <= 64 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| r.to_string())
+}
+
+/// Besoin 67 (Firehouse 4.22.1) : `revision_textes` d'une recette (liste ou corps), si c'est un mot sûr ; absente
+/// (Firehouse plus ancien) ou `null` (recette illisible) → `None`.
+fn revision_textes_sure(v: &Value) -> Option<String> {
+    mot_de_revision(&v["revision_textes"])
+}
+
 /// Plafond d'une image de serveur (au-delà, rien n'est lu).
 pub const PLAFOND_IMAGE: usize = 5 << 20;
 
@@ -346,6 +358,10 @@ pub struct Serveur {
     /// `/api/jeux/v1/serveurs/{cle}/client` de CE serveur (sinon `None` : rien n'est lu).
     #[serde(default)]
     pub recette: Option<String>,
+    /// Besoin 67 (Firehouse 4.22.1) : la révision des TEXTES de la recette (`recette.revision_textes`), aux mêmes
+    /// conditions que `recette` ; `None` aussi pour une liste plus ancienne qui ne la sert pas.
+    #[serde(default)]
+    pub recette_textes: Option<String>,
     /// SV4 : de quoi jouer au jeu de ce serveur (recette de forme Palworld : Steam installe, Steam lance), sinon `None`.
     #[serde(default)]
     pub jouer: Option<JeuServeur>,
@@ -385,6 +401,7 @@ pub fn nom_du_jeu(servi: Option<&str>, cle_jeu: &str) -> String {
 
 fn lire_serveur(r: ServeurRecu) -> Option<Serveur> {
     let cle = en_texte(&r.cle).filter(|c| cle_sure(c))?;
+    let recette = revision_recette_sure(&r.recette, &cle);
     let statut = r.statut.as_str().map(str::trim).filter(|s| STATUTS.contains(s)).unwrap_or("inconnu").to_string();
     let noms = r.joueurs["noms"].as_array().map(|a| a.iter().filter_map(en_texte).collect());
     let demande = r.demande.is_object().then(|| Demande {
@@ -413,7 +430,9 @@ fn lire_serveur(r: ServeurRecu) -> Option<Serveur> {
         demande,
         derniere_demande: lire_derniere_demande(&r.derniere_demande),
         droits: Droits { voir: droit("voir"), demander: droit("demander"), valider: droit("valider"), piloter: droit("piloter") },
-        recette: revision_recette_sure(&r.recette, &cle),
+        // Sans révision lisible, la recette est illisible : la révision des textes ne compte pas non plus.
+        recette_textes: recette.as_ref().and_then(|_| revision_textes_sure(&r.recette)),
+        recette,
         jouer: None,
         recette_hors_contrat: false,
         cle,
@@ -440,6 +459,7 @@ pub fn lire_reponse(octets: &[u8]) -> Option<Vec<Serveur>> {
 /// Une réponse simulée (mode simulé) : la FORME réelle du contrat, des valeurs d'exemple (Palworld vu par un admin,
 /// Minecraft vu par un mineur — l'« Exemple réel » du 1.56 ; SV2 : `jeu_nom` (4.16.1) et, sur Palworld arrêté, une
 /// demande en attente faite par la personne elle-même, sous la forme réelle du besoin 64 — « Annuler ma demande »).
+/// Besoin 67 (4.22.1) : `recette {revision, revision_textes, url}` recopié de l'extrait brut réel du 30/11 (17:38).
 pub const REPONSE_SIMULEE: &str = r#"{"ok": true, "serveurs": [
  {"cle": "minecraft-hikari", "nom": "Hikari no Sekai", "jeu": "minecraft", "jeu_nom": "Minecraft", "description": "Le monde de la famille, en survie.",
   "image": "/static/serveurs/minecraft.png", "statut": "en_ligne", "depuis": "2026-11-29T08:00:00", "version": "26.3",
@@ -447,14 +467,14 @@ pub const REPONSE_SIMULEE: &str = r#"{"ok": true, "serveurs": [
   "Difficulté": "difficile", "Combats entre joueurs": "oui", "Accès": "sur liste blanche", "Places": "20", "Mémoire": "10G"},
   "mot_de_passe": "", "adresses": {"maison": "10.20.0.10:25565", "exterieur": "mc1.hikari-no-sekai.fr:25565"},
   "joueurs": {"nombre": 0, "max": 20}, "demande": null, "droits": {"voir": true, "demander": false, "valider": false, "piloter": false},
-  "recette": {"revision": "8ba428124be54a04", "url": "/api/jeux/v1/serveurs/minecraft-hikari/client"}},
+  "recette": {"revision": "2f967dc55dfac85f", "revision_textes": "f27e360321016470", "url": "/api/jeux/v1/serveurs/minecraft-hikari/client"}},
  {"cle": "palworld", "nom": "Palworld", "jeu": "palworld", "jeu_nom": "Palworld", "description": "Le serveur Palworld de la maison.",
   "image": "/static/serveurs/palworld.png", "statut": "arrete", "depuis": null, "version": "", "motd": "",
   "caracteristiques": {"Places": "32", "Difficulté": "normale"}, "mot_de_passe": "exemple",
   "adresses": {"maison": "10.20.0.10:8211", "exterieur": "pal-1.ecto1.me:8211"},
   "joueurs": {"nombre": null, "max": null}, "demande": {"id": 1, "cree_le": "2026-11-29T17:43:35+01:00", "mienne": true},
   "droits": {"voir": true, "demander": true, "valider": false, "piloter": false},
-  "recette": {"revision": "62e415e3fcc2a073", "url": "/api/jeux/v1/serveurs/palworld/client"}}
+  "recette": {"revision": "62e415e3fcc2a073", "revision_textes": "c423868cf20b90ae", "url": "/api/jeux/v1/serveurs/palworld/client"}}
 ]}"#;
 
 /// SV4 (mode simulé) : la recette de Palworld, corps BRUT réel de `GET /serveurs/palworld/client` (Firehouse, relevé
@@ -999,7 +1019,7 @@ impl Noyau {
 // lue « tout ou rien » : une action inconnue (`poser_fichiers` et `lanceur` sont réservés, donc inconnus) ou une boutique
 // autre que Steam → la recette est REFUSÉE en entier. Une recette connue mais d'une autre forme (Minecraft :
 // `executer_installeur`, `lancer` d'un programme) n'est pas de SV4 : aucun bouton, rien n'est dit.
-// La recette est relue seulement quand sa révision change dans la liste, depuis une adresse CONSTRUITE (`cle_sure`),
+// La recette est relue seulement quand sa révision, ou celle de ses textes (besoin 67), change dans la liste, depuis une adresse CONSTRUITE (`cle_sure`),
 // jamais l'adresse servie suivie telle quelle. Gardée PAR PROFIL (dossier de la session, sous son verrou) ; elle ne
 // contient aucun secret (jamais le mot de passe, qui n'y est d'ailleurs pas servi). Journal : la clé et des mots.
 
@@ -1133,6 +1153,10 @@ const LECTEUR_RECETTE: u32 = 1;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct RecetteGardee {
     revision: String,
+    /// Besoin 67 : la révision des textes de cette recette (celle du corps reçu, sinon celle de la liste) ; absente
+    /// d'un cache plus ancien.
+    #[serde(default)]
+    revision_textes: Option<String>,
     #[serde(default)]
     lecteur: u32,
     jouer: Option<JeuServeur>,
@@ -1141,9 +1165,16 @@ struct RecetteGardee {
 
 impl RecetteGardee {
     /// Ce qui est gardé quand rien n'est à lire pour cette révision (404, refus stable) : pas redemandé tant que la
-    /// révision ne change pas.
-    fn vide(revision: &str) -> RecetteGardee {
-        RecetteGardee { revision: revision.to_string(), lecteur: LECTEUR_RECETTE, jouer: None, refusee: false }
+    /// révision (ou celle des textes) ne change pas.
+    fn vide(revision: &str, revision_textes: Option<&str>) -> RecetteGardee {
+        RecetteGardee { revision: revision.to_string(), revision_textes: revision_textes.map(String::from), lecteur: LECTEUR_RECETTE, jouer: None, refusee: false }
+    }
+
+    /// Cette recette gardée vaut-elle encore pour la liste servie ? Même révision, même lecteur, et — seulement si la
+    /// liste sert `revision_textes` (Firehouse 4.22.1, besoin 67) — même révision des textes. Une liste plus ancienne,
+    /// sans elle, garde la règle d'avant.
+    fn a_jour(&self, revision: &str, revision_textes: Option<&str>) -> bool {
+        self.revision == revision && self.lecteur == LECTEUR_RECETTE && revision_textes.is_none_or(|t| self.revision_textes.as_deref() == Some(t))
     }
 }
 
@@ -1163,8 +1194,13 @@ fn lire_recettes(dossier_session: &Path) -> std::collections::BTreeMap<String, R
 /// La révision servie dans le CORPS d'une recette, si c'est un mot sûr.
 fn revision_du_corps(octets: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(octets).ok()?;
-    let r = v["revision"].as_str()?.trim();
-    (!r.is_empty() && r.len() <= 64 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| r.to_string())
+    mot_de_revision(&v["revision"])
+}
+
+/// Besoin 67 : la révision des textes servie dans le CORPS d'une recette, si c'est un mot sûr.
+fn revision_textes_du_corps(octets: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(octets).ok()?;
+    revision_textes_sure(&v)
 }
 
 /// Un mot pour le journal à la place d'une erreur (jamais le texte servi par Firehouse).
@@ -1197,7 +1233,7 @@ pub fn message_steam_absent(jeu: &str) -> String {
 }
 
 impl Noyau {
-    /// SV4 : relit la recette de chaque serveur dont la révision a changé (ou jamais lue), depuis l'adresse CONSTRUITE,
+    /// SV4 : relit la recette de chaque serveur dont la révision, ou celle de ses textes (besoin 67), a changé (ou jamais lue), depuis l'adresse CONSTRUITE,
     /// puis pose sur chaque serveur ce qu'elle permet (`jouer`, `recette_hors_contrat`). Une panne (réseau, 5xx) garde la
     /// recette d'avant (réessayée au relevé suivant) ; un 404 ou un refus stable l'oublie pour cette révision ; un 401
     /// fait échouer la lecture de la liste (dit une fois, plus aucun relevé). Une version plus récente du lecteur
@@ -1208,7 +1244,9 @@ impl Noyau {
         gardees.retain(|cle, _| l.iter().any(|x| &x.cle == cle && x.recette.is_some()));
         for srv in l.iter() {
             let Some(rev) = &srv.recette else { continue };
-            if gardees.get(&srv.cle).is_some_and(|g| &g.revision == rev && g.lecteur == LECTEUR_RECETTE) {
+            // Relue quand `revision` OU `revision_textes` change (besoin 67) ; une liste sans `revision_textes` : comme avant.
+            let textes = srv.recette_textes.as_deref();
+            if gardees.get(&srv.cle).is_some_and(|g| g.a_jour(rev, textes)) {
                 continue;
             }
             let r = s.source.recette_serveur(&srv.cle).await;
@@ -1227,7 +1265,9 @@ impl Noyau {
                     // La révision du CORPS reçu (le cache de 20 s de Firehouse peut servir une liste en retard) : si
                     // elle diffère de celle de la liste, la recette sera relue au relevé suivant.
                     let revision = revision_du_corps(&o).unwrap_or_else(|| rev.clone());
-                    gardees.insert(srv.cle.clone(), RecetteGardee { revision, lecteur: LECTEUR_RECETTE, jouer, refusee });
+                    // Besoin 67 : de même pour la révision des textes (celle du corps, sinon celle de la liste).
+                    let revision_textes = revision_textes_du_corps(&o).or_else(|| srv.recette_textes.clone());
+                    gardees.insert(srv.cle.clone(), RecetteGardee { revision, revision_textes, lecteur: LECTEUR_RECETTE, jouer, refusee });
                 }
                 Err(e) => {
                     self.journaliser(&format!("serveurs : recette {} non lue ({})", srv.cle, mot_erreur(&e)));
@@ -1239,7 +1279,7 @@ impl Noyau {
                         // 404 (oubliée, comme la liste) ou refus stable (4xx, autre version) : rien à lire pour cette
                         // révision, et pas redemandé tant qu'elle ne change pas.
                         _ => {
-                            gardees.insert(srv.cle.clone(), RecetteGardee::vide(rev));
+                            gardees.insert(srv.cle.clone(), RecetteGardee::vide(rev, textes));
                         }
                     }
                 }
@@ -1299,7 +1339,13 @@ impl Noyau {
     /// registre de CE jeu TOUJOURS revues (`serveur_ranger_jeu` : rien n'est écrit si rien n'a changé ; un jeu réinstallé
     /// ou déplacé par Steam retrouve son installation), puis son numéro LANÇABLE (`serveur_jeu_lancable`).
     pub async fn serveur_preparer_partie(&self, profil: &str, cle: &str, steam: Option<PathBuf>) -> Resultat<i64> {
-        let appid = self.serveur_jeu_a_lancer(profil, cle, steam.clone()).await?;
+        self.serveur_preparer_partie_ou_reprise(profil, cle, steam, false).await
+    }
+
+    /// Attente des boutiques (30/11) : comme `serveur_preparer_partie` ; `reprise` (« ▶ Reprendre la partie ») accepte un
+    /// jeu déjà ouvert — `jeu_jouer` le rattrape ensuite (ou refuse s'il est déjà suivi).
+    pub async fn serveur_preparer_partie_ou_reprise(&self, profil: &str, cle: &str, steam: Option<PathBuf>, reprise: bool) -> Resultat<i64> {
+        let appid = self.serveur_jeu_a_lancer_ou_reprendre(profil, cle, steam.clone(), reprise).await?;
         self.serveur_ranger_jeu(profil, cle, &appid, steam).await?;
         self.serveur_jeu_lancable(profil, cle, &appid).await
     }
@@ -1323,6 +1369,11 @@ impl Noyau {
     /// SV4 : avant de lancer — le serveur doit être allumé ou en train de démarrer (dans la dernière liste de ce profil)
     /// et le jeu installé (prêt, ou une mise à jour que Steam fera d'abord). Rend son numéro Steam.
     pub async fn serveur_jeu_a_lancer(&self, profil: &str, cle: &str, steam: Option<PathBuf>) -> Resultat<String> {
+        self.serveur_jeu_a_lancer_ou_reprendre(profil, cle, steam, false).await
+    }
+
+    /// `serveur_jeu_a_lancer` ; `reprise` : un jeu déjà ouvert est accepté (il sera rattrapé, jamais relancé).
+    pub async fn serveur_jeu_a_lancer_ou_reprendre(&self, profil: &str, cle: &str, steam: Option<PathBuf>, reprise: bool) -> Resultat<String> {
         use crate::boutiques::EtatAppSteam as E;
         let (srv, jeu) = self.jeu_du_serveur(profil, cle).await?;
         if !matches!(srv.statut.as_str(), "en_ligne" | "demarre") {
@@ -1336,6 +1387,7 @@ impl Noyau {
         .unwrap_or(E::PasInstalle);
         match etat {
             E::Pret | E::MiseAJour => Ok(jeu.appid),
+            E::DejaOuvert if reprise => Ok(jeu.appid),
             E::SteamAbsent => Err(Erreur::Refus(message_steam_absent(&jeu.jeu))),
             E::DejaOuvert => Err(Erreur::Refus(format!("{} est déjà ouvert.", jeu.jeu))),
             E::EnTelechargement => Err(Erreur::Refus(format!("Steam installe encore {} : regarde sa fenêtre Téléchargements.", jeu.jeu))),
@@ -2557,6 +2609,157 @@ mod tests {
         assert_eq!(revision_recette_sure(&Value::Null, "palworld"), None);
     }
 
+    /// Besoin 67 : `revision_textes` lue dans l'extrait BRUT réel de la liste (30/11, 17:38) ; null ou absente → rien.
+    #[test]
+    fn la_revision_des_textes_se_lit_dans_l_extrait_reel() {
+        let extrait: Value = serde_json::from_str(r#"{"cle":"palworld","statut":"arrete","recette":{"revision":"62e415e3fcc2a073","revision_textes":"c423868cf20b90ae","url":"/api/jeux/v1/serveurs/palworld/client"}}"#).unwrap();
+        assert_eq!(revision_recette_sure(&extrait["recette"], "palworld").as_deref(), Some("62e415e3fcc2a073"));
+        assert_eq!(revision_textes_sure(&extrait["recette"]).as_deref(), Some("c423868cf20b90ae"));
+        assert_eq!(revision_textes_sure(&json!({"revision": null, "revision_textes": null, "url": "/api/jeux/v1/serveurs/palworld/client"})), None);
+        assert_eq!(revision_textes_sure(&json!({"revision": "1", "url": "/api/jeux/v1/serveurs/palworld/client"})), None, "liste plus ancienne");
+        // `revision` servie, `revision_textes` null : traitée comme une liste plus ancienne (la révision seule compte).
+        let mut v: Value = serde_json::from_str(&brut("admin")).unwrap();
+        v["serveurs"][1]["recette"]["revision_textes"] = Value::Null;
+        let l = lire_reponse(v.to_string().as_bytes()).unwrap();
+        let p = l.iter().find(|s| s.cle == "palworld").unwrap();
+        assert_eq!((p.recette.as_deref(), p.recette_textes.as_deref()), (Some("62e415e3fcc2a073"), None));
+        assert_eq!(revision_textes_sure(&json!({"revision_textes": "a b"})), None);
+        // Le mode simulé sert la même forme.
+        let l = lire_reponse(REPONSE_SIMULEE.as_bytes()).unwrap();
+        assert_eq!(l.iter().map(|s| (s.recette.as_deref(), s.recette_textes.as_deref())).collect::<Vec<_>>(), vec![(Some("2f967dc55dfac85f"), Some("f27e360321016470")), (Some("62e415e3fcc2a073"), Some("c423868cf20b90ae"))]);
+        // Une liste plus ancienne (relevé réel sans `revision_textes`) : rien.
+        assert!(reel("mineur").iter().all(|s| s.recette.is_some() && s.recette_textes.is_none()));
+        // La règle : même révision, même lecteur, et la même révision des textes SEULEMENT si la liste la sert.
+        let g = RecetteGardee { revision: "r".into(), revision_textes: Some("t".into()), lecteur: LECTEUR_RECETTE, jouer: None, refusee: false };
+        assert!(g.a_jour("r", Some("t")) && g.a_jour("r", None));
+        assert!(!g.a_jour("r", Some("t2")) && !g.a_jour("r2", Some("t")));
+        let ancien = RecetteGardee { revision_textes: None, ..g.clone() };
+        assert!(ancien.a_jour("r", None) && !ancien.a_jour("r", Some("t")), "un cache d'avant le besoin 67 est relu une fois");
+        // Un cache écrit avant le besoin 67 se lit encore.
+        let lu: RecetteGardee = serde_json::from_str(r#"{"revision":"r","lecteur":1,"jouer":null,"refusee":false}"#).unwrap();
+        assert_eq!(lu.revision_textes, None);
+    }
+
+    /// Besoin 67 : la recette est relue quand SEULE `revision_textes` change ; les deux révisions null → recette
+    /// illisible (rien n'est lu) ; une liste sans `revision_textes` garde la règle d'avant.
+    #[tokio::test]
+    async fn la_recette_est_relue_quand_seuls_ses_textes_changent() {
+        let m = MockServer::start();
+        let avec = |textes: Value| {
+            let mut v: Value = serde_json::from_str(&brut("admin")).unwrap();
+            v["serveurs"][1]["recette"]["revision_textes"] = textes;
+            v.to_string()
+        };
+        let corps = |textes: &str| {
+            let mut v: Value = serde_json::from_str(&brut("palworld")).unwrap();
+            v["revision_textes"] = json!(textes);
+            v.to_string()
+        };
+        // 1. Une liste plus ancienne (sans `revision_textes`) : lue une fois, puis plus relue (règle d'avant).
+        let mut liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        let mut pal = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(200).body(brut("palworld"));
+        });
+        let _mc = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/client");
+            t.status(200).body(brut("minecraft-hikari"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, _) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        n.serveurs().await.unwrap();
+        pal.assert_hits(1);
+        // La révision des textes du CORPS est gardée par profil.
+        let dossier = n.session().await.unwrap().dossier.clone();
+        assert_eq!(lire_recettes(&dossier)["palworld"].revision_textes.as_deref(), Some("c423868cf20b90ae"));
+        // 2. La liste sert maintenant la même révision des textes : rien à relire.
+        liste.delete();
+        liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(avec(json!("c423868cf20b90ae")));
+        });
+        n.serveurs().await.unwrap();
+        pal.assert_hits(1);
+        // 3. Seule `revision_textes` change (même `revision`) : relue, une fois.
+        liste.delete();
+        liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(avec(json!("t2")));
+        });
+        pal.delete();
+        pal = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(200).body(corps("t2"));
+        });
+        n.serveurs().await.unwrap();
+        n.serveurs().await.unwrap();
+        pal.assert_hits(1);
+        assert_eq!(lire_recettes(&dossier)["palworld"].revision_textes.as_deref(), Some("t2"));
+        // 4. Les deux révisions null (recette illisible chez Firehouse) : rien n'est lu, aucun bouton.
+        liste.delete();
+        let _liste = m.mock(|w, t| {
+            let mut v: Value = serde_json::from_str(&brut("admin")).unwrap();
+            v["serveurs"][1]["recette"]["revision"] = Value::Null;
+            v["serveurs"][1]["recette"]["revision_textes"] = Value::Null;
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(v.to_string());
+        });
+        let l = n.serveurs().await.unwrap();
+        let p = l.serveurs.iter().find(|s| s.cle == "palworld").unwrap();
+        assert!(p.recette.is_none() && p.recette_textes.is_none() && p.jouer.is_none() && !p.recette_hors_contrat);
+        pal.assert_hits(1);
+        assert!(!lire_recettes(&dossier).contains_key("palworld"), "oubliée, comme une recette illisible");
+    }
+
+    /// Besoin 67 : un `serveurs-recettes.json` écrit AVANT le besoin 67 (sans `revision_textes`) sur le disque, puis une
+    /// liste qui sert `revision_textes` : exactement UNE relecture de /client, puis plus aucune.
+    #[tokio::test]
+    async fn un_ancien_cache_est_relu_une_seule_fois_quand_la_liste_sert_les_textes() {
+        let m = MockServer::start();
+        let mut liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(brut("admin"));
+        });
+        let pal = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/palworld/client");
+            t.status(200).body(brut("palworld"));
+        });
+        let _mc = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/client");
+            t.status(200).body(brut("minecraft-hikari"));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, _) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        pal.assert_hits(1);
+        // Le cache tel qu'un Frogtend d'avant le besoin 67 l'écrivait : sans la clé `revision_textes`.
+        let dossier = n.session().await.unwrap().dossier.clone();
+        let mut ancien: Value = serde_json::from_slice(&std::fs::read(fichier_recettes(&dossier)).unwrap()).unwrap();
+        for (_, g) in ancien.as_object_mut().unwrap().iter_mut() {
+            g.as_object_mut().unwrap().remove("revision_textes");
+        }
+        std::fs::write(fichier_recettes(&dossier), serde_json::to_vec(&ancien).unwrap()).unwrap();
+        assert!(!std::fs::read_to_string(fichier_recettes(&dossier)).unwrap().contains("revision_textes"));
+        // Une liste ancienne : toujours rien à relire.
+        n.serveurs().await.unwrap();
+        pal.assert_hits(1);
+        // La liste sert maintenant `revision_textes` : une relecture, une seule.
+        liste.delete();
+        let _liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(serde_json::to_string(&serde_json::from_str::<Value>(REPONSE_SIMULEE).unwrap()).unwrap());
+        });
+        n.serveurs().await.unwrap();
+        n.serveurs().await.unwrap();
+        n.serveurs().await.unwrap();
+        pal.assert_hits(2);
+        assert_eq!(lire_recettes(&dossier)["palworld"].revision_textes.as_deref(), Some("c423868cf20b90ae"));
+    }
+
     /// La liste réelle (admin) avec la révision de la recette de Palworld changée en `rev`.
     fn liste_avec_revision(rev: &str) -> String {
         let mut v: Value = serde_json::from_str(&brut("admin")).unwrap();
@@ -2813,6 +3016,8 @@ mod tests {
         assert_eq!(n.serveur_jeu_a_lancer(&id, "palworld", Some(steam.clone())).await.unwrap(), "1623730", "Steam fera la mise à jour");
         steam_de_test(d2.path(), Some(4 | 64));
         assert!(matches!(n.serveur_jeu_a_lancer(&id, "palworld", Some(steam.clone())).await, Err(Erreur::Refus(_))), "déjà ouvert");
+        // « ▶ Reprendre la partie » : le jeu déjà ouvert est accepté (jeu_jouer le rattrape).
+        assert_eq!(n.serveur_jeu_a_lancer_ou_reprendre(&id, "palworld", Some(steam.clone()), true).await.unwrap(), "1623730");
         steam_de_test(d2.path(), Some(4));
         let appid = n.serveur_jeu_a_lancer(&id, "palworld", Some(steam.clone())).await.unwrap();
         // Sans sa carte Steam dans la ludothèque : dit, jamais lancé (sa carte sera rangée, elle seule).

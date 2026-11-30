@@ -546,7 +546,8 @@ pub fn installer_paquet_decrit(
         .filter(|r| r.to_lowercase().ends_with(".exe"))
         .filter(|r| {
             let n = r.rsplit('/').next().unwrap_or(r).to_lowercase();
-            !annexes.iter().any(|a| n.starts_with(a))
+            // Et les programmes de préparation (VC++, DirectX, .NET…) : la liste commune de l'attente des boutiques.
+            !annexes.iter().any(|a| n.starts_with(a)) && !crate::lancement::est_nom_de_preparation(&n)
         })
         .collect();
     l.sort_by_key(|r| r.matches('/').count());
@@ -1333,7 +1334,8 @@ mod tests {
         assert_eq!(r, ProgrammeTrouve::Trouve { programme: ou.join("Ryujinx.exe").to_string_lossy().into() });
         assert!(ou.join("portable").is_dir());
         // Sans programme : un seul exe utile (le désinstalleur ne compte pas).
-        let p = zip("c.zip", &["citron.exe", "unins000.exe"]);
+        // (Ni un programme de préparation : la liste commune de l'attente des boutiques.)
+        let p = zip("c.zip", &["citron.exe", "unins000.exe", "NDP48-x86-x64-AllOS-ENU.exe", "UEPrereqSetup_x64.exe"]);
         let r = installer_paquet_decrit("Citron", &p, &d.path().join("Citron"), None, Some(("fichier", "portable.txt")), None).unwrap();
         assert!(matches!(r, ProgrammeTrouve::Trouve { ref programme } if programme.ends_with("citron.exe")));
         assert!(d.path().join("Citron").join("portable.txt").is_file());

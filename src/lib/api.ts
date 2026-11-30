@@ -1373,6 +1373,9 @@ export const api = {
   menuJeuRelancer: (jeu: number, sauver: boolean, recharger: boolean) => appeler<number>('menu_jeu_relancer', { jeu, sauver, recharger }),
   /** Plus aucun rechargement en attente (relance ratée, ou lancement à la main). */
   menuJeuOublierRechargement: () => appeler<void>('menu_jeu_oublier_rechargement'),
+  /** Attente des boutiques (30/11) : « Arrêter d'attendre » l'ouverture d'un jeu de boutique (`jouer` rend alors une
+   * erreur `perimee`, tue). */
+  jeuArreterAttente: (id: number) => appeler<void>('jeu_arreter_attente', { id }),
   jouer: (
     id: number,
     commandes?: CommandesJeu,
@@ -1636,7 +1639,8 @@ export const api = {
   serveurInstallerJeu: (profil: string, cle: string) => appeler<void>('serveur_installer_jeu', { profil, cle }),
   /** 🕹 SV4 : prépare la partie (Steam relu sur ce PC) et rend le numéro du jeu dans la ludothèque, à lancer ensuite
    * par le chemin normal (`jouer`). */
-  serveurPreparerPartie: (profil: string, cle: string) => appeler<number>('serveur_preparer_partie', { profil, cle }),
+  /** `reprise` : « ▶ Reprendre la partie » (jeu déjà ouvert, rattrapé par `jouer`). */
+  serveurPreparerPartie: (profil: string, cle: string, reprise = false) => appeler<number>('serveur_preparer_partie', { profil, cle, reprise }),
   /** Mods Switch (contrat 1.44, ✅ Seb 18/11) : la liste (servis + rangés, compatibilité avec la mise à jour choisie). */
   modsSwitchLister: (id: number) => appeler<ModsSwitch>('mods_switch_lister', { id }),
   /** Après l'accord chiffré (ou « mettre à jour tout seul » : `auto`, réglage du profil `modsSwitch.auto`) : la liste

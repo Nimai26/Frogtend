@@ -66,7 +66,7 @@ pub fn demarrer(l: &Lanceur) -> Resultat<u32> {
 /// (Windows réutilise les numéros), le numéro d'une partie reste daté.
 static DEPARTS: std::sync::Mutex<Vec<(u32, u64)>> = std::sync::Mutex::new(Vec::new());
 
-fn maintenant_s() -> u64 {
+pub(crate) fn maintenant_s() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -292,25 +292,69 @@ pub fn processus_du_dossier(dossier: &Path) -> Vec<u32> {
     if dossier.parent().is_none() || dossier.as_os_str().is_empty() {
         return vec![];
     }
+    du_dossier_dans(&releve_complet(), dossier)
+}
+
+/// Attente des boutiques (30/11) : un processus vu dans UN relevé — son numéro, son parent noté, son heure de démarrage
+/// (secondes depuis 1970, 0 : inconnue), son nom et son programme (`None` : illisible).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ProcessusVu {
+    pub pid: u32,
+    pub parent: Option<u32>,
+    pub depart: u64,
+    pub nom: String,
+    pub programme: Option<PathBuf>,
+}
+
+/// UN relevé des processus de ce PC (lecture seule) : tout ce qu'un tour d'attente doit savoir, lu une seule fois.
+pub(crate) fn releve_complet() -> Vec<ProcessusVu> {
     let mut s = System::new();
     s.refresh_processes(ProcessesToUpdate::All, true);
+    s.processes()
+        .iter()
+        .map(|(pid, p)| ProcessusVu {
+            pid: pid.as_u32(),
+            parent: p.parent().map(|x| x.as_u32()),
+            depart: p.start_time(),
+            nom: p.name().to_string_lossy().to_string(),
+            programme: programme_du_processus(pid.as_u32(), p),
+        })
+        .collect()
+}
+
+/// Les processus d'un relevé dont le programme est dans `dossier` (ou dans le dossier où il mène), triés par numéro —
+/// la règle de `processus_du_dossier`, sans relire les processus. Jamais pour une racine ni un chemin vide.
+pub(crate) fn du_dossier_dans(releve: &[ProcessusVu], dossier: &Path) -> Vec<u32> {
+    if dossier.parent().is_none() || dossier.as_os_str().is_empty() {
+        return vec![];
+    }
     // Lot A (18/11) : Ubisoft écrit ses dossiers avec des « / » ; un jeu peut être sur un lecteur réseau mappé (le
     // programme vu sous « Z:\… » ou sous « \\serveur\partage\… ») : tout est comparé sous UNE forme.
     let mut reseau = Lecteurs::default();
     let formes: Vec<String> = formes_du_dossier(dossier).iter().map(|d| format!("{}\\", forme_comparable(d, &mut reseau))).collect();
-    let mut v: Vec<u32> = s
-        .processes()
+    let mut v: Vec<u32> = releve
         .iter()
-        .filter(|(pid, p)| {
-            programme_du_processus(pid.as_u32(), p).is_some_and(|e| {
-                let e = format!("{}\\", forme_comparable(&e, &mut reseau));
+        .filter(|p| {
+            p.programme.as_deref().is_some_and(|e| {
+                let e = format!("{}\\", forme_comparable(e, &mut reseau));
                 formes.iter().any(|d| e.starts_with(d))
             })
         })
-        .map(|(pid, _)| pid.as_u32())
+        .map(|p| p.pid)
         .collect();
     v.sort_unstable();
     v
+}
+
+/// Attente des boutiques (30/11) : les débuts de nom des programmes qui PRÉPARENT un jeu (composants de Windows
+/// installés par la boutique ou par le jeu) — jamais le jeu lui-même. La même liste sert à écarter ces programmes des
+/// candidats au lancement (`installation::candidats`, `emulateurs::installer_paquet_decrit`).
+pub(crate) const PROGRAMMES_DE_PREPARATION: &[&str] = &["vc_redist", "vcredist", "dxsetup", "dotnetfx", "ndp4", "ueprereqsetup"];
+
+/// Le nom d'un programme de préparation (sans tenir compte des majuscules) ?
+pub(crate) fn est_nom_de_preparation(nom: &str) -> bool {
+    let n = nom.to_lowercase();
+    PROGRAMMES_DE_PREPARATION.iter().any(|m| n.starts_with(m))
 }
 
 /// Lot S7 : UN relevé des processus pour tout un tour (le rattrapage au démarrage) — les programmes qui tournent, sous
@@ -887,6 +931,37 @@ impl Suivi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attente des boutiques (30/11) : les processus d'un dossier se lisent dans UN relevé donné, triés ; jamais pour
+    /// une racine ; un programme illisible n'en est pas.
+    #[test]
+    fn les_processus_d_un_dossier_se_lisent_dans_un_releve() {
+        let d = tempfile::tempdir().unwrap();
+        let jeu = d.path().join("Jeu");
+        let vu = |pid: u32, programme: Option<PathBuf>| ProcessusVu { pid, parent: None, depart: 1, nom: "x.exe".into(), programme };
+        let releve = vec![
+            vu(30, Some(jeu.join("bin").join("jeu.exe"))),
+            vu(10, Some(jeu.join("jeu.exe"))),
+            vu(20, Some(d.path().join("Jeu 2").join("jeu.exe"))),
+            vu(40, None),
+        ];
+        assert_eq!(du_dossier_dans(&releve, &jeu), vec![10, 30]);
+        assert!(du_dossier_dans(&releve, Path::new(r"C:\")).is_empty());
+        assert!(du_dossier_dans(&releve, Path::new("")).is_empty());
+        // Le vrai relevé de ce PC se lit (le programme de ce test y est).
+        let moi = std::process::id();
+        assert!(releve_complet().iter().any(|p| p.pid == moi && p.programme.is_some()));
+    }
+
+    #[test]
+    fn les_noms_des_programmes_de_preparation() {
+        for n in ["VC_redist.x86.exe", "vcredist_x64.exe", "DXSETUP.exe", "dotNetFx40_Full_setup.exe", "NDP472-KB4054530.exe", "UEPrereqSetup_x64.exe"] {
+            assert!(est_nom_de_preparation(n), "{n}");
+        }
+        for n in ["Palworld.exe", "cmd.exe", "setup.exe", "my_vc_redist.exe"] {
+            assert!(!est_nom_de_preparation(n), "{n}");
+        }
+    }
 
     #[test]
     fn un_dossier_par_jonction_mene_au_vrai_dossier_du_programme() {

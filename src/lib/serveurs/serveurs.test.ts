@@ -344,7 +344,12 @@ describe('SV4 : le bloc « Pour jouer » et la fenêtre « Comment rejoindre »'
     });
     expect(boutons(bloc('arrete', 'steam_absent'))).toEqual(['❓ Comment faire']);
     expect(boutons(bloc('en_ligne', 'en_telechargement'))).toEqual(['⏳ Steam installe Palworld… [inactif]']);
-    expect(boutons(bloc('en_ligne', 'deja_ouvert'))).toEqual(['▶ En cours [inactif]']);
+    // Ouvert mais pas suivi par Frogtend : « ▶ Reprendre la partie », actif (attente des boutiques, 30/11) ; « ▶ En
+    // cours » seulement quand Frogtend suit une partie.
+    expect(boutons(bloc('en_ligne', 'deja_ouvert'))).toEqual(['▶ Reprendre la partie [P]']);
+    expect(boutons(bloc('demarre', 'deja_ouvert'))).toEqual(['▶ Reprendre la partie']);
+    expect(bloc('en_ligne', 'deja_ouvert')?.boutons[0].geste).toBe('reprendre');
+    expect(boutons(bloc('en_ligne', 'deja_ouvert', { partie: true }))).toEqual(['▶ En cours [inactif]']);
     expect(bloc('arrete', 'deja_ouvert')).toBeNull();
     expect(boutons(bloc('en_ligne', 'pret', { partie: true }))).toEqual(['▶ En cours [inactif]']);
     // Installer reste possible pendant une partie.

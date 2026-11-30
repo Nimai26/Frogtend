@@ -2048,9 +2048,10 @@ pub async fn serveur_installer_jeu(app: AppHandle, noyau: State<'_, Noyau>, prof
 /// jamais les autres jeux Steam) ; puis rend son numéro dans la ludothèque — l'interface le lance ensuite par
 /// `jeu_jouer` (suivi, session Firehouse, menu en jeu, temps de jeu).
 #[tauri::command]
-pub async fn serveur_preparer_partie(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<i64> {
+/// `reprise` (« ▶ Reprendre la partie », attente des boutiques 30/11) : un jeu déjà ouvert est accepté, pour être rattrapé.
+pub async fn serveur_preparer_partie(noyau: State<'_, Noyau>, profil: String, cle: String, reprise: Option<bool>) -> Resultat<i64> {
     let steam = tauri::async_runtime::spawn_blocking(crate::boutiques::dossier_steam).await.unwrap_or(None);
-    noyau.serveur_preparer_partie(&profil, &cle, steam).await
+    noyau.serveur_preparer_partie_ou_reprise(&profil, &cle, steam, reprise.unwrap_or(false)).await
 }
 
 /// Les mods Switch d'un jeu (à l'ouverture du panneau) : ce que Firehouse sert (ou la dernière liste lue, hors ligne)
@@ -2801,6 +2802,17 @@ async fn verifier_image_xbox(fichier: std::path::PathBuf, autre_version: bool) -
     }
 }
 
+/// Attente des boutiques (30/11) : « Arrêter d'attendre » l'ouverture d'un jeu de boutique. `jeu_jouer` rend alors une
+/// erreur `perimee`, que l'interface tait ; le jeu peut quand même s'ouvrir (▶ Jouer le rattrapera). Sans attente en
+/// cours : rien.
+#[tauri::command]
+pub fn jeu_arreter_attente(noyau: State<'_, Noyau>, id: i64) -> Resultat<()> {
+    if noyau.arreter_attente_boutique(id) {
+        noyau.journaliser(&format!("jeu {id} : « Arrêter d'attendre » demandé"));
+    }
+    Ok(())
+}
+
 /// Lance le jeu, puis le suit jusqu'à sa fermeture (événements « partie »).
 #[tauri::command]
 // Une commande de l'interface : chaque réglage du lancement est un argument nommé (Tauri).
@@ -2832,6 +2844,10 @@ pub async fn jeu_jouer(
     let jeu = noyau.registre().jeu(id)?;
     // Un jeu d'une boutique : lancé par elle, jamais par un émulateur (même si un émulateur est réglé pour « Windows »).
     let de_boutique = jeu.as_ref().and_then(|j| j.installation.as_ref()).is_some_and(|i| i.boutique.is_some());
+    // Le rattrapage (✅ Seb 30/11) : un jeu de boutique déjà ouvert est repris, sauf si une partie de CE jeu est déjà
+    // suivie (menu en jeu, ou jeu encore marqué occupé — lu avant que ce lancement ne le marque).
+    let deja_suivi = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id) || noyau.est_occupe(id);
+    let rattraper = crate::partie::rattrapage_permis(de_boutique, deja_suivi);
     let (plateforme, titre) = jeu.map(|j| (j.plateforme, j.titre)).unwrap_or_default();
     // Pour l'index des captures (la galerie montre le titre même si le jeu quitte le PC).
     let (titre_captures, plateforme_captures) = (titre.clone(), plateforme.clone());
@@ -3220,7 +3236,12 @@ pub async fn jeu_jouer(
             let _ = app_avis.emit("lancement-galaxy", serde_json::json!({ "jeu": id }));
         }
     };
-    let (pid, dossiers, carte_cedee, _voie) = match noyau.jouer(id, emulateur, version.as_deref(), carte, &avis).await {
+    // Attente des boutiques (30/11) : l'état de l'attente d'un jeu de boutique (fenêtre « Steam prépare le jeu… »).
+    let app_attente = app.clone();
+    let attente = move |etat: &'static str, secondes: u64| {
+        let _ = app_attente.emit("attente-boutique", serde_json::json!({ "jeu": id, "etat": etat, "secondes": secondes }));
+    };
+    let (pid, dossiers, carte_cedee, _voie) = match noyau.jouer(id, emulateur, version.as_deref(), carte, &avis, &attente, rattraper).await {
         Ok(r) => r,
         Err(e) => {
             noyau.liberer(id);

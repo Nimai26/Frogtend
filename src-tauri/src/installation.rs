@@ -468,7 +468,8 @@ pub fn candidats(racine: &Path, titre: &str) -> Resultat<Vec<Candidat>> {
         }
         const A_ECARTER: &[&str] =
             &["unins", "setup", "install", "vcredist", "dxsetup", "directx", "crash", "report", "update", "patch", "redist"];
-        if A_ECARTER.iter().any(|m| nom.contains(m)) {
+        // Les programmes de préparation (VC++, DirectX, .NET…) : la liste commune de l'attente des boutiques (30/11).
+        if A_ECARTER.iter().any(|m| nom.contains(m)) || crate::lancement::est_nom_de_preparation(&nom) {
             continue;
         }
         let profondeur = r.matches('/').count() as i32;

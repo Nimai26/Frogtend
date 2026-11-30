@@ -192,8 +192,117 @@ pub struct FinDePartie {
     pub secondes: u64,
 }
 
-/// Le temps laissé à une boutique pour démarrer le jeu (mise à jour, préparation des shaders, fenêtre d'options…).
+/// Le temps laissé à une boutique pour démarrer le jeu (mise à jour, préparation des shaders, fenêtre d'options…) quand
+/// RIEN ne montre qu'elle le prépare (✅ Seb 30/11 : 3 min).
 const ATTENTE_BOUTIQUE: std::time::Duration = std::time::Duration::from_secs(180);
+/// Chaque signal de préparation repousse l'échéance à « maintenant + PROLONGATION » (✅ Seb 30/11 : 3 min).
+const PROLONGATION: std::time::Duration = std::time::Duration::from_secs(180);
+/// Le plafond absolu de l'attente, signaux compris (✅ Seb 30/11 : 20 min).
+const ATTENTE_BOUTIQUE_MAX: std::time::Duration = std::time::Duration::from_secs(1200);
+/// Les manifestes de Steam ne sont pas relus plus souvent (la sonde et le signal « Steam y travaille »).
+const RELECTURE_STEAM: std::time::Duration = std::time::Duration::from_secs(5);
+/// L'événement `attente-boutique` : à chaque changement d'état, sinon au plus une fois par ce délai (le compteur).
+const RYTHME_ATTENTE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Attente des boutiques (30/11) : que faire à ce tour de l'attente ?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Decision {
+    /// Le jeu est là : on le suit.
+    Trouve,
+    /// On attend encore un tour.
+    Continuer,
+    /// L'échéance est passée (sans signal, ou plafond atteint) : la personne est prévenue.
+    Abandon,
+    /// La personne a appuyé sur « Arrêter d'attendre ».
+    Annule,
+}
+
+/// La décision d'un tour, PURE. `ecoule` : depuis le clic ; `dernier_signal` : l'instant (depuis le clic) du dernier
+/// signal de préparation vu. Sans signal, l'échéance est `ATTENTE_BOUTIQUE` ; un signal la repousse à « signal +
+/// PROLONGATION » ; jamais au-delà de `ATTENTE_BOUTIQUE_MAX`. Le jeu trouvé l'emporte sur tout ; un signal ne termine
+/// jamais l'attente.
+pub(crate) fn decider_attente(ecoule: std::time::Duration, dernier_signal: Option<std::time::Duration>, trouve: bool, annule: bool) -> Decision {
+    if trouve {
+        return Decision::Trouve;
+    }
+    if annule {
+        return Decision::Annule;
+    }
+    let echeance = dernier_signal.map_or(ATTENTE_BOUTIQUE, |s| (s + PROLONGATION).max(ATTENTE_BOUTIQUE)).min(ATTENTE_BOUTIQUE_MAX);
+    if ecoule >= echeance {
+        Decision::Abandon
+    } else {
+        Decision::Continuer
+    }
+}
+
+/// Un chemin de programme de préparation : sous `…\steamapps\common\Steamworks Shared\_CommonRedist\` (celui de Steam,
+/// quelle que soit la bibliothèque — vu le 30/11 avec VC_redist.x86 pour Palworld) ou sous `<dossier du jeu>\_CommonRedist\`.
+fn chemin_de_preparation(chemin: &Path, dossier_jeu: &Path) -> bool {
+    let morceaux: Vec<String> = chemin.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+    let steam = ["steamapps", "common", "steamworks shared", "_commonredist"];
+    // Le programme est SOUS ce dossier (au moins un morceau après lui).
+    let chez_steam = morceaux.windows(steam.len()).enumerate().any(|(i, w)| w.iter().zip(steam).all(|(a, b)| a == b) && i + steam.len() < morceaux.len());
+    chez_steam || (dossier_jeu.parent().is_some() && crate::garde::sous(chemin, &dossier_jeu.join("_CommonRedist")) && !crate::garde::meme(chemin, &dossier_jeu.join("_CommonRedist")))
+}
+
+/// Un programme de PRÉPARATION (jamais le jeu), quelle que soit son heure : par son chemin (`_CommonRedist`) OU par son
+/// nom (`lancement::PROGRAMMES_DE_PREPARATION`, tiré du chemin s'il est lisible : un `UEPrereqSetup_x64.exe` sous
+/// `Engine\Extras\Redist`, un `vcredist_x86.exe` sous `redist`…). Sert aussi à ne jamais l'élire racine de la partie.
+pub(crate) fn est_programme_de_preparation(nom: &str, chemin: Option<&Path>, dossier_jeu: &Path) -> bool {
+    match chemin {
+        Some(c) => chemin_de_preparation(c, dossier_jeu) || c.file_name().is_some_and(|n| crate::lancement::est_nom_de_preparation(&n.to_string_lossy())),
+        None => crate::lancement::est_nom_de_preparation(nom),
+    }
+}
+
+/// Un SIGNAL de préparation. Un programme reconnu par son CHEMIN (`_CommonRedist` de Steam ou du jeu) compte toujours,
+/// même lancé avant le clic (une préparation déjà en route quand on appuie sur ▶ Jouer). Reconnu seulement par son
+/// nom, il doit être lancé APRÈS le clic (`depart_processus`, `depart_clic` en secondes ; une heure inconnue, 0, ne
+/// compte pas) — un numéro repris par un programme plus ancien ne compte jamais, comme dans `lancement::descendants`.
+pub(crate) fn est_preparation(nom: &str, chemin: Option<&Path>, dossier_jeu: &Path, depart_processus: u64, depart_clic: u64) -> bool {
+    chemin.is_some_and(|c| chemin_de_preparation(c, dossier_jeu))
+        || (depart_processus != 0 && depart_processus >= depart_clic && est_programme_de_preparation(nom, chemin, dossier_jeu))
+}
+
+/// Un signal de Steam pour cette attente : Steam travaille sur le jeu (`EnTelechargement` : bits actifs de
+/// `STEAM_Y_TRAVAILLE`), ou ses `StateFlags` ont CHANGÉ depuis la lecture précédente (`avant` : aucune à la première
+/// lecture, faite au clic). Un état « mise à jour » qui ne bouge pas n'est pas un signal.
+fn signal_steam(etat: crate::boutiques::EtatAppSteam, avant: Option<&[u64]>, lus: &[u64]) -> bool {
+    etat == crate::boutiques::EtatAppSteam::EnTelechargement || avant.is_some_and(|a| a != lus)
+}
+
+/// Faut-il envoyer l'événement `attente-boutique` ? À chaque changement d'état, sinon au plus toutes les
+/// `RYTHME_ATTENTE` (le compteur). `dit` : le dernier état envoyé et quand.
+fn faut_il_dire(etat: &str, dit: Option<(&str, std::time::Duration)>, ecoule: std::time::Duration) -> bool {
+    match dit {
+        None => true,
+        Some((e, t)) => e != etat || ecoule.saturating_sub(t) >= RYTHME_ATTENTE,
+    }
+}
+
+/// Le message quand Frogtend cesse d'attendre (sorte `Prevenir` : une fenêtre qui reste). Les minutes viennent des
+/// constantes, jamais écrites en dur. `plafond` : l'attente a duré jusqu'au plafond (la boutique préparait encore).
+pub(crate) fn message_abandon(nom: &str, plafond: bool) -> String {
+    let minutes = if plafond { ATTENTE_BOUTIQUE_MAX } else { ATTENTE_BOUTIQUE }.as_secs().div_ceil(60);
+    format!(
+        "{nom} n'a pas ouvert le jeu en {minutes} minutes. Regarde dans {nom} : une mise à jour, une fenêtre d'options ou une connexion attend peut-être ta réponse.\n\nS'il s'ouvre plus tard, reviens dans Frogtend et appuie encore sur ▶ Jouer."
+    )
+}
+
+/// Le rattrapage (✅ Seb 30/11) : « ▶ Jouer » sur un jeu de BOUTIQUE déjà ouvert le reprend, seulement si aucune partie
+/// de ce jeu n'est déjà suivie. Jamais pour un émulateur ni un jeu hors boutique.
+pub(crate) fn rattrapage_permis(de_boutique: bool, deja_suivi: bool) -> bool {
+    de_boutique && !deja_suivi
+}
+
+/// Ce qu'un tour d'attente a vu dans UN relevé : la racine du jeu et si un programme de préparation tourne.
+fn tour_d_attente(releve: &[crate::lancement::ProcessusVu], dossier: &Path, depart_clic: u64) -> (Option<u32>, bool) {
+    let pids = crate::lancement::du_dossier_dans(releve, dossier);
+    let racine = racine_du_dossier(releve, &pids, dossier);
+    let prepare = releve.iter().any(|p| est_preparation(&p.nom, p.programme.as_deref(), dossier, p.depart, depart_clic));
+    (racine, prepare)
+}
 
 /// L'adresse qui demande à la boutique de lancer ce jeu ; `None` pour une boutique qui ne se lance pas par une adresse.
 pub(crate) fn adresse_boutique(b: &crate::jeux_pc::LancementBoutique) -> Option<String> {
@@ -232,14 +341,16 @@ fn commande_galaxy(cle: &str, dossier: &Path) -> Option<(PathBuf, Vec<String>)> 
 }
 
 /// Parmi les processus d'un dossier, le « premier » du jeu : celui dont le parent n'est pas lui-même dans le dossier
-/// (le jeu, pas un de ses enfants) ; à défaut le plus petit numéro.
-fn racine_du_dossier(pids: &[u32]) -> Option<u32> {
-    let mut s = sysinfo::System::new();
-    s.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    pids.iter()
+/// (le jeu, pas un de ses enfants) ; à défaut le plus petit numéro. Tout vient du MÊME relevé (`releve`) que `pids`.
+/// Attente des boutiques (30/11) : un programme de préparation (un `_CommonRedist` du dossier du jeu…) n'est JAMAIS
+/// élu ; sans lui, l'ordre reste le même.
+fn racine_du_dossier(releve: &[crate::lancement::ProcessusVu], pids: &[u32], dossier_jeu: &Path) -> Option<u32> {
+    let vu = |p: u32| releve.iter().find(|x| x.pid == p);
+    let jeu: Vec<u32> = pids.iter().copied().filter(|p| !vu(*p).is_some_and(|x| est_programme_de_preparation(&x.nom, x.programme.as_deref(), dossier_jeu))).collect();
+    jeu.iter()
         .copied()
-        .find(|p| s.process(sysinfo::Pid::from_u32(*p)).and_then(|x| x.parent()).is_none_or(|parent| !pids.contains(&parent.as_u32())))
-        .or_else(|| pids.iter().copied().min())
+        .find(|p| vu(*p).and_then(|x| x.parent).is_none_or(|parent| !jeu.contains(&parent)))
+        .or_else(|| jeu.iter().copied().min())
 }
 
 /// Comment lancer un jeu GOG (lot C4c-1, ✅ Seb 25/11) : la DÉCISION seule, testable sans rien lancer.
@@ -333,6 +444,11 @@ fn erreur_programme_gog(e: &std::io::Error) -> Erreur {
 /// `journal` : note une ligne (ids, nombres et mots seulement — jamais de chemin ni de titre). `avis` : reçoit la voie
 /// GOG prise (game / principale / galaxy / registre) DÈS le lancement, avant l'attente du jeu. Rend le processus et,
 /// pour GOG, la voie prise.
+/// Attente des boutiques (30/11, ✅ Seb) : `attente` reçoit l'état (`attend`, `prepare`, `mise_a_jour`) et les secondes
+/// depuis le clic, à chaque changement et au plus toutes les 5 s ; `arret` (« Arrêter d'attendre ») est lu à chaque
+/// tour. `rattraper` : le jeu déjà ouvert (et pas déjà suivi) est REPRIS au lieu d'être refusé. `reserver` : note le
+/// jeu comme suivi, sous verrou ; faux s'il l'est déjà (`Noyau::reserver_partie_boutique`).
+#[allow(clippy::too_many_arguments)]
 async fn lancer_par_la_boutique(
     b: &crate::jeux_pc::LancementBoutique,
     dossier: &Path,
@@ -340,11 +456,28 @@ async fn lancer_par_la_boutique(
     hors_galaxy: bool,
     journal: &(dyn Fn(&str) + Sync),
     avis: &(dyn Fn(&'static str) + Sync),
+    attente: &(dyn Fn(&'static str, u64) + Sync),
+    arret: &std::sync::atomic::AtomicBool,
+    rattraper: bool,
+    reserver: &(dyn Fn() -> bool + Sync),
 ) -> Resultat<(u32, Option<&'static str>)> {
     let nom = nom_boutique(&b.source);
-    if !crate::lancement::processus_du_dossier(dossier).is_empty() {
-        return Err(Erreur::Refus("Ce jeu tourne déjà.".into()));
+    // UN relevé : le jeu déjà ouvert (jamais un programme de préparation pris pour lui).
+    let releve = tokio::task::spawn_blocking(crate::lancement::releve_complet).await.unwrap_or_default();
+    let deja = crate::lancement::du_dossier_dans(&releve, dossier);
+    if let Some(p) = racine_du_dossier(&releve, &deja, dossier) {
+        // « Déjà suivi » relu SOUS VERROU juste avant d'adopter (`reserver`) : deux ▶ Jouer presque simultanés ne
+        // rattrapent jamais deux fois le même jeu.
+        if !rattraper || !reserver() {
+            return Err(Erreur::Refus("Ce jeu tourne déjà.".into()));
+        }
+        // Le rattrapage (✅ Seb 30/11) : la partie est suivie à partir de maintenant.
+        crate::lancement::noter_depart(p);
+        journal("partie rattrapée");
+        return Ok((p, None));
     }
+    // L'heure du clic (secondes de Windows, comme les relevés) : seul un programme lancé ensuite est un signal.
+    let depart_clic = crate::lancement::maintenant_s();
     // Lot A : un lanceur absent est DIT (jamais un ▶ Jouer qui échoue en silence) ; GOG se lance aussi sans Galaxy.
     let source_b = b.source.clone();
     if b.source != "gog" && !tokio::task::spawn_blocking(move || crate::boutiques_pc::lanceur_present(&source_b)).await.unwrap_or(false) {
@@ -431,24 +564,102 @@ async fn lancer_par_la_boutique(
     } else {
         return Err(Erreur::Refus(format!("{nom} ne voit plus ce jeu installé : ouvre-le ou répare-le depuis {nom}.")));
     }
-    let d = dossier.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        let fin = Instant::now() + ATTENTE_BOUTIQUE;
-        while Instant::now() < fin {
-            let pids = crate::lancement::processus_du_dossier(&d);
-            if let Some(p) = racine_du_dossier(&pids) {
+    let p = attendre_le_jeu(b, dossier, depart_clic, journal, attente, arret).await?;
+    // Le jeu trouvé est adopté sous le même verrou (jamais suivi deux fois).
+    if !reserver() {
+        return Err(Erreur::Refus("Ce jeu tourne déjà.".into()));
+    }
+    Ok((p, voie))
+}
+
+/// Attend qu'un programme du jeu apparaisse DANS son dossier, tant que la boutique le prépare (✅ Seb 30/11) : un
+/// relevé des processus par tour (1 s), la racine et les signaux en viennent ; pour Steam, ses manifestes sont relus
+/// toutes les 5 s au plus (« Steam y travaille » est un signal ; ses `StateFlags` vont au journal, jamais décisifs).
+async fn attendre_le_jeu(
+    b: &crate::jeux_pc::LancementBoutique,
+    dossier: &Path,
+    depart_clic: u64,
+    journal: &(dyn Fn(&str) + Sync),
+    attente: &(dyn Fn(&'static str, u64) + Sync),
+    arret: &std::sync::atomic::AtomicBool,
+) -> Resultat<u32> {
+    let nom = nom_boutique(&b.source);
+    let debut = Instant::now();
+    let appid = (b.source == "steam").then(|| b.cle.clone());
+    let dossier_steam = match appid {
+        Some(_) => tokio::task::spawn_blocking(crate::boutiques::dossier_steam).await.ok().flatten(),
+        None => None,
+    };
+    let mut dernier_signal: Option<std::time::Duration> = None;
+    let mut preparation_vue = false;
+    let mut steam_travaille = false;
+    let mut steam_lu: Option<Instant> = None;
+    let mut drapeaux: Option<Vec<u64>> = None;
+    let mut dit: Option<(&'static str, std::time::Duration)> = None;
+    loop {
+        let d = dossier.to_path_buf();
+        let (racine, prepare) = tokio::task::spawn_blocking(move || tour_d_attente(&crate::lancement::releve_complet(), &d, depart_clic))
+            .await
+            .map_err(|_| Erreur::Disque("L'attente du jeu s'est arrêtée brutalement.".into()))?;
+        let ecoule = debut.elapsed();
+        // Steam : ses manifestes relus au plus toutes les 5 s.
+        if let (Some(appid), Some(ds)) = (&appid, &dossier_steam) {
+            if steam_lu.is_none_or(|t| t.elapsed() >= RELECTURE_STEAM) {
+                steam_lu = Some(Instant::now());
+                let (a, s) = (appid.clone(), ds.clone());
+                let (etat, lus) = tokio::task::spawn_blocking(move || (crate::boutiques::etat_app_steam(Some(&s), &a, &|_: &Path| false), crate::boutiques::drapeaux_app_steam(&s, &a)))
+                    .await
+                    .unwrap_or((crate::boutiques::EtatAppSteam::SteamAbsent, vec![]));
+                // Steam y travaille, ou ses drapeaux bougent depuis la lecture précédente (jamais « mise à jour » figée).
+                steam_travaille = signal_steam(etat, drapeaux.as_deref(), &lus);
+                // La sonde : pour le journal (des nombres).
+                if drapeaux.as_ref() != Some(&lus) {
+                    let en_mots = |l: &[u64]| if l.is_empty() { "aucun".to_string() } else { l.iter().map(u64::to_string).collect::<Vec<_>>().join(", ") };
+                    journal(&format!("Steam StateFlags {} après {} s", en_mots(&lus), ecoule.as_secs()));
+                    drapeaux = Some(lus);
+                }
+            }
+        }
+        if prepare {
+            preparation_vue = true;
+        }
+        if prepare || steam_travaille {
+            dernier_signal = Some(ecoule);
+        }
+        let etat = if prepare {
+            "prepare"
+        } else if steam_travaille {
+            "mise_a_jour"
+        } else {
+            "attend"
+        };
+        if faut_il_dire(etat, dit, ecoule) {
+            attente(etat, ecoule.as_secs());
+            dit = Some((etat, ecoule));
+        }
+        let vu = if preparation_vue { "oui" } else { "non" };
+        match decider_attente(ecoule, dernier_signal, racine.is_some(), arret.load(std::sync::atomic::Ordering::SeqCst)) {
+            Decision::Trouve => {
+                let p = racine.unwrap_or_default();
                 // Daté dès qu'il est vu : un numéro repris plus tard par un autre programme ne comptera pas.
                 crate::lancement::noter_depart(p);
-                return Ok((p, voie));
+                if preparation_vue || ecoule > ATTENTE_BOUTIQUE {
+                    journal(&format!("boutique {}, jeu ouvert après {} s (préparation vue : {vu})", b.source, ecoule.as_secs()));
+                }
+                return Ok(p);
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+            Decision::Continuer => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+            Decision::Abandon => {
+                journal(&format!("boutique {}, rien dans le dossier après {} s (préparation vue : {vu})", b.source, ecoule.as_secs()));
+                return Err(Erreur::Prevenir(message_abandon(nom, ecoule >= ATTENTE_BOUTIQUE_MAX)));
+            }
+            Decision::Annule => {
+                journal(&format!("boutique {}, attente arrêtée par la personne après {} s (préparation vue : {vu})", b.source, ecoule.as_secs()));
+                // Pas un échec à montrer : l'interface tait cette sorte.
+                return Err(Erreur::Perimee("Attente arrêtée.".into()));
+            }
         }
-        Err(Erreur::Refus(format!(
-            "Le jeu n'a pas démarré depuis {nom} (3 minutes). Regarde dans {nom} : une mise à jour, une fenêtre d'options ou une connexion attend peut-être ta réponse."
-        )))
-    })
-    .await
-    .map_err(|_| Erreur::Disque("L'attente du jeu s'est arrêtée brutalement.".into()))?
+    }
 }
 
 /// Les jeux en cours d'installation, par dossier de données de Frogtend et numéro (un seul passage à la fois par jeu).
@@ -457,6 +668,20 @@ static INSTALLATIONS_EN_COURS: std::sync::Mutex<Vec<(PathBuf, i64)>> = std::sync
 /// Rendue à la fin de l'installation, même après une erreur. Lot C4c-2 : prise aussi par l'installation d'un jeu GOG
 /// (`commandes::gog_installer`, numéro de sa carte).
 pub(crate) struct InstallationEnCours((PathBuf, i64));
+
+/// Attente des boutiques (30/11) : l'attente d'un jeu de boutique en cours, avec son drapeau « Arrêter d'attendre » ;
+/// oubliée à la fin (même après une erreur).
+pub(crate) struct AttenteBoutique<'a> {
+    noyau: &'a Noyau,
+    id: i64,
+    pub(crate) arret: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for AttenteBoutique<'_> {
+    fn drop(&mut self) {
+        self.noyau.attentes_boutique.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+    }
+}
 
 impl InstallationEnCours {
     pub(crate) fn prendre(donnees: &Path, id: i64) -> Resultat<Self> {
@@ -1409,6 +1634,9 @@ impl Noyau {
     /// `carte` : la carte à lire d'un jeu e-Reader (sa version ; aucune : la première).
     /// `avis` (lot C4c-1) : reçoit la voie d'un jeu GOG (game / principale / galaxy / registre) DÈS son lancement, avant
     /// l'attente du jeu ; la même voie est rendue en dernier (`None` hors GOG).
+    /// Attente des boutiques (30/11) : `attente` reçoit l'état de l'attente d'un jeu de boutique (`attend`, `prepare`,
+    /// `mise_a_jour`) et les secondes écoulées ; `rattraper` : un jeu de boutique déjà ouvert, pas déjà suivi, est repris.
+    #[allow(clippy::too_many_arguments)]
     pub async fn jouer(
         &self,
         id: i64,
@@ -1416,6 +1644,8 @@ impl Noyau {
         version: Option<&str>,
         carte: Option<i64>,
         avis: &(dyn Fn(&'static str) + Sync),
+        attente: &(dyn Fn(&'static str, u64) + Sync),
+        rattraper: bool,
     ) -> Resultat<(u32, Vec<PathBuf>, bool, Option<&'static str>)> {
         let _occupe = self.occuper(id);
         let j = self.jeu_jouable(id).await?;
@@ -1436,7 +1666,11 @@ impl Noyau {
                 _ => false,
             };
             let journal = |m: &str| self.journaliser(&format!("jeu {id} : {m}"));
-            let (pid, voie) = lancer_par_la_boutique(b, Path::new(&i.dossier), direct, hors_galaxy, &journal, avis).await?;
+            // « Arrêter d'attendre » (`arreter_attente_boutique`) : un drapeau pour ce jeu, tant que l'attente dure.
+            let garde = self.commencer_attente_boutique(id)?;
+            let reserver = || self.reserver_partie_boutique(id);
+            let (pid, voie) = lancer_par_la_boutique(b, Path::new(&i.dossier), direct, hors_galaxy, &journal, avis, attente, &garde.arret, rattraper, &reserver).await?;
+            drop(garde);
             let reponse = self.annoncer(id, "debut").await;
             return Ok((pid, vec![PathBuf::from(&i.dossier)], reponse.is_some_and(|r| r["session"].is_object()), voie));
         }
@@ -1686,6 +1920,41 @@ impl Noyau {
     /// La clé d'un dossier d'émulateur (sans casse, « \ », sans barre finale).
     fn cle_emulateur_seul(dossier: &Path) -> String {
         dossier.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    }
+
+    /// Attente des boutiques (30/11) : l'attente d'un jeu de boutique commence ; son drapeau « Arrêter d'attendre » vit
+    /// tant que la garde vit. Une seule attente par jeu (un second ▶ Jouer pendant ce temps est refusé).
+    pub(crate) fn commencer_attente_boutique(&self, id: i64) -> Resultat<AttenteBoutique<'_>> {
+        let mut a = self.attentes_boutique.lock().unwrap_or_else(|e| e.into_inner());
+        if a.contains_key(&id) {
+            return Err(Erreur::Refus("Frogtend attend déjà que ce jeu s'ouvre.".into()));
+        }
+        let arret = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        a.insert(id, arret.clone());
+        Ok(AttenteBoutique { noyau: self, id, arret })
+    }
+
+    /// « Arrêter d'attendre » : lève le drapeau de l'attente de ce jeu (lu au tour suivant). Faux : aucune attente.
+    pub(crate) fn arreter_attente_boutique(&self, id: i64) -> bool {
+        let a = self.attentes_boutique.lock().unwrap_or_else(|e| e.into_inner());
+        a.get(&id).map(|f| f.store(true, std::sync::atomic::Ordering::SeqCst)).is_some()
+    }
+
+    /// Attente des boutiques (m2) : note ce jeu de boutique comme ADOPTÉ (lancé ou rattrapé), sous verrou ; faux s'il
+    /// l'est déjà. La marque tombe quand le jeu n'est plus occupé du tout (`liberer` à zéro : fin du suivi).
+    pub(crate) fn reserver_partie_boutique(&self, id: i64) -> bool {
+        let o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = self.parties_boutique.lock().unwrap_or_else(|e| e.into_inner());
+        // Pas occupé (un appel direct, hors de `jeu_jouer`) : une ancienne marque ne compte plus.
+        if !o.contains_key(&id) {
+            r.remove(&id);
+        }
+        r.insert(id)
+    }
+
+    /// Ce jeu est-il occupé (une partie lancée et suivie, une installation) ? Lu AVANT que `jeu_jouer` ne le marque.
+    pub(crate) fn est_occupe(&self, id: i64) -> bool {
+        self.occupes.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id)
     }
 
     /// Une partie commence à se lancer (`jeu_jouer`, de son début à son retour : la préparation peut être longue) :
@@ -2487,7 +2756,7 @@ mod tests {
         let (_d, n) = noyau_avec(&[("Dune (Europe).cue", b"FILE"), ("Dune (Europe).bin", b"\0\0")], "Image disque").await;
         let i = n.installer(110, true).await.unwrap();
         assert_eq!(i.fichier_du_jeu.as_deref(), Some("Dune (Europe).cue"), "le .cue décrit les pistes");
-        assert!(matches!(n.jouer(110, None, None, None, &|_| {}).await, Err(Erreur::Reglage(_))));
+        assert!(matches!(n.jouer(110, None, None, None, &|_| {}, &|_, _| {}, false).await, Err(Erreur::Reglage(_))));
         assert!(Path::new(&i.dossier).join("Dune (Europe).bin").is_file(), "rien n'est renommé ni déplacé");
     }
 
@@ -2725,7 +2994,7 @@ mod tests {
         n.installer(110, true).await.unwrap();
         let c = n.candidats_lancement(110).await.unwrap();
         n.choisir_lanceur(110, c[0].lanceur.clone()).await.unwrap();
-        let (pid, dossiers, carte, voie) = n.jouer(110, None, None, None, &|_| {}).await.unwrap();
+        let (pid, dossiers, carte, voie) = n.jouer(110, None, None, None, &|_| {}, &|_, _| {}, false).await.unwrap();
         assert_eq!(voie, None, "pas un jeu GOG : aucune voie GOG");
         assert!(!carte, "en simulé, aucune carte n'est cédée");
         let fin = n.suivre_partie(110, pid, dossiers).await.unwrap();
@@ -3120,5 +3389,275 @@ mod tests {
         n.retirer_du_pc(110).await.unwrap();
         assert_eq!(std::fs::read(ailleurs.join("precieux.sav")).unwrap(), b"partie", "rien d'ailleurs n'est effacé");
         let _ = std::fs::remove_dir(&lien);
+    }
+
+    // --- Attente des boutiques (30/11, ✅ Seb) ---
+
+    #[test]
+    fn l_attente_s_arrete_a_3_minutes_sans_signal_et_a_20_minutes_au_plus() {
+        let s = Duration::from_secs;
+        // Sans aucun signal : abandon à 180 s.
+        assert_eq!(decider_attente(s(179), None, false, false), Decision::Continuer);
+        assert_eq!(decider_attente(s(180), None, false, false), Decision::Abandon);
+        // Un signal à 170 s repousse l'échéance à 350 s.
+        assert_eq!(decider_attente(s(349), Some(s(170)), false, false), Decision::Continuer);
+        assert_eq!(decider_attente(s(350), Some(s(170)), false, false), Decision::Abandon);
+        // Un signal tout au début ne raccourcit jamais les 3 minutes.
+        assert_eq!(decider_attente(s(179), Some(s(1)), false, false), Decision::Continuer);
+        // Un signal permanent : l'attente s'arrête quand même à 1200 s.
+        assert_eq!(decider_attente(s(1199), Some(s(1199)), false, false), Decision::Continuer);
+        assert_eq!(decider_attente(s(1200), Some(s(1200)), false, false), Decision::Abandon);
+        // Le jeu trouvé l'emporte sur tout ; « Arrêter d'attendre » ensuite.
+        assert_eq!(decider_attente(s(5000), None, true, true), Decision::Trouve);
+        assert_eq!(decider_attente(s(10), Some(s(10)), false, true), Decision::Annule);
+        // Les minutes du message viennent des constantes.
+        assert_eq!((ATTENTE_BOUTIQUE.as_secs(), PROLONGATION.as_secs(), ATTENTE_BOUTIQUE_MAX.as_secs()), (180, 180, 1200));
+    }
+
+    #[test]
+    fn un_programme_de_preparation_se_reconnait_a_son_chemin_ou_a_son_nom() {
+        let jeu = Path::new(r"D:\Steam\steamapps\common\Palworld");
+        let vc = Path::new(r"D:\Steam\steamapps\common\Steamworks Shared\_CommonRedist\vcredist\2022\VC_redist.x86.exe");
+        // Le cas réel du 30/11 : VC_redist sous Steamworks Shared, lancé après le clic.
+        assert!(est_preparation("VC_redist.x86.exe", Some(vc), jeu, 1000, 1000));
+        assert!(est_preparation("VC_redist.x86.exe", Some(vc), jeu, 1300, 1000));
+        // m1 : reconnu par son CHEMIN, il compte même lancé avant le clic (préparation déjà en route) ou d'heure inconnue.
+        assert!(est_preparation("VC_redist.x86.exe", Some(vc), jeu, 999, 1000));
+        assert!(est_preparation("VC_redist.x86.exe", Some(vc), jeu, 0, 1000));
+        // Reconnu seulement par son NOM : lancé avant le clic (ou un numéro repris), ou heure inconnue : non.
+        assert!(!est_preparation("VC_redist.x86.exe", None, jeu, 999, 1000));
+        assert!(!est_preparation("VC_redist.x86.exe", None, jeu, 0, 1000));
+        assert!(!est_preparation("x.exe", Some(&jeu.join("redist").join("vcredist_x86.exe")), jeu, 999, 1000));
+        // cmd.exe de Windows : non.
+        assert!(!est_preparation("cmd.exe", Some(Path::new(r"C:\Windows\System32\cmd.exe")), jeu, 1300, 1000));
+        // Chemin illisible : repli par le nom.
+        for nom in ["VC_redist.x64.exe", "vcredist_x86.exe", "DXSETUP.exe", "dotNetFx40_Full_setup.exe", "NDP472-KB4054530-x86-x64-AllOS-ENU.exe", "UEPrereqSetup_x64.exe"] {
+            assert!(est_preparation(nom, None, jeu, 1300, 1000), "{nom}");
+        }
+        assert!(!est_preparation("Palworld.exe", None, jeu, 1300, 1000));
+        // I1 : le NOM compte aussi quand le chemin est lisible (hors `_CommonRedist`).
+        let ue = jeu.join("Engine").join("Extras").join("Redist").join("en-us").join("UEPrereqSetup_x64.exe");
+        assert!(est_preparation("UEPrereqSetup_x64.exe", Some(&ue), jeu, 1300, 1000));
+        assert!(est_preparation("vcredist_x86.exe", Some(&jeu.join("redist").join("vcredist_x86.exe")), jeu, 1300, 1000));
+        // Un programme du jeu : non.
+        assert!(!est_preparation("Palworld.exe", Some(&jeu.join("Palworld.exe")), jeu, 1300, 1000));
+        assert!(!est_preparation("Palworld-Win64-Shipping.exe", Some(&jeu.join(r"Pal\Binaries\Win64\Palworld-Win64-Shipping.exe")), jeu, 1300, 1000));
+        // Le `_CommonRedist` du dossier du jeu : oui (sous lui seulement).
+        assert!(est_preparation("x.exe", Some(&jeu.join(r"_CommonRedist\DirectX\Jun2010\DXSETUP.exe")), jeu, 1300, 1000));
+        assert!(!est_preparation("x.exe", Some(Path::new(r"D:\Autre\_CommonRedist\x.exe")), jeu, 1300, 1000), "le _CommonRedist d'un autre jeu");
+        // Le dossier « Steamworks Shared\_CommonRedist » lui-même n'est pas un programme ; un chemin voisin non plus.
+        assert!(!est_preparation("x.exe", Some(Path::new(r"D:\Steam\steamapps\common\Steamworks Shared\_CommonRedist")), jeu, 1300, 1000));
+        assert!(!est_preparation("x.exe", Some(Path::new(r"D:\Steam\steamapps\common\Steamworks Shared\autre\x.exe")), jeu, 1300, 1000));
+        // En minuscules, avec des « / » : de même.
+        assert!(est_preparation("x.exe", Some(Path::new("d:/steam/steamapps/common/steamworks shared/_commonredist/vcredist/x.exe")), jeu, 1300, 1000));
+    }
+
+    fn vu(pid: u32, parent: Option<u32>, depart: u64, nom: &str, programme: Option<&str>) -> crate::lancement::ProcessusVu {
+        crate::lancement::ProcessusVu { pid, parent, depart, nom: nom.into(), programme: programme.map(PathBuf::from) }
+    }
+
+    #[test]
+    fn la_racine_du_jeu_n_est_jamais_un_redistribuable() {
+        let jeu = Path::new(r"D:\Steam\steamapps\common\Palworld");
+        let releve = vec![
+            vu(10, Some(1), 100, "VC_redist.x64.exe", Some(r"D:\Steam\steamapps\common\Palworld\_CommonRedist\vcredist\VC_redist.x64.exe")),
+            vu(20, Some(10), 101, "Palworld.exe", Some(r"D:\Steam\steamapps\common\Palworld\Palworld.exe")),
+            vu(30, Some(20), 102, "Palworld-Win64-Shipping.exe", Some(r"D:\Steam\steamapps\common\Palworld\Pal\Binaries\Win64\Palworld-Win64-Shipping.exe")),
+        ];
+        // Le redistribuable a le plus petit numéro et serait le « premier » : jamais élu.
+        assert_eq!(racine_du_dossier(&releve, &[10, 20, 30], jeu), Some(20));
+        // Seul un redistribuable tourne : aucune racine (le jeu n'est pas encore là).
+        assert_eq!(racine_du_dossier(&releve, &[10], jeu), None);
+        // I1 : un `UEPrereqSetup_x64.exe` sous `Engine\Extras\Redist\en-us`, un `vcredist_x86.exe` sous `redist` :
+        // jamais la racine, même quand leur chemin est lisible.
+        let ue = jeu.join("Engine").join("Extras").join("Redist").join("en-us").join("UEPrereqSetup_x64.exe");
+        let vcr = jeu.join("redist").join("vcredist_x86.exe");
+        let unreal = vec![
+            vu(3, Some(1), 100, "UEPrereqSetup_x64.exe", Some(&ue.to_string_lossy())),
+            vu(4, Some(1), 100, "vcredist_x86.exe", Some(&vcr.to_string_lossy())),
+            vu(9, Some(3), 101, "Palworld.exe", Some(&jeu.join("Palworld.exe").to_string_lossy())),
+        ];
+        assert_eq!(racine_du_dossier(&unreal, &[3, 4, 9], jeu), Some(9));
+        assert_eq!(racine_du_dossier(&unreal, &[3, 4], jeu), None);
+        // Un redistribuable illisible, reconnu par son nom : de même.
+        let illisible = vec![vu(5, None, 100, "vcredist_x86.exe", None), vu(7, Some(5), 101, "Jeu.exe", Some(r"D:\Steam\steamapps\common\Palworld\Jeu.exe"))];
+        assert_eq!(racine_du_dossier(&illisible, &[5, 7], jeu), Some(7));
+        // Sans redistribuable, l'ordre reste le même : le processus dont le parent n'est pas dans le dossier.
+        let ordinaire = vec![vu(40, Some(50), 1, "Enfant.exe", Some(r"D:\Steam\steamapps\common\Palworld\Enfant.exe")), vu(50, Some(1), 1, "Jeu.exe", Some(r"D:\Steam\steamapps\common\Palworld\Jeu.exe"))];
+        assert_eq!(racine_du_dossier(&ordinaire, &[40, 50], jeu), Some(50));
+        // Un processus absent du relevé (fermé entre-temps) : pris comme avant (parent inconnu).
+        assert_eq!(racine_du_dossier(&[], &[60, 70], jeu), Some(60));
+        assert_eq!(racine_du_dossier(&[], &[], jeu), None);
+    }
+
+    #[test]
+    fn un_tour_d_attente_voit_la_racine_et_la_preparation_dans_le_meme_releve() {
+        let d = tempfile::tempdir().unwrap();
+        let jeu = d.path().join("steamapps").join("common").join("Palworld");
+        let vc = d.path().join(r"steamapps\common\Steamworks Shared\_CommonRedist\vcredist\2022\VC_redist.x86.exe");
+        let releve = vec![vu(10, Some(1), 1500, "VC_redist.x86.exe", Some(&vc.to_string_lossy())), vu(11, Some(1), 900, "VC_redist.x64.exe", Some(&vc.to_string_lossy()))];
+        // VC_redist (hors du dossier du jeu) : un signal, pas de jeu.
+        assert_eq!(tour_d_attente(&releve, &jeu, 1000), (None, true));
+        // m1 : celui d'avant le clic, reconnu par son chemin, compte aussi (préparation déjà en route).
+        assert_eq!(tour_d_attente(&releve[1..], &jeu, 1000), (None, true));
+        // Reconnu seulement par son nom et lancé avant le clic : aucun signal.
+        assert_eq!(tour_d_attente(&[vu(12, Some(1), 900, "VC_redist.x64.exe", None)], &jeu, 1000), (None, false));
+        // Le jeu arrive.
+        let mut avec_jeu = releve.clone();
+        avec_jeu.push(vu(20, Some(1), 1600, "Palworld.exe", Some(&jeu.join("Palworld.exe").to_string_lossy())));
+        assert_eq!(tour_d_attente(&avec_jeu, &jeu, 1000), (Some(20), true));
+    }
+
+    #[test]
+    fn le_message_d_abandon_previent_et_dit_comment_rattraper() {
+        let m = message_abandon("Steam", false);
+        assert!(m.starts_with("Steam n'a pas ouvert le jeu en 3 minutes. Regarde dans Steam : "), "{m}");
+        assert!(m.ends_with("S'il s'ouvre plus tard, reviens dans Frogtend et appuie encore sur ▶ Jouer."), "{m}");
+        assert!(!m.contains("suiv") && !m.contains("rattrap"), "des mots simples : {m}");
+        assert!(message_abandon("Epic", true).starts_with("Epic n'a pas ouvert le jeu en 20 minutes."));
+        // Sa sorte : « prevenir » (une fenêtre qui reste), jamais un simple refus.
+        let e = serde_json::to_value(Erreur::Prevenir(m)).unwrap();
+        assert_eq!(e["sorte"], "prevenir");
+        assert_eq!(serde_json::to_value(Erreur::Perimee("Attente arrêtée.".into())).unwrap()["sorte"], "perimee", "« Arrêter d'attendre » : tu");
+    }
+
+    #[test]
+    fn le_rattrapage_est_pour_un_jeu_de_boutique_pas_deja_suivi() {
+        assert!(rattrapage_permis(true, false), "boutique : oui");
+        assert!(!rattrapage_permis(false, false), "émulateur ou jeu hors boutique : non");
+        assert!(!rattrapage_permis(true, true), "déjà suivi : non");
+    }
+
+    #[test]
+    fn l_evenement_d_attente_part_au_changement_ou_toutes_les_5_secondes() {
+        let s = Duration::from_secs;
+        assert!(faut_il_dire("attend", None, s(0)));
+        assert!(!faut_il_dire("attend", Some(("attend", s(0))), s(4)));
+        assert!(faut_il_dire("attend", Some(("attend", s(0))), s(5)));
+        assert!(faut_il_dire("prepare", Some(("attend", s(3))), s(4)), "l'état change : tout de suite");
+    }
+
+    #[test]
+    fn une_seule_attente_par_jeu_et_arreter_leve_son_drapeau() {
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(d.path(), Box::new(CoffreMemoire::default())).unwrap();
+        assert!(!n.arreter_attente_boutique(7), "aucune attente : rien");
+        let g = n.commencer_attente_boutique(7).unwrap();
+        assert!(matches!(n.commencer_attente_boutique(7), Err(Erreur::Refus(_))));
+        assert!(n.arreter_attente_boutique(7));
+        assert!(g.arret.load(std::sync::atomic::Ordering::SeqCst));
+        drop(g);
+        assert!(!n.arreter_attente_boutique(7), "oubliée à la fin");
+        assert!(n.commencer_attente_boutique(7).is_ok());
+        // Occupé : lu par le rattrapage.
+        assert!(!n.est_occupe(7));
+        n.marquer_occupe(7);
+        assert!(n.est_occupe(7));
+        n.liberer(7);
+    }
+
+    /// m2 : deux ▶ Jouer quasi simultanés (chacun a marqué le jeu occupé) : un seul adopte le jeu ; la marque tombe à la
+    /// fin du suivi (plus occupé du tout).
+    #[test]
+    fn un_jeu_de_boutique_n_est_adopte_qu_une_fois() {
+        let d = tempfile::tempdir().unwrap();
+        let n = std::sync::Arc::new(Noyau::nouveau(d.path(), Box::new(CoffreMemoire::default())).unwrap());
+        n.marquer_occupe(7);
+        n.marquer_occupe(7);
+        let fils: Vec<_> = (0..2).map(|_| { let n = n.clone(); std::thread::spawn(move || n.reserver_partie_boutique(7)) }).collect();
+        let r: Vec<bool> = fils.into_iter().map(|f| f.join().unwrap()).collect();
+        assert_eq!(r.iter().filter(|x| **x).count(), 1, "{r:?}");
+        n.liberer(7);
+        assert!(!n.reserver_partie_boutique(7), "le 1er suit encore la partie");
+        n.liberer(7);
+        n.marquer_occupe(7);
+        assert!(n.reserver_partie_boutique(7), "fin du suivi : de nouveau possible");
+        n.liberer(7);
+    }
+
+    #[test]
+    fn steam_ne_donne_un_signal_que_s_il_travaille_ou_si_ses_drapeaux_bougent() {
+        use crate::boutiques::EtatAppSteam as E;
+        // 1re lecture (au clic) : seulement si Steam y travaille ; « mise à jour » figée : non.
+        assert!(signal_steam(E::EnTelechargement, None, &[1030]));
+        assert!(!signal_steam(E::MiseAJour, None, &[6]));
+        assert!(!signal_steam(E::MiseAJour, Some(&[6]), &[6]), "une mise à jour qui ne bouge pas reste « attend »");
+        assert!(!signal_steam(E::Pret, Some(&[4]), &[4]));
+        // Les drapeaux changent : un signal (même vers un état « prêt »).
+        assert!(signal_steam(E::MiseAJour, Some(&[6]), &[4 | 2 | 64]));
+        assert!(signal_steam(E::Pret, Some(&[1030]), &[4]));
+    }
+
+    /// Un faux programme (une copie de `PING.EXE` de Windows, qui attend quelques secondes sans fenêtre ni réseau
+    /// extérieur) lancé depuis `chemin` : jamais un vrai jeu, ni Steam, ni `start`.
+    #[cfg(windows)]
+    fn faux_programme(chemin: &Path) -> std::process::Child {
+        let ping = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap().join(r"System32\PING.EXE");
+        std::fs::create_dir_all(chemin.parent().unwrap()).unwrap();
+        std::fs::copy(ping, chemin).unwrap();
+        let mut c = std::process::Command::new(chemin);
+        c.args(["-n", "20", "127.0.0.1"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+        c.spawn().unwrap()
+    }
+
+    /// Essai simulé en dossier temporaire : un faux `VC_redist.x86.exe` sous un faux `Steamworks Shared\_CommonRedist`
+    /// est vu comme une préparation dans le VRAI relevé ; il n'est jamais pris pour le jeu ; « Arrêter d'attendre »
+    /// termine l'attente (sorte `perimee`) ; puis le faux jeu, lancé dans son dossier, est trouvé, et rattrapé par
+    /// ▶ Jouer s'il tourne déjà. Aucune boutique n'est appelée (source inconnue).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn essai_simule_d_une_boutique_qui_prepare_puis_ouvre_le_jeu() {
+        let d = tempfile::tempdir().unwrap();
+        let commun = d.path().join("steamapps").join("common");
+        let jeu = commun.join("Palworld");
+        std::fs::create_dir_all(&jeu).unwrap();
+        let depart_clic = crate::lancement::maintenant_s();
+        let mut vc = faux_programme(&commun.join(r"Steamworks Shared\_CommonRedist\vcredist\2022\VC_redist.x86.exe"));
+        let vu_prepare = (0..50).any(|_| {
+            let (racine, prepare) = tour_d_attente(&crate::lancement::releve_complet(), &jeu, depart_clic);
+            assert_eq!(racine, None, "VC_redist n'est jamais le jeu");
+            prepare || {
+                std::thread::sleep(Duration::from_millis(100));
+                false
+            }
+        });
+        let b = crate::jeux_pc::LancementBoutique { source: "essai".into(), cle: "1".into() };
+        let journal_l = std::sync::Mutex::new(Vec::<String>::new());
+        let journal = |m: &str| journal_l.lock().unwrap().push(m.to_string());
+        let etats = std::sync::Mutex::new(Vec::<&'static str>::new());
+        let attente = |e: &'static str, _s: u64| etats.lock().unwrap().push(e);
+        // « Arrêter d'attendre » : rendu au premier tour, sorte `perimee`.
+        let arret = std::sync::atomic::AtomicBool::new(true);
+        let r = attendre_le_jeu(&b, &jeu, depart_clic, &journal, &attente, &arret).await;
+        let _ = vc.kill();
+        let _ = vc.wait();
+        assert!(vu_prepare, "le faux VC_redist est vu comme une préparation");
+        assert!(matches!(r, Err(Erreur::Perimee(_))), "{r:?}");
+        assert_eq!(etats.lock().unwrap().first().copied(), Some("prepare"));
+        assert!(journal_l.lock().unwrap().iter().any(|l| l.contains("attente arrêtée") && l.contains("préparation vue : oui")), "{:?}", journal_l.lock().unwrap());
+        // Le faux jeu se lance dans son dossier : trouvé.
+        let mut jeu_p = faux_programme(&jeu.join("Palworld.exe"));
+        let arret = std::sync::atomic::AtomicBool::new(false);
+        let r = attendre_le_jeu(&b, &jeu, depart_clic, &journal, &attente, &arret).await;
+        // Déjà ouvert : rattrapé (sans rien lancer), ou refusé s'il est déjà suivi.
+        let avis = |_: &'static str| {};
+        let oui = || true;
+        let deja = || false;
+        let rattrape = lancer_par_la_boutique(&b, &jeu, None, false, &journal, &avis, &attente, &arret, true, &oui).await;
+        let refuse = lancer_par_la_boutique(&b, &jeu, None, false, &journal, &avis, &attente, &arret, false, &oui).await;
+        // m2 : déjà adopté par un autre appel (relu sous verrou) : refusé, jamais rattrapé deux fois.
+        let double = lancer_par_la_boutique(&b, &jeu, None, false, &journal, &avis, &attente, &arret, true, &deja).await;
+        let _ = jeu_p.kill();
+        let _ = jeu_p.wait();
+        assert_eq!(r, Ok(jeu_p.id()));
+        assert_eq!(rattrape, Ok((jeu_p.id(), None)));
+        assert!(journal_l.lock().unwrap().iter().any(|l| l == "partie rattrapée"));
+        assert!(matches!(refuse, Err(Erreur::Refus(ref m)) if m == "Ce jeu tourne déjà."), "{refuse:?}");
+        assert!(matches!(double, Err(Erreur::Refus(ref m)) if m == "Ce jeu tourne déjà."), "{double:?}");
+        // Le jeu fermé, une source inconnue : refusée AVANT tout lancement (rien n'est ouvert).
+        let rien = lancer_par_la_boutique(&b, &jeu, None, false, &journal, &avis, &attente, &arret, true, &oui).await;
+        assert!(matches!(rien, Err(Erreur::Refus(_))), "{rien:?}");
     }
 }

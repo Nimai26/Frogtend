@@ -1189,7 +1189,16 @@ journal. Registre `Running`/`Updating` et fenêtre de Steam : non documentés, j
 **✅ Seb (30/11) — attente des boutiques** : (1) plafond absolu 20 min (sans aucun signal : abandon à 3 min, chaque
 signal repousse de 3 min) ; (2) RATTRAPAGE : « ▶ Jouer » sur un jeu de boutique déjà ouvert et non suivi le reprend
 (session Firehouse, menu en jeu, temps de jeu à partir de là) au lieu de « Ce jeu tourne déjà ».
-**À faire juste après 0.236.0** : lire `recette.revision_textes` (Firehouse 4.22.1, besoin 67) et relire /client quand
+**Attente des boutiques et besoin 67 codés le 30/11 (0.237.0)** : `decider_attente` (180 s sans signal, +180 s par
+signal, 1200 s au plus), `est_programme_de_preparation` (chemin _CommonRedist OU nom connu ; un chemin _CommonRedist
+compte même lancé avant le clic), signal Steam = `EnTelechargement` ou StateFlags qui CHANGENT (une mise à jour figée
+n'est pas un signal), un seul relevé par tour, racine jamais un installeur, abandon `Prevenir` + journal, événement
+`attente-boutique` + fenêtre « ⏳ » avec « Arrêter d'attendre » (`jeu_arreter_attente`), rattrapage d'un jeu de
+boutique ouvert et non suivi (réservé sous verrou : jamais deux fois), « ▶ Reprendre la partie » sur la carte d'un
+serveur, sonde StateFlags au journal ; `recette.revision_textes` lue (relecture si l'une OU l'autre révision change).
+Relu par les trois experts (0 bloquant ; corrigés : installeur pris pour le jeu, mise à jour figée = 20 min, pas de
+reprise depuis la carte serveur, toast sous la fenêtre, textes pour novices, perimee tu à tort).
+**Fait en 0.237.0 (était « à faire juste après 0.236.0 »)** : lire `recette.revision_textes` (Firehouse 4.22.1, besoin 67) et relire /client quand
 `revision` OU `revision_textes` change (null = recette illisible).
 **Test rouge `quitter_termine…` — avis de l'expert lancement (30/11)** : l'hypothèse ci-dessus est cohérente avec le
 code mais non prouvée ; 2e cause possible : sysinfo 0.32.1 tue par `taskkill.exe` et lit son code de sortie (échec sous

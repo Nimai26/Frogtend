@@ -184,6 +184,35 @@ export function messageLancementBoutique(nom: string, titre: string, auCanape: b
   return auCanape ? `${base} S’il demande la souris, appuie sur ⊞/Guide pour revenir à Frogtend.` : base;
 }
 
+/** Attente des boutiques (30/11) : l'état de l'attente envoyé par le cœur (événement `attente-boutique`). */
+export type EtatAttenteBoutique = 'attend' | 'prepare' | 'mise_a_jour';
+
+/** « 2 min 40 s », « 1 min 05 s », « 45 s » : le temps écoulé depuis le clic. */
+export function dureeAttente(secondes: number): string {
+  const s = Math.max(0, Math.floor(secondes));
+  if (s < 60) return `${s} s`;
+  const reste = s % 60;
+  return reste ? `${Math.floor(s / 60)} min ${String(reste).padStart(2, '0')} s` : `${Math.floor(s / 60)} min`;
+}
+
+/** Le titre de la fenêtre d'attente d'un jeu de boutique : ce que fait la boutique, et le temps écoulé. */
+export function titreAttenteBoutique(nom: string, titre: string, etat: EtatAttenteBoutique, secondes: number): string {
+  const quoi =
+    etat === 'prepare'
+      ? `${nom} prépare « ${titre} » (installe ce dont le jeu a besoin)…`
+      : etat === 'mise_a_jour'
+        ? `${nom} met à jour « ${titre} »…`
+        : `${nom} lance « ${titre} »…`;
+  return `⏳ ${quoi} ${dureeAttente(secondes)}`;
+}
+
+/** La phrase de la fenêtre d'attente (sous le titre) ; au canapé, elle dit aussi comment revenir et que le bouton se
+ * pilote à la manette. */
+export function messageAttenteBoutique(nom: string, auCanape: boolean): string {
+  const base = `Frogtend attend que le jeu s’ouvre. Si tu arrêtes d’attendre et qu’il s’ouvre quand même, reviens dans Frogtend et appuie encore sur ▶ Jouer.`;
+  return auCanape ? `${base} Si ${nom} demande la souris, appuie sur ⊞/Guide pour revenir à Frogtend. Le bouton A ou B de la manette arrête d’attendre.` : base;
+}
+
 /** Lot C4c-1 : la contrepartie du lancement direct d'un jeu GOG, dite UNE fois sur sa fiche, avec ce que l'interface
  * sait déjà de la mise à l'abri : le réglage « après chaque partie » du profil (`abriApresPartie`) et l'état du
  * dernier abri automatique de ce jeu (`dernierAbri` : `inconnu` = emplacement des parties pas connu). */
