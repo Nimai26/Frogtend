@@ -1174,6 +1174,11 @@ Relu par les experts contrat, interface, lancement (0 bloquant). Limites connues
 `lancer_par_la_boutique` (une longue mise à jour Steam → partie non suivie ; lot lancement) ; mise à jour en pause
 affichée « Steam installe… » ; carte rangée seule jamais réécrite si elle existait (« pas installé » possible dans la
 ludothèque) ni réunie à une copie GOG/Xbox jusqu'à la prochaine relecture ; besoin 67 (revision_textes).
+**Essai SV4 avec Seb (30/11)** : installation par Steam ✅, fenêtre Comment rejoindre ✅, rejoindre le serveur ✅. Mais
+au 1er lancement Steam a installé VC++ (VC_redist.x86, ~5 min) : `lancer_par_la_boutique` a cessé d'attendre à 180 s,
+Palworld s'est ouvert ensuite SANS suivi (pas de session Firehouse, pas de temps de jeu) et le message de Frogtend a
+disparu. Processus du jeu relevés : Palworld.exe et Palworld-Win64-Shipping.exe. → correction dans la version suivante :
+attendre tant que Steam prépare le jeu.
 **À faire juste après 0.236.0** : lire `recette.revision_textes` (Firehouse 4.22.1, besoin 67) et relire /client quand
 `revision` OU `revision_textes` change (null = recette illisible).
 **Test rouge `quitter_termine…` — avis de l'expert lancement (30/11)** : l'hypothèse ci-dessus est cohérente avec le

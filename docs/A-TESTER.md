@@ -14,7 +14,8 @@ Toujours avec toi devant l'écran : Frogtend ouvre Steam et le jeu.
       puis passe seule à « ▶ Jouer » (validé par Seb le 30/11 sur Venkman).
 - [x] 2. « ▶ Jouer » : une fenêtre « Comment rejoindre » montre les étapes, l'adresse et le mot de passe EN CLAIR, en
       grand, avec « ▶ Lancer » choisi d'office et « 📋 Copier l'adresse ». « Annuler » ne lance rien.
-- [ ] 3. « ▶ Lancer » : Palworld s'ouvre par Steam (moins de 3 minutes) ; la carte dit « ▶ En cours ». Dans le jeu :
+- [~] 3. (30/11 : rejoindre le serveur MARCHE ; mais 1er lancement > 3 min à cause de l'installation de VC++ par
+      Steam → partie non suivie ; à refaire après la correction) « ▶ Lancer » : Palworld s'ouvre par Steam (moins de 3 minutes) ; la carte dit « ▶ En cours ». Dans le jeu :
       « Rejoindre une partie multijoueur », coller l'adresse, taper le mot de passe : tu arrives sur le serveur.
       Quitter le jeu : la carte revient à « ▶ Jouer ». (Je regarde ensuite le journal : début et fin de session.)
 - [ ] 4. Palworld apparaît dans la ludothèque (jeux du PC), SEUL : aucun autre jeu Steam n'est ajouté.
