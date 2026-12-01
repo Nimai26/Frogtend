@@ -27,6 +27,7 @@
     ACTION_HORS_LIGNE,
     actionsServeur,
     blocJouer,
+    partieVueDuServeur,
     LIBELLE_UN_INSTANT,
     messageBoutonInactif,
     RELECTURE_ETAT_JEU_MS,
@@ -60,7 +61,7 @@
   } from './serveurs';
   import { piloter, pilotageEnCours } from './pilotage.svelte';
   import { etatJeu, expliquerSteam, gestesJeu, installerJeu, jouerAuServeur, relireEtatJeu, reprendreAuServeur } from './jouer.svelte';
-  import { lancementImpossible } from '$lib/ludotheque/jeu.svelte';
+  import { lancementImpossible, partie } from '$lib/ludotheque/jeu.svelte';
 
   let {
     serveur,
@@ -104,7 +105,15 @@
   const jeuEtat = $derived(etatJeu(serveur.cle, profil));
   const bloc = $derived(
     profil
-      ? blocJouer({ s: serveur, etat: jeuEtat, vuLe, partieEnCours: lancementImpossible(), primaireAilleurs: actions.actions.some((a) => a.primaire) })
+      ? blocJouer({
+          s: serveur,
+          etat: jeuEtat,
+          vuLe,
+          // « ▶ En cours » seulement pour la partie du jeu de CE serveur (01/12, id local calculé par le cœur) ; une
+          // autre : « ⏸ Une autre partie… » ; un émulateur ouvert seul : « ⏸ Un émulateur est ouvert ».
+          partie: partieVueDuServeur(serveur.jouer?.id_jeu, partie, lancementImpossible()),
+          primaireAilleurs: actions.actions.some((a) => a.primaire),
+        })
       : null,
   );
   const cleJeu = $derived(bloc ? bloc.boutons.map((b) => b.geste).join(',') : '');

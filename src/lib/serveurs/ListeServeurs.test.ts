@@ -11,6 +11,7 @@ const {
   lister,
   toast,
   partie,
+  emulateurSeul,
   demanderSv,
   gesteSv,
   piloterSv,
@@ -29,6 +30,8 @@ const {
   lister: vi.fn<() => Promise<LectureServeurs>>(),
   toast: vi.fn(),
   partie: { enJeu: null as number | null, lancement: null as number | null },
+  /** Un émulateur ouvert seul (sans partie) : le lancement est impossible (`seul.ts`). */
+  emulateurSeul: { ouvert: false },
   etatJeuSv: vi.fn<(profil: string, cle: string) => Promise<string>>(),
   installerSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
   preparerSv: vi.fn<(profil: string, cle: string, reprise?: boolean) => Promise<number>>(),
@@ -66,7 +69,7 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
 }));
 vi.mock('$lib/ludotheque/jeu.svelte', () => ({
   partie,
-  lancementImpossible: () => partie.enJeu !== null || partie.lancement !== null,
+  lancementImpossible: () => partie.enJeu !== null || partie.lancement !== null || emulateurSeul.ouvert,
   jouer: (id: number) => jouerJeu(id),
 }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ rechargerJeuxDuPc: () => recharger() }));
@@ -157,6 +160,7 @@ beforeEach(() => {
   recharger.mockResolvedValue();
   for (const k of Object.keys(etatsJeu)) delete etatsJeu[k];
   for (const k of Object.keys(gestesJeu)) delete gestesJeu[k];
+  emulateurSeul.ouvert = false;
 });
 afterEach(() => {
   cleanup();
@@ -282,22 +286,78 @@ describe('la liste des serveurs', () => {
     expect(toast).toHaveBeenCalledTimes(1);
   });
 
-  it('rien pendant une partie ; 20 s pendant un démarrage', async () => {
+  it('montée pendant une partie : UNE lecture (jamais « Lecture des serveurs… » pour toujours), puis aucun relevé ; 20 s pendant un démarrage', async () => {
+    // 01/12 : avant, la liste ouverte pendant une partie ne lisait rien et restait sur « Lecture des serveurs… ».
     vi.useFakeTimers();
     partie.enJeu = 7;
     lister.mockResolvedValue(ok([serveur({ statut: 'demarre' })]));
     render(ListeServeurs);
+    await vi.advanceTimersByTimeAsync(0);
+    await attendre();
+    expect(lister).toHaveBeenCalledTimes(1);
+    expect(texte()).not.toContain('Lecture des serveurs…');
+    expect(texte()).toContain('Il démarre…');
+    expect(texte()).toContain('Pendant ta partie, la liste n’est pas remise à jour.');
+    // Plus aucun relevé pendant la partie (même pas le rapide de 20 s d'un démarrage).
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(lister).not.toHaveBeenCalled();
-    expect(texte()).toContain('Lecture des serveurs…');
+    expect(lister).toHaveBeenCalledTimes(1);
+    // La partie finie : les relevés reprennent, et la ligne part.
     partie.enJeu = null;
     await vi.advanceTimersByTimeAsync(60_000);
     await attendre();
-    expect(lister).toHaveBeenCalledTimes(1);
-    expect(texte()).toContain('Il démarre…');
+    expect(lister).toHaveBeenCalledTimes(2);
+    expect(texte()).not.toContain('Pendant ta partie');
     await vi.advanceTimersByTimeAsync(20_000);
     await attendre();
-    expect(lister).toHaveBeenCalledTimes(2);
+    expect(lister).toHaveBeenCalledTimes(3);
+  });
+
+  it('page cachée au montage, même pendant une partie : aucune lecture', async () => {
+    vi.useFakeTimers();
+    const cache = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      partie.enJeu = 7;
+      lister.mockResolvedValue(ok([PALWORLD]));
+      render(ListeServeurs);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(lister).not.toHaveBeenCalled();
+      expect(texte()).toContain('Lecture des serveurs…');
+      expect(texte()).not.toContain('Pendant ta partie');
+    } finally {
+      cache.mockRestore();
+    }
+  });
+
+  it.each(['hors_ligne', 'injoignable'] as const)('montée pendant une partie, réponse « %s » : l’état gardé est montré, puis aucun relevé', async (e) => {
+    vi.useFakeTimers();
+    partie.enJeu = 7;
+    const vue = Math.floor(Date.now() / 1000) - 600;
+    lister.mockResolvedValue({ etat: e, vue_le: vue, serveurs: [PALWORLD] });
+    render(ListeServeurs);
+    await vi.advanceTimersByTimeAsync(0);
+    await attendre();
+    expect(lister).toHaveBeenCalledTimes(1);
+    expect(texte()).toContain('Palworld');
+    expect(texte()).not.toContain('Lecture des serveurs…');
+    expect(texte()).toContain('Pendant ta partie, la liste n’est pas remise à jour.');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(lister).toHaveBeenCalledTimes(1);
+  });
+
+  it('un 401 au montage pendant une partie : le motif dans la page, sans toast, plus aucun relevé', async () => {
+    vi.useFakeTimers();
+    partie.enJeu = 7;
+    lister.mockRejectedValue({ sorte: 'jeton_refuse', motif: 'Firehouse refuse le jeton de ce profil.' });
+    render(ListeServeurs);
+    await vi.advanceTimersByTimeAsync(0);
+    await attendre();
+    expect(texte()).toContain('Firehouse refuse le jeton de ce profil.');
+    expect(texte()).not.toContain('Lecture des serveurs…');
+    expect(toast).not.toHaveBeenCalled();
+    partie.enJeu = null;
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(lister).toHaveBeenCalledTimes(1);
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it('un état ancien n’est jamais en vert ni « depuis » ; hors ligne, le mot de passe est annoncé sans être montré', async () => {
@@ -1186,25 +1246,63 @@ describe('SV4 : 🎮 Pour jouer', () => {
     expect(jouerJeu).toHaveBeenCalledWith(-42);
   });
 
-  it('une partie en cours : « ▶ En cours », un appui l’explique et ne lance rien', async () => {
+  it('montée pendant la partie d’un AUTRE jeu : « ⏸ Une autre partie est en cours », jamais « ▶ En cours » ni « Jouer »', async () => {
+    // 01/12 : « ▶ En cours » s'affichait pendant N'IMPORTE QUELLE partie.
     partie.enJeu = 7;
     lister.mockResolvedValue(ok([ALLUME]));
     render(ListeServeurs);
     await attendre();
-    // Pendant une partie, la liste ne relève rien : la carte n'apparaît qu'avec une lecture faite avant.
-    partie.enJeu = null;
-    lister.mockResolvedValue(ok([ALLUME]));
-    document.dispatchEvent(new Event('visibilitychange'));
-    await attendre();
+    expect(bouton('▶ En cours')).toBeNull();
+    expect(bouton('▶ Jouer')).toBeNull();
+    const b = bouton('⏸ Une autre partie est en cours')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(b);
+    expect(toast).toHaveBeenCalledWith('⏸ Une autre partie est en cours : quitte-la pour jouer à Palworld.', 'neutre');
+    expect(rejoindreFenetre).not.toHaveBeenCalled();
+    expect(preparerSv).not.toHaveBeenCalled();
+  });
+
+  it('la partie du jeu de CE serveur (lancée depuis la ludothèque) : « ▶ En cours », un appui l’explique et ne lance rien ; une autre partie : libellé neutre', async () => {
+    // L'id local du jeu est servi par le cœur (`jouer.id_jeu`, calculé depuis la recette) : rien n'a été préparé
+    // depuis cette carte, la partie a été lancée ailleurs (ludothèque).
+    lister.mockResolvedValue(ok([{ ...ALLUME, jouer: { ...JEU, id_jeu: -42 } }]));
     etatJeuSv.mockResolvedValue('deja_ouvert');
-    // Frogtend suit vraiment une partie : « ▶ En cours » (plus « Reprendre »).
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('▶ Reprendre la partie')).not.toBeNull();
+    // Frogtend suit une AUTRE partie : jamais « ▶ En cours » sur cette carte. (`partie` simulé n'est pas réactif : un
+    // état du jeu qui change fait recalculer la carte, comme le ferait la vraie partie.)
     partie.enJeu = 7;
+    etatJeuSv.mockResolvedValue('pret');
     window.dispatchEvent(new Event('focus'));
     await attendre();
+    expect(bouton('▶ En cours')).toBeNull();
+    expect(bouton('⏸ Une autre partie est en cours')?.getAttribute('aria-disabled')).toBe('true');
+    // Frogtend suit la partie du jeu de ce serveur : « ▶ En cours » (plus « Reprendre »).
+    partie.enJeu = -42;
+    etatJeuSv.mockResolvedValue('deja_ouvert');
+    window.dispatchEvent(new Event('focus'));
+    await attendre();
+    expect(bouton('⏸ Une autre partie est en cours')).toBeNull();
     const b = bouton('▶ En cours')!;
     expect(b.getAttribute('aria-disabled')).toBe('true');
     await fireEvent.click(b);
-    expect(toast).toHaveBeenCalledWith('▶ Palworld ou une autre partie est déjà en cours.', 'neutre');
+    expect(toast).toHaveBeenCalledWith('▶ Palworld est déjà en cours.', 'neutre');
+    expect(rejoindreFenetre).not.toHaveBeenCalled();
+    expect(preparerSv).not.toHaveBeenCalled();
+  });
+
+  it('aucune partie mais un émulateur ouvert seul : « ⏸ Un émulateur est ouvert », un appui l’explique', async () => {
+    emulateurSeul.ouvert = true;
+    lister.mockResolvedValue(ok([{ ...ALLUME, jouer: { ...JEU, id_jeu: -42 } }]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('▶ Jouer')).toBeNull();
+    expect(bouton('⏸ Une autre partie est en cours')).toBeNull();
+    const b = bouton('⏸ Un émulateur est ouvert')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(b);
+    expect(toast).toHaveBeenCalledWith('⏸ Un émulateur est ouvert : ferme-le pour jouer à Palworld.', 'neutre');
     expect(rejoindreFenetre).not.toHaveBeenCalled();
   });
 

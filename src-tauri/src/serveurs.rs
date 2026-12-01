@@ -506,6 +506,10 @@ fn lire_cache(dossier_session: &Path) -> Option<Cache> {
         if s.jeu_nom.trim().is_empty() {
             s.jeu_nom = nom_du_jeu(None, &s.jeu);
         }
+        // L'id local du jeu (01/12) : toujours recalculé, jamais pris dans le fichier (hors ligne aussi).
+        if let Some(j) = &mut s.jouer {
+            j.id_jeu = id_jeu_local(j);
+        }
     }
     Some(c)
 }
@@ -1041,6 +1045,16 @@ pub struct JeuServeur {
     pub adresse: String,
     /// Ce qu'il faut faire à la main dans le jeu (texte servi, borné), s'il est servi.
     pub a_la_main: Option<String>,
+    /// L'id LOCAL du jeu dans la ludothèque de ce PC (`ludotheque::id_boutique`), CALCULÉ par Frogtend depuis la recette
+    /// lue (jamais lu chez Firehouse) au moment de poser la recette sur le serveur (voir [`id_jeu_local`]) : la carte ne
+    /// dit « ▶ En cours » que pendant la partie de CE jeu, d'où qu'elle ait été lancée (01/12). Absent d'un cache ancien.
+    #[serde(default)]
+    pub id_jeu: Option<i64>,
+}
+
+/// L'id local du jeu d'une recette (01/12) : seulement pour Steam et un numéro sûr ; sinon `None` (jamais deviné).
+pub fn id_jeu_local(j: &JeuServeur) -> Option<i64> {
+    (j.boutique == "steam" && appid_sur(&j.appid)).then(|| crate::ludotheque::id_boutique("steam", &j.appid))
 }
 
 /// Ce que donne la lecture d'une recette.
@@ -1140,6 +1154,8 @@ pub fn lire_recette(octets: &[u8], cle: &str) -> RecetteLue {
         appid,
         adresse,
         a_la_main: l["a_la_main"].as_str().and_then(texte_servi_borne),
+        // Calculé à la pose sur le serveur (`id_jeu_local`), jamais gardé comme une donnée lue.
+        id_jeu: None,
     })
 }
 
@@ -1291,6 +1307,8 @@ impl Noyau {
                     if j.jeu.trim().is_empty() {
                         j.jeu = srv.jeu_nom.clone();
                     }
+                    // Toujours recalculé depuis la recette (un cache ancien ou abîmé n'en décide jamais).
+                    j.id_jeu = id_jeu_local(&j);
                     j
                 });
                 srv.recette_hors_contrat = g.refusee;
@@ -2524,6 +2542,7 @@ mod tests {
             appid: "1623730".into(),
             adresse: "pal-1.ecto1.me:8211".into(),
             a_la_main: Some("dans le jeu : « Rejoindre une partie multijoueur », puis saisir l'adresse".into()),
+            id_jeu: None,
         };
         assert_eq!(lire_recette(brut("palworld").as_bytes(), "palworld"), RecetteLue::Jouable(attendu.clone()));
         assert_eq!(lire_recette(brut("minecraft-hikari").as_bytes(), "minecraft-hikari"), RecetteLue::NonPrise, "executer_installeur : SV5/SV6");
@@ -2534,6 +2553,40 @@ mod tests {
         let l = reel("mineur");
         assert_eq!((l[0].recette.as_deref(), l[1].recette.as_deref()), (Some("2f967dc55dfac85f"), Some("62e415e3fcc2a073")));
         assert!(l.iter().all(|s| s.jouer.is_none() && !s.recette_hors_contrat), "rien avant d'avoir lu la recette");
+    }
+
+    #[test]
+    fn l_id_local_du_jeu_d_un_serveur_est_celui_de_la_ludotheque() {
+        // 01/12 : l'id vu au journal pour Palworld (jeu Steam 1623730).
+        assert_eq!(crate::ludotheque::id_boutique("steam", "1623730"), -2525584267351084);
+        let j = |boutique: &str, appid: &str| JeuServeur { boutique: boutique.into(), appid: appid.into(), ..Default::default() };
+        assert_eq!(id_jeu_local(&j("steam", "1623730")), Some(-2525584267351084));
+        // Jamais deviné : une autre boutique, un numéro vide ou pas sûr.
+        assert_eq!(id_jeu_local(&j("epic", "1623730")), None);
+        assert_eq!(id_jeu_local(&j("steam", "")), None);
+        assert_eq!(id_jeu_local(&j("steam", "12a")), None);
+        assert_eq!(id_jeu_local(&j("steam", "1234567890123")), None);
+        // Un cache plus ancien, sans le champ, se relit (`#[serde(default)]`).
+        let ancien: JeuServeur = serde_json::from_str(r#"{"jeu":"Palworld","boutique":"steam","appid":"1623730","adresse":"a:1","a_la_main":null}"#).unwrap();
+        assert_eq!(ancien.id_jeu, None);
+    }
+
+    #[test]
+    fn hors_ligne_l_id_local_du_jeu_est_recalcule_jamais_lu_dans_le_cache() {
+        // 01/12 (relecture de l'expert lancement) : un cache modifié ne fait jamais dire « ▶ En cours » sur une autre carte.
+        let d = tempfile::tempdir().unwrap();
+        let jeu = |boutique: &str, appid: &str, id: i64| Some(JeuServeur { boutique: boutique.into(), appid: appid.into(), id_jeu: Some(id), ..Default::default() });
+        let cache = Cache {
+            vue_le: 1,
+            serveurs: vec![
+                Serveur { cle: "a".into(), jouer: jeu("epic", "1623730", 123), ..Default::default() },
+                Serveur { cle: "b".into(), jouer: jeu("steam", "1623730", 7), ..Default::default() },
+            ],
+        };
+        std::fs::write(fichier_cache(d.path()), serde_json::to_vec(&cache).unwrap()).unwrap();
+        let relu = lire_cache(d.path()).unwrap();
+        assert_eq!(relu.serveurs[0].jouer.as_ref().unwrap().id_jeu, None);
+        assert_eq!(relu.serveurs[1].jouer.as_ref().unwrap().id_jeu, Some(-2525584267351084));
     }
 
     #[test]
@@ -2788,6 +2841,8 @@ mod tests {
         let p = l.serveurs.iter().find(|s| s.cle == "palworld").unwrap();
         let j = p.jouer.as_ref().expect("jouable");
         assert_eq!((j.jeu.as_str(), j.appid.as_str(), j.adresse.as_str()), ("Palworld", "1623730", "pal-1.ecto1.me:8211"));
+        // 01/12 : l'id local du jeu, calculé par Frogtend (celui de la ludothèque, vu au journal).
+        assert_eq!(j.id_jeu, Some(-2525584267351084));
         let mc_srv = l.serveurs.iter().find(|s| s.cle == "minecraft-hikari").unwrap();
         assert!(mc_srv.jouer.is_none() && !mc_srv.recette_hors_contrat, "Minecraft : rien ne change sur sa carte");
         // Gardée par profil, sans secret ; le journal ne dit ni l'adresse ni le numéro Steam.

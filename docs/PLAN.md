@@ -1189,6 +1189,18 @@ journal. Registre `Running`/`Updating` et fenêtre de Steam : non documentés, j
 **✅ Seb (30/11) — attente des boutiques** : (1) plafond absolu 20 min (sans aucun signal : abandon à 3 min, chaque
 signal repousse de 3 min) ; (2) RATTRAPAGE : « ▶ Jouer » sur un jeu de boutique déjà ouvert et non suivi le reprend
 (session Firehouse, menu en jeu, temps de jeu à partir de là) au lieu de « Ce jeu tourne déjà ».
+**Incident du 01/12 (essai 0.237.0) → 0.237.1** : Palworld lancé en quelques secondes, mais la partie n'a jamais
+fini. Cause : Frogtend relancé par l'installeur de sa mise à jour (parent mort, numéro 36652) ; Windows a redonné ce
+numéro à Palworld ; `descend_avant` acceptait un enfant d'un parent VIVANT de même heure sans vérifier qu'il était né
+après lui → Frogtend (et ses webview) « lancé par la partie ». Corrigé : `pas_apres(t, debut)` dans cette branche,
+`adoptable` (Frogtend jamais racine, adopté, vivant de la partie, ni pris dans `du_dossier_dans`), `pas_avant_la_racine`,
+racine refusée notée au journal. Interface : l'onglet Serveurs lit la liste une fois au montage pendant une partie
+(« Pendant ta partie, la liste n'est pas remise à jour ») ; « ▶ En cours » seulement si la partie suivie est le jeu du
+serveur (`jouer.id_jeu` calculé par le cœur, `id_boutique("steam", appid)`, recalculé aussi hors ligne), sinon
+« ⏸ Une autre partie est en cours » / « ⏸ Un émulateur est ouvert ». Relu par les experts lancement et interface
+(0 bloquant ; corrigés : id du cache hors ligne, message du bouton inactif, role=status, Frogtend dans le dossier d'un
+jeu, journal de la racine refusée). Limite connue : un Palworld rattaché un jour à une fiche Firehouse (id positif)
+ferait dire « Une autre partie » à la carte (à vérifier si cela arrive).
 **Attente des boutiques et besoin 67 codés le 30/11 (0.237.0)** : `decider_attente` (180 s sans signal, +180 s par
 signal, 1200 s au plus), `est_programme_de_preparation` (chemin _CommonRedist OU nom connu ; un chemin _CommonRedist
 compte même lancé avant le clic), signal Steam = `EnTelechargement` ou StateFlags qui CHANGENT (une mise à jour figée

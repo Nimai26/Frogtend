@@ -1881,6 +1881,9 @@ impl Noyau {
         let debut = Instant::now();
         let mut dernier_vivant = Instant::now();
         let mut suivi = Suivi::nouveau(pid, dossiers);
+        if suivi.racine_refusee() {
+            self.journaliser(&format!("partie du jeu {id} : racine refusée (Frogtend lui-même), suivie par son dossier seulement"));
+        }
         loop {
             let (s, en_cours) = tokio::task::spawn_blocking(move || {
                 let r = suivi.en_cours();
@@ -2076,6 +2079,9 @@ impl Noyau {
         let debut = Instant::now();
         let mut dernier_vivant = Instant::now();
         let mut suivi = Suivi::nouveau(pid, vec![dossier]);
+        if suivi.racine_refusee() {
+            self.journaliser("émulateur seul : racine refusée (Frogtend lui-même), suivi par son dossier seulement");
+        }
         loop {
             let (s, en_cours) = tokio::task::spawn_blocking(move || {
                 let r = suivi.en_cours();

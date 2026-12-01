@@ -31,6 +31,8 @@ import {
   confirmationInstallation,
   fenetreRejoindre,
   messageBoutonInactif,
+  partieVueDuServeur,
+  type PartieVue,
   RECETTE_HORS_CONTRAT,
   type EtatJeu,
   type JeuServeur,
@@ -318,8 +320,8 @@ describe('SV4 : le bloc « Pour jouer » et la fenêtre « Comment rejoindre »'
     a_la_main: 'dans le jeu : « Rejoindre une partie multijoueur », puis saisir l’adresse',
   };
   const s = (statut: string, jouer: JeuServeur | null = PAL, hors = false) => ({ statut, jouer, recette_hors_contrat: hors, jeu_nom: 'Palworld' });
-  const bloc = (statut: string, etat: EtatJeu | null, o: { vuLe?: number | null; partie?: boolean; ailleurs?: boolean; jouer?: JeuServeur | null; hors?: boolean } = {}) =>
-    blocJouer({ s: s(statut, o.jouer === undefined ? PAL : o.jouer, o.hors), etat, vuLe: o.vuLe ?? null, partieEnCours: o.partie ?? false, primaireAilleurs: o.ailleurs ?? false });
+  const bloc = (statut: string, etat: EtatJeu | null, o: { vuLe?: number | null; partie?: PartieVue; ailleurs?: boolean; jouer?: JeuServeur | null; hors?: boolean } = {}) =>
+    blocJouer({ s: s(statut, o.jouer === undefined ? PAL : o.jouer, o.hors), etat, vuLe: o.vuLe ?? null, partie: o.partie ?? null, primaireAilleurs: o.ailleurs ?? false });
   const boutons = (b: ReturnType<typeof bloc>) => b?.boutons.map((x) => `${x.libelle}${x.primaire ? ' [P]' : ''}${x.inactif ? ' [inactif]' : ''}`) ?? null;
 
   it('allumé : Installer ou Jouer est LE bouton principal ; qui démarre : jamais principal ; éteint : jamais Jouer', () => {
@@ -349,13 +351,37 @@ describe('SV4 : le bloc « Pour jouer » et la fenêtre « Comment rejoindre »'
     expect(boutons(bloc('en_ligne', 'deja_ouvert'))).toEqual(['▶ Reprendre la partie [P]']);
     expect(boutons(bloc('demarre', 'deja_ouvert'))).toEqual(['▶ Reprendre la partie']);
     expect(bloc('en_ligne', 'deja_ouvert')?.boutons[0].geste).toBe('reprendre');
-    expect(boutons(bloc('en_ligne', 'deja_ouvert', { partie: true }))).toEqual(['▶ En cours [inactif]']);
+    expect(boutons(bloc('en_ligne', 'deja_ouvert', { partie: 'ce_jeu' }))).toEqual(['▶ En cours [inactif]']);
     expect(bloc('arrete', 'deja_ouvert')).toBeNull();
-    expect(boutons(bloc('en_ligne', 'pret', { partie: true }))).toEqual(['▶ En cours [inactif]']);
+    expect(boutons(bloc('en_ligne', 'pret', { partie: 'ce_jeu' }))).toEqual(['▶ En cours [inactif]']);
+    expect(boutons(bloc('demarre', 'mise_a_jour', { partie: 'ce_jeu' }))).toEqual(['▶ En cours [inactif]']);
+    // 01/12 : la partie d'un AUTRE jeu ne dit jamais « ▶ En cours » sur cette carte : un libellé neutre, inactif.
+    expect(boutons(bloc('en_ligne', 'pret', { partie: 'autre' }))).toEqual(['⏸ Une autre partie est en cours [inactif]']);
+    expect(boutons(bloc('en_ligne', 'deja_ouvert', { partie: 'autre' }))).toEqual(['⏸ Une autre partie est en cours [inactif]']);
+    expect(bloc('en_ligne', 'pret', { partie: 'autre' })?.boutons[0].geste).toBe('autre_partie');
     // Installer reste possible pendant une partie.
-    expect(boutons(bloc('en_ligne', 'pas_installe', { partie: true }))).toEqual(['⬇ Installer Palworld [P]']);
+    expect(boutons(bloc('en_ligne', 'pas_installe', { partie: 'ce_jeu' }))).toEqual(['⬇ Installer Palworld [P]']);
+    expect(boutons(bloc('en_ligne', 'pas_installe', { partie: 'autre' }))).toEqual(['⬇ Installer Palworld [P]']);
     expect(messageBoutonInactif('attente', 'Palworld')).toBe('⏳ Steam installe Palworld : regarde sa fenêtre Téléchargements.');
-    expect(messageBoutonInactif('en_cours', 'Palworld')).toBe('▶ Palworld ou une autre partie est déjà en cours.');
+    expect(messageBoutonInactif('en_cours', 'Palworld')).toBe('▶ Palworld est déjà en cours.');
+    expect(messageBoutonInactif('autre_partie', 'Palworld')).toBe('⏸ Une autre partie est en cours : quitte-la pour jouer à Palworld.');
+  });
+
+  it('la partie vue par une carte : celle de SON jeu (id local servi par le cœur), une autre, un émulateur seul, ou rien (01/12)', () => {
+    const p = (enJeu: number | null, lancement: number | null = null) => ({ enJeu, lancement });
+    expect(partieVueDuServeur(-42, p(null), false)).toBeNull();
+    expect(partieVueDuServeur(-42, p(-42), true)).toBe('ce_jeu');
+    expect(partieVueDuServeur(-42, p(null, -42), true)).toBe('ce_jeu');
+    expect(partieVueDuServeur(-42, p(7), true)).toBe('autre');
+    expect(partieVueDuServeur(-42, p(7, -42), true)).toBe('autre');
+    // Aucun id servi (cache ancien) : jamais « ce jeu ».
+    expect(partieVueDuServeur(undefined, p(-42), true)).toBe('autre');
+    expect(partieVueDuServeur(null, p(-42), true)).toBe('autre');
+    // Aucune partie, mais le lancement est impossible : un émulateur ouvert seul.
+    expect(partieVueDuServeur(-42, p(null), true)).toBe('emulateur');
+    expect(boutons(bloc('en_ligne', 'pret', { partie: 'emulateur' }))).toEqual(['⏸ Un émulateur est ouvert [inactif]']);
+    expect(bloc('en_ligne', 'deja_ouvert', { partie: 'emulateur' })?.boutons[0].geste).toBe('emulateur_ouvert');
+    expect(messageBoutonInactif('emulateur_ouvert', 'Palworld')).toBe('⏸ Un émulateur est ouvert : ferme-le pour jouer à Palworld.');
   });
 
   it('pas de bloc : état ancien, pas de recette de SV4 (Minecraft), état pas encore lu ; une recette hors contrat : une ligne neutre', () => {

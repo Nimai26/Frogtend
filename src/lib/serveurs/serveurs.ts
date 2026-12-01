@@ -55,6 +55,8 @@ export interface JeuServeur {
   adresse: string;
   /** Ce qu'il faut faire à la main dans le jeu (texte servi, borné), s'il est servi. */
   a_la_main: string | null;
+  /** L'id LOCAL du jeu dans la ludothèque de ce PC, calculé par le cœur depuis la recette (01/12) ; absent : inconnu. */
+  id_jeu?: number | null;
 }
 
 /** Une lecture (`serveurs::Lecture`). */
@@ -399,9 +401,10 @@ export function echapQuitteLesServeurs(touche: string, vueServeurs: boolean, fen
 export type EtatJeu = 'steam_absent' | 'pas_installe' | 'en_telechargement' | 'mise_a_jour' | 'pret' | 'deja_ouvert';
 
 /** Un bouton du bloc « Pour jouer ». `aide` : « Comment faire » sans Steam ; `attente` : Steam installe ; `en_cours` :
- * le jeu (ou une autre partie) est déjà ouvert et suivi par Frogtend ; `reprendre` : le jeu est ouvert mais Frogtend ne
- * le suit pas (attente des boutiques, 30/11) — il est rattrapé. */
-export type GesteJeu = 'installer' | 'jouer' | 'aide' | 'attente' | 'en_cours' | 'reprendre';
+ * le jeu (« ▶ En cours ») est déjà ouvert et suivi par Frogtend ; `autre_partie` : une AUTRE partie est suivie (« ⏸ Une
+ * autre partie est en cours », 01/12) ; `emulateur_ouvert` : aucune partie, mais un émulateur est ouvert seul (01/12) ; `reprendre` : le jeu est
+ * ouvert mais Frogtend ne le suit pas (attente des boutiques, 30/11) — il est rattrapé. */
+export type GesteJeu = 'installer' | 'jouer' | 'aide' | 'attente' | 'en_cours' | 'autre_partie' | 'emulateur_ouvert' | 'reprendre';
 
 export interface BoutonJeu {
   geste: GesteJeu;
@@ -410,6 +413,29 @@ export interface BoutonJeu {
   primaire: boolean;
   /** `aria-disabled` (jamais `disabled` : la manette doit pouvoir l'atteindre ; un appui explique). */
   inactif: boolean;
+}
+
+/** Ce que voit la carte d'un serveur : la partie de SON jeu, une autre partie, un émulateur ouvert seul, ou rien. */
+export type PartieVue = 'ce_jeu' | 'autre' | 'emulateur' | null;
+
+/**
+ * La partie vue par la carte d'un serveur (01/12) : « ▶ En cours » ne se dit que si la partie suivie (ou qui se lance)
+ * est le jeu de CE serveur — `idJeu`, l'id local du jeu calculé par le cœur depuis la recette (`jouer.id_jeu`), le même
+ * d'où que la partie ait été lancée (carte du serveur ou ludothèque). Aucune partie mais un lancement impossible
+ * (`impossible`) : un émulateur ouvert seul. Toute autre partie : « une autre ».
+ */
+export function partieVueDuServeur(idJeu: number | null | undefined, partie: { enJeu: number | null; lancement: number | null }, impossible: boolean): PartieVue {
+  if (!impossible) return null;
+  const courant = partie.enJeu ?? partie.lancement;
+  if (courant === null) return 'emulateur';
+  return idJeu != null && courant === idJeu ? 'ce_jeu' : 'autre';
+}
+
+/** Le bouton inactif d'une carte pendant une partie (ou un émulateur ouvert seul) ; un appui explique. */
+function boutonPartie(p: Exclude<PartieVue, null>): BoutonJeu {
+  if (p === 'emulateur') return { geste: 'emulateur_ouvert', libelle: '⏸ Un émulateur est ouvert', primaire: false, inactif: true };
+  if (p === 'ce_jeu') return { geste: 'en_cours', libelle: '▶ En cours', primaire: false, inactif: true };
+  return { geste: 'autre_partie', libelle: '⏸ Une autre partie est en cours', primaire: false, inactif: true };
 }
 
 /** La ligne quand la recette sort du contrat connu (rien ne se devine). */
@@ -427,8 +453,9 @@ export function blocJouer(o: {
   s: Pick<Serveur, 'statut' | 'jouer' | 'recette_hors_contrat' | 'jeu_nom'>;
   etat: EtatJeu | null;
   vuLe: number | null;
-  /** Une partie est en cours (ou se lance) dans Frogtend : « ▶ En cours ». */
-  partieEnCours: boolean;
+  /** Une partie est en cours (ou se lance) dans Frogtend : celle du jeu de CE serveur (« ▶ En cours ») ou une autre
+   * (« ⏸ Une autre partie est en cours ») ; `null` : aucune (voir `partieVueDuServeur`). */
+  partie: PartieVue;
   primaireAilleurs: boolean;
 }): { ligne: string; boutons: BoutonJeu[] } | null {
   const { s, etat, vuLe } = o;
@@ -449,14 +476,14 @@ export function blocJouer(o: {
       return { ligne: '', boutons: [bouton('attente', `⏳ Steam installe ${jeu}…`, false, true)] };
     case 'deja_ouvert':
       // Ouvert mais pas suivi par Frogtend (lancé ailleurs, ou Frogtend a cessé d'attendre) : repris, sans « Comment
-      // rejoindre » ; « ▶ En cours » seulement quand Frogtend suit vraiment une partie.
+      // rejoindre » ; « ▶ En cours » seulement quand Frogtend suit vraiment la partie de CE jeu (01/12).
       if (!jouable) return null;
-      if (o.partieEnCours) return { ligne: '', boutons: [bouton('en_cours', '▶ En cours', false, true)] };
+      if (o.partie) return { ligne: '', boutons: [boutonPartie(o.partie)] };
       return { ligne: '', boutons: [bouton('reprendre', '▶ Reprendre la partie', principal)] };
     case 'pret':
     case 'mise_a_jour': {
       if (!jouable) return null;
-      if (o.partieEnCours) return { ligne: '', boutons: [bouton('en_cours', '▶ En cours', false, true)] };
+      if (o.partie) return { ligne: '', boutons: [boutonPartie(o.partie)] };
       return { ligne: '', boutons: [bouton('jouer', etat === 'pret' ? '▶ Jouer' : '▶ Jouer (Steam fera d’abord une mise à jour)', principal)] };
     }
     default:
@@ -515,7 +542,10 @@ export function confirmationInstallation(jeu: string, canape: boolean, messageCa
 
 /** Le toast d'un appui sur un bouton inactif du bloc. */
 export function messageBoutonInactif(geste: GesteJeu, jeu: string): string {
-  return geste === 'attente' ? `⏳ Steam installe ${jeu} : regarde sa fenêtre Téléchargements.` : `▶ ${jeu} ou une autre partie est déjà en cours.`;
+  if (geste === 'attente') return `⏳ Steam installe ${jeu} : regarde sa fenêtre Téléchargements.`;
+  if (geste === 'emulateur_ouvert') return `⏸ Un émulateur est ouvert : ferme-le pour jouer à ${jeu}.`;
+  if (geste === 'autre_partie') return `⏸ Une autre partie est en cours : quitte-la pour jouer à ${jeu}.`;
+  return `▶ ${jeu} est déjà en cours.`;
 }
 
 /** Le libellé d'un bouton du bloc pendant un geste (fenêtre ouverte, Steam relu, lancement). */

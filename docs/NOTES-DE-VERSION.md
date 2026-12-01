@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.237.1 — une partie qui ne finissait jamais, après une mise à jour de Frogtend
+
+- Corrigé : juste après une mise à jour de Frogtend, la partie d'un jeu pouvait rester « en cours » pour toujours
+  (Windows avait redonné au jeu le numéro de l'installeur de la mise à jour, et Frogtend se croyait lancé par le jeu).
+  Frogtend ne se compte plus jamais dans une partie, et un programme né avant le jeu n'en fait jamais partie.
+- Corrigé : pendant une partie, l'onglet « Serveurs » restait bloqué sur « Lecture des serveurs… ». Il lit la liste
+  une fois, avec la mention « Pendant ta partie, la liste n'est pas remise à jour ».
+- Corrigé : pendant la partie d'un autre jeu, la carte d'un serveur disait « ▶ En cours ». Elle dit maintenant
+  « ⏸ Une autre partie est en cours » (ou « ⏸ Un émulateur est ouvert »), et « ▶ En cours » seulement quand c'est son
+  jeu qui tourne, même lancé depuis la ludothèque.
+
 ## 0.237.0 — ⏳ Frogtend attend que Steam ait fini de préparer un jeu
 
 - Corrigé : au premier lancement d'un jeu de boutique (Steam, Epic, GOG…), la boutique installe parfois d'abord ce dont

@@ -7,7 +7,8 @@
 <script lang="ts">
   // 🕹 La liste des serveurs de jeux (contrat 1.56, SV1 « Voir »), au bureau et au canapé : lue à l'ouverture, puis
   // relevée toutes les 60 s tant que la page est visible (20 s pendant un démarrage, 5 min au plus), le délai doublant
-  // après un échec (plafond 5 min) ; rien quand la page est cachée ou pendant une partie. Les données restent montrées
+  // après un échec (plafond 5 min) ; rien quand la page est cachée ; pendant une partie, une seule lecture si rien
+  // n'est encore montré, puis plus aucun relevé (la page le dit). Les données restent montrées
   // pendant une relecture (jamais un « Chargement… » qui remplace tout). 401 : dit une fois, plus aucun relevé.
   import { onDestroy, onMount } from 'svelte';
   import { api, estErreurCoeur } from '$lib/api';
@@ -43,9 +44,15 @@
   /** L'état montré est ancien (hors ligne, relecture ratée) : l'heure où il a été vu, sinon `null`. */
   const vuLe = $derived(lecture && (lecture.etat !== 'ok' || erreurRelecture) ? lecture.vue_le : null);
 
+  /** Page cachée : jamais de lecture, même au montage. Pendant une partie : aucun relevé quand une liste est déjà
+   * montrée ; sinon UNE lecture (01/12 : montée pendant une partie, la liste restait « Lecture des serveurs… » pour
+   * toujours). */
   function enPause() {
-    return (typeof document !== 'undefined' && document.hidden) || partie.enJeu !== null;
+    if (typeof document !== 'undefined' && document.hidden) return true;
+    return partie.enJeu !== null && lecture !== null;
   }
+  /** Pendant une partie, la liste montrée n'est plus relevée : on le dit. */
+  const figeeParLaPartie = $derived(partie.enJeu !== null && lecture !== null);
 
   function planifier() {
     clearTimeout(minuteur);
@@ -66,7 +73,7 @@
       resoudreAttentes();
       return;
     }
-    // Page cachée ou partie en cours : aucun relevé ; on regarde de nouveau plus tard.
+    // Page cachée, ou partie en cours avec une liste déjà montrée : aucun relevé ; on regarde de nouveau plus tard.
     if (enPause()) {
       clearTimeout(minuteur);
       minuteur = setTimeout(relever, RELEVE.normal);
@@ -199,6 +206,7 @@
 
 <section class="serveurs" class:canape aria-label="Serveurs de jeux">
   {#if ligneEtat}<p class="ligne-etat" role="status">{ligneEtat}</p>{/if}
+  {#if figeeParLaPartie}<p class="ligne-etat fige" role="status">Pendant ta partie, la liste n’est pas remise à jour.</p>{/if}
   {#if lecture === null && erreur === null}
     <p class="muted">Lecture des serveurs…</p>
   {:else if lecture === null}
@@ -233,7 +241,8 @@
   .vide {
     margin: 0;
   }
-  .vide {
+  .vide,
+  .fige {
     color: var(--dim);
   }
 </style>

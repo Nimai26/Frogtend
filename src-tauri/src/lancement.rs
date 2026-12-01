@@ -332,8 +332,11 @@ pub(crate) fn du_dossier_dans(releve: &[ProcessusVu], dossier: &Path) -> Vec<u32
     // programme vu sous « Z:\… » ou sous « \\serveur\partage\… ») : tout est comparé sous UNE forme.
     let mut reseau = Lecteurs::default();
     let formes: Vec<String> = formes_du_dossier(dossier).iter().map(|d| format!("{}\\", forme_comparable(d, &mut reseau))).collect();
+    // Jamais Frogtend lui-même (01/12, incident Palworld) : rangé dans le dossier d'un jeu, il serait pris pour lui.
+    let moi = std::process::id();
     let mut v: Vec<u32> = releve
         .iter()
+        .filter(|p| p.pid != moi)
         .filter(|p| {
             p.programme.as_deref().is_some_and(|e| {
                 let e = format!("{}\\", forme_comparable(e, &mut reseau));
@@ -792,10 +795,26 @@ fn descend_avant(
     // Toutes les comparaisons d'ordre tolèrent une heure en repli (à la seconde), comme `meme_heure`.
     let avant_sa_fin = morts.get(parent).is_none_or(|m| pas_apres(debut, *m));
     match parent_vivant {
-        Some(v) if t != 0 && meme_heure(v, t) => avant_sa_fin,
+        // Même le parent retenu toujours vivant ne peut avoir donné qu'un enfant né APRÈS lui (01/12, incident
+        // Palworld) : Windows redonne le numéro de parent d'un orphelin à tout nouveau processus qui le reprend (le
+        // Frogtend relancé par l'installeur de sa mise à jour, mort ensuite, a été « adopté » par Palworld).
+        Some(v) if t != 0 && meme_heure(v, t) => pas_apres(t, debut) && avant_sa_fin,
         Some(v) => avant(debut, v) && pas_apres(t, debut) && avant_sa_fin,
         None => pas_apres(t, debut) && avant_sa_fin,
     }
+}
+
+/// Ce processus peut-il entrer dans la partie ? Jamais Frogtend lui-même (`moi`) (01/12, incident Palworld : Frogtend
+/// relancé par sa mise à jour, son parent mort, a été pris pour un enfant du jeu, et la partie n'a jamais fini). Ses
+/// DESCENDANTS, eux, restent adoptables : les jeux et émulateurs lancés par `demarrer` sont ses enfants.
+fn adoptable(pid: u32, moi: u32) -> bool {
+    pid != moi
+}
+
+/// Défense en profondeur (01/12, incident Palworld) : un processus né AVANT la racine de la partie n'en est jamais
+/// (tolérance à la seconde de `pas_apres`). Racine inconnue du suivi : rien à comparer.
+fn pas_avant_la_racine(vus: &std::collections::HashMap<Pid, u64>, racine: &Pid, debut: u64) -> bool {
+    vus.get(racine).is_none_or(|t| pas_apres(*t, debut))
 }
 
 /// L'heure de départ (100 ns) d'une racine déjà fermée au premier relevé du suivi : celle notée à son lancement
@@ -808,6 +827,12 @@ impl Suivi {
     pub fn nouveau(racine: u32, dossiers: Vec<PathBuf>) -> Self {
         let mut systeme = System::new();
         let r = Pid::from_u32(racine);
+        // Jamais Frogtend lui-même comme racine (01/12, incident Palworld) : tous ses enfants (et ceux d'autres parties)
+        // seraient pris pour la partie. Seuls les dossiers du jeu la suivent alors.
+        if !adoptable(racine, std::process::id()) {
+            let dossiers: Vec<PathBuf> = dossiers.iter().flat_map(|d| formes_du_dossier(d)).collect();
+            return Suivi { systeme, racine: r, dossiers, vus: Default::default(), morts: Default::default(), poignees: Default::default(), derniers_vivants: Vec::new() };
+        }
         systeme.refresh_processes(ProcessesToUpdate::Some(&[r]), true);
         let mut poignees = std::collections::HashMap::new();
         // Le lanceur déjà fermé au premier relevé (un .bat qui lance le jeu puis rend la main, machine chargée) : son
@@ -832,6 +857,12 @@ impl Suivi {
         // Les renvois suivis (jeu Xbox : le vrai dossier du programme, voir `formes_du_dossier`).
         let dossiers: Vec<PathBuf> = dossiers.iter().flat_map(|d| formes_du_dossier(d)).collect();
         Suivi { systeme, racine: r, dossiers, vus, morts: Default::default(), poignees, derniers_vivants: Vec::new() }
+    }
+
+    /// La racine donnée était Frogtend lui-même, refusée (01/12, incident Palworld) : la partie ne tient que par ses
+    /// dossiers. Pour le journal.
+    pub fn racine_refusee(&self) -> bool {
+        !adoptable(self.racine.as_u32(), std::process::id())
     }
 
     fn dans_un_dossier(&self, exe: Option<&Path>) -> bool {
@@ -885,10 +916,12 @@ impl Suivi {
         }
         // Les descendants : on répète tant qu'on en découvre (petits-enfants…), en reconnaissant chacun à son numéro ET
         // à son heure de création.
+        let moi = std::process::id();
         loop {
             let avant = self.vus.len();
             for (pid, p) in processus {
-                if self.vus.contains_key(pid) {
+                // Jamais Frogtend lui-même (01/12, incident Palworld) ; ses descendants, si.
+                if self.vus.contains_key(pid) || !adoptable(pid.as_u32(), moi) {
                     continue;
                 }
                 let Some(parent) = p.parent() else { continue };
@@ -897,7 +930,7 @@ impl Suivi {
                 }
                 let parent_vivant = processus.get(&parent).map(|x| heure(&parent, x));
                 let debut = heure(pid, p);
-                if descend_avant(&self.vus, &self.morts, &parent, debut, parent_vivant) {
+                if descend_avant(&self.vus, &self.morts, &parent, debut, parent_vivant) && pas_avant_la_racine(&self.vus, &self.racine, debut) {
                     self.vus.insert(*pid, debut);
                     // Sa poignée : seulement si c'est bien lui (même heure de création), sinon on s'en passe.
                     if let Some(h) = Poignee::ouvrir(pid.as_u32()).filter(|h| h.heures().is_some_and(|(c, _)| c == debut)) {
@@ -912,6 +945,10 @@ impl Suivi {
         let _ = self.racine;
         self.derniers_vivants.clear();
         for (pid, p) in processus {
+            // Frogtend ne tient jamais la partie, même rangé dans le dossier du jeu (01/12, incident Palworld).
+            if !adoptable(pid.as_u32(), moi) {
+                continue;
+            }
             let descendant = self.vus.contains_key(pid) && !self.morts.contains_key(pid) && est_le_meme(&self.vus, pid, heure(pid, p));
             if descendant || self.dans_un_dossier(programme_du_processus(pid.as_u32(), p).as_deref()) {
                 let pourquoi = if descendant { "lancé par la partie" } else { "dans le dossier du jeu" };
@@ -1139,6 +1176,66 @@ mod tests {
         assert!(!descend(&vus, &p(100), h(1000, 3_999_999), None));
         assert!(pas_apres(h(1000, 0), h(1000, 1)) && pas_apres(h(1000, 1), h(1000, 0)) && !avant(h(1000, 0), h(1000, 1)));
         assert!(avant(h(1000, 1), h(1000, 2)) && !pas_apres(h(1000, 2), h(1000, 1)));
+    }
+
+    #[test]
+    fn un_enfant_ne_avant_son_parent_toujours_vivant_n_en_descend_jamais() {
+        // 01/12, incident Palworld : Frogtend (né à 15:57:53) avait pour parent l'installeur de sa mise à jour, mort ;
+        // Windows a redonné ce numéro à Palworld (15:58:09), retenu par la partie et toujours vivant. Frogtend a été
+        // pris pour un enfant de Palworld, et la partie n'a jamais fini.
+        let p = |n: u32| Pid::from_u32(n);
+        let palworld = h(57_489, 2_345_678);
+        let vus = std::collections::HashMap::from([(p(36652), palworld)]);
+        assert!(!descend(&vus, &p(36652), h(57_473, 1_234_567), Some(palworld)), "Frogtend, né 16 s avant Palworld");
+        // Heures précises de la même seconde : l'ordre exact décide, même avec le parent toujours vivant.
+        let vus = std::collections::HashMap::from([(p(100), h(1000, 5_000_000))]);
+        assert!(!descend(&vus, &p(100), h(1000, 4_999_999), Some(h(1000, 5_000_000))), "né 100 ns avant lui");
+        assert!(!descend(&vus, &p(100), h(999, 9_000_000), Some(h(1000, 5_000_000))), "né la seconde d'avant");
+        assert!(descend(&vus, &p(100), h(1000, 5_000_001), Some(h(1000, 5_000_000))), "né après lui : son enfant");
+        assert!(descend(&vus, &p(100), h(1001, 1), Some(h(1000, 5_000_000))));
+        // Une heure en repli (à la seconde) dans la même seconde : indécidable, accepté comme avant.
+        assert!(descend(&vus, &p(100), h(1000, 0), Some(h(1000, 5_000_000))), "enfant en repli");
+        let vus_repli = std::collections::HashMap::from([(p(100), h(1000, 0))]);
+        assert!(descend(&vus_repli, &p(100), h(1000, 3), Some(h(1000, 0))), "parent en repli");
+        assert!(!descend(&vus_repli, &p(100), h(999, 3), Some(h(1000, 0))), "repli, mais la seconde d'avant");
+    }
+
+    #[test]
+    fn frogtend_lui_meme_n_est_jamais_adopte_par_la_partie() {
+        // 01/12, incident Palworld : Frogtend ne fait jamais partie d'une partie (ni adopté, ni racine, ni « dans le
+        // dossier du jeu ») ; ses enfants, si (voir les tests où ce programme de test lance la partie).
+        let moi = std::process::id();
+        assert!(!adoptable(moi, moi));
+        assert!(adoptable(moi.wrapping_add(4), moi));
+        // Pris comme racine : rien n'est retenu, la partie ne tient que par ses dossiers (aucun ici).
+        let mut s = Suivi::nouveau(moi, vec![]);
+        assert!(s.vus.is_empty() && s.poignees.is_empty(), "Frogtend n'est jamais la racine");
+        assert!(s.racine_refusee(), "dit au journal par le suivi");
+        assert!(!Suivi::nouveau(u32::MAX - 9, vec![]).racine_refusee());
+        // Dans le dossier d'un jeu, Frogtend n'est jamais pris pour lui (attente des boutiques, rattrapage).
+        let jeu = PathBuf::from(r"D:\Jeux\Un jeu");
+        let vu = |pid: u32| ProcessusVu { pid, parent: None, depart: 1, nom: "x.exe".into(), programme: Some(jeu.join("x.exe")) };
+        assert_eq!(du_dossier_dans(&[vu(moi), vu(moi.wrapping_add(4))], &jeu), vec![moi.wrapping_add(4)]);
+        assert!(!s.en_cours(), "ni lui ni ses enfants ne tiennent la partie");
+        // Rangé dans le dossier du jeu : jamais compté comme vivant de la partie.
+        let dossier = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let mut s = Suivi::nouveau(u32::MAX - 9, vec![dossier]);
+        let _ = s.en_cours();
+        let lui = format!("({moi}, ");
+        assert!(!s.vivants().iter().any(|v| v.contains(&lui)), "{:?}", s.vivants());
+    }
+
+    #[test]
+    fn un_processus_ne_avant_la_racine_n_est_jamais_de_la_partie() {
+        // Défense en profondeur (01/12, incident Palworld), avec la tolérance à la seconde de `pas_apres`.
+        let p = |n: u32| Pid::from_u32(n);
+        let vus = std::collections::HashMap::from([(p(100), h(1000, 5_000_000)), (p(200), h(1002, 1))]);
+        assert!(!pas_avant_la_racine(&vus, &p(100), h(999, 9_999_999)));
+        assert!(!pas_avant_la_racine(&vus, &p(100), h(1000, 4_999_999)), "100 ns avant, heures précises");
+        assert!(pas_avant_la_racine(&vus, &p(100), h(1000, 5_000_000)));
+        assert!(pas_avant_la_racine(&vus, &p(100), h(1003, 1)));
+        assert!(pas_avant_la_racine(&vus, &p(100), h(1000, 0)), "repli dans la même seconde : accepté");
+        assert!(pas_avant_la_racine(&vus, &p(300), h(1, 1)), "racine inconnue du suivi : rien à comparer");
     }
 
     #[test]
