@@ -1,5 +1,10 @@
 # Notes de version de Frogtend
 
+## 0.237.2 — la carte d'un serveur après une partie
+
+- Corrigé : après avoir quitté le jeu d'un serveur, sa carte proposait « ▶ Reprendre la partie » d'un jeu déjà fermé,
+  jusqu'à la relecture suivante de la liste. Elle revient maintenant tout de suite à « ▶ Jouer ».
+
 ## 0.237.1 — une partie qui ne finissait jamais, après une mise à jour de Frogtend
 
 - Corrigé : juste après une mise à jour de Frogtend, la partie d'un jeu pouvait rester « en cours » pour toujours

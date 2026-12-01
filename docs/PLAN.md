@@ -1189,6 +1189,10 @@ journal. Registre `Running`/`Updating` et fenêtre de Steam : non documentés, j
 **✅ Seb (30/11) — attente des boutiques** : (1) plafond absolu 20 min (sans aucun signal : abandon à 3 min, chaque
 signal repousse de 3 min) ; (2) RATTRAPAGE : « ▶ Jouer » sur un jeu de boutique déjà ouvert et non suivi le reprend
 (session Firehouse, menu en jeu, temps de jeu à partir de là) au lieu de « Ce jeu tourne déjà ».
+**Essai 0.237.1 (01/12) → 0.237.2** : partie finie et comptée ✅ ; mais l'état du jeu lu PENDANT la partie
+(`deja_ouvert`) n'était relu qu'au relevé suivant ou au focus → « ▶ Reprendre la partie » d'un jeu fermé. Corrigé :
+la carte relit l'état du jeu à la transition occupé → libre de `lancementImpossible()` (test : partie simulée
+réactive, `ListeServeurs.svelte.test.ts`).
 **Incident du 01/12 (essai 0.237.0) → 0.237.1** : Palworld lancé en quelques secondes, mais la partie n'a jamais
 fini. Cause : Frogtend relancé par l'installeur de sa mise à jour (parent mort, numéro 36652) ; Windows a redonné ce
 numéro à Palworld ; `descend_avant` acceptait un enfant d'un parent VIVANT de même heure sans vérifier qu'il était né

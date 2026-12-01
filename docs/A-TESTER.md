@@ -9,13 +9,17 @@
 ## ⏳ Attente des boutiques et reprise d'une partie (0.237.0)
 Steam a déjà installé les composants de Palworld sur Venkman : l'attente longue ne se reproduira pas avec lui (elle a
 été essayée en simulation). Ce qui reste à voir chez toi :
-- [~] 1. Carte Palworld (serveur allumé) ▸ « ▶ Jouer » ▸ « ▶ Lancer Palworld » : Palworld s'ouvre en quelques secondes,
+- [x] 1. Carte Palworld (serveur allumé) ▸ « ▶ Jouer » ▸ « ▶ Lancer Palworld » : Palworld s'ouvre en quelques secondes,
       la carte dit « ▶ En cours ». Rejoins le serveur, puis quitte le jeu : la carte revient à « ▶ Jouer ». (Je regarde
       ensuite le journal : partie suivie, début et fin annoncés à Firehouse.) — 01/12 : lancement immédiat ✅, mais la
-      partie n'a jamais fini (Frogtend pris pour un enfant du jeu, corrigé en 0.237.1) : à refaire avec la 0.237.1.
-- [ ] 1 bis. (0.237.1) Pendant la partie de Palworld, onglet « Serveurs » : la liste s'affiche (jamais bloquée sur
+      partie n'a jamais fini (Frogtend pris pour un enfant du jeu, corrigé en 0.237.1). Refait le 01/12 avec la 0.237.1
+      ✅ : partie finie et comptée (103 s), juste après la mise à jour.
+- [x] 1 bis. (0.237.1) Pendant la partie de Palworld, onglet « Serveurs » : la liste s'affiche (jamais bloquée sur
       « Lecture des serveurs… ») avec « Pendant ta partie, la liste n'est pas remise à jour » ; la carte Palworld dit
-      « ▶ En cours ». Après avoir quitté le jeu, la mention disparaît et la carte revient à « ▶ Jouer ».
+      « ▶ En cours ». Après avoir quitté le jeu, la mention disparaît et la carte revient à « ▶ Jouer ». — 01/12 ✅,
+      sauf la fin : la carte proposait « ▶ Reprendre la partie » d'un jeu fermé (corrigé en 0.237.2).
+- [ ] 1 ter. (0.237.2) Lance Palworld depuis la carte, puis quitte-le : la carte revient TOUT DE SUITE à « ▶ Jouer »
+      (jamais « ▶ Reprendre la partie »).
 - [ ] 2. Reprise : ouvre Palworld DEPUIS STEAM (pas depuis Frogtend). La carte du serveur propose « ▶ Reprendre la
       partie » ; un clic : la carte passe à « ▶ En cours ». Quitte le jeu : elle revient à « ▶ Jouer ».
 - [ ] 3. (plus tard, avec un jeu qui installe des composants au premier lancement) la fenêtre « ⏳ Steam prépare… »

@@ -136,6 +136,23 @@
     window.addEventListener('focus', surFocus);
     return () => window.removeEventListener('focus', surFocus);
   });
+  // À la fin d'une partie (ou d'un émulateur ouvert seul) : l'état lu PENDANT la partie (« ouvert ») est relu, sinon la
+  // carte proposait « ▶ Reprendre la partie » d'un jeu déjà fermé jusqu'au relevé suivant (essai de Seb, 01/12).
+  let occupeAvant = false;
+  $effect(() => {
+    const occupe = lancementImpossible();
+    const fini = occupeAvant && !occupe;
+    occupeAvant = occupe;
+    if (!fini) return;
+    const relire = () =>
+      untrack(() => {
+        if (profil && vuLe === null && serveur.jouer) void relireEtatJeu(profil, serveur.cle);
+      });
+    relire();
+    // Encore une fois 5 s plus tard : Steam ou un programme annexe du jeu peut mettre quelques secondes à se fermer.
+    const t = setTimeout(relire, RELECTURE_ETAT_JEU_MS);
+    return () => clearTimeout(t);
+  });
   // Pendant que Steam installe : relu toutes les 5 s, tant que la carte est là et la page visible.
   $effect(() => {
     const p = profil;

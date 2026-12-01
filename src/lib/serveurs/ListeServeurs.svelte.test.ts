@@ -7,11 +7,14 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import type { LectureServeurs, ResultatDemande, ResultatGeste, Serveur } from './serveurs';
 
+// La partie suivie par Frogtend, RÉACTIVE (comme la vraie) : sa fin se voit sur la carte (01/12).
+const partie = $state({ enJeu: null as number | null, lancement: null as number | null });
+/** Un émulateur ouvert seul (sans partie) : le lancement est impossible (`seul.ts`). */
+const emulateurSeul = $state({ ouvert: false });
+
 const {
   lister,
   toast,
-  partie,
-  emulateurSeul,
   demanderSv,
   gesteSv,
   piloterSv,
@@ -29,9 +32,6 @@ const {
 } = vi.hoisted(() => ({
   lister: vi.fn<() => Promise<LectureServeurs>>(),
   toast: vi.fn(),
-  partie: { enJeu: null as number | null, lancement: null as number | null },
-  /** Un émulateur ouvert seul (sans partie) : le lancement est impossible (`seul.ts`). */
-  emulateurSeul: { ouvert: false },
   etatJeuSv: vi.fn<(profil: string, cle: string) => Promise<string>>(),
   installerSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
   preparerSv: vi.fn<(profil: string, cle: string, reprise?: boolean) => Promise<number>>(),
@@ -68,7 +68,9 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   rejoindre: (t: string, o: Parameters<typeof rejoindreFenetre>[1]) => rejoindreFenetre(t, o),
 }));
 vi.mock('$lib/ludotheque/jeu.svelte', () => ({
-  partie,
+  get partie() {
+    return partie;
+  },
   lancementImpossible: () => partie.enJeu !== null || partie.lancement !== null || emulateurSeul.ouvert,
   jouer: (id: number) => jouerJeu(id),
 }));
@@ -1270,8 +1272,7 @@ describe('SV4 : 🎮 Pour jouer', () => {
     render(ListeServeurs);
     await attendre();
     expect(bouton('▶ Reprendre la partie')).not.toBeNull();
-    // Frogtend suit une AUTRE partie : jamais « ▶ En cours » sur cette carte. (`partie` simulé n'est pas réactif : un
-    // état du jeu qui change fait recalculer la carte, comme le ferait la vraie partie.)
+    // Frogtend suit une AUTRE partie : jamais « ▶ En cours » sur cette carte.
     partie.enJeu = 7;
     etatJeuSv.mockResolvedValue('pret');
     window.dispatchEvent(new Event('focus'));
@@ -1290,6 +1291,54 @@ describe('SV4 : 🎮 Pour jouer', () => {
     expect(toast).toHaveBeenCalledWith('▶ Palworld est déjà en cours.', 'neutre');
     expect(rejoindreFenetre).not.toHaveBeenCalled();
     expect(preparerSv).not.toHaveBeenCalled();
+  });
+
+  it('la partie finie : l’état « ouvert » lu pendant la partie est relu, la carte revient à « ▶ Jouer » (jamais « Reprendre »)', async () => {
+    // Essai de Seb, 01/12 : après avoir quitté Palworld, la carte proposait « ▶ Reprendre la partie » d'un jeu fermé.
+    partie.enJeu = -42;
+    lister.mockResolvedValue(ok([{ ...ALLUME, jouer: { ...JEU, id_jeu: -42 } }]));
+    etatJeuSv.mockResolvedValue('deja_ouvert');
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('▶ En cours')).not.toBeNull();
+    const lectures = etatJeuSv.mock.calls.length;
+    // Le jeu se ferme : la partie finit, le cœur dit le jeu prêt.
+    etatJeuSv.mockResolvedValue('pret');
+    partie.enJeu = null;
+    await attendre();
+    expect(etatJeuSv.mock.calls.length).toBe(lectures + 1);
+    expect(bouton('▶ Reprendre la partie')).toBeNull();
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    // Rien ne change ensuite : aucune autre lecture en boucle.
+    await attendre();
+    expect(etatJeuSv.mock.calls.length).toBe(lectures + 1);
+  });
+
+  it('la partie finie mais le jeu encore vu ouvert : relu une 2e fois 5 s plus tard, puis plus jamais', async () => {
+    // Steam ou un programme annexe du jeu peut mettre quelques secondes à se fermer (avis de l'expert, 01/12).
+    vi.useFakeTimers();
+    partie.enJeu = -42;
+    lister.mockResolvedValue(ok([{ ...ALLUME, jouer: { ...JEU, id_jeu: -42 } }]));
+    etatJeuSv.mockResolvedValue('deja_ouvert');
+    render(ListeServeurs);
+    await vi.advanceTimersByTimeAsync(0);
+    await attendre();
+    expect(bouton('▶ En cours')).not.toBeNull();
+    const lectures = etatJeuSv.mock.calls.length;
+    partie.enJeu = null;
+    await vi.advanceTimersByTimeAsync(0);
+    await attendre();
+    expect(etatJeuSv.mock.calls.length).toBe(lectures + 1);
+    expect(bouton('▶ Reprendre la partie')).not.toBeNull();
+    etatJeuSv.mockResolvedValue('pret');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await attendre();
+    expect(etatJeuSv.mock.calls.length).toBe(lectures + 2);
+    expect(bouton('▶ Reprendre la partie')).toBeNull();
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await attendre();
+    expect(etatJeuSv.mock.calls.length).toBe(lectures + 2);
   });
 
   it('aucune partie mais un émulateur ouvert seul : « ⏸ Un émulateur est ouvert », un appui l’explique', async () => {
