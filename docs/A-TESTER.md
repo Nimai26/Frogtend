@@ -20,8 +20,9 @@ Steam a déjà installé les composants de Palworld sur Venkman : l'attente long
       sauf la fin : la carte proposait « ▶ Reprendre la partie » d'un jeu fermé (corrigé en 0.237.2).
 - [ ] 1 ter. (0.237.2) Lance Palworld depuis la carte, puis quitte-le : la carte revient TOUT DE SUITE à « ▶ Jouer »
       (jamais « ▶ Reprendre la partie »).
-- [ ] 2. Reprise : ouvre Palworld DEPUIS STEAM (pas depuis Frogtend). La carte du serveur propose « ▶ Reprendre la
-      partie » ; un clic : la carte passe à « ▶ En cours ». Quitte le jeu : elle revient à « ▶ Jouer ».
+- [x] 2. Reprise : ouvre Palworld DEPUIS STEAM (pas depuis Frogtend). La carte du serveur propose « ▶ Reprendre la
+      partie » ; un clic : la carte passe à « ▶ En cours ». Quitte le jeu : elle revient à « ▶ Jouer ». — 01/12 ✅
+      (journal : partie rattrapée, finie et comptée) ; « Reprendre » restait ~1 min à la fin, car encore en 0.237.1.
 - [ ] 3. (plus tard, avec un jeu qui installe des composants au premier lancement) la fenêtre « ⏳ Steam prépare… »
       apparaît, le temps avance, et le jeu est suivi quand il s'ouvre.
 
