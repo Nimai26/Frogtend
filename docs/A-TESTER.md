@@ -9,7 +9,7 @@
 ## ⬇ Installer Minecraft Hikari (0.239.0, lot Serveurs SV6) — ⚠ JAMAIS ESSAYÉ EN VRAI
 Impossible sur Venkman (Hikari déjà installé, une seule installation par compte Windows) : à faire sur un PC SANS
 Hikari (chez ta sœur ou tes nièces, ou un compte Windows d'essai), le jour où il y en a un.
-- [ ] 0. Sur Venkman, rien ne change : la carte Minecraft dit toujours « ▶ Jouer », jamais « ⬇ Installer ».
+- [x] 0. Sur Venkman, rien ne change : la carte Minecraft dit toujours « ▶ Jouer », jamais « ⬇ Installer ».
 - [ ] 1. Sur un PC sans Hikari : la carte propose « ⬇ Installer Minecraft Hikari ». La fenêtre annonce l'installeur
       (≈ 29 Mo), la place une fois installé (≈ 1,2 Go), le dossier choisi, « pas de mot de passe administrateur ».
 - [ ] 2. « ⬇ Installer » : barre de progression (téléchargement puis installation), AUCUNE fenêtre Windows de droits
