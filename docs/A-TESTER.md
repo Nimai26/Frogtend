@@ -9,7 +9,7 @@
 ## 🎮 Minecraft Hikari depuis Frogtend (0.238.0, lot Serveurs SV5)
 Sur Venkman, l'installation détectée est ton installation d'essai (`_essais\hikari-frogtend`) : Frogtend ne fait que
 la lancer, comme ton raccourci du Bureau.
-- [ ] 1. Minecraft et Prism FERMÉS, serveur Minecraft allumé : la carte « Hikari no Sekai » a un bloc « 🎮 Pour jouer »
+- [x] 1. Minecraft et Prism FERMÉS, serveur Minecraft allumé : la carte « Hikari no Sekai » a un bloc « 🎮 Pour jouer »
       avec « ▶ Jouer ».
 - [ ] 2. « ▶ Jouer » : une fenêtre explique (rejoint tout seul, mise à jour d'une minute, compte Microsoft la 1re fois),
       « ▶ Lancer Minecraft » : Prism s'ouvre, se met à jour, puis Minecraft arrive DIRECTEMENT sur le serveur
