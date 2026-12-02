@@ -1222,6 +1222,25 @@ ludothèque/Taodbox disent la raison (`refusDeLancer`), liste figée pendant Min
 non prouvée, message « émulateur seul », révision simulée, ludothèque et Taodbox muettes, liste non figée, « Clique »
 au canapé, tests manquants). Non vérifié : `--server hôte:port`, ordre réel pré-lancement/jeu, Prism qui quitte ou
 reste après le jeu, retour ⊞/Guide au canapé.
+**SV6 — avis des experts contrat, lancement, interface (02/12) et choix de Seb** : Absent PROUVÉ seulement (clé
+HKCU `{appid}_is1` lue et absente ; AppId non servi → pas d'installation) ; Pret/DejaOuvert/PrismSeul/partie en cours →
+jamais d'installation ; Abime → refus sans bouton (réinstaller = SV7, unins000 efface tout). Recette : garder sha256,
+taille, version, arguments, dossier (LECTEUR_RECETTE 3) ; liste blanche `arguments_silencieux` ⊂ {/VERYSILENT, /SILENT,
+/SUPPRESSMSGBOXES, /NORESTART, /SP-, /NOCANCEL}, `argument_dossier` == `/DIR="{dossier}"` exactement, `admin` false,
+`signature` null, sinon recette refusée ; /DIR et /LOG posés par Frogtend (`parametres_inno`, `raw_arg`). Dossier :
+emplacement des jeux PC « Windows » (`jeux_pc::proposer` + règle GOG) + `serveurs\minecraft-hikari`, contrôlé AVANT
+avec les règles de `hikari_existant` (lecteur fixe, pas de lien, pas de dossier système, vide ou absent) et la place.
+Téléchargement : HEAD (X-Sha256, Content-Length = recette) puis `telecharger_plafonne(sha256, plafond taille)`, fichier
+nommé d'après le sha256, dans `<emplacement>\Installeurs Frogtend\serveurs\minecraft-hikari\`, sha256 recalculé juste
+avant de lancer. Exécuteur NON ÉLEVÉ (`CreateProcess`, trait `PcInno` simulable), 740 = refus, délai 10 min sans tuer
+l'installeur (note « en cours » + rattrapage). Preuve : `inno_a_reussi` + InstallLocation HKCU = dossier choisi +
+`hikari_existant` Pret ; puis note PAR PC (`serveurs-installations.json` : clé, version, sha256, date), installeur
+effacé seulement après la preuve. Interface : « ⬇ Installer Minecraft Hikari », fenêtre d'accord (29 Mo + ≈ 1,2 Go au
+1er lancement, dossier, pas de mot de passe administrateur, pare-feu Java possible), progression (toast + bouton
+« ⏳ Installation de Minecraft Hikari… »), état dans un module (survit au changement d'onglet), avertissement à la
+fermeture ; au canapé aussi. Besoin 69 (taille installée, en-têtes, DisplayVersion, installation par-dessus).
+**✅ Choix de Seb (02/12)** : raccourcis Bureau et menu Démarrer de l'installeur GARDÉS ; PAS D'ESSAI RÉEL possible pour
+l'instant (aucun PC sans Hikari disponible) → SV6 livré prouvé par tests (faux PC), marqué « non essayé en vrai ».
 **✅ SV5 VALIDÉ par Seb le 02/12** (0.238.0 étapes 1–6 : bloc « Pour jouer », lancement en place arrivé DIRECTEMENT sur
 le serveur avec `--server hôte:port` (besoin 68 prouvé), carte en cours / autre partie / liste figée / ludothèque
 expliquée, fin à la fermeture de Java (Prism se ferme seul : QuitAfterGameStop), reprise d'un Minecraft lancé par le
