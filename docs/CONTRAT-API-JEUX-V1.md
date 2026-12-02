@@ -703,7 +703,7 @@ recette ; Firehouse 3.356.0 en tests) :
   6. ne réécrire aucun chemin ;
   7. garder la sauvegarde jusqu'au 1er lancement réussi (connexion Microsoft, monde et cartes).
 - **`a_garder`** : `accounts.json`, `java\`, `instances\Hikari\.minecraft\` EN ENTIER.
-- **`ne_pas_restaurer`** : `.minecraft\hikari-lanceur.jar`, `.minecraft\packwiz-installer-bootstrap.jar`,
+- **`ne_pas_restaurer`** : `instances\Hikari\.minecraft\hikari-lanceur.jar`, `instances\Hikari\.minecraft\packwiz-installer-bootstrap.jar`,
   `instances\Hikari\instance.cfg`, `prismlauncher.cfg`. Pour garder le temps de jeu, ne recopier que
   `totalTimePlayed` et `lastTimePlayed`.
 - Taille typique ≈ 1,2 Go. La réinstallation recrée les raccourcis aux mêmes noms : la personne ne voit aucune
@@ -720,7 +720,7 @@ recette ; Firehouse 3.356.0 en tests) :
 **Déplacement PROUVÉ (26/11, essai réel de la session Minecraft avec Seb ; Firehouse 3.364.1)** :
 - `a_garder` : accounts.json, java\, **assets\, libraries\, meta\** (sinon ≈ 600 Mo retéléchargés),
   instances\Hikari\.minecraft\ en entier.
-- `ne_pas_restaurer` : .minecraft\hikari-lanceur.jar, .minecraft\packwiz-installer-bootstrap.jar,
+- `ne_pas_restaurer` : instances\Hikari\.minecraft\hikari-lanceur.jar, instances\Hikari\.minecraft\packwiz-installer-bootstrap.jar,
   instances\Hikari\instance.cfg, **instances\Hikari\mmc-pack.json**, prismlauncher.cfg.
 - NOUVEAU `deplacement.pare_feu` (texte) : au 1er lancement après le déplacement, Windows affiche « Autoriser l'accès »
   pour javaw.exe (nouveau chemin = nouveau programme pour le pare-feu), parfois avec un mot de passe administrateur.
