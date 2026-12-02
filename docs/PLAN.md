@@ -1193,6 +1193,26 @@ signal repousse de 3 min) ; (2) RATTRAPAGE : « ▶ Jouer » sur un jeu de bouti
 (`deja_ouvert`) n'était relu qu'au relevé suivant ou au focus → « ▶ Reprendre la partie » d'un jeu fermé. Corrigé :
 la carte relit l'état du jeu à la transition occupé → libre de `lancementImpossible()` (test : partie simulée
 réactive, `ListeServeurs.svelte.test.ts`).
+**SV5 — avis des experts contrat, lancement, interface (02/12) et choix de Seb** : détection SERVIE
+(`infos.existant.detecter_existant` : clé HKCU …\Uninstall\{appid}_is1, valeur InstallLocation ; liste blanche, jamais
+d'AppId en dur), lue par `registre::lire_texte_hkcu` (lecture seule), EN DIRECT (jamais en cache ni au journal : le
+chemin contient le nom du compte) ; validation : chemin absolu local, pas de lien/jonction, ni dossier système,
+`prismlauncher.exe` (vrai fichier) ET `instances\Hikari\` ; lancement EN PLACE par `lancement::demarrer` (sans
+shell) : `<install>\prismlauncher.exe` + [--launch, Hikari, --server, adresse extérieure vérifiée], dossier de travail =
+install ; `LECTEUR_RECETTE` → 2, nouvelle forme « programme » (programme = nom simple .exe = detecter_installe ; seul
+`{adresse}` remplacé) ; `executer_installeur` lu, JAMAIS exécuté (SV6). Partie : modèle d'`emulateur_ouvrir_seul`
+(verrou, `annoncer_sans_jeu` début / vivant 10 min / fin même en cas d'erreur), id `id_boutique("serveur", cle)`,
+temps de jeu NON compté ; règle de fin : en cours tant qu'un java/javaw de la partie vit ; avant le 1er java, tant que
+Prism vit (connexion Microsoft) ; java vu puis tous fermés → 60 s de grâce (pré-lancement `hikari-lanceur.jar`), puis
+fin même si Prism reste ouvert ; Frogtend ne ferme JAMAIS Prism. « Déjà ouvert » : java du dossier → « ▶ Reprendre la
+partie » ; Prism seul → refus « ferme-le, puis relance ». Rien écrit dans le dossier, aucun abri en SV5 (l'abri de
+`a_garder` = SV7). `instance.cfg` contient l'adresse PRIVÉE du pack : jamais lu en entier, jamais au journal ;
+`accounts.json` jamais lu. Besoin 68 (dossier "", port dans --server, liste blanche de la clé). Installation de
+Venkman détectée : `_essais\hikari-frogtend\` (déplacement d'essai du 26/11 ; `hikari-setup` n'existe plus) —
+intouchable, essai de lancement AVEC Seb.
+**✅ Choix de Seb (02/12)** : rien d'installé → ligne « Minecraft Hikari n'est pas encore sur ce PC : Frogtend saura
+bientôt l'installer pour toi. » (sans bouton) ; au CANAPÉ, « ▶ Jouer » proposé AVEC l'avertissement « clavier et souris
+nécessaires » ; temps de jeu de Minecraft NON compté en SV5 (idée d'une fiche ludothèque dans IDEES).
 **Incident du 01/12 (essai 0.237.0) → 0.237.1** : Palworld lancé en quelques secondes, mais la partie n'a jamais
 fini. Cause : Frogtend relancé par l'installeur de sa mise à jour (parent mort, numéro 36652) ; Windows a redonné ce
 numéro à Palworld ; `descend_avant` acceptait un enfant d'un parent VIVANT de même heure sans vérifier qu'il était né

@@ -249,6 +249,10 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **Installer Steam par Frogtend** (30/11, SV4) : quand Steam manque et qu'un serveur en a besoin (Palworld), le
   télécharger depuis le site officiel de Valve après un accord avec la taille annoncée (l'installeur demande les droits
   administrateur : à annoncer). Pour l'instant, la carte explique seulement (choix de Seb).
+- **Une fiche Minecraft Hikari dans la ludothèque** (02/12, SV5) : pour compter le temps de jeu de Minecraft comme
+  celui des autres jeux (aujourd'hui Prism le compte seul ; Frogtend annonce seulement la partie à Firehouse).
+- **Un mod de manette dans le pack Hikari** (02/12, SV5) : le pack n'en a aucun ; au canapé Minecraft se joue au
+  clavier et à la souris. À proposer à Firehouse/Minecraft (mod côté pack, pas côté Frogtend).
 - **Frogtend tape l'adresse du serveur dans le jeu** (30/11, avis de l'expert lancement) : au canapé, la saisie de
   l'adresse et du mot de passe dans Palworld à la manette est le point faible. Piste : clavier à l'écran de Steam
   (Big Picture, non vérifié) ou saisie simulée par Frogtend. À étudier, pas dans SV4.
