@@ -14,7 +14,7 @@ la lancer, comme ton raccourci du Bureau.
 - [x] 2. « ▶ Jouer » : une fenêtre explique (rejoint tout seul, mise à jour d'une minute, compte Microsoft la 1re fois),
       « ▶ Lancer Minecraft » : Prism s'ouvre, se met à jour, puis Minecraft arrive DIRECTEMENT sur le serveur
       (vérifie l'adresse avec le port, besoin 68). La carte dit « ▶ En cours ».
-- [ ] 3. Pendant la partie : carte Palworld « ⏸ Une autre partie est en cours » ; mention « Pendant ta partie… » sur la
+- [x] 3. Pendant la partie : carte Palworld « ⏸ Une autre partie est en cours » ; mention « Pendant ta partie… » sur la
       liste ; dans la ludothèque, le ▶ d'un jeu est grisé avec son explication au survol.
 - [ ] 4. Quitte Minecraft : la carte revient à « ▶ Jouer » (au plus ~1 min après, la grâce de 60 s) ; si Prism reste
       ouvert, un message « Tu peux fermer la fenêtre de Prism Launcher ». (Je regarde ensuite le journal : java apparu,
