@@ -81,6 +81,9 @@ export interface ReglagesPc {
   };
   /** Les réunions de fiches (contrat 1.14, « ancien>nouveau ») dont les réglages ont déjà été copiés : jamais deux fois. */
   reunionsSuivies: string[];
+  /** SV7 (✅ Seb) : les serveurs (clés) dont le jeu installé hors de Frogtend ne doit plus être proposé au rangement
+   * (« Le laisser où il est (ne plus me le proposer) ») ; réactivable dans les Réglages, au bureau et au canapé. */
+  rangementsRefuses: { cle: string; nom: string }[];
 }
 
 /** Comment on joue à un jeu : réglage d'office, clavier et souris, ou un réglage de manette de référence. */
@@ -199,6 +202,7 @@ export const DEFAUTS_PC: ReglagesPc = {
   envoisFirehouse: { debit: 'moitie' },
   firehouse: { adresse: ADRESSE_FIREHOUSE_PAR_DEFAUT, simule: false },
   reunionsSuivies: [],
+  rangementsRefuses: [],
 };
 
 export const DEFAUTS_PROFIL: ReglagesProfil = {

@@ -90,7 +90,21 @@ export interface ProgresMod {
   suivi: number;
   /** `verification`, `retrait` et `remise` (lot M1) : les fichiers des mods de Vortex prouvés, rangés hors du jeu, ou
    * remis — comptés en fichiers. */
-  etape: 'telechargement' | 'decompression' | 'pose' | 'verification' | 'retrait' | 'remise' | 'controle' | 'installation';
+  etape:
+    | 'telechargement'
+    | 'decompression'
+    | 'pose'
+    | 'verification'
+    | 'retrait'
+    | 'remise'
+    | 'controle'
+    | 'installation'
+    // SV7 : ranger Minecraft Hikari dans Frogtend (la copie et sa vérification en octets, la remise en fichiers).
+    | 'copie'
+    | 'verification_copie'
+    | 'retrait_ancien'
+    | 'remise_affaires'
+    | 'verification_finale';
   faits: number;
   total: number;
   /** Octets par seconde (0 : inconnu). */
@@ -108,7 +122,17 @@ export const ETAPE_MOD: Record<ProgresMod['etape'], string> = {
   // Lot C4c-2 (installeur hors ligne de GOG) : la relecture d'un téléchargement repris (en octets), puis l'installeur.
   controle: 'Vérification',
   installation: 'Installation',
+  copie: 'Copie de sécurité',
+  verification_copie: 'Vérification de la copie',
+  retrait_ancien: 'Retrait de l’ancien dossier',
+  remise_affaires: 'Remise de tes affaires',
+  verification_finale: 'Vérification',
 };
+
+/** Les étapes sans rien à compter (un programme travaille) : une phrase et une barre animée, jamais « 0 o ». */
+export function etapeSansCompte(etape: ProgresMod['etape']): boolean {
+  return etape === 'installation' || etape === 'retrait_ancien' || etape === 'verification_finale';
+}
 
 /** Pendant l'installeur de GOG, rien à compter : une phrase, jamais « 0 o ». */
 export const PENDANT_INSTALLATION = 'ça peut prendre quelques minutes';
@@ -123,8 +147,8 @@ export function pourcentMod(p: ProgresMod): number {
  * pendant la pose, « 12 fichiers sur 30 » (« 0 fichier sur 2 014 », nombres à la française). Jamais « NaN » ni
  * « Infinity ». */
 export function chiffresMod(p: ProgresMod, approx = false): string {
-  if (p.etape === 'installation') return PENDANT_INSTALLATION;
-  if (p.etape === 'pose' || p.etape === 'verification' || p.etape === 'retrait' || p.etape === 'remise') {
+  if (etapeSansCompte(p.etape)) return PENDANT_INSTALLATION;
+  if (p.etape === 'pose' || p.etape === 'verification' || p.etape === 'retrait' || p.etape === 'remise' || p.etape === 'remise_affaires') {
     const fr = (n: number) => n.toLocaleString('fr-FR');
     return `${fr(p.faits)} fichier${p.faits > 1 ? 's' : ''} sur ${fr(p.total)}`;
   }

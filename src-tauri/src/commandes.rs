@@ -3810,10 +3810,88 @@ pub async fn serveur_minecraft_installer(app: AppHandle, noyau: State<'_, Noyau>
     noyau.serveur_installer_minecraft(&profil, &cle, &accord, &emplacements(&app), crate::serveurs_installation::PcWindows, partie, &progres).await
 }
 
-/// 🕹 SV6 : l'état de l'installation pour la carte (en cours ? un installeur plus récent que celui noté ?).
+/// 🕹 SV6 : l'état de l'installation pour la carte (en cours ? un installeur plus récent que celui noté ?). SV7 : hors
+/// de Frogtend ? un rangement noté ? (toujours non tant que `RANGEMENT_OUVERT` est fermé).
 #[tauri::command]
-pub async fn serveur_minecraft_installation(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<crate::serveurs_installation::EtatInstallationHikari> {
-    noyau.serveur_installation_minecraft(&profil, &cle, &crate::serveurs_installation::PcWindows).await
+pub async fn serveur_minecraft_installation(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<crate::serveurs_installation::EtatInstallationHikari> {
+    // SV7 (mineur de SV6) : un profil ouvert, comme les autres commandes de l'installation.
+    profil_ouvert(&noyau).await?;
+    noyau
+        .serveur_installation_minecraft(&profil, &cle, &emplacements(&app), &crate::serveurs_installation::PcWindows, crate::serveurs_rangement::RANGEMENT_OUVERT)
+        .await
+}
+
+// --- SV7 : ranger une installation Minecraft Hikari existante dans Frogtend (codé mais CACHÉ : `RANGEMENT_OUVERT`) ---
+
+/// 🕹 SV7 : la fenêtre « 📦 Ranger … dans Frogtend ? » (nouveau dossier, place, installeur) ou son refus — lecture seule.
+#[tauri::command]
+pub async fn serveur_minecraft_preparer_rangement(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<crate::serveurs_rangement::PreparationRangement> {
+    profil_ouvert(&noyau).await?;
+    noyau
+        .serveur_preparer_rangement(&profil, &cle, &emplacements(&app), &crate::serveurs_installation::PcWindows, crate::serveurs_rangement::RANGEMENT_OUVERT)
+        .await
+}
+
+/// 🕹 SV7 : RANGE Minecraft Hikari après le « oui » à `ancien`, `dossier` et `sha256` (ceux de la fenêtre) ; progression
+/// `mod-progres` sous `suivi`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn serveur_minecraft_ranger(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String, ancien: String, dossier: String, sha256: String, suivi: u32) -> Resultat<crate::serveurs_rangement::BilanRangement> {
+    profil_ouvert(&noyau).await?;
+    let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some();
+    let progres = suivi_mod(&app, suivi);
+    let accord = crate::serveurs_rangement::AccordRangement { ancien, dossier, sha256 };
+    noyau
+        .serveur_ranger_minecraft(&profil, &cle, &accord, &emplacements(&app), crate::serveurs_installation::PcWindows, partie, crate::serveurs_rangement::RANGEMENT_OUVERT, &progres)
+        .await
+}
+
+/// 🕹 SV7 : « ▶ Finir le rangement » (reprise à l'étape notée).
+#[tauri::command]
+pub async fn serveur_minecraft_finir_rangement(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String, suivi: u32) -> Resultat<crate::serveurs_rangement::BilanRangement> {
+    profil_ouvert(&noyau).await?;
+    let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some();
+    let progres = suivi_mod(&app, suivi);
+    noyau
+        .serveur_finir_rangement(&profil, &cle, crate::serveurs_installation::PcWindows, partie, crate::serveurs_rangement::RANGEMENT_OUVERT, &progres)
+        .await
+}
+
+/// 🕹 SV7 : « ↩ Remettre comme avant » (le « oui » de la personne : le bouton).
+#[tauri::command]
+pub async fn serveur_minecraft_remettre(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String, suivi: u32) -> Resultat<crate::serveurs_rangement::BilanRangement> {
+    profil_ouvert(&noyau).await?;
+    let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some();
+    let progres = suivi_mod(&app, suivi);
+    noyau
+        .serveur_remettre_rangement(&profil, &cle, crate::serveurs_installation::PcWindows, partie, crate::serveurs_rangement::RANGEMENT_OUVERT, &progres)
+        .await
+}
+
+/// 🕹 SV7 : « 🗑 Effacer la copie de sécurité » (après une partie réussie, sur un « oui ») ; rend la taille effacée.
+#[tauri::command]
+pub async fn serveur_minecraft_effacer_abri(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<u64> {
+    profil_ouvert(&noyau).await?;
+    noyau.serveur_effacer_abri(&profil, &cle, crate::serveurs_rangement::RANGEMENT_OUVERT).await
+}
+
+/// 🕹 SV7 : l'interrupteur du rangement (✅ Seb : caché tant qu'il n'a pas été essayé avec lui) — l'interface n'affiche
+/// rien du rangement (ni le réglage « ne plus proposer ») tant qu'il est fermé.
+#[tauri::command]
+pub fn serveur_rangement_ouvert() -> bool {
+    crate::serveurs_rangement::RANGEMENT_OUVERT
+}
+
+/// 🕹 SV7 : « 📂 Ouvrir le dossier de la copie » (celui NOTÉ par le cœur, jamais un chemin venu de l'interface).
+#[tauri::command]
+pub async fn serveur_minecraft_ouvrir_abri(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<()> {
+    let p = profil_ouvert(&noyau).await?;
+    if p.id != profil || !crate::serveurs::cle_sure(&cle) {
+        return Err(Erreur::Refus("Ce serveur n'est pas reconnu.".into()));
+    }
+    let d = noyau.dossier_abri(&cle).ok_or_else(|| Erreur::Refus("La copie de sécurité ne se retrouve pas.".into()))?;
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_path(d.to_string_lossy(), None::<&str>).map_err(|_| Erreur::Refus("Impossible d'ouvrir le dossier de la copie.".into()))
 }
 
 /// 🕹 SV5 : « ▶ Jouer » — lance Prism Launcher EN PLACE (`<install>\prismlauncher.exe --launch Hikari --server

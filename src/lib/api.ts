@@ -1660,7 +1660,27 @@ export const api = {
     appeler<import('$lib/serveurs/serveurs').BilanHikari>('serveur_minecraft_installer', { profil, cle, dossier, sha256, suivi }),
   /** 🕹 SV6 : l'état de l'installation (en cours ? un installeur plus récent que celui noté ?). */
   serveurMinecraftInstallation: (profil: string, cle: string) =>
-    appeler<{ en_cours: boolean; nouvelle_version: boolean }>('serveur_minecraft_installation', { profil, cle }),
+    appeler<import('$lib/serveurs/serveurs').EtatInstallationHikari>('serveur_minecraft_installation', { profil, cle }),
+  /** 🕹 SV7 : la fenêtre « 📦 Ranger … dans Frogtend ? » (nouveau dossier, place, installeur) ou son refus — rien ne
+   * bouge. Codé mais caché : le cœur refuse tant que son interrupteur est fermé. */
+  serveurMinecraftPreparerRangement: (profil: string, cle: string) =>
+    appeler<import('$lib/serveurs/serveurs').PreparationRangement>('serveur_minecraft_preparer_rangement', { profil, cle }),
+  /** 🕹 SV7 : range Minecraft Hikari après le oui à `ancien`, `dossier`, `sha256` (ceux de la fenêtre) ; progression
+   * `mod-progres` sous `suivi`. */
+  serveurMinecraftRanger: (profil: string, cle: string, ancien: string, dossier: string, sha256: string, suivi: number) =>
+    appeler<import('$lib/serveurs/serveurs').BilanRangement>('serveur_minecraft_ranger', { profil, cle, ancien, dossier, sha256, suivi }),
+  /** 🕹 SV7 : « ▶ Finir le rangement ». */
+  serveurMinecraftFinirRangement: (profil: string, cle: string, suivi: number) =>
+    appeler<import('$lib/serveurs/serveurs').BilanRangement>('serveur_minecraft_finir_rangement', { profil, cle, suivi }),
+  /** 🕹 SV7 : « ↩ Remettre comme avant ». */
+  serveurMinecraftRemettre: (profil: string, cle: string, suivi: number) =>
+    appeler<import('$lib/serveurs/serveurs').BilanRangement>('serveur_minecraft_remettre', { profil, cle, suivi }),
+  /** 🕹 SV7 : « 🗑 Effacer la copie de sécurité » (après une partie réussie, sur un oui) ; rend la taille effacée. */
+  serveurMinecraftEffacerAbri: (profil: string, cle: string) => appeler<number>('serveur_minecraft_effacer_abri', { profil, cle }),
+  /** 🕹 SV7 : « 📂 Ouvrir le dossier de la copie » (le dossier NOTÉ par le cœur). */
+  serveurMinecraftOuvrirAbri: (profil: string, cle: string) => appeler<void>('serveur_minecraft_ouvrir_abri', { profil, cle }),
+  /** 🕹 SV7 : l'interrupteur du rangement (fermé : rien du rangement n'est montré). */
+  serveurRangementOuvert: () => appeler<boolean>('serveur_rangement_ouvert'),
   /** Mods Switch (contrat 1.44, ✅ Seb 18/11) : la liste (servis + rangés, compatibilité avec la mise à jour choisie). */
   modsSwitchLister: (id: number) => appeler<ModsSwitch>('mods_switch_lister', { id }),
   /** Après l'accord chiffré (ou « mettre à jour tout seul » : `auto`, réglage du profil `modsSwitch.auto`) : la liste

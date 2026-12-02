@@ -3,7 +3,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { fermerToast, majProgres, toastProgres } from '$lib/dialogues/fenetres.svelte';
-import { chiffresMod, ETAPE_MOD, pourcentMod, type ProgresMod } from './mods';
+import { chiffresMod, ETAPE_MOD, etapeSansCompte, pourcentMod, type ProgresMod } from './mods';
 
 let prochain = 0;
 
@@ -13,7 +13,7 @@ export type DepartProgres = Pick<ProgresMod, 'etape' | 'total'> & { faits?: numb
 /** L'état montré pour un événement (ou pour le départ). `pourcent` vaut -1 pendant l'installeur de GOG (rien à compter :
  * barre « en cours » animée, défaut vu par Seb le 28/11 : une barre vide qui ne bouge pas). */
 export function etatProgres(p: Omit<ProgresMod, 'suivi'>, approx: boolean) {
-  const pourcent = p.etape === 'installation' && !(p.total > 0) ? -1 : pourcentMod({ suivi: 0, ...p });
+  const pourcent = etapeSansCompte(p.etape) && !(p.total > 0) ? -1 : pourcentMod({ suivi: 0, ...p });
   return { etape: ETAPE_MOD[p.etape] ?? '', chiffres: chiffresMod({ suivi: 0, ...p }, approx && p.etape === 'telechargement'), pourcent };
 }
 

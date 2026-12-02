@@ -44,7 +44,7 @@ vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ debitConnu: () => deb
 const rechargerListe = vi.fn(async () => {});
 vi.mock('$lib/ludotheque/ludotheque.svelte', () => ({ rechargerListe: () => rechargerListe(), rechargerPlateformes: async () => {} }));
 
-const { installerGog, arreterInstallationGog, avertissementSortie, avertissementSortieGog, enInstallationGog, installGog, accordGog } = await import('./installer-gog.svelte');
+const { installerGog, arreterInstallationGog, avertissementSortie, avertissementSortieGog, enInstallationGog, installGog, accordGog, sortiePermise, direAttendsLaFin } = await import('./installer-gog.svelte');
 const { installHikari } = await import('$lib/serveurs/minecraft.svelte');
 const { finALire, messageAccordGog, messageFinGog, placeNecessaire, refusAccordGog, resumeAccordGog } = await import('./installation-gog');
 
@@ -237,5 +237,46 @@ describe('« ⬇ Installer » un jeu GOG', () => {
     Object.assign(installGog, { cle: null, titre: '', phase: null });
     Object.assign(installHikari, { cle: null, nom: '', phase: null });
     expect(avertissementSortie()).toBeNull();
+  });
+});
+
+describe('SV7 : quitter (barre de titre, « ⏻ Quitter » de Taodbox par exit(0))', () => {
+  const taodbox = { titre: '⏻ Quitter Taodbox ?', libelle: 'Quitter', toujours: true };
+
+  it('après le retrait d’un rangement : jamais quitter, « ⏳ Attends la fin » — une seule à la fois', async () => {
+    fenetres.informer.mockReset();
+    fenetres.confirmer.mockReset();
+    let fermer: () => void = () => {};
+    fenetres.informer.mockImplementation(() => new Promise<void>((r) => (fermer = r)));
+    Object.assign(installHikari, { cle: 'minecraft-hikari', nom: 'Minecraft Hikari', phase: 'apres_retrait', operation: 'ranger' });
+    const a = sortiePermise(taodbox);
+    const b = sortiePermise({ titre: 'Fermer Frogtend ?', libelle: 'Fermer quand même', toujours: false });
+    void direAttendsLaFin('autre');
+    fermer();
+    expect(await a).toBe(false);
+    expect(await b).toBe(false);
+    expect(fenetres.informer).toHaveBeenCalledTimes(1);
+    expect(fenetres.informer).toHaveBeenCalledWith('⏳ Attends la fin', 'Minecraft Hikari est à moitié rangé : laisse-le finir.');
+    expect(fenetres.confirmer).not.toHaveBeenCalled();
+    Object.assign(installHikari, { cle: null, nom: '', phase: null, operation: null });
+    fenetres.informer.mockReset();
+  });
+
+  it('pendant la copie, ou une installation : la confirmation (« Fermer quand même ») ; rien en cours : Taodbox confirme quand même', async () => {
+    fenetres.confirmer.mockReset();
+    fenetres.confirmer.mockResolvedValue(true);
+    expect(await sortiePermise({ titre: 'Fermer Frogtend ?', libelle: 'Fermer quand même', toujours: false })).toBe(true);
+    expect(fenetres.confirmer).not.toHaveBeenCalled();
+    expect(await sortiePermise(taodbox)).toBe(true);
+    expect(fenetres.confirmer).toHaveBeenLastCalledWith('⏻ Quitter Taodbox ?', { message: undefined, libelleValider: 'Quitter', danger: false });
+    Object.assign(installHikari, { cle: 'minecraft-hikari', nom: 'Minecraft Hikari', phase: 'copie', operation: 'ranger' });
+    fenetres.confirmer.mockResolvedValue(false);
+    expect(await sortiePermise({ titre: 'Fermer Frogtend ?', libelle: 'Fermer quand même', toujours: false })).toBe(false);
+    expect((fenetres.confirmer.mock.calls.at(-1)![1] as { message: string }).message).toContain('est en train d’être copié');
+    // I-b : l'installeur de SV6 : la fermeture reste permise après la confirmation.
+    Object.assign(installHikari, { phase: 'installation', operation: 'installer' });
+    fenetres.confirmer.mockResolvedValue(true);
+    expect(await sortiePermise({ titre: 'Fermer Frogtend ?', libelle: 'Fermer quand même', toujours: false })).toBe(true);
+    Object.assign(installHikari, { cle: null, nom: '', phase: null, operation: null });
   });
 });

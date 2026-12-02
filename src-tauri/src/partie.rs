@@ -698,6 +698,11 @@ impl InstallationEnCours {
     pub(crate) fn occupee(donnees: &Path, id: i64) -> bool {
         INSTALLATIONS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(d, i)| d == donnees && *i == id)
     }
+
+    /// SV7 : les installations tenues pour ces données (en mémoire seulement : aucun accès au disque).
+    pub(crate) fn tenues(donnees: &Path) -> Vec<i64> {
+        INSTALLATIONS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(d, _)| d == donnees).map(|(_, i)| *i).collect()
+    }
 }
 
 impl Drop for InstallationEnCours {

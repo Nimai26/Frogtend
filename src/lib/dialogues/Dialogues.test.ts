@@ -541,3 +541,32 @@ describe('Rejoindre un serveur (SV4)', () => {
     expect(await r2).toBe(true);
   });
 });
+
+describe('SV7 : un choix « prudent » focalisé d’office, sans « Annuler » en double', () => {
+  it('le focus va sur l’option marquée « premier » (la manette suit le focus) ; « sansAnnuler » retire « Annuler »', async () => {
+    render(Dialogues);
+    const r = choisir(
+      '📦 Ranger ?',
+      [
+        { valeur: 'ranger', libelle: '📦 Ranger dans Frogtend' },
+        { valeur: 'laisser', libelle: 'Le laisser où il est', premier: true },
+      ],
+      'message',
+      { sansAnnuler: true },
+    );
+    await tick();
+    expect(document.activeElement?.textContent?.trim()).toBe('Le laisser où il est');
+    expect(screen.queryByRole('button', { name: 'Annuler' })).toBeNull();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await r).toBeNull();
+  });
+
+  it('sans ces options, rien ne change : « Annuler » est là', async () => {
+    render(Dialogues);
+    const r = choisir('Choix', [{ valeur: 1, libelle: 'Un' }]);
+    await tick();
+    expect(screen.queryByRole('button', { name: 'Annuler' })).not.toBeNull();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await r).toBeNull();
+  });
+});

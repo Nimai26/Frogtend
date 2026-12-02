@@ -98,7 +98,60 @@ export interface PreparationHikari {
 
 /** SV6 : ce qu'une installation a donné. */
 export interface BilanHikari {
-  issue: 'installe' | 'en_attente' | 'nouvel_installeur' | 'simule';
+  /** SV7 (mineur de SV6) : `accord_a_redemander` — le même installeur, mais le dossier des jeux a changé depuis le oui. */
+  issue: 'installe' | 'en_attente' | 'nouvel_installeur' | 'accord_a_redemander' | 'simule';
+}
+
+/** SV7 : un rangement noté par le cœur (`serveurs_rangement::VueRangement`). `en_cours` : ce Frogtend y travaille ;
+ * `interrompu` : « ▶ Finir le rangement » / « ↩ Remettre comme avant » ; `fini` : la copie de sécurité est gardée. */
+export interface VueRangement {
+  etat: 'en_cours' | 'interrompu' | 'fini';
+  /** L'ancienne installation est déjà retirée : jamais « Fermer quand même ». */
+  apres_retrait: boolean;
+  abri_octets: number;
+  /** Une partie a réussi depuis : « 🗑 Effacer la copie de sécurité » est proposé. */
+  abri_effacable: boolean;
+  /** Le jeu a changé de dossier (pas un retour arrière) : la première partie demandera d'autoriser Java. */
+  deplace?: boolean;
+  /** Les fichiers qui ne sont QUE dans la copie (une autre instance de Prism…) : dit avant d'effacer. */
+  hors_garde?: number;
+}
+
+/** SV7 : l'état de l'installation pour la carte (`serveurs_installation::EtatInstallationHikari`). */
+export interface EtatInstallationHikari {
+  en_cours: boolean;
+  nouvelle_version: boolean;
+  /** L'installation est rangée HORS de Frogtend et la recette sait la ranger (toujours faux tant que c'est caché). */
+  hors_frogtend?: boolean;
+  rangement?: VueRangement | null;
+}
+
+/** SV7 : la fenêtre « 📦 Ranger … dans Frogtend ? » (`serveurs_rangement::PreparationRangement`). */
+export interface PreparationRangement {
+  nom: string;
+  /** Le nouveau dossier (montré, jamais journalisé), renvoyé avec le « oui ». */
+  dossier: string;
+  /** L'ancien dossier (jamais montré), renvoyé avec le « oui » : l'accord vaut pour lui. */
+  ancien: string;
+  sha256: string;
+  besoin: number;
+  /** « D: ». */
+  lecteur: string;
+  libre: number | null;
+  /** Ce qui reste à télécharger de l'installeur. */
+  installeur: number;
+  /** La durée estimée par le cœur, en minutes. */
+  minutes: number;
+  refus: string | null;
+}
+
+/** SV7 : ce qu'un geste de rangement a donné (`serveurs_rangement::BilanRangement`). */
+export interface BilanRangement {
+  issue: 'range' | 'interrompu' | 'accord_a_redemander' | 'nouvel_installeur' | 'remis' | 'remis_rate' | 'simule';
+  /** Le dossier de la copie de sécurité (`remis_rate` : à montrer, « Ne supprime pas ce dossier »). */
+  abri: string | null;
+  /** Pourquoi c'est interrompu (sans chemin). */
+  raison: string | null;
 }
 
 /** Une lecture (`serveurs::Lecture`). */
@@ -457,7 +510,18 @@ export type GesteJeu =
   | 'reprendre'
   | 'prism_seul'
   /** SV6 : Minecraft Hikari s'installe (bouton inactif ; un appui explique). */
-  | 'installation_en_cours';
+  | 'installation_en_cours'
+  /** SV7 : « 📦 Ranger dans Frogtend » (secondaire, jamais au canapé). */
+  | 'ranger'
+  /** SV7 : le rangement en cours (bouton inactif ; un appui explique). */
+  | 'rangement_en_cours'
+  /** SV7 : rangement interrompu (au bureau seulement). */
+  | 'finir_rangement'
+  | 'remettre'
+  /** SV7 : après une partie réussie, sur un « oui ». */
+  | 'effacer_abri'
+  /** SV7 : l'état de l'installation n'a pas pu être relu (jamais « ⏳ Installation… » pour toujours). */
+  | 'relire_etat';
 
 export interface BoutonJeu {
   geste: GesteJeu;
@@ -691,8 +755,16 @@ export function messageInstalle(nom: string, allume: boolean): string {
 
 /** SV6 : les autres issues d'une installation (sans erreur). */
 export const MESSAGE_INSTALLATION_LONGUE = '⏳ L’installation prend plus de temps que prévu : Frogtend vérifiera plus tard.';
-export function messageNouvelInstalleur(nom: string): string {
-  return `Firehouse propose un nouvel installeur de ${nom} : appuie de nouveau sur « ⬇ Installer ».`;
+/** Le VRAI libellé du bouton cité dans un message (« ⬇ Installer Minecraft Hikari », « 📦 Ranger dans Frogtend »). */
+function libelleBouton(geste: 'installer' | 'ranger', nom: string): string {
+  return geste === 'installer' ? `⬇ Installer ${nom}` : '📦 Ranger dans Frogtend';
+}
+export function messageNouvelInstalleur(nom: string, geste: 'installer' | 'ranger' = 'installer'): string {
+  return `Firehouse propose un nouvel installeur de ${nom} : appuie de nouveau sur « ${libelleBouton(geste, nom)} ».`;
+}
+/** SV7 (mineur de SV6) : le même installeur, mais le dossier des jeux a changé depuis le « oui ». */
+export function messageAccordARedemander(geste: 'installer' | 'ranger', nom: string): string {
+  return `Le dossier des jeux a changé depuis ton accord : appuie de nouveau sur « ${libelleBouton(geste, nom)} » pour voir le nouveau.`;
 }
 export function messageInstallationSimulee(nom: string): string {
   return `Mode simulé : l’installation de ${nom} a été jouée, rien n’a été téléchargé ni installé.`;
@@ -741,6 +813,20 @@ export function blocMinecraft(o: {
   installation?: boolean;
   /** SV6 : un installeur plus récent que celui de l'installation notée (une ligne, sans bouton). */
   nouvelleVersion?: boolean;
+  /** SV7 : l'installation est rangée hors de Frogtend (le cœur le dit ; faux tant que c'est caché). */
+  horsFrogtend?: boolean;
+  /** SV7 : la personne a choisi « ne plus me le proposer » (réglage de ce PC). */
+  nePlusProposer?: boolean;
+  /** SV7 : un rangement noté par le cœur. */
+  rangement?: VueRangement | null;
+  /** SV7 : un rangement lancé depuis cette interface est en cours (état de module). */
+  rangementEnCours?: boolean;
+  /** SV7 : au canapé, jamais de bouton de rangement (une ligne d'information seulement). */
+  canape?: boolean;
+  /** SV7 : l'état de l'installation n'a pas pu être relu (« ↻ Relire » plutôt qu'un « ⏳ » pour toujours). */
+  lectureRatee?: boolean;
+  /** SV7 (I-a) : l'interrupteur du rangement ; fermé, une note d'avant le retrait n'offre que « ↩ Remettre ». */
+  rangementOuvert?: boolean;
 }): { ligne: string; boutons: BoutonJeu[] } | null {
   const { s, etat, vuLe } = o;
   if (vuLe !== null || !s.programme || etat === null) return null;
@@ -749,8 +835,50 @@ export function blocMinecraft(o: {
   const jouable = allume || s.statut === 'demarre';
   const principal = allume && !o.primaireAilleurs;
   const bouton = (geste: GesteJeu, libelle: string, primaire = false, inactif = false): BoutonJeu => ({ geste, libelle, primaire, inactif });
+  // SV7 : pendant un rangement, rien d'autre (« ▶ Jouer » fermé) : un bouton inactif qui explique.
+  if (o.rangementEnCours || o.rangement?.etat === 'en_cours') return { ligne: '', boutons: [bouton('rangement_en_cours', libelleRangementEnCours(nom), false, true)] };
+  // SV7 : interrompu APRÈS le retrait — au bureau, finir ou remettre ; au canapé, la ligne seule (et pas de « ▶ Jouer »).
+  if (o.rangement?.etat === 'interrompu' && o.rangement.apres_retrait) {
+    if (o.canape) return { ligne: ligneRangementInterrompuCanape(nom), boutons: [] };
+    return { ligne: ligneRangementInterrompu(nom), boutons: [bouton('finir_rangement', '▶ Finir le rangement', !o.primaireAilleurs), bouton('remettre', '↩ Remettre comme avant')] };
+  }
+  // SV7 (interface 3) : interrompu AVANT le retrait — rien n'a bougé : « ▶ Jouer » reste, finir ou remettre en secondaire.
+  if (o.rangement?.etat === 'interrompu') {
+    const base = blocMinecraftSv6(o, etat, nom, jouable, principal, bouton) ?? { ligne: '', boutons: [] };
+    if (o.canape) return { ligne: [ligneRangementInterrompuCanape(nom), base.ligne].filter(Boolean).join('\n'), boutons: base.boutons };
+    const remettre = bouton('remettre', '↩ Remettre comme avant');
+    const suite = o.partie ? [] : o.rangementOuvert === false ? [remettre] : [bouton('finir_rangement', '▶ Finir le rangement'), remettre];
+    return { ligne: [ligneRangementInterrompu(nom), base.ligne].filter(Boolean).join('\n'), boutons: [...base.boutons, ...suite] };
+  }
+  // SV7 : l'état n'a pas pu être relu après une interruption : jamais un « ⏳ Installation… » affiché pour toujours.
+  if (etat === 'installation' && o.lectureRatee && !o.installation) return { ligne: `⚠ Frogtend n’a pas pu relire l’état de ${nom}.`, boutons: [bouton('relire_etat', '↻ Relire')] };
   // SV6 : pendant une installation, rien d'autre (même serveur éteint) : un bouton inactif qui explique.
   if (o.installation || etat === 'installation') return { ligne: '', boutons: [bouton('installation_en_cours', libelleInstallationEnCours(nom), false, true)] };
+  // SV7 : installée hors de Frogtend (et pas « ne plus proposer ») — la ligne, et au bureau « 📦 Ranger dans Frogtend »
+  // en bouton SECONDAIRE (« ▶ Jouer » reste le principal) ; serveur allumé ou non ; jamais pendant une partie.
+  const hors = !!o.horsFrogtend && !o.nePlusProposer && (etat === 'pret' || etat === 'deja_ouvert' || etat === 'prism_seul');
+  const ranger = hors && !o.canape && !o.partie && etat === 'pret' ? [bouton('ranger', '📦 Ranger dans Frogtend')] : [];
+  // Jamais la ligne « Tu peux jouer comme ça, ou le ranger » sans son bouton (pendant une partie, jeu ouvert…).
+  const ligneHors = hors ? (o.canape ? ligneHorsFrogtendCanape(nom) : ranger.length ? ligneHorsFrogtend(nom) : '') : '';
+  // SV7 : après une partie réussie, effacer la copie de sécurité (au bureau, sur un « oui »).
+  const effacer = o.rangement?.etat === 'fini' && o.rangement.abri_effacable && !o.canape && !o.partie ? [bouton('effacer_abri', libelleEffacerAbri(o.rangement.abri_octets))] : [];
+  if ((hors || effacer.length) && !jouable && (etat === 'pret' || etat === 'deja_ouvert' || etat === 'prism_seul')) {
+    return { ligne: ligneHors, boutons: [...ranger, ...effacer] };
+  }
+  const avecSv7 = (r: { ligne: string; boutons: BoutonJeu[] } | null) =>
+    r && (hors || effacer.length) ? { ligne: [ligneHors, r.ligne].filter(Boolean).join('\n'), boutons: [...r.boutons, ...ranger, ...effacer] } : r;
+  return avecSv7(blocMinecraftSv6(o, etat, nom, jouable, principal, bouton));
+}
+
+/** Le bloc de SV5/SV6 (sans le rangement de SV7). */
+function blocMinecraftSv6(
+  o: { partie: PartieVue; nouvelleVersion?: boolean },
+  etat: EtatMinecraft,
+  nom: string,
+  jouable: boolean,
+  principal: boolean,
+  bouton: (geste: GesteJeu, libelle: string, primaire?: boolean, inactif?: boolean) => BoutonJeu,
+): { ligne: string; boutons: BoutonJeu[] } | null {
   switch (etat) {
     case 'absent':
       // SV6 : l'absence est PROUVÉE par le cœur : « ⬇ Installer », aussi serveur éteint (principal seulement allumé) ;
@@ -803,3 +931,123 @@ export const LIBELLE_UN_INSTANT = '⏳ Un instant…';
 
 /** La relecture de l'état du jeu pendant que Steam l'installe (tant que la carte est visible). */
 export const RELECTURE_ETAT_JEU_MS = 5_000;
+
+// --- SV7 : ranger une installation Minecraft Hikari existante dans Frogtend (codé mais CACHÉ côté cœur) ---
+
+/** SV7 : la ligne d'une installation rangée hors de Frogtend (au bureau, avec « 📦 Ranger dans Frogtend »). */
+export function ligneHorsFrogtend(nom: string): string {
+  return `${nom} est rangé hors de Frogtend. Tu peux jouer comme ça, ou le ranger avec tes autres jeux.`;
+}
+
+/** SV7 : la même, au canapé (jamais de bouton : le pare-feu se règle à la souris). */
+export function ligneHorsFrogtendCanape(nom: string): string {
+  return `${nom} est rangé hors de Frogtend : pour le ranger, ouvre Frogtend sur l’ordinateur.`;
+}
+
+/** SV7 : un rangement interrompu (Frogtend fermé, échec après le retrait de l'ancien dossier). */
+export function ligneRangementInterrompu(nom: string): string {
+  return `⚠ Le rangement de ${nom} a été interrompu. Tes affaires sont en sécurité.`;
+}
+
+/** SV7 : la même, au canapé (finir ou remettre se fait à l'ordinateur). */
+export function ligneRangementInterrompuCanape(nom: string): string {
+  return `⚠ Le rangement de ${nom} a été interrompu. Tes affaires sont en sécurité : pour le finir, ouvre Frogtend sur l’ordinateur.`;
+}
+
+/** SV7 : le titre de la fenêtre qui refuse la fermeture (après le retrait de l'ancien dossier). */
+export const TITRE_ATTENDS_LA_FIN = '⏳ Attends la fin';
+
+/** SV7 : le bouton inactif pendant le rangement, et le toast d'un appui. */
+export function libelleRangementEnCours(nom: string): string {
+  return `⏳ Rangement de ${nom}…`;
+}
+export function messageRangementEnCours(nom: string): string {
+  return `⏳ ${nom} est en train d’être rangé : attends la fin.`;
+}
+
+/** SV7 : le bouton qui efface la copie de sécurité (après une partie réussie). */
+export function libelleEffacerAbri(octets: number): string {
+  return `🗑 Effacer la copie de sécurité (${tailleLisible(octets)})`;
+}
+
+/** SV7 : le choix de la fenêtre « 📦 Ranger … dans Frogtend ? ». */
+export type ChoixRangement = 'ranger' | 'laisser' | 'ne_plus';
+
+/** SV7 : la fenêtre `choisir` du rangement — ce qui va se passer, la place, l'installeur, le pare-feu — et ses trois
+ * choix. Le nouveau dossier PEUT être montré (jamais au journal) ; l'ancien, jamais. */
+export function fenetreRangement(p: Pick<PreparationRangement, 'nom' | 'dossier' | 'besoin' | 'lecteur' | 'installeur' | 'minutes'>): {
+  titre: string;
+  message: string;
+  options: { valeur: ChoixRangement; libelle: string; premier?: boolean }[];
+} {
+  const lignes = [
+    `Frogtend va déplacer ${p.nom} dans ${p.dossier}.`,
+    'Tu gardes ta connexion Microsoft, tes mondes, tes cartes, tes captures et tes réglages ; le reste de l’ancien dossier reste dans la copie de sécurité.',
+    `Il faut ${tailleLisible(p.besoin)} libres sur ${p.lecteur} : une copie de sécurité est faite d’abord ; après ta prochaine partie, Frogtend te proposera de l’effacer.`,
+  ];
+  if (p.installeur > 0) lignes.push(`Frogtend téléchargera aussi l’installeur depuis Firehouse : ${tailleLisible(p.installeur)}.`);
+  const minutes = Math.max(1, Math.round(p.minutes || 1));
+  lignes.push(
+    `Ça prend environ ${minutes} minute${minutes > 1 ? 's' : ''} : ne ferme pas Frogtend et ne joue pas pendant ce temps.`,
+    'Les raccourcis du Bureau et du menu Démarrer continueront de marcher.',
+    '⚠ La première fois que tu joueras ensuite, Windows demandera d’autoriser Java : choisis « Autoriser ». Il peut demander le mot de passe d’un adulte (administrateur). Si personne ne l’a, laisse Minecraft où il est.',
+  );
+  return {
+    titre: `📦 Ranger ${p.nom} dans Frogtend ?`,
+    message: lignes.join('\n'),
+    options: [
+      { valeur: 'ranger', libelle: '📦 Ranger dans Frogtend' },
+      { valeur: 'laisser', libelle: 'Le laisser où il est', premier: true },
+      { valeur: 'ne_plus', libelle: 'Le laisser où il est (ne plus me le proposer)' },
+    ],
+  };
+}
+
+/** SV7 : la fin d'un rangement réussi (le rappel de Java viendra au premier « ▶ Jouer »). */
+export function messageRange(nom: string): string {
+  return `✅ ${nom} est rangé dans Frogtend.`;
+}
+
+/** SV7 : le rappel au premier « ▶ Jouer » après un rangement (une ligne de la fenêtre « 🎮 Rejoindre ») — déduit de la
+ * note du cœur (rangé, pas encore de partie réussie), donc gardé après une relance de Frogtend. */
+export const RAPPEL_JAVA = '⚠ Windows va demander d’autoriser Java : choisis « Autoriser » (il peut demander le mot de passe d’un adulte).';
+/** SV7 : le même rappel au canapé (l'autorisation se donne à la souris). */
+export const RAPPEL_JAVA_CANAPE = 'Fais ta première partie depuis l’ordinateur : Windows y demandera d’autoriser Java.';
+
+/** SV7 : « ↩ Remettre comme avant » réussi, après un clic volontaire. */
+export function messageRemis(nom: string): string {
+  return `${nom} est revenu à sa place : tu peux jouer comme avant. Rien n’a été perdu.`;
+}
+
+/** SV7 : le retour arrière impossible — la copie reste, et son dossier est dit (sans dossier connu : une variante). */
+export function messageRemisRate(nom: string, dossier: string | null): string {
+  const ou = dossier?.trim() ? `dans ${dossier.trim()}. Ne supprime pas ce dossier.` : 'dans la copie de sécurité de Frogtend.';
+  return `⚠ ${nom} n’a pas pu être rangé. Tes mondes, tes cartes et ta connexion sont gardés ${ou} Demande de l’aide à la personne qui s’occupe de Frogtend.`;
+}
+
+/** SV7 : un rangement interrompu (après le retrait), dit dans une fenêtre. */
+export function messageInterrompu(nom: string, raison: string | null): string {
+  return [raison?.trim(), ligneRangementInterrompu(nom), 'Tu peux « ▶ Finir le rangement » ou « ↩ Remettre comme avant » depuis sa carte.'].filter(Boolean).join('\n');
+}
+
+export function messageRangementSimule(nom: string): string {
+  return `Mode simulé : le rangement de ${nom} a été joué, rien n’a été copié, retiré ni installé.`;
+}
+
+/** SV7 : à la fermeture pendant la copie (rien n'a encore bougé : on peut fermer). */
+export function avertissementSortieRangement(nom: string): string {
+  return `« ${nom} » est en train d’être copié : si tu fermes, ton jeu ne bouge pas ; au prochain démarrage, Frogtend te proposera de finir ou de tout remettre comme avant.`;
+}
+
+/** SV7 : à la fermeture APRÈS le retrait de l'ancien dossier : jamais « Fermer quand même », une simple information. */
+export function blocageSortieRangement(nom: string): string {
+  return `${nom} est à moitié rangé : laisse-le finir.`;
+}
+
+/** SV7 : la confirmation avant d'effacer la copie de sécurité (après une partie réussie). Jamais « n'est plus utile » :
+ * des fichiers peuvent n'être QUE dans la copie (`horsGarde`) — alors on le dit, et on propose de l'ouvrir. */
+export function confirmationEffacerAbri(nom: string, octets: number, horsGarde = 0): { titre: string; message: string; libelleValider: string } {
+  const lignes = [`Ta partie de ${nom} a bien marché depuis le rangement : tu peux effacer sa copie de sécurité (${tailleLisible(octets)}).`];
+  if (horsGarde > 0) lignes.push(`${horsGarde} fichier${horsGarde > 1 ? 's ne sont' : ' n’est'} que dans la copie (par exemple une autre instance de Prism).`);
+  return { titre: '🗑 Effacer la copie de sécurité ?', message: lignes.join('\n'), libelleValider: '🗑 Effacer' };
+}

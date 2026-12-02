@@ -50,6 +50,21 @@ import {
   PRISM_SEUL,
   type EtatMinecraft,
   type ProgrammeServeur,
+  avertissementSortieRangement,
+  blocageSortieRangement,
+  fenetreRangement,
+  messageAccordARedemander,
+  messageInterrompu,
+  messageRange,
+  messageRangementEnCours,
+  messageRemis,
+  messageRemisRate,
+  type VueRangement,
+  TITRE_ATTENDS_LA_FIN,
+  messageNouvelInstalleur,
+  confirmationEffacerAbri,
+  ligneRangementInterrompuCanape,
+  RAPPEL_JAVA_CANAPE,
 } from './serveurs';
 
 describe('SV6 : installer Minecraft Hikari (textes purs)', () => {
@@ -602,5 +617,145 @@ describe('SV4 : le bloc « Pour jouer » et la fenêtre « Comment rejoindre »'
       libelleValider: '⬇ Installer',
     });
     expect(confirmationInstallation('Palworld', true, 'CANAPE').message).toBe('Steam va t’indiquer la taille et te demander de confirmer.\nCANAPE');
+  });
+});
+
+describe('SV7 : ranger Minecraft Hikari dans Frogtend (textes purs)', () => {
+  const PROGRAMME: ProgrammeServeur = { programme: 'prismlauncher.exe', arguments: [], appid_existant: '{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}', version_installeur: 'x' };
+  type O = { statut?: string; hors?: boolean; nePlus?: boolean; rangement?: VueRangement | null; enCours?: boolean; canape?: boolean; partie?: PartieVue; nouvelleVersion?: boolean };
+  const bloc = (etat: EtatMinecraft, o: O = {}) =>
+    blocMinecraft({
+      s: { statut: o.statut ?? 'en_ligne', programme: PROGRAMME, jeu_nom: 'Minecraft' },
+      etat,
+      vuLe: null,
+      partie: o.partie ?? null,
+      primaireAilleurs: false,
+      nouvelleVersion: o.nouvelleVersion,
+      horsFrogtend: o.hors,
+      nePlusProposer: o.nePlus,
+      rangement: o.rangement,
+      rangementEnCours: o.enCours,
+      canape: o.canape,
+    });
+  const LIGNE = 'Minecraft Hikari est rangé hors de Frogtend. Tu peux jouer comme ça, ou le ranger avec tes autres jeux.';
+  const RANGER = { geste: 'ranger', libelle: '📦 Ranger dans Frogtend', primaire: false, inactif: false };
+  const JOUER = { geste: 'jouer', libelle: '▶ Jouer', primaire: true, inactif: false };
+  const vueR = (etat: VueRangement['etat'], x: Partial<VueRangement> = {}): VueRangement => ({ etat, apres_retrait: true, abri_octets: 1288490188, abri_effacable: false, ...x });
+
+  it('hors de Frogtend : au bureau la ligne, « ▶ Jouer » principal et « 📦 Ranger » secondaire ; serveur éteint, le bouton seul', () => {
+    expect(bloc('pret', { hors: true })).toEqual({ ligne: LIGNE, boutons: [JOUER, RANGER] });
+    expect(bloc('pret', { hors: true, statut: 'arrete' })).toEqual({ ligne: LIGNE, boutons: [RANGER] });
+    expect(bloc('pret', { hors: true, nouvelleVersion: true })?.ligne).toBe(`${LIGNE}\nUne nouvelle version de Minecraft Hikari existe ; Frogtend saura bientôt la poser. Tu peux jouer avec la tienne.`);
+    // Le jeu ouvert, ou une partie : la ligne, jamais le bouton.
+    expect(bloc('deja_ouvert', { hors: true })?.boutons.map((b) => b.geste)).toEqual(['reprendre']);
+    expect(bloc('pret', { hors: true, partie: 'autre' })?.boutons.map((b) => b.geste)).toEqual(['autre_partie']);
+    // Caché (le cœur ne dit pas hors_frogtend) ou « ne plus me le proposer » : rien de plus que SV5.
+    expect(bloc('pret')).toEqual({ ligne: '', boutons: [JOUER] });
+    expect(bloc('pret', { hors: true, nePlus: true })).toEqual({ ligne: '', boutons: [JOUER] });
+    expect(bloc('pret', { hors: true, nePlus: true, statut: 'arrete' })).toBeNull();
+  });
+
+  it('interrompu AVANT le retrait : « ▶ Jouer » reste principal, finir et remettre en secondaire ; au canapé la ligne et Jouer', () => {
+    const v = vueR('interrompu', { apres_retrait: false });
+    expect(bloc('pret', { rangement: v })).toEqual({
+      ligne: '⚠ Le rangement de Minecraft Hikari a été interrompu. Tes affaires sont en sécurité.',
+      boutons: [
+        JOUER,
+        { geste: 'finir_rangement', libelle: '▶ Finir le rangement', primaire: false, inactif: false },
+        { geste: 'remettre', libelle: '↩ Remettre comme avant', primaire: false, inactif: false },
+      ],
+    });
+    expect(bloc('pret', { rangement: v, canape: true })).toEqual({ ligne: ligneRangementInterrompuCanape('Minecraft Hikari'), boutons: [JOUER] });
+    // I-a : interrupteur fermé, jamais « ▶ Finir » avant le retrait — seulement « ↩ Remettre », « ▶ Jouer » ouvert.
+    expect(
+      blocMinecraft({ s: { statut: 'en_ligne', programme: PROGRAMME, jeu_nom: 'Minecraft' }, etat: 'pret', vuLe: null, partie: null, primaireAilleurs: false, rangement: v, rangementOuvert: false })?.boutons.map((b) => b.geste),
+    ).toEqual(['jouer', 'remettre']);
+    expect(bloc('installation', { rangement: vueR('interrompu'), canape: true })).toEqual({ ligne: ligneRangementInterrompuCanape('Minecraft Hikari'), boutons: [] });
+  });
+
+  it('l’état « installation » qui ne se relit pas : « ↻ Relire », jamais « ⏳ » pour toujours', () => {
+    expect(blocMinecraft({ s: { statut: 'en_ligne', programme: PROGRAMME, jeu_nom: 'Minecraft' }, etat: 'installation', vuLe: null, partie: null, primaireAilleurs: false, lectureRatee: true })).toEqual({
+      ligne: '⚠ Frogtend n’a pas pu relire l’état de Minecraft Hikari.',
+      boutons: [{ geste: 'relire_etat', libelle: '↻ Relire', primaire: false, inactif: false }],
+    });
+  });
+
+  it('pendant une partie : jamais la ligne « Tu peux jouer comme ça, ou le ranger » sans son bouton', () => {
+    expect(bloc('pret', { hors: true, partie: 'autre' })?.ligne).toBe('');
+    expect(bloc('deja_ouvert', { hors: true })?.ligne).toBe('');
+  });
+
+  it('au canapé : la ligne seule, jamais de bouton de rangement', () => {
+    expect(bloc('pret', { hors: true, canape: true })).toEqual({ ligne: 'Minecraft Hikari est rangé hors de Frogtend : pour le ranger, ouvre Frogtend sur l’ordinateur.', boutons: [JOUER] });
+    expect(bloc('pret', { hors: true, canape: true, statut: 'arrete' })?.boutons).toEqual([]);
+  });
+
+  it('pendant le rangement : un bouton inactif, rien d’autre ; interrompu : finir ou remettre au bureau, la ligne seule au canapé', () => {
+    const enCours = { ligne: '', boutons: [{ geste: 'rangement_en_cours', libelle: '⏳ Rangement de Minecraft Hikari…', primaire: false, inactif: true }] };
+    expect(bloc('pret', { enCours: true })).toEqual(enCours);
+    expect(bloc('installation', { rangement: vueR('en_cours') })).toEqual(enCours);
+    const ligne = '⚠ Le rangement de Minecraft Hikari a été interrompu. Tes affaires sont en sécurité.';
+    expect(bloc('installation', { rangement: vueR('interrompu') })).toEqual({
+      ligne,
+      boutons: [
+        { geste: 'finir_rangement', libelle: '▶ Finir le rangement', primaire: true, inactif: false },
+        { geste: 'remettre', libelle: '↩ Remettre comme avant', primaire: false, inactif: false },
+      ],
+    });
+    expect(bloc('installation', { rangement: vueR('interrompu'), canape: true })).toEqual({ ligne: ligneRangementInterrompuCanape('Minecraft Hikari'), boutons: [] });
+  });
+
+  it('fini : la copie gardée ; « 🗑 Effacer la copie de sécurité » seulement après une partie réussie, au bureau', () => {
+    expect(bloc('pret', { rangement: vueR('fini') })).toEqual({ ligne: '', boutons: [JOUER] });
+    const effacer = { geste: 'effacer_abri', libelle: '🗑 Effacer la copie de sécurité (1,2 Go)', primaire: false, inactif: false };
+    expect(bloc('pret', { rangement: vueR('fini', { abri_effacable: true }) })).toEqual({ ligne: '', boutons: [JOUER, effacer] });
+    expect(bloc('pret', { rangement: vueR('fini', { abri_effacable: true }), statut: 'arrete' })).toEqual({ ligne: '', boutons: [effacer] });
+    expect(bloc('pret', { rangement: vueR('fini', { abri_effacable: true }), canape: true })?.boutons).toEqual([JOUER]);
+    expect(bloc('pret', { rangement: vueR('fini', { abri_effacable: true }), partie: 'ce_jeu' })?.boutons.map((b) => b.geste)).toEqual(['en_cours']);
+  });
+
+  it('les textes exacts : la fenêtre, les issues, la fermeture', () => {
+    const f = fenetreRangement({ nom: 'Minecraft Hikari', dossier: 'E:\\Jeux\\serveurs\\minecraft-hikari', besoin: 5.8 * 1024 ** 3, lecteur: 'E:', installeur: 0, minutes: 7 });
+    expect(f.titre).toBe('📦 Ranger Minecraft Hikari dans Frogtend ?');
+    expect(f.message.split('\n')).toEqual([
+      'Frogtend va déplacer Minecraft Hikari dans E:\\Jeux\\serveurs\\minecraft-hikari.',
+      'Tu gardes ta connexion Microsoft, tes mondes, tes cartes, tes captures et tes réglages ; le reste de l’ancien dossier reste dans la copie de sécurité.',
+      'Il faut 5,8 Go libres sur E: : une copie de sécurité est faite d’abord ; après ta prochaine partie, Frogtend te proposera de l’effacer.',
+      'Ça prend environ 7 minutes : ne ferme pas Frogtend et ne joue pas pendant ce temps.',
+      'Les raccourcis du Bureau et du menu Démarrer continueront de marcher.',
+      '⚠ La première fois que tu joueras ensuite, Windows demandera d’autoriser Java : choisis « Autoriser ». Il peut demander le mot de passe d’un adulte (administrateur). Si personne ne l’a, laisse Minecraft où il est.',
+    ]);
+    expect(f.options.map((o) => o.libelle)).toEqual(['📦 Ranger dans Frogtend', 'Le laisser où il est', 'Le laisser où il est (ne plus me le proposer)']);
+    expect(f.options.filter((o) => o.premier).map((o) => o.valeur)).toEqual(['laisser']); // le focus d’office sur le choix prudent
+    expect(fenetreRangement({ nom: 'M', dossier: 'D:\\J', besoin: 1, lecteur: 'D:', installeur: 0, minutes: 1 }).message).toContain('Ça prend environ 1 minute : ne ferme pas');
+    expect(messageRange('Minecraft Hikari')).toBe('✅ Minecraft Hikari est rangé dans Frogtend.');
+    expect(messageRemis('Minecraft Hikari')).toBe('Minecraft Hikari est revenu à sa place : tu peux jouer comme avant. Rien n’a été perdu.');
+    expect(messageRemisRate('Minecraft Hikari', 'D:\\A')).toBe('⚠ Minecraft Hikari n’a pas pu être rangé. Tes mondes, tes cartes et ta connexion sont gardés dans D:\\A. Ne supprime pas ce dossier. Demande de l’aide à la personne qui s’occupe de Frogtend.');
+    expect(messageRemisRate('Minecraft Hikari', null)).toBe('⚠ Minecraft Hikari n’a pas pu être rangé. Tes mondes, tes cartes et ta connexion sont gardés dans la copie de sécurité de Frogtend. Demande de l’aide à la personne qui s’occupe de Frogtend.');
+    expect(messageRemisRate('Minecraft Hikari', ' ')).not.toContain('gardés dans .');
+    expect(messageRangementEnCours('Minecraft Hikari')).toBe('⏳ Minecraft Hikari est en train d’être rangé : attends la fin.');
+    expect(avertissementSortieRangement('Minecraft Hikari')).toBe('« Minecraft Hikari » est en train d’être copié : si tu fermes, ton jeu ne bouge pas ; au prochain démarrage, Frogtend te proposera de finir ou de tout remettre comme avant.');
+    expect(blocageSortieRangement('Minecraft Hikari')).toBe('Minecraft Hikari est à moitié rangé : laisse-le finir.');
+    expect(TITRE_ATTENDS_LA_FIN).toBe('⏳ Attends la fin');
+    expect(messageAccordARedemander('installer', 'Minecraft Hikari')).toBe('Le dossier des jeux a changé depuis ton accord : appuie de nouveau sur « ⬇ Installer Minecraft Hikari » pour voir le nouveau.');
+    expect(messageAccordARedemander('ranger', 'Minecraft Hikari')).toBe('Le dossier des jeux a changé depuis ton accord : appuie de nouveau sur « 📦 Ranger dans Frogtend » pour voir le nouveau.');
+    expect(messageNouvelInstalleur('Minecraft Hikari')).toBe('Firehouse propose un nouvel installeur de Minecraft Hikari : appuie de nouveau sur « ⬇ Installer Minecraft Hikari ».');
+    // Effacer : jamais « n'est plus utile » ; ce qui n'est QUE dans la copie est dit.
+    const e0 = confirmationEffacerAbri('Minecraft Hikari', 1288490188);
+    expect(e0.message).toBe('Ta partie de Minecraft Hikari a bien marché depuis le rangement : tu peux effacer sa copie de sécurité (1,2 Go).');
+    const e2 = confirmationEffacerAbri('Minecraft Hikari', 1288490188, 2);
+    expect(e2.message.split('\n')[1]).toBe('2 fichiers ne sont que dans la copie (par exemple une autre instance de Prism).');
+    expect(`${e0.message}${e2.message}`).not.toContain('plus utile');
+    expect(ligneRangementInterrompuCanape('Minecraft Hikari')).toBe('⚠ Le rangement de Minecraft Hikari a été interrompu. Tes affaires sont en sécurité : pour le finir, ouvre Frogtend sur l’ordinateur.');
+    expect(RAPPEL_JAVA_CANAPE).toBe('Fais ta première partie depuis l’ordinateur : Windows y demandera d’autoriser Java.');
+    expect(messageInterrompu('Minecraft Hikari', null).split('\n')[0]).toBe('⚠ Le rangement de Minecraft Hikari a été interrompu. Tes affaires sont en sécurité.');
+  });
+
+  it('la progression : les étapes du rangement, dites en mots (jamais « 0 o » quand rien ne se compte)', () => {
+    expect(etatProgres({ etape: 'copie', faits: 0, total: 1024, debit: 0 }, false).etape).toBe('Copie de sécurité');
+    expect(etatProgres({ etape: 'verification_copie', faits: 512, total: 1024, debit: 0 }, false)).toMatchObject({ etape: 'Vérification de la copie', pourcent: 50 });
+    expect(etatProgres({ etape: 'retrait_ancien', faits: 0, total: 0, debit: 0 }, false)).toEqual({ etape: 'Retrait de l’ancien dossier', chiffres: 'ça peut prendre quelques minutes', pourcent: -1 });
+    expect(etatProgres({ etape: 'remise_affaires', faits: 3, total: 10, debit: 0 }, false)).toMatchObject({ etape: 'Remise de tes affaires', chiffres: '3 fichiers sur 10' });
+    expect(etatProgres({ etape: 'verification_finale', faits: 0, total: 0, debit: 0 }, false)).toMatchObject({ etape: 'Vérification', pourcent: -1 });
   });
 });

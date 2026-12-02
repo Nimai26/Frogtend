@@ -18,6 +18,7 @@
   import { partieServeur } from './partie-serveur.svelte';
   import { etat } from '$lib/etat.svelte';
   import CarteServeur from './CarteServeur.svelte';
+  import ReglageRangement from './ReglageRangement.svelte';
   import { brancherListe, listeLue } from './pilotage.svelte';
   import { etatAffiche, prochainReleve, RELEVE, type LectureServeurs } from './serveurs';
 
@@ -225,6 +226,9 @@
       {/each}
     </div>
   {/if}
+  <!-- SV7 : au canapé, « ne plus me proposer de ranger » se réactive ici, à la manette (règle « réglages au canapé ») ;
+       rien n'apparaît tant que rien n'a été refusé. -->
+  {#if canape}<ReglageRangement canape />{/if}
 </section>
 
 <style>

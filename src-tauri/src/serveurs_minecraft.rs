@@ -244,6 +244,11 @@ impl RegleFin {
         prism && t.saturating_sub(self.dernier_java) < GRACE_JAVA_S
     }
 
+    /// SV7 : un Java est-il resté vivant `JAVA_VU_S` de suite (le jeu lancé : une partie RÉUSSIE) ?
+    pub fn java_vu(&self) -> bool {
+        self.java_vu
+    }
+
     /// Le dernier changement (« java apparu à 12 s »…), une seule fois.
     pub fn changement(&mut self) -> Option<String> {
         self.changement.take()
@@ -469,7 +474,14 @@ impl Noyau {
         let r = self.suivre_minecraft(&partie.cle, tour, pause, &mut horloge).await;
         let secondes = horloge();
         let prism_reste = match &r {
-            Ok(prism) => *prism && partie.lance_par_frogtend,
+            Ok((prism, java_vu)) => {
+                // SV7 : une partie RÉUSSIE (Java vu) après un rangement : la copie de sécurité peut être effacée, sur un
+                // « oui » de la personne (jamais seule).
+                if *java_vu {
+                    crate::serveurs_rangement::noter_partie_reussie(&self.dossier, &partie.cle);
+                }
+                *prism && partie.lance_par_frogtend
+            }
             Err(e) => {
                 self.journaliser(&format!("serveurs : suivi de la partie {} arrêté ({})", partie.cle, crate::serveurs::mot_erreur(e)));
                 false
@@ -487,8 +499,8 @@ impl Noyau {
         fin
     }
 
-    /// Le suivi : rend si Prism vivait au dernier relevé.
-    async fn suivre_minecraft<T, Fut, H>(&self, cle: &str, mut tour: T, pause: Duration, horloge: &mut H) -> Resultat<bool>
+    /// Le suivi : rend si Prism vivait au dernier relevé, et si un Java a été vu (`RegleFin::java_vu`).
+    async fn suivre_minecraft<T, Fut, H>(&self, cle: &str, mut tour: T, pause: Duration, horloge: &mut H) -> Resultat<(bool, bool)>
     where
         H: FnMut() -> u64 + Send,
         T: FnMut() -> Fut,
@@ -504,7 +516,7 @@ impl Noyau {
                 self.journaliser(&format!("serveurs : partie {cle} : {c}"));
             }
             if !en_cours {
-                return Ok(prism);
+                return Ok((prism, regle.java_vu()));
             }
             if t.saturating_sub(dernier_vivant) >= INTERVALLE_VIVANT_S {
                 self.journaliser(&format!("serveurs : partie {cle} toujours en cours ({t} s)"));
@@ -1102,6 +1114,37 @@ mod tests {
             t += pas;
             t
         }
+    }
+
+    /// SV7 : seule une partie RÉUSSIE (Java vu `JAVA_VU_S`) rend la copie de sécurité d'un rangement fini effaçable —
+    /// une partie trop courte (pré-lancement, connexion) ne compte pas ; jamais rien d'effacé ici.
+    #[tokio::test]
+    async fn sv7_une_partie_reussie_rend_la_copie_effacable() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/session");
+            t.status(200).json_body(json!({"ok": true}));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let donnees = d.path().join("donnees");
+        let (n, profil) = noyau_firehouse(&donnees, &m).await;
+        let i = installation(d.path());
+        let valeur = i.display().to_string();
+        let lire = move |_: &str, _: &str| Some(valeur.clone());
+        let note = crate::serveurs_rangement::note_pour_test("minecraft-hikari", crate::serveurs_rangement::Etape::Fini, &d.path().join("Jeux"), &d.path().join("Ancien"));
+        let abri = PathBuf::from(&note.abri);
+        std::fs::create_dir_all(&abri).unwrap();
+        crate::serveurs_rangement::poser_note_pour_test(&donnees, &note);
+        let effacable = || crate::serveurs_rangement::note(&donnees, "minecraft-hikari").unwrap().partie_reussie;
+        // Une partie courte (Java 10 s) : pas réussie.
+        let partie = n.serveur_jouer_minecraft(&profil, "minecraft-hikari", false, false, lire.clone(), Vec::new, |_: &Lanceur| Ok(4_000_000_011)).await.unwrap();
+        n.mener_partie_minecraft(&partie, suite(&[(false, true), (true, true), (false, false)]), Duration::from_millis(1), horloge(10), |_: &FinMinecraft| {}).await;
+        assert!(!effacable());
+        // Java vivant 120 s et plus : réussie.
+        let partie = n.serveur_jouer_minecraft(&profil, "minecraft-hikari", false, false, lire.clone(), Vec::new, |_: &Lanceur| Ok(4_000_000_012)).await.unwrap();
+        n.mener_partie_minecraft(&partie, suite(&[(true, true), (true, true), (true, true), (true, true), (true, true), (false, false)]), Duration::from_millis(1), horloge(30), |_: &FinMinecraft| {}).await;
+        assert!(effacable());
+        assert!(abri.is_dir(), "jamais effacée par la partie");
     }
 
     /// Une suite de relevés simulés (Java vivant, Prism vivant) ; au-delà, le test échoue (la partie aurait dû finir).

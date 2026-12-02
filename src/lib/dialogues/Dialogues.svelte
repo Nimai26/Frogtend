@@ -159,7 +159,7 @@
           <ul class="choix">
             {#each montrees as o (o)}
               <li>
-                <button class="btn option" onclick={() => d.fermer(o.valeur)}>
+                <button class="btn option" data-premier={o.premier ? '' : undefined} onclick={() => d.fermer(o.valeur)}>
                   <span>{o.libelle}</span>
                   {#if o.detail}<span class="muted">{o.detail}</span>{/if}
                 </button>
@@ -237,7 +237,9 @@
           <button class="btn" onclick={() => d.fermer('non')}>Non</button>
           <button class="btn" data-premier onclick={() => d.fermer('plus_tard')}>Décider plus tard</button>
         {:else}
-          <button class="btn" data-premier={d.sorte === 'confirmer' && d.danger ? '' : undefined} onclick={annulerDessus}>Annuler</button>
+          {#if !(d.sorte === 'choisir' && d.sansAnnuler)}
+            <button class="btn" data-premier={d.sorte === 'confirmer' && d.danger ? '' : undefined} onclick={annulerDessus}>Annuler</button>
+          {/if}
           {#if d.sorte === 'confirmer'}
             <button class="btn {d.danger ? 'danger' : 'primary'}" data-valider onclick={() => d.fermer(true)}>
               {d.libelleValider}

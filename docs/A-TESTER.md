@@ -6,6 +6,18 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📦 Ranger Minecraft Hikari (0.240.0, lot Serveurs SV7) — ⚠ CACHÉ, JAMAIS ESSAYÉ EN VRAI
+Codé et testé, mais l'interrupteur `RANGEMENT_OUVERT` est fermé : rien n'est visible. À ouvrir seulement pour un
+essai réel avec toi, sur une installation Hikari qu'on accepte de déplacer (copie complète vérifiée d'abord).
+- [ ] 0. Sur Venkman, rien ne change : la carte Minecraft dit « ▶ Jouer », aucun « 📦 Ranger », aucun nouveau réglage.
+- [ ] 1. (essai réel, interrupteur ouvert) « 📦 Ranger dans Frogtend » : fenêtre d'accord (place ≈ 5,8 Go, durée,
+      dossiers, pare-feu Java), « Le laisser où il est » sélectionné d'office.
+- [ ] 2. Rangement : copie de sécurité, retrait de l'ancien dossier (moins de 120 s), installation, remise des
+      affaires ; Alt+F4 refusé après le retrait (« ⏳ Attends la fin »).
+- [ ] 3. Après : connexion Microsoft, mondes, cartes, captures gardés ; Java autorisé au 1er lancement ; raccourcis
+      vers le nouveau dossier ; puis « 🗑 Effacer la copie de sécurité » proposé après une partie réussie.
+- [ ] 4. Arrêt volontaire en plein rangement, puis « ▶ Finir » ou « ↩ Remettre comme avant ».
+
 ## ⬇ Installer Minecraft Hikari (0.239.0, lot Serveurs SV6) — ⚠ JAMAIS ESSAYÉ EN VRAI
 Impossible sur Venkman (Hikari déjà installé, une seule installation par compte Windows) : à faire sur un PC SANS
 Hikari (chez ta sœur ou tes nièces, ou un compte Windows d'essai), le jour où il y en a un.

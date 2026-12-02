@@ -1,5 +1,14 @@
 # Notes de version de Frogtend
 
+## 0.240.0 — 📦 Ranger Minecraft Hikari dans Frogtend (préparé, pas encore ouvert)
+
+- Préparé : Frogtend saura déplacer une installation Minecraft Hikari déjà présente dans ses propres dossiers, sans
+  rien perdre (connexion Microsoft, mondes, cartes, captures, réglages), avec une copie de sécurité vérifiée, un retour
+  arrière et une reprise si Frogtend est fermé en route. Cette fonction reste CACHÉE : elle sera ouverte après un essai
+  réel avec Seb.
+- Fenêtres de choix : le choix prudent peut être sélectionné d'office (utile à la manette).
+- Installation de Minecraft Hikari : messages plus précis quand le dossier des jeux a changé depuis l'accord.
+
 ## 0.239.0 — ⬇ Installer Minecraft Hikari depuis Frogtend
 
 - Nouveau : sur un PC où Minecraft Hikari n'est pas encore installé, la carte du serveur Minecraft propose

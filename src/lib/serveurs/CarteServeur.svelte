@@ -23,7 +23,7 @@
   // Minecraft Hikari sur ce PC (absent, abîmé, prêt, déjà ouvert, Prism seul) ; « ▶ Jouer » ouvre la fenêtre
   // « 🎮 Rejoindre » puis le cœur lance Prism Launcher en place (`minecraft.svelte.ts`). La partie d'un serveur
   // (`partie-serveur.svelte.ts`) : « ▶ En cours » sur SA carte, « ⏸ Une autre partie est en cours » ailleurs.
-  import { onDestroy, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, estErreurCoeur } from '$lib/api';
   import { choisir, confirmer, demander, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
@@ -69,16 +69,27 @@
   import { etatJeu, expliquerSteam, gestesJeu, installerJeu, jouerAuServeur, relireEtatJeu, reprendreAuServeur } from './jouer.svelte';
   import { lancementImpossible, partie } from '$lib/ludotheque/jeu.svelte';
   import {
+    effacerAbriMinecraft,
     enInstallationHikari,
+    enRangementHikari,
     etatMinecraft,
     expliquerMinecraftAbime,
+    finirRangement,
+    horsFrogtend,
     installerMinecraft,
+    interrupteurRangement,
     jouerMinecraft,
+    lireInterrupteurRangement,
+    lectureRateeMinecraft,
     nouvelleVersionMinecraft,
+    rangementMinecraft,
+    rangementRefuse,
+    rangerMinecraft,
     relireEtatMinecraft,
+    remettreRangement,
     reprendreMinecraft,
   } from './minecraft.svelte';
-  import { messageInstallationEnCours, nomHikari } from './serveurs';
+  import { messageInstallationEnCours, messageRangementEnCours, nomHikari } from './serveurs';
   import { partieServeur } from './partie-serveur.svelte';
 
   let {
@@ -109,6 +120,10 @@
   let enCours = $state<ActionServeur['geste'] | null>(null);
   let detruit = false;
   onDestroy(() => (detruit = true));
+  // SV7 (I-a) : l'interrupteur du rangement, lu une fois (fermé : « ▶ Finir » n'est jamais proposé avant le retrait).
+  onMount(() => {
+    void lireInterrupteurRangement();
+  });
 
   /** SV3 : le geste de pilotage en cours sur ce serveur (état de module : il survit à la carte), quel que soit le profil
    * qui l'a lancé. */
@@ -145,6 +160,14 @@
         primaireAilleurs,
         installation: enInstallationHikari(serveur.cle),
         nouvelleVersion: nouvelleVersionMinecraft(serveur.cle, profil),
+        // SV7 : le rangement (le cœur ne dit jamais « hors de Frogtend » tant que c'est caché) ; au canapé, une ligne.
+        horsFrogtend: horsFrogtend(serveur.cle, profil),
+        nePlusProposer: rangementRefuse(serveur.cle),
+        rangement: rangementMinecraft(serveur.cle, profil),
+        rangementEnCours: enRangementHikari(serveur.cle),
+        canape,
+        lectureRatee: lectureRateeMinecraft(serveur.cle, profil),
+        rangementOuvert: interrupteurRangement.ouvert,
       });
     return blocJouer({ s: serveur, etat: jeuEtat, vuLe, partie: partieVue, primaireAilleurs });
   });
@@ -243,7 +266,33 @@
     if (b.inactif) {
       // SV6 : pendant l'installation, un appui explique (jamais le message de Steam).
       if (b.geste === 'installation_en_cours') toast(messageInstallationEnCours(nomHikari(serveur.jeu_nom)), 'neutre');
+      else if (b.geste === 'rangement_en_cours') toast(messageRangementEnCours(nomHikari(serveur.jeu_nom)), 'neutre');
       else toast(messageBoutonInactif(b.geste, serveur.jeu_nom || 'Minecraft'), 'neutre');
+      return;
+    }
+    // SV7 : l'état n'a pas pu être relu : relire (jamais un « ⏳ » pour toujours).
+    if (b.geste === 'relire_etat') {
+      await relireEtatMinecraft(p, serveur.cle);
+      await tick();
+      rendreFocusJeu();
+      return;
+    }
+    // SV7 : ranger, finir, remettre, effacer la copie — le focus revient ensuite sur « ▶ Jouer » (sinon le premier).
+    if (b.geste === 'ranger' || b.geste === 'finir_rangement' || b.geste === 'remettre' || b.geste === 'effacer_abri') {
+      if (gesteJeuEnCours) return;
+      const relireListe = () => relire();
+      const r =
+        b.geste === 'ranger'
+          ? await rangerMinecraft(p, serveur, relireListe)
+          : b.geste === 'finir_rangement'
+            ? await finirRangement(p, serveur, relireListe)
+            : b.geste === 'remettre'
+              ? await remettreRangement(p, serveur, relireListe)
+              : await effacerAbriMinecraft(p, serveur);
+      if (detruit) return;
+      if (r === 'refus') void relire();
+      await tick();
+      rendreFocusJeu('jouer');
       return;
     }
     if (gesteJeuEnCours) return;
@@ -479,7 +528,8 @@
       <!-- SV4 : « 🎮 Pour jouer », à part de la rangée du serveur. Jamais `disabled` (la manette doit l'atteindre). -->
       <section class="jouer" aria-label="Pour jouer" bind:this={blocJeu}>
         <h3>🎮 Pour jouer</h3>
-        {#if bloc.ligne}<p>{bloc.ligne}</p>{/if}
+        <!-- SV7 : la ligne peut en porter deux (rangé hors de Frogtend + nouvelle version) : sauts de ligne gardés. -->
+        {#if bloc.ligne}<p class="ligne-bloc">{bloc.ligne}</p>{/if}
         {#if bloc.boutons.length}
           <div class="actions">
             {#each bloc.boutons as b (b.geste)}
@@ -628,6 +678,9 @@
     margin: 0;
     font-size: calc(14 * var(--u));
     color: var(--dim);
+  }
+  .ligne-bloc {
+    white-space: pre-line;
   }
   .canape .jouer h3 {
     font-size: calc(18 * var(--u));

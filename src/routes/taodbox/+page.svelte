@@ -25,7 +25,7 @@
   import { adresseImageBoutique } from '$lib/api';
   import { lireSteam, ouvrirDansSteam, steam } from '$lib/boutiques/steam.svelte';
   import { gog } from '$lib/boutiques/gog.svelte';
-  import { arreterInstallationGog, avertissementSortie, enInstallationGog, installerGog, installGog } from '$lib/boutiques/installer-gog.svelte';
+  import { arreterInstallationGog, enInstallationGog, installerGog, installGog, sortiePermise } from '$lib/boutiques/installer-gog.svelte';
   import { galaxy, lireGalaxy, ouvrirDansGalaxy } from '$lib/boutiques/galaxy.svelte';
   import { adresseImageParUrl, adresseFondDuJeu, adresseLogoDuJeu } from '$lib/api';
   import { apresRepos, assezGrandPourUnFond, idDuFocus } from '$lib/taodbox/fond';
@@ -332,8 +332,9 @@
   async function quitter() {
     // Lot C4c-2 : une installation GOG en cours est dite avant (le jeu ne serait ni vérifié ni prêt à jouer) ; SV6 :
     // de même pour Minecraft Hikari.
-    const gogEnCours = avertissementSortie();
-    if (!(await confirmer('⏻ Quitter Taodbox ?', { message: gogEnCours ?? undefined, libelleValider: 'Quitter', danger: !!gogEnCours }))) return;
+    // SV7 : Minecraft Hikari à moitié rangé : jamais « Quitter » (`exit(0)` ne passe pas par le refus du cœur), une
+    // information (`sortiePermise`).
+    if (!(await sortiePermise({ titre: '⏻ Quitter Taodbox ?', libelle: 'Quitter', toujours: true }))) return;
     const { exit } = await import('@tauri-apps/plugin-process');
     await exit(0);
   }

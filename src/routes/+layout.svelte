@@ -11,6 +11,7 @@
   import { adresseFond } from '$lib/api';
   import BarreTitre from '$lib/BarreTitre.svelte';
   import Dialogues from '$lib/dialogues/Dialogues.svelte';
+  import { direAttendsLaFin } from '$lib/boutiques/installer-gog.svelte';
   import { demarrer, demarrerMenuJeu, etat } from '$lib/etat.svelte';
   import { verifierMiseAJour } from '$lib/mises-a-jour';
   import { arreterSuivi, suivreTelechargements, tele } from '$lib/ludotheque/telechargements.svelte';
@@ -108,10 +109,14 @@
   onMount(() => {
     if (!isTauri() || estMenuJeu) return;
     const arret = listen('nxm-recu', () => courrierNexus++);
+    // SV7 (interface 5) : le cœur a refusé la fermeture de la fenêtre (Alt+F4…) pendant un rangement de Minecraft
+    // Hikari après le retrait de l'ancien dossier, ou un installeur de SV6 qui tourne : on le dit.
+    const fermeture = listen<string>('fermeture-bloquee', (e) => void direAttendsLaFin(e.payload));
     // Un mod rangé dans un seul dossier : la question posée pendant son installation.
     const racine = ecouterQuestionsRacine();
     return () => {
       void arret.then((f) => f());
+      void fermeture.then((f) => f());
       void racine.then((f) => f());
     };
   });

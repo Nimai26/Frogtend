@@ -6,7 +6,7 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { choisir, confirmer } from '$lib/dialogues/fenetres.svelte';
-  import { avertissementSortie } from '$lib/boutiques/installer-gog.svelte';
+  import { sortiePermise } from '$lib/boutiques/installer-gog.svelte';
   import { etat, sortirDuProfil } from '$lib/etat.svelte';
   import { depuis, ludo, synchroniser, viderLudotheque } from '$lib/ludotheque/ludotheque.svelte';
   import { nombreEnCours } from '$lib/ludotheque/telechargements.svelte';
@@ -36,8 +36,8 @@
     else {
       // Lot C4c-2 : une installation GOG en cours est dite avant de fermer (le jeu ne serait ni vérifié ni prêt) ; SV6 :
       // de même pour Minecraft Hikari.
-      const gogEnCours = avertissementSortie();
-      if (gogEnCours && !(await confirmer('Fermer Frogtend ?', { message: gogEnCours, libelleValider: 'Fermer quand même', danger: true }))) return;
+      // SV7 : Minecraft Hikari à moitié rangé : jamais « Fermer quand même », une information (`sortiePermise`).
+      if (!(await sortiePermise({ titre: 'Fermer Frogtend ?', libelle: 'Fermer quand même', toujours: false }))) return;
       await w.close();
     }
   }

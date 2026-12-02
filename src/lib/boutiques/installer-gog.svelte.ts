@@ -6,7 +6,8 @@ import { api, taille, type ElementGogVu, type PreparationGog } from '$lib/api';
 import { cocher, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { avecProgres } from '$lib/mods/progres.svelte';
-import { avertissementSortieHikari } from '$lib/serveurs/minecraft.svelte';
+import { avertissementSortieHikari, blocageSortieHikari } from '$lib/serveurs/minecraft.svelte';
+import { TITRE_ATTENDS_LA_FIN } from '$lib/serveurs/serveurs';
 import { debitConnu, rechargerJeuxDuPc } from '$lib/ludotheque/telechargements.svelte';
 import { rechargerListe, rechargerPlateformes } from '$lib/ludotheque/ludotheque.svelte';
 import { confirmerInstallationGog, finALire, messageAccordGog, messageFinGog, numeroGog, octetsCoches, refusAccordGog, resumeAccordGog } from './installation-gog';
@@ -38,6 +39,41 @@ export function avertissementSortieGog(): string | null {
 export function avertissementSortie(): string | null {
   const l = [avertissementSortieGog(), avertissementSortieHikari()].filter((m): m is string => !!m);
   return l.length ? l.join('\n') : null;
+}
+
+/** SV7 : fermer Frogtend n'est PAS proposé (Minecraft Hikari est à moitié rangé : l'ancien dossier est retiré) — le
+ * message d'une simple information ; `null` : on peut fermer (avec l'avertissement ci-dessus s'il y en a un). */
+export function blocageSortie(): string | null {
+  return blocageSortieHikari();
+}
+
+/** m1 : une seule fenêtre « ⏳ Attends la fin » ouverte à la fois (jamais empilée : Alt+F4 répété, bouton puis cœur). */
+let attendsOuverte = false;
+
+/** SV7 : « ⏳ Attends la fin » (le cœur a refusé la fermeture, ou le rangement est à moitié fait) — une seule à la fois. */
+export async function direAttendsLaFin(message: string): Promise<void> {
+  if (attendsOuverte) return;
+  attendsOuverte = true;
+  try {
+    await informer(TITRE_ATTENDS_LA_FIN, message);
+  } finally {
+    attendsOuverte = false;
+  }
+}
+
+/** Peut-on quitter maintenant ? (La barre de titre, et « ⏻ Quitter » de Taodbox, qui passe par `exit(0)` sans que le
+ * cœur voie de fermeture.) Après le retrait de l'ancien dossier d'un rangement : jamais — « ⏳ Attends la fin ». Sinon
+ * l'avertissement d'une installation en cours est confirmé (« Fermer quand même ») ; `toujours` : une confirmation même
+ * sans rien en cours (Taodbox). */
+export async function sortiePermise(o: { titre: string; libelle: string; toujours: boolean }): Promise<boolean> {
+  const bloque = blocageSortie();
+  if (bloque) {
+    await direAttendsLaFin(bloque);
+    return false;
+  }
+  const m = avertissementSortie();
+  if (!m && !o.toujours) return true;
+  return confirmer(o.titre, { message: m ?? undefined, libelleValider: o.libelle, danger: !!m });
 }
 
 /** Le libellé d'une case de l'accord. */

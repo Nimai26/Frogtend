@@ -15,6 +15,7 @@
   import Nexus from '$lib/options/Nexus.svelte';
   import Emulateurs from '$lib/reglages/Emulateurs.svelte';
   import Raccourcis from '$lib/reglages/Raccourcis.svelte';
+  import ReglageRangement from '$lib/serveurs/ReglageRangement.svelte';
   import { confirmer, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { etat, reglerPc, reglerProfil, reinitialiserPc, reinitialiserProfil } from '$lib/etat.svelte';
@@ -348,6 +349,8 @@
     <header>📁 Emplacements des jeux <span class="muted">— ce PC</span></header>
     <div class="corps">
       <Emplacements />
+      <!-- SV7 : « ne plus me proposer de ranger Minecraft Hikari », réactivable (rien tant que rien n'est refusé). -->
+      <ReglageRangement />
       <label class="champ">
         <span>Place au plus des images gardées (jaquettes, fonds, consoles), par profil</span>
         <select

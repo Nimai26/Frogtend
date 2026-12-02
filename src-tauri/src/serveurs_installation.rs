@@ -257,11 +257,11 @@ pub struct Restes {
 /// Le verrou des notes « en cours » et « restes » (lire, changer, réécrire : jamais deux à la fois).
 static NOTES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn verrou_notes() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn verrou_notes() -> std::sync::MutexGuard<'static, ()> {
     NOTES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn lire_carte<T: DeserializeOwned>(f: &Path) -> BTreeMap<String, T> {
+pub(crate) fn lire_carte<T: DeserializeOwned>(f: &Path) -> BTreeMap<String, T> {
     if std::fs::metadata(f).map(|m| !m.is_file() || m.len() > PLAFOND_NOTES).unwrap_or(true) {
         return BTreeMap::new();
     }
@@ -269,7 +269,7 @@ fn lire_carte<T: DeserializeOwned>(f: &Path) -> BTreeMap<String, T> {
 }
 
 /// Écrit une note par un fichier temporaire puis un renommage (jamais une note à moitié écrite).
-fn ecrire_carte<T: Serialize>(f: &Path, c: &BTreeMap<String, T>) -> Resultat<()> {
+pub(crate) fn ecrire_carte<T: Serialize>(f: &Path, c: &BTreeMap<String, T>) -> Resultat<()> {
     if let Some(p) = f.parent() {
         std::fs::create_dir_all(p)?;
     }
@@ -314,7 +314,7 @@ fn oublier_en_cours_sous_verrou(donnees: &Path, cle: &str) {
 }
 
 /// SV7 : note les fichiers laissés par une installation ratée (ceux qui existent), sans rien effacer. Rend leur nombre.
-fn noter_restes_sous_verrou(donnees: &Path, cle: &str, fichiers: &[&Path]) -> usize {
+pub(crate) fn noter_restes_sous_verrou(donnees: &Path, cle: &str, fichiers: &[&Path]) -> usize {
     let la: Vec<String> = fichiers.iter().filter(|f| f.is_file()).map(|f| f.display().to_string()).collect();
     if la.is_empty() {
         return 0;
@@ -334,7 +334,9 @@ fn noter_restes_sous_verrou(donnees: &Path, cle: &str, fichiers: &[&Path]) -> us
 /// Une installation de ce serveur est-elle en cours sur ce PC (dans cette session de Frogtend, ou un installeur lancé
 /// et pas encore prouvé) ? Ne prend rien.
 pub fn installation_en_cours(donnees: &Path, cle: &str) -> bool {
-    crate::partie::InstallationEnCours::occupee(donnees, crate::serveurs::id_partie_serveur(cle)) || en_cours(donnees).contains_key(cle)
+    crate::partie::InstallationEnCours::occupee(donnees, crate::serveurs::id_partie_serveur(cle))
+        || en_cours(donnees).contains_key(cle)
+        || crate::serveurs_rangement::rangement_en_cours(donnees, cle)
 }
 
 // ───────────────────────────── Le dossier et la place ─────────────────────────────
@@ -385,7 +387,7 @@ pub fn controler_dossier(_racine: &Path, dest: &Path, installeurs: &Path) -> Res
 }
 
 /// Le fichier existe-t-il, à cette taille exacte ?
-fn a_la_taille(f: &Path, taille: u64) -> bool {
+pub(crate) fn a_la_taille(f: &Path, taille: u64) -> bool {
     std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() == taille)
 }
 
@@ -412,6 +414,24 @@ pub struct Plan {
 /// est déjà reçu, + la taille installée si elle est servie + la marge de Windows `jeux_pc::MARGE_LIBRE`). Rend (mot,
 /// message) en cas de refus.
 pub fn planifier(cle: &str, p: &ProgrammeServeur, emplacements: &crate::jeux_pc::Emplacements) -> Result<Plan, (&'static str, String)> {
+    let plan = planifier_sans_dossier(cle, p, emplacements)?;
+    controler_dossier(&plan.racine, &plan.dest, &plan.installeurs)?;
+    let besoin = p.taille.saturating_sub(plan.deja).saturating_add(p.taille_installee.unwrap_or(0)).saturating_add(crate::jeux_pc::MARGE_LIBRE);
+    if let Some(libre) = plan.libre.filter(|l| *l < besoin) {
+        return Err((
+            "pas assez de place",
+            format!(
+                "Pas assez de place sur le disque : il faut {} libres, il en reste {}. Libère de la place, ou règle un autre emplacement des jeux.",
+                crate::erreurs::taille_lisible(besoin),
+                crate::erreurs::taille_lisible(libre)
+            ),
+        ));
+    }
+    Ok(plan)
+}
+
+/// `planifier` sans contrôler le dossier ni la place (SV7 : le rangement les contrôle lui-même, avec sa propre mesure).
+pub fn planifier_sans_dossier(cle: &str, p: &ProgrammeServeur, emplacements: &crate::jeux_pc::Emplacements) -> Result<Plan, (&'static str, String)> {
     let sha_ok = p.sha256.len() == 64 && p.sha256.bytes().all(|b| b.is_ascii_hexdigit());
     if !sha_ok || p.taille == 0 || p.dossier.is_empty() || !crate::serveurs::dossier_relatif_sur(&p.dossier) {
         return Err(("recette sans installeur", PAS_PRISE.into()));
@@ -422,20 +442,8 @@ pub fn planifier(cle: &str, p: &ProgrammeServeur, emplacements: &crate::jeux_pc:
     let racine = PathBuf::from(&e.chemin);
     let dest = destination(&racine, &p.dossier);
     let installeurs = dossier_installeurs(&racine, cle);
-    controler_dossier(&racine, &dest, &installeurs)?;
     let exe = installeurs.join(nom_installeur(&p.sha256));
     let deja = deja_recu(&exe, p.taille);
-    let besoin = p.taille.saturating_sub(deja).saturating_add(p.taille_installee.unwrap_or(0)).saturating_add(crate::jeux_pc::MARGE_LIBRE);
-    if let Some(libre) = e.libre.filter(|l| *l < besoin) {
-        return Err((
-            "pas assez de place",
-            format!(
-                "Pas assez de place sur le disque : il faut {} libres, il en reste {}. Libère de la place, ou règle un autre emplacement des jeux.",
-                crate::erreurs::taille_lisible(besoin),
-                crate::erreurs::taille_lisible(libre)
-            ),
-        ));
-    }
     Ok(Plan { racine, dest, installeurs, exe, deja, libre: e.libre })
 }
 
@@ -548,7 +556,8 @@ fn tourne_peut_etre(e: &EnCours, releve: &[ProcessusVu]) -> bool {
 /// fermé pendant l'installeur), sous le verrou des notes. Rien à rattraper : `None`.
 pub(crate) fn rattraper(donnees: &Path, cle: &str, lire: &dyn Fn(&str, &str) -> Option<String>, releve: &dyn Fn() -> Vec<ProcessusVu>) -> Option<Rattrapage> {
     let _v = verrou_notes();
-    let e = en_cours(donnees).remove(cle)?;
+    // SV7 (mineur de SV6) : seulement une note de CE serveur, à la clé sûre (une note retouchée n'en décide jamais).
+    let e = en_cours(donnees).remove(cle).filter(|e| crate::serveurs::cle_sure(&e.cle) && e.cle == cle)?;
     let journal = |m: &str| crate::noyau::journaliser_dans(donnees, m);
     match prouver(lire, &e.appid, &e.programme, Path::new(&e.dossier), Path::new(&e.journal)) {
         Ok(_) => {
@@ -585,8 +594,25 @@ pub(crate) fn etat_complet(
     etat_sans_garde(donnees, cle, p, lire, existe, releve)
 }
 
-/// `etat_complet`, sans regarder la garde de l'installation (celle qui la tient l'appelle).
+/// `etat_complet`, sans regarder la garde de l'installation (celle qui la tient l'appelle). SV7 : un rangement noté et
+/// pas fini (`serveurs_rangement::rangement_en_cours`) tient l'état à « installation » (« ▶ Jouer » et « ⬇ Installer »
+/// fermés), même après un redémarrage.
 fn etat_sans_garde(
+    donnees: &Path,
+    cle: &str,
+    p: &ProgrammeServeur,
+    lire: &dyn Fn(&str, &str) -> Option<String>,
+    existe: &dyn Fn(&str) -> Option<bool>,
+    releve: &dyn Fn() -> Vec<ProcessusVu>,
+) -> EtatHikari {
+    if crate::serveurs_rangement::rangement_en_cours(donnees, cle) {
+        return EtatHikari::Installation;
+    }
+    etat_hors_rangement(donnees, cle, p, lire, existe, releve)
+}
+
+/// `etat_sans_garde`, sans regarder la note du rangement (celui qui range l'appelle).
+pub(crate) fn etat_hors_rangement(
     donnees: &Path,
     cle: &str,
     p: &ProgrammeServeur,
@@ -649,8 +675,18 @@ pub struct AccordHikari {
     pub sha256: String,
 }
 
+/// SV7 (mineur de SV6) : ce qui s'installerait est-il encore ce que la personne a accepté ? Un autre installeur (empreinte)
+/// → `nouvel_installeur` ; le même installeur dans un autre dossier → `accord_a_redemander` ; sinon `None`. Pur, testé.
+pub fn issue_accord(dest: &Path, sha256: &str, dossier_accepte: &str, sha_accepte: &str) -> Option<&'static str> {
+    if !sha256.eq_ignore_ascii_case(sha_accepte.trim()) {
+        return Some("nouvel_installeur");
+    }
+    (crate::boutiques::cle_chemin(dest) != crate::boutiques::cle_chemin(Path::new(dossier_accepte.trim()))).then_some("accord_a_redemander")
+}
+
 /// Ce qu'une installation a donné : `installe`, `en_attente` (l'installeur tourne encore après 10 min), `nouvel_installeur`
-/// (autre installeur, ou autre dossier, que ceux acceptés : l'accord est à redemander), `simule` (mode simulé).
+/// (autre installeur que celui accepté), `accord_a_redemander` (le même installeur, mais un autre dossier : SV7, mineur
+/// de SV6), `simule` (mode simulé).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct BilanHikari {
     pub issue: &'static str,
@@ -661,10 +697,15 @@ pub struct BilanHikari {
 pub struct EtatInstallationHikari {
     pub en_cours: bool,
     pub nouvelle_version: bool,
+    /// SV7 : l'installation est HORS des emplacements des jeux « Windows » et la recette sait la ranger (jamais le
+    /// chemin). Toujours faux quand l'interrupteur `serveurs_rangement::RANGEMENT_OUVERT` est fermé.
+    pub hors_frogtend: bool,
+    /// SV7 : un rangement noté (en cours, interrompu, fini avec sa copie de sécurité).
+    pub rangement: Option<crate::serveurs_rangement::VueRangement>,
 }
 
 /// L'heure en secondes (le nom du journal d'Inno de CET essai : jamais un ancien journal relu).
-fn secondes() -> u64 {
+pub(crate) fn secondes() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -679,7 +720,12 @@ fn mot_telechargement(e: &Erreur, efface: bool) -> &'static str {
 
 impl Noyau {
     /// L'état de Minecraft Hikari lu par le PC (`garde` : regarder aussi la garde de l'installation de cette session).
-    async fn etat_par_le_pc<P: PcInno + Clone>(&self, cle: &str, p: &ProgrammeServeur, pc: &P, garde: bool) -> Resultat<EtatHikari> {
+    pub(crate) async fn etat_par_le_pc<P: PcInno + Clone>(&self, cle: &str, p: &ProgrammeServeur, pc: &P, garde: bool) -> Resultat<EtatHikari> {
+        self.etat_par_le_pc_ou_rangement(cle, p, pc, garde, false).await
+    }
+
+    /// `etat_par_le_pc` ; `dans_rangement` : la note du rangement de SV7 n'est pas regardée (celui qui range l'appelle).
+    pub(crate) async fn etat_par_le_pc_ou_rangement<P: PcInno + Clone>(&self, cle: &str, p: &ProgrammeServeur, pc: &P, garde: bool, dans_rangement: bool) -> Resultat<EtatHikari> {
         let (donnees, cle, p, pc) = (self.dossier.clone(), cle.to_string(), p.clone(), pc.clone());
         tokio::task::spawn_blocking(move || {
             let lire = |c: &str, v: &str| pc.lire_hkcu(c, v);
@@ -687,6 +733,8 @@ impl Noyau {
             let releve = || pc.releve();
             if garde {
                 etat_complet(&donnees, &cle, &p, &lire, &existe, &releve)
+            } else if dans_rangement {
+                etat_hors_rangement(&donnees, &cle, &p, &lire, &existe, &releve)
             } else {
                 etat_sans_garde(&donnees, &cle, &p, &lire, &existe, &releve)
             }
@@ -730,15 +778,17 @@ impl Noyau {
         Ok(prep)
     }
 
-    /// SV6 : l'état de l'installation pour la carte — en cours ? un installeur plus récent que celui noté ?
-    pub(crate) async fn serveur_installation_minecraft<P: PcInno + Clone>(&self, profil: &str, cle: &str, pc: &P) -> Resultat<EtatInstallationHikari> {
+    /// SV6 : l'état de l'installation pour la carte — en cours ? un installeur plus récent que celui noté ? SV7 : hors
+    /// de Frogtend (rangeable) ? un rangement noté ? (`ouvert` : l'interrupteur `RANGEMENT_OUVERT`, forcé dans les tests.)
+    pub(crate) async fn serveur_installation_minecraft<P: PcInno + Clone>(&self, profil: &str, cle: &str, emplacements: &crate::jeux_pc::Emplacements, pc: &P, ouvert: bool) -> Resultat<EtatInstallationHikari> {
         let (_, p) = self.programme_du_serveur(profil, cle).await?;
         let etat = self.etat_par_le_pc(cle, &p, pc, true).await?;
         let nouvelle = match &etat {
             EtatHikari::Pret(d) | EtatHikari::DejaOuvert(d) | EtatHikari::PrismSeul(d) => nouvelle_version(&notes(&self.dossier), cle, d, &p),
             _ => false,
         };
-        Ok(EtatInstallationHikari { en_cours: etat == EtatHikari::Installation, nouvelle_version: nouvelle })
+        let (hors_frogtend, rangement) = self.rangement_pour_la_carte(cle, &p, &etat, emplacements, ouvert);
+        Ok(EtatInstallationHikari { en_cours: etat == EtatHikari::Installation, nouvelle_version: nouvelle, hors_frogtend, rangement })
     }
 
     /// SV6 : INSTALLE Minecraft Hikari (après le « oui » de la personne à `accord` ; voir le module). `partie_menu` : une
@@ -774,10 +824,12 @@ impl Noyau {
             self.journaliser(&format!("serveurs : installation {cle} → refusée ({mot})"));
             Erreur::Refus(m)
         })?;
-        // L'accord vaut pour CE dossier et CET installeur ; sinon il est à redemander (rien ne se télécharge).
-        if crate::boutiques::cle_chemin(&plan.dest) != crate::boutiques::cle_chemin(Path::new(accord.dossier.trim())) || !p.sha256.eq_ignore_ascii_case(accord.sha256.trim()) {
-            self.journaliser(&format!("serveurs : installation {cle} → ce qui s'installerait n'est plus ce qui a été accepté : accord à redemander"));
-            return Ok(BilanHikari { issue: "nouvel_installeur" });
+        // L'accord vaut pour CE dossier et CET installeur ; sinon il est à redemander (rien ne se télécharge). SV7
+        // (mineur de SV6) : un autre installeur → « nouvel_installeur » ; le même, mais un autre dossier →
+        // « accord_a_redemander » (le dossier des jeux a changé depuis le « oui »).
+        if let Some(issue) = issue_accord(&plan.dest, &p.sha256, &accord.dossier, &accord.sha256) {
+            self.journaliser(&format!("serveurs : installation {cle} → ce qui s'installerait n'est plus ce qui a été accepté : accord à redemander ({issue})"));
+            return Ok(BilanHikari { issue });
         }
         let s = self.session().await?;
         if s.profil.id != profil || s.est_perimee() {
@@ -787,6 +839,28 @@ impl Noyau {
             return Ok(self.simuler_installation(cle, &p, progres).await);
         }
         self.journaliser(&format!("serveurs : installation {cle} → départ (installeur de {} octets, version {})", p.taille, p.version_installeur));
+        if let Some(issue) = self.recevoir_installeur(&s, cle, &p, &plan, progres).await? {
+            return Ok(BilanHikari { issue });
+        }
+        let r = self.lancer_installeur(&s, cle, &p, &nom, &appid, &plan, &pc, progres, false).await;
+        // Le profil a changé pendant ces minutes : le travail est fait (la note est par PC), rien n'est dit.
+        if r.is_ok() && s.est_perimee() {
+            return Err(crate::serveurs::session_perimee());
+        }
+        r
+    }
+
+    /// SV6, 3-4 (repris par le rangement de SV7) : l'installeur REÇU et vérifié, dans `plan.exe` — `HEAD` (empreinte et
+    /// taille de la recette), puis le téléchargement plafonné avec reprise. `Some(issue)` : un autre installeur est servi
+    /// (la recette relue l'a gardé : l'accord est à redemander), rien de lancé.
+    pub(crate) async fn recevoir_installeur(
+        &self,
+        s: &crate::noyau::Session,
+        cle: &str,
+        p: &ProgrammeServeur,
+        plan: &Plan,
+        progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+    ) -> Resultat<Option<&'static str>> {
         // 3. HEAD : l'installeur servi doit être celui de la recette (empreinte ET taille), sinon rien.
         let t = s.source.tete_installeur_serveur(cle).await.map_err(|e| self.erreur_installeur(cle, e))?;
         if t.statut == 403 {
@@ -799,8 +873,8 @@ impl Noyau {
         if t.sha256.as_deref() != Some(p.sha256.as_str()) || t.taille != Some(p.taille) {
             self.journaliser(&format!("serveurs : installation {cle} → l'installeur servi n'est pas celui de la recette : rien de téléchargé"));
             // La recette est relue UNE fois : un nouvel installeur annoncé est gardé (l'accord sera redemandé).
-            return match self.relire_recette(&s, cle, &p).await? {
-                Some(_) => Ok(BilanHikari { issue: "nouvel_installeur" }),
+            return match self.relire_recette(s, cle, p).await? {
+                Some(_) => Ok(Some("nouvel_installeur")),
                 None => Err(Erreur::Serveur(MESSAGE_AUTRE_INSTALLEUR.into())),
             };
         }
@@ -823,26 +897,32 @@ impl Noyau {
             }
         }
         progres("telechargement", p.taille, p.taille);
-        // 5. L'empreinte RECALCULÉE juste avant de lancer : fausse → effacé, jamais lancé, la recette relue UNE fois.
-        let exe = plan.exe.clone();
-        let sha = tokio::task::spawn_blocking(move || crate::sauvegarde::empreinte(&exe))
-            .await
-            .map_err(|_| Erreur::Disque("Le contrôle du fichier reçu s’est arrêté.".into()))??;
-        if !sha.eq_ignore_ascii_case(&p.sha256) {
-            let _ = std::fs::remove_file(&plan.exe);
-            self.journaliser(&format!("serveurs : installation {cle} → empreinte fausse : fichier effacé, jamais lancé"));
-            return match self.relire_recette(&s, cle, &p).await? {
-                Some(_) => Ok(BilanHikari { issue: "nouvel_installeur" }),
-                None => {
-                    self.journaliser(&format!("serveurs : installation {cle} → même installeur : fichier abîmé chez Firehouse, arrêt"));
-                    Err(Erreur::Serveur(MESSAGE_ABIME.into()))
-                }
-            };
-        }
+        Ok(None)
+    }
+
+    /// SV6, 5-7 (repris par le rangement de SV7) : lance l'installeur REÇU (`plan.exe`) vers `plan.dest`. L'état
+    /// (absent PROUVÉ) et le dossier sont REVUS juste avant ; la note « en cours » est écrite ; puis, DANS LE MÊME fil
+    /// bloquant (SV7, mineur de SV6 : rien ne peut changer le fichier entre les deux), l'empreinte est RECALCULÉE et
+    /// l'installeur lancé seulement si elle est juste — fausse : le fichier est effacé, jamais lancé, la recette relue
+    /// UNE fois. Puis la PREUVE. `dans_rangement` : la note du rangement de SV7 (qui tient l'état à « installation »)
+    /// n'empêche pas cette installation-ci.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn lancer_installeur<P: PcInno + Clone>(
+        &self,
+        s: &crate::noyau::Session,
+        cle: &str,
+        p: &ProgrammeServeur,
+        nom: &str,
+        appid: &str,
+        plan: &Plan,
+        pc: &P,
+        progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+        dans_rangement: bool,
+    ) -> Resultat<BilanHikari> {
         // 5 bis. L'état et le dossier REVUS juste avant de lancer (une installation a pu apparaître pendant le
         //        téléchargement, ou le dossier se remplir) : un refus, et rien n'est lancé.
-        let etat = self.etat_par_le_pc(cle, &p, &pc, false).await?;
-        if let Some(m) = refus_d_etat(&etat, &nom) {
+        let etat = self.etat_par_le_pc_ou_rangement(cle, p, pc, false, dans_rangement).await?;
+        if let Some(m) = refus_d_etat(&etat, nom) {
             self.journaliser(&format!("serveurs : installation {cle} → refusée juste avant de lancer (état {})", etat.mot()));
             return Err(Erreur::Refus(m));
         }
@@ -854,7 +934,7 @@ impl Noyau {
                 self.journaliser(&format!("serveurs : installation {cle} → refusée juste avant de lancer ({mot})"));
                 Erreur::Refus(m)
             })?;
-        // 6. La note « en cours », puis l'installeur, jamais élevé par Frogtend.
+        // 6. La note « en cours », puis l'empreinte et l'installeur dans le même fil, jamais élevé par Frogtend.
         progres("installation", 0, 0);
         let journal_inno = plan.installeurs.join(format!("installation-{}.log", secondes()));
         let parametres = crate::gog_installeur::parametres_inno(&plan.dest, &journal_inno).map_err(|_| Erreur::Refus(MESSAGE_DOSSIER.into()))?;
@@ -867,24 +947,48 @@ impl Noyau {
             sha256: p.sha256.clone(),
             taille: p.taille,
             version: p.version_installeur.clone(),
-            appid: appid.clone(),
+            appid: appid.to_string(),
             programme: p.programme.clone(),
             date: crate::noyau::maintenant(),
         };
         noter_en_cours(&self.dossier, &note)?;
-        self.journaliser(&format!("serveurs : installation {cle} → installeur lancé (sans droits administrateur)"));
-        let (pc2, exe, params, travail) = (pc.clone(), plan.exe.clone(), parametres.clone(), plan.installeurs.clone());
-        let issue = tokio::task::spawn_blocking(move || pc2.executer(&exe, &params, &travail, DELAI_INSTALLEUR))
-            .await
+        let (pc2, exe, params, travail, attendu) = (pc.clone(), plan.exe.clone(), parametres.clone(), plan.installeurs.clone(), p.sha256.clone());
+        let lance = tokio::task::spawn_blocking(move || match crate::sauvegarde::empreinte(&exe) {
+            Ok(sha) if sha.eq_ignore_ascii_case(&attendu) => Some(pc2.executer(&exe, &params, &travail, DELAI_INSTALLEUR)),
+            _ => None,
+        })
+        .await;
+        let issue = match lance {
+            Ok(Some(issue)) => issue,
+            // 5. L'empreinte fausse (ou illisible) : effacé, jamais lancé, la recette relue UNE fois.
+            Ok(None) => {
+                {
+                    let _v = verrou_notes();
+                    oublier_en_cours_sous_verrou(&self.dossier, cle);
+                }
+                let _ = std::fs::remove_file(&plan.exe);
+                self.journaliser(&format!("serveurs : installation {cle} → empreinte fausse : fichier effacé, jamais lancé"));
+                return match self.relire_recette(s, cle, p).await? {
+                    Some(_) => Ok(BilanHikari { issue: "nouvel_installeur" }),
+                    None => {
+                        self.journaliser(&format!("serveurs : installation {cle} → même installeur : fichier abîmé chez Firehouse, arrêt"));
+                        Err(Erreur::Serveur(MESSAGE_ABIME.into()))
+                    }
+                };
+            }
             // Le fil d'attente a cédé : l'installeur tourne peut-être, `rattraper` tranchera (jamais oublié).
-            .unwrap_or(IssueExecution::Delai);
+            Err(_) => IssueExecution::Delai,
+        };
+        if !matches!(issue, IssueExecution::Admin | IssueExecution::Impossible(_)) {
+            self.journaliser(&format!("serveurs : installation {cle} → installeur lancé (sans droits administrateur)"));
+        }
         // Les fichiers laissés par un échec : notés (SV7), jamais effacés.
         let garder_restes = || {
             let _v = verrou_notes();
             oublier_en_cours_sous_verrou(&self.dossier, cle);
             noter_restes_sous_verrou(&self.dossier, cle, &[&plan.exe, &journal_inno])
         };
-        let r = match issue {
+        match issue {
             IssueExecution::Admin => {
                 let n = garder_restes();
                 self.journaliser(&format!("serveurs : installation {cle} → refusée : l'installeur demande les droits administrateur (740), jamais élevé ; {n} fichier(s) gardé(s)"));
@@ -893,7 +997,7 @@ impl Noyau {
             IssueExecution::Impossible(m) => {
                 let n = garder_restes();
                 self.journaliser(&format!("serveurs : installation {cle} → installeur pas lancé ({m}) ; rien d'effacé, {n} fichier(s) gardé(s)"));
-                Err(Erreur::Serveur(message_demarrage(&nom)))
+                Err(Erreur::Serveur(message_demarrage(nom)))
             }
             IssueExecution::Delai => {
                 self.journaliser(&format!("serveurs : installation {cle} → toujours en cours après {} min (ou fin illisible) : vérifiée plus tard", DELAI_INSTALLEUR.as_secs() / 60));
@@ -901,7 +1005,7 @@ impl Noyau {
             }
             IssueExecution::Code(c) => {
                 let lire = |k: &str, v: &str| pc.lire_hkcu(k, v);
-                match prouver(&lire, &appid, &p.programme, &plan.dest, &journal_inno) {
+                match prouver(&lire, appid, &p.programme, &plan.dest, &journal_inno) {
                     Ok(_) => {
                         let journal = |m: &str| self.journaliser(m);
                         let n = {
@@ -917,16 +1021,11 @@ impl Noyau {
                             "serveurs : installation {cle} → échec : code {c} ({}), {raison} ; rien d'effacé, {n} fichier(s) gardé(s)",
                             crate::gog_installeur::sens_code_inno(c)
                         ));
-                        Err(Erreur::Serveur(message_inacheve(&nom)))
+                        Err(Erreur::Serveur(message_inacheve(nom)))
                     }
                 }
             }
-        };
-        // Le profil a changé pendant ces minutes : le travail est fait (la note est par PC), rien n'est dit.
-        if r.is_ok() && s.est_perimee() {
-            return Err(crate::serveurs::session_perimee());
         }
-        r
     }
 
     /// Mode simulé : la progression est jouée, RIEN n'est téléchargé ni écrit (ni fichier, ni registre, ni note).
@@ -942,7 +1041,7 @@ impl Noyau {
     }
 
     /// Une erreur du HEAD (ou de sa réponse) : dite sans réessayer ; 404 dit « serveur », jamais « jeu ».
-    fn erreur_installeur(&self, cle: &str, e: Erreur) -> Erreur {
+    pub(crate) fn erreur_installeur(&self, cle: &str, e: Erreur) -> Erreur {
         self.journaliser(&format!("serveurs : installation {cle} → HEAD refusé ({})", crate::serveurs::mot_erreur(&e)));
         match e {
             Erreur::Introuvable(_) => Erreur::Introuvable(MESSAGE_INTROUVABLE.into()),
@@ -1442,7 +1541,7 @@ mod tests {
         let prep = n.serveur_preparer_minecraft(&profil, "minecraft-hikari", &emp, &pc).await.unwrap();
         let dest = racine.join("serveurs").join("minecraft-hikari");
         assert_eq!((prep.nom.as_str(), prep.taille, prep.refus.as_deref(), prep.dossier.as_str()), ("Minecraft Hikari", 300_000, None, dest.display().to_string().as_str()));
-        assert_eq!(prep.taille_typique.as_deref(), Some("≈ 1,2 Go"));
+        assert_eq!(prep.taille_typique.as_deref(), Some("≈ 1,9 Go"));
         assert_eq!(tete.hits() + get.hits(), 0, "la préparation ne télécharge rien");
         // Le « oui » : téléchargement, installeur non élevé, preuve.
         let etapes: Etapes = Mutex::new(vec![]);
@@ -1462,7 +1561,7 @@ mod tests {
         // La note PAR PC (données de Frogtend), jamais dans le dossier du profil ; jamais l'adresse du pack.
         let notes = notes(&donnees);
         let note = &notes["minecraft-hikari"];
-        assert_eq!((note.version.as_str(), note.sha256.as_str(), note.taille), ("20261124-1737", s.as_str(), 300_000));
+        assert_eq!((note.version.as_str(), note.sha256.as_str(), note.taille), ("20261202-1840", s.as_str(), 300_000));
         assert_eq!((note.version_frogtend.as_str(), note.dossier.as_str()), (env!("CARGO_PKG_VERSION"), dest.display().to_string().as_str()));
         let dossier_profil = n.session().await.unwrap().dossier.clone();
         assert!(!dossier_profil.join(FICHIER_INSTALLATIONS).exists(), "jamais par profil");
@@ -1478,7 +1577,7 @@ mod tests {
         assert_eq!(e.last(), Some(&("installation", 0, 0)));
         // L'état est maintenant prêt (lu par le faux registre), et aucune nouvelle version n'est dite.
         assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", lire.clone(), existe.clone(), Vec::new).await.unwrap(), EtatHikari::Pret(dest.clone()));
-        assert_eq!(n.serveur_installation_minecraft(&profil, "minecraft-hikari", &pc).await.unwrap(), EtatInstallationHikari { en_cours: false, nouvelle_version: false });
+        assert_eq!(n.serveur_installation_minecraft(&profil, "minecraft-hikari", &Emplacements::default(), &pc, false).await.unwrap(), EtatInstallationHikari { en_cours: false, nouvelle_version: false, hors_frogtend: false, rangement: None });
         // Un 2e « Installer » : refusé (déjà sur ce PC), rien de relancé ni de téléchargé.
         assert!(matches!(installer(&n, &profil, &emp,pc.clone(), false, &progres).await, Err(Erreur::Refus(m)) if m.contains("déjà sur ce PC")));
         assert_eq!(pc.lances().len(), 1);
@@ -1491,7 +1590,7 @@ mod tests {
             }
         }
         crate::serveurs::poser_liste_pour_test(&dossier_profil, l);
-        assert!(n.serveur_installation_minecraft(&profil, "minecraft-hikari", &pc).await.unwrap().nouvelle_version);
+        assert!(n.serveur_installation_minecraft(&profil, "minecraft-hikari", &Emplacements::default(), &pc, false).await.unwrap().nouvelle_version);
         let j = journal(&donnees);
         assert!(j.contains("serveurs : installation minecraft-hikari → installée et prouvée (code 0)"), "{j}");
         journal_propre(&j, &racine);
@@ -1840,7 +1939,7 @@ mod tests {
             // L'installeur tourne encore : « installation » ; « ▶ Jouer » et un 2e « Installer » refusés.
             *pc.0.releve.lock().unwrap() = vec![ProcessusVu { pid: 77, parent: None, depart: 1, nom: "x.exe".into(), programme: Some(exe.clone()) }];
             assert_eq!(etat_par(&n, &profil, &pc).await, EtatHikari::Installation);
-            assert!(n.serveur_installation_minecraft(&profil, "minecraft-hikari", &pc).await.unwrap().en_cours);
+            assert!(n.serveur_installation_minecraft(&profil, "minecraft-hikari", &Emplacements::default(), &pc, false).await.unwrap().en_cours);
             assert!(matches!(installer(&n, &profil, &emp,pc.clone(), false, &|_: &'static str, _: u64, _: u64| {}).await, Err(Erreur::Refus(m)) if m.contains("s’installe déjà")));
             assert!(installation_en_cours(&donnees, "minecraft-hikari"));
             assert_eq!(pc.lances().len(), 1);
@@ -2022,7 +2121,8 @@ mod tests {
             (AccordHikari::default(), "rien d'accepté"),
         ] {
             let b = n.serveur_installer_minecraft(&profil, "minecraft-hikari", &accord, &emp, pc.clone(), false, &rien).await.unwrap();
-            assert_eq!(b.issue, "nouvel_installeur", "{quoi}");
+            // SV7 (mineur de SV6) : seul le dossier a changé → « accord_a_redemander » ; un autre installeur → « nouvel_installeur ».
+            assert_eq!(b.issue, if quoi == "autre dossier" { "accord_a_redemander" } else { "nouvel_installeur" }, "{quoi}");
         }
         assert_eq!(tete.hits() + get.hits(), 0, "rien demandé à Firehouse");
         assert!(pc.lances().is_empty());
@@ -2106,6 +2206,60 @@ mod tests {
         assert!(!bon.exists() && !racine.join(DOSSIER_INSTALLEURS).exists() && racine.is_dir());
     }
 
+    /// SV7 (mineur de SV6) : `rattraper` n'accepte qu'une note de CE serveur, à la clé sûre — une note retouchée (autre
+    /// clé dedans, clé douteuse) n'est jamais finalisée, et rien n'est effacé.
+    #[test]
+    fn sv7_rattraper_n_accepte_qu_une_note_de_ce_serveur() {
+        let d = tempfile::tempdir().unwrap();
+        let donnees = d.path().join("donnees");
+        let exe = d.path().join("x.exe");
+        std::fs::write(&exe, b"abc").unwrap();
+        let note = |cle: &str| EnCours {
+            cle: cle.into(),
+            emplacement: d.path().display().to_string(),
+            dossier: d.path().join("dest").display().to_string(),
+            installeur: exe.display().to_string(),
+            journal: d.path().join("j.log").display().to_string(),
+            sha256: "ab".repeat(32),
+            taille: 3,
+            version: "v".into(),
+            appid: APPID.into(),
+            programme: "prismlauncher.exe".into(),
+            date: "x".into(),
+        };
+        let carte = BTreeMap::from([("minecraft-hikari".to_string(), note("palworld")), ("../x".to_string(), note("../x"))]);
+        ecrire_carte(&donnees.join(FICHIER_EN_COURS), &carte).unwrap();
+        let rien = |_: &str, _: &str| None;
+        let releve = || vec![ProcessusVu { pid: 5, parent: None, depart: 1, nom: "explorer.exe".into(), programme: None }];
+        assert_eq!(rattraper(&donnees, "minecraft-hikari", &rien, &releve), None, "une note d'une autre clé");
+        assert_eq!(rattraper(&donnees, "../x", &rien, &releve), None, "une clé douteuse");
+        assert_eq!(en_cours(&donnees).len(), 2, "rien de réécrit");
+        assert!(exe.is_file() && restes(&donnees).is_empty());
+    }
+
+    /// SV7 (mineur de SV6) : l'issue d'un accord — un autre installeur, ou seulement un autre dossier.
+    #[test]
+    fn sv7_l_issue_d_un_accord_distingue_l_installeur_et_le_dossier() {
+        let dest = Path::new(r"D:\Jeux\serveurs\minecraft-hikari");
+        let s = "ab".repeat(32);
+        assert_eq!(issue_accord(dest, &s, r"d:\jeux\serveurs\minecraft-hikari\", &s.to_uppercase()), None);
+        assert_eq!(issue_accord(dest, &s, r"E:\Jeux\serveurs\minecraft-hikari", &s), Some("accord_a_redemander"));
+        assert_eq!(issue_accord(dest, &s, r"D:\Jeux\serveurs\minecraft-hikari", &"cd".repeat(32)), Some("nouvel_installeur"));
+        assert_eq!(issue_accord(dest, &s, "", ""), Some("nouvel_installeur"), "rien d'accepté");
+    }
+
+    /// SV7 (mineur de SV6) : l'empreinte est recalculée DANS le fil qui lance l'installeur (rien ne peut changer le fichier
+    /// entre les deux) — relu dans le code.
+    #[test]
+    fn sv7_l_empreinte_est_revue_dans_le_fil_qui_lance() {
+        let source = include_str!("serveurs_installation.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        let i = code.find("let lance = tokio::task::spawn_blocking(move || match crate::sauvegarde::empreinte(&exe) {").expect("l'empreinte dans le fil");
+        let suite = &code[i..i + 300];
+        assert!(suite.contains("Ok(sha) if sha.eq_ignore_ascii_case(&attendu) => Some(pc2.executer(&exe, &params, &travail, DELAI_INSTALLEUR))"), "{suite}");
+        assert_eq!(code.matches("pc2.executer(").count(), 1, "un seul lancement de l'installeur");
+    }
+
     /// Mode simulé : la progression est jouée, RIEN n'est écrit (ni fichier, ni note, ni registre).
     #[tokio::test]
     async fn le_mode_simule_joue_la_progression_sans_rien_ecrire() {
@@ -2118,7 +2272,7 @@ mod tests {
         let (racine, emp) = emplacement(d.path());
         let pc = FauxPc::reussi(vec![]);
         let prep = n.serveur_preparer_minecraft(&profil, "minecraft-hikari", &emp, &pc).await.unwrap();
-        assert_eq!((prep.taille, prep.refus.as_deref()), (30334034, None), "la recette simulée = le relevé réel");
+        assert_eq!((prep.taille, prep.refus.as_deref()), (30334063, None), "la recette simulée = le relevé réel");
         let etapes: Etapes = Mutex::new(vec![]);
         let progres = |e: &'static str, f: u64, t: u64| etapes.lock().unwrap().push((e, f, t));
         let b = installer(&n, &profil, &emp,pc.clone(), false, &progres).await.unwrap();

@@ -1265,6 +1265,17 @@ pendant le rangement ; garde `InstallationEnCours` tenue tout du long. Mesuré s
 avec Seb) ; copie de sécurité effacée seulement APRÈS une partie réussie ET sur un oui de la personne ; temps de jeu de
 Prism NON recopié (instance.cfg jamais lu) ; 3e choix « Le laisser où il est (ne plus me le proposer) », noté par PC,
 réactivable dans les Réglages (bureau ET canapé).
+**SV7 codé le 02/12 (0.240.0), CACHÉ** : `serveurs_rangement.rs` (interrupteur `RANGEMENT_OUVERT = false` ; note
+`serveurs-deplacements.json` revalidée à chaque lecture ; copie de TOUT l'ancien dossier sauf instance.cfg, manifeste
+sha256 ; `retrait_lance` noté avant le désinstalleur : après lui, la copie n'est JAMAIS effacée ni refaite, retour à
+« Abri » seulement si aucun désinstalleur vivant ET ancien dossier identique au manifeste ; installeur revérifié ou
+retéléchargé AVANT le retrait ; preuve de désinstallation clé absente + dossier disparu sous 120 s ; restauration de
+`garder` sauf `exclure`, jamais par-dessus ; « Remettre » refusé après réinstallation dans le nouveau dossier ; Finir et
+Remettre indépendants de la recette ; fichiers seulement dans la copie comptés avant tout effacement ; fermeture
+(Alt+F4 et Quitter de Taodbox) refusée seulement après le retrait). Relu par les trois experts : 3 bloquants corrigés
+(copie effacée pendant une désinstallation lente, reprise sans installeur vérifié, « Remettre » en impasse), puis
+contre-relecture : 0 bloquant (corrigés : « Finir » interrupteur fermé, blocage SV6 retiré pour revenir au comportement
+de 0.239.0). JAMAIS ESSAYÉ EN VRAI ; à ouvrir après un essai avec Seb.
 **SV6 codé le 02/12 (0.239.0)** : `serveurs_installation.rs` (absence PROUVÉE par la clé `_is1`, rejouée avec le
 dossier juste avant le lancement ; accord = dossier + sha256 acceptés, sinon accord redemandé ; HEAD X-Sha256 +
 Content-Length, téléchargement plafonné avec reprise et If-Range, fichier nommé par le sha ; exécuteur `PcInno` NON

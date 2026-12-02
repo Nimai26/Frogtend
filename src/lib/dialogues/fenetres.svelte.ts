@@ -7,6 +7,8 @@ export interface OptionChoix<T = string> {
   valeur: T;
   libelle: string;
   detail?: string;
+  /** SV7 : le focus va d'office sur ce choix (le plus prudent : « Le laisser où il est »), à la souris comme à la manette. */
+  premier?: boolean;
 }
 
 interface Base {
@@ -28,7 +30,13 @@ export type Dialogue =
       longueurMax?: number;
       fermer: (r: string | null) => void;
     })
-  | (Base & { sorte: 'choisir'; options: OptionChoix<unknown>[]; fermer: (r: unknown | null) => void })
+  | (Base & {
+      sorte: 'choisir';
+      options: OptionChoix<unknown>[];
+      /** SV7 : pas de bouton « Annuler » (un des choix dit déjà « ne rien faire ») ; Échap ferme quand même (`null`). */
+      sansAnnuler?: boolean;
+      fermer: (r: unknown | null) => void;
+    })
   | (Base & {
       sorte: 'cocher';
       options: OptionChoix<unknown>[];
@@ -185,13 +193,14 @@ export function demander(
 }
 
 /** Un choix dans une liste. Rend la valeur choisie, ou `null`. */
-export function choisir<T>(titre: string, options: OptionChoix<T>[], message?: string): Promise<T | null> {
+export function choisir<T>(titre: string, options: OptionChoix<T>[], message?: string, o: { sansAnnuler?: boolean } = {}): Promise<T | null> {
   return ouvrir<T | null>((id, fermer) => ({
     id,
     sorte: 'choisir',
     titre,
     message,
     options: options as OptionChoix<unknown>[],
+    sansAnnuler: o.sansAnnuler,
     fermer: fermer as (r: unknown | null) => void,
   }));
 }

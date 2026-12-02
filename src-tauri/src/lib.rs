@@ -84,6 +84,7 @@ pub mod sauvegarde;
 pub mod serveurs;
 pub mod serveurs_installation;
 pub mod serveurs_minecraft;
+pub mod serveurs_rangement;
 pub mod source;
 pub mod telechargements;
 
@@ -430,6 +431,21 @@ pub fn run() {
                 n.journaliser(&format!("Menu en jeu : {relances} fils d'un jeu resté figé relancés au démarrage"));
             }
             app.manage(n);
+            // SV7 (interface 5) : Alt+F4 ou la fermeture de la fenêtre principale pendant un rangement de Minecraft
+            // Hikari APRÈS le retrait de l'ancien dossier (ou pendant un installeur de SV6 qui tourne) : refusée, et
+            // l'interface le dit (« ⏳ Attends la fin »). Avant le retrait, on peut fermer.
+            if let Some(w) = app.get_webview_window("main") {
+                let h = app.handle().clone();
+                w.on_window_event(move |e| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                        let donnees = h.state::<noyau::Noyau>().dossier.clone();
+                        if let Some(m) = serveurs_rangement::fermeture_bloquee(&donnees) {
+                            api.prevent_close();
+                            let _ = tauri::Emitter::emit(&h, "fermeture-bloquee", m);
+                        }
+                    }
+                });
+            }
             // Les rangements (copies vérifiées, disques parfois lents ou absents) se font à part : la fenêtre s'ouvre
             // tout de suite.
             let h = app.handle().clone();
@@ -752,6 +768,13 @@ pub fn run() {
             commandes::serveur_minecraft_preparer,
             commandes::serveur_minecraft_installer,
             commandes::serveur_minecraft_installation,
+            commandes::serveur_minecraft_preparer_rangement,
+            commandes::serveur_minecraft_ranger,
+            commandes::serveur_minecraft_finir_rangement,
+            commandes::serveur_minecraft_remettre,
+            commandes::serveur_minecraft_effacer_abri,
+            commandes::serveur_minecraft_ouvrir_abri,
+            commandes::serveur_rangement_ouvert,
             commandes::mods_switch_telecharger,
             commandes::mods_switch_suivi,
             commandes::mods_switch_choisir,

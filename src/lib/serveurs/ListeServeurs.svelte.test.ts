@@ -11,6 +11,8 @@ import type { LectureServeurs, ResultatDemande, ResultatGeste, Serveur } from '.
 const partie = $state({ enJeu: null as number | null, lancement: null as number | null });
 /** Un émulateur ouvert seul (sans partie) : le lancement est impossible (`seul.ts`). */
 const emulateurSeul = $state({ ouvert: false });
+/** SV7 : les réglages de ce PC (`etat.pc`), réactifs. */
+const pcReactif = $state({ valeur: { rangementsRefuses: [] as { cle: string; nom: string }[] } });
 
 const {
   lister,
@@ -36,7 +38,23 @@ const {
   installerMcSv,
   installationMcSv,
   avecProgresFn,
+  preparerRgSv,
+  rangerSv,
+  finirRgSv,
+  remettreSv,
+  effacerAbriSv,
+  ouvrirAbriSv,
+  reglerPcFn,
+  interrupteurSv,
 } = vi.hoisted(() => ({
+  interrupteurSv: vi.fn<() => Promise<boolean>>(),
+  preparerRgSv: vi.fn<(profil: string, cle: string) => Promise<unknown>>(),
+  rangerSv: vi.fn<(profil: string, cle: string, ancien: string, dossier: string, sha256: string, suivi: number) => Promise<unknown>>(),
+  finirRgSv: vi.fn<(profil: string, cle: string, suivi: number) => Promise<unknown>>(),
+  remettreSv: vi.fn<(profil: string, cle: string, suivi: number) => Promise<unknown>>(),
+  effacerAbriSv: vi.fn<(profil: string, cle: string) => Promise<number>>(),
+  ouvrirAbriSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
+  reglerPcFn: vi.fn<(chemin: string, valeur: unknown) => Promise<void>>(),
   lister: vi.fn<() => Promise<LectureServeurs>>(),
   toast: vi.fn(),
   etatJeuSv: vi.fn<(profil: string, cle: string) => Promise<string>>(),
@@ -51,15 +69,24 @@ const {
   reprendreMcSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
   preparerMcSv: vi.fn<(profil: string, cle: string) => Promise<unknown>>(),
   installerMcSv: vi.fn<(profil: string, cle: string, dossier: string, sha256: string, suivi: number) => Promise<{ issue: string }>>(),
-  installationMcSv: vi.fn<(profil: string, cle: string) => Promise<{ en_cours: boolean; nouvelle_version: boolean }>>(),
+  installationMcSv: vi.fn<(profil: string, cle: string) => Promise<{ en_cours: boolean; nouvelle_version: boolean; hors_frogtend?: boolean; rangement?: unknown }>>(),
   avecProgresFn: vi.fn(),
   demanderSv: vi.fn<(profil: string, cle: string) => Promise<ResultatDemande>>(),
   gesteSv: vi.fn<(profil: string, id: number, geste: string, motif: string | null) => Promise<ResultatGeste>>(),
   piloterSv: vi.fn<(profil: string, cle: string, geste: string) => Promise<{ geste: string }>>(),
   demanderFenetre: vi.fn<(titre: string, o?: unknown) => Promise<string | null>>(),
   confirmerFenetre: vi.fn<(titre: string, o?: unknown) => Promise<boolean>>(),
-  choisirFenetre: vi.fn<(titre: string, options: { valeur: unknown; libelle: string }[], message?: string) => Promise<unknown>>(),
-  etat: { profilOuvert: { id: 'p1' } as { id: string } | null },
+  choisirFenetre: vi.fn<(titre: string, options: { valeur: unknown; libelle: string }[], message?: string, o?: unknown) => Promise<unknown>>(),
+  // SV7 : les réglages de ce PC, RÉACTIFS comme les vrais (`pcReactif`, lu à l'appel).
+  etat: {
+    profilOuvert: { id: 'p1' } as { id: string } | null,
+    get pc(): { rangementsRefuses: { cle: string; nom: string }[] } {
+      return pcReactif.valeur;
+    },
+    set pc(v: { rangementsRefuses: { cle: string; nom: string }[] }) {
+      pcReactif.valeur = v;
+    },
+  },
 }));
 vi.mock('$lib/api', () => ({
   api: {
@@ -76,6 +103,13 @@ vi.mock('$lib/api', () => ({
     serveurMinecraftPreparer: (p: string, c: string) => preparerMcSv(p, c),
     serveurMinecraftInstaller: (p: string, c: string, d: string, h: string, s: number) => installerMcSv(p, c, d, h, s),
     serveurMinecraftInstallation: (p: string, c: string) => installationMcSv(p, c),
+    serveurMinecraftPreparerRangement: (p: string, c: string) => preparerRgSv(p, c),
+    serveurMinecraftRanger: (p: string, c: string, a: string, d: string, h: string, s: number) => rangerSv(p, c, a, d, h, s),
+    serveurMinecraftFinirRangement: (p: string, c: string, s: number) => finirRgSv(p, c, s),
+    serveurMinecraftRemettre: (p: string, c: string, s: number) => remettreSv(p, c, s),
+    serveurMinecraftEffacerAbri: (p: string, c: string) => effacerAbriSv(p, c),
+    serveurMinecraftOuvrirAbri: (p: string, c: string) => ouvrirAbriSv(p, c),
+    serveurRangementOuvert: () => interrupteurSv(),
   },
   estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
 }));
@@ -83,7 +117,7 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   toast: (...a: unknown[]) => toast(...a),
   demander: (t: string, o?: unknown) => demanderFenetre(t, o),
   confirmer: (t: string, o?: unknown) => confirmerFenetre(t, o),
-  choisir: (t: string, o: { valeur: unknown; libelle: string }[], m?: string) => choisirFenetre(t, o, m),
+  choisir: (t: string, o: { valeur: unknown; libelle: string }[], m?: string, x?: unknown) => (x === undefined ? choisirFenetre(t, o, m) : choisirFenetre(t, o, m, x)),
   informer: (t: string, m?: string) => informerFenetre(t, m),
   rejoindre: (t: string, o: Parameters<typeof rejoindreFenetre>[1]) => rejoindreFenetre(t, o),
 }));
@@ -99,7 +133,7 @@ vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ rechargerJeuxDuPc: ()
 vi.mock('$lib/boutiques/jeu-boutique', () => ({
   messageInstallationCanape: () => 'La fenêtre d’installation de Steam s’ouvre : valide-la (⊞/Guide pour revenir à Frogtend).',
 }));
-vi.mock('$lib/etat.svelte', () => ({ etat }));
+vi.mock('$lib/etat.svelte', () => ({ etat, reglerPc: (c: string, v: unknown) => reglerPcFn(c, v) }));
 // SV6 : le toast de progression (son écoute du cœur n'existe pas ici) : le travail est lancé tel quel.
 vi.mock('$lib/mods/progres.svelte', () => ({
   avecProgres: (m: string, a: boolean, travail: (suivi: number) => Promise<unknown>, depart?: unknown, sur?: (p: { etape: string }) => void) =>
@@ -116,7 +150,8 @@ vi.mock('$lib/taodbox/manette.svelte', () => ({
 import ListeServeurs from './ListeServeurs.svelte';
 import { piloter, pilotages } from './pilotage.svelte';
 import { etatsJeu, gestesJeu } from './jouer.svelte';
-import { avertissementSortieHikari, etatsMinecraft, installHikari } from './minecraft.svelte';
+import { avertissementSortieHikari, blocageSortieHikari, etatsMinecraft, installHikari, interrupteurRangement } from './minecraft.svelte';
+import ReglageRangement from './ReglageRangement.svelte';
 import { partieServeur, surEvenementPartieServeur } from './partie-serveur.svelte';
 
 const serveur = (x: Partial<Serveur> = {}): Serveur => ({
@@ -204,7 +239,14 @@ beforeEach(() => {
   installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false });
   avecProgresFn.mockReset();
   avecProgresFn.mockImplementation((_m: string, _a: boolean, travail: (suivi: number) => Promise<unknown>) => travail(7));
-  Object.assign(installHikari, { cle: null, nom: '', phase: null });
+  Object.assign(installHikari, { cle: null, nom: '', phase: null, operation: null });
+  Object.assign(interrupteurRangement, { ouvert: false, lu: false });
+  etat.pc = { rangementsRefuses: [] };
+  for (const f of [preparerRgSv, rangerSv, finirRgSv, remettreSv, effacerAbriSv, ouvrirAbriSv, reglerPcFn, interrupteurSv]) f.mockReset();
+  interrupteurSv.mockResolvedValue(true);
+  reglerPcFn.mockImplementation(async (c: string, v: unknown) => {
+    if (c === 'rangementsRefuses') etat.pc = { rangementsRefuses: v as { cle: string; nom: string }[] };
+  });
   Object.assign(partieServeur, { cle: null, nom: null, id: null, ouverture: null });
 });
 afterEach(() => {
@@ -1823,7 +1865,7 @@ describe('SV6 : ⬇ Installer Minecraft Hikari depuis la carte', () => {
     });
     await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
     await attendre();
-    expect(toast).toHaveBeenCalledWith('Firehouse propose un nouvel installeur de Minecraft Hikari : appuie de nouveau sur « ⬇ Installer ».', 'neutre', { jusquaFermeture: true });
+    expect(toast).toHaveBeenCalledWith('Firehouse propose un nouvel installeur de Minecraft Hikari : appuie de nouveau sur « ⬇ Installer Minecraft Hikari ».', 'neutre', { jusquaFermeture: true });
     expect(lecturesAuMessage).toBeGreaterThan(lectures);
   });
 
@@ -1916,5 +1958,403 @@ describe('SV6 : ⬇ Installer Minecraft Hikari depuis la carte', () => {
     await attendre();
     const message = (confirmerFenetre.mock.calls[0][1] as { message: string }).message;
     expect(message).toContain('choisis « Autoriser » (à la souris ; ⊞/Guide pour revenir à Frogtend).');
+  });
+});
+
+describe('SV7 : 📦 Ranger Minecraft Hikari dans Frogtend (codé mais caché : testé avec hors_frogtend vrai)', () => {
+  const PROGRAMME = {
+    programme: 'prismlauncher.exe',
+    arguments: ['--launch', 'Hikari', '--server', 'mc1.hikari-no-sekai.fr:25565'],
+    appid_existant: '{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}',
+    version_installeur: '20261202-1840',
+    id_jeu: -7,
+    sha256: 'db323859e7c8b059a0123271de9b3fbc17bce922b6498a7b2616c9db2fa1ad4c',
+    taille: 30334063,
+  };
+  const MC: Serveur = serveur({ programme: PROGRAMME });
+  const PREP = {
+    nom: 'Minecraft Hikari',
+    dossier: 'D:\\Mes Jeux\\serveurs\\minecraft-hikari',
+    ancien: 'D:\\Ailleurs\\Hikari',
+    sha256: PROGRAMME.sha256,
+    besoin: 6 * 1024 ** 3,
+    lecteur: 'D:',
+    libre: 500e9,
+    installeur: 30334063,
+    minutes: 7,
+    refus: null,
+  };
+  const MESSAGE = [
+    'Frogtend va déplacer Minecraft Hikari dans D:\\Mes Jeux\\serveurs\\minecraft-hikari.',
+    'Tu gardes ta connexion Microsoft, tes mondes, tes cartes, tes captures et tes réglages ; le reste de l’ancien dossier reste dans la copie de sécurité.',
+    'Il faut 6 Go libres sur D: : une copie de sécurité est faite d’abord ; après ta prochaine partie, Frogtend te proposera de l’effacer.',
+    'Frogtend téléchargera aussi l’installeur depuis Firehouse : 28,9 Mo.',
+    'Ça prend environ 7 minutes : ne ferme pas Frogtend et ne joue pas pendant ce temps.',
+    'Les raccourcis du Bureau et du menu Démarrer continueront de marcher.',
+    '⚠ La première fois que tu joueras ensuite, Windows demandera d’autoriser Java : choisis « Autoriser ». Il peut demander le mot de passe d’un adulte (administrateur). Si personne ne l’a, laisse Minecraft où il est.',
+  ].join('\n');
+  const OPTIONS = [
+    { valeur: 'ranger', libelle: '📦 Ranger dans Frogtend' },
+    { valeur: 'laisser', libelle: 'Le laisser où il est', premier: true },
+    { valeur: 'ne_plus', libelle: 'Le laisser où il est (ne plus me le proposer)' },
+  ];
+  const LIGNE = 'Minecraft Hikari est rangé hors de Frogtend. Tu peux jouer comme ça, ou le ranger avec tes autres jeux.';
+  const bouton = (nom: string) => screen.queryByRole('button', { name: nom });
+  const blocDe = (cle: string) => document.querySelector(`article[data-cle="${cle}"] section.jouer`);
+  const bilan = (issue: string, x: Record<string, unknown> = {}) => ({ issue, abri: null, raison: null, ...x });
+
+  beforeEach(() => {
+    etatMcSv.mockResolvedValue('pret');
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, hors_frogtend: true, rangement: null });
+    preparerRgSv.mockResolvedValue({ ...PREP });
+  });
+
+  it('caché (le cœur ne dit pas hors_frogtend) : ni ligne ni bouton de rangement, « ▶ Jouer » intact', async () => {
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false });
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    expect(bouton('📦 Ranger dans Frogtend')).toBeNull();
+    expect(texte()).not.toContain('hors de Frogtend');
+  });
+
+  it('au bureau : la ligne, « ▶ Jouer » principal et « 📦 Ranger dans Frogtend » secondaire ; la fenêtre, le rangement, le succès', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    choisirFenetre.mockResolvedValue('ranger');
+    rangerSv.mockImplementation(async () => {
+      installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, hors_frogtend: false, rangement: { etat: 'fini', apres_retrait: true, abri_octets: 1e9, abri_effacable: false } });
+      return bilan('range');
+    });
+    render(ListeServeurs);
+    await attendre();
+    expect(blocDe('minecraft-hikari')!.textContent).toContain(LIGNE);
+    expect(bouton('▶ Jouer')!.classList.contains('primary')).toBe(true);
+    const r = bouton('📦 Ranger dans Frogtend')!;
+    expect(r.classList.contains('primary')).toBe(false);
+    r.focus();
+    await fireEvent.click(r);
+    await attendre();
+    expect(preparerRgSv).toHaveBeenCalledWith('p1', 'minecraft-hikari');
+    expect(choisirFenetre).toHaveBeenCalledWith('📦 Ranger Minecraft Hikari dans Frogtend ?', OPTIONS, MESSAGE, { sansAnnuler: true });
+    expect(rangerSv).toHaveBeenCalledWith('p1', 'minecraft-hikari', PREP.ancien, PREP.dossier, PREP.sha256, 7);
+    expect(avecProgresFn.mock.calls[0][0]).toBe('📦 Minecraft Hikari');
+    expect(toast).toHaveBeenCalledWith('✅ Minecraft Hikari est rangé dans Frogtend.', 'ok');
+    expect(bouton('📦 Ranger dans Frogtend')).toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe('▶ Jouer');
+    expect(installHikari.cle).toBeNull();
+    // Le premier « ▶ Jouer » rappelle l'autorisation de Java (une fois).
+    rejoindreFenetre.mockResolvedValue(false);
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    expect(rejoindreFenetre.mock.calls[0][1].message).toContain('⚠ Windows va demander d’autoriser Java');
+  });
+
+  it('« Le laisser où il est » ne fait rien ; « ne plus me le proposer » est noté pour ce PC, puis réactivable', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    choisirFenetre.mockResolvedValue('laisser');
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('📦 Ranger dans Frogtend')!);
+    await attendre();
+    expect(rangerSv).not.toHaveBeenCalled();
+    expect(reglerPcFn).not.toHaveBeenCalled();
+    choisirFenetre.mockResolvedValue('ne_plus');
+    await fireEvent.click(bouton('📦 Ranger dans Frogtend')!);
+    await attendre();
+    expect(reglerPcFn).toHaveBeenCalledWith('rangementsRefuses', [{ cle: 'minecraft-hikari', nom: 'Hikari no Sekai' }]);
+    expect(rangerSv).not.toHaveBeenCalled();
+    cleanup();
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('📦 Ranger dans Frogtend')).toBeNull();
+    expect(texte()).not.toContain('hors de Frogtend');
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    // Le réglage (bureau) : l'interrupteur le propose de nouveau.
+    cleanup();
+    render(ReglageRangement);
+    await attendre();
+    expect(texte()).toContain('📦 Me proposer de ranger le jeu de « Hikari no Sekai » dans Frogtend');
+    const s = screen.getByRole('switch');
+    expect(s.getAttribute('aria-checked')).toBe('false');
+    await fireEvent.click(s);
+    await attendre();
+    expect(reglerPcFn).toHaveBeenLastCalledWith('rangementsRefuses', []);
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('au canapé : la ligne seule, jamais le bouton ; le réglage « ne plus proposer » se réactive à la manette', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    expect(blocDe('minecraft-hikari')!.textContent).toContain('Minecraft Hikari est rangé hors de Frogtend : pour le ranger, ouvre Frogtend sur l’ordinateur.');
+    expect(bouton('📦 Ranger dans Frogtend')).toBeNull();
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+    cleanup();
+    etat.pc = { rangementsRefuses: [{ cle: 'minecraft-hikari', nom: 'Hikari no Sekai' }] };
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    expect(texte()).not.toContain('hors de Frogtend');
+    await fireEvent.click(screen.getByRole('switch'));
+    await attendre();
+    expect(reglerPcFn).toHaveBeenCalledWith('rangementsRefuses', []);
+  });
+
+  it('pendant le rangement : « ⏳ Rangement… » inactif ; fermer pendant la copie est sans danger, après le retrait jamais', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    choisirFenetre.mockResolvedValue('ranger');
+    let finir: (b: unknown) => void = () => {};
+    let progres: (p: { etape: string }) => void = () => {};
+    avecProgresFn.mockImplementation((_m: string, _a: boolean, travail: (suivi: number) => Promise<unknown>, _d: unknown, sur: (p: { etape: string }) => void) => {
+      progres = sur;
+      void travail(7);
+      return new Promise((r) => (finir = r));
+    });
+    rangerSv.mockResolvedValue(bilan('range'));
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('📦 Ranger dans Frogtend')!);
+    await attendre();
+    const b = bouton('⏳ Rangement de Minecraft Hikari…')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(bouton('▶ Jouer')).toBeNull();
+    await fireEvent.click(b);
+    expect(toast).toHaveBeenCalledWith('⏳ Minecraft Hikari est en train d’être rangé : attends la fin.', 'neutre');
+    progres({ etape: 'copie' });
+    expect(avertissementSortieHikari()).toBe('« Minecraft Hikari » est en train d’être copié : si tu fermes, ton jeu ne bouge pas ; au prochain démarrage, Frogtend te proposera de finir ou de tout remettre comme avant.');
+    expect(blocageSortieHikari()).toBeNull();
+    progres({ etape: 'retrait_ancien' });
+    expect(blocageSortieHikari()).toBe('Minecraft Hikari est à moitié rangé : laisse-le finir.');
+    expect(avertissementSortieHikari()).toBeNull();
+    finir(bilan('range'));
+    await attendre();
+    expect(blocageSortieHikari()).toBeNull();
+    expect(installHikari.operation).toBeNull();
+  });
+
+  it('interrompu : au bureau « ▶ Finir le rangement » et « ↩ Remettre comme avant » ; au canapé la ligne seule, pas de Jouer', async () => {
+    etatMcSv.mockResolvedValue('installation');
+    installationMcSv.mockResolvedValue({ en_cours: true, nouvelle_version: false, hors_frogtend: false, rangement: { etat: 'interrompu', apres_retrait: true, abri_octets: 1e9, abri_effacable: false } });
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    expect(blocDe('minecraft-hikari')!.textContent).toContain('⚠ Le rangement de Minecraft Hikari a été interrompu. Tes affaires sont en sécurité.');
+    expect(bouton('▶ Finir le rangement')).not.toBeNull();
+    expect(bouton('↩ Remettre comme avant')).not.toBeNull();
+    expect(bouton('▶ Jouer')).toBeNull();
+    // Finir : le cœur reprend ; rangé.
+    finirRgSv.mockImplementation(async () => {
+      etatMcSv.mockResolvedValue('pret');
+      installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, hors_frogtend: false, rangement: { etat: 'fini', apres_retrait: true, abri_octets: 1e9, abri_effacable: false } });
+      return bilan('range');
+    });
+    await fireEvent.click(bouton('▶ Finir le rangement')!);
+    await attendre();
+    expect(finirRgSv).toHaveBeenCalledWith('p1', 'minecraft-hikari', 7);
+    expect(toast).toHaveBeenCalledWith('✅ Minecraft Hikari est rangé dans Frogtend.', 'ok');
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    cleanup();
+    etatMcSv.mockResolvedValue('installation');
+    installationMcSv.mockResolvedValue({ en_cours: true, nouvelle_version: false, hors_frogtend: false, rangement: { etat: 'interrompu', apres_retrait: true, abri_octets: 1e9, abri_effacable: false } });
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    expect(blocDe('minecraft-hikari')!.textContent).toContain('a été interrompu');
+    expect(blocDe('minecraft-hikari')!.querySelectorAll('button').length).toBe(0);
+  });
+
+  it('« ↩ Remettre comme avant » : revenu à sa place, ou raté — la copie reste, son dossier dit, « 📂 Ouvrir le dossier de la copie »', async () => {
+    etatMcSv.mockResolvedValue('installation');
+    installationMcSv.mockResolvedValue({ en_cours: true, nouvelle_version: false, rangement: { etat: 'interrompu', apres_retrait: true, abri_octets: 1, abri_effacable: false } });
+    lister.mockResolvedValue(ok([MC]));
+    remettreSv.mockResolvedValue(bilan('remis'));
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('↩ Remettre comme avant')!);
+    await attendre();
+    expect(remettreSv).toHaveBeenCalledWith('p1', 'minecraft-hikari', 7);
+    expect(informerFenetre).toHaveBeenCalledWith('↩ Minecraft Hikari', 'Minecraft Hikari est revenu à sa place : tu peux jouer comme avant. Rien n’a été perdu.');
+    remettreSv.mockResolvedValue(bilan('remis_rate', { abri: 'D:\\Mes Jeux\\Installeurs Frogtend\\serveurs\\minecraft-hikari\\abri-1' }));
+    choisirFenetre.mockResolvedValue('ouvrir');
+    await fireEvent.click(bouton('↩ Remettre comme avant')!);
+    await attendre();
+    expect(choisirFenetre).toHaveBeenCalledWith(
+      '⚠ Minecraft Hikari',
+      [
+        { valeur: 'ouvrir', libelle: '📂 Ouvrir le dossier de la copie' },
+        { valeur: 'fermer', libelle: 'Fermer', premier: true },
+      ],
+      '⚠ Minecraft Hikari n’a pas pu être rangé. Tes mondes, tes cartes et ta connexion sont gardés dans D:\\Mes Jeux\\Installeurs Frogtend\\serveurs\\minecraft-hikari\\abri-1. Ne supprime pas ce dossier. Demande de l’aide à la personne qui s’occupe de Frogtend.',
+      { sansAnnuler: true },
+    );
+    expect(ouvrirAbriSv).toHaveBeenCalledWith('p1', 'minecraft-hikari');
+  });
+
+  it('un rangement interrompu après le retrait, dit dans une fenêtre ; une erreur du cœur aussi (jamais de nouvel essai seul)', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    choisirFenetre.mockResolvedValue('ranger');
+    rangerSv.mockResolvedValue(bilan('interrompu', { raison: 'L’installation de Minecraft Hikari prend plus de temps que prévu.' }));
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('📦 Ranger dans Frogtend')!);
+    await attendre();
+    expect(informerFenetre.mock.calls[0][0]).toBe('📦 Ranger Minecraft Hikari');
+    expect(informerFenetre.mock.calls[0][1]).toContain('⚠ Le rangement de Minecraft Hikari a été interrompu. Tes affaires sont en sécurité.');
+    rangerSv.mockRejectedValue({ sorte: 'refus', motif: 'Minecraft Hikari est ouvert : ferme-le, puis recommence. Rien n’a bougé.' });
+    await fireEvent.click(bouton('📦 Ranger dans Frogtend')!);
+    await attendre();
+    expect(informerFenetre).toHaveBeenLastCalledWith('📦 Ranger Minecraft Hikari', '⚠ Minecraft Hikari est ouvert : ferme-le, puis recommence. Rien n’a bougé.');
+    expect(rangerSv).toHaveBeenCalledTimes(2);
+  });
+
+  it('accord à redemander : la liste relue, puis dit ; refus de la fenêtre : rien ne part', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    choisirFenetre.mockResolvedValue('ranger');
+    rangerSv.mockResolvedValue(bilan('accord_a_redemander'));
+    render(ListeServeurs);
+    await attendre();
+    const avant = lister.mock.calls.length;
+    await fireEvent.click(bouton('📦 Ranger dans Frogtend')!);
+    await attendre();
+    expect(lister.mock.calls.length).toBeGreaterThan(avant);
+    expect(toast).toHaveBeenCalledWith('Le dossier des jeux a changé depuis ton accord : appuie de nouveau sur « 📦 Ranger dans Frogtend » pour voir le nouveau.', 'neutre', { jusquaFermeture: true });
+    preparerRgSv.mockResolvedValue({ ...PREP, refus: 'Pas assez de place sur D: : il faut 6 Go libres, il en reste 1 Go.' });
+    rangerSv.mockClear();
+    await fireEvent.click(bouton('📦 Ranger dans Frogtend')!);
+    await attendre();
+    expect(informerFenetre).toHaveBeenLastCalledWith('📦 Ranger Minecraft Hikari', 'Pas assez de place sur D: : il faut 6 Go libres, il en reste 1 Go.');
+    expect(rangerSv).not.toHaveBeenCalled();
+  });
+
+  it('après une partie réussie : « 🗑 Effacer la copie de sécurité » au bureau, seulement sur un « oui »', async () => {
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, hors_frogtend: false, rangement: { etat: 'fini', apres_retrait: true, abri_octets: 1288490188, abri_effacable: true } });
+    lister.mockResolvedValue(ok([MC]));
+    confirmerFenetre.mockResolvedValue(false);
+    render(ListeServeurs);
+    await attendre();
+    const b = bouton('🗑 Effacer la copie de sécurité (1,2 Go)')!;
+    await fireEvent.click(b);
+    await attendre();
+    expect(confirmerFenetre.mock.calls[0][0]).toBe('🗑 Effacer la copie de sécurité ?');
+    expect(effacerAbriSv).not.toHaveBeenCalled();
+    confirmerFenetre.mockResolvedValue(true);
+    effacerAbriSv.mockResolvedValue(1288490188);
+    await fireEvent.click(bouton('🗑 Effacer la copie de sécurité (1,2 Go)')!);
+    await attendre();
+    expect(effacerAbriSv).toHaveBeenCalledWith('p1', 'minecraft-hikari');
+    cleanup();
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    expect(screen.queryByRole('button', { name: /Effacer la copie/ })).toBeNull();
+  });
+
+  it('interrompu AVANT le retrait : « ▶ Jouer » reste ouvert et principal, finir et remettre en secondaire', async () => {
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, hors_frogtend: false, rangement: { etat: 'interrompu', apres_retrait: false, abri_octets: 1, abri_effacable: false } });
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('▶ Jouer')!.classList.contains('primary')).toBe(true);
+    expect(bouton('▶ Finir le rangement')!.classList.contains('primary')).toBe(false);
+    expect(bouton('↩ Remettre comme avant')).not.toBeNull();
+  });
+
+  it('démarrage après une interruption : l’état ne se relit pas → « ↻ Relire », jamais « ⏳ Installation… » pour toujours', async () => {
+    etatMcSv.mockResolvedValue('installation');
+    installationMcSv.mockRejectedValue({ sorte: 'disque', motif: 'illisible' });
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('⏳ Installation de Minecraft Hikari…')).toBeNull();
+    expect(texte()).toContain('⚠ Frogtend n’a pas pu relire l’état de Minecraft Hikari.');
+    etatMcSv.mockResolvedValue('pret');
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false });
+    await fireEvent.click(bouton('↻ Relire')!);
+    await attendre();
+    expect(bouton('▶ Jouer')).not.toBeNull();
+  });
+
+  it('effacer quand des fichiers ne sont QUE dans la copie : on le dit, et on propose d’ouvrir la copie', async () => {
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, rangement: { etat: 'fini', apres_retrait: true, abri_octets: 1288490188, abri_effacable: true, deplace: true, hors_garde: 2 } });
+    lister.mockResolvedValue(ok([MC]));
+    choisirFenetre.mockResolvedValue('ouvrir');
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('🗑 Effacer la copie de sécurité (1,2 Go)')!);
+    await attendre();
+    const [titre, options, message, o] = choisirFenetre.mock.calls[0];
+    expect(titre).toBe('🗑 Effacer la copie de sécurité ?');
+    expect(message).toContain('2 fichiers ne sont que dans la copie (par exemple une autre instance de Prism).');
+    expect(message).not.toContain('plus utile');
+    expect(options.map((x) => x.libelle)).toEqual(['Garder la copie', '📂 Ouvrir le dossier de la copie', '🗑 Effacer']);
+    expect(o).toEqual({ sansAnnuler: true });
+    expect(ouvrirAbriSv).toHaveBeenCalledWith('p1', 'minecraft-hikari');
+    expect(effacerAbriSv).not.toHaveBeenCalled();
+  });
+
+  it('le rappel de Java vient de la note (gardé après une relance) ; au canapé, jouer d’abord à l’ordinateur', async () => {
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, rangement: { etat: 'fini', apres_retrait: true, abri_octets: 1, abri_effacable: false, deplace: true, hors_garde: 0 } });
+    lister.mockResolvedValue(ok([MC]));
+    rejoindreFenetre.mockResolvedValue(false);
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    expect(rejoindreFenetre.mock.calls[0][1].message).toContain('Fais ta première partie depuis l’ordinateur : Windows y demandera d’autoriser Java.');
+    // Après une partie réussie, plus de rappel.
+    cleanup();
+    rejoindreFenetre.mockClear();
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, rangement: { etat: 'fini', apres_retrait: true, abri_octets: 1, abri_effacable: true, deplace: true, hors_garde: 0 } });
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    expect(rejoindreFenetre.mock.calls[0][1].message).not.toContain('Java');
+  });
+
+  it('interrupteur fermé : une note d’avant le retrait n’offre que « ↩ Remettre comme avant », « ▶ Jouer » reste ouvert', async () => {
+    interrupteurSv.mockResolvedValue(false);
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false, rangement: { etat: 'interrompu', apres_retrait: false, abri_octets: 1, abri_effacable: false } });
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    expect(bouton('↩ Remettre comme avant')).not.toBeNull();
+    expect(bouton('▶ Finir le rangement')).toBeNull();
+  });
+
+  it('m3 : Échap (ou B) dans la fenêtre d’accord = « Le laisser où il est », jamais « ne plus me le proposer »', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    choisirFenetre.mockResolvedValue(null);
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('📦 Ranger dans Frogtend')!);
+    await attendre();
+    expect(choisirFenetre).toHaveBeenCalledTimes(1);
+    expect(rangerSv).not.toHaveBeenCalled();
+    expect(reglerPcFn).not.toHaveBeenCalled();
+    expect(bouton('📦 Ranger dans Frogtend')).not.toBeNull();
+    expect(installHikari.cle).toBeNull();
+  });
+
+  it('interrupteur fermé : le réglage « ne plus proposer » n’est jamais montré', async () => {
+    interrupteurSv.mockResolvedValue(false);
+    etat.pc = { rangementsRefuses: [{ cle: 'minecraft-hikari', nom: 'Hikari no Sekai' }] };
+    render(ReglageRangement);
+    await attendre();
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('mineur de SV6 : « ⬇ Installer » avec un dossier changé depuis le oui → « accord à redemander », dit après relecture', async () => {
+    etatMcSv.mockResolvedValue('absent');
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false });
+    preparerMcSv.mockResolvedValue({ nom: 'Minecraft Hikari', taille: 1, taille_installee: null, taille_typique: null, dossier: 'D:\\J', sha256: 'x', libre: null, deja_recus: 0, refus: null });
+    confirmerFenetre.mockResolvedValue(true);
+    installerMcSv.mockResolvedValue({ issue: 'accord_a_redemander' });
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('Le dossier des jeux a changé depuis ton accord : appuie de nouveau sur « ⬇ Installer Minecraft Hikari » pour voir le nouveau.', 'neutre', { jusquaFermeture: true });
   });
 });
