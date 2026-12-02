@@ -6,6 +6,25 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎮 Minecraft Hikari depuis Frogtend (0.238.0, lot Serveurs SV5)
+Sur Venkman, l'installation détectée est ton installation d'essai (`_essais\hikari-frogtend`) : Frogtend ne fait que
+la lancer, comme ton raccourci du Bureau.
+- [ ] 1. Minecraft et Prism FERMÉS, serveur Minecraft allumé : la carte « Hikari no Sekai » a un bloc « 🎮 Pour jouer »
+      avec « ▶ Jouer ».
+- [ ] 2. « ▶ Jouer » : une fenêtre explique (rejoint tout seul, mise à jour d'une minute, compte Microsoft la 1re fois),
+      « ▶ Lancer Minecraft » : Prism s'ouvre, se met à jour, puis Minecraft arrive DIRECTEMENT sur le serveur
+      (vérifie l'adresse avec le port, besoin 68). La carte dit « ▶ En cours ».
+- [ ] 3. Pendant la partie : carte Palworld « ⏸ Une autre partie est en cours » ; mention « Pendant ta partie… » sur la
+      liste ; dans la ludothèque, le ▶ d'un jeu est grisé avec son explication au survol.
+- [ ] 4. Quitte Minecraft : la carte revient à « ▶ Jouer » (au plus ~1 min après, la grâce de 60 s) ; si Prism reste
+      ouvert, un message « Tu peux fermer la fenêtre de Prism Launcher ». (Je regarde ensuite le journal : java apparu,
+      jeu lancé, fin, session début/fin.) Pendant cette minute, un nouveau « ▶ Jouer » peut être refusé
+      (« Minecraft est en cours ») : c'est voulu, Firehouse est encore prévenu de la fin.
+- [ ] 5. Prism ouvert SEUL (sans jeu) : la carte dit « Prism Launcher est déjà ouvert : ferme-le, puis relance. »
+- [ ] 6. Minecraft lancé par ton raccourci du Bureau : la carte propose « ▶ Reprendre la partie » ; un clic → « ▶ En
+      cours » ; quitte → « ▶ Jouer ».
+- [ ] 7. (au canapé, plus tard) la fenêtre dit « Appuie sur… » et prévient « clavier et souris » ; retour à Taodbox.
+
 ## ⏳ Attente des boutiques et reprise d'une partie (0.237.0)
 Steam a déjà installé les composants de Palworld sur Venkman : l'attente longue ne se reproduira pas avec lui (elle a
 été essayée en simulation). Ce qui reste à voir chez toi :

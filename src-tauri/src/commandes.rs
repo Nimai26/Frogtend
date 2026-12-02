@@ -3758,7 +3758,103 @@ pub async fn emulateur_ouvrir_seul(app: AppHandle, noyau: State<'_, Noyau>, plat
 /// ▶ Jouer reste bloqué tant qu'il est ouvert).
 #[tauri::command]
 pub fn emulateur_seul_etat(noyau: State<'_, Noyau>) -> Option<String> {
+    // SV5 : la partie d'un serveur (Minecraft) tient le même verrou, mais ce n'est pas un émulateur (l'interface la
+    // relit par `serveur_partie_etat`).
+    if crate::serveurs_minecraft::partie_en_cours(&noyau.dossier).is_some() {
+        return None;
+    }
     noyau.emulateur_seul_nom()
+}
+
+// --- SV5 : jouer au Minecraft d'un serveur avec l'installation Hikari déjà présente (lancée EN PLACE) ---
+
+/// L'événement « partie-serveur » : la partie d'un serveur commence ou finit. `prism_reste` : Prism Launcher, ouvert
+/// par Frogtend, est resté ouvert (« Tu peux fermer la fenêtre de Prism Launcher. »). Rien de privé (ni dossier, ni
+/// adresse).
+#[derive(Clone, Serialize)]
+#[serde(tag = "sorte", rename_all = "snake_case")]
+enum EvenementPartieServeur {
+    Debut { cle: String, nom: String, id: i64 },
+    Fin { cle: String, nom: String, prism_reste: bool },
+}
+
+/// 🕹 SV5 : l'état de Minecraft Hikari sur ce PC pour le serveur `cle` (« absent », « abime », « pret »,
+/// « deja_ouvert », « prism_seul ») — lu EN DIRECT dans le registre (clé construite depuis la recette) et les
+/// processus ; jamais gardé, jamais au journal. Lecture seule.
+#[tauri::command]
+pub async fn serveur_etat_minecraft(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<String> {
+    let e = noyau.serveur_etat_minecraft(&profil, &cle, crate::registre::lire_texte_hkcu, crate::lancement::releve_complet).await?;
+    Ok(e.mot().to_string())
+}
+
+/// 🕹 SV5 : « ▶ Jouer » — lance Prism Launcher EN PLACE (`<install>\prismlauncher.exe --launch Hikari --server
+/// <adresse>`, sans shell), puis suit la partie (session Firehouse sans jeu, temps NON compté).
+#[tauri::command]
+pub async fn serveur_jouer_minecraft(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<()> {
+    jouer_minecraft(app, noyau, profil, cle, false).await
+}
+
+/// 🕹 SV5 : « ▶ Reprendre la partie » — Minecraft est déjà ouvert (un Java de l'installation) : suivi sans rien relancer.
+#[tauri::command]
+pub async fn serveur_reprendre_minecraft(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<()> {
+    jouer_minecraft(app, noyau, profil, cle, true).await
+}
+
+/// La partie de serveur en cours (après un rechargement de l'interface), sinon `None`.
+#[tauri::command]
+pub fn serveur_partie_etat(noyau: State<'_, Noyau>) -> Option<crate::serveurs_minecraft::PartieServeurVue> {
+    crate::serveurs_minecraft::partie_en_cours(&noyau.dossier)
+}
+
+async fn jouer_minecraft(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String, reprise: bool) -> Resultat<()> {
+    profil_ouvert(&noyau).await?;
+    let partie_en_cours = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some();
+    let partie = noyau
+        .serveur_jouer_minecraft(&profil, &cle, reprise, partie_en_cours, crate::registre::lire_texte_hkcu, crate::lancement::releve_complet, crate::lancement::demarrer)
+        .await?;
+    // Reprise : le programme choisi (numéro ET heure de départ) doit être toujours le même au début du suivi (Windows
+    // redonne les numéros) ; sinon refusé, verrou et partie rendus.
+    if partie.depart.is_some() {
+        let releve = tauri::async_runtime::spawn_blocking(crate::lancement::releve_complet).await.unwrap_or_default();
+        noyau.verifier_reprise(&partie, &releve)?;
+    }
+    let id = crate::serveurs::id_partie_serveur(&partie.cle);
+    let _ = app.emit("partie-serveur", EvenementPartieServeur::Debut { cle: partie.cle.clone(), nom: partie.nom.clone(), id });
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let noyau = app2.state::<Noyau>();
+        // Le suivi : la racine (Prism lancé, ou un programme de l'installation en reprise) et le dossier de
+        // l'installation ; jamais Frogtend lui-même (`racine_refusee`, incident 0.237.1).
+        let suivi = crate::lancement::Suivi::nouveau(partie.pid, vec![partie.dossier.clone()]);
+        if suivi.racine_refusee() {
+            noyau.journaliser(&format!("serveurs : partie {} : racine refusée (Frogtend lui-même), suivie par son dossier seulement", partie.cle));
+        }
+        let suivi = std::sync::Arc::new(std::sync::Mutex::new(suivi));
+        let programme = partie.programme.clone();
+        let tour = move || {
+            let (s, programme) = (suivi.clone(), programme.clone());
+            async move {
+                tauri::async_runtime::spawn_blocking(move || {
+                    let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
+                    s.en_cours();
+                    crate::serveurs_minecraft::java_et_prism(s.noms_vivants(), &programme)
+                })
+                .await
+                .map_err(|_| Erreur::Disque("Le suivi de la partie s'est arrêté.".into()))
+            }
+        };
+        let debut = std::time::Instant::now();
+        // La fin est TOUJOURS dite à l'interface (elle débloque ▶ Jouer et relit l'état de la carte), dès la fin du suivi,
+        // sans attendre la réponse de Firehouse à « fin ».
+        let (cle, nom) = (partie.cle.clone(), partie.nom.clone());
+        let app3 = app2.clone();
+        noyau
+            .mener_partie_minecraft(&partie, tour, std::time::Duration::from_secs(2), move || debut.elapsed().as_secs(), move |fin| {
+                let _ = app3.emit("partie-serveur", EvenementPartieServeur::Fin { cle, nom, prism_reste: fin.prism_reste });
+            })
+            .await;
+    });
+    Ok(())
 }
 
 /// Garde à l'avance le fond et le logo des jeux du PC pour Taodbox hors ligne (lot Médias M4) : 50 jeux au plus par

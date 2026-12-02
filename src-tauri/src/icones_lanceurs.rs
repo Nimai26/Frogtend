@@ -173,7 +173,7 @@ pub fn adresse_png(png: &[u8]) -> String {
 /// Le programme est un fichier d'un lecteur LOCAL (fixe : jamais un lecteur réseau mappé, qui pourrait bloquer des
 /// secondes sur un serveur absent ; vu AVANT de toucher au fichier).
 #[cfg(windows)]
-fn programme_local(p: &Path) -> bool {
+pub(crate) fn programme_local(p: &Path) -> bool {
     use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
     const DRIVE_FIXED: u32 = 3;

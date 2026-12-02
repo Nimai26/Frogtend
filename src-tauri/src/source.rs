@@ -553,7 +553,8 @@ impl Source {
     /// SV4 (contrat 1.56) : la recette du client, `GET /serveurs/{cle}/client`, en OCTETS (lus par
     /// `serveurs::lire_recette`). `cle` déjà vérifiée par `serveurs::cle_sure` : l'adresse est CONSTRUITE ici
     /// (`serveurs::chemin_recette`), jamais celle servie dans la liste suivie telle quelle. 404 : un message propre au
-    /// serveur (jamais « ne connaît pas ce jeu »). En mode simulé : la recette réelle de Palworld ; aucune autre.
+    /// serveur (jamais « ne connaît pas ce jeu »). En mode simulé : les recettes réelles de Palworld et (SV5) de Minecraft ;
+    /// aucune autre.
     pub async fn recette_serveur(&self, cle: &str) -> Resultat<Vec<u8>> {
         let absente = || Erreur::Introuvable("Firehouse ne sert pas de recette pour ce serveur.".into());
         match self {
@@ -569,6 +570,8 @@ impl Source {
                 }
             }
             Source::Simulee if cle == "palworld" => Ok(crate::serveurs::RECETTE_SIMULEE_PALWORLD.as_bytes().to_vec()),
+            // SV5 : la recette réelle de Minecraft (forme « programme »).
+            Source::Simulee if cle == "minecraft-hikari" => Ok(crate::serveurs::RECETTE_SIMULEE_MINECRAFT.as_bytes().to_vec()),
             Source::Simulee => Err(absente()),
         }
     }

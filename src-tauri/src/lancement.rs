@@ -767,6 +767,8 @@ pub struct Suivi {
     poignees: std::collections::HashMap<Pid, Poignee>,
     /// Ce qui gardait la partie en cours au dernier relevé (voir [`Suivi::vivants`]).
     derniers_vivants: Vec<String>,
+    /// SV5 : les NOMS seuls des programmes de la partie au dernier relevé (voir [`Suivi::noms_vivants`]).
+    derniers_noms: Vec<String>,
 }
 
 /// Ce processus (`numero`, créé à `debut`) est-il un de ceux retenus ? Même numéro ET même heure de création.
@@ -831,7 +833,7 @@ impl Suivi {
         // seraient pris pour la partie. Seuls les dossiers du jeu la suivent alors.
         if !adoptable(racine, std::process::id()) {
             let dossiers: Vec<PathBuf> = dossiers.iter().flat_map(|d| formes_du_dossier(d)).collect();
-            return Suivi { systeme, racine: r, dossiers, vus: Default::default(), morts: Default::default(), poignees: Default::default(), derniers_vivants: Vec::new() };
+            return Suivi { systeme, racine: r, dossiers, vus: Default::default(), morts: Default::default(), poignees: Default::default(), derniers_vivants: Vec::new(), derniers_noms: Vec::new() };
         }
         systeme.refresh_processes(ProcessesToUpdate::Some(&[r]), true);
         let mut poignees = std::collections::HashMap::new();
@@ -856,7 +858,7 @@ impl Suivi {
         let vus = std::collections::HashMap::from([(r, debut)]);
         // Les renvois suivis (jeu Xbox : le vrai dossier du programme, voir `formes_du_dossier`).
         let dossiers: Vec<PathBuf> = dossiers.iter().flat_map(|d| formes_du_dossier(d)).collect();
-        Suivi { systeme, racine: r, dossiers, vus, morts: Default::default(), poignees, derniers_vivants: Vec::new() }
+        Suivi { systeme, racine: r, dossiers, vus, morts: Default::default(), poignees, derniers_vivants: Vec::new(), derniers_noms: Vec::new() }
     }
 
     /// La racine donnée était Frogtend lui-même, refusée (01/12, incident Palworld) : la partie ne tient que par ses
@@ -944,6 +946,7 @@ impl Suivi {
         }
         let _ = self.racine;
         self.derniers_vivants.clear();
+        self.derniers_noms.clear();
         for (pid, p) in processus {
             // Frogtend ne tient jamais la partie, même rangé dans le dossier du jeu (01/12, incident Palworld).
             if !adoptable(pid.as_u32(), moi) {
@@ -953,9 +956,16 @@ impl Suivi {
             if descendant || self.dans_un_dossier(programme_du_processus(pid.as_u32(), p).as_deref()) {
                 let pourquoi = if descendant { "lancé par la partie" } else { "dans le dossier du jeu" };
                 self.derniers_vivants.push(format!("{} ({}, {pourquoi})", p.name().to_string_lossy(), pid.as_u32()));
+                self.derniers_noms.push(p.name().to_string_lossy().to_string());
             }
         }
         !self.derniers_vivants.is_empty()
+    }
+
+    /// SV5 : les noms des programmes de la partie au dernier relevé (« javaw.exe », « prismlauncher.exe »), pour la
+    /// règle de fin de Minecraft (`serveurs_minecraft::RegleFin`). Jamais un chemin.
+    pub fn noms_vivants(&self) -> &[String] {
+        &self.derniers_noms
     }
 
     /// Les programmes qui faisaient la partie « en cours » au dernier relevé (nom, numéro, pourquoi) : pour le journal,

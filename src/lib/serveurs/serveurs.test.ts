@@ -36,7 +36,95 @@ import {
   RECETTE_HORS_CONTRAT,
   type EtatJeu,
   type JeuServeur,
+  blocMinecraft,
+  fenetreMinecraft,
+  messageFinMinecraft,
+  MINECRAFT_ABSENT,
+  AIDE_MINECRAFT_ABIME,
+  PRISM_SEUL,
+  type EtatMinecraft,
+  type ProgrammeServeur,
 } from './serveurs';
+
+describe('SV5 : Minecraft Hikari déjà sur ce PC (lancé en place)', () => {
+  const PROGRAMME: ProgrammeServeur = {
+    programme: 'prismlauncher.exe',
+    arguments: ['--launch', 'Hikari', '--server', 'mc1.hikari-no-sekai.fr:25565'],
+    appid_existant: '{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}',
+    version_installeur: '20261124-1737',
+    id_jeu: -42,
+  };
+  const s = (statut = 'en_ligne') => ({ statut, programme: PROGRAMME });
+  const bloc = (etat: EtatMinecraft | null, o: { statut?: string; partie?: PartieVue; primaireAilleurs?: boolean; vuLe?: number | null } = {}) =>
+    blocMinecraft({ s: s(o.statut), etat, vuLe: o.vuLe ?? null, partie: o.partie ?? null, primaireAilleurs: o.primaireAilleurs ?? false });
+
+  it('les libellés de chaque état, sur un serveur allumé', () => {
+    expect(bloc('pret')).toEqual({ ligne: '', boutons: [{ geste: 'jouer', libelle: '▶ Jouer', primaire: true, inactif: false }] });
+    expect(bloc('deja_ouvert')).toEqual({ ligne: '', boutons: [{ geste: 'reprendre', libelle: '▶ Reprendre la partie', primaire: true, inactif: false }] });
+    expect(bloc('prism_seul')).toEqual({ ligne: 'Prism Launcher est déjà ouvert : ferme-le, puis relance.', boutons: [{ geste: 'prism_seul', libelle: '▶ Jouer', primaire: false, inactif: true }] });
+    expect(bloc('absent')).toEqual({ ligne: 'Minecraft Hikari n’est pas encore sur ce PC : Frogtend saura bientôt l’installer pour toi.', boutons: [] });
+    expect(MINECRAFT_ABSENT).toBe('Minecraft Hikari n’est pas encore sur ce PC : Frogtend saura bientôt l’installer pour toi.');
+    expect(bloc('abime')).toEqual({ ligne: '⚠ Minecraft Hikari est abîmé sur ce PC.', boutons: [{ geste: 'aide', libelle: '❓ Comment faire', primaire: false, inactif: false }] });
+    expect(AIDE_MINECRAFT_ABIME).toEqual({ titre: '❓ Comment faire', message: 'Demande à un adulte de réinstaller Minecraft Hikari. Bientôt, Frogtend pourra le réinstaller sans rien perdre.' });
+  });
+
+  it('éteint : rien à jouer (la ligne « absent » reste) ; qui démarre : jamais principal ; un principal ailleurs : aucun ici', () => {
+    for (const e of ['pret', 'deja_ouvert', 'prism_seul'] as EtatMinecraft[]) expect(bloc(e, { statut: 'arrete' })).toBeNull();
+    expect(bloc('absent', { statut: 'arrete' })?.ligne).toBe(MINECRAFT_ABSENT);
+    expect(bloc('pret', { statut: 'demarre' })?.boutons[0]).toEqual({ geste: 'jouer', libelle: '▶ Jouer', primaire: false, inactif: false });
+    expect(bloc('pret', { primaireAilleurs: true })?.boutons[0].primaire).toBe(false);
+    // État ancien, état pas encore lu, pas de programme : pas de bloc.
+    expect(bloc('pret', { vuLe: 1 })).toBeNull();
+    expect(bloc(null)).toBeNull();
+    expect(blocMinecraft({ s: { statut: 'en_ligne', programme: null }, etat: 'pret', vuLe: null, partie: null, primaireAilleurs: false })).toBeNull();
+  });
+
+  it('pendant une partie : « ▶ En cours » pour CE serveur, « ⏸ Une autre partie » sinon — jamais « ⏸ Un émulateur est ouvert »', () => {
+    expect(bloc('deja_ouvert', { partie: 'ce_jeu' })?.boutons).toEqual([{ geste: 'en_cours', libelle: '▶ En cours', primaire: false, inactif: true }]);
+    expect(bloc('pret', { partie: 'autre' })?.boutons).toEqual([{ geste: 'autre_partie', libelle: '⏸ Une autre partie est en cours', primaire: false, inactif: true }]);
+    // La partie d'un serveur passe avant tout : même sans lancement impossible vu par la ludothèque.
+    const rien = { enJeu: null, lancement: null };
+    expect(partieVueDuServeur(-42, rien, true, { cle: 'minecraft-hikari', enCours: 'minecraft-hikari' })).toBe('ce_jeu');
+    expect(partieVueDuServeur(-42, rien, false, { cle: 'minecraft-hikari', enCours: 'minecraft-hikari' })).toBe('ce_jeu');
+    // La carte de Palworld pendant la partie de Minecraft.
+    expect(partieVueDuServeur(-2525584267351084, rien, true, { cle: 'palworld', enCours: 'minecraft-hikari' })).toBe('autre');
+    // Sans partie de serveur : la règle d'avant (01/12) reste.
+    expect(partieVueDuServeur(-42, rien, true, { cle: 'minecraft-hikari', enCours: null })).toBe('emulateur');
+    expect(partieVueDuServeur(-42, { enJeu: 7, lancement: null }, true, { cle: 'minecraft-hikari', enCours: null })).toBe('autre');
+    expect(partieVueDuServeur(-42, rien, false, { cle: 'minecraft-hikari', enCours: null })).toBeNull();
+    // Les toasts des boutons inactifs.
+    expect(messageBoutonInactif('en_cours', 'Minecraft')).toBe('▶ Minecraft est déjà en cours.');
+    expect(messageBoutonInactif('prism_seul', 'Minecraft')).toBe('Prism Launcher est déjà ouvert : ferme-le, puis relance.');
+    expect(PRISM_SEUL).toBe('Prism Launcher est déjà ouvert : ferme-le, puis relance.');
+    expect(messageFinMinecraft('Minecraft')).toBe('Minecraft est fermé. Tu peux fermer la fenêtre de Prism Launcher.');
+  });
+
+  it('la fenêtre « 🎮 Rejoindre » : trois étapes, aucun Steam, rien à taper ; au canapé, clavier et souris et ⊞/Guide', () => {
+    const srv = { nom: 'Hikari no Sekai', statut: 'en_ligne', jeu_nom: 'Minecraft' };
+    const f = fenetreMinecraft(srv, { canape: false });
+    expect(f.titre).toBe('🎮 Rejoindre Hikari no Sekai');
+    expect(f.libelleValider).toBe('▶ Lancer Minecraft');
+    expect(f.etapes).toEqual([
+      { texte: 'Clique sur « ▶ Lancer Minecraft » : Minecraft s’ouvre et rejoint le serveur tout seul.' },
+      { texte: 'Il se met d’abord à jour : ça peut prendre une minute.' },
+      { texte: 'La première fois, Prism Launcher te demande ton compte Microsoft : connecte-toi dans sa fenêtre.' },
+    ]);
+    expect(f.message).toBe('');
+    const tout = JSON.stringify(f);
+    expect(tout).not.toContain('Steam');
+    expect(tout).not.toContain('Tape l');
+    expect(tout).not.toContain('mc1.');
+    expect(f.etapes.every((e) => e.valeur === undefined)).toBe(true);
+    const c = fenetreMinecraft(srv, { canape: true });
+    // Au canapé : « Appuie » (comme Palworld), les deux autres étapes identiques.
+    expect(c.etapes[0].texte).toBe('Appuie sur « ▶ Lancer Minecraft » : Minecraft s’ouvre et rejoint le serveur tout seul.');
+    expect(c.etapes.slice(1)).toEqual(f.etapes.slice(1));
+    expect(c.message).toContain('🖱 Minecraft se joue au clavier et à la souris.');
+    expect(c.message).toContain('⊞/Guide pour revenir à Frogtend');
+    expect(JSON.stringify(c)).not.toContain('Steam');
+    expect(fenetreMinecraft({ ...srv, statut: 'demarre' }, { canape: false }).message).toBe('Le serveur démarre : il sera prêt dans une minute environ.');
+  });
+});
 
 describe('les textes des serveurs', () => {
   it('le statut en mots simples ; un statut inconnu reste neutre, jamais vert', () => {

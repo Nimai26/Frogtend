@@ -39,6 +39,9 @@ export interface Serveur {
   recette_textes?: string | null;
   /** SV4 : de quoi jouer au jeu de ce serveur (recette de forme Palworld), sinon `null`. */
   jouer?: JeuServeur | null;
+  /** SV5 : de quoi jouer par un programme déjà installé sur ce PC (forme Minecraft : Prism Launcher lancé en place),
+   * sinon `null`. */
+  programme?: ProgrammeServeur | null;
   /** SV4 : la recette servie sort du contrat connu : refusée en entier (une ligne neutre, aucun bouton). */
   recette_hors_contrat?: boolean;
 }
@@ -56,6 +59,17 @@ export interface JeuServeur {
   /** Ce qu'il faut faire à la main dans le jeu (texte servi, borné), s'il est servi. */
   a_la_main: string | null;
   /** L'id LOCAL du jeu dans la ludothèque de ce PC, calculé par le cœur depuis la recette (01/12) ; absent : inconnu. */
+  id_jeu?: number | null;
+}
+
+/** SV5 : de quoi jouer par un programme déjà installé (`serveurs::ProgrammeServeur`). Le dossier n'y est jamais : il
+ * reste dans le cœur. */
+export interface ProgrammeServeur {
+  programme: string;
+  arguments: string[];
+  appid_existant: string | null;
+  version_installeur: string;
+  /** L'id de la partie (`id_boutique("serveur", cle)`), calculé par le cœur. */
   id_jeu?: number | null;
 }
 
@@ -404,7 +418,7 @@ export type EtatJeu = 'steam_absent' | 'pas_installe' | 'en_telechargement' | 'm
  * le jeu (« ▶ En cours ») est déjà ouvert et suivi par Frogtend ; `autre_partie` : une AUTRE partie est suivie (« ⏸ Une
  * autre partie est en cours », 01/12) ; `emulateur_ouvert` : aucune partie, mais un émulateur est ouvert seul (01/12) ; `reprendre` : le jeu est
  * ouvert mais Frogtend ne le suit pas (attente des boutiques, 30/11) — il est rattrapé. */
-export type GesteJeu = 'installer' | 'jouer' | 'aide' | 'attente' | 'en_cours' | 'autre_partie' | 'emulateur_ouvert' | 'reprendre';
+export type GesteJeu = 'installer' | 'jouer' | 'aide' | 'attente' | 'en_cours' | 'autre_partie' | 'emulateur_ouvert' | 'reprendre' | 'prism_seul';
 
 export interface BoutonJeu {
   geste: GesteJeu;
@@ -424,7 +438,16 @@ export type PartieVue = 'ce_jeu' | 'autre' | 'emulateur' | null;
  * d'où que la partie ait été lancée (carte du serveur ou ludothèque). Aucune partie mais un lancement impossible
  * (`impossible`) : un émulateur ouvert seul. Toute autre partie : « une autre ».
  */
-export function partieVueDuServeur(idJeu: number | null | undefined, partie: { enJeu: number | null; lancement: number | null }, impossible: boolean): PartieVue {
+export function partieVueDuServeur(
+  idJeu: number | null | undefined,
+  partie: { enJeu: number | null; lancement: number | null },
+  impossible: boolean,
+  /** SV5 : la partie d'un SERVEUR suivie par Frogtend (Minecraft lancé en place) — `cle` : celle de cette carte,
+   * `enCours` : la clé du serveur en partie, sinon `null`. Elle passe avant tout le reste (ce n'est jamais « un
+   * émulateur »). */
+  serveur?: { cle: string; enCours: string | null },
+): PartieVue {
+  if (serveur && serveur.enCours !== null) return serveur.enCours === serveur.cle ? 'ce_jeu' : 'autre';
   if (!impossible) return null;
   const courant = partie.enJeu ?? partie.lancement;
   if (courant === null) return 'emulateur';
@@ -545,7 +568,88 @@ export function messageBoutonInactif(geste: GesteJeu, jeu: string): string {
   if (geste === 'attente') return `⏳ Steam installe ${jeu} : regarde sa fenêtre Téléchargements.`;
   if (geste === 'emulateur_ouvert') return `⏸ Un émulateur est ouvert : ferme-le pour jouer à ${jeu}.`;
   if (geste === 'autre_partie') return `⏸ Une autre partie est en cours : quitte-la pour jouer à ${jeu}.`;
+  if (geste === 'prism_seul') return PRISM_SEUL;
   return `▶ ${jeu} est déjà en cours.`;
+}
+
+// --- SV5 : Minecraft Hikari déjà installé sur ce PC (Prism Launcher), lancé EN PLACE ---
+
+/** L'état de Minecraft Hikari sur ce PC (`serveurs_minecraft::EtatHikari`, liste fermée). */
+export type EtatMinecraft = 'absent' | 'abime' | 'pret' | 'deja_ouvert' | 'prism_seul';
+
+/** Rien d'installé (✅ Seb 02/12) : une ligne, sans bouton. */
+export const MINECRAFT_ABSENT = 'Minecraft Hikari n’est pas encore sur ce PC : Frogtend saura bientôt l’installer pour toi.';
+/** Installé mais abîmé : la ligne, et « ❓ Comment faire ». */
+export const MINECRAFT_ABIME = '⚠ Minecraft Hikari est abîmé sur ce PC.';
+/** La fenêtre « ❓ Comment faire » d'une installation abîmée. */
+export const AIDE_MINECRAFT_ABIME = { titre: '❓ Comment faire', message: 'Demande à un adulte de réinstaller Minecraft Hikari. Bientôt, Frogtend pourra le réinstaller sans rien perdre.' };
+/** Prism Launcher ouvert seul (sans Minecraft) : Frogtend ne le ferme jamais lui-même. */
+export const PRISM_SEUL = 'Prism Launcher est déjà ouvert : ferme-le, puis relance.';
+
+/** Le toast de fin d'une partie de Minecraft quand Prism, ouvert par Frogtend, est resté ouvert (Frogtend ne le ferme
+ * jamais). */
+export function messageFinMinecraft(nom: string): string {
+  return `${nom} est fermé. Tu peux fermer la fenêtre de Prism Launcher.`;
+}
+
+/**
+ * Le bloc « 🎮 Pour jouer » d'une carte dont la recette est un PROGRAMME (Minecraft), selon l'état lu sur ce PC ;
+ * `null` : pas de bloc (état ancien, pas de programme, état pas encore lu). Jouer seulement sur un serveur ALLUMÉ
+ * (principal) ou qui DÉMARRE ; rien sur un serveur éteint. La partie de CE serveur : « ▶ En cours » ; une autre :
+ * « ⏸ Une autre partie est en cours » (jamais « Un émulateur est ouvert » pour Minecraft : `partieVueDuServeur`).
+ */
+export function blocMinecraft(o: {
+  s: Pick<Serveur, 'statut' | 'programme'>;
+  etat: EtatMinecraft | null;
+  vuLe: number | null;
+  partie: PartieVue;
+  primaireAilleurs: boolean;
+}): { ligne: string; boutons: BoutonJeu[] } | null {
+  const { s, etat, vuLe } = o;
+  if (vuLe !== null || !s.programme || etat === null) return null;
+  const allume = s.statut === 'en_ligne';
+  const jouable = allume || s.statut === 'demarre';
+  const principal = allume && !o.primaireAilleurs;
+  const bouton = (geste: GesteJeu, libelle: string, primaire = false, inactif = false): BoutonJeu => ({ geste, libelle, primaire, inactif });
+  switch (etat) {
+    case 'absent':
+      return { ligne: MINECRAFT_ABSENT, boutons: [] };
+    case 'abime':
+      return { ligne: MINECRAFT_ABIME, boutons: [bouton('aide', '❓ Comment faire')] };
+    case 'pret':
+    case 'deja_ouvert':
+    case 'prism_seul': {
+      if (!jouable) return null;
+      if (o.partie) return { ligne: '', boutons: [boutonPartie(o.partie)] };
+      if (etat === 'pret') return { ligne: '', boutons: [bouton('jouer', '▶ Jouer', principal)] };
+      if (etat === 'deja_ouvert') return { ligne: '', boutons: [bouton('reprendre', '▶ Reprendre la partie', principal)] };
+      return { ligne: PRISM_SEUL, boutons: [bouton('prism_seul', '▶ Jouer', false, true)] };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * La fenêtre « 🎮 Rejoindre » de Minecraft, ouverte par « ▶ Jouer » AVANT le lancement : Minecraft rejoint le serveur
+ * tout seul (rien à taper, rien à copier : l'adresse reste sur la carte). Au canapé (✅ Seb 02/12), la même fenêtre
+ * dit en plus que Minecraft se joue au clavier et à la souris, et comment revenir à Frogtend.
+ */
+export function fenetreMinecraft(
+  s: Pick<Serveur, 'nom' | 'statut' | 'jeu_nom'>,
+  o: { canape: boolean },
+): { titre: string; message: string; etapes: EtapeRejoindre[]; libelleValider: string } {
+  const jeu = s.jeu_nom || 'Minecraft';
+  const lancer = `▶ Lancer ${jeu}`;
+  const infos: string[] = [];
+  if (s.statut === 'demarre') infos.push('Le serveur démarre : il sera prêt dans une minute environ.');
+  if (o.canape) infos.push(`🖱 ${jeu} se joue au clavier et à la souris. Appuie sur ⊞/Guide pour revenir à Frogtend.`);
+  const etapes: EtapeRejoindre[] = [
+    { texte: `${o.canape ? 'Appuie' : 'Clique'} sur « ${lancer} » : ${jeu} s’ouvre et rejoint le serveur tout seul.` },
+    { texte: 'Il se met d’abord à jour : ça peut prendre une minute.' },
+    { texte: 'La première fois, Prism Launcher te demande ton compte Microsoft : connecte-toi dans sa fenêtre.' },
+  ];
+  return { titre: `🎮 Rejoindre ${s.nom}`, message: infos.join('\n'), etapes, libelleValider: lancer };
 }
 
 /** Le libellé d'un bouton du bloc pendant un geste (fenêtre ouverte, Steam relu, lancement). */

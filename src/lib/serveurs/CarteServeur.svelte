@@ -18,6 +18,11 @@
   // depuis la recette servie et l'état du jeu sur ce PC (relu à chaque relevé, au retour sur la fenêtre, et toutes les
   // 5 s pendant que Steam installe). UN SEUL bouton principal sur toute la carte. « ▶ Jouer » ouvre d'abord la fenêtre
   // « Comment rejoindre » (adresse et mot de passe en grand), puis lance le jeu par le chemin normal d'un jeu Steam.
+  //
+  // SV5 : une recette « programme » (Minecraft) donne le même bloc, calculé par `blocMinecraft` depuis l'état de
+  // Minecraft Hikari sur ce PC (absent, abîmé, prêt, déjà ouvert, Prism seul) ; « ▶ Jouer » ouvre la fenêtre
+  // « 🎮 Rejoindre » puis le cœur lance Prism Launcher en place (`minecraft.svelte.ts`). La partie d'un serveur
+  // (`partie-serveur.svelte.ts`) : « ▶ En cours » sur SA carte, « ⏸ Une autre partie est en cours » ailleurs.
   import { onDestroy, tick, untrack } from 'svelte';
   import { api, estErreurCoeur } from '$lib/api';
   import { choisir, confirmer, demander, toast } from '$lib/dialogues/fenetres.svelte';
@@ -27,6 +32,7 @@
     ACTION_HORS_LIGNE,
     actionsServeur,
     blocJouer,
+    blocMinecraft,
     partieVueDuServeur,
     LIBELLE_UN_INSTANT,
     messageBoutonInactif,
@@ -62,6 +68,8 @@
   import { piloter, pilotageEnCours } from './pilotage.svelte';
   import { etatJeu, expliquerSteam, gestesJeu, installerJeu, jouerAuServeur, relireEtatJeu, reprendreAuServeur } from './jouer.svelte';
   import { lancementImpossible, partie } from '$lib/ludotheque/jeu.svelte';
+  import { etatMinecraft, expliquerMinecraftAbime, jouerMinecraft, relireEtatMinecraft, reprendreMinecraft } from './minecraft.svelte';
+  import { partieServeur } from './partie-serveur.svelte';
 
   let {
     serveur,
@@ -103,50 +111,61 @@
   let blocJeu = $state<HTMLElement | null>(null);
   /** L'état du jeu sur ce PC, lu pour CE profil (jamais celui lu pour un autre). */
   const jeuEtat = $derived(etatJeu(serveur.cle, profil));
-  const bloc = $derived(
-    profil
-      ? blocJouer({
-          s: serveur,
-          etat: jeuEtat,
-          vuLe,
-          // « ▶ En cours » seulement pour la partie du jeu de CE serveur (01/12, id local calculé par le cœur) ; une
-          // autre : « ⏸ Une autre partie… » ; un émulateur ouvert seul : « ⏸ Un émulateur est ouvert ».
-          partie: partieVueDuServeur(serveur.jouer?.id_jeu, partie, lancementImpossible()),
-          primaireAilleurs: actions.actions.some((a) => a.primaire),
-        })
-      : null,
+  /** SV5 : l'état de Minecraft Hikari sur ce PC (recette « programme »), lu pour CE profil. */
+  const minecraftEtat = $derived(etatMinecraft(serveur.cle, profil));
+  /** Une partie (ou un lancement, un émulateur ouvert seul, la partie d'un serveur) : aucun autre lancement. */
+  const occupe = $derived(lancementImpossible());
+  // « ▶ En cours » seulement pour la partie du jeu de CE serveur (01/12, id local calculé par le cœur ; SV5 : la partie
+  // de CE serveur) ; une autre : « ⏸ Une autre partie… » ; un émulateur ouvert seul : « ⏸ Un émulateur est ouvert ».
+  // Pendant l'ouverture de CE serveur (avant l'événement de début) : aucune partie montrée ici, le bouton dit
+  // « ⏳ Un instant… » (le geste en cours) ; les autres cartes disent déjà « Une autre partie ».
+  const ouvertureIci = $derived(partieServeur.cle === null && partieServeur.ouverture === serveur.cle);
+  const partieVue = $derived(
+    ouvertureIci ? null : partieVueDuServeur(serveur.jouer?.id_jeu, partie, occupe, { cle: serveur.cle, enCours: partieServeur.cle ?? partieServeur.ouverture }),
   );
+  const bloc = $derived.by(() => {
+    if (!profil) return null;
+    const primaireAilleurs = actions.actions.some((a) => a.primaire);
+    if (serveur.programme) return blocMinecraft({ s: serveur, etat: minecraftEtat, vuLe, partie: partieVue, primaireAilleurs });
+    return blocJouer({ s: serveur, etat: jeuEtat, vuLe, partie: partieVue, primaireAilleurs });
+  });
+  /** Relit l'état du jeu de ce serveur sur ce PC (Steam ou Minecraft, selon la recette). */
+  function relireEtat(p: string, s: Serveur) {
+    if (s.programme) void relireEtatMinecraft(p, s.cle);
+    else if (s.jouer) void relireEtatJeu(p, s.cle);
+  }
   const cleJeu = $derived(bloc ? bloc.boutons.map((b) => b.geste).join(',') : '');
   const gesteJeuEnCours = $derived(!!gestesJeu[serveur.cle]);
 
   // L'état du jeu relu à chaque relevé de la liste (un nouvel objet `serveur` : voulu ici), seulement avec une recette
-  // de SV4, un profil et un état du jour.
+  // de SV4 (ou SV5 : un programme), un profil et un état du jour.
   $effect(() => {
     const s = serveur;
     const p = profil;
-    if (!p || vuLe !== null || !s.jouer) return;
-    untrack(() => void relireEtatJeu(p, s.cle));
+    if (!p || vuLe !== null || !(s.jouer || s.programme)) return;
+    untrack(() => relireEtat(p, s));
   });
-  // Au retour sur la fenêtre de Frogtend (Steam a pu installer ou fermer le jeu entre-temps).
+  // Au retour sur la fenêtre de Frogtend (Steam a pu installer ou fermer le jeu, Minecraft a pu être fermé entre-temps).
   $effect(() => {
     const p = profil;
-    const cle = serveur.cle;
-    if (!p || vuLe !== null || !serveur.jouer) return;
-    const surFocus = () => void relireEtatJeu(p, cle);
+    const s = serveur;
+    if (!p || vuLe !== null || !(s.jouer || s.programme)) return;
+    const surFocus = () => relireEtat(p, s);
     window.addEventListener('focus', surFocus);
     return () => window.removeEventListener('focus', surFocus);
   });
-  // À la fin d'une partie (ou d'un émulateur ouvert seul) : l'état lu PENDANT la partie (« ouvert ») est relu, sinon la
-  // carte proposait « ▶ Reprendre la partie » d'un jeu déjà fermé jusqu'au relevé suivant (essai de Seb, 01/12).
+  // À la fin d'une partie (ou d'un émulateur ouvert seul, ou de la partie d'un serveur) : l'état lu PENDANT la partie
+  // (« ouvert ») est relu, sinon la carte proposait « ▶ Reprendre la partie » d'un jeu déjà fermé jusqu'au relevé
+  // suivant (essai de Seb, 01/12).
   let occupeAvant = false;
   $effect(() => {
-    const occupe = lancementImpossible();
-    const fini = occupeAvant && !occupe;
-    occupeAvant = occupe;
+    const maintenantOccupe = occupe;
+    const fini = occupeAvant && !maintenantOccupe;
+    occupeAvant = maintenantOccupe;
     if (!fini) return;
     const relire = () =>
       untrack(() => {
-        if (profil && vuLe === null && serveur.jouer) void relireEtatJeu(profil, serveur.cle);
+        if (profil && vuLe === null) relireEtat(profil, serveur);
       });
     relire();
     // Encore une fois 5 s plus tard : Steam ou un programme annexe du jeu peut mettre quelques secondes à se fermer.
@@ -200,8 +219,28 @@
     });
   });
 
+  /** SV5 : un bouton du bloc d'une recette « programme » (Minecraft). */
+  async function agirMinecraft(p: string, b: BoutonJeu) {
+    if (b.inactif) {
+      toast(messageBoutonInactif(b.geste, serveur.jeu_nom || 'Minecraft'), 'neutre');
+      return;
+    }
+    if (gesteJeuEnCours) return;
+    if (b.geste === 'aide') await expliquerMinecraftAbime();
+    else if (b.geste === 'jouer') {
+      // Un refus du cœur (serveur éteint entre-temps, Minecraft ouvert ailleurs…) : la liste est relue tout de suite.
+      if ((await jouerMinecraft(p, serveur, canape)) === 'refus' && !detruit) void relire();
+    } else if (b.geste === 'reprendre') {
+      if ((await reprendreMinecraft(p, serveur)) === 'refus' && !detruit) void relire();
+    }
+    if (detruit) return;
+    await tick();
+    rendreFocusJeu(b.geste);
+  }
+
   async function agirJeu(b: BoutonJeu) {
     const p = profil;
+    if (p && vuLe === null && serveur.programme) return agirMinecraft(p, b);
     const j = serveur.jouer;
     if (!p || !j || vuLe !== null) return;
     const jeu = j.jeu || serveur.jeu_nom;

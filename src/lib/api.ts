@@ -1641,6 +1641,15 @@ export const api = {
    * par le chemin normal (`jouer`). */
   /** `reprise` : « ▶ Reprendre la partie » (jeu déjà ouvert, rattrapé par `jouer`). */
   serveurPreparerPartie: (profil: string, cle: string, reprise = false) => appeler<number>('serveur_preparer_partie', { profil, cle, reprise }),
+  /** 🕹 SV5 : l'état sur ce PC de Minecraft Hikari pour le serveur `cle` (lu en direct par le cœur ; le dossier ne
+   * quitte jamais le cœur) — lecture seule. */
+  serveurEtatMinecraft: (profil: string, cle: string) => appeler<import('$lib/serveurs/serveurs').EtatMinecraft>('serveur_etat_minecraft', { profil, cle }),
+  /** 🕹 SV5 : « ▶ Jouer » — Prism Launcher lancé en place ; la fin arrive par l'événement « partie-serveur ». */
+  serveurJouerMinecraft: (profil: string, cle: string) => appeler<void>('serveur_jouer_minecraft', { profil, cle }),
+  /** 🕹 SV5 : « ▶ Reprendre la partie » — Minecraft déjà ouvert, suivi sans rien relancer. */
+  serveurReprendreMinecraft: (profil: string, cle: string) => appeler<void>('serveur_reprendre_minecraft', { profil, cle }),
+  /** 🕹 SV5 : la partie de serveur en cours (relue après un rechargement), sinon `null`. */
+  serveurPartieEtat: () => appeler<{ cle: string; nom: string; id: number } | null>('serveur_partie_etat'),
   /** Mods Switch (contrat 1.44, ✅ Seb 18/11) : la liste (servis + rangés, compatibilité avec la mise à jour choisie). */
   modsSwitchLister: (id: number) => appeler<ModsSwitch>('mods_switch_lister', { id }),
   /** Après l'accord chiffré (ou « mettre à jour tout seul » : `auto`, réglage du profil `modsSwitch.auto`) : la liste

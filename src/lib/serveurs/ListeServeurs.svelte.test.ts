@@ -29,6 +29,9 @@ const {
   rejoindreFenetre,
   jouerJeu,
   recharger,
+  etatMcSv,
+  jouerMcSv,
+  reprendreMcSv,
 } = vi.hoisted(() => ({
   lister: vi.fn<() => Promise<LectureServeurs>>(),
   toast: vi.fn(),
@@ -39,6 +42,9 @@ const {
   rejoindreFenetre: vi.fn<(titre: string, o: { message?: string; etapes: { texte: string; valeur?: string }[]; libelleValider: string; copier?: { libelle: string; action: () => void } }) => Promise<boolean>>(),
   jouerJeu: vi.fn<(id: number) => Promise<void>>(),
   recharger: vi.fn<() => Promise<void>>(),
+  etatMcSv: vi.fn<(profil: string, cle: string) => Promise<string>>(),
+  jouerMcSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
+  reprendreMcSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
   demanderSv: vi.fn<(profil: string, cle: string) => Promise<ResultatDemande>>(),
   gesteSv: vi.fn<(profil: string, id: number, geste: string, motif: string | null) => Promise<ResultatGeste>>(),
   piloterSv: vi.fn<(profil: string, cle: string, geste: string) => Promise<{ geste: string }>>(),
@@ -56,6 +62,9 @@ vi.mock('$lib/api', () => ({
     serveurEtatJeu: (p: string, c: string) => etatJeuSv(p, c),
     serveurInstallerJeu: (p: string, c: string) => installerSv(p, c),
     serveurPreparerPartie: (p: string, c: string, r?: boolean) => (r === undefined ? preparerSv(p, c) : preparerSv(p, c, r)),
+    serveurEtatMinecraft: (p: string, c: string) => etatMcSv(p, c),
+    serveurJouerMinecraft: (p: string, c: string) => jouerMcSv(p, c),
+    serveurReprendreMinecraft: (p: string, c: string) => reprendreMcSv(p, c),
   },
   estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
 }));
@@ -71,7 +80,8 @@ vi.mock('$lib/ludotheque/jeu.svelte', () => ({
   get partie() {
     return partie;
   },
-  lancementImpossible: () => partie.enJeu !== null || partie.lancement !== null || emulateurSeul.ouvert,
+  // Comme la vraie (SV5) : la partie d'un serveur, ou son ouverture, aussi (lue à l'appel, jamais à la création du faux).
+  lancementImpossible: () => partie.enJeu !== null || partie.lancement !== null || emulateurSeul.ouvert || partieServeur.cle !== null || partieServeur.ouverture !== null,
   jouer: (id: number) => jouerJeu(id),
 }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ rechargerJeuxDuPc: () => recharger() }));
@@ -90,6 +100,8 @@ vi.mock('$lib/taodbox/manette.svelte', () => ({
 import ListeServeurs from './ListeServeurs.svelte';
 import { piloter, pilotages } from './pilotage.svelte';
 import { etatsJeu, gestesJeu } from './jouer.svelte';
+import { etatsMinecraft } from './minecraft.svelte';
+import { partieServeur, surEvenementPartieServeur } from './partie-serveur.svelte';
 
 const serveur = (x: Partial<Serveur> = {}): Serveur => ({
   cle: 'minecraft-hikari',
@@ -163,6 +175,14 @@ beforeEach(() => {
   for (const k of Object.keys(etatsJeu)) delete etatsJeu[k];
   for (const k of Object.keys(gestesJeu)) delete gestesJeu[k];
   emulateurSeul.ouvert = false;
+  etatMcSv.mockReset();
+  etatMcSv.mockResolvedValue('pret');
+  jouerMcSv.mockReset();
+  jouerMcSv.mockResolvedValue();
+  reprendreMcSv.mockReset();
+  reprendreMcSv.mockResolvedValue();
+  for (const k of Object.keys(etatsMinecraft)) delete etatsMinecraft[k];
+  Object.assign(partieServeur, { cle: null, nom: null, id: null, ouverture: null });
 });
 afterEach(() => {
   cleanup();
@@ -1367,5 +1387,234 @@ describe('SV4 : 🎮 Pour jouer', () => {
     await attendre();
     expect(bloc()?.textContent).toContain('Frogtend ne sait pas encore préparer ce jeu');
     expect(bloc()?.querySelector('button')).toBeNull();
+  });
+});
+
+describe('SV5 : 🎮 Pour jouer à Minecraft (installation Hikari déjà sur ce PC)', () => {
+  /** La recette réelle de Minecraft, telle que le cœur la rend (forme « programme »). */
+  const PROGRAMME = {
+    programme: 'prismlauncher.exe',
+    arguments: ['--launch', 'Hikari', '--server', 'mc1.hikari-no-sekai.fr:25565'],
+    appid_existant: '{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}',
+    version_installeur: '20261124-1737',
+    id_jeu: -7,
+  };
+  const MC: Serveur = serveur({ programme: PROGRAMME });
+  const PAL: Serveur = {
+    ...PALWORLD,
+    statut: 'en_ligne',
+    demande: null,
+    droits: { voir: true, demander: false, valider: false, piloter: false },
+    jouer: { jeu: 'Palworld', boutique: 'steam', appid: '1623730', adresse: 'pal-1.ecto1.me:8211', a_la_main: null, id_jeu: -42 },
+  };
+  const bouton = (nom: string) => screen.queryByRole('button', { name: nom });
+  const blocDe = (cle: string) => document.querySelector(`article[data-cle="${cle}"] section.jouer`);
+
+  it('prêt : le bloc est là, « ▶ Jouer » principal ; seule la clé part vers le cœur', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    expect(etatMcSv).toHaveBeenCalledWith('p1', 'minecraft-hikari');
+    expect(etatJeuSv).not.toHaveBeenCalled();
+    expect(blocDe('minecraft-hikari')?.textContent).toContain('🎮 Pour jouer');
+    expect([...document.querySelectorAll('article .btn.primary')].map((b) => b.textContent?.trim())).toEqual(['▶ Jouer']);
+  });
+
+  it('▶ Jouer : la fenêtre « 🎮 Rejoindre » (sans Steam, sans adresse à taper, rien à copier), puis Prism lancé par le cœur', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    rejoindreFenetre.mockResolvedValue(true);
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    const [titre, o] = rejoindreFenetre.mock.calls[0];
+    expect(titre).toBe('🎮 Rejoindre Hikari no Sekai');
+    expect(o.libelleValider).toBe('▶ Lancer Minecraft');
+    expect(o.etapes.map((e) => e.texte)).toEqual([
+      'Clique sur « ▶ Lancer Minecraft » : Minecraft s’ouvre et rejoint le serveur tout seul.',
+      'Il se met d’abord à jour : ça peut prendre une minute.',
+      'La première fois, Prism Launcher te demande ton compte Microsoft : connecte-toi dans sa fenêtre.',
+    ]);
+    expect(o.copier).toBeUndefined();
+    expect(JSON.stringify(rejoindreFenetre.mock.calls)).not.toContain('Steam');
+    expect(JSON.stringify(rejoindreFenetre.mock.calls)).not.toContain('Tape l');
+    expect(jouerMcSv).toHaveBeenCalledWith('p1', 'minecraft-hikari');
+    expect(preparerSv).not.toHaveBeenCalled();
+    expect(jouerJeu).not.toHaveBeenCalled();
+    // L'adresse reste sur la carte, comme avant.
+    expect(texte()).toContain('mc1.hikari-no-sekai.fr:25565');
+  });
+
+  it('▶ Jouer annulé : rien ne part ; au canapé : la même fenêtre, avec clavier et souris et ⊞/Guide', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    rejoindreFenetre.mockResolvedValue(false);
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    expect(jouerMcSv).not.toHaveBeenCalled();
+    const [, o] = rejoindreFenetre.mock.calls[0];
+    expect(o.message).toContain('🖱 Minecraft se joue au clavier et à la souris.');
+    expect(o.message).toContain('⊞/Guide pour revenir à Frogtend');
+    expect(o.etapes).toHaveLength(3);
+    expect(o.copier).toBeUndefined();
+    // Le focus revient dans le bloc (manette).
+    expect(blocDe('minecraft-hikari')?.contains(document.activeElement)).toBe(true);
+  });
+
+  it('un refus du cœur au lancement est dit, la liste est relue', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    rejoindreFenetre.mockResolvedValue(true);
+    jouerMcSv.mockRejectedValue({ sorte: 'refus', motif: 'Prism Launcher est déjà ouvert : ferme-le, puis relance.' });
+    render(ListeServeurs);
+    await attendre();
+    const lectures = lister.mock.calls.length;
+    await fireEvent.click(bouton('▶ Jouer')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('⚠ Prism Launcher est déjà ouvert : ferme-le, puis relance.', 'alerte');
+    expect(lister.mock.calls.length).toBeGreaterThan(lectures);
+  });
+
+  it('pendant la partie de CE serveur : « ▶ En cours » (jamais « Un émulateur est ouvert ») ; Palworld : « Une autre partie »', async () => {
+    lister.mockResolvedValue(ok([MC, PAL]));
+    etatMcSv.mockResolvedValue('deja_ouvert');
+    surEvenementPartieServeur({ sorte: 'debut', cle: 'minecraft-hikari', nom: 'Minecraft', id: -7 });
+    render(ListeServeurs);
+    await attendre();
+    const b = blocDe('minecraft-hikari')!.querySelector('button')!;
+    expect(b.textContent?.trim()).toBe('▶ En cours');
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(texte()).not.toContain('Un émulateur est ouvert');
+    expect(blocDe('palworld')!.querySelector('button')!.textContent?.trim()).toBe('⏸ Une autre partie est en cours');
+    await fireEvent.click(b);
+    expect(toast).toHaveBeenCalledWith('▶ Minecraft est déjà en cours.', 'neutre');
+    expect(rejoindreFenetre).not.toHaveBeenCalled();
+    expect(jouerMcSv).not.toHaveBeenCalled();
+  });
+
+  it('pendant une AUTRE partie : « ⏸ Une autre partie est en cours » sur Minecraft', async () => {
+    partie.enJeu = -42;
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('⏸ Une autre partie est en cours')).not.toBeNull();
+    expect(bouton('▶ Jouer')).toBeNull();
+  });
+
+  it('la partie finie : l’état est relu, « ▶ Jouer » revient ; Prism resté ouvert (ouvert par Frogtend) : dit', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    etatMcSv.mockResolvedValue('deja_ouvert');
+    surEvenementPartieServeur({ sorte: 'debut', cle: 'minecraft-hikari', nom: 'Minecraft', id: -7 });
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('▶ En cours')).not.toBeNull();
+    const lectures = etatMcSv.mock.calls.length;
+    etatMcSv.mockResolvedValue('pret');
+    surEvenementPartieServeur({ sorte: 'fin', cle: 'minecraft-hikari', nom: 'Minecraft', prism_reste: true });
+    await attendre();
+    expect(etatMcSv.mock.calls.length).toBe(lectures + 1);
+    expect(bouton('▶ Jouer')).not.toBeNull();
+    expect(bouton('▶ Reprendre la partie')).toBeNull();
+    expect(toast).toHaveBeenCalledWith('Minecraft est fermé. Tu peux fermer la fenêtre de Prism Launcher.', 'neutre');
+    // Prism fermé avec le jeu : rien à dire.
+    toast.mockReset();
+    surEvenementPartieServeur({ sorte: 'debut', cle: 'minecraft-hikari', nom: 'Minecraft', id: -7 });
+    surEvenementPartieServeur({ sorte: 'fin', cle: 'minecraft-hikari', nom: 'Minecraft', prism_reste: false });
+    await attendre();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('déjà ouvert mais pas suivi : « ▶ Reprendre la partie », suivi sans fenêtre ni relance', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    etatMcSv.mockResolvedValue('deja_ouvert');
+    render(ListeServeurs);
+    await attendre();
+    const b = bouton('▶ Reprendre la partie')!;
+    expect(b.classList.contains('primary')).toBe(true);
+    await fireEvent.click(b);
+    await attendre();
+    expect(reprendreMcSv).toHaveBeenCalledWith('p1', 'minecraft-hikari');
+    expect(jouerMcSv).not.toHaveBeenCalled();
+    expect(rejoindreFenetre).not.toHaveBeenCalled();
+  });
+
+  it('Prism ouvert seul : le bouton est inactif, un appui l’explique, rien ne part', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    etatMcSv.mockResolvedValue('prism_seul');
+    render(ListeServeurs);
+    await attendre();
+    const b = blocDe('minecraft-hikari')!.querySelector('button')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(b);
+    expect(toast).toHaveBeenCalledWith('Prism Launcher est déjà ouvert : ferme-le, puis relance.', 'neutre');
+    expect(rejoindreFenetre).not.toHaveBeenCalled();
+    expect(jouerMcSv).not.toHaveBeenCalled();
+  });
+
+  it('rien d’installé : une ligne sans bouton ; abîmé : la ligne et « ❓ Comment faire »', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    etatMcSv.mockResolvedValue('absent');
+    render(ListeServeurs);
+    await attendre();
+    expect(blocDe('minecraft-hikari')?.textContent).toContain('Minecraft Hikari n’est pas encore sur ce PC : Frogtend saura bientôt l’installer pour toi.');
+    expect(blocDe('minecraft-hikari')?.querySelector('button')).toBeNull();
+    etatMcSv.mockResolvedValue('abime');
+    window.dispatchEvent(new Event('focus'));
+    await attendre();
+    expect(blocDe('minecraft-hikari')?.textContent).toContain('⚠ Minecraft Hikari est abîmé sur ce PC.');
+    await fireEvent.click(bouton('❓ Comment faire')!);
+    await attendre();
+    expect(informerFenetre).toHaveBeenCalledWith('❓ Comment faire', 'Demande à un adulte de réinstaller Minecraft Hikari. Bientôt, Frogtend pourra le réinstaller sans rien perdre.');
+  });
+
+  it('pendant la partie Minecraft : aucun relevé, et c’est dit ; la partie finie, les relevés reprennent', async () => {
+    vi.useFakeTimers();
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await vi.advanceTimersByTimeAsync(0);
+    await attendre();
+    expect(lister).toHaveBeenCalledTimes(1);
+    surEvenementPartieServeur({ sorte: 'debut', cle: 'minecraft-hikari', nom: 'Minecraft', id: -7 });
+    await attendre();
+    expect(texte()).toContain('Pendant ta partie, la liste n’est pas remise à jour.');
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(lister).toHaveBeenCalledTimes(1);
+    surEvenementPartieServeur({ sorte: 'fin', cle: 'minecraft-hikari', nom: 'Minecraft', prism_reste: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await attendre();
+    expect(lister).toHaveBeenCalledTimes(2);
+    expect(texte()).not.toContain('Pendant ta partie');
+  });
+
+  it('pendant l’ouverture de Minecraft : « ⏳ Un instant… » sur sa carte (jamais « ▶ En cours »), « Une autre partie » ailleurs', async () => {
+    lister.mockResolvedValue(ok([MC, PAL]));
+    let rendre: () => void = () => {};
+    jouerMcSv.mockReturnValue(new Promise<void>((r) => (rendre = r)));
+    rejoindreFenetre.mockResolvedValue(true);
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(blocDe('minecraft-hikari')!.querySelector('button')!);
+    await attendre();
+    expect(jouerMcSv).toHaveBeenCalled();
+    expect(blocDe('minecraft-hikari')!.querySelector('button')!.textContent?.trim()).toBe('⏳ Un instant…');
+    expect(texte()).not.toContain('▶ En cours');
+    expect(blocDe('palworld')!.querySelector('button')!.textContent?.trim()).toBe('⏸ Une autre partie est en cours');
+    rendre();
+    await attendre();
+  });
+
+  it('éteint : rien à jouer ; hors ligne : aucun bloc, rien de lu', async () => {
+    lister.mockResolvedValue(ok([{ ...MC, statut: 'arrete', droits: { voir: true, demander: true, valider: false, piloter: false } }]));
+    render(ListeServeurs);
+    await attendre();
+    expect(blocDe('minecraft-hikari')).toBeNull();
+    expect(bouton('▶ Jouer')).toBeNull();
+    cleanup();
+    etatMcSv.mockReset();
+    lister.mockResolvedValue({ etat: 'hors_ligne', vue_le: 1, serveurs: [MC] });
+    render(ListeServeurs);
+    await attendre();
+    expect(blocDe('minecraft-hikari')).toBeNull();
+    expect(etatMcSv).not.toHaveBeenCalled();
   });
 });

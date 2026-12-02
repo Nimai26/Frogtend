@@ -1210,6 +1210,18 @@ partie » ; Prism seul → refus « ferme-le, puis relance ». Rien écrit dans 
 `accounts.json` jamais lu. Besoin 68 (dossier "", port dans --server, liste blanche de la clé). Installation de
 Venkman détectée : `_essais\hikari-frogtend\` (déplacement d'essai du 26/11 ; `hikari-setup` n'existe plus) —
 intouchable, essai de lancement AVEC Seb.
+**SV5 codé le 02/12 (0.238.0)** : `serveurs_minecraft.rs` (hikari_existant : lettre de lecteur FIXE, garde::cle,
+pas de dossier système, aucun lien/jonction jusqu'au dossier ni sur instances\Hikari, prismlauncher.exe vrai fichier ;
+détection Absent/Abime/Pret/DejaOuvert/PrismSeul, registre et processus injectés ; RegleFin : Java « vu » après 120 s
+vivant de suite, avant cela en cours tant que Prism vit, puis grâce 60 s, fin immédiate si Java ET Prism fermés ;
+reprise : départ (pid + heure) revérifié ; session `annoncer_session_sans_jeu` début / vivant 10 min / fin toujours,
+événement de fin émis dès la fin du suivi, verrou rendu après l'annonce) ; recette « programme » (LECTEUR_RECETTE 2) ;
+interface : `blocMinecraft`, `fenetreMinecraft`, `partie-serveur.svelte.ts` (événement `partie-serveur`),
+ludothèque/Taodbox disent la raison (`refusDeLancer`), liste figée pendant Minecraft. Relu par les trois experts
+(0 bloquant ; corrigés : grâce trop courte face à la mise à jour de Prism, chemin dans l'erreur de lancement, jonction
+non prouvée, message « émulateur seul », révision simulée, ludothèque et Taodbox muettes, liste non figée, « Clique »
+au canapé, tests manquants). Non vérifié : `--server hôte:port`, ordre réel pré-lancement/jeu, Prism qui quitte ou
+reste après le jeu, retour ⊞/Guide au canapé.
 **✅ Choix de Seb (02/12)** : rien d'installé → ligne « Minecraft Hikari n'est pas encore sur ce PC : Frogtend saura
 bientôt l'installer pour toi. » (sans bouton) ; au CANAPÉ, « ▶ Jouer » proposé AVEC l'avertissement « clavier et souris
 nécessaires » ; temps de jeu de Minecraft NON compté en SV5 (idée d'une fiche ludothèque dans IDEES).

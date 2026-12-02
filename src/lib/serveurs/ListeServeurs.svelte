@@ -15,6 +15,7 @@
   import { toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { partie } from '$lib/ludotheque/jeu.svelte';
+  import { partieServeur } from './partie-serveur.svelte';
   import { etat } from '$lib/etat.svelte';
   import CarteServeur from './CarteServeur.svelte';
   import { brancherListe, listeLue } from './pilotage.svelte';
@@ -49,10 +50,14 @@
    * toujours). */
   function enPause() {
     if (typeof document !== 'undefined' && document.hidden) return true;
-    return partie.enJeu !== null && lecture !== null;
+    return enPartie() && lecture !== null;
+  }
+  /** Une partie suivie : celle d'un jeu, ou (SV5) celle d'un serveur (Minecraft lancé en place). */
+  function enPartie() {
+    return partie.enJeu !== null || partieServeur.cle !== null;
   }
   /** Pendant une partie, la liste montrée n'est plus relevée : on le dit. */
-  const figeeParLaPartie = $derived(partie.enJeu !== null && lecture !== null);
+  const figeeParLaPartie = $derived(enPartie() && lecture !== null);
 
   function planifier() {
     clearTimeout(minuteur);

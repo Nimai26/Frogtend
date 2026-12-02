@@ -1966,6 +1966,10 @@ impl Noyau {
     pub(crate) fn commencer_lancement(&self) -> Resultat<LancementEnCours<'_>> {
         let l = self.emulateurs_seuls.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, nom)) = l.first() {
+            // SV5 : la partie d'un serveur (Minecraft) tient le même verrou ; le message parle de la partie.
+            if let Some(p) = crate::serveurs_minecraft::partie_en_cours(&self.dossier) {
+                return Err(Erreur::Refus(format!("{} est en cours : quitte-le d'abord, puis lance le jeu.", p.nom)));
+            }
             return Err(Erreur::Refus(format!("{nom} est ouvert seul : ferme-le d'abord, puis lance le jeu.")));
         }
         // Lot S3 (M13) : sous le MÊME verrou que le changement de profil — jamais un lancement qui se glisse pendant
@@ -1986,6 +1990,15 @@ impl Noyau {
         let mut l = self.emulateurs_seuls.lock().unwrap_or_else(|e| e.into_inner());
         if partie_en_cours || self.lancements.load(std::sync::atomic::Ordering::SeqCst) > 0 {
             return Err(Erreur::Refus("Une partie est en cours ou se lance : quitte le jeu, puis réessaie.".into()));
+        }
+        // SV5 (relecture de l'expert lancement, 02/12) : jamais pendant qu'un profil s'ouvre ou se ferme — comme
+        // `commencer_lancement`.
+        if PROFILS_EN_CHANGEMENT.lock().unwrap_or_else(|e| e.into_inner()).contains(&self.dossier) {
+            return Err(Erreur::Refus("Le profil est en train de changer : réessaie dans un instant.".into()));
+        }
+        if let (Some(p), Some(_)) = (crate::serveurs_minecraft::partie_en_cours(&self.dossier), l.first()) {
+            // SV5 : la partie d'un serveur (Minecraft) tient déjà ce verrou.
+            return Err(Erreur::Refus(format!("{} est en cours : quitte-le d'abord, puis réessaie.", p.nom)));
         }
         if l.iter().any(|(x, _)| *x == c) {
             return Err(Erreur::Refus(format!("{nom} est déjà ouvert seul.")));
@@ -2033,6 +2046,10 @@ impl Noyau {
     /// Refusé pendant qu'un émulateur est ouvert seul (`quoi` : ce qui attend, « changer de profil »…) : il tourne avec
     /// le profil de la personne et réécrira ses réglages en quittant.
     pub(crate) fn refuser_si_emulateur_seul(&self, quoi: &str) -> Resultat<()> {
+        // SV5 : la partie d'un serveur (Minecraft) tient le même verrou ; le message parle de la partie.
+        if let Some(p) = crate::serveurs_minecraft::partie_en_cours(&self.dossier) {
+            return Err(Erreur::Refus(format!("{} est en cours avec ce profil : quitte-le d'abord, puis {quoi}.", p.nom)));
+        }
         match self.emulateur_seul_nom() {
             Some(nom) => Err(Erreur::Refus(format!("{nom} est ouvert avec ce profil : ferme-le d'abord, puis {quoi}."))),
             None => Ok(()),
@@ -2063,11 +2080,16 @@ impl Noyau {
     /// Annonce une étape de session SANS jeu à Firehouse (la route accepte `media_id` absent). Un échec n'empêche
     /// jamais d'ouvrir l'émulateur : il est noté, sans nouvel essai.
     pub(crate) async fn annoncer_sans_jeu(&self, etat: &str) -> Option<Value> {
+        self.annoncer_session_sans_jeu(etat, "émulateur ouvert seul").await
+    }
+
+    /// Comme `annoncer_sans_jeu` ; `quoi` dit au journal ce qui tient la session (SV5 : « sans jeu » pour Minecraft).
+    pub(crate) async fn annoncer_session_sans_jeu(&self, etat: &str, quoi: &str) -> Option<Value> {
         let s = self.session().await.ok()?;
         match s.source.session(etat, None).await {
             Ok(v) => Some(v),
             Err(e) => {
-                self.journaliser(&format!("session « {etat} » (émulateur ouvert seul) : {e:?}"));
+                self.journaliser(&format!("session « {etat} » ({quoi}) : {e:?}"));
                 None
             }
         }

@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.238.0 — 🎮 Jouer à Minecraft Hikari depuis Frogtend
+
+- Nouveau : sur la carte du serveur Minecraft « Hikari no Sekai », Frogtend repère Minecraft Hikari s'il est déjà
+  installé sur le PC et le lance d'un clic (« ▶ Jouer ») : Minecraft s'ouvre et rejoint le serveur tout seul.
+  Frogtend ne change rien à l'installation.
+- La partie est suivie : la carte dit « ▶ En cours », Firehouse est prévenu (il libère la carte graphique), et la
+  partie finit quand Minecraft se ferme, même si Prism Launcher reste ouvert.
+- Minecraft ouvert sans Frogtend : « ▶ Reprendre la partie ».
+- Pas encore installé : la carte le dit (Frogtend saura bientôt l'installer). Installation abîmée : la carte le dit
+  aussi, sans rien lancer.
+- Au canapé : « ▶ Jouer » est proposé, avec l'avertissement que Minecraft se joue au clavier et à la souris.
+- Pendant une partie de Minecraft, la ludothèque et Taodbox disent pourquoi un autre jeu ne se lance pas, et la liste
+  des serveurs n'est pas remise à jour.
+
 ## 0.237.2 — la carte d'un serveur après une partie
 
 - Corrigé : après avoir quitté le jeu d'un serveur, sa carte proposait « ▶ Reprendre la partie » d'un jeu déjà fermé,

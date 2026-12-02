@@ -10,7 +10,7 @@
   import { etat, reglerProfil, sortirDuProfil } from '$lib/etat.svelte';
   import { poserModeCanape } from '$lib/taodbox/canape';
   import { LIBELLES_TAILLE_TAODBOX, tailleTaodbox, tailleTaodboxSuivante } from '$lib/reglages/reglages';
-  import { gererLaCarte, installer, jouerLaCarte, lancementImpossible, partie } from '$lib/ludotheque/jeu.svelte';
+  import { gererLaCarte, installer, jouerLaCarte, lancementImpossible, partie, refusDeLancer } from '$lib/ludotheque/jeu.svelte';
   import { cartesAInstallerTaodbox, cartesBoutiqueTaodbox, groupeDe, originesJeuPc, unParGroupe, type CarteAInstallerTaodbox, type CarteBoutiqueTaodbox } from '$lib/boutiques/copies';
   import { boutiqueSansInstallation, estBattlenet, imageCarteAInstaller, messageInstallationCanape, MESSAGE_BATTLENET } from '$lib/boutiques/jeu-boutique';
   import { motifDuRefus } from '$lib/dialogues/messages';
@@ -216,10 +216,19 @@
     console_ = c;
   }
 
+  /** Rien ne peut se lancer (une partie, un émulateur ouvert seul, la partie d'un serveur) : vrai, et la raison est
+   * dite quand il y en a une (SV5 : au canapé, aucune infobulle ne l'explique). */
+  function refuserSiImpossible(): boolean {
+    if (!lancementImpossible()) return false;
+    const r = refusDeLancer();
+    if (r) toast(r, 'alerte');
+    return true;
+  }
+
   /** Jouer à un jeu que seule sa boutique connaît (Steam, GOG Galaxy) : son lanceur s'ouvre, un seul toast dit comment
    * revenir à Frogtend. */
   async function jeuDeBoutique(c: CarteBoutiqueTaodbox) {
-    if (lancementImpossible()) return;
+    if (refuserSiImpossible()) return;
     toast(`Le lanceur ${c.par === 'galaxy' ? 'GOG Galaxy' : 'Steam'} s’ouvre ; s’il demande la souris, appuie sur ⊞/Guide pour revenir à Frogtend.`, 'neutre');
     if (c.par === 'steam') await ouvrirDansSteam({ id: c.cle.slice('steam_'.length), nom: c.nom } as JeuBoutique, 'jouer');
     else await ouvrirDansGalaxy({ id: c.cle, nom: c.nom } as JeuBoutique);
@@ -230,7 +239,7 @@
   async function installerParLaBoutique(c: CarteAInstallerTaodbox) {
     // Lot C4c-2 : A sur la carte d'un jeu GOG en cours d'installation : proposer de l'arrêter (téléchargement seulement).
     if (c.boutique === 'gog' && enInstallationGog(c.cle)) return arreterInstallationGog();
-    if (lancementImpossible()) return;
+    if (refuserSiImpossible()) return;
     // Lot C4c-2 : un jeu GOG s'installe SANS GOG Galaxy (prévenu avant : il faudra un clavier ou la souris pour
     // répondre Oui à Windows) ; installé, il devient jouable aussitôt.
     if (c.boutique === 'gog') {
@@ -270,7 +279,7 @@
 
   async function jeu(j: JeuPc) {
     // Pas pendant « Gérer le jeu » (un réglage peut attendre sans fenêtre ouverte).
-    if (lancementImpossible() || enGestion || rappelEnCours) return;
+    if (refuserSiImpossible() || enGestion || rappelEnCours) return;
     // Battle.net : aucun lancement prouvé (lot A), on le dit au lieu d'échouer.
     if (estBattlenet(j)) {
       toast(MESSAGE_BATTLENET, 'alerte');

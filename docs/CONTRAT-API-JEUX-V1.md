@@ -655,7 +655,7 @@ joueurs = admin seul (le nombre pour tous).
   - `lancer` {programme, arguments, dossier} ou {boutique, steam_appid, adresse, a_la_main} ;
   - `executer_installeur` {url, version, sha256, taille, arguments_silencieux, admin, signature, detecter_installe,
     dossier?, argument_dossier?, desinstalleur?, arguments_desinstallation?, precautions?, a_confirmer}.
-- `{adresse}` dans un argument = l'adresse MAISON ou EXTÉRIEURE choisie selon le réseau (réglage, jamais en dur).
+- `{adresse}` dans un argument = TOUJOURS `adresses.exterieur` (avec son port), aucun réglage maison/extérieur (aligné par Firehouse le 02/12, besoin 68).
   Maison = IP `10.20.0.10:<port>` ; extérieur = nom (`mc1.hikari-no-sekai.fr:25565`, `pal-1.ecto1.me:8211`).
 - `dossier` (si présent) = RELATIF au dossier réglé par Frogtend ; il remplace `{dossier}` dans `argument_dossier`
   (Minecraft : `serveurs/minecraft-hikari`, `/DIR="{dossier}"`, conforme au choix de Seb « tout dans Frogtend si

@@ -29,6 +29,9 @@ pub const STATUTS: [&str; 4] = ["en_ligne", "demarre", "arrete", "injoignable"];
 /// Le début du chemin d'une image servie par l'API (annoncé en 4.16.0) : seule forme montrée (un chemin `/static` du
 /// serveur est injoignable de dehors : un bandeau à la place, jamais une image cassée).
 pub const PREFIXE_IMAGE: &str = "/api/jeux/v1/serveurs/";
+/// Le début du chemin de toute adresse propre à un serveur (image, recette, installeur) : le même préfixe, nommé pour
+/// construire l'adresse de l'installeur (SV5).
+pub const PREFIXE_SERVEURS: &str = PREFIXE_IMAGE;
 
 // --- La réponse de Firehouse, lue avec tolérance ---
 
@@ -152,7 +155,7 @@ fn en_nombre(v: &Value) -> Option<u32> {
 
 /// Une clé de serveur sûre (elle sert d'identifiant à l'écran et dans l'adresse de l'image) : lettres, chiffres, « - »
 /// et « _ », 64 au plus.
-fn cle_sure(c: &str) -> bool {
+pub(crate) fn cle_sure(c: &str) -> bool {
     !c.is_empty() && c.len() <= 64 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
@@ -365,6 +368,9 @@ pub struct Serveur {
     /// SV4 : de quoi jouer au jeu de ce serveur (recette de forme Palworld : Steam installe, Steam lance), sinon `None`.
     #[serde(default)]
     pub jouer: Option<JeuServeur>,
+    /// SV5 : de quoi jouer par un programme déjà installé (forme Minecraft), sinon `None`. Absent d'un cache ancien.
+    #[serde(default)]
+    pub programme: Option<ProgrammeServeur>,
     /// SV4 : la recette servie sort du contrat connu (action ou boutique inconnue) : refusée EN ENTIER, aucun bouton.
     #[serde(default)]
     pub recette_hors_contrat: bool,
@@ -434,6 +440,7 @@ fn lire_serveur(r: ServeurRecu) -> Option<Serveur> {
         recette_textes: recette.as_ref().and_then(|_| revision_textes_sure(&r.recette)),
         recette,
         jouer: None,
+        programme: None,
         recette_hors_contrat: false,
         cle,
     })
@@ -460,6 +467,8 @@ pub fn lire_reponse(octets: &[u8]) -> Option<Vec<Serveur>> {
 /// Minecraft vu par un mineur — l'« Exemple réel » du 1.56 ; SV2 : `jeu_nom` (4.16.1) et, sur Palworld arrêté, une
 /// demande en attente faite par la personne elle-même, sous la forme réelle du besoin 64 — « Annuler ma demande »).
 /// Besoin 67 (4.22.1) : `recette {revision, revision_textes, url}` recopié de l'extrait brut réel du 30/11 (17:38).
+/// SV5 (02/12) : la `revision_textes` de Minecraft est alignée sur le corps relevé de sa recette (`facf392f9a2ea0c2`,
+/// pack 2.7.6, `RECETTE_SIMULEE_MINECRAFT`) — sinon le mode simulé relisait cette recette à chaque relevé.
 pub const REPONSE_SIMULEE: &str = r#"{"ok": true, "serveurs": [
  {"cle": "minecraft-hikari", "nom": "Hikari no Sekai", "jeu": "minecraft", "jeu_nom": "Minecraft", "description": "Le monde de la famille, en survie.",
   "image": "/static/serveurs/minecraft.png", "statut": "en_ligne", "depuis": "2026-11-29T08:00:00", "version": "26.3",
@@ -467,7 +476,7 @@ pub const REPONSE_SIMULEE: &str = r#"{"ok": true, "serveurs": [
   "Difficulté": "difficile", "Combats entre joueurs": "oui", "Accès": "sur liste blanche", "Places": "20", "Mémoire": "10G"},
   "mot_de_passe": "", "adresses": {"maison": "10.20.0.10:25565", "exterieur": "mc1.hikari-no-sekai.fr:25565"},
   "joueurs": {"nombre": 0, "max": 20}, "demande": null, "droits": {"voir": true, "demander": false, "valider": false, "piloter": false},
-  "recette": {"revision": "2f967dc55dfac85f", "revision_textes": "f27e360321016470", "url": "/api/jeux/v1/serveurs/minecraft-hikari/client"}},
+  "recette": {"revision": "2f967dc55dfac85f", "revision_textes": "facf392f9a2ea0c2", "url": "/api/jeux/v1/serveurs/minecraft-hikari/client"}},
  {"cle": "palworld", "nom": "Palworld", "jeu": "palworld", "jeu_nom": "Palworld", "description": "Le serveur Palworld de la maison.",
   "image": "/static/serveurs/palworld.png", "statut": "arrete", "depuis": null, "version": "", "motd": "",
   "caracteristiques": {"Places": "32", "Difficulté": "normale"}, "mot_de_passe": "exemple",
@@ -480,6 +489,10 @@ pub const REPONSE_SIMULEE: &str = r#"{"ok": true, "serveurs": [
 /// SV4 (mode simulé) : la recette de Palworld, corps BRUT réel de `GET /serveurs/palworld/client` (Firehouse, relevé
 /// recopié dans `serveurs_exemple_reel.json`, clé « palworld »), recopié mot pour mot.
 pub const RECETTE_SIMULEE_PALWORLD: &str = r#"{"ok":true,"cle":"palworld","revision":"62e415e3fcc2a073","revision_textes":"c423868cf20b90ae","actions":[{"action":"installer_jeu","jeu":"Palworld","boutiques":{"steam":"1623730"}},{"action":"lancer","boutique":"steam","steam_appid":"1623730","adresse":"{adresse}","a_la_main":"dans le jeu : « Rejoindre une partie multijoueur », puis saisir l'adresse"}],"infos":{},"adresses":{"maison":"10.20.0.10:8211","exterieur":"pal-1.ecto1.me:8211"}}"#;
+
+/// SV5 (mode simulé) : la recette de Minecraft, corps BRUT réel de `GET /serveurs/minecraft-hikari/client` (relevé
+/// recopié dans `serveurs_exemple_reel.json`, clé « minecraft-hikari »), recopié mot pour mot.
+pub const RECETTE_SIMULEE_MINECRAFT: &str = r##"{"ok":true,"cle":"minecraft-hikari","revision":"2f967dc55dfac85f","revision_textes":"facf392f9a2ea0c2","actions":[{"action":"executer_installeur","url":"/api/jeux/v1/serveurs/minecraft-hikari/installeur","version":"20261124-1737","sha256":"cd9d346d9bb4a231990a455c2d946c72afacb09119501a05b4ac65194af2d428","taille":30334034,"arguments_silencieux":"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART","admin":false,"signature":null,"detecter_installe":"prismlauncher.exe","dossier":"serveurs/minecraft-hikari","argument_dossier":"/DIR=\"{dossier}\"","desinstalleur":"unins000.exe","arguments_desinstallation":"/VERYSILENT","precautions":["une seule installation par compte Windows : désinstaller l'ancienne d'abord (unins000.exe /VERYSILENT dans son dossier — efface tout le dossier, captures comprises)","toujours passer /DIR : sans lui, l'installeur reprend le dossier déjà enregistré","après une désinstallation, un /DIR explicite installe bien au nouveau dossier (PROUVÉ le 26/11 sur l'installation réelle de Seb)"],"a_confirmer":"installation silencieuse PROUVÉE le 24/11 ; reste l'essai de bout en bout avec Seb par Frogtend"},{"action":"lancer","programme":"prismlauncher.exe","arguments":["--launch","Hikari","--server","{adresse}"],"dossier":""}],"infos":{"existant":{"detecter_existant":{"cle_registre":"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}_is1","valeur":"InstallLocation","appid":"{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}","note":"installation par utilisateur Windows (PrivilegesRequired=lowest) ; une seule enregistrée par compte"},"raccourcis":[{"emplacement":"%USERPROFILE%\\Desktop\\Hikari no Sekai.lnk","cible":"<dossier>\\prismlauncher.exe","arguments":"--launch Hikari --server mc1.hikari-no-sekai.fr","dossier_travail":"<dossier>","icone":"<dossier>\\hikari.ico"},{"emplacement":"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Hikari no Sekai.lnk","cible":"<dossier>\\prismlauncher.exe","arguments":"--launch Hikari --server mc1.hikari-no-sekai.fr","dossier_travail":"<dossier>","icone":"<dossier>\\hikari.ico"}],"deplacement":{"methode":"sauvegarder_desinstaller_reinstaller_restaurer","pourquoi":"NE PAS déplacer le dossier à la main : unins000.dat (désinstalleur Inno) et le registre gardent les chemins d'origine, et instance.cfg contient un JavaPath ABSOLU. Réinstaller avec /DIR recrée registre, désinstalleur et raccourcis (mêmes noms, mêmes places : invisible pour l'utilisateur).","etapes":["1. Lire InstallLocation (detecter_existant) ; vérifier que prismlauncher.exe y est et que le jeu n'est PAS lancé (aucun javaw/prismlauncher de ce dossier).","2. COPIER (pas déplacer) les éléments 'a_garder' dans une sauvegarde ; vérifier la copie (taille + nombre de fichiers).","3. Désinstaller l'ancien : '<ancien dossier>\\unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' (efface tout l'ancien dossier).","4. Installer le nouvel installeur avec /DIR=\"<nouveau dossier>\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART.","5. Restaurer 'a_garder' dans le nouveau dossier, SAUF les fichiers de 'ne_pas_restaurer' (l'installeur vient de les poser à jour).","6. Ne réécrire AUCUN chemin : l'installeur écrit un instance.cfg neuf SANS JavaPath ; Prism (AutomaticJava) reprend le Java restauré de java/ (VÉRIFIÉ le 26/11 : journal Prism, java checker sur <nouveau dossier>\\java\\java-runtime-epsilon).","7. Garder la sauvegarde jusqu'au premier lancement réussi (connexion Microsoft conservée, monde et cartes présents), puis la supprimer."],"a_garder":["accounts.json  (connexion Microsoft : sinon il faut se reconnecter)","java\\  (Java téléchargé par Prism : évite ~100-200 Mo de téléchargement)","assets\\ + libraries\\ + meta\\  (Minecraft, ses sons/textures et le catalogue de Prism : évite ~600 Mo de téléchargement)","instances\\Hikari\\.minecraft\\  (TOUT le dossier du jeu : options.txt, servers.dat, screenshots\\, saves\\ (solo), journeymap\\ (cartes et repères), schematics\\, config\\ (réglages, dont config\\hikari-reglages.txt = réglages du PC déjà faits), resourcepacks\\ et shaderpacks\\ (dont ajouts perso), mods\\ + packwiz.json (évite de retélécharger le pack), Distant_Horizons_server_data\\ (cache de paysage lointain))","instances\\Hikari\\instance.cfg : NE PAS restaurer (JavaPath absolu) — seulement si on veut garder le temps de jeu : recopier les lignes totalTimePlayed / lastTimePlayed"],"ne_pas_restaurer":["instances\\Hikari\\.minecraft\\hikari-lanceur.jar","instances\\Hikari\\.minecraft\\packwiz-installer-bootstrap.jar","instances\\Hikari\\instance.cfg","instances\\Hikari\\mmc-pack.json","prismlauncher.cfg"],"a_reecrire":[],"pare_feu":"Au 1er lancement après déplacement, Windows affiche « Autoriser l'accès » pour javaw.exe (nouveau chemin = nouveau programme pour le pare-feu ; peut demander un mot de passe administrateur). Prévenir la personne AVANT, ou laisser en place.","taille_typique":"≈ 1,2 Go pour une installation utilisée (dont ≈ 130 Mo de mods, Java, Distant Horizons, cartes JourneyMap)","si_risque":"laisser en place et lancer depuis InstallLocation (même commande 'lancer', dossier = InstallLocation)"},"a_confirmer":"déplacement PROUVÉ le 26/11 sur l'installation réelle de Seb ; Windows redemande l'accès réseau de javaw.exe au 1er lancement (deplacement.pare_feu) : prévenir la personne AVANT ; jamais sans l'accord de la personne qui utilise ce PC (Seb 29/11)"},"minecraft":"26.3","loader":"fabric 0.20.1","pack_version":"2.7.6","mises_a_jour":"automatiques au lancement (pack packwiz)","premier_lancement":"connexion Microsoft demandée par Prism ; compte enfant : liste blanche + multijoueur autorisé (Seb)"},"adresses":{"maison":"10.20.0.10:25565","exterieur":"mc1.hikari-no-sekai.fr:25565"}}"##;
 
 // --- Le cache par PROFIL (hors ligne) ---
 
@@ -509,6 +522,10 @@ fn lire_cache(dossier_session: &Path) -> Option<Cache> {
         // L'id local du jeu (01/12) : toujours recalculé, jamais pris dans le fichier (hors ligne aussi).
         if let Some(j) = &mut s.jouer {
             j.id_jeu = id_jeu_local(j);
+        }
+        // SV5 : de même pour l'id de la partie d'un programme.
+        if let Some(p) = &mut s.programme {
+            p.id_jeu = Some(id_partie_serveur(&s.cle));
         }
     }
     Some(c)
@@ -552,6 +569,12 @@ static DERNIER_RESUME: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Stri
 /// SV2 : la dernière liste lue EN LIGNE, par dossier de session, SANS secrets (`sans_secrets`) : ce qui sert à vérifier
 /// un geste (clé, droits, demande). Posée sous le verrou de la session vivante ; oubliée avec le compte (`oublier_compte`).
 static DERNIERE_LISTE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Vec<Serveur>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Les tests : pose la dernière liste vue de ce dossier de session (un serveur éteint entre-temps…).
+#[cfg(test)]
+pub(crate) fn poser_liste_pour_test(dossier_session: &Path, l: Vec<Serveur>) {
+    DERNIERE_LISTE.lock().unwrap_or_else(|e| e.into_inner()).insert(dossier_session.to_path_buf(), l);
+}
 
 /// Oublie la liste gardée en mémoire pour ce dossier (le compte du jeton a changé : comme le fichier).
 pub fn oublier_compte(dossier_session: &Path) {
@@ -781,14 +804,14 @@ fn etat_sur(e: &str) -> bool {
     !e.is_empty() && e.len() <= 32 && e.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
-fn session_perimee() -> Erreur {
+pub(crate) fn session_perimee() -> Erreur {
     Erreur::Perimee("Le profil ou son jeton a changé : rien n'est montré (la liste est relue).".into())
 }
 
 impl Noyau {
     /// La dernière liste lue par CE profil (celle que la personne a vue), pour vérifier un geste AVANT de l'envoyer :
     /// celle gardée en mémoire (juste après la lecture, même si le fichier n'a pas pu s'écrire), sinon le fichier.
-    fn liste_vue(&self, dossier_session: &Path) -> Vec<Serveur> {
+    pub(crate) fn liste_vue(&self, dossier_session: &Path) -> Vec<Serveur> {
         let memoire = DERNIERE_LISTE.lock().unwrap_or_else(|e| e.into_inner()).get(dossier_session).cloned();
         memoire.or_else(|| lire_cache(dossier_session).map(|c| c.serveurs)).unwrap_or_default()
     }
@@ -1021,8 +1044,9 @@ impl Noyau {
 // Seule la forme Palworld est prise en charge : `installer_jeu` par la boutique Steam, puis `lancer` par Steam avec un
 // texte `a_la_main` (aucune connexion directe connue : Frogtend lance, puis guide). La liste des actions est FERMÉE et
 // lue « tout ou rien » : une action inconnue (`poser_fichiers` et `lanceur` sont réservés, donc inconnus) ou une boutique
-// autre que Steam → la recette est REFUSÉE en entier. Une recette connue mais d'une autre forme (Minecraft :
-// `executer_installeur`, `lancer` d'un programme) n'est pas de SV4 : aucun bouton, rien n'est dit.
+// autre que Steam → la recette est REFUSÉE en entier. SV5 : la forme « programme » (Minecraft : exactement
+// `executer_installeur` + `lancer` d'un programme, lue par `lire_forme_programme`, l'installeur JAMAIS exécuté) donne
+// `RecetteLue::Programme` (lancé en place : `serveurs_minecraft`). Une autre forme connue : aucun bouton, rien n'est dit.
 // La recette est relue seulement quand sa révision, ou celle de ses textes (besoin 67), change dans la liste, depuis une adresse CONSTRUITE (`cle_sure`),
 // jamais l'adresse servie suivie telle quelle. Gardée PAR PROFIL (dossier de la session, sous son verrou) ; elle ne
 // contient aucun secret (jamais le mot de passe, qui n'y est d'ailleurs pas servi). Journal : la clé et des mots.
@@ -1057,12 +1081,50 @@ pub fn id_jeu_local(j: &JeuServeur) -> Option<i64> {
     (j.boutique == "steam" && appid_sur(&j.appid)).then(|| crate::ludotheque::id_boutique("steam", &j.appid))
 }
 
+/// SV5 : de quoi jouer au jeu d'un serveur par un PROGRAMME déjà installé sur ce PC (forme Minecraft : Prism Launcher
+/// posé par Hikari-Setup.exe), lancé EN PLACE. Rien de secret : le nom du programme, ses arguments (l'adresse
+/// EXTÉRIEURE, déjà montrée sur la carte), l'AppId de l'installeur (pour lire sa clé de désinstallation). Jamais un
+/// dossier : il se lit EN DIRECT dans le registre (`serveurs_minecraft`), jamais gardé.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProgrammeServeur {
+    /// Le nom simple du programme (`lancer.programme` = `executer_installeur.detecter_installe`), « prismlauncher.exe ».
+    pub programme: String,
+    /// Les arguments, `{adresse}` déjà remplacée par l'adresse extérieure vérifiée (jamais une autre accolade).
+    pub arguments: Vec<String>,
+    /// L'AppId (forme `{GUID}`) de l'installeur : la clé `HKCU\…\Uninstall\{appid}_is1` est CONSTRUITE depuis lui
+    /// (`cle_desinstallation`). `None` : `detecter_existant` n'est pas servi — jouable, mais jamais détecté (jamais un
+    /// dossier deviné).
+    pub appid_existant: Option<String>,
+    /// La version de l'installeur servie (lue, jamais exécutée en SV5 : SV6).
+    pub version_installeur: String,
+    /// L'id de la PARTIE (`ludotheque::id_boutique("serveur", cle)`), calculé par Frogtend à la pose sur le serveur
+    /// (jamais lu dans un cache) : la carte ne dit « ▶ En cours » que pendant la partie de CE serveur.
+    #[serde(default)]
+    pub id_jeu: Option<i64>,
+}
+
+/// SV5 : l'id local d'une partie jouée par le programme d'un serveur (jamais un id Steam, ni un id positif de Firehouse).
+pub fn id_partie_serveur(cle: &str) -> i64 {
+    crate::ludotheque::id_boutique("serveur", cle)
+}
+
+/// SV5 : la seule valeur lue dans une clé de désinstallation (liste blanche).
+pub const VALEUR_EXISTANT: &str = "InstallLocation";
+
+/// SV5 : la clé de désinstallation d'un installeur Inno pour CE compte Windows, SANS « HKCU\ » (forme lue par
+/// `registre::lire_texte_hkcu`), CONSTRUITE depuis l'AppId (jamais une clé servie suivie telle quelle).
+pub fn cle_desinstallation(appid: &str) -> String {
+    format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{appid}_is1")
+}
+
 /// Ce que donne la lecture d'une recette.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RecetteLue {
     /// La forme Palworld : de quoi installer et lancer.
     Jouable(JeuServeur),
-    /// Des actions connues, mais pas de SV4 (Minecraft) : aucun bouton, rien n'est dit.
+    /// SV5 : la forme Minecraft (un programme installé par l'installeur de Firehouse), lancé en place.
+    Programme(ProgrammeServeur),
+    /// Des actions connues, mais pas d'une forme prise en charge : aucun bouton, rien n'est dit.
     NonPrise,
     /// Hors du contrat connu (action ou boutique inconnue, forme illisible) : refusée en entier.
     Refusee,
@@ -1086,6 +1148,110 @@ pub fn adresse_sure(a: &str) -> bool {
     port_ok && hote_ok
 }
 
+/// SV5 : un nom SIMPLE de programme : « prismlauncher.exe » — ni « / », ni « \ », ni « : », ni « .. », pas de
+/// caractère de contrôle, 64 caractères au plus, finit par « .exe ».
+pub(crate) fn nom_programme_sur(n: &str) -> bool {
+    !n.is_empty()
+        && n.chars().count() <= 64
+        && !n.starts_with('.')
+        && !n.contains("..")
+        && !n.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '%'))
+        && n.to_ascii_lowercase().ends_with(".exe")
+}
+
+/// SV5 : un dossier RELATIF sûr servi par la recette (`serveurs/minecraft-hikari`, ou vide) : jamais absolu, jamais
+/// « .. », ni « : », ni caractère de contrôle. Lu, jamais utilisé en SV5 (l'installation existante est lancée en place).
+fn dossier_relatif_sur(d: &str) -> bool {
+    d.is_empty()
+        || (d.chars().count() <= 200
+            && !d.starts_with(['/', '\\'])
+            && !d.chars().any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|' | '%'))
+            && d.split(['/', '\\']).all(|s| !s.is_empty() && s != "." && s != ".."))
+}
+
+/// SV5 : un AppId d'installeur Inno, forme `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` (chiffres hexadécimaux).
+pub(crate) fn appid_guid_sur(a: &str) -> bool {
+    let Some(dedans) = a.strip_prefix('{').and_then(|x| x.strip_suffix('}')) else { return false };
+    let morceaux: Vec<&str> = dedans.split('-').collect();
+    morceaux.len() == 5 && morceaux.iter().zip([8, 4, 4, 4, 12]).all(|(m, n)| m.len() == n && m.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Un champ facultatif : absent, `null`, ou conforme à `ok`.
+fn facultatif(v: &Value, ok: impl Fn(&Value) -> bool) -> bool {
+    v.is_null() || ok(v)
+}
+
+/// SV5 : l'action `executer_installeur` a-t-elle la forme du contrat (complément du 29/11) ? Lue et validée, JAMAIS
+/// exécutée en SV5 (SV6). Rend son `detecter_installe` et sa version.
+fn installeur_valide(a: &Value, cle: &str) -> Option<(String, String)> {
+    let texte = |c: &str, max: usize| a[c].as_str().filter(|t| t.chars().count() <= max && !t.chars().any(char::is_control));
+    if a["url"].as_str() != Some(format!("{PREFIXE_SERVEURS}{cle}/installeur").as_str()) {
+        return None;
+    }
+    let version = texte("version", 64).filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))?;
+    a["sha256"].as_str().filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    a["taille"].as_u64().filter(|t| *t > 0)?;
+    texte("arguments_silencieux", 300)?;
+    a["admin"].as_bool()?;
+    let detecter = a["detecter_installe"].as_str().filter(|n| nom_programme_sur(n))?;
+    let ok = facultatif(&a["signature"], |v| v.as_str().is_some())
+        && facultatif(&a["dossier"], |v| v.as_str().is_some_and(dossier_relatif_sur))
+        && facultatif(&a["argument_dossier"], |v| v.as_str().is_some_and(|t| t.contains("{dossier}") && t.chars().count() <= 300 && !t.chars().any(char::is_control)))
+        && facultatif(&a["desinstalleur"], |v| v.as_str().is_some_and(nom_programme_sur))
+        && facultatif(&a["arguments_desinstallation"], |v| v.as_str().is_some_and(|t| t.chars().count() <= 300 && !t.chars().any(char::is_control)))
+        && facultatif(&a["precautions"], |v| v.as_array().is_some_and(|l| l.iter().all(Value::is_string)))
+        && facultatif(&a["a_confirmer"], Value::is_string);
+    ok.then(|| (detecter.to_string(), version.to_string()))
+}
+
+/// SV5 : `infos.existant.detecter_existant` (réponses de la session Minecraft du 26/11). Absent : `Ok(None)` (jouable,
+/// jamais détecté). Servi : la clé doit être EXACTEMENT `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\` +
+/// appid + `_is1`, l'appid en forme `{GUID}`, la valeur `InstallLocation` ; sinon `Err` (recette refusée en entier).
+fn detection_servie(v: &Value) -> Result<Option<String>, ()> {
+    let d = &v["infos"]["existant"]["detecter_existant"];
+    if d.is_null() {
+        return Ok(None);
+    }
+    let appid = d["appid"].as_str().filter(|a| appid_guid_sur(a)).ok_or(())?;
+    let attendue = format!(r"HKCU\{}", cle_desinstallation(appid));
+    if d["cle_registre"].as_str() != Some(attendue.as_str()) || d["valeur"].as_str() != Some(VALEUR_EXISTANT) {
+        return Err(());
+    }
+    Ok(Some(appid.to_string()))
+}
+
+/// SV5 : la forme « programme » — exactement `[executer_installeur, lancer {programme, arguments, dossier}]`. Tout
+/// écart dans ces deux actions → `Refusee` (jamais deviné).
+fn lire_forme_programme(v: &Value, cle: &str, installeur: &Value, l: &Value) -> RecetteLue {
+    let Some((detecter, version)) = installeur_valide(installeur, cle) else { return RecetteLue::Refusee };
+    let Some(programme) = l["programme"].as_str().filter(|p| nom_programme_sur(p) && p.eq_ignore_ascii_case(&detecter)) else { return RecetteLue::Refusee };
+    if !facultatif(&l["dossier"], |d| d.as_str().is_some_and(dossier_relatif_sur)) {
+        return RecetteLue::Refusee;
+    }
+    let Some(modeles) = l["arguments"].as_array().filter(|a| a.len() <= 32) else { return RecetteLue::Refusee };
+    let exterieur = v["adresses"]["exterieur"].as_str().map(str::trim).unwrap_or_default();
+    let mut arguments = Vec::with_capacity(modeles.len());
+    for m in modeles {
+        let Some(m) = m.as_str().filter(|t| !t.is_empty() && t.chars().count() <= 256 && !t.chars().any(char::is_control)) else { return RecetteLue::Refusee };
+        // Seul `{adresse}` est remplacé (TOUJOURS l'adresse extérieure, vérifiée « hôte:port ») ; toute autre accolade
+        // est refusée (jamais un dossier, un compte ou une variable d'environnement).
+        let a = if m.contains("{adresse}") {
+            if !adresse_sure(exterieur) {
+                return RecetteLue::Refusee;
+            }
+            m.replace("{adresse}", exterieur)
+        } else {
+            m.to_string()
+        };
+        if a.contains(['{', '}']) {
+            return RecetteLue::Refusee;
+        }
+        arguments.push(a);
+    }
+    let Ok(appid_existant) = detection_servie(v) else { return RecetteLue::Refusee };
+    RecetteLue::Programme(ProgrammeServeur { programme: programme.to_string(), arguments, appid_existant, version_installeur: version, id_jeu: None })
+}
+
 /// Lit la recette BRUTE d'un serveur (`cle` : celle DEMANDÉE ; le corps doit porter la même). Tout ou rien.
 pub fn lire_recette(octets: &[u8], cle: &str) -> RecetteLue {
     let Ok(v) = serde_json::from_slice::<Value>(octets) else { return RecetteLue::Refusee };
@@ -1096,6 +1262,9 @@ pub fn lire_recette(octets: &[u8], cle: &str) -> RecetteLue {
     // Ce qui est lu de chaque action connue (la forme Palworld : une installation Steam, un lancement Steam).
     let mut installer: Vec<(String, Option<String>)> = Vec::new();
     let mut lancer: Vec<&Value> = Vec::new();
+    // SV5 : la forme « programme » (Minecraft) : l'installeur, et le lancement d'un programme.
+    let mut installeurs: Vec<&Value> = Vec::new();
+    let mut lancer_programme: Vec<&Value> = Vec::new();
     let mut autre_forme = false;
     for a in actions {
         let Some(sorte) = a.as_object().and_then(|o| o.get("action")).and_then(Value::as_str) else { return RecetteLue::Refusee };
@@ -1121,17 +1290,28 @@ pub fn lire_recette(octets: &[u8], cle: &str) -> RecetteLue {
                     }
                     lancer.push(a);
                 }
-                // Le lancement d'un programme (Minecraft) : connu, pas de SV4.
-                (None, Some(_)) => autre_forme = true,
+                // SV5 : le lancement d'un programme (Minecraft).
+                (None, Some(_)) => lancer_programme.push(a),
                 (None, None) => return RecetteLue::Refusee,
             },
-            // Connu (Minecraft), pas de SV4.
-            "executer_installeur" => autre_forme = true,
+            // SV5 : l'installeur (Minecraft) — lu et validé, JAMAIS exécuté en SV5.
+            "executer_installeur" => installeurs.push(a),
             // `poser_fichiers` et `lanceur` sont RÉSERVÉS (jamais produits) : refusés comme tout mot inconnu.
             _ => return RecetteLue::Refusee,
         }
     }
-    if autre_forme || installer.len() != 1 || lancer.len() != 1 {
+    // SV5 : la forme « programme ». Deux lancements, ou un mélange avec la forme Steam : incohérent, refusé.
+    if !lancer_programme.is_empty() {
+        if lancer_programme.len() > 1 || !lancer.is_empty() || !installer.is_empty() || autre_forme || installeurs.len() > 1 {
+            return RecetteLue::Refusee;
+        }
+        return match installeurs.first() {
+            Some(i) => lire_forme_programme(&v, cle, i, lancer_programme[0]),
+            // Un programme sans son installeur : connu, pas d'une forme prise en charge.
+            None => RecetteLue::NonPrise,
+        };
+    }
+    if autre_forme || !installeurs.is_empty() || installer.len() != 1 || lancer.len() != 1 {
         return RecetteLue::NonPrise;
     }
     let (appid, jeu) = installer.remove(0);
@@ -1162,7 +1342,7 @@ pub fn lire_recette(octets: &[u8], cle: &str) -> RecetteLue {
 /// La version du lecteur de recettes : à AUGMENTER à chaque fois que `lire_recette` apprend une forme (SV5 : Minecraft).
 /// Une recette lue par un lecteur plus ancien est relue (sinon « pas encore prise en charge » resterait figé tant que
 /// Firehouse ne change pas sa révision).
-const LECTEUR_RECETTE: u32 = 1;
+const LECTEUR_RECETTE: u32 = 2;
 
 /// Une recette gardée : sa révision (celle du corps reçu, sinon celle de la liste), le lecteur qui l'a lue, et ce qui
 /// en a été lu.
@@ -1177,13 +1357,16 @@ struct RecetteGardee {
     lecteur: u32,
     jouer: Option<JeuServeur>,
     refusee: bool,
+    /// SV5 : la forme « programme » (Minecraft) ; absente d'un cache plus ancien (lecteur 1, relu de toute façon).
+    #[serde(default)]
+    programme: Option<ProgrammeServeur>,
 }
 
 impl RecetteGardee {
     /// Ce qui est gardé quand rien n'est à lire pour cette révision (404, refus stable) : pas redemandé tant que la
     /// révision (ou celle des textes) ne change pas.
     fn vide(revision: &str, revision_textes: Option<&str>) -> RecetteGardee {
-        RecetteGardee { revision: revision.to_string(), revision_textes: revision_textes.map(String::from), lecteur: LECTEUR_RECETTE, jouer: None, refusee: false }
+        RecetteGardee { revision: revision.to_string(), revision_textes: revision_textes.map(String::from), lecteur: LECTEUR_RECETTE, jouer: None, refusee: false, programme: None }
     }
 
     /// Cette recette gardée vaut-elle encore pour la liste servie ? Même révision, même lecteur, et — seulement si la
@@ -1220,7 +1403,7 @@ fn revision_textes_du_corps(octets: &[u8]) -> Option<String> {
 }
 
 /// Un mot pour le journal à la place d'une erreur (jamais le texte servi par Firehouse).
-fn mot_erreur(e: &Erreur) -> &'static str {
+pub(crate) fn mot_erreur(e: &Erreur) -> &'static str {
     match e {
         Erreur::JetonRefuse(_) => "jeton refusé",
         Erreur::Introuvable(_) => "absente",
@@ -1235,6 +1418,7 @@ fn mot_erreur(e: &Erreur) -> &'static str {
 fn mot_recette(r: &RecetteLue) -> &'static str {
     match r {
         RecetteLue::Jouable(_) => "jouable",
+        RecetteLue::Programme(_) => "jouable sur place",
         RecetteLue::NonPrise => "pas encore prise en charge",
         RecetteLue::Refusee => "refusée",
     }
@@ -1273,17 +1457,18 @@ impl Noyau {
                 Ok(o) => {
                     let lu = lire_recette(&o, &srv.cle);
                     self.journaliser(&format!("serveurs : recette {} lue ({})", srv.cle, mot_recette(&lu)));
-                    let (jouer, refusee) = match lu {
-                        RecetteLue::Jouable(j) => (Some(j), false),
-                        RecetteLue::NonPrise => (None, false),
-                        RecetteLue::Refusee => (None, true),
+                    let (jouer, programme, refusee) = match lu {
+                        RecetteLue::Jouable(j) => (Some(j), None, false),
+                        RecetteLue::Programme(p) => (None, Some(p), false),
+                        RecetteLue::NonPrise => (None, None, false),
+                        RecetteLue::Refusee => (None, None, true),
                     };
                     // La révision du CORPS reçu (le cache de 20 s de Firehouse peut servir une liste en retard) : si
                     // elle diffère de celle de la liste, la recette sera relue au relevé suivant.
                     let revision = revision_du_corps(&o).unwrap_or_else(|| rev.clone());
                     // Besoin 67 : de même pour la révision des textes (celle du corps, sinon celle de la liste).
                     let revision_textes = revision_textes_du_corps(&o).or_else(|| srv.recette_textes.clone());
-                    gardees.insert(srv.cle.clone(), RecetteGardee { revision, revision_textes, lecteur: LECTEUR_RECETTE, jouer, refusee });
+                    gardees.insert(srv.cle.clone(), RecetteGardee { revision, revision_textes, lecteur: LECTEUR_RECETTE, jouer, refusee, programme });
                 }
                 Err(e) => {
                     self.journaliser(&format!("serveurs : recette {} non lue ({})", srv.cle, mot_erreur(&e)));
@@ -1310,6 +1495,11 @@ impl Noyau {
                     // Toujours recalculé depuis la recette (un cache ancien ou abîmé n'en décide jamais).
                     j.id_jeu = id_jeu_local(&j);
                     j
+                });
+                // SV5 : l'id de la partie, toujours recalculé depuis la clé (jamais lu dans le cache).
+                srv.programme = g.programme.clone().map(|mut p| {
+                    p.id_jeu = Some(id_partie_serveur(&srv.cle));
+                    p
                 });
                 srv.recette_hors_contrat = g.refusee;
             }
@@ -2534,8 +2724,108 @@ mod tests {
         v.to_string().into_bytes()
     }
 
+    /// SV5 : ce que donne la recette réelle de Minecraft (relevé du 30/11).
+    fn programme_reel() -> ProgrammeServeur {
+        ProgrammeServeur {
+            programme: "prismlauncher.exe".into(),
+            arguments: vec!["--launch".into(), "Hikari".into(), "--server".into(), "mc1.hikari-no-sekai.fr:25565".into()],
+            appid_existant: Some("{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}".into()),
+            version_installeur: "20261124-1737".into(),
+            id_jeu: None,
+        }
+    }
+
     #[test]
-    fn la_recette_reelle_de_palworld_est_jouable_et_celle_de_minecraft_n_est_pas_de_sv4() {
+    fn une_forme_programme_hors_contrat_est_refusee_en_entier() {
+        let mc = |f: fn(&mut Value)| lire_recette(&recette_modifiee("minecraft-hikari", f), "minecraft-hikari");
+        // Un programme avec un chemin, ou différent de `detecter_installe`.
+        for p in [r"..\prismlauncher.exe", "bin/prismlauncher.exe", r"C:\prismlauncher.exe", "prismlauncher.bat", "autre.exe", ""] {
+            let o = recette_modifiee("minecraft-hikari", |v| v["actions"][1]["programme"] = json!(p));
+            assert_eq!(lire_recette(&o, "minecraft-hikari"), RecetteLue::Refusee, "{p}");
+        }
+        assert_eq!(mc(|v| v["actions"][1]["programme"] = json!(12)), RecetteLue::Refusee);
+        // Des arguments qui ne sont pas une liste de textes, ou une accolade autre que `{adresse}`.
+        assert_eq!(mc(|v| v["actions"][1]["arguments"] = json!("--launch Hikari")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][1]["arguments"][1] = json!(5)), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][1]["arguments"][1] = Value::Null), RecetteLue::Refusee);
+        for a in ["{dossier}", "{ADRESSE}", "--dir={appdata}", "{adresse}{x}", "x}", "{"] {
+            let o = recette_modifiee("minecraft-hikari", |v| v["actions"][1]["arguments"][1] = json!(a));
+            assert_eq!(lire_recette(&o, "minecraft-hikari"), RecetteLue::Refusee, "{a}");
+        }
+        // `{adresse}` remplacée par une adresse douteuse : refusée.
+        assert_eq!(mc(|v| v["adresses"]["exterieur"] = json!("mc1;calc:25565")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["adresses"]["exterieur"] = Value::Null), RecetteLue::Refusee);
+        // Un dossier de lancement absolu ou qui remonte.
+        assert_eq!(mc(|v| v["actions"][1]["dossier"] = json!(r"C:\Jeux")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][1]["dossier"] = json!("../x")), RecetteLue::Refusee);
+        // La clé de registre hors de la liste blanche, une autre valeur, un AppId qui n'est pas un GUID.
+        assert_eq!(mc(|v| v["infos"]["existant"]["detecter_existant"]["cle_registre"] = json!(r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}_is1")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["infos"]["existant"]["detecter_existant"]["cle_registre"] = json!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["infos"]["existant"]["detecter_existant"]["cle_registre"] = json!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{AAAAAAAA-8A2D-4C3F-9B7E-48A1C9D0E2F1}_is1")), RecetteLue::Refusee, "pas l'AppId servi");
+        assert_eq!(mc(|v| v["infos"]["existant"]["detecter_existant"]["valeur"] = json!("UninstallString")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["infos"]["existant"]["detecter_existant"]["appid"] = json!(r"x}_is1\..\..\Run\{")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["infos"]["existant"]["detecter_existant"] = json!("HKCU")), RecetteLue::Refusee);
+        // Deux lancements, un lancement Steam en plus, deux installeurs, une action inconnue à côté.
+        assert_eq!(mc(|v| { let l = v["actions"][1].clone(); v["actions"].as_array_mut().unwrap().push(l); }), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"].as_array_mut().unwrap().push(json!({"action": "lancer", "boutique": "steam", "steam_appid": "1", "adresse": "{adresse}"}))), RecetteLue::Refusee);
+        assert_eq!(mc(|v| { let i = v["actions"][0].clone(); v["actions"].as_array_mut().unwrap().push(i); }), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"].as_array_mut().unwrap().push(json!({"action": "poser_fichiers"}))), RecetteLue::Refusee);
+        // Un installeur qui n'a pas la forme du contrat (adresse d'un autre serveur, empreinte, taille, programme).
+        assert_eq!(mc(|v| v["actions"][0]["url"] = json!("/api/jeux/v1/serveurs/palworld/installeur")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][0]["url"] = json!("https://ailleurs.example/Hikari-Setup.exe")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][0]["sha256"] = json!("abc")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][0]["taille"] = json!(0)), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][0]["admin"] = json!("non")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][0]["detecter_installe"] = json!(r"..\prismlauncher.exe")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][0]["dossier"] = json!(r"..\..\Windows")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][0]["desinstalleur"] = json!(r"C:\Windows\x.exe")), RecetteLue::Refusee);
+        assert_eq!(mc(|v| v["actions"][0]["arguments_desinstallation"] = json!("/VERYSILENT\u{7}\r\nx")), RecetteLue::Refusee, "caractère de contrôle");
+        // L'adresse de l'installeur est construite sur le préfixe des serveurs.
+        assert_eq!(format!("{PREFIXE_SERVEURS}minecraft-hikari/installeur"), "/api/jeux/v1/serveurs/minecraft-hikari/installeur");
+        // Un programme sans installeur : connu, pas d'une forme prise en charge (aucun bouton, rien de dit).
+        assert_eq!(mc(|v| { v["actions"].as_array_mut().unwrap().remove(0); }), RecetteLue::NonPrise);
+        // Un installeur seul : de même.
+        assert_eq!(mc(|v| { v["actions"].as_array_mut().unwrap().remove(1); }), RecetteLue::NonPrise);
+        // Sans `detecter_existant` : jouable, mais jamais détecté (aucun dossier deviné).
+        let sans = mc(|v| { v["infos"]["existant"].as_object_mut().unwrap().remove("detecter_existant"); });
+        assert_eq!(sans, RecetteLue::Programme(ProgrammeServeur { appid_existant: None, ..programme_reel() }));
+        assert_eq!(mc(|v| v["infos"] = json!({})), RecetteLue::Programme(ProgrammeServeur { appid_existant: None, ..programme_reel() }));
+        // Les champs facultatifs de l'installeur absents ou `null`, le dossier de lancement absent : jouable.
+        let o = mc(|v| {
+            for c in ["dossier", "argument_dossier", "desinstalleur", "arguments_desinstallation", "precautions", "a_confirmer"] {
+                v["actions"][0].as_object_mut().unwrap().remove(c);
+            }
+            v["actions"][1].as_object_mut().unwrap().remove("dossier");
+        });
+        assert_eq!(o, RecetteLue::Programme(programme_reel()));
+        // `{adresse}` au milieu d'un argument, et un argument sans accolade : seule l'adresse change.
+        match mc(|v| v["actions"][1]["arguments"] = json!(["--server={adresse}", "--launch", "Hikari"])) {
+            RecetteLue::Programme(p) => assert_eq!(p.arguments, ["--server=mc1.hikari-no-sekai.fr:25565", "--launch", "Hikari"]),
+            autre => panic!("{autre:?}"),
+        }
+        // La clé de registre est CONSTRUITE depuis l'AppId (forme lue par `registre::lire_texte_hkcu`).
+        assert_eq!(cle_desinstallation("{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}"), r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}_is1");
+    }
+
+    /// SV5 : un cache écrit par le lecteur 1 (avant la forme « programme ») se lit encore, et sa recette est relue.
+    #[test]
+    fn un_cache_du_lecteur_1_se_lit_et_n_est_plus_a_jour() {
+        let lu: RecetteGardee = serde_json::from_str(r#"{"revision":"2f967dc55dfac85f","revision_textes":"facf392f9a2ea0c2","lecteur":1,"jouer":null,"refusee":false}"#).unwrap();
+        assert_eq!(lu.programme, None);
+        assert!(!lu.a_jour("2f967dc55dfac85f", Some("facf392f9a2ea0c2")), "relue par le lecteur 2");
+        assert_eq!(LECTEUR_RECETTE, 2);
+        // Une liste gardée avant SV5 (sans `programme`) se lit encore.
+        let s: Serveur = serde_json::from_str(r#"{"cle":"minecraft-hikari","nom":"Hikari no Sekai","jeu":"minecraft","description":"","image":null,"statut":"en_ligne","depuis":null,"version":null,"motd":null,"caracteristiques":[],"mot_de_passe":null,"adresse":null,"joueurs":{"nombre":null,"max":null,"noms":null},"demande":null,"droits":{"voir":true,"demander":false,"valider":false,"piloter":false}}"#).unwrap();
+        assert_eq!(s.programme, None);
+        // Hors ligne, l'id de la partie est recalculé, jamais lu dans le cache.
+        let d = tempfile::tempdir().unwrap();
+        let cache = Cache { vue_le: 1, serveurs: vec![Serveur { cle: "minecraft-hikari".into(), programme: Some(ProgrammeServeur { id_jeu: Some(7), ..programme_reel() }), ..Default::default() }] };
+        std::fs::write(fichier_cache(d.path()), serde_json::to_vec(&cache).unwrap()).unwrap();
+        assert_eq!(lire_cache(d.path()).unwrap().serveurs[0].programme.as_ref().unwrap().id_jeu, Some(id_partie_serveur("minecraft-hikari")));
+    }
+
+    #[test]
+    fn la_recette_reelle_de_palworld_est_jouable_et_celle_de_minecraft_est_un_programme() {
         let attendu = JeuServeur {
             jeu: "Palworld".into(),
             boutique: "steam".into(),
@@ -2545,7 +2835,11 @@ mod tests {
             id_jeu: None,
         };
         assert_eq!(lire_recette(brut("palworld").as_bytes(), "palworld"), RecetteLue::Jouable(attendu.clone()));
-        assert_eq!(lire_recette(brut("minecraft-hikari").as_bytes(), "minecraft-hikari"), RecetteLue::NonPrise, "executer_installeur : SV5/SV6");
+        // SV5 : la forme « programme » (Prism Launcher lancé en place), l'installeur lu, jamais exécuté.
+        assert_eq!(lire_recette(brut("minecraft-hikari").as_bytes(), "minecraft-hikari"), RecetteLue::Programme(programme_reel()));
+        let simule: Value = serde_json::from_str(RECETTE_SIMULEE_MINECRAFT).unwrap();
+        assert_eq!(simule, serde_json::from_str::<Value>(&brut("minecraft-hikari")).unwrap(), "le mode simulé sert le corps réel");
+        assert_eq!(RECETTE_SIMULEE_MINECRAFT, brut("minecraft-hikari"), "mot pour mot");
         // Le mode simulé sert le même corps, mot pour mot.
         let simule: Value = serde_json::from_str(RECETTE_SIMULEE_PALWORLD).unwrap();
         assert_eq!(simule, serde_json::from_str::<Value>(&brut("palworld")).unwrap());
@@ -2679,11 +2973,11 @@ mod tests {
         assert_eq!(revision_textes_sure(&json!({"revision_textes": "a b"})), None);
         // Le mode simulé sert la même forme.
         let l = lire_reponse(REPONSE_SIMULEE.as_bytes()).unwrap();
-        assert_eq!(l.iter().map(|s| (s.recette.as_deref(), s.recette_textes.as_deref())).collect::<Vec<_>>(), vec![(Some("2f967dc55dfac85f"), Some("f27e360321016470")), (Some("62e415e3fcc2a073"), Some("c423868cf20b90ae"))]);
+        assert_eq!(l.iter().map(|s| (s.recette.as_deref(), s.recette_textes.as_deref())).collect::<Vec<_>>(), vec![(Some("2f967dc55dfac85f"), Some("facf392f9a2ea0c2")), (Some("62e415e3fcc2a073"), Some("c423868cf20b90ae"))]);
         // Une liste plus ancienne (relevé réel sans `revision_textes`) : rien.
         assert!(reel("mineur").iter().all(|s| s.recette.is_some() && s.recette_textes.is_none()));
         // La règle : même révision, même lecteur, et la même révision des textes SEULEMENT si la liste la sert.
-        let g = RecetteGardee { revision: "r".into(), revision_textes: Some("t".into()), lecteur: LECTEUR_RECETTE, jouer: None, refusee: false };
+        let g = RecetteGardee { revision: "r".into(), revision_textes: Some("t".into()), lecteur: LECTEUR_RECETTE, jouer: None, refusee: false, programme: None };
         assert!(g.a_jour("r", Some("t")) && g.a_jour("r", None));
         assert!(!g.a_jour("r", Some("t2")) && !g.a_jour("r2", Some("t")));
         let ancien = RecetteGardee { revision_textes: None, ..g.clone() };
@@ -2844,14 +3138,18 @@ mod tests {
         // 01/12 : l'id local du jeu, calculé par Frogtend (celui de la ludothèque, vu au journal).
         assert_eq!(j.id_jeu, Some(-2525584267351084));
         let mc_srv = l.serveurs.iter().find(|s| s.cle == "minecraft-hikari").unwrap();
-        assert!(mc_srv.jouer.is_none() && !mc_srv.recette_hors_contrat, "Minecraft : rien ne change sur sa carte");
+        assert!(mc_srv.jouer.is_none() && !mc_srv.recette_hors_contrat, "Minecraft : jamais la forme Steam");
+        // SV5 : la forme « programme », avec l'id de la partie calculé par Frogtend.
+        let p = mc_srv.programme.as_ref().expect("programme");
+        assert_eq!(p.id_jeu, Some(id_partie_serveur("minecraft-hikari")));
+        assert_eq!(p.arguments, ["--launch", "Hikari", "--server", "mc1.hikari-no-sekai.fr:25565"]);
         // Gardée par profil, sans secret ; le journal ne dit ni l'adresse ni le numéro Steam.
         let dossier = n.session().await.unwrap().dossier.clone();
         let texte = std::fs::read_to_string(fichier_recettes(&dossier)).unwrap();
         assert!(texte.contains("1623730") && !texte.contains("…") && !texte.contains("mot_de_passe"), "{texte}");
         let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
-        assert!(journal.contains("serveurs : recette palworld lue (jouable)") && journal.contains("serveurs : recette minecraft-hikari lue (pas encore prise en charge)"), "{journal}");
-        assert!(!journal.contains("ecto1") && !journal.contains("1623730"), "{journal}");
+        assert!(journal.contains("serveurs : recette palworld lue (jouable)") && journal.contains("serveurs : recette minecraft-hikari lue (jouable sur place)"), "{journal}");
+        assert!(!journal.contains("ecto1") && !journal.contains("1623730") && !journal.contains("mc1.") && !journal.contains("prismlauncher"), "{journal}");
         // Relue seulement quand sa révision change.
         n.serveurs().await.unwrap();
         pal.assert_hits(1);
@@ -2986,6 +3284,20 @@ mod tests {
         assert!(!fichier_recettes(&n2.session().await.unwrap().dossier).exists(), "rien de gardé");
     }
 
+    /// Mode simulé : la liste et les corps des recettes portent les mêmes révisions — chaque recette n'est lue qu'une fois.
+    #[tokio::test]
+    async fn le_mode_simule_ne_relit_pas_les_recettes_a_chaque_releve() {
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(d.path(), Box::new(CoffreMemoire::default())).unwrap();
+        let id = n.creer_profil("Seb", None, None).unwrap().id;
+        n.ouvrir(&id, None, &Connexion { adresse: String::new(), simule: true }).await.unwrap();
+        n.serveurs().await.unwrap();
+        n.serveurs().await.unwrap();
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert_eq!(journal.matches("recette minecraft-hikari lue").count(), 1, "{journal}");
+        assert_eq!(journal.matches("recette palworld lue").count(), 1, "{journal}");
+    }
+
     #[tokio::test]
     async fn le_mode_simule_donne_de_quoi_jouer_a_palworld() {
         let d = tempfile::tempdir().unwrap();
@@ -2995,7 +3307,10 @@ mod tests {
         let l = n.serveurs().await.unwrap();
         let p = l.serveurs.iter().find(|s| s.cle == "palworld").unwrap();
         assert_eq!(p.jouer.as_ref().map(|j| j.appid.as_str()), Some("1623730"));
-        assert!(l.serveurs.iter().find(|s| s.cle == "minecraft-hikari").unwrap().jouer.is_none());
+        let mc = l.serveurs.iter().find(|s| s.cle == "minecraft-hikari").unwrap();
+        assert!(mc.jouer.is_none());
+        // SV5 : la recette réelle de Minecraft, servie en mode simulé.
+        assert_eq!(mc.programme.as_ref().map(|p| p.programme.as_str()), Some("prismlauncher.exe"));
     }
 
     /// Un dossier Steam de test (jamais la vraie bibliothèque) : Palworld dans l'état `etat` (`None` : aucun manifeste).

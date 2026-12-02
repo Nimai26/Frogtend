@@ -13,6 +13,7 @@ import { avecConseil, biosADireOuPoser, biosPour, biosRetroArch, changementDeCon
 import { preparationEnCours, preparerPourJouer } from '$lib/emulateurs/pret.svelte';
 import { emulateurSeul, emulateursOuvrables, ouvrirSeul, suivreEmulateurSeul } from '$lib/emulateurs/seul.svelte';
 import { boutonSeulMontre, lancementImpossibleSelon, libelleSeul, raisonDAttente, refusDeJouer } from '$lib/emulateurs/seul';
+import { partieServeurEnCours, raisonPendantPartieServeur, refusPendantPartieServeur, suivrePartieServeur } from '$lib/serveurs/partie-serveur.svelte';
 import { libelleValeur, REGLAGES_IMAGE, reglagesMontres } from '$lib/emulateurs/imagePs3';
 import { detailPatch, nomDuPatch, remarqueDuPatch, titreDuJeu } from '$lib/emulateurs/patchsPs3';
 import { adresseWeb, avertissements, fichierInstallable, pageNexus, raisonSansClic, type ModJeu } from '$lib/mods/mods';
@@ -105,6 +106,8 @@ export async function suivreParties() {
   if (ecoute || !isTauri()) return;
   // L'émulateur ouvert seul : son ouverture et sa fermeture, à part des parties.
   await suivreEmulateurSeul();
+  // SV5 : la partie d'un serveur (Minecraft lancé en place), à part des parties et des émulateurs.
+  await suivrePartieServeur();
   // Un jeu en administrateur ne reçoit pas les touches de la manette : le dire (une fois par partie).
   await listen<{ message: string }>('clavier', (e) => toast(`🕹 ${e.payload.message}.`, 'alerte'));
   // Lot C4c-1 : un jeu GOG lancé par GOG Galaxy en secours (dit dès le lancement, avant l'attente du jeu).
@@ -606,7 +609,7 @@ async function firmwareVitaAvant(id: number, plateforme: string | undefined, emu
 /** `carte` : la carte e-Reader à lire (sa version) ; sans elle, Frogtend demande laquelle s'il y en a plusieurs. */
 export async function jouer(id: number, emulateur?: string, version?: string, carte?: number) {
   // Un émulateur ouvert seul : il réécrirait ses réglages en quittant, aucune partie pendant ce temps (✅ Seb 17/11).
-  const refus = refusDeJouer(emulateurSeul);
+  const refus = refusDeLancer();
   if (refus) {
     toast(refus, 'alerte');
     return;
@@ -877,7 +880,8 @@ export function emulateursDuJeu(plateforme: string) {
 
 /** Une partie, un lancement, ou un émulateur ouvert seul (ou qui s'ouvre) : ▶ Jouer et tout autre lancement attendent. */
 export function lancementImpossible(): boolean {
-  return lancementImpossibleSelon(partie, emulateurSeul);
+  // SV5 : la partie d'un serveur (Minecraft) aussi.
+  return lancementImpossibleSelon(partie, emulateurSeul) || partieServeurEnCours();
 }
 
 /** « ▶ Ouvrir l'émulateur seul » est-il proposé pour ce jeu ? Un émulateur du système que Frogtend sait ouvrir sans
@@ -893,7 +897,14 @@ export function libelleEmulateurSeul(id: number, plateforme: string): string {
 
 /** Pourquoi ▶ Jouer attend (un émulateur ouvert seul), ou `null`. */
 export function attenteEmulateurSeul(): string | null {
-  return raisonDAttente(emulateurSeul);
+  // SV5 : la partie d'un serveur (Minecraft) aussi, pour que l'infobulle du bouton grisé l'explique.
+  return raisonDAttente(emulateurSeul) ?? raisonPendantPartieServeur();
+}
+
+/** Pourquoi rien ne se lance (un émulateur ouvert seul, ou la partie d'un serveur), à dire dans un toast ; `null` :
+ * rien de tel (une partie ordinaire en cours ou qui se lance a déjà son écran). */
+export function refusDeLancer(): string | null {
+  return refusDeJouer(emulateurSeul) ?? refusPendantPartieServeur();
 }
 
 /** « ▶ Ouvrir l'émulateur seul » : un émulateur du système de ce jeu, sans jeu, avec le profil de la personne
