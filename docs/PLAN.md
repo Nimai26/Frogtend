@@ -1222,6 +1222,11 @@ ludothèque/Taodbox disent la raison (`refusDeLancer`), liste figée pendant Min
 non prouvée, message « émulateur seul », révision simulée, ludothèque et Taodbox muettes, liste non figée, « Clique »
 au canapé, tests manquants). Non vérifié : `--server hôte:port`, ordre réel pré-lancement/jeu, Prism qui quitte ou
 reste après le jeu, retour ⊞/Guide au canapé.
+**✅ SV5 VALIDÉ par Seb le 02/12** (0.238.0 étapes 1–6 : bloc « Pour jouer », lancement en place arrivé DIRECTEMENT sur
+le serveur avec `--server hôte:port` (besoin 68 prouvé), carte en cours / autre partie / liste figée / ludothèque
+expliquée, fin à la fermeture de Java (Prism se ferme seul : QuitAfterGameStop), reprise d'un Minecraft lancé par le
+raccourci, Prism seul refusé ; étape 7 au canapé plus tard). Observé : un seul Java (pas de pré-lancement séparé vu),
+« jeu lancé » à 124 s ; Prism annonce « Release 12.0.0 available » (signalé à Firehouse, le pack fixe 11.1.1).
 **✅ Choix de Seb (02/12)** : rien d'installé → ligne « Minecraft Hikari n'est pas encore sur ce PC : Frogtend saura
 bientôt l'installer pour toi. » (sans bouton) ; au CANAPÉ, « ▶ Jouer » proposé AVEC l'avertissement « clavier et souris
 nécessaires » ; temps de jeu de Minecraft NON compté en SV5 (idée d'une fiche ludothèque dans IDEES).
