@@ -16,7 +16,7 @@ la lancer, comme ton raccourci du Bureau.
       (vérifie l'adresse avec le port, besoin 68). La carte dit « ▶ En cours ».
 - [x] 3. Pendant la partie : carte Palworld « ⏸ Une autre partie est en cours » ; mention « Pendant ta partie… » sur la
       liste ; dans la ludothèque, le ▶ d'un jeu est grisé avec son explication au survol.
-- [ ] 4. Quitte Minecraft : la carte revient à « ▶ Jouer » (au plus ~1 min après, la grâce de 60 s) ; si Prism reste
+- [x] 4. Quitte Minecraft : la carte revient à « ▶ Jouer » (au plus ~1 min après, la grâce de 60 s) ; si Prism reste
       ouvert, un message « Tu peux fermer la fenêtre de Prism Launcher ». (Je regarde ensuite le journal : java apparu,
       jeu lancé, fin, session début/fin.) Pendant cette minute, un nouveau « ▶ Jouer » peut être refusé
       (« Minecraft est en cours ») : c'est voulu, Firehouse est encore prévenu de la fin.
