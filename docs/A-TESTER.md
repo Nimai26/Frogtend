@@ -11,7 +11,7 @@ Sur Venkman, l'installation détectée est ton installation d'essai (`_essais\hi
 la lancer, comme ton raccourci du Bureau.
 - [x] 1. Minecraft et Prism FERMÉS, serveur Minecraft allumé : la carte « Hikari no Sekai » a un bloc « 🎮 Pour jouer »
       avec « ▶ Jouer ».
-- [ ] 2. « ▶ Jouer » : une fenêtre explique (rejoint tout seul, mise à jour d'une minute, compte Microsoft la 1re fois),
+- [x] 2. « ▶ Jouer » : une fenêtre explique (rejoint tout seul, mise à jour d'une minute, compte Microsoft la 1re fois),
       « ▶ Lancer Minecraft » : Prism s'ouvre, se met à jour, puis Minecraft arrive DIRECTEMENT sur le serveur
       (vérifie l'adresse avec le port, besoin 68). La carte dit « ▶ En cours ».
 - [ ] 3. Pendant la partie : carte Palworld « ⏸ Une autre partie est en cours » ; mention « Pendant ta partie… » sur la
