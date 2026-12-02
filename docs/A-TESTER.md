@@ -6,6 +6,18 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⬇ Installer Minecraft Hikari (0.239.0, lot Serveurs SV6) — ⚠ JAMAIS ESSAYÉ EN VRAI
+Impossible sur Venkman (Hikari déjà installé, une seule installation par compte Windows) : à faire sur un PC SANS
+Hikari (chez ta sœur ou tes nièces, ou un compte Windows d'essai), le jour où il y en a un.
+- [ ] 0. Sur Venkman, rien ne change : la carte Minecraft dit toujours « ▶ Jouer », jamais « ⬇ Installer ».
+- [ ] 1. Sur un PC sans Hikari : la carte propose « ⬇ Installer Minecraft Hikari ». La fenêtre annonce l'installeur
+      (≈ 29 Mo), la place une fois installé (≈ 1,2 Go), le dossier choisi, « pas de mot de passe administrateur ».
+- [ ] 2. « ⬇ Installer » : barre de progression (téléchargement puis installation), AUCUNE fenêtre Windows de droits
+      administrateur, puis « ✅ Minecraft Hikari est installé. » et « ▶ Jouer ». Raccourcis sur le Bureau et dans le menu
+      Démarrer.
+- [ ] 3. « ▶ Jouer » : Prism demande le compte Microsoft, Windows peut demander d'autoriser Java, puis arrivée sur le
+      serveur. (Je regarde ensuite le journal : HEAD, téléchargement, installeur, preuve.)
+
 ## 🎮 Minecraft Hikari depuis Frogtend (0.238.0, lot Serveurs SV5)
 Sur Venkman, l'installation détectée est ton installation d'essai (`_essais\hikari-frogtend`) : Frogtend ne fait que
 la lancer, comme ton raccourci du Bureau.

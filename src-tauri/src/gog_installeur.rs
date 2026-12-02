@@ -1219,7 +1219,7 @@ fn exe_de(recus: &[Recu]) -> Option<&Recu> {
 }
 
 /// Le dossier de destination est-il vide (ou absent) ?
-fn vide_ou_absent(d: &Path) -> bool {
+pub(crate) fn vide_ou_absent(d: &Path) -> bool {
     !d.exists() || std::fs::read_dir(d).is_ok_and(|mut l| l.next().is_none())
 }
 
@@ -1340,7 +1340,7 @@ fn ecrire_marque(dest: &Path, m: &Marque) -> Resultat<()> {
 
 /// Copie le journal d'Inno à côté de la marque, JAMAIS par-dessus un journal déjà gardé (sinon `-2`, `-3`…) ;
 /// l'original n'est retiré que si la copie a réussi.
-fn garder_journal_inno(de: &Path, vers: &Path) {
+pub(crate) fn garder_journal_inno(de: &Path, vers: &Path) {
     if !de.is_file() {
         return;
     }

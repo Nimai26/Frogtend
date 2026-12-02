@@ -32,6 +32,10 @@ const {
   etatMcSv,
   jouerMcSv,
   reprendreMcSv,
+  preparerMcSv,
+  installerMcSv,
+  installationMcSv,
+  avecProgresFn,
 } = vi.hoisted(() => ({
   lister: vi.fn<() => Promise<LectureServeurs>>(),
   toast: vi.fn(),
@@ -45,6 +49,10 @@ const {
   etatMcSv: vi.fn<(profil: string, cle: string) => Promise<string>>(),
   jouerMcSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
   reprendreMcSv: vi.fn<(profil: string, cle: string) => Promise<void>>(),
+  preparerMcSv: vi.fn<(profil: string, cle: string) => Promise<unknown>>(),
+  installerMcSv: vi.fn<(profil: string, cle: string, dossier: string, sha256: string, suivi: number) => Promise<{ issue: string }>>(),
+  installationMcSv: vi.fn<(profil: string, cle: string) => Promise<{ en_cours: boolean; nouvelle_version: boolean }>>(),
+  avecProgresFn: vi.fn(),
   demanderSv: vi.fn<(profil: string, cle: string) => Promise<ResultatDemande>>(),
   gesteSv: vi.fn<(profil: string, id: number, geste: string, motif: string | null) => Promise<ResultatGeste>>(),
   piloterSv: vi.fn<(profil: string, cle: string, geste: string) => Promise<{ geste: string }>>(),
@@ -65,6 +73,9 @@ vi.mock('$lib/api', () => ({
     serveurEtatMinecraft: (p: string, c: string) => etatMcSv(p, c),
     serveurJouerMinecraft: (p: string, c: string) => jouerMcSv(p, c),
     serveurReprendreMinecraft: (p: string, c: string) => reprendreMcSv(p, c),
+    serveurMinecraftPreparer: (p: string, c: string) => preparerMcSv(p, c),
+    serveurMinecraftInstaller: (p: string, c: string, d: string, h: string, s: number) => installerMcSv(p, c, d, h, s),
+    serveurMinecraftInstallation: (p: string, c: string) => installationMcSv(p, c),
   },
   estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
 }));
@@ -89,6 +100,11 @@ vi.mock('$lib/boutiques/jeu-boutique', () => ({
   messageInstallationCanape: () => 'La fenêtre d’installation de Steam s’ouvre : valide-la (⊞/Guide pour revenir à Frogtend).',
 }));
 vi.mock('$lib/etat.svelte', () => ({ etat }));
+// SV6 : le toast de progression (son écoute du cœur n'existe pas ici) : le travail est lancé tel quel.
+vi.mock('$lib/mods/progres.svelte', () => ({
+  avecProgres: (m: string, a: boolean, travail: (suivi: number) => Promise<unknown>, depart?: unknown, sur?: (p: { etape: string }) => void) =>
+    avecProgresFn(m, a, travail, depart, sur),
+}));
 // jsdom n'a pas `scrollIntoView` : la sélection manette se réduit ici au focus (et sa marque).
 vi.mock('$lib/taodbox/manette.svelte', () => ({
   selectionner: (e: HTMLElement) => {
@@ -100,7 +116,7 @@ vi.mock('$lib/taodbox/manette.svelte', () => ({
 import ListeServeurs from './ListeServeurs.svelte';
 import { piloter, pilotages } from './pilotage.svelte';
 import { etatsJeu, gestesJeu } from './jouer.svelte';
-import { etatsMinecraft } from './minecraft.svelte';
+import { avertissementSortieHikari, etatsMinecraft, installHikari } from './minecraft.svelte';
 import { partieServeur, surEvenementPartieServeur } from './partie-serveur.svelte';
 
 const serveur = (x: Partial<Serveur> = {}): Serveur => ({
@@ -182,6 +198,13 @@ beforeEach(() => {
   reprendreMcSv.mockReset();
   reprendreMcSv.mockResolvedValue();
   for (const k of Object.keys(etatsMinecraft)) delete etatsMinecraft[k];
+  preparerMcSv.mockReset();
+  installerMcSv.mockReset();
+  installationMcSv.mockReset();
+  installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: false });
+  avecProgresFn.mockReset();
+  avecProgresFn.mockImplementation((_m: string, _a: boolean, travail: (suivi: number) => Promise<unknown>) => travail(7));
+  Object.assign(installHikari, { cle: null, nom: '', phase: null });
   Object.assign(partieServeur, { cle: null, nom: null, id: null, ouverture: null });
 });
 afterEach(() => {
@@ -1551,12 +1574,12 @@ describe('SV5 : 🎮 Pour jouer à Minecraft (installation Hikari déjà sur ce 
     expect(jouerMcSv).not.toHaveBeenCalled();
   });
 
-  it('rien d’installé : une ligne sans bouton ; abîmé : la ligne et « ❓ Comment faire »', async () => {
+  it('rien d’installé sans preuve (inconnu) : une ligne sans bouton ; abîmé : la ligne et « ❓ Comment faire »', async () => {
     lister.mockResolvedValue(ok([MC]));
-    etatMcSv.mockResolvedValue('absent');
+    etatMcSv.mockResolvedValue('inconnu');
     render(ListeServeurs);
     await attendre();
-    expect(blocDe('minecraft-hikari')?.textContent).toContain('Minecraft Hikari n’est pas encore sur ce PC : Frogtend saura bientôt l’installer pour toi.');
+    expect(blocDe('minecraft-hikari')?.textContent).toContain('Frogtend ne peut pas vérifier si Minecraft Hikari est sur ce PC.');
     expect(blocDe('minecraft-hikari')?.querySelector('button')).toBeNull();
     etatMcSv.mockResolvedValue('abime');
     window.dispatchEvent(new Event('focus'));
@@ -1616,5 +1639,282 @@ describe('SV5 : 🎮 Pour jouer à Minecraft (installation Hikari déjà sur ce 
     await attendre();
     expect(blocDe('minecraft-hikari')).toBeNull();
     expect(etatMcSv).not.toHaveBeenCalled();
+  });
+});
+
+describe('SV6 : ⬇ Installer Minecraft Hikari depuis la carte', () => {
+  const PROGRAMME = {
+    programme: 'prismlauncher.exe',
+    arguments: ['--launch', 'Hikari', '--server', 'mc1.hikari-no-sekai.fr:25565'],
+    appid_existant: '{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}',
+    version_installeur: '20261202-1840',
+    id_jeu: -7,
+    sha256: 'db323859e7c8b059a0123271de9b3fbc17bce922b6498a7b2616c9db2fa1ad4c',
+    taille: 30334063,
+    taille_installee: 1335290992,
+    taille_typique: '≈ 1,9 Go',
+  };
+  const MC: Serveur = serveur({ programme: PROGRAMME });
+  const PREP = {
+    nom: 'Minecraft Hikari',
+    taille: 30334063,
+    taille_installee: 1335290992,
+    taille_typique: '≈ 1,9 Go',
+    dossier: 'D:\\Frogtend\\Jeux\\serveurs\\minecraft-hikari',
+    sha256: 'db323859e7c8b059a0123271de9b3fbc17bce922b6498a7b2616c9db2fa1ad4c',
+    libre: 500e9,
+    deja_recus: 0,
+    refus: null,
+  };
+  const bouton = (nom: string) => screen.queryByRole('button', { name: nom });
+  const blocDe = (cle: string) => document.querySelector(`article[data-cle="${cle}"] section.jouer`);
+  const MESSAGE_ACCORD = [
+    'Frogtend téléchargera son installeur depuis Firehouse : 28,9 Mo.',
+    'Au premier lancement, Minecraft télécharge encore ≈ 1,9 Go (Java, le jeu, le pack du serveur).',
+    'Une fois installé, Minecraft prend environ 1,2 Go.',
+    'Il ira dans D:\\Frogtend\\Jeux\\serveurs\\minecraft-hikari.',
+    'Rien à faire pendant l’installation, et pas de mot de passe administrateur.',
+    'La première fois que tu joueras, Windows pourra demander d’autoriser Java : choisis « Autoriser ».',
+  ].join('\n');
+
+  beforeEach(() => {
+    etatMcSv.mockResolvedValue('absent');
+    preparerMcSv.mockResolvedValue({ ...PREP });
+  });
+
+  it('absent prouvé : « ⬇ Installer » principal ; l’accord, l’installation (dossier et empreinte acceptés), le succès, « ▶ Jouer » avec le focus', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    confirmerFenetre.mockResolvedValue(true);
+    installerMcSv.mockImplementation(async () => {
+      etatMcSv.mockResolvedValue('pret');
+      return { issue: 'installe' };
+    });
+    render(ListeServeurs);
+    await attendre();
+    const b = bouton('⬇ Installer Minecraft Hikari')!;
+    expect(b.classList.contains('primary')).toBe(true);
+    b.focus();
+    await fireEvent.click(b);
+    await attendre();
+    expect(preparerMcSv).toHaveBeenCalledWith('p1', 'minecraft-hikari');
+    expect(confirmerFenetre).toHaveBeenCalledWith('⬇ Installer Minecraft Hikari ?', { message: MESSAGE_ACCORD, libelleValider: '⬇ Installer' });
+    // Ce que la personne a accepté part avec le oui (le cœur refuse autre chose).
+    expect(installerMcSv).toHaveBeenCalledWith('p1', 'minecraft-hikari', PREP.dossier, PREP.sha256, 7);
+    expect(avecProgresFn.mock.calls[0][0]).toBe('⬇ Minecraft Hikari');
+    expect(avecProgresFn.mock.calls[0][3]).toEqual({ etape: 'telechargement', total: 30334063, faits: 0 });
+    expect(toast).toHaveBeenCalledWith('✅ Minecraft Hikari est installé.', 'ok');
+    const jouer = bouton('▶ Jouer')!;
+    expect(jouer).not.toBeNull();
+    expect(document.activeElement).toBe(jouer);
+    expect(texte()).not.toContain('db323859');
+  });
+
+  it('après le succès, « ⬇ Installer » ne réapparaît jamais pendant la relecture de l’état', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    confirmerFenetre.mockResolvedValue(true);
+    let rendre: (e: string) => void = () => {};
+    installerMcSv.mockImplementation(async () => {
+      // La relecture de l'état après l'installation reste en attente.
+      etatMcSv.mockReturnValue(new Promise<string>((r) => (rendre = r)));
+      return { issue: 'installe' };
+    });
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('✅ Minecraft Hikari est installé.', 'ok');
+    expect(bouton('⬇ Installer Minecraft Hikari')).toBeNull();
+    expect(bouton('⏳ Installation de Minecraft Hikari…')).not.toBeNull();
+    rendre('pret');
+    await attendre();
+    expect(bouton('⬇ Installer Minecraft Hikari')).toBeNull();
+    expect(bouton('▶ Jouer')).not.toBeNull();
+  });
+
+  it('un « non » n’appelle rien ; pas assez de place : une fenêtre, rien ne se télécharge', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    confirmerFenetre.mockResolvedValue(false);
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(installerMcSv).not.toHaveBeenCalled();
+    expect(avecProgresFn).not.toHaveBeenCalled();
+    preparerMcSv.mockResolvedValue({ ...PREP, refus: 'Pas assez de place sur le disque : il faut 1,1 Go libres, il en reste 200 Mo.' });
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(informerFenetre).toHaveBeenCalledWith('⬇ Installer Minecraft Hikari', 'Pas assez de place sur le disque : il faut 1,1 Go libres, il en reste 200 Mo.');
+    expect(confirmerFenetre).toHaveBeenCalledTimes(1);
+    expect(installerMcSv).not.toHaveBeenCalled();
+  });
+
+  it('pendant une partie : le bouton de la partie, et un appui direct est dit sans rien préparer', async () => {
+    partie.enJeu = -42;
+    lister.mockResolvedValue(ok([MC]));
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('⬇ Installer Minecraft Hikari')).toBeNull();
+    expect(bouton('⏸ Une autre partie est en cours')).not.toBeNull();
+    // Le module, appelé quand même (une autre vue) : il le dit, sans rien demander au cœur.
+    const { installerMinecraft } = await import('./minecraft.svelte');
+    expect(await installerMinecraft('p1', MC, false, () => true)).toBe('annule');
+    expect(toast).toHaveBeenCalledWith('⏸ Une partie est en cours : installe Minecraft Hikari quand elle sera finie.', 'neutre');
+    expect(preparerMcSv).not.toHaveBeenCalled();
+  });
+
+  it('pendant l’installation : un bouton inactif qui explique ; un 2e appui ne relance rien ; elle survit au changement d’onglet', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    confirmerFenetre.mockResolvedValue(true);
+    let finir: (v: { issue: string }) => void = () => {};
+    installerMcSv.mockReturnValue(new Promise((r) => (finir = r)));
+    render(ListeServeurs);
+    await attendre();
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    const b = bouton('⏳ Installation de Minecraft Hikari…')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(b);
+    expect(toast).toHaveBeenCalledWith('⏳ Minecraft Hikari s’installe : attends la fin.', 'neutre');
+    expect(installerMcSv).toHaveBeenCalledTimes(1);
+    expect(preparerMcSv).toHaveBeenCalledTimes(1);
+    expect(avertissementSortieHikari()).toBe('« Minecraft Hikari » est en train de se télécharger : rien ne sera installé, ⬇ Installer reprendra où il en était.');
+    const surProgres = avecProgresFn.mock.calls[0][4] as (p: { etape: string }) => void;
+    surProgres({ etape: 'installation' });
+    expect(avertissementSortieHikari()).toBe('« Minecraft Hikari » est en train de s’installer : laisse-le finir avant de fermer.');
+    cleanup();
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('⏳ Installation de Minecraft Hikari…')).not.toBeNull();
+    expect(bouton('⬇ Installer Minecraft Hikari')).toBeNull();
+    etatMcSv.mockResolvedValue('pret');
+    finir({ issue: 'installe' });
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('✅ Minecraft Hikari est installé.', 'ok');
+    expect(avertissementSortieHikari()).toBeNull();
+    expect(bouton('▶ Jouer')).not.toBeNull();
+  });
+
+  it('succès serveur éteint : le message reste jusqu’à sa fermeture ; le bloc disparaît sans rien dire de plus', async () => {
+    lister.mockResolvedValue(ok([{ ...MC, statut: 'arrete' }]));
+    confirmerFenetre.mockResolvedValue(true);
+    installerMcSv.mockImplementation(async () => {
+      etatMcSv.mockResolvedValue('pret');
+      return { issue: 'installe' };
+    });
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('⬇ Installer Minecraft Hikari')!.classList.contains('primary')).toBe(false);
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('✅ Minecraft Hikari est installé. « ▶ Jouer » apparaîtra quand le serveur sera allumé.', 'ok', { jusquaFermeture: true });
+    expect(blocDe('minecraft-hikari')).toBeNull();
+  });
+
+  it('un nouvel installeur : la liste est relue AVANT de le dire, et le message reste', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    confirmerFenetre.mockResolvedValue(true);
+    installerMcSv.mockResolvedValue({ issue: 'nouvel_installeur' });
+    render(ListeServeurs);
+    await attendre();
+    const lectures = lister.mock.calls.length;
+    let lecturesAuMessage = -1;
+    toast.mockImplementation((m: unknown) => {
+      if (typeof m === 'string' && m.startsWith('Firehouse propose un nouvel installeur')) lecturesAuMessage = lister.mock.calls.length;
+    });
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('Firehouse propose un nouvel installeur de Minecraft Hikari : appuie de nouveau sur « ⬇ Installer ».', 'neutre', { jusquaFermeture: true });
+    expect(lecturesAuMessage).toBeGreaterThan(lectures);
+  });
+
+  it('les échecs APRÈS l’accord : dans une fenêtre (jamais un nouvel essai seul) ; un profil changé : rien, et rien n’est relu', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    confirmerFenetre.mockResolvedValue(true);
+    for (const [sorte, motif] of [
+      ['serveur', 'Le fichier reçu est abîmé : il a été effacé, rien n’est installé. Réessaie plus tard.'],
+      ['serveur', 'L’installeur de Minecraft Hikari s’est arrêté sans finir. Frogtend n’a rien effacé ; une installation incomplète peut être restée : elle sera réparée avec la future réinstallation.'],
+      ['serveur', 'L’installeur de Minecraft Hikari n’a pas pu démarrer : rien n’a été installé. Réessaie ; si ça recommence, demande à un adulte.'],
+      ['reseau', 'La connexion a été coupée : rien n’est installé. Réessaie quand Internet revient.'],
+      ['refus', 'Cet installeur demande les droits administrateur : Frogtend ne l’installe pas.'],
+    ]) {
+      installerMcSv.mockReset();
+      installerMcSv.mockRejectedValue({ sorte, motif });
+      informerFenetre.mockReset();
+      toast.mockReset();
+      cleanup();
+      render(ListeServeurs);
+      await attendre();
+      await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+      await attendre();
+      expect(installerMcSv).toHaveBeenCalledTimes(1);
+      expect(informerFenetre).toHaveBeenCalledWith('⬇ Installer Minecraft Hikari', `⚠ ${motif}`);
+      expect(toast).not.toHaveBeenCalledWith(`⚠ ${motif}`, 'alerte');
+    }
+    // Un échec PENDANT la préparation (avant la fenêtre d'accord) : un toast.
+    preparerMcSv.mockRejectedValueOnce({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' });
+    toast.mockReset();
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('⚠ Firehouse ne répond pas.', 'alerte');
+    // Le délai : pas d'échec annoncé.
+    installerMcSv.mockReset();
+    installerMcSv.mockResolvedValue({ issue: 'en_attente' });
+    toast.mockReset();
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(toast).toHaveBeenCalledWith('⏳ L’installation prend plus de temps que prévu : Frogtend vérifiera plus tard.', 'neutre');
+    // Le profil a changé pendant l'installation : rien n'est dit, l'état n'est pas relu.
+    installerMcSv.mockReset();
+    installerMcSv.mockRejectedValue({ sorte: 'perimee', motif: 'x' });
+    toast.mockReset();
+    informerFenetre.mockReset();
+    const lectures = etatMcSv.mock.calls.length;
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    expect(toast).not.toHaveBeenCalled();
+    expect(informerFenetre).not.toHaveBeenCalled();
+    expect(etatMcSv.mock.calls.length).toBe(lectures);
+  });
+
+  it('inconnu : une ligne, sans bouton ; installé avec un installeur plus récent : une ligne, sans bouton de plus', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    etatMcSv.mockResolvedValue('inconnu');
+    render(ListeServeurs);
+    await attendre();
+    expect(blocDe('minecraft-hikari')?.textContent).toContain('Frogtend ne peut pas vérifier si Minecraft Hikari est sur ce PC.');
+    expect(blocDe('minecraft-hikari')?.querySelector('button')).toBeNull();
+    expect(installationMcSv).not.toHaveBeenCalled();
+    cleanup();
+    etatMcSv.mockResolvedValue('pret');
+    installationMcSv.mockResolvedValue({ en_cours: false, nouvelle_version: true });
+    render(ListeServeurs);
+    await attendre();
+    const ligne = 'Une nouvelle version de Minecraft Hikari existe ; Frogtend saura bientôt la poser. Tu peux jouer avec la tienne.';
+    expect(blocDe('minecraft-hikari')?.textContent).toContain(ligne);
+    expect([...blocDe('minecraft-hikari')!.querySelectorAll('button')].map((x) => x.textContent?.trim())).toEqual(['▶ Jouer']);
+    // Une relecture suivante (même profil) : la ligne reste pendant la relecture (jamais de clignotement).
+    let rendre: (v: { en_cours: boolean; nouvelle_version: boolean }) => void = () => {};
+    installationMcSv.mockReturnValue(new Promise((r) => (rendre = r)));
+    window.dispatchEvent(new Event('focus'));
+    await attendre();
+    expect(blocDe('minecraft-hikari')?.textContent).toContain(ligne);
+    rendre({ en_cours: false, nouvelle_version: true });
+    await attendre();
+    cleanup();
+    etatMcSv.mockResolvedValue('installation');
+    render(ListeServeurs);
+    await attendre();
+    expect(bouton('⏳ Installation de Minecraft Hikari…')?.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('au canapé : la même fenêtre, avec la souris et ⊞/Guide pour l’autorisation de Java', async () => {
+    lister.mockResolvedValue(ok([MC]));
+    confirmerFenetre.mockResolvedValue(false);
+    render(ListeServeurs, { canape: true });
+    await attendre();
+    await fireEvent.click(bouton('⬇ Installer Minecraft Hikari')!);
+    await attendre();
+    const message = (confirmerFenetre.mock.calls[0][1] as { message: string }).message;
+    expect(message).toContain('choisis « Autoriser » (à la souris ; ⊞/Guide pour revenir à Frogtend).');
   });
 });

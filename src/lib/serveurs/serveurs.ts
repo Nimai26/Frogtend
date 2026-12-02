@@ -71,6 +71,34 @@ export interface ProgrammeServeur {
   version_installeur: string;
   /** L'id de la partie (`id_boutique("serveur", cle)`), calculé par le cœur. */
   id_jeu?: number | null;
+  /** SV6 : l'installeur (vérifiés par le cœur ; absents d'une liste ancienne). */
+  sha256?: string;
+  taille?: number;
+  /** SV6 (besoin 69) : la taille installée en octets, si Firehouse la sert. */
+  taille_installee?: number | null;
+  /** SV6 : ce que le jeu télécharge encore au 1er lancement (« ≈ 1,2 Go »), tiré du texte servi. */
+  taille_typique?: string | null;
+}
+
+/** SV6 : la fenêtre d'accord d'une installation (`serveurs_installation::PreparationHikari`). */
+export interface PreparationHikari {
+  nom: string;
+  taille: number;
+  taille_installee: number | null;
+  taille_typique: string | null;
+  /** Le dossier choisi par le cœur (montré à la personne, jamais journalisé), renvoyé avec le « oui ». */
+  dossier: string;
+  /** L'empreinte de l'installeur annoncé, renvoyée avec le « oui » (autre chose : l'accord est à redemander). */
+  sha256: string;
+  libre: number | null;
+  deja_recus: number;
+  /** Pourquoi rien ne se fera (pas de place, dossier pas vide…) : dit dans une fenêtre, rien ne se télécharge. */
+  refus: string | null;
+}
+
+/** SV6 : ce qu'une installation a donné. */
+export interface BilanHikari {
+  issue: 'installe' | 'en_attente' | 'nouvel_installeur' | 'simule';
 }
 
 /** Une lecture (`serveurs::Lecture`). */
@@ -418,7 +446,18 @@ export type EtatJeu = 'steam_absent' | 'pas_installe' | 'en_telechargement' | 'm
  * le jeu (« ▶ En cours ») est déjà ouvert et suivi par Frogtend ; `autre_partie` : une AUTRE partie est suivie (« ⏸ Une
  * autre partie est en cours », 01/12) ; `emulateur_ouvert` : aucune partie, mais un émulateur est ouvert seul (01/12) ; `reprendre` : le jeu est
  * ouvert mais Frogtend ne le suit pas (attente des boutiques, 30/11) — il est rattrapé. */
-export type GesteJeu = 'installer' | 'jouer' | 'aide' | 'attente' | 'en_cours' | 'autre_partie' | 'emulateur_ouvert' | 'reprendre' | 'prism_seul';
+export type GesteJeu =
+  | 'installer'
+  | 'jouer'
+  | 'aide'
+  | 'attente'
+  | 'en_cours'
+  | 'autre_partie'
+  | 'emulateur_ouvert'
+  | 'reprendre'
+  | 'prism_seul'
+  /** SV6 : Minecraft Hikari s'installe (bouton inactif ; un appui explique). */
+  | 'installation_en_cours';
 
 export interface BoutonJeu {
   geste: GesteJeu;
@@ -574,15 +613,109 @@ export function messageBoutonInactif(geste: GesteJeu, jeu: string): string {
 
 // --- SV5 : Minecraft Hikari déjà installé sur ce PC (Prism Launcher), lancé EN PLACE ---
 
-/** L'état de Minecraft Hikari sur ce PC (`serveurs_minecraft::EtatHikari`, liste fermée). */
-export type EtatMinecraft = 'absent' | 'abime' | 'pret' | 'deja_ouvert' | 'prism_seul';
+/** L'état de Minecraft Hikari sur ce PC (`serveurs_minecraft::EtatHikari`, liste fermée). SV6 : `absent` = absence
+ * PROUVÉE (seul état qui propose « ⬇ Installer ») ; `inconnu` = on ne peut pas le savoir ; `installation` = une
+ * installation par Frogtend est en cours sur ce PC. */
+export type EtatMinecraft = 'absent' | 'inconnu' | 'installation' | 'abime' | 'pret' | 'deja_ouvert' | 'prism_seul';
 
-/** Rien d'installé (✅ Seb 02/12) : une ligne, sans bouton. */
-export const MINECRAFT_ABSENT = 'Minecraft Hikari n’est pas encore sur ce PC : Frogtend saura bientôt l’installer pour toi.';
+/** SV6 : le nom montré — le nom du jeu servi (`jeu_nom`), suivi de « Hikari » (le même que le cœur, `nom_hikari`). */
+export function nomHikari(jeuNom: string | null | undefined): string {
+  return `${jeuNom?.trim() || 'Minecraft'} Hikari`;
+}
+
+/** SV6 (état `inconnu`) : Frogtend ne peut pas savoir si le jeu est là (pas de détection servie, registre muet) : une
+ * ligne, sans bouton. */
+export function ligneInconnu(nom: string): string {
+  return `Frogtend ne peut pas vérifier si ${nom} est sur ce PC.`;
+}
+
 /** Installé mais abîmé : la ligne, et « ❓ Comment faire ». */
-export const MINECRAFT_ABIME = '⚠ Minecraft Hikari est abîmé sur ce PC.';
+export function ligneAbime(nom: string): string {
+  return `⚠ ${nom} est abîmé sur ce PC.`;
+}
+
 /** La fenêtre « ❓ Comment faire » d'une installation abîmée. */
-export const AIDE_MINECRAFT_ABIME = { titre: '❓ Comment faire', message: 'Demande à un adulte de réinstaller Minecraft Hikari. Bientôt, Frogtend pourra le réinstaller sans rien perdre.' };
+export function aideAbime(nom: string): { titre: string; message: string } {
+  return { titre: '❓ Comment faire', message: `Demande à un adulte de réinstaller ${nom}. Bientôt, Frogtend pourra le réinstaller sans rien perdre.` };
+}
+
+/** SV6 : la ligne d'un installeur plus récent que celui de l'installation notée (une information, aucun bouton). */
+export function ligneNouvelleVersion(nom: string): string {
+  return `Une nouvelle version de ${nom} existe ; Frogtend saura bientôt la poser. Tu peux jouer avec la tienne.`;
+}
+
+/** SV6 : le bouton inactif pendant l'installation, et le toast d'un appui. */
+export function libelleInstallationEnCours(nom: string): string {
+  return `⏳ Installation de ${nom}…`;
+}
+export function messageInstallationEnCours(nom: string): string {
+  return `⏳ ${nom} s’installe : attends la fin.`;
+}
+
+/** SV6 : « ⬇ Installer » pendant une autre partie (le cœur refuserait aussi). */
+export function messagePartieEnCours(nom: string): string {
+  return `⏸ Une partie est en cours : installe ${nom} quand elle sera finie.`;
+}
+
+/**
+ * SV6 : la fenêtre d'accord de « ⬇ Installer » (bouton « ⬇ Installer »). Le dossier choisi par le cœur PEUT être montré
+ * ici (jamais au journal). Ce qui reste à télécharger (une reprise : « déjà commencé »), la place que le jeu prendra
+ * (taille installée servie, besoin 69) ou, à défaut, la taille typique à garder libre. Au canapé, l'autorisation de
+ * Java se donne à la souris.
+ */
+export function accordInstallationMinecraft(
+  p: Pick<PreparationHikari, 'nom' | 'taille' | 'taille_typique' | 'taille_installee' | 'dossier' | 'deja_recus'>,
+  jeuNom: string,
+  canape: boolean,
+): { titre: string; message: string; libelleValider: string } {
+  const jeu = jeuNom.trim() || 'Minecraft';
+  const deja = Math.min(Math.max(p.deja_recus ?? 0, 0), p.taille);
+  const reste = p.taille - deja;
+  const lignes = [`Frogtend téléchargera son installeur depuis Firehouse : ${tailleLisible(reste)}${deja > 0 ? ' (déjà commencé)' : ''}.`];
+  const typique = p.taille_typique?.trim();
+  if (typique) lignes.push(`Au premier lancement, ${jeu} télécharge encore ${typique} (Java, le jeu, le pack du serveur).`);
+  if (p.taille_installee && p.taille_installee > 0) lignes.push(`Une fois installé, ${jeu} prend environ ${tailleLisible(p.taille_installee)}.`);
+  else if (typique) lignes.push(`La place pour le jeu n’est pas encore connue : garde au moins ${typique.replace(/^≈\s*/, '')} libres.`);
+  lignes.push(`Il ira dans ${p.dossier}.`);
+  lignes.push('Rien à faire pendant l’installation, et pas de mot de passe administrateur.');
+  lignes.push(
+    `La première fois que tu joueras, Windows pourra demander d’autoriser Java : choisis « Autoriser »${canape ? ' (à la souris ; ⊞/Guide pour revenir à Frogtend)' : ''}.`,
+  );
+  return { titre: `⬇ Installer ${p.nom} ?`, message: lignes.join('\n'), libelleValider: '⬇ Installer' };
+}
+
+/** SV6 : le toast d'une installation réussie (serveur éteint : « ▶ Jouer » viendra quand il sera allumé). */
+export function messageInstalle(nom: string, allume: boolean): string {
+  return allume ? `✅ ${nom} est installé.` : `✅ ${nom} est installé. « ▶ Jouer » apparaîtra quand le serveur sera allumé.`;
+}
+
+/** SV6 : les autres issues d'une installation (sans erreur). */
+export const MESSAGE_INSTALLATION_LONGUE = '⏳ L’installation prend plus de temps que prévu : Frogtend vérifiera plus tard.';
+export function messageNouvelInstalleur(nom: string): string {
+  return `Firehouse propose un nouvel installeur de ${nom} : appuie de nouveau sur « ⬇ Installer ».`;
+}
+export function messageInstallationSimulee(nom: string): string {
+  return `Mode simulé : l’installation de ${nom} a été jouée, rien n’a été téléchargé ni installé.`;
+}
+
+/** SV6 : avant de quitter Frogtend pendant une installation (`null` : rien en cours, ou seulement la fenêtre d'accord). */
+export function avertissementSortieMinecraft(nom: string, phase: 'preparation' | 'telechargement' | 'installation' | null): string | null {
+  if (phase === 'telechargement') return `« ${nom} » est en train de se télécharger : rien ne sera installé, ⬇ Installer reprendra où il en était.`;
+  if (phase === 'installation') return `« ${nom} » est en train de s’installer : laisse-le finir avant de fermer.`;
+  return null;
+}
+
+/** Une taille lisible (« 28,9 Mo ») — la même que `api::taille`, recopiée ici pour garder ce module pur. */
+function tailleLisible(octets: number): string {
+  const unites = ['o', 'Ko', 'Mo', 'Go', 'To'];
+  let v = octets;
+  let u = 0;
+  while (v >= 1024 && u < unites.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  return `${v.toLocaleString('fr-FR', { maximumFractionDigits: u === 0 ? 0 : 1 })} ${unites[u]}`;
+}
 /** Prism Launcher ouvert seul (sans Minecraft) : Frogtend ne le ferme jamais lui-même. */
 export const PRISM_SEUL = 'Prism Launcher est déjà ouvert : ferme-le, puis relance.';
 
@@ -599,30 +732,43 @@ export function messageFinMinecraft(nom: string): string {
  * « ⏸ Une autre partie est en cours » (jamais « Un émulateur est ouvert » pour Minecraft : `partieVueDuServeur`).
  */
 export function blocMinecraft(o: {
-  s: Pick<Serveur, 'statut' | 'programme'>;
+  s: Pick<Serveur, 'statut' | 'programme'> & Partial<Pick<Serveur, 'jeu_nom'>>;
   etat: EtatMinecraft | null;
   vuLe: number | null;
   partie: PartieVue;
   primaireAilleurs: boolean;
+  /** SV6 : une installation lancée depuis cette interface est en cours (état de module : il survit à la carte). */
+  installation?: boolean;
+  /** SV6 : un installeur plus récent que celui de l'installation notée (une ligne, sans bouton). */
+  nouvelleVersion?: boolean;
 }): { ligne: string; boutons: BoutonJeu[] } | null {
   const { s, etat, vuLe } = o;
   if (vuLe !== null || !s.programme || etat === null) return null;
+  const nom = nomHikari(s.jeu_nom);
   const allume = s.statut === 'en_ligne';
   const jouable = allume || s.statut === 'demarre';
   const principal = allume && !o.primaireAilleurs;
   const bouton = (geste: GesteJeu, libelle: string, primaire = false, inactif = false): BoutonJeu => ({ geste, libelle, primaire, inactif });
+  // SV6 : pendant une installation, rien d'autre (même serveur éteint) : un bouton inactif qui explique.
+  if (o.installation || etat === 'installation') return { ligne: '', boutons: [bouton('installation_en_cours', libelleInstallationEnCours(nom), false, true)] };
   switch (etat) {
     case 'absent':
-      return { ligne: MINECRAFT_ABSENT, boutons: [] };
+      // SV6 : l'absence est PROUVÉE par le cœur : « ⬇ Installer », aussi serveur éteint (principal seulement allumé) ;
+      // pendant une partie, le bouton de la partie (comme « ▶ Jouer »).
+      if (o.partie) return { ligne: '', boutons: [boutonPartie(o.partie)] };
+      return { ligne: '', boutons: [bouton('installer', `⬇ Installer ${nom}`, principal)] };
+    case 'inconnu':
+      return { ligne: ligneInconnu(nom), boutons: [] };
     case 'abime':
-      return { ligne: MINECRAFT_ABIME, boutons: [bouton('aide', '❓ Comment faire')] };
+      return { ligne: ligneAbime(nom), boutons: [bouton('aide', '❓ Comment faire')] };
     case 'pret':
     case 'deja_ouvert':
     case 'prism_seul': {
       if (!jouable) return null;
-      if (o.partie) return { ligne: '', boutons: [boutonPartie(o.partie)] };
-      if (etat === 'pret') return { ligne: '', boutons: [bouton('jouer', '▶ Jouer', principal)] };
-      if (etat === 'deja_ouvert') return { ligne: '', boutons: [bouton('reprendre', '▶ Reprendre la partie', principal)] };
+      const info = o.nouvelleVersion ? ligneNouvelleVersion(nom) : '';
+      if (o.partie) return { ligne: info, boutons: [boutonPartie(o.partie)] };
+      if (etat === 'pret') return { ligne: info, boutons: [bouton('jouer', '▶ Jouer', principal)] };
+      if (etat === 'deja_ouvert') return { ligne: info, boutons: [bouton('reprendre', '▶ Reprendre la partie', principal)] };
       return { ligne: PRISM_SEUL, boutons: [bouton('prism_seul', '▶ Jouer', false, true)] };
     }
     default:

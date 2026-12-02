@@ -38,6 +38,29 @@ fn lire(_: bool, _: &str, _: &str) -> Option<String> {
     None
 }
 
+/// SV6 : la clé `cle` existe-t-elle sous `HKEY_CURRENT_USER` ? LECTURE seule (ouverte en `KEY_READ`, refermée aussitôt).
+/// `Some(false)` SEULEMENT si Windows répond « introuvable » (ERROR_FILE_NOT_FOUND) — l'absence est alors PROUVÉE ;
+/// `Some(true)` si elle s'ouvre ; `None` pour toute autre réponse (droits, erreur) : on ne sait pas.
+#[cfg(windows)]
+pub fn cle_hkcu_existe(cle: &str) -> Option<bool> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ};
+    let mut h = HKEY::default();
+    // SAFETY: ouverture EN LECTURE ; la poignée est fermée tout de suite.
+    let r = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(cle), Some(0), KEY_READ, &mut h) };
+    if r.is_ok() {
+        fermer(h);
+        return Some(true);
+    }
+    (r == ERROR_FILE_NOT_FOUND).then_some(false)
+}
+
+#[cfg(not(windows))]
+pub fn cle_hkcu_existe(_: &str) -> Option<bool> {
+    None
+}
+
 /// La racine d'une clé lue par les lecteurs de boutiques (import automatique, lot A du 18/11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Racine {
@@ -294,6 +317,14 @@ mod tests {
         assert!(v.get("ProductName").is_some_and(|p| p.contains("Windows")));
         assert!(sous_cles(Racine::Machine, r"SOFTWARE\Frogtend-absent-xyz").is_none(), "clé absente : None, pas une liste vide");
         assert!(valeurs(Racine::Utilisateur, r"Software\Frogtend-absent-xyz").is_none());
+    }
+
+    /// SV6, LECTURE SEULE : une clé absente est PROUVÉE absente ; une clé de Windows toujours présente existe.
+    #[test]
+    #[cfg(windows)]
+    fn l_existence_d_une_cle_hkcu_se_lit_sans_rien_ecrire() {
+        assert_eq!(super::cle_hkcu_existe(r"Software\Frogtend-absent-xyz\{00000000-0000-0000-0000-000000000000}_is1"), Some(false));
+        assert_eq!(super::cle_hkcu_existe(r"Software\Microsoft\Windows\CurrentVersion"), Some(true));
     }
 
     #[test]

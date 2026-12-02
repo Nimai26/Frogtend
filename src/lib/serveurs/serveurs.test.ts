@@ -1,5 +1,6 @@
 // 🕹 Serveurs de jeux (contrat 1.56, SV1) : les textes montrés et la cadence du relevé.
 import { describe, expect, it, vi } from 'vitest';
+import { etatProgres } from '$lib/mods/progres.svelte';
 import {
   ACTION_HORS_LIGNE,
   actionsServeur,
@@ -37,14 +38,95 @@ import {
   type EtatJeu,
   type JeuServeur,
   blocMinecraft,
+  accordInstallationMinecraft,
+  avertissementSortieMinecraft,
+  MESSAGE_INSTALLATION_LONGUE,
+  messageInstallationEnCours,
+  messageInstalle,
+  nomHikari,
   fenetreMinecraft,
   messageFinMinecraft,
-  MINECRAFT_ABSENT,
-  AIDE_MINECRAFT_ABIME,
+  aideAbime,
   PRISM_SEUL,
   type EtatMinecraft,
   type ProgrammeServeur,
 } from './serveurs';
+
+describe('SV6 : installer Minecraft Hikari (textes purs)', () => {
+  const PROGRAMME: ProgrammeServeur = { programme: 'prismlauncher.exe', arguments: [], appid_existant: '{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}', version_installeur: 'x' };
+  const PREP = { nom: 'Minecraft Hikari', taille: 30334063, taille_typique: '≈ 1,9 Go', taille_installee: null, dossier: 'E:\\Jeux PC\\serveurs\\minecraft-hikari', deja_recus: 0 };
+
+  it('la fenêtre d’accord : les lignes exactes, au bureau et au canapé ; le nom vient de jeu_nom', () => {
+    const f = accordInstallationMinecraft(PREP, 'Minecraft', false);
+    expect(f.titre).toBe('⬇ Installer Minecraft Hikari ?');
+    expect(f.libelleValider).toBe('⬇ Installer');
+    // Sans taille installée servie : la place à garder libre, d'après la taille typique.
+    expect(f.message.split('\n')).toEqual([
+      'Frogtend téléchargera son installeur depuis Firehouse : 28,9 Mo.',
+      'Au premier lancement, Minecraft télécharge encore ≈ 1,9 Go (Java, le jeu, le pack du serveur).',
+      'La place pour le jeu n’est pas encore connue : garde au moins 1,9 Go libres.',
+      'Il ira dans E:\\Jeux PC\\serveurs\\minecraft-hikari.',
+      'Rien à faire pendant l’installation, et pas de mot de passe administrateur.',
+      'La première fois que tu joueras, Windows pourra demander d’autoriser Java : choisis « Autoriser ».',
+    ]);
+    const c = accordInstallationMinecraft(PREP, 'Minecraft', true).message.split('\n');
+    expect(c[5]).toBe('La première fois que tu joueras, Windows pourra demander d’autoriser Java : choisis « Autoriser » (à la souris ; ⊞/Guide pour revenir à Frogtend).');
+    // La recette réelle du 02/12 : la taille installée servie (1 335 290 992 octets) est annoncée.
+    const reel = accordInstallationMinecraft({ ...PREP, taille_installee: 1335290992 }, 'Minecraft', false).message.split('\n');
+    expect(reel[2]).toBe('Une fois installé, Minecraft prend environ 1,2 Go.');
+    expect(reel.some((l) => l.startsWith('La place pour le jeu'))).toBe(false);
+    // Une reprise : ce qui reste à télécharger, « (déjà commencé) ».
+    expect(accordInstallationMinecraft({ ...PREP, deja_recus: 20 * 1024 * 1024 }, 'Minecraft', false).message.split('\n')[0]).toBe(
+      'Frogtend téléchargera son installeur depuis Firehouse : 8,9 Mo (déjà commencé).',
+    );
+    // Rien de servi : ni taille typique ni place.
+    const rien = accordInstallationMinecraft({ ...PREP, taille_typique: null }, 'Minecraft', false).message.split('\n');
+    expect(rien.some((l) => l.startsWith('Au premier lancement') || l.startsWith('La place'))).toBe(false);
+    expect(nomHikari('Minecraft')).toBe('Minecraft Hikari');
+    expect(nomHikari('')).toBe('Minecraft Hikari');
+  });
+
+  it('le bloc : « ⬇ Installer » sur l’absence prouvée (aussi éteint, jamais pendant une partie), le bouton inactif pendant l’installation, la nouvelle version', () => {
+    const bloc = (etat: EtatMinecraft, o: { statut?: string; installation?: boolean; nouvelleVersion?: boolean; primaireAilleurs?: boolean; partie?: PartieVue } = {}) =>
+      blocMinecraft({ s: { statut: o.statut ?? 'en_ligne', programme: PROGRAMME, jeu_nom: 'Minecraft' }, etat, vuLe: null, partie: o.partie ?? null, primaireAilleurs: o.primaireAilleurs ?? false, installation: o.installation, nouvelleVersion: o.nouvelleVersion });
+    expect(bloc('absent')?.boutons).toEqual([{ geste: 'installer', libelle: '⬇ Installer Minecraft Hikari', primaire: true, inactif: false }]);
+    expect(bloc('absent', { primaireAilleurs: true })?.boutons[0].primaire).toBe(false);
+    expect(bloc('absent', { statut: 'arrete' })?.boutons[0].primaire).toBe(false);
+    expect(bloc('absent', { partie: 'autre' })?.boutons).toEqual([{ geste: 'autre_partie', libelle: '⏸ Une autre partie est en cours', primaire: false, inactif: true }]);
+    expect(bloc('absent', { partie: 'emulateur' })?.boutons[0].geste).toBe('emulateur_ouvert');
+    const enCours = { ligne: '', boutons: [{ geste: 'installation_en_cours', libelle: '⏳ Installation de Minecraft Hikari…', primaire: false, inactif: true }] };
+    expect(bloc('absent', { installation: true })).toEqual(enCours);
+    expect(bloc('installation')).toEqual(enCours);
+    expect(bloc('installation', { statut: 'arrete' })).toEqual(enCours);
+    expect(bloc('pret', { nouvelleVersion: true })).toEqual({
+      ligne: 'Une nouvelle version de Minecraft Hikari existe ; Frogtend saura bientôt la poser. Tu peux jouer avec la tienne.',
+      boutons: [{ geste: 'jouer', libelle: '▶ Jouer', primaire: true, inactif: false }],
+    });
+    expect(bloc('pret', { nouvelleVersion: true, statut: 'arrete' })).toBeNull();
+    // Inconnu et abîmé : construits avec le nom servi.
+    expect(bloc('inconnu')).toEqual({ ligne: 'Frogtend ne peut pas vérifier si Minecraft Hikari est sur ce PC.', boutons: [] });
+    expect(blocMinecraft({ s: { statut: 'en_ligne', programme: PROGRAMME, jeu_nom: 'Craft' }, etat: 'abime', vuLe: null, partie: null, primaireAilleurs: false })?.ligne).toBe('⚠ Craft Hikari est abîmé sur ce PC.');
+    expect(aideAbime('Craft Hikari').message).toBe('Demande à un adulte de réinstaller Craft Hikari. Bientôt, Frogtend pourra le réinstaller sans rien perdre.');
+  });
+
+  it('les toasts et l’avertissement de sortie', () => {
+    expect(messageInstalle('Minecraft Hikari', true)).toBe('✅ Minecraft Hikari est installé.');
+    expect(messageInstalle('Minecraft Hikari', false)).toBe('✅ Minecraft Hikari est installé. « ▶ Jouer » apparaîtra quand le serveur sera allumé.');
+    expect(messageInstallationEnCours('Minecraft Hikari')).toBe('⏳ Minecraft Hikari s’installe : attends la fin.');
+    expect(MESSAGE_INSTALLATION_LONGUE).toBe('⏳ L’installation prend plus de temps que prévu : Frogtend vérifiera plus tard.');
+    expect(avertissementSortieMinecraft('Minecraft Hikari', 'telechargement')).toBe('« Minecraft Hikari » est en train de se télécharger : rien ne sera installé, ⬇ Installer reprendra où il en était.');
+    expect(avertissementSortieMinecraft('Minecraft Hikari', 'installation')).toBe('« Minecraft Hikari » est en train de s’installer : laisse-le finir avant de fermer.');
+    expect(avertissementSortieMinecraft('Minecraft Hikari', 'preparation')).toBeNull();
+    expect(avertissementSortieMinecraft('Minecraft Hikari', null)).toBeNull();
+  });
+
+  it('la progression : « 12,4 Mo sur 28,9 Mo » et le pourcentage, puis « Installation… » sans compte', () => {
+    const p = etatProgres({ etape: 'telechargement', faits: 13002342, total: 30334063, debit: 0 }, false);
+    expect(p.chiffres).toBe('12,4 Mo sur 28,9 Mo');
+    expect(p.pourcent).toBe(43);
+    expect(etatProgres({ etape: 'installation', faits: 0, total: 0, debit: 0 }, false).pourcent).toBe(-1);
+  });
+});
 
 describe('SV5 : Minecraft Hikari déjà sur ce PC (lancé en place)', () => {
   const PROGRAMME: ProgrammeServeur = {
@@ -62,15 +144,17 @@ describe('SV5 : Minecraft Hikari déjà sur ce PC (lancé en place)', () => {
     expect(bloc('pret')).toEqual({ ligne: '', boutons: [{ geste: 'jouer', libelle: '▶ Jouer', primaire: true, inactif: false }] });
     expect(bloc('deja_ouvert')).toEqual({ ligne: '', boutons: [{ geste: 'reprendre', libelle: '▶ Reprendre la partie', primaire: true, inactif: false }] });
     expect(bloc('prism_seul')).toEqual({ ligne: 'Prism Launcher est déjà ouvert : ferme-le, puis relance.', boutons: [{ geste: 'prism_seul', libelle: '▶ Jouer', primaire: false, inactif: true }] });
-    expect(bloc('absent')).toEqual({ ligne: 'Minecraft Hikari n’est pas encore sur ce PC : Frogtend saura bientôt l’installer pour toi.', boutons: [] });
-    expect(MINECRAFT_ABSENT).toBe('Minecraft Hikari n’est pas encore sur ce PC : Frogtend saura bientôt l’installer pour toi.');
+    // SV6 : « absent » = absence PROUVÉE → « ⬇ Installer » ; l'état inconnu : une ligne, sans bouton.
+    expect(bloc('absent')).toEqual({ ligne: '', boutons: [{ geste: 'installer', libelle: '⬇ Installer Minecraft Hikari', primaire: true, inactif: false }] });
+    expect(bloc('inconnu')).toEqual({ ligne: 'Frogtend ne peut pas vérifier si Minecraft Hikari est sur ce PC.', boutons: [] });
     expect(bloc('abime')).toEqual({ ligne: '⚠ Minecraft Hikari est abîmé sur ce PC.', boutons: [{ geste: 'aide', libelle: '❓ Comment faire', primaire: false, inactif: false }] });
-    expect(AIDE_MINECRAFT_ABIME).toEqual({ titre: '❓ Comment faire', message: 'Demande à un adulte de réinstaller Minecraft Hikari. Bientôt, Frogtend pourra le réinstaller sans rien perdre.' });
+    expect(aideAbime('Minecraft Hikari')).toEqual({ titre: '❓ Comment faire', message: 'Demande à un adulte de réinstaller Minecraft Hikari. Bientôt, Frogtend pourra le réinstaller sans rien perdre.' });
   });
 
-  it('éteint : rien à jouer (la ligne « absent » reste) ; qui démarre : jamais principal ; un principal ailleurs : aucun ici', () => {
+  it('éteint : rien à jouer (la ligne « inconnu » reste) ; qui démarre : jamais principal ; un principal ailleurs : aucun ici', () => {
     for (const e of ['pret', 'deja_ouvert', 'prism_seul'] as EtatMinecraft[]) expect(bloc(e, { statut: 'arrete' })).toBeNull();
-    expect(bloc('absent', { statut: 'arrete' })?.ligne).toBe(MINECRAFT_ABSENT);
+    expect(bloc('inconnu', { statut: 'arrete' })?.ligne).toBe('Frogtend ne peut pas vérifier si Minecraft Hikari est sur ce PC.');
+    expect(bloc('absent', { statut: 'arrete' })?.boutons).toEqual([{ geste: 'installer', libelle: '⬇ Installer Minecraft Hikari', primaire: false, inactif: false }]);
     expect(bloc('pret', { statut: 'demarre' })?.boutons[0]).toEqual({ geste: 'jouer', libelle: '▶ Jouer', primaire: false, inactif: false });
     expect(bloc('pret', { primaireAilleurs: true })?.boutons[0].primaire).toBe(false);
     // État ancien, état pas encore lu, pas de programme : pas de bloc.

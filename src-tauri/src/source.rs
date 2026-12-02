@@ -451,6 +451,22 @@ impl Source {
         plafond: Option<u64>,
         progres: &(dyn Fn(u64, Option<u64>) + Send + Sync),
     ) -> Resultat<u64> {
+        self.telecharger_plafonne_si(route, cible, sha256, types, plafond, None, progres).await
+    }
+
+    /// SV6 : `telecharger_plafonne`, avec `If-Range` (`si`, l'ETag attendu) à la reprise : un fichier changé chez
+    /// Firehouse revient en entier (200), et le `.part` repart de zéro.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn telecharger_plafonne_si(
+        &self,
+        route: &str,
+        cible: &std::path::Path,
+        sha256: Option<&str>,
+        types: &[&str],
+        plafond: Option<u64>,
+        si: Option<&str>,
+        progres: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> Resultat<u64> {
         use std::io::Write;
         let trop_gros = || Erreur::Serveur("Firehouse a envoyé un fichier bien plus gros que prévu : il n'est pas gardé.".into());
         let Source::Firehouse(c) = self else {
@@ -461,7 +477,7 @@ impl Source {
         }
         let part = cible.with_extension("part");
         let mut debut = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        let mut flux = match c.flux(route, debut).await {
+        let mut flux = match c.flux_si(route, debut, si).await {
             Ok(f) => f,
             // Une reprise refusée (416 : le `.part` vient d'une AUTRE version du fichier, ou il est déjà complet) : le
             // `.part` — un fichier de Frogtend, incomplet par nature — est retiré et on repart de zéro, une seule fois.
@@ -573,6 +589,17 @@ impl Source {
             // SV5 : la recette réelle de Minecraft (forme « programme »).
             Source::Simulee if cle == "minecraft-hikari" => Ok(crate::serveurs::RECETTE_SIMULEE_MINECRAFT.as_bytes().to_vec()),
             Source::Simulee => Err(absente()),
+        }
+    }
+
+    /// SV6 (contrat 1.56, besoin 69) : `HEAD /serveurs/{cle}/installeur` — code, `X-Sha256` et `Content-Length` BRUTS
+    /// (comparés à la recette par `serveurs_installation`). `cle` déjà vérifiée par `serveurs::cle_sure`. Aucun réessai. En
+    /// mode simulé : rien (l'installation y est jouée sans rien télécharger).
+    pub async fn tete_installeur_serveur(&self, cle: &str) -> Resultat<crate::firehouse::Brute> {
+        match self {
+            // `identity` : la taille annoncée est celle du fichier (jamais d'une version compressée).
+            Source::Firehouse(c) => c.brute(reqwest::Method::HEAD, &crate::serveurs_installation::route_installeur(cle), None, &[("accept-encoding", "identity".to_string())]).await,
+            Source::Simulee => Err(Erreur::Refus("Mode simulé : rien à télécharger.".into())),
         }
     }
 

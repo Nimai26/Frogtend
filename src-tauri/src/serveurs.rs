@@ -576,6 +576,25 @@ pub(crate) fn poser_liste_pour_test(dossier_session: &Path, l: Vec<Serveur>) {
     DERNIERE_LISTE.lock().unwrap_or_else(|e| e.into_inner()).insert(dossier_session.to_path_buf(), l);
 }
 
+/// SV6 : la recette relue pendant une installation (Firehouse sert un autre installeur) : son programme remplace celui de
+/// la liste vue de CE profil et celui de la recette gardée (même révision), pour que le prochain « ⬇ Installer » le
+/// prenne — jamais un HEAD refusé en boucle. Rien de secret (empreinte, taille, version).
+pub(crate) fn garder_programme_relu(s: &crate::noyau::Session, cle: &str, mut p: ProgrammeServeur) {
+    p.id_jeu = Some(id_partie_serveur(cle));
+    if let Some(l) = DERNIERE_LISTE.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&s.dossier) {
+        for x in l.iter_mut().filter(|x| x.cle == cle) {
+            x.programme = Some(p.clone());
+        }
+    }
+    let mut g = lire_recettes(&s.dossier);
+    if let Some(r) = g.get_mut(cle) {
+        r.programme = Some(p);
+        if let Ok(o) = serde_json::to_vec(&g) {
+            let _ = s.garder_fichier(&fichier_recettes(&s.dossier), &o);
+        }
+    }
+}
+
 /// Oublie la liste gardée en mémoire pour ce dossier (le compte du jeton a changé : comme le fichier).
 pub fn oublier_compte(dossier_session: &Path) {
     DERNIERE_LISTE.lock().unwrap_or_else(|e| e.into_inner()).remove(dossier_session);
@@ -1095,12 +1114,35 @@ pub struct ProgrammeServeur {
     /// (`cle_desinstallation`). `None` : `detecter_existant` n'est pas servi — jouable, mais jamais détecté (jamais un
     /// dossier deviné).
     pub appid_existant: Option<String>,
-    /// La version de l'installeur servie (lue, jamais exécutée en SV5 : SV6).
+    /// La version de l'installeur servie (SV6 : notée avec l'installation, jamais une décision sur la seule révision).
     pub version_installeur: String,
     /// L'id de la PARTIE (`ludotheque::id_boutique("serveur", cle)`), calculé par Frogtend à la pose sur le serveur
     /// (jamais lu dans un cache) : la carte ne dit « ▶ En cours » que pendant la partie de CE serveur.
     #[serde(default)]
     pub id_jeu: Option<i64>,
+    /// SV6 : l'empreinte sha256 de l'installeur (64 chiffres hexadécimaux, en minuscules). Vide dans un cache ancien
+    /// (lecteur 2, relu de toute façon : `LECTEUR_RECETTE`).
+    #[serde(default)]
+    pub sha256: String,
+    /// SV6 : la taille EXACTE de l'installeur, en octets (le plafond du téléchargement).
+    #[serde(default)]
+    pub taille: u64,
+    /// SV6 : les arguments silencieux servis, vérifiés en liste blanche (`arguments_silencieux_surs`) ; Frogtend lance
+    /// ses propres paramètres (`gog_installeur::parametres_inno`), eux-mêmes dans cette liste.
+    #[serde(default)]
+    pub arguments_silencieux: String,
+    /// SV6 : le dossier RELATIF de l'installation sous l'emplacement des jeux PC (`serveurs/minecraft-hikari`).
+    #[serde(default)]
+    pub dossier: String,
+    /// SV6 : `/DIR="{dossier}"` exactement (sinon la recette est refusée).
+    #[serde(default)]
+    pub argument_dossier: String,
+    /// SV6 (besoin 69) : la taille installée en OCTETS (`infos.taille_installee`), si Firehouse la sert.
+    #[serde(default)]
+    pub taille_installee: Option<u64>,
+    /// SV6 : ce que Minecraft télécharge encore au 1er lancement (« ≈ 1,2 Go »), tiré du texte servi `taille_typique`.
+    #[serde(default)]
+    pub taille_typique: Option<String>,
 }
 
 /// SV5 : l'id local d'une partie jouée par le programme d'un serveur (jamais un id Steam, ni un id positif de Firehouse).
@@ -1160,13 +1202,65 @@ pub(crate) fn nom_programme_sur(n: &str) -> bool {
 }
 
 /// SV5 : un dossier RELATIF sûr servi par la recette (`serveurs/minecraft-hikari`, ou vide) : jamais absolu, jamais
-/// « .. », ni « : », ni caractère de contrôle. Lu, jamais utilisé en SV5 (l'installation existante est lancée en place).
-fn dossier_relatif_sur(d: &str) -> bool {
+/// « .. », ni « : », ni caractère de contrôle. SV6 (durci) : aucun morceau n'est un nom réservé de Windows (CON, NUL,
+/// COM1…, même suivi d'une extension) ni ne finit par un point ou une espace (Windows les retire en silence).
+pub(crate) fn dossier_relatif_sur(d: &str) -> bool {
     d.is_empty()
         || (d.chars().count() <= 200
             && !d.starts_with(['/', '\\'])
             && !d.chars().any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|' | '%'))
-            && d.split(['/', '\\']).all(|s| !s.is_empty() && s != "." && s != ".."))
+            && d.split(['/', '\\']).all(|s| !s.is_empty() && s != "." && s != ".." && !s.ends_with(['.', ' ']) && !nom_reserve_windows(s)))
+}
+
+/// SV6 : un nom réservé de Windows (« CON », « nul.txt », « COM1 », « lpt9.log »…), sans tenir compte de la casse.
+pub(crate) fn nom_reserve_windows(morceau: &str) -> bool {
+    let base = morceau.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ((base.starts_with("COM") || base.starts_with("LPT")) && base.len() == 4 && base.as_bytes()[3].is_ascii_digit())
+}
+
+/// SV6 : les seuls arguments silencieux d'Inno Setup acceptés dans une recette (liste blanche).
+pub(crate) const ARGUMENTS_SILENCIEUX_PERMIS: [&str; 6] = ["/VERYSILENT", "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOCANCEL"];
+
+/// SV6 : `arguments_silencieux` découpé aux espaces, chaque élément dans la liste blanche, sans doublon, au moins un.
+pub(crate) fn arguments_silencieux_surs(t: &str) -> bool {
+    let mut vus: Vec<&str> = Vec::new();
+    for a in t.split_whitespace() {
+        if !ARGUMENTS_SILENCIEUX_PERMIS.contains(&a) || vus.contains(&a) {
+            return false;
+        }
+        vus.push(a);
+    }
+    !vus.is_empty()
+}
+
+/// SV6 : le seul `argument_dossier` accepté.
+pub(crate) const ARGUMENT_DOSSIER: &str = "/DIR=\"{dossier}\"";
+
+/// SV6 : la taille au début d'un texte servi (« ≈ 1,2 Go pour une installation utilisée… » → « ≈ 1,2 Go ») ; `None`
+/// si le texte ne commence pas par une taille (jamais un texte libre repris dans une phrase de Frogtend).
+pub(crate) fn taille_du_texte(t: &str) -> Option<String> {
+    let t = t.trim();
+    let (prefixe, reste) = match t.strip_prefix('≈').or_else(|| t.strip_prefix('~')) {
+        Some(r) => ("≈ ", r.trim_start()),
+        None => ("", t),
+    };
+    let chiffres: String = reste.chars().take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.').collect();
+    if chiffres.is_empty() || chiffres.len() > 8 || !chiffres.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let apres = reste[chiffres.len()..].trim_start();
+    let unite = ["Ko", "Mo", "Go", "To"].into_iter().find(|u| apres.starts_with(u) && !apres[u.len()..].starts_with(|c: char| c.is_alphanumeric()))?;
+    Some(format!("{prefixe}{} {unite}", chiffres.trim_end_matches(['.', ','])))
+}
+
+/// SV6 : ce qu'une installation utilisée pèse en plus (texte servi `infos.taille_typique`, sinon celui de
+/// `infos.existant.deplacement`), réduit à sa taille.
+fn taille_typique_servie(v: &Value) -> Option<String> {
+    [&v["infos"]["taille_typique"], &v["infos"]["existant"]["deplacement"]["taille_typique"]]
+        .into_iter()
+        .filter_map(|x| x.as_str().filter(|t| t.chars().count() <= 300))
+        .find_map(taille_du_texte)
 }
 
 /// SV5 : un AppId d'installeur Inno, forme `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` (chiffres hexadécimaux).
@@ -1181,27 +1275,49 @@ fn facultatif(v: &Value, ok: impl Fn(&Value) -> bool) -> bool {
     v.is_null() || ok(v)
 }
 
-/// SV5 : l'action `executer_installeur` a-t-elle la forme du contrat (complément du 29/11) ? Lue et validée, JAMAIS
-/// exécutée en SV5 (SV6). Rend son `detecter_installe` et sa version.
-fn installeur_valide(a: &Value, cle: &str) -> Option<(String, String)> {
+/// Ce que Frogtend garde de l'action `executer_installeur` validée.
+struct InstalleurLu {
+    detecter: String,
+    version: String,
+    /// SV6 : de quoi INSTALLER (sha256, taille, arguments, dossier), seulement si l'installeur passe la liste blanche ;
+    /// sinon `None` — jouer reste possible (règles de SV5), seule l'installation est refusée.
+    installable: Option<(String, u64, String, String)>,
+}
+
+/// SV5 : l'action `executer_installeur` a-t-elle la forme du contrat (complément du 29/11) ? Sinon `None` : la recette
+/// ENTIÈRE est refusée (les règles de SV5, inchangées). SV6 (avis des experts, 02/12) : en plus, l'installation n'est
+/// PRISE que si `arguments_silencieux` est en liste blanche, `argument_dossier` vaut EXACTEMENT `/DIR="{dossier}"` avec un
+/// `dossier` relatif sûr et non vide, `admin` est faux et `signature` nulle (`installable`) — un écart ne coupe JAMAIS
+/// « ▶ Jouer » (relecture de l'expert contrat, 02/12).
+fn installeur_valide(a: &Value, cle: &str) -> Option<InstalleurLu> {
     let texte = |c: &str, max: usize| a[c].as_str().filter(|t| t.chars().count() <= max && !t.chars().any(char::is_control));
     if a["url"].as_str() != Some(format!("{PREFIXE_SERVEURS}{cle}/installeur").as_str()) {
         return None;
     }
     let version = texte("version", 64).filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))?;
-    a["sha256"].as_str().filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))?;
-    a["taille"].as_u64().filter(|t| *t > 0)?;
-    texte("arguments_silencieux", 300)?;
-    a["admin"].as_bool()?;
+    let sha256 = a["sha256"].as_str().filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))?.to_ascii_lowercase();
+    let taille = a["taille"].as_u64().filter(|t| *t > 0)?;
+    let arguments = texte("arguments_silencieux", 300)?;
+    let admin = a["admin"].as_bool()?;
     let detecter = a["detecter_installe"].as_str().filter(|n| nom_programme_sur(n))?;
+    // Les règles de SV5 (forme seulement ; le dossier n'y est pas utilisé).
     let ok = facultatif(&a["signature"], |v| v.as_str().is_some())
-        && facultatif(&a["dossier"], |v| v.as_str().is_some_and(dossier_relatif_sur))
+        && facultatif(&a["dossier"], Value::is_string)
         && facultatif(&a["argument_dossier"], |v| v.as_str().is_some_and(|t| t.contains("{dossier}") && t.chars().count() <= 300 && !t.chars().any(char::is_control)))
         && facultatif(&a["desinstalleur"], |v| v.as_str().is_some_and(nom_programme_sur))
         && facultatif(&a["arguments_desinstallation"], |v| v.as_str().is_some_and(|t| t.chars().count() <= 300 && !t.chars().any(char::is_control)))
         && facultatif(&a["precautions"], |v| v.as_array().is_some_and(|l| l.iter().all(Value::is_string)))
         && facultatif(&a["a_confirmer"], Value::is_string);
-    ok.then(|| (detecter.to_string(), version.to_string()))
+    if !ok {
+        return None;
+    }
+    // SV6 : l'installation, en liste blanche (jamais un installeur élevé, ni des arguments devinés).
+    let dossier = a["dossier"].as_str().filter(|d| !d.is_empty() && dossier_relatif_sur(d));
+    let installable = (arguments_silencieux_surs(arguments) && !admin && a["signature"].is_null() && a["argument_dossier"].as_str() == Some(ARGUMENT_DOSSIER))
+        .then_some(dossier)
+        .flatten()
+        .map(|d| (sha256, taille, arguments.to_string(), d.to_string()));
+    Some(InstalleurLu { detecter: detecter.to_string(), version: version.to_string(), installable })
 }
 
 /// SV5 : `infos.existant.detecter_existant` (réponses de la session Minecraft du 26/11). Absent : `Ok(None)` (jouable,
@@ -1223,8 +1339,8 @@ fn detection_servie(v: &Value) -> Result<Option<String>, ()> {
 /// SV5 : la forme « programme » — exactement `[executer_installeur, lancer {programme, arguments, dossier}]`. Tout
 /// écart dans ces deux actions → `Refusee` (jamais deviné).
 fn lire_forme_programme(v: &Value, cle: &str, installeur: &Value, l: &Value) -> RecetteLue {
-    let Some((detecter, version)) = installeur_valide(installeur, cle) else { return RecetteLue::Refusee };
-    let Some(programme) = l["programme"].as_str().filter(|p| nom_programme_sur(p) && p.eq_ignore_ascii_case(&detecter)) else { return RecetteLue::Refusee };
+    let Some(lu) = installeur_valide(installeur, cle) else { return RecetteLue::Refusee };
+    let Some(programme) = l["programme"].as_str().filter(|p| nom_programme_sur(p) && p.eq_ignore_ascii_case(&lu.detecter)) else { return RecetteLue::Refusee };
     if !facultatif(&l["dossier"], |d| d.as_str().is_some_and(dossier_relatif_sur)) {
         return RecetteLue::Refusee;
     }
@@ -1249,7 +1365,29 @@ fn lire_forme_programme(v: &Value, cle: &str, installeur: &Value, l: &Value) -> 
         arguments.push(a);
     }
     let Ok(appid_existant) = detection_servie(v) else { return RecetteLue::Refusee };
-    RecetteLue::Programme(ProgrammeServeur { programme: programme.to_string(), arguments, appid_existant, version_installeur: version, id_jeu: None })
+    // SV6 (besoin 69) : la taille installée, en octets, seulement si elle est servie (jamais devinée).
+    // Les autres champs d'`infos` (`taille_installee_methode`, `installeur_display_version`…) ne sont pas lus : jamais un
+    // refus à cause d'eux.
+    let taille_installee = v["infos"]["taille_installee"].as_u64().filter(|t| *t > 0);
+    // Un installeur hors liste blanche : jouable, mais les champs SV6 restent VIDES (`planifier` dit alors « pas prise »).
+    let (sha256, taille, arguments_silencieux, dossier, argument_dossier) = match lu.installable {
+        Some((s, t, a, d)) => (s, t, a, d, ARGUMENT_DOSSIER.to_string()),
+        None => Default::default(),
+    };
+    RecetteLue::Programme(ProgrammeServeur {
+        programme: programme.to_string(),
+        arguments,
+        appid_existant,
+        version_installeur: lu.version,
+        id_jeu: None,
+        sha256,
+        taille,
+        arguments_silencieux,
+        dossier,
+        argument_dossier,
+        taille_installee,
+        taille_typique: taille_typique_servie(v),
+    })
 }
 
 /// Lit la recette BRUTE d'un serveur (`cle` : celle DEMANDÉE ; le corps doit porter la même). Tout ou rien.
@@ -1341,8 +1479,8 @@ pub fn lire_recette(octets: &[u8], cle: &str) -> RecetteLue {
 
 /// La version du lecteur de recettes : à AUGMENTER à chaque fois que `lire_recette` apprend une forme (SV5 : Minecraft).
 /// Une recette lue par un lecteur plus ancien est relue (sinon « pas encore prise en charge » resterait figé tant que
-/// Firehouse ne change pas sa révision).
-const LECTEUR_RECETTE: u32 = 2;
+/// Firehouse ne change pas sa révision). SV6 : 3 (l'installeur gardé : sha256, taille, arguments, dossier).
+pub(crate) const LECTEUR_RECETTE: u32 = 3;
 
 /// Une recette gardée : sa révision (celle du corps reçu, sinon celle de la liste), le lecteur qui l'a lue, et ce qui
 /// en a été lu.
@@ -2732,6 +2870,14 @@ mod tests {
             appid_existant: Some("{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}".into()),
             version_installeur: "20261124-1737".into(),
             id_jeu: None,
+            // SV6 : l'installeur gardé (relevé réel du 30/11, recopié tel quel).
+            sha256: "cd9d346d9bb4a231990a455c2d946c72afacb09119501a05b4ac65194af2d428".into(),
+            taille: 30334034,
+            arguments_silencieux: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART".into(),
+            dossier: "serveurs/minecraft-hikari".into(),
+            argument_dossier: ARGUMENT_DOSSIER.into(),
+            taille_installee: None,
+            taille_typique: Some("≈ 1,2 Go".into()),
         }
     }
 
@@ -2777,7 +2923,11 @@ mod tests {
         assert_eq!(mc(|v| v["actions"][0]["taille"] = json!(0)), RecetteLue::Refusee);
         assert_eq!(mc(|v| v["actions"][0]["admin"] = json!("non")), RecetteLue::Refusee);
         assert_eq!(mc(|v| v["actions"][0]["detecter_installe"] = json!(r"..\prismlauncher.exe")), RecetteLue::Refusee);
-        assert_eq!(mc(|v| v["actions"][0]["dossier"] = json!(r"..\..\Windows")), RecetteLue::Refusee);
+        // SV6 : un dossier d'installation douteux, ou un installeur qui demande les droits administrateur, ne coupe pas
+        // « ▶ Jouer » : seule l'installation est refusée (champs d'installation vides).
+        for r in [mc(|v| v["actions"][0]["dossier"] = json!(r"..\..\Windows")), mc(|v| v["actions"][0]["admin"] = json!(true))] {
+            assert!(matches!(&r, RecetteLue::Programme(p) if p.sha256.is_empty() && p.dossier.is_empty()), "{r:?}");
+        }
         assert_eq!(mc(|v| v["actions"][0]["desinstalleur"] = json!(r"C:\Windows\x.exe")), RecetteLue::Refusee);
         assert_eq!(mc(|v| v["actions"][0]["arguments_desinstallation"] = json!("/VERYSILENT\u{7}\r\nx")), RecetteLue::Refusee, "caractère de contrôle");
         // L'adresse de l'installeur est construite sur le préfixe des serveurs.
@@ -2789,10 +2939,11 @@ mod tests {
         // Sans `detecter_existant` : jouable, mais jamais détecté (aucun dossier deviné).
         let sans = mc(|v| { v["infos"]["existant"].as_object_mut().unwrap().remove("detecter_existant"); });
         assert_eq!(sans, RecetteLue::Programme(ProgrammeServeur { appid_existant: None, ..programme_reel() }));
-        assert_eq!(mc(|v| v["infos"] = json!({})), RecetteLue::Programme(ProgrammeServeur { appid_existant: None, ..programme_reel() }));
-        // Les champs facultatifs de l'installeur absents ou `null`, le dossier de lancement absent : jouable.
+        assert_eq!(mc(|v| v["infos"] = json!({})), RecetteLue::Programme(ProgrammeServeur { appid_existant: None, taille_typique: None, ..programme_reel() }));
+        // Les champs facultatifs de l'installeur absents ou `null`, le dossier de lancement absent : jouable. (SV6 :
+        // `dossier` et `argument_dossier` sont exigés : voir `sv6_la_recette_de_l_installeur_est_en_liste_blanche`.)
         let o = mc(|v| {
-            for c in ["dossier", "argument_dossier", "desinstalleur", "arguments_desinstallation", "precautions", "a_confirmer"] {
+            for c in ["desinstalleur", "arguments_desinstallation", "precautions", "a_confirmer"] {
                 v["actions"][0].as_object_mut().unwrap().remove(c);
             }
             v["actions"][1].as_object_mut().unwrap().remove("dossier");
@@ -2807,13 +2958,155 @@ mod tests {
         assert_eq!(cle_desinstallation("{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}"), r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}_is1");
     }
 
+    /// SV6 : l'installeur en liste blanche — arguments silencieux, `argument_dossier` exact, `admin` faux, `signature`
+    /// nulle, `dossier` sûr. Un écart de L'INSTALLEUR ne coupe JAMAIS « ▶ Jouer » (règles de SV5) : la forme
+    /// « programme » reste lue, seuls les champs d'installation restent vides (`planifier` refuse alors d'installer).
+    /// La recette réelle relevée reste acceptée telle quelle.
+    #[test]
+    fn sv6_la_recette_de_l_installeur_est_en_liste_blanche() {
+        let mc = |f: &dyn Fn(&mut Value)| lire_recette(&recette_modifiee("minecraft-hikari", |v| f(v)), "minecraft-hikari");
+        // Jouable comme en SV5, mais rien à installer.
+        let jouable_seulement = |r: RecetteLue| match r {
+            RecetteLue::Programme(p) => {
+                p.programme == "prismlauncher.exe"
+                    && p.arguments == programme_reel().arguments
+                    && p.appid_existant == programme_reel().appid_existant
+                    && p.sha256.is_empty()
+                    && p.taille == 0
+                    && p.dossier.is_empty()
+                    && p.argument_dossier.is_empty()
+                    && p.arguments_silencieux.is_empty()
+            }
+            _ => false,
+        };
+        let installable = |r: RecetteLue| matches!(r, RecetteLue::Programme(p) if !p.sha256.is_empty() && p.taille > 0 && !p.dossier.is_empty());
+        // La recette réelle (relevé recopié tel quel) : acceptée, avec tout ce que SV6 garde.
+        let RecetteLue::Programme(p) = lire_recette(brut("minecraft-hikari").as_bytes(), "minecraft-hikari") else { panic!("la recette réelle doit rester acceptée") };
+        assert_eq!(p, programme_reel());
+        // Chaque argument permis est accepté seul ; chaque jeton interdit refuse l'INSTALLATION (jamais le jeu).
+        for a in ARGUMENTS_SILENCIEUX_PERMIS {
+            assert!(installable(mc(&|v| v["actions"][0]["arguments_silencieux"] = json!(a))), "{a}");
+        }
+        assert!(installable(mc(&|v| v["actions"][0]["arguments_silencieux"] = json!("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOCANCEL /SILENT"))));
+        for a in [
+            "/VERYSILENT /DIR=C:\\Windows",
+            "/LOG=x",
+            "/VERYSILENT /VERYSILENT",
+            "/verysilent",
+            "/VERYSILENT /TASKS=x",
+            "/VERYSILENT /ALLUSERS",
+            "/VERYSILENT /CURRENTUSER",
+            "/VERYSILENT /LOADINF=x.inf",
+            "/VERYSILENT /PASSWORD=x",
+            "/VERYSILENT && calc",
+            "/VERYSILENT \"x\"",
+            "/NORESTART /SUPPRESSMSGBOXES /NORESTART",
+            "",
+            "   ",
+        ] {
+            assert!(jouable_seulement(mc(&|v| v["actions"][0]["arguments_silencieux"] = json!(a))), "{a}");
+        }
+        // Sans texte du tout : hors de la forme de SV5, refusée comme avant.
+        assert_eq!(mc(&|v| v["actions"][0]["arguments_silencieux"] = json!(null)), RecetteLue::Refusee);
+        // `argument_dossier` : EXACTEMENT `/DIR="{dossier}"` pour installer.
+        for a in ["/DIR={dossier}", "/DIR=\"{dossier}\" /LOG=x", " /DIR=\"{dossier}\"", "/dir=\"{dossier}\"", "/DIR=\"C:\\{dossier}\""] {
+            assert!(jouable_seulement(mc(&|v| v["actions"][0]["argument_dossier"] = json!(a))), "{a}");
+        }
+        assert!(jouable_seulement(mc(&|v| { v["actions"][0].as_object_mut().unwrap().remove("argument_dossier"); })));
+        // `admin` vrai, `signature` servie : rien à installer, jouable.
+        assert!(jouable_seulement(mc(&|v| v["actions"][0]["admin"] = json!(true))));
+        assert!(jouable_seulement(mc(&|v| v["actions"][0]["signature"] = json!("CN=Hikari"))));
+        // Hors de la forme de SV5 (inchangé) : refusée.
+        assert_eq!(mc(&|v| { v["actions"][0].as_object_mut().unwrap().remove("admin"); }), RecetteLue::Refusee);
+        assert_eq!(mc(&|v| v["actions"][0]["signature"] = json!({})), RecetteLue::Refusee);
+        assert_eq!(mc(&|v| v["actions"][0]["argument_dossier"] = json!("")), RecetteLue::Refusee);
+        // Le dossier : exigé pour installer, relatif, sans nom réservé ni morceau qui finit par un point ou une espace.
+        for d in ["", "CON", "serveurs/NUL", "serveurs/nul.txt", "com1/x", "LPT9", "serveurs/minecraft.", "serveurs/minecraft ", "C:/x", "/x", "a//b", "a/../b", "CONIN$"] {
+            assert!(jouable_seulement(mc(&|v| v["actions"][0]["dossier"] = json!(d))), "{d}");
+        }
+        assert!(jouable_seulement(mc(&|v| { v["actions"][0].as_object_mut().unwrap().remove("dossier"); })));
+        for d in ["serveurs/minecraft-hikari", "Jeux Hikari/console", "COM", "COM10", "connexion", "nuls"] {
+            assert!(installable(mc(&|v| v["actions"][0]["dossier"] = json!(d))), "{d}");
+        }
+        // Le dossier de LANCEMENT est durci (il n'est pas servi aujourd'hui : "").
+        assert_eq!(mc(&|v| v["actions"][1]["dossier"] = json!("AUX")), RecetteLue::Refusee);
+        // La taille installée (besoin 69) : lue si servie, en octets.
+        match mc(&|v| v["infos"]["taille_installee"] = json!(1_288_490_189u64)) {
+            RecetteLue::Programme(p) => assert_eq!(p.taille_installee, Some(1_288_490_189)),
+            autre => panic!("{autre:?}"),
+        }
+        match mc(&|v| v["infos"]["taille_installee"] = json!("1,2 Go")) {
+            RecetteLue::Programme(p) => assert_eq!(p.taille_installee, None, "jamais devinée d'un texte"),
+            autre => panic!("{autre:?}"),
+        }
+        // L'empreinte gardée en minuscules.
+        match mc(&|v| v["actions"][0]["sha256"] = json!("DB323859E7C8B059A0123271DE9B3FBC17BCE922B6498A7B2616C9DB2FA1AD4C")) {
+            RecetteLue::Programme(p) => assert_eq!(p.sha256, "db323859e7c8b059a0123271de9b3fbc17bce922b6498a7b2616c9db2fa1ad4c"),
+            autre => panic!("{autre:?}"),
+        }
+    }
+
+    /// SV6 : la recette RÉELLE du 02/12 (corps brut envoyé par Firehouse, recopié mot pour mot, jamais modifié) se lit
+    /// telle quelle : jouable, installation prise en charge, désinstalleur et précautions acceptés, taille installée et
+    /// taille typique lues ; ses champs nouveaux (`taille_installee_methode`, `installeur_display_version`) ne la
+    /// refusent pas.
+    #[test]
+    fn sv6_la_recette_reelle_du_2_decembre_est_jouable_et_installable() {
+        let brut = include_str!("serveurs_recette_minecraft_20261202.json");
+        let RecetteLue::Programme(p) = lire_recette(brut.as_bytes(), "minecraft-hikari") else { panic!("la recette réelle du 02/12 doit être lue") };
+        assert_eq!(p.programme, "prismlauncher.exe");
+        assert_eq!(p.arguments, ["--launch", "Hikari", "--server", "mc1.hikari-no-sekai.fr:25565"]);
+        assert_eq!(p.appid_existant.as_deref(), Some("{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}"));
+        assert_eq!(p.version_installeur, "20261202-1840");
+        assert_eq!(p.sha256, "db323859e7c8b059a0123271de9b3fbc17bce922b6498a7b2616c9db2fa1ad4c");
+        assert_eq!(p.taille, 30334063);
+        assert_eq!(p.arguments_silencieux, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART");
+        assert_eq!((p.dossier.as_str(), p.argument_dossier.as_str()), ("serveurs/minecraft-hikari", ARGUMENT_DOSSIER));
+        assert_eq!(p.taille_installee, Some(1_335_290_992));
+        assert_eq!(p.taille_typique.as_deref(), Some("≈ 1,9 Go"));
+        // Le corps porte bien ces champs (lus ailleurs ou ignorés), et le désinstalleur et les précautions.
+        let v: Value = serde_json::from_str(brut).unwrap();
+        assert_eq!(v["actions"][0]["desinstalleur"], json!("unins000.exe"));
+        assert_eq!(v["actions"][0]["arguments_desinstallation"], json!("/VERYSILENT"));
+        assert!(v["actions"][0]["precautions"].as_array().is_some_and(|l| !l.is_empty()));
+        assert_eq!(v["infos"]["installeur_display_version"], json!("1.0.1"));
+        assert!(v["infos"]["taille_installee_methode"].is_string());
+        // Et l'installation se planifie (installeur + taille installée + la marge).
+        assert!(!p.sha256.is_empty() && p.taille > 0 && !p.dossier.is_empty());
+    }
+
+    #[test]
+    fn sv6_la_taille_d_un_texte_servi_et_les_noms_reserves() {
+        assert_eq!(taille_du_texte("≈ 1,2 Go pour une installation utilisée (dont ≈ 130 Mo de mods)").as_deref(), Some("≈ 1,2 Go"));
+        assert_eq!(taille_du_texte("~800 Mo").as_deref(), Some("≈ 800 Mo"));
+        assert_eq!(taille_du_texte("1,2 Go").as_deref(), Some("1,2 Go"));
+        for t in ["environ 1,2 Go", "≈ Go", "≈ 1,2 Gox", "1,2", "", "≈ 123456789 Go", "Go 1,2"] {
+            assert_eq!(taille_du_texte(t), None, "{t}");
+        }
+        for n in ["CON", "con", "Nul.txt", "AUX", "PRN.log", "COM1", "com9", "LPT1", "lpt5.x", "CONOUT$"] {
+            assert!(nom_reserve_windows(n), "{n}");
+        }
+        for n in ["CONSOLE", "COM", "COM10", "LPTX", "minecraft-hikari", "serveurs"] {
+            assert!(!nom_reserve_windows(n), "{n}");
+        }
+    }
+
+    /// SV6 : un cache écrit par le lecteur 2 (SV5, sans l'installeur) se lit encore, et sa recette est relue.
+    #[test]
+    fn sv6_un_cache_du_lecteur_2_se_lit_et_n_est_plus_a_jour() {
+        let lu: RecetteGardee = serde_json::from_str(r#"{"revision":"2f967dc55dfac85f","revision_textes":"facf392f9a2ea0c2","lecteur":2,"jouer":null,"refusee":false,"programme":{"programme":"prismlauncher.exe","arguments":["--launch"],"appid_existant":null,"version_installeur":"20261124-1737","id_jeu":null}}"#).unwrap();
+        let p = lu.programme.clone().unwrap();
+        assert_eq!((p.sha256.as_str(), p.taille, p.dossier.as_str()), ("", 0, ""));
+        assert!(!lu.a_jour("2f967dc55dfac85f", Some("facf392f9a2ea0c2")), "relue par le lecteur 3");
+    }
+
     /// SV5 : un cache écrit par le lecteur 1 (avant la forme « programme ») se lit encore, et sa recette est relue.
     #[test]
     fn un_cache_du_lecteur_1_se_lit_et_n_est_plus_a_jour() {
         let lu: RecetteGardee = serde_json::from_str(r#"{"revision":"2f967dc55dfac85f","revision_textes":"facf392f9a2ea0c2","lecteur":1,"jouer":null,"refusee":false}"#).unwrap();
         assert_eq!(lu.programme, None);
-        assert!(!lu.a_jour("2f967dc55dfac85f", Some("facf392f9a2ea0c2")), "relue par le lecteur 2");
-        assert_eq!(LECTEUR_RECETTE, 2);
+        assert!(!lu.a_jour("2f967dc55dfac85f", Some("facf392f9a2ea0c2")), "relue par le lecteur 3");
+        assert_eq!(LECTEUR_RECETTE, 3);
         // Une liste gardée avant SV5 (sans `programme`) se lit encore.
         let s: Serveur = serde_json::from_str(r#"{"cle":"minecraft-hikari","nom":"Hikari no Sekai","jeu":"minecraft","description":"","image":null,"statut":"en_ligne","depuis":null,"version":null,"motd":null,"caracteristiques":[],"mot_de_passe":null,"adresse":null,"joueurs":{"nombre":null,"max":null,"noms":null},"demande":null,"droits":{"voir":true,"demander":false,"valider":false,"piloter":false}}"#).unwrap();
         assert_eq!(s.programme, None);

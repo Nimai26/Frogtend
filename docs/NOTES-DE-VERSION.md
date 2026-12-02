@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.239.0 — ⬇ Installer Minecraft Hikari depuis Frogtend
+
+- Nouveau : sur un PC où Minecraft Hikari n'est pas encore installé, la carte du serveur Minecraft propose
+  « ⬇ Installer Minecraft Hikari ». Une fenêtre demande l'accord et annonce les tailles (installeur, place une fois
+  installé), le dossier choisi par Frogtend, et l'autorisation de Java au premier lancement.
+- Frogtend télécharge l'installeur depuis Firehouse (reprise si la connexion coupe, empreinte vérifiée), l'installe
+  sans mot de passe administrateur, et ne le déclare réussi qu'avec trois preuves. Puis « ▶ Jouer » apparaît.
+- Jamais d'installation si Minecraft Hikari est déjà sur ce compte Windows : on le lance là où il est.
+- Les raccourcis du Bureau et du menu Démarrer sont posés par l'installeur, comme une installation à la main.
+- ⚠ Pas encore essayé sur un vrai PC (aucun PC sans Minecraft Hikari disponible) : prouvé par des tests seulement.
+
 ## 0.238.0 — 🎮 Jouer à Minecraft Hikari depuis Frogtend
 
 - Nouveau : sur la carte du serveur Minecraft « Hikari no Sekai », Frogtend repère Minecraft Hikari s'il est déjà

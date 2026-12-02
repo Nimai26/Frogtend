@@ -82,6 +82,7 @@ pub mod restauration;
 pub mod reprise_parties;
 pub mod sauvegarde;
 pub mod serveurs;
+pub mod serveurs_installation;
 pub mod serveurs_minecraft;
 pub mod source;
 pub mod telechargements;
@@ -748,6 +749,9 @@ pub fn run() {
             commandes::serveur_jouer_minecraft,
             commandes::serveur_reprendre_minecraft,
             commandes::serveur_partie_etat,
+            commandes::serveur_minecraft_preparer,
+            commandes::serveur_minecraft_installer,
+            commandes::serveur_minecraft_installation,
             commandes::mods_switch_telecharger,
             commandes::mods_switch_suivi,
             commandes::mods_switch_choisir,

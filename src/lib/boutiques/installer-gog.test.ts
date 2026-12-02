@@ -44,7 +44,8 @@ vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ debitConnu: () => deb
 const rechargerListe = vi.fn(async () => {});
 vi.mock('$lib/ludotheque/ludotheque.svelte', () => ({ rechargerListe: () => rechargerListe(), rechargerPlateformes: async () => {} }));
 
-const { installerGog, arreterInstallationGog, avertissementSortieGog, enInstallationGog, installGog, accordGog } = await import('./installer-gog.svelte');
+const { installerGog, arreterInstallationGog, avertissementSortie, avertissementSortieGog, enInstallationGog, installGog, accordGog } = await import('./installer-gog.svelte');
+const { installHikari } = await import('$lib/serveurs/minecraft.svelte');
 const { finALire, messageAccordGog, messageFinGog, placeNecessaire, refusAccordGog, resumeAccordGog } = await import('./installation-gog');
 
 const GO = 1024 ** 3;
@@ -222,5 +223,19 @@ describe('« ⬇ Installer » un jeu GOG', () => {
     expect(fenetres.toast).toHaveBeenLastCalledWith(expect.stringContaining('ce qui est téléchargé est gardé'), 'neutre');
     expect(enInstallationGog('1423049311')).toBe(false);
     expect(avertissementSortieGog()).toBeNull();
+  });
+
+  it('SV6 : l’avertissement de sortie élargi à Minecraft Hikari (seul, ou avec GOG)', () => {
+    expect(avertissementSortie()).toBeNull();
+    Object.assign(installHikari, { cle: 'minecraft-hikari', nom: 'Minecraft Hikari', phase: 'preparation' });
+    expect(avertissementSortie()).toBeNull();
+    installHikari.phase = 'telechargement';
+    expect(avertissementSortie()).toBe('« Minecraft Hikari » est en train de se télécharger : rien ne sera installé, ⬇ Installer reprendra où il en était.');
+    installHikari.phase = 'installation';
+    Object.assign(installGog, { cle: '1423049311', titre: 'Cyberpunk 2077', phase: 'installation' });
+    expect(avertissementSortie()?.split('\n')).toEqual([avertissementSortieGog(), '« Minecraft Hikari » est en train de s’installer : laisse-le finir avant de fermer.']);
+    Object.assign(installGog, { cle: null, titre: '', phase: null });
+    Object.assign(installHikari, { cle: null, nom: '', phase: null });
+    expect(avertissementSortie()).toBeNull();
   });
 });

@@ -374,11 +374,20 @@ impl Client {
 
     /// `GET` d'une route en FLUX, à partir de l'octet `debut` (reprise `Range`). 416 : rien à reprendre.
     pub async fn flux(&self, route: &str, debut: u64) -> Resultat<Flux> {
+        self.flux_si(route, debut, None).await
+    }
+
+    /// `flux`, avec `If-Range` à la reprise (SV6 : l'ETag `"<sha256>"` de l'installeur d'un serveur, géré par Firehouse) :
+    /// un fichier changé répond 200 avec le fichier entier (le `.part` repart alors de zéro), jamais un morceau d'un autre.
+    pub async fn flux_si(&self, route: &str, debut: u64, si: Option<&str>) -> Resultat<Flux> {
         // Un fichier ne voyage JAMAIS compressé : sa taille, sa reprise `Range` et son empreinte doivent rester exactes
         // (relevé du 24/11 : Firehouse compresse parfois sans qu'on le demande, besoin 58).
         let mut req = self.http_flux.get(self.url(route)).header(reqwest::header::ACCEPT_ENCODING, "identity");
         if debut > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={debut}-"));
+            if let Some(e) = si {
+                req = req.header(reqwest::header::IF_RANGE, e);
+            }
         }
         let rep = self.envoyer(req).await?;
         let encodage = rep.headers().get(reqwest::header::CONTENT_ENCODING).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase());

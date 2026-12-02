@@ -1241,6 +1241,18 @@ effacé seulement après la preuve. Interface : « ⬇ Installer Minecraft Hikar
 fermeture ; au canapé aussi. Besoin 69 (taille installée, en-têtes, DisplayVersion, installation par-dessus).
 **✅ Choix de Seb (02/12)** : raccourcis Bureau et menu Démarrer de l'installeur GARDÉS ; PAS D'ESSAI RÉEL possible pour
 l'instant (aucun PC sans Hikari disponible) → SV6 livré prouvé par tests (faux PC), marqué « non essayé en vrai ».
+**SV6 codé le 02/12 (0.239.0)** : `serveurs_installation.rs` (absence PROUVÉE par la clé `_is1`, rejouée avec le
+dossier juste avant le lancement ; accord = dossier + sha256 acceptés, sinon accord redemandé ; HEAD X-Sha256 +
+Content-Length, téléchargement plafonné avec reprise et If-Range, fichier nommé par le sha ; exécuteur `PcInno` NON
+ÉLEVÉ (Command + raw_arg) ; preuve à trois points ; note PAR PC `serveurs-installations.json`, restes notés, installeur
+effacé seulement s'il est exactement dans son dossier) ; une recette d'installeur hors liste blanche laisse « ▶ Jouer »
+intact et refuse seulement l'installation ; recette réelle du 02/12 en fixture (`serveurs_recette_minecraft_20261202.json`).
+Relu par les trois experts (2 bloquants corrigés : absence non revérifiée avant le lancement, accord non relié à ce qui
+s'installe ; puis contre-relecture : 0 bloquant, 0 important). JAMAIS ESSAYÉ EN VRAI (choix de Seb).
+**À faire au début de SV7 (mineurs de la contre-relecture SV6)** : recalculer l'empreinte juste avant le lancement (ou
+garder le fichier ouvert) ; `rattraper` vérifie `cle_sure(e.cle)` et `e.cle == cle` ; issue distincte « accord à
+redemander » quand seul le dossier change (aujourd'hui « nouvel installeur ») ; recette simulée Minecraft à jour (02/12) ;
+`serveur_minecraft_installation` appelle `profil_ouvert`.
 **✅ SV5 VALIDÉ par Seb le 02/12** (0.238.0 étapes 1–6 : bloc « Pour jouer », lancement en place arrivé DIRECTEMENT sur
 le serveur avec `--server hôte:port` (besoin 68 prouvé), carte en cours / autre partie / liste figée / ludothèque
 expliquée, fin à la fermeture de Java (Prism se ferme seul : QuitAfterGameStop), reprise d'un Minecraft lancé par le

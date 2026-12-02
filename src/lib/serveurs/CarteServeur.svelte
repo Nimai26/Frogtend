@@ -68,7 +68,17 @@
   import { piloter, pilotageEnCours } from './pilotage.svelte';
   import { etatJeu, expliquerSteam, gestesJeu, installerJeu, jouerAuServeur, relireEtatJeu, reprendreAuServeur } from './jouer.svelte';
   import { lancementImpossible, partie } from '$lib/ludotheque/jeu.svelte';
-  import { etatMinecraft, expliquerMinecraftAbime, jouerMinecraft, relireEtatMinecraft, reprendreMinecraft } from './minecraft.svelte';
+  import {
+    enInstallationHikari,
+    etatMinecraft,
+    expliquerMinecraftAbime,
+    installerMinecraft,
+    jouerMinecraft,
+    nouvelleVersionMinecraft,
+    relireEtatMinecraft,
+    reprendreMinecraft,
+  } from './minecraft.svelte';
+  import { messageInstallationEnCours, nomHikari } from './serveurs';
   import { partieServeur } from './partie-serveur.svelte';
 
   let {
@@ -126,7 +136,16 @@
   const bloc = $derived.by(() => {
     if (!profil) return null;
     const primaireAilleurs = actions.actions.some((a) => a.primaire);
-    if (serveur.programme) return blocMinecraft({ s: serveur, etat: minecraftEtat, vuLe, partie: partieVue, primaireAilleurs });
+    if (serveur.programme)
+      return blocMinecraft({
+        s: serveur,
+        etat: minecraftEtat,
+        vuLe,
+        partie: partieVue,
+        primaireAilleurs,
+        installation: enInstallationHikari(serveur.cle),
+        nouvelleVersion: nouvelleVersionMinecraft(serveur.cle, profil),
+      });
     return blocJouer({ s: serveur, etat: jeuEtat, vuLe, partie: partieVue, primaireAilleurs });
   });
   /** Relit l'état du jeu de ce serveur sur ce PC (Steam ou Minecraft, selon la recette). */
@@ -222,12 +241,24 @@
   /** SV5 : un bouton du bloc d'une recette « programme » (Minecraft). */
   async function agirMinecraft(p: string, b: BoutonJeu) {
     if (b.inactif) {
-      toast(messageBoutonInactif(b.geste, serveur.jeu_nom || 'Minecraft'), 'neutre');
+      // SV6 : pendant l'installation, un appui explique (jamais le message de Steam).
+      if (b.geste === 'installation_en_cours') toast(messageInstallationEnCours(nomHikari(serveur.jeu_nom)), 'neutre');
+      else toast(messageBoutonInactif(b.geste, serveur.jeu_nom || 'Minecraft'), 'neutre');
       return;
     }
     if (gesteJeuEnCours) return;
-    if (b.geste === 'aide') await expliquerMinecraftAbime();
-    else if (b.geste === 'jouer') {
+    if (b.geste === 'aide') await expliquerMinecraftAbime(serveur.jeu_nom);
+    else if (b.geste === 'installer') {
+      // SV6 : le statut du serveur est relu À LA FIN (la carte a pu être relue pendant l'installation) ; un refus du
+      // cœur relit la liste.
+      // (Un nouvel installeur : la liste est relue par `installerMinecraft`, AVANT de le dire.)
+      const r = await installerMinecraft(p, serveur, canape, () => serveur.statut === 'en_ligne', () => relire());
+      if (detruit) return;
+      if (r === 'refus') void relire();
+      await tick();
+      rendreFocusJeu(r === 'installe' ? 'jouer' : b.geste);
+      return;
+    } else if (b.geste === 'jouer') {
       // Un refus du cœur (serveur éteint entre-temps, Minecraft ouvert ailleurs…) : la liste est relue tout de suite.
       if ((await jouerMinecraft(p, serveur, canape)) === 'refus' && !detruit) void relire();
     } else if (b.geste === 'reprendre') {

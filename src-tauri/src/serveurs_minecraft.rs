@@ -37,8 +37,14 @@ pub const INTERVALLE_VIVANT_S: u64 = 10 * 60;
 /// L'état de Minecraft Hikari sur ce PC. Le dossier n'est JAMAIS montré ni journalisé (`mot` seulement).
 #[derive(Debug, Clone, PartialEq)]
 pub enum EtatHikari {
-    /// Pas de clé, ou une valeur vide (ou pas de détection servie : jamais un dossier deviné).
+    /// Pas de valeur `InstallLocation`. SV6 : rendu par `serveur_etat_minecraft` SEULEMENT si l'absence est PROUVÉE (la
+    /// clé `{appid}_is1` lue et introuvable : `prouver_absence`) — c'est le seul état qui propose « ⬇ Installer ».
     Absent,
+    /// SV6 : on ne peut pas savoir (pas de détection servie, ou le registre ne répond pas) : jamais d'installation
+    /// proposée (la ligne « bientôt » de SV5 reste).
+    Inconnu,
+    /// SV6 : une installation de Minecraft Hikari par Frogtend est en cours sur ce PC (ou son installeur tourne encore).
+    Installation,
     /// Une clé, mais l'installation ne passe pas le contrôle (chemin, programme, instance).
     Abime,
     /// Prête à lancer.
@@ -54,6 +60,8 @@ impl EtatHikari {
     pub fn mot(&self) -> &'static str {
         match self {
             EtatHikari::Absent => "absent",
+            EtatHikari::Inconnu => "inconnu",
+            EtatHikari::Installation => "installation",
             EtatHikari::Abime => "abime",
             EtatHikari::Pret(_) => "pret",
             EtatHikari::DejaOuvert(_) => "deja_ouvert",
@@ -159,13 +167,29 @@ pub(crate) fn avec_processus(etat: EtatHikari, releve: &[ProcessusVu], programme
 
 /// L'état de Minecraft Hikari pour ce programme de serveur : `lire` lit une valeur texte sous HKCU (clé SANS
 /// « HKCU\ » : `registre::lire_texte_hkcu`), `releve` relève les processus (`lancement::releve_complet`) — injectés
-/// pour les tests (jamais le vrai registre ni de vrai processus dans un test). Sans détection servie : `Absent`.
+/// pour les tests (jamais le vrai registre ni de vrai processus dans un test). Sans détection servie (ou un AppId
+/// douteux) : `Inconnu` (SV6 : jamais une installation proposée sans pouvoir prouver l'absence).
 pub(crate) fn detecter(p: &ProgrammeServeur, lire: &dyn Fn(&str, &str) -> Option<String>, releve: &dyn Fn() -> Vec<ProcessusVu>) -> EtatHikari {
     // L'AppId est revalidé ici (un cache modifié n'en décide jamais) avant de construire la clé.
-    let Some(appid) = p.appid_existant.as_deref().filter(|a| crate::serveurs::appid_guid_sur(a)) else { return EtatHikari::Absent };
+    let Some(appid) = p.appid_existant.as_deref().filter(|a| crate::serveurs::appid_guid_sur(a)) else { return EtatHikari::Inconnu };
     match hikari_existant(lire(&cle_desinstallation(appid), VALEUR_EXISTANT), &p.programme) {
         e @ EtatHikari::Pret(_) => avec_processus(e, &releve(), &p.programme),
         e => e,
+    }
+}
+
+/// SV6 : `Absent` (pas de valeur `InstallLocation`) ne vaut que si la CLÉ `{appid}_is1` est introuvable (`existe` :
+/// `registre::cle_hkcu_existe`, injecté) — une clé présente mais sans dossier est abîmée ; un registre qui ne répond pas
+/// laisse l'état inconnu. Tout autre état passe tel quel.
+pub(crate) fn prouver_absence(etat: EtatHikari, p: &ProgrammeServeur, existe: &dyn Fn(&str) -> Option<bool>) -> EtatHikari {
+    if etat != EtatHikari::Absent {
+        return etat;
+    }
+    let Some(appid) = p.appid_existant.as_deref().filter(|a| crate::serveurs::appid_guid_sur(a)) else { return EtatHikari::Inconnu };
+    match existe(&cle_desinstallation(appid)) {
+        Some(false) => EtatHikari::Absent,
+        Some(true) => EtatHikari::Abime,
+        None => EtatHikari::Inconnu,
     }
 }
 
@@ -296,7 +320,7 @@ pub const LANCEMENT_IMPOSSIBLE: &str = "Prism Launcher n'a pas pu s'ouvrir.";
 impl Noyau {
     /// Le serveur `cle` et son programme, tels que la dernière liste de CE profil les a montrés. Refusé si un autre
     /// profil est ouvert, ou si ce serveur n'a pas de programme jouable.
-    async fn programme_du_serveur(&self, profil: &str, cle: &str) -> Resultat<(Serveur, ProgrammeServeur)> {
+    pub(crate) async fn programme_du_serveur(&self, profil: &str, cle: &str) -> Resultat<(Serveur, ProgrammeServeur)> {
         let pas_prise = || Erreur::Refus("Frogtend ne sait pas préparer le jeu de ce serveur : la liste est relue.".into());
         if !cle_sure(cle) {
             return Err(Erreur::Refus("Ce serveur n'est pas reconnu.".into()));
@@ -310,14 +334,20 @@ impl Noyau {
         Ok((srv, p))
     }
 
-    /// SV5 : l'état de Minecraft Hikari sur ce PC pour le serveur `cle` (lecture seule, EN DIRECT : jamais gardé).
-    pub(crate) async fn serveur_etat_minecraft<L, R>(&self, profil: &str, cle: &str, lire: L, releve: R) -> Resultat<EtatHikari>
+    /// SV5 : l'état de Minecraft Hikari sur ce PC pour le serveur `cle` (EN DIRECT : jamais gardé). SV6 : `existe` prouve
+    /// l'absence (`prouver_absence`) ; une installation en cours (ici, ou un installeur qui tourne encore après le délai)
+    /// donne `Installation` ; une installation finie pendant que Frogtend attendait est rattrapée ici (preuve exigée :
+    /// `serveurs_installation::rattraper`).
+    pub(crate) async fn serveur_etat_minecraft<L, E, R>(&self, profil: &str, cle: &str, lire: L, existe: E, releve: R) -> Resultat<EtatHikari>
     where
         L: Fn(&str, &str) -> Option<String> + Send + 'static,
+        E: Fn(&str) -> Option<bool> + Send + 'static,
         R: Fn() -> Vec<ProcessusVu> + Send + 'static,
     {
         let (_, p) = self.programme_du_serveur(profil, cle).await?;
-        tokio::task::spawn_blocking(move || detecter(&p, &lire, &releve))
+        let donnees = self.dossier.clone();
+        let cle = cle.to_string();
+        tokio::task::spawn_blocking(move || crate::serveurs_installation::etat_complet(&donnees, &cle, &p, &lire, &existe, &releve))
             .await
             // Jamais un état deviné : une erreur, l'état d'avant reste.
             .map_err(|_| Erreur::Disque("La lecture de Minecraft sur ce PC s'est arrêtée brutalement.".into()))
@@ -341,6 +371,10 @@ impl Noyau {
         if !reprise && !matches!(srv.statut.as_str(), "en_ligne" | "demarre") {
             return Err(Erreur::Refus("Le serveur n'est pas allumé : la liste est relue.".into()));
         }
+        // SV6 : jamais pendant une installation de Minecraft Hikari par Frogtend (ni pendant son installeur).
+        if crate::serveurs_installation::installation_en_cours(&self.dossier, cle) {
+            return Err(Erreur::Refus(format!("{} s’installe : attends la fin.", crate::serveurs_installation::nom_hikari(&srv.jeu_nom))));
+        }
         let (p2, r2) = (p.clone(), releve.clone());
         let etat = tokio::task::spawn_blocking(move || detecter(&p2, &lire, &r2))
             .await
@@ -350,7 +384,8 @@ impl Noyau {
             (EtatHikari::DejaOuvert(_), false) => return Err(Erreur::Refus(format!("{nom} est déjà ouvert."))),
             (EtatHikari::Pret(_), true) => return Err(Erreur::Refus(format!("{nom} n'est plus ouvert : utilise ▶ Jouer."))),
             (EtatHikari::PrismSeul(_), _) => return Err(Erreur::Refus(PRISM_SEUL.into())),
-            (EtatHikari::Absent, _) => return Err(Erreur::Refus("Minecraft Hikari n'est pas encore sur ce PC.".into())),
+            (EtatHikari::Absent | EtatHikari::Inconnu, _) => return Err(Erreur::Refus("Minecraft Hikari n'est pas encore sur ce PC.".into())),
+            (EtatHikari::Installation, _) => return Err(Erreur::Refus("Minecraft Hikari s’installe : attends la fin.".into())),
             (EtatHikari::Abime, _) => return Err(Erreur::Refus("Minecraft Hikari est abîmé sur ce PC.".into())),
         };
         // Reprise : rien n'est relancé ; la partie est suivie depuis un programme de l'installation (un Java d'abord),
@@ -667,10 +702,25 @@ mod tests {
         // Un AppId abîmé (cache modifié) : revalidé avant de construire la clé, jamais lu.
         let jamais_lu = |_: &str, _: &str| -> Option<String> { panic!("jamais lu avec un AppId douteux") };
         let douteux = ProgrammeServeur { appid_existant: Some(r"x}_is1\..\Run\{".into()), ..p.clone() };
-        assert_eq!(detecter(&douteux, &jamais_lu, &Vec::new), EtatHikari::Absent);
+        // SV6 : sans détection servie (ou un AppId douteux), l'état est INCONNU — jamais « absent » (rien d'installé).
+        assert_eq!(detecter(&douteux, &jamais_lu, &Vec::new), EtatHikari::Inconnu);
         let sans = ProgrammeServeur { appid_existant: None, ..p.clone() };
         let jamais = |_: &str, _: &str| -> Option<String> { panic!("jamais lu sans détection servie") };
-        assert_eq!(detecter(&sans, &jamais, &Vec::new), EtatHikari::Absent);
+        assert_eq!(detecter(&sans, &jamais, &Vec::new), EtatHikari::Inconnu);
+        // SV6 : l'absence n'est prouvée que par la clé lue et introuvable.
+        let cles = std::sync::Mutex::new(Vec::new());
+        let existe = |c: &str| {
+            cles.lock().unwrap().push(c.to_string());
+            Some(false)
+        };
+        assert_eq!(prouver_absence(EtatHikari::Absent, &p, &existe), EtatHikari::Absent);
+        assert_eq!(cles.lock().unwrap().as_slice(), [r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1B6C5E-8A2D-4C3F-9B7E-48A1C9D0E2F1}_is1".to_string()]);
+        assert_eq!(prouver_absence(EtatHikari::Absent, &p, &|_: &str| Some(true)), EtatHikari::Abime, "clé présente sans dossier");
+        assert_eq!(prouver_absence(EtatHikari::Absent, &p, &|_: &str| None), EtatHikari::Inconnu, "registre muet");
+        let jamais_vue = |_: &str| -> Option<bool> { panic!("jamais lue sans AppId sûr") };
+        assert_eq!(prouver_absence(EtatHikari::Absent, &sans, &jamais_vue), EtatHikari::Inconnu);
+        assert_eq!(prouver_absence(EtatHikari::Absent, &douteux, &jamais_vue), EtatHikari::Inconnu);
+        assert_eq!(prouver_absence(EtatHikari::Pret(i.clone()), &p, &jamais_vue), EtatHikari::Pret(i.clone()), "un autre état passe tel quel");
     }
 
     #[test]
@@ -801,11 +851,11 @@ mod tests {
         let valeur = format!("{}\\", i.display());
         let lire = move |_: &str, _: &str| Some(valeur.clone());
         // L'état : prêt (registre et relevé simulés).
-        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", lire.clone(), Vec::new).await.unwrap(), EtatHikari::Pret(i.clone()));
+        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", lire.clone(), absente, Vec::new).await.unwrap(), EtatHikari::Pret(i.clone()));
         // Pas de programme pour Palworld (recette absente) ; une clé douteuse ; un autre profil.
-        assert!(matches!(n.serveur_etat_minecraft(&profil, "palworld", lire.clone(), Vec::new).await, Err(Erreur::Refus(_))));
-        assert!(matches!(n.serveur_etat_minecraft(&profil, "../x", lire.clone(), Vec::new).await, Err(Erreur::Refus(_))));
-        assert!(matches!(n.serveur_etat_minecraft("autre", "minecraft-hikari", lire.clone(), Vec::new).await, Err(Erreur::Perimee(_))));
+        assert!(matches!(n.serveur_etat_minecraft(&profil, "palworld", lire.clone(), absente, Vec::new).await, Err(Erreur::Refus(_))));
+        assert!(matches!(n.serveur_etat_minecraft(&profil, "../x", lire.clone(), absente, Vec::new).await, Err(Erreur::Refus(_))));
+        assert!(matches!(n.serveur_etat_minecraft("autre", "minecraft-hikari", lire.clone(), absente, Vec::new).await, Err(Erreur::Perimee(_))));
         // Jouer : la commande exacte, sans shell, dossier de travail = l'installation.
         let lance = std::sync::Mutex::new(None);
         let partie = n
@@ -887,7 +937,7 @@ mod tests {
         // suit sans relancer ; Prism resté ouvert n'est JAMAIS signalé (Frogtend ne l'a pas ouvert).
         let java = i.join("java").join("javaw.exe");
         let releve = move || vec![vu(4242, None, 1, "javaw.exe", Some(java.clone())), vu(4241, None, 1, "prismlauncher.exe", Some(PathBuf::from("x")))];
-        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", lire.clone(), releve.clone()).await.unwrap().mot(), "deja_ouvert");
+        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", lire.clone(), absente, releve.clone()).await.unwrap().mot(), "deja_ouvert");
         let jamais = |_: &Lanceur| -> Resultat<u32> { panic!("jamais lancé") };
         assert!(matches!(n.serveur_jouer_minecraft(&profil, "minecraft-hikari", false, false, lire.clone(), releve.clone(), jamais).await, Err(Erreur::Refus(_))));
         let partie = n.serveur_jouer_minecraft(&profil, "minecraft-hikari", true, false, lire.clone(), releve.clone(), jamais).await.unwrap();
@@ -899,7 +949,7 @@ mod tests {
         // 5. Prism seul : refusé, avec le message prévu.
         let prism = i.join("prismlauncher.exe");
         let seul = move || vec![vu(5000, None, 1, "prismlauncher.exe", Some(prism.clone()))];
-        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", lire.clone(), seul.clone()).await.unwrap().mot(), "prism_seul");
+        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", lire.clone(), absente, seul.clone()).await.unwrap().mot(), "prism_seul");
         match n.serveur_jouer_minecraft(&profil, "minecraft-hikari", false, false, lire.clone(), seul, jamais).await {
             Err(Erreur::Refus(m)) => assert_eq!(m, PRISM_SEUL),
             autre => panic!("{autre:?}"),
@@ -914,10 +964,13 @@ mod tests {
         assert!(n.serveur_jouer_minecraft(&profil, "minecraft-hikari", false, false, lire.clone(), Vec::new, |_: &Lanceur| Err(Erreur::Disque("x".into()))).await.is_err());
         assert!(partie_en_cours(&n.dossier).is_none() && n.emulateur_seul_nom().is_none());
         // 8. Absent, abîmé : refusés.
-        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", |_: &str, _: &str| None, Vec::new).await.unwrap(), EtatHikari::Absent);
+        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", |_: &str, _: &str| None, absente, Vec::new).await.unwrap(), EtatHikari::Absent);
+        // SV6 : sans InstallLocation mais avec la clé présente : abîmé ; registre muet : inconnu (jamais « absent »).
+        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", |_: &str, _: &str| None, |_: &str| Some(true), Vec::new).await.unwrap(), EtatHikari::Abime);
+        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", |_: &str, _: &str| None, |_: &str| None, Vec::new).await.unwrap(), EtatHikari::Inconnu);
         assert!(n.serveur_jouer_minecraft(&profil, "minecraft-hikari", false, false, |_: &str, _: &str| None, Vec::new, jamais).await.is_err());
         let abime = |_: &str, _: &str| Some(r"\\serveur\partage\Hikari".to_string());
-        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", abime, Vec::new).await.unwrap(), EtatHikari::Abime);
+        assert_eq!(n.serveur_etat_minecraft(&profil, "minecraft-hikari", abime, absente, Vec::new).await.unwrap(), EtatHikari::Abime);
     }
 
     /// I3 : un lancement impossible ne montre jamais le dossier (le nom du compte) ; un refus « droits administrateur »
@@ -1035,6 +1088,11 @@ mod tests {
         assert!(r.is_err());
         assert!(partie_en_cours(&n.dossier).is_none() && n.emulateur_seul_nom().is_none());
         drop(changement);
+    }
+
+    /// SV6 : la clé de désinstallation lue et introuvable (absence prouvée).
+    fn absente(_: &str) -> Option<bool> {
+        Some(false)
     }
 
     /// Une horloge simulée : `pas` secondes de plus à chaque lecture.

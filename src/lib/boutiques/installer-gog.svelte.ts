@@ -6,6 +6,7 @@ import { api, taille, type ElementGogVu, type PreparationGog } from '$lib/api';
 import { cocher, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { avecProgres } from '$lib/mods/progres.svelte';
+import { avertissementSortieHikari } from '$lib/serveurs/minecraft.svelte';
 import { debitConnu, rechargerJeuxDuPc } from '$lib/ludotheque/telechargements.svelte';
 import { rechargerListe, rechargerPlateformes } from '$lib/ludotheque/ludotheque.svelte';
 import { confirmerInstallationGog, finALire, messageAccordGog, messageFinGog, numeroGog, octetsCoches, refusAccordGog, resumeAccordGog } from './installation-gog';
@@ -30,6 +31,13 @@ export function avertissementSortieGog(): string | null {
   if (installGog.cle === null || installGog.phase === 'preparation') return null;
   if (installGog.phase === 'telechargement') return `« ${installGog.titre} » est en train de se télécharger : ce qui est reçu est gardé, ⬇ Installer reprendra où il en était.`;
   return `« ${installGog.titre} » est en train de s’installer : si tu quittes maintenant, il ne sera ni vérifié ni prêt à jouer avant ton prochain ⬇ Installer.`;
+}
+
+/** SV6 : l'avertissement de sortie ÉLARGI — une installation GOG ou de Minecraft Hikari en cours (les deux s'il le
+ * faut) ; `null` : rien à dire. */
+export function avertissementSortie(): string | null {
+  const l = [avertissementSortieGog(), avertissementSortieHikari()].filter((m): m is string => !!m);
+  return l.length ? l.join('\n') : null;
 }
 
 /** Le libellé d'une case de l'accord. */

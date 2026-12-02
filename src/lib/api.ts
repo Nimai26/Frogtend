@@ -1650,6 +1650,17 @@ export const api = {
   serveurReprendreMinecraft: (profil: string, cle: string) => appeler<void>('serveur_reprendre_minecraft', { profil, cle }),
   /** 🕹 SV5 : la partie de serveur en cours (relue après un rechargement), sinon `null`. */
   serveurPartieEtat: () => appeler<{ cle: string; nom: string; id: number } | null>('serveur_partie_etat'),
+  /** 🕹 SV6 : la fenêtre d'accord de « ⬇ Installer Minecraft Hikari » (taille, dossier choisi par le cœur, place) ou
+   * son refus — rien n'est téléchargé. */
+  serveurMinecraftPreparer: (profil: string, cle: string) =>
+    appeler<import('$lib/serveurs/serveurs').PreparationHikari>('serveur_minecraft_preparer', { profil, cle }),
+  /** 🕹 SV6 : installe Minecraft Hikari après le oui à `dossier` et `sha256` (ceux de la fenêtre d'accord) ;
+   * progression `mod-progres` sous `suivi`. */
+  serveurMinecraftInstaller: (profil: string, cle: string, dossier: string, sha256: string, suivi: number) =>
+    appeler<import('$lib/serveurs/serveurs').BilanHikari>('serveur_minecraft_installer', { profil, cle, dossier, sha256, suivi }),
+  /** 🕹 SV6 : l'état de l'installation (en cours ? un installeur plus récent que celui noté ?). */
+  serveurMinecraftInstallation: (profil: string, cle: string) =>
+    appeler<{ en_cours: boolean; nouvelle_version: boolean }>('serveur_minecraft_installation', { profil, cle }),
   /** Mods Switch (contrat 1.44, ✅ Seb 18/11) : la liste (servis + rangés, compatibilité avec la mise à jour choisie). */
   modsSwitchLister: (id: number) => appeler<ModsSwitch>('mods_switch_lister', { id }),
   /** Après l'accord chiffré (ou « mettre à jour tout seul » : `auto`, réglage du profil `modsSwitch.auto`) : la liste

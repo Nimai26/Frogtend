@@ -693,6 +693,11 @@ impl InstallationEnCours {
         l.push(cle.clone());
         Ok(InstallationEnCours(cle))
     }
+
+    /// SV6 : une installation de `id` est-elle en cours pour ces données ? Ne prend RIEN (pour les lectures d'état).
+    pub(crate) fn occupee(donnees: &Path, id: i64) -> bool {
+        INSTALLATIONS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(d, i)| d == donnees && *i == id)
+    }
 }
 
 impl Drop for InstallationEnCours {

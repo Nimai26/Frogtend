@@ -3783,8 +3783,37 @@ enum EvenementPartieServeur {
 /// processus ; jamais gardé, jamais au journal. Lecture seule.
 #[tauri::command]
 pub async fn serveur_etat_minecraft(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<String> {
-    let e = noyau.serveur_etat_minecraft(&profil, &cle, crate::registre::lire_texte_hkcu, crate::lancement::releve_complet).await?;
+    // SV6 : « absent » seulement si la clé de désinstallation est lue et introuvable (`cle_hkcu_existe`, lecture seule) ;
+    // une installation lancée et finie pendant l'attente est rattrapée ici (preuve exigée).
+    let e = noyau.serveur_etat_minecraft(&profil, &cle, crate::registre::lire_texte_hkcu, crate::registre::cle_hkcu_existe, crate::lancement::releve_complet).await?;
     Ok(e.mot().to_string())
+}
+
+/// 🕹 SV6 : la fenêtre d'accord de « ⬇ Installer Minecraft Hikari » — la taille exacte de l'installeur, le dossier choisi
+/// par le cœur (emplacement des jeux PC « Windows » + `serveurs\minecraft-hikari`), la place ; ou le refus (rien ne se
+/// télécharge). Lecture seule.
+#[tauri::command]
+pub async fn serveur_minecraft_preparer(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<crate::serveurs_installation::PreparationHikari> {
+    profil_ouvert(&noyau).await?;
+    noyau.serveur_preparer_minecraft(&profil, &cle, &emplacements(&app), &crate::serveurs_installation::PcWindows).await
+}
+
+/// 🕹 SV6 : INSTALLE Minecraft Hikari (après le « oui » de la personne à `dossier` et `sha256`, ceux de la fenêtre
+/// d'accord : autre chose → « accord à redemander ») : téléchargement vérifié, installeur jamais élevé par Frogtend,
+/// preuve, note par PC. Progression : `mod-progres` sous `suivi` (« telechargement » puis « installation »).
+#[tauri::command]
+pub async fn serveur_minecraft_installer(app: AppHandle, noyau: State<'_, Noyau>, profil: String, cle: String, dossier: String, sha256: String, suivi: u32) -> Resultat<crate::serveurs_installation::BilanHikari> {
+    profil_ouvert(&noyau).await?;
+    let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some();
+    let progres = suivi_mod(&app, suivi);
+    let accord = crate::serveurs_installation::AccordHikari { dossier, sha256 };
+    noyau.serveur_installer_minecraft(&profil, &cle, &accord, &emplacements(&app), crate::serveurs_installation::PcWindows, partie, &progres).await
+}
+
+/// 🕹 SV6 : l'état de l'installation pour la carte (en cours ? un installeur plus récent que celui noté ?).
+#[tauri::command]
+pub async fn serveur_minecraft_installation(noyau: State<'_, Noyau>, profil: String, cle: String) -> Resultat<crate::serveurs_installation::EtatInstallationHikari> {
+    noyau.serveur_installation_minecraft(&profil, &cle, &crate::serveurs_installation::PcWindows).await
 }
 
 /// 🕹 SV5 : « ▶ Jouer » — lance Prism Launcher EN PLACE (`<install>\prismlauncher.exe --launch Hikari --server
