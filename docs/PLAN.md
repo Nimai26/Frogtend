@@ -1241,7 +1241,7 @@ effacé seulement après la preuve. Interface : « ⬇ Installer Minecraft Hikar
 fermeture ; au canapé aussi. Besoin 69 (taille installée, en-têtes, DisplayVersion, installation par-dessus).
 **✅ Choix de Seb (02/12)** : raccourcis Bureau et menu Démarrer de l'installeur GARDÉS ; PAS D'ESSAI RÉEL possible pour
 l'instant (aucun PC sans Hikari disponible) → SV6 livré prouvé par tests (faux PC), marqué « non essayé en vrai ».
-**SV7 — avis des experts contrat, lancement, interface (03/12) et choix de Seb** : « 📦 Ranger dans Frogtend »,
+**SV7 — avis des experts contrat, lancement, interface (02/12) et choix de Seb** : « 📦 Ranger dans Frogtend »,
 bouton SECONDAIRE sur la carte (« ▶ Jouer » reste primaire), état `pret` + installation hors des emplacements
 « Windows » (booléen `hors_frogtend` du cœur, jamais le chemin), serveur allumé ou non, JAMAIS au canapé (ligne
 d'information seulement). Listes de fichiers : JAMAIS analyser les textes `a_garder`/`ne_pas_restaurer` ; lire les
@@ -1261,7 +1261,7 @@ dossier + restaurer, s'il est vide). Reprise au redémarrage : « ▶ Finir le r
 Abri dans `<emplacement>\Installeurs Frogtend\serveurs\minecraft-hikari\abri-<date>\`. Aucune session Firehouse
 pendant le rangement ; garde `InstallationEnCours` tenue tout du long. Mesuré sur l'installation d'essai : 1 835 Mo,
 7 623 fichiers, aucun lien ; place nécessaire ≈ 5,8 Go. Avec les 5 mineurs « À faire au début de SV7 » (ci-dessous).
-**✅ Choix de Seb (03/12)** : SV7 livré CODÉ MAIS CACHÉ (interrupteur dans le code, ouvert seulement après un essai réel
+**✅ Choix de Seb (02/12, soir)** : SV7 livré CODÉ MAIS CACHÉ (interrupteur dans le code, ouvert seulement après un essai réel
 avec Seb) ; copie de sécurité effacée seulement APRÈS une partie réussie ET sur un oui de la personne ; temps de jeu de
 Prism NON recopié (instance.cfg jamais lu) ; 3e choix « Le laisser où il est (ne plus me le proposer) », noté par PC,
 réactivable dans les Réglages (bureau ET canapé).
