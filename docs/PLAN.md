@@ -1241,6 +1241,30 @@ effacé seulement après la preuve. Interface : « ⬇ Installer Minecraft Hikar
 fermeture ; au canapé aussi. Besoin 69 (taille installée, en-têtes, DisplayVersion, installation par-dessus).
 **✅ Choix de Seb (02/12)** : raccourcis Bureau et menu Démarrer de l'installeur GARDÉS ; PAS D'ESSAI RÉEL possible pour
 l'instant (aucun PC sans Hikari disponible) → SV6 livré prouvé par tests (faux PC), marqué « non essayé en vrai ».
+**SV7 — avis des experts contrat, lancement, interface (03/12) et choix de Seb** : « 📦 Ranger dans Frogtend »,
+bouton SECONDAIRE sur la carte (« ▶ Jouer » reste primaire), état `pret` + installation hors des emplacements
+« Windows » (booléen `hors_frogtend` du cœur, jamais le chemin), serveur allumé ou non, JAMAIS au canapé (ligne
+d'information seulement). Listes de fichiers : JAMAIS analyser les textes `a_garder`/`ne_pas_restaurer` ; lire les
+champs structurés du besoin 70 (`garder`, `exclure`, `methode` fermée) — absents ou invalides → aucun déplacement
+(si_risque : jouer en place), la recette n'est jamais refusée pour autant. Automate noté sur disque
+(`serveurs-deplacements.json`, par PC, écrit AVANT chaque geste) : 0 accord (lié aux deux dossiers + sha256 ; place
+mesurée sur le VRAI contenu : abri + installeur + taille_installee + restauration + marge) → 1 installeur téléchargé et
+vérifié AVANT tout geste destructeur → 2 abri = copie de TOUT l'ancien dossier sauf instance.cfg (unins000 efface tout,
+captures et autres instances comprises), vérifiée octet par octet, manifeste (chemin, taille, sha256 ; accounts.json :
+empreinte seule), aucun lien suivi → 3 dernier relevé (jeu fermé, abri toujours fidèle) puis `unins000` par `PcInno`
+(jamais élevé ; arguments de Frogtend en liste blanche {/VERYSILENT, /SILENT, /SUPPRESSMSGBOXES, /NORESTART} + /LOG ;
+désinstalleur = `unins\d{3}.exe` vrai fichier dans InstallLocation) → 4 preuve PAR L'ÉTAT (clé `_is1` absente,
+unins000/prismlauncher disparus, plus de désinstalleur vivant ; restes notés, jamais effacés) → 5 installation SV6 dans
+le nouveau dossier → 6 restauration de `garder` sauf `exclure`, jamais par-dessus un fichier que l'installeur n'a pas
+posé, relançable → 7 note d'installation. Échec après la désinstallation : retour arrière (réinstaller dans l'ancien
+dossier + restaurer, s'il est vide). Reprise au redémarrage : « ▶ Finir le rangement » / « ↩ Remettre comme avant ».
+Abri dans `<emplacement>\Installeurs Frogtend\serveurs\minecraft-hikari\abri-<date>\`. Aucune session Firehouse
+pendant le rangement ; garde `InstallationEnCours` tenue tout du long. Mesuré sur l'installation d'essai : 1 835 Mo,
+7 623 fichiers, aucun lien ; place nécessaire ≈ 5,8 Go. Avec les 5 mineurs « À faire au début de SV7 » (ci-dessous).
+**✅ Choix de Seb (03/12)** : SV7 livré CODÉ MAIS CACHÉ (interrupteur dans le code, ouvert seulement après un essai réel
+avec Seb) ; copie de sécurité effacée seulement APRÈS une partie réussie ET sur un oui de la personne ; temps de jeu de
+Prism NON recopié (instance.cfg jamais lu) ; 3e choix « Le laisser où il est (ne plus me le proposer) », noté par PC,
+réactivable dans les Réglages (bureau ET canapé).
 **SV6 codé le 02/12 (0.239.0)** : `serveurs_installation.rs` (absence PROUVÉE par la clé `_is1`, rejouée avec le
 dossier juste avant le lancement ; accord = dossier + sha256 acceptés, sinon accord redemandé ; HEAD X-Sha256 +
 Content-Length, téléchargement plafonné avec reprise et If-Range, fichier nommé par le sha ; exécuteur `PcInno` NON
