@@ -21,7 +21,7 @@ la lancer, comme ton raccourci du Bureau.
       jeu lancé, fin, session début/fin.) Pendant cette minute, un nouveau « ▶ Jouer » peut être refusé
       (« Minecraft est en cours ») : c'est voulu, Firehouse est encore prévenu de la fin.
 - [ ] 5. Prism ouvert SEUL (sans jeu) : la carte dit « Prism Launcher est déjà ouvert : ferme-le, puis relance. »
-- [ ] 6. Minecraft lancé par ton raccourci du Bureau : la carte propose « ▶ Reprendre la partie » ; un clic → « ▶ En
+- [x] 6. Minecraft lancé par ton raccourci du Bureau : la carte propose « ▶ Reprendre la partie » ; un clic → « ▶ En
       cours » ; quitte → « ▶ Jouer ».
 - [ ] 7. (au canapé, plus tard) la fenêtre dit « Appuie sur… » et prévient « clavier et souris » ; retour à Taodbox.
 
