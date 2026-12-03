@@ -1115,6 +1115,14 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   (quota). Revues contrat, lancement, interface : 2 bloquants (OneDrive lu = téléchargé ; media_id négatif envoyé) +
   importants corrigés ; contre-relecture : 0 bloquant, 2 importants corrigés (quota affiché « inconnu », quota non
   comparé dans l'accord). JAMAIS ESSAYÉ EN VRAI (vrai relais, vrai OneDrive).
+- **✅ Seb (03/12), après l'étape 1 de la 0.242.0** : « l'ancienne installation LaunchBox va disparaître ; on s'en
+  fiche un peu des anciens mods : une fois le dev terminé, on partira d'une installation PROPRE (sans Vortex, sans mods
+  non installés par Frogtend) ». Donc : M2b (reconnaissance) LAISSÉ tel quel, essais arrêtés (étape 1 validée), plus
+  rien ajouté ; il disparaîtra au grand ménage avec le reste de Vortex/LaunchBox. Plus AUCUN effort de migration
+  depuis Vortex (placement rejoué, M2d « disparition du bloc Vortex » abandonnés). Suite choisie par Seb : PRÉPARER LA
+  POSE générique en attendant 1.62 (télécharger une archive préparée par Firehouse : obtenir/archive 1.54 avec reprise
+  et sha256 ; lecteur .rar intégré ; pose dans plusieurs racines du jeu et dans Documents\My Games ; activation
+  ini_liste/liste_texte), rien montré tant que 1.62 n'est pas servi.
 - **M3 (savoir de Firehouse, besoin 61 B)** : compatibilité par version du jeu affichée (« compatibilité inconnue » jamais « compatible »).
 
 

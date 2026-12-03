@@ -7,7 +7,8 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🔎 Reconnaître ses anciens mods (0.242.0, lot M2b) — ⚠ premières vraies questions au relais Nexus de Firehouse
-- [ ] 1. Réglages ▸ Emplacements : choisir le dossier des anciens téléchargements de mods (chez toi :
+(Seb 03/12 : essais ARRÊTÉS après l'étape 1, on repartira d'une installation propre.)
+- [x] 1. (validé par Seb le 03/12) Réglages ▸ Emplacements : choisir le dossier des anciens téléchargements de mods (chez toi :
       D:\LaunchBox\Modding\VortexDownload) ; « lu seulement ».
 - [ ] 2. Page Mods de Cyberpunk ▸ « 🔎 Reconnaître mes anciens mods » : la fenêtre d'accord annonce les archives
       (≈ 287), les Go (≈ 6,1), le nombre de questions et le quota ; d'abord « Annuler » (rien ne se passe).
