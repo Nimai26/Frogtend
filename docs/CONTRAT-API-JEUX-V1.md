@@ -969,7 +969,7 @@ chez Firehouse) : HEAD 200, `etag: "2e52be4ed431fad787e64ecbf75db346b4224577d2b8
 `content-disposition: attachment; filename*=UTF-8''CET%201.38.1%20-%20Game%20version%202.5%20107%201.38.1%202026-10-26T01-28Z%20ozVyzbb0n.zip`,
 `cache-control: private, no-cache` ; `Range: bytes=1000-1999` + `If-Range "<sha>"` → 206, `content-range bytes
 1000-1999/34868963`. (2) Les rappels d'`obtenir` pendant `en_cours` NE comptent PAS dans `obtenir_par_heure` (seul un
-vrai (re)lancement compte) ; `Retry-After` 10 s. (3) **Amendement accepté (Firehouse 4.39.2, à servir)** : un
+vrai (re)lancement compte) ; `Retry-After` 10 s. (3) **Amendement accepté, SERVI le 03/12 à 21:18 (Firehouse 4.39.2 ; Retry-After = secondes restantes sur les 5 min)** : un
 téléchargement en échec chez Firehouse répond 504 `nexus_indisponible` (motif dans `detail`, `Retry-After: 300`) au lieu
 d'un faux `en_cours` qui se relançait toutes les 10 s ; rappelé au plus une fois / 5 min (reprise du `.part` chez
 Firehouse) ; un flux muet s'arrête après 60 s sans octet ; en 200, toujours `pret|en_cours`. Frogtend abandonne après
