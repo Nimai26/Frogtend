@@ -962,6 +962,17 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   "a_ecrire"}` (file de nuit coupée tant que Seb n'a pas dit oui ; fiches des recommandés écrites à la constitution).
   (3) Savoir constitué par l'IA = `a_confirmer`, forme de `valide` ; Cyberpunk en `a_confirmer` depuis le 03/12, qualité
   encore faible, revu avant les exemples réels du lot 3 (Cyberpunk avec FOMOD, XCOM 2).
+- **Lot 3 (plan, route 4) : codé chez Firehouse, à servir en 4.41.0 ; 7 points proposés le 04/12, réponses de
+  Frogtend envoyées (en attente de l'amendement)** : nouvel état `a_choisir` `{fomod: {etapes: [{titre_fr, selection:
+  une|au_plus_une|au_moins_une|plusieurs, choix: [{id, libelle_fr, description_fr, conseille}]}], complet, traduction}}`
+  sans actions (étapes dépendantes au rappel suivant ; `?choix=` vide = aucune option) — Frogtend a demandé : choix
+  CUMULÉS au rappel, id uniques et stables, `revision_plan` porté par `a_choisir`, 400 `choix_invalide` pour un choix
+  impossible ; champs ajoutés `etat_savoir`, `motif`, et sur refuse `non_couverts(_total)`, `ecraserait`, `conflits`,
+  `invalides`, `pieges(_total)` ; `activer` = une action par valeur + `activation.extensions` (accepté) ; niveaux
+  fichier|dossier|dossier_parent de la reconnaissance (exemple XCOM 2 corrigé en `niveau: dossier`) ; `revision_plan`
+  = 8 hexa, inclut la version du calcul ; prérequis adulte/absent ou compatibilité false/haute → refuse ; externes
+  hors des actions ; préfixes « / » dans `ignorer` (demandés). Premier vrai plan relevé : CET 107/168615 → pret, 19/19
+  couverts, `regles [{depuis "bin/", vers_racine "jeu", vers "bin/"}]`, taille_decompressee 45148141, compatible/haute.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
