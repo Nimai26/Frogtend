@@ -1123,6 +1123,17 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   POSE générique en attendant 1.62 (télécharger une archive préparée par Firehouse : obtenir/archive 1.54 avec reprise
   et sha256 ; lecteur .rar intégré ; pose dans plusieurs racines du jeu et dans Documents\My Games ; activation
   ini_liste/liste_texte), rien montré tant que 1.62 n'est pas servi.
+- **M2c-prépa codée le 03/12 (commit, SANS version : rien de visible)** : `nexus_relais.rs` obtenir (rappels au
+  Retry-After, 504 rejoué au plus 1 fois / 5 min, abandon après 30 min sans progrès de `recus`, arrêt) + archive (url
+  relative seule, ETag de la 1re réponse gardé et renvoyé tel quel, X-Sha256 comparé d'emblée, sha256 final, `.part`
+  nommé par la clé, 409 → relire obtenir, archive effacée après pose réussie) ; `source.rs` `telecharger_avec` ;
+  `lecteur_rar.rs` (crate unrar 0.5.8, licence UnRAR : lecture libre ; dans l'enfant isolé ; chiffré, multi-volumes,
+  redirections RAR5 refusés via unrar_sys) — .rar PAS ouvert par la voie nxm/GitHub ; `mods.rs` pose à RACINES fermées
+  (`jeu`, `documents_my_games` par FOLDERID_Documents ; base et Documents jamais un lien ; chemin résolu noté, retrait
+  refusé s'il a bougé), règles `depuis/vers_racine/vers/ignorer`, fichier non couvert = refus, plafond en paramètre ;
+  `mods_activation.rs` (ini_liste, liste_texte, aucun ; octets conservés, copie avant, relu avant d'écrire, seule la
+  ligne de Frogtend retirée). Retrait tout ou rien, OneDrive jamais lu. Revues lancement + contrat : 0 bloquant,
+  importants corrigés. Formes 1.62 SUPPOSÉES (activation.format, ignorer, depuis "") à revoir sur les exemples réels.
 - **M3 (savoir de Firehouse, besoin 61 B)** : compatibilité par version du jeu affichée (« compatibilité inconnue » jamais « compatible »).
 
 

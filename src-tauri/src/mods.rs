@@ -266,6 +266,8 @@ fn dans_frogtend(chemin: &str) -> bool {
 pub enum FormatMod {
     Zip,
     SeptZ,
+    /// M2c-prépa : lu par UnRAR dans un Frogtend enfant (`lecteur_rar`).
+    Rar,
 }
 
 pub fn format_mod(archive: &Path) -> Option<FormatMod> {
@@ -275,12 +277,20 @@ pub fn format_mod(archive: &Path) -> Option<FormatMod> {
         Some(FormatMod::Zip)
     } else if t == [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C] {
         Some(FormatMod::SeptZ)
+    } else if crate::lecteur_rar::est_un_rar(archive) {
+        Some(FormatMod::Rar)
     } else {
         None
     }
 }
 
-/// Une entrée brute d'une archive (zip ou 7z), avant les règles de Frogtend.
+/// Ce qu'on dit d'un fichier qui n'est ni un zip, ni un 7z, ni un .rar.
+pub const FORMAT_INCONNU: &str = "Ce fichier n'est ni un .zip, ni un .7z, ni un .rar : Frogtend ne sait pas le poser. Choisis un autre fichier sur la page du mod s'il y en a un, ou installe-le à la main.";
+
+/// Un .rar par l'ancienne voie (GitHub, lien nxm) : pas encore (M2c-prépa).
+pub const RAR_PAS_PAR_CE_CHEMIN: &str = "Archive .rar : pas encore prise en charge par ce chemin.";
+
+/// Une entrée brute d'une archive (zip, 7z ou rar), avant les règles de Frogtend.
 struct Brute {
     nom: String,
     taille: u64,
@@ -303,9 +313,9 @@ fn brutes(archive: &Path) -> Resultat<Vec<Brute>> {
                 })
                 .collect()
         }
-        Some(FormatMod::SeptZ) => {
-            // Lu par un Frogtend enfant (`sept_z` : un 7z piégé ne peut pas fermer Frogtend).
-            let l = crate::sept_z::lister(archive)?;
+        Some(f @ (FormatMod::SeptZ | FormatMod::Rar)) => {
+            // Lu par un Frogtend enfant (`sept_z`, `lecteur_rar` : une archive piégée ne peut pas fermer Frogtend).
+            let l = if f == FormatMod::Rar { crate::lecteur_rar::lister(archive)? } else { crate::sept_z::lister(archive)? };
             if l.len() > ENTREES_MAX {
                 return Err(trop());
             }
@@ -326,7 +336,7 @@ fn brutes(archive: &Path) -> Resultat<Vec<Brute>> {
             }
             Ok(r)
         }
-        None => Err(Erreur::Refus("Ce fichier n'est ni un .zip ni un .7z (un .rar, peut-être) : Frogtend ne sait pas encore le poser. Choisis un autre fichier sur la page du mod s'il y en a un, ou installe-le à la main.".into())),
+        None => Err(Erreur::Refus(FORMAT_INCONNU.into())),
     }
 }
 
@@ -367,6 +377,20 @@ pub fn lister_plafonne(archive: &Path, plafond: u64) -> Resultat<Vec<Entree>> {
     if l.is_empty() {
         return Err(Erreur::Refus("L'archive du mod est vide.".into()));
     }
+    // M2c : un fichier qui porte le nom d'un DOSSIER d'un autre fichier (« a » et « a/b ») : refusé (un lien glissé
+    // sous ce nom ferait écrire ailleurs).
+    for e in &l {
+        let mut prefixe = String::new();
+        for partie in e.chemin.split('/').collect::<Vec<_>>().iter().rev().skip(1).rev() {
+            if !prefixe.is_empty() {
+                prefixe.push('/');
+            }
+            prefixe.push_str(&partie.to_lowercase());
+            if vus.contains(&prefixe) {
+                return Err(Erreur::Refus(format!("L'archive du mod contient un chemin dangereux ({}) : rien n'est installé.", e.chemin)));
+            }
+        }
+    }
     Ok(l)
 }
 
@@ -376,10 +400,25 @@ pub fn racine_unique(entrees: &[Entree]) -> Option<String> {
     entrees.iter().all(|e| e.chemin.starts_with(&format!("{premiere}/"))).then_some(premiere)
 }
 
+/// M2c-prépa : la racine « dossier du jeu » (la seule avant M2c ; celle des anciens manifestes).
+pub const RACINE_JEU: &str = "jeu";
+/// M2c-prépa (accord de Seb, 03/12) : `Documents\My Games\`, résolu par Frogtend (dossier connu de Windows, OneDrive
+/// compris) ; la seule écriture permise hors du dossier du jeu.
+pub const RACINE_MY_GAMES: &str = "documents_my_games";
+
+/// Une racine de la base FERMÉE ?
+pub fn racine_connue(r: &str) -> bool {
+    r == RACINE_JEU || r == RACINE_MY_GAMES
+}
+
+fn racine_jeu() -> String {
+    RACINE_JEU.into()
+}
+
 /// Une ligne du manifeste : un fichier posé par le mod.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pose {
-    /// Relatif au dossier du jeu, séparateur `/`.
+    /// Relatif à sa racine (le dossier du jeu, ou `Documents\My Games`), séparateur `/`.
     pub chemin: String,
     /// `ajoute` (n'existait pas) ou `remplace` (l'original est dans `remplaces\`).
     pub sorte: String,
@@ -388,10 +427,20 @@ pub struct Pose {
     /// remis, au lieu de le croire modifié par la personne).
     #[serde(default)]
     pub sha256_origine: Option<String>,
+    /// M2c-prépa : `jeu` ou `documents_my_games` (un ancien manifeste, sans ce champ : `jeu`).
+    #[serde(default = "racine_jeu")]
+    pub racine: String,
+}
+
+/// Un dossier créé par un mod hors du dossier du jeu (retiré s'il redevient vide).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DossierPose {
+    pub racine: String,
+    pub chemin: String,
 }
 
 /// Le manifeste d'un mod installé (`<jeu>\Frogtend\mods\<clé>.json`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Manifeste {
     pub cle: String,
     pub mod_nom: String,
@@ -403,12 +452,29 @@ pub struct Manifeste {
     /// `en_cours` pendant la pose (une pose interrompue se défait), puis `installe`.
     pub etat: String,
     pub fichiers: Vec<Pose>,
-    /// Les dossiers créés par le mod (retirés à la désinstallation s'ils sont vides).
+    /// Les dossiers créés par le mod dans le dossier du jeu (retirés à la désinstallation s'ils sont vides).
     pub dossiers: Vec<String>,
     /// Un jeu Steam (lot B3) : la version du jeu (`buildid` de son appmanifest) quand le mod a été posé. Une autre
     /// version ensuite = Steam a mis le jeu à jour, et le mod a pu être défait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steam_buildid: Option<String>,
+    /// M2c-prépa : les dossiers créés hors du dossier du jeu (`Documents\My Games`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dossiers_hors_jeu: Vec<DossierPose>,
+    /// M2c-prépa : la ligne d'activation écrite par Frogtend (la seule qu'il retirera).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation: Option<crate::mods_activation::ActivationPosee>,
+    /// M2c-prépa (contrat 1.62) : les révisions du savoir et du plan, et la version du jeu, notées à la pose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_savoir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_jeu: Option<String>,
+    /// M2c-prépa : le chemin absolu RÉSOLU de chaque racine à la pose (`documents_my_games` : il ne doit pas avoir
+    /// changé au retrait — une redirection OneDrive modifiée).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bases: std::collections::BTreeMap<String, String>,
 }
 
 /// Le dossier de Frogtend pour les mods d'un jeu (dans le jeu : « pas de pieuvre »). Un jeu de BOUTIQUE garde le sien
@@ -417,16 +483,28 @@ pub fn dossier_mods(jeu: &Path) -> PathBuf {
     jeu.join("Frogtend").join("mods")
 }
 
+/// Un chemin relatif sûr, tel quel (jamais normalisé en silence) : sans `..`, lecteur, nom réservé ; jamais dans le
+/// dossier de Frogtend du jeu pour la racine `jeu`.
+fn chemin_relatif_sur(racine: &str, c: &str) -> bool {
+    crate::decompression::chemin_sur(c).as_deref() == Some(c) && !c.split('/').any(nom_reserve) && !(racine == RACINE_JEU && dans_frogtend(c))
+}
+
 /// Un manifeste qu'on peut croire : sa clé (16 hexadécimaux) est celle de son nom de fichier, chaque chemin et chaque
-/// dossier est un chemin relatif sûr (hors du dossier de Frogtend), chaque sorte est connue. Sinon il n'existe pas pour
-/// Frogtend (un faux manifeste ne fera jamais effacer quoi que ce soit).
+/// dossier est un chemin relatif sûr (hors du dossier de Frogtend), chaque sorte et chaque racine est connue. Sinon il
+/// n'existe pas pour Frogtend (un faux manifeste ne fera jamais effacer quoi que ce soit).
 fn manifeste_sain(m: &Manifeste, nom_fichier: &str) -> bool {
-    let sur = |c: &str| crate::decompression::chemin_sur(c).as_deref() == Some(c) && !dans_frogtend(c) && !c.split('/').any(nom_reserve);
+    // Un FICHIER de `documents_my_games` est toujours sous le sous-dossier du jeu (au moins deux composants), jamais à
+    // la racine même de « My Games » (comme `verifier_racines`). Un DOSSIER créé peut être ce sous-dossier lui-même.
+    let fichier_sur = |racine: &str, c: &str| racine_connue(racine) && chemin_relatif_sur(racine, c) && (racine != RACINE_MY_GAMES || c.split('/').count() >= 2);
+    let activation_saine = m.activation.as_ref().is_none_or(|a| fichier_sur(&a.racine, &a.chemin) && (a.format == "ini_liste" || a.format == "liste_texte"));
     m.cle.len() == 16
         && m.cle.chars().all(|c| c.is_ascii_hexdigit())
         && nom_fichier == format!("{}.json", m.cle)
-        && m.fichiers.iter().all(|p| sur(&p.chemin) && (p.sorte == "ajoute" || p.sorte == "remplace"))
-        && m.dossiers.iter().all(|d| sur(d))
+        && m.bases.keys().all(|r| racine_connue(r))
+        && m.fichiers.iter().all(|p| fichier_sur(&p.racine, &p.chemin) && (p.sorte == "ajoute" || p.sorte == "remplace"))
+        && m.dossiers.iter().all(|d| chemin_relatif_sur(RACINE_JEU, d))
+        && m.dossiers_hors_jeu.iter().all(|d| racine_connue(&d.racine) && d.racine != RACINE_JEU && chemin_relatif_sur(&d.racine, &d.chemin))
+        && activation_saine
 }
 
 /// Les mods installés dans ce jeu (manifestes lus, plafonnés, vérifiés ; un manifeste illisible ou douteux est ignoré).
@@ -504,6 +582,40 @@ pub struct Bilan {
     pub identiques: usize,
 }
 
+/// Où sont gardés les originaux remplacés d'une racine (`remplaces` pour le jeu, comme avant M2c).
+fn dossier_remplaces(travail: &Path, racine: &str) -> PathBuf {
+    if racine == RACINE_JEU {
+        travail.join("remplaces")
+    } else {
+        travail.join(format!("remplaces-{racine}"))
+    }
+}
+
+/// Où sont copiés les fichiers modifiés par la personne d'une racine (`gardes` pour le jeu, comme avant M2c).
+fn dossier_gardes(travail: &Path, racine: &str) -> PathBuf {
+    if racine == RACINE_JEU {
+        travail.join("gardes")
+    } else {
+        travail.join(format!("gardes-{racine}"))
+    }
+}
+
+/// La copie du fichier d'activation, prise AVANT de le modifier.
+fn copie_activation(travail: &Path) -> PathBuf {
+    travail.join("activation").join("avant")
+}
+
+/// Un dossier de mod qui garde quelque chose de précieux (originaux, fichiers de la personne, copie d'activation) :
+/// jamais effacé.
+fn a_garder(travail: &Path) -> bool {
+    std::fs::read_dir(travail).is_ok_and(|l| {
+        l.flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.starts_with("remplaces") || n.starts_with("gardes") || n == "activation"
+        })
+    })
+}
+
 /// Les restes d'une pose arrêtée net (Frogtend fermé pendant l'extraction : le nettoyage n'a pas pu passer) : dans
 /// chaque dossier de mod SANS manifeste, seulement `brut` et `contenu` (des copies de l'archive, refaites à la pose).
 /// Jamais `remplaces` ni `gardes`.
@@ -524,8 +636,8 @@ fn ranger_les_restes(garde: &Path) {
 /// D'où viennent les fichiers d'un mod pendant la pose.
 enum SourceMod {
     Zip(Box<zip::ZipArchive<std::fs::File>>, std::collections::HashMap<String, usize>),
-    /// Le dossier où le 7z a été décompressé par l'enfant.
-    SeptZ(PathBuf),
+    /// Le dossier où le 7z ou le .rar a été décompressé par l'enfant.
+    Dossier(PathBuf),
 }
 
 impl SourceMod {
@@ -538,11 +650,11 @@ impl SourceMod {
                 let mut sortie = std::fs::File::create(vers)?;
                 Ok(std::io::copy(&mut (&mut entree).take(e.taille + 1), &mut sortie)?)
             }
-            SourceMod::SeptZ(brut) => {
+            SourceMod::Dossier(brut) => {
                 // Vérifier le résultat, pas le retour : un vrai fichier (jamais un lien), de la taille annoncée.
                 let de = brut.join(&e.chemin);
                 let m = std::fs::symlink_metadata(&de).map_err(|_| Erreur::Disque(format!("Fichier absent après la décompression : {}.", e.chemin)))?;
-                if !m.is_file() || crate::garde::lien_entre(brut, &de) {
+                if !m.is_file() || crate::garde::lien_entre(brut, &de) || crate::mods_vortex::liens(&de).is_some_and(|n| n >= 2) {
                     return Err(Erreur::Refus(format!("L'archive du mod contient un chemin dangereux ({}) : rien n'est installé.", e.chemin)));
                 }
                 std::fs::rename(&de, vers)?;
@@ -550,6 +662,102 @@ impl SourceMod {
             }
         }
     }
+}
+
+/// Les racines où un mod peut écrire : le dossier du jeu, et `Documents\My Games` quand Frogtend l'a trouvé.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Racines {
+    pub jeu: PathBuf,
+    pub documents_my_games: Option<PathBuf>,
+}
+
+impl Racines {
+    /// Le dossier du jeu seulement (les poses d'avant M2c).
+    pub fn seulement_jeu(jeu: &Path) -> Self {
+        Racines { jeu: jeu.to_path_buf(), documents_my_games: None }
+    }
+
+    /// Le dossier du jeu, et `Documents\My Games` résolu par Windows (jamais dans un test).
+    pub fn du_systeme(jeu: &Path) -> Self {
+        Racines { jeu: jeu.to_path_buf(), documents_my_games: dossier_documents().map(|d| d.join("My Games")) }
+    }
+
+    /// Le dossier d'une racine ; une racine inconnue, ou introuvable sur ce PC : refusée.
+    pub fn base(&self, racine: &str) -> Resultat<&Path> {
+        match racine {
+            RACINE_JEU => Ok(&self.jeu),
+            RACINE_MY_GAMES => self
+                .documents_my_games
+                .as_deref()
+                .ok_or_else(|| Erreur::Refus("Le dossier « Documents » de Windows est introuvable : Frogtend n'y touche pas.".into())),
+            _ => Err(Erreur::Refus("Ce mod vise un dossier que Frogtend ne connaît pas : rien n'est fait.".into())),
+        }
+    }
+
+    /// `base`, contrôlée : hors du dossier du jeu, ni la racine (`My Games`) ni son parent (`Documents`) ne sont un lien
+    /// ou une jonction (`garde::lien_entre` ne regarde que ce qui est strictement EN DESSOUS). Le dossier du jeu garde
+    /// la règle d'avant M2c (seulement en dessous), pour ne rien changer aux poses existantes.
+    pub fn base_sure(&self, racine: &str) -> Resultat<&Path> {
+        let b = self.base(racine)?;
+        if racine != RACINE_JEU && (crate::garde::est_un_lien(b) || b.parent().is_some_and(crate::garde::est_un_lien)) {
+            return Err(Erreur::Refus("Le dossier « Documents\\My Games » passe par un lien ou une jonction : Frogtend n'y touche pas.".into()));
+        }
+        Ok(b)
+    }
+}
+
+/// Le même dossier ? (casse et forme du chemin ignorées, comme Windows.)
+fn meme_dossier(a: &Path, b: &Path) -> bool {
+    match (crate::garde::cle(a), crate::garde::cle(b)) {
+        (Some(x), Some(y)) => x.trim_end_matches('\\') == y.trim_end_matches('\\'),
+        _ => false,
+    }
+}
+
+/// Le dossier « Documents » de la personne, demandé à Windows (`SHGetKnownFolderPath(FOLDERID_Documents)` : suit une
+/// redirection vers OneDrive) ; jamais un chemin écrit en dur. Jamais dans un test (les vrais Documents ne sont pas
+/// touchés) : `None`.
+pub fn dossier_documents() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+        // SAFETY: appel Win32 documenté ; la chaîne rendue est copiée puis libérée par CoTaskMemFree, une seule fois.
+        unsafe {
+            let p = SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?;
+            let s = p.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            s.map(PathBuf::from).filter(|d| d.is_dir())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Un fichier de l'archive et où il va : sa racine et son chemin relatif à elle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cible {
+    pub entree: Entree,
+    pub racine: String,
+    pub chemin: String,
+}
+
+/// L'activation demandée pour une pose, déjà RÉSOLUE (racine de base et chemin relatif à elle).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivationCible {
+    pub racine: String,
+    pub chemin: String,
+    pub format: crate::mods_activation::Format,
+    pub valeur: String,
+}
+
+/// Le dossier existant le plus proche (pour mesurer la place d'un disque).
+fn dossier_existant(p: &Path) -> Option<PathBuf> {
+    p.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf)
 }
 
 /// Installe l'archive (déjà téléchargée et vérifiée) dans le jeu, dans `sous` (relatif au jeu), sans son dossier
@@ -586,22 +794,77 @@ pub fn installer_dans(
     if installes_dans(garde).iter().any(|m| m.cle == cle) {
         return Err(Erreur::Refus("Ce mod est déjà installé.".into()));
     }
+    // M2c-prépa : le .rar n'est lu QUE par la pose par règles (`installer_regles`) tant qu'il n'est pas essayé en vrai.
+    if format_mod(archive) == Some(FormatMod::Rar) {
+        return Err(Erreur::Refus(RAR_PAS_PAR_CE_CHEMIN.into()));
+    }
     let entrees = lister(archive)?;
     let racine = if sans_racine { racine_unique(&entrees) } else { None };
     // Le dossier visé est vérifié (pas de lien) ; il est créé avec les autres, et noté s'il est nouveau.
     let (_cible, sous) = dossier_cible(jeu, sous)?;
-    let sous = sous.as_str();
-    // Où va chaque fichier dans le jeu (avant toute décompression : un refus ne coûte rien).
     let rel_de = |e: &Entree| match &racine {
         Some(r) => e.chemin.strip_prefix(&format!("{r}/")).unwrap_or(&e.chemin).to_string(),
         None => e.chemin.clone(),
     };
     let dans_le_jeu = |rel: &str| if sous.is_empty() { rel.to_string() } else { format!("{sous}/{rel}") };
+    let cibles: Vec<Cible> = entrees.iter().map(|e| Cible { entree: e.clone(), racine: RACINE_JEU.into(), chemin: dans_le_jeu(&rel_de(e)) }).collect();
+    let m = Manifeste {
+        cle,
+        mod_nom: mod_nom.into(),
+        fichier: f.nom.clone(),
+        depot: f.depot.clone(),
+        tag: f.tag.clone(),
+        sha256_archive: sha256_archive.into(),
+        pose_le: quand.into(),
+        etat: "en_cours".into(),
+        steam_buildid,
+        ..Default::default()
+    };
+    poser(&Racines::seulement_jeu(jeu), garde, archive, cibles, m, None, progres)
+}
+
+/// Le cœur d'une pose (anciennes poses et poses par règles) : refus par-dessus un autre mod ou un fichier de Vortex,
+/// contrôle de place, décompression à côté, originaux copiés à l'abri, manifeste « en cours » écrit AVANT de toucher au
+/// jeu, puis les fichiers, puis l'activation ; un échec DÉFAIT ce qui a été fait.
+fn poser(
+    racines: &Racines,
+    garde: &Path,
+    archive: &Path,
+    cibles: Vec<Cible>,
+    mut m: Manifeste,
+    activation: Option<&ActivationCible>,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<Bilan> {
+    let cle = m.cle.clone();
+    let jeu = racines.jeu.as_path();
+    // Chaque racine visée doit être connue et exister (jamais un « My Games » inventé).
+    let mut bases: std::collections::BTreeMap<String, PathBuf> = std::collections::BTreeMap::new();
+    for r in cibles.iter().map(|c| c.racine.as_str()).chain(activation.map(|a| a.racine.as_str())) {
+        if !bases.contains_key(r) {
+            let b = racines.base_sure(r)?;
+            if !b.is_dir() {
+                return Err(Erreur::Refus("Un dossier visé par ce mod n'existe pas sur ce PC : rien n'est installé.".into()));
+            }
+            bases.insert(r.to_string(), b.to_path_buf());
+        }
+    }
+    // Hors du jeu, le chemin RÉSOLU est noté (comparé au retrait).
+    m.bases = bases.iter().filter(|(r, _)| r.as_str() != RACINE_JEU).map(|(r, b)| (r.clone(), b.to_string_lossy().to_string())).collect();
+    let base = |r: &str| bases.get(r).cloned().unwrap_or_else(|| jeu.to_path_buf());
+    // Le dossier du fichier d'activation doit exister AVANT toute décompression (un refus qui ne coûte rien).
+    if let Some(a) = activation {
+        if !base(&a.racine).join(&a.chemin).parent().is_some_and(Path::is_dir) {
+            return Err(Erreur::Refus("Le dossier du fichier d'activation des mods n'existe pas encore (lance le jeu une fois) : le mod n'est pas posé.".into()));
+        }
+    }
     // Un fichier qui appartient déjà à un autre mod : refusé (désinstaller l'autre d'abord).
-    let autres: Vec<(String, String)> = installes_dans(garde).into_iter().flat_map(|m| m.fichiers.into_iter().map(move |p| (p.chemin.to_lowercase(), m.mod_nom.clone()))).collect();
-    for e in &entrees {
-        let c = dans_le_jeu(&rel_de(e)).to_lowercase();
-        if let Some((_, autre)) = autres.iter().find(|(x, _)| *x == c) {
+    let autres: Vec<(String, String, String)> = installes_dans(garde)
+        .into_iter()
+        .flat_map(|m| m.fichiers.into_iter().map(move |p| (p.racine.clone(), p.chemin.to_lowercase(), m.mod_nom.clone())))
+        .collect();
+    for c in &cibles {
+        let x = c.chemin.to_lowercase();
+        if let Some((_, _, autre)) = autres.iter().find(|(r, ch, _)| *r == c.racine && *ch == x) {
             return Err(Erreur::Refus(format!("Ce mod remplacerait un fichier du mod « {autre} » : désinstalle-le d'abord.")));
         }
     }
@@ -611,32 +874,47 @@ pub fn installer_dans(
     // 0.227.1 : ni par-dessus un mod de Vortex REMIS par Frogtend (sans le dépôt de Vortex, il n'a plus qu'un lien et
     // n'est plus listé par aucun manifeste).
     let remis = crate::mods_vortex::rels_remis(jeu);
-    for e in &entrees {
-        let rel = dans_le_jeu(&rel_de(e));
-        if de_vortex.contains(&rel.to_lowercase()) {
-            return Err(Erreur::Refus("Ce mod remplacerait un fichier posé par Vortex : retire d'abord les mods de Vortex de ce jeu.".into()));
+    for c in &cibles {
+        if c.racine == RACINE_JEU {
+            if de_vortex.contains(&c.chemin.to_lowercase()) {
+                return Err(Erreur::Refus("Ce mod remplacerait un fichier posé par Vortex : retire d'abord les mods de Vortex de ce jeu.".into()));
+            }
+            if remis.contains(&c.chemin.to_lowercase()) {
+                return Err(Erreur::Refus("Ce mod remplacerait un mod de Vortex remis par Frogtend : retire-le d'abord (🧹).".into()));
+            }
         }
-        if remis.contains(&rel.to_lowercase()) {
-            return Err(Erreur::Refus("Ce mod remplacerait un mod de Vortex remis par Frogtend : retire-le d'abord (🧹).".into()));
-        }
-        if crate::mods_vortex::liens(&jeu.join(&rel)).is_some_and(|n| n >= 2) {
+        if crate::mods_vortex::liens(&base(&c.racine).join(&c.chemin)).is_some_and(|n| n >= 2) {
             return Err(Erreur::Refus("Ce mod remplacerait un fichier partagé avec un autre dossier (souvent un mod de Vortex) : Frogtend n'y touche pas.".into()));
         }
     }
-    // La place : le mod décompressé dans `garde`, puis posé dans le jeu, plus les originaux copiés dans `garde` (deux
-    // disques quand le jeu est chez sa boutique : chacun vérifié).
-    let mod_ = entrees.iter().map(|e| e.taille).sum::<u64>();
-    let originaux: u64 = entrees.iter().filter_map(|e| std::fs::metadata(jeu.join(dans_le_jeu(&rel_de(e)))).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
+    // Deux fichiers vers le même endroit, ou l'activation sur un fichier du mod : refusé.
+    let mut vus = std::collections::HashSet::new();
+    for c in &cibles {
+        if !vus.insert((c.racine.clone(), c.chemin.to_lowercase())) {
+            return Err(Erreur::Refus(format!("Deux fichiers de ce mod iraient au même endroit ({}) : rien n'est installé.", c.chemin)));
+        }
+    }
+    if let Some(a) = activation {
+        if vus.contains(&(a.racine.clone(), a.chemin.to_lowercase())) {
+            return Err(Erreur::Refus("Le fichier d'activation serait remplacé par le mod : rien n'est installé.".into()));
+        }
+    }
+    // La place, disque par disque : le mod décompressé et les originaux copiés dans `garde`, le mod posé dans chaque
+    // racine.
+    let mod_ = cibles.iter().map(|c| c.entree.taille).sum::<u64>();
+    let originaux: u64 = cibles.iter().filter_map(|c| std::fs::metadata(base(&c.racine).join(&c.chemin)).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
     std::fs::create_dir_all(garde)?;
-    let (libre_jeu, libre_garde) = (crate::jeux_pc::place_libre(jeu), crate::jeux_pc::place_libre(garde));
-    let meme_disque = jeu.components().next() == garde.components().next();
-    let manque = if meme_disque {
-        libre_jeu.is_some_and(|l| mod_.saturating_mul(2).saturating_add(originaux) > l)
-    } else {
-        libre_jeu.is_some_and(|l| mod_ > l) || libre_garde.is_some_and(|l| mod_.saturating_add(originaux) > l)
-    };
-    if manque {
-        return Err(Erreur::Disque("Pas assez de place sur le disque pour ce mod.".into()));
+    let disque = |p: &Path| p.components().next().map(|c| c.as_os_str().to_ascii_lowercase());
+    let mut besoins: std::collections::HashMap<Option<std::ffi::OsString>, (u64, PathBuf)> = std::collections::HashMap::new();
+    besoins.entry(disque(garde)).or_insert((0, garde.to_path_buf())).0 += mod_.saturating_add(originaux);
+    for c in &cibles {
+        let b = base(&c.racine);
+        besoins.entry(disque(&b)).or_insert((0, b.clone())).0 += c.entree.taille;
+    }
+    for (besoin, ou) in besoins.values() {
+        if dossier_existant(ou).and_then(|d| crate::jeux_pc::place_libre(&d)).is_some_and(|l| *besoin > l) {
+            return Err(Erreur::Disque("Pas assez de place sur le disque pour ce mod.".into()));
+        }
     }
     ranger_les_restes(garde);
     let travail = garde.join(&cle);
@@ -645,7 +923,7 @@ pub fn installer_dans(
         // Un dossier de ce mod sans manifeste : une pose interrompue, ou un mod RETIRÉ dont la désinstallation a gardé
         // des originaux (`remplaces`) ou des fichiers modifiés par la personne (`gardes`). Ceux-là ne s'effacent
         // jamais : le dossier est mis de côté sous un autre nom ; sinon, ce ne sont que des restes.
-        if travail.join("remplaces").exists() || travail.join("gardes").exists() {
+        if a_garder(&travail) {
             let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             std::fs::rename(&travail, garde.join(format!("{cle}-ancien-{n}")))?;
         } else {
@@ -656,19 +934,24 @@ pub fn installer_dans(
     let mut nettoyage = Nettoyage { dossier: travail.clone(), actif: true };
     // 1. Décompresser à côté, plafonné à la taille annoncée de chaque fichier.
     let mut source = match format_mod(archive) {
-        Some(FormatMod::SeptZ) => {
-            // Un 7z : décompressé en UNE passe (un bloc compact se relirait depuis le début pour chaque fichier) par un
-            // Frogtend enfant, dans `brut` ; chaque fichier y est ensuite vérifié avant d'être rangé.
+        Some(f @ (FormatMod::SeptZ | FormatMod::Rar)) => {
+            // Un 7z ou un .rar : décompressé en UNE passe (un bloc compact se relirait depuis le début pour chaque
+            // fichier) par un Frogtend enfant, dans `brut` ; chaque fichier y est ensuite vérifié avant d'être rangé.
             let brut = travail.join("brut");
-            let total = entrees.iter().map(|e| e.taille).sum::<u64>();
+            let total = mod_;
             let mut faits = 0u64;
-            crate::sept_z::extraire(archive, &brut, &mut |n| {
+            let mut suivre = |n: u64| {
                 faits += n;
                 progres("decompression", faits.min(total), total);
-            })?;
-            SourceMod::SeptZ(brut)
+            };
+            if f == FormatMod::Rar {
+                crate::lecteur_rar::extraire(archive, &brut, &mut suivre)?;
+            } else {
+                crate::sept_z::extraire(archive, &brut, &mut suivre)?;
+            }
+            SourceMod::Dossier(brut)
         }
-        _ => {
+        Some(FormatMod::Zip) => {
             let mut z = zip::ZipArchive::new(std::fs::File::open(archive)?).map_err(|e| Erreur::Disque(format!("Archive du mod illisible ({e}).")))?;
             // Chaque chemin sûr → son numéro dans l'archive (les noms bruts peuvent avoir « \ » ou « ./ »).
             let mut index = std::collections::HashMap::new();
@@ -681,62 +964,58 @@ pub fn installer_dans(
             }
             SourceMod::Zip(Box::new(z), index)
         }
+        None => return Err(Erreur::Refus(FORMAT_INCONNU.into())),
     };
-    let mut plan: Vec<(String, PathBuf)> = Vec::new();
-    let (mut faits_zip, total_zip) = (0u64, entrees.iter().map(|e| e.taille).sum::<u64>());
-    for e in &entrees {
-        let rel = rel_de(e);
-        let vers = contenu.join(&rel);
+    let mut plan: Vec<(&Cible, PathBuf)> = Vec::new();
+    let mut faits_zip = 0u64;
+    for c in &cibles {
+        let vers = contenu.join(&c.racine).join(&c.chemin);
         if let Some(p) = vers.parent() {
             std::fs::create_dir_all(p)?;
         }
-        if source.poser(e, &vers)? != e.taille {
+        if source.poser(&c.entree, &vers)? != c.entree.taille {
             let _ = std::fs::remove_dir_all(&travail);
             return Err(Erreur::Refus("L'archive du mod ne correspond pas à ce qu'elle annonce : rien n'est installé.".into()));
         }
-        plan.push((dans_le_jeu(&rel), vers));
-        // Un zip se décompresse fichier par fichier ici (un 7z l'a été d'un coup par l'enfant, plus haut).
+        plan.push((c, vers));
+        // Un zip se décompresse fichier par fichier ici (un 7z ou un .rar l'a été d'un coup par l'enfant, plus haut).
         if let SourceMod::Zip(..) = source {
-            faits_zip += e.taille;
-            progres("decompression", faits_zip, total_zip);
+            faits_zip += c.entree.taille;
+            progres("decompression", faits_zip, mod_);
         }
     }
-    // Ce que le 7z a laissé d'autre (dossiers vides) : retiré, rien n'en sort.
-    if let SourceMod::SeptZ(brut) = &source {
+    // Ce que l'enfant a laissé d'autre (dossiers vides, fichiers ignorés par les règles) : retiré, rien n'en sort.
+    if let SourceMod::Dossier(brut) = &source {
         std::fs::remove_dir_all(brut)?;
     }
     drop(source);
-    // 2. Comparer au jeu : ajouté, remplacé (l'original copié à l'abri, vérifié), ou identique.
-    let remplaces = travail.join("remplaces");
-    let mut m = Manifeste {
-        cle: cle.clone(),
-        mod_nom: mod_nom.into(),
-        fichier: f.nom.clone(),
-        depot: f.depot.clone(),
-        tag: f.tag.clone(),
-        sha256_archive: sha256_archive.into(),
-        pose_le: quand.into(),
-        etat: "en_cours".into(),
-        fichiers: Vec::new(),
-        dossiers: Vec::new(),
-        steam_buildid,
-    };
+    // 2. Comparer à chaque racine : ajouté, remplacé (l'original copié à l'abri, vérifié), ou identique.
+    m.etat = "en_cours".into();
+    m.fichiers = Vec::new();
+    m.dossiers = Vec::new();
+    m.dossiers_hors_jeu = Vec::new();
+    m.activation = None;
     let mut bilan = Bilan::default();
     let mut a_poser: Vec<(PathBuf, PathBuf, Pose)> = Vec::new();
-    for (chemin_jeu, source) in &plan {
-        let dest = jeu.join(chemin_jeu);
-        // Une jonction ou un lien SOUS le dossier visé mènerait ailleurs : jamais.
-        if crate::garde::lien_entre(jeu, &dest) {
+    for (c, source) in &plan {
+        let b = base(&c.racine);
+        let dest = b.join(&c.chemin);
+        // Une jonction ou un lien SOUS la racine visée mènerait ailleurs : jamais.
+        if crate::garde::lien_entre(&b, &dest) {
             return Err(Erreur::Refus("Un dossier du jeu passe par un lien : Frogtend n'y pose pas de mod.".into()));
         }
         let sha_nouveau = crate::sauvegarde::empreinte(source)?;
         let (sorte, origine) = if dest.is_file() {
+            // Un fichier « en ligne seulement » (OneDrive) : le lire le téléchargerait. Jamais.
+            if std::fs::metadata(&dest).is_ok_and(|x| crate::nuage_steam::en_ligne_seulement(&x)) {
+                return Err(Erreur::Refus("Un fichier que ce mod remplacerait est « en ligne seulement » (OneDrive) : rien n'est installé.".into()));
+            }
             let sha_origine = crate::sauvegarde::empreinte(&dest)?;
             if sha_origine == sha_nouveau {
                 bilan.identiques += 1;
                 continue;
             }
-            let copie = remplaces.join(chemin_jeu);
+            let copie = dossier_remplaces(&travail, &c.racine).join(&c.chemin);
             if let Some(p) = copie.parent() {
                 std::fs::create_dir_all(p)?;
             }
@@ -747,88 +1026,152 @@ pub fn installer_dans(
             bilan.remplaces += 1;
             ("remplace", Some(sha_origine))
         } else if dest.exists() {
-            return Err(Erreur::Refus(format!("Un dossier du jeu porte le nom d'un fichier du mod ({chemin_jeu}) : rien n'est installé.")));
+            return Err(Erreur::Refus(format!("Un dossier du jeu porte le nom d'un fichier du mod ({}) : rien n'est installé.", c.chemin)));
         } else {
             bilan.ajoutes += 1;
             ("ajoute", None)
         };
-        a_poser.push((source.clone(), dest, Pose { chemin: chemin_jeu.clone(), sorte: sorte.into(), sha256_pose: sha_nouveau, sha256_origine: origine }));
+        a_poser.push((source.clone(), dest, Pose { chemin: c.chemin.clone(), sorte: sorte.into(), sha256_pose: sha_nouveau, sha256_origine: origine, racine: c.racine.clone() }));
     }
     // 3. Les dossiers à créer (notés pour être retirés s'ils redeviennent vides), y compris le dossier visé lui-même.
     let mut a_creer: Vec<PathBuf> = Vec::new();
-    for (_, dest, _) in &a_poser {
+    for (_, dest, p) in &a_poser {
+        let b = base(&p.racine);
         let mut d = dest.parent().map(Path::to_path_buf);
         let mut nouveaux = Vec::new();
         while let Some(x) = d {
-            if x == jeu || x.exists() || !x.starts_with(jeu) {
+            if x == b || x.exists() || !x.starts_with(&b) {
                 break;
             }
             nouveaux.push(x.clone());
             d = x.parent().map(Path::to_path_buf);
         }
         for x in nouveaux.into_iter().rev() {
-            if let Ok(r) = x.strip_prefix(jeu) {
+            if let Ok(r) = x.strip_prefix(&b) {
                 let r = r.to_string_lossy().replace('\\', "/");
-                if !m.dossiers.contains(&r) {
-                    m.dossiers.push(r);
+                if p.racine == RACINE_JEU {
+                    if !m.dossiers.contains(&r) {
+                        m.dossiers.push(r);
+                        a_creer.push(x);
+                    }
+                } else if !m.dossiers_hors_jeu.iter().any(|d| d.racine == p.racine && d.chemin == r) {
+                    m.dossiers_hors_jeu.push(DossierPose { racine: p.racine.clone(), chemin: r });
                     a_creer.push(x);
                 }
             }
         }
     }
-    // 4. Le manifeste « en cours » AVANT de toucher au jeu (dossiers, fichiers) ; à partir de là, un échec DÉFAIT ce
-    // qui a été fait (les originaux sont remis depuis leur copie, qui n'est effacée que si tout est remis).
+    // L'activation préparée AVANT de toucher au jeu (le fichier copié à l'abri, la ligne calculée) : un refus ne coûte
+    // rien.
+    let activation_prete = match activation {
+        Some(a) => {
+            let b = base(&a.racine);
+            let fichier = b.join(&a.chemin);
+            if crate::garde::lien_entre(&b, &fichier) || crate::garde::est_un_lien(&fichier) {
+                return Err(Erreur::Refus("Le fichier d'activation passe par un lien : rien n'est installé.".into()));
+            }
+            crate::mods_activation::preparer(&fichier, &copie_activation(&travail), &a.racine, &a.chemin, &a.format, &a.valeur)?.map(|(p, o)| (fichier, p, o))
+        }
+        None => None,
+    };
+    // 4. Le manifeste « en cours » AVANT de toucher au jeu (dossiers, fichiers, activation) ; à partir de là, un échec
+    // DÉFAIT ce qui a été fait (les originaux sont remis depuis leur copie, qui n'est effacée que si tout est remis).
     m.fichiers = a_poser.iter().map(|(_, _, p)| p.clone()).collect();
+    m.activation = activation_prete.as_ref().map(|(_, p, _)| p.clone());
     ecrire_manifeste(garde, &m)?;
     nettoyage.actif = false;
-    let echec = |e: Erreur, n: usize, m: &Manifeste| -> Erreur {
-        if defaire(jeu, garde, m, n).is_ok() {
+    // `activation_ecrite` : la ligne n'est retirée par une défaite que si Frogtend l'a VRAIMENT écrite.
+    let echec = |e: Erreur, n: usize, m: &Manifeste, activation_ecrite: bool| -> Erreur {
+        if defaire(racines, garde, m, n, activation_ecrite).is_ok() {
             let _ = std::fs::remove_dir_all(&travail);
         }
         e
     };
     for x in &a_creer {
         if let Err(e) = std::fs::create_dir_all(x) {
-            return Err(echec(e.into(), 0, &m));
+            return Err(echec(e.into(), 0, &m, false));
         }
     }
     for (i, (source, dest, _)) in a_poser.iter().enumerate() {
         if let Err(e) = poser_fichier(source, dest) {
-            return Err(echec(e, i, &m));
+            return Err(echec(e, i, &m, false));
         }
         progres("pose", i as u64 + 1, a_poser.len() as u64);
     }
+    let mut activation_ecrite = false;
+    if let Some((fichier, p, octets)) = &activation_prete {
+        if p.ajoutee {
+            // Relu juste avant : changé depuis la préparation (le jeu, la personne) → refusé, la pose est défaite.
+            if let Err(e) = crate::mods_activation::ecrire_si_inchange(fichier, octets, p.sha256_avant.as_deref()) {
+                return Err(echec(e, a_poser.len(), &m, false));
+            }
+            activation_ecrite = true;
+        }
+    }
     m.etat = "installe".into();
     if let Err(e) = ecrire_manifeste(garde, &m) {
-        return Err(echec(e, a_poser.len(), &m));
+        return Err(echec(e, a_poser.len(), &m, activation_ecrite));
     }
     let _ = std::fs::remove_dir_all(&contenu);
     Ok(bilan)
 }
 
-/// Défait les `n` premières poses d'un manifeste (installation interrompue) et retire les dossiers qu'il avait créés
-/// (s'ils sont vides). Le manifeste n'est retiré que si tout a été remis.
-fn defaire(jeu: &Path, garde: &Path, m: &Manifeste, n: usize) -> Resultat<()> {
-    let remplaces = garde.join(&m.cle).join("remplaces");
-    for p in m.fichiers.iter().take(n) {
-        let dest = jeu.join(&p.chemin);
-        if p.sorte == "remplace" {
-            poser_fichier(&remplaces.join(&p.chemin), &dest)?;
-        } else {
-            let _ = std::fs::remove_file(&dest);
+/// Défait les `n` premières poses d'un manifeste (installation interrompue), l'activation si Frogtend l'a écrite
+/// (`activation_ecrite`), et retire les dossiers qu'il avait créés (s'ils sont vides). Une erreur sur l'activation
+/// n'empêche pas de remettre les fichiers : ils sont remis, PUIS l'erreur est rendue. Un fichier « en ligne seulement »
+/// n'est pas touché (son original reste à l'abri). Le manifeste n'est retiré que si TOUT a été remis.
+fn defaire(racines: &Racines, garde: &Path, m: &Manifeste, n: usize, activation_ecrite: bool) -> Resultat<()> {
+    let travail = garde.join(&m.cle);
+    let mut erreur: Option<Erreur> = None;
+    if let (Some(a), true) = (&m.activation, activation_ecrite) {
+        let r = racines.base_sure(&a.racine).and_then(|b| crate::mods_activation::defaire(&b.join(&a.chemin), &copie_activation(&travail), a));
+        match r {
+            Ok(true) => {}
+            Ok(false) => erreur = Some(Erreur::Disque("La ligne d'activation du mod n'a pas été retrouvée : rien n'y a été touché.".into())),
+            Err(e) => erreur = Some(e),
         }
     }
-    retirer_dossiers_vides(jeu, &m.dossiers);
+    for p in m.fichiers.iter().take(n) {
+        let dest = match racines.base_sure(&p.racine) {
+            Ok(b) => b.join(&p.chemin),
+            Err(e) => {
+                erreur.get_or_insert(e);
+                continue;
+            }
+        };
+        if std::fs::metadata(&dest).is_ok_and(|x| crate::nuage_steam::en_ligne_seulement(&x)) {
+            erreur.get_or_insert(Erreur::Refus("Un fichier du mod est « en ligne seulement » (OneDrive) : il est laissé, son original reste à l'abri.".into()));
+            continue;
+        }
+        let r = if p.sorte == "remplace" {
+            poser_fichier(&dossier_remplaces(&travail, &p.racine).join(&p.chemin), &dest)
+        } else {
+            let _ = std::fs::remove_file(&dest);
+            Ok(())
+        };
+        if let Err(e) = r {
+            erreur.get_or_insert(e);
+        }
+    }
+    retirer_dossiers_vides(racines, m);
+    if let Some(e) = erreur {
+        return Err(e);
+    }
     std::fs::remove_file(garde.join(format!("{}.json", m.cle)))?;
     Ok(())
 }
 
 /// Les dossiers créés par un mod, s'ils sont vides (les plus profonds d'abord).
-fn retirer_dossiers_vides(jeu: &Path, dossiers: &[String]) {
-    let mut d = dossiers.to_vec();
-    d.sort_by_key(|x| std::cmp::Reverse(x.matches('/').count()));
+fn retirer_dossiers_vides(racines: &Racines, m: &Manifeste) {
+    let mut d: Vec<PathBuf> = m.dossiers.iter().map(|x| racines.jeu.join(x)).collect();
+    for x in &m.dossiers_hors_jeu {
+        if let Ok(b) = racines.base_sure(&x.racine) {
+            d.push(b.join(&x.chemin));
+        }
+    }
+    d.sort_by_key(|x| std::cmp::Reverse(x.components().count()));
     for x in d {
-        let _ = std::fs::remove_dir(jeu.join(&x));
+        let _ = std::fs::remove_dir(x);
     }
 }
 
@@ -843,33 +1186,93 @@ pub fn desinstaller(jeu: &Path, cle: &str) -> Resultat<Vec<String>> {
 /// Ce que la désinstallation a laissé.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Retrait {
-    /// Modifiés par la personne depuis la pose : gardés, et copiés à l'abri.
+    /// Modifiés par la personne depuis la pose : gardés, et copiés à l'abri (chemins relatifs à leur racine ; la racine
+    /// de chacun est dans `gardes_racines`).
     pub gardes: Vec<String>,
+    /// M2c-prépa : les mêmes fichiers gardés, avec leur racine (`jeu` ou `documents_my_games`).
+    #[serde(default)]
+    pub gardes_racines: Vec<DossierPose>,
     /// Remplacés par la boutique depuis la pose (une mise à jour) : laissés tels quels, jamais pris pour ceux de la
     /// personne.
     pub laisses_a_la_boutique: Vec<String>,
+    /// M2c-prépa : « en ligne seulement » (OneDrive) : jamais lus, laissés tels quels ; leur original reste à l'abri.
+    #[serde(default)]
+    pub laisses_en_ligne: Vec<DossierPose>,
+    /// M2c-prépa : la ligne d'activation de Frogtend n'a pas été retrouvée (fichier changé ou retiré) : rien n'y a été
+    /// touché.
+    #[serde(default)]
+    pub activation_laissee: bool,
 }
 
 /// `desinstaller`, d'après le dossier de garde ; `apres_maj` : la boutique a mis le jeu à jour depuis la pose, donc un
-/// fichier qui n'est plus celui du mod est celui de la boutique (laissé, sans copie).
+/// fichier qui n'est plus celui du mod est celui de la boutique (laissé, sans copie). `Documents\My Games` est résolu
+/// par Windows quand le manifeste y a posé quelque chose.
 pub fn desinstaller_dans(jeu: &Path, garde: &Path, cle: &str, apres_maj: bool) -> Resultat<Retrait> {
+    desinstaller_racines(&Racines::du_systeme(jeu), garde, cle, apres_maj)
+}
+
+/// `desinstaller_dans`, avec des racines données (les tests : jamais les vrais Documents). TOUT OU RIEN : toutes les
+/// racines (trouvées, sans lien, au même endroit qu'à la pose) et tous les chemins (sans lien) sont vérifiés AVANT de
+/// toucher à quoi que ce soit ; puis l'activation, puis les fichiers.
+pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_maj: bool) -> Resultat<Retrait> {
     let m = installes_dans(garde).into_iter().find(|m| m.cle == cle).ok_or_else(|| Erreur::Introuvable("Ce mod n'est pas installé dans ce jeu.".into()))?;
+    // 1. Les racines : trouvées, sans lien ; hors du jeu, au MÊME endroit qu'à la pose (une redirection OneDrive
+    // changée depuis ferait retirer ailleurs).
+    let utilisees: std::collections::BTreeSet<&str> = m
+        .fichiers
+        .iter()
+        .map(|p| p.racine.as_str())
+        .chain(m.activation.iter().map(|a| a.racine.as_str()))
+        .chain(m.dossiers_hors_jeu.iter().map(|d| d.racine.as_str()))
+        .collect();
+    for r in &utilisees {
+        let b = racines.base_sure(r)?;
+        if let Some(notee) = m.bases.get(*r) {
+            if !meme_dossier(Path::new(notee), b) {
+                return Err(Erreur::Refus("Le dossier « Documents » a changé de place depuis la pose de ce mod (OneDrive ?) : rien n'est retiré.".into()));
+            }
+        }
+    }
+    // 2. Les chemins : aucun lien ni jonction sous les racines (le fichier d'activation compris).
+    for p in &m.fichiers {
+        let b = racines.base_sure(&p.racine)?;
+        if crate::garde::lien_entre(b, &b.join(&p.chemin)) {
+            return Err(Erreur::Refus("Un dossier du jeu passe par un lien : Frogtend n'y touche pas.".into()));
+        }
+    }
+    if let Some(a) = &m.activation {
+        let b = racines.base_sure(&a.racine)?;
+        let f = b.join(&a.chemin);
+        if crate::garde::lien_entre(b, &f) || crate::garde::est_un_lien(&f) {
+            return Err(Erreur::Refus("Le fichier d'activation passe par un lien : Frogtend n'y touche pas.".into()));
+        }
+    }
     let travail = garde.join(&m.cle);
     let mut laisses = Vec::new();
-    let remplaces = travail.join("remplaces");
-    let gardes_dir = travail.join("gardes");
+    let mut laisses_en_ligne = Vec::new();
     let mut gardes = Vec::new();
-    // Les originaux remis (leur copie peut alors être effacée) ; tout autre original reste à l'abri.
+    let mut gardes_racines = Vec::new();
+    let mut activation_laissee = false;
+    // 3. L'activation : seule la ligne de Frogtend part (ou le fichier est remis tel qu'il était).
+    if let Some(a) = &m.activation {
+        let fichier = racines.base_sure(&a.racine)?.join(&a.chemin);
+        activation_laissee = !crate::mods_activation::defaire(&fichier, &copie_activation(&travail), a)?;
+    }
+    // 4. Les fichiers. Les originaux remis (leur copie peut alors être effacée) ; tout autre original reste à l'abri.
     let mut remis: Vec<PathBuf> = Vec::new();
     let mut originaux_restants = false;
     for p in &m.fichiers {
-        let dest = jeu.join(&p.chemin);
-        let origine = remplaces.join(&p.chemin);
-        if crate::garde::lien_entre(jeu, &dest) {
-            return Err(Erreur::Refus("Un dossier du jeu passe par un lien : Frogtend n'y touche pas.".into()));
-        }
+        let b = racines.base_sure(&p.racine)?;
+        let dest = b.join(&p.chemin);
+        let origine = dossier_remplaces(&travail, &p.racine).join(&p.chemin);
         if !dest.is_file() {
             // Supprimé par la personne : rien à retirer ; l'original (s'il y en avait un) reste à l'abri.
+            originaux_restants |= p.sorte == "remplace" && origine.is_file();
+            continue;
+        }
+        // « En ligne seulement » (OneDrive) : le lire le téléchargerait. Laissé ; l'original reste à l'abri.
+        if std::fs::metadata(&dest).is_ok_and(|x| crate::nuage_steam::en_ligne_seulement(&x)) {
+            laisses_en_ligne.push(DossierPose { racine: p.racine.clone(), chemin: p.chemin.clone() });
             originaux_restants |= p.sorte == "remplace" && origine.is_file();
             continue;
         }
@@ -887,12 +1290,13 @@ pub fn desinstaller_dans(jeu: &Path, garde: &Path, cle: &str, apres_maj: bool) -
             continue;
         }
         if actuel != p.sha256_pose {
-            let copie = gardes_dir.join(&p.chemin);
+            let copie = dossier_gardes(&travail, &p.racine).join(&p.chemin);
             if let Some(d) = copie.parent() {
                 std::fs::create_dir_all(d)?;
             }
             std::fs::copy(&dest, &copie)?;
             gardes.push(p.chemin.clone());
+            gardes_racines.push(DossierPose { racine: p.racine.clone(), chemin: p.chemin.clone() });
             originaux_restants |= p.sorte == "remplace" && origine.is_file();
             continue;
         }
@@ -906,16 +1310,259 @@ pub fn desinstaller_dans(jeu: &Path, garde: &Path, cle: &str, apres_maj: bool) -
             std::fs::remove_file(&dest)?;
         }
     }
-    retirer_dossiers_vides(jeu, &m.dossiers);
+    retirer_dossiers_vides(racines, &m);
     std::fs::remove_file(garde.join(format!("{}.json", m.cle)))?;
-    // Seules les copies des originaux REMIS s'effacent ; le reste (originaux non remis, fichiers gardés) demeure.
+    // Seules les copies des originaux REMIS s'effacent ; le reste (originaux non remis, fichiers gardés) demeure. La
+    // copie du fichier d'activation part quand la ligne a été retirée.
     for o in remis {
         let _ = std::fs::remove_file(o);
     }
-    if !originaux_restants && gardes.is_empty() {
+    if !activation_laissee {
+        let _ = std::fs::remove_dir_all(travail.join("activation"));
+    }
+    if !originaux_restants && gardes.is_empty() && !activation_laissee {
         let _ = std::fs::remove_dir_all(&travail);
     }
-    Ok(Retrait { gardes, laisses_a_la_boutique: laisses })
+    Ok(Retrait { gardes, gardes_racines, laisses_a_la_boutique: laisses, laisses_en_ligne, activation_laissee })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// M2c-prépa (03/12) : la pose GÉNÉRIQUE par règles (forme du contrat 1.62, `poser_mod {regles, ignorer}`). Aucune règle
+// propre à un jeu ici : tout vient du plan servi par Firehouse, REVÉRIFIÉ par Frogtend. Rien n'est encore branché.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Une racine du savoir d'un jeu (`savoir.racines[]`) : un nom, une base fermée, un chemin relatif à la base.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RacineSavoir {
+    pub nom: String,
+    pub base: String,
+    #[serde(default)]
+    pub chemin: String,
+}
+
+/// Une règle de pose : `depuis` (un préfixe de dossier de l'archive qui finit par `/`, `""` pour toute l'archive, ou un
+/// fichier exact), vers la racine `vers_racine`, au chemin `vers` (un dossier ; pour un fichier exact, un chemin de
+/// fichier : renommage).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Regle {
+    pub depuis: String,
+    pub vers_racine: String,
+    #[serde(default)]
+    pub vers: String,
+}
+
+/// L'action `poser_mod` du plan.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PoserMod {
+    pub regles: Vec<Regle>,
+    /// Ce qui n'est pas posé (même forme que `depuis`).
+    #[serde(default)]
+    pub ignorer: Vec<String>,
+}
+
+/// Ce que le manifeste retient d'une pose par règles.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InfosPose {
+    /// 16 hexadécimaux (`cle_nexus`).
+    pub cle: String,
+    pub mod_nom: String,
+    pub fichier: String,
+    pub depot: String,
+    pub tag: String,
+    pub sha256_archive: String,
+    pub quand: String,
+    pub steam_buildid: Option<String>,
+    pub revision_savoir: Option<String>,
+    pub revision_plan: Option<String>,
+    pub version_jeu: Option<String>,
+}
+
+/// La clé du manifeste d'un fichier de mod de Nexus (domaine, mod, fichier) : 16 hexadécimaux, stable.
+pub fn cle_nexus(domaine: &str, mod_id: u64, file_id: u64) -> String {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(format!("nexus|{domaine}|{mod_id}|{file_id}").as_bytes());
+    h.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn refus_regles(quoi: &str) -> Erreur {
+    Erreur::Refus(format!("Le plan de pose de ce mod n'est pas valable ({quoi}) : rien n'est installé."))
+}
+
+/// `depuis` ou `ignorer` : `""` (toute l'archive), un préfixe sûr finissant par `/`, ou un fichier exact sûr.
+fn motif_sur(m: &str) -> bool {
+    m.is_empty() || crate::decompression::chemin_sur(m.strip_suffix('/').unwrap_or(m)).as_deref() == Some(m.strip_suffix('/').unwrap_or(m))
+}
+
+/// Le motif couvre-t-il ce chemin ? (casse ignorée, comme Windows) ; rend la longueur du motif (le plus long gagne) et
+/// le reste du chemin sous un préfixe (`None` : fichier exact).
+fn couvre(m: &str, chemin: &str) -> Option<(usize, Option<String>)> {
+    if m.is_empty() {
+        return Some((0, Some(chemin.to_string())));
+    }
+    if m.ends_with('/') {
+        let n = m.len();
+        (chemin.len() > n && chemin.is_char_boundary(n) && chemin[..n].eq_ignore_ascii_case(m)).then(|| (n, Some(chemin[n..].to_string())))
+    } else {
+        chemin.eq_ignore_ascii_case(m).then_some((usize::MAX, None))
+    }
+}
+
+/// Le chemin relatif complet d'une racine du savoir et d'un `vers` (revérifié : sûr, jamais `..`, lecteur ni nom
+/// réservé, jamais dans le dossier de Frogtend du jeu).
+fn sous_racine(r: &RacineSavoir, vers: &str) -> Resultat<String> {
+    let vers = vers.strip_suffix('/').unwrap_or(vers);
+    let complet = match (r.chemin.is_empty(), vers.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => vers.to_string(),
+        (false, true) => r.chemin.clone(),
+        (false, false) => format!("{}/{vers}", r.chemin),
+    };
+    if !complet.is_empty() && !chemin_relatif_sur(&r.base, &complet) {
+        return Err(refus_regles("un chemin de destination dangereux"));
+    }
+    Ok(complet)
+}
+
+/// Les racines du savoir, revérifiées : noms uniques, base fermée, chemin relatif sûr ; `documents_my_games` jamais à
+/// la racine même de « My Games » (le sous-dossier du jeu est obligatoire).
+fn verifier_racines(racines: &[RacineSavoir]) -> Resultat<()> {
+    let mut noms = std::collections::HashSet::new();
+    for r in racines {
+        if r.nom.trim().is_empty() || !noms.insert(r.nom.as_str()) || !racine_connue(&r.base) {
+            return Err(refus_regles("une racine inconnue"));
+        }
+        if (r.base == RACINE_MY_GAMES && r.chemin.is_empty()) || (!r.chemin.is_empty() && !chemin_relatif_sur(&r.base, &r.chemin)) {
+            return Err(refus_regles("une racine dangereuse"));
+        }
+    }
+    Ok(())
+}
+
+/// Le plan de pose (pur) : chaque fichier de l'archive → sa racine de base et son chemin. Un fichier couvert par
+/// `ignorer` n'est pas posé ; un fichier couvert par AUCUNE règle fait refuser le mod entier. La règle la plus précise
+/// gagne (fichier exact, puis le préfixe le plus long).
+pub fn plan_regles(entrees: &[Entree], racines: &[RacineSavoir], p: &PoserMod) -> Resultat<Vec<Cible>> {
+    verifier_racines(racines)?;
+    if p.regles.is_empty() {
+        return Err(refus_regles("aucune règle"));
+    }
+    // Deux règles pour le même `depuis` (casse près) : laquelle croire ? Aucune.
+    let mut depuis_vus = std::collections::HashSet::new();
+    if !p.regles.iter().all(|r| depuis_vus.insert(r.depuis.to_lowercase())) {
+        return Err(refus_regles("deux règles pour les mêmes fichiers"));
+    }
+    for r in &p.regles {
+        if !motif_sur(&r.depuis) {
+            return Err(refus_regles("une règle dangereuse"));
+        }
+        let vers = r.vers.strip_suffix('/').unwrap_or(&r.vers);
+        if !vers.is_empty() && crate::decompression::chemin_sur(vers).as_deref() != Some(vers) {
+            return Err(refus_regles("un chemin de destination dangereux"));
+        }
+        if !racines.iter().any(|x| x.nom == r.vers_racine) {
+            return Err(refus_regles("une racine inconnue"));
+        }
+        // Un fichier exact renommé vers « rien » : jamais.
+        if !r.depuis.is_empty() && !r.depuis.ends_with('/') && vers.is_empty() {
+            return Err(refus_regles("un fichier sans destination"));
+        }
+    }
+    if p.ignorer.iter().any(|m| !motif_sur(m)) {
+        return Err(refus_regles("un motif à ignorer dangereux"));
+    }
+    let mut cibles = Vec::new();
+    let mut non_couverts = 0usize;
+    let mut premier: Option<String> = None;
+    for e in entrees {
+        if p.ignorer.iter().any(|m| couvre(m, &e.chemin).is_some()) {
+            continue;
+        }
+        let Some((r, reste)) = p.regles.iter().filter_map(|r| couvre(&r.depuis, &e.chemin).map(|(n, reste)| (n, r, reste))).max_by_key(|(n, _, _)| *n).map(|(_, r, reste)| (r, reste)) else {
+            non_couverts += 1;
+            premier.get_or_insert_with(|| e.chemin.clone());
+            continue;
+        };
+        let racine = racines.iter().find(|x| x.nom == r.vers_racine).ok_or_else(|| refus_regles("une racine inconnue"))?;
+        let dest_rel = match reste {
+            // Un préfixe : le reste du chemin sous `vers`.
+            Some(reste) => if r.vers.trim_end_matches('/').is_empty() { reste } else { format!("{}/{reste}", r.vers.trim_end_matches('/')) },
+            // Un fichier exact : `vers` est un dossier (finit par `/`) ou le nouveau nom (renommage).
+            None if r.vers.ends_with('/') => format!("{}/{}", r.vers.trim_end_matches('/'), e.chemin.rsplit('/').next().unwrap_or(&e.chemin)),
+            None => r.vers.clone(),
+        };
+        let chemin = sous_racine(racine, &dest_rel)?;
+        if chemin.is_empty() {
+            return Err(refus_regles("un fichier sans destination"));
+        }
+        cibles.push(Cible { entree: e.clone(), racine: racine.base.clone(), chemin });
+    }
+    if non_couverts > 0 {
+        return Err(Erreur::Refus(format!(
+            "Le plan de pose de ce mod ne dit pas où mettre {non_couverts} de ses fichiers (dont « {} ») : rien n'est installé.",
+            premier.unwrap_or_default()
+        )));
+    }
+    if cibles.is_empty() {
+        return Err(refus_regles("aucun fichier à poser"));
+    }
+    Ok(cibles)
+}
+
+/// L'activation du savoir résolue : `fichier.racine` (un nom de racine du savoir) et son chemin → base et chemin
+/// relatif à elle, revérifiés.
+pub fn activation_resolue(racines: &[RacineSavoir], racine: &str, chemin: &str, format: crate::mods_activation::Format, valeur: &str) -> Resultat<ActivationCible> {
+    verifier_racines(racines)?;
+    let r = racines.iter().find(|x| x.nom == racine).ok_or_else(|| refus_regles("une racine d'activation inconnue"))?;
+    if chemin.is_empty() || crate::decompression::chemin_sur(chemin).as_deref() != Some(chemin) {
+        return Err(refus_regles("un fichier d'activation dangereux"));
+    }
+    Ok(ActivationCible { racine: r.base.clone(), chemin: sous_racine(r, chemin)?, format, valeur: valeur.into() })
+}
+
+/// Pose une archive par RÈGLES (contrat 1.62) dans une ou plusieurs racines, puis l'active ; tout l'existant est gardé
+/// (copie des originaux, refus par-dessus un autre mod ou Vortex, manifeste « en cours » écrit avant, défaite en cas
+/// d'échec, contrôle de place). `plafond` : la taille décompressée au plus (`taille_decompressee` du plan).
+#[allow(clippy::too_many_arguments)]
+pub fn installer_regles(
+    racines: &Racines,
+    garde: &Path,
+    archive: &Path,
+    plafond: u64,
+    racines_savoir: &[RacineSavoir],
+    regles: &PoserMod,
+    activation: Option<&ActivationCible>,
+    infos: &InfosPose,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<Bilan> {
+    if infos.cle.len() != 16 || !infos.cle.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(Erreur::Refus("Clé de mod inattendue.".into()));
+    }
+    if installes_dans(garde).iter().any(|m| m.cle == infos.cle) {
+        return Err(Erreur::Refus("Ce mod est déjà installé.".into()));
+    }
+    if let Some(a) = activation {
+        if !racine_connue(&a.racine) || !chemin_relatif_sur(&a.racine, &a.chemin) {
+            return Err(refus_regles("un fichier d'activation dangereux"));
+        }
+    }
+    let entrees = lister_plafonne(archive, plafond)?;
+    let cibles = plan_regles(&entrees, racines_savoir, regles)?;
+    let m = Manifeste {
+        cle: infos.cle.clone(),
+        mod_nom: infos.mod_nom.clone(),
+        fichier: infos.fichier.clone(),
+        depot: infos.depot.clone(),
+        tag: infos.tag.clone(),
+        sha256_archive: infos.sha256_archive.clone(),
+        pose_le: infos.quand.clone(),
+        etat: "en_cours".into(),
+        steam_buildid: infos.steam_buildid.clone(),
+        revision_savoir: infos.revision_savoir.clone(),
+        revision_plan: infos.revision_plan.clone(),
+        version_jeu: infos.version_jeu.clone(),
+        ..Default::default()
+    };
+    poser(racines, garde, archive, cibles, m, activation, progres)
 }
 
 #[cfg(test)]
@@ -1084,10 +1731,14 @@ mod tests {
         let lien_unix = crate::sept_z::EntreeSeptZ { nom: "l".into(), taille: 1, dossier: false, anti: false, flux: true, attributs: Some(0x8000 | (0o120777 << 16)), crc: None };
         assert!(lien_unix.est_un_lien(), "un lien Unix (S_IFLNK dans les 16 bits hauts)");
         assert!(!crate::sept_z::EntreeSeptZ { attributs: Some(0x8000 | (0o100644 << 16)), ..lien_unix.clone() }.est_un_lien(), "un fichier Unix ordinaire");
-        // Ni zip ni 7z (un rar, par exemple) : refusé, sans rien ouvrir.
+        // M2c-prépa : un faux .rar (la signature seule) est reconnu comme .rar, puis écarté par le lecteur.
         std::fs::write(&a, b"Rar!\x1a\x07\x00reste").unwrap();
-        assert_eq!(format_mod(&a), None);
+        assert_eq!(format_mod(&a), Some(FormatMod::Rar));
         assert!(lister(&a).is_err());
+        // Ni zip, ni 7z, ni rar : refusé, sans rien ouvrir.
+        std::fs::write(&a, b"MZ\x90\x00pas une archive").unwrap();
+        assert_eq!(format_mod(&a), None);
+        assert!(matches!(lister(&a), Err(Erreur::Refus(m)) if m == FORMAT_INCONNU));
         // Rien n'a été posé nulle part par ces refus.
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
     }
@@ -1314,9 +1965,9 @@ mod tests {
             sha256_archive: String::new(),
             pose_le: String::new(),
             etat: "installe".into(),
-            fichiers: vec![Pose { chemin: "../precieux.txt".into(), sorte: "ajoute".into(), sha256_pose: String::new(), sha256_origine: None }],
+            fichiers: vec![Pose { chemin: "../precieux.txt".into(), sorte: "ajoute".into(), sha256_pose: String::new(), sha256_origine: None, racine: RACINE_JEU.into() }],
             dossiers: vec![],
-            steam_buildid: None,
+            ..Default::default()
         };
         std::fs::write(dossier_mods(&jeu).join("faux.json"), serde_json::to_vec(&faux).unwrap()).unwrap();
         let vrai_nom = Manifeste { cle: "0123456789abcdef".into(), ..faux.clone() };
@@ -1458,6 +2109,304 @@ mod tests {
         println!("DÉSINSTALLÉ ; gardés {gardes:?} ; dsound.dll = {:?}", String::from_utf8_lossy(&std::fs::read(jeu.join("dsound.dll")).unwrap()));
         assert_eq!(std::fs::read(jeu.join("dsound.dll")).unwrap(), b"original");
         assert!(!jeu.join("scripts").exists());
+    }
+
+    // --- M2c-prépa : la pose générique par règles (aucun jeu réel : des dossiers FABRIQUÉS dans le temporaire) ---
+
+    fn racine(nom: &str, base: &str, chemin: &str) -> RacineSavoir {
+        RacineSavoir { nom: nom.into(), base: base.into(), chemin: chemin.into() }
+    }
+
+    fn regle(depuis: &str, vers_racine: &str, vers: &str) -> Regle {
+        Regle { depuis: depuis.into(), vers_racine: vers_racine.into(), vers: vers.into() }
+    }
+
+    fn infos(cle: &str) -> InfosPose {
+        InfosPose { cle: cle.into(), mod_nom: "Mod d'exemple".into(), fichier: "m.zip".into(), depot: "nexus/exemple/1".into(), tag: "2".into(), sha256_archive: "abc".into(), quand: "t".into(), version_jeu: Some("1.0".into()), ..Default::default() }
+    }
+
+    /// Un faux jeu et un faux « Documents\My Games » dans le temporaire (jamais les vrais).
+    fn bac_a_sable(d: &Path) -> (PathBuf, PathBuf, Racines) {
+        let jeu = d.join("Jeu Exemple");
+        let my_games = d.join("Documents").join("My Games");
+        std::fs::create_dir_all(jeu.join("bin")).unwrap();
+        std::fs::create_dir_all(&my_games).unwrap();
+        std::fs::write(jeu.join("jeu.exe"), b"jeu").unwrap();
+        (jeu.clone(), my_games.clone(), Racines { jeu, documents_my_games: Some(my_games) })
+    }
+
+    #[test]
+    fn un_mod_a_plusieurs_racines_dont_my_games_se_pose_et_se_retire_a_l_identique() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, my_games, racines) = bac_a_sable(d.path());
+        std::fs::write(jeu.join("bin").join("plugin.dll"), b"original du jeu").unwrap();
+        std::fs::create_dir_all(my_games.join("Jeu Exemple").join("Config")).unwrap();
+        std::fs::write(my_games.join("Jeu Exemple").join("Config").join("Autre.ini"), b"a moi").unwrap();
+        let a = d.path().join("m.zip");
+        zip_de(&a, &[("Mod/bin/plugin.dll", b"dll du mod"), ("Mod/bin/x64/extra.dll", b"extra"), ("Mod/config/mod.ini", b"[Mod]\r\nx=1\r\n"), ("Mod/readme.txt", b"lis-moi"), ("Mod/Docs/a.pdf", b"pdf")]);
+        let savoir = [racine("jeu", "jeu", ""), racine("config", RACINE_MY_GAMES, "Jeu Exemple/Config")];
+        let p = PoserMod { regles: vec![regle("Mod/bin/", "jeu", "bin"), regle("Mod/config/mod.ini", "config", "Mods/MonMod.ini")], ignorer: vec!["Mod/readme.txt".into(), "Mod/Docs/".into()] };
+        let (avant_jeu, avant_docs) = (tous(&jeu), tous(&my_games));
+        let garde = dossier_mods(&jeu);
+        let i = infos(&cle_nexus("exemple", 1, 2));
+        let b = installer_regles(&racines, &garde, &a, 1024, &savoir, &p, None, &i, &|_, _, _| {}).unwrap();
+        assert_eq!(b, Bilan { ajoutes: 2, remplaces: 1, identiques: 0 });
+        assert_eq!(std::fs::read(jeu.join("bin").join("plugin.dll")).unwrap(), b"dll du mod");
+        assert_eq!(std::fs::read(jeu.join("bin").join("x64").join("extra.dll")).unwrap(), b"extra");
+        // Renommé, dans My Games, dans un dossier créé (noté pour être retiré).
+        assert_eq!(std::fs::read(my_games.join("Jeu Exemple/Config/Mods/MonMod.ini")).unwrap(), b"[Mod]\r\nx=1\r\n");
+        assert!(!jeu.join("readme.txt").exists() && !jeu.join("Docs").exists(), "les fichiers ignorés ne sont pas posés");
+        let m = &installes_dans(&garde)[0];
+        assert_eq!(m.fichiers.iter().map(|p| (p.racine.as_str(), p.chemin.as_str())).collect::<Vec<_>>(), [("jeu", "bin/plugin.dll"), ("jeu", "bin/x64/extra.dll"), (RACINE_MY_GAMES, "Jeu Exemple/Config/Mods/MonMod.ini")]);
+        assert_eq!(m.dossiers_hors_jeu, [DossierPose { racine: RACINE_MY_GAMES.into(), chemin: "Jeu Exemple/Config/Mods".into() }]);
+        assert_eq!((m.version_jeu.as_deref(), m.etat.as_str()), (Some("1.0"), "installe"));
+        // Déjà posé : refusé ; sans « My Games » trouvé, le retrait refuse AVANT de toucher à quoi que ce soit.
+        assert!(installer_regles(&racines, &garde, &a, 1024, &savoir, &p, None, &i, &|_, _, _| {}).is_err());
+        assert!(desinstaller_racines(&Racines::seulement_jeu(&jeu), &garde, &i.cle, false).is_err());
+        assert_eq!(std::fs::read(jeu.join("bin").join("plugin.dll")).unwrap(), b"dll du mod");
+        let r = desinstaller_racines(&racines, &garde, &i.cle, false).unwrap();
+        assert_eq!(r, Retrait::default());
+        let apres_jeu: Vec<_> = tous(&jeu).into_iter().filter(|(p, _)| !p.starts_with("Frogtend")).collect();
+        assert_eq!(apres_jeu, avant_jeu, "le jeu redevient identique, octet par octet (empreintes)");
+        assert_eq!(tous(&my_games), avant_docs, "My Games redevient identique");
+        assert!(!my_games.join("Jeu Exemple/Config/Mods").exists() && !jeu.join("bin").join("x64").exists(), "les dossiers créés sont retirés");
+    }
+
+    #[test]
+    fn un_mod_facon_xcom_s_active_dans_un_ini_et_le_retrait_remet_le_fichier_octet_par_octet() {
+        use crate::mods_activation::Format;
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, my_games, racines) = bac_a_sable(d.path());
+        std::fs::create_dir_all(jeu.join("XComGame").join("Mods")).unwrap();
+        let config = my_games.join("XCOM Exemple").join("XComGame").join("Config");
+        std::fs::create_dir_all(&config).unwrap();
+        let ini_avant = b"[Engine.XComModOptions]\r\nActiveMods=Ancien\r\n\r\n[Autre]\r\ny=2".to_vec();
+        std::fs::write(config.join("XComModOptions.ini"), &ini_avant).unwrap();
+        let a = d.path().join("m.zip");
+        zip_de(&a, &[("MonMod/MonMod.XComMod", b"[mod]"), ("MonMod/Script/MonMod.u", b"script")]);
+        let savoir = [racine("mods", "jeu", "XComGame/Mods"), racine("config", RACINE_MY_GAMES, "XCOM Exemple/XComGame/Config")];
+        let p = PoserMod { regles: vec![regle("MonMod/", "mods", "MonMod")], ignorer: vec![] };
+        let act = activation_resolue(&savoir, "config", "XComModOptions.ini", Format::IniListe { section: "Engine.XComModOptions".into(), cle: "ActiveMods".into() }, "MonMod").unwrap();
+        assert_eq!((act.racine.as_str(), act.chemin.as_str()), (RACINE_MY_GAMES, "XCOM Exemple/XComGame/Config/XComModOptions.ini"));
+        let (avant_jeu, avant_docs) = (tous(&jeu), tous(&my_games));
+        let garde = dossier_mods(&jeu);
+        let i = infos(&cle_nexus("xcom2", 345, 9001));
+        installer_regles(&racines, &garde, &a, 1024, &savoir, &p, Some(&act), &i, &|_, _, _| {}).unwrap();
+        assert_eq!(std::fs::read(jeu.join("XComGame/Mods/MonMod/Script/MonMod.u")).unwrap(), b"script");
+        assert_eq!(std::fs::read(config.join("XComModOptions.ini")).unwrap(), b"[Engine.XComModOptions]\r\nActiveMods=Ancien\r\nActiveMods=MonMod\r\n\r\n[Autre]\r\ny=2");
+        let m = &installes_dans(&garde)[0];
+        let posee = m.activation.as_ref().unwrap();
+        assert_eq!((posee.ligne.as_str(), posee.ajoutee), ("ActiveMods=MonMod", true));
+        assert_eq!(std::fs::read(garde.join(&i.cle).join("activation").join("avant")).unwrap(), ini_avant, "le fichier copié AVANT d'être modifié");
+        desinstaller_racines(&racines, &garde, &i.cle, false).unwrap();
+        assert_eq!(std::fs::read(config.join("XComModOptions.ini")).unwrap(), ini_avant, "ligne d'activation comprise, octet par octet");
+        assert_eq!(tous(&jeu).into_iter().filter(|(p, _)| !p.starts_with("Frogtend")).collect::<Vec<_>>(), avant_jeu);
+        assert_eq!(tous(&my_games), avant_docs);
+        assert!(!garde.join(&i.cle).exists(), "plus rien à garder");
+        // Le dossier du fichier d'activation absent : refusé AVANT de rien poser.
+        std::fs::remove_dir_all(&config).unwrap();
+        let avant_jeu = tous(&jeu);
+        assert!(installer_regles(&racines, &garde, &a, 1024, &savoir, &p, Some(&act), &i, &|_, _, _| {}).is_err());
+        assert_eq!(tous(&jeu).into_iter().filter(|(p, _)| !p.starts_with("Frogtend")).collect::<Vec<_>>(), avant_jeu.into_iter().filter(|(p, _)| !p.starts_with("Frogtend")).collect::<Vec<_>>());
+        assert!(installes_dans(&garde).is_empty());
+    }
+
+    #[test]
+    fn une_liste_cp1252_facon_plugins_txt_ne_perd_que_la_ligne_de_frogtend() {
+        use crate::mods_activation::{Encodage, Format};
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, my_games, racines) = bac_a_sable(d.path());
+        std::fs::create_dir_all(jeu.join("Data")).unwrap();
+        std::fs::create_dir_all(my_games.join("Jeu Exemple")).unwrap();
+        let liste = my_games.join("Jeu Exemple").join("plugins.txt");
+        std::fs::write(&liste, b"# Plugins\r\n*Base.esm\r\n*Caf\xe9.esp\r\n").unwrap();
+        let a = d.path().join("m.zip");
+        zip_de(&a, &[("\u{c9}t\u{e9}.esp", b"esp")]);
+        let savoir = [racine("data", "jeu", "Data"), racine("profil", RACINE_MY_GAMES, "Jeu Exemple")];
+        let p = PoserMod { regles: vec![regle("", "data", "")], ignorer: vec![] };
+        let act = activation_resolue(&savoir, "profil", "plugins.txt", Format::ListeTexte { prefixe_actif: "*".into(), encodage: Encodage::Cp1252 }, "\u{c9}t\u{e9}.esp").unwrap();
+        let garde = dossier_mods(&jeu);
+        let i = infos(&cle_nexus("exemple", 7, 8));
+        installer_regles(&racines, &garde, &a, 1024, &savoir, &p, Some(&act), &i, &|_, _, _| {}).unwrap();
+        assert_eq!(std::fs::read(jeu.join("Data").join("\u{c9}t\u{e9}.esp")).unwrap(), b"esp");
+        assert_eq!(std::fs::read(&liste).unwrap(), b"# Plugins\r\n*Base.esm\r\n*Caf\xe9.esp\r\n*\xc9t\xe9.esp\r\n");
+        // La personne (ou le jeu) ajoute une ligne : au retrait, SEULE la ligne de Frogtend part.
+        let mut o = std::fs::read(&liste).unwrap();
+        o.extend_from_slice(b"*Autre.esp\r\n");
+        std::fs::write(&liste, &o).unwrap();
+        let r = desinstaller_racines(&racines, &garde, &i.cle, false).unwrap();
+        assert!(!r.activation_laissee);
+        assert_eq!(std::fs::read(&liste).unwrap(), b"# Plugins\r\n*Base.esm\r\n*Caf\xe9.esp\r\n*Autre.esp\r\n");
+        assert!(!jeu.join("Data").join("\u{c9}t\u{e9}.esp").exists());
+    }
+
+    #[test]
+    fn un_fichier_couvert_par_aucune_regle_fait_refuser_le_mod_entier() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, _my, racines) = bac_a_sable(d.path());
+        let a = d.path().join("m.zip");
+        zip_de(&a, &[("Mod/bin/a.dll", b"a"), ("Mod/autre/b.dll", b"b")]);
+        let savoir = [racine("jeu", "jeu", "")];
+        let p = PoserMod { regles: vec![regle("Mod/bin/", "jeu", "bin")], ignorer: vec![] };
+        let avant = tous(&jeu);
+        let e = installer_regles(&racines, &dossier_mods(&jeu), &a, 1024, &savoir, &p, None, &infos(&cle_nexus("x", 1, 1)), &|_, _, _| {}).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("1 de ses fichiers") && m.contains("Mod/autre/b.dll")), "{e:?}");
+        assert_eq!(tous(&jeu), avant, "rien n'est posé");
+        assert!(installes_dans(&dossier_mods(&jeu)).is_empty());
+        // Ignoré : alors le mod passe.
+        let p2 = PoserMod { ignorer: vec!["Mod/autre/".into()], ..p.clone() };
+        installer_regles(&racines, &dossier_mods(&jeu), &a, 1024, &savoir, &p2, None, &infos(&cle_nexus("x", 1, 1)), &|_, _, _| {}).unwrap();
+        assert!(jeu.join("bin/a.dll").is_file() && !jeu.join("autre").exists());
+        // Le plafond de taille décompressée (`taille_decompressee`) est un paramètre.
+        assert!(installer_regles(&racines, &dossier_mods(&jeu), &a, 1, &savoir, &p2, None, &infos(&cle_nexus("x", 1, 2)), &|_, _, _| {}).is_err());
+    }
+
+    #[test]
+    fn les_regles_sont_reverifiees_par_frogtend() {
+        let e = |c: &str| Entree { chemin: c.into(), taille: 1 };
+        let entrees = [e("Mod/a.dll"), e("Mod/sous/b.ini"), e("lisez.txt")];
+        let savoir = [racine("jeu", "jeu", ""), racine("docs", RACINE_MY_GAMES, "Jeu")];
+        let ok = |regles: Vec<Regle>| plan_regles(&entrees, &savoir, &PoserMod { regles, ignorer: vec!["lisez.txt".into()] });
+        // La règle la plus précise gagne : un fichier exact (renommé) avant le préfixe ; casse ignorée.
+        let c = ok(vec![regle("mod/", "jeu", "bin"), regle("Mod/sous/b.ini", "docs", "Config/b2.ini")]).unwrap();
+        assert_eq!(c.iter().map(|x| (x.racine.as_str(), x.chemin.as_str())).collect::<Vec<_>>(), [("jeu", "bin/a.dll"), (RACINE_MY_GAMES, "Jeu/Config/b2.ini")]);
+        // Un fichier exact vers un dossier (« / » final) garde son nom.
+        let c = ok(vec![regle("Mod/", "jeu", ""), regle("Mod/a.dll", "jeu", "plugins/")]).unwrap();
+        assert_eq!(c[0].chemin, "plugins/a.dll");
+        // Dangereux : refusés.
+        for r in [
+            vec![regle("Mod/", "jeu", "../x")],
+            vec![regle("Mod/", "jeu", "C:/Windows")],
+            vec![regle("Mod/", "jeu", "bin/CON")],
+            vec![regle("Mod/", "jeu", "Frogtend/mods")],
+            vec![regle("Mod/", "jeu", "a//b")],
+            vec![regle("Mod/", "inconnue", "x")],
+            vec![regle("../Mod/", "jeu", "x")],
+            vec![regle("Mod/a.dll", "jeu", "")],
+            vec![],
+        ] {
+            assert!(ok(r.clone()).is_err(), "{r:?}");
+        }
+        // Des racines dangereuses : My Games sans sous-dossier, une base inconnue, un nom en double, un chemin « .. ».
+        for s in [
+            vec![racine("docs", RACINE_MY_GAMES, "")],
+            vec![racine("x", "appdata", "Jeu")],
+            vec![racine("jeu", "jeu", ""), racine("jeu", "jeu", "bin")],
+            vec![racine("jeu", "jeu", "../..")],
+        ] {
+            assert!(plan_regles(&entrees, &s, &PoserMod { regles: vec![regle("", &s[0].nom, "")], ignorer: vec![] }).is_err(), "{s:?}");
+        }
+        // Deux fichiers vers le même endroit : refusés à la pose.
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, _my, racines) = bac_a_sable(d.path());
+        let a = d.path().join("m.zip");
+        zip_de(&a, &[("A/x.dll", b"1"), ("B/X.dll", b"2")]);
+        let p = PoserMod { regles: vec![regle("A/", "jeu", ""), regle("B/", "jeu", "")], ignorer: vec![] };
+        assert!(installer_regles(&racines, &dossier_mods(&jeu), &a, 1024, &[racine("jeu", "jeu", "")], &p, None, &infos(&cle_nexus("x", 2, 2)), &|_, _, _| {}).is_err());
+        assert!(!jeu.join("x.dll").exists());
+        // Une archive avec « a » ET « a/b » : refusée.
+        zip_de(&a, &[("a", b"1"), ("a/b", b"2")]);
+        assert!(lister(&a).is_err());
+    }
+
+    #[test]
+    fn un_vrai_rar_se_pose_par_regle_avec_renommage_et_se_retire() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, _my, racines) = bac_a_sable(d.path());
+        let a = crate::lecteur_rar::tests::rar_de_test(d.path(), "version.rar");
+        assert_eq!(format_mod(&a), Some(FormatMod::Rar));
+        assert_eq!(lister(&a).unwrap(), [Entree { chemin: "VERSION".into(), taille: 11 }]);
+        let p = PoserMod { regles: vec![regle("VERSION", "jeu", "docs/VERSION.txt")], ignorer: vec![] };
+        let garde = dossier_mods(&jeu);
+        let i = infos(&cle_nexus("x", 3, 3));
+        let vus = std::sync::Mutex::new(Vec::new());
+        installer_regles(&racines, &garde, &a, 1024, &[racine("jeu", "jeu", "")], &p, None, &i, &|e, f, t| vus.lock().unwrap().push((e, f, t))).unwrap();
+        assert_eq!(std::fs::read(jeu.join("docs").join("VERSION.txt")).unwrap(), b"unrar-0.4.0");
+        assert_eq!(vus.into_inner().unwrap().last(), Some(&("pose", 1, 1)));
+        assert!(!garde.join(&i.cle).join("brut").exists());
+        desinstaller_racines(&racines, &garde, &i.cle, false).unwrap();
+        assert!(!jeu.join("docs").exists());
+        // Aucune redirection RAR5 dans ce .rar (lu dans l'en-tête par la couche C).
+        assert_eq!(crate::lecteur_rar::redirections(&a), Ok(0));
+    }
+
+    /// Revue M2c-prépa : la base « My Games » (ou « Documents ») en jonction est refusée ; une base qui a changé de
+    /// place depuis la pose (redirection OneDrive) fait refuser le retrait, sans rien toucher ; les fichiers gardés
+    /// disent leur racine ; deux règles qui ne diffèrent que par la casse sont refusées ; un fichier de My Games à un
+    /// seul composant rend le manifeste douteux ; un .rar ne passe pas par l'ancienne voie.
+    #[cfg(windows)]
+    #[test]
+    fn les_racines_hors_du_jeu_sont_controlees_a_la_pose_et_au_retrait() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, my_games, racines) = bac_a_sable(d.path());
+        std::fs::create_dir_all(my_games.join("Jeu Exemple")).unwrap();
+        let a = d.path().join("m.zip");
+        zip_de(&a, &[("cfg.ini", b"x=1")]);
+        let savoir = [racine("cfg", RACINE_MY_GAMES, "Jeu Exemple")];
+        let p = PoserMod { regles: vec![regle("cfg.ini", "cfg", "cfg.ini")], ignorer: vec![] };
+        let garde = dossier_mods(&jeu);
+        let i = infos(&cle_nexus("x", 9, 9));
+        // « My Games » en jonction vers un autre dossier : refusé, rien n'est écrit.
+        let ailleurs = d.path().join("Ailleurs");
+        std::fs::create_dir_all(ailleurs.join("Jeu Exemple")).unwrap();
+        let fausse = d.path().join("Docs2").join("My Games");
+        std::fs::create_dir_all(fausse.parent().unwrap()).unwrap();
+        let ok = crate::lancement::outil_sans_fenetre("cmd").args(["/C", "mklink", "/J"]).arg(&fausse).arg(&ailleurs).output().map(|o| o.status.success()).unwrap_or(false);
+        assert!(ok, "la jonction de test n'a pas pu être créée");
+        let piegee = Racines { jeu: jeu.clone(), documents_my_games: Some(fausse.clone()) };
+        assert!(matches!(installer_regles(&piegee, &garde, &a, 1024, &savoir, &p, None, &i, &|_, _, _| {}), Err(Erreur::Refus(_))));
+        assert!(!ailleurs.join("Jeu Exemple").join("cfg.ini").exists());
+        let _ = std::fs::remove_dir(&fausse);
+        // La pose note le chemin résolu ; la personne change le fichier : gardé, avec sa racine.
+        installer_regles(&racines, &garde, &a, 1024, &savoir, &p, None, &i, &|_, _, _| {}).unwrap();
+        assert_eq!(installes_dans(&garde)[0].bases.get(RACINE_MY_GAMES).map(PathBuf::from), Some(my_games.clone()));
+        std::fs::write(my_games.join("Jeu Exemple").join("cfg.ini"), b"x=2").unwrap();
+        // « Documents » ailleurs depuis la pose (une autre redirection) : refusé AVANT de toucher à quoi que ce soit.
+        let deplace = d.path().join("OneDrive").join("Documents").join("My Games");
+        std::fs::create_dir_all(deplace.join("Jeu Exemple")).unwrap();
+        let e = desinstaller_racines(&Racines { jeu: jeu.clone(), documents_my_games: Some(deplace) }, &garde, &i.cle, false).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("changé de place")), "{e:?}");
+        assert_eq!(installes_dans(&garde).len(), 1);
+        let r = desinstaller_racines(&racines, &garde, &i.cle, false).unwrap();
+        assert_eq!(r.gardes, ["Jeu Exemple/cfg.ini"]);
+        assert_eq!(r.gardes_racines, [DossierPose { racine: RACINE_MY_GAMES.into(), chemin: "Jeu Exemple/cfg.ini".into() }]);
+        assert_eq!(std::fs::read(garde.join(&i.cle).join(format!("gardes-{RACINE_MY_GAMES}")).join("Jeu Exemple/cfg.ini")).unwrap(), b"x=2");
+        // Deux règles pour les mêmes fichiers (casse près) : refusées.
+        let e2 = [Entree { chemin: "a/x".into(), taille: 1 }];
+        assert!(plan_regles(&e2, &[racine("jeu", "jeu", "")], &PoserMod { regles: vec![regle("a/", "jeu", "b"), regle("A/", "jeu", "c")], ignorer: vec![] }).is_err());
+        // Un fichier de My Games à la racine même de « My Games » : manifeste douteux (ignoré).
+        let faux = serde_json::json!({"cle": "0123456789abcdee", "mod_nom": "F", "fichier": "", "depot": "", "tag": "", "sha256_archive": "", "pose_le": "", "etat": "installe",
+            "fichiers": [{"chemin": "x.ini", "sorte": "ajoute", "sha256_pose": "", "racine": RACINE_MY_GAMES}], "dossiers": []});
+        std::fs::write(garde.join("0123456789abcdee.json"), faux.to_string()).unwrap();
+        assert!(installes_dans(&garde).is_empty());
+        // Un .rar par l'ancienne voie (GitHub, lien nxm) : refusé, rien n'est posé.
+        let rar = crate::lecteur_rar::tests::rar_de_test(d.path(), "version.rar");
+        let f = FichierMod { nom: "v.zip".into(), taille: 1, sha256: None, url: String::new(), depot: "x/y".into(), tag: "1".into(), a_confirmer: true, dossier: String::new() };
+        assert!(matches!(installer(&jeu, &rar, &f, "V", "abc", "", false, "t"), Err(Erreur::Refus(m)) if m == RAR_PAS_PAR_CE_CHEMIN));
+        assert!(!jeu.join("VERSION").exists());
+    }
+
+    /// Un manifeste d'avant M2c (sans `racine`) reste lisible et se retire comme avant.
+    #[test]
+    fn un_ancien_manifeste_sans_racine_reste_lisible() {
+        let d = tempfile::tempdir().unwrap();
+        let jeu = d.path().join("Jeu");
+        std::fs::create_dir_all(&jeu).unwrap();
+        std::fs::write(jeu.join("ajout.txt"), b"du mod").unwrap();
+        let sha = crate::sauvegarde::empreinte(&jeu.join("ajout.txt")).unwrap();
+        let ancien = serde_json::json!({"cle": "0123456789abcdef", "mod_nom": "Ancien", "fichier": "a.zip", "depot": "x/y", "tag": "1", "sha256_archive": "",
+            "pose_le": "t", "etat": "installe", "fichiers": [{"chemin": "ajout.txt", "sorte": "ajoute", "sha256_pose": sha}], "dossiers": []});
+        std::fs::create_dir_all(dossier_mods(&jeu)).unwrap();
+        std::fs::write(dossier_mods(&jeu).join("0123456789abcdef.json"), ancien.to_string()).unwrap();
+        let m = &installes(&jeu)[0];
+        assert_eq!((m.fichiers[0].racine.as_str(), m.activation.is_none()), (RACINE_JEU, true));
+        desinstaller(&jeu, "0123456789abcdef").unwrap();
+        assert!(!jeu.join("ajout.txt").exists());
+        // Une racine inconnue dans un manifeste : il n'existe pas pour Frogtend.
+        let faux = serde_json::json!({"cle": "0123456789abcdee", "mod_nom": "F", "fichier": "", "depot": "", "tag": "", "sha256_archive": "", "pose_le": "", "etat": "installe",
+            "fichiers": [{"chemin": "x.txt", "sorte": "ajoute", "sha256_pose": "", "racine": "appdata"}], "dossiers": []});
+        std::fs::write(dossier_mods(&jeu).join("0123456789abcdee.json"), faux.to_string()).unwrap();
+        assert!(installes(&jeu).is_empty());
     }
 
     fn tous(d: &Path) -> Vec<(PathBuf, String)> {

@@ -78,6 +78,37 @@ pub enum Source {
     Simulee,
 }
 
+/// Dit quand un téléchargement a été arrêté à la demande (le `.part` reste pour reprendre).
+pub const TELECHARGEMENT_ARRETE: &str = "Téléchargement arrêté : il reprendra où il en était.";
+
+/// Une traduction des réponses d'erreur propre à une route : (code, corps, `Retry-After`) → l'erreur à dire.
+pub type TraduireErreur<'a> = &'a (dyn Fn(u16, &[u8], Option<u64>) -> Erreur + Send + Sync);
+
+/// M2c : les options d'un téléchargement servi par Firehouse (`Source::telecharger_avec`).
+#[derive(Default)]
+pub struct OptionsTelechargement<'a> {
+    /// L'empreinte du fichier entier, vérifiée avant de le garder.
+    pub sha256: Option<&'a str>,
+    /// Les types annoncés admis (vide : tous).
+    pub types: &'a [&'a str],
+    /// Au plus ce nombre d'octets (annoncé ou reçu).
+    pub plafond: Option<u64>,
+    /// `If-Range` à la reprise : l'ETag attendu, EXACT (guillemets compris).
+    pub si: Option<&'a str>,
+    /// Le `.part` (sinon `cible` avec l'extension `.part`, comme avant).
+    pub part: Option<&'a std::path::Path>,
+    /// Un arrêt demandé : vu avant de commencer et entre deux morceaux ; le `.part` reste.
+    pub arret: Option<&'a std::sync::atomic::AtomicBool>,
+    /// Traduit une réponse d'erreur (sauf 416, toujours `Plage`) ; sinon `firehouse::erreur_du_statut`.
+    pub erreur: Option<TraduireErreur<'a>>,
+    /// Vu à chaque réponse réussie AVANT d'écrire un octet : (en-têtes, reprise 206 ?). Une erreur arrête tout, le
+    /// `.part` tel qu'il était.
+    pub entetes: Option<LireEntetes<'a>>,
+}
+
+/// Un contrôle des en-têtes d'une réponse de fichier (`OptionsTelechargement::entetes`).
+pub type LireEntetes<'a> = &'a (dyn Fn(&reqwest::header::HeaderMap, bool) -> Resultat<()> + Send + Sync);
+
 /// Une image reçue.
 pub struct Image {
     pub octets: Vec<u8>,
@@ -467,17 +498,44 @@ impl Source {
         si: Option<&str>,
         progres: &(dyn Fn(u64, Option<u64>) + Send + Sync),
     ) -> Resultat<u64> {
+        let o = OptionsTelechargement { sha256, types, plafond, si, ..Default::default() };
+        self.telecharger_avec(route, cible, &o, progres).await
+    }
+
+    /// M2c : le téléchargeur complet (`telecharger_plafonne_si` et ses options en plus : `.part` nommé, arrêt, erreurs
+    /// traduites par l'appelant). Les usages d'avant passent par `telecharger_plafonne_si`, inchangés.
+    pub async fn telecharger_avec(
+        &self,
+        route: &str,
+        cible: &std::path::Path,
+        o: &OptionsTelechargement<'_>,
+        progres: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> Resultat<u64> {
         use std::io::Write;
+        let (sha256, types, plafond, si) = (o.sha256, o.types, o.plafond, o.si);
         let trop_gros = || Erreur::Serveur("Firehouse a envoyé un fichier bien plus gros que prévu : il n'est pas gardé.".into());
+        let arrete = || o.arret.is_some_and(|a| a.load(std::sync::atomic::Ordering::Relaxed));
         let Source::Firehouse(c) = self else {
             return Err(Erreur::Refus("Mode simulé : rien à télécharger.".into()));
         };
+        if arrete() {
+            return Err(Erreur::Perimee(TELECHARGEMENT_ARRETE.into()));
+        }
         if let Some(p) = cible.parent() {
             std::fs::create_dir_all(p)?;
         }
-        let part = cible.with_extension("part");
+        let part = o.part.map(std::path::Path::to_path_buf).unwrap_or_else(|| cible.with_extension("part"));
+        if let Some(p) = part.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        let traduire = |r: crate::firehouse::RefusFlux| match o.erreur {
+            // 416 reste TOUJOURS une `Plage` (la seule erreur qui permet de retirer le `.part`).
+            Some(f) if r.statut != 416 => f(r.statut, &r.octets, r.reessayer_apres),
+            _ => crate::firehouse::erreur_du_statut(r.statut, &r.octets),
+        };
         let mut debut = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        let mut flux = match c.flux_si(route, debut, si).await {
+        let premier = c.flux_si_brut(route, debut, si).await?.map_err(traduire);
+        let mut flux = match premier {
             Ok(f) => f,
             // Une reprise refusée (416 : le `.part` vient d'une AUTRE version du fichier, ou il est déjà complet) : le
             // `.part` — un fichier de Frogtend, incomplet par nature — est retiré et on repart de zéro, une seule fois.
@@ -486,10 +544,13 @@ impl Source {
             Err(Erreur::Plage(_)) if debut > 0 => {
                 std::fs::remove_file(&part)?;
                 debut = 0;
-                c.flux(route, 0).await?
+                c.flux_si_brut(route, 0, None).await?.map_err(traduire)?
             }
             Err(e) => return Err(e),
         };
+        if let Some(f) = o.entetes {
+            f(flux.reponse.headers(), flux.reprise && debut > 0)?;
+        }
         if !types.is_empty() {
             let annonce = flux.reponse.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
             let annonce = annonce.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
@@ -506,6 +567,11 @@ impl Source {
         let mut sortie = std::fs::OpenOptions::new().create(true).write(true).append(reprise).truncate(!reprise).open(&part)?;
         let mut recus = if reprise { debut } else { 0 };
         while let Some(m) = Client::morceau(&mut flux).await? {
+            // Un arrêt demandé : le `.part` reste (la reprise repartira de là).
+            if arrete() {
+                sortie.flush()?;
+                return Err(Erreur::Perimee(TELECHARGEMENT_ARRETE.into()));
+            }
             sortie.write_all(&m)?;
             recus += m.len() as u64;
             if plafond.is_some_and(|p| recus > p) {

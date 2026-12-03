@@ -125,11 +125,17 @@ fn par_lot(args: &[OsString]) -> bool {
     args.first().is_some_and(|a| a == "repertoires")
 }
 
-/// Lance l'enfant et lit ses lignes ; rend le contenu de sa ligne `fin`.
-fn executer(args: &[OsString], ligne: &mut dyn FnMut(&Value)) -> Resultat<Value> {
+/// L'ordre porte-t-il sur UNE archive 7z (ses 32 premiers octets contrôlés par le parent) ? Une liste se contrôle dans
+/// l'enfant ; un .rar (`lecteur_rar`, M2c) a son propre contrôle de signature.
+fn une_archive_7z(args: &[OsString]) -> bool {
+    !par_lot(args) && !args.first().is_some_and(|a| a.to_string_lossy().starts_with("rar-"))
+}
+
+/// Lance l'enfant et lit ses lignes ; rend le contenu de sa ligne `fin`. (Aussi pour les .rar : `lecteur_rar`.)
+pub(crate) fn executer(args: &[OsString], ligne: &mut dyn FnMut(&Value)) -> Resultat<Value> {
     #[cfg(test)]
     {
-        if !par_lot(args) {
+        if une_archive_7z(args) {
             verifier_entete(Path::new(&args[1]))?;
         }
         // Les tests unitaires n'ont pas Frogtend.exe sous la main : l'enfant est servi sur place (l'isolement réel a
@@ -161,7 +167,7 @@ pub fn programme_pour_les_tests(exe: &Path) {
 /// passe le vrai programme.
 pub fn executer_avec(exe: &Path, args: &[OsString], ligne: &mut dyn FnMut(&Value)) -> Resultat<Value> {
     // Une archive seule : ses 32 octets contrôlés ici ; une liste (« repertoires ») : contrôlés par l'enfant, une à une.
-    if !par_lot(args) {
+    if une_archive_7z(args) {
         verifier_entete(Path::new(args.get(1).ok_or_else(|| Erreur::Disque(PIEGEE.into()))?))?;
     }
     let mut c = std::process::Command::new(exe);
@@ -303,6 +309,12 @@ pub fn servir(args: &[OsString], sortie: &mut dyn Write) -> i32 {
             None => return 2,
         },
         "repertoires" => servir_repertoires(&args[1..], sortie),
+        // M2c : les .rar, lus par UnRAR (code C++) dans le même enfant enfermé.
+        "rar-lister" => crate::lecteur_rar::servir_lister(archive, sortie),
+        "rar-extraire" => match args.get(2) {
+            Some(d) => crate::lecteur_rar::servir_extraire(archive, Path::new(d), sortie),
+            None => return 2,
+        },
         "empreinte" => {
             let nombre = |i: usize| args.get(i).and_then(|m| m.to_str()).and_then(|m| m.parse::<u64>().ok());
             match (nombre(2).and_then(|c| u32::try_from(c).ok()), nombre(3)) {

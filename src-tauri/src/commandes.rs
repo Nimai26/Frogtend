@@ -13113,7 +13113,8 @@ pub async fn nexus_installer(app: AppHandle, noyau: State<'_, Noyau>, n: u32, pr
     }
     let taille = recu?;
     // Le format réel, sur les octets reçus (jamais d'après le nom).
-    if crate::mods::format_mod(&archive).is_none() {
+    // M2c-prépa : un .rar est lisible par Frogtend, mais PAS par cette voie tant qu'il n'est pas essayé en vrai.
+    if !matches!(crate::mods::format_mod(&archive), Some(crate::mods::FormatMod::Zip | crate::mods::FormatMod::SeptZ)) {
         return Err(Erreur::Refus("Ce fichier n'est ni un .zip ni un .7z (un .rar, peut-être) : Frogtend ne sait pas encore le poser. Choisis un autre fichier sur la page du mod s'il y en a un, ou installe-le à la main.".into()));
     }
     let a = archive.clone();

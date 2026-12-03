@@ -162,6 +162,15 @@ pub struct Flux {
     pub reprise: bool,
 }
 
+/// Une réponse d'erreur à un téléchargement en flux, laissée brute (`Client::flux_si_brut`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefusFlux {
+    pub statut: u16,
+    pub octets: Vec<u8>,
+    /// `Retry-After` en secondes, s'il y est et qu'il est un nombre.
+    pub reessayer_apres: Option<u64>,
+}
+
 /// Le motif envoyé par Firehouse (`{"detail": "..."}`), s'il y en a un lisible.
 pub(crate) fn motif_du_serveur(corps: &[u8]) -> Option<String> {
     let v: serde_json::Value = serde_json::from_slice(corps).ok()?;
@@ -383,6 +392,15 @@ impl Client {
     /// `flux`, avec `If-Range` à la reprise (SV6 : l'ETag `"<sha256>"` de l'installeur d'un serveur, géré par Firehouse) :
     /// un fichier changé répond 200 avec le fichier entier (le `.part` repart alors de zéro), jamais un morceau d'un autre.
     pub async fn flux_si(&self, route: &str, debut: u64, si: Option<&str>) -> Resultat<Flux> {
+        match self.flux_si_brut(route, debut, si).await? {
+            Ok(f) => Ok(f),
+            Err(refus) => Err(erreur_du_statut(refus.statut, &refus.octets)),
+        }
+    }
+
+    /// M2c : `flux_si`, mais une réponse d'erreur est rendue BRUTE (code, corps, `Retry-After`) pour être traduite par
+    /// l'appelant (le relais Nexus traduit par son `code`, `nexus_relais::erreur_relais`).
+    pub async fn flux_si_brut(&self, route: &str, debut: u64, si: Option<&str>) -> Resultat<std::result::Result<Flux, RefusFlux>> {
         // Un fichier ne voyage JAMAIS compressé : sa taille, sa reprise `Range` et son empreinte doivent rester exactes
         // (relevé du 24/11 : Firehouse compresse parfois sans qu'on le demande, besoin 58).
         let mut req = self.http_flux.get(self.url(route)).header(reqwest::header::ACCEPT_ENCODING, "identity");
@@ -398,11 +416,14 @@ impl Client {
             return Err(Erreur::Serveur("Firehouse a envoyé ce fichier compressé : le téléchargement s'arrête pour ne pas l'abîmer.".into()));
         }
         match rep.status().as_u16() {
-            206 => Ok(Flux { reponse: rep, reprise: true }),
-            200..=299 => Ok(Flux { reponse: rep, reprise: false }),
-            code => {
-                let octets = rep.bytes().await.unwrap_or_default();
-                Err(erreur_du_statut(code, &octets))
+            206 => Ok(Ok(Flux { reponse: rep, reprise: true })),
+            200..=299 => Ok(Ok(Flux { reponse: rep, reprise: false })),
+            statut => {
+                let reessayer_apres = rep.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
+                // Un corps d'erreur est court : jamais plus de 64 Ko gardés.
+                let mut octets = rep.bytes().await.unwrap_or_default().to_vec();
+                octets.truncate(64 * 1024);
+                Ok(Err(RefusFlux { statut, octets, reessayer_apres }))
             }
         }
     }

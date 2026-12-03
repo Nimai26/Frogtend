@@ -51,6 +51,13 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # Lire l'en-tête des NCA de la Switch (AES-128-XTS, switch_nca.rs) : déjà dans l'arbre des dépendances (par `nod`),
 # rien de plus à télécharger.
 aes = "0.8"
+# M2c-prépa (03/12, choix de Seb) : lire les .rar des mods. Code Rust MIT/Apache-2.0 ; il compile le code C++ officiel
+# d'UnRAR (licence UnRAR : gratuit pour décompresser, jamais pour refaire un compresseur RAR ; distribution libre), lié
+# statiquement (aucune DLL). Toujours lu dans un Frogtend enfant (`lecteur_rar.rs`).
+unrar = "0.5.8"
+# Sa couche C (déjà tirée par `unrar`, rien de plus à télécharger) : lire `RedirType` de l'en-tête RAR5 (liens,
+# jonctions, liens durs, copies de fichier), que l'API de `unrar` ne montre pas.
+unrar_sys = "0.5.8"
 
 [target.'cfg(windows)'.dependencies]
 # SDL3 compilé DANS le programme (décision de Seb, 30/09 : « SDL3 embarqué, aucune DLL ») : manettes PlayStation,

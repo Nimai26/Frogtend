@@ -62,6 +62,8 @@ pub mod nuage_steam;
 pub mod abri_parties;
 pub mod moteurs_parties;
 pub mod sept_z;
+pub mod lecteur_rar;
+pub mod mods_activation;
 pub mod registre;
 pub mod reconciliation;
 pub mod empreintes;

@@ -417,7 +417,9 @@ pub fn courrier(donnees: &std::path::Path) -> usize {
     std::fs::read_dir(boite(donnees)).map(|l| l.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "lien")).count()).unwrap_or(0)
 }
 
-/// Un nom de fichier de Nexus que Frogtend sait poser (zip ou 7z ; le format réel est revérifié sur les octets reçus).
+/// Un nom de fichier de Nexus que Frogtend sait poser PAR LIEN NXM (zip ou 7z ; le format réel est revérifié sur les
+/// octets reçus). M2c-prépa : le .rar est lisible (`lecteur_rar`) mais PAS encore pris en charge par ce chemin (pas
+/// encore essayé en vrai) ; il reste refusé ici.
 pub fn nom_pris_en_charge(nom: &str) -> bool {
     let n = nom.to_ascii_lowercase();
     n.ends_with(".zip") || n.ends_with(".7z")
