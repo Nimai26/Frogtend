@@ -1098,6 +1098,7 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Galaxy lu pour tout jeu GOG (`verrou_a_lire`) ; bande de droite et canapé = `ResumeModsPc`. Revues lancement + UI :
   0 bloquant ; 4 importants (verrou GOG sans Vortex, Nexus GOG, bilan du retrait inatteignable, « Revérifier » sans
   relecture) et 10 mineurs corrigés. Coût noté : relevé des processus à chaque lecture d'un jeu GOG.
+  **✅ M2a VALIDÉ par Seb le 03/12** (0.241.0 étapes 1-3, 5-7 ; 0.241.1 étape 4 bis : la ligne garde sa place).
 - **✅ Seb (03/12, relayé par Firehouse, amendement 2 de 1.62)** : « les recommandés c'est bien, mais il faut SURTOUT
   présenter TOUS les mods dispo pour la version du jeu possédée ; et en cas de nouvelle installation, vérifier la
   compatibilité si la version du jeu a changé ». Côté Frogtend : liste complète paginée avec verdict par mod (inconnu

@@ -18,7 +18,7 @@
 - [x] 4. (Seb 03/12 : remettre OK ; ranger OK mais la ligne sautait → 4 bis) Remettre puis re-ranger UN ancien mod depuis la page : la ligne reste à sa place, le focus aussi.
 - [x] 5. (validé par Seb le 03/12, XCOM 2) Un autre jeu PC (Steam ou hors boutique) : même page, sans rien de propre à Cyberpunk.
 - [x] 6. (validé par Seb le 03/12) Mario Kart 8 Deluxe : la page des mods Switch marche comme avant.
-- [ ] 7. Canapé (Taodbox) : « Gérer le jeu » → Mods, tout à la manette (LB/RB, A, B).
+- [x] 7. (validé par Seb le 03/12) Canapé (Taodbox) : « Gérer le jeu » → Mods, tout à la manette (LB/RB, A, B).
 
 ## 📦 Ranger Minecraft Hikari (0.240.0, lot Serveurs SV7) — ⚠ CACHÉ, JAMAIS ESSAYÉ EN VRAI
 Codé et testé, mais l'interrupteur `RANGEMENT_OUVERT` est fermé : rien n'est visible. À ouvrir seulement pour un
