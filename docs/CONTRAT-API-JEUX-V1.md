@@ -940,6 +940,18 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   `attente_accord` (budget de Seb) affiché « en attente de l'accord de Seb », sans montant. `savoir.etat` peut valoir
   `a_confirmer` (forme EXACTE de `valide`, servi tout de suite) → affiché « préparé par l'IA, pas encore relu » ; les
   fiches portent `relecture: "a_confirmer" | "valide"`. Un jeu jamais demandé reste `inconnu`.
+- **Amendement 2, § 2 bis « TOUS les mods pour la version possédée » (Seb, 03/12 ; FIGÉ avec 6 précisions de
+  Frogtend ; codé au lot 2 de Firehouse)** : `GET /{jeu}/mods?liste=tous&version_affichee=&version_exe=` (au moins une
+  version ; `q=` permis ; `offset`/`count` ≤ 50 ; `tri=endorsements|downloads|maj`, départagé par nom ; page gardée 1 h
+  chez Firehouse — Frogtend écarte quand même un mod_id déjà affiché) → `{total, version_jeu_reconnue | null, mods:
+  [... + compatibilite {compatible: true|false|null, certitude, raison}]}` (verdict de la route 7 de 1.54) ; `a_jour=1`
+  = mis à jour depuis la sortie de cette version (indice, pas preuve ; `a_jour_indisponible: true` si la date n'est pas
+  tenue). `version_jeu_reconnue: null` → afficher « version du jeu non reconnue : compatibilité inconnue pour tous ».
+  Plan (route 4) : `?version_affichee=&version_exe=` + `compatibilite` (false/haute = pose refusée avec la raison ;
+  false/moyenne = avertissement contournable ; null = « inconnue »). Côté Frogtend : version du jeu notée par pose ; si
+  elle a changé, mods posés revérifiés (route 7, lots ≤ 300) AVANT de relancer, chaque false/null signalé, rien retiré
+  sans accord ; jamais un jeu bloqué par le réseau (hors ligne ou attente plafonnée → lancé avec « compatibilité pas
+  revérifiée »).
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
