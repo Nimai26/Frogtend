@@ -1098,6 +1098,13 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Galaxy lu pour tout jeu GOG (`verrou_a_lire`) ; bande de droite et canapé = `ResumeModsPc`. Revues lancement + UI :
   0 bloquant ; 4 importants (verrou GOG sans Vortex, Nexus GOG, bilan du retrait inatteignable, « Revérifier » sans
   relecture) et 10 mineurs corrigés. Coût noté : relevé des processus à chaque lecture d'un jeu GOG.
+- **✅ Seb (03/12, relayé par Firehouse, amendement 2 de 1.62)** : « les recommandés c'est bien, mais il faut SURTOUT
+  présenter TOUS les mods dispo pour la version du jeu possédée ; et en cas de nouvelle installation, vérifier la
+  compatibilité si la version du jeu a changé ». Côté Frogtend : liste complète paginée avec verdict par mod (inconnu
+  jamais « compatible ») ; version du jeu notée à chaque pose ; si elle change, revérifier les mods posés AVANT de
+  relancer, prévenir pour chaque false/null, ne rien retirer sans accord ; hors ligne ou réseau lent (attente
+  plafonnée) → le jeu part quand même avec « compatibilité pas revérifiée ». Précisions envoyées à Firehouse (total, q=,
+  ordre stable, version exe seule → version_jeu_reconnue).
 - **M3 (savoir de Firehouse, besoin 61 B)** : compatibilité par version du jeu affichée (« compatibilité inconnue » jamais « compatible »).
 
 
