@@ -9,7 +9,7 @@
 ## 📦 Ranger Minecraft Hikari (0.240.0, lot Serveurs SV7) — ⚠ CACHÉ, JAMAIS ESSAYÉ EN VRAI
 Codé et testé, mais l'interrupteur `RANGEMENT_OUVERT` est fermé : rien n'est visible. À ouvrir seulement pour un
 essai réel avec toi, sur une installation Hikari qu'on accepte de déplacer (copie complète vérifiée d'abord).
-- [ ] 0. Sur Venkman, rien ne change : la carte Minecraft dit « ▶ Jouer », aucun « 📦 Ranger », aucun nouveau réglage.
+- [x] 0. Sur Venkman, rien ne change (validé par Seb le 03/12) : la carte Minecraft dit « ▶ Jouer », aucun « 📦 Ranger », aucun nouveau réglage.
 - [ ] 1. (essai réel, interrupteur ouvert) « 📦 Ranger dans Frogtend » : fenêtre d'accord (place ≈ 5,8 Go, durée,
       dossiers, pare-feu Java), « Le laisser où il est » sélectionné d'office.
 - [ ] 2. Rangement : copie de sécurité, retrait de l'ancien dossier (moins de 120 s), installation, remise des
