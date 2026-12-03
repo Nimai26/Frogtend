@@ -207,9 +207,40 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     await ouvrir();
     await fireEvent.click(within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }));
     await attendre();
-    expect(f.confirmer.mock.calls[0][0]).toBe('🧹 Retirer « Remis A » ?');
+    expect(f.confirmer.mock.calls[0][0]).toBe('🧹 Ranger « Remis A » ?');
+    expect((f.confirmer.mock.calls[0][1] as { libelleValider: string }).libelleValider).toBe('🧹 Ranger');
     expect((f.confirmer.mock.calls[0][1] as { danger: boolean }).danger).toBe(true);
     expect(f.retirerMod).toHaveBeenCalledWith(12, 'Remis A-1-1', 42);
+  });
+
+  it('essai de Seb (0.241.0) : « Ranger » le mod remis en tête de « Tout » : la ligne garde sa place et le focus', async () => {
+    simu.poses = [];
+    simu.proposes = Array.from({ length: 16 }, (_, i) => propose(`Proposé ${String(i + 1).padStart(2, '0')}`));
+    await ouvrir();
+    expect(screen.getByRole('tab', { name: 'Tout (19)' }).getAttribute('aria-selected')).toBe('true');
+    const avant = nomsAffiches();
+    expect(avant[0]).toBe('Remis A');
+    expect(avant.slice(-2)).toEqual(['Rangé B', 'Rangé C']);
+    const b = within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ });
+    b.focus();
+    f.retirerMod.mockImplementation(async () => {
+      simu.vortex = vortex({ remis: [], retires: [vm('Rangé B'), vm('Rangé C', 12), vm('Remis A')] });
+      return { ranges: 3, changes: 0, partis: 0, places_prises: 0, erreurs: 0, coinces: 0, mods: 1 };
+    });
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.retirerMod).toHaveBeenCalledWith(12, 'Remis A-1-1', 42);
+    // Rangé, il irait avec les rangés (après les 16 proposés) : il reste en tête, à la même place, et garde le focus.
+    expect(nomsAffiches()).toEqual(avant);
+    const ici = document.activeElement as HTMLElement;
+    expect(ici.closest('li')).toBe(lignes()[0]);
+    expect(ici.closest('li')).toBe(ligneDe('Remis A'));
+    expect(ici.textContent).toBe('↩ Remettre');
+    // Un autre onglet puis « Tout » de nouveau : la liste reprend son ordre (le mod rangé avec les rangés).
+    await fireEvent.click(screen.getByRole('tab', { name: '📦 Anciens mods rangés (3)' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Tout (19)' }));
+    expect(nomsAffiches()[0]).toBe('Proposé 01');
+    expect(nomsAffiches().slice(-3)).toEqual(['Rangé B', 'Rangé C', 'Remis A']);
   });
 
   it('« Annuler » : rien n’est fait, et le focus reste à la ligne', async () => {

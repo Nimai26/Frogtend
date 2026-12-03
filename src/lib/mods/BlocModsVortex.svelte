@@ -363,7 +363,7 @@
               <li data-cle={`jeu:${m.source}`} tabindex={tabLigne}>
                 <span class="nom">{m.nom}</span>
                 <span class="action">
-                  <button class="btn petit" aria-label={`Retirer ${m.nom}`} onclick={() => retirerMod(m)} disabled={verrouille} aria-describedby={decrit}>🧹 Retirer</button>
+                  <button class="btn petit" aria-label={`Ranger ${m.nom}`} onclick={() => retirerMod(m)} disabled={verrouille} aria-describedby={decrit}>🧹 Ranger</button>
                 </span>
                 <span class="muted detail">{detailMod(m)}</span>
               </li>

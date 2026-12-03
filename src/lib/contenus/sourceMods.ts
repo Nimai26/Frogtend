@@ -78,6 +78,20 @@ export function nombresPar<M>(l: M[], choix: ChoixListe[], dans: (m: M, cle: str
   return n;
 }
 
+/** La liste affichée pendant que des lignes sont gardées : chaque mod reprend sa place dans `ordre` (l'ordre affiché
+ * avant la première action), même si son nouvel état le rangerait ailleurs. Un mod absent de `ordre` (entré dans la
+ * liste après coup) se place juste après celui qui le précède dans `l`. Sans `ordre`, `l` telle quelle. */
+export function figer<M extends { cle: string }>(l: M[], ordre: string[] | null): M[] {
+  if (!ordre) return l;
+  const rang = new Map(ordre.map((c, i) => [c, i]));
+  const r = l.filter((x) => rang.has(x.cle)).sort((a, b) => rang.get(a.cle)! - rang.get(b.cle)!);
+  l.forEach((x, i) => {
+    if (rang.has(x.cle)) return;
+    r.splice(i ? r.indexOf(l[i - 1]) + 1 : 0, 0, x);
+  });
+  return r;
+}
+
 /** « Technique (12) ». */
 export function libelleChoix(choix: ChoixListe[], cle: string, n: number): string {
   return `${choix.find((x) => x.cle === cle)?.libelle ?? cle} (${n.toLocaleString('fr-FR')})`;

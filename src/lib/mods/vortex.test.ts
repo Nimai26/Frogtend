@@ -177,7 +177,7 @@ describe('les textes des mods de Vortex', () => {
 
   it('0.227.1 : retirer un mod remis se dit simplement, et son bilan aussi', () => {
     const x = m('Immersive Bullet Holes', 3);
-    expect(titreRetraitMod(x)).toBe('🧹 Retirer « Immersive Bullet Holes » ?');
+    expect(titreRetraitMod(x)).toBe('🧹 Ranger « Immersive Bullet Holes » ?');
     expect(messageRetraitMod(x)).toContain('ses 3 fichiers sont rangés de nouveau à part');
     expect(messageRetraitMod(x)).toContain('Rien n’est effacé.');
     expect(messageRetraitMod(m('A', 1))).toContain('son fichier est rangé');

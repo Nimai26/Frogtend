@@ -5,13 +5,13 @@
   // (`$lib/mods/PageModsPc.svelte`) y branchent leur commande de ligne, leur fiche et leur bloc d'état.
   // Onglets (LB / RB au canapé), filtres d'état, recherche (bureau seulement), paquets de 50 (bureau) ou 25 (canapé),
   // une commande par ligne ; le détail en colonne au bureau, la ligne dépliée au canapé (A déplie, B replie). Une ligne
-  // sur laquelle on agit reste affichée (`gardes`), et le focus ne remonte jamais en haut après une action.
+  // sur laquelle on agit reste affichée, à sa place (`gardes`, `ordreFige`), et le focus ne remonte jamais en haut après une action.
   import type { Snippet } from 'svelte';
   import { tick, untrack } from 'svelte';
   import { compteRecherche } from '$lib/dialogues/filtre';
   import { fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
   import { libelleVoirPlus, PAQUET_BUREAU, PAQUET_CANAPE } from './mods';
-  import { chercherDans, ident, libelleChoix, nombresPar, type CtxLigne, type CtxOutils, type ModListe, type SourceMods } from './sourceMods';
+  import { chercherDans, figer, ident, libelleChoix, nombresPar, type CtxLigne, type CtxOutils, type ModListe, type SourceMods } from './sourceMods';
 
   let {
     source,
@@ -58,6 +58,10 @@
   /** Les mods sur lesquels la personne vient d'agir : ils restent affichés, avec leur nouvel état, jusqu'au prochain
    * changement d'onglet, de filtre ou de recherche (jamais une ligne qui disparaît sous le doigt). */
   let gardes = $state<string[]>([]);
+  /** L'ordre affiché au moment de la première action (A-TESTER 0.241.0, étape 4) : tant que des lignes sont gardées,
+   * chacune garde sa PLACE, pas seulement sa présence (un mod remis puis « rangé » ne saute pas dans le groupe des rangés,
+   * loin sous le doigt). Effacé avec `gardes`. */
+  let ordreFige = $state.raw<string[] | null>(null);
   /** Au bureau : le mod dont la fiche est dans la colonne de droite. */
   let choisi = $state<string | null>(null);
   /** Au canapé : les lignes dépliées (A sur le nom). */
@@ -85,7 +89,7 @@
   const visibles = $derived.by(() => {
     if (!gardes.length) return repondent;
     const ok = new Set(repondent.map((x) => x.cle));
-    return mods.filter((x) => ok.has(x.cle) || gardes.includes(x.cle));
+    return figer(mods.filter((x) => ok.has(x.cle) || gardes.includes(x.cle)), ordreFige);
   });
   const montres = $derived(visibles.slice(0, limite));
   const partiel = $derived(onglet !== 'tout' || !!filtre || !!trouves);
@@ -139,6 +143,7 @@
   function remettre() {
     limite = paquet;
     gardes = [];
+    ordreFige = null;
   }
   function changerOnglet(o: string) {
     onglet = o;
@@ -150,6 +155,8 @@
   }
 
   function garder(cles: string[]) {
+    // Appelé AVANT l'action : la liste affichée a encore son ordre d'avant, c'est lui qui est figé.
+    if (!ordreFige) ordreFige = visibles.map((x) => x.cle);
     const n = cles.filter((c) => !gardes.includes(c));
     if (n.length) gardes = [...gardes, ...n];
   }

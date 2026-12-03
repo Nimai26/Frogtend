@@ -99,7 +99,7 @@ export function actionToutRemettre(id: number, e: EtatVortex): ActionVortex {
 /** 🧹 Ranger de nouveau UN mod remis (« 🧩 Dans le jeu »). */
 export function actionRetirerMod(id: number, m: ModVortex): ActionVortex {
   return {
-    demander: () => confirmer(titreRetraitMod(m), { message: messageRetraitMod(m), danger: true, libelleValider: '🧹 Retirer' }),
+    demander: () => confirmer(titreRetraitMod(m), { message: messageRetraitMod(m), danger: true, libelleValider: '🧹 Ranger' }),
     faire: async (annoncer) => {
       annoncer(`Retrait de ${m.nom}.`);
       const b = await operer(id, `🧹 Retrait de « ${m.nom} » (ne ferme pas Frogtend)`, (s) => api.modsVortexRetirerMod(id, m.source, s), { etape: 'retrait', total: m.fichiers });

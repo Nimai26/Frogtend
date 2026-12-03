@@ -1,6 +1,6 @@
 // 🧩 M2a : les petites fonctions de la liste commune des mods (nombres par onglet ou filtre, libellés, recherche).
 import { describe, expect, it } from 'vitest';
-import { chercherDans, ident, libelleChoix, nombresPar } from './sourceMods';
+import { chercherDans, figer, ident, libelleChoix, nombresPar } from './sourceMods';
 
 const CHOIX = [
   { cle: 'tout', libelle: 'Tout' },
@@ -27,5 +27,18 @@ describe('la liste commune des mods', () => {
 
   it('les identifiants HTML d’un mod', () => {
     expect(ident('fiche', { cle: 'fr-0123' })).toBe('mod-fiche-fr-0123');
+  });
+
+  it('figer : chaque mod garde sa place d’avant l’action ; un nouveau venu suit son voisin ; sans ordre, rien ne bouge', () => {
+    const m = (cle: string) => ({ cle });
+    const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map(m);
+    // « a » (remis, en tête) est rangé : son nouvel état le classerait après « c ».
+    expect(figer([b, c, a], ['a', 'b', 'c']).map((x) => x.cle)).toEqual(['a', 'b', 'c']);
+    // « d » entre dans la liste après coup : juste après « b », qui le précède.
+    expect(figer([b, d, c, a], ['a', 'b', 'c']).map((x) => x.cle)).toEqual(['a', 'b', 'd', 'c']);
+    // Un nouveau venu en tête reste en tête ; un mod disparu ne laisse pas de trou.
+    expect(figer([e, c, a], ['a', 'b', 'c']).map((x) => x.cle)).toEqual(['e', 'a', 'c']);
+    const l = [b, a];
+    expect(figer(l, null)).toBe(l);
   });
 });

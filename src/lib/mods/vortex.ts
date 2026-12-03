@@ -181,9 +181,9 @@ export function messageRemise(m: ModVortex, version: string | null): string {
   return version ? `${base} Il ne marche peut-être pas avec la version ${version}.` : `${base} Il ne marche peut-être pas avec cette version du jeu.`;
 }
 
-/** 0.227.1 : le titre de la confirmation « 🧹 Retirer » d'un mod remis (partie « 🧩 Dans le jeu »). */
+/** 0.227.1 : le titre de la confirmation « 🧹 Ranger » d'un mod remis (partie « 🧩 Dans le jeu »). */
 export function titreRetraitMod(m: ModVortex): string {
-  return `🧹 Retirer « ${m.nom} » ?`;
+  return `🧹 Ranger « ${m.nom} » ?`;
 }
 
 /** Le message de cette confirmation : ce qui se passe, sans rien effacer. */

@@ -330,13 +330,13 @@ describe('le bloc des mods de Vortex', () => {
     const ligne = document.querySelector<HTMLElement>('li[data-cle="jeu:BH-15309"]')!;
     expect(ligne.querySelector('.nom')?.textContent).toBe('(4k) Immersive Bullet Holes');
     expect(ligne.textContent).toContain('3 fichiers');
-    const b = screen.getByRole('button', { name: 'Retirer (4k) Immersive Bullet Holes' });
+    const b = screen.getByRole('button', { name: 'Ranger (4k) Immersive Bullet Holes' });
     reponse = etatVortex({ present: false, mods: [], retires: [...retire(283), bh], remis: [], retrait: APRES });
     b.focus();
     await fireEvent.click(b);
     await attendre();
     const [titre, o] = confirmer.mock.calls[0] as [string, { message: string; danger: boolean; libelleValider: string }];
-    expect(titre).toBe('🧹 Retirer « (4k) Immersive Bullet Holes » ?');
+    expect(titre).toBe('🧹 Ranger « (4k) Immersive Bullet Holes » ?');
     expect(o.danger).toBe(true);
     expect(o.message).toContain('Rien n’est effacé');
     expect(etapes).toEqual(['abri avant_mod true', 'progres 🧹 Retrait de « (4k) Immersive Bullet Holes » (ne ferme pas Frogtend)']);
@@ -354,7 +354,7 @@ describe('le bloc des mods de Vortex', () => {
     confirmer.mockImplementation(async () => false);
     reponse = etatVortex({ present: false, mods: [], retires: [], remis: [m('A', 2, 'A-1')], retrait: APRES });
     await ouvrir();
-    await fireEvent.click(screen.getByRole('button', { name: 'Retirer A' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Ranger A' }));
     await attendre();
     expect(abri).not.toHaveBeenCalled();
     expect(retirerMod).not.toHaveBeenCalled();
@@ -383,7 +383,7 @@ describe('le bloc des mods de Vortex', () => {
     await attendre();
     expect(document.body.textContent).not.toContain('⛔');
     expect(document.querySelectorAll('[aria-describedby]')).toHaveLength(0);
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Retirer A' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Ranger A' }));
   });
 
   it('« Dans le jeu » par paquets de 25, avec la recherche au bureau ; au canapé, chaque ligne se vise même tout grisé', async () => {
@@ -434,7 +434,7 @@ describe('le bloc des mods de Vortex', () => {
     retirerMod.mockImplementationOnce(async () => ({ ranges: 1, changes: 1, partis: 0, places_prises: 0, erreurs: 0, coinces: 0, mods: 1 }));
     reponse = etatVortex({ present: false, mods: [], retires: [], remis: [m('A', 2, 'A-1')], retrait: APRES });
     await ouvrir();
-    await fireEvent.click(screen.getByRole('button', { name: 'Retirer A' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Ranger A' }));
     await attendre();
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^« A » est en partie retiré \(1 fichier rangé\)/), 'alerte');
   });

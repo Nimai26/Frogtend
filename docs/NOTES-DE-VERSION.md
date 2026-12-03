@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.241.1 — 🧩 Page « Mods » : la ligne reste à sa place
+
+- Corrigé (essai de Seb) : après « 🧹 Ranger » un ancien mod remis, sa ligne sautait plus bas dans l'onglet « Tout »
+  et sortait de l'écran ; elle garde maintenant sa place et le curseur, jusqu'à ce que tu changes d'onglet ou de
+  recherche (vaut pour toutes les listes de mods, Switch comprise).
+- Le bouton et sa fenêtre disent tous deux « Ranger » (la fenêtre disait « Retirer »).
+
 ## 0.241.0 — 🧩 Une page « Mods » pour tous les jeux PC
 
 - Nouveau : chaque jeu PC (hors boutique, Steam, GOG) a sa page « 🧩 Mods », au bureau et dans Taodbox, avec
