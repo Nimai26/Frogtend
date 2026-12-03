@@ -6,7 +6,7 @@
   import { page } from '$app/state';
   import { tick } from 'svelte';
   import BlocContenus from '$lib/contenus/BlocContenus.svelte';
-  import BlocModsVortex from '$lib/mods/BlocModsVortex.svelte';
+  import ResumeModsPc from '$lib/mods/ResumeModsPc.svelte';
   import { etat, reglerProfil } from '$lib/etat.svelte';
   import { tele } from '$lib/ludotheque/telechargements.svelte';
   import { aDesEmplacements } from '$lib/parties/parties';
@@ -131,8 +131,9 @@
       </div>
     {/if}
     <BlocContenus id={jeu} {titre} {plateforme} deplie bind:vide />
-    <!-- Lot M1 : les mods posés par Vortex (retirer, remettre), à la manette ; déplié. -->
-    {#if jeuPc}<BlocModsVortex id={jeu} {titre} deplie />{/if}
+    <!-- M2a : les mods d'un jeu PC — un résumé et « 🧩 Gérer les mods », qui ouvre leur page au canapé (à la manette :
+         posés par Frogtend, proposés par Firehouse, anciens mods de Vortex remis ou rangés, retrait de Vortex). -->
+    {#if jeuPc}<ResumeModsPc id={jeu} {titre} />{/if}
     {#if vide && !jeuPc}<p class="muted">Rien à régler pour ce jeu : il n’a ni mise à jour, ni DLC, ni mod.</p>{/if}
   {:else}
     <p class="muted">Ce jeu n’est pas sur ce PC.</p>

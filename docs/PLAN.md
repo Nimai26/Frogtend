@@ -1090,6 +1090,14 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   en dur. En attendant : M2 réinstalle les anciens mods de Vortex (tous les jeux) au placement relevé, et dit « pas
   encore de mods proposés pour ce jeu » ailleurs. Écriture hors du dossier du jeu : SEULEMENT la base fermée
   Documents\My Games\<sous-dossier servi> (copie avant modification, retrait prouvé), accord de Seb du 03/12.
+- **M2a codé le 03/12 (0.241.0)** : `contenus/ListeMods.svelte` + `sourceMods.ts` (liste générique ; `PageMods.svelte`
+  = source Switch, ses 30 tests inchangés) ; source PC pour TOUT jeu PC (`mods/modsPc.ts`, `modsPc.svelte.ts`,
+  `PageModsPc.svelte`, `actionsVortex.ts`) ; `choisirMods` supprimé (→ `retirerModPose`, `installerModPropose`) ;
+  entrée « 🧩 Mods » ouverte aux jeux GOG (`BOUTIQUES_MODS`, recopie de `jeu_pour_un_mod`, test qui relit
+  commandes.rs) ; question de risque pour toute boutique (aussi par lien Nexus : `InfosNexus.boutique`) ; verrou
+  Galaxy lu pour tout jeu GOG (`verrou_a_lire`) ; bande de droite et canapé = `ResumeModsPc`. Revues lancement + UI :
+  0 bloquant ; 4 importants (verrou GOG sans Vortex, Nexus GOG, bilan du retrait inatteignable, « Revérifier » sans
+  relecture) et 10 mineurs corrigés. Coût noté : relevé des processus à chaque lecture d'un jeu GOG.
 - **M3 (savoir de Firehouse, besoin 61 B)** : compatibilité par version du jeu affichée (« compatibilité inconnue » jamais « compatible »).
 
 

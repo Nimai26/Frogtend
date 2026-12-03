@@ -12,7 +12,9 @@
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { etat } from '$lib/etat.svelte';
   import { tele } from '$lib/ludotheque/telechargements.svelte';
-  import { choisirMods, jeuPcSansEmulateur, partie } from '$lib/ludotheque/jeu.svelte';
+  import { goto } from '$app/navigation';
+  import { adressePageModsPc, retenirRetourMods } from '$lib/contenus/pageMods';
+  import { jeuPcSansEmulateur, modsPcPossibles, partie } from '$lib/ludotheque/jeu.svelte';
   import { accordCheatEngine } from '$lib/mods/cheatengine';
 
   const id = $derived(Number(page.url.searchParams.get('jeu')));
@@ -189,12 +191,15 @@
         {#if t.page_mods}
           <p><button class="btn petit" onclick={() => avantDeModder(t?.page_mods ?? undefined)}>🌐 Page des mods et correctifs (PCGamingWiki…)</button></p>
         {/if}
-        <!-- Un seul écran pour voir, installer et retirer les mods (contrat 1.19) : celui de ⚙ Gérer le jeu, pour un jeu
-             PC lancé sans émulateur (comme lui). -->
+        <!-- Un seul écran pour voir, installer et retirer les mods (contrat 1.19) : la page des mods du jeu (M2a), pour un
+             jeu PC lancé sans émulateur, hors boutique ou d'une boutique que le cœur accepte. -->
         <p>
           {t.mods.length} mod(s) connu(s) pour ce jeu.
-          {#if jeuPcSansEmulateur(id)}
-            <button class="btn" onclick={() => choisirMods(id)}>🧩 Voir, installer ou retirer les mods</button>
+          {#if modsPcPossibles(id)}
+            <!-- Au retour, le focus revient sur « 🧩 Gérer les mods » de la fiche (comme depuis la fiche). -->
+            <button class="btn" onclick={() => (retenirRetourMods(id), goto(adressePageModsPc(id, jeu?.titre ?? '', false)))}>🧩 Voir, installer ou retirer les mods</button>
+          {:else if jeuPcSansEmulateur(id)}
+            <span class="muted">Frogtend ne sait pas encore poser de mods dans les jeux de cette boutique.</span>
           {:else if tele.jeux[id]?.installation}
             <span class="muted">Les mods de jeux PC ne s’installent pas dans un jeu lancé par un émulateur.</span>
           {:else}

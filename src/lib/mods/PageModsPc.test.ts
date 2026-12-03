@@ -1,0 +1,468 @@
+// 🧩 M2a : la page des mods d'un jeu PC (la liste commune des mods, source « jeu PC ») — au bureau et au canapé, pour
+// n'importe quel jeu PC : les mods posés par Frogtend (retirer), ceux que Firehouse propose (installer), les anciens mods
+// de Vortex (ranger de nouveau, remettre), une action à la fois, la ligne gardée, le focus jamais en haut, les verrous
+// (partie en cours, GOG Galaxy ouvert) dits à hauteur des boutons, LB / RB et A / B au canapé.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import type { EtatVortex, ModInstalle, ModVortex } from '$lib/api';
+import type { ModJeu } from './mods';
+
+const simu = vi.hoisted(() => ({
+  poses: [] as ModInstalle[],
+  proposes: [] as ModJeu[] | null,
+  vortex: null as EtatVortex | null,
+  possibles: true,
+  enPartie: false,
+  tele: { charge: true },
+}));
+const f = vi.hoisted(() => ({
+  modsInstalles: vi.fn(),
+  jeuTriches: vi.fn(),
+  modsVortexEtat: vi.fn(),
+  remettre: vi.fn(async (..._a: unknown[]) => ({ remis: 3, places_prises: 0, changes: 0, deploiement_remis: false })),
+  retirerMod: vi.fn(async (..._a: unknown[]) => ({ ranges: 3, changes: 0, partis: 0, places_prises: 0, erreurs: 0, coinces: 0, mods: 1 })),
+  toutRanger: vi.fn(async (..._a: unknown[]) => ({ ranges: 5, changes: 0, partis: 0, places_prises: 0, erreurs: 0, coinces: 0, mods: 2 })),
+  toutRemettre: vi.fn(async (..._a: unknown[]) => ({ remis: 9, places_prises: 0, changes: 0, deploiement_remis: true })),
+  confirmer: vi.fn(async (..._a: unknown[]) => true),
+  toast: vi.fn(),
+  retirerModPose: vi.fn(async (..._a: unknown[]) => true),
+  installerModPropose: vi.fn(async (..._a: unknown[]) => true),
+  abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => faire()),
+}));
+
+vi.mock('$lib/api', () => ({
+  taille: (o: number) => `${o} o`,
+  estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e,
+  api: {
+    modsInstalles: (...a: unknown[]) => f.modsInstalles(...a),
+    jeuTriches: (...a: unknown[]) => f.jeuTriches(...a),
+    modsVortexEtat: (...a: unknown[]) => f.modsVortexEtat(...a),
+    modsVortexRemettre: (...a: unknown[]) => f.remettre(...a),
+    modsVortexRetirerMod: (...a: unknown[]) => f.retirerMod(...a),
+    modsVortexToutRanger: (...a: unknown[]) => f.toutRanger(...a),
+    modsVortexToutRemettre: (...a: unknown[]) => f.toutRemettre(...a),
+  },
+}));
+vi.mock('$lib/dialogues/fenetres.svelte', () => ({
+  confirmer: (...a: unknown[]) => f.confirmer(...a),
+  toast: (...a: unknown[]) => f.toast(...a),
+  choisir: vi.fn(async () => null),
+  informer: vi.fn(async () => {}),
+}));
+vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {} } }));
+vi.mock('$lib/ludotheque/jeu.svelte', async () => {
+  const { partieSimulee } = await import('./essaisPartie.svelte');
+  return {
+  lancementImpossible: () => simu.enPartie || partieSimulee.enCours,
+  modsPcPossibles: () => simu.possibles,
+  retirerModPose: (...a: unknown[]) => f.retirerModPose(...a),
+  installerModPropose: (...a: unknown[]) => f.installerModPropose(...a),
+  };
+});
+vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu.tele }));
+vi.mock('$lib/parties/abriAvant', () => ({ avecAbriAvant: (...a: unknown[]) => f.abri(...(a as Parameters<typeof f.abri>)) }));
+vi.mock('./progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>) => travail(42) }));
+const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/mods?jeu=12&titre=Un%20jeu&sorte=pc') }));
+vi.mock('$app/state', () => ({
+  get page() {
+    return adresse;
+  },
+}));
+
+import PageModsPc from './PageModsPc.svelte';
+import { partieSimulee } from './essaisPartie.svelte';
+import { appliquer } from '$lib/taodbox/manette.svelte';
+
+const retour = vi.spyOn(history, 'back').mockImplementation(() => {});
+Element.prototype.scrollIntoView = () => {};
+
+const pose = (nom: string, x: Partial<ModInstalle> = {}): ModInstalle => ({ cle: `${nom}-cle`, mod_nom: nom, fichier: 'a.zip', pose_le: '1', etat: 'installe', fichiers: [], ...x });
+const fichier = { nom: 'x.zip', taille: 2048, sha256: null, url: 'https://github.com/a/b/releases/download/v1/x.zip', licence: 'MIT', licence_libre: true, pre_version: false, depot: 'a/b', depot_deplace: false, methode: 'extraire', cible: { base: 'jeu', dossier: '' }, a_confirmer: false, consignes_url: null };
+const propose = (nom: string, x: Partial<ModJeu> = {}): ModJeu => ({ nom, description: `${nom} makes the game better.`, fichiers: [fichier], ...x });
+const vm = (nom: string, fichiers = 3): ModVortex => ({ source: `${nom}-1-1`, nom, fichiers });
+function vortex(x: Partial<EtatVortex> = {}): EtatVortex {
+  return {
+    present: false,
+    refus: null,
+    mods: [],
+    fichiers: 0,
+    octets: 0,
+    retrait: null,
+    retires: [],
+    remis: [],
+    diagnostic: { version: '1.0', version_precedente: null, refus: [], plante: null, erreurs_scripts: 0, outil_scripts: null },
+    en_cause: [],
+    verrou: null,
+    ...x,
+  };
+}
+
+async function attendre() {
+  for (let i = 0; i < 10; i++) {
+    await tick();
+    await Promise.resolve();
+  }
+}
+async function ouvrir(canape = false) {
+  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/mods?jeu=12&titre=Un%20jeu&sorte=pc`);
+  if (canape) document.documentElement.setAttribute('data-taodbox', '');
+  render(PageModsPc);
+  await attendre();
+}
+const lignes = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')];
+const nomsAffiches = () => lignes().map((l) => l.querySelector('[data-sorte="nom"]')?.textContent?.trim());
+const ligneDe = (nom: string) => lignes().find((l) => l.querySelector('[data-sorte="nom"]')?.textContent?.trim() === nom)!;
+
+beforeEach(() => {
+  simu.poses = [pose('DXVK')];
+  simu.proposes = [propose('Widescreen Fix')];
+  simu.vortex = vortex({ remis: [vm('Remis A')], retires: [vm('Rangé B'), vm('Rangé C', 12)] });
+  simu.possibles = true;
+  simu.enPartie = false;
+  simu.tele.charge = true;
+  partieSimulee.enCours = false;
+  for (const x of Object.values(f)) x.mockClear();
+  f.modsInstalles.mockImplementation(async () => structuredClone(simu.poses));
+  f.jeuTriches.mockImplementation(async () => (simu.proposes === null ? Promise.reject({ sorte: 'reseau', motif: 'injoignable' }) : { mods: structuredClone(simu.proposes) }));
+  f.modsVortexEtat.mockImplementation(async () => structuredClone(simu.vortex));
+  f.confirmer.mockImplementation(async () => true);
+  f.retirerModPose.mockImplementation(async () => true);
+  retour.mockClear();
+  document.documentElement.removeAttribute('data-taodbox');
+});
+afterEach(() => {
+  cleanup();
+  document.documentElement.removeAttribute('data-taodbox');
+});
+
+describe('la page des mods d’un jeu PC, au bureau', () => {
+  it('le titre, le résumé, les onglets par origine (un onglet vide ne se montre pas), une commande par ligne', async () => {
+    await ouvrir();
+    expect(screen.getByRole('heading', { name: '🧩 Mods — Un jeu' })).toBeTruthy();
+    expect(screen.getByText('1 mod posé par Frogtend · 1 ancien mod remis dans le jeu · 2 anciens mods rangés')).toBeTruthy();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual([
+      'Tout (5)',
+      '✅ Posés par Frogtend (1)',
+      '🧩 Anciens mods remis (1)',
+      '⬇ Proposés par Firehouse (1)',
+      '📦 Anciens mods rangés (2)',
+    ]);
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A', 'Widescreen Fix', 'Rangé B', 'Rangé C']);
+    expect(within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ })).toBeTruthy();
+    expect(within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ })).toBeTruthy();
+    expect(within(ligneDe('Widescreen Fix')).getByRole('button', { name: /^⬇ Installer \(2048 o\)/ })).toBeTruthy();
+    expect(within(ligneDe('Rangé C')).getByText('📦 Ancien mod de Vortex, rangé à part dans le dossier du jeu (12 fichiers)')).toBeTruthy();
+    // La fiche du premier mod, à droite.
+    expect(within(screen.getByRole('complementary', { name: 'Fiche du mod' })).getByRole('heading', { name: 'DXVK' })).toBeTruthy();
+    // « Tout ranger » et « Tout remettre » : la liste entière des anciens mods.
+    expect(screen.getByRole('button', { name: '🧹 Tout ranger de nouveau (1)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '↩ Tout remettre comme avant (2)' })).toBeTruthy();
+  });
+
+  it('« Retirer » un mod posé : l’action de toujours, puis tout est relu ; la ligne reste et garde le focus', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: '✅ Posés par Frogtend (1)' }));
+    const b = within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ });
+    b.focus();
+    f.retirerModPose.mockImplementation(async () => {
+      simu.poses = [];
+      return true;
+    });
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.retirerModPose).toHaveBeenCalledWith(12, expect.objectContaining({ cle: 'DXVK-cle', mod_nom: 'DXVK' }));
+    expect(f.modsInstalles).toHaveBeenCalledTimes(2);
+    // Plus posé : il disparaît de la liste relue (il n'est plus un mod de ce jeu) ; le focus n'est jamais en haut.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toBe('← Retour');
+  });
+
+  it('une action garde sa ligne dans l’onglet, même si elle change d’onglet ; le focus revient à sa commande', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: '📦 Anciens mods rangés (2)' }));
+    const b = within(ligneDe('Rangé B')).getByRole('button', { name: /^↩ Remettre/ });
+    b.focus();
+    f.remettre.mockImplementation(async () => {
+      simu.vortex = vortex({ remis: [vm('Remis A'), vm('Rangé B')], retires: [vm('Rangé C', 12)] });
+      return { remis: 3, places_prises: 0, changes: 0, deploiement_remis: false };
+    });
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.confirmer.mock.calls[0][0]).toBe('↩ Remettre « Rangé B » ?');
+    expect(f.abri).toHaveBeenCalledWith(12, 'avant_mod', expect.any(Function), { jeuPc: true });
+    expect(f.remettre).toHaveBeenCalledWith(12, 'Rangé B-1-1', 42);
+    // « Rangé B » est maintenant remis (autre onglet) : sa ligne reste affichée ici, avec sa nouvelle commande.
+    expect(nomsAffiches()).toEqual(['Rangé B', 'Rangé C']);
+    const ici = document.activeElement as HTMLElement;
+    expect(ici.closest('li')).toBe(ligneDe('Rangé B'));
+    expect(ici.textContent).toBe('🧹 Ranger');
+    // Au prochain changement d'onglet, la ligne s'en va.
+    await fireEvent.click(screen.getByRole('tab', { name: 'Tout (5)' }));
+    await fireEvent.click(screen.getByRole('tab', { name: '📦 Anciens mods rangés (1)' }));
+    expect(nomsAffiches()).toEqual(['Rangé C']);
+  });
+
+  it('« Ranger » un mod remis : confirmation, parties à l’abri, puis le cœur', async () => {
+    await ouvrir();
+    await fireEvent.click(within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }));
+    await attendre();
+    expect(f.confirmer.mock.calls[0][0]).toBe('🧹 Retirer « Remis A » ?');
+    expect((f.confirmer.mock.calls[0][1] as { danger: boolean }).danger).toBe(true);
+    expect(f.retirerMod).toHaveBeenCalledWith(12, 'Remis A-1-1', 42);
+  });
+
+  it('« Annuler » : rien n’est fait, et le focus reste à la ligne', async () => {
+    f.confirmer.mockImplementation(async () => false);
+    await ouvrir();
+    const b = within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ });
+    b.focus();
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.retirerMod).not.toHaveBeenCalled();
+    expect((document.activeElement as HTMLElement).closest('li')).toBe(ligneDe('Remis A'));
+  });
+
+  it('« Installer » un mod proposé : l’action de toujours (accord chiffré dans jeu.svelte)', async () => {
+    await ouvrir();
+    await fireEvent.click(within(ligneDe('Widescreen Fix')).getByRole('button', { name: /^⬇ Installer \(2048 o\)/ }));
+    await attendre();
+    expect(f.installerModPropose).toHaveBeenCalledWith(12, expect.objectContaining({ nom: 'Widescreen Fix' }));
+  });
+
+  it('une action à la fois : pendant une action, les autres commandes sont grisées', async () => {
+    let finir: (v: boolean) => void = () => {};
+    f.retirerModPose.mockImplementation(() => new Promise<boolean>((r) => (finir = r)));
+    await ouvrir();
+    await fireEvent.click(within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }));
+    await attendre();
+    expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(true);
+    await fireEvent.click(within(ligneDe('Widescreen Fix')).getByRole('button', { name: /Installer/ }));
+    expect(f.installerModPropose).not.toHaveBeenCalled();
+    finir(false);
+    await attendre();
+    expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('pendant une partie : rien ne change, et c’est dit à hauteur des boutons', async () => {
+    simu.enPartie = true;
+    await ouvrir();
+    const motif = screen.getByText(/Le jeu est en cours/);
+    for (const b of lignes().map((l) => l.querySelector<HTMLButtonElement>('[data-commande]')!)) {
+      expect(b.disabled).toBe(true);
+      expect(b.getAttribute('aria-describedby')).toBe(motif.id);
+    }
+  });
+
+  it('GOG Galaxy ouvert : les commandes qui écrivent dans le jeu sont grisées, « C’est fait, revérifier »', async () => {
+    simu.vortex = vortex({ remis: [vm('Remis A')], verrou: 'galaxy' });
+    await ouvrir();
+    expect(screen.getByText(/Ferme GOG Galaxy d’abord/)).toBeTruthy();
+    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(true);
+    simu.vortex = vortex({ remis: [vm('Remis A')] });
+    await fireEvent.click(screen.getByRole('button', { name: '🔁 C’est fait, revérifier' }));
+    await attendre();
+    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('Firehouse injoignable : les mods posés et les anciens mods restent ; rien à ajouter, et c’est dit', async () => {
+    simu.proposes = null;
+    await ouvrir();
+    expect(screen.getByText('📴 Firehouse ne répond pas : tu peux retirer un mod, pas en ajouter.')).toBeTruthy();
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A', 'Rangé B', 'Rangé C']);
+  });
+
+  it('un jeu dont la boutique n’est pas encore acceptée : seulement ses anciens mods de Vortex, rien n’est lu pour le reste', async () => {
+    simu.possibles = false;
+    await ouvrir();
+    expect(f.modsInstalles).not.toHaveBeenCalled();
+    expect(f.jeuTriches).not.toHaveBeenCalled();
+    expect(nomsAffiches()).toEqual(['Remis A', 'Rangé B', 'Rangé C']);
+    expect(screen.getByText(/ne sait pas encore poser de mods dans ce jeu/)).toBeTruthy();
+  });
+
+  it('Vortex encore là : le bloc du retrait (lot M1) en tête, sans les listes en double ; « Tout remettre » n’est pas proposé ici', async () => {
+    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], fichiers: 3, octets: 10 });
+    await ouvrir();
+    expect(screen.getByRole('button', { name: /Mods : 1 mod posé par Vortex/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Tout remettre/ })).toBeNull();
+  });
+
+  it('Vortex encore là sans mod connu, ou un refus du cœur : le bloc du lot M1 est montré aussi', async () => {
+    simu.vortex = vortex({ present: true });
+    const { unmount } = render(PageModsPc);
+    await attendre();
+    expect(screen.getByRole('button', { name: /Mods : des mods posés par Vortex/ })).toBeTruthy();
+    unmount();
+    simu.vortex = vortex({ retires: [vm('Rangé B')], refus: 'Le jeu a changé de dossier : rien n’est retiré.' });
+    render(PageModsPc);
+    await attendre();
+    expect(screen.getByText('Le jeu a changé de dossier : rien n’est retiré.')).toBeTruthy();
+  });
+
+  it('le bilan du retrait de Vortex : atteignable, replié d’office', async () => {
+    simu.vortex = vortex({ retires: [vm('Rangé B')], retrait: { en_cours: false, faits: 3, total: 4, laisses: 1, laisses_rompus: 1, sauvegardes_vortex: 0 } });
+    await ouvrir();
+    const b = screen.getByRole('button', { name: /Ce que le retrait de Vortex a fait/ });
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('✅ 1 mod retiré.')).toBeNull();
+    await fireEvent.click(b);
+    expect(b.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('✅ 1 mod retiré.')).toBeTruthy();
+    expect(screen.getByText('1 fichier laissé tel quel : il ne menait plus nulle part.')).toBeTruthy();
+  });
+
+  it('un retrait interrompu : « Remettre » et « Ranger » grisés, et il est dit pourquoi', async () => {
+    simu.vortex = vortex({ remis: [vm('Remis A')], retires: [vm('Rangé B')], retrait: { en_cours: true, faits: 1, total: 4, laisses: 0, laisses_rompus: 0, sauvegardes_vortex: 0 } });
+    await ouvrir();
+    const b = within(ligneDe('Rangé B')).getByRole('button', { name: /^↩ Remettre/ }) as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toMatch(/retrait des mods de Vortex a été interrompu/);
+    // Le mod posé par Frogtend reste libre.
+    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: /Reprendre le retrait/ })).toBeTruthy();
+  });
+
+  it('chaque aria-describedby vise un élément présent, même avec le bloc du lot M1 en tête', async () => {
+    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], remis: [vm('Remis A')], verrou: 'galaxy' });
+    await ouvrir();
+    for (const e of document.querySelectorAll('[aria-describedby]'))
+      for (const id of e.getAttribute('aria-describedby')!.split(' ')) expect(document.getElementById(id)).toBeTruthy();
+    expect(within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }).getAttribute('aria-describedby')).toBe('mods-pc-motif');
+  });
+
+  it('« C’est fait, revérifier » du bloc du lot M1 relit aussi la page (Galaxy fermé : les lignes se rallument)', async () => {
+    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], remis: [vm('Remis A')], verrou: 'galaxy' });
+    await ouvrir();
+    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(true);
+    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], remis: [vm('Remis A')] });
+    const avant = f.modsInstalles.mock.calls.length;
+    await fireEvent.click(screen.getByRole('button', { name: '🔁 C’est fait, revérifier' }));
+    await attendre();
+    expect(f.modsInstalles.mock.calls.length).toBeGreaterThan(avant);
+    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('le bouton de ligne dit le nom du mod (lecteur d’écran)', async () => {
+    await ouvrir();
+    expect(within(ligneDe('Remis A')).getByRole('button', { name: '🧹 Ranger : Remis A' })).toBeTruthy();
+  });
+
+  it('Firehouse injoignable et aucun mod : la liste vide le dit', async () => {
+    simu.poses = [];
+    simu.proposes = null;
+    simu.vortex = null;
+    await ouvrir();
+    expect(screen.getByText(/Firehouse ne répond pas : tu peux retirer un mod, pas en ajouter \(aucun/)).toBeTruthy();
+  });
+
+  it('la liste des jeux du PC pas encore lue : rien n’est affirmé sur le jeu', async () => {
+    simu.possibles = false;
+    simu.tele.charge = false;
+    await ouvrir();
+    expect(screen.queryByText(/ne sait pas encore poser de mods/)).toBeNull();
+  });
+
+  it('une partie finie : tout est relu (pas pendant la partie)', async () => {
+    await ouvrir();
+    const avant = f.modsVortexEtat.mock.calls.length;
+    partieSimulee.enCours = true;
+    await attendre();
+    expect(f.modsVortexEtat.mock.calls.length).toBe(avant);
+    partieSimulee.enCours = false;
+    await attendre();
+    expect(f.modsVortexEtat.mock.calls.length).toBe(avant + 1);
+    expect(f.modsInstalles.mock.calls.length).toBe(2);
+  });
+
+  it('« Tout ranger de nouveau » : confirmation (danger), puis le cœur', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🧹 Tout ranger de nouveau (1)' }));
+    await attendre();
+    expect(f.confirmer.mock.calls[0][0]).toBe('🧹 Ranger de nouveau le mod remis ?');
+    expect(f.toutRanger).toHaveBeenCalledWith(12, 42);
+  });
+
+  it('« Tout remettre comme avant » : confirmation, puis le cœur', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '↩ Tout remettre comme avant (2)' }));
+    await attendre();
+    expect(f.confirmer.mock.calls[0][0]).toBe('↩ Tout remettre comme avant ?');
+    expect(f.toutRemettre).toHaveBeenCalledWith(12, 42);
+  });
+
+  it('la recherche porte sur le nom et ce que le mod fait ; Échap vide le champ, puis revient', async () => {
+    await ouvrir();
+    const champ = screen.getByRole('searchbox', { name: 'Chercher un mod' });
+    await fireEvent.input(champ, { target: { value: 'better' } });
+    expect(nomsAffiches()).toEqual(['Widescreen Fix']);
+    await fireEvent.keyDown(champ, { key: 'Escape' });
+    expect(nomsAffiches()).toHaveLength(5);
+    expect(retour).not.toHaveBeenCalled();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(retour).toHaveBeenCalledTimes(1);
+  });
+
+  it('le filtre « ⚠ À regarder » : une installation interrompue, dite sur sa ligne', async () => {
+    simu.poses = [pose('DXVK'), pose('Ancien', { etat: 'en_cours' })];
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '⚠ À regarder (1)' }));
+    expect(nomsAffiches()).toEqual(['Ancien']);
+    expect(within(ligneDe('Ancien')).getByRole('button', { name: /^↩ Remettre le jeu comme avant/ })).toBeTruthy();
+  });
+
+  it('par paquets de 50 au bureau', async () => {
+    simu.vortex = vortex({ retires: Array.from({ length: 60 }, (_, i) => vm(`Mod ${String(i).padStart(2, '0')}`)) });
+    await ouvrir();
+    expect(lignes()).toHaveLength(50);
+    expect(screen.getByRole('button', { name: 'Voir 12 de plus' })).toBeTruthy();
+  });
+});
+
+describe('la page des mods d’un jeu PC, au canapé', () => {
+  it('pas de recherche, la sélection sur le premier mod, LB / RB changent d’onglet', async () => {
+    await ouvrir(true);
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe('DXVK');
+    appliquer('suivant');
+    await attendre();
+    expect(screen.getByRole('tab', { name: '✅ Posés par Frogtend (1)' }).getAttribute('aria-selected')).toBe('true');
+    appliquer('precedent');
+    appliquer('precedent');
+    await attendre();
+    expect(screen.getByRole('tab', { name: '📦 Anciens mods rangés (2)' }).getAttribute('aria-selected')).toBe('true');
+    expect(nomsAffiches()).toEqual(['Rangé B', 'Rangé C']);
+  });
+
+  it('un retrait interrompu : « ▶ Reprendre le retrait » prend la sélection (pas la première ligne)', async () => {
+    simu.vortex = vortex({ retires: [vm('Rangé B')], retrait: { en_cours: true, faits: 1, total: 4, laisses: 0, laisses_rompus: 0, sauvegardes_vortex: 0 } });
+    await ouvrir(true);
+    await attendre();
+    expect(document.activeElement?.textContent?.trim()).toBe('▶ Reprendre le retrait');
+  });
+
+  it('A sur le nom déplie la fiche ; B la replie, puis B revient', async () => {
+    await ouvrir(true);
+    const nom = ligneDe('Widescreen Fix').querySelector<HTMLElement>('[data-sorte="nom"]')!;
+    nom.focus();
+    appliquer('valider');
+    await attendre();
+    expect(nom.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById(nom.getAttribute('aria-controls')!)?.textContent).toContain('Ce qu’il fait (en anglais) : Widescreen Fix makes the game better.');
+    appliquer('retour');
+    await attendre();
+    expect(nom.getAttribute('aria-expanded')).toBe('false');
+    expect(retour).not.toHaveBeenCalled();
+    appliquer('retour');
+    expect(retour).toHaveBeenCalledTimes(1);
+  });
+
+  it('A sur une commande agit (ici : ranger un mod remis)', async () => {
+    await ouvrir(true);
+    within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }).focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.retirerMod).toHaveBeenCalledWith(12, 'Remis A-1-1', 42);
+  });
+});

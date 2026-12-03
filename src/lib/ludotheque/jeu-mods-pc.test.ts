@@ -1,0 +1,163 @@
+// 🧩 M2a : les mods d'un jeu PC depuis « ⚙ Gérer le jeu » — l'entrée « 🧩 Mods » ouvre la PAGE des mods (bureau et
+// canapé) pour n'importe quel jeu PC hors boutique, Steam ou GOG (les gardes du cœur), jamais pour une autre boutique ;
+// et les deux actions que la page reprend de l'ancienne liste : retirer un mod posé, installer un mod proposé (le
+// risque d'un jeu en ligne demandé pour TOUT jeu de boutique, GOG compris ; « à côté du programme » jamais pour lui).
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { JeuPc, ModInstalle } from '$lib/api';
+import type { ModJeu } from '$lib/mods/mods';
+
+const f = vi.hoisted(() => ({
+  choisir: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
+  confirmer: vi.fn(async (..._a: unknown[]) => true),
+  informer: vi.fn(async (..._a: unknown[]) => {}),
+  toast: vi.fn(),
+  goto: vi.fn(async (..._a: unknown[]) => {}),
+  accord: vi.fn(async (..._a: unknown[]): Promise<boolean | null> => false),
+  copie: vi.fn(async (..._a: unknown[]) => true),
+  abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => faire()),
+  desinstaller: vi.fn(async (..._a: unknown[]) => ({ gardes: [], laisses_a_la_boutique: [] })),
+  installer: vi.fn(async (..._a: unknown[]) => ({ ajoutes: 2, remplaces: 1 })),
+  canape: false,
+}));
+vi.mock('$lib/dialogues/fenetres.svelte', async (orig) => ({
+  ...(await orig<object>()),
+  choisir: (...a: unknown[]) => f.choisir(...a),
+  confirmer: (...a: unknown[]) => f.confirmer(...a),
+  informer: (...a: unknown[]) => f.informer(...a),
+  toast: (...a: unknown[]) => f.toast(...a),
+}));
+vi.mock('$app/navigation', () => ({ goto: (...a: unknown[]) => f.goto(...a) }));
+vi.mock('$lib/mods/cheatengine', async (orig) => ({ ...(await orig<object>()), accordModSteam: (...a: unknown[]) => f.accord(...a) }));
+vi.mock('$lib/mods/copieAvantMod', () => ({ proposerCopieAvantMod: (...a: unknown[]) => f.copie(...a) }));
+vi.mock('$lib/parties/abriAvant', () => ({ avecAbriAvant: (...a: unknown[]) => f.abri(...(a as Parameters<typeof f.abri>)) }));
+vi.mock('$lib/mods/progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>) => travail(7) }));
+vi.mock('$lib/taodbox/canape', async (orig) => ({ ...(await orig<object>()), auCanape: () => f.canape, seulementAuBureau: async () => f.canape }));
+vi.mock('$lib/api', async (orig) => {
+  const vrai = await orig<typeof import('$lib/api')>();
+  // Tout autre appel au cœur : une réponse vide (le menu ne doit jamais en dépendre pour les mods).
+  const api = new Proxy({} as Record<string, unknown>, {
+    get: (_c, nom) => (nom === 'modDesinstaller' ? f.desinstaller : nom === 'modInstaller' ? f.installer : async () => null),
+  });
+  return { ...vrai, api };
+});
+
+import { gererJeu, installerModPropose, modsPcPossibles, retirerModPose } from './jeu.svelte';
+import { tele } from './telechargements.svelte';
+import { reprendreRetourMods } from '$lib/contenus/pageMods';
+
+function jeu(id: number, boutique: { source: string; cle: string } | null, x: Partial<JeuPc> = {}): JeuPc {
+  return {
+    id,
+    version: 1,
+    titre: `Jeu ${id}`,
+    plateforme: 'Windows',
+    dossier: 'X',
+    etat: 'telecharge',
+    total: 0,
+    fichiers: [],
+    message: null,
+    ajoute_le: '1',
+    ajoute_par: 'seb',
+    installation: { dossier: 'X', methode: { sorte: 'aucune' }, lanceur: { programme: 'jeu.exe', arguments: [], dossier: 'X' }, fichier_du_jeu: null, installe_le: '1', boutique },
+    temps_jeu: 0,
+    derniere_partie: null,
+    recus: 0,
+    ...x,
+  };
+}
+const fichier = { nom: 'x.zip', taille: 2048, sha256: null, url: 'https://github.com/a/b/releases/download/v1/x.zip', licence: 'MIT', licence_libre: true, pre_version: false, depot: 'a/b', depot_deplace: false, methode: 'extraire', cible: { base: 'jeu', dossier: '' }, a_confirmer: false, consignes_url: null };
+const propose = (x: Partial<ModJeu> = {}): ModJeu => ({ nom: 'Widescreen Fix', description: 'Plays in 21:9.', fichiers: [fichier], ...x });
+const pose: ModInstalle = { cle: 'm1', mod_nom: 'DXVK', fichier: 'dxvk.zip', pose_le: '1', etat: 'installe', fichiers: [] };
+
+beforeEach(() => {
+  for (const x of Object.values(f)) if (typeof x === 'function') x.mockClear();
+  f.canape = false;
+  f.confirmer.mockImplementation(async () => true);
+  f.accord.mockImplementation(async () => false);
+  f.choisir.mockImplementation(async () => null);
+  tele.jeux = {
+    1: jeu(1, null),
+    2: jeu(2, { source: 'steam', cle: '1091500' }),
+    3: jeu(3, { source: 'gog', cle: '1423049311' }),
+    4: jeu(4, { source: 'epic', cle: 'abc' }),
+    5: jeu(5, null, { installation: null, etat: 'telecharge' }),
+  };
+});
+
+describe('les jeux PC qui peuvent recevoir des mods', () => {
+  it('hors boutique, Steam et GOG ; pas une autre boutique ; pas un jeu pas installé ; pas un jeu inconnu', () => {
+    expect([1, 2, 3, 4, 5, 99].map(modsPcPossibles)).toEqual([true, true, true, false, false, false]);
+  });
+
+  it('« ⚙ Gérer le jeu » d’un jeu GOG : « 🧩 Mods » ouvre la page des mods du jeu (bureau, puis canapé)', async () => {
+    f.choisir.mockImplementation(async (_t: unknown, options: unknown) => ((options as { valeur: string }[]).some((o) => o.valeur === 'mods') ? 'mods' : null));
+    await gererJeu(3);
+    const options = f.choisir.mock.calls[0][1] as { valeur: string; libelle: string }[];
+    expect(options.find((o) => o.valeur === 'mods')?.libelle).toBe('🧩 Mods');
+    expect(f.goto).toHaveBeenCalledWith('/mods?jeu=3&titre=Jeu%203&sorte=pc');
+    // Au retour, le focus reviendra sur « 🧩 Gérer les mods » de ce jeu.
+    expect(reprendreRetourMods(3)).toBe(true);
+    f.canape = true;
+    await gererJeu(1);
+    expect(f.goto).toHaveBeenLastCalledWith('/taodbox/mods?jeu=1&titre=Jeu%201&sorte=pc');
+  });
+
+  it('un jeu d’une boutique que le cœur n’accepte pas encore : pas d’entrée « 🧩 Mods »', async () => {
+    await gererJeu(4);
+    const options = f.choisir.mock.calls[0][1] as { valeur: string }[];
+    expect(options.some((o) => o.valeur === 'mods')).toBe(false);
+  });
+});
+
+describe('retirer un mod posé', () => {
+  it('confirmation, parties à l’abri, puis le cœur ; « Annuler » ne fait rien', async () => {
+    expect(await retirerModPose(3, pose)).toBe(true);
+    expect(f.confirmer.mock.calls[0][0]).toBe('🧩 Retirer « DXVK » ?');
+    expect(f.abri).toHaveBeenCalledWith(3, 'avant_mod', expect.any(Function), { jeuPc: true });
+    expect(f.desinstaller).toHaveBeenCalledWith(3, 'm1');
+    f.desinstaller.mockClear();
+    f.confirmer.mockImplementation(async () => false);
+    expect(await retirerModPose(3, pose)).toBe(false);
+    expect(f.desinstaller).not.toHaveBeenCalled();
+  });
+});
+
+describe('installer un mod proposé', () => {
+  it('un jeu GOG : le risque d’un jeu en ligne est demandé d’abord, puis passé au cœur', async () => {
+    f.accord.mockImplementation(async () => true);
+    expect(await installerModPropose(3, propose())).toBe(true);
+    expect(f.accord).toHaveBeenCalledWith(3);
+    expect(f.installer).toHaveBeenCalledWith(3, 'Widescreen Fix', 'x.zip', false, 7, true);
+    // Le message ne parle pas de Steam pour un jeu GOG.
+    const message = (f.confirmer.mock.calls.at(-1)![1] as { message: string }).message;
+    expect(message).not.toMatch(/Steam/);
+    expect(message).toMatch(/sa boutique/);
+  });
+
+  it('un refus (anti-triche) : rien n’est installé', async () => {
+    f.accord.mockImplementation(async () => null);
+    expect(await installerModPropose(2, propose())).toBe(false);
+    expect(f.installer).not.toHaveBeenCalled();
+  });
+
+  it('un jeu hors boutique : pas de question de risque ; « à côté du programme » proposé pour un mod à confirmer', async () => {
+    f.choisir.mockImplementation(async () => 'programme');
+    const m = propose({ fichiers: [{ ...fichier, a_confirmer: true }] });
+    expect(await installerModPropose(1, m)).toBe(true);
+    expect(f.accord).not.toHaveBeenCalled();
+    expect((f.choisir.mock.calls[0][1] as { valeur: string }[]).map((o) => o.valeur)).toEqual(['page', 'racine', 'programme']);
+    expect(f.installer).toHaveBeenCalledWith(1, 'Widescreen Fix', 'x.zip', true, 7, false);
+  });
+
+  it('un jeu de boutique (GOG) : jamais « à côté du programme » (la boutique le lance)', async () => {
+    f.choisir.mockImplementation(async () => 'racine');
+    await installerModPropose(3, propose({ fichiers: [{ ...fichier, a_confirmer: true }] }));
+    expect((f.choisir.mock.calls[0][1] as { valeur: string }[]).map((o) => o.valeur)).toEqual(['page', 'racine']);
+  });
+
+  it('« Annuler » l’accord chiffré : rien n’est installé', async () => {
+    f.confirmer.mockImplementation(async () => false);
+    expect(await installerModPropose(1, propose())).toBe(false);
+    expect(f.installer).not.toHaveBeenCalled();
+  });
+});

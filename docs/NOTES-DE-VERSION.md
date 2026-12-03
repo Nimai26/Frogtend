@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.241.0 — 🧩 Une page « Mods » pour tous les jeux PC
+
+- Nouveau : chaque jeu PC (hors boutique, Steam, GOG) a sa page « 🧩 Mods », au bureau et dans Taodbox, avec
+  recherche (au bureau), onglets et manette : les mods posés par Frogtend, ceux que Firehouse propose, et les anciens
+  mods de Vortex (ranger, remettre, bilan du déménagement).
+- La fiche du jeu ne garde qu'un résumé et le bouton « 🧩 Gérer les mods » (fini la longue liste dans la bande de
+  droite).
+- Les jeux GOG ont enfin leur entrée « 🧩 Mods » ; la question du risque (jeu en ligne) leur est posée comme à Steam,
+  ce qui empêchait jusqu'ici toute pose. Quand GOG Galaxy est ouvert, les boutons des mods sont grisés et disent
+  pourquoi.
+- La page des mods Switch (Mario Kart…) repose sur la même base, sans changement pour toi.
+
 ## 0.240.0 — 📦 Ranger Minecraft Hikari dans Frogtend (préparé, pas encore ouvert)
 
 - Préparé : Frogtend saura déplacer une installation Minecraft Hikari déjà présente dans ses propres dossiers, sans

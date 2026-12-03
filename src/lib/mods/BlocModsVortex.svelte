@@ -3,16 +3,15 @@
   // (rangés dans le dossier du jeu, jamais effacés ; parties à l'abri avant), en remettre un, ou tout remettre. Le même
   // bloc sert au bureau (panneau du jeu, fermé d'office) et au canapé (Taodbox, « Réglages du jeu », déplié) : tout se
   // fait au clavier, à la souris ou à la manette, avec les fenêtres maison. Jamais un chemin ni un mot technique.
-  import { api, taille, type EtatVortex, type ModVortex } from '$lib/api';
+  import { api, type EtatVortex, type ModVortex } from '$lib/api';
   import { cibleDuFocus } from '$lib/contenus/mods';
-  import { confirmer, toast } from '$lib/dialogues/fenetres.svelte';
+  import { toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { lancementImpossible } from '$lib/ludotheque/jeu.svelte';
-  import { avecAbriAvant } from '$lib/parties/abriAvant';
   import { auCanape } from '$lib/taodbox/canape';
   import { selectionner } from '$lib/taodbox/manette.svelte';
   import { tick, untrack } from 'svelte';
-  import { avecProgres, type DepartProgres } from './progres.svelte';
+  import { actionRemettre, actionReprendre, actionRetirer, actionRetirerMod, actionToutRanger, actionToutRemettre, type ActionVortex } from './actionsVortex';
   import {
     autresMods,
     blocVortexVisible,
@@ -26,26 +25,29 @@
     lignesDiagnostic,
     lignesRetrait,
     ligneVortexRevenu,
-    messageApresRemise,
-    messageApresRetraitMod,
-    messageApresToutRanger,
-    messageRemise,
-    messageRetrait,
-    messageRetraitMod,
-    messageToutRanger,
-    retraitModComplet,
-    messageToutRemettre,
     modsEnCause,
     modsEnPlace,
     motifVerrou,
     PAQUET,
-    titreRetrait,
-    titreRetraitMod,
-    toastRetrait,
     trier,
   } from './vortex';
 
-  let { id, titre, deplie = false }: { id: number; titre: string; deplie?: boolean } = $props();
+  let {
+    id,
+    titre,
+    deplie = false,
+    listes = true,
+    onchange,
+  }: {
+    id: number;
+    titre: string;
+    deplie?: boolean;
+    /** M2a : `false` sur la page des mods d'un jeu PC, qui montre elle-même les mods remis et rangés (seuls restent ici
+     * le retrait de Vortex, sa reprise et le diagnostic). */
+    listes?: boolean;
+    /** Après chaque action (l'état relu) : la page des mods relit sa liste. */
+    onchange?: () => void;
+  } = $props();
   /** L'identifiant du motif d'un verrou : chaque bouton grisé le désigne (`aria-describedby`). */
   const uid = $props.id();
   const idMotif = `vortex-motif-${uid}`;
@@ -169,6 +171,8 @@
     // Le motif était collé aux listes : le focus ira au premier bouton actif des listes (sinon à l'en-tête).
     const auxListes = motifAuxListes;
     await relire();
+    // M2a : la page des mods relit aussi sa liste (sinon ses lignes resteraient grisées après avoir fermé Galaxy).
+    onchange?.();
     await tick();
     const reste = encoreOuvert(e?.verrou ?? null);
     if (reste) {
@@ -195,29 +199,24 @@
     if (cible) selectionner(cible);
   }
 
-  /** Une opération : les parties à l'abri d'abord (la personne choisit si c'est impossible), puis la progression. */
-  async function operer<T>(message: string, faire: (suivi: number) => Promise<T>, depart?: DepartProgres): Promise<T | undefined> {
-    return avecAbriAvant(id, 'avant_mod', () => avecProgres(message, false, faire, depart), { jeuPc: true });
-  }
-
-  const fichiersDe = (l: ModVortex[]) => l.reduce((n, m) => n + m.fichiers, 0);
-
-  /** Le chemin commun : la question (rien n'est verrouillé avant le oui), puis l'opération, l'état relu, le focus
-   * rendu — aussi après « Annuler » ou un abri abandonné. */
-  async function avecAccord(cle: string, demander: () => Promise<boolean>, faire: () => Promise<void>) {
+  /** Le chemin commun : la question (rien n'est verrouillé avant le oui), puis l'opération (`actionsVortex.ts`), l'état
+   * relu, le focus rendu — aussi après « Annuler » ou un abri abandonné. */
+  async function avecAccord(cle: string, a: ActionVortex) {
     if (question || occupe || verrouille) return;
     question = true;
     try {
-      if (!(await demander())) return;
+      if (!(await a.demander())) return;
       occupe = true;
       try {
-        await faire();
+        await a.faire((t) => (annonce = t));
       } catch (x) {
         annonce = '';
         toast(`Impossible : ${motifDuRefus(x)}`, 'erreur');
       } finally {
         occupe = false;
         await relire();
+        // M2a : la page des mods d'un jeu PC relit aussi sa liste (un mod remis, un retrait fini).
+        onchange?.();
       }
     } finally {
       question = false;
@@ -227,126 +226,40 @@
 
   function retirer() {
     if (!e || !peutRetirer) return;
-    const vu = e;
     ordre = [];
-    return avecAccord(
-      '',
-      () => confirmer(titreRetrait(vu), { message: messageRetrait(vu, taille), danger: true, libelleValider: '🧹 Retirer les mods' }),
-      async () => {
-        annonce = 'Retrait des mods de Vortex en cours.';
-        const b = await operer('🧹 Retrait des mods de Vortex (ne ferme pas Frogtend)', (s) => api.modsVortexRetirer(id, s), { etape: 'verification', total: fichiersDe(vu.mods) });
-        if (b === undefined) {
-          annonce = '';
-          return;
-        }
-        toast(toastRetrait(b), 'ok');
-        annonce = 'Mods retirés.';
-      },
-    );
+    return avecAccord('', actionRetirer(id, e));
   }
 
   function reprendre() {
     if (!enCours || !e?.retrait) return;
     ordre = [];
-    // La barre part du vrai compte : les fichiers déjà rangés avant la coupure.
-    const depart: DepartProgres = { etape: 'retrait', total: e.retrait.total - e.retrait.laisses, faits: Math.max(0, e.retrait.faits - e.retrait.laisses) };
-    return avecAccord(
-      '',
-      async () => true,
-      async () => {
-        annonce = 'Reprise du retrait des mods.';
-        const b = await operer('🧹 Retrait des mods de Vortex (ne ferme pas Frogtend)', (s) => api.modsVortexReprendre(id, s), depart);
-        if (b === undefined) {
-          annonce = '';
-          return;
-        }
-        toast(toastRetrait(b), 'ok');
-        annonce = 'Mods retirés.';
-      },
-    );
+    return avecAccord('', actionReprendre(id, e.retrait));
   }
 
   function remettre(m: ModVortex) {
     if (enCours) return;
     ordre = retiresMontres.map((x) => `retire:${x.source}`);
-    return avecAccord(
-      `retire:${m.source}`,
-      () => confirmer(`↩ Remettre « ${m.nom} » ?`, { message: messageRemise(m, version), libelleValider: '↩ Remettre' }),
-      async () => {
-        annonce = `Remise de ${m.nom}.`;
-        const b = await operer(`↩ Remise de « ${m.nom} » (ne ferme pas Frogtend)`, (s) => api.modsVortexRemettre(id, m.source, s), { etape: 'remise', total: m.fichiers });
-        if (b === undefined) {
-          annonce = '';
-          return;
-        }
-        toast(messageApresRemise(b, m.nom), b.places_prises || b.changes ? 'alerte' : 'ok');
-        annonce = 'Mod remis.';
-      },
-    );
+    return avecAccord(`retire:${m.source}`, actionRemettre(id, m, version));
   }
 
   function toutRemettre() {
     if (!e) return;
-    const n = e.retires.length;
-    const interrompu = enCours;
-    const depart: DepartProgres = { etape: 'remise', total: fichiersDe(e.retires) };
     ordre = [];
-    return avecAccord(
-      '',
-      () => confirmer('↩ Tout remettre comme avant ?', { message: messageToutRemettre(interrompu, n, version), libelleValider: '↩ Tout remettre' }),
-      async () => {
-        annonce = 'Remise des mods en cours.';
-        const b = await operer('↩ Remise des mods dans le jeu (ne ferme pas Frogtend)', (s) => api.modsVortexToutRemettre(id, s), depart);
-        if (b === undefined) {
-          annonce = '';
-          return;
-        }
-        toast(messageApresRemise(b, null), b.places_prises || b.changes ? 'alerte' : 'ok');
-        annonce = 'Mods remis.';
-      },
-    );
+    return avecAccord('', actionToutRemettre(id, e));
   }
 
   /** 🧹 Retire de nouveau UN mod remis (partie « 🧩 Dans le jeu ») : le même enchaînement que les autres actions. */
   function retirerMod(m: ModVortex) {
     if (enCours) return;
     ordre = remisMontres.map((x) => `jeu:${x.source}`);
-    return avecAccord(
-      `jeu:${m.source}`,
-      () => confirmer(titreRetraitMod(m), { message: messageRetraitMod(m), danger: true, libelleValider: '🧹 Retirer' }),
-      async () => {
-        annonce = `Retrait de ${m.nom}.`;
-        const b = await operer(`🧹 Retrait de « ${m.nom} » (ne ferme pas Frogtend)`, (s) => api.modsVortexRetirerMod(id, m.source, s), { etape: 'retrait', total: m.fichiers });
-        if (b === undefined) {
-          annonce = '';
-          return;
-        }
-        toast(messageApresRetraitMod(b, m.nom), retraitModComplet(b) ? 'ok' : 'alerte');
-        annonce = 'Mod retiré.';
-      },
-    );
+    return avecAccord(`jeu:${m.source}`, actionRetirerMod(id, m));
   }
 
   /** 🧹 « Tout ranger de nouveau » : chaque mod remis (sans le dépôt de Vortex, plus de retrait global possible). */
   function toutRanger() {
     if (!peutToutRanger) return;
-    const n = remis.length;
-    const total = fichiersDe(remis);
     ordre = [];
-    return avecAccord(
-      '',
-      () => confirmer(n === 1 ? '🧹 Ranger de nouveau le mod remis ?' : `🧹 Ranger de nouveau les ${n.toLocaleString('fr-FR')} mods remis ?`, { message: messageToutRanger(n), danger: true, libelleValider: '🧹 Tout ranger' }),
-      async () => {
-        annonce = 'Rangement des mods remis en cours.';
-        const b = await operer('🧹 Rangement des mods remis (ne ferme pas Frogtend)', (s) => api.modsVortexToutRanger(id, s), { etape: 'retrait', total });
-        if (b === undefined) {
-          annonce = '';
-          return;
-        }
-        toast(messageApresToutRanger(b), retraitModComplet(b) ? 'ok' : 'alerte');
-        annonce = 'Mods rangés.';
-      },
-    );
+    return avecAccord('', actionToutRanger(id, remis));
   }
 
   const plus = (montres: number, total: number) => Math.min(PAQUET, total - montres);
@@ -377,7 +290,7 @@
     <!-- Le lecteur d'écran n'annonce que l'ÉTAPE puis la fin, jamais le pourcentage qui bouge. -->
     <span class="annonce" aria-live="polite">{annonce}</span>
     {#if ouvert}
-      {#if motif && !motifAuxListes}{@render verrou()}{/if}
+      {#if motif && (!motifAuxListes || !listes)}{@render verrou()}{/if}
       {#if e.refus}<p class="bord warn">{e.refus}</p>{/if}
       {#if ligneVortexRevenu(e)}<p class="bord warn">{ligneVortexRevenu(e)}</p>{/if}
 
@@ -429,12 +342,13 @@
           {/if}
         {/if}
 
-        {#if retires.length && e.retrait}
+        {#if listes && retires.length && e.retrait}
           {#each lignesRetrait({ mods: retires.length, laisses: e.retrait.laisses, laisses_rompus: e.retrait.laisses_rompus, sauvegardes_vortex: e.retrait.sauvegardes_vortex }) as l, i (i)}
             <p class:muted={i > 0 && !l.startsWith('⚠') && !l.startsWith('Désinstalle')}>{l}</p>
           {/each}
         {/if}
-        {#if motifAuxListes}{@render verrou()}{/if}
+        {#if listes && motifAuxListes}{@render verrou()}{/if}
+        {#if listes}
         <div class="listes">
         {#if remis.length}
           <p class="sous-titre">🧩 Dans le jeu ({remis.length.toLocaleString('fr-FR')})</p>
@@ -490,6 +404,7 @@
           </div>
         {/if}
         </div>
+        {/if}
       {/if}
     {/if}
   </div>

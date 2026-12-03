@@ -6,6 +6,18 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 Page « Mods » des jeux PC (0.241.0, lot M2a)
+- [ ] 1. Fiche de Cyberpunk 2077 (GOG) : la bande de droite montre un résumé (« N mods posés · N anciens mods
+      rangés ») et « 🧩 Gérer les mods » ; plus de longue liste.
+- [ ] 2. « 🧩 Gérer les mods » ouvre la page : onglets, recherche, tes anciens mods Vortex (rangés / remis), le bilan
+      replié « 📋 Ce que le retrait de Vortex a fait ». Retour : le focus revient sur le bouton.
+- [ ] 3. GOG Galaxy ouvert : les boutons sont grisés et disent pourquoi ; Galaxy fermé puis « 🔁 Revérifier » : ils
+      se rallument.
+- [ ] 4. Remettre puis re-ranger UN ancien mod depuis la page : la ligne reste à sa place, le focus aussi.
+- [ ] 5. Un autre jeu PC (Steam ou hors boutique) : même page, sans rien de propre à Cyberpunk.
+- [ ] 6. Mario Kart 8 Deluxe : la page des mods Switch marche comme avant.
+- [ ] 7. Canapé (Taodbox) : « Gérer le jeu » → Mods, tout à la manette (LB/RB, A, B).
+
 ## 📦 Ranger Minecraft Hikari (0.240.0, lot Serveurs SV7) — ⚠ CACHÉ, JAMAIS ESSAYÉ EN VRAI
 Codé et testé, mais l'interrupteur `RANGEMENT_OUVERT` est fermé : rien n'est visible. À ouvrir seulement pour un
 essai réel avec toi, sur une installation Hikari qu'on accepte de déplacer (copie complète vérifiée d'abord).

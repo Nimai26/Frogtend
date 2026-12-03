@@ -9,6 +9,11 @@ export function adressePageMods(id: number, titre: string, canape: boolean): str
   return `${canape ? '/taodbox' : ''}/mods?jeu=${id}&titre=${encodeURIComponent(titre)}`;
 }
 
+/** M2a (03/12) : la page des mods d'un jeu PC — la même adresse, `sorte=pc` (la route choisit la source). */
+export function adressePageModsPc(id: number, titre: string, canape: boolean): string {
+  return `${adressePageMods(id, titre, canape)}&sorte=pc`;
+}
+
 let retour: number | null = null;
 
 /** Retenu avant d'ouvrir la page : au retour, le bouton « Ouvrir les mods » de CE jeu reprend le focus. */

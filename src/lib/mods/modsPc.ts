@@ -1,0 +1,223 @@
+// 🧩 M2a (03/12) : les mods d'un jeu PC sur leur page (la même que les mods Switch, `ListeMods`), pour N'IMPORTE QUEL
+// jeu PC (✅ Seb 03/12 : « Frogtend gère les mods de tous les jeux PC ») — rien ici n'est propre à un jeu. Trois
+// origines, une seule liste : les mods POSÉS par Frogtend (lus sur le disque, à retirer), ceux que Firehouse PROPOSE
+// (contrat 1.19 : d'un clic, ou par leur page), et les anciens mods de Vortex rangés par le lot M1 (« 🧩 Dans le jeu »
+// = remis, « 📦 Rangés » = à part dans le dossier du jeu). Fonctions pures ; jamais un chemin ni un mot technique.
+import { taille, type EtatVortex, type ModInstalle, type ModVortex } from '$lib/api';
+import { fichierInstallable, pageNexus, raisonSansClic, type ModJeu } from './mods';
+import { detailMod, modsEnPlace, nb, neDemarrePlus, trier } from './vortex';
+
+/** Les boutiques dont le cœur accepte de poser des mods dans les jeux (`jeu_pour_un_mod` et `garde_mods` de
+ * `commandes.rs` : Steam, lot B3 ; GOG, lot M1). Une autre boutique (Epic, Amazon, Xbox…) ne s'ouvre ici que le jour
+ * où le cœur l'accepte — jamais avant. */
+export const BOUTIQUES_MODS: readonly string[] = ['steam', 'gog'];
+
+/** Un jeu de cette boutique (`null` : hors boutique) peut-il recevoir des mods de Frogtend ? */
+export function boutiqueAccepteLesMods(source: string | null | undefined): boolean {
+  return !source || BOUTIQUES_MODS.includes(source);
+}
+
+export type SortePc = 'pose' | 'propose' | 'remis' | 'range';
+
+/** Une ligne de la page des mods d'un jeu PC. `cle` : une empreinte courte de ce qui désigne le mod (sûre dans un
+ * sélecteur et un identifiant HTML, stable d'une lecture à l'autre ; jamais montrée). */
+export interface ModPcVu {
+  cle: string;
+  nom: string;
+  description: string;
+  sorte: SortePc;
+  pose?: ModInstalle;
+  propose?: ModJeu;
+  vortex?: ModVortex;
+}
+
+/** Une empreinte courte et stable (FNV-1a sur 32 bits, deux fois) : la clé d'origine d'un mod peut contenir des
+ * espaces, des guillemets ou des accents. */
+export function empreinte(t: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ t.length;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
+  }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+}
+
+/** La liste de la page, dans l'ordre de l'écran : posés par Frogtend, remis dans le jeu, proposés par Firehouse (sauf
+ * ceux déjà posés), rangés à part. La clé d'une ligne ne dépend PAS de son état : un mod proposé puis posé (son nom),
+ * un ancien mod de Vortex remis puis rangé (sa source) garde la même — sa ligne reste affichée, gardée, et le focus y
+ * revient. Un mod proposé deux fois sous le même nom : une seule ligne ; deux autres lignes qui se croiseraient
+ * prennent une clé à part (jamais une ligne perdue). */
+export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vortex: EtatVortex | null): ModPcVu[] {
+  const vues = new Set<string>();
+  /** La clé voulue, ou l'autre si elle est déjà prise (`null` : la ligne est en double, laissée de côté). */
+  const cle = (voulue: string, autre: string | null) => {
+    const c = !vues.has(voulue) ? voulue : autre !== null && !vues.has(autre) ? autre : null;
+    if (c) vues.add(c);
+    return c;
+  };
+  const decrits = new Map((proposes ?? []).map((m) => [m.nom, m.description?.trim() ?? '']));
+  const l: (ModPcVu | null)[] = [
+    ...poses.map((m) => {
+      const c = cle(`fr-${empreinte(m.mod_nom)}`, `fr-${empreinte(`cle:${m.cle}`)}`);
+      return c ? { cle: c, nom: m.mod_nom, description: decrits.get(m.mod_nom) ?? '', sorte: 'pose' as const, pose: m } : null;
+    }),
+    ...trier(vortex?.remis ?? []).map((m) => {
+      const c = cle(`vx-${empreinte(m.source)}`, `vx-${empreinte(`remis:${m.source}`)}`);
+      return c ? { cle: c, nom: m.nom, description: '', sorte: 'remis' as const, vortex: m } : null;
+    }),
+    ...(proposes ?? [])
+      .filter((m) => !poses.some((p) => p.mod_nom === m.nom))
+      .map((m) => {
+        const c = cle(`fr-${empreinte(m.nom)}`, null);
+        return c ? { cle: c, nom: m.nom, description: m.description?.trim() ?? '', sorte: 'propose' as const, propose: m } : null;
+      }),
+    ...trier(vortex?.retires ?? []).map((m) => {
+      const c = cle(`vx-${empreinte(m.source)}`, `vx-${empreinte(`range:${m.source}`)}`);
+      return c ? { cle: c, nom: m.nom, description: '', sorte: 'range' as const, vortex: m } : null;
+    }),
+  ];
+  return l.filter((m): m is ModPcVu => m !== null);
+}
+
+/** Un mod posé par Frogtend dont il faut s'occuper (installation interrompue, ou jeu mis à jour par sa boutique). */
+export function poseARegarder(m: ModInstalle): boolean {
+  return m.etat !== 'installe' || !!m.steam_mis_a_jour;
+}
+
+export const ONGLETS_PC = [
+  { cle: 'tout', libelle: 'Tout' },
+  { cle: 'poses', libelle: '✅ Posés par Frogtend' },
+  { cle: 'dans_le_jeu', libelle: '🧩 Anciens mods remis' },
+  { cle: 'proposes', libelle: '⬇ Proposés par Firehouse' },
+  { cle: 'ranges', libelle: '📦 Anciens mods rangés' },
+];
+
+const SORTE_DE_L_ONGLET: Record<string, SortePc> = { poses: 'pose', dans_le_jeu: 'remis', proposes: 'propose', ranges: 'range' };
+
+export function dansOngletPc(m: ModPcVu, o: string): boolean {
+  return o === 'tout' || SORTE_DE_L_ONGLET[o] === m.sorte;
+}
+
+export const FILTRES_PC = [
+  { cle: 'a_regarder', libelle: '⚠ À regarder' },
+  { cle: 'un_clic', libelle: '⬇ S’installent d’un clic' },
+];
+
+export function repondAuFiltrePc(m: ModPcVu, f: string): boolean {
+  if (f === 'a_regarder') return !!m.pose && poseARegarder(m.pose);
+  if (f === 'un_clic') return !!m.propose && !!fichierInstallable(m.propose);
+  return false;
+}
+
+/** Le texte où l'on cherche : le nom et ce que le mod fait. */
+export function indexRecherchePc(l: ModPcVu[]): { libelle: string; cle: string }[] {
+  return l.map((m) => ({ libelle: `${m.nom} ${m.description}`, cle: m.cle }));
+}
+
+/** Pourquoi la liste affichée est vide (jamais un écran muet). `injoignable` : Firehouse n'a pas répondu (rien ne
+ * peut être ajouté). */
+export function pourquoiVidePc(o: string, f: string | null, recherche: string, total: number, injoignable = false): string {
+  if (!total) return injoignable ? '📴 Firehouse ne répond pas : tu peux retirer un mod, pas en ajouter (aucun n’est posé dans ce jeu).' : 'Aucun mod pour ce jeu pour l’instant.';
+  const ou = o === 'tout' ? '' : ` dans « ${ONGLETS_PC.find((x) => x.cle === o)?.libelle ?? o} »`;
+  if (recherche.trim()) return `Aucun mod ne correspond à « ${recherche.trim()} »${ou}${f ? ' avec ce filtre' : ''} : essaie un autre mot.`;
+  if (f) return `Aucun mod « ${FILTRES_PC.find((x) => x.cle === f)?.libelle ?? f} »${ou} : enlève le filtre pour tout voir.`;
+  return `Aucun mod${ou}.`;
+}
+
+export type CommandePc = 'retirer' | 'reparer' | 'installer' | 'nexus' | 'page' | 'ranger' | 'remettre' | null;
+
+/** UNE commande par ligne. */
+export function commandePc(m: ModPcVu): CommandePc {
+  if (m.pose) return m.pose.etat === 'installe' ? 'retirer' : 'reparer';
+  if (m.sorte === 'remis') return 'ranger';
+  if (m.sorte === 'range') return 'remettre';
+  if (m.propose) {
+    if (fichierInstallable(m.propose)) return 'installer';
+    if (m.propose.refus) return null;
+    if (pageNexus(m.propose.url) ?? pageNexus(m.propose.page)) return 'nexus';
+    return m.propose.page || m.propose.url || m.propose.consignes_url ? 'page' : null;
+  }
+  return null;
+}
+
+/** Le texte du bouton de la ligne (le nom du mod est dit par `aria-label`). */
+export function libelleCommandePc(m: ModPcVu): string {
+  const c = commandePc(m);
+  if (c === 'retirer') return '🗑 Retirer';
+  if (c === 'reparer') return '↩ Remettre le jeu comme avant';
+  if (c === 'installer') return `⬇ Installer (${taille(fichierInstallable(m.propose!)!.taille)})`;
+  if (c === 'nexus') return '🌐 Sur Nexus Mods';
+  if (c === 'page') return '🔗 Voir la page';
+  if (c === 'ranger') return '🧹 Ranger';
+  if (c === 'remettre') return '↩ Remettre';
+  return '';
+}
+
+/** Ce que dit la ligne sous le nom (l'état, en mots simples). */
+export function detailPc(m: ModPcVu): string {
+  if (m.pose) {
+    if (m.pose.etat !== 'installe') return '⚠ Installation interrompue : le bouton remet le jeu comme avant.';
+    if (m.pose.steam_mis_a_jour) return '⚠ Le jeu a été mis à jour par sa boutique depuis : le mod a pu être défait. Retire-le, puis réinstalle-le.';
+    return '✅ Posé par Frogtend';
+  }
+  if (m.sorte === 'remis') return `🧩 Ancien mod de Vortex, remis dans le jeu (${detailMod(m.vortex!)})`;
+  if (m.sorte === 'range') return `📦 Ancien mod de Vortex, rangé à part dans le dossier du jeu (${detailMod(m.vortex!)})`;
+  if (m.propose) {
+    const f = fichierInstallable(m.propose);
+    if (f) return `S’installe d’un clic (${taille(f.taille)})`;
+    if (commandePc(m) === 'nexus') return 'Sur Nexus Mods : s’installe après « Mod Manager Download » sur sa page.';
+    return raisonSansClic(m.propose);
+  }
+  return '';
+}
+
+/** Le résumé (la bande de droite, la page) : « 2 mods posés par Frogtend · 283 anciens mods rangés ». */
+export function resumeModsPc(poses: number, vortex: EtatVortex | null): string {
+  const p = poses ? `${nb(poses)} ${poses > 1 ? 'mods posés' : 'mod posé'} par Frogtend` : 'Aucun mod posé par Frogtend';
+  const r = vortex?.retires.length ?? 0;
+  const d = vortex?.remis?.length ?? 0;
+  const morceaux = [p];
+  if (d) morceaux.push(`${nb(d)} ${d > 1 ? 'anciens mods remis' : 'ancien mod remis'} dans le jeu`);
+  if (r) morceaux.push(`${nb(r)} ${r > 1 ? 'anciens mods rangés' : 'ancien mod rangé'}`);
+  return morceaux.join(' · ');
+}
+
+/** Ce qui ne peut pas attendre la page (dit dans le résumé) : Vortex encore là, ou un retrait interrompu. */
+export function urgenceVortex(e: EtatVortex | null | undefined): string | null {
+  if (!e) return null;
+  if (e.retrait?.en_cours) return '⚠ Le retrait des mods de Vortex a été interrompu.';
+  if (e.present && e.mods.length) {
+    // L'alerte de l'ancien en-tête du bloc (lot M1) : elle reste visible sur la fiche.
+    const demarre = modsEnPlace(e) && neDemarrePlus(e.diagnostic) ? ' · ⚠ le jeu ne démarre plus' : '';
+    return `⚠ ${nb(e.mods.length)} ${e.mods.length > 1 ? 'mods posés par Vortex sont' : 'mod posé par Vortex est'} encore dans le jeu${demarre}.`;
+  }
+  if (e.present) return '⚠ Des mods posés par Vortex sont encore dans le jeu.';
+  if (e.refus) return `⚠ ${e.refus}`;
+  return null;
+}
+
+/** La page des mods montre en tête le bloc du lot M1 (retrait de Vortex, reprise, diagnostic, refus) : Vortex encore
+ * là, un retrait interrompu, ou un refus à dire. */
+export function blocVortexEnTete(e: EtatVortex | null | undefined): boolean {
+  return !!e && (e.present || !!e.retrait?.en_cours || !!e.refus);
+}
+
+/** Pourquoi « Remettre » et « Ranger » sont grisés pendant un retrait interrompu. */
+export const MOTIF_RETRAIT_INTERROMPU = '⏳ Le retrait des mods de Vortex a été interrompu : reprends-le, ou remets tout comme avant (en haut de la page), avant de remettre ou de ranger un mod.';
+
+/** Un lien de Nexus (M2a) : la boutique du jeu visé, `null` hors boutique (un cœur plus ancien ne disait que `steam`).
+ * Tout jeu de boutique : à la racine seulement (la boutique lance le jeu), risque d'un jeu en ligne demandé avant. */
+export function boutiqueDuLien(i: { steam: boolean; boutique?: string | null }): string | null {
+  return i.boutique ?? (i.steam ? 'steam' : null);
+}
+
+/** Ce que Frogtend garde de côté et met à l'abri, dit avant le oui, selon la boutique du jeu (`null` : hors boutique). */
+export function ligneGardeDeCote(boutique: string | null): string {
+  if (boutique === 'steam')
+    return 'Les fichiers du jeu que le mod remplace sont gardés de côté dans les données de Frogtend, et les parties que Steam garde pour son nuage sont mises à l’abri. Après une mise à jour de Steam, le mod peut être à refaire.';
+  if (boutique)
+    return 'Les fichiers du jeu que le mod remplace sont gardés de côté dans les données de Frogtend, et tes parties sont mises à l’abri quand Frogtend sait où elles sont. Après une mise à jour du jeu par sa boutique, le mod peut être à refaire.';
+  return 'Tout fichier du jeu remplacé est gardé de côté, et tes parties sont mises à l’abri quand Frogtend sait où elles sont (jeu installé par Frogtend).';
+}

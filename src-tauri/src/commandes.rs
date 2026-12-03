@@ -12305,6 +12305,13 @@ fn verrou_vortex(occupe: bool, lance: bool, gog: bool, galaxy: impl FnOnce() -> 
     vortex().then(|| "vortex".into())
 }
 
+/// M2a (03/12) : le verrou se lit s'il y a des traces de Vortex, ET pour tout jeu GOG même sans passé Vortex (GOG
+/// Galaxy ouvert grise aussi les mods posés par Frogtend sur la page des mods). Vortex ouvert ne compte que s'il y a
+/// des traces (un autre jeu n'a rien à craindre de lui).
+fn verrou_a_lire(traces: bool, gog: bool) -> bool {
+    traces || gog
+}
+
 /// L'état des mods de Vortex d'un jeu (lecture seule) : mods posés, diagnostic, retrait en cours ou fini, mods
 /// remettables. `None` : le jeu n'est pas installé sur ce PC.
 #[tauri::command]
@@ -12315,9 +12322,10 @@ pub async fn mods_vortex_etat(noyau: State<'_, Noyau>, id: i64) -> Resultat<Opti
     let gog = j.installation.as_ref().and_then(|i| i.boutique.as_ref()).is_some_and(|b| b.source == "gog");
     tauri::async_runtime::spawn_blocking(move || {
         let mut e = crate::mods_vortex::etat(&dossier);
-        // Rien à dire (ni Vortex, ni retrait) : pas un relevé des processus pour rien.
-        if e.present || e.retrait.is_some() || !e.retires.is_empty() || !e.remis.is_empty() {
-            e.verrou = verrou_vortex(occupe, !crate::lancement::processus_du_dossier(&dossier).is_empty(), gog, galaxy_ouvert, crate::lancement::vortex_ouvert);
+        let traces = e.present || e.retrait.is_some() || !e.retires.is_empty() || !e.remis.is_empty();
+        // Rien à dire (ni Vortex, ni retrait, ni jeu GOG) : pas un relevé des processus pour rien.
+        if verrou_a_lire(traces, gog) {
+            e.verrou = verrou_vortex(occupe, !crate::lancement::processus_du_dossier(&dossier).is_empty(), gog, galaxy_ouvert, || traces && crate::lancement::vortex_ouvert());
         }
         Some(e)
     })
@@ -12532,6 +12540,14 @@ pub struct InfosNexus {
     pub expire: bool,
     /// Le jeu visé est un jeu Steam (lot B4 : racine seulement, risque demandé avant), dit par le cœur.
     pub steam: bool,
+    /// M2a : la boutique du jeu visé (`steam`, `gog`…), `None` hors boutique — toute boutique : racine seulement,
+    /// risque demandé avant (le cœur l'exige pour Steam ET GOG).
+    pub boutique: Option<String>,
+}
+
+/// La boutique d'un jeu (sa source), `None` hors boutique.
+fn source_boutique(j: &crate::jeux_pc::JeuPc) -> Option<String> {
+    j.installation.as_ref().and_then(|i| i.boutique.as_ref()).map(|b| b.source.clone())
 }
 
 /// Le lien reçu, la clé du profil et le jeu visé (un lien sans clic depuis un jeu n'est pas installé).
@@ -12557,10 +12573,11 @@ pub async fn nexus_lien_infos(app: AppHandle, noyau: State<'_, Noyau>, n: u32) -
     let (r, cle, jeu, mod_nom) = lien_nexus(&app, &noyau, n).await?;
     let j = noyau.jeu_visible(jeu).await?;
     let f = crate::nexus::fichier(crate::nexus::API, &r.lien, &cle).await?;
-    let steam = j.installation.as_ref().and_then(|i| i.boutique.as_ref()).is_some_and(|b| b.source == "steam");
+    let boutique = source_boutique(&j);
     Ok(InfosNexus {
         jeu_id: jeu,
-        steam,
+        steam: boutique.as_deref() == Some("steam"),
+        boutique,
         titre: j.titre,
         mod_nom,
         pris_en_charge: crate::nexus::nom_pris_en_charge(&f.nom),
@@ -16556,6 +16573,46 @@ pub(crate) mod tests_abri_auto {
         assert_eq!(super::verrou_vortex(false, false, false, non, || true).as_deref(), Some("vortex"));
         assert!(super::refus_vortex(true).unwrap_err().to_string().contains("Ferme Vortex d'abord"));
         assert!(super::refus_vortex(false).is_ok());
+    }
+
+    /// M2a : le verrou se lit pour tout jeu GOG, même sans passé Vortex (Galaxy ouvert grise les mods de Frogtend) ;
+    /// sans traces ni GOG, rien n'est relevé. Et `InfosNexus` dit la boutique du jeu (toute boutique : racine
+    /// seulement, risque demandé).
+    #[test]
+    fn m2a_le_verrou_d_un_jeu_gog_et_la_boutique_d_un_lien_nexus() {
+        assert!(super::verrou_a_lire(false, true));
+        assert!(super::verrou_a_lire(true, false));
+        assert!(!super::verrou_a_lire(false, false));
+        let mut j = crate::jeux_pc::JeuPc {
+            id: 3,
+            version: 1,
+            titre: "Un jeu".into(),
+            plateforme: "Windows".into(),
+            dossier: "X".into(),
+            etat: crate::jeux_pc::Etat::Telecharge,
+            total: 0,
+            fichiers: vec![],
+            message: None,
+            ajoute_le: "1".into(),
+            ajoute_par: "seb".into(),
+            installation: None,
+            temps_jeu: 0,
+            derniere_partie: None,
+        };
+        assert_eq!(super::source_boutique(&j), None);
+        j.installation = Some(crate::jeux_pc::Installation {
+            dossier: "X".into(),
+            methode: crate::installation::Methode::Aucune,
+            lanceur: None,
+            fichier_du_jeu: None,
+            installe_le: String::new(),
+            versions: vec![],
+            boutique: Some(crate::jeux_pc::LancementBoutique { source: "gog".into(), cle: "1".into() }),
+            extraits: vec![],
+        });
+        assert_eq!(super::source_boutique(&j).as_deref(), Some("gog"));
+        j.installation.as_mut().unwrap().boutique = None;
+        assert_eq!(super::source_boutique(&j), None);
     }
 
     /// Lot M1 (h) : le journal des mods de Vortex ne dit que des numéros et des nombres.

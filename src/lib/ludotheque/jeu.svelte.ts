@@ -38,7 +38,8 @@ import { libellePleinEcran, TOUCHES_PLEIN_ECRAN } from './plein-ecran';
 import { BOUTONS, detailTouche, libelleClavier, memes, nettoyer, PREREGLAGES, toucheDepuisEvenement, TOUCHES, type Correspondance } from './clavier';
 import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
 import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
-import { adressePageMods, optionModsSwitch } from '$lib/contenus/pageMods';
+import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
+import { boutiqueAccepteLesMods, ligneGardeDeCote } from '$lib/mods/modsPc';
 import { nomAffiche } from './ludotheque.svelte';
 import { EFFETS_IMAGE, libelleEffet } from './effetsImage';
 import { proposerCopieAvantMod } from '$lib/mods/copieAvantMod';
@@ -1525,196 +1526,147 @@ async function choisirPatchsPs3(id: number) {
 }
 
 /**
- * Les mods d'un jeu PC (contrat 1.19 ; ✅ Seb 19/10) : ceux qui sont installés (✅, à retirer), ceux qui s'installent
- * d'un clic (⬇) et ceux qui se font à la main (🔗, la page). Avant le oui : ce qu'il fait, sa taille, son partage, une
- * version d'essai, une page déplacée, une empreinte absente. Frogtend télécharge depuis la page GitHub de l'auteur,
- * met à l'abri tout ce qui est remplacé (et les parties), et peut tout retirer.
+ * Les mods d'un jeu PC (contrat 1.19 ; ✅ Seb 19/10) se gèrent sur leur PAGE (M2a, 03/12 : `adressePageModsPc`, au
+ * bureau et au canapé), pour n'importe quel jeu PC dont la boutique est acceptée par le cœur. Ici, les deux actions
+ * qu'elle propose pour les mods de Frogtend, reprises de l'ancienne liste « 🧩 Mods » : retirer un mod posé, installer
+ * un mod proposé par Firehouse (ou ouvrir sa page). Avant le oui : ce qu'il fait, sa taille, son partage, une version
+ * d'essai, une page déplacée, une empreinte absente. Frogtend télécharge depuis la page GitHub de l'auteur, met à
+ * l'abri tout ce qui est remplacé (et les parties), et peut tout retirer.
  */
-export async function choisirMods(id: number) {
+
+/** Ce jeu peut-il recevoir des mods de Frogtend ? Un jeu PC installé, lancé sans émulateur, hors boutique ou d'une
+ * boutique que le cœur accepte (`boutiqueAccepteLesMods`, le miroir de `jeu_pour_un_mod`). */
+export function modsPcPossibles(id: number): boolean {
   const j = tele.jeux[id];
-  if (!j) return;
-  const TITRE = '🧩 Mods';
-  // Un jeu Steam (lot B3) : posé dans son dossier chez Steam, mais tout ce que Frogtend garde (originaux, manifestes)
-  // reste dans ses données ; à la racine du jeu seulement ; risque d'un jeu en ligne demandé avant.
+  return !!j?.installation && jeuPcSansEmulateur(id) && boutiqueAccepteLesMods(j.installation.boutique?.source);
+}
+
+/** 🗑 Retire un mod posé par Frogtend (après confirmation ; parties à l'abri avant). `true` : retiré. */
+export async function retirerModPose(id: number, m: ModInstalle): Promise<boolean> {
+  const j = tele.jeux[id];
+  if (!j) return false;
+  // Un jeu Steam (lot B3) : après une mise à jour de Steam, il peut revérifier ses fichiers.
   const appidSteam = j.installation?.boutique?.source === 'steam' ? j.installation.boutique.cle : null;
-  for (;;) {
-    // Les mods installés se lisent sur le disque : hors ligne, on peut toujours les retirer.
-    let installes: ModInstalle[];
-    try {
-      installes = await api.modsInstalles(id);
-    } catch (e) {
-      toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
-      return;
-    }
-    const liste: ModJeu[] | null = await api
-      .jeuTriches(id)
-      .then((t) => t.mods ?? [])
-      .catch(() => null);
-    type Choix = { sorte: 'installe'; m: ModInstalle } | { sorte: 'mod'; m: ModJeu } | 'fini';
-    const lignes: { valeur: Choix; libelle: string; detail?: string }[] = [
-      ...installes.map((m) => ({
-        valeur: { sorte: 'installe' as const, m },
-        libelle: `${m.etat === 'installe' && !m.steam_mis_a_jour ? '✅' : '⚠'} ${m.mod_nom}`,
-        detail:
-          m.etat !== 'installe'
-            ? 'installation interrompue — choisis-le pour remettre le jeu comme avant'
-            : m.steam_mis_a_jour
-              ? 'Steam a mis le jeu à jour depuis : le mod a pu être défait — choisis-le pour le retirer, puis réinstalle-le'
-              : 'installé — choisis-le pour le retirer',
-      })),
-      ...(liste ?? [])
-        .filter((m) => !installes.some((i) => i.mod_nom === m.nom))
-        .map((m) => {
-          const f = fichierInstallable(m);
-          const surNexus = !f && !m.refus && !!(pageNexus(m.url) ?? pageNexus(m.page));
-          return {
-            valeur: { sorte: 'mod' as const, m },
-            libelle: `${f ? '⬇' : surNexus ? '🌐' : '🔗'} ${m.nom}`,
-            detail: f
-              ? `s’installe d’un clic (${taille(f.taille)})${m.description ? ` — ${court(m.description)} (en anglais)` : ''}`
-              : surNexus
-                ? 'sur Nexus Mods : s’installe après « Mod Manager Download » sur sa page'
-                : raisonSansClic(m),
-          };
-        }),
-      { valeur: 'fini', libelle: '✅ Terminé' },
-    ];
-    if (lignes.length === 1) {
-      await informer(TITRE, liste === null ? 'Firehouse est injoignable, et aucun mod n’est installé dans ce jeu.' : `Firehouse ne connaît pas de mod pour « ${j.titre} ».`);
-      return;
-    }
-    const c = await choisir<Choix>(
-      `${TITRE} — « ${j.titre} »`,
-      lignes,
-      'Un mod est un ajout fait par des joueurs (image plus large, plus fluide, corrections…). Frogtend garde de côté tout ce qu’il remplace et peut tout retirer.' +
-        (liste === null ? '\n\nFirehouse est injoignable : tu peux retirer un mod, pas en ajouter.' : ''),
+  const message = m.steam_mis_a_jour
+    ? 'La boutique a mis le jeu à jour depuis ce mod : les fichiers qu’elle a déjà changés restent tels quels ; les autres fichiers d’origine sont remis, et elle pourra ensuite tout revérifier.'
+    : 'Les fichiers d’origine du jeu sont remis en place. Un fichier du mod que tu as modifié est gardé (et copié de côté).';
+  if (!(await confirmer(`🧩 Retirer « ${m.mod_nom} » ?`, { message, libelleValider: 'Retirer' }))) return false;
+  try {
+    const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, m.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
+    if (r === undefined) return false;
+    toast(
+      `🧩 « ${m.mod_nom} » retiré${r.gardes.length ? ` ; gardé(s) car modifié(s) : ${r.gardes.join(', ')}` : ''}${r.laisses_a_la_boutique.length ? ` ; laissé(s) à la boutique (sa mise à jour) : ${r.laisses_a_la_boutique.join(', ')}` : ''}.`,
     );
-    if (c === null || c === 'fini') return;
-    if (c.sorte === 'installe') {
-      const message = c.m.steam_mis_a_jour
-        ? 'Steam a mis le jeu à jour depuis ce mod : les fichiers que Steam a déjà changés restent tels quels ; les autres fichiers d’origine sont remis, et Steam pourra ensuite tout revérifier.'
-        : 'Les fichiers d’origine du jeu sont remis en place. Un fichier du mod que tu as modifié est gardé (et copié de côté).';
-      if (!(await confirmer(`🧩 Retirer « ${c.m.mod_nom} » ?`, { message, libelleValider: 'Retirer' }))) continue;
-      try {
-        const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, c.m.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
-        if (r === undefined) continue;
-        toast(
-          `🧩 « ${c.m.mod_nom} » retiré${r.gardes.length ? ` ; gardé(s) car modifié(s) : ${r.gardes.join(', ')}` : ''}${r.laisses_a_la_boutique.length ? ` ; laissé(s) à Steam (sa mise à jour) : ${r.laisses_a_la_boutique.join(', ')}` : ''}.`,
-        );
-        // Après une mise à jour de Steam, les fichiers d'origine remis peuvent être d'une version d'avant : Steam les
-        // répare (« Vérifier l'intégrité »), avec l'accord de la personne — au bureau (la fenêtre de Steam se pilote à
-        // la souris).
-        if (appidSteam && (c.m.steam_mis_a_jour || r.laisses_a_la_boutique.length)) {
-          const texte = 'Steam a mis le jeu à jour depuis ce mod : certains fichiers remis peuvent dater d’avant. Steam peut les vérifier et remettre les siens (« Vérifier l’intégrité des fichiers »).';
-          if (auCanape()) await informer('🛠 À faire sur l’écran du PC', `${texte} Dans Steam : clic droit sur le jeu ▸ Propriétés ▸ Fichiers installés ▸ Vérifier l’intégrité.`);
-          else if (await confirmer('🛠 Faire vérifier le jeu par Steam ?', { message: texte, libelleValider: 'Ouvrir la vérification dans Steam' }))
-            await api.steamOuvrir(appidSteam, 'verifier').catch((e) => toast(`Steam ne s’ouvre pas : ${motifDuRefus(e)}`, 'erreur'));
-        }
-      } catch (e) {
-        toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
-      }
-      continue;
+    // Après une mise à jour de Steam, les fichiers d'origine remis peuvent être d'une version d'avant : Steam les
+    // répare (« Vérifier l'intégrité »), avec l'accord de la personne — au bureau (la fenêtre de Steam se pilote à
+    // la souris).
+    if (appidSteam && (m.steam_mis_a_jour || r.laisses_a_la_boutique.length)) {
+      const texte = 'Steam a mis le jeu à jour depuis ce mod : certains fichiers remis peuvent dater d’avant. Steam peut les vérifier et remettre les siens (« Vérifier l’intégrité des fichiers »).';
+      if (auCanape()) await informer('🛠 À faire sur l’écran du PC', `${texte} Dans Steam : clic droit sur le jeu ▸ Propriétés ▸ Fichiers installés ▸ Vérifier l’intégrité.`);
+      else if (await confirmer('🛠 Faire vérifier le jeu par Steam ?', { message: texte, libelleValider: 'Ouvrir la vérification dans Steam' }))
+        await api.steamOuvrir(appidSteam, 'verifier').catch((e) => toast(`Steam ne s’ouvre pas : ${motifDuRefus(e)}`, 'erreur'));
     }
-    const m = c.m;
-    const f = fichierInstallable(m);
-    const page = adresseWeb(m.consignes_url) ?? adresseWeb(m.page) ?? adresseWeb(m.url);
-    if (!f) {
-      // À la main : la page, au bureau (au canapé, le navigateur passerait derrière la télé).
-      const nexus = pageNexus(m.url) ?? pageNexus(m.page);
-      if (!page) {
-        await informer(`🔗 ${m.nom}`, raisonSansClic(m));
-      } else if (await seulementAuBureau(`Ouvrir la page de « ${m.nom} »`)) {
-        // Dit par la fenêtre.
-      } else if (nexus) {
-        // Nexus (lot 0.82.0) : « Mod Manager Download » sur le site renvoie le fichier à Frogtend, pour CE jeu.
-        if (
-          await confirmer(`🔗 ${m.nom}`, {
-            message: [
-              m.description ? `Ce qu’il fait (en anglais) : ${m.description}` : '',
-              'Ce mod est sur Nexus Mods : sur sa page, clique « Mod Manager Download » ; Frogtend le reçoit et te demande ton accord avant de l’installer dans ce jeu.',
-            ]
-              .filter(Boolean)
-              .join('\n\n'),
-            libelleValider: '🌐 Ouvrir sur Nexus',
-          })
-        )
-          await ouvrirSurNexus(id, m.nom);
-      } else if (
-        await confirmer(`🔗 ${m.nom}`, {
-          message: [m.description ? `Ce qu’il fait (en anglais) : ${m.description}` : '', raisonSansClic(m)].filter(Boolean).join('\n\n'),
-          libelleValider: '🌐 Ouvrir la page',
-        })
-      ) {
-        await ouvrirPageWeb(page);
-      }
-      continue;
-    }
-    // Un mod « à confirmer » : la page dit où le poser ; au canapé, à faire depuis l'écran du PC. Lire les consignes
-    // ramène à la même question (jamais à la liste de tous les mods).
-    // Un jeu Steam : le risque d'un jeu en ligne (anti-triche connu : refus) D'ABORD — un refus n'a pas à faire choisir
-    // l'emplacement pour rien.
-    let risque = false;
-    if (appidSteam) {
-      const a = await accordModSteam(id);
-      if (a === null) continue;
-      risque = a;
-    }
-    let programme = false;
-    let annule = false;
-    while (f.a_confirmer) {
-      if (await seulementAuBureau(`Installer « ${m.nom} » (la page dit où le poser)`)) {
-        annule = true;
-        break;
-      }
-      const o = await choisir<'racine' | 'programme' | 'page'>(
-        `🧩 Où poser « ${m.nom} » ?`,
-        [
-          { valeur: 'page', libelle: '📖 Lire les consignes de la page d’abord' },
-          { valeur: 'racine', libelle: '📁 Dans le dossier du jeu' },
-          // Un jeu Steam : Frogtend ne connaît pas son programme (Steam le lance) — la racine seulement.
-          ...(appidSteam ? [] : [{ valeur: 'programme' as const, libelle: '🎮 À côté du programme du jeu', detail: 'si la page dit « à côté de l’exe »' }]),
-        ],
-        'La page du mod dit où le poser. En cas de doute, lis-la d’abord.',
-      );
-      if (!o) {
-        annule = true;
-        break;
-      }
-      if (o === 'page') {
-        await ouvrirPageWeb(f.consignes_url ?? page);
-        continue;
-      }
-      programme = o === 'programme';
-      break;
-    }
-    if (annule) continue;
-    const message = [
-      m.description ? `Ce qu’il fait (en anglais) : ${m.description}` : '',
-      `Taille : ${taille(f.taille)}, téléchargé depuis la page de l’auteur (GitHub).`,
-      ...avertissements(f),
-      appidSteam
-        ? 'Les parties que Steam garde pour son nuage sont mises à l’abri, et les fichiers du jeu que le mod remplace sont gardés de côté dans les données de Frogtend. Après une mise à jour de Steam, le mod peut être à refaire.'
-        : 'Tout fichier du jeu remplacé est gardé de côté, et tes parties sont mises à l’abri quand Frogtend sait où elles sont (jeu installé par Frogtend).',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-    if (!(await confirmer(`🧩 Installer « ${m.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) continue;
-    if (!(await proposerCopieAvantMod(id))) continue;
-    try {
-      const b = await avecAbriAvant(id, 'avant_mod', () => avecProgres(`Installation de « ${m.nom} » (ne ferme pas Frogtend)`, false, (suivi) => api.modInstaller(id, m.nom, f.nom, programme, suivi, risque)), {
-        jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme),
-      });
-      if (b === undefined) continue;
-      toast(`🧩 « ${m.nom} » installé : ${b.ajoutes} fichier(s) ajouté(s), ${b.remplaces} remplacé(s) (gardés de côté).`);
-    } catch (e) {
-      toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
-    }
+    return true;
+  } catch (e) {
+    toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+    return false;
   }
 }
 
-/** Un texte court pour une ligne de liste (le texte entier est montré avant le oui). */
-function court(t: string, n = 90): string {
-  return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t;
+/** ⬇ Un mod proposé par Firehouse : installé d'un clic (accord chiffré), sinon sa page ouverte (au bureau). `true` :
+ * installé. */
+export async function installerModPropose(id: number, m: ModJeu): Promise<boolean> {
+  const j = tele.jeux[id];
+  if (!j) return false;
+  // Un jeu de boutique (Steam, GOG) : posé dans son dossier chez la boutique, mais tout ce que Frogtend garde
+  // (originaux, manifestes) reste dans ses données ; à la racine du jeu seulement ; risque d'un jeu en ligne demandé
+  // avant (le cœur le revérifie).
+  const boutique = j.installation?.boutique?.source ?? null;
+  const f = fichierInstallable(m);
+  const page = adresseWeb(m.consignes_url) ?? adresseWeb(m.page) ?? adresseWeb(m.url);
+  if (!f) {
+    // À la main : la page, au bureau (au canapé, le navigateur passerait derrière la télé).
+    const nexus = pageNexus(m.url) ?? pageNexus(m.page);
+    if (!page) {
+      await informer(`🔗 ${m.nom}`, raisonSansClic(m));
+    } else if (await seulementAuBureau(`Ouvrir la page de « ${m.nom} »`)) {
+      // Dit par la fenêtre.
+    } else if (nexus) {
+      // Nexus (lot 0.82.0) : « Mod Manager Download » sur le site renvoie le fichier à Frogtend, pour CE jeu.
+      if (
+        await confirmer(`🔗 ${m.nom}`, {
+          message: [
+            m.description ? `Ce qu’il fait (en anglais) : ${m.description}` : '',
+            'Ce mod est sur Nexus Mods : sur sa page, clique « Mod Manager Download » ; Frogtend le reçoit et te demande ton accord avant de l’installer dans ce jeu.',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          libelleValider: '🌐 Ouvrir sur Nexus',
+        })
+      )
+        await ouvrirSurNexus(id, m.nom);
+    } else if (
+      await confirmer(`🔗 ${m.nom}`, {
+        message: [m.description ? `Ce qu’il fait (en anglais) : ${m.description}` : '', raisonSansClic(m)].filter(Boolean).join('\n\n'),
+        libelleValider: '🌐 Ouvrir la page',
+      })
+    ) {
+      await ouvrirPageWeb(page);
+    }
+    return false;
+  }
+  // Un mod « à confirmer » : la page dit où le poser ; au canapé, à faire depuis l'écran du PC. Lire les consignes
+  // ramène à la même question.
+  // Un jeu de boutique : le risque d'un jeu en ligne (anti-triche connu : refus) D'ABORD — un refus n'a pas à faire
+  // choisir l'emplacement pour rien.
+  let risque = false;
+  if (boutique) {
+    const a = await accordModSteam(id);
+    if (a === null) return false;
+    risque = a;
+  }
+  let programme = false;
+  while (f.a_confirmer) {
+    if (await seulementAuBureau(`Installer « ${m.nom} » (la page dit où le poser)`)) return false;
+    const o = await choisir<'racine' | 'programme' | 'page'>(
+      `🧩 Où poser « ${m.nom} » ?`,
+      [
+        { valeur: 'page', libelle: '📖 Lire les consignes de la page d’abord' },
+        { valeur: 'racine', libelle: '📁 Dans le dossier du jeu' },
+        // Un jeu de boutique : Frogtend ne connaît pas son programme (la boutique le lance) — la racine seulement.
+        ...(boutique ? [] : [{ valeur: 'programme' as const, libelle: '🎮 À côté du programme du jeu', detail: 'si la page dit « à côté de l’exe »' }]),
+      ],
+      'La page du mod dit où le poser. En cas de doute, lis-la d’abord.',
+    );
+    if (!o) return false;
+    if (o === 'page') {
+      await ouvrirPageWeb(f.consignes_url ?? page);
+      continue;
+    }
+    programme = o === 'programme';
+    break;
+  }
+  const message = [
+    m.description ? `Ce qu’il fait (en anglais) : ${m.description}` : '',
+    `Taille : ${taille(f.taille)}, téléchargé depuis la page de l’auteur (GitHub).`,
+    ...avertissements(f),
+    ligneGardeDeCote(boutique),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  if (!(await confirmer(`🧩 Installer « ${m.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) return false;
+  if (!(await proposerCopieAvantMod(id))) return false;
+  try {
+    const b = await avecAbriAvant(id, 'avant_mod', () => avecProgres(`Installation de « ${m.nom} » (ne ferme pas Frogtend)`, false, (suivi) => api.modInstaller(id, m.nom, f.nom, programme, suivi, risque)), {
+      jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme),
+    });
+    if (b === undefined) return false;
+    toast(`🧩 « ${m.nom} » installé : ${b.ajoutes} fichier(s) ajouté(s), ${b.remplaces} remplacé(s) (gardés de côté).`);
+    return true;
+  } catch (e) {
+    toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+    return false;
+  }
 }
 
 /** Un jeu PC lancé sans émulateur (ses mods, son plein écran, sa manette → clavier). */
@@ -1819,8 +1771,9 @@ export async function gererJeu(id: number) {
     });
   }
   if (pcSansEmulateur) {
-    // Ses mods (contrat 1.19 ; ✅ Seb 19/10) — d'une boutique, Steam seulement (lot B3, ✅ Seb 21/10).
-    if (!deBoutique || j.installation?.boutique?.source === 'steam') options.push({ valeur: 'mods', libelle: '🧩 Mods', detail: 'ajouter ou retirer des mods — pour ce jeu' });
+    // Ses mods (contrat 1.19 ; ✅ Seb 19/10), sur leur page (M2a, 03/12), au bureau et au canapé — hors boutique, ou
+    // d'une boutique que le cœur accepte (Steam, lot B3 ; GOG, lot M1).
+    if (modsPcPossibles(id)) options.push({ valeur: 'mods', libelle: '🧩 Mods', detail: 'voir, installer ou retirer des mods — pour ce jeu' });
     // Triches et Cheat Engine (lot B, 21/10 : aussi pour un jeu de boutique) — au bureau : la page s'utilise à la
     // souris ; au canapé, Cheat Engine reste dans le menu en jeu.
     if (!auCanape())
@@ -1884,7 +1837,11 @@ export async function gererJeu(id: number) {
     if (e?.programme) await choisirEffetImage(id, e.programme);
   }
   else if (c === 'patchs') await choisirPatchsPs3(id);
-  else if (c === 'mods') await choisirMods(id);
+  else if (c === 'mods') {
+    // Au retour, le focus revient sur « 🧩 Gérer les mods » (fiche, ou « Réglages du jeu » au canapé).
+    retenirRetourMods(id);
+    await goto(adressePageModsPc(id, j.titre, auCanape()));
+  }
   else if (c === 'modsSwitch') await goto(adressePageMods(id, j.titre, auCanape()));
   else if (c === 'triches') await goto(`/triches?jeu=${id}`);
   else if (c === 'succes')
