@@ -1265,6 +1265,9 @@ pendant le rangement ; garde `InstallationEnCours` tenue tout du long. Mesuré s
 avec Seb) ; copie de sécurité effacée seulement APRÈS une partie réussie ET sur un oui de la personne ; temps de jeu de
 Prism NON recopié (instance.cfg jamais lu) ; 3e choix « Le laisser où il est (ne plus me le proposer) », noté par PC,
 réactivable dans les Réglages (bureau ET canapé).
+**✅ Seb (03/12)** : étape 0 validée (rien de visible) ; écart ACCEPTÉ : si le rangement s'arrête AVANT le retrait
+de l'ancienne installation, Frogtend efface sa propre copie de sécurité après avoir vérifié l'original (la règle « après
+une partie réussie, sur un oui » vaut dès que le retrait a eu lieu). Lot Serveurs terminé (SV1 à SV7) ; on enchaîne M2.
 **SV7 codé le 02/12 (0.240.0), CACHÉ** : `serveurs_rangement.rs` (interrupteur `RANGEMENT_OUVERT = false` ; note
 `serveurs-deplacements.json` revalidée à chaque lecture ; copie de TOUT l'ancien dossier sauf instance.cfg, manifeste
 sha256 ; `retrait_lance` noté avant le désinstalleur : après lui, la copie n'est JAMAIS effacée ni refaite, retour à
