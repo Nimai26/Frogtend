@@ -1065,6 +1065,25 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   **✅ Précisé par Seb (25/11) — le « grand ménage » (lot à venir, après M2, à découper avec lui)** : plus de LaunchBox comme système, plus de Vortex installé ; les mods ET les outils (Cheat Engine, Special K, ReShade, etc.) sont **gérés par Firehouse** et installés **proprement dans des dossiers de Frogtend** (règle « pas de pieuvre » : dossiers réglés, jamais éparpillés). Point de départ : ce qui existe déjà sous `D:\LaunchBox\Modding` (Cheat Engine 7.5, Special K, ReShade 6.3/6.4, trainers, KHPCPatchManager, RE2Mods…) — inventaire chiffré et accord avant tout retrait. Cheat Engine : déjà servi par Firehouse (lot 8, 02/10).
 - **✅ Seb (25/11), après l'essai de la 0.227.1** : « tout ce texte qui parle de retiré / remettre, c'est étrange » : le bloc Vortex est un DÉMÉNAGEMENT unique (mods posés hors de Frogtend, ce qui ne doit plus arriver). À partir de M2, le bloc « 🧩 Mods » montre les mods GÉRÉS PAR FROGTEND (Firehouse/Nexus) ; la partie Vortex **disparaît de la fiche une fois le déménagement fini** (mods reconnus et réinstallés depuis Firehouse) ; la copie rangée reste sur le disque tant que Seb ne demande pas de l'effacer. Le long bilan du retrait ne doit pas rester affiché en permanence.
 - **M2 (relais Nexus de Firehouse, besoin 61 A)** : identifier les archives de Vortex (`md5_search`), proposer les mises à jour (prérequis d'abord), télécharger en Premium sans clic, réinstaller ; .rar (29 archives) et archives > 2 Go à traiter.
+- **M2 — avis des experts contrat, lancement, interface (03/12) et choix de Seb** : côté client, AUCUNE route `/nexus/`
+  de 1.54 (seule la voie nxm + clé personnelle, `nexus.rs`) ; erreurs Nexus à traduire par leur `code` (429 attendre
+  `Retry-After`/`reprise_*`, 502/503 jamais rejoués seuls, 504 une fois / 5 min, 409 `archive_changee` → relire
+  `obtenir`) ; `fichier.url` relative sous `/api/jeux/v1/nexus/fichier/` seulement ; adulte = « non reconnu » ;
+  téléchargeur `source.rs` (Range, If-Range, sha256) à compléter (arrêt, `.part` nommé par la clé, simulé) ; pose
+  `mods.rs` : zip/7z seulement, 2 Go, rien de propre à Cyberpunk → rejouer le PLACEMENT noté par M1 (retrait Vortex :
+  chemin par fichier et source avec l'id Nexus), décalé par analogie pour une nouvelle version, refus sinon ; page
+  `contenus/PageMods.svelte` (Switch) rendue générique ; BLOQUANT : pas d'entrée « 🧩 Mods » pour un jeu GOG
+  (`jeu.svelte.ts:1823`). Relevé en lecture seule (03/12) : archives Vortex de Cyberpunk = 287 (245 zip, 29 rar, 13 7z),
+  6,08 Go, aucune > 2 Go ; le dossier se RÈGLE dans l'interface (jamais en dur), lu et listé seulement. Firehouse :
+  au plus 60 `obtenir` par heure (≈ 5 h pour tout, annoncé avant).
+  **✅ Choix de Seb (03/12)** : réinstaller la version la PLUS RÉCENTE, avec la compatibilité 2.50 affichée (la route
+  `compatibilite` de M3 entre dès M2 ; « inconnue » jamais « compatible ») ; plan = TOUT, décochable, prérequis ajoutés
+  d'office, « pas compatible » décoché d'office, un seul oui chiffré ; .rar par un LECTEUR INTÉGRÉ (UnRAR officiel,
+  dans un Frogtend enfant) ; archives NON gardées sur le PC (Firehouse les garde : réinstaller = retélécharger depuis
+  Firehouse). REDmod hors de M2 (M2-bis). Découpage : M2a page générique + entrée GOG + résumé dans la fiche (bureau et
+  canapé) → M2b reconnaissance (md5 locaux, `/nexus/jeux`, `md5`, lecture seule) → M2c plan chiffré + compatibilité +
+  obtenir/archive + pose par placement repris, prérequis d'abord, abri des parties une fois, Galaxy relu avant chaque
+  mod → M2d mises à jour + disparition de la partie Vortex.
 - **M3 (savoir de Firehouse, besoin 61 B)** : compatibilité par version du jeu affichée (« compatibilité inconnue » jamais « compatible »).
 
 
