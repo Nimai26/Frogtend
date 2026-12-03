@@ -11,7 +11,7 @@
       rangés ») et « 🧩 Gérer les mods » ; plus de longue liste.
 - [ ] 2. « 🧩 Gérer les mods » ouvre la page : onglets, recherche, tes anciens mods Vortex (rangés / remis), le bilan
       replié « 📋 Ce que le retrait de Vortex a fait ». Retour : le focus revient sur le bouton.
-- [ ] 3. GOG Galaxy ouvert : les boutons sont grisés et disent pourquoi ; Galaxy fermé puis « 🔁 Revérifier » : ils
+- [x] 3. (validé par Seb le 03/12) GOG Galaxy ouvert : les boutons sont grisés et disent pourquoi ; Galaxy fermé puis « 🔁 Revérifier » : ils
       se rallument.
 - [ ] 4. Remettre puis re-ranger UN ancien mod depuis la page : la ligne reste à sa place, le focus aussi.
 - [ ] 5. Un autre jeu PC (Steam ou hors boutique) : même page, sans rien de propre à Cyberpunk.
