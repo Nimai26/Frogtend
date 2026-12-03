@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🧩 Page « Mods » des jeux PC (0.241.0, lot M2a)
-- [ ] 1. Fiche de Cyberpunk 2077 (GOG) : la bande de droite montre un résumé (« N mods posés · N anciens mods
+- [x] 1. (validé par Seb le 03/12) Fiche de Cyberpunk 2077 (GOG) : la bande de droite montre un résumé (« N mods posés · N anciens mods
       rangés ») et « 🧩 Gérer les mods » ; plus de longue liste.
 - [ ] 2. « 🧩 Gérer les mods » ouvre la page : onglets, recherche, tes anciens mods Vortex (rangés / remis), le bilan
       replié « 📋 Ce que le retrait de Vortex a fait ». Retour : le focus revient sur le bouton.
