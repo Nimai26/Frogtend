@@ -897,6 +897,45 @@ Reçu par message de la session Firehouse (26/11), texte du BRIEF § 1.55 + exem
 - Où le poser côté Frogtend : à proposer à Firehouse (un dossier de mod à part, ex. « Firehouse — musiques », ne
   contenant que `romfs/Audio/Static/BGM.bars`, à côté des dossiers des mods).
 
+### 1.62 (03/12, FIGÉ chez Firehouse, commit c52a75b8 ; PAS ENCORE SERVI) — les mods de TOUS les jeux PC (besoin 71)
+Reçu par message de la session Firehouse (03/12, texte complet du projet révisé + 4 précisions de Frogtend intégrées).
+Préfixe `/api/jeux/v1/nexus/`, `X-Api-Jeux-Version: 1.62` ; erreurs, quota, adulte = absent, tailles en octets :
+comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, a_obtenir, refuse, a_la_main, pret).
+- **Décisions de Seb (03/12)** : deux listes de recommandés, `public` (tous, mineurs compris) et `admin` (jeton admin
+  seul, peut contenir de l'adulte) ; drapeau `essentiel` ; gérées par un admin dans Firehouse (Configuration jeux ▸
+  🧩 Mods PC) ; savoir d'un jeu VALIDÉ par un admin (sinon `etat: inconnu`) ; lots d'IA (fiches) après accord chiffré.
+1. `GET /{jeu}/savoir` → `{etat: "valide", revision, version_jeu_visee, racines: [{nom, base: jeu|documents_my_games,
+   chemin}], bases_connues, reconnaissance, chargeurs, activation: {fichier: {racine, chemin}, format: ini_liste
+   {section, cle} | liste_texte {prefixe_actif, encodage utf-8|utf-8-bom|cp1252} | aucun}, arguments_lancement: [liste
+   fermée], ne_jamais_ecraser: [{racine, chemin}], sauvegardes, a_confirmer}` ou `{etat: "inconnu"}`. `racines[].chemin`
+   est TOUJOURS relatif au dossier de sa base (documents_my_games = Documents\My Games\, sous-dossier du jeu dans le
+   chemin ; « Documents » résolu par Frogtend, dossier connu de Windows, OneDrive compris). Format d'activation inconnu
+   de Frogtend = mod REFUSÉ et dit (XML/JSON prévus plus tard).
+2. `GET /{jeu}/mods?liste=recommandes|essentiels|recherche&q=|populaires&tri=endorsements|downloads|tendances`
+   (`offset`, `count` ≤ 50) → entrées `{mod_id, nom, auteur, version, maj_le, image, endorsements, telechargements,
+   fiche_fr (1.46) | null, liste: public|admin, essentiel, adulte (admin seul)}`.
+3. `GET /{jeu}/mod/{id}/fiche` → forme 1.46 (description, type, interet, public, prerequis {nexus [{mod_id, nom,
+   essentiel}], dlc, externes [{nom, url}]}, ce_que_ca_change, certitude) ou `{etat: "a_ecrire"}`. Une fiche par MOD.
+4. `GET /{jeu}/mod/{id}/fichier/{fid}/plan[?choix=id1,id2][&revision_plan=…]` → `{etat: "pret", revision_savoir,
+   revision_plan, taille_decompressee, actions: [...], fomod, fichiers, fichiers_couverts}` ; `a_obtenir` (+ `apercu`
+   Nexus, JAMAIS utilisé pour poser) ; `refuse` (+ `non_couverts`, ou une règle visant `ne_jamais_ecraser`) ;
+   `a_la_main {texte}` (toujours seul, affiché, jamais exécuté). Actions fermées : `installer_prerequis {cle, mod_id,
+   file_id | null}` (null = fichier principal le plus récent, compatibilité par la route 7 de 1.54 ; propre parcours,
+   posé AVANT, pas reposé s'il l'est déjà par Frogtend) ; `poser_mod {regles: [{depuis: préfixe/ | fichier exact,
+   vers_racine, vers}], ignorer}` (fichier exact → `vers` = chemin de fichier : renommage ; `vers` relatif, sans `..`,
+   lecteur ni nom réservé, revérifié par Frogtend) ; `activer {valeur}` (TOUJOURS résolue) ; `argument_lancement
+   {valeur}` (TOUJOURS dans `savoir.arguments_lancement`, sinon Frogtend refuse). FOMOD lu dans l'archive gardée :
+   sans choix → règles ; avec choix → `fomod: {etapes: [{titre_fr, choix: [{id, libelle_fr, description_fr,
+   conseille}]}]}` puis `?choix=`. Révision changée → 409 `plan_change` avec le nouveau plan (relire, redemander
+   l'accord si les actions ont changé).
+- **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
+  téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
+  la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
+  posé ne le demande ; révisions du savoir et du plan notées par pose.
+- **Côté Frogtend** : RIEN codé ; consommation à coder SEULEMENT sur les exemples réels promis (Cyberpunk 2077 GOG
+  2.50 : savoir, CET 107, RED4ext 2380, ArchiveXL 4198, un FOMOD avec choix, un cas a_la_main ; XCOM 2 : .XComMod +
+  DefaultModOptions.ini).
+
 ### 1.54 (25/11, Firehouse 3.338.0, EN SERVICE, complet) — le relais NEXUS MODS par Firehouse (besoin 61)
 **Lot N3 EN SERVICE (Firehouse 3.338.0, 25/11), en-tête X-Api-Jeux-Version: 1.54** : compatibilite, renseigne. Essai réel de Firehouse sur Cyberpunk 2.50 (sortie 22/10/2026, 2.500.100, date tenue avec sa source) : CET 107 → compatible true, certitude haute, « le fichier cite la version 2.5 du jeu » (fichier 168615), derniere_compatible {168615, 1.38.1} ; ArchiveXL 4198 → compatible null (seule la page cite la 2.5 ; prérequis RED4ext 2380 pas jugé compatible), requis [{RED4ext, 2380, version_min null}]. version_jeu_reconnue « 2.5 » : « 2.50 » et « 2.5 » = même version. Aucun LLM ; renseigne relit Nexus sans cache (fait / impossible).
 **Lot N1 EN SERVICE (Firehouse 3.336.0, 25/11)** : `etat`, `jeux`, `mod` (`?prerequis=1`), `fichiers`, `md5`, `maj` ; PAS ENCORE : `obtenir` + `archive` (N2), `compatibilite` + `renseigne` (N3) ; en-tête encore `X-Api-Jeux-Version: 1.53` jusqu'à la fin de N3. Essais réels de Firehouse : Premium reconnu ; quota 20 000/jour et 2 000/heure ; `cyberpunk2077` = game_id 3333 ; CET (107) v1.38.1 : 130 fichiers, `sizeInBytes` pour tous ; prérequis GraphQL OK (CET : aucun) ; refus de clé pas encore vu.
