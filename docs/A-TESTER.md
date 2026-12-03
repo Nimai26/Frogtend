@@ -16,7 +16,7 @@
 - [x] 4 bis. (validé par Seb le 03/12) (0.241.1) Onglet « Tout » : remettre un ancien mod (il passe en tête), puis « 🧹 Ranger » : la ligne
       reste à sa place avec le curseur ; la fenêtre dit « Ranger ». Changer d'onglet puis revenir : ordre normal.
 - [x] 4. (Seb 03/12 : remettre OK ; ranger OK mais la ligne sautait → 4 bis) Remettre puis re-ranger UN ancien mod depuis la page : la ligne reste à sa place, le focus aussi.
-- [ ] 5. Un autre jeu PC (Steam ou hors boutique) : même page, sans rien de propre à Cyberpunk.
+- [x] 5. (validé par Seb le 03/12, XCOM 2) Un autre jeu PC (Steam ou hors boutique) : même page, sans rien de propre à Cyberpunk.
 - [ ] 6. Mario Kart 8 Deluxe : la page des mods Switch marche comme avant.
 - [ ] 7. Canapé (Taodbox) : « Gérer le jeu » → Mods, tout à la manette (LB/RB, A, B).
 
