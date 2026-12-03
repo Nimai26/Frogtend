@@ -1084,6 +1084,12 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   canapé) → M2b reconnaissance (md5 locaux, `/nexus/jeux`, `md5`, lecture seule) → M2c plan chiffré + compatibilité +
   obtenir/archive + pose par placement repris, prérequis d'abord, abri des parties une fois, Galaxy relu avant chaque
   mod → M2d mises à jour + disparition de la partie Vortex.
+- **✅ Seb (03/12) : les mods de TOUS les jeux PC**, pas seulement Cyberpunk (banc d'essai) : trouver, poser, expliquer,
+  mettre à jour, même pour un jeu ajouté demain. Le savoir (où poser, chargeurs, activation, fiche en français, plan de
+  pose par mod) vient de FIREHOUSE, qui parle à Nexus (besoin 71, envoyé le 03/12) ; Frogtend n'a AUCUNE règle par jeu
+  en dur. En attendant : M2 réinstalle les anciens mods de Vortex (tous les jeux) au placement relevé, et dit « pas
+  encore de mods proposés pour ce jeu » ailleurs. Écriture hors du dossier du jeu : SEULEMENT la base fermée
+  Documents\My Games\<sous-dossier servi> (copie avant modification, retrait prouvé), accord de Seb du 03/12.
 - **M3 (savoir de Firehouse, besoin 61 B)** : compatibilité par version du jeu affichée (« compatibilité inconnue » jamais « compatible »).
 
 
