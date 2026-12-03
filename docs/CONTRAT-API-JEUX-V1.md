@@ -961,6 +961,19 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   DefaultModOptions.ini).
 
 ### 1.54 (25/11, Firehouse 3.338.0, EN SERVICE, complet) — le relais NEXUS MODS par Firehouse (besoin 61)
+**Précisions et amendement (03/12, réponses de Firehouse aux questions de Frogtend)** : (1) l'`ETag` de
+`/nexus/fichier/{cle}/archive` est servi ENTRE GUILLEMETS (`"<sha256>"`), `X-Sha256` nu ; `If-Range` comparé à la lettre
+(avec guillemets → 206 ; sans → 200 entier). Relevé réel (cyberpunk2077-107-168615, CET 1.38.1, appelé en processus
+chez Firehouse) : HEAD 200, `etag: "2e52be4ed431fad787e64ecbf75db346b4224577d2b89894912bc3f159020e73"`, `x-sha256` nu,
+`x-complet: 1`, `accept-ranges: bytes`, `content-length: 34868963`, `content-type: application/octet-stream`,
+`content-disposition: attachment; filename*=UTF-8''CET%201.38.1%20-%20Game%20version%202.5%20107%201.38.1%202026-10-26T01-28Z%20ozVyzbb0n.zip`,
+`cache-control: private, no-cache` ; `Range: bytes=1000-1999` + `If-Range "<sha>"` → 206, `content-range bytes
+1000-1999/34868963`. (2) Les rappels d'`obtenir` pendant `en_cours` NE comptent PAS dans `obtenir_par_heure` (seul un
+vrai (re)lancement compte) ; `Retry-After` 10 s. (3) **Amendement accepté (Firehouse 4.39.2, à servir)** : un
+téléchargement en échec chez Firehouse répond 504 `nexus_indisponible` (motif dans `detail`, `Retry-After: 300`) au lieu
+d'un faux `en_cours` qui se relançait toutes les 10 s ; rappelé au plus une fois / 5 min (reprise du `.part` chez
+Firehouse) ; un flux muet s'arrête après 60 s sans octet ; en 200, toujours `pret|en_cours`. Frogtend abandonne après
+30 min sans progrès de `recus` et montre le `detail`.
 **Lot N3 EN SERVICE (Firehouse 3.338.0, 25/11), en-tête X-Api-Jeux-Version: 1.54** : compatibilite, renseigne. Essai réel de Firehouse sur Cyberpunk 2.50 (sortie 22/10/2026, 2.500.100, date tenue avec sa source) : CET 107 → compatible true, certitude haute, « le fichier cite la version 2.5 du jeu » (fichier 168615), derniere_compatible {168615, 1.38.1} ; ArchiveXL 4198 → compatible null (seule la page cite la 2.5 ; prérequis RED4ext 2380 pas jugé compatible), requis [{RED4ext, 2380, version_min null}]. version_jeu_reconnue « 2.5 » : « 2.50 » et « 2.5 » = même version. Aucun LLM ; renseigne relit Nexus sans cache (fait / impossible).
 **Lot N1 EN SERVICE (Firehouse 3.336.0, 25/11)** : `etat`, `jeux`, `mod` (`?prerequis=1`), `fichiers`, `md5`, `maj` ; PAS ENCORE : `obtenir` + `archive` (N2), `compatibilite` + `renseigne` (N3) ; en-tête encore `X-Api-Jeux-Version: 1.53` jusqu'à la fin de N3. Essais réels de Firehouse : Premium reconnu ; quota 20 000/jour et 2 000/heure ; `cyberpunk2077` = game_id 3333 ; CET (107) v1.38.1 : 130 fichiers, `sizeInBytes` pour tous ; prérequis GraphQL OK (CET : aucun) ; refus de clé pas encore vu.
 **Lot N2 EN SERVICE (Firehouse 3.337.0, 25/11)** : `obtenir` + `archive`. Essai réel de Firehouse (17:18, CET 107, fichier 168615 « CET 1.38.1 - Game version 2.5 … .zip ») : 34 868 963 octets = sizeInBytes, téléchargé chez Firehouse en 11 s ; réponse {etat: pret, progression: 1.0, recus = total = 34868963, fichier: {url: /api/jeux/v1/nexus/fichier/cyberpunk2077-107-168615/archive, taille_octets, sha256 2e52be4e…, md5 1f1eb9b2…}, remplace_par: null} ; archive avec Range, ETag = sha256, X-Sha256, X-Complet: 1, Content-Disposition au nom d origine. Reste N3 (compatibilite, renseigne), en-tête 1.54 à sa livraison.
