@@ -897,7 +897,7 @@ Reçu par message de la session Firehouse (26/11), texte du BRIEF § 1.55 + exem
 - Où le poser côté Frogtend : à proposer à Firehouse (un dossier de mod à part, ex. « Firehouse — musiques », ne
   contenant que `romfs/Audio/Static/BGM.bars`, à côté des dossiers des mods).
 
-### 1.62 (03/12, FIGÉ chez Firehouse, commit c52a75b8 ; PAS ENCORE SERVI) — les mods de TOUS les jeux PC (besoin 71)
+### 1.62 (03/12, FIGÉ chez Firehouse, commit c52a75b8 ; lot 2 SERVI le 03/12 à 23:34 en 4.40.0, savoir déjà servi ; lot 3 = plan, à venir) — les mods de TOUS les jeux PC (besoin 71)
 Reçu par message de la session Firehouse (03/12, texte complet du projet révisé + 4 précisions de Frogtend intégrées).
 Préfixe `/api/jeux/v1/nexus/`, `X-Api-Jeux-Version: 1.62` ; erreurs, quota, adulte = absent, tailles en octets :
 comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, a_obtenir, refuse, a_la_main, pret).
@@ -952,6 +952,16 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   elle a changé, mods posés revérifiés (route 7, lots ≤ 300) AVANT de relancer, chaque false/null signalé, rien retiré
   sans accord ; jamais un jeu bloqué par le réseau (hors ligne ou attente plafonnée → lancé avec « compatibilité pas
   revérifiée »).
+- **Précisions du lot 2 (Firehouse 4.40.0, 03/12 23:34)** : (1) `liste=tous` : verdicts calculés EN FOND ; la page
+  part tout de suite, un verdict pas encore calculé vaut `{compatible: null, certitude: null, en_cours: true, raison:
+  "compatibilité en cours de vérification…"}` et la réponse porte `verifications_en_cours: n` ; relire la MÊME page au
+  plus toutes les 30 s tant que n > 0 (ordre stable, verdict gardé 6 h) ; `en_cours` ne veut JAMAIS dire compatible.
+  (2) Route 3 servie : `{ok, jeu, mod_id, etat: "pret", description, type (liste fermée 1.46), interet, public,
+  prerequis {nexus [{mod_id, nom, essentiel}], dlc [{nom}], externes [{nom, url}]}, ce_que_ca_change, certitude,
+  relecture}` ; `fiche_fr` des listes = le même objet sans ok/jeu/mod_id/etat ; absente → `{ok: true, etat:
+  "a_ecrire"}` (file de nuit coupée tant que Seb n'a pas dit oui ; fiches des recommandés écrites à la constitution).
+  (3) Savoir constitué par l'IA = `a_confirmer`, forme de `valide` ; Cyberpunk en `a_confirmer` depuis le 03/12, qualité
+  encore faible, revu avant les exemples réels du lot 3 (Cyberpunk avec FOMOD, XCOM 2).
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
