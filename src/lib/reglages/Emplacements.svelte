@@ -10,6 +10,13 @@
   import { dureeEstimee } from '$lib/decompression/decompression';
   import { etat, reglerPc } from '$lib/etat.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
+  import { choisirDossierAnciensMods } from './choixDossier';
+
+  /** M2b : le dossier des anciens téléchargements n'est plus lu (rien n'y est touché). */
+  async function oublierAnciens() {
+    await reglerPc('dossierAnciensMods', '');
+    toast('✅ Frogtend ne lit plus le dossier des anciens téléchargements de mods (rien n’y a été touché).');
+  }
 
   const e = $derived(etat.pc.emplacements);
   let libres = $state<Record<string, number | null>>({});
@@ -374,6 +381,20 @@
           {/if}
         </dd>
       {/each}
+    </dl>
+  </div>
+
+  <!-- M2b (03/12) : un dossier LU seulement (jamais écrit), à part des dossiers de Frogtend. -->
+  <div class="cx-block">
+    <h3>🗂 Anciens téléchargements de mods (lu seulement)</h3>
+    <p class="muted">Le dossier où un ancien gestionnaire de mods (par exemple Vortex) a gardé ses archives, un sous-dossier par jeu. Frogtend ne fait que le lire, pour reconnaître ces mods sur Nexus Mods : il n’y écrit jamais rien.</p>
+    <dl class="cx-kv">
+      <dt>🗂 Dossier</dt>
+      <dd>
+        <span class="chemin">{etat.pc.dossierAnciensMods || 'pas choisi'}</span>
+        <button class="btn petit" onclick={() => void choisirDossierAnciensMods()}>📂 Choisir</button>
+        {#if etat.pc.dossierAnciensMods}<button class="btn petit" onclick={oublierAnciens}>✖ Ne plus le lire</button>{/if}
+      </dd>
     </dl>
   </div>
 </div>

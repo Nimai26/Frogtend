@@ -37,6 +37,10 @@ export interface ReglagesPc {
   /** Où Frogtend range les captures d'écran de TOUS les jeux (`<dossier>\<Système>\<jeu>\<date>.png`, ✅ Seb 04/11) ;
    * vide : chaque émulateur les garde dans son propre dossier. */
   dossierCaptures: string;
+  /** M2b (03/12) : le dossier des anciens téléchargements de mods laissé par un ancien gestionnaire (Vortex : un
+   * sous-dossier par jeu de Nexus, `cyberpunk2077`…). Frogtend ne fait que le LISTER et le LIRE (jamais d'écriture) ;
+   * vide : pas choisi. */
+  dossierAnciensMods: string;
   /** Les anciens dossiers d'abris où il reste des abris (un déplacement incomplet) : toujours lus, jamais écrits. */
   anciensDossiersAbris: string[];
   /** La place au plus des images gardées pour chaque profil (jaquettes, visuels, consoles), en Go : au-delà, les moins
@@ -193,6 +197,7 @@ export const DEFAUTS_PC: ReglagesPc = {
   dossierOutils: '',
   dossierAbris: '',
   dossierCaptures: '',
+  dossierAnciensMods: '',
   anciensDossiersAbris: [],
   plafondImagesGo: 2,
   seuilSauvegardeMo: 200,

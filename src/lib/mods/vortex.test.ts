@@ -183,18 +183,18 @@ describe('les textes des mods de Vortex', () => {
     expect(messageRetraitMod(m('A', 1))).toContain('son fichier est rangé');
     const b = (x: Partial<BilanRetraitModVortex>): BilanRetraitModVortex => ({ ranges: 0, changes: 0, partis: 0, places_prises: 0, erreurs: 0, coinces: 0, mods: 0, ...x });
     // Tout rangé.
-    expect(messageApresRetraitMod(b({ ranges: 3, mods: 1 }), 'A')).toBe('✅ « A » retiré du jeu (3 fichiers rangés).');
+    expect(messageApresRetraitMod(b({ ranges: 3, mods: 1 }), 'A')).toBe('✅ « A » rangé à part, dans le dossier du jeu (3 fichiers rangés).');
     expect(retraitModComplet(b({ ranges: 3 }))).toBe(true);
     // Rien rangé : il est RESTÉ dans le jeu, jamais « ✅ retiré ».
     expect(messageApresRetraitMod(b({ changes: 1 }), 'A')).toBe('⚠ « A » est resté dans le jeu : 1 fichier n’est plus celui que Frogtend avait remis (changé ou effacé).');
     expect(retraitModComplet(b({ changes: 1 }))).toBe(false);
     // En partie : le compte, puis chaque raison.
     expect(messageApresRetraitMod(b({ ranges: 1, places_prises: 2, erreurs: 1 }), 'A')).toBe(
-      '« A » est en partie retiré (1 fichier rangé) : 2 fichiers ne trouvent plus leur place à part (déjà prise) ; Windows a refusé de déplacer 1 fichier (ouvert ou protégé) : réessaie plus tard.',
+      '« A » est en partie rangé (1 fichier rangé) : 2 fichiers ne trouvent plus leur place à part (déjà prise) ; Windows a refusé de déplacer 1 fichier (ouvert ou protégé) : réessaie plus tard.',
     );
     // Un fichier effacé (parti) ne fait pas un retrait partiel, mais il est dit.
-    expect(messageApresRetraitMod(b({ ranges: 2, partis: 1 }), 'A')).toBe('✅ « A » retiré du jeu (2 fichiers rangés). 1 fichier n’est plus celui que Frogtend avait remis (changé ou effacé).');
-    expect(messageApresRetraitMod(b({ ranges: 0, coinces: 1 }), 'A')).toContain('en partie retiré');
+    expect(messageApresRetraitMod(b({ ranges: 2, partis: 1 }), 'A')).toBe('✅ « A » rangé à part, dans le dossier du jeu (2 fichiers rangés). 1 fichier n’est plus celui que Frogtend avait remis (changé ou effacé).');
+    expect(messageApresRetraitMod(b({ ranges: 0, coinces: 1 }), 'A')).toContain('en partie rangé');
     // Tout ranger de nouveau.
     expect(messageToutRanger(2)).toContain('Les 2 mods remis quittent le jeu');
     expect(messageApresToutRanger(b({ ranges: 5, mods: 2 }))).toBe('✅ 2 mods rangés de nouveau (5 fichiers).');

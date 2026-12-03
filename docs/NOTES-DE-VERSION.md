@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.242.0 — 🔎 Reconnaître ses anciens mods (tous les jeux PC)
+
+- Nouveau réglage (Emplacements) : le dossier où un ancien gestionnaire de mods (Vortex) a gardé ses téléchargements.
+  Frogtend ne fait que le LIRE.
+- Dans la page « 🧩 Mods » d'un jeu : « 🔎 Reconnaître mes anciens mods ». Frogtend annonce d'abord combien
+  d'archives, combien de Go à lire et combien de questions à Nexus, puis calcule une signature de chaque archive et
+  demande à Firehouse de quel mod il s'agit. Rien n'est téléchargé, seules les signatures partent. On peut arrêter à
+  tout moment ; ce qui est su est gardé.
+- Nouvel onglet « 🗂 Anciens téléchargements » : chaque archive est « reconnue » (nom du mod, ancien mod rangé
+  correspondant) ou « non reconnue ».
+- Prudent : une archive gardée par OneDrive n'est jamais lue ; le quota de Nexus de la maison est respecté (Frogtend
+  s'arrête et dit quand réessayer) ; aucune partie ne se lance pendant la lecture.
+- Au canapé : tout à la manette, choix du dossier compris.
+
 ## 0.241.1 — 🧩 Page « Mods » : la ligne reste à sa place
 
 - Corrigé (essai de Seb) : après « 🧹 Ranger » un ancien mod remis, sa ligne sautait plus bas dans l'onglet « Tout »

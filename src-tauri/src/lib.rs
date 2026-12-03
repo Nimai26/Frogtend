@@ -53,9 +53,11 @@ pub mod partie;
 pub mod pilotage;
 pub mod mods;
 pub mod mods_vortex;
+pub mod mods_anciens;
 pub mod mods_switch;
 pub mod noms_switch;
 pub mod nexus;
+pub mod nexus_relais;
 pub mod nuage_steam;
 pub mod abri_parties;
 pub mod moteurs_parties;
@@ -635,6 +637,11 @@ pub fn run() {
             commandes::mods_vortex_tout_remettre,
             commandes::mods_vortex_retirer_mod,
             commandes::mods_vortex_tout_ranger,
+            commandes::mods_anciens_lire,
+            commandes::mods_anciens_prevoir,
+            commandes::mods_anciens_reconnaitre,
+            commandes::mods_anciens_arreter,
+            commandes::mods_anciens_dossiers_proposes,
             commandes::nexus_etat,
             commandes::nexus_regler,
             commandes::nexus_oublier,

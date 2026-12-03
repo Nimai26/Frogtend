@@ -1106,6 +1106,15 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   relancer, prévenir pour chaque false/null, ne rien retirer sans accord ; hors ligne ou réseau lent (attente
   plafonnée) → le jeu part quand même avec « compatibilité pas revérifiée ». Précisions envoyées à Firehouse (total, q=,
   ordre stable, version exe seule → version_jeu_reconnue).
+- **M2b codé le 03/12 (0.242.0)** : `nexus_relais.rs` (1.54 : etat, jeux, md5 par lots, mod ; erreurs par `code`, garde
+  429/504 commune ; critère suivant seulement sur 400/404) ; `mods_anciens.rs` (dossier RÉGLÉ `dossierAnciensMods`,
+  lu seulement, liens/jonctions refusés, OneDrive jamais lu, md5 par Mo avec arrêt, départage par nom puis taille,
+  cache PAR PROFIL, quota comparé avant les lots et avant les fiches, premium vérifié, jeu occupé pendant la lecture,
+  verrou par (profil, jeu), sous-dossier au choix, « changer de jeu Nexus ») ; page Mods : onglet « 🗂 Anciens
+  téléchargements », lien par nom exact puis id Nexus ; dossier choisi aussi au canapé. Route `fichiers` laissée à M2c
+  (quota). Revues contrat, lancement, interface : 2 bloquants (OneDrive lu = téléchargé ; media_id négatif envoyé) +
+  importants corrigés ; contre-relecture : 0 bloquant, 2 importants corrigés (quota affiché « inconnu », quota non
+  comparé dans l'accord). JAMAIS ESSAYÉ EN VRAI (vrai relais, vrai OneDrive).
 - **M3 (savoir de Firehouse, besoin 61 B)** : compatibilité par version du jeu affichée (« compatibilité inconnue » jamais « compatible »).
 
 

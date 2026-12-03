@@ -215,8 +215,8 @@ export function messageApresRetraitMod(b: BilanRetraitModVortex, nom: string): s
   const causes = causesRestes(b);
   const ranges = `${nb(b.ranges)} ${pluriel(b.ranges, 'fichier rangé', 'fichiers rangés')}`;
   if (b.ranges === 0 && b.coinces === 0) return `⚠ « ${nom} » est resté dans le jeu : ${causes.length ? causes.join(' ; ') : 'aucun fichier n’a pu être rangé'}.`;
-  if (b.changes + b.places_prises + b.erreurs + b.coinces > 0) return `« ${nom} » est en partie retiré (${ranges}) : ${causes.join(' ; ')}.`;
-  return `✅ « ${nom} » retiré du jeu (${ranges}).${causes.length ? ` ${causes.join(' ; ')}.` : ''}`;
+  if (b.changes + b.places_prises + b.erreurs + b.coinces > 0) return `« ${nom} » est en partie rangé (${ranges}) : ${causes.join(' ; ')}.`;
+  return `✅ « ${nom} » rangé à part, dans le dossier du jeu (${ranges}).${causes.length ? ` ${causes.join(' ; ')}.` : ''}`;
 }
 
 /** Le bilan est-il sans reste (un message « ok ») ? */

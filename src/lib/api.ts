@@ -310,6 +310,84 @@ export interface EtatVortex {
   verrou: 'partie' | 'galaxy' | 'vortex' | null;
 }
 
+/** M2b (03/12) : ce que Nexus Mods (par le relais de Firehouse, contrat 1.54) dit d'une ancienne archive de mod. */
+export type EtatArchiveAncienne = 'reconnu' | 'non_reconnu' | 'ambigu' | 'pas_verifie' | 'illisible' | 'en_ligne';
+
+/** Une ancienne archive de mod (laissée par Vortex) : `nom` est le nom du fichier (jamais un chemin), la clé ; jamais
+ * montré tel quel (`nom_lisible`, ou le nom du mod sur Nexus). */
+export interface ArchiveAncienne {
+  nom: string;
+  nom_lisible: string;
+  taille: number;
+  modifie: number;
+  md5: string | null;
+  etat: EtatArchiveAncienne;
+  mod_id: number | null;
+  file_id: number | null;
+  /** Le nom du fichier sur Nexus (gardé pour M2c ; jamais montré). */
+  nom_fichier?: string | null;
+  nom_mod: string | null;
+  /** La version de CE fichier (pas demandée en M2b : quota). */
+  version: string | null;
+  /** La dernière version du mod sur Nexus. */
+  version_mod: string | null;
+  categorie: string | null;
+  adulte: boolean;
+  /** `ambigu` : le nombre de mods différents qui ont ce md5. */
+  candidats: number;
+}
+
+/** La reconnaissance des anciens mods d'un jeu, gardée pour le profil ouvert (lisible hors ligne). */
+export interface ReconnaissanceAnciens {
+  domaine: string;
+  nom_jeu: string | null;
+  /** Le sous-dossier lu quand il ne porte pas le nom du jeu sur Nexus (choisi par la personne). */
+  sous_dossier?: string | null;
+  /** Secondes depuis 1970. */
+  lu_le: string;
+  archives: ArchiveAncienne[];
+  /** Pourquoi elle n'est pas allée au bout (quota, Nexus coupé, Firehouse injoignable). */
+  incomplet: string | null;
+}
+
+export interface JeuNexus {
+  domaine: string;
+  nom: string;
+  game_id: number | null;
+  certitude: string;
+}
+
+/** Un jeu de Nexus proposé (Firehouse n'en est pas sûr) : `archives`, celles du sous-dossier à son nom sur ce PC. */
+export interface CandidatNexus {
+  domaine: string;
+  nom: string;
+  certitude: string;
+  archives: number | null;
+}
+
+/** Ce qu'une reconnaissance lirait, dit avant l'accord. */
+export interface PrevisionAnciens {
+  etat: 'sans_reglage' | 'a_choisir' | 'inconnu' | 'sans_dossier' | 'vide' | 'pret';
+  domaine: string | null;
+  nom_jeu: string | null;
+  sous_dossier: string | null;
+  candidats: CandidatNexus[];
+  /** `sans_dossier` : les sous-dossiers présents (noms seulement) et leur nombre d'archives. */
+  sous_dossiers: { nom: string; archives: number }[];
+  archives: number;
+  octets: number;
+  octets_a_lire: number;
+  rar_7z: number;
+  /** Les archives synchronisées par OneDrive : jamais lues. */
+  en_ligne: number;
+  /** Au plus ce nombre de questions à Nexus (par Firehouse). */
+  questions_max: number;
+  /** Le plus petit quota restant chez Firehouse (heure ou jour) ; `null` : pas dit. */
+  quota_restant: number | null;
+  /** L'heure de reprise de ce quota, lisible (« vers 17:00 »). */
+  reprise: string | null;
+}
+
 export interface BilanRetraitVortex {
   deplaces: number;
   laisses: number;
@@ -1585,6 +1663,18 @@ export const api = {
   modsVortexRetirerMod: (id: number, source: string, suivi: number) => appeler<BilanRetraitModVortex>('mods_vortex_retirer_mod', { id, source, suivi }),
   /** 0.227.1 : range de nouveau TOUS les mods remis (sans le dépôt de Vortex, plus de retrait global possible). */
   modsVortexToutRanger: (id: number, suivi: number) => appeler<BilanRetraitModVortex>('mods_vortex_tout_ranger', { id, suivi }),
+  /** M2b : ce que Frogtend sait déjà des anciens mods de ce jeu pour ce profil (hors ligne aussi). */
+  modsAnciensLire: (id: number) => appeler<ReconnaissanceAnciens | null>('mods_anciens_lire', { id }),
+  /** M2b : ce qu'une reconnaissance lirait (archives, octets), avant l'accord. */
+  modsAnciensPrevoir: (id: number, domaine: string | null, sousDossier: string | null = null, changer = false) =>
+    appeler<PrevisionAnciens>('mods_anciens_prevoir', { id, domaine, sousDossier, changer }),
+  /** M2b : reconnaît les anciennes archives sur Nexus (md5 seuls envoyés ; rien n'est téléchargé ni écrit dans le jeu). */
+  modsAnciensReconnaitre: (id: number, domaine: string, sousDossier: string | null, nomJeu: string | null, suivi: number) =>
+    appeler<ReconnaissanceAnciens>('mods_anciens_reconnaitre', { id, domaine, sousDossier, nomJeu, suivi }),
+  /** M2b : ⏹ arrête la lecture en cours (les empreintes déjà calculées sont gardées). */
+  modsAnciensArreter: (id: number) => appeler<boolean>('mods_anciens_arreter', { id }),
+  /** M2b : les dossiers d'anciens téléchargements que Frogtend trouve seul (au canapé : choix à la manette). */
+  modsAnciensDossiersProposes: () => appeler<string[]>('mods_anciens_dossiers_proposes'),
   tricheInstaller: (id: number, cle: string, programme: string, ligne: string) =>
     appeler<string>('triche_installer', { id, cle, programme, ligne }),
   jeuTailleInstallation: (id: number) => appeler<number>('jeu_taille_installation', { id }),

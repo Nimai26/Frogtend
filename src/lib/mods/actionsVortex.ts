@@ -101,11 +101,11 @@ export function actionRetirerMod(id: number, m: ModVortex): ActionVortex {
   return {
     demander: () => confirmer(titreRetraitMod(m), { message: messageRetraitMod(m), danger: true, libelleValider: '🧹 Ranger' }),
     faire: async (annoncer) => {
-      annoncer(`Retrait de ${m.nom}.`);
-      const b = await operer(id, `🧹 Retrait de « ${m.nom} » (ne ferme pas Frogtend)`, (s) => api.modsVortexRetirerMod(id, m.source, s), { etape: 'retrait', total: m.fichiers });
+      annoncer(`Rangement de ${m.nom}.`);
+      const b = await operer(id, `🧹 Rangement de « ${m.nom} » (ne ferme pas Frogtend)`, (s) => api.modsVortexRetirerMod(id, m.source, s), { etape: 'retrait', total: m.fichiers });
       if (b === undefined) return annoncer('');
       toast(messageApresRetraitMod(b, m.nom), retraitModComplet(b) ? 'ok' : 'alerte');
-      annoncer('Mod retiré.');
+      annoncer('Mod rangé.');
     },
   };
 }

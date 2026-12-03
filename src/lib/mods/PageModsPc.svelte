@@ -5,7 +5,12 @@
   // les mods posés par Frogtend, ceux que Firehouse propose, et les anciens mods de Vortex (remis, rangés).
   // Pour N'IMPORTE QUEL jeu PC : rien ici n'est propre à un jeu. Le retrait de Vortex lui-même (Vortex encore là, un
   // retrait interrompu, un refus) reste le bloc du lot M1, montré en tête seulement dans ce cas.
+  // M2b (03/12) : les anciennes archives de mods (onglet « 🗂 Anciens téléchargements ») et « 🔎 Reconnaître mes anciens
+  // mods », au bureau comme au canapé (au canapé, le dossier se choisit dans une liste à la manette), « ⏹ Arrêter » la
+  // lecture, « 🔁 Changer de jeu Nexus ».
   import { page } from '$app/state';
+  import { taille } from '$lib/api';
+  import { motifIncomplet, resumeAnciens } from './anciens';
   import type { ModPcVu } from './modsPc';
   import ListeMods from '$lib/contenus/ListeMods.svelte';
   import { ident, type CtxLigne } from '$lib/contenus/sourceMods';
@@ -28,6 +33,11 @@
   const ms = new ModsPcJeu();
   const idMotif = 'mods-pc-motif';
   let boutonVerifier = $state<HTMLButtonElement | null>(null);
+  let boutonArreter = $state<HTMLButtonElement | null>(null);
+  // La lecture commence : « ⏹ Arrêter » prend la sélection (à la manette comme au clavier).
+  $effect(() => {
+    if (ms.enLecture && boutonArreter) untrack(() => selectionner(boutonArreter!));
+  });
   /** « 📋 Ce que le retrait de Vortex a fait » : replié d'office (✅ Seb 25/11 : le long bilan ne reste pas affiché). */
   let bilanOuvert = $state(false);
 
@@ -99,12 +109,13 @@
   {#if x.description}<p class="description">Ce qu’il fait (en anglais) : {x.description}</p>{/if}
   {#if x.sorte === 'remis'}<p class="muted">Posé autrefois par Vortex, remis dans le jeu par Frogtend. « 🧹 Ranger » le remet à part, dans le dossier du jeu : rien n’est effacé.</p>{/if}
   {#if x.sorte === 'range'}<p class="muted">Posé autrefois par Vortex, rangé à part dans le dossier du jeu (rien n’est effacé). « ↩ Remettre » le remet dans le jeu.</p>{/if}
+  {#if x.sorte === 'archive' && x.archive}<p class="muted">Ancienne archive de {taille(x.archive.taille)}, laissée par un ancien gestionnaire de mods. Frogtend ne fait que la lire : rien n’est téléchargé, rien n’est écrit dans le jeu.</p>{/if}
   {#if x.sorte === 'pose'}<p class="muted">Frogtend a gardé de côté les fichiers du jeu qu’il remplace : le retirer remet le jeu comme avant.</p>{/if}
 {/snippet}
 
 {#snippet etatPc()}
   <section class="etat" aria-label="Où en sont les mods">
-    <p class="resume">🧩 <span aria-live="polite">{resumeModsPc(ms.poses.length, ms.vortex)}</span></p>
+    <p class="resume">🧩 <span aria-live="polite">{resumeModsPc(ms.poses.length, ms.vortex, ms.anciens)}</span></p>
     {#if !ms.possibles}
       <!-- Tant que la liste des jeux de ce PC n'est pas lue, rien n'est affirmé. -->
       {#if tele.charge}<p class="muted">Frogtend ne sait pas encore poser de mods dans ce jeu (sa boutique, ou un jeu lancé par un émulateur).</p>{/if}
@@ -142,6 +153,24 @@
         </div>
       {/if}
     {/if}
+    <!-- M2b : les anciens téléchargements de mods (lecture seule). -->
+    <div class="anciens">
+      {#if ms.anciens?.archives.length}<p class="muted">🗂 {resumeAnciens(ms.anciens)}.</p>{/if}
+      {#if motifIncomplet(ms.anciens)}<p class="bord err">⚠ La dernière reconnaissance n’est pas allée au bout, {motifIncomplet(ms.anciens)}</p>{/if}
+      {#if !etat.pc.dossierAnciensMods}
+        <p class="muted">🗂 Des mods téléchargés autrefois (par exemple par Vortex) ? Frogtend peut les reconnaître sur Nexus Mods : il te demandera d’abord leur dossier.</p>
+      {/if}
+      <div class="actions">
+        {#if ms.enLecture}
+          <!-- Joignable à la manette : il prend la sélection dès le début de la lecture. -->
+          <button class="btn petit" bind:this={boutonArreter} onclick={() => void ms.arreterLecture()}>⏹ Arrêter la lecture</button>
+        {/if}
+        <button class="btn petit" data-cle="reconnaitre" onclick={() => ms.reconnaitre(canape)} disabled={ms.bloque}>🔎 Reconnaître mes anciens mods</button>
+        {#if ms.anciens}
+          <button class="btn petit" onclick={() => ms.reconnaitre(canape, true)} disabled={ms.bloque}>🔁 Changer de jeu Nexus</button>
+        {/if}
+      </div>
+    </div>
     <!-- Le lecteur d'écran n'annonce que l'ÉTAPE puis la fin, jamais le pourcentage qui bouge. -->
     <span class="annonce" aria-live="polite">{ms.annonce}</span>
   </section>
@@ -198,7 +227,8 @@
     gap: calc(6 * var(--u));
     flex-wrap: wrap;
   }
-  .bilan {
+  .bilan,
+  .anciens {
     display: grid;
     gap: calc(4 * var(--u));
   }

@@ -3,7 +3,8 @@
 // origines, une seule liste : les mods POSÉS par Frogtend (lus sur le disque, à retirer), ceux que Firehouse PROPOSE
 // (contrat 1.19 : d'un clic, ou par leur page), et les anciens mods de Vortex rangés par le lot M1 (« 🧩 Dans le jeu »
 // = remis, « 📦 Rangés » = à part dans le dossier du jeu). Fonctions pures ; jamais un chemin ni un mot technique.
-import { taille, type EtatVortex, type ModInstalle, type ModVortex } from '$lib/api';
+import { taille, type ArchiveAncienne, type EtatVortex, type ModInstalle, type ModVortex, type ReconnaissanceAnciens } from '$lib/api';
+import { comptesAnciens, detailArchive, indexRanges, lienArchive, nomArchive, type LienArchive } from './anciens';
 import { fichierInstallable, pageNexus, raisonSansClic, type ModJeu } from './mods';
 import { detailMod, modsEnPlace, nb, neDemarrePlus, trier } from './vortex';
 
@@ -17,7 +18,8 @@ export function boutiqueAccepteLesMods(source: string | null | undefined): boole
   return !source || BOUTIQUES_MODS.includes(source);
 }
 
-export type SortePc = 'pose' | 'propose' | 'remis' | 'range';
+/** `archive` (M2b) : une ancienne archive de mod laissée par Vortex, reconnue (ou non) sur Nexus. */
+export type SortePc = 'pose' | 'propose' | 'remis' | 'range' | 'archive';
 
 /** Une ligne de la page des mods d'un jeu PC. `cle` : une empreinte courte de ce qui désigne le mod (sûre dans un
  * sélecteur et un identifiant HTML, stable d'une lecture à l'autre ; jamais montrée). */
@@ -29,6 +31,9 @@ export interface ModPcVu {
   pose?: ModInstalle;
   propose?: ModJeu;
   vortex?: ModVortex;
+  archive?: ArchiveAncienne;
+  /** Une archive : l'ancien mod de Vortex (rangé ou remis) qui lui correspond (même nom, sinon même numéro Nexus). */
+  lie?: LienArchive | null;
 }
 
 /** Une empreinte courte et stable (FNV-1a sur 32 bits, deux fois) : la clé d'origine d'un mod peut contenir des
@@ -48,8 +53,8 @@ export function empreinte(t: string): string {
  * ceux déjà posés), rangés à part. La clé d'une ligne ne dépend PAS de son état : un mod proposé puis posé (son nom),
  * un ancien mod de Vortex remis puis rangé (sa source) garde la même — sa ligne reste affichée, gardée, et le focus y
  * revient. Un mod proposé deux fois sous le même nom : une seule ligne ; deux autres lignes qui se croiseraient
- * prennent une clé à part (jamais une ligne perdue). */
-export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vortex: EtatVortex | null): ModPcVu[] {
+ * prennent une clé à part (jamais une ligne perdue). Les anciennes archives (M2b) viennent en dernier. */
+export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vortex: EtatVortex | null, anciens: ReconnaissanceAnciens | null = null): ModPcVu[] {
   const vues = new Set<string>();
   /** La clé voulue, ou l'autre si elle est déjà prise (`null` : la ligne est en double, laissée de côté). */
   const cle = (voulue: string, autre: string | null) => {
@@ -57,6 +62,8 @@ export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vorte
     if (c) vues.add(c);
     return c;
   };
+  // Les anciens mods de Vortex indexés UNE fois (287 archives × 284 mods chez Seb : jamais une lecture par paire).
+  const index = anciens?.archives.length ? indexRanges([...(vortex?.retires ?? []), ...(vortex?.remis ?? [])]) : null;
   const decrits = new Map((proposes ?? []).map((m) => [m.nom, m.description?.trim() ?? '']));
   const l: (ModPcVu | null)[] = [
     ...poses.map((m) => {
@@ -77,6 +84,11 @@ export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vorte
       const c = cle(`vx-${empreinte(m.source)}`, `vx-${empreinte(`range:${m.source}`)}`);
       return c ? { cle: c, nom: m.nom, description: '', sorte: 'range' as const, vortex: m } : null;
     }),
+    ...(anciens?.archives ?? []).map((a) => {
+      const c = cle(`ar-${empreinte(a.nom)}`, null);
+      const lie = index ? lienArchive(a, index) : null;
+      return c ? { cle: c, nom: nomArchive(a), description: '', sorte: 'archive' as const, archive: a, lie } : null;
+    }),
   ];
   return l.filter((m): m is ModPcVu => m !== null);
 }
@@ -92,9 +104,10 @@ export const ONGLETS_PC = [
   { cle: 'dans_le_jeu', libelle: '🧩 Anciens mods remis' },
   { cle: 'proposes', libelle: '⬇ Proposés par Firehouse' },
   { cle: 'ranges', libelle: '📦 Anciens mods rangés' },
+  { cle: 'archives', libelle: '🗂 Anciens téléchargements' },
 ];
 
-const SORTE_DE_L_ONGLET: Record<string, SortePc> = { poses: 'pose', dans_le_jeu: 'remis', proposes: 'propose', ranges: 'range' };
+const SORTE_DE_L_ONGLET: Record<string, SortePc> = { poses: 'pose', dans_le_jeu: 'remis', proposes: 'propose', ranges: 'range', archives: 'archive' };
 
 export function dansOngletPc(m: ModPcVu, o: string): boolean {
   return o === 'tout' || SORTE_DE_L_ONGLET[o] === m.sorte;
@@ -103,11 +116,13 @@ export function dansOngletPc(m: ModPcVu, o: string): boolean {
 export const FILTRES_PC = [
   { cle: 'a_regarder', libelle: '⚠ À regarder' },
   { cle: 'un_clic', libelle: '⬇ S’installent d’un clic' },
+  { cle: 'non_reconnus', libelle: '❔ Non reconnus sur Nexus' },
 ];
 
 export function repondAuFiltrePc(m: ModPcVu, f: string): boolean {
   if (f === 'a_regarder') return !!m.pose && poseARegarder(m.pose);
   if (f === 'un_clic') return !!m.propose && !!fichierInstallable(m.propose);
+  if (f === 'non_reconnus') return !!m.archive && m.archive.etat !== 'reconnu';
   return false;
 }
 
@@ -164,6 +179,7 @@ export function detailPc(m: ModPcVu): string {
   }
   if (m.sorte === 'remis') return `🧩 Ancien mod de Vortex, remis dans le jeu (${detailMod(m.vortex!)})`;
   if (m.sorte === 'range') return `📦 Ancien mod de Vortex, rangé à part dans le dossier du jeu (${detailMod(m.vortex!)})`;
+  if (m.sorte === 'archive') return detailArchive(m.archive!, m.lie ?? null);
   if (m.propose) {
     const f = fichierInstallable(m.propose);
     if (f) return `S’installe d’un clic (${taille(f.taille)})`;
@@ -173,14 +189,17 @@ export function detailPc(m: ModPcVu): string {
   return '';
 }
 
-/** Le résumé (la bande de droite, la page) : « 2 mods posés par Frogtend · 283 anciens mods rangés ». */
-export function resumeModsPc(poses: number, vortex: EtatVortex | null): string {
+/** Le résumé (la bande de droite, la page) : « 2 mods posés par Frogtend · 283 anciens mods rangés · 245 anciens
+ * téléchargements, 230 reconnus sur Nexus ». */
+export function resumeModsPc(poses: number, vortex: EtatVortex | null, anciens: ReconnaissanceAnciens | null = null): string {
   const p = poses ? `${nb(poses)} ${poses > 1 ? 'mods posés' : 'mod posé'} par Frogtend` : 'Aucun mod posé par Frogtend';
   const r = vortex?.retires.length ?? 0;
   const d = vortex?.remis?.length ?? 0;
   const morceaux = [p];
   if (d) morceaux.push(`${nb(d)} ${d > 1 ? 'anciens mods remis' : 'ancien mod remis'} dans le jeu`);
   if (r) morceaux.push(`${nb(r)} ${r > 1 ? 'anciens mods rangés' : 'ancien mod rangé'}`);
+  const a = comptesAnciens(anciens);
+  if (a.total) morceaux.push(`${nb(a.total)} ${a.total > 1 ? 'anciens téléchargements' : 'ancien téléchargement'}, ${nb(a.reconnu)} reconnu${a.reconnu > 1 ? 's' : ''} sur Nexus`);
   return morceaux.join(' · ');
 }
 

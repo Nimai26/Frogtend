@@ -4,16 +4,22 @@
 // celles qui existaient déjà : retirer un mod posé et installer un mod proposé (`jeu.svelte.ts`), remettre ou ranger de
 // nouveau un ancien mod de Vortex (`actionsVortex.ts`). Une seule action à la fois ; après chacune, tout est relu et le
 // focus revient à la ligne (ou à la suivante), jamais en haut de la page. Valable pour N'IMPORTE QUEL jeu PC.
-import { api, type EtatVortex, type ModInstalle } from '$lib/api';
+// M2b (03/12) : une quatrième lecture, les anciennes archives de mods reconnues sur Nexus (gardées pour le profil,
+// lisibles hors ligne), et « 🔎 Reconnaître mes anciens mods » (accord chiffré, lecture seule).
+import { api, type EtatVortex, type ModInstalle, type ReconnaissanceAnciens } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { SourceMods, VueMods } from '$lib/contenus/sourceMods';
-import { toast } from '$lib/dialogues/fenetres.svelte';
+import { choisir, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
+import { etat, reglerPc } from '$lib/etat.svelte';
+import { choisirDossierAnciensMods } from '$lib/reglages/choixDossier';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { installerModPropose, lancementImpossible, retirerModPose } from '$lib/ludotheque/jeu.svelte';
 import { selectionner } from '$lib/taodbox/manette.svelte';
 import { tick } from 'svelte';
 import { actionRemettre, actionRetirerMod, actionToutRanger, actionToutRemettre, type ActionVortex } from './actionsVortex';
+import { bilanAnciens, empechementAnciens, optionsCandidats, optionsSousDossiers, texteAccordAnciens } from './anciens';
 import type { ModJeu } from './mods';
+import { avecProgres } from './progres.svelte';
 import {
   commandePc,
   dansOngletPc,
@@ -37,11 +43,15 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
   /** `null` : Firehouse n'a pas répondu (on peut retirer, pas ajouter). */
   proposes = $state<ModJeu[] | null>(null);
   vortex = $state<EtatVortex | null>(null);
+  /** M2b : la dernière reconnaissance des anciennes archives de ce jeu, pour ce profil (`null` : jamais faite). */
+  anciens = $state<ReconnaissanceAnciens | null>(null);
   /** Les mods posés n'ont pas pu être lus (le motif du cœur). */
   erreurPoses = $state<string | null>(null);
   charge = $state(false);
   /** L'action en cours (la clé de sa ligne, ou `*` pour toute la liste), de la question à la fin. */
   action = $state<string | null>(null);
+  /** M2b : la lecture des anciennes archives est en cours (« ⏹ Arrêter » se montre). */
+  enLecture = $state(false);
   /** Ce que le lecteur d'écran entend : l'étape, puis la fin (jamais le pourcentage). */
   annonce = $state('');
 
@@ -49,7 +59,7 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
   private ordre: string[] = [];
   private vue: VueMods = { ordreVisible: () => this.mods.map((m) => m.cle), lieuDuFocus: () => ({ conteneur: null, secours: null }) };
 
-  mods = $derived(modsPcVus(this.poses, this.possibles ? this.proposes : [], this.vortex));
+  mods = $derived(modsPcVus(this.poses, this.possibles ? this.proposes : [], this.vortex, this.anciens));
   readonly onglets = ONGLETS_PC;
   readonly filtres = FILTRES_PC;
 
@@ -94,7 +104,8 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     return pourquoiVidePc(o, f, r, total, this.possibles && this.proposes === null);
   }
   grise(m: ModPcVu) {
-    return commandePc(m) === null;
+    // Une ancienne archive n'a pas de commande (lecture seule), mais elle n'est jamais « éteinte » pour autant.
+    return commandePc(m) === null && m.sorte !== 'archive';
   }
   /** La commande se prend-elle au clavier maintenant ? */
   commandeActive(m: ModPcVu): boolean {
@@ -125,6 +136,7 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     this.poses = [];
     this.proposes = null;
     this.vortex = null;
+    this.anciens = null;
     this.erreurPoses = null;
     this.action = null;
     this.annonce = '';
@@ -136,12 +148,12 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     return g === this.lecture;
   }
 
-  /** Les trois lectures, chacune seule ; un échec garde l'ancienne valeur (jamais une liste vide par erreur). */
+  /** Les quatre lectures, chacune seule ; un échec garde l'ancienne valeur (jamais une liste vide par erreur). */
   private async lire(g: number) {
     const id = this.id;
     // Chaque appel passe par une promesse : un échec, même immédiat, ne casse jamais la page.
     const appel = <T>(f: () => Promise<T>) => Promise.resolve().then(f);
-    const [poses, proposes, vortex] = await Promise.all([
+    const [poses, proposes, vortex, anciens] = await Promise.all([
       this.possibles
         ? appel(() => api.modsInstalles(id)).then(
             (l) => ({ l, erreur: null as string | null }),
@@ -157,12 +169,17 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
         (e) => ({ e }),
         () => null,
       ),
+      appel(() => api.modsAnciensLire(id)).then(
+        (r) => ({ r }),
+        () => null,
+      ),
     ]);
     if (!this.vivante(g)) return;
     if (poses.l) this.poses = poses.l;
     this.erreurPoses = poses.erreur;
     this.proposes = proposes;
     if (vortex) this.vortex = vortex.e;
+    if (anciens) this.anciens = anciens.r;
     this.charge = true;
   }
 
@@ -221,6 +238,92 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     if (c === 'installer' || c === 'nexus' || c === 'page') return this.une(m.cle, () => installerModPropose(id, m.propose!));
     if (c === 'remettre') return this.vortexAction(m.cle, actionRemettre(id, m.vortex!, this.vortex?.diagnostic.version ?? null));
     if (c === 'ranger') return this.vortexAction(m.cle, actionRetirerMod(id, m.vortex!));
+  }
+
+  /** 🗂 Au canapé (M2b, règle « tout réglage d'un jeu aussi au canapé ») : le dossier se choisit à la manette, parmi
+   * ceux que le cœur trouve seul en lecture seule (le dossier déjà réglé, le dossier standard de Vortex), ou « Plus
+   * tard, au bureau ». Rend le dossier réglé, ou `null`. */
+  private async dossierAuCanape(): Promise<string | null> {
+    const l = await api.modsAnciensDossiersProposes().catch(() => [] as string[]);
+    if (!l.length) {
+      await informer('🗂 Dossier pas trouvé', 'Frogtend ne trouve pas seul de dossier d’anciens téléchargements de mods : choisis-le sur le bureau (⚙ Réglages ▸ Emplacements).');
+      return null;
+    }
+    const c = await choisir<string>(
+      '🗂 Le dossier des anciens téléchargements de mods',
+      [...l.map((d) => ({ valeur: d, libelle: `📁 ${d}`, detail: 'Frogtend ne fait que le lire' })), { valeur: '', libelle: '⏭ Plus tard, au bureau' }],
+      'Où sont les archives des mods téléchargés autrefois ?',
+    );
+    if (!c) return null;
+    await reglerPc('dossierAnciensMods', c);
+    toast(`✅ Dossier des anciens téléchargements de mods : ${c}. Frogtend ne fait que le lire.`);
+    return c;
+  }
+
+  /** 🔎 M2b : reconnaître les anciens mods du jeu par les archives du dossier réglé. Le dossier d'abord (au canapé : une
+   * liste à la manette), le jeu de Nexus (choisi par la personne si Firehouse n'est pas sûr ; `changer` : redemandé),
+   * le sous-dossier (choisi par la personne s'il ne porte pas le nom du jeu), puis l'accord chiffré, puis la lecture
+   * (« ⏹ Arrêter » possible) et la reconnaissance avec leur progression. Rien n'est téléchargé ni écrit dans le jeu.
+   * Le focus revient au bouton « 🔎 Reconnaître » (fini ou annulé). */
+  async reconnaitre(canape: boolean, changer = false) {
+    const id = this.id;
+    await this.une('reconnaitre', async () => {
+      if (!etat.pc.dossierAnciensMods) {
+        const d = canape ? await this.dossierAuCanape() : await choisirDossierAnciensMods();
+        if (!d) return;
+      }
+      let p = await api.modsAnciensPrevoir(id, null, null, changer);
+      let nomJeu = p.nom_jeu;
+      if (p.etat === 'a_choisir') {
+        const c = await choisir('🔎 Quel jeu sur Nexus Mods ?', optionsCandidats(p.candidats), 'Firehouse n’est pas sûr du jeu de Nexus Mods qui correspond à celui-ci : choisis-le (ou annule).');
+        if (!c) return;
+        nomJeu = c.nom || null;
+        p = await api.modsAnciensPrevoir(id, c.domaine);
+      }
+      if (p.etat === 'sans_dossier' && p.sous_dossiers.length) {
+        const s = await choisir<string>(
+          '📁 Quel dossier pour ce jeu ?',
+          optionsSousDossiers(p),
+          'Aucun dossier ne porte le nom de ce jeu sur Nexus Mods : choisis celui où sont ses anciens téléchargements (ou annule).',
+        );
+        if (!s) return;
+        p = await api.modsAnciensPrevoir(id, p.domaine, s);
+      }
+      const empeche = empechementAnciens(p);
+      if (empeche) {
+        await informer(empeche.titre, empeche.message);
+        return;
+      }
+      const oui = await confirmer('🔎 Reconnaître tes anciens mods ?', { message: texteAccordAnciens({ ...p, nom_jeu: p.nom_jeu ?? nomJeu }), libelleValider: '🔎 Reconnaître' });
+      if (!oui) return;
+      this.annonce = 'Lecture des anciennes archives…';
+      this.enLecture = true;
+      let r;
+      try {
+        r = await avecProgres('🔎 Reconnaissance des anciens mods', false, (suivi) => api.modsAnciensReconnaitre(id, p.domaine!, p.sous_dossier, p.nom_jeu ?? nomJeu, suivi), {
+          etape: 'lecture',
+          total: p.octets_a_lire,
+        });
+      } finally {
+        this.enLecture = false;
+      }
+      if (id !== this.id) return;
+      this.anciens = r;
+      const bilan = bilanAnciens(r);
+      this.annonce = bilan;
+      toast(bilan, r.incomplet ? 'alerte' : undefined, r.incomplet ? { jusquaFermeture: true } : {});
+    });
+    if (id !== this.id) return;
+    await tick();
+    const b = document.querySelector<HTMLElement>('[data-cle="reconnaitre"]');
+    if (b?.isConnected) selectionner(b);
+  }
+
+  /** ⏹ Arrête la lecture des anciennes archives (au morceau suivant ; les empreintes déjà calculées sont gardées). */
+  async arreterLecture() {
+    if (!this.enLecture) return;
+    this.annonce = 'Arrêt de la lecture…';
+    await api.modsAnciensArreter(this.id).catch(() => false);
   }
 
   /** « 🧹 Tout ranger de nouveau » : sans le dépôt de Vortex (plus de retrait global), chaque mod remis. */

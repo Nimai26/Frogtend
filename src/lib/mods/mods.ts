@@ -104,7 +104,10 @@ export interface ProgresMod {
     | 'verification_copie'
     | 'retrait_ancien'
     | 'remise_affaires'
-    | 'verification_finale';
+    | 'verification_finale'
+    // M2b : la lecture des anciennes archives de mods (en octets), puis leur reconnaissance sur Nexus (en mods).
+    | 'lecture'
+    | 'reconnaissance';
   faits: number;
   total: number;
   /** Octets par seconde (0 : inconnu). */
@@ -127,6 +130,8 @@ export const ETAPE_MOD: Record<ProgresMod['etape'], string> = {
   retrait_ancien: 'Retrait de l’ancien dossier',
   remise_affaires: 'Remise de tes affaires',
   verification_finale: 'Vérification',
+  lecture: 'Lecture des anciennes archives',
+  reconnaissance: 'Reconnaissance sur Nexus Mods',
 };
 
 /** Les étapes sans rien à compter (un programme travaille) : une phrase et une barre animée, jamais « 0 o ». */
@@ -148,6 +153,10 @@ export function pourcentMod(p: ProgresMod): number {
  * « Infinity ». */
 export function chiffresMod(p: ProgresMod, approx = false): string {
   if (etapeSansCompte(p.etape)) return PENDANT_INSTALLATION;
+  if (p.etape === 'reconnaissance') {
+    const fr = (n: number) => n.toLocaleString('fr-FR');
+    return `${fr(p.faits)} mod${p.faits > 1 ? 's' : ''} sur ${fr(p.total)}`;
+  }
   if (p.etape === 'pose' || p.etape === 'verification' || p.etape === 'retrait' || p.etape === 'remise' || p.etape === 'remise_affaires') {
     const fr = (n: number) => n.toLocaleString('fr-FR');
     return `${fr(p.faits)} fichier${p.faits > 1 ? 's' : ''} sur ${fr(p.total)}`;

@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔎 Reconnaître ses anciens mods (0.242.0, lot M2b) — ⚠ premières vraies questions au relais Nexus de Firehouse
+- [ ] 1. Réglages ▸ Emplacements : choisir le dossier des anciens téléchargements de mods (chez toi :
+      D:\LaunchBox\Modding\VortexDownload) ; « lu seulement ».
+- [ ] 2. Page Mods de Cyberpunk ▸ « 🔎 Reconnaître mes anciens mods » : la fenêtre d'accord annonce les archives
+      (≈ 287), les Go (≈ 6,1), le nombre de questions et le quota ; d'abord « Annuler » (rien ne se passe).
+- [ ] 3. Relancer et accepter : progression en Mo, « ⏹ Arrêter » possible ; à la fin, onglet « 🗂 Anciens
+      téléchargements » : reconnus (nom, ancien mod rangé correspondant) / non reconnus.
+- [ ] 4. XCOM 2 : même chose ; le sous-dossier `xcom2-wotc` (War of the Chosen) : Frogtend propose de choisir.
+- [ ] 5. Canapé : la reconnaissance à la manette, et le choix du dossier.
+
 ## 🧩 Page « Mods » des jeux PC (0.241.0, lot M2a)
 - [x] 1. (validé par Seb le 03/12) Fiche de Cyberpunk 2077 (GOG) : la bande de droite montre un résumé (« N mods posés · N anciens mods
       rangés ») et « 🧩 Gérer les mods » ; plus de longue liste.

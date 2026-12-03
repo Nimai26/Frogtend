@@ -12073,7 +12073,8 @@ impl CadenceMod {
                     return None;
                 }
                 // Les étapes qui comptent des fichiers (pose, lot M1 : vérification, retrait et remise) : pas de débit.
-                if matches!(etape, "pose" | "verification" | "retrait" | "remise") || ms == 0 { 0 } else { faits.saturating_sub(avant).saturating_mul(1000) / ms }
+                // M2b : `reconnaissance` compte des mods.
+                if matches!(etape, "pose" | "verification" | "retrait" | "remise" | "reconnaissance") || ms == 0 { 0 } else { faits.saturating_sub(avant).saturating_mul(1000) / ms }
             }
             _ => 0,
         };
@@ -12331,6 +12332,485 @@ pub async fn mods_vortex_etat(noyau: State<'_, Noyau>, id: i64) -> Resultat<Opti
     })
     .await
     .map_err(|_| Erreur::Disque("La lecture des mods de Vortex s'est arrêtée brutalement.".into()))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// M2b (03/12) : reconnaître les anciens mods d'un jeu PC par leurs archives (lecture seule, `mods_anciens.rs`, relais
+// Nexus de Firehouse `nexus_relais.rs`). Rien n'est téléchargé, rien n'est écrit dans un jeu ni dans le dossier lu.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Le dossier des anciens téléchargements de mods réglé dans `pc.json` (`dossierAnciensMods`), s'il l'est.
+fn dossier_anciens_mods(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let r = app.store("pc.json").ok()?.get("reglages")?;
+    r[crate::mods_anciens::REGLAGE].as_str().map(str::trim).filter(|s| !s.is_empty()).map(std::path::PathBuf::from)
+}
+
+/// Le client de Firehouse du profil ouvert, pour le relais Nexus (jamais en mode simulé : Nexus n'y est pas simulé).
+fn client_relais(s: &crate::noyau::Session) -> Resultat<&crate::firehouse::Client> {
+    match &s.source {
+        crate::source::Source::Firehouse(c) => Ok(c),
+        crate::source::Source::Simulee => Err(Erreur::Refus("En mode simulé, Frogtend ne demande rien à Nexus Mods : il faut un vrai Firehouse.".into())),
+    }
+}
+
+/// Un jeu de Nexus proposé à la personne (Firehouse n'en est pas sûr), avec le nombre d'archives du sous-dossier qui
+/// porte son nom (`None` : pas de sous-dossier).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct CandidatNexus {
+    domaine: String,
+    nom: String,
+    certitude: String,
+    archives: Option<usize>,
+}
+
+/// Un sous-dossier du dossier des anciens téléchargements (son nom seulement) et son nombre d'archives.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct SousDossierVu {
+    nom: String,
+    archives: usize,
+}
+
+/// Ce qu'une reconnaissance lirait, dit AVANT l'accord (rien n'est lu ni envoyé pour le savoir, sauf la question
+/// « quel jeu de Nexus ? » à Firehouse la première fois).
+#[derive(Serialize, Default)]
+pub struct PrevisionAnciens {
+    /// `sans_reglage` (dossier pas choisi), `a_choisir` (plusieurs jeux de Nexus possibles : la personne choisit),
+    /// `inconnu` (Firehouse ne trouve aucun jeu de Nexus), `sans_dossier` (pas de sous-dossier au nom du jeu : la
+    /// personne peut en choisir un parmi `sous_dossiers`), `vide` (aucune archive), `pret`.
+    etat: &'static str,
+    domaine: Option<String>,
+    nom_jeu: Option<String>,
+    /// Le sous-dossier lu, quand il ne porte pas le nom du domaine.
+    sous_dossier: Option<String>,
+    candidats: Vec<CandidatNexus>,
+    sous_dossiers: Vec<SousDossierVu>,
+    archives: usize,
+    octets: u64,
+    /// Ce qui sera vraiment lu (le md5 déjà gardé d'une archive inchangée n'est pas relu ; OneDrive jamais).
+    octets_a_lire: u64,
+    /// Parmi elles, les .rar et .7z (reconnus par leur md5 comme les .zip, sans être décompressés).
+    rar_7z: usize,
+    /// Les archives seulement sur OneDrive (md5 inconnu) : elles ne seront pas lues.
+    en_ligne: usize,
+    /// Au plus ce nombre de questions au relais (lots de md5 + une fiche par mod reconnu).
+    questions_max: usize,
+    /// Le plus petit quota restant chez Firehouse (heure ou jour, d'après `/nexus/etat`) ; `None` : pas dit.
+    quota_restant: Option<u64>,
+    /// L'heure de reprise de ce quota, lisible (« vers 17:00 »).
+    reprise: Option<String>,
+}
+
+/// Le plus petit quota restant (heure, jour) d'après `/nexus/etat`, et l'heure de reprise qui va avec.
+fn quota_restant(etat: &crate::nexus_relais::EtatRelais) -> crate::mods_anciens::QuotaRestant {
+    let q = &etat.quota;
+    let (questions, reprise) = match (q.heure_restant, q.jour_restant) {
+        (Some(h), Some(j)) if j < h => (Some(j), q.reprise_jour.clone()),
+        (Some(h), _) => (Some(h), q.reprise_heure.clone()),
+        (None, Some(j)) => (Some(j), q.reprise_jour.clone()),
+        (None, None) => (None, None),
+    };
+    let maintenant = crate::nexus_relais::maintenant_unix();
+    crate::mods_anciens::QuotaRestant { questions, reprise: reprise.and_then(|r| crate::nexus_relais::texte_reprise(&r, maintenant)) }
+}
+
+/// Le jeu de Nexus d'un jeu de la ludothèque : par son numéro chez Firehouse (seulement un numéro positif : un jeu de
+/// boutique ou importé a un numéro négatif, propre à ce PC), par sa boutique (GOG, Steam), puis par son titre. Seule
+/// une certitude HAUTE choisit ; sinon, les jeux proposés (la personne choisit, jamais Frogtend). Un critère que
+/// Firehouse refuse ou ne connaît pas (400, 404) laisse la place au suivant.
+async fn jeu_nexus_de(relais: &crate::nexus_relais::Relais<'_>, j: &JeuPc) -> Resultat<(Option<crate::nexus_relais::JeuNexus>, Vec<crate::nexus_relais::JeuNexus>)> {
+    use crate::nexus_relais::{choisir_jeu, domaine_valable};
+    let mut candidats: Vec<crate::nexus_relais::JeuNexus> = Vec::new();
+    for c in criteres_nexus(j) {
+        // 400 ou 404 pour CE critère : le suivant. Un quota (429), la garde, un 413… remontent avec leur motif.
+        let Some(l) = relais.jeux_si_valable(&c).await? else { continue };
+        if let Some(x) = choisir_jeu(&l) {
+            return Ok((Some(x.clone()), Vec::new()));
+        }
+        for x in l {
+            if domaine_valable(&x.domaine) && !candidats.iter().any(|y| y.domaine == x.domaine) {
+                candidats.push(x);
+            }
+        }
+    }
+    Ok((None, candidats))
+}
+
+/// Les critères pour `/nexus/jeux`, dans l'ordre.
+fn criteres_nexus(j: &JeuPc) -> Vec<crate::nexus_relais::Critere> {
+    use crate::nexus_relais::Critere;
+    let mut criteres = Vec::new();
+    if j.id > 0 {
+        criteres.push(Critere::MediaId(j.id));
+    }
+    match j.installation.as_ref().and_then(|i| i.boutique.as_ref()) {
+        Some(b) if b.source == "gog" => criteres.push(Critere::GogId(b.cle.clone())),
+        Some(b) if b.source == "steam" => criteres.push(Critere::SteamAppid(b.cle.clone())),
+        _ => {}
+    }
+    if !j.titre.trim().is_empty() {
+        criteres.push(Critere::Titre(j.titre.trim().to_string()));
+    }
+    criteres
+}
+
+/// Une reconnaissance à la fois par (profil, jeu) — bureau et Taodbox compris — et son drapeau d'arrêt.
+static RECONNAISSANCES: std::sync::Mutex<std::collections::BTreeMap<(std::path::PathBuf, i64), std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Tenu pendant une reconnaissance ; rendu à la fin, quoi qu'il arrive.
+struct ReconnaissanceEnCours((std::path::PathBuf, i64));
+
+impl ReconnaissanceEnCours {
+    fn prendre(dossier: &std::path::Path, id: i64) -> Option<(Self, std::sync::Arc<std::sync::atomic::AtomicBool>)> {
+        let cle = (dossier.to_path_buf(), id);
+        let mut l = RECONNAISSANCES.lock().unwrap_or_else(|e| e.into_inner());
+        if l.contains_key(&cle) {
+            return None;
+        }
+        let arret = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        l.insert(cle.clone(), arret.clone());
+        Some((ReconnaissanceEnCours(cle), arret))
+    }
+}
+
+impl Drop for ReconnaissanceEnCours {
+    fn drop(&mut self) {
+        RECONNAISSANCES.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// Ce que Frogtend sait déjà des anciens mods de ce jeu POUR CE PROFIL (gardé à la dernière reconnaissance, lisible hors
+/// ligne). `None` : jamais reconnus.
+#[tauri::command]
+pub async fn mods_anciens_lire(noyau: State<'_, Noyau>, id: i64) -> Resultat<Option<crate::mods_anciens::Reconnaissance>> {
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    Ok(crate::mods_anciens::lire_cache(&s.dossier, id))
+}
+
+/// Les dossiers d'anciens téléchargements que Frogtend sait trouver seul, en lecture seule, pour un choix à la manette
+/// (au canapé) : le dossier déjà réglé, et le dossier standard de Vortex (`%APPDATA%\Vortex\downloads`) s'il existe.
+/// Aucun parcours des disques.
+#[tauri::command]
+pub async fn mods_anciens_dossiers_proposes(app: AppHandle) -> Resultat<Vec<String>> {
+    let mut l: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(d) = dossier_anciens_mods(&app) {
+        l.push(d);
+    }
+    if let Some(a) = std::env::var_os("APPDATA") {
+        l.push(std::path::PathBuf::from(a).join("Vortex").join("downloads"));
+    }
+    // Hors du fil de la fenêtre : un partage réseau éteint ne la fige jamais.
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut vus: Vec<String> = Vec::new();
+        for d in l {
+            if crate::mods_anciens::verifier_racine(&d).is_ok() && !vus.iter().any(|x| crate::garde::meme(std::path::Path::new(x), &d)) {
+                vus.push(d.to_string_lossy().to_string());
+            }
+        }
+        vus
+    })
+    .await
+    .map_err(|_| Erreur::Disque("La recherche des dossiers s'est arrêtée brutalement.".into()))
+}
+
+/// ⏹ Arrête la lecture en cours des anciennes archives de ce jeu (pour ce profil) : elle s'arrête au morceau suivant,
+/// les empreintes déjà calculées sont gardées. Rend faux s'il n'y avait rien à arrêter.
+#[tauri::command]
+pub async fn mods_anciens_arreter(noyau: State<'_, Noyau>, id: i64) -> Resultat<bool> {
+    let s = noyau.session().await?;
+    let l = RECONNAISSANCES.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(match l.get(&(s.dossier.clone(), id)) {
+        Some(a) => {
+            a.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        }
+        None => false,
+    })
+}
+
+/// Ce qu'une reconnaissance lirait pour ce jeu (nombre d'archives, octets, questions), à dire avant l'accord. `domaine` :
+/// le jeu de Nexus choisi par la personne parmi ceux proposés ; sans lui, celui de la dernière reconnaissance (sauf
+/// `changer`), sinon celui que Firehouse donne avec une certitude haute. `sous_dossier` : celui choisi par la personne
+/// quand aucun ne porte le nom du domaine (sinon celui gardé, sinon le domaine).
+#[tauri::command]
+pub async fn mods_anciens_prevoir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, domaine: Option<String>, sous_dossier: Option<String>, changer: Option<bool>) -> Resultat<PrevisionAnciens> {
+    use crate::mods_anciens as ma;
+    let j = noyau.jeu_visible(id).await?;
+    let Some(racine) = dossier_anciens_mods(&app) else { return Ok(PrevisionAnciens { etat: "sans_reglage", ..Default::default() }) };
+    let s = noyau.session().await?;
+    let changer = changer.unwrap_or(false);
+    let ancien = if changer { None } else { ma::lire_cache(&s.dossier, id) };
+    let (domaine, nom_jeu) = match domaine.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()) {
+        Some(d) => (d, None),
+        None => match ancien.as_ref().filter(|a| crate::nexus_relais::domaine_valable(&a.domaine)) {
+            Some(a) => (a.domaine.clone(), a.nom_jeu.clone()),
+            None => {
+                let relais = crate::nexus_relais::Relais::nouveau(client_relais(&s)?);
+                match jeu_nexus_de(&relais, &j).await? {
+                    (Some(x), _) => (x.domaine, Some(x.nom).filter(|n| !n.trim().is_empty())),
+                    (None, candidats) => {
+                        if candidats.is_empty() {
+                            return Ok(PrevisionAnciens { etat: "inconnu", ..Default::default() });
+                        }
+                        let r = racine.clone();
+                        let mut vus = tauri::async_runtime::spawn_blocking(move || {
+                            candidats
+                                .into_iter()
+                                .map(|c| {
+                                    let archives = ma::sous_dossier(&r, &c.domaine).ok().flatten().and_then(|p| ma::lister(&p).ok()).map(|l| l.len());
+                                    CandidatNexus { domaine: c.domaine, nom: c.nom, certitude: c.certitude, archives }
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .await
+                        .map_err(|_| Erreur::Disque("La lecture du dossier s'est arrêtée brutalement.".into()))?;
+                        // Ceux qui ont des archives sur ce PC d'abord (l'ordre de Firehouse sinon).
+                        vus.sort_by_key(|c| c.archives.is_none());
+                        return Ok(PrevisionAnciens { etat: "a_choisir", candidats: vus, ..Default::default() });
+                    }
+                }
+            }
+        },
+    };
+    if !crate::nexus_relais::domaine_valable(&domaine) {
+        return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
+    }
+    let meme = ancien.as_ref().filter(|a| a.domaine == domaine);
+    let sous = sous_dossier.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).or_else(|| meme.and_then(|a| a.sous_dossier.clone()));
+    let (d, so) = (domaine.clone(), sous.clone());
+    let (etat, archives, sous_dossiers) = tauri::async_runtime::spawn_blocking(move || -> Resultat<(&'static str, Vec<ma::ArchiveLocale>, Vec<SousDossierVu>)> {
+        match ma::sous_dossier(&racine, so.as_deref().unwrap_or(&d))? {
+            None => {
+                let l = ma::sous_dossiers(&racine)?.into_iter().map(|(nom, archives)| SousDossierVu { nom, archives }).collect();
+                Ok(("sans_dossier", Vec::new(), l))
+            }
+            Some(p) => {
+                let l = ma::lister(&p)?;
+                Ok((if l.is_empty() { "vide" } else { "pret" }, l, Vec::new()))
+            }
+        }
+    })
+    .await
+    .map_err(|_| Erreur::Disque("La lecture du dossier s'est arrêtée brutalement.".into()))??;
+    // Les archives dont le md5 partira (toutes, sauf celles du nuage au md5 inconnu).
+    let a_identifier = archives.len() - ma::en_ligne_non_lues(&archives, meme);
+    // Le quota restant, comparé dans l'accord (`/nexus/etat` n'appelle jamais Nexus).
+    let quota = if etat == "pret" { quota_restant(&crate::nexus_relais::Relais::nouveau(client_relais(&s)?).etat().await?) } else { Default::default() };
+    Ok(PrevisionAnciens {
+        etat,
+        nom_jeu: nom_jeu.or_else(|| meme.and_then(|a| a.nom_jeu.clone())),
+        domaine: Some(domaine),
+        sous_dossier: sous,
+        candidats: Vec::new(),
+        sous_dossiers,
+        archives: archives.len(),
+        octets: archives.iter().map(|a| a.taille).sum(),
+        octets_a_lire: ma::octets_a_lire(&archives, meme),
+        rar_7z: archives.iter().filter(|a| a.nom.to_ascii_lowercase().ends_with(".rar") || a.nom.to_ascii_lowercase().ends_with(".7z")).count(),
+        en_ligne: ma::en_ligne_non_lues(&archives, meme),
+        questions_max: ma::questions_max(a_identifier),
+        quota_restant: quota.questions,
+        reprise: quota.reprise,
+    })
+}
+
+/// 🔎 Reconnaître les anciens mods d'un jeu (après l'accord chiffré de la personne). Refusé pendant une partie, ou si
+/// une reconnaissance de ce jeu tourne déjà pour ce profil. L'état du relais d'abord (Firehouse joignable, Nexus pas
+/// coupé, clé Premium ; n'appelle jamais Nexus), puis le md5 de chaque archive lu ici (progression `mod-progres` sous
+/// `suivi`, étape `lecture` ; « ⏹ Arrêter » possible), puis les md5 seuls envoyés par lots, puis la fiche de chaque
+/// mod reconnu si le quota restant suffit (étape `reconnaissance`). Gardé pour CE profil (jamais un autre). Une
+/// erreur de Nexus en route, ou un arrêt : ce qui est su est gardé, avec le motif (`incomplet`).
+#[tauri::command]
+pub async fn mods_anciens_reconnaitre(
+    app: AppHandle,
+    noyau: State<'_, Noyau>,
+    id: i64,
+    domaine: String,
+    sous_dossier: Option<String>,
+    nom_jeu: Option<String>,
+    suivi: u32,
+) -> Resultat<crate::mods_anciens::Reconnaissance> {
+    use crate::mods_anciens as ma;
+    use crate::nexus_relais as nr;
+    noyau.jeu_visible(id).await?;
+    if noyau.utilise(id) || app.state::<crate::menu_jeu::MenuJeu>().partie().is_some() {
+        return Err(Erreur::Refus("Une partie (ou une opération sur ce jeu) est en cours : réessaie après.".into()));
+    }
+    let racine = dossier_anciens_mods(&app).ok_or_else(|| Erreur::Reglage("Choisis d'abord le dossier des anciens téléchargements de mods.".into()))?;
+    let domaine = domaine.trim().to_string();
+    if !nr::domaine_valable(&domaine) {
+        return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
+    }
+    let sous = sous_dossier.map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let s = noyau.session().await?;
+    let Some((_tenue, arret)) = ReconnaissanceEnCours::prendre(&s.dossier, id) else {
+        return Err(Erreur::Refus("Les anciens mods de ce jeu sont déjà en cours de reconnaissance.".into()));
+    };
+    // Le jeu est occupé pendant la reconnaissance : aucune partie ne se lance pendant la lecture.
+    let _occupe = noyau.occuper(id);
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let etat = relais.etat().await?;
+    if !etat.actif {
+        return Err(Erreur::Serveur("Nexus Mods est coupé dans Firehouse pour l'instant (choix d'un admin) : rien n'a été lu.".into()));
+    }
+    if !etat.premium {
+        return Err(Erreur::Serveur(nr::PREMIUM_REQUIS.into()));
+    }
+    let ancien = ma::lire_cache(&s.dossier, id).filter(|a| a.domaine == domaine);
+    let progres = suivi_mod(&app, suivi);
+    let (d, anc, p, a2) = (sous.clone().unwrap_or_else(|| domaine.clone()), ancien.clone(), progres.clone(), arret.clone());
+    let (lues, arretee) = tauri::async_runtime::spawn_blocking(move || -> Resultat<(Vec<ma::ArchiveVue>, bool)> {
+        let dossier = ma::sous_dossier(&racine, &d)?
+            .ok_or_else(|| Erreur::Refus("Le dossier des anciens téléchargements n'a pas de dossier pour ce jeu.".into()))?;
+        Ok(ma::lire_md5(&ma::lister(&dossier)?, anc.as_ref(), &a2, &p))
+    })
+    .await
+    .map_err(|_| Erreur::Disque("La lecture des archives s'est arrêtée brutalement.".into()))??;
+    let (archives, incomplet) = if arretee {
+        (lues, Some(ma::ARRETEE.to_string()))
+    } else {
+        let lot = etat.plafonds.md5.map(|n| n as usize).unwrap_or(nr::LOT_MD5).clamp(1, nr::LOT_MD5);
+        ma::identifier(&relais, &domaine, lues, ancien.as_ref(), lot, &quota_restant(&etat), &arret, &progres).await
+    };
+    let compte = |e: ma::EtatArchive| archives.iter().filter(|a| a.etat == e).count();
+    noyau.journaliser(&format!(
+        "jeu {id} : anciens mods, {} archive(s) : {} reconnue(s), {} non reconnue(s), {} à plusieurs mods, {} pas vérifiée(s), {} illisible(s), {} sur OneDrive{}",
+        archives.len(),
+        compte(ma::EtatArchive::Reconnu),
+        compte(ma::EtatArchive::NonReconnu),
+        compte(ma::EtatArchive::Ambigu),
+        compte(ma::EtatArchive::PasVerifie),
+        compte(ma::EtatArchive::Illisible),
+        compte(ma::EtatArchive::EnLigne),
+        if arretee { " (arrêtée)" } else if incomplet.is_some() { " (pas allée au bout)" } else { "" }
+    ));
+    let r = ma::Reconnaissance {
+        nom_jeu: nom_jeu.filter(|n| !n.trim().is_empty()).or_else(|| ancien.as_ref().and_then(|a| a.nom_jeu.clone())),
+        domaine,
+        sous_dossier: sous,
+        lu_le: crate::noyau::maintenant(),
+        archives,
+        incomplet,
+    };
+    let octets = serde_json::to_vec(&r).map_err(|_| Erreur::Disque("La reconnaissance n'a pas pu être préparée.".into()))?;
+    // Gardée seulement si le profil est toujours le même (jamais ce qu'un compte a reçu dans le dossier d'un autre).
+    s.garder_fichier(&ma::fichier_cache(&s.dossier, id), &octets)?;
+    Ok(r)
+}
+
+#[cfg(test)]
+mod tests_mods_anciens {
+    use super::*;
+
+    fn jeu(id: i64, titre: &str, boutique: Option<(&str, &str)>) -> JeuPc {
+        let installation = boutique.map(|(source, cle)| {
+            serde_json::from_value(serde_json::json!({
+                "dossier": "", "methode": {"sorte": "aucune"}, "lanceur": null, "installe_le": "1", "boutique": {"source": source, "cle": cle}
+            }))
+            .expect("installation de test")
+        });
+        JeuPc {
+            id,
+            version: 0,
+            titre: titre.into(),
+            plateforme: "Windows".into(),
+            dossier: String::new(),
+            etat: crate::jeux_pc::Etat::Telecharge,
+            total: 0,
+            fichiers: vec![],
+            message: None,
+            ajoute_le: "1".into(),
+            ajoute_par: "x".into(),
+            installation,
+            temps_jeu: 0,
+            derniere_partie: None,
+        }
+    }
+
+    /// Un numéro négatif (jeu de boutique ou importé, propre à ce PC) n'est jamais envoyé comme `media_id` ; la boutique
+    /// puis le titre servent.
+    #[test]
+    fn les_criteres_ne_donnent_jamais_un_numero_negatif() {
+        use crate::nexus_relais::Critere;
+        assert_eq!(criteres_nexus(&jeu(110, "Dune", None)), vec![Critere::MediaId(110), Critere::Titre("Dune".into())]);
+        assert_eq!(
+            criteres_nexus(&jeu(-42, "XCOM 2", Some(("steam", "268500")))),
+            vec![Critere::SteamAppid("268500".into()), Critere::Titre("XCOM 2".into())]
+        );
+        assert_eq!(criteres_nexus(&jeu(-7, "Cyberpunk 2077", Some(("gog", "1423049311")))), vec![Critere::GogId("1423049311".into()), Critere::Titre("Cyberpunk 2077".into())]);
+    }
+
+    /// Un critère refusé (400) ou inconnu (404) laisse la place au suivant ; seule une certitude haute choisit.
+    #[tokio::test]
+    async fn un_critere_refuse_passe_au_suivant() {
+        use httpmock::prelude::*;
+        let s = MockServer::start();
+        let gog = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("gog_id", "1423049311");
+            t.status(400).json_body(serde_json::json!({"ok": false, "code": "corps_invalide"}));
+        });
+        let titre = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("titre", "Cyberpunk 2077");
+            t.status(200).json_body(crate::nexus_relais::exemples::jeux_cyberpunk());
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(crate::nexus_relais::Garde::default());
+        let r = crate::nexus_relais::Relais::avec(&c, &g, || 1);
+        let (choisi, _) = jeu_nexus_de(&r, &jeu(-7, "Cyberpunk 2077", Some(("gog", "1423049311")))).await.unwrap();
+        assert_eq!(choisi.map(|x| x.domaine).as_deref(), Some("cyberpunk2077"));
+        gog.assert_hits(1);
+        titre.assert_hits(1);
+        // Rien de sûr : des candidats, jamais un choix.
+        let s2 = MockServer::start();
+        s2.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux");
+            t.status(200).json_body(serde_json::json!({"jeux": [{"domaine": "xcom2", "nom": "XCOM 2", "certitude": "moyenne"}]}));
+        });
+        let c2 = crate::firehouse::Client::nouveau(&s2.base_url(), "j").unwrap();
+        let r2 = crate::nexus_relais::Relais::avec(&c2, &g, || 1);
+        let (choisi, candidats) = jeu_nexus_de(&r2, &jeu(5, "XCOM 2", None)).await.unwrap();
+        assert!(choisi.is_none());
+        assert_eq!(candidats.len(), 1);
+    }
+
+    /// Un 429 (quota) sur le premier critère n'est PAS « jeu inconnu » : il remonte avec son heure de reprise, et le
+    /// critère suivant n'est pas demandé.
+    #[tokio::test]
+    async fn un_quota_atteint_remonte_au_lieu_de_passer_au_critere_suivant() {
+        use httpmock::prelude::*;
+        let s = MockServer::start();
+        let premier = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("media_id", "110");
+            t.status(429).header("Retry-After", "600").json_body(serde_json::json!({"ok": false, "code": "nexus_quota", "reprise_heure": "1970-01-01T01:10:00+01:00"}));
+        });
+        let titre = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("titre", "Dune");
+            t.status(200).json_body(crate::nexus_relais::exemples::jeux_cyberpunk());
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(crate::nexus_relais::Garde::default());
+        let r = crate::nexus_relais::Relais::avec(&c, &g, || 1);
+        let e = jeu_nexus_de(&r, &jeu(110, "Dune", None)).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("réessaie")), "{e:?}");
+        premier.assert_hits(1);
+        titre.assert_hits(0);
+        // Et la garde, armée, refuse aussi sur place (jamais pris pour « jeu inconnu »).
+        let e = jeu_nexus_de(&r, &jeu(110, "Dune", None)).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("réessaie")), "{e:?}");
+        premier.assert_hits(1);
+    }
+
+    #[test]
+    fn une_seule_reconnaissance_a_la_fois_par_profil_et_jeu() {
+        let d = std::path::PathBuf::from("Z:/profil-de-test-m2b");
+        let (tenue, arret) = ReconnaissanceEnCours::prendre(&d, 77).expect("libre");
+        assert!(ReconnaissanceEnCours::prendre(&d, 77).is_none());
+        assert!(ReconnaissanceEnCours::prendre(&d, 78).is_some());
+        assert!(!arret.load(std::sync::atomic::Ordering::SeqCst));
+        drop(tenue);
+        assert!(ReconnaissanceEnCours::prendre(&d, 77).is_some());
+    }
 }
 
 /// Ce qu'une opération sur les mods de Vortex fait, une fois le jeu vérifié et les parties à l'abri.

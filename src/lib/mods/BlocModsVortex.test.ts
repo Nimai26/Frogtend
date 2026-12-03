@@ -339,10 +339,10 @@ describe('le bloc des mods de Vortex', () => {
     expect(titre).toBe('🧹 Ranger « (4k) Immersive Bullet Holes » ?');
     expect(o.danger).toBe(true);
     expect(o.message).toContain('Rien n’est effacé');
-    expect(etapes).toEqual(['abri avant_mod true', 'progres 🧹 Retrait de « (4k) Immersive Bullet Holes » (ne ferme pas Frogtend)']);
+    expect(etapes).toEqual(['abri avant_mod true', 'progres 🧹 Rangement de « (4k) Immersive Bullet Holes » (ne ferme pas Frogtend)']);
     expect(departs).toEqual([{ etape: 'retrait', total: 3 }]);
     expect(retirerMod).toHaveBeenCalledWith(7, 'BH-15309', 42);
-    expect(toast).toHaveBeenCalledWith('✅ « (4k) Immersive Bullet Holes » retiré du jeu (3 fichiers rangés).', 'ok');
+    expect(toast).toHaveBeenCalledWith('✅ « (4k) Immersive Bullet Holes » rangé à part, dans le dossier du jeu (3 fichiers rangés).', 'ok');
     expect(lire).toHaveBeenCalledTimes(2);
     expect(document.body.textContent).not.toContain('🧩 Dans le jeu');
     // Le focus n'est jamais perdu en haut de la page.
@@ -436,7 +436,7 @@ describe('le bloc des mods de Vortex', () => {
     await ouvrir();
     await fireEvent.click(screen.getByRole('button', { name: 'Ranger A' }));
     await attendre();
-    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^« A » est en partie retiré \(1 fichier rangé\)/), 'alerte');
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^« A » est en partie rangé \(1 fichier rangé\)/), 'alerte');
   });
 
   it('la reprise d’un retrait interrompu démarre la barre au vrai compte', async () => {

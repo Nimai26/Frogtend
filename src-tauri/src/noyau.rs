@@ -461,7 +461,9 @@ impl Noyau {
         }
         // `mods-switch` : les listes de mods Switch reçues par l'ancien jeton (contrat 1.44, cache hors ligne).
         // `contenus-switch-noms` : les noms des DLC et MAJ Switch reçus par l'ancien jeton (contrat 1.47).
-        for sous in ["jaquettes", "visuels", "systemes", "base", "mods-switch", crate::noms_switch::DOSSIER_CACHE] {
+        // `mods-anciens` (M2b) : ce que Nexus a dit des anciennes archives de mods (un mod adulte n'est reçu que par un
+        // admin).
+        for sous in ["jaquettes", "visuels", "systemes", "base", "mods-switch", crate::noms_switch::DOSSIER_CACHE, crate::mods_anciens::DOSSIER_CACHE] {
             let d = dossier.join(sous);
             if std::fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()) {
                 if let Err(e) = std::fs::remove_dir_all(&d) {

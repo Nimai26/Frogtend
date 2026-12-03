@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import type { EtatVortex, ModInstalle, ModVortex } from '$lib/api';
+import type { ArchiveAncienne, EtatVortex, ModInstalle, ModVortex, PrevisionAnciens, ReconnaissanceAnciens } from '$lib/api';
 import type { ModJeu } from './mods';
 
 const simu = vi.hoisted(() => ({
@@ -15,6 +15,8 @@ const simu = vi.hoisted(() => ({
   possibles: true,
   enPartie: false,
   tele: { charge: true },
+  pc: { dossierAnciensMods: '' },
+  anciens: null as ReconnaissanceAnciens | null,
 }));
 const f = vi.hoisted(() => ({
   modsInstalles: vi.fn(),
@@ -29,6 +31,15 @@ const f = vi.hoisted(() => ({
   retirerModPose: vi.fn(async (..._a: unknown[]) => true),
   installerModPropose: vi.fn(async (..._a: unknown[]) => true),
   abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => faire()),
+  anciensLire: vi.fn(),
+  anciensPrevoir: vi.fn(),
+  anciensReconnaitre: vi.fn(),
+  choisir: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
+  informer: vi.fn(async (..._a: unknown[]) => {}),
+  choisirDossier: vi.fn(async () => null as string | null),
+  arreter: vi.fn(async (..._a: unknown[]) => true),
+  dossiersProposes: vi.fn(async () => [] as string[]),
+  reglerPc: vi.fn(async (..._a: unknown[]) => {}),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -42,15 +53,21 @@ vi.mock('$lib/api', () => ({
     modsVortexRetirerMod: (...a: unknown[]) => f.retirerMod(...a),
     modsVortexToutRanger: (...a: unknown[]) => f.toutRanger(...a),
     modsVortexToutRemettre: (...a: unknown[]) => f.toutRemettre(...a),
+    modsAnciensLire: (...a: unknown[]) => f.anciensLire(...a),
+    modsAnciensPrevoir: (...a: unknown[]) => f.anciensPrevoir(...a),
+    modsAnciensReconnaitre: (...a: unknown[]) => f.anciensReconnaitre(...a),
+    modsAnciensArreter: (...a: unknown[]) => f.arreter(...a),
+    modsAnciensDossiersProposes: () => f.dossiersProposes(),
   },
 }));
+vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: () => f.choisirDossier() }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   confirmer: (...a: unknown[]) => f.confirmer(...a),
   toast: (...a: unknown[]) => f.toast(...a),
-  choisir: vi.fn(async () => null),
-  informer: vi.fn(async () => {}),
+  choisir: (...a: unknown[]) => f.choisir(...a),
+  informer: (...a: unknown[]) => f.informer(...a),
 }));
-vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {} } }));
+vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {}, pc: simu.pc }, reglerPc: (...a: unknown[]) => f.reglerPc(...a) }));
 vi.mock('$lib/ludotheque/jeu.svelte', async () => {
   const { partieSimulee } = await import('./essaisPartie.svelte');
   return {
@@ -128,6 +145,10 @@ beforeEach(() => {
   f.modsVortexEtat.mockImplementation(async () => structuredClone(simu.vortex));
   f.confirmer.mockImplementation(async () => true);
   f.retirerModPose.mockImplementation(async () => true);
+  simu.pc.dossierAnciensMods = '';
+  simu.anciens = null;
+  f.anciensLire.mockImplementation(async () => structuredClone(simu.anciens));
+  f.choisir.mockImplementation(async () => null);
   retour.mockClear();
   document.documentElement.removeAttribute('data-taodbox');
 });
@@ -495,5 +516,223 @@ describe('la page des mods d’un jeu PC, au canapé', () => {
     appliquer('valider');
     await attendre();
     expect(f.retirerMod).toHaveBeenCalledWith(12, 'Remis A-1-1', 42);
+  });
+});
+
+// 🔎 M2b (03/12) : les anciennes archives de mods (laissées par Vortex), reconnues sur Nexus par le relais de Firehouse
+// (contrat 1.54). Exemples tirés des relevés réels du contrat (Cyber Engine Tweaks 107, v1.38.1, fichier 168615,
+// 34 868 963 octets) et d'un autre jeu (XCOM 2, exemple inventé) : rien n'est propre à un jeu.
+const archive = (nom: string, x: Partial<ArchiveAncienne> = {}): ArchiveAncienne => ({
+  nom: `${nom}.zip`,
+  // Comme le cœur (`nom_lisible`) : sans le numéro Nexus ni ce qui suit.
+  nom_lisible: nom.replace(/-\d.*$/, ''),
+  taille: 1000,
+  modifie: 1,
+  md5: null,
+  etat: 'non_reconnu',
+  mod_id: null,
+  file_id: null,
+  nom_mod: null,
+  version: null,
+  version_mod: null,
+  categorie: null,
+  adulte: false,
+  candidats: 0,
+  ...x,
+});
+const reconnaissance = (archives: ArchiveAncienne[], incomplet: string | null = null): ReconnaissanceAnciens => ({ domaine: 'cyberpunk2077', nom_jeu: 'Cyberpunk 2077', lu_le: '1', archives, incomplet });
+const prevision = (x: Partial<PrevisionAnciens> = {}): PrevisionAnciens => ({
+  etat: 'pret',
+  domaine: 'cyberpunk2077',
+  nom_jeu: 'Cyberpunk 2077',
+  sous_dossier: null,
+  candidats: [],
+  sous_dossiers: [],
+  en_ligne: 0,
+  questions_max: 288,
+  quota_restant: 1990,
+  reprise: 'vers 17:00',
+  archives: 287,
+  octets: 6_080_000_000,
+  octets_a_lire: 6_080_000_000,
+  rar_7z: 42,
+  ...x,
+});
+const CET = archive('Cyber Engine Tweaks-107-1-38-1-1761213600', { taille: 34_868_963, etat: 'reconnu', mod_id: 107, file_id: 168615, nom_mod: 'Cyber Engine Tweaks', version_mod: '1.38.1' });
+
+describe('les anciens téléchargements de mods (M2b)', () => {
+  it('la reconnaissance gardée se montre, hors ligne aussi : reconnu (nom, version), non reconnu, lien avec le mod rangé', async () => {
+    simu.proposes = null;
+    simu.vortex = vortex({ retires: [{ source: 'Cyber Engine Tweaks-107-1-38-1-1761213600', nom: 'Cyber Engine Tweaks', fichiers: 30 }] });
+    simu.anciens = reconnaissance([CET, archive('Vieux mod-999-1')]);
+    simu.pc.dossierAnciensMods = 'Z:/Anciens';
+    await ouvrir();
+    expect(f.anciensLire).toHaveBeenCalledWith(12);
+    await fireEvent.click(screen.getByRole('tab', { name: '🗂 Anciens téléchargements (2)' }));
+    expect(nomsAffiches()).toEqual(['Cyber Engine Tweaks', 'Vieux mod']);
+    expect(within(ligneDe('Cyber Engine Tweaks')).getByText('🔎 Reconnu sur Nexus : Cyber Engine Tweaks (dernière version sur Nexus : 1.38.1) · c’est l’ancien mod « Cyber Engine Tweaks » du jeu')).toBeTruthy();
+    expect(within(ligneDe('Vieux mod')).getByText('❔ Non reconnu sur Nexus Mods')).toBeTruthy();
+    // Aucune commande sur une archive (lecture seule), et la ligne n'est pas éteinte.
+    expect(ligneDe('Vieux mod').querySelector('[data-commande]')).toBeNull();
+    expect(ligneDe('Vieux mod').classList.contains('grise')).toBe(false);
+    expect(screen.getByText('🗂 2 anciennes archives : 1 reconnue sur Nexus, 1 non reconnue.')).toBeTruthy();
+    // Jamais un nom de fichier ni un md5 à l'écran.
+    expect(document.body.textContent).not.toContain('.zip');
+    // Le filtre des non reconnus.
+    await fireEvent.click(screen.getByRole('button', { name: '❔ Non reconnus sur Nexus (1)' }));
+    expect(nomsAffiches()).toEqual(['Vieux mod']);
+  });
+
+  it('dossier pas choisi : « Reconnaître » le demande d’abord (au bureau, le sélecteur maison) ; annulé, rien ne se fait', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
+    await attendre();
+    expect(f.choisirDossier).toHaveBeenCalledTimes(1);
+    expect(f.anciensPrevoir).not.toHaveBeenCalled();
+    // Le focus revient au bouton.
+    expect(document.activeElement?.getAttribute('data-cle')).toBe('reconnaitre');
+  });
+
+  it('« Reconnaître » : accord chiffré (archives, Go, rien de téléchargé), progression, puis la liste et le bilan', async () => {
+    simu.pc.dossierAnciensMods = 'Z:/Anciens';
+    f.anciensPrevoir.mockImplementation(async () => prevision());
+    f.anciensReconnaitre.mockImplementation(async () => {
+      simu.anciens = reconnaissance([CET, archive('Vieux mod-999-1')]);
+      return structuredClone(simu.anciens);
+    });
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
+    await attendre();
+    expect(f.anciensPrevoir).toHaveBeenCalledWith(12, null, null, false);
+    const [titre, o] = f.confirmer.mock.calls[0] as [string, { message: string }];
+    expect(titre).toBe('🔎 Reconnaître tes anciens mods ?');
+    expect(o.message).toContain('287 archives (6080000000 o)');
+    expect(o.message).toContain('42 sont des .rar ou des .7z');
+    expect(o.message).toContain('Rien n’est téléchargé');
+    expect(o.message).toContain('aucun nom de fichier, aucun chemin');
+    expect(o.message).toContain('Au plus 288 questions');
+    expect(f.anciensReconnaitre).toHaveBeenCalledWith(12, 'cyberpunk2077', null, 'Cyberpunk 2077', 42);
+    expect(f.toast).toHaveBeenCalledWith('🔎 2 anciennes archives : 1 reconnue sur Nexus, 1 non reconnue.', undefined, {});
+    expect(nomsAffiches()).toContain('Cyber Engine Tweaks');
+    expect(document.activeElement?.getAttribute('data-cle')).toBe('reconnaitre');
+    // Une reconnaissance faite : « Changer de jeu Nexus » redemande le jeu (le cache n'est pas relu pour lui).
+    f.confirmer.mockImplementation(async () => false);
+    await fireEvent.click(screen.getByRole('button', { name: '🔁 Changer de jeu Nexus' }));
+    await attendre();
+    expect(f.anciensPrevoir).toHaveBeenLastCalledWith(12, null, null, true);
+  });
+
+  it('« Annuler » l’accord : rien n’est lu ni envoyé', async () => {
+    simu.pc.dossierAnciensMods = 'Z:/Anciens';
+    f.anciensPrevoir.mockImplementation(async () => prevision());
+    f.confirmer.mockImplementation(async () => false);
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
+    await attendre();
+    expect(f.anciensReconnaitre).not.toHaveBeenCalled();
+  });
+
+  it('Firehouse pas sûr du jeu : la personne choisit (jamais Frogtend) ; un autre jeu (XCOM 2)', async () => {
+    simu.pc.dossierAnciensMods = 'Z:/Anciens';
+    f.anciensPrevoir.mockImplementation(async (_id: unknown, d: unknown) =>
+      d === null
+        ? prevision({ etat: 'a_choisir', domaine: null, nom_jeu: null, candidats: [{ domaine: 'xcom2', nom: 'XCOM 2', certitude: 'moyenne', archives: 3 }] })
+        : prevision({ domaine: 'xcom2', nom_jeu: null, archives: 3, octets: 3000, octets_a_lire: 0, rar_7z: 0 }),
+    );
+    f.choisir.mockImplementation(async (...a: unknown[]) => (a[1] as { valeur: unknown }[])[0].valeur);
+    f.anciensReconnaitre.mockImplementation(async () => reconnaissance([]));
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
+    await attendre();
+    expect(f.anciensPrevoir).toHaveBeenLastCalledWith(12, 'xcom2');
+    // Le nom du jeu en tête, jamais le nom technique.
+    expect((f.choisir.mock.calls[0][1] as { libelle: string }[])[0].libelle).toBe('XCOM 2');
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('les empreintes sont déjà connues');
+    expect(f.anciensReconnaitre).toHaveBeenCalledWith(12, 'xcom2', null, 'XCOM 2', 42);
+  });
+
+  it('aucun dossier au nom du jeu : la personne choisit parmi ceux présents (cas réel « xcom2-wotc ») ; aucun : dit, rien n’est lu', async () => {
+    simu.pc.dossierAnciensMods = 'Z:/Anciens';
+    f.anciensPrevoir.mockImplementation(async (_id: unknown, _d: unknown, s: unknown) =>
+      s ? prevision({ domaine: 'xcom2', sous_dossier: 'xcom2-wotc', archives: 40 }) : prevision({ etat: 'sans_dossier', domaine: 'xcom2', archives: 0, sous_dossiers: [{ nom: 'xcom2-wotc', archives: 40 }] }),
+    );
+    f.choisir.mockImplementation(async () => 'xcom2-wotc');
+    f.anciensReconnaitre.mockImplementation(async () => reconnaissance([]));
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
+    await attendre();
+    expect(f.anciensPrevoir).toHaveBeenLastCalledWith(12, 'xcom2', 'xcom2-wotc');
+    expect(f.anciensReconnaitre).toHaveBeenCalledWith(12, 'xcom2', 'xcom2-wotc', 'Cyberpunk 2077', 42);
+    cleanup();
+    f.anciensReconnaitre.mockClear();
+    f.confirmer.mockClear();
+    f.anciensPrevoir.mockImplementation(async () => prevision({ etat: 'sans_dossier', archives: 0 }));
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
+    await attendre();
+    expect(f.informer).toHaveBeenCalledWith('📁 Aucun ancien téléchargement pour ce jeu', expect.any(String));
+    expect(f.confirmer).not.toHaveBeenCalled();
+    expect(f.anciensReconnaitre).not.toHaveBeenCalled();
+  });
+
+  it('« ⏹ Arrêter » pendant la lecture : il prend la sélection, et demande l’arrêt au cœur', async () => {
+    simu.pc.dossierAnciensMods = 'Z:/Anciens';
+    f.anciensPrevoir.mockImplementation(async () => prevision());
+    let finir: (r: ReconnaissanceAnciens) => void = () => {};
+    f.anciensReconnaitre.mockImplementation(() => new Promise((ok) => (finir = ok)));
+    await ouvrir(true);
+    screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }).focus();
+    appliquer('valider');
+    await attendre();
+    const arreter = screen.getByRole('button', { name: '⏹ Arrêter la lecture' });
+    expect(document.activeElement).toBe(arreter);
+    appliquer('valider');
+    await attendre();
+    expect(f.arreter).toHaveBeenCalledWith(12);
+    // Le cœur garde la reconnaissance (relue après l'action) et la rend.
+    simu.anciens = reconnaissance([CET], 'Lecture arrêtée par toi : les empreintes déjà calculées sont gardées, rien n’a été demandé à Nexus.');
+    finir(structuredClone(simu.anciens));
+    await attendre();
+    expect(screen.queryByRole('button', { name: '⏹ Arrêter la lecture' })).toBeNull();
+    expect(screen.getByText(/pas allée au bout, le \d\d\/\d\d : Lecture arrêtée par toi/)).toBeTruthy();
+  });
+
+  it('le quota de Nexus atteint : dit en clair avec l’heure de reprise (erreur du cœur), et une reconnaissance pas finie le reste à l’écran', async () => {
+    simu.pc.dossierAnciensMods = 'Z:/Anciens';
+    f.anciensPrevoir.mockImplementation(async () => prevision());
+    f.anciensReconnaitre.mockImplementation(async () => Promise.reject({ sorte: 'refus', motif: 'Nexus Mods a atteint sa limite de questions : réessaie vers 17:00. Frogtend ne redemande rien avant.' }));
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
+    await attendre();
+    expect(f.toast).toHaveBeenCalledWith(expect.stringContaining('réessaie vers 17:00'), 'erreur');
+    cleanup();
+    simu.anciens = reconnaissance([CET], 'Nexus Mods est coupé dans Firehouse pour l’instant (choix d’un admin). Frogtend ne réessaie pas seul.');
+    await ouvrir();
+    expect(screen.getByText(/La dernière reconnaissance n’est pas allée au bout, le \d\d\/\d\d : Nexus Mods est coupé/)).toBeTruthy();
+  });
+
+  it('au canapé : le dossier se choisit dans une liste à la manette, puis « Reconnaître » à la manette', async () => {
+    f.dossiersProposes.mockImplementation(async () => ['C:/Users/x/AppData/Roaming/Vortex/downloads']);
+    f.choisir.mockImplementation(async (...a: unknown[]) => {
+      const l = a[1] as { valeur: string; libelle: string }[];
+      expect(l.map((x) => x.libelle)).toEqual(['📁 C:/Users/x/AppData/Roaming/Vortex/downloads', '⏭ Plus tard, au bureau']);
+      return '';
+    });
+    await ouvrir(true);
+    screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }).focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.choisirDossier).not.toHaveBeenCalled();
+    expect(f.reglerPc).not.toHaveBeenCalled();
+    expect(f.anciensPrevoir).not.toHaveBeenCalled();
+    cleanup();
+    simu.pc.dossierAnciensMods = 'Z:/Anciens';
+    f.anciensPrevoir.mockImplementation(async () => prevision());
+    f.anciensReconnaitre.mockImplementation(async () => reconnaissance([CET]));
+    await ouvrir(true);
+    screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }).focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.anciensReconnaitre).toHaveBeenCalledWith(12, 'cyberpunk2077', null, 'Cyberpunk 2077', 42);
   });
 });
