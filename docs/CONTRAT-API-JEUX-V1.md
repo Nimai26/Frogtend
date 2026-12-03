@@ -928,6 +928,18 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
    sans choix → règles ; avec choix → `fomod: {etapes: [{titre_fr, choix: [{id, libelle_fr, description_fr,
    conseille}]}]}` puis `?choix=`. Révision changée → 409 `plan_change` avec le nouveau plan (relire, redemander
    l'accord si les actions ont changé).
+- **Amendement « à la demande » (Seb, 03/12 ; Firehouse a8332476, 6 points de Frogtend confirmés)** : chaque jeu est
+  constitué À LA DEMANDE d'une personne (« au fur et à mesure, sans constituer une énorme masse dès le début »).
+  `POST /nexus/demandes` `{media_id?, gog_id?, steam_appid?, launchbox_id?, titre, version_jeu: null | {affichee?,
+  exe?}}` (au moins une clé, `titre` toujours ; résolu par Firehouse vers la ligne Windows ; incertain = `echec` avec
+  motif, jamais au hasard ; ⚠ /nexus/jeux n'apprend gog_id/steam_appid que dans ce lot) → `{etat: "pret", demande_id,
+  jeu}` ou `{etat: "en_preparation", demande_id, estimation_min}` (même jeu = une seule constitution) ;
+  `GET /nexus/demandes/{demande_id}` → `{etat: en_preparation|pret|attente_accord|echec, jeu, etape, estimation_min,
+  motif}`, interrogé AU PLUS une fois par minute, jamais Frogtend fermé ; `demande_id` gardé PAR PROFIL. `jeu` = le
+  domaine Nexus des routes suivantes. Tous les grades (mineurs compris) ; fiche réservée ou inconnue → 404 neutre.
+  `attente_accord` (budget de Seb) affiché « en attente de l'accord de Seb », sans montant. `savoir.etat` peut valoir
+  `a_confirmer` (forme EXACTE de `valide`, servi tout de suite) → affiché « préparé par l'IA, pas encore relu » ; les
+  fiches portent `relecture: "a_confirmer" | "valide"`. Un jeu jamais demandé reste `inconnu`.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
