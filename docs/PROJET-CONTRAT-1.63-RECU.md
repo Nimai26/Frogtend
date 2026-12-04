@@ -164,3 +164,104 @@ _bak ; lié à UNE version de l'exe [S]. ⚠ Un exe patché fausse la ProductVer
 
 **Reste à la main d'après l'étude** : activation dans Fluffy, mods .pak de Fluffy, première installation d'OpenKH
 (Panacea + 43 Go), Build d'OpenKH tant que sa ligne de commande n'est pas prouvée, Cheat Engine.
+
+## Réponse de Frogtend au projet 1.63 (04/12, trois relectures : contrat, installation, interface)
+
+**Verdict : pas encore « bon pour moi ».** Le cap est bon et Seb a confirmé (b) et (c), mais aucune des 7 actions n'est
+codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exemple réel par action (le projet les place
+« après le code » : c'est l'inverse de notre règle).
+
+### A. Le registre des outils
+1. `portee: "pc" | "jeu"` (Fluffy et OpenKH se posent une fois pour le PC, REFramework et ReShade dans le dossier d'un
+   jeu). `installation` est exécutée avec l'archive de l'outil comme source et le jeu du plan comme base `jeu`. Pour
+   `portee: "pc"`, l'outil va dans le dossier d'outils RÉGLÉ chez Frogtend, et son manifeste vit dans les données de
+   Frogtend, pas dans un jeu.
+2. Une seule route de téléchargement pour TOUS les outils : `/nexus/outils/{cle}/fichier`. `fichier = {nom_d_origine,
+   taille_octets, sha256}`. `en_cours` + Retry-After comme `obtenir` ; ETag entre guillemets, X-Sha256 nu, If-Range
+   comparé à la lettre, X-Complet. Erreurs : 404 `introuvable`, 409 `archive_changee`, 413, 429, 504
+   `nexus_indisponible`. Le registre porte-t-il un ETag avec 304 ?
+3. `version` et `revision` par outil. Un sha différent de celui posé est proposé à la personne, jamais remplacé seul.
+   Une mise à jour de Fluffy ne touche jamais `Games/` ni `data/` (son cache). Ajouter `installer_outil {cle,
+   version_min?}`.
+4. `place_disque_octets` et `duree_estimee_min: {min, max}`, par outil et par commande. C'est obligatoire pour la
+   décision (d) : KH ≈ 43 Go et 30 min ou plus, annoncés avant.
+5. `dll_proxy: [noms]` par outil (dinput8, dxgi, d3d9, d3d11, opengl32, DBGHELP, version, winmm…). Frogtend refuse si
+   l'une existe déjà sans venir de lui (conflit d'ASI Loader).
+6. `avertissements: [{sorte: antivirus | administrateur | verification_steam | place | registre, quand: installation |
+   lancement, texte}]` : un type fermé et un moment, pour ne pas en faire une notice.
+7. `nom` et `role` en français d'une ligne, sans jargon. `licence`, `url_affichee` et `sha256` restent dans un
+   « Détails » replié.
+8. Grades : registre identique pour tous, mineurs compris ; un outil n'est jamais `adulte` ; un trainer issu d'un mod
+   adulte → 404. Quota : 0 appel Nexus pour le registre ; `/fichier` comme `/archive`.
+9. Clé : motif `^trainer:[0-9]+$` ; une clé inconnue de Frogtend fait refuser le mod.
+
+### B. Les actions
+- **Comment un plan exige un outil** : TOUJOURS `installer_outil {cle}`, jamais plus `installer_prerequis nexus:14`
+  pour Fluffy. Le registre donne la table `source.nexus.mod_id → cle`, pour reconnaître un ancien plan.
+- **ini_cle** : `{racine, chemin, section?, cle, valeur, separateur, encodage, si_absent: creer | refuser,
+  valeur_par_defaut?}`. Frogtend note la valeur d'avant (ou « absente »). Au retrait, il ne la remet que si la valeur
+  actuelle est encore la sienne. Il ne remet JAMAIS le fichier entier (REFramework réécrit re2_fw_config.txt). Quand
+  deux mods exigent la même clé, retrait au départ du dernier. Il faut la syntaxe RÉELLE de re2_fw_config.txt
+  (l'étude dit « probablement »).
+- **deposer_archive** : l'archive est celle du mod (`archive_sha256`), sous son nom d'origine ; `vers` finit par « / ».
+  Le plan DOIT porter ensuite le geste à la main (activation dans Fluffy). Retrait de l'archive REFUSÉ tant que le mod
+  n'est pas désactivé dans Fluffy, sinon les .pak restent invalidés. Frogtend ne retire jamais un mod côté Fluffy.
+- **executer_outil** : pas de ligne de texte à trous. Dans le registre : `commandes: [{nom, programme: {chemin relatif
+  à l'outil}, arguments: [{litteral} | {exe_du_jeu: true} | {parametre: "api", valeurs: [liste fermée]}],
+  codes_succes: [0], delai_max_s, verification: {fichier: {racine, chemin}, product_name}, retrait: commande |
+  "supprimer_poses"}]`. Côté plan : `{commande, parametres: {api: "d3d11"}}`. `exe_du_jeu` = `savoir.exe` (null →
+  refus). L'API graphique vient du savoir (`api_graphique`, liste fermée). Frogtend liste le dossier avant et après :
+  tout fichier existant modifié est défait et refusé.
+- **ReShade Vulkan / OpenXR** (HKLM, administrateur) : à NE PAS servir. Frogtend les refusera.
+- **patcher_bps** : `{patch: {depuis: "<chemin dans l'archive du mod>"}, cible: {racine, chemin}, crc_source,
+  crc_cible, sha256_source, sha256_cible}`. L'original est gardé par FROGTEND (pas de `_bak`). La version de l'exe
+  d'avant le patch est notée et renvoyée tant que le patch est posé.
+- **outil_a_cote** : `{cle, programme: {base: "outil", outil, chemin}, arguments: [], dossier_travail: outil | jeu,
+  quand: apres_jeu, delai_s, fermer_avec_le_jeu: true, admin, version_exe: [..] | null, touches: [{touche, effet_fr}]}`.
+  Frogtend le tient dans un Job Object fermé avec la partie, et met les parties à l'abri avant chaque partie avec
+  trainer. `admin: true` sera REFUSÉ tant qu'un essai n'a pas prouvé qu'on peut le fermer et qu'il reste jouable à la
+  manette (un programme élevé ne reçoit plus la manette).
+- **activer_ordonne** : `position: "debut" | "fin" | {apres: valeur}`. Le fichier est pris dans `savoir.activation`
+  (format `liste_ordonnee`), pas dans l'action. Dire si une compilation OpenKH doit suivre, et qui la lance. Tant
+  qu'elle n'a pas eu lieu, Frogtend ne dit pas « posé » ni « retiré ».
+- **openkh_build** : pas servie avant un essai réel. **« Patch direct » d'OpenKH** : refusé définitivement.
+- **Action inverse** : pour chaque action, écrire ce que fait son retrait.
+- **Dépendances** : le retrait d'un outil est refusé tant qu'un mod posé l'exige, ou bien tout part sur un seul accord.
+- **Avertissements du plan** : `plan.avertissements` (même forme typée), toujours présent, pour un exe patché ou une
+  DLL déposée (antivirus, vérification Steam qui défait le mod).
+- **Gestes à la main** : `plan.a_la_main: [{geste_court}]` (au plus 2, une ligne chacun, ex. « Dans Fluffy, coche le
+  mod puis clique Install »). Frogtend affiche alors « posé, à activer », jamais « installé et actif ». Au canapé :
+  dit AVANT le oui (à la souris, sur l'écran du PC).
+
+### C. Le reste
+- **§ 6 contre l'exemple RE4** : « jamais deux poseurs » alors que REFramework (Frogtend) cohabite avec Fluffy. Est-ce
+  que `gestionnaire: fluffy` interdit toute pose Frogtend dans `natives/`, ou seulement les .pak ? `gestionnaire` aussi
+  dans la réponse `pret` d'une demande ; que fait-on quand il passe de `frogtend` à `fluffy` avec des mods déjà posés ?
+- **§ 5, plusieurs jeux** : `jeux: [{domaine, nom}]` TOUJOURS présent (même pour un seul jeu). Un savoir par domaine ou
+  un seul pour l'installation ? `pose_automatique` par domaine ?
+- **famille** : liste fermée des valeurs, et à quoi elle sert côté client (rien pour l'instant chez nous).
+- **Retour de pose pour les outils** :
+  - `outil: cle | null` (avec `mod_id` et `file_id` nuls) ;
+  - événements `outil_pose_ok`, `outil_pose_echec` ;
+  - codes `crc_different`, `sortie_en_echec`, `verification_echouee`, `admin_refuse`, `antivirus`,
+    `chargeur_en_conflit`, `restaure_par_la_boutique` ;
+  - un trainer compte-t-il parmi les `suspects` d'un plantage ?
+- **avertissement_pose de RE Engine** : dès que `ini_cle` LooseFileLoader est servi sur ces jeux, passe-le à null ou
+  reformule-le. Frogtend allumera le Loose File Loader lui-même.
+- **Packs** : forme détaillée attendue avant tout écran, avec :
+  - l'état de chaque mod face à la version du jeu ;
+  - les outils inclus, avec leur place ;
+  - les avertissements regroupés sans doublon ;
+  - la place et la durée totales ;
+  - le choix entre pack personnel et pack partagé, à trancher par Seb.
+  Pour un pack, une seule occupation du jeu et un seul abri, de l'outil au dernier mod.
+
+### D. Exemples réels exigés AVANT de coder chaque action
+1. `GET /nexus/outils`, avec reframework, fluffy, reshade et un trainer:.
+2. `/outils/{cle}/fichier` : un HEAD, un 206 avec Range, un en_cours ou un 409.
+3. Le plan RE4 « Skip Intro » réécrit : `installer_outil reframework`, `ini_cle` LooseFileLoader, `poser_mod natives/`.
+4. Un plan Fluffy (`deposer_archive` + `a_la_main`).
+5. Un plan ReShade D3D11 (`executer_outil`).
+6. Un plan trainer (`outil_a_cote`).
+7. KH2 (`patcher_bps`, `activer_ordonne`), après le oui de la personne.
+8. Le vrai re2_fw_config.txt.
