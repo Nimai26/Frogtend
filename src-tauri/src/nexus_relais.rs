@@ -1911,9 +1911,11 @@ pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resulta
 /// `fichier` d'un outil du registre.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FichierOutil {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub nom_d_origine: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub taille_octets: u64,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub sha256: String,
 }
 
@@ -1921,7 +1923,7 @@ pub struct FichierOutil {
 /// contacte JAMAIS l'éditeur ni Nexus pour un outil (tout passe par `/nexus/outils/{cle}/fichier`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SourceOutil {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub sorte: String,
     #[serde(default)]
     pub url_affichee: Option<String>,
@@ -1942,9 +1944,9 @@ pub struct ModDeLOutil {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DureeEstimee {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub min: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub max: u64,
 }
 
@@ -1969,33 +1971,34 @@ pub const SORTES_AVERTISSEMENT: [&str; 7] = ["antivirus", "administrateur", "ver
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OutilNexus {
     pub cle: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub nom: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub role: String,
     /// `jeu` (dans le dossier d'un jeu) ou `pc` (une fois pour le PC : pas encore géré).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub portee: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub version: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub revision: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub fichier: FichierOutil,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub source: SourceOutil,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub mods_nexus: Vec<ModDeLOutil>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub place_disque_octets: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub duree_estimee_min: DureeEstimee,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub dll_proxy: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub avertissements: Vec<Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub installation: Vec<Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nul_par_defaut")]
     pub commandes: Vec<Value>,
 }
 
@@ -2016,11 +2019,40 @@ impl OutilNexus {
     }
 }
 
-/// `GET /nexus/outils` → `{ok, outils}`.
+/// `GET /nexus/outils` → `{ok, outils}`. Lu ENTRÉE PAR ENTRÉE (0.246.1) : une entrée illisible est écartée (comptée
+/// dans `ecartes`), les autres restent — un seul `null` inattendu ne prive plus de tous les outils. Le registre gardé
+/// par profil s'écrit sous la même forme (`{outils}`, les seules entrées lues) et se relit par le même chemin.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "RegistreBrut")]
 pub struct RegistreOutils {
-    #[serde(default)]
     pub outils: Vec<OutilNexus>,
+    /// Le nombre d'entrées illisibles écartées à la lecture (jamais écrit, jamais leur contenu).
+    #[serde(skip)]
+    pub ecartes: usize,
+}
+
+/// Le registre tel que reçu : `outils` en valeurs brutes, lues une à une par `From`.
+#[derive(Deserialize)]
+struct RegistreBrut {
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    outils: Vec<Value>,
+}
+
+impl From<RegistreBrut> for RegistreOutils {
+    fn from(b: RegistreBrut) -> Self {
+        let total = b.outils.len();
+        let outils: Vec<OutilNexus> = b.outils.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect();
+        RegistreOutils { ecartes: total - outils.len(), outils }
+    }
+}
+
+/// `null` (ou l'absence, avec `default`) → la valeur par défaut (une chaîne vide, 0, une liste vide…).
+fn nul_par_defaut<'de, D, T>(d: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 impl RegistreOutils {
@@ -3152,6 +3184,8 @@ mod tests_m3b {
 #[cfg(test)]
 pub(crate) mod exemples_163 {
     pub const REGISTRE_D1: &str = include_str!("../fixtures/nexus163/outils-registre-d1.json");
+    /// D5a (Firehouse 4.47.0) : reshade et reshade_shaders, `"version": null` compris (recopié TEL QUEL).
+    pub const REGISTRE_D5A: &str = include_str!("../fixtures/nexus163/registre-d5a-reshade.json");
     pub const FICHIER_404: &str = include_str!("../fixtures/nexus163/outil-fichier-404-introuvable.json");
     pub const PLAN_RE4_D3: &str = include_str!("../fixtures/nexus163/plan-re4-3169-17791-pret-outil-ini.json");
     pub const SAVOIR_RE4: &str = include_str!("../fixtures/nexus163/savoir-re4-2026-12-04.10.json");
@@ -3835,6 +3869,86 @@ mod tests_163 {
 
     fn archives(d: &Path) -> usize {
         std::fs::read_dir(d).map(|l| l.filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "archive")).count()).unwrap_or(0)
+    }
+
+    /// 0.246.1 : le registre RÉEL D5a (`reshade_shaders.version` à null) se lit en entier.
+    #[test]
+    fn le_registre_reel_d5a_avec_une_version_nulle_se_lit() {
+        let r: RegistreOutils = serde_json::from_str(exemples_163::REGISTRE_D5A).unwrap();
+        assert_eq!(r.ecartes, 0);
+        assert_eq!(r.outils.iter().map(|o| o.cle.as_str()).collect::<Vec<_>>(), ["reshade", "reshade_shaders"]);
+        let sh = r.outil("reshade_shaders").expect("reshade_shaders présent et sain");
+        assert_eq!((sh.version.as_str(), sh.revision.as_str(), sh.fichier.taille_octets), ("", "0726711922a9", 56723));
+        assert_eq!(r.outil("reshade").unwrap().version, "6.8.0");
+    }
+
+    /// 0.246.1 : une entrée illisible est écartée (et comptée), les autres restent ; `null` vaut la valeur par défaut ;
+    /// un outil sans fichier n'est jamais sain ; les champs inconnus restent ignorés.
+    #[test]
+    fn une_entree_illisible_est_ecartee_et_les_autres_restent() {
+        let mut v: Value = serde_json::from_str(exemples_163::REGISTRE_D5A).unwrap();
+        let l = v["outils"].as_array_mut().unwrap();
+        let mut sans_fichier = l[1].clone();
+        sans_fichier["cle"] = json!("sans_fichier");
+        sans_fichier["fichier"] = Value::Null;
+        let mut tout_nul = l[1].clone();
+        tout_nul["cle"] = json!("tout_nul");
+        for c in ["nom", "role", "portee", "version", "place_disque_octets", "duree_estimee_min", "source", "mods_nexus", "dll_proxy", "avertissements", "installation", "commandes"] {
+            tout_nul[c] = Value::Null;
+        }
+        tout_nul["champ_inconnu"] = json!({"x": [1, 2]});
+        let mut sans_revision = l[1].clone();
+        sans_revision["cle"] = json!("sans_revision");
+        sans_revision["revision"] = Value::Null;
+        let mut cle_nombre = l[1].clone();
+        cle_nombre["cle"] = json!(42);
+        l.extend([sans_fichier, tout_nul, sans_revision, cle_nombre, json!("pas un objet")]);
+        let r: RegistreOutils = serde_json::from_value(v).unwrap();
+        assert_eq!(r.ecartes, 2, "la clé en nombre et la chaîne nue");
+        assert_eq!(r.outils.iter().map(|o| o.cle.as_str()).collect::<Vec<_>>(), ["reshade", "reshade_shaders", "sans_fichier", "tout_nul", "sans_revision"]);
+        assert!(r.outil("reshade").is_some() && r.outil("reshade_shaders").is_some());
+        // Sans fichier ni révision : lus, mais jamais proposés.
+        let sf = r.outils.iter().find(|o| o.cle == "sans_fichier").unwrap();
+        assert_eq!(sf.fichier, FichierOutil::default());
+        assert!(!sf.sain() && r.outil("sans_fichier").is_none());
+        assert!(r.outil("sans_revision").is_none());
+        // Tout à null : valeurs par défaut, et toujours sain (fichier et révision complets).
+        let tn = r.outil("tout_nul").unwrap();
+        assert_eq!((tn.nom.as_str(), tn.portee.as_str(), tn.place_disque_octets), ("", "", 0));
+        assert_eq!((tn.duree_estimee_min.clone(), tn.source.clone()), (DureeEstimee::default(), SourceOutil::default()));
+        assert!(tn.mods_nexus.is_empty() && tn.dll_proxy.is_empty() && tn.installation.is_empty());
+        // Un fichier aux champs nuls : lu, pas sain.
+        let mut f: Value = serde_json::from_str(exemples_163::REGISTRE_D5A).unwrap();
+        f["outils"][0]["fichier"] = json!({"nom_d_origine": null, "taille_octets": null, "sha256": null});
+        let r: RegistreOutils = serde_json::from_value(f).unwrap();
+        assert_eq!((r.ecartes, r.outils.len()), (0, 2));
+        assert!(r.outil("reshade").is_none() && r.outil("reshade_shaders").is_some());
+        // `outils` null ou absent : un registre vide, rien d'écarté.
+        for corps in [r#"{"ok":true,"outils":null}"#, r#"{"ok":true}"#] {
+            assert_eq!(serde_json::from_str::<RegistreOutils>(corps).unwrap(), RegistreOutils::default());
+        }
+    }
+
+    /// 0.246.1 : le registre D1 se lit à l'identique (mêmes outils, même forme réécrite, rien d'écarté).
+    #[test]
+    fn le_registre_d1_se_lit_toujours_a_l_identique() {
+        let r: RegistreOutils = serde_json::from_str(exemples_163::REGISTRE_D1).unwrap();
+        assert_eq!(r.ecartes, 0);
+        assert_eq!(r.outils.iter().map(|o| o.cle.as_str()).collect::<Vec<_>>(), ["reframework", "fluffy"]);
+        assert!(r.outils.iter().all(OutilNexus::sain));
+        let brut: Value = serde_json::from_str(exemples_163::REGISTRE_D1).unwrap();
+        for (o, b) in r.outils.iter().zip(brut["outils"].as_array().unwrap()) {
+            assert_eq!(o.version, b["version"].as_str().unwrap());
+            assert_eq!(o.revision, b["revision"].as_str().unwrap());
+            assert_eq!(o.fichier.sha256, b["fichier"]["sha256"].as_str().unwrap());
+            assert_eq!(o.fichier.taille_octets, b["fichier"]["taille_octets"].as_u64().unwrap());
+            assert_eq!(o.place_disque_octets, b["place_disque_octets"].as_u64().unwrap());
+            assert_eq!(&o.installation, b["installation"].as_array().unwrap());
+        }
+        // Réécrit (forme du registre gardé) puis relu : identique, sans champ `ecartes`.
+        let j = serde_json::to_value(&r).unwrap();
+        assert!(j.get("ecartes").is_none());
+        assert_eq!(serde_json::from_value::<RegistreOutils>(j).unwrap(), r);
     }
 
     #[tokio::test]

@@ -485,7 +485,13 @@ pub fn garder_registre(dossier_profil: &std::path::Path, g: &RegistreGarde) {
 /// registre gardé vaut, rien n'est réécrit), sinon gardé avec son nouvel ETag. Jamais montré à un autre profil (une
 /// session remplacée n'écrit rien).
 pub async fn registre_outils(s: &crate::noyau::Session, relais: &nr::Relais<'_>) -> Resultat<nr::RegistreOutils> {
-    registre_du_profil(&s.dossier, || s.est_perimee(), relais).await
+    let r = registre_du_profil(&s.dossier, || s.est_perimee(), relais).await?;
+    // 0.246.1 : les entrées illisibles écartées se disent par leur NOMBRE seulement (jamais leur contenu).
+    // Le journal du PC (`<données>/journal.txt`) : le dossier d'une session est `<données>/profils/<id>`.
+    if let (true, Some(donnees)) = (r.ecartes > 0, s.dossier.parent().and_then(std::path::Path::parent)) {
+        crate::noyau::journaliser_dans(donnees, &format!("Registre des outils : {} entrée(s) illisible(s) écartée(s).", r.ecartes));
+    }
+    Ok(r)
 }
 
 /// `registre_outils`, d'après le dossier du profil (tests : un dossier temporaire).
@@ -2301,6 +2307,33 @@ mod tests {
         oublier_registre(&a);
         registre_du_profil(&a, || false, &r).await.unwrap();
         premier.assert_hits(4);
+    }
+
+    /// 0.246.1 : le registre gardé (`outils.json`) garde sa forme ; un ancien fichier portant une entrée illisible reste
+    /// lisible (l'entrée écartée, les autres gardées) ; le registre D5a (version nulle) se garde et se relit.
+    #[test]
+    fn le_registre_garde_reste_lisible_avec_une_entree_illisible() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().join("profil-a");
+        let r5: nr::RegistreOutils = serde_json::from_str(ex3::REGISTRE_D5A).unwrap();
+        garder_registre(&a, &RegistreGarde { etag: Some("\"e\"".into()), registre: r5.clone() });
+        let brut: serde_json::Value = serde_json::from_slice(&std::fs::read(fichier_registre(&a)).unwrap()).unwrap();
+        assert_eq!(brut["etag"], "\"e\"");
+        assert_eq!(brut["registre"]["outils"].as_array().unwrap().len(), 2);
+        assert!(brut["registre"].get("ecartes").is_none());
+        assert_eq!(registre_garde(&a).unwrap().registre, r5);
+        // Un ancien fichier gardé avec une entrée illisible (version en nombre, clé nulle) : les autres restent.
+        let mut vieux = brut.clone();
+        let l = vieux["registre"]["outils"].as_array_mut().unwrap();
+        let mut abime = l[0].clone();
+        abime["version"] = serde_json::json!(3);
+        l.push(abime);
+        l.push(serde_json::json!({"cle": null}));
+        std::fs::write(fichier_registre(&a), serde_json::to_vec(&vieux).unwrap()).unwrap();
+        let g = registre_garde(&a).expect("toujours lisible");
+        assert_eq!(g.registre.ecartes, 2);
+        assert_eq!(g.registre.outils, r5.outils);
+        assert!(g.registre.outil("reshade_shaders").is_some());
     }
 
     #[test]

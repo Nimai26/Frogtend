@@ -312,7 +312,7 @@
     />
   {/if}
   {#if libelleCompat(x.mod.compatibilite)}
-    <p>{libelleCompat(x.mod.compatibilite)}{#if !x.mod.compatibilite?.en_cours && x.mod.compatibilite?.raison} — {x.mod.compatibilite.raison}{/if}</p>
+    <p>{libelleCompat(x.mod.compatibilite)}{#if !x.mod.compatibilite?.en_cours && x.mod.compatibilite?.raison}{' — '}{x.mod.compatibilite.raison}{/if}</p>
   {/if}
   {#each blocsFiche(x.mod.fiche_fr) as b (b.titre)}
     <p class="description"><strong>{b.titre} :</strong> {b.texte}</p>
