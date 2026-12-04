@@ -14,6 +14,7 @@
   // M4a (04/12, contrat 1.64) : un troisième mode, « 📦 Packs » (⭐ conseillés par Firehouse, les miens, ceux de la
   // famille ; installer, copier, renommer, partager, supprimer), et « 💾 Garder ma sélection comme pack » dans « Mes
   // mods » — au bureau comme au canapé (renommer, qui demande un champ de texte, se fait à l'écran du PC).
+  // M5a (04/12, contrat 1.63 lot 4a) : la section « 🎯 Trainer » (BlocTrainer), dans « Mes mods ».
   import { page } from '$app/state';
   import { adresseVignetteMod, taille } from '$lib/api';
   import { motifIncomplet, resumeAnciens } from './anciens';
@@ -27,6 +28,7 @@
   import { selectionner } from '$lib/taodbox/manette.svelte';
   import { tick, untrack } from 'svelte';
   import BlocModsVortex from './BlocModsVortex.svelte';
+  import BlocTrainer from './BlocTrainer.svelte';
   import { blocVortexEnTete, commandePc, detailPc, libelleCommandePc, modsSeulement, resumeModsPc } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
@@ -267,6 +269,8 @@
         {/if}
       </div>
     </div>
+    <!-- M5a : le trainer FLiNG du jeu (contrat 1.63 lot 4a), au bureau comme au canapé. -->
+    {#if ms.possibles}<BlocTrainer {jeu} {profil} {canape} />{/if}
     <!-- Le lecteur d'écran n'annonce que l'ÉTAPE puis la fin, jamais le pourcentage qui bouge. -->
     <span class="annonce" aria-live="polite">{ms.annonce}</span>
   </section>

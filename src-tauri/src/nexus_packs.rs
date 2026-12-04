@@ -694,6 +694,10 @@ mod tests {
         assert_eq!(lu.elements[6].sorte, "inconnue");
         // L'élément inconnu reste tel quel dans les bruts (renvoyés à une modification).
         assert_eq!(lu.bruts[5]["sorte"], "trainer");
+        // M5a (§ J) : un trainer est un OUTIL du pack (`{sorte: "outil", cle: "trainer_<n>"}`) ; l'ancienne clé, non.
+        let t = lire_element(&json!({"sorte": "outil", "cle": "trainer_1", "nom": "Trainer FLiNG (46 options)"}));
+        assert_eq!((t.sorte.as_str(), t.cle.as_deref()), ("outil", Some("trainer_1")));
+        assert_eq!(lire_element(&json!({"sorte": "outil", "cle": "trainer:1"})).sorte, "inconnue");
         // Les choix : « id1,id2 » lus un à un.
         assert_eq!(lire_element(&json!({"sorte": "mod", "mod_id": 173, "file_id": null, "choix": "c81dad3db, x2", "nom": "IC"})).choix, Some(vec!["c81dad3db".to_string(), "x2".to_string()]));
         // Une entrée illisible de la liste est écartée et comptée, les autres restent.

@@ -32,6 +32,24 @@
   import { aDesEmplacements } from '$lib/parties/parties';
 
   let fiche = $state<Fiche | null>(null);
+  // M5a : « 🎯 Jouer avec le trainer » — seulement pour un jeu PC installé dont un trainer est installé sur ce PC (lu sur
+  // le PC, sans Firehouse ; relu à chaque fiche).
+  const idPcTrainer = $derived.by(() => {
+    const p = fiche ? jeuSurPc(fiche.id) : null;
+    return p?.installation && p.plateforme === 'Windows' ? p.id : null;
+  });
+  let trainerIci = $state(false);
+  $effect(() => {
+    const id = idPcTrainer;
+    trainerIci = false;
+    if (id !== null)
+      api
+        .trainerInstalle(id)
+        .then((v) => {
+          if (idPcTrainer === id) trainerIci = v;
+        })
+        .catch(() => {});
+  });
   // Les infos du jeu (contrat 1.15) : celles de la fiche lue en ligne, ou relues en direct pour un jeu du PC.
   let infos = $state<InfosJeu | null>(null);
   let horsLigne = $state(false);
@@ -317,6 +335,10 @@
           <button class="btn primary" onclick={() => installer(surPc.id)} disabled={partie.installation === surPc.id}>📦 Installer</button>
         {:else}
           <button class="btn primary" onclick={() => jouer(surPc.id)} disabled={lancementImpossible() || libellePreparation(surPc.plateforme) !== null} title={attenteEmulateurSeul() ?? undefined}>{libellePreparation(surPc.plateforme) ?? (partie.lancement === surPc.id ? 'Lancement…' : '▶ Jouer')}</button>
+          {#if trainerIci && idPcTrainer === surPc.id}
+            <!-- M5a : le jeu, puis son trainer (questions maison d'abord : parties à l'abri, administrateur). -->
+            <button class="btn" onclick={() => jouer(surPc.id, undefined, undefined, undefined, true)} disabled={lancementImpossible()}>🎯 Jouer avec le trainer</button>
+          {/if}
           {#if emulateursDuJeu(surPc.plateforme).liste.length > 1 || (surPc.installation.versions?.length ?? 0) > 1}
             <button class="btn" onclick={() => jouerAvec(surPc.id)} disabled={lancementImpossible() || libellePreparation(surPc.plateforme) !== null}>▶ Jouer avec…</button>
           {/if}

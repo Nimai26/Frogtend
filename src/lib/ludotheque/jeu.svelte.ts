@@ -48,6 +48,7 @@ import { proposerCopieAvantMod } from '$lib/mods/copieAvantMod';
 import { blocVortexVisible } from '$lib/mods/vortex';
 import { aDesEmplacements } from '$lib/parties/parties';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
+import { direEvenementTrainer, preparerTrainer } from '$lib/mods/trainer.svelte';
 import { choisirOuDefaire, OPTION_REFAIRE, refaire, refaireAVerifier } from './refaireInstallation';
 import { commencerAttenteBoutique, direRefusDeJouer, surAttenteBoutique, type EvenementAttente } from './attente-boutique';
 
@@ -134,6 +135,8 @@ export async function suivreParties() {
   await listen<{ affiche: boolean }>('menu-fps-garder', async (e) => {
     await reglerProfil('imagesParSeconde', e.payload.affiche ? 'affichees' : 'cachees');
   });
+  // M5a : le trainer de la partie (lancé, autorisation refusée par Windows, resté ouvert…) : le dire.
+  await listen<{ jeu: number; etat: string; message: string | null }>('trainer', (e) => direEvenementTrainer(e.payload));
   // L'effet d'image n'a pas pu être appliqué (le jeu s'est lancé sans) : le dire.
   await listen<{ jeu: number; message: string }>('effet-image', (e) => {
     const titre = tele.jeux[e.payload.jeu]?.titre ?? 'le jeu';
@@ -609,8 +612,9 @@ async function firmwareVitaAvant(id: number, plateforme: string | undefined, emu
   if (oui) await installerFirmwareVita(e.programme);
 }
 
-/** `carte` : la carte e-Reader à lire (sa version) ; sans elle, Frogtend demande laquelle s'il y en a plusieurs. */
-export async function jouer(id: number, emulateur?: string, version?: string, carte?: number) {
+/** `carte` : la carte e-Reader à lire (sa version) ; sans elle, Frogtend demande laquelle s'il y en a plusieurs.
+ * M5a : `trainer` — « 🎯 Jouer avec le trainer » (sans lui : le réglage « lancer le trainer avec le jeu » décide). */
+export async function jouer(id: number, emulateur?: string, version?: string, carte?: number, trainer?: boolean) {
   // Un émulateur ouvert seul : il réécrirait ses réglages en quittant, aucune partie pendant ce temps (✅ Seb 17/11).
   const refus = refusDeLancer();
   if (refus) {
@@ -630,7 +634,7 @@ export async function jouer(id: number, emulateur?: string, version?: string, ca
   // Attente des boutiques (30/11) : la fenêtre « ⏳ Steam prépare… » s'ouvre sur l'événement du cœur.
   const finAttente = b ? commencerAttenteBoutique(id, tele.jeux[id]?.titre ?? 'le jeu', nomBoutique, auCanape, attente) : null;
   try {
-    await jouerSansAttente(id, emulateur, version, carte);
+    await jouerSansAttente(id, emulateur, version, carte, trainer);
   } finally {
     if (attente !== null) fermerToast(attente);
     finAttente?.();
@@ -638,7 +642,7 @@ export async function jouer(id: number, emulateur?: string, version?: string, ca
   }
 }
 
-async function jouerSansAttente(id: number, emulateur?: string, version?: string, carte?: number) {
+async function jouerSansAttente(id: number, emulateur?: string, version?: string, carte?: number, trainer?: boolean) {
   const j = tele.jeux[id];
   // Sa console se prépare encore (installation de l'émulateur après le oui) : on l'attend, puis on lance — jamais une
   // 2e préparation en même temps (essai de Seb, 28/10).
@@ -659,6 +663,19 @@ async function jouerSansAttente(id: number, emulateur?: string, version?: string
   // Un jeu rangé dans une archive avec une image disque (un .zip PS3…) : l'émulateur ne le lirait pas (essai de Seb,
   // 03/11 : RPCS3 « Invalid file or folder » sur le .zip de MGS4). Décompressé d'abord, après un oui.
   if (version === undefined && !(await decompresserAvantDeJouer(id, j?.titre ?? 'Le jeu'))) return;
+  // M5a : avec le trainer (le bouton 🎯, ou le réglage « lancer le trainer avec le jeu » d'un jeu PC) : préparé, parties
+  // à l'abri et questions posées AVANT le lancement. Par le réglage, un trainer qui ne peut pas partir laisse jouer sans.
+  let avecTrainer: { admin: boolean } | null = null;
+  const parReglage = trainer === undefined && j?.plateforme === 'Windows' && !!j?.installation && emulateur === undefined;
+  if (trainer || (parReglage && (await api.trainerAvecLeJeu(id).catch(() => false)))) {
+    const p = await preparerTrainer(id, j?.titre ?? 'Le jeu');
+    if (p === 'annule') return;
+    if (p === 'refuse') {
+      if (trainer) return;
+      const sans = await confirmer('🎯 Le trainer ne part pas', { message: 'Lancer le jeu sans le trainer ?', libelleValider: '▶ Jouer sans le trainer' });
+      if (!sans) return;
+    } else avecTrainer = p;
+  }
   let compilationDite = false;
   for (let essai = 0; essai < 2; essai++) {
     // Un jeu PS3 qui va compiler (1re partie, ou RPCS3 mis à jour) : le dire AVANT (✅ Seb 30/10 : « ne quitte pas ») —
@@ -692,6 +709,8 @@ async function jouerSansAttente(id: number, emulateur?: string, version?: string
         carte,
         effetImage(id, j?.plateforme),
         choixImagesParSeconde(etat.profil.imagesParSeconde),
+        avecTrainer !== null,
+        avecTrainer?.admin ?? false,
       );
       if (!partie.relance) toast(`▶ « ${j?.titre ?? 'Le jeu'} » se lance…`);
       return;

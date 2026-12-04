@@ -1,0 +1,876 @@
+//! M5a (04/12) : les TRAINERS FLiNG (contrat 1.63, lot 4a, § J et § J bis ; Firehouse 4.50.0) — ce qui ne dépend ni du
+//! réseau ni de Windows : le plan d'un trainer lu et revérifié, les vérifications sur le PC (bits du jeu, signature,
+//! .NET Framework), le programme strictement dans le dossier de l'outil, l'attente de la fenêtre du jeu puis du délai,
+//! le lancement (normal, ou élevé par Windows) PAR UN TRAIT (les tests ne lancent jamais rien), la fermeture en fin de
+//! partie, et les retours `lancement_ok` / `lancement_plante`.
+//!
+//! Décisions de Seb (04/12, confirmées) : un trainer administrateur est demandé AVANT CHAQUE lancement (question maison,
+//! puis l'invite de Windows) ; une exception anti-triche « hors ligne seulement » peut être posée par un admin de
+//! Firehouse ; aucune sauvegarde trouvée à mettre à l'abri → « Lancer quand même avec le trainer ? » ; un trainer
+//! administrateur est REFUSÉ au canapé (l'invite de Windows s'affiche sur le bureau sécurisé, pas à la manette).
+//!
+//! Règles : le jeu est toujours lancé normalement (jamais élevé) ; le trainer n'entre JAMAIS dans le suivi de la partie ;
+//! il est fermé par son handle (jamais par son nom), jamais une seconde invite de Windows ; un retour n'est noté que si
+//! le trainer a été lancé. « runas » n'apparaît que dans `trainers_windows.rs` (gardé par un test).
+
+use crate::erreurs::{Erreur, Resultat};
+use crate::nexus_relais::{self as nr, ActionPlan, PlanTrainer, ToucheTrainer, TrainerOutil};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// Au canapé (Taodbox), un trainer administrateur est refusé, dit AVANT (✅ Seb 04/12).
+pub const REFUS_CANAPE: &str = "Ce trainer demande une autorisation de Windows qu'on ne donne pas à la manette : lance-le depuis le bureau.";
+/// La question maison posée AVANT chaque lancement d'un trainer administrateur (✅ Seb 04/12).
+pub const QUESTION_ADMIN: &str = "Ce trainer demande les droits administrateur : Windows va te demander une autorisation. Continuer ?";
+/// Aucune sauvegarde trouvée à mettre à l'abri (✅ Seb 04/12).
+pub const QUESTION_SANS_SAUVEGARDE: &str = "Je n'ai trouvé aucune sauvegarde à mettre à l'abri pour ce jeu. Lancer quand même avec le trainer ?";
+/// La personne a répondu Non à Windows (code 1223) : le jeu continue sans le trainer.
+pub const AUTORISATION_REFUSEE: &str = "Autorisation refusée : le jeu continue sans le trainer.";
+/// Le trainer a survécu à sa fermeture en fin de partie.
+pub const RESTE_OUVERT: &str = "Le trainer est resté ouvert : ferme-le.";
+/// La fenêtre du jeu n'est jamais apparue dans le temps permis.
+pub const FENETRE_JAMAIS_VUE: &str = "La fenêtre du jeu n'est pas apparue à temps : le trainer n'a pas été lancé.";
+
+/// Le plafond TOTAL de l'attente (fenêtre du jeu puis délai), réponse de Frogtend au § J.
+pub const ATTENTE_MAX: Duration = Duration::from_secs(nr::DELAI_TRAINER_MAX_S);
+/// Le temps laissé au trainer pour se fermer en fin de partie.
+pub const ATTENTE_FERMETURE: Duration = Duration::from_secs(5);
+/// Au-delà, une partie avec le trainer « a marché » (`lancement_ok`) ; en deçà de `PLANTE_SOUS_S` : `lancement_plante`.
+pub const OK_AU_DELA_S: u64 = 120;
+pub const PLANTE_SOUS_S: u64 = 60;
+
+/// Le verdict d'un trainer pour la version du jeu, en mots simples (liste fermée du § J ; un autre : prudent).
+pub fn verdict_en_mots(v: &str) -> &'static str {
+    match v {
+        "confirme" => "Confirmé avec ta version du jeu",
+        "plage_couvre" => "Sa plage de versions couvre ta version du jeu",
+        "trop_ancien" => "Fait pour une version plus ancienne du jeu",
+        _ => "Pas encore essayé avec ta version du jeu",
+    }
+}
+
+/// Le refus d'un plan de trainer (`etat: refuse`), en français simple : l'anti-triche nommé (exemple réel Elden Ring),
+/// sinon le motif de Firehouse.
+pub fn message_refus(plan: &PlanTrainer) -> String {
+    let at = plan.anti_triche_lus();
+    if !at.is_empty() {
+        return format!(
+            "Ce jeu a un anti-triche ({}) : le trainer n'est pas permis. Un admin de Firehouse peut l'autoriser si le jeu se joue hors ligne. Rien n'est installé ni lancé.",
+            at.join(", ")
+        );
+    }
+    let motif = plan.motif.as_deref().map(str::trim).filter(|m| !m.is_empty() && m.chars().count() <= 300 && !m.contains(['\r', '\n']));
+    match motif {
+        Some(m) => format!("Firehouse refuse ce trainer : {m}. Rien n'est installé ni lancé."),
+        None => "Firehouse refuse ce trainer pour ce jeu. Rien n'est installé ni lancé.".into(),
+    }
+}
+
+/// Ce que Frogtend retient d'un plan de trainer PRÊT, revérifié.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PlanLu {
+    pub cle: String,
+    /// Le programme, relatif au dossier de l'outil.
+    pub chemin: String,
+    pub arguments: Vec<String>,
+    pub delai_s: u64,
+    pub admin: bool,
+    pub touches: Vec<ToucheTrainer>,
+    /// Une exception anti-triche « hors ligne seulement » posée par un admin (plan prêt qui porte `anti_triche`).
+    pub hors_ligne: bool,
+    pub anti_triche: Vec<String>,
+    pub avertissements: Vec<nr::AvertissementFh>,
+    pub gestes: Vec<String>,
+    pub verdict: String,
+    /// Le plan demande d'installer le trainer (`installer_outil`).
+    pub installer: bool,
+}
+
+/// Lit un plan de trainer : `refuse` → le refus dit ; un autre état que `pret` → refus prudent ; prêt : ses actions
+/// (seulement `installer_outil` de CE trainer et UN `outil_a_cote` de ce trainer), ses gestes à la main, son exception.
+pub fn lire_plan(plan: &PlanTrainer, cle: &str) -> Resultat<PlanLu> {
+    if plan.etat == "refuse" {
+        return Err(Erreur::Refus(message_refus(plan)));
+    }
+    if plan.etat != "pret" {
+        return Err(Erreur::Refus("Firehouse ne propose pas ce trainer pour l'instant : rien n'est installé ni lancé.".into()));
+    }
+    let illisible = || Erreur::Refus("Le plan de ce trainer est illisible : rien n'est installé ni lancé.".into());
+    let mut installer = false;
+    let mut a_cote: Option<nr::OutilACote> = None;
+    for a in nr::analyser_actions(&plan.actions)? {
+        match a {
+            ActionPlan::InstallerOutil(c) if c == cle => installer = true,
+            ActionPlan::OutilACote(o) if o.cle == cle && a_cote.is_none() => a_cote = Some(o),
+            _ => return Err(illisible()),
+        }
+    }
+    let o = a_cote.ok_or_else(illisible)?;
+    let anti_triche = plan.anti_triche_lus();
+    Ok(PlanLu {
+        cle: cle.to_string(),
+        chemin: o.chemin,
+        arguments: o.arguments,
+        delai_s: o.delai_s,
+        admin: o.admin,
+        touches: o.touches,
+        hors_ligne: !anti_triche.is_empty(),
+        anti_triche,
+        avertissements: nr::avertissements_lus(&plan.avertissements),
+        gestes: nr::gestes_a_la_main(&plan.a_la_main)?,
+        verdict: plan.verdict.clone(),
+        installer,
+    })
+}
+
+/// Les touches à montrer : celles du plan, sinon celles du registre (exemples réels : aucune).
+pub fn touches(plan: &PlanLu, t: Option<&TrainerOutil>) -> Vec<ToucheTrainer> {
+    if !plan.touches.is_empty() {
+        return plan.touches.clone();
+    }
+    t.map(|t| t.touches.clone()).unwrap_or_default()
+}
+
+/// Ce que le trainer demande au PC, vérifié par Frogtend (jamais seulement cru).
+pub trait PcTrainer: Send + Sync {
+    /// Le programme porte-t-il une signature Authenticode VALIDE (quel que soit le signataire) ?
+    fn signature_valide(&self, exe: &Path) -> bool;
+    /// .NET Framework 4 (4.5 ou plus récent) est-il présent ?
+    fn dotnet_present(&self) -> bool;
+    /// Lance le programme normalement (jamais par un shell), dans `dossier`, avec ces arguments seulement.
+    fn lancer(&self, exe: &Path, dossier: &Path, arguments: &[String]) -> Resultat<Box<dyn ProcessusTrainer>>;
+    /// Lance le programme avec les droits que Windows demande (son invite), handle GARDÉ.
+    fn lancer_eleve(&self, exe: &Path, dossier: &Path, arguments: &[String]) -> LancementEleve;
+}
+
+/// Ce que rend un lancement élevé.
+pub enum LancementEleve {
+    Lance(Box<dyn ProcessusTrainer>),
+    /// La personne a répondu Non à Windows (1223).
+    Refuse,
+    /// Windows n'a pas pu le lancer (un code, jamais un chemin).
+    Impossible(String),
+}
+
+/// Le trainer lancé : par son handle (élevé) ou son processus enfant (normal) — jamais par son nom.
+pub trait ProcessusTrainer: Send {
+    fn pid(&self) -> u32;
+    fn vivant(&mut self) -> bool;
+    /// Le ferme (TerminateProcess, ou `kill` de l'enfant) et attend au plus `attente` ; vrai s'il est fini.
+    fn terminer(&mut self, attente: Duration) -> bool;
+}
+
+/// Vérifie que ce trainer va avec CE jeu sur CE PC : ses bits contre l'en-tête PE du programme du jeu (illisible :
+/// refus), .NET Framework présent s'il en a besoin (jamais installé par Frogtend), et sa signature Authenticode valide
+/// s'il est annoncé signé (`programme` : le trainer déjà posé ; `None` : vérifiée au lancement).
+pub fn verifier_sur_le_pc(t: &TrainerOutil, exe_jeu: Option<&Path>, programme: Option<&Path>, pc: &dyn PcTrainer) -> Resultat<()> {
+    let bits = exe_jeu.and_then(crate::mods_outils::bits_exacts);
+    match bits {
+        None => {
+            return Err(Erreur::Refus(
+                "Frogtend n'a pas pu lire le programme du jeu pour vérifier qu'il va avec ce trainer (32 ou 64 bits) : rien n'est installé ni lancé.".into(),
+            ))
+        }
+        Some(b) if u64::from(b) != t.bits => {
+            return Err(Erreur::Refus(format!("Ce trainer est fait pour un jeu en {} bits, et ton jeu est en {b} bits : il ne marcherait pas. Rien n'est installé ni lancé.", t.bits)))
+        }
+        Some(_) => {}
+    }
+    if t.dotnet && !pc.dotnet_present() {
+        return Err(Erreur::Refus(
+            "Ce trainer a besoin de .NET Framework, qui n'est pas sur ce PC. Frogtend ne l'installe pas : installe-le depuis le site de Microsoft, puis réessaie.".into(),
+        ));
+    }
+    if let (true, Some(p)) = (t.signe, programme) {
+        if !pc.signature_valide(p) {
+            return Err(Erreur::Refus("La signature de ce trainer n'est pas valable : Frogtend ne le lance pas.".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Le programme du trainer, STRICTEMENT dans le dossier de l'outil : chemin relatif sûr (jamais `..`, jamais absolu),
+/// aucun lien sur le chemin, un vrai fichier, et (résolu par Windows) toujours sous le dossier de l'outil.
+pub fn programme_dans(dossier_outil: &Path, chemin: &str) -> Resultat<PathBuf> {
+    let refus = || Erreur::Refus("Le programme du trainer n'est pas là où Frogtend l'a posé : il n'est pas lancé. Réinstalle le trainer.".into());
+    if !nr::programme_relatif_sur(chemin) || !dossier_outil.is_absolute() {
+        return Err(refus());
+    }
+    let p = dossier_outil.join(chemin);
+    if crate::garde::lien_entre(dossier_outil, &p) || crate::garde::est_un_lien(dossier_outil) {
+        return Err(refus());
+    }
+    let m = std::fs::symlink_metadata(&p).map_err(|_| refus())?;
+    if !m.is_file() || crate::nuage_steam::en_ligne_seulement(&m) {
+        return Err(refus());
+    }
+    let (Ok(d), Ok(f)) = (std::fs::canonicalize(dossier_outil), std::fs::canonicalize(&p)) else { return Err(refus()) };
+    if !f.starts_with(&d) || f == d {
+        return Err(refus());
+    }
+    Ok(p)
+}
+
+/// Le retour d'une partie avec le trainer, d'après sa durée seule (§ J bis) : plus de 120 s → `lancement_ok` ; moins de
+/// 60 s → `lancement_plante` ; entre les deux, rien. Jamais de retour si le trainer n'a pas été lancé.
+pub fn evenement_retour(secondes: u64, lance: bool) -> Option<&'static str> {
+    if !lance {
+        return None;
+    }
+    if secondes > OK_AU_DELA_S {
+        Some("lancement_ok")
+    } else if secondes < PLANTE_SOUS_S {
+        Some("lancement_plante")
+    } else {
+        None
+    }
+}
+
+/// Le temps qui s'écoule pendant l'attente (le vrai dort ; celui des tests avance seul).
+pub trait Horloge {
+    fn dormir(&self, d: Duration);
+    fn ecoule(&self) -> Duration;
+}
+
+/// L'horloge réelle.
+pub struct HorlogeReelle(pub std::time::Instant);
+
+impl Horloge for HorlogeReelle {
+    fn dormir(&self, d: Duration) {
+        std::thread::sleep(d);
+    }
+    fn ecoule(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
+/// Ce que l'attente sait de la partie : toujours LA MÊME partie en cours, sa fenêtre visible, et rendre le premier plan.
+pub struct VuePartie<'a> {
+    pub en_cours: &'a (dyn Fn() -> bool + Sync),
+    pub fenetre_visible: &'a (dyn Fn() -> bool + Sync),
+    pub premier_plan: &'a (dyn Fn() + Sync),
+}
+
+/// Ce qu'il faut pour lancer le trainer (préparé et revérifié avant le lancement du jeu).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ALancer {
+    pub numero: u64,
+    pub jeu: i64,
+    pub programme: PathBuf,
+    pub dossier: PathBuf,
+    pub arguments: Vec<String>,
+    pub delai_s: u64,
+    pub admin: bool,
+    pub cle: String,
+    pub domaine: String,
+    pub version_exe: Option<String>,
+    pub touches: Vec<ToucheTrainer>,
+}
+
+/// L'issue de l'attente et du lancement.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Issue {
+    Lance,
+    /// La partie a fini (ou en est devenue une autre) avant le lancement : rien n'est lancé.
+    PartieFinie,
+    FenetreJamaisVue,
+    /// Non à l'invite de Windows (1223).
+    Refuse,
+    Impossible(String),
+}
+
+/// Le trainer en cours (une seule partie à la fois).
+struct EnCours {
+    numero: u64,
+    processus: Box<dyn ProcessusTrainer>,
+    lancement: ALancer,
+}
+
+static EN_COURS: Mutex<Option<EnCours>> = Mutex::new(None);
+
+/// Attend la fenêtre visible du jeu, PUIS `delai_s` (le tout plafonné à 180 s), revérifie que c'est la même partie,
+/// lance le trainer (normal, ou élevé si `admin`), le retient pour la fin de la partie, et rend le premier plan au jeu.
+/// Une partie finie entre-temps : rien n'est lancé (un trainer lancé quand même est aussitôt fermé).
+pub fn lancer_quand_pret(l: &ALancer, partie: &VuePartie, pc: &dyn PcTrainer, h: &dyn Horloge) -> Issue {
+    // 1. La fenêtre du jeu (serré au début, espacé ensuite, comme l'écran de lancement).
+    loop {
+        if !(partie.en_cours)() {
+            return Issue::PartieFinie;
+        }
+        if (partie.fenetre_visible)() {
+            break;
+        }
+        if h.ecoule() >= ATTENTE_MAX {
+            return Issue::FenetreJamaisVue;
+        }
+        h.dormir(if h.ecoule() < Duration::from_secs(10) { Duration::from_millis(250) } else { Duration::from_secs(1) });
+    }
+    // 2. Le délai du plan, dans ce qui reste des 180 s, la partie revérifiée chaque seconde.
+    let fin = (h.ecoule() + Duration::from_secs(l.delai_s)).min(ATTENTE_MAX);
+    while h.ecoule() < fin {
+        if !(partie.en_cours)() {
+            return Issue::PartieFinie;
+        }
+        h.dormir((fin - h.ecoule()).min(Duration::from_secs(1)));
+    }
+    // 3. Toujours la même partie, juste avant de lancer.
+    if !(partie.en_cours)() {
+        return Issue::PartieFinie;
+    }
+    let p = if l.admin {
+        match pc.lancer_eleve(&l.programme, &l.dossier, &l.arguments) {
+            LancementEleve::Lance(p) => p,
+            LancementEleve::Refuse => return Issue::Refuse,
+            LancementEleve::Impossible(c) => return Issue::Impossible(c),
+        }
+    } else {
+        match pc.lancer(&l.programme, &l.dossier, &l.arguments) {
+            Ok(p) => p,
+            Err(e) => return Issue::Impossible(e.to_string()),
+        }
+    };
+    {
+        let mut g = EN_COURS.lock().unwrap_or_else(|e| e.into_inner());
+        // Un trainer d'une partie précédente encore retenu : fermé d'abord (jamais deux).
+        if let Some(mut ancien) = g.take() {
+            ancien.processus.terminer(ATTENTE_FERMETURE);
+        }
+        *g = Some(EnCours { numero: l.numero, processus: p, lancement: l.clone() });
+    }
+    // La partie a fini pendant le lancement : le trainer est fermé aussitôt (la fin de partie le dira).
+    if !(partie.en_cours)() {
+        return Issue::PartieFinie;
+    }
+    // 4. Le premier plan rendu au jeu (le trainer vient de le prendre).
+    (partie.premier_plan)();
+    Issue::Lance
+}
+
+/// Les touches du trainer de la partie `numero`, seulement s'il tourne encore (la page « 🎯 Trainer » du menu en jeu).
+pub fn touches_si_tourne(numero: u64) -> Option<Vec<ToucheTrainer>> {
+    let mut g = EN_COURS.lock().unwrap_or_else(|e| e.into_inner());
+    let e = g.as_mut().filter(|e| e.numero == numero)?;
+    e.processus.vivant().then(|| e.lancement.touches.clone())
+}
+
+/// Ce que la fin de partie a fait du trainer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FinTrainer {
+    /// Aucun trainer lancé pour cette partie.
+    PasLance,
+    /// Fermé (ou déjà fermé par la personne) ; `lancement` : de quoi noter le retour.
+    Ferme(ALancer),
+    /// Toujours ouvert après 5 s : « ferme-le » (jamais de seconde invite, jamais par son nom).
+    ResteOuvert(ALancer),
+}
+
+/// À la fin de la partie `numero` (normale ou plantage) : le trainer est fermé par son handle, attente 5 s.
+pub fn fermer(numero: u64, attente: Duration) -> FinTrainer {
+    let pris = {
+        let mut g = EN_COURS.lock().unwrap_or_else(|e| e.into_inner());
+        if g.as_ref().is_some_and(|e| e.numero == numero) {
+            g.take()
+        } else {
+            None
+        }
+    };
+    let Some(mut e) = pris else { return FinTrainer::PasLance };
+    if !e.processus.vivant() || e.processus.terminer(attente) {
+        FinTrainer::Ferme(e.lancement)
+    } else {
+        FinTrainer::ResteOuvert(e.lancement)
+    }
+}
+
+/// Le retour de pose d'une partie avec le trainer (`outil` = sa clé, `version_exe`), ou `None`.
+pub fn retour_de_partie(l: &ALancer, secondes: u64, le: String) -> Option<nr::Retour> {
+    let evenement = evenement_retour(secondes, true)?;
+    Some(nr::Retour {
+        jeu: l.domaine.clone(),
+        mod_id: None,
+        file_id: None,
+        outil: Some(l.cle.clone()),
+        revision_plan: None,
+        revision_savoir: None,
+        version_exe: l.version_exe.clone(),
+        evenement: evenement.into(),
+        code: None,
+        le,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Le réglage par jeu « lancer le trainer avec le jeu » (bureau ET canapé), dans les données du profil.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Les réglages des trainers d'un profil : `{"<id du jeu>": true}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reglages {
+    #[serde(default)]
+    pub avec_le_jeu: std::collections::BTreeMap<String, bool>,
+}
+
+fn fichier_reglages(dossier_profil: &Path) -> PathBuf {
+    dossier_profil.join("trainers").join("reglages.json")
+}
+
+/// Le réglage « lancer le trainer avec le jeu » de ce jeu (absent ou illisible : non).
+pub fn avec_le_jeu(dossier_profil: &Path, id: i64) -> bool {
+    lire_reglages(dossier_profil).avec_le_jeu.get(&id.to_string()).copied().unwrap_or(false)
+}
+
+fn lire_reglages(dossier_profil: &Path) -> Reglages {
+    let f = fichier_reglages(dossier_profil);
+    std::fs::metadata(&f)
+        .ok()
+        .filter(|m| m.is_file() && m.len() <= 1024 * 1024)
+        .and_then(|_| std::fs::read(&f).ok())
+        .and_then(|o| serde_json::from_slice(&o).ok())
+        .unwrap_or_default()
+}
+
+/// Change le réglage de ce jeu (écriture atomique ; « non » retire la ligne).
+pub fn regler_avec_le_jeu(dossier_profil: &Path, id: i64, oui: bool) -> Resultat<()> {
+    let mut r = lire_reglages(dossier_profil);
+    if oui {
+        r.avec_le_jeu.insert(id.to_string(), true);
+    } else {
+        r.avec_le_jeu.remove(&id.to_string());
+    }
+    let f = fichier_reglages(dossier_profil);
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = f.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&r).map_err(|e| Erreur::Disque(e.to_string()))?)?;
+    std::fs::rename(&tmp, &f)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Le lancement PRÉPARÉ : le plan relu, les vérifications faites et les questions posées par l'interface, retenu
+// quelques minutes pour `jeu_jouer` (qui le consomme ; jamais un trainer lancé sur un plan pas relu).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Un lancement avec le trainer préparé (pour un profil et un jeu).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prepare {
+    pub plan: PlanLu,
+    pub programme: PathBuf,
+    pub dossier: PathBuf,
+    pub domaine: String,
+    pub version_exe: Option<String>,
+}
+
+/// Valable aussi longtemps (les questions de l'interface et l'abri des parties tiennent dedans).
+pub const PREPARE_VALABLE: Duration = Duration::from_secs(15 * 60);
+
+type ClePrepare = (PathBuf, i64);
+static PREPARES: Mutex<Vec<(ClePrepare, std::time::Instant, Prepare)>> = Mutex::new(Vec::new());
+
+/// Retient le lancement préparé (remplace celui d'avant pour ce profil et ce jeu).
+pub fn retenir(dossier_profil: &Path, id: i64, p: Prepare) {
+    let mut l = PREPARES.lock().unwrap_or_else(|e| e.into_inner());
+    l.retain(|(k, quand, _)| !(k.0 == dossier_profil && k.1 == id) && quand.elapsed() < PREPARE_VALABLE);
+    l.push(((dossier_profil.to_path_buf(), id), std::time::Instant::now(), p));
+}
+
+/// Prend (une fois) le lancement préparé de ce profil pour ce jeu, s'il est encore valable.
+pub fn prendre(dossier_profil: &Path, id: i64) -> Option<Prepare> {
+    let mut l = PREPARES.lock().unwrap_or_else(|e| e.into_inner());
+    let i = l.iter().position(|(k, _, _)| k.0 == dossier_profil && k.1 == id)?;
+    let (_, quand, p) = l.remove(i);
+    (quand.elapsed() < PREPARE_VALABLE).then_some(p)
+}
+
+/// Oublie les lancements préparés d'un profil (il se ferme).
+pub fn oublier(dossier_profil: &Path) {
+    PREPARES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _, _)| k.0 != dossier_profil);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nexus_relais::exemples_trainers as ex;
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// Le verrou des tests qui touchent au trainer en cours (un seul à la fois).
+    static SEUL: Mutex<()> = Mutex::new(());
+
+    fn plan(f: &str) -> PlanTrainer {
+        serde_json::from_str(f).unwrap()
+    }
+
+    #[test]
+    fn les_verdicts_se_disent_en_mots_simples() {
+        assert_eq!(verdict_en_mots("confirme"), "Confirmé avec ta version du jeu");
+        assert!(verdict_en_mots("plage_couvre").contains("couvre ta version"));
+        assert!(verdict_en_mots("non_confirme").contains("Pas encore essayé"));
+        assert!(verdict_en_mots("trop_ancien").contains("plus ancienne"));
+        assert_eq!(verdict_en_mots("inconnu"), verdict_en_mots("non_confirme"), "prudent");
+    }
+
+    #[test]
+    fn le_plan_reel_de_cyberpunk_est_pret_sans_exception() {
+        let p = lire_plan(&plan(ex::PLAN_CYBERPUNK_PRET), "trainer_1").unwrap();
+        assert_eq!((p.chemin.as_str(), p.delai_s, p.admin, p.hors_ligne, p.installer), ("Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe", 20, true, false, true));
+        assert_eq!(p.verdict, "plage_couvre");
+        assert_eq!(p.gestes.len(), 1);
+        // Le trainer d'un autre jeu (une autre clé) : refusé.
+        assert!(lire_plan(&plan(ex::PLAN_CYBERPUNK_PRET), "trainer_2").is_err());
+    }
+
+    #[test]
+    fn elden_ring_refuse_puis_pret_avec_l_exception_hors_ligne() {
+        let e = lire_plan(&plan(ex::PLAN_ELDEN_REFUSE), "trainer_2").unwrap_err().to_string();
+        assert!(e.contains("anti-triche (Easy Anti-Cheat)") && e.contains("hors ligne"), "{e}");
+        let p = lire_plan(&plan(ex::PLAN_ELDEN_EXCEPTION), "trainer_2").unwrap();
+        assert!(p.hors_ligne);
+        assert_eq!(p.anti_triche, ["Easy Anti-Cheat"]);
+        assert!(p.avertissements.iter().any(|a| a.sorte == "anti_triche" && a.texte.starts_with("Hors ligne seulement")));
+        assert!(p.avertissements.iter().any(|a| a.sorte == "version"));
+        // Un refus sans anti-triche : le motif de Firehouse ; un autre état : prudent.
+        let mut r = plan(ex::PLAN_ELDEN_REFUSE);
+        r.anti_triche.clear();
+        r.motif = Some("trainer d'un autre jeu".into());
+        assert!(message_refus(&r).contains("trainer d'un autre jeu"));
+        r.etat = "a_obtenir".into();
+        assert!(lire_plan(&r, "trainer_2").unwrap_err().to_string().contains("pour l'instant"));
+    }
+
+    #[test]
+    fn un_plan_avec_une_autre_action_est_refuse() {
+        let mut p = plan(ex::PLAN_CYBERPUNK_PRET);
+        let a = p.actions[1].clone();
+        p.actions.push(a);
+        assert!(lire_plan(&p, "trainer_1").is_err(), "deux programmes");
+        let mut p = plan(ex::PLAN_CYBERPUNK_PRET);
+        p.actions.push(serde_json::json!({"action": "installer_outil", "cle": "fluffy"}));
+        assert!(lire_plan(&p, "trainer_1").is_err(), "un autre outil");
+        let mut p = plan(ex::PLAN_CYBERPUNK_PRET);
+        p.actions.remove(1);
+        assert!(lire_plan(&p, "trainer_1").is_err(), "aucun programme");
+    }
+
+    /// Un faux PC : rien n'est jamais lancé, il compte.
+    #[derive(Default)]
+    struct FauxPc {
+        signe: bool,
+        dotnet: bool,
+        refuse: bool,
+        normaux: AtomicUsize,
+        eleves: AtomicUsize,
+        vivant: Arc<AtomicBool>,
+        survit: bool,
+    }
+
+    struct FauxProcessus {
+        vivant: Arc<AtomicBool>,
+        survit: bool,
+    }
+
+    impl ProcessusTrainer for FauxProcessus {
+        fn pid(&self) -> u32 {
+            4242
+        }
+        fn vivant(&mut self) -> bool {
+            self.vivant.load(Ordering::SeqCst)
+        }
+        fn terminer(&mut self, _attente: Duration) -> bool {
+            if !self.survit {
+                self.vivant.store(false, Ordering::SeqCst);
+            }
+            !self.vivant.load(Ordering::SeqCst)
+        }
+    }
+
+    impl PcTrainer for FauxPc {
+        fn signature_valide(&self, _exe: &Path) -> bool {
+            self.signe
+        }
+        fn dotnet_present(&self) -> bool {
+            self.dotnet
+        }
+        fn lancer(&self, _exe: &Path, _dossier: &Path, _arguments: &[String]) -> Resultat<Box<dyn ProcessusTrainer>> {
+            self.normaux.fetch_add(1, Ordering::SeqCst);
+            self.vivant.store(true, Ordering::SeqCst);
+            Ok(Box::new(FauxProcessus { vivant: self.vivant.clone(), survit: self.survit }))
+        }
+        fn lancer_eleve(&self, _exe: &Path, _dossier: &Path, _arguments: &[String]) -> LancementEleve {
+            self.eleves.fetch_add(1, Ordering::SeqCst);
+            if self.refuse {
+                return LancementEleve::Refuse;
+            }
+            self.vivant.store(true, Ordering::SeqCst);
+            LancementEleve::Lance(Box::new(FauxProcessus { vivant: self.vivant.clone(), survit: self.survit }))
+        }
+    }
+
+    /// Une horloge qui avance seule (aucune vraie attente).
+    #[derive(Default)]
+    struct FausseHorloge(AtomicU64);
+    impl Horloge for FausseHorloge {
+        fn dormir(&self, d: Duration) {
+            self.0.fetch_add(d.as_millis() as u64, Ordering::SeqCst);
+        }
+        fn ecoule(&self) -> Duration {
+            Duration::from_millis(self.0.load(Ordering::SeqCst))
+        }
+    }
+
+    fn pe(machine: u16, magic: u16) -> Vec<u8> {
+        let mut v = vec![0u8; 0x200];
+        v[..2].copy_from_slice(b"MZ");
+        v[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        v[0x80..0x84].copy_from_slice(b"PE\0\0");
+        v[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
+        v[0x98..0x9a].copy_from_slice(&magic.to_le_bytes());
+        v
+    }
+
+    fn trainer() -> TrainerOutil {
+        ex::registre().outil("trainer_1").unwrap().trainer.clone().unwrap()
+    }
+
+    #[test]
+    fn les_bits_dotnet_et_la_signature_sont_verifies_sur_le_pc() {
+        let d = tempfile::tempdir().unwrap();
+        let jeu64 = d.path().join("jeu64.exe");
+        let jeu32 = d.path().join("jeu32.exe");
+        std::fs::write(&jeu64, pe(0x8664, 0x20b)).unwrap();
+        std::fs::write(&jeu32, pe(0x014c, 0x10b)).unwrap();
+        let pc = FauxPc { dotnet: true, signe: true, ..Default::default() };
+        let t = trainer();
+        assert!(verifier_sur_le_pc(&t, Some(&jeu64), None, &pc).is_ok());
+        assert!(verifier_sur_le_pc(&t, Some(&jeu32), None, &pc).unwrap_err().to_string().contains("64 bits, et ton jeu est en 32 bits"));
+        assert!(verifier_sur_le_pc(&t, None, None, &pc).unwrap_err().to_string().contains("pas pu lire le programme du jeu"));
+        assert!(verifier_sur_le_pc(&t, Some(&d.path().join("absent.exe")), None, &pc).is_err());
+        let net = TrainerOutil { dotnet: true, ..t.clone() };
+        let sans_net = FauxPc { dotnet: false, ..Default::default() };
+        assert!(verifier_sur_le_pc(&net, Some(&jeu64), None, &sans_net).unwrap_err().to_string().contains("Frogtend ne l'installe pas"));
+        let signe = TrainerOutil { signe: true, ..t.clone() };
+        let mauvaise = FauxPc { dotnet: true, signe: false, ..Default::default() };
+        assert!(verifier_sur_le_pc(&signe, Some(&jeu64), Some(&jeu64), &mauvaise).is_err());
+        assert!(verifier_sur_le_pc(&signe, Some(&jeu64), Some(&jeu64), &pc).is_ok());
+        // Les trainers réels (non signés) : la signature n'est pas exigée.
+        assert!(verifier_sur_le_pc(&t, Some(&jeu64), Some(&jeu64), &mauvaise).is_ok());
+    }
+
+    #[test]
+    fn le_programme_est_strictement_dans_le_dossier_de_l_outil() {
+        let d = tempfile::tempdir().unwrap();
+        let outil = d.path().join("trainer_1");
+        std::fs::create_dir_all(outil.join("sous")).unwrap();
+        std::fs::write(outil.join("T.exe"), b"x").unwrap();
+        std::fs::write(outil.join("sous").join("U.exe"), b"x").unwrap();
+        std::fs::write(d.path().join("dehors.exe"), b"x").unwrap();
+        assert_eq!(programme_dans(&outil, "T.exe").unwrap(), outil.join("T.exe"));
+        assert!(programme_dans(&outil, "sous/U.exe").is_ok());
+        for douteux in ["../dehors.exe", "absent.exe", "sous", "T.bat", "C:/Windows/notepad.exe", "/T.exe"] {
+            assert!(programme_dans(&outil, douteux).is_err(), "{douteux}");
+        }
+        assert!(programme_dans(Path::new("trainer_1"), "T.exe").is_err(), "un dossier relatif");
+    }
+
+    #[test]
+    fn les_retours_suivent_la_duree_seule() {
+        assert_eq!(evenement_retour(121, true), Some("lancement_ok"));
+        assert_eq!(evenement_retour(59, true), Some("lancement_plante"));
+        assert_eq!(evenement_retour(90, true), None, "rien entre les deux");
+        assert_eq!(evenement_retour(60, true), None);
+        assert_eq!(evenement_retour(120, true), None);
+        assert_eq!(evenement_retour(3000, false), None, "jamais sans trainer lancé");
+        assert_eq!(evenement_retour(5, false), None);
+        let l = a_lancer(9, true);
+        let r = retour_de_partie(&l, 600, "2026-12-04T10:00:00+00:00".into()).unwrap();
+        assert_eq!((r.jeu.as_str(), r.outil.as_deref(), r.version_exe.as_deref(), r.evenement.as_str()), ("cyberpunk2077", Some("trainer_1"), Some("2.5"), "lancement_ok"));
+        assert_eq!((r.mod_id, r.file_id, r.code), (None, None, None));
+        assert!(retour_de_partie(&l, 90, String::new()).is_none());
+    }
+
+    fn a_lancer(numero: u64, admin: bool) -> ALancer {
+        ALancer {
+            numero,
+            jeu: 12,
+            programme: PathBuf::from("C:/x/T.exe"),
+            dossier: PathBuf::from("C:/x"),
+            arguments: Vec::new(),
+            delai_s: 20,
+            admin,
+            cle: "trainer_1".into(),
+            domaine: "cyberpunk2077".into(),
+            version_exe: Some("2.5".into()),
+            touches: vec![ToucheTrainer { touche: "F1".into(), effet_fr: "Santé infinie".into() }],
+        }
+    }
+
+    #[test]
+    fn le_trainer_attend_la_fenetre_puis_le_delai_et_rend_le_premier_plan() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        let h = FausseHorloge::default();
+        // La fenêtre du jeu apparaît après 7 s.
+        let visible = || h.ecoule() >= Duration::from_secs(7);
+        let premier = AtomicUsize::new(0);
+        let pp = || {
+            premier.fetch_add(1, Ordering::SeqCst);
+        };
+        let oui = || true;
+        let pc = FauxPc::default();
+        let partie = VuePartie { en_cours: &oui, fenetre_visible: &visible, premier_plan: &pp };
+        // Une horloge partagée par les fermetures : on passe par un pointeur vers la même.
+        let issue = lancer_quand_pret(&a_lancer(101, true), &partie, &pc, &h);
+        assert_eq!(issue, Issue::Lance);
+        assert!(h.ecoule() >= Duration::from_secs(27) && h.ecoule() < Duration::from_secs(29), "fenêtre (7 s) PUIS délai (20 s) : {:?}", h.ecoule());
+        assert_eq!((pc.eleves.load(Ordering::SeqCst), pc.normaux.load(Ordering::SeqCst)), (1, 0), "admin : élevé seulement");
+        assert_eq!(premier.load(Ordering::SeqCst), 1, "premier plan rendu au jeu");
+        assert_eq!(touches_si_tourne(101).unwrap()[0].touche, "F1");
+        assert_eq!(touches_si_tourne(100), None, "une autre partie");
+        assert!(matches!(fermer(101, ATTENTE_FERMETURE), FinTrainer::Ferme(l) if l.cle == "trainer_1"));
+        assert_eq!(touches_si_tourne(101), None, "fermé : plus de page");
+        assert_eq!(fermer(101, ATTENTE_FERMETURE), FinTrainer::PasLance);
+    }
+
+    #[test]
+    fn le_plafond_de_180_s_vaut_pour_l_attente_entiere() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        let h = FausseHorloge::default();
+        let visible = || h.ecoule() >= Duration::from_secs(170);
+        let oui = || true;
+        let rien = || {};
+        let pc = FauxPc::default();
+        let partie = VuePartie { en_cours: &oui, fenetre_visible: &visible, premier_plan: &rien };
+        assert_eq!(lancer_quand_pret(&a_lancer(102, false), &partie, &pc, &h), Issue::Lance);
+        assert!(h.ecoule() <= ATTENTE_MAX + Duration::from_secs(1), "{:?}", h.ecoule());
+        assert_eq!((pc.normaux.load(Ordering::SeqCst), pc.eleves.load(Ordering::SeqCst)), (1, 0), "non admin : jamais élevé");
+        assert!(matches!(fermer(102, ATTENTE_FERMETURE), FinTrainer::Ferme(_)));
+        // Jamais de fenêtre : rien n'est lancé.
+        let h2 = FausseHorloge::default();
+        let jamais = || false;
+        let partie = VuePartie { en_cours: &oui, fenetre_visible: &jamais, premier_plan: &rien };
+        let pc2 = FauxPc::default();
+        assert_eq!(lancer_quand_pret(&a_lancer(103, false), &partie, &pc2, &h2), Issue::FenetreJamaisVue);
+        assert_eq!(pc2.normaux.load(Ordering::SeqCst) + pc2.eleves.load(Ordering::SeqCst), 0);
+        assert_eq!(fermer(103, ATTENTE_FERMETURE), FinTrainer::PasLance);
+    }
+
+    #[test]
+    fn une_partie_finie_pendant_l_attente_ne_lance_rien() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        let h = FausseHorloge::default();
+        let visible = || true;
+        // La partie finit pendant le délai.
+        let en_cours = || h.ecoule() < Duration::from_secs(5);
+        let rien = || {};
+        let pc = FauxPc::default();
+        let partie = VuePartie { en_cours: &en_cours, fenetre_visible: &visible, premier_plan: &rien };
+        assert_eq!(lancer_quand_pret(&a_lancer(104, true), &partie, &pc, &h), Issue::PartieFinie);
+        assert_eq!(pc.eleves.load(Ordering::SeqCst), 0);
+        assert_eq!(fermer(104, ATTENTE_FERMETURE), FinTrainer::PasLance, "jamais de retour sans trainer lancé");
+    }
+
+    #[test]
+    fn un_non_a_windows_laisse_le_jeu_continuer_sans_trainer() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        let h = FausseHorloge::default();
+        let oui = || true;
+        let premier = AtomicUsize::new(0);
+        let pp = || {
+            premier.fetch_add(1, Ordering::SeqCst);
+        };
+        let pc = FauxPc { refuse: true, ..Default::default() };
+        let partie = VuePartie { en_cours: &oui, fenetre_visible: &oui, premier_plan: &pp };
+        assert_eq!(lancer_quand_pret(&a_lancer(105, true), &partie, &pc, &h), Issue::Refuse);
+        assert_eq!(pc.eleves.load(Ordering::SeqCst), 1, "une seule invite");
+        assert_eq!(fermer(105, ATTENTE_FERMETURE), FinTrainer::PasLance);
+        assert_eq!(premier.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn un_trainer_qui_survit_est_dit_reste_ouvert() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        let h = FausseHorloge::default();
+        let oui = || true;
+        let rien = || {};
+        let pc = FauxPc { survit: true, ..Default::default() };
+        let partie = VuePartie { en_cours: &oui, fenetre_visible: &oui, premier_plan: &rien };
+        assert_eq!(lancer_quand_pret(&a_lancer(106, true), &partie, &pc, &h), Issue::Lance);
+        assert!(matches!(fermer(106, ATTENTE_FERMETURE), FinTrainer::ResteOuvert(_)));
+        assert_eq!(pc.eleves.load(Ordering::SeqCst), 1, "jamais de seconde invite pour le fermer");
+        // Fermé par la personne avant la fin : « fermé », retour noté.
+        let pc2 = FauxPc::default();
+        assert_eq!(lancer_quand_pret(&a_lancer(107, false), &partie, &pc2, &h), Issue::Lance);
+        pc2.vivant.store(false, Ordering::SeqCst);
+        assert_eq!(touches_si_tourne(107), None, "plus de page « 🎯 Trainer » une fois fermé");
+        assert!(matches!(fermer(107, ATTENTE_FERMETURE), FinTrainer::Ferme(_)));
+    }
+
+    #[test]
+    fn le_reglage_par_jeu_se_garde_dans_le_profil() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!avec_le_jeu(d.path(), 12));
+        regler_avec_le_jeu(d.path(), 12, true).unwrap();
+        assert!(avec_le_jeu(d.path(), 12) && !avec_le_jeu(d.path(), 13));
+        regler_avec_le_jeu(d.path(), 12, false).unwrap();
+        assert!(!avec_le_jeu(d.path(), 12));
+        std::fs::write(d.path().join("trainers").join("reglages.json"), b"abime").unwrap();
+        assert!(!avec_le_jeu(d.path(), 12), "illisible : non");
+    }
+
+    #[test]
+    fn un_lancement_prepare_se_prend_une_fois_par_profil() {
+        let a = Path::new("C:/profils/a-test-trainers");
+        let b = Path::new("C:/profils/b-test-trainers");
+        let p = Prepare { plan: PlanLu { cle: "trainer_1".into(), ..Default::default() }, programme: PathBuf::new(), dossier: PathBuf::new(), domaine: "x".into(), version_exe: None };
+        retenir(a, 1, p.clone());
+        assert!(prendre(b, 1).is_none(), "jamais celui d'un autre profil");
+        assert_eq!(prendre(a, 1), Some(p.clone()));
+        assert!(prendre(a, 1).is_none(), "une seule fois");
+        retenir(a, 1, p);
+        oublier(a);
+        assert!(prendre(a, 1).is_none());
+    }
+
+    /// « runas » (l'élévation par Windows) et ShellExecute n'apparaissent QUE dans le module dédié (et dans l'installeur
+    /// hors ligne de GOG, lot C4c-2) — hors commentaires et tests.
+    #[test]
+    fn runas_n_apparait_que_dans_le_module_dedie() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut fichiers = Vec::new();
+        let mut a_lire = vec![src.clone()];
+        while let Some(d) = a_lire.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    a_lire.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    fichiers.push(p);
+                }
+            }
+        }
+        assert!(fichiers.len() > 50);
+        let permis = ["trainers_windows.rs", "gog_installeur.rs"];
+        for f in fichiers {
+            let nom = f.file_name().unwrap().to_string_lossy().to_string();
+            let source = std::fs::read_to_string(&f).unwrap();
+            let code: String = source.split("#[cfg(test)]").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+            for interdit in ["\"runas\"", "ShellExecuteExW"] {
+                if code.contains(interdit) {
+                    assert!(permis.contains(&nom.as_str()), "« {interdit} » dans {nom}");
+                }
+            }
+        }
+        // Le module dédié lance bien par « runas », handle gardé, sans boîte d'erreur de Windows.
+        let dedie = include_str!("trainers_windows.rs");
+        assert!(dedie.contains("SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI") && dedie.contains("TerminateProcess"));
+        // Le reste du lot ne lance jamais par un shell ni ne ferme par un nom.
+        for (nom, source) in [("trainers.rs", include_str!("trainers.rs")), ("commandes/trainers_pc.rs", include_str!("commandes/trainers_pc.rs"))] {
+            let code: String = source.split("#[cfg(test)]").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+            for interdit in ["\"runas\"", "ShellExecute", "powershell", "\"cmd\"", "taskkill", "/C "] {
+                assert!(!code.contains(interdit), "« {interdit} » dans {nom}");
+            }
+        }
+    }
+}

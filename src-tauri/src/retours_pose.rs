@@ -7,9 +7,9 @@
 //! plus tard s'ils n'ont pas pu partir (hors ligne). Idempotents par (jeu, mod_id, file_id, outil, evenement, le) : un
 //! retour déjà dans la file n'y entre pas deux fois. Un 429 `trop_de_retours` fait attendre (`Retry-After`).
 //!
-//! Événements de CE lot : pose_ok, pose_echec, retrait_ok, retrait_echec, outil_pose_ok, outil_pose_echec.
-//! `lancement_ok` / `lancement_plante` ne sont PAS envoyés dans ce lot (ils demandent le suivi du premier lancement
-//! après un changement des mods posés : lot suivant).
+//! Événements : pose_ok, pose_echec, retrait_ok, retrait_echec, outil_pose_ok, outil_pose_echec ; M5a (contrat 1.63
+//! lot 4a, § J bis) : `lancement_ok` / `lancement_plante`, seulement pour un TRAINER (`outil` = `trainer_<n>`, avec
+//! `version_exe`) — ce qui le rend « confirmé » chez Firehouse.
 
 use crate::erreurs::{Erreur, Resultat};
 use crate::nexus_relais::{EnvoiRetours, Relais, Retour, LOT_RETOURS};
@@ -17,8 +17,11 @@ use std::path::{Path, PathBuf};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-/// Les événements envoyés par ce lot (liste fermée du contrat, sans ceux du lancement).
-pub const EVENEMENTS: [&str; 6] = ["pose_ok", "pose_echec", "retrait_ok", "retrait_echec", "outil_pose_ok", "outil_pose_echec"];
+/// Les événements envoyés (liste fermée du contrat) ; ceux du lancement : un trainer seulement.
+pub const EVENEMENTS: [&str; 8] = ["pose_ok", "pose_echec", "retrait_ok", "retrait_echec", "outil_pose_ok", "outil_pose_echec", "lancement_ok", "lancement_plante"];
+
+/// M5a : les événements d'une partie avec le trainer.
+pub const EVENEMENTS_LANCEMENT: [&str; 2] = ["lancement_ok", "lancement_plante"];
 
 /// Les codes (liste fermée du contrat 1.63 et de son amendement).
 pub const CODES: [&str; 20] = [
@@ -71,8 +74,12 @@ pub fn valable(r: &Retour) -> bool {
         Some(o) => crate::mods_outils::cle_outil_sure(o) && r.mod_id.is_none() && r.file_id.is_none(),
         None => r.mod_id.is_some() && r.file_id.is_some(),
     };
+    // M5a : `lancement_ok` / `lancement_plante` : un trainer seulement, avec la version de son programme du jeu.
+    let lancement = EVENEMENTS_LANCEMENT.contains(&r.evenement.as_str());
+    let lancement_ok = !lancement || (r.outil.as_deref().is_some_and(crate::mods_outils::cle_trainer_sure) && r.code.is_none());
     crate::nexus_relais::domaine_valable(&r.jeu)
         && EVENEMENTS.contains(&r.evenement.as_str())
+        && lancement_ok
         && r.code.as_deref().is_none_or(|c| CODES.contains(&c))
         && qui
         && court(&r.revision_plan)
@@ -256,8 +263,14 @@ mod tests {
         assert!(!valable(&Retour { outil: Some("../x".into()), ..o.clone() }));
         assert!(!valable(&Retour { code: Some("texte libre".into()), ..o.clone() }));
         assert!(valable(&Retour { code: Some("chargeur_en_conflit".into()), evenement: "outil_pose_echec".into(), ..o }));
-        // `lancement_ok` : pas dans ce lot.
+        // M5a : `lancement_ok` / `lancement_plante` : seulement pour un trainer (jamais pour un mod, ni un autre outil).
         assert!(!valable(&retour("lancement_ok", "2026-12-04T07:00:00+01:00")));
+        let t = Retour { outil: Some("trainer_1".into()), mod_id: None, file_id: None, version_exe: Some("2.5".into()), evenement: "lancement_ok".into(), ..retour("pose_ok", "2026-12-04T07:00:00+01:00") };
+        assert!(valable(&t));
+        assert!(valable(&Retour { evenement: "lancement_plante".into(), ..t.clone() }));
+        assert!(!valable(&Retour { outil: Some("reframework".into()), ..t.clone() }));
+        assert!(!valable(&Retour { code: Some("inconnu".into()), ..t.clone() }));
+        assert!(!valable(&Retour { evenement: "lancement_douteux".into(), ..t }));
         assert!(!valable(&retour("pose_ok", "hier")));
     }
 

@@ -31,13 +31,16 @@ fn illisible() -> Erreur {
     Erreur::Refus("Le plan de pose de ce mod est illisible : rien n'est installé.".into())
 }
 
-/// Une clé d'outil de forme sûre (contrat 1.63 : `reframework`, `fluffy`, `reshade`, `openkh`, `trainer:<id>`). La vraie
-/// vérification : la clé est dans le registre servi par Firehouse.
+/// Une clé d'outil de forme sûre (contrat 1.63 : `reframework`, `fluffy`, `reshade`, `openkh`, M5a : `trainer_<n>`). La
+/// vraie vérification : la clé est dans le registre servi par Firehouse. `trainer:<id>` (jamais servi, remplacé par
+/// `trainer_<n>` au § J) n'est plus accepté.
 pub fn cle_outil_sure(c: &str) -> bool {
-    if let Some(n) = c.strip_prefix("trainer:") {
-        return (1..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit());
-    }
     (1..=40).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// M5a (contrat 1.63 lot 4a, § J) : la clé d'un trainer, `^trainer_[0-9]+$` (`n` : le numéro Firehouse, 1 à 12 chiffres).
+pub fn cle_trainer_sure(c: &str) -> bool {
+    c.strip_prefix("trainer_").is_some_and(|n| (1..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// La clé du manifeste d'un outil posé (16 hexadécimaux, stable ; jamais celle d'un mod de Nexus).
@@ -479,12 +482,31 @@ pub enum Bits {
 /// 0x3C), « PE\0\0 », la machine (0x8664) et le magic de l'en-tête optionnel (0x20B). Lecture plafonnée : 64 octets
 /// puis 26 ; `e_lfanew` au-delà de 1 Mo ou du fichier : illisible. Jamais un lien ni un fichier « en ligne seulement ».
 pub fn bits_du_programme(f: &std::path::Path) -> Bits {
-    use std::io::{Read, Seek, SeekFrom};
-    let Ok(m) = std::fs::symlink_metadata(f) else { return Bits::Illisible };
-    if !m.is_file() || crate::nuage_steam::en_ligne_seulement(&m) {
-        return Bits::Illisible;
+    match entete_pe(f) {
+        Some((0x8664, 0x20B)) => Bits::Soixante4,
+        Some(_) => Bits::Autre,
+        None => Bits::Illisible,
     }
-    let lire = || -> Option<Bits> {
+}
+
+/// M5a (contrat 1.63 lot 4a) : 64 (PE32+ x64 : machine 0x8664, magic 0x20B) ou 32 (PE32 x86 : machine 0x014C, magic
+/// 0x10B) d'après l'en-tête PE, lu sans jamais exécuter le programme ; `None` : illisible ou une autre machine (ARM…).
+pub fn bits_exacts(f: &std::path::Path) -> Option<u8> {
+    match entete_pe(f)? {
+        (0x8664, 0x20B) => Some(64),
+        (0x014C, 0x10B) => Some(32),
+        _ => None,
+    }
+}
+
+/// La machine et le magic de l'en-tête optionnel d'un programme (lecture plafonnée, voir [`bits_du_programme`]).
+fn entete_pe(f: &std::path::Path) -> Option<(u16, u16)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let m = std::fs::symlink_metadata(f).ok()?;
+    if !m.is_file() || crate::nuage_steam::en_ligne_seulement(&m) {
+        return None;
+    }
+    let lire = || -> Option<(u16, u16)> {
         let mut h = std::fs::File::open(f).ok()?;
         let mut dos = [0u8; 64];
         h.read_exact(&mut dos).ok()?;
@@ -503,9 +525,9 @@ pub fn bits_du_programme(f: &std::path::Path) -> Bits {
         }
         let machine = u16::from_le_bytes([pe[4], pe[5]]);
         let magic = u16::from_le_bytes([pe[24], pe[25]]);
-        Some(if machine == 0x8664 && magic == 0x20B { Bits::Soixante4 } else { Bits::Autre })
+        Some((machine, magic))
     };
-    lire().unwrap_or(Bits::Illisible)
+    lire()
 }
 
 /// Un nom de DLL « proxy » sûr : un nom de fichier seul (jamais un chemin), finissant par `.dll`.
@@ -687,8 +709,13 @@ mod tests {
 
     #[test]
     fn les_cles_d_outil_et_les_dll() {
-        assert!(cle_outil_sure("reframework") && cle_outil_sure("fluffy") && cle_outil_sure("trainer:242"));
-        assert!(!cle_outil_sure("trainer:") && !cle_outil_sure("trainer:x") && !cle_outil_sure("../x") && !cle_outil_sure("ReFramework") && !cle_outil_sure(""));
+        assert!(cle_outil_sure("reframework") && cle_outil_sure("fluffy") && cle_outil_sure("trainer_242"));
+        // M5a : `trainer:<id>` (jamais servi) n'est plus une clé ; `trainer_<n>` seulement, avec des chiffres.
+        assert!(!cle_outil_sure("trainer:242") && !cle_outil_sure("trainer:") && !cle_outil_sure("../x") && !cle_outil_sure("ReFramework") && !cle_outil_sure(""));
+        assert!(cle_trainer_sure("trainer_1") && cle_trainer_sure("trainer_2"));
+        for douteux in ["trainer_", "trainer_x", "trainer_1a", "trainer:1", "Trainer_1", "trainer_1234567890123", "fluffy"] {
+            assert!(!cle_trainer_sure(douteux), "{douteux}");
+        }
         assert_eq!(cle_manifeste_outil("reframework").len(), 16);
         assert_ne!(cle_manifeste_outil("reframework"), crate::mods::cle_nexus("residentevil42023", 12, 0));
         assert!(nom_dll_sur("dinput8.dll") && nom_dll_sur("DBGHELP.dll"));
@@ -896,6 +923,17 @@ mod tests {
         ] {
             std::fs::write(&f, &octets).unwrap();
             assert_eq!(bits_du_programme(&f), attendu, "{:?}", &octets[..8.min(octets.len())]);
+        }
+        // M5a : 64 ou 32 bits exactement (x64 ou x86) ; une autre machine ou un en-tête mêlé : inconnu.
+        for (octets, attendu) in [
+            (pe(0x8664, 0x20b, 0x80), Some(64)),
+            (pe(0x014c, 0x10b, 0x80), Some(32)),
+            (pe(0x014c, 0x20b, 0x80), None),
+            (pe(0xaa64, 0x20b, 0x80), None),
+            (pe(0x8664, 0x20b, 0x1f0), None),
+        ] {
+            std::fs::write(&f, &octets).unwrap();
+            assert_eq!(bits_exacts(&f), attendu);
         }
         // Un « PE » abîmé, un dossier, un fichier absent : illisible.
         let mut abime = pe(0x8664, 0x20b, 0x80);

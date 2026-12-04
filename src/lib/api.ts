@@ -367,6 +367,50 @@ export interface OutilModPc {
   version_posee: string | null;
 }
 
+/** M5a (contrat 1.63 lot 4a) : une touche d'un trainer et son effet, en français. */
+export interface ToucheTrainer {
+  touche: string;
+  effet_fr: string;
+}
+
+/** M5a : le trainer FLiNG d'un jeu PC, tel que l'écran le montre (`sans_jeu_nexus`, `aucun`, `refuse` avec `message`, ou
+ * `pret`). */
+export interface TrainerVu {
+  etat: 'sans_jeu_nexus' | 'aucun' | 'refuse' | 'pret';
+  message: string | null;
+  domaine: string | null;
+  /** Le trainer retenu par Firehouse, comme un outil (taille, avertissements, état sur ce PC). */
+  outil: OutilModPc | null;
+  verdict: string | null;
+  /** Le verdict en mots simples (« Sa plage de versions couvre ta version du jeu »). */
+  verdict_mots: string | null;
+  plage: string | null;
+  options: number | null;
+  admin: boolean;
+  /** L'exception « hors ligne seulement » posée par un admin. */
+  hors_ligne: boolean;
+  anti_triche: string[];
+  touches: ToucheTrainer[];
+  avertissements: AvertissementModPc[];
+  gestes: string[];
+  page: string | null;
+  /** Ce que le PC refuse (bits du jeu, .NET Framework absent) : rien ne s'installe ni ne se lance. */
+  probleme_pc: string | null;
+  avec_le_jeu: boolean;
+  refuse_au_canape: boolean;
+}
+
+/** M5a : ce qu'il faut dire AVANT un lancement avec le trainer (les questions maison). */
+export interface PreparationTrainer {
+  cle: string;
+  nom: string;
+  admin: boolean;
+  hors_ligne: boolean;
+  anti_triche: string[];
+  touches: ToucheTrainer[];
+  avertissements: AvertissementModPc[];
+}
+
 /** M2c : le jeu de Nexus Mods d'un jeu du PC (`a_choisir` : la personne choisit parmi `candidats`). */
 export interface JeuNexusPc {
   etat: 'pret' | 'a_choisir' | 'inconnu';
@@ -1464,6 +1508,9 @@ export interface EtatMenuJeu {
   /** Les images par seconde : affichées (`null` : inconnu) ; la bascule se voit-elle tout de suite (sinon : à la
    * prochaine partie). `null` : pas d'entrée. */
   fps: { affiche: boolean | null; en_direct: boolean } | null;
+  /** M5a : les touches du trainer, seulement quand un trainer tourne pour cette partie (la page « 🎯 Trainer ») ; `[]` :
+   * il tourne sans touches servies ; `null` (ou absent) : pas de trainer. */
+  trainer?: ToucheTrainer[] | null;
 }
 
 /** Un réglage de manette de référence (livré avec Frogtend, ou repris sur ce PC). */
@@ -1816,6 +1863,8 @@ export const api = {
     carte?: number,
     image?: string,
     fps?: boolean,
+    trainer = false,
+    trainerAdmin = false,
   ) =>
     appeler<void>('jeu_jouer', {
       id,
@@ -1829,6 +1878,9 @@ export const api = {
       carte: carte ?? null,
       image: image ?? null,
       fps: fps ?? null,
+      // M5a : « avec le trainer » (lancement préparé par `trainerPreparer`) ; `trainerAdmin` : le oui à la question.
+      trainer,
+      trainerAdmin,
     }),
   /** « ▶ Ouvrir l'émulateur seul » (✅ Seb 17/11) : l'émulateur `cle` du système, ouvert sans jeu avec le profil de la
    * personne ; rend son nom. Sa fermeture arrive par l'événement « emulateur-seul ». */
@@ -2008,6 +2060,20 @@ export const api = {
   modsOutilsPcRefus: (chemin: string) => appeler<string | null>('mods_outils_pc_refus', { chemin }),
   /** M3b : retire un outil installé pour tout le PC (refusé tant qu'un mod lui est confié, ou s'il est ouvert). */
   modsOutilPcRetirer: (cle: string) => appeler<RetraitModPc>('mods_outil_pc_retirer', { cle }),
+  /** M5a : le trainer FLiNG d'un jeu PC (Firehouse relu). */
+  trainerEtat: (id: number) => appeler<TrainerVu>('trainer_etat', { id }),
+  /** M5a : « lancer le trainer avec le jeu » pour ce jeu et ce profil (lu sur le PC, sans Firehouse). */
+  trainerAvecLeJeu: (id: number) => appeler<boolean>('trainer_avec_le_jeu', { id }),
+  /** M5a : un trainer de ce jeu est-il installé sur ce PC ? (lu sur le PC : le bouton 🎯 de la fiche) */
+  trainerInstalle: (id: number) => appeler<boolean>('trainer_installe', { id }),
+  trainerReglage: (id: number, oui: boolean) => appeler<void>('trainer_reglage', { id, oui }),
+  /** M5a : installe le trainer retenu à la révision acceptée (progression `mod-progres`). */
+  trainerInstaller: (id: number, cle: string, revision: string, suivi: number, profil: string | null = null) =>
+    appeler<void>('trainer_installer', { id, cle, revision, suivi, profil }),
+  /** M5a : l'abri des parties d'avant ; `false` : aucune sauvegarde trouvée (la personne répond). */
+  trainerAbriAvant: (id: number) => appeler<boolean>('trainer_abri_avant', { id }),
+  /** M5a : prépare un lancement avec le trainer (plan relu, vérifié sur le PC) ; rend ce qu'il faut dire avant. */
+  trainerPreparer: (id: number) => appeler<PreparationTrainer>('trainer_preparer', { id }),
   /** M3b : écarte à l'abri (jamais effacées) les entrées illisibles du registre des mods confiés ; rend leur nombre. */
   modsOutilsPcEcarterRegistre: () => appeler<number>('mods_outils_pc_ecarter_registre'),
   /** Lot M1 : les mods posés par Vortex dans un jeu du PC (`null` : pas installé ici). */

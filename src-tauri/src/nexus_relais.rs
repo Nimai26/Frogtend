@@ -1479,10 +1479,68 @@ pub enum ActionPlan {
     /// M3b (contrat 1.63 lot 2, exemple réel D4c) : l'archive du mod copiée INTACTE dans un sous-dossier d'une racine du
     /// savoir de base `outil` (ex. `fluffy_mods`, `Mods/`). `vers` finit toujours par « / », jamais vide.
     DeposerArchive { vers_racine: String, vers: String },
+    /// M5a (contrat 1.63 lot 4a, exemples réels `trainer_1`/`trainer_2`) : un programme d'un outil lancé À CÔTÉ du jeu
+    /// (un trainer). Jamais exécuté par la pose d'un mod : seulement par le lancement « avec le trainer ».
+    OutilACote(OutilACote),
+}
+
+/// M5a : l'action `outil_a_cote` (forme RÉELLE du § J) : `programme {base: "outil", outil: <cle>, chemin}`,
+/// `dossier_travail: "outil"`, `quand: "apres_jeu"`, `fermer_avec_le_jeu: true` — toute autre valeur : refus prudent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct OutilACote {
+    pub cle: String,
+    /// Le programme, relatif au dossier de l'outil.
+    pub chemin: String,
+    /// Les arguments du plan, et seulement eux (exemples réels : aucun).
+    pub arguments: Vec<String>,
+    /// Les secondes à attendre APRÈS la fenêtre visible du jeu (plafonnées à `DELAI_TRAINER_MAX_S`).
+    pub delai_s: u64,
+    pub admin: bool,
+    /// Les versions du programme du jeu confirmées ou couvertes (pour le dire).
+    pub version_exe: Vec<String>,
+    pub touches: Vec<ToucheTrainer>,
+}
+
+/// M5a : le délai d'un trainer après la fenêtre du jeu, au plus (réponse de Frogtend au § J : plafond total 180 s).
+pub const DELAI_TRAINER_MAX_S: u64 = 180;
+
+impl OutilACote {
+    /// Lit et revérifie une action `outil_a_cote` ; une forme non montrée par les exemples réels est refusée.
+    pub fn depuis(a: &Value) -> Resultat<Self> {
+        let illisible = || Erreur::Refus("Le plan de ce trainer est illisible : rien n'est lancé.".into());
+        let cle = a["cle"].as_str().filter(|c| crate::mods_outils::cle_outil_sure(c)).ok_or_else(illisible)?;
+        let p = &a["programme"];
+        if p["base"].as_str() != Some("outil") || p["outil"].as_str() != Some(cle) {
+            return Err(illisible());
+        }
+        let chemin = p["chemin"].as_str().filter(|c| programme_relatif_sur(c)).ok_or_else(illisible)?;
+        if a["dossier_travail"].as_str() != Some("outil") || a["quand"].as_str() != Some("apres_jeu") || a["fermer_avec_le_jeu"].as_bool() != Some(true) {
+            return Err(crate::mods_outils::pas_encore_gere("un programme lancé autrement qu'à côté du jeu"));
+        }
+        let arguments: Vec<String> = match a.get("arguments") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(l)) if l.len() <= 16 => {
+                l.iter().map(|x| x.as_str().filter(|s| !s.is_empty() && s.len() <= 200 && !s.contains(['\r', '\n', '\0', '"'])).map(String::from).ok_or_else(illisible)).collect::<Resultat<_>>()?
+            }
+            _ => return Err(illisible()),
+        };
+        let delai_s = a["delai_s"].as_u64().ok_or_else(illisible)?.min(DELAI_TRAINER_MAX_S);
+        let admin = a["admin"].as_bool().ok_or_else(illisible)?;
+        let version_exe = a["version_exe"].as_array().map(|l| l.iter().filter_map(Value::as_str).filter(|v| v.len() <= 40 && !v.chars().any(char::is_control)).map(String::from).collect()).unwrap_or_default();
+        let touches: Vec<ToucheTrainer> = match a.get("touches") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(t) => serde_json::from_value(t.clone()).map_err(|_| illisible())?,
+        };
+        if touches.len() > TOUCHES_MAX || !touches.iter().all(ToucheTrainer::valable) {
+            return Err(illisible());
+        }
+        Ok(OutilACote { cle: cle.into(), chemin: chemin.into(), arguments, delai_s, admin, version_exe, touches })
+    }
 }
 
 /// Les actions d'un plan, analysées UNE À UNE : seules `installer_prerequis`, `poser_mod`, `activer`, (M3a, contrat
-/// 1.63 lot 1) `installer_outil` et `ini_cle`, et (M3b, lot 2) `deposer_archive` sont acceptées ; toute autre
+/// 1.63 lot 1) `installer_outil` et `ini_cle`, (M3b, lot 2) `deposer_archive` et (M5a, lot 4a) `outil_a_cote` (un
+/// trainer : refusé dans la pose d'un mod, exécuté seulement par le lancement avec le trainer) sont acceptées ; toute autre
 /// (`argument_lancement` : aucun savoir réel n'en porte ; `executer_outil`… : lots suivants ; inconnue) fait refuser le
 /// mod (pas de forme supposée).
 pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
@@ -1523,6 +1581,8 @@ pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
                 }
                 r.push(ActionPlan::DeposerArchive { vers_racine: vers_racine.to_string(), vers: vers.to_string() });
             }
+            // M5a : `outil_a_cote` (forme réelle du § J) ; lu ici, exécuté seulement par le lancement avec le trainer.
+            Some("outil_a_cote") => r.push(ActionPlan::OutilACote(OutilACote::depuis(a)?)),
             Some(autre) => {
                 // Le nom de l'action seulement s'il est court et sûr (jamais un texte arbitraire).
                 let nom = if autre.len() <= 40 && autre.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { format!(" (« {autre} »)") } else { String::new() };
@@ -2081,7 +2141,8 @@ pub struct AvertissementFh {
 }
 
 /// Les sortes d'avertissement connues (contrat 1.63, choix validés par Frogtend le 04/12).
-pub const SORTES_AVERTISSEMENT: [&str; 8] = ["antivirus", "administrateur", "verification_steam", "place", "registre", "dll_deposee", "exe_patche", "anti_triche"];
+/// M5a (§ J bis) : `version` (« pas encore essayé avec ta version » / « fait pour une version plus ancienne »).
+pub const SORTES_AVERTISSEMENT: [&str; 9] = ["antivirus", "administrateur", "verification_steam", "place", "registre", "dll_deposee", "exe_patche", "anti_triche", "version"];
 
 /// Un outil du registre (`GET /nexus/outils`, exemple réel D1). `installation` et `commandes` restent brutes (actions
 /// analysées par [`analyser_actions`] ; commandes : lot suivant).
@@ -2121,6 +2182,92 @@ pub struct OutilNexus {
     /// `reshade_shaders`) ; absent ou `null` = aucun.
     #[serde(default, deserialize_with = "nul_par_defaut")]
     pub requiert: Vec<String>,
+    /// M5a (contrat 1.63 lot 4a, § J) : la description d'un TRAINER (clé `trainer_<n>`) ; absent ou `null` : pas un
+    /// trainer.
+    #[serde(default, deserialize_with = "nul_par_defaut", skip_serializing_if = "Option::is_none")]
+    pub trainer: Option<TrainerOutil>,
+}
+
+/// M5a : la plage de versions du jeu qu'un trainer couvre (`{texte: "v2.0-v2.5", min, max, ouverte}`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlageTrainer {
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub texte: String,
+    #[serde(default)]
+    pub min: Option<String>,
+    #[serde(default)]
+    pub max: Option<String>,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub ouverte: bool,
+}
+
+/// M5a : une touche d'un trainer et son effet, en français (`[{touche: "F1", effet_fr: "Santé infinie"}]`). Les deux
+/// exemples réels du 04/12 ont une liste VIDE : la forme est celle du § J.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ToucheTrainer {
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub touche: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub effet_fr: String,
+}
+
+impl ToucheTrainer {
+    /// Une touche qu'on peut afficher : courte, sur une ligne, un effet dit.
+    pub fn valable(&self) -> bool {
+        let ligne = |t: &str, max: usize| !t.trim().is_empty() && t.chars().count() <= max && !t.chars().any(char::is_control);
+        ligne(&self.touche, 32) && ligne(&self.effet_fr, 200)
+    }
+}
+
+/// Au plus ce nombre de touches pour un trainer (FLiNG en sert une cinquantaine au plus).
+pub const TOUCHES_MAX: usize = 120;
+
+/// M5a (contrat 1.63 lot 4a, § J, exemples réels `trainer_1` et `trainer_2`) : l'objet `trainer` d'un outil du registre.
+/// `admin`, `dotnet` et `bits` sont LUS par Firehouse dans le manifeste du programme ; Frogtend les revérifie sur le PC.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrainerOutil {
+    /// Le domaine Nexus du jeu du trainer.
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub jeu: String,
+    /// Le programme du trainer, relatif au dossier de l'outil.
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub exe: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub admin: bool,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub dotnet: bool,
+    /// 32 ou 64 (une autre valeur : trainer pas valable).
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub bits: u64,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub signe: bool,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub plage: PlageTrainer,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub touches: Vec<ToucheTrainer>,
+    /// Le nombre d'options du trainer (exemples réels : 46, 35), pour le dire.
+    #[serde(default)]
+    pub options: Option<u64>,
+}
+
+/// M5a : un chemin de programme relatif sûr (`chemin_sur`, aucun `..`, un `.exe`, court).
+pub fn programme_relatif_sur(p: &str) -> bool {
+    (5..=260).contains(&p.len())
+        && p.to_ascii_lowercase().ends_with(".exe")
+        && !p.contains(['\\', ':'])
+        && crate::decompression::chemin_sur(p).as_deref() == Some(p)
+        && !p.split('/').any(|s| s == ".." || s == "." || crate::mods::nom_reserve(s))
+}
+
+impl TrainerOutil {
+    /// Un trainer qu'on peut croire : jeu valable, programme relatif sûr, 32 ou 64 bits, touches lisibles.
+    pub fn valable(&self) -> bool {
+        domaine_valable(&self.jeu)
+            && programme_relatif_sur(&self.exe)
+            && (self.bits == 32 || self.bits == 64)
+            && self.touches.len() <= TOUCHES_MAX
+            && self.touches.iter().all(ToucheTrainer::valable)
+    }
 }
 
 impl OutilNexus {
@@ -2138,12 +2285,19 @@ impl OutilNexus {
             && self.fichier.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             && self.fichier.taille_octets > 0
             && self.requiert.iter().all(|r| cle_requise_sure(r) && *r != self.cle)
+            // M5a : un trainer (`trainer_<n>`) n'est sain qu'avec son objet `trainer` valable et sa portée `pc`.
+            && (!self.cle.starts_with("trainer_") || (crate::mods_outils::cle_trainer_sure(&self.cle) && self.portee == "pc" && self.trainer.as_ref().is_some_and(TrainerOutil::valable)))
+    }
+
+    /// M5a : ce trainer sain (clé `trainer_<n>`, objet valable), ou `None`.
+    pub fn trainer_sain(&self) -> Option<&TrainerOutil> {
+        (self.sain() && crate::mods_outils::cle_trainer_sure(&self.cle)).then_some(self.trainer.as_ref()).flatten()
     }
 }
 
 /// M3c : une clé de `requiert` : `[a-z0-9_]` seulement (jamais « : », ni un trainer), courte.
 pub fn cle_requise_sure(c: &str) -> bool {
-    (1..=40).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    (1..=40).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') && !c.starts_with("trainer_")
 }
 
 /// `GET /nexus/outils` → `{ok, outils}`. Lu ENTRÉE PAR ENTRÉE (0.246.1) : une entrée illisible est écartée (comptée
@@ -2476,6 +2630,142 @@ impl<'a> Relais<'a> {
             400 => Ok(EnvoiRetours::Rejete),
             st => Err(crate::firehouse::erreur_du_statut(st, &b.octets)),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// M5a (04/12) : le contrat 1.63, LOT 4a — les TRAINERS (Firehouse 4.50.0, § J et § J bis). Formes des exemples RÉELS
+// (EXEMPLES « 🎯 1.63 lot 4a » : `trainer_1` Cyberpunk 2077, `trainer_2` Elden Ring).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// M5a : les verdicts d'un trainer pour la version du jeu (liste fermée du § J).
+pub const VERDICTS_TRAINER: [&str; 4] = ["confirme", "plage_couvre", "non_confirme", "trop_ancien"];
+
+/// M5a : un trainer de la liste `GET /nexus/{jeu}/trainers`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrainerListe {
+    pub cle: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub nom: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub version: String,
+    /// Un verdict hors de la liste fermée devient `non_confirme` (prudent) à la lecture.
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub verdict: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub admin: bool,
+    #[serde(default)]
+    pub bits: Option<u64>,
+}
+
+/// M5a : `GET /nexus/{jeu}/trainers?version_affichee=&version_exe=` → `{ok, jeu, version_jeu_reconnue, choix, trainers}`.
+/// `choix` : le trainer retenu par la règle de Seb (confirmé, sinon plage qui couvre, sinon le plus récent).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReponseTrainers {
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub jeu: String,
+    #[serde(default)]
+    pub version_jeu_reconnue: Option<String>,
+    #[serde(default)]
+    pub choix: Option<String>,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub trainers: Vec<Value>,
+}
+
+impl ReponseTrainers {
+    /// Les trainers lus un à un : une entrée illisible ou d'une clé douteuse est écartée ; un verdict inconnu vaut
+    /// `non_confirme`. Textes plafonnés.
+    pub fn lus(&self) -> Vec<TrainerListe> {
+        self.trainers
+            .iter()
+            .filter_map(|v| serde_json::from_value::<TrainerListe>(v.clone()).ok())
+            .filter(|t| crate::mods_outils::cle_trainer_sure(&t.cle))
+            .map(|mut t| {
+                if !VERDICTS_TRAINER.contains(&t.verdict.as_str()) {
+                    t.verdict = "non_confirme".into();
+                }
+                t.nom = t.nom.trim().chars().take(200).collect();
+                t.version = t.version.trim().chars().take(100).collect();
+                t
+            })
+            .collect()
+    }
+
+    /// Le trainer retenu par Firehouse, seulement s'il fait partie de la liste lue.
+    pub fn choix_lu(&self) -> Option<String> {
+        let c = self.choix.as_deref()?;
+        self.lus().iter().any(|t| t.cle == c).then(|| c.to_string())
+    }
+}
+
+/// M5a : `GET /nexus/{jeu}/trainer/{cle}/plan` (forme réelle : `pret` ou `refuse`, avec `verdict`, `anti_triche`,
+/// `motif`). `actions`, `avertissements` et `a_la_main` restent bruts (lus par [`analyser_actions`],
+/// [`avertissements_lus`], [`gestes_a_la_main`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanTrainer {
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub jeu: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub cle: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub etat: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub actions: Vec<Value>,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub avertissements: Vec<Value>,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub a_la_main: Vec<Value>,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub verdict: String,
+    /// Les anti-triche connus du jeu (PCGamingWiki). Un plan `pret` qui en porte : l'exception « hors ligne seulement »
+    /// posée par un admin (exemple réel Elden Ring) ; un plan `refuse` : aucune exception.
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub anti_triche: Vec<String>,
+    #[serde(default)]
+    pub motif: Option<String>,
+}
+
+impl PlanTrainer {
+    /// Les noms d'anti-triche, courts et sur une ligne (un autre : écarté).
+    pub fn anti_triche_lus(&self) -> Vec<String> {
+        self.anti_triche.iter().map(|a| a.trim()).filter(|a| !a.is_empty() && a.chars().count() <= 60 && !a.chars().any(char::is_control)).map(String::from).collect()
+    }
+}
+
+impl<'a> Relais<'a> {
+    /// M5a : `GET /nexus/{jeu}/trainers?version_affichee=&version_exe=` (0 appel à Nexus). Un 404 (jeu inconnu ou
+    /// caché à ce profil) : aucune liste. Une réponse pour un autre jeu : refusée.
+    pub async fn trainers(&self, domaine: &str, version: &VersionJeu) -> Resultat<ReponseTrainers> {
+        verifier_domaine(domaine)?;
+        let p = version.parametres();
+        let route = format!("/{domaine}/trainers{}", if p.is_empty() { String::new() } else { format!("?{}", p.join("&")) });
+        let Some(o) = self.appeler_sauf(reqwest::Method::GET, &route, None, &[404]).await? else {
+            return Ok(ReponseTrainers { jeu: domaine.to_string(), ..Default::default() });
+        };
+        let r: ReponseTrainers = lire(&o)?;
+        if r.jeu != domaine {
+            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+        }
+        Ok(r)
+    }
+
+    /// M5a : `GET /nexus/{jeu}/trainer/{cle}/plan?version_affichee=&version_exe=`. Une réponse pour un autre jeu ou un
+    /// autre trainer : refusée. 404 : « ce trainer n'est plus servi ».
+    pub async fn plan_trainer(&self, domaine: &str, cle: &str, version: &VersionJeu) -> Resultat<PlanTrainer> {
+        verifier_domaine(domaine)?;
+        if !crate::mods_outils::cle_trainer_sure(cle) {
+            return Err(Erreur::Refus("Ce trainer n'a pas un nom valable.".into()));
+        }
+        let p = version.parametres();
+        let route = format!("/{domaine}/trainer/{cle}/plan{}", if p.is_empty() { String::new() } else { format!("?{}", p.join("&")) });
+        let Some(o) = self.appeler_sauf(reqwest::Method::GET, &route, None, &[404]).await? else {
+            return Err(Erreur::Introuvable("Firehouse ne sert plus ce trainer (ou ne le montre pas à ce profil).".into()));
+        };
+        let plan: PlanTrainer = lire(&o)?;
+        if plan.jeu != domaine || plan.cle != cle {
+            return Err(Erreur::Serveur("Firehouse a répondu pour un autre trainer.".into()));
+        }
+        Ok(plan)
     }
 }
 
@@ -4502,5 +4792,204 @@ mod tests_163_avertissements_a_obtenir {
         let sans = json!({"ok": true, "etat": "a_obtenir"});
         let ReponsePlan::Arret { avertissements, .. } = lire_plan(&sans, "residentevil42023", 3169, 17791).unwrap() else { panic!() };
         assert!(avertissements.is_empty(), "absent = liste vide");
+    }
+}
+
+/// M5a : les exemples RÉELS du contrat 1.63, lot 4a (Firehouse 4.50.0, 04/12), recopiés TELS QUELS.
+#[cfg(test)]
+pub(crate) mod exemples_trainers {
+    /// Les entrées `trainer_1` (Cyberpunk 2077) et `trainer_2` (Elden Ring) du registre (un extrait : la liste seule).
+    pub const REGISTRE: &str = include_str!("../fixtures/nexus163/trainers/registre-trainers-extrait.json");
+    pub const TRAINERS_CYBERPUNK: &str = include_str!("../fixtures/nexus163/trainers/trainers-cyberpunk2077-200.json");
+    pub const TRAINERS_ELDEN: &str = include_str!("../fixtures/nexus163/trainers/trainers-eldenring-200.json");
+    pub const PLAN_CYBERPUNK_PRET: &str = include_str!("../fixtures/nexus163/trainers/plan-trainer_1-cyberpunk2077-pret.json");
+    pub const PLAN_ELDEN_REFUSE: &str = include_str!("../fixtures/nexus163/trainers/plan-trainer_2-eldenring-refuse.json");
+    pub const PLAN_ELDEN_EXCEPTION: &str = include_str!("../fixtures/nexus163/trainers/plan-trainer_2-eldenring-pret-exception.json");
+
+    /// Le registre de la forme servie (`{ok, outils}`) avec les deux entrées réelles.
+    pub fn registre() -> super::RegistreOutils {
+        let l: serde_json::Value = serde_json::from_str(REGISTRE).unwrap();
+        serde_json::from_value(serde_json::json!({"ok": true, "outils": l})).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests_trainers {
+    use super::exemples_trainers::*;
+    use super::*;
+    use httpmock::prelude::*;
+
+    fn horloge() -> u64 {
+        1_795_618_800
+    }
+
+    #[test]
+    fn les_deux_trainers_reels_du_registre_sont_sains() {
+        let r = registre();
+        assert_eq!(r.ecartes, 0);
+        let c = r.outil("trainer_1").expect("trainer_1 sain");
+        assert_eq!((c.portee.as_str(), c.source.sorte.as_str()), ("pc", "depot"));
+        assert_eq!(c.source.url_affichee.as_deref(), Some("https://flingtrainer.com/trainer/cyberpunk-2077-trainer-16095388215/"));
+        let t = c.trainer_sain().unwrap();
+        assert_eq!((t.jeu.as_str(), t.admin, t.dotnet, t.bits, t.signe), ("cyberpunk2077", true, false, 64, false));
+        assert_eq!(t.exe, "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe");
+        assert_eq!((t.plage.min.as_deref(), t.plage.max.as_deref(), t.plage.ouverte, t.plage.texte.as_str()), (Some("2.0"), Some("2.5"), false, "v2.0-v2.5"));
+        assert_eq!((t.options, t.touches.len()), (Some(46), 0));
+        let e = r.outil("trainer_2").unwrap().trainer_sain().unwrap();
+        assert_eq!((e.jeu.as_str(), e.plage.max.as_deref(), e.options), ("eldenring", Some("1.16.1"), Some(35)));
+        // Les avertissements réels : `antivirus`, `anti_triche`, `administrateur` — tous des sortes connues.
+        for a in avertissements_lus(&c.avertissements) {
+            assert!(SORTES_AVERTISSEMENT.contains(&a.sorte.as_str()), "{}", a.sorte);
+        }
+        assert!(SORTES_AVERTISSEMENT.contains(&"version"));
+    }
+
+    #[test]
+    fn un_trainer_douteux_n_est_jamais_sain() {
+        let l: Value = serde_json::from_str(REGISTRE).unwrap();
+        let base = l[0].clone();
+        let mut cas: Vec<Value> = Vec::new();
+        for (champ, valeur) in [
+            ("exe", json!("../x.exe")),
+            ("exe", json!("C:\\x.exe")),
+            ("exe", json!("dossier\\x.exe")),
+            ("exe", json!("trainer.dll")),
+            ("exe", json!("CON.exe")),
+            ("bits", json!(16)),
+            ("jeu", json!("Cyber Punk")),
+            ("touches", json!([{"touche": "F1\nF2", "effet_fr": "x"}])),
+            ("touches", json!([{"touche": "F1", "effet_fr": ""}])),
+        ] {
+            let mut v = base.clone();
+            v["trainer"][champ] = valeur;
+            cas.push(v);
+        }
+        let mut sans = base.clone();
+        sans["trainer"] = Value::Null;
+        cas.push(sans);
+        let mut portee = base.clone();
+        portee["portee"] = json!("jeu");
+        cas.push(portee);
+        let mut ancienne_cle = base.clone();
+        ancienne_cle["cle"] = json!("trainer:1");
+        cas.push(ancienne_cle);
+        for v in cas {
+            let o: OutilNexus = serde_json::from_value(v.clone()).unwrap();
+            assert!(!o.sain() && o.trainer_sain().is_none(), "{v}");
+        }
+        // Un trainer avec des touches lisibles reste sain.
+        let mut bon = base.clone();
+        bon["trainer"]["touches"] = json!([{"touche": "F1", "effet_fr": "Santé infinie"}]);
+        let o: OutilNexus = serde_json::from_value(bon).unwrap();
+        assert_eq!(o.trainer_sain().unwrap().touches[0].effet_fr, "Santé infinie");
+        // `requiert` ne contient jamais un trainer.
+        assert!(!cle_requise_sure("trainer_1") && cle_requise_sure("reshade_shaders"));
+    }
+
+    #[test]
+    fn la_liste_reelle_et_le_choix_se_lisent() {
+        let r: ReponseTrainers = serde_json::from_str(TRAINERS_CYBERPUNK).unwrap();
+        assert_eq!((r.jeu.as_str(), r.version_jeu_reconnue.as_deref(), r.choix_lu().as_deref()), ("cyberpunk2077", Some("2.50"), Some("trainer_1")));
+        let l = r.lus();
+        assert_eq!((l[0].verdict.as_str(), l[0].admin, l[0].bits, l[0].version.as_str()), ("plage_couvre", true, Some(64), "v2.0-v2.5"));
+        let e: ReponseTrainers = serde_json::from_str(TRAINERS_ELDEN).unwrap();
+        assert_eq!((e.version_jeu_reconnue.clone(), e.choix_lu(), e.lus()[0].verdict.clone()), (None, Some("trainer_2".to_string()), "non_confirme".to_string()));
+        // Un verdict inconnu : prudent ; une clé douteuse : écartée, et le choix qui la désigne aussi.
+        let v = json!({"ok": true, "jeu": "x", "choix": "trainer:3", "trainers": [{"cle": "trainer:3"}, {"cle": "trainer_4", "verdict": "genial"}, "pas un objet"]});
+        let r: ReponseTrainers = serde_json::from_value(v).unwrap();
+        assert_eq!(r.lus().len(), 1);
+        assert_eq!(r.lus()[0].verdict, "non_confirme");
+        assert_eq!(r.choix_lu(), None);
+    }
+
+    #[test]
+    fn l_action_outil_a_cote_reelle_est_acceptee() {
+        let p: PlanTrainer = serde_json::from_str(PLAN_CYBERPUNK_PRET).unwrap();
+        let a = analyser_actions(&p.actions).unwrap();
+        assert_eq!(a[0], ActionPlan::InstallerOutil("trainer_1".into()));
+        let ActionPlan::OutilACote(o) = &a[1] else { panic!() };
+        assert_eq!(o.chemin, "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe");
+        assert_eq!((o.cle.as_str(), o.delai_s, o.admin, o.arguments.len()), ("trainer_1", 20, true, 0));
+        assert_eq!(o.version_exe, ["2.5"]);
+        assert!(gestes_a_la_main(&p.a_la_main).unwrap()[0].contains("menu 🎯"));
+        let x: PlanTrainer = serde_json::from_str(PLAN_ELDEN_EXCEPTION).unwrap();
+        assert_eq!((x.etat.as_str(), x.anti_triche_lus(), x.verdict.as_str()), ("pret", vec!["Easy Anti-Cheat".to_string()], "non_confirme"));
+        assert!(avertissements_lus(&x.avertissements).iter().any(|a| a.sorte == "version"));
+        assert!(matches!(&analyser_actions(&x.actions).unwrap()[1], ActionPlan::OutilACote(o) if o.version_exe.is_empty()));
+        let r: PlanTrainer = serde_json::from_str(PLAN_ELDEN_REFUSE).unwrap();
+        assert_eq!((r.etat.as_str(), r.actions.len(), r.anti_triche_lus().len()), ("refuse", 0, 1));
+        assert!(r.motif.unwrap().contains("Easy Anti-Cheat"));
+    }
+
+    #[test]
+    fn une_action_outil_a_cote_d_une_autre_forme_est_refusee() {
+        let p: Value = serde_json::from_str(PLAN_CYBERPUNK_PRET).unwrap();
+        let base = p["actions"][1].clone();
+        let changer = |f: &dyn Fn(&mut Value)| {
+            let mut v = base.clone();
+            f(&mut v);
+            analyser_actions(&[v])
+        };
+        assert!(changer(&|v| v["programme"]["base"] = json!("jeu")).is_err());
+        assert!(changer(&|v| v["programme"]["outil"] = json!("trainer_2")).is_err());
+        assert!(changer(&|v| v["programme"]["chemin"] = json!("../cmd.exe")).is_err());
+        assert!(changer(&|v| v["programme"]["chemin"] = json!("C:/Windows/System32/cmd.exe")).is_err());
+        assert!(changer(&|v| v["programme"]["chemin"] = json!("x.bat")).is_err());
+        assert!(changer(&|v| v["dossier_travail"] = json!("jeu")).is_err());
+        assert!(changer(&|v| v["quand"] = json!("avant_jeu")).is_err());
+        assert!(changer(&|v| v["fermer_avec_le_jeu"] = json!(false)).is_err());
+        assert!(changer(&|v| v["arguments"] = json!(["a\"b"])).is_err());
+        assert!(changer(&|v| v["arguments"] = json!([1])).is_err());
+        assert!(changer(&|v| v["admin"] = json!("oui")).is_err());
+        assert!(changer(&|v| v["delai_s"] = json!(-1)).is_err());
+        // Un délai trop long : plafonné, jamais refusé ; des arguments simples : gardés tels quels.
+        let a = changer(&|v| {
+            v["delai_s"] = json!(9999);
+            v["arguments"] = json!(["-x", "--y=1"]);
+        })
+        .unwrap();
+        assert!(matches!(&a[0], ActionPlan::OutilACote(o) if o.delai_s == DELAI_TRAINER_MAX_S && o.arguments == ["-x", "--y=1"]));
+    }
+
+    #[tokio::test]
+    async fn les_routes_des_trainers_sont_lues_et_reverifiees() {
+        let s = MockServer::start();
+        let liste = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/trainers").query_param("version_exe", "2.5");
+            t.status(200).header("content-type", "application/json").body(TRAINERS_CYBERPUNK);
+        });
+        let plan = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/trainer/trainer_1/plan").query_param("version_exe", "2.5");
+            t.status(200).header("content-type", "application/json").body(PLAN_CYBERPUNK_PRET);
+        });
+        let refuse = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/eldenring/trainer/trainer_2/plan");
+            t.status(200).header("content-type", "application/json").body(PLAN_ELDEN_REFUSE);
+        });
+        let absent = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/inconnu/trainers");
+            t.status(404).json_body(json!({"ok": false}));
+        });
+        let autre = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/eldenring/trainers");
+            t.status(200).header("content-type", "application/json").body(TRAINERS_CYBERPUNK);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let v = VersionJeu { affichee: None, exe: Some("2.5".into()) };
+        assert_eq!(r.trainers("cyberpunk2077", &v).await.unwrap().choix_lu().as_deref(), Some("trainer_1"));
+        assert_eq!(r.plan_trainer("cyberpunk2077", "trainer_1", &v).await.unwrap().etat, "pret");
+        let sans = VersionJeu { affichee: None, exe: None };
+        assert_eq!(r.plan_trainer("eldenring", "trainer_2", &sans).await.unwrap().etat, "refuse");
+        assert!(r.trainers("inconnu", &sans).await.unwrap().lus().is_empty(), "404 : aucune liste");
+        assert!(matches!(r.trainers("eldenring", &sans).await, Err(Erreur::Serveur(_))), "réponse d'un autre jeu");
+        // Une clé douteuse ne part jamais.
+        assert!(r.plan_trainer("eldenring", "../x", &sans).await.is_err());
+        liste.assert();
+        plan.assert();
+        refuse.assert();
+        absent.assert();
+        autre.assert();
     }
 }

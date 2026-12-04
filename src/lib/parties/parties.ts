@@ -239,6 +239,9 @@ export function texteDeclencheur(d: string | null | undefined): { repere: string
       return { repere: '🛠', texte: 'avant de retirer le jeu' };
     case 'avant_mod':
       return { repere: '🛠', texte: 'avant un changement de mod' };
+    // M5a : avant une partie avec un trainer (il modifie la mémoire du jeu).
+    case 'avant_trainer':
+      return { repere: '🎯', texte: 'avant une partie avec le trainer' };
     // Lot S5 : la partie de ce PC, avant d'être remplacée par celle de Firehouse ; puis la partie reprise.
     case 'avant_restauration':
       return { repere: '🛠', texte: 'avant de reprendre la partie de Firehouse' };
@@ -407,6 +410,8 @@ export function texteOperation(op: string | null | undefined): string {
       return 'la mise à jour';
     case 'avant_mod':
       return 'le changement de mod';
+    case 'avant_trainer':
+      return 'la partie avec le trainer';
     default:
       return 'l’opération';
   }

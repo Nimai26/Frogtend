@@ -18,6 +18,8 @@ use tauri_plugin_store::StoreExt;
 pub mod mods_pc;
 /// M4a (04/12) : les PACKS de mods d'un jeu PC (contrat 1.64).
 pub mod packs_pc;
+/// M5a (04/12) : les TRAINERS FLiNG d'un jeu PC (contrat 1.63, lot 4a).
+pub mod trainers_pc;
 
 const ADRESSE_PAR_DEFAUT: &str = "https://jeux.hikari-no-sekai.fr";
 
@@ -2839,11 +2841,16 @@ pub async fn jeu_jouer(
     carte: Option<i64>,
     image: Option<String>,
     fps: Option<bool>,
+    trainer: Option<bool>,
+    trainer_admin: Option<bool>,
 ) -> Resultat<()> {
     // Un émulateur ouvert seul (✅ Seb 17/11) : aucune partie pendant ce temps (il réécrirait ses réglages en quittant).
     // Et tant que ce lancement se prépare (jusqu'au retour, la partie est alors celle du menu en jeu), aucun émulateur
     // ne s'ouvre seul.
     let _lancement = noyau.commencer_lancement()?;
+    // M5a (contrat 1.63 lot 4a) : « avec le trainer » — le lancement préparé (`trainer_preparer`) revérifié, la question
+    // de l'administrateur répondue, les parties à l'abri, AVANT de rien lancer ; le jeu, lui, se lance normalement.
+    let trainer_partie = if trainer.unwrap_or(false) { Some(trainers_pc::avant_la_partie(&app, &noyau, id, trainer_admin.unwrap_or(false)).await?) } else { None };
     // M4a : une pose de pack oubliée (plus aucun geste depuis longtemps) rend le jeu ; une pose EN COURS : refusé, dit.
     packs_pc::refuser_si_pack_en_cours(&noyau, id)?;
     // Mods Switch : jamais de partie pendant qu'un mod de CE jeu arrive (tous profils confondus) — la pose lirait un
@@ -3418,6 +3425,16 @@ pub async fn jeu_jouer(
     });
     armer_touche_menu(&app, true);
     suivre_manette_menu(&app, numero);
+    // M5a : le trainer, lancé en fond APRÈS la fenêtre visible du jeu puis son délai (jamais un jeu lancé par un
+    // émulateur ; jamais dans le suivi de la partie).
+    let session_trainer = trainer_partie.as_ref().map(|t| t.session.clone());
+    if let Some(t) = &trainer_partie {
+        if par_emulateur {
+            noyau.journaliser(&format!("trainer du jeu {id} : pas lancé (jeu lancé par un émulateur)"));
+        } else {
+            trainers_pc::lancer_en_fond(&app, numero, pid, id, t);
+        }
+    }
     // L'écran de lancement (lot 4c) : l'interface montre une attente si le jeu tarde ; le cœur lui dit quand la fenêtre
     // du jeu apparaît (ou que la partie finit, ou au bout de 3 minutes). Lecture seule des fenêtres, toutes les 250 ms :
     // rien ne prend le premier plan (un émulateur en pause hors du premier plan y resterait).
@@ -3535,6 +3552,10 @@ pub async fn jeu_jouer(
     tauri::async_runtime::spawn(async move {
         let noyau = app2.state::<Noyau>();
         let fin = noyau.suivre_partie(id, pid, dossiers).await;
+        // M5a : le trainer fermé avec la partie (normale ou plantage), et son retour d'après la durée.
+        if let Some(s) = &session_trainer {
+            trainers_pc::apres_la_partie(&app2, numero, id, fin.as_ref().ok().map(|f| f.secondes), s).await;
+        }
         // Un dernier passage : une capture prise juste avant de quitter.
         if let Some(v) = veilleur_captures {
             let fini = captures_finies.clone();
@@ -4475,7 +4496,10 @@ pub async fn menu_jeu_etat(app: AppHandle, menu: State<'_, crate::menu_jeu::Menu
         Err(_) => None,
     };
     let message = menu.prendre_message();
-    Ok(Some(crate::menu_jeu::EtatMenu { taodbox, en_pause, fiche, message, ..e }))
+    // M5a : la page « 🎯 Trainer » seulement quand un trainer tourne pour CETTE partie.
+    let numero = menu.numero.load(std::sync::atomic::Ordering::SeqCst);
+    let trainer = tauri::async_runtime::spawn_blocking(move || crate::trainers::touches_si_tourne(numero)).await.ok().flatten();
+    Ok(Some(crate::menu_jeu::EtatMenu { taodbox, en_pause, fiche, message, trainer, ..e }))
 }
 
 /// Reprendre : le menu se cache, le jeu reprend le premier plan (et sort seul de sa pause).
@@ -11297,30 +11321,41 @@ pub(crate) async fn abri_avant_avec(
         return Ok(());
     }
     let d = DemandeAbriAuto { id, profil, dossier_profil: dp.clone(), declencheur, deja_occupe };
-    let impossible = |cause: &str, motif: String, b: Option<&BilanAbriAuto>| Erreur::AbriImpossible {
+    let b = match abriter_auto(noyau, &d, windows, &|_| {}).await {
+        Ok(b) => b,
+        Err(e) => return Err(abri_impossible(declencheur, "echec", format!("Frogtend n'a pas pu mettre tes parties à l'abri : {}", motif_sans_chemin(&e)), None)),
+    };
+    garder_etat(&dp, &b);
+    issue_abri_avant(&b, declencheur)
+}
+
+/// L'erreur « l'abri d'avant n'a pas pu se faire » d'une opération.
+fn abri_impossible(declencheur: &str, cause: &str, motif: String, b: Option<&BilanAbriAuto>) -> Erreur {
+    Erreur::AbriImpossible {
         motif,
         cause: cause.into(),
         operation: declencheur.into(),
         fichiers_en_ligne: b.map_or(0, |b| b.en_ligne),
         octets_en_ligne: b.map_or(0, |b| b.octets_en_ligne),
         octets: b.map_or(0, |b| b.octets),
-    };
-    let b = match abriter_auto(noyau, &d, windows, &|_| {}).await {
-        Ok(b) => b,
-        Err(e) => return Err(impossible("echec", format!("Frogtend n'a pas pu mettre tes parties à l'abri : {}", motif_sans_chemin(&e)), None)),
-    };
-    garder_etat(&dp, &b);
+    }
+}
+
+/// Ce que l'abri d'AVANT une opération veut dire pour elle : fait, rien de neuf ou aucun emplacement → elle continue ;
+/// sinon `AbriImpossible` (la personne choisit).
+fn issue_abri_avant(b: &BilanAbriAuto, declencheur: &str) -> Resultat<()> {
+    let impossible = |cause: &str, motif: String, b: Option<&BilanAbriAuto>| abri_impossible(declencheur, cause, motif, b);
     match b.etat {
         EtatAbriAuto::Fait | EtatAbriAuto::RienDeNeuf => {
             // L'interface relit la liste des abris et efface une ligne d'échec.
-            emettre_abri(&b);
+            emettre_abri(b);
             Ok(())
         }
         EtatAbriAuto::Aucun | EtatAbriAuto::EnCours => Ok(()),
         EtatAbriAuto::Inconnu => Err(impossible(
             "inconnu",
             "Frogtend ne sait pas encore où ce jeu range ses parties (Firehouse ne l'a pas encore dit, ou il n'a pas pu lui demander) : il ne peut pas les mettre à l'abri.".into(),
-            Some(&b),
+            Some(b),
         )),
         EtatAbriAuto::EnLigne => {
             let n = b.en_ligne;
@@ -11332,16 +11367,56 @@ pub(crate) async fn abri_avant_avec(
                     if n > 1 { "sont" } else { "est" },
                     taille_en_mots(b.octets_en_ligne)
                 ),
-                Some(&b),
+                Some(b),
             ))
         }
-        EtatAbriAuto::TropGros => Err(impossible("trop_gros", "Tes parties de ce jeu font plus de 2 Go : Frogtend ne les copie pas sans te le demander.".into(), Some(&b))),
+        EtatAbriAuto::TropGros => Err(impossible("trop_gros", "Tes parties de ce jeu font plus de 2 Go : Frogtend ne les copie pas sans te le demander.".into(), Some(b))),
         EtatAbriAuto::Echec | EtatAbriAuto::AttenteDepassee => Err(impossible(
             "echec",
             format!("Frogtend n'a pas pu mettre tes parties à l'abri : {}", b.motif.clone().unwrap_or_else(|| "raison inconnue.".into())),
-            Some(&b),
+            Some(b),
         )),
     }
+}
+
+/// M5a (contrat 1.63 lot 4a, ✅ Seb 04/12) : l'abri des parties AVANT une partie avec le trainer (déclencheur
+/// `avant_trainer`). `Ok(true)` : fait, rien de neuf, ou déjà réglé à l'instant (abri fait depuis la fenêtre d'échec,
+/// ou « continuer sans abri » / « lancer quand même » choisi par la personne) ; `Ok(false)` : AUCUNE sauvegarde trouvée
+/// (aucun emplacement, ou Frogtend ne sait pas où ce jeu les range) — la personne doit dire si elle lance quand même ;
+/// sinon `AbriImpossible` (opération `avant_trainer`), comme avant une autre opération. Un abri fait (ou rien de neuf)
+/// est retenu une minute pour le lancement qui suit. `consommer` : le lancement lui-même prend l'accord (une fois) ;
+/// l'abri fait À PART par l'interface le laisse au lancement.
+pub(crate) async fn abri_avant_trainer(
+    noyau: &Noyau,
+    id: i64,
+    deja_occupe: bool,
+    consommer: bool,
+    windows: impl Fn() -> Vec<(&'static str, std::path::PathBuf)> + Send + Sync + Clone + 'static,
+) -> Resultat<bool> {
+    let declencheur = crate::abri_parties::DECLENCHEUR_AVANT_TRAINER;
+    let s = noyau.session().await?;
+    let (profil, dp) = (s.profil.id.clone(), dossier_profil_de(noyau, &s.profil.id));
+    drop(s);
+    let accord = |l: &std::sync::Mutex<Vec<Accord>>| if consommer { consommer_accord(l, noyau, &profil, id, declencheur) } else { a_accord(l, noyau, &profil, id, declencheur) };
+    if accord(&SANS_ABRI) {
+        noyau.journaliser(&format!("jeu {id} : {declencheur} sans abri des parties (choix de la personne)"));
+        return Ok(true);
+    }
+    if accord(&ABRI_DEJA_FAIT) {
+        return Ok(true);
+    }
+    let d = DemandeAbriAuto { id, profil: profil.clone(), dossier_profil: dp.clone(), declencheur, deja_occupe };
+    let b = match abriter_auto(noyau, &d, windows, &|_| {}).await {
+        Ok(b) => b,
+        Err(e) => return Err(abri_impossible(declencheur, "echec", format!("Frogtend n'a pas pu mettre tes parties à l'abri : {}", motif_sans_chemin(&e)), None)),
+    };
+    garder_etat(&dp, &b);
+    if matches!(b.etat, EtatAbriAuto::Aucun | EtatAbriAuto::Inconnu) {
+        return Ok(false);
+    }
+    issue_abri_avant(&b, declencheur)?;
+    noter_accord(&ABRI_DEJA_FAIT, noyau, &profil, id, declencheur);
+    Ok(true)
 }
 
 /// Une taille dite simplement (« 180 Mo », « 2,4 Go »).
@@ -17181,6 +17256,41 @@ pub(crate) mod tests_abri_auto {
         super::abri_avant_avec(&n, 110, ap::DECLENCHEUR_AVANT_RETRAIT, true, sans_windows).await.unwrap();
         n.liberer(110);
         assert_eq!(abris_finis(&abris).len(), 2);
+    }
+
+    /// M5a (✅ Seb 04/12) : avant une partie avec le trainer, l'abri se fait (déclencheur `avant_trainer`) et vaut pour
+    /// le lancement qui suit ; AUCUNE sauvegarde trouvée → `false` (la personne doit dire « Lancer quand même ») ; son
+    /// « oui » (continuer sans abri) vaut une fois.
+    #[tokio::test]
+    async fn avant_le_trainer_l_abri_se_fait_ou_la_personne_est_interrogee() {
+        let (_d, n, profil, sav, abris) = pc().await;
+        assert!(super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
+        let l = abris_finis(&abris);
+        assert_eq!(ap::lire_fiche(&abris.join("110").join(&l[0])).unwrap().declencheur, ap::DECLENCHEUR_AVANT_TRAINER);
+        // Le lancement qui suit (dans la minute) ne refait pas l'abri.
+        assert!(super::abri_avant_trainer(&n, 110, true, true, sans_windows).await.unwrap());
+        assert_eq!(abris_finis(&abris).len(), 1);
+        // Un abri impossible (le jeu vient d'écrire) : la fenêtre maison habituelle, opération `avant_trainer`.
+        std::fs::write(&sav, b"toute neuve").unwrap();
+        match super::abri_avant_trainer(&n, 110, false, true, sans_windows).await {
+            Err(Erreur::AbriImpossible { operation, .. }) => assert_eq!(operation, "avant_trainer"),
+            autre => panic!("{autre:?}"),
+        }
+        // Aucune sauvegarde connue pour ce PC : `false`, rien n'est copié.
+        let dp = n.dossier.join("profils").join(&profil);
+        let quand = crate::noyau::maintenant();
+        ep::modifier(&dp, |c| ep::retirer_si(c, |i| i != 110)).unwrap();
+        ep::modifier(&dp, |c| ep::appliquer(c, 110, None, &json!({"sauvegardes": []}), &ep::references_de_secours(), &quand)).unwrap();
+        assert!(!super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
+        // Rien de connu (jamais demandé) : pareil, la personne est interrogée.
+        ep::modifier(&dp, |c| ep::retirer_si(c, |i| i != 110)).unwrap();
+        assert!(!super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
+        // « Lancer quand même » : vu par l'abri fait à part (sans le prendre), puis pris une seule fois par le lancement.
+        super::accorder_sans_abri(&n, 110, ap::DECLENCHEUR_AVANT_TRAINER).await.unwrap();
+        assert!(super::abri_avant_trainer(&n, 110, false, false, sans_windows).await.unwrap());
+        assert!(super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
+        assert!(!super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
+        assert_eq!(abris_finis(&abris).len(), 1);
     }
 
     /// Corrections de la relecture (lot S3) — I2 : un endroit trop grand pour un dossier de parties.

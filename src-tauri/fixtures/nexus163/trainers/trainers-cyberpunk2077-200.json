@@ -1,0 +1,16 @@
+{
+ "ok": true,
+ "jeu": "cyberpunk2077",
+ "version_jeu_reconnue": "2.50",
+ "choix": "trainer_1",
+ "trainers": [
+  {
+   "cle": "trainer_1",
+   "nom": "Trainer FLiNG (46 options)",
+   "version": "v2.0-v2.5",
+   "verdict": "plage_couvre",
+   "admin": true,
+   "bits": 64
+  }
+ ]
+}

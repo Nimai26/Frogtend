@@ -1,0 +1,16 @@
+{
+ "ok": true,
+ "jeu": "eldenring",
+ "version_jeu_reconnue": null,
+ "choix": "trainer_2",
+ "trainers": [
+  {
+   "cle": "trainer_2",
+   "nom": "Trainer FLiNG (35 options)",
+   "version": "v1.02-v1.16.1",
+   "verdict": "non_confirme",
+   "admin": true,
+   "bits": 64
+  }
+ ]
+}

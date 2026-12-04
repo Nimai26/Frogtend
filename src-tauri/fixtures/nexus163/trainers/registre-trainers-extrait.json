@@ -1,0 +1,148 @@
+[
+ {
+  "cle": "trainer_1",
+  "nom": "Trainer FLiNG (46 options)",
+  "role": "Des options de triche à activer pendant la partie (santé, argent, vitesse…).",
+  "portee": "pc",
+  "version": "v2.0-v2.5",
+  "revision": "b879c561829c",
+  "fichier": {
+   "nom_d_origine": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.zip",
+   "taille_octets": 1008608,
+   "sha256": "b879c561829c1780a95a8cc1b570b52420c935b12c8eb618158e6fe86f3c75ec"
+  },
+  "source": {
+   "sorte": "depot",
+   "url_affichee": "https://flingtrainer.com/trainer/cyberpunk-2077-trainer-16095388215/"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 1857024,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [
+   {
+    "quand": "installation",
+    "sorte": "antivirus",
+    "texte": "Un trainer modifie la mémoire du jeu : un antivirus peut le signaler à tort."
+   },
+   {
+    "quand": "lancement",
+    "sorte": "anti_triche",
+    "texte": "Jamais en ligne : un trainer se joue seul, hors ligne."
+   },
+   {
+    "quand": "lancement",
+    "sorte": "administrateur",
+    "texte": "Ce trainer demande les droits d'administrateur : Windows posera la question."
+   }
+  ],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe",
+      "vers_racine": "outil",
+      "vers": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe"
+     }
+    ],
+    "ignorer": []
+   }
+  ],
+  "requiert": [],
+  "commandes": [],
+  "trainer": {
+   "admin": true,
+   "bits": 64,
+   "dotnet": false,
+   "exe": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe",
+   "jeu": "cyberpunk2077",
+   "nom_d_origine": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe",
+   "options": 46,
+   "plage": {
+    "max": "2.5",
+    "min": "2.0",
+    "ouverte": false,
+    "texte": "v2.0-v2.5"
+   },
+   "signe": false,
+   "touches": []
+  }
+ },
+ {
+  "cle": "trainer_2",
+  "nom": "Trainer FLiNG (35 options)",
+  "role": "Des options de triche à activer pendant la partie (santé, argent, vitesse…).",
+  "portee": "pc",
+  "version": "v1.02-v1.16.1",
+  "revision": "bcd25c2a470b",
+  "fichier": {
+   "nom_d_origine": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.zip",
+   "taille_octets": 1046492,
+   "sha256": "bcd25c2a470b3b8a6139abd04b9a167e56fec3c4875465ae663259293e568d94"
+  },
+  "source": {
+   "sorte": "depot",
+   "url_affichee": "https://flingtrainer.com/trainer/elden-ring-shadow-of-the-erdtree-trainer-1768067282/"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 1979392,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [
+   {
+    "quand": "installation",
+    "sorte": "antivirus",
+    "texte": "Un trainer modifie la mémoire du jeu : un antivirus peut le signaler à tort."
+   },
+   {
+    "quand": "lancement",
+    "sorte": "anti_triche",
+    "texte": "Jamais en ligne : un trainer se joue seul, hors ligne."
+   },
+   {
+    "quand": "lancement",
+    "sorte": "administrateur",
+    "texte": "Ce trainer demande les droits d'administrateur : Windows posera la question."
+   }
+  ],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe",
+      "vers_racine": "outil",
+      "vers": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe"
+     }
+    ],
+    "ignorer": []
+   }
+  ],
+  "requiert": [],
+  "commandes": [],
+  "trainer": {
+   "admin": true,
+   "bits": 64,
+   "dotnet": false,
+   "exe": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe",
+   "jeu": "eldenring",
+   "nom_d_origine": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe",
+   "options": 35,
+   "plage": {
+    "max": "1.16.1",
+    "min": "1.02",
+    "ouverte": false,
+    "texte": "v1.02-v1.16.1"
+   },
+   "signe": false,
+   "touches": []
+  }
+ }
+]

@@ -1,0 +1,60 @@
+{
+ "ok": true,
+ "jeu": "eldenring",
+ "cle": "trainer_2",
+ "etat": "pret",
+ "actions": [
+  {
+   "action": "installer_outil",
+   "cle": "trainer_2"
+  },
+  {
+   "action": "outil_a_cote",
+   "cle": "trainer_2",
+   "programme": {
+    "base": "outil",
+    "outil": "trainer_2",
+    "chemin": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe"
+   },
+   "arguments": [],
+   "dossier_travail": "outil",
+   "quand": "apres_jeu",
+   "delai_s": 20,
+   "fermer_avec_le_jeu": true,
+   "admin": true,
+   "version_exe": [],
+   "touches": []
+  }
+ ],
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "antivirus",
+   "texte": "Un trainer modifie la mémoire du jeu : un antivirus peut le signaler à tort."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "administrateur",
+   "texte": "Ce trainer demande les droits d'administrateur : Windows posera la question."
+  },
+  {
+   "sorte": "anti_triche",
+   "quand": "lancement",
+   "texte": "Hors ligne seulement : ce jeu a un anti-triche (Easy Anti-Cheat). Lance-le sans connexion, anti-triche coupé, avant d'ouvrir le trainer."
+  },
+  {
+   "sorte": "version",
+   "quand": "lancement",
+   "texte": "Pas encore essayé avec ta version du jeu : s'il ne marche pas, Frogtend le dira."
+  }
+ ],
+ "a_la_main": [
+  {
+   "geste_court": "Après le lancement, active les options du trainer avec ses touches (pense-bête dans le menu 🎯)"
+  }
+ ],
+ "verdict": "non_confirme",
+ "anti_triche": [
+  "Easy Anti-Cheat"
+ ]
+}

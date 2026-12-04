@@ -693,6 +693,9 @@ pub struct EtatMenu {
     pub fps: Option<FpsMenu>,
     /// Un échec d'un raccourci de sauvegarde rapide, dit une fois à l'ouverture du menu.
     pub message: Option<String>,
+    /// M5a : les touches du trainer (touche → effet), seulement quand un trainer tourne pour cette partie (la page
+    /// « 🎯 Trainer ») ; une liste vide : il tourne, sans touches servies. Rempli par la commande.
+    pub trainer: Option<Vec<crate::nexus_relais::ToucheTrainer>>,
 }
 
 pub fn nom_action(a: Action) -> &'static str {
@@ -770,6 +773,7 @@ pub fn etat(p: &PartieEnCours) -> EtatMenu {
         refus_etat: p.refus_etat,
         fps: fps_menu(p, e),
         message: None,
+        trainer: None,
         effets: (matches!(e, "retroarch" | "bigpemu" | "ryubing") && !p.effets.is_empty()).then(|| EffetsMenu {
             presents: p.effets.clone(),
             actuel: p.effet.clone(),

@@ -94,6 +94,8 @@ pub mod serveurs_minecraft;
 pub mod serveurs_rangement;
 pub mod source;
 pub mod telechargements;
+pub mod trainers;
+pub mod trainers_windows;
 
 use serde::Serialize;
 use tauri::Manager;
@@ -712,6 +714,13 @@ pub fn run() {
             commandes::packs_pc::mods_pc_pack_fin,
             commandes::packs_pc::mods_pc_pack_outils,
             commandes::packs_pc::mods_pc_pack_outils_telecharger,
+            commandes::trainers_pc::trainer_etat,
+            commandes::trainers_pc::trainer_reglage,
+            commandes::trainers_pc::trainer_avec_le_jeu,
+            commandes::trainers_pc::trainer_installe,
+            commandes::trainers_pc::trainer_installer,
+            commandes::trainers_pc::trainer_abri_avant,
+            commandes::trainers_pc::trainer_preparer,
             commandes::mods_anciens_arreter,
             commandes::mods_anciens_dossiers_proposes,
             commandes::nexus_etat,

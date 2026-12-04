@@ -17,7 +17,7 @@ export function estAbriImpossible(e: unknown): e is ErreurCoeur & { sorte: 'abri
 }
 
 /** Les opérations dont l'abri peut échouer (`abri_parties::DECLENCHEURS`). */
-export type OperationAbri = 'avant_retrait' | 'avant_reinstallation' | 'avant_mise_a_jour' | 'avant_mod';
+export type OperationAbri = 'avant_retrait' | 'avant_reinstallation' | 'avant_mise_a_jour' | 'avant_mod' | 'avant_trainer';
 
 /** Lance `faire` (une opération qui commence par mettre les parties à l'abri). `operation` : son abri ; `jeuPc` : un jeu
  * PC (« Windows ») — son abri est d'abord fait à part, avec le message `attente`. Si l'abri échoue, la personne

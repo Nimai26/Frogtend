@@ -3052,6 +3052,48 @@ fn poser_outil_pc(
     r
 }
 
+/// M5a (contrat 1.63 lot 4a) : installe (ou met à jour, si la personne l'a accepté) UN outil de portée `pc` SEUL — un
+/// trainer, ou l'élément `{sorte: "outil"}` d'un pack — dans `<dossier des outils>\<clé>`, par le même moteur qu'un outil
+/// posé avec un mod (manifeste « en cours » d'abord, défaite sur échec, rien de remplacé hors de sa version posée). Sous
+/// le verrou des outils du PC. `Ok(None)` : déjà posé à cette révision (ou mise à jour pas acceptée), rien n'est fait.
+pub fn installer_outil_pc_seul(
+    op: &OutilsPc,
+    f: &OutilFourni,
+    maj_acceptee: bool,
+    domaine: &str,
+    quand: &str,
+    suivi: &mut SuiviPose,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<Option<Bilan>> {
+    let _verrou = VERROU_OUTILS_PC.lock().unwrap_or_else(|e| e.into_inner());
+    let (r, c) = avec_code(|| installer_outil_pc_seul_interne(op, f, maj_acceptee, domaine, quand, progres));
+    match &r {
+        Ok(Some(_)) => suivi.outils_poses.push(f.outil.cle.clone()),
+        Ok(None) => {}
+        Err(_) => {
+            suivi.outil_en_echec = Some(f.outil.cle.clone());
+            suivi.code = c;
+        }
+    }
+    r
+}
+
+fn installer_outil_pc_seul_interne(op: &OutilsPc, f: &OutilFourni, maj_acceptee: bool, domaine: &str, quand: &str, progres: &(dyn Fn(&'static str, u64, u64) + Sync)) -> Resultat<Option<Bilan>> {
+    let o = &f.outil;
+    if o.portee != "pc" {
+        return Err(crate::mods_outils::pas_encore_gere("un outil installé seul qui n'est pas pour tout le PC"));
+    }
+    // Une mise à jour d'outil du PC interrompue par une coupure : remise d'abord (le verrou est déjà tenu).
+    let _ = reprendre_mises_a_jour_pc_sans_verrou(op);
+    let b = besoin_outil(&op.garde, o, maj_acceptee)?;
+    if b == BesoinOutil::Rien {
+        return Ok(None);
+    }
+    let (regles, archive, dossier) = preparer_outil_pc(op, f)?;
+    let d = DemandeNexus { domaine: domaine.to_string(), quand: quand.to_string(), ..Default::default() };
+    poser_outil_pc(op, o, &regles, &archive, &dossier, &d, b == BesoinOutil::MettreAJour, progres).map(Some)
+}
+
 /// M3b : un dépôt prêt (vérifié AVANT de rien toucher).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DepotPrepare {
@@ -3892,6 +3934,8 @@ fn installer_plan_nexus_interne(
             }
             ActionPlan::IniCle(ic) => ini.push(ini_resolue(&sv.racines, ic)?),
             ActionPlan::DeposerArchive { vers_racine, vers } => deposes.push((vers_racine.as_str(), vers.as_str())),
+            // M5a : un trainer ne passe jamais par la pose d'un mod (son lancement est à part).
+            ActionPlan::OutilACote(_) => return Err(crate::mods_outils::pas_encore_gere("un programme à lancer à côté du jeu dans un mod")),
         }
     }
     if !manquants.is_empty() {
@@ -4207,18 +4251,35 @@ fn installer_outils_seuls_interne(
     }
     let cles: Vec<&str> = d.outils.iter().map(|f| f.outil.cle.as_str()).collect();
     let mut a_faire: Vec<(&OutilFourni, BesoinOutil)> = Vec::new();
+    let mut pc_a_faire: Vec<(&OutilFourni, BesoinOutil)> = Vec::new();
     for (k, f) in d.outils.iter().enumerate() {
         let o = &f.outil;
         if !o.sain() {
             suivi.outil_en_echec = Some(o.cle.clone());
             return Err(Erreur::Refus("Firehouse décrit cet outil d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into()));
         }
-        if o.portee != "jeu" {
+        if o.portee != "jeu" && o.portee != "pc" {
             suivi.outil_en_echec = Some(o.cle.clone());
-            return Err(crate::mods_outils::pas_encore_gere("un outil pour tout le PC posé sans mod"));
+            return Err(crate::mods_outils::pas_encore_gere("un outil d'une portée inconnue"));
         }
-        let b = besoin_outil(garde, o, d.outils_maj.contains(&o.cle))?;
+        // M5a : un outil pour tout le PC (un trainer) posé seul, dans le dossier des outils réglé.
+        let g = match garde_de_l_outil(o, garde, d.outils_pc.as_ref()) {
+            Ok(g) => g,
+            Err(e) => {
+                suivi.outil_en_echec = Some(o.cle.clone());
+                return Err(e);
+            }
+        };
+        let b = besoin_outil(g, o, d.outils_maj.contains(&o.cle))?;
         if b == BesoinOutil::Rien {
+            continue;
+        }
+        if o.portee == "pc" {
+            if !o.requiert.is_empty() {
+                suivi.outil_en_echec = Some(o.cle.clone());
+                return Err(crate::mods_outils::pas_encore_gere("un outil pour tout le PC qui a besoin d'un autre outil"));
+            }
+            pc_a_faire.push((f, b));
             continue;
         }
         for r in &o.requiert {
@@ -4242,14 +4303,57 @@ fn installer_outils_seuls_interne(
             }
         }
     }
+    // M5a : les outils pour tout le PC, préparés aussi AVANT de rien toucher (archive, dossier, rien d'écrasé).
+    let mut prets_pc: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf, PathBuf)> = Vec::new();
+    for (f, b) in pc_a_faire {
+        let r = match d.outils_pc.as_ref() {
+            Some(op) => preparer_outil_pc(op, f),
+            None => Err(Erreur::Refus(SANS_DOSSIER_OUTILS.into())),
+        };
+        match r {
+            Ok((r, a, dossier)) => prets_pc.push((f, b, r, a, dossier)),
+            Err(e) => {
+                suivi.outil_en_echec = Some(f.outil.cle.clone());
+                return Err(e);
+            }
+        }
+    }
     let tous: Vec<IniCible> = prets.iter().flat_map(|p| p.4.iter().cloned()).collect();
     if !tous.is_empty() {
         verifier_ini_a_blanc(racines, garde, &tous)?;
     }
     let mut poses_ici: Vec<String> = Vec::new();
     let mut anciens: Vec<AncienOutil> = Vec::new();
-    let defaire_tout = |poses_ici: &[String], anciens: &[AncienOutil]| -> Vec<String> {
+    // M5a : les outils pour tout le PC posés ici (clé, dossier), retirés de leur dossier si la suite échoue.
+    let mut poses_pc: Vec<(String, PathBuf)> = Vec::new();
+    let defaire_pc = |poses_pc: &[(String, PathBuf)]| -> Vec<String> {
         let mut echecs = Vec::new();
+        if let Some(op) = d.outils_pc.as_ref() {
+            for (c, dossier) in poses_pc.iter().rev() {
+                if desinstaller_racines_avec(&Racines::seulement_jeu(dossier), &op.garde, &crate::mods_outils::cle_manifeste_outil(c), false, true).is_err() {
+                    echecs.push(format!("{c} retrait"));
+                }
+            }
+        }
+        echecs
+    };
+    for (f, b, r, a, dossier) in &prets_pc {
+        let Some(op) = d.outils_pc.as_ref() else { break };
+        let maj = *b == BesoinOutil::MettreAJour;
+        if let Err(e) = poser_outil_pc(op, &f.outil, r, a, dossier, d, maj, progres) {
+            suivi.echecs_defaite.extend(defaire_pc(&poses_pc));
+            suivi.outil_en_echec = Some(f.outil.cle.clone());
+            return Err(e);
+        }
+        if maj {
+            // Une mise à jour acceptée et réussie reste (comme pour un mod).
+            suivi.outils_poses.push(f.outil.cle.clone());
+        } else {
+            poses_pc.push((f.outil.cle.clone(), dossier.clone()));
+        }
+    }
+    let defaire_tout = |poses_ici: &[String], anciens: &[AncienOutil]| -> Vec<String> {
+        let mut echecs = defaire_pc(&poses_pc);
         for c in poses_ici.iter().rev() {
             if desinstaller_racines_avec(racines, garde, &crate::mods_outils::cle_manifeste_outil(c), false, true).is_err() {
                 echecs.push(format!("{c} retrait"));
@@ -4292,6 +4396,7 @@ fn installer_outils_seuls_interne(
         }
         poses_ici.push(o.cle.clone());
     }
+    suivi.outils_poses.extend(poses_pc.into_iter().map(|(c, _)| c));
     suivi.outils_poses.extend(poses_ici);
     for a in &anciens {
         let _ = std::fs::remove_dir_all(&a.dossier);
@@ -4320,6 +4425,15 @@ pub fn version_exe_du_savoir(s: &crate::nexus_relais::SavoirNexus, racines: &Rac
         return None;
     }
     version_produit(&exe)
+}
+
+/// M5a : le programme du jeu d'après `savoir.exe` (base sûre, aucun lien sous elle), pour lire son en-tête PE (bits d'un
+/// trainer) ; `None` : absent, illisible ou pas un fichier.
+pub fn programme_du_jeu(s: &crate::nexus_relais::SavoirNexus, racines: &Racines) -> Option<PathBuf> {
+    let (base, chemin) = exe_du_savoir(s)?;
+    let b = racines.base_sure(&base).ok()?;
+    let exe = b.join(&chemin);
+    (!crate::garde::lien_entre(b, &exe) && exe.is_file()).then_some(exe)
 }
 
 /// `savoir.exe` résolu (base, chemin) : jamais sous `appdata_local`, toujours un `.exe` (casse ignorée) ; `None` : absent,
@@ -7643,6 +7757,76 @@ mod tests {
         assert_eq!(suivi.outil_en_echec.as_deref(), Some("reshade"));
         assert_eq!(sans_frogtend(&jeu), photo);
         assert!(installes_dans(&garde).is_empty());
+    }
+
+    // --- M5a (04/12) : un TRAINER (entrée réelle `trainer_1` du registre, archive fabriquée), installé pour tout le PC.
+
+    fn trainer_fourni(d: &Path) -> OutilFourni {
+        let mut o = crate::nexus_relais::exemples_trainers::registre().outil("trainer_1").unwrap().clone();
+        let a = d.join("trainer_1.zip");
+        // L'archive réelle ne contient que le programme (règle unique, `ignorer` vide).
+        zip_de(&a, &[("Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe", &b"MZ trainer"[..])]);
+        o.fichier.sha256 = crate::sauvegarde::empreinte(&a).unwrap();
+        o.fichier.taille_octets = std::fs::metadata(&a).unwrap().len();
+        OutilFourni { outil: o, archive: Some(a) }
+    }
+
+    #[test]
+    fn un_trainer_s_installe_seul_dans_le_dossier_des_outils_et_se_retire() {
+        let d = tempfile::tempdir().unwrap();
+        let op = OutilsPc { dossier: d.path().join("outils"), garde: d.path().join("garde") };
+        let f = trainer_fourni(d.path());
+        let mut suivi = SuiviPose::default();
+        let b = installer_outil_pc_seul(&op, &f, false, "cyberpunk2077", "2026-12-04T20:00:00+01:00", &mut suivi, &|_, _, _| {}).unwrap();
+        assert_eq!(b.map(|b| b.ajoutes), Some(1), "seul le programme de la règle est posé");
+        assert_eq!(suivi.outils_poses, ["trainer_1"]);
+        let exe = op.dossier.join("trainer_1").join("Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ trainer");
+        let m = outil_pose(&op.garde, "trainer_1").unwrap();
+        assert_eq!((m.etat.as_str(), m.outil.as_ref().map(|o| o.portee.as_str()), m.domaine.as_deref()), ("installe", Some("pc"), Some("cyberpunk2077")));
+        // Déjà posé à cette révision : rien n'est refait.
+        let mut s2 = SuiviPose::default();
+        assert_eq!(installer_outil_pc_seul(&op, &f, true, "cyberpunk2077", "q", &mut s2, &|_, _, _| {}).unwrap(), None);
+        assert!(s2.outils_poses.is_empty());
+        // Le programme est trouvé strictement dans le dossier de l'outil.
+        assert_eq!(crate::trainers::programme_dans(&op.dossier.join("trainer_1"), &f.outil.trainer.as_ref().unwrap().exe).unwrap(), exe);
+        // Il se retire comme les autres outils du PC.
+        desinstaller_outil_pc(&op, "trainer_1").unwrap();
+        assert!(!exe.exists() && outil_pose(&op.garde, "trainer_1").is_none());
+        // Une archive qui n'est pas celle annoncée : refus, rien n'est posé, l'échec noté.
+        let mut faux = trainer_fourni(d.path());
+        faux.outil.fichier.sha256 = "0".repeat(64);
+        let mut s3 = SuiviPose::default();
+        assert!(installer_outil_pc_seul(&op, &faux, false, "cyberpunk2077", "q", &mut s3, &|_, _, _| {}).is_err());
+        assert_eq!((s3.outil_en_echec.as_deref(), s3.code), (Some("trainer_1"), Some("sha_different")));
+        assert!(!exe.exists());
+    }
+
+    #[test]
+    fn un_trainer_d_un_pack_s_installe_comme_un_outil_du_pc() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        let photo = sans_frogtend(&jeu);
+        let op = OutilsPc { dossier: d.path().join("outils"), garde: d.path().join("garde") };
+        let dm = DemandeNexus { outils_pc: Some(op.clone()), ..demande_outils(vec![outil_3c(d.path(), "reshade"), trainer_fourni(d.path())]) };
+        let mut suivi = SuiviPose::default();
+        installer_outils_seuls(&racines, &garde, &savoir_d5c(), &dm, &mut suivi, &|_, _, _| {}).unwrap();
+        assert_eq!(suivi.outils_poses, ["trainer_1", "reshade"]);
+        assert!(op.dossier.join("trainer_1").join("Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe").is_file());
+        assert!(outil_pose(&garde, "trainer_1").is_none(), "jamais dans le jeu");
+        assert_eq!(outil_pose(&op.garde, "trainer_1").unwrap().outil.unwrap().portee, "pc");
+        // Un outil du jeu dont l'archive est fausse : refus AVANT de rien poser (le trainer non plus).
+        desinstaller_outil_pc(&op, "trainer_1").unwrap();
+        desinstaller_racines(&racines, &garde, &outil_pose(&garde, "reshade").unwrap().cle, false).unwrap();
+        let mut faux = outil_3c(d.path(), "reshade");
+        faux.outil.fichier.sha256 = "0".repeat(64);
+        let dm = DemandeNexus { outils_pc: Some(op.clone()), ..demande_outils(vec![trainer_fourni(d.path()), faux]) };
+        let mut suivi = SuiviPose::default();
+        assert!(installer_outils_seuls(&racines, &garde, &savoir_d5c(), &dm, &mut suivi, &|_, _, _| {}).is_err());
+        assert!(outil_pose(&op.garde, "trainer_1").is_none(), "le trainer posé ici est retiré");
+        assert!(!op.dossier.join("trainer_1").join("Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe").exists());
+        assert_eq!(sans_frogtend(&jeu), photo);
     }
 
     #[test]

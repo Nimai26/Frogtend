@@ -65,8 +65,11 @@ pub const DECLENCHEUR_AVANT_RESTAURATION: &str = "avant_restauration";
 pub const DECLENCHEUR_RESTAUREE: &str = "restauree";
 /// Lot S7 : une partie jouée HORS de Frogtend (Steam, Epic, un raccourci…), rattrapée à l'ouverture du profil.
 pub const DECLENCHEUR_RATTRAPAGE: &str = "rattrapage";
+/// M5a (contrat 1.63 lot 4a, § J bis : déclencheur libre côté Frogtend) : les parties mises à l'abri AVANT une partie
+/// avec un trainer (il modifie la mémoire du jeu : une partie peut s'abîmer).
+pub const DECLENCHEUR_AVANT_TRAINER: &str = "avant_trainer";
 /// La liste fermée des déclencheurs.
-pub const DECLENCHEURS: [&str; 9] = [
+pub const DECLENCHEURS: [&str; 10] = [
     DECLENCHEUR_MAIN,
     DECLENCHEUR_APRES_PARTIE,
     DECLENCHEUR_AVANT_RETRAIT,
@@ -76,6 +79,7 @@ pub const DECLENCHEURS: [&str; 9] = [
     DECLENCHEUR_AVANT_RESTAURATION,
     DECLENCHEUR_RESTAUREE,
     DECLENCHEUR_RATTRAPAGE,
+    DECLENCHEUR_AVANT_TRAINER,
 ];
 
 /// Un déclencheur de la liste fermée.

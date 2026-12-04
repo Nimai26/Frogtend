@@ -1,0 +1,54 @@
+{
+ "ok": true,
+ "jeu": "cyberpunk2077",
+ "cle": "trainer_1",
+ "etat": "pret",
+ "actions": [
+  {
+   "action": "installer_outil",
+   "cle": "trainer_1"
+  },
+  {
+   "action": "outil_a_cote",
+   "cle": "trainer_1",
+   "programme": {
+    "base": "outil",
+    "outil": "trainer_1",
+    "chemin": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe"
+   },
+   "arguments": [],
+   "dossier_travail": "outil",
+   "quand": "apres_jeu",
+   "delai_s": 20,
+   "fermer_avec_le_jeu": true,
+   "admin": true,
+   "version_exe": [
+    "2.5"
+   ],
+   "touches": []
+  }
+ ],
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "antivirus",
+   "texte": "Un trainer modifie la mémoire du jeu : un antivirus peut le signaler à tort."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "anti_triche",
+   "texte": "Jamais en ligne : un trainer se joue seul, hors ligne."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "administrateur",
+   "texte": "Ce trainer demande les droits d'administrateur : Windows posera la question."
+  }
+ ],
+ "a_la_main": [
+  {
+   "geste_court": "Après le lancement, active les options du trainer avec ses touches (pense-bête dans le menu 🎯)"
+  }
+ ],
+ "verdict": "plage_couvre"
+}

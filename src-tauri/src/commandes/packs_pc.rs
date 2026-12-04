@@ -707,6 +707,7 @@ async fn archives_outils_seuls(
     s: &crate::noyau::Session,
     relais: &nr::Relais<'_>,
     garde: &std::path::Path,
+    outils_pc: Option<&crate::mods::OutilsPc>,
     cles: &[String],
     acceptes: &[String],
     maj: &[String],
@@ -720,10 +721,9 @@ async fn archives_outils_seuls(
     let (mut fournis, mut archives) = (Vec::new(), Vec::new());
     for c in cles {
         let o = registre.outil(c).ok_or_else(|| Erreur::Refus("Ce pack demande un outil que Firehouse ne décrit pas (ou plus) : il n'est pas installé.".into()))?;
-        if o.portee != "jeu" {
-            return Err(crate::mods_outils::pas_encore_gere("un outil pour tout le PC posé sans mod"));
-        }
-        if crate::mods::besoin_outil(garde, o, maj.contains(c))? == crate::mods::BesoinOutil::Rien {
+        // M5a : un outil pour tout le PC (un trainer `trainer_<n>`) : son état dans la garde des outils du PC.
+        let g = crate::mods::garde_de_l_outil(o, garde, outils_pc)?;
+        if crate::mods::besoin_outil(g, o, maj.contains(c))? == crate::mods::BesoinOutil::Rien {
             fournis.push(crate::mods::OutilFourni { outil: o.clone(), archive: None });
             continue;
         }
@@ -769,7 +769,8 @@ pub async fn mods_pc_pack_outils_telecharger(
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
-    let r = archives_outils_seuls(&s, &relais, &garde, &cles, &outils_acceptes.unwrap_or_default(), &outils_maj.unwrap_or_default(), &arret, &progres).await;
+    let op = outils_pc(&app).ok();
+    let r = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &cles, &outils_acceptes.unwrap_or_default(), &outils_maj.unwrap_or_default(), &arret, &progres).await;
     noyau.journaliser(&format!("pack de {domaine}, jeu {id} : archives de {} outil(s) seul(s) {}", cles.len(), if r.is_ok() { "reçues et vérifiées" } else { "pas reçues" }));
     r.map(|_| ())
 }
@@ -807,7 +808,8 @@ pub async fn mods_pc_pack_outils(
     let maj = outils_maj.unwrap_or_default();
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
-    let (fournis, archives) = archives_outils_seuls(&s, &relais, &garde, &cles, &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await?;
+    let op = outils_pc(&app).ok();
+    let (fournis, archives) = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &cles, &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await?;
     // Juste avant d'écrire : le pack tient toujours le jeu (revérifié), le jeu toujours libre, sa boutique inchangée, la
     // session celle de l'accord.
     pack_exige(&noyau, &s, id, Some(true))?;
@@ -826,6 +828,8 @@ pub async fn mods_pc_pack_outils(
         version_jeu: vu.version_exe.clone(),
         outils: fournis,
         outils_maj: maj,
+        // M5a : le dossier des outils réglé, pour un trainer du pack (installé comme un outil du PC, jamais lancé ici).
+        outils_pc: op,
         ..Default::default()
     };
     let (g, sv, p2) = (garde.clone(), savoir.clone(), progres.clone());

@@ -16,6 +16,7 @@
   import { annulerDessus, choisir, confirmer, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { accordCheatEngine } from '$lib/mods/cheatengine';
+  import { lignesTouches, SANS_TOUCHES } from '$lib/mods/trainer';
   import ListeSucces from '$lib/succes/ListeSucces.svelte';
   import SchemaManette from '$lib/manette/SchemaManette.svelte';
   import { EFFETS_IMAGE, libelleEffet } from '$lib/ludotheque/effetsImage';
@@ -43,6 +44,8 @@
   let options = $state(false);
   // L'écran des triches du jeu (lot 3, RetroArch).
   let triches = $state(false);
+  // M5a : la page « 🎯 Trainer » (ses touches), seulement quand un trainer tourne pour cette partie.
+  let trainer = $state(false);
   // L'écran des effets d'image (lot 2, RetroArch).
   let effets = $state(false);
 
@@ -113,6 +116,7 @@
     ouvert = null;
     options = false;
     triches = false;
+    trainer = false;
     boutons = null;
     effets = false;
     captures = null;
@@ -167,6 +171,7 @@
         lecture = null;
         options = false;
         triches = false;
+        trainer = false;
         boutons = null;
         effets = false;
         captures = null;
@@ -554,6 +559,7 @@
     else if (documents) revenir(() => (documents = null), '[data-ecran="documents"]');
     else if (options) revenir(() => (options = false), '[data-ecran="options"]');
     else if (triches) revenir(() => (triches = false), '[data-ecran="triches"]');
+    else if (trainer) revenir(() => (trainer = false), '[data-ecran="trainer"]');
     else if (boutons) revenir(fermerBoutons, '[data-ecran="boutons"]');
     else if (effets) revenir(() => (effets = false), '[data-ecran="effets"]');
     else reprendre();
@@ -713,6 +719,20 @@
       {/each}
       <button class="btn" onclick={() => revenir(() => (triches = false), '[data-ecran="triches"]')}>← Retour</button>
     </div>
+  {:else if trainer && menu.trainer}
+    <!-- M5a : le pense-bête des touches du trainer (touche → effet), jamais une superposition sur le jeu. -->
+    <header>
+      <h1>🎯 Trainer</h1>
+      <p class="muted">Ses touches s’appuient dans le jeu, au clavier. Reprends le jeu, puis appuie sur la touche de l’option voulue.</p>
+    </header>
+    <div class="liste" bind:this={liste}>
+      {#each lignesTouches(menu.trainer) as l (l)}
+        <p class="touche-trainer">{l}</p>
+      {:else}
+        <p class="muted">{SANS_TOUCHES}</p>
+      {/each}
+      <button class="btn" onclick={() => revenir(() => (trainer = false), '[data-ecran="trainer"]')}>← Retour</button>
+    </div>
   {:else if succes}
     <header>
       <h1>🏆 Succès</h1>
@@ -815,6 +835,9 @@
             : ''}
         </button>
       {/if}
+      {#if menu.trainer}
+        <button class="btn" data-ecran="trainer" onclick={() => revenir(() => (trainer = true))}>🎯 Trainer</button>
+      {/if}
       {#if cheatEngine}<button class="btn" onclick={brancherCheatEngine}>🧰 Cheat Engine</button>{/if}
       {#if a('reset')}
         <!-- BigPEmu : sa fenêtre de triches revient à chaque rechargement du jeu (ReadMe : « any time a software image is loaded »). -->
@@ -851,6 +874,11 @@
 {/if}
 
 <style>
+  /* M5a : une touche du trainer (« F1 → Santé infinie »), lisible à la télé. */
+  .touche-trainer {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
   .fond-jeu {
     position: fixed;
     inset: 0;

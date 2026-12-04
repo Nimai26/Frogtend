@@ -1,0 +1,14 @@
+{
+ "ok": true,
+ "jeu": "eldenring",
+ "cle": "trainer_2",
+ "etat": "refuse",
+ "actions": [],
+ "avertissements": [],
+ "a_la_main": [],
+ "verdict": "non_confirme",
+ "anti_triche": [
+  "Easy Anti-Cheat"
+ ],
+ "motif": "anti-triche connu pour ce jeu (Easy Anti-Cheat) : un admin peut autoriser les trainers s'il se joue hors ligne"
+}
