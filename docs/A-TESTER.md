@@ -6,6 +6,17 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 Outils de mods : REFramework (0.245.0, lot M3a) — ⚠ première pose d'un outil
+- [ ] 1. Vérifie que le dossier de RE4 (2023) n'a pas déjà de `dinput8.dll`. RE4 ▸ 🧩 Mods ▸ 📚 Tous les mods ▸
+      « Skip Intro Movies » ▸ ⬇ Installer.
+- [ ] 2. UN SEUL accord : « 🧰 REFramework, ajouté d'office », taille, place, avertissement antivirus. Dis oui.
+- [ ] 3. Dossier du jeu : `dinput8.dll`, `natives\…`, `re2_fw_config.txt` avec `LooseFileLoader_Enabled=true`.
+- [ ] 4. Lance RE4 : les vidéos d'intro ne passent plus.
+- [ ] 5. « 🧰 Outils » : REFramework « utilisé par 1 mod », Retirer grisé.
+- [ ] 6. Retire le mod : Frogtend propose de retirer aussi REFramework ; « Garder » une fois, puis retire l'outil.
+      Le dossier du jeu est comme avant.
+- [ ] 7. Au canapé : les mêmes étapes à la manette.
+
 ## 🖼 Images des serveurs hors ligne (0.244.1)
 - [ ] 1. Page des serveurs avec Internet : images de Minecraft et Palworld. Ferme Frogtend, coupe le réseau, rouvre la
       page : les images sont toujours là (bureau et Taodbox).

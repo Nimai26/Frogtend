@@ -1162,6 +1162,12 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **M3a LIVRÉ en 0.245.0 (04/12) — lot 1 du 1.63** : registre des outils (ETag/304, par profil), fichier d'outil (202,
+  206 + X-Complet, 404, 409), installer_outil portée « jeu » (REFramework), ini_cle (Loose File Loader : valeur
+  d'avant, retrait seulement si inchangée, jamais le fichier entier), DLL proxy jamais écrasée, outil = fichiers
+  ajoutés seulement, dépendances outil ↔ mods, mise à jour d'outil gardée sur le disque, un seul oui, onglet Outils,
+  retours de pose (pose/retrait/outil ; lancement_ok/plante PAS encore). Revues contrat, lancement, interface : 0
+  bloquant, importants corrigés. Portée « pc » (Fluffy) au lot 2.
 - **M2d LIVRÉ en 0.244.0 (04/12)** : demandes (POST/GET, suivi ≤ 1/min par profil, reprise au redémarrage, page
   ouverte seulement), avertissement_pose, prérequis bloqué par cause, pose_automatique:false (garde dans les 5
   commandes), savoir `verifie`, besoin 72 (`jeu` envoyé, jamais d'écrasement en silence). Revues contrat, lancement,

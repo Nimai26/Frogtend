@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.245.0 — 🧰 Les outils de mods : REFramework installé tout seul
+
+- Resident Evil 4 (2023), Resident Evil 2 (2019) : quand un mod a besoin de REFramework, Frogtend l'installe d'office,
+  règle lui-même son « Loose File Loader » (jeu fermé), puis pose le mod. Un seul accord dit tout (outil ajouté, taille,
+  place, durée, avertissement antivirus).
+- Si un autre programme du même genre est déjà là, Frogtend refuse plutôt que de le remplacer.
+- « Mes mods » gagne un onglet « 🧰 Outils » : un outil ne se retire pas tant qu'un mod en a besoin ; après le dernier
+  mod, Frogtend propose de le retirer (jamais sans ton oui). Le réglage remis comme avant, seulement s'il n'a pas changé.
+- Frogtend dit à Firehouse si une pose a réussi ou échoué (sans rien de personnel) : Firehouse s'en sert pour
+  améliorer ses façons de poser les mods.
+- Au canapé : tout à la manette.
+
 ## 0.244.1 — 🖼 Images des serveurs gardées sur le PC
 
 - Les images des serveurs de jeux (Minecraft, Palworld…) sont gardées sur le PC, pour chaque profil : elles restent
