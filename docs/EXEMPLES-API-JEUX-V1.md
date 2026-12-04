@@ -1813,3 +1813,39 @@ Sans image : `"image":""` et `"image_empreinte":null` (forme vide historique de 
 `installer_prerequis nexus:14` (Fluffy Mod Manager, déclaré par l'auteur) ; `poser_mod` « Skip Intro Movies for
 RE4R/natives/ » → `jeu:natives/`, `ignorer [modinfo.ini, screenshot.jpg]`. Le prérequis Fluffy n'est PAS posable
 aujourd'hui : son plan est refusé.
+
+> Complément réel du 04/12 ~04:45 (Firehouse), JSON exacts.
+
+### Demande RE2 (2019) — `POST /nexus/demandes {steam_appid: "883710", titre: "Resident Evil 2"}`
+```json
+{"ok":true,"demande_id":3,"etat":"en_preparation","estimation_min":15}
+```
+### `GET /nexus/demandes/3` pendant la préparation (`etape` vaut ensuite "domaine", "candidats", "savoir", "fiches")
+```json
+{"ok":true,"demande_id":3,"etat":"en_preparation","jeu":null,"etape":"en_attente","estimation_min":15,"motif":null}
+```
+### `GET /nexus/demandes/3` une fois prêt (l'année a choisi residentevil22019, pas la page de 1998)
+```json
+{"ok":true,"demande_id":3,"etat":"pret","jeu":"residentevil22019","etape":null,"estimation_min":null,"motif":null,"pose_automatique":true,"pose_motif":null}
+```
+### Échec réel — Resident Evil: Survivor `{launchbox_id: "464506"}` : POST puis GET
+```json
+{"ok":true,"demande_id":4,"etat":"en_preparation","estimation_min":15}
+```
+```json
+{"ok":true,"demande_id":4,"etat":"echec","jeu":null,"etape":null,"estimation_min":null,"motif":"jeu absent de Nexus (aucun jeu de ce nom)"}
+```
+`attente_accord` : AUCUN cas réel (budget jamais dépassé) ; forme du § 0 : `etat "attente_accord"`, `motif "en attente
+de l'accord de Seb (budget)"`, sans montant.
+
+### Plan réel RE4 2023 « Skip Intro Movies » 3169/17791
+```json
+{"ok":true,"jeu":"residentevil42023","mod_id":3169,"file_id":17791,"etat":"pret","etat_savoir":"a_confirmer","revision_savoir":"2026-12-04.3","revision_plan":"c0c847b4","archive_sha256":"27bab942507e2e0c799a023929496d810ce228099b5072661d6e4c206a219ae5","taille_decompressee":692155,"actions":[{"action":"installer_prerequis","cle":"nexus:14","mod_id":14,"file_id":null},{"action":"poser_mod","regles":[{"depuis":"Skip Intro Movies for RE4R/natives/","vers_racine":"jeu","vers":"natives/"}],"ignorer":["Skip Intro Movies for RE4R/modinfo.ini","Skip Intro Movies for RE4R/screenshot.jpg"]}],"fomod":null,"fichiers":5,"fichiers_couverts":5}
+```
+### Plan réel du prérequis Fluffy (mod 14, fichier principal 6737, 22 Mo, PAS gardé chez Firehouse) — `a_obtenir` avec `apercu`
+Une fois l'archive obtenue, le plan serait `refuse` (exe, dll, Data/*.pkg non couverts → `non_couverts`). Fluffy est un
+OUTIL (contrat 1.63). Règle : un prérequis dont le plan est `refuse` bloque le mod qui le demande (« prérequis Fluffy
+Mod Manager : à installer à la main », rien n'est posé).
+```json
+{"ok":true,"jeu":"residentevil42023","mod_id":14,"file_id":6737,"etat":"a_obtenir","apercu":{"file_id":6737,"motifs":["Data/*.pkg (3)","*.dll (2)","*.exe (2)","*.txt (2)","Data/*.cfg (1)","Data/Version/*.txt (1)","Legalese/*.txt (1)","Legalese/Curl/*.txt (1)","Legalese/OpenSans/*.txt (1)","Legalese/miniz/LICENSE (1)"],"source":"nexus"}}
+```

@@ -1049,6 +1049,13 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   « installés et actifs » tant que 1.63 n'a pas l'activation `ini_cle`. À VENIR : contrat 1.63 « outils de mods »
   (Fluffy, OpenKH/KH ReFined, trainers, ReShade ; Seb tranche d'abord la sécurité) ; un jeu « collection » (KH HD
   1.5+2.5) relié à plusieurs domaines Nexus.
+- **Demandes : exemples réels complets (04/12 ~04:45)** : en_preparation (POST et GET, `etape` en_attente → domaine →
+  candidats → savoir → fiches), pret (RE2 2019), echec réel (« jeu absent de Nexus ») ; attente_accord sans cas réel
+  (forme du § 0, sans montant). Plan RE4 « Skip Intro » réel (installer_prerequis nexus:14) et plan réel `a_obtenir`
+  + `apercu` du prérequis Fluffy (outil → refusé une fois obtenu ; un prérequis refusé bloque le mod). **4.42.3
+  annoncée** : `avertissement_pose` dans le savoir (une phrase ou null, TOUJOURS présent comme `exe`), posé sur les
+  savoirs RE Engine (Loose File Loader de REFramework). Seb a tranché la sécurité du 1.63 ; projet « outils de mods »
+  à venir.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
