@@ -1162,6 +1162,11 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **M3b LIVRÉ en 0.246.0 (04/12) — lot 2 du 1.63** : dossier des outils réglé (bureau et canapé, figé tant qu'un outil
+  y est), Fluffy de portée pc (Data/ : seuls ses fichiers ; config.cfg, GameInfo.bin, Games/ jamais), deposer_archive
+  (intacte, nom d'origine, jamais d'écrasement), gestionnaire fluffy (voie vérifiée avant l'accord), gestes à la main,
+  retrait sur oui explicite, installed.ini en simple indice, Fluffy fermé exigé, registre abîmé écartable. Revues
+  contrat, lancement, interface : 0 bloquant, importants corrigés. Nom court « RE4R » à confirmer en vrai.
 - **Décision de Seb (04/12)** : la lecture de Compatibility.ini sur GitHub par l'installateur de ReShade est TOLÉRÉE (comme OpenKH) ; sans objet tant que ReShade est servi « sans exécution » (version retenue avec Firehouse).
 - **M3a LIVRÉ en 0.245.0 (04/12) — lot 1 du 1.63** : registre des outils (ETag/304, par profil), fichier d'outil (202,
   206 + X-Complet, 404, 409), installer_outil portée « jeu » (REFramework), ini_cle (Loose File Loader : valeur

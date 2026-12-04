@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 Fluffy Mod Manager (0.246.0, lot M3b) — à faire quand un admin aura confié un jeu à Fluffy
+- [ ] 1. ⚙ Réglages ▸ Emplacements : le bloc « 🧰 Outils de mods pour tout le PC » montre le dossier proposé.
+- [ ] 2. RE4 2023 confié à Fluffy (dans Firehouse) ▸ « Skip Intro Movies » ▸ Installer : UN seul oui (Fluffy, ses
+      avertissements dont « avant une mise à jour du jeu… », le geste).
+- [ ] 3. Après la pose : « ✋ posé, à activer » ; l'archive est dans `<dossier des outils>\fluffy\Games\RE4R\Mods\`.
+- [ ] 4. Ouvre Fluffy : le mod y apparaît-il ? (ça confirme le nom « RE4R ») Active-le, joue.
+- [ ] 5. Désactive-le dans Fluffy, puis retire-le dans Frogtend (geste, puis question).
+- [ ] 6. Retire Fluffy depuis Emplacements : `Data\config.cfg` et `Games\` restent.
+- [ ] 7. L'étape 2 au canapé.
+
 ## 🧰 Outils de mods : REFramework (0.245.0, lot M3a) — ⚠ première pose d'un outil
 - [ ] 1. Vérifie que le dossier de RE4 (2023) n'a pas déjà de `dinput8.dll`. RE4 ▸ 🧩 Mods ▸ 📚 Tous les mods ▸
       « Skip Intro Movies » ▸ ⬇ Installer.

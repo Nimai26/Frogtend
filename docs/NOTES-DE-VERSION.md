@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.246.0 — 🧰 Fluffy Mod Manager
+
+- Nouveau réglage (Emplacements, et au canapé) : « Dossier des outils de mods », où vont les outils qui servent à tout
+  le PC. Il ne change pas tant qu'un outil y est installé.
+- Quand un jeu est confié à Fluffy Mod Manager (choix d'un admin dans Firehouse), Frogtend installe Fluffy et y dépose
+  le mod tel quel ; il te dit ensuite le geste à faire dans Fluffy (« ✋ posé, à activer »). Frogtend ne touche jamais
+  aux réglages de Fluffy ni à ses jeux.
+- Le conseil « avant une mise à jour du jeu, désactive ses mods dans Fluffy » est dit à l'accord et rappelé sur la ligne
+  du mod.
+- Retirer un mod confié à Fluffy : Frogtend montre d'abord le geste, puis te demande si tu l'as bien désactivé dans
+  Fluffy ; il ne retire jamais seul.
+- Prudence : Fluffy doit être fermé pour être installé ou mis à jour ; un mélange des deux façons de poser les mods sur
+  un même jeu est refusé avant tout téléchargement.
+
 ## 0.245.0 — 🧰 Les outils de mods : REFramework installé tout seul
 
 - Resident Evil 4 (2023), Resident Evil 2 (2019) : quand un mod a besoin de REFramework, Frogtend l'installe d'office,
