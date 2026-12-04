@@ -11,6 +11,12 @@
 // (accord simple, rien n'est téléchargé sur le PC), puis l'avancement, relu au plus une fois par minute tant que la page
 // est ouverte (la demande est gardée par le cœur pour ce profil et ce jeu : reprise à la réouverture, même après un
 // redémarrage) ; à `pret`, la liste s'affiche. `pose_automatique: false` : son motif en tête, « Installer » grisé.
+// 0.246.2 (vu par Seb) : le cœur refuse de relire la MÊME page de « Tous » (tri et recherche compris) moins de 30 s après
+// une lecture qui avait des vérifications en cours. Donc : jamais deux lectures de la même page en route en même temps
+// (une seule question, partagée) ; au retour sur un tri, une recherche ou l'onglet « Tous » lus il y a moins de 30 s, ce
+// qui avait été reçu est réaffiché sans rien redemander ; la relecture des verdicts saute une page lue il y a moins de
+// 30 s ; et si le cœur refuse malgré tout (« trop tôt »), rien n'est vidé ni dit comme une erreur : la liste affichée
+// reste, « vérification en cours », et la page est relue d'elle-même après le délai.
 import { api, estErreurCoeur, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, PaginationServeur, SourceMods, VueMods } from '$lib/contenus/sourceMods';
@@ -29,16 +35,19 @@ import {
   lignesNexus,
   majVerdicts,
   motifSansPoseDemande,
+  estRelectureTropTot,
   ONGLETS_NEXUS,
   paquetNexus,
   PLAFOND_NEXUS,
   pourquoiVideNexus,
   RELECTURE_DEMANDE_MS,
+  RELECTURE_MIN_MS,
   RELECTURE_VERDICTS_MS,
   texteAccordDemande,
   texteDemande,
   texteDomainePropose,
   TRIS_NEXUS,
+  VERIFICATION_EN_ATTENTE,
   type ModNexusVu,
 } from './modsNexus';
 
@@ -53,9 +62,14 @@ interface EtatOnglet {
   erreur: string | null;
   /** Les pages dont des verdicts sont encore en cours (offset → count), pour les relire. */
   aRelire: Map<number, number>;
+  /** 0.246.2 : quand chaque page a été lue la dernière fois (offset → `Date.now()`), pour la garde des 30 s du cœur. */
+  lues: Map<number, number>;
+  /** 0.246.2 : la liste d'avant, laissée affichée pendant qu'une page refusée « trop tôt » attend (jamais de « Voir de
+   * plus » dessus : elle n'est pas de ce tri ou de cette recherche). */
+  provisoire?: boolean;
 }
 
-const vide = (): EtatOnglet => ({ mods: [], total: null, suivant: 0, derniere: null, erreur: null, aRelire: new Map() });
+const vide = (): EtatOnglet => ({ mods: [], total: null, suivant: 0, derniere: null, erreur: null, aRelire: new Map(), lues: new Map() });
 
 /** Le message quand la version du jeu n'a pas pu être lue (la liste de tous les mods n'est pas demandée). */
 export const SANS_VERSION =
@@ -97,6 +111,15 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   /** L'ouverture de la page pour un jeu et un profil (une action finie sur une autre ouverture ne touche à rien). */
   private ouverture = 0;
   private minuterie: ReturnType<typeof setTimeout> | null = null;
+  /** 0.246.2 : une page de « Tous » refusée « trop tôt » par le cœur attend d'être relue (vrai : « vérification en cours »). */
+  verificationEnAttente = $state(false);
+  private minuterieAttente: ReturnType<typeof setTimeout> | null = null;
+  /** 0.246.2 : les lectures en route (même page : une seule question, partagée). */
+  private enVol = new Map<string, Promise<ListeModsPc>>();
+  /** 0.246.2 : ce qui a été reçu pour « Tous » par recherche et tri (réaffiché au retour dans les 30 s). */
+  private memoire = new Map<string, EtatOnglet>();
+  /** 0.246.2 : la liste de « Tous » affichée avant un changement de tri ou de recherche (gardée si le cœur refuse). */
+  private precedente: EtatOnglet | null = null;
   private ordre: string[] = [];
   private vue: VueMods = { ordreVisible: () => this.mods.map((m) => m.cle), lieuDuFocus: () => ({ conteneur: null, secours: null }) };
 
@@ -174,7 +197,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   }
   get encore(): number {
     const c = this.courant;
-    if (c.total === null) return 0;
+    if (c.total === null || c.provisoire) return 0;
     return Math.max(0, c.total - c.suivant);
   }
   get auPlafond(): boolean {
@@ -206,6 +229,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   }
   pourquoiVide(o: string, _f: string | null, r: string) {
     if (this.enChargement) return 'Chargement…';
+    if (o === 'tous' && this.verificationEnAttente) return VERIFICATION_EN_ATTENTE;
     if (this.jeu?.etat === 'a_choisir') return 'Choisis d’abord le jeu sur Nexus Mods (ci-dessus).';
     const sansVersion = o === 'tous' && this.savoir && !this.savoir.version_exe ? SANS_VERSION : null;
     return pourquoiVideNexus(o, r || this.q, this.parOnglet[o]?.erreur ?? null, sansVersion);
@@ -261,8 +285,37 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   fermer() {
     if (this.minuterie) clearTimeout(this.minuterie);
     this.minuterie = null;
+    this.arreterAttente();
     this.arreterSuiviDemande();
+    this.enVol.clear();
+    this.memoire.clear();
+    this.precedente = null;
     this.generation++;
+  }
+
+  private arreterAttente() {
+    if (this.minuterieAttente) clearTimeout(this.minuterieAttente);
+    this.minuterieAttente = null;
+    this.verificationEnAttente = false;
+  }
+
+  /** 0.246.2 : la clé de ce qui est demandé pour « Tous » (recherche et tri). */
+  private cleTous(): string {
+    return JSON.stringify([this.q.trim(), this.tri]);
+  }
+
+  /** 0.246.2 : une page chez Firehouse ; la même page déjà en route n'est JAMAIS redemandée (la question est partagée). */
+  private lire(domaine: string, onglet: string, offset: number, count: number, q: string | null, tri: string | null): Promise<ListeModsPc> {
+    const cle = JSON.stringify([this.id, domaine, onglet, offset, count, q, tri]);
+    let p = this.enVol.get(cle);
+    if (!p) {
+      const enRoute = api.modsPcListe(this.id, domaine, onglet, offset, count, q, tri).finally(() => {
+        if (this.enVol.get(cle) === enRoute) this.enVol.delete(cle);
+      });
+      p = enRoute;
+      this.enVol.set(cle, p);
+    }
+    return p;
   }
 
   private arreterSuiviDemande() {
@@ -323,21 +376,37 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const count = this.paquet;
     if (onglet === this.onglet) this.enChargement = true;
     try {
-      const l = await api.modsPcListe(this.id, d, onglet, offset, count, q, tri);
+      const l = await this.lire(d, onglet, offset, count, q, tri);
       if (!this.vivante(g)) return 0;
       const e = this.parOnglet[onglet];
       const { mods, ajoutes } = offset === 0 ? { mods: ajouterPage([], l.mods).mods, ajoutes: l.mods.length } : ajouterPage(e.mods, l.mods);
       const aRelire = offset === 0 ? new Map<number, number>() : new Map(e.aRelire);
       if (l.verifications_en_cours > 0) aRelire.set(offset, count);
+      const lues = offset === 0 ? new Map<number, number>() : new Map(e.lues);
+      lues.set(offset, Date.now());
       // Une page vide avant le total annoncé : la liste s'arrête là (jamais un « Voir de plus » qui ne ferait rien).
       const suivant = offset + l.mods.length;
       const total = l.mods.length === 0 && offset > 0 ? suivant : l.total;
-      this.parOnglet[onglet] = { mods, total, suivant, derniere: l, erreur: null, aRelire };
+      this.parOnglet[onglet] = { mods, total, suivant, derniere: l, erreur: null, aRelire, lues };
+      if (onglet === 'tous') {
+        this.arreterAttente();
+        this.precedente = null;
+      }
       if (onglet === 'tous' && !q) this.totalTous = l.total;
       if (aRelire.size) this.planifierRelecture(g);
       return ajoutes;
     } catch (x) {
-      if (this.vivante(g)) this.parOnglet[onglet] = { ...this.parOnglet[onglet], erreur: motifDuRefus(x) };
+      if (!this.vivante(g)) return 0;
+      if (onglet === 'tous' && estRelectureTropTot(x)) {
+        // 0.246.2 : le cœur garde le rythme des 30 s : rien n'est vidé ni dit comme une erreur ; la liste affichée (ou
+        // celle d'avant ce tri, cette recherche) reste, et la page est relue d'elle-même après le délai.
+        const e = this.parOnglet.tous;
+        if (!e.mods.length && this.precedente?.mods.length)
+          this.parOnglet.tous = { ...this.precedente, erreur: null, aRelire: new Map(), lues: new Map(), provisoire: true };
+        this.attendrePuisRelire(g, offset);
+        return 0;
+      }
+      this.parOnglet[onglet] = { ...this.parOnglet[onglet], erreur: motifDuRefus(x) };
       return 0;
     } finally {
       if (this.vivante(g) && onglet === this.onglet) this.enChargement = false;
@@ -354,6 +423,29 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     }, RELECTURE_VERDICTS_MS);
   }
 
+  /** 0.246.2 : une page de « Tous » refusée « trop tôt » : relue d'elle-même après le délai (une seule attente à la fois). */
+  private attendrePuisRelire(g: number, offset: number) {
+    this.verificationEnAttente = true;
+    if (this.minuterieAttente) return;
+    this.minuterieAttente = setTimeout(() => {
+      this.minuterieAttente = null;
+      if (!this.vivante(g)) return;
+      const e = this.parOnglet.tous;
+      // La page attendue : la première (liste vide ou celle d'avant), ou la suivante de la liste affichée.
+      const page = e.provisoire || e.total === null ? 0 : offset === e.suivant ? offset : null;
+      if (page === null) {
+        this.verificationEnAttente = false;
+        return;
+      }
+      // Pendant une partie : rien ne part ; l'attente reprend (jamais une liste vide dite « aucun mod »).
+      if (lancementImpossible()) {
+        this.attendrePuisRelire(g, offset);
+        return;
+      }
+      void this.lirePage(g, 'tous', page);
+    }, RELECTURE_VERDICTS_MS);
+  }
+
   private async relireVerdicts(g: number) {
     if (!this.vivante(g) || lancementImpossible()) return;
     const d = this.domaine;
@@ -361,12 +453,16 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     if (!d || !e.aRelire.size) return;
     const q = this.q.trim() || null;
     for (const [offset, count] of [...e.aRelire]) {
+      // 0.246.2 : une page lue il y a moins de 30 s (« Voir de plus » tout juste) attend le tour suivant.
+      const lue = this.parOnglet.tous.lues.get(offset);
+      if (lue !== undefined && Date.now() - lue < RELECTURE_MIN_MS) continue;
       try {
-        const l = await api.modsPcListe(this.id, d, 'tous', offset, count, q, this.tri);
+        const l = await this.lire(d, 'tous', offset, count, q, this.tri);
         if (!this.vivante(g)) return;
         majVerdicts(this.parOnglet.tous.mods, l.mods);
         if (l.verifications_en_cours > 0) this.parOnglet.tous.aRelire.set(offset, count);
         else this.parOnglet.tous.aRelire.delete(offset);
+        this.parOnglet.tous.lues.set(offset, Date.now());
         this.parOnglet.tous.derniere = l;
       } catch {
         // Trop tôt (le cœur garde le rythme des 30 s) ou Firehouse injoignable : la page sera relue au tour suivant.
@@ -383,11 +479,33 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const e = this.parOnglet[o];
     // Déjà lu (sans recherche) : rien à redemander ; sinon la première page.
     if (e && e.total !== null && !e.erreur) return;
+    // 0.246.2 : « Tous » refusé « trop tôt » attend déjà sa relecture ; ou lu il y a moins de 30 s (avant une recherche
+    // oubliée) : réaffiché, rien n'est redemandé.
+    if (o === 'tous' && (this.minuterieAttente || this.reprendreTous())) return;
     void this.lirePage(this.generation, o, 0);
+  }
+
+  /** 0.246.2 : « Tous » pour cette recherche et ce tri a été reçu il y a moins de 30 s : réaffiché tel quel (vrai), sans
+   * rien redemander (le cœur le refuserait). */
+  private reprendreTous(): boolean {
+    const m = this.memoire.get(this.cleTous());
+    const lu = m?.lues.get(0);
+    if (!m || lu === undefined || Date.now() - lu >= RELECTURE_MIN_MS) return false;
+    this.parOnglet.tous = m;
+    if (!this.q.trim()) this.totalTous = m.total;
+    if (m.aRelire.size) this.planifierRelecture(this.generation);
+    return true;
+  }
+
+  /** 0.246.2 : « Tous » tel qu'il est affiché, gardé sous sa recherche et son tri (avant qu'ils changent). */
+  private garderTous() {
+    const e = this.parOnglet.tous;
+    if (e.total !== null && !e.erreur && !e.provisoire && e.lues.has(0)) this.memoire.set(this.cleTous(), e);
   }
 
   rechercher(q: string) {
     if (q.trim() === this.q.trim()) return;
+    this.garderTous();
     this.q = q;
     // Une nouvelle recherche : les relectures et réponses d'avant sont jetées ; « Tous » relu tout de suite s'il est
     // affiché, sinon à son ouverture.
@@ -397,24 +515,37 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
 
   /** La recherche oubliée : « Tous » repart de zéro (relu à son ouverture). */
   private oublierRecherche() {
+    this.garderTous();
     this.q = '';
     if (this.minuterie) clearTimeout(this.minuterie);
     this.minuterie = null;
+    this.arreterAttente();
+    this.precedente = null;
     this.generation++;
     this.parOnglet.tous = vide();
   }
 
   trier(t: string) {
     if (t === this.tri || !TRIS_NEXUS.some((x) => x.cle === t)) return;
+    this.garderTous();
     this.tri = t;
     this.relancer();
   }
 
-  /** Repart de la première page de « Tous » (recherche ou tri changés) : les réponses d'avant sont jetées. */
+  /** Repart de la première page de « Tous » (recherche ou tri changés) : les réponses d'avant sont jetées. 0.246.2 : ce
+   * tri, cette recherche reçus il y a moins de 30 s sont réaffichés sans rien redemander. */
   private relancer() {
     if (this.minuterie) clearTimeout(this.minuterie);
     this.minuterie = null;
+    this.arreterAttente();
     this.generation++;
+    const e = this.parOnglet.tous;
+    if (this.reprendreTous()) {
+      this.precedente = null;
+      return;
+    }
+    // La liste affichée est gardée de côté : si le cœur refuse « trop tôt », c'est elle qui reste à l'écran.
+    if (e.mods.length) this.precedente = e;
     this.parOnglet.tous = vide();
     void this.lirePage(this.generation, 'tous', 0);
   }

@@ -81,6 +81,12 @@ vi.mock('$app/state', () => ({
 import PageModsPc from './PageModsPc.svelte';
 import { appliquer } from '$lib/taodbox/manette.svelte';
 import { ModsNexusJeu } from './modsNexus.svelte';
+import { estRelectureTropTot, RELECTURE_TROP_TOT } from './modsNexus';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+/** Le texte du refus du cœur (nexus_relais.rs, `RELECTURE_TROP_TOT`). */
+const TROP_TOT_COEUR = 'La compatibilité de ces mods est encore en cours de vérification chez Firehouse : relis la page dans quelques secondes.';
 
 Element.prototype.scrollIntoView = () => {};
 vi.spyOn(history, 'back').mockImplementation(() => {});
@@ -234,7 +240,10 @@ describe('« Tous les mods » au bureau', () => {
     expect(lignes()[0].classList.contains('grise')).toBe(true);
   });
 
-  it('une recherche oubliée en changeant d’onglet : « Tous » est relu sans elle (jamais ses résultats sous un champ vide)', async () => {
+  it('une recherche oubliée en changeant d’onglet : « Tous » revient sans elle (jamais ses résultats sous un champ vide)', async () => {
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string, _o: number, _c: number, q: string | null) =>
+      liste === 'tous' ? page([mod(q ? 2 : 1, { nom: q ? `trouvé ${q}` : 'sans recherche' })], { total: 1 }) : page([]),
+    );
     await ouvrir();
     await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
     await attendre();
@@ -243,13 +252,31 @@ describe('« Tous les mods » au bureau', () => {
     await vi.advanceTimersByTimeAsync(450);
     vi.useRealTimers();
     await attendre();
+    expect(noms()).toEqual(['trouvé arc']);
     await fireEvent.click(screen.getByRole('tab', { name: /Recommandés/ }));
     await attendre();
     const avant = f.liste.mock.calls.length;
+    const maintenant = Date.now();
+    // 0.246.2 : « Tous » sans recherche a été reçu il y a moins de 30 s : réaffiché, rien n'est redemandé.
     await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
     await attendre();
-    expect(f.liste.mock.calls.length).toBe(avant + 1);
+    expect(f.liste.mock.calls.length).toBe(avant);
+    expect(noms()).toEqual(['sans recherche']);
+    expect((screen.getByRole('searchbox', { name: 'Chercher un mod' }) as HTMLInputElement).value).toBe('');
+    // Plus de 30 s après : relu chez Firehouse (sans la recherche).
+    await fireEvent.input(screen.getByRole('searchbox', { name: 'Chercher un mod' }), { target: { value: 'arc' } });
+    await new Promise((r) => setTimeout(r, 450));
+    await attendre();
+    await fireEvent.click(screen.getByRole('tab', { name: /Recommandés/ }));
+    await attendre();
+    const n = f.liste.mock.calls.length;
+    const horloge = vi.spyOn(Date, 'now').mockReturnValue(maintenant + 31_000);
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    horloge.mockRestore();
+    expect(f.liste.mock.calls.length).toBe(n + 1);
     expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'endorsements']);
+    expect(noms()).toEqual(['sans recherche']);
   });
 
   it('une page suivante qui échoue est dite', async () => {
@@ -597,5 +624,202 @@ describe('M2d : corrections après revue', () => {
     await vi.advanceTimersByTimeAsync(600_000);
     expect(f.demande).toHaveBeenCalledTimes(2);
     s.fermer();
+  });
+});
+
+// 0.246.2 (vu par Seb, Cyberpunk, 28 212 mods) : changer de tri dans « Tous » vidait la liste et n'affichait que « ⚠ La
+// compatibilité de ces mods est encore en cours de vérification… » — le refus du cœur quand la MÊME page de « Tous »
+// (tri compris) est relue moins de 30 s après une lecture qui avait des vérifications en cours (nexus_relais.rs,
+// `RELECTURE_TROP_TOT`). Le cœur est simulé ici avec SA garde, au plus près.
+describe('0.246.2 : la garde des 30 s du cœur (tri, onglets, « Voir de plus »)', () => {
+  /** Le cœur simulé : la même page (offset, count, q, tri) relue < 30 s après une lecture avec des vérifications en
+   * cours est refusée sur place, comme `Relais::mods_tous`. */
+  function coeur(reponse: (offset: number, tri: string | null) => ListeModsPc) {
+    const lues = new Map<string, { t: number; enCours: boolean }>();
+    const tous: string[] = [];
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string, offset: number, count: number, q: string | null, tri: string | null) => {
+      if (liste !== 'tous') return liste === 'recommandes' ? copie(recommandes) : page([]);
+      const cle = `${offset}|${count}|${q ?? ''}|${tri ?? ''}`;
+      tous.push(cle);
+      const l = lues.get(cle);
+      if (l?.enCours && Date.now() - l.t < 30_000) throw { sorte: 'refus', motif: TROP_TOT_COEUR };
+      const r = reponse(offset, tri);
+      lues.set(cle, { t: Date.now(), enCours: r.verifications_en_cours > 0 });
+      return r;
+    });
+    return { lues, tous };
+  }
+  const parTri = (offset: number, tri: string | null) =>
+    page([mod(offset + 1, { nom: `${tri} ${offset + 1}` }), mod(offset + 2, { nom: `${tri} ${offset + 2}` })], { total: 6, offset, verifications_en_cours: 2 });
+
+  it('le texte du refus est celui du cœur, mot pour mot', () => {
+    const rs = readFileSync(resolve(process.cwd(), 'src-tauri/src/nexus_relais.rs'), 'utf8');
+    expect(rs).toContain(`pub const RELECTURE_TROP_TOT: &str = "${TROP_TOT_COEUR}";`);
+    expect(RELECTURE_TROP_TOT).toBe(TROP_TOT_COEUR);
+  });
+
+  it('aller et revenir entre les tris : jamais vidée, jamais le refus montré, rien de redemandé dans les 30 s', async () => {
+    const c = coeur(parTri);
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(noms()).toEqual(['endorsements 1', 'endorsements 2']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Les plus téléchargés' }));
+    await attendre();
+    expect(noms()).toEqual(['downloads 1', 'downloads 2']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Les plus récents' }));
+    await attendre();
+    expect(noms()).toEqual(['maj 1', 'maj 2']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Les plus téléchargés' }));
+    await attendre();
+    expect(noms()).toEqual(['downloads 1', 'downloads 2']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Les plus appréciés' }));
+    await attendre();
+    expect(noms()).toEqual(['endorsements 1', 'endorsements 2']);
+    expect(screen.queryByText(/⚠/)).toBeNull();
+    // Chaque page n'a été demandée qu'UNE fois (le reste : ce qui avait été reçu, réaffiché).
+    expect(c.tous).toEqual(['0|50||endorsements', '0|50||downloads', '0|50||maj']);
+    expect(f.toast).not.toHaveBeenCalled();
+  });
+
+  it('jamais deux lectures de la même page coup sur coup : « Tous » ouvert pendant que sa première page est en route', async () => {
+    const attentes: ((l: ListeModsPc) => void)[] = [];
+    f.liste.mockImplementation((_id: number, _d: string, liste: string) => (liste === 'tous' ? new Promise<ListeModsPc>((ok) => attentes.push(ok)) : Promise.resolve(page([]))));
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    // La première page de « Tous » est partie (le total du sélecteur) ; la personne ouvre l'onglet avant la réponse.
+    s.changerOnglet('tous');
+    await attendre();
+    expect(f.liste.mock.calls.filter((x) => x[2] === 'tous')).toHaveLength(1);
+    attentes[0](page([mod(1, { nom: 'Un' })], { total: 1, verifications_en_cours: 1 }));
+    await attendre();
+    expect(s.mods.map((m) => m.nom)).toEqual(['Un']);
+    expect(s.courant.erreur).toBeNull();
+    expect(s.enChargement).toBe(false);
+    s.fermer();
+  });
+
+  it('un refus « trop tôt » (page relue juste après une autre ouverture) : pas une erreur, relu après le délai', async () => {
+    vi.useFakeTimers();
+    const c = coeur(parTri);
+    // Une première ouverture lit « Tous » ; la page est fermée et rouverte aussitôt (autre profil revenu, liste relue…).
+    const s1 = new ModsNexusJeu();
+    s1.ouvrir(12, 'Cyberpunk', false);
+    await vi.advanceTimersByTimeAsync(0);
+    s1.fermer();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await vi.advanceTimersByTimeAsync(0);
+    s.changerOnglet('tous');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(c.tous).toEqual(['0|50||endorsements', '0|50||endorsements']);
+    // Refusé par le cœur : jamais dit comme une erreur ; « vérification en cours ».
+    expect(s.courant.erreur).toBeNull();
+    expect(s.pourquoiVide('tous', null, '')).not.toContain('⚠');
+    expect(s.verificationEnAttente).toBe(true);
+    // Relu de lui-même après le délai : la liste arrive.
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(s.mods.map((m) => m.nom)).toEqual(['endorsements 1', 'endorsements 2']);
+    expect(s.verificationEnAttente).toBe(false);
+    s.fermer();
+  });
+
+  it('un refus « trop tôt » ne vide jamais la liste déjà affichée', async () => {
+    vi.useFakeTimers();
+    const c = coeur(parTri);
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await vi.advanceTimersByTimeAsync(0);
+    s.changerOnglet('tous');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.mods.map((m) => m.nom)).toEqual(['endorsements 1', 'endorsements 2']);
+    // Le cœur a déjà lu « downloads » il y a 10 s (une autre ouverture) : la page affichée reste en attendant.
+    c.lues.set('0|50||downloads', { t: Date.now() - 10_000, enCours: true });
+    s.trier('downloads');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.courant.erreur).toBeNull();
+    expect(s.mods.length).toBe(2);
+    expect(s.verificationEnAttente).toBe(true);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(s.mods.map((m) => m.nom)).toEqual(['downloads 1', 'downloads 2']);
+    s.fermer();
+  });
+
+  it('« Voir de plus » puis la relecture des verdicts : une page lue il y a moins de 30 s n’est pas redemandée', async () => {
+    vi.useFakeTimers();
+    const c = coeur(parTri);
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await vi.advanceTimersByTimeAsync(0);
+    s.changerOnglet('tous');
+    await vi.advanceTimersByTimeAsync(20_000);
+    await s.chargerSuite();
+    expect(c.tous.at(-1)).toBe('2|50||endorsements');
+    const avant = c.tous.length;
+    // La relecture des verdicts (31 s après la première page) : la page 0, pas la page 2 (lue il y a 11 s).
+    await vi.advanceTimersByTimeAsync(11_500);
+    expect(c.tous.slice(avant)).toEqual(['0|50||endorsements']);
+    expect(s.courant.erreur).toBeNull();
+    expect(s.mods.length).toBe(4);
+    // Puis la page 2 à son tour, 30 s après SA lecture.
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(c.tous.slice(avant)).toContain('2|50||endorsements');
+    expect(f.toast).not.toHaveBeenCalled();
+    s.fermer();
+  });
+
+  it('« Voir de plus » refusé « trop tôt » : pas d’erreur dite, la liste reste, la page suivante arrive après le délai', async () => {
+    vi.useFakeTimers();
+    const c = coeur(parTri);
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await vi.advanceTimersByTimeAsync(0);
+    s.changerOnglet('tous');
+    await vi.advanceTimersByTimeAsync(0);
+    // Le cœur a lu cette page suivante il y a 5 s (une autre ouverture de la page).
+    c.lues.set('2|50||endorsements', { t: Date.now() - 5_000, enCours: true });
+    expect(await s.chargerSuite()).toBe(0);
+    expect(f.toast).not.toHaveBeenCalled();
+    expect(s.courant.erreur).toBeNull();
+    expect(s.mods.length).toBe(2);
+    expect(s.verificationEnAttente).toBe(true);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(s.mods.map((m) => m.nom)).toEqual(['endorsements 1', 'endorsements 2', 'endorsements 3', 'endorsements 4']);
+    expect(s.verificationEnAttente).toBe(false);
+    s.fermer();
+  });
+
+  it('le refus « trop tôt » reconnu (et lui seul)', () => {
+    expect(estRelectureTropTot({ sorte: 'refus', motif: TROP_TOT_COEUR })).toBe(true);
+    expect(estRelectureTropTot({ sorte: 'refus', motif: 'Ce tri des mods n’existe pas.' })).toBe(false);
+    expect(estRelectureTropTot({ sorte: 'reseau', motif: TROP_TOT_COEUR })).toBe(false);
+    expect(estRelectureTropTot(TROP_TOT_COEUR)).toBe(false);
+    expect(estRelectureTropTot(null)).toBe(false);
+  });
+
+  it('au canapé : LB / RB qui reviennent sur « Tous » ne redemandent rien, et une vraie erreur reste dite', async () => {
+    const c = coeur(parTri);
+    await ouvrir(true);
+    appliquer('suivant');
+    await attendre();
+    appliquer('suivant');
+    await attendre();
+    expect(screen.getByRole('tab', { name: /Tous/ }).getAttribute('aria-selected')).toBe('true');
+    appliquer('suivant');
+    await attendre();
+    appliquer('precedent');
+    await attendre();
+    expect(noms()).toEqual(['endorsements 1', 'endorsements 2']);
+    expect(c.tous).toEqual(['0|25||endorsements']);
+    expect(screen.queryByText(/⚠/)).toBeNull();
+    // Une vraie erreur (Firehouse injoignable) sur la page suivante : dite comme avant.
+    f.liste.mockImplementation(async () => {
+      throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /de plus/ }));
+    await attendre();
+    expect(String(f.toast.mock.calls.at(-1)?.[0])).toContain('Firehouse n’a pas répondu');
   });
 });

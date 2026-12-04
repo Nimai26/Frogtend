@@ -42,6 +42,25 @@ export function paquetNexus(canape: boolean): number {
 /** Relire une page qui avait des vérifications en cours : jamais avant 30 s (contrat), avec une marge. */
 export const RELECTURE_VERDICTS_MS = 31_000;
 
+/** La garde du cœur : la MÊME page de « Tous » (tri et recherche compris) n'est pas relue moins de 30 s après une lecture
+ * qui avait des vérifications en cours (nexus_relais.rs, `RELECTURE_MIN_S`). */
+export const RELECTURE_MIN_MS = 30_000;
+
+/** Le refus du cœur quand la même page de « Tous » est relue trop tôt (nexus_relais.rs, `RELECTURE_TROP_TOT`, mot pour
+ * mot) : jamais une erreur à montrer (0.246.2), la page est simplement relue après le délai. */
+export const RELECTURE_TROP_TOT =
+  'La compatibilité de ces mods est encore en cours de vérification chez Firehouse : relis la page dans quelques secondes.';
+
+/** Ce refus-là (et seulement lui) : `{sorte: 'refus', motif: RELECTURE_TROP_TOT}`. */
+export function estRelectureTropTot(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const x = e as { sorte?: unknown; motif?: unknown };
+  return x.sorte === 'refus' && typeof x.motif === 'string' && x.motif.trim() === RELECTURE_TROP_TOT;
+}
+
+/** Ce que l'écran dit pendant qu'une page refusée « trop tôt » attend d'être relue (jamais une erreur). */
+export const VERIFICATION_EN_ATTENTE = '⏳ Firehouse vérifie encore la compatibilité de ces mods : la liste arrive dans quelques secondes.';
+
 /** Ce qu'on dit d'un verdict de compatibilité (`null` : rien à dire — une liste de recommandés sans verdict). */
 export function libelleCompat(c: CompatibiliteModPc | null | undefined): string | null {
   if (!c) return null;
