@@ -3575,3 +3575,351 @@ Skyrim SE a désormais son pack conseillé (18 recommandés). `POST /nexus/skyri
 ```
 Écart de Firehouse reconnu : dans le plan d'un pack, l'élément `a_obtenir` porte ses outils sous `outils` ; à partir de
 4.50.1, il portera AUSSI `outils_attendus` (toujours présent, [] si inconnu).
+
+> Section suivante recopiée TELLE QUELLE depuis GET /api/jeux/v1/docs/EXEMPLES-API-JEUX-V1.md (04/12, Firehouse 4.50.x).
+
+## 🎯 1.63 lot 4a — TRAINERS : exemples RÉELS (04/12/2026, Firehouse 4.50.0, relevés par le réseau)
+
+Jeton d'essai temporaire (usage « jeux », compte admin), révoqué juste après. Les deux trainers sont de VRAIS fichiers
+FLiNG, téléchargés par Seb puis déposés par lui dans l'écran (sa décision n° 1) :
+- `trainer_1` : Cyberpunk 2077 v2.0-v2.5, 46 options ;
+- `trainer_2` : Elden Ring v1.02-v1.16.1, 35 options.
+
+**Les deux exigent l'administrateur** : `requireAdministrator` est lu dans leur manifeste. Il n'y a donc pas d'exemple
+réel « non admin » : un trainer sans administrateur a la même forme, avec `admin: false` et sans l'avertissement
+`administrateur`.
+
+Elden Ring a été constitué ce soir. PCGamingWiki y donne `anticheats: ["Easy Anti-Cheat"]`. L'exception « hors ligne
+seulement » est POSÉE (« Seb 04/12 : jouable hors ligne »), puisque c'est l'exemple qu'il a cité lui-même.
+
+### GET /nexus/outils (les entrées trainer_*) → 200
+```json
+[
+ {
+  "cle": "trainer_1",
+  "nom": "Trainer FLiNG (46 options)",
+  "role": "Des options de triche à activer pendant la partie (santé, argent, vitesse…).",
+  "portee": "pc",
+  "version": "v2.0-v2.5",
+  "revision": "b879c561829c",
+  "fichier": {
+   "nom_d_origine": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.zip",
+   "taille_octets": 1008608,
+   "sha256": "b879c561829c1780a95a8cc1b570b52420c935b12c8eb618158e6fe86f3c75ec"
+  },
+  "source": {
+   "sorte": "depot",
+   "url_affichee": "https://flingtrainer.com/trainer/cyberpunk-2077-trainer-16095388215/"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 1857024,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [
+   {
+    "quand": "installation",
+    "sorte": "antivirus",
+    "texte": "Un trainer modifie la mémoire du jeu : un antivirus peut le signaler à tort."
+   },
+   {
+    "quand": "lancement",
+    "sorte": "anti_triche",
+    "texte": "Jamais en ligne : un trainer se joue seul, hors ligne."
+   },
+   {
+    "quand": "lancement",
+    "sorte": "administrateur",
+    "texte": "Ce trainer demande les droits d'administrateur : Windows posera la question."
+   }
+  ],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe",
+      "vers_racine": "outil",
+      "vers": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe"
+     }
+    ],
+    "ignorer": []
+   }
+  ],
+  "requiert": [],
+  "commandes": [],
+  "trainer": {
+   "admin": true,
+   "bits": 64,
+   "dotnet": false,
+   "exe": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe",
+   "jeu": "cyberpunk2077",
+   "nom_d_origine": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe",
+   "options": 46,
+   "plage": {
+    "max": "2.5",
+    "min": "2.0",
+    "ouverte": false,
+    "texte": "v2.0-v2.5"
+   },
+   "signe": false,
+   "touches": []
+  }
+ },
+ {
+  "cle": "trainer_2",
+  "nom": "Trainer FLiNG (35 options)",
+  "role": "Des options de triche à activer pendant la partie (santé, argent, vitesse…).",
+  "portee": "pc",
+  "version": "v1.02-v1.16.1",
+  "revision": "bcd25c2a470b",
+  "fichier": {
+   "nom_d_origine": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.zip",
+   "taille_octets": 1046492,
+   "sha256": "bcd25c2a470b3b8a6139abd04b9a167e56fec3c4875465ae663259293e568d94"
+  },
+  "source": {
+   "sorte": "depot",
+   "url_affichee": "https://flingtrainer.com/trainer/elden-ring-shadow-of-the-erdtree-trainer-1768067282/"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 1979392,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [
+   {
+    "quand": "installation",
+    "sorte": "antivirus",
+    "texte": "Un trainer modifie la mémoire du jeu : un antivirus peut le signaler à tort."
+   },
+   {
+    "quand": "lancement",
+    "sorte": "anti_triche",
+    "texte": "Jamais en ligne : un trainer se joue seul, hors ligne."
+   },
+   {
+    "quand": "lancement",
+    "sorte": "administrateur",
+    "texte": "Ce trainer demande les droits d'administrateur : Windows posera la question."
+   }
+  ],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe",
+      "vers_racine": "outil",
+      "vers": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe"
+     }
+    ],
+    "ignorer": []
+   }
+  ],
+  "requiert": [],
+  "commandes": [],
+  "trainer": {
+   "admin": true,
+   "bits": 64,
+   "dotnet": false,
+   "exe": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe",
+   "jeu": "eldenring",
+   "nom_d_origine": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe",
+   "options": 35,
+   "plage": {
+    "max": "1.16.1",
+    "min": "1.02",
+    "ouverte": false,
+    "texte": "v1.02-v1.16.1"
+   },
+   "signe": false,
+   "touches": []
+  }
+ }
+]
+```
+
+### GET /nexus/cyberpunk2077/trainers?version_exe=2.5 → 200
+```json
+{
+ "ok": true,
+ "jeu": "cyberpunk2077",
+ "version_jeu_reconnue": "2.50",
+ "choix": "trainer_1",
+ "trainers": [
+  {
+   "cle": "trainer_1",
+   "nom": "Trainer FLiNG (46 options)",
+   "version": "v2.0-v2.5",
+   "verdict": "plage_couvre",
+   "admin": true,
+   "bits": 64
+  }
+ ]
+}
+```
+
+### GET /nexus/cyberpunk2077/trainer/trainer_1/plan?version_exe=2.5 (prêt) → 200
+```json
+{
+ "ok": true,
+ "jeu": "cyberpunk2077",
+ "cle": "trainer_1",
+ "etat": "pret",
+ "actions": [
+  {
+   "action": "installer_outil",
+   "cle": "trainer_1"
+  },
+  {
+   "action": "outil_a_cote",
+   "cle": "trainer_1",
+   "programme": {
+    "base": "outil",
+    "outil": "trainer_1",
+    "chemin": "Cyberpunk 2077 v2.0-v2.5 Plus 46 Trainer Updated.exe"
+   },
+   "arguments": [],
+   "dossier_travail": "outil",
+   "quand": "apres_jeu",
+   "delai_s": 20,
+   "fermer_avec_le_jeu": true,
+   "admin": true,
+   "version_exe": [
+    "2.5"
+   ],
+   "touches": []
+  }
+ ],
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "antivirus",
+   "texte": "Un trainer modifie la mémoire du jeu : un antivirus peut le signaler à tort."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "anti_triche",
+   "texte": "Jamais en ligne : un trainer se joue seul, hors ligne."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "administrateur",
+   "texte": "Ce trainer demande les droits d'administrateur : Windows posera la question."
+  }
+ ],
+ "a_la_main": [
+  {
+   "geste_court": "Après le lancement, active les options du trainer avec ses touches (pense-bête dans le menu 🎯)"
+  }
+ ],
+ "verdict": "plage_couvre"
+}
+```
+
+### GET /nexus/eldenring/trainer/trainer_2/plan (anti-triche, SANS exception → refusé) → 200
+```json
+{
+ "ok": true,
+ "jeu": "eldenring",
+ "cle": "trainer_2",
+ "etat": "refuse",
+ "actions": [],
+ "avertissements": [],
+ "a_la_main": [],
+ "verdict": "non_confirme",
+ "anti_triche": [
+  "Easy Anti-Cheat"
+ ],
+ "motif": "anti-triche connu pour ce jeu (Easy Anti-Cheat) : un admin peut autoriser les trainers s'il se joue hors ligne"
+}
+```
+
+### GET /nexus/eldenring/trainer/trainer_2/plan (AVEC l'exception d'un admin → prêt, hors ligne seulement) → 200
+```json
+{
+ "ok": true,
+ "jeu": "eldenring",
+ "cle": "trainer_2",
+ "etat": "pret",
+ "actions": [
+  {
+   "action": "installer_outil",
+   "cle": "trainer_2"
+  },
+  {
+   "action": "outil_a_cote",
+   "cle": "trainer_2",
+   "programme": {
+    "base": "outil",
+    "outil": "trainer_2",
+    "chemin": "Elden Ring v1.02-v1.16.1 Plus 35 Trainer.exe"
+   },
+   "arguments": [],
+   "dossier_travail": "outil",
+   "quand": "apres_jeu",
+   "delai_s": 20,
+   "fermer_avec_le_jeu": true,
+   "admin": true,
+   "version_exe": [],
+   "touches": []
+  }
+ ],
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "antivirus",
+   "texte": "Un trainer modifie la mémoire du jeu : un antivirus peut le signaler à tort."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "administrateur",
+   "texte": "Ce trainer demande les droits d'administrateur : Windows posera la question."
+  },
+  {
+   "sorte": "anti_triche",
+   "quand": "lancement",
+   "texte": "Hors ligne seulement : ce jeu a un anti-triche (Easy Anti-Cheat). Lance-le sans connexion, anti-triche coupé, avant d'ouvrir le trainer."
+  },
+  {
+   "sorte": "version",
+   "quand": "lancement",
+   "texte": "Pas encore essayé avec ta version du jeu : s'il ne marche pas, Frogtend le dira."
+  }
+ ],
+ "a_la_main": [
+  {
+   "geste_court": "Après le lancement, active les options du trainer avec ses touches (pense-bête dans le menu 🎯)"
+  }
+ ],
+ "verdict": "non_confirme",
+ "anti_triche": [
+  "Easy Anti-Cheat"
+ ]
+}
+```
+
+### GET /nexus/eldenring/trainers → 200
+```json
+{
+ "ok": true,
+ "jeu": "eldenring",
+ "version_jeu_reconnue": null,
+ "choix": "trainer_2",
+ "trainers": [
+  {
+   "cle": "trainer_2",
+   "nom": "Trainer FLiNG (35 options)",
+   "version": "v1.02-v1.16.1",
+   "verdict": "non_confirme",
+   "admin": true,
+   "bits": 64
+  }
+ ]
+}
+```
