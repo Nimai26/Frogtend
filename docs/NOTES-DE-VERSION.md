@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.248.0 — 📦 Les packs de mods
+
+- Dans la page Mods d'un jeu PC, un nouveau bouton « 📦 Packs » : les packs « ⭐ Conseillé par Firehouse », les tiens,
+  et ceux que la famille partage.
+- « 📦 Installer ce pack » : un seul accord qui dit tout (mods, outils, taille, place, durée, ce qui sera sauté et
+  pourquoi, la copie du jeu proposée dans la même question). Les téléchargements se font d'abord, le jeu n'est bloqué
+  que le temps de poser, tes parties sont mises à l'abri une seule fois, et un bilan dit tout à la fin.
+- « 💾 Garder ma sélection comme pack » (dans « Mes mods »), « 📋 Copier dans mes packs », « 👪 Partager avec la
+  famille », « 🗑 Supprimer » (les mods installés restent), « ✏ Renommer » (au bureau).
+- Au canapé : tout à la manette, sauf renommer.
+- Les options d'un mod (installeur) sont gardées dans le pack : choisies une fois, plus jamais redemandées. (Les mods
+  posés avant cette version les redemanderont une fois.)
+
 ## 0.247.0 — 🎨 Les presets ReShade
 
 - Un preset ReShade (Skyrim SE…) s'installe d'un seul accord : Frogtend pose ReShade, ses effets standards et les

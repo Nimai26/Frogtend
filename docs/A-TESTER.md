@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📦 Packs de mods (0.248.0, lot M4a)
+- [ ] 1. Skyrim SE ▸ 🧩 Mods ▸ « 📦 Packs » : la liste (⭐ Conseillé par Firehouse, 18 mods).
+- [ ] 2. « 📋 Voir ce qu'il contient », puis « 📋 Copier dans mes packs ».
+- [ ] 3. « 🧩 Mes mods » ▸ « 💾 Garder ma sélection comme pack » : garder le nom proposé.
+- [ ] 4. Un de tes packs : « 👪 Partager avec la famille », « ✏ Renommer » (bureau).
+- [ ] 5. « 📦 Installer ce pack » : UNE question (copie du jeu comprise) qui dit tout ; puis le bilan à la fin.
+- [ ] 6. Au canapé : installer et copier un pack à la manette ; « Renommer » n'apparaît pas.
+- [ ] 7. « 🗑 Supprimer » un de tes packs : les mods installés restent.
+
 ## 🎨 Presets ReShade (0.247.0, lot M3c)
 - [ ] 1. Skyrim SE ▸ 🧩 Mods ▸ 📚 Tous les mods ▸ « Sharp and Colorful » ▸ Installer : UN accord qui annonce ReShade,
       les effets d'image (une ligne), un seul avertissement antivirus et un seul anti-triche, la ligne du preset.

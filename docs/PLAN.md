@@ -1162,6 +1162,11 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **M4a LIVRÉ en 0.248.0 (04/12) — packs 1.64** : liste par profil, garder ma sélection (choix FOMOD notés au
+  manifeste), installer d'un seul accord (copie et mises à jour d'outils dans l'accord, éléments sautés avec leur vraie
+  raison dans le bilan), archives téléchargées avant d'occuper le jeu, une occupation et un abri pour tout le pack
+  (abandon après 1 h sans geste), copier/renommer/partager/supprimer. Revues contrat, lancement, interface : 0
+  bloquant, importants corrigés. Ensuite : trainers (lot 4a du 1.63) dès que Seb a déposé de vrais trainers FLiNG.
 - **Décisions de Seb (04/12) sur les TRAINERS (lot 4a du 1.63)** : (1) un trainer administrateur est proposé, Frogtend
   demande avant chaque lancement (puis UAC) ; (2) un admin peut poser une exception anti-triche « hors ligne
   seulement » pour un jeu jouable hors ligne ; (3) avant une partie avec trainer, si AUCUNE sauvegarde n'est trouvée à
