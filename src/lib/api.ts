@@ -287,7 +287,8 @@ export interface JeuNexusPc {
   candidats: { domaine: string; nom: string; certitude: string }[];
 }
 
-/** M2c : ce que Firehouse sait des mods d'un jeu (`a_confirmer` : préparé par l'IA, pas encore relu). */
+/** M2c : ce que Firehouse sait des mods d'un jeu (`valide`, `verifie` : comme valide ; `a_confirmer` : préparé par
+ * l'IA, pas encore relu). */
 export interface SavoirModsPc {
   etat: string;
   /** Frogtend ne sait pas suivre ce savoir : le motif (aucun mod ne se pose). */
@@ -295,6 +296,20 @@ export interface SavoirModsPc {
   /** La version du programme du jeu ; `null` : pas de liste de tous les mods. */
   version_exe: string | null;
   sauvegardes: string | null;
+  /** M2d : la phrase de Firehouse à montrer TELLE QUELLE en tête des mods et avant la pose (`null` : rien). */
+  avertissement_pose?: string | null;
+}
+
+/** M2d : une demande de préparation des mods d'un jeu à Firehouse (contrat 1.62, « à la demande »). */
+export interface DemandeModsPc {
+  demande_id: number;
+  etat: 'en_preparation' | 'pret' | 'attente_accord' | 'echec';
+  jeu: string | null;
+  etape: string | null;
+  estimation_min: number | null;
+  motif: string | null;
+  pose_automatique: boolean | null;
+  pose_motif: string | null;
 }
 
 /** M2c : le verdict de compatibilité d'un mod avec la version du jeu (`en_cours` : pas encore calculé, JAMAIS
@@ -363,6 +378,8 @@ export interface PreparationModPc {
   a_confirmer: boolean;
   sauvegardes: string | null;
   version_exe: string | null;
+  /** M2d : l'avertissement de pose du savoir, montré tel quel dans l'accord. */
+  avertissement_pose?: string | null;
 }
 
 /** M2c : une étape des choix d'un installateur de mod. */
@@ -386,7 +403,7 @@ export interface PlanPretModPc {
 export type PlanModPc =
   | PlanPretModPc
   | { etat: 'a_choisir'; fomod: { etapes: EtapeFomodPc[]; complet?: boolean | null; traduction?: string | null } }
-  | { etat: 'arret'; message: string }
+  | { etat: 'arret'; message: string; /** M2d : `a_obtenir`, `refuse`, `a_la_main`, `inconnu`, `autre`, `illisible`, `incompatible`. */ cause?: string }
   | { etat: 'choix_invalide'; detail: string }
   | { etat: 'plan_change'; detail: string; nouveau: PlanModPc };
 
@@ -1854,6 +1871,12 @@ export const api = {
     },
     suivi: number,
   ) => appeler<ResultatPoseModPc>('mods_pc_poser', { id, domaine, ...p, suivi }),
+  /** M2d : demande à Firehouse de préparer les mods de ce jeu (rien n'est téléchargé sur le PC) ; une demande déjà
+   * suivie est rendue telle quelle. */
+  modsPcDemander: (id: number, profil: string | null = null) => appeler<DemandeModsPc>('mods_pc_demander', { id, profil }),
+  /** M2d : la demande gardée pour ce jeu et ce profil (`null` : aucune), relue chez Firehouse au plus une fois par
+   * minute (le cœur tient le rythme). */
+  modsPcDemande: (id: number) => appeler<DemandeModsPc | null>('mods_pc_demande', { id }),
   tricheInstaller: (id: number, cle: string, programme: string, ligne: string) =>
     appeler<string>('triche_installer', { id, cle, programme, ligne }),
   jeuTailleInstallation: (id: number) => appeler<number>('jeu_taille_installation', { id }),

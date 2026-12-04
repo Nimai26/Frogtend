@@ -6,10 +6,16 @@
 // chaque verdict est mis à jour PAR mod, sans bouger ni l'ordre ni le focus ; la relecture s'arrête en quittant la page
 // ou au lancement d'une partie. Une action à la fois ; après chacune, les mods posés sont relus et le focus revient à
 // la ligne.
-import { api, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
+// M2d (04/12) : l'avertissement de pose du savoir (tel quel, en tête) ; un jeu dont Firehouse n'a pas encore préparé les
+// mods (pas de jeu de Nexus connu, ou savoir inconnu) : « 📨 Demander à Firehouse de préparer les mods de ce jeu »
+// (accord simple, rien n'est téléchargé sur le PC), puis l'avancement, relu au plus une fois par minute tant que la page
+// est ouverte (la demande est gardée par le cœur pour ce profil et ce jeu : reprise à la réouverture, même après un
+// redémarrage) ; à `pret`, la liste s'affiche. `pose_automatique: false` : son motif en tête, « Installer » grisé.
+import { api, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, PaginationServeur, SourceMods, VueMods } from '$lib/contenus/sourceMods';
-import { choisir, toast } from '$lib/dialogues/fenetres.svelte';
+import { choisir, confirmer, toast } from '$lib/dialogues/fenetres.svelte';
+import { etat } from '$lib/etat.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { lancementImpossible, retirerModPose } from '$lib/ludotheque/jeu.svelte';
 import { selectionner } from '$lib/taodbox/manette.svelte';
@@ -17,14 +23,19 @@ import { tick } from 'svelte';
 import { installerModNexus } from './installNexus';
 import {
   ajouterPage,
+  demandeSuivie,
   incompatibleCertain,
   lignesNexus,
   majVerdicts,
+  motifSansPoseDemande,
   ONGLETS_NEXUS,
   paquetNexus,
   PLAFOND_NEXUS,
   pourquoiVideNexus,
+  RELECTURE_DEMANDE_MS,
   RELECTURE_VERDICTS_MS,
+  texteAccordDemande,
+  texteDemande,
   TRIS_NEXUS,
   type ModNexusVu,
 } from './modsNexus';
@@ -57,6 +68,13 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   poses = $state<ModInstalle[]>([]);
   /** Ce qui empêche de lire (Firehouse injoignable…), dit à la place de la liste. */
   erreurJeu = $state<string | null>(null);
+  /** M2d : le jeu de Nexus n'a pas pu être lu (`mods_pc_jeu_nexus` en échec) : une demande est proposée. */
+  sansDomaine = $state(false);
+  /** M2d : la demande gardée pour ce jeu et ce profil (`null` : aucune). */
+  demande = $state<DemandeModsPc | null>(null);
+  /** M2d : une demande est en train de partir. */
+  demandeEnCours = $state(false);
+  private minuterieDemande: ReturnType<typeof setTimeout> | null = null;
   charge = $state(false);
   onglet = $state('recommandes');
   tri = $state('endorsements');
@@ -94,22 +112,45 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   get paquet() {
     return paquetNexus(this.canape);
   }
+  /** M2d : sans jeu de Nexus (inconnu, ou pas lu), l'état est dit dans l'en-tête, avec « 📨 Demander… » : jamais un
+   * écran muet sans bouton. */
   get messageSansListe(): string | null {
+    if (this.sansDomaine || this.jeu?.etat === 'inconnu') return null;
     if (this.erreurJeu) return `⚠ ${this.erreurJeu}`;
-    if (this.jeu?.etat === 'inconnu') return 'Firehouse ne trouve pas ce jeu sur Nexus Mods : pas de mods à proposer pour l’instant.';
-    if (this.jeu?.etat === 'a_choisir') return null;
     return null;
   }
-  /** Le savoir ne permet pas de poser (inconnu, ou refusé par Frogtend) : le motif, dit en tête. */
+  /** Le jeu n'a pas encore ses mods chez Firehouse : pas de jeu de Nexus (inconnu, ou pas lu), ou un savoir inconnu. */
+  get aPreparer(): boolean {
+    if (this.sansDomaine || this.jeu?.etat === 'inconnu') return true;
+    return this.jeu?.etat === 'pret' && this.savoir?.etat === 'inconnu' && !this.savoir.refus && !motifSansPoseDemande(this.demande, this.domaine);
+  }
+  /** « 📨 Demander… » est proposé : le jeu est à préparer, et aucune demande n'est suivie (une demande en échec peut
+   * être refaite ; une demande prête dont le jeu n'a pourtant pas ses mods aussi). */
+  get peutDemander(): boolean {
+    return this.aPreparer && !demandeSuivie(this.demande);
+  }
+  /** Ce que l'écran dit de la demande (avancement, attente de l'accord de Seb, échec) ; `null` : rien. */
+  get texteDemande(): string | null {
+    return texteDemande(this.demande);
+  }
+  /** M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, en tête des mods du jeu (`null` : rien). */
+  get avertissementPose(): string | null {
+    return this.savoir?.avertissement_pose?.trim() || null;
+  }
+  /** Le savoir ne permet pas de poser (inconnu, ou refusé par Frogtend), ou Firehouse a dit que Frogtend ne pose pas seul
+   * les mods de ce jeu (son motif, TEL QUEL) : le motif, dit en tête. */
   get motifSansPose(): string | null {
+    const d = motifSansPoseDemande(this.demande, this.domaine);
+    if (d) return d;
     const s = this.savoir;
     if (!s) return null;
     if (s.refus) return `⚠ ${s.refus}`;
-    if (s.etat !== 'valide' && s.etat !== 'a_confirmer') return 'Firehouse ne sait pas encore poser les mods de ce jeu : tu peux les parcourir, pas les installer.';
+    if (s.etat !== 'valide' && s.etat !== 'verifie' && s.etat !== 'a_confirmer')
+      return 'Firehouse ne sait pas encore poser les mods de ce jeu : tu peux les parcourir, pas les installer.';
     return null;
   }
   get bloque() {
-    return lancementImpossible() || this.action !== null;
+    return lancementImpossible() || this.action !== null || this.demandeEnCours;
   }
   nombre(o: string): number | null {
     return this.parOnglet[o]?.total ?? null;
@@ -185,6 +226,9 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.savoir = null;
     this.poses = [];
     this.erreurJeu = null;
+    this.sansDomaine = false;
+    this.demande = null;
+    this.demandeEnCours = false;
     this.onglet = 'recommandes';
     this.tri = 'endorsements';
     this.q = '';
@@ -199,16 +243,38 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   fermer() {
     if (this.minuterie) clearTimeout(this.minuterie);
     this.minuterie = null;
+    this.arreterSuiviDemande();
     this.generation++;
+  }
+
+  private arreterSuiviDemande() {
+    if (this.minuterieDemande) clearTimeout(this.minuterieDemande);
+    this.minuterieDemande = null;
   }
 
   /** Le jeu de Nexus, puis (s'il est connu) le savoir, les mods posés, la page de l'onglet et le total de tous. */
   private async lireTout(g: number, jeu?: JeuNexusPc) {
     const id = this.id;
     try {
-      const j = jeu ?? (await api.modsPcJeuNexus(id));
+      // M2d : la demande gardée pour ce jeu et ce profil (relue chez Firehouse si une minute est passée).
+      const dem = await api.modsPcDemande(id).catch(() => null);
+      if (!this.vivante(g)) return;
+      this.demande = dem;
+      if (demandeSuivie(dem)) this.planifierDemande(g);
+      let j: JeuNexusPc;
+      try {
+        j = jeu ?? (await api.modsPcJeuNexus(id));
+      } catch (e) {
+        // Le jeu de Nexus n'a pas pu être lu : dit, et une demande à Firehouse est proposée.
+        if (this.vivante(g)) {
+          this.erreurJeu = motifDuRefus(e);
+          this.sansDomaine = true;
+        }
+        return;
+      }
       if (!this.vivante(g)) return;
       this.jeu = j;
+      this.sansDomaine = false;
       if (j.etat !== 'pret' || !j.domaine) {
         this.charge = true;
         return;
@@ -389,6 +455,76 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     }
   }
 
+  /** M2d : relit la demande au plus une fois par minute (le cœur tient aussi le rythme), tant que la page est ouverte ;
+   * arrêtée à `pret` (la liste s'affiche) ou `echec` (le motif est dit). */
+  private planifierDemande(g: number) {
+    if (this.minuterieDemande || !this.vivante(g)) return;
+    this.minuterieDemande = setTimeout(() => {
+      this.minuterieDemande = null;
+      void this.relireDemande(g);
+    }, RELECTURE_DEMANDE_MS);
+  }
+
+  private async relireDemande(g: number) {
+    if (!this.vivante(g)) return;
+    const d = await api.modsPcDemande(this.id).catch(() => null);
+    if (!this.vivante(g)) return;
+    if (d) this.demande = d;
+    if (d?.etat === 'pret') {
+      this.annonce = 'Firehouse a préparé les mods de ce jeu : la liste arrive.';
+      await this.relireApresDemande(g);
+      return;
+    }
+    if (d?.etat === 'echec') this.annonce = this.texteDemande ?? '';
+    if (demandeSuivie(this.demande)) this.planifierDemande(g);
+  }
+
+  /** La demande est prête : le jeu de Nexus (retenu par le cœur pour ce profil et ce jeu), puis la liste. */
+  private async relireApresDemande(g: number) {
+    if (!this.vivante(g)) return;
+    this.fermer();
+    const g2 = this.generation;
+    this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
+    this.totalTous = null;
+    this.savoir = null;
+    this.erreurJeu = null;
+    this.sansDomaine = false;
+    this.charge = false;
+    await this.lireTout(g2);
+    if (!this.vivante(g2)) return;
+    // Le bouton « Demander » a disparu : la sélection va au premier mod (sinon « ← Retour »), au canapé comme au bureau.
+    await this.rendreFocus('');
+  }
+
+  /** 📨 Demande à Firehouse de préparer les mods de ce jeu (accord simple ; rien n'est téléchargé sur le PC). */
+  async demander() {
+    if (this.bloque || !this.peutDemander) return;
+    const id = this.id;
+    const o = this.ouverture;
+    const g = this.generation;
+    const oui = await confirmer('📨 Demander les mods de ce jeu à Firehouse ?', { message: texteAccordDemande(this.titre), libelleValider: '📨 Demander' });
+    if (!oui || o !== this.ouverture || id !== this.id) return;
+    this.demandeEnCours = true;
+    try {
+      const d = await api.modsPcDemander(id, etat.profilOuvert?.id ?? null);
+      if (o !== this.ouverture || !this.vivante(g)) return;
+      this.demande = d;
+      if (d.etat === 'pret') {
+        this.annonce = 'Firehouse a déjà préparé les mods de ce jeu : la liste arrive.';
+        this.demandeEnCours = false;
+        await this.relireApresDemande(g);
+        return;
+      }
+      this.annonce = this.texteDemande ?? '';
+      if (demandeSuivie(d)) this.planifierDemande(g);
+    } catch (e) {
+      toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+    } finally {
+      if (o === this.ouverture) this.demandeEnCours = false;
+    }
+    if (o === this.ouverture) await this.rendreFocus('');
+  }
+
   /** Après une action, le focus revient à la ligne du mod (ou à la suivante), jamais en haut de la page. */
   private async rendreFocus(cle: string) {
     await tick();
@@ -398,6 +534,13 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const lignes = [...(conteneur?.querySelectorAll<HTMLElement>('li[data-cle]') ?? [])];
     const cible = cibleDuFocus(lignes, cle, this.ordre, secours);
     if (cible) selectionner(cible);
+  }
+
+  /** Les noms des mods des listes déjà lues (un prérequis sans fiche est dit par son nom). */
+  private nomsConnus(): Map<number, string> {
+    const n = new Map<number, string>();
+    for (const e of Object.values(this.parOnglet)) for (const m of e.mods) if (m.nom?.trim() && !n.has(m.mod_id)) n.set(m.mod_id, m.nom.trim());
+    return n;
   }
 
   /** La commande d'une ligne : installer (accord chiffré d'abord), ou retirer un mod posé par Frogtend. */
@@ -411,7 +554,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.ordre = this.vue.ordreVisible();
     try {
       if (m.pose) await retirerModPose(id, m.pose);
-      else await installerModNexus(id, d, { mod_id: m.mod.mod_id, nom: m.nom, compatibilite: m.mod.compatibilite ?? null });
+      else await installerModNexus(id, d, { mod_id: m.mod.mod_id, nom: m.nom, compatibilite: m.mod.compatibilite ?? null }, this.nomsConnus());
     } catch (x) {
       toast(`Impossible : ${motifDuRefus(x)}`, 'erreur');
     } finally {

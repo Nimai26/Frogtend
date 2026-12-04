@@ -2,7 +2,7 @@
 // Fonctions pures : les onglets du serveur, les libellés de compatibilité et de la fiche, la ligne d'un mod, la mise à
 // jour des verdicts sans bouger l'ordre, l'accord chiffré. Pour des gens qui veulent juste jouer : jamais un nom de
 // fichier technique, jamais un chemin ; un verdict « en cours » n'est JAMAIS montré comme bon.
-import { taille, type CompatibiliteModPc, type FicheModPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type PreparationModPc } from '$lib/api';
+import { taille, type CompatibiliteModPc, type DemandeModsPc, type FicheModPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type PreparationModPc } from '$lib/api';
 import type { ChoixListe } from '$lib/contenus/sourceMods';
 
 /** Les onglets du serveur, dans l'ordre de l'écran (LB / RB au canapé). */
@@ -168,6 +168,8 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   if (p.autres_prerequis.length) l.push(`⚠ Il demande aussi, à installer toi-même : ${p.autres_prerequis.join(', ')}.`);
   if (ajoutes.length) l.push(`En tout : ${total === null ? 'taille en partie inconnue' : taille(total)}, préparé par Firehouse puis téléchargé.`);
   l.push('La place prise dans le jeu sera connue une fois le mod préparé par Firehouse.');
+  // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
+  if (p.avertissement_pose?.trim()) l.push(`⚠ ${p.avertissement_pose.trim()}`);
   if (p.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
   if (p.sauvegardes?.trim()) l.push(`💾 Tes parties : ${p.sauvegardes.trim()}`);
   l.push(garde);
@@ -193,4 +195,70 @@ export function texteLignesAbsentes(n: number): string | null {
   return n === 1
     ? 'Un réglage qui allumait ce mod dans le jeu avait déjà disparu (retiré par toi ou par le jeu) : rien d’autre n’a été touché.'
     : `${n} réglages qui allumaient ce mod dans le jeu avaient déjà disparu (retirés par toi ou par le jeu) : rien d’autre n’a été touché.`;
+}
+
+// ---- M2d (04/12) : les demandes de préparation des mods d'un jeu à Firehouse ----
+
+/** Relire une demande en préparation : une fois par minute au plus (contrat), avec une marge. */
+export const RELECTURE_DEMANDE_MS = 61_000;
+
+/** Les étapes d'une préparation chez Firehouse, en mots simples (une autre : rien de plus n'est dit). */
+const ETAPES_DEMANDE: Record<string, string> = {
+  en_attente: 'en attente de son tour',
+  domaine: 'recherche du jeu sur Nexus Mods',
+  candidats: 'choix des mods à proposer',
+  savoir: 'apprend comment poser les mods de ce jeu',
+  fiches: 'écrit les fiches en français',
+};
+
+/** L'étape dite en mots simples (`null` : rien à dire). */
+export function libelleEtapeDemande(etape: string | null | undefined): string | null {
+  return (etape && ETAPES_DEMANDE[etape]) || null;
+}
+
+/** Ce que l'écran dit d'une demande (`null` : rien — prête, ou aucune). `attente_accord` : jamais un montant (le motif
+ * de Firehouse n'est pas montré). */
+export function texteDemande(d: DemandeModsPc | null | undefined): string | null {
+  if (!d) return null;
+  if (d.etat === 'en_preparation') {
+    const n = typeof d.estimation_min === 'number' && d.estimation_min > 0 ? ` environ ${d.estimation_min} min` : '';
+    const e = libelleEtapeDemande(d.etape);
+    return `⏳ Firehouse prépare les mods…${n}${e ? ` (${e})` : ''}.`;
+  }
+  if (d.etat === 'attente_accord') return '⏸ La préparation des mods de ce jeu est en attente de l’accord de Seb.';
+  if (d.etat === 'echec') {
+    const m = d.motif?.trim();
+    return `⚠ Firehouse n’a pas pu préparer les mods de ce jeu${m ? ` : ${m}` : ''}.`;
+  }
+  return null;
+}
+
+/** Une demande encore suivie chez Firehouse (relue au plus une fois par minute). */
+export function demandeSuivie(d: DemandeModsPc | null | undefined): boolean {
+  return d?.etat === 'en_preparation' || d?.etat === 'attente_accord';
+}
+
+/** Le texte de l'accord simple d'une demande (rien n'est téléchargé sur le PC). */
+export function texteAccordDemande(titre: string): string {
+  const nom = titre.trim() ? `« ${titre.trim()} »` : 'ce jeu';
+  return [
+    `Firehouse va chercher les mods de ${nom} sur Nexus Mods, apprendre comment les poser et écrire leurs fiches en français. Cela prend en général quelques minutes ; tu peux fermer cette page en attendant.`,
+    'Rien n’est téléchargé sur ton PC : tu choisiras ensuite les mods à installer.',
+  ].join('\n\n');
+}
+
+/** Le motif quand Firehouse a dit que Frogtend ne pose pas seul les mods de ce jeu (`pose_automatique: false`), TEL
+ * QUEL ; `null` sinon (autre jeu de Nexus, pose permise, pas de demande). */
+export function motifSansPoseDemande(d: DemandeModsPc | null | undefined, domaine: string | null): string | null {
+  if (!d || d.etat !== 'pret' || !domaine || d.jeu !== domaine || d.pose_automatique !== false) return null;
+  return d.pose_motif?.trim() || 'Frogtend ne sait pas encore poser seul les mods de ce jeu : l’installation se fait à la main pour l’instant.';
+}
+
+/** Le message quand un PRÉREQUIS ne se pose pas seul (plan `a_obtenir`, `refuse` ou `a_la_main`) : le mod qui le
+ * demande est bloqué avant tout téléchargement sur le PC. `null` : un autre arrêt (dit tel quel). */
+export function texteBlocagePrerequis(nom: string, cause: string | undefined, message: string): string | null {
+  if (cause !== 'a_obtenir' && cause !== 'refuse' && cause !== 'a_la_main') return null;
+  const t = `Il a besoin de « ${nom} », qui s’installe à la main pour l’instant : rien n’a été installé.`;
+  // `a_la_main` : le texte de Firehouse (ce qu'il faut faire) est dit aussi, jamais exécuté.
+  return cause === 'a_la_main' ? `${t}\n\n${message}` : t;
 }

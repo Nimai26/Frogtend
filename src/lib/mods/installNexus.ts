@@ -22,7 +22,7 @@ import { aDesEmplacements } from '$lib/parties/parties';
 import { accordModSteam } from './cheatengine';
 import { proposerCopieAvantMod } from './copieAvantMod';
 import { ligneGardeDeCote } from './modsPc';
-import { bilanPose, texteAccordNexus, texteAvertissementCompat } from './modsNexus';
+import { bilanPose, texteAccordNexus, texteAvertissementCompat, texteBlocagePrerequis } from './modsNexus';
 import { avecProgres } from './progres.svelte';
 
 /** Ce que le parcours retient d'un mod à l'autre (le mod, puis ses prérequis). */
@@ -68,19 +68,28 @@ interface APoser {
 
 const ids = (etapes: { choix: { id: string }[] }[]) => etapes.flatMap((e) => e.choix.map((c) => c.id));
 
+/** Un plan arrêté, dit à la personne. M2d : celui d'un PRÉREQUIS (`parent` : le mod qui le demande) qui ne se pose
+ * pas seul (`a_obtenir`, `refuse`, `a_la_main`) est dit au nom du mod qui le demande — rien n'a été téléchargé sur le
+ * PC ni posé (l'aperçu d'un `a_obtenir` n'est jamais lu). */
+async function direArret(m: ModAParcourir, message: string, cause: string | undefined, parent: string | undefined) {
+  const bloque = parent ? texteBlocagePrerequis(m.nom, cause, message) : null;
+  await informer(`🧩 ${parent ?? m.nom}`, bloque ?? message);
+}
+
 /** Le plan d'un fichier, avec les choix de l'installateur faits dans la fenêtre maison (rappel à Firehouse avec TOUS les
  * choix, jamais avec une révision). `null` : arrêté (dit à la personne) ou annulé. Rien coché du tout : rien n'est
- * installé (dit). */
-async function planAvecChoix(p: Parcours, m: ModAParcourir): Promise<PlanChoisi | null> {
+ * installé (dit). `parent` : le mod qui demande celui-ci (un prérequis). */
+async function planAvecChoix(p: Parcours, m: ModAParcourir, parent?: string): Promise<PlanChoisi | null> {
   const premier = await api.modsPcPlan(p.id, p.domaine, m.mod_id, m.fichier.file_id, null, [], null, p.profil);
   if (premier.etat === 'pret') return { plan: premier, choix: null, ids: [] };
   if (premier.etat !== 'a_choisir') {
-    await informer(`🧩 ${m.nom}`, premier.etat === 'arret' ? premier.message : 'Firehouse a répondu d’une façon inattendue : rien n’est installé.');
+    if (premier.etat === 'arret') await direArret(m, premier.message, premier.cause, parent);
+    else await informer(`🧩 ${m.nom}`, 'Firehouse a répondu d’une façon inattendue : rien n’est installé.');
     return null;
   }
   let recus = ids(premier.fomod.etapes);
   let pret: PlanPretModPc | null = null;
-  let arret: string | null = null;
+  let arret: { message: string; cause?: string } | null = null;
   const rappel = async (choix: string[]): Promise<ReponseRappel> => {
     // Rien coché : la fenêtre l'a dit (« rien ne sera installé ») ; rien n'est demandé à Firehouse.
     if (!choix.length) return { sorte: 'fini' };
@@ -91,7 +100,7 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir): Promise<PlanChoisi 
     }
     if (q.etat === 'choix_invalide') return { sorte: 'refus', detail: `Ces choix ne vont pas ensemble : ${q.detail}.` };
     if (q.etat === 'pret') pret = q;
-    else arret = q.etat === 'arret' ? q.message : 'Firehouse a répondu d’une façon inattendue : rien n’est installé.';
+    else arret = q.etat === 'arret' ? { message: q.message, cause: q.cause } : { message: 'Firehouse a répondu d’une façon inattendue : rien n’est installé.' };
     return { sorte: 'fini' };
   };
   const choix = await choisirFomod(`🧩 Comment installer « ${m.nom} » ?`, {
@@ -105,7 +114,8 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir): Promise<PlanChoisi 
     return null;
   }
   if (arret) {
-    await informer(`🧩 ${m.nom}`, arret);
+    const a: { message: string; cause?: string } = arret;
+    await direArret(m, a.message, a.cause, parent);
     return null;
   }
   if (!pret) return null;
@@ -120,8 +130,8 @@ async function accepterCompat(nom: string, c: CompatibiliteModPc | null): Promis
 }
 
 /** PRÉPARE un mod et (avant lui) ses prérequis, sans rien poser : la liste `aPoser` reçoit chacun dans l'ordre de pose.
- * `false` : arrêté (dit) ou annulé — rien n'a été téléchargé sur le PC. */
-async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[]): Promise<boolean> {
+ * `false` : arrêté (dit) ou annulé — rien n'a été téléchargé sur le PC. `parent` : le mod qui demande celui-ci. */
+async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], parent?: string): Promise<boolean> {
   p.enCours.add(m.mod_id);
   try {
     // Préparation chez Firehouse (rien sur le PC), avec sa progression.
@@ -129,7 +139,7 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[]): Promis
       etape: 'obtention',
       total: m.fichier.taille ?? 0,
     });
-    const r = await planAvecChoix(p, m);
+    const r = await planAvecChoix(p, m, parent);
     if (!r) return false;
     const avertissement = r.plan.compatibilite?.compatible === false;
     if (!(await accepterCompat(m.nom, r.plan.compatibilite))) return false;
@@ -142,7 +152,8 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[]): Promis
       // Le fichier imposé par le plan, sinon le principal le plus récent.
       const prep = await api.modsPcPreparer(p.id, p.domaine, x.mod_id, x.file_id, p.profil);
       for (const y of prep.prerequis) if (y.nom && !p.noms.has(y.mod_id)) p.noms.set(y.mod_id, y.nom);
-      const nom = p.noms.get(x.mod_id) ?? `Mod ${x.mod_id}`;
+      // Le nom : de la fiche du mod, sinon des listes affichées, sinon « mod N ».
+      const nom = p.noms.get(x.mod_id) ?? `mod ${x.mod_id}`;
       const annonce = p.annonces.get(x.mod_id);
       // Jamais annoncé, ou annoncé avec un autre fichier : un nouvel accord, chiffré.
       if (annonce === undefined || (annonce !== null && annonce !== prep.fichier.file_id)) {
@@ -154,7 +165,7 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[]): Promis
         if (!oui) return false;
         p.annonces.set(x.mod_id, prep.fichier.file_id);
       }
-      if (!(await preparer(p, { mod_id: x.mod_id, nom, fichier: prep.fichier }, aPoser))) return false;
+      if (!(await preparer(p, { mod_id: x.mod_id, nom, fichier: prep.fichier }, aPoser, m.nom))) return false;
     }
     aPoser.push({ m, r, avertissement });
     p.prevus.add(m.mod_id);
@@ -257,8 +268,14 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
 }
 
 /** ⬇ Installe un mod de la liste « Tous les mods » (accord chiffré d'abord). `compatibilite` : le verdict de la liste,
- * dit dans l'accord s'il est douteux. `true` : posé. */
-export async function installerModNexus(id: number, domaine: string, mod: { mod_id: number; nom: string; compatibilite?: CompatibiliteModPc | null }): Promise<boolean> {
+ * dit dans l'accord s'il est douteux. `nomsConnus` : les noms des mods des listes affichées (un prérequis sans fiche
+ * est dit par son nom). `true` : posé. */
+export async function installerModNexus(
+  id: number,
+  domaine: string,
+  mod: { mod_id: number; nom: string; compatibilite?: CompatibiliteModPc | null },
+  nomsConnus: Map<number, string> = new Map(),
+): Promise<boolean> {
   const j = tele.jeux[id];
   if (!j) return false;
   const boutique = j.installation?.boutique?.source ?? null;
@@ -290,7 +307,7 @@ export async function installerModNexus(id: number, domaine: string, mod: { mod_
       ]),
       prevus: new Set(),
       enCours: new Set(),
-      noms: new Map(prep.prerequis.map((x) => [x.mod_id, x.nom])),
+      noms: new Map([...nomsConnus, ...prep.prerequis.filter((x) => x.nom?.trim()).map((x) => [x.mod_id, x.nom] as [number, string])]),
     };
     // 1. Tout préparer (rien n'est téléchargé sur le PC avant que TOUT soit prêt) ; 2. tout poser, prérequis d'abord.
     const aPoser: APoser[] = [];

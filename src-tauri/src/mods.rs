@@ -1877,7 +1877,7 @@ pub struct SavoirVerifie {
     pub ne_jamais_ecraser: Vec<(String, String)>,
 }
 
-/// Revérifie un savoir : utilisable (`valide` ou `a_confirmer`), racines sûres (B3), activation de format CONNU (sinon
+/// Revérifie un savoir : utilisable (`valide`, `verifie` ou `a_confirmer`), racines sûres (B3), activation de format CONNU (sinon
 /// mod refusé) et extensions lisibles, chaque entrée de `ne_jamais_ecraser` lisible (sinon mod ENTIER refusé).
 pub fn verifier_savoir(s: &crate::nexus_relais::SavoirNexus) -> Resultat<SavoirVerifie> {
     if !s.utilisable() {

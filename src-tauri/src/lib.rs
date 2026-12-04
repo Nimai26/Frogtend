@@ -689,6 +689,8 @@ pub fn run() {
             commandes::mods_pc::mods_pc_plan,
             commandes::mods_pc::mods_pc_telecharger,
             commandes::mods_pc::mods_pc_poser,
+            commandes::mods_pc::mods_pc_demander,
+            commandes::mods_pc::mods_pc_demande,
             commandes::mods_anciens_arreter,
             commandes::mods_anciens_dossiers_proposes,
             commandes::nexus_etat,

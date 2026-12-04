@@ -316,9 +316,28 @@
   <div class="actions"><button class="btn petit" onclick={() => voirSurNexus(x)}>🌐 Voir sur Nexus Mods</button></div>
 {/snippet}
 
+{#snippet demandeNx()}
+  <!-- M2d : le jeu n'a pas encore ses mods chez Firehouse : la demande (accord simple, rien n'est téléchargé sur le PC),
+       puis son avancement (une région permanente : seul son texte change, le lecteur d'écran l'annonce). -->
+  <p class="muted" aria-live="polite">{nx.texteDemande ?? ''}</p>
+  {#if nx.peutDemander}
+    <div class="actions">
+      <button class="btn petit" data-focus-premier onclick={() => nx.demander()} disabled={nx.bloque}>📨 Demander à Firehouse de préparer les mods de ce jeu</button>
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet etatNx()}
   <section class="etat" aria-label="Où en sont les mods de Nexus Mods">
-    {#if nx.jeu?.etat === 'a_choisir'}
+    {#if nx.avertissementPose}
+      <!-- M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, en tête (bureau et canapé). -->
+      <p class="bord alerte"><span aria-hidden="true">⚠ </span>{nx.avertissementPose}</p>
+    {/if}
+    {#if nx.sansDomaine || nx.jeu?.etat === 'inconnu'}
+      {#if nx.sansDomaine && nx.erreurJeu}<p class="muted">⚠ {nx.erreurJeu}</p>{/if}
+      {#if !nx.sansDomaine}<p>Firehouse n’a pas encore préparé les mods de ce jeu.</p>{/if}
+      {@render demandeNx()}
+    {:else if nx.jeu?.etat === 'a_choisir'}
       <p>Firehouse n’est pas sûr du jeu de Nexus Mods qui correspond à celui-ci.</p>
       <div class="actions"><button class="btn petit" onclick={() => nx.choisirJeu()} disabled={nx.bloque}>🔎 Choisir le jeu sur Nexus Mods</button></div>
     {:else if nx.jeu?.etat === 'pret'}
@@ -327,6 +346,7 @@
         <p class="muted">🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.</p>
       {/if}
       {#if nx.motifSansPose}<p class="bord err" id={idMotifNx}>{nx.motifSansPose}</p>{/if}
+      {#if nx.aPreparer}{@render demandeNx()}{/if}
       {#if nx.onglet === 'tous' && messageVersion(nx.derniereTous)}<p class="muted">{messageVersion(nx.derniereTous)}</p>{/if}
       <!-- Une région permanente : seul son texte change (le lecteur d'écran l'annonce). -->
       <p class="muted" aria-live="polite">{nx.onglet === 'tous' && nx.verificationsEnCours > 0 ? '⏳ Vérification de la compatibilité en cours chez Firehouse…' : ''}</p>
@@ -442,6 +462,12 @@
   .bord.err {
     border-left-color: var(--err);
     background: color-mix(in srgb, var(--err) 10%, transparent);
+  }
+  /* M2d : l'avertissement de pose de Firehouse (une précaution, pas une erreur). */
+  .bord.alerte {
+    border-left-color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 10%, transparent);
+    overflow-wrap: anywhere;
   }
   /* Les petits boutons de la page : la cible garde 40 px au moins (charte § 4). */
   .petit {

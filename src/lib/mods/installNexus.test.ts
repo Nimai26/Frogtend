@@ -314,4 +314,67 @@ describe('installer un mod servi par Firehouse', () => {
     expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(false);
     expect(f.toast.mock.calls[0][0]).toContain('Refusé');
   });
+  // M2d : le plan réel de RE4 « Skip Intro Movies » (3169/17791) demande Fluffy Mod Manager (nexus:14, fichier
+  // principal) ; le plan réel de Fluffy est `a_obtenir` (+ `apercu`, jamais utilisé), puis `refuse` une fois obtenu.
+  // Le cœur rend ces arrêts avec leur `cause` (texte de `texte_arret`).
+  const PLAN_FLUFFY_A_OBTENIR: PlanModPc = { etat: 'arret', cause: 'a_obtenir', message: 'Firehouse n\'a pas encore ce fichier : il faut d\'abord le lui faire obtenir.' };
+  const PLAN_FLUFFY_REFUSE: PlanModPc = { etat: 'arret', cause: 'refuse', message: 'Firehouse refuse de poser ce mod.' };
+  const prepRe4 = (nom: string) => prep(3169, 17791, [{ mod_id: 14, nom, essentiel: false, deja_pose: false, fichier: fichier(6737, 22 * 1048576) }]);
+  const planRe4 = (mod: number, fluffy: PlanModPc) => (mod === 3169 ? pret('c0c847b4', { prerequis: [{ mod_id: 14, file_id: null }] }) : fluffy);
+
+  for (const [cas, fluffy] of [
+    ['a_obtenir', PLAN_FLUFFY_A_OBTENIR],
+    ['refuse', PLAN_FLUFFY_REFUSE],
+  ] as const) {
+    it(`un prérequis qui s’installe à la main (Fluffy, ${cas}) bloque le mod AVANT tout téléchargement sur le PC`, async () => {
+      f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 3169 ? prepRe4('Fluffy Mod Manager') : prep(14, 6737)));
+      f.plan.mockImplementation(async (_id: number, _d: string, mod: number) => planRe4(mod, fluffy));
+      expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
+      // Préparé chez Firehouse seulement (obtenir, plan) : rien téléchargé sur le PC, rien posé.
+      expect(f.journal).toEqual(['obtenir 3169', 'plan 3169', 'obtenir 14', 'plan 14']);
+      expect(f.telecharger).not.toHaveBeenCalled();
+      expect(f.poser).not.toHaveBeenCalled();
+      expect(f.abri).not.toHaveBeenCalled();
+      expect(f.informer.mock.calls[0]).toEqual(['🧩 Skip Intro Movies', 'Il a besoin de « Fluffy Mod Manager », qui s’installe à la main pour l’instant : rien n’a été installé.']);
+    });
+  }
+
+  it('un prérequis « à la main » : le message dit aussi le texte de Firehouse (jamais exécuté)', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 3169 ? prepRe4('Fluffy Mod Manager') : prep(14, 6737)));
+    f.plan.mockImplementation(async (_id: number, _d: string, mod: number) =>
+      planRe4(mod, { etat: 'arret', cause: 'a_la_main', message: 'Ce mod s\'installe à la main : Frogtend ne le pose pas. Lancer l’outil.' }),
+    );
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
+    expect(f.informer.mock.calls[0][1]).toBe('Il a besoin de « Fluffy Mod Manager », qui s’installe à la main pour l’instant : rien n’a été installé.\n\nCe mod s\'installe à la main : Frogtend ne le pose pas. Lancer l’outil.');
+    expect(f.telecharger).not.toHaveBeenCalled();
+  });
+
+  it('le nom du prérequis : la fiche, sinon les listes affichées, sinon « mod N »', async () => {
+    // Fiche sans nom pour lui : le nom des listes.
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 3169 ? prepRe4('') : prep(14, 6737)));
+    f.plan.mockImplementation(async (_id: number, _d: string, mod: number) => planRe4(mod, PLAN_FLUFFY_REFUSE));
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' }, new Map([[14, 'Fluffy (liste)']]))).toBe(false);
+    expect(f.informer.mock.calls[0][1]).toContain('« Fluffy (liste) »');
+    // Ni fiche, ni liste : « mod 14 ».
+    f.informer.mockClear();
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 3169 ? prep(3169, 17791) : prep(14, 6737)));
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
+    expect(f.informer.mock.calls[0][1]).toContain('« mod 14 »');
+    expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('le mod demandé lui-même arrêté (pas un prérequis) : le message de Firehouse tel quel', async () => {
+    f.preparer.mockResolvedValue(prep(14, 6737));
+    f.plan.mockResolvedValue(PLAN_FLUFFY_REFUSE);
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 14, nom: 'Fluffy Mod Manager' })).toBe(false);
+    expect(f.informer.mock.calls[0]).toEqual(['🧩 Fluffy Mod Manager', 'Firehouse refuse de poser ce mod.']);
+  });
+
+  it('l’avertissement de pose du savoir est dit tel quel dans l’accord', async () => {
+    const phrase = 'Les mods de ce jeu qui remplacent des fichiers (dossier natives/) n\'ont d\'effet que si REFramework est installé.';
+    f.preparer.mockResolvedValue({ ...prep(107, 1), avertissement_pose: phrase });
+    f.plan.mockResolvedValue(pret('r'));
+    await installerModNexus(12, 'residentevil42023', { mod_id: 107, nom: 'Un mod' });
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain(`⚠ ${phrase}`);
+  });
 });

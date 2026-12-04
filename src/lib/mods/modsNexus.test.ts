@@ -21,6 +21,20 @@ import {
   texteAvertissementCompat,
   texteLignesAbsentes,
 } from './modsNexus';
+import re4Pret from '../../../src-tauri/fixtures/nexus162/demande-post-re4-pret.json';
+import kh2 from '../../../src-tauri/fixtures/nexus162/demande-post-kh2-pret-sans-pose.json';
+import re2Post from '../../../src-tauri/fixtures/nexus162/demande-post-re2-en-preparation.json';
+import re2Attente from '../../../src-tauri/fixtures/nexus162/demande-get-re2-en-attente.json';
+import survivorEchec from '../../../src-tauri/fixtures/nexus162/demande-get-survivor-echec.json';
+import type { DemandeModsPc } from '$lib/api';
+import {
+  demandeSuivie,
+  libelleEtapeDemande,
+  motifSansPoseDemande,
+  texteAccordDemande,
+  texteBlocagePrerequis,
+  texteDemande,
+} from './modsNexus';
 import { chiffresMod, ETAPE_MOD } from './mods';
 
 const copie = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -155,5 +169,57 @@ describe('accord et comptes rendus', () => {
     expect(ETAPE_MOD.activation).toBe('Allumage dans le jeu');
     expect(chiffresMod({ suivi: 1, etape: 'activation', faits: 1, total: 2, debit: 0 })).toBe('');
     expect(chiffresMod({ suivi: 1, etape: 'obtention', faits: 0, total: 0, debit: 0 })).not.toContain('NaN');
+  });
+});
+
+/** Une réponse réelle telle que le cœur la rend (les champs absents du POST valent `null`). */
+const dem = (x: object): DemandeModsPc => ({ jeu: null, etape: null, estimation_min: null, motif: null, pose_automatique: null, pose_motif: null, ...(x as Partial<DemandeModsPc>) }) as DemandeModsPc;
+
+describe('M2d : les demandes à Firehouse', () => {
+  it('l’avancement : « Firehouse prépare les mods… environ N min » et l’étape en mots simples', () => {
+    expect(texteDemande(dem(re2Post))).toBe('⏳ Firehouse prépare les mods… environ 15 min.');
+    expect(texteDemande(dem(re2Attente))).toBe('⏳ Firehouse prépare les mods… environ 15 min (en attente de son tour).');
+    for (const [e, l] of [
+      ['domaine', 'recherche du jeu sur Nexus Mods'],
+      ['candidats', 'choix des mods à proposer'],
+      ['savoir', 'apprend comment poser les mods de ce jeu'],
+      ['fiches', 'écrit les fiches en français'],
+    ])
+      expect(libelleEtapeDemande(e)).toBe(l);
+    expect(libelleEtapeDemande('inconnue')).toBeNull();
+    expect(texteDemande(dem({ ...re2Attente, etape: 'autre', estimation_min: null }))).toBe('⏳ Firehouse prépare les mods….');
+    expect(demandeSuivie(dem(re2Attente))).toBe(true);
+  });
+
+  it('attente de l’accord de Seb : jamais un montant (le motif de Firehouse n’est pas montré) ; échec : le motif', () => {
+    const a = dem({ demande_id: 5, etat: 'attente_accord', motif: 'en attente de l’accord de Seb (budget 12 €)' });
+    expect(texteDemande(a)).toBe('⏸ La préparation des mods de ce jeu est en attente de l’accord de Seb.');
+    expect(demandeSuivie(a)).toBe(true);
+    expect(texteDemande(dem(survivorEchec))).toBe('⚠ Firehouse n’a pas pu préparer les mods de ce jeu : jeu absent de Nexus (aucun jeu de ce nom).');
+    expect(demandeSuivie(dem(survivorEchec))).toBe(false);
+    expect(texteDemande(dem(re4Pret))).toBeNull();
+    expect(texteDemande(null)).toBeNull();
+  });
+
+  it('pose_automatique false (KH II Final Mix) : le motif de Firehouse TEL QUEL, pour CE jeu de Nexus seulement', () => {
+    expect(motifSansPoseDemande(dem(kh2), 'kingdomhearts2finalmix')).toBe(kh2.pose_motif);
+    expect(motifSansPoseDemande(dem(kh2), 'residentevil42023')).toBeNull();
+    expect(motifSansPoseDemande(dem(re4Pret), 'residentevil42023')).toBeNull();
+    expect(motifSansPoseDemande(null, 'x')).toBeNull();
+  });
+
+  it('l’accord simple d’une demande : rien n’est téléchargé sur le PC', () => {
+    const t = texteAccordDemande('Resident Evil 2');
+    expect(t).toContain('« Resident Evil 2 »');
+    expect(t).toContain('Rien n’est téléchargé sur ton PC');
+  });
+
+  it('un prérequis qui s’installe à la main : le message demandé ; un autre arrêt : rien (dit tel quel)', () => {
+    const attendu = 'Il a besoin de « Fluffy Mod Manager », qui s’installe à la main pour l’instant : rien n’a été installé.';
+    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'a_obtenir', 'x')).toBe(attendu);
+    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'refuse', 'x')).toBe(attendu);
+    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'a_la_main', 'Copier.')).toBe(`${attendu}\n\nCopier.`);
+    expect(texteBlocagePrerequis('X', 'incompatible', 'x')).toBeNull();
+    expect(texteBlocagePrerequis('X', undefined, 'x')).toBeNull();
   });
 });

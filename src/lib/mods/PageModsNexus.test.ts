@@ -8,6 +8,12 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/sve
 import { tick } from 'svelte';
 import lecture1 from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-tous-lecture1.json';
 import recommandes from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-recommandes-4415.json';
+import savoirAvert from '../../../src-tauri/fixtures/nexus162/savoir-cyberpunk-4415-avertissement-re.json';
+import kh2 from '../../../src-tauri/fixtures/nexus162/demande-post-kh2-pret-sans-pose.json';
+import re2Post from '../../../src-tauri/fixtures/nexus162/demande-post-re2-en-preparation.json';
+import re2Attente from '../../../src-tauri/fixtures/nexus162/demande-get-re2-en-attente.json';
+import re2Pret from '../../../src-tauri/fixtures/nexus162/demande-get-re2-pret.json';
+import survivorEchec from '../../../src-tauri/fixtures/nexus162/demande-get-survivor-echec.json';
 import type { JeuNexusPc, ListeModsPc, ModInstalle, ModPcNexus, SavoirModsPc } from '$lib/api';
 
 const simu = vi.hoisted(() => ({
@@ -27,6 +33,9 @@ const f = vi.hoisted(() => ({
   choisir: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
   toast: vi.fn(),
   ouvrirPage: vi.fn(async (..._a: unknown[]) => {}),
+  demande: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
+  demander: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
+  confirmer: vi.fn(async (..._a: unknown[]) => true),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -41,11 +50,13 @@ vi.mock('$lib/api', () => ({
     modsPcJeuNexus: (...a: unknown[]) => f.jeuNexus(...a),
     modsPcSavoir: (...a: unknown[]) => f.savoir(...a),
     modsPcListe: (...a: unknown[]) => f.liste(...a),
+    modsPcDemande: (...a: unknown[]) => f.demande(...a),
+    modsPcDemander: (...a: unknown[]) => f.demander(...a),
   },
 }));
 vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: async () => null }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({
-  confirmer: async () => true,
+  confirmer: (...a: unknown[]) => f.confirmer(...a),
   toast: (...a: unknown[]) => f.toast(...a),
   choisir: (...a: unknown[]) => f.choisir(...a),
   informer: async () => {},
@@ -103,6 +114,9 @@ beforeEach(() => {
   for (const x of Object.values(f)) x.mockClear();
   f.jeuNexus.mockImplementation(async () => structuredClone(simu.jeu));
   f.savoir.mockImplementation(async () => structuredClone(simu.savoir));
+  f.demande.mockImplementation(async () => null);
+  f.demander.mockImplementation(async () => null);
+  f.confirmer.mockImplementation(async () => true);
   f.liste.mockImplementation(async (_id: number, _d: string, liste: string) =>
     liste === 'tous' ? copie({ ...lecture1, total: 24713 }) : liste === 'recommandes' ? copie(recommandes) : page([]),
   );
@@ -199,7 +213,9 @@ describe('« Tous les mods » au bureau', () => {
     expect(within(premiere).getByText('✅ Posé par Frogtend')).toBeTruthy();
     await fireEvent.click(within(seconde).getByRole('button', { name: /^⬇ Installer/ }));
     await attendre();
-    expect(f.installer).toHaveBeenCalledWith(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL', compatibilite: null });
+    expect(f.installer).toHaveBeenCalledWith(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL', compatibilite: null }, expect.any(Map));
+    // M2d : les noms des listes lues accompagnent l'installation (un prérequis sans fiche est dit par son nom).
+    expect((f.installer.mock.calls[0][3] as Map<number, string>).get(107)).toBe('CET');
     await fireEvent.click(within(premiere).getByRole('button', { name: /^🗑 Retirer/ }));
     await attendre();
     expect(f.retirer).toHaveBeenCalledWith(12, expect.objectContaining({ cle: 'k' }));
@@ -361,5 +377,148 @@ describe('la relecture des verdicts (source seule)', () => {
     for (const ok of attentes.slice(0, -1)) ok(page([mod(1, { nom: 'vieux' })]));
     await attendre();
     expect(s.mods.map((m) => m.nom)).toEqual(['AB']);
+  });
+});
+
+describe('M2d : avertissement de pose et demandes à Firehouse', () => {
+  const AVERT = savoirAvert.avertissement_pose as string;
+
+  it('l’avertissement de pose du savoir, TEL QUEL, en tête (bureau et canapé)', async () => {
+    simu.savoir = { etat: 'a_confirmer', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: AVERT } satisfies SavoirModsPc;
+    await ouvrir();
+    expect(screen.getByText(AVERT)).toBeTruthy();
+    cleanup();
+    await ouvrir(true);
+    expect(screen.getByText(AVERT)).toBeTruthy();
+    // `null` : rien.
+    cleanup();
+    simu.savoir = { etat: 'valide', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: null } satisfies SavoirModsPc;
+    await ouvrir();
+    expect(screen.queryByText(/REFramework/)).toBeNull();
+  });
+
+  it('un savoir « verifie » : on installe, sans la mention « préparé par l’IA »', async () => {
+    simu.savoir = { etat: 'verifie', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: null } satisfies SavoirModsPc;
+    await ouvrir();
+    expect(screen.queryByText(/poser les mods de ce jeu a été préparée par l’IA/)).toBeNull();
+    expect((within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('un jeu sans jeu de Nexus connu : « 📨 Demander… » (accord simple), puis l’avancement ; jamais deux demandes', async () => {
+    simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.demander.mockImplementation(async () => copie(re2Post));
+    await ouvrir();
+    expect(screen.getByText('Firehouse n’a pas encore préparé les mods de ce jeu.')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: '📨 Demander à Firehouse de préparer les mods de ce jeu' }));
+    await attendre();
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('Rien n’est téléchargé sur ton PC');
+    expect(f.demander).toHaveBeenCalledWith(12, 'seb');
+    expect(screen.getByText('⏳ Firehouse prépare les mods… environ 15 min.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Demander à Firehouse/ })).toBeNull();
+    expect(f.liste).not.toHaveBeenCalled();
+  });
+
+  it('refuser l’accord : rien n’est demandé', async () => {
+    simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.confirmer.mockImplementation(async () => false);
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: /Demander à Firehouse/ }));
+    await attendre();
+    expect(f.demander).not.toHaveBeenCalled();
+  });
+
+  it('le jeu de Nexus n’a pas pu être lu : le motif, et la demande est proposée', async () => {
+    f.jeuNexus.mockImplementation(async () => {
+      throw new Error('Firehouse ne trouve pas');
+    });
+    await ouvrir();
+    expect(screen.getByRole('button', { name: /Demander à Firehouse/ })).toBeTruthy();
+  });
+
+  it('une demande gardée (Frogtend rouvert) : l’avancement repris, pas de bouton ; en échec : le motif et le bouton', async () => {
+    simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.demande.mockImplementation(async () => copie(re2Attente));
+    await ouvrir();
+    expect(screen.getByText('⏳ Firehouse prépare les mods… environ 15 min (en attente de son tour).')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Demander à Firehouse/ })).toBeNull();
+    cleanup();
+    f.demande.mockImplementation(async () => copie(survivorEchec));
+    await ouvrir();
+    expect(screen.getByText('⚠ Firehouse n’a pas pu préparer les mods de ce jeu : jeu absent de Nexus (aucun jeu de ce nom).')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Demander à Firehouse/ })).toBeTruthy();
+    // En attente de l'accord de Seb : jamais un montant.
+    cleanup();
+    f.demande.mockImplementation(async () => ({ ...copie(re2Attente), etat: 'attente_accord', motif: 'budget : 3 €' }));
+    await ouvrir();
+    expect(screen.getByText('⏸ La préparation des mods de ce jeu est en attente de l’accord de Seb.')).toBeTruthy();
+    expect(screen.queryByText(/€/)).toBeNull();
+  });
+
+  it('un savoir inconnu jamais demandé : la demande est proposée aussi', async () => {
+    simu.savoir = { etat: 'inconnu', refus: null, version_exe: null, sauvegardes: null, avertissement_pose: null } satisfies SavoirModsPc;
+    await ouvrir();
+    expect(screen.getByRole('button', { name: /Demander à Firehouse/ })).toBeTruthy();
+  });
+
+  it('pose_automatique false (KH II Final Mix, réel) : le motif TEL QUEL en tête, « Installer » grisé, listes visibles', async () => {
+    simu.jeu = { etat: 'pret', domaine: 'kingdomhearts2finalmix', nom: null, candidats: [] } satisfies JeuNexusPc;
+    simu.savoir = { etat: 'inconnu', refus: null, version_exe: null, sauvegardes: null, avertissement_pose: null } satisfies SavoirModsPc;
+    f.demande.mockImplementation(async () => copie(kh2));
+    await ouvrir();
+    const motif = screen.getByText(kh2.pose_motif);
+    expect(motif).toBeTruthy();
+    expect(lignes().length).toBeGreaterThan(0);
+    const b = within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    expect(b.getAttribute('aria-describedby')).toBe(motif.id);
+    expect(screen.queryByRole('button', { name: /Demander à Firehouse/ })).toBeNull();
+  });
+
+  it('au canapé : le bouton « Demander » prend la sélection, A le presse', async () => {
+    simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.demander.mockImplementation(async () => copie(re2Post));
+    await ouvrir(true);
+    await attendre();
+    const b = screen.getByRole('button', { name: /Demander à Firehouse/ });
+    expect(document.activeElement).toBe(b);
+    appliquer('valider');
+    await attendre();
+    expect(f.demander).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('⏳ Firehouse prépare les mods… environ 15 min.')).toBeTruthy();
+  });
+});
+
+describe('M2d : le suivi d’une demande (source seule)', () => {
+  it('relue au plus une fois par minute, page ouverte ; à « pret » la liste s’affiche ; en quittant : plus jamais', async () => {
+    vi.useFakeTimers();
+    simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.demande.mockImplementation(async () => copie(re2Attente));
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Resident Evil 2', false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.demande).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(f.demande).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(f.demande).toHaveBeenCalledTimes(2);
+    // Prête : le cœur a retenu le jeu de Nexus ; la liste est lue.
+    f.demande.mockImplementation(async () => copie(re2Pret));
+    simu.jeu = { etat: 'pret', domaine: 'residentevil22019', nom: null, candidats: [] } satisfies JeuNexusPc;
+    await vi.advanceTimersByTimeAsync(61_100);
+    expect(s.domaine).toBe('residentevil22019');
+    expect(f.liste.mock.calls.some((c) => c[1] === 'residentevil22019')).toBe(true);
+    const n = f.demande.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(f.demande.mock.calls.length).toBe(n);
+    // Une autre suivie, puis la page quittée : plus aucune relecture.
+    simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.demande.mockImplementation(async () => copie(re2Attente));
+    s.ouvrir(13, 'Autre', false);
+    await vi.advanceTimersByTimeAsync(0);
+    const m = f.demande.mock.calls.length;
+    s.fermer();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(f.demande.mock.calls.length).toBe(m);
   });
 });

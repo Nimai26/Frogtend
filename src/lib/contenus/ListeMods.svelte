@@ -135,11 +135,16 @@
     });
   });
 
-  // Au canapé : la sélection sur le premier mod une fois la liste lue (sinon « ← Retour »), pour la manette.
+  // Au canapé : la sélection sur le premier mod une fois la liste lue ; sans liste, sur l'action proposée en tête
+  // (`data-focus-premier`, M2d : « 📨 Demander… ») ; sinon « ← Retour » — pour la manette.
   $effect(() => {
     if (!canape || !source.charge || premierFocus) return;
     premierFocus = true;
-    tick().then(() => selectionner(page_?.querySelector<HTMLElement>('li[data-cle] [data-sorte="nom"]') ?? retourBtn));
+    tick().then(() =>
+      selectionner(
+        page_?.querySelector<HTMLElement>('li[data-cle] [data-sorte="nom"]') ?? page_?.querySelector<HTMLElement>('[data-focus-premier]:not(:disabled)') ?? retourBtn,
+      ),
+    );
   });
 
   // Au canapé : LB / RB changent d'onglet (en boucle) ; le reste va à la navigation habituelle.

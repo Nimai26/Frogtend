@@ -942,12 +942,30 @@ pub struct SavoirNexus {
     /// lire sa version (`mods::version_exe_du_savoir`). Gardé brut : revérifié à la lecture.
     #[serde(default)]
     pub exe: Option<Value>,
+    /// 4.42.3 (04/12) : une phrase à montrer TELLE QUELLE avant la pose et en tête des mods du jeu (ex. RE Engine : le
+    /// « Loose File Loader » de REFramework), ou `null`. Toujours présent selon le contrat ; absent toléré (= rien à dire).
+    #[serde(default)]
+    pub avertissement_pose: Option<String>,
+    /// Annoncé par Firehouse (04/12) : la « famille de moteurs » du jeu (ex. `re_engine`), FACULTATIVE. Tolérée (chaîne,
+    /// ou toute autre forme : gardée brute), jamais affichée ni utilisée pour l'instant.
+    #[serde(default)]
+    pub famille: Option<Value>,
 }
 
+/// Les états d'un savoir que Frogtend suit (même forme) : `valide` (relu par un admin), `verifie` (vérifié
+/// automatiquement par Firehouse sur les mods populaires : servi EXACTEMENT comme `valide`), `a_confirmer` (préparé par
+/// l'IA, pas encore relu : à dire).
+pub const ETATS_SAVOIR_UTILISABLES: [&str; 3] = ["valide", "verifie", "a_confirmer"];
+
 impl SavoirNexus {
-    /// Un savoir utilisable : `valide`, ou `a_confirmer` (préparé par l'IA, pas encore relu : même forme).
+    /// Un savoir utilisable : `valide`, `verifie` ou `a_confirmer` (même forme).
     pub fn utilisable(&self) -> bool {
-        self.etat == "valide" || self.etat == "a_confirmer"
+        ETATS_SAVOIR_UTILISABLES.contains(&self.etat.as_str())
+    }
+
+    /// L'avertissement de pose, sans les blancs autour (vide : `None`).
+    pub fn avertissement(&self) -> Option<String> {
+        self.avertissement_pose.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(String::from)
     }
 }
 
@@ -1545,6 +1563,127 @@ impl<'a> Relais<'a> {
         }
         lire_plan(&v, domaine, mod_id, file_id)
     }
+
+    /// M2d : `POST /nexus/demandes` (amendement « à la demande » + § 4 quater, exemples RÉELS du 04/12) : demande à
+    /// Firehouse de préparer les mods d'un jeu. Au moins une clé et un titre (sinon refusé sur place, rien ne part).
+    /// 404 neutre : jeu réservé ou inconnu de Firehouse.
+    pub async fn demander(&self, corps: &CorpsDemande) -> Resultat<Demande> {
+        corps.verifier()?;
+        let c = serde_json::to_value(corps).map_err(|_| Erreur::Disque("Demande impossible à préparer.".into()))?;
+        let o = match self.appeler(reqwest::Method::POST, "/demandes", Some(&c)).await {
+            Ok(o) => o,
+            Err(Erreur::Introuvable(_)) => return Err(Erreur::Introuvable(DEMANDE_INCONNUE.into())),
+            Err(e) => return Err(e),
+        };
+        lire_demande(&o, None)
+    }
+
+    /// M2d : `GET /nexus/demandes/{demande_id}` (au plus une fois par minute : c'est l'appelant qui tient le rythme).
+    /// 404 : la demande n'est plus visible pour ce profil.
+    pub async fn demande(&self, demande_id: u64) -> Resultat<Demande> {
+        let o = match self.appeler(reqwest::Method::GET, &format!("/demandes/{demande_id}"), None).await {
+            Ok(o) => o,
+            Err(Erreur::Introuvable(_)) => return Err(Erreur::Introuvable(DEMANDE_PERDUE.into())),
+            Err(e) => return Err(e),
+        };
+        lire_demande(&o, Some(demande_id))
+    }
+}
+
+/// 404 neutre au `POST /nexus/demandes`.
+pub const DEMANDE_INCONNUE: &str = "Firehouse ne connaît pas ce jeu (ou ne le montre pas à ce profil) : il ne peut pas en préparer les mods.";
+/// 404 au `GET /nexus/demandes/{id}`.
+pub const DEMANDE_PERDUE: &str = "Firehouse ne retrouve plus cette demande : tu peux la refaire.";
+
+/// La version du jeu envoyée avec une demande (`{exe}` seulement : c'est la seule que Frogtend lit de façon fiable).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VersionDemande {
+    pub exe: String,
+}
+
+/// Le corps de `POST /nexus/demandes` : `{media_id?, gog_id?, steam_appid?, launchbox_id?, titre, version_jeu: null |
+/// {exe}}`. Les clés absentes ne partent pas ; `version_jeu` part toujours (`null` si inconnue). Formes des clés tirées
+/// des exemples réels : `steam_appid` et `launchbox_id` en CHAÎNES (`{steam_appid: "2050650"}`, `{launchbox_id:
+/// "199527"}`), `gog_id` aussi (comme `/nexus/jeux`) ; `media_id` en nombre (le numéro de la fiche Firehouse).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct CorpsDemande {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gog_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steam_appid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launchbox_id: Option<String>,
+    pub titre: String,
+    pub version_jeu: Option<VersionDemande>,
+}
+
+impl CorpsDemande {
+    /// Au moins une clé et un titre ; les clés de boutique et de LaunchBox : des chiffres seulement.
+    pub fn verifier(&self) -> Resultat<()> {
+        let chiffres = |c: &Option<String>| c.as_deref().is_none_or(|c| !c.is_empty() && c.len() <= 20 && c.bytes().all(|b| b.is_ascii_digit()));
+        if self.titre.trim().is_empty() || self.titre.len() > 300 {
+            return Err(Erreur::Refus("Ce jeu n'a pas de titre : Frogtend ne peut pas le demander à Firehouse.".into()));
+        }
+        if self.media_id.is_none_or(|m| m <= 0) && self.gog_id.is_none() && self.steam_appid.is_none() && self.launchbox_id.is_none() {
+            return Err(Erreur::Refus(
+                "Frogtend ne sait pas assez de choses sur ce jeu (ni fiche Firehouse, ni boutique, ni base LaunchBox) pour le demander à Firehouse.".into(),
+            ));
+        }
+        if !chiffres(&self.gog_id) || !chiffres(&self.steam_appid) || !chiffres(&self.launchbox_id) || self.media_id.is_some_and(|m| m <= 0) {
+            return Err(Erreur::Refus("Les numéros de ce jeu ne sont pas valables : rien n'est demandé.".into()));
+        }
+        if self.version_jeu.as_ref().is_some_and(|v| v.exe.trim().is_empty() || v.exe.len() > 64) {
+            return Err(Erreur::Refus("La version du jeu n'est pas valable : rien n'est demandé.".into()));
+        }
+        Ok(())
+    }
+}
+
+/// Les états d'une demande (contrat 1.62, amendement « à la demande »).
+pub const ETATS_DEMANDE: [&str; 4] = ["en_preparation", "pret", "attente_accord", "echec"];
+
+/// Une demande, telle que Firehouse la rend (POST : `pret` {demande_id, jeu, pose_automatique, pose_motif} ou
+/// `en_preparation` {demande_id, estimation_min} ; GET : `{demande_id, etat, jeu, etape, estimation_min, motif}` +
+/// `pose_automatique`, `pose_motif` si `pret`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Demande {
+    pub demande_id: u64,
+    pub etat: String,
+    #[serde(default)]
+    pub jeu: Option<String>,
+    /// `en_attente`, `domaine`, `candidats`, `savoir`, `fiches` (chaîne ouverte : une autre est dite « en préparation »).
+    #[serde(default)]
+    pub etape: Option<String>,
+    #[serde(default)]
+    pub estimation_min: Option<u64>,
+    #[serde(default)]
+    pub motif: Option<String>,
+    /// `false` : Frogtend ne pose pas seul les mods de ce jeu (`pose_motif` dit pourquoi) ; absent : rien n'est dit (le
+    /// savoir décide, comme pour un jeu jamais demandé).
+    #[serde(default)]
+    pub pose_automatique: Option<bool>,
+    #[serde(default)]
+    pub pose_motif: Option<String>,
+}
+
+/// Une réponse de demande lue et revérifiée (pur) : état connu, `pret` avec un domaine valable, le bon numéro.
+pub fn lire_demande(o: &[u8], attendu: Option<u64>) -> Resultat<Demande> {
+    let illisible = || Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into());
+    let d: Demande = lire(o)?;
+    if !ETATS_DEMANDE.contains(&d.etat.as_str()) || d.demande_id == 0 {
+        return Err(illisible());
+    }
+    if attendu.is_some_and(|a| a != d.demande_id) {
+        return Err(Erreur::Serveur("Firehouse a répondu pour une autre demande.".into()));
+    }
+    match d.jeu.as_deref() {
+        Some(j) if !domaine_valable(j) => return Err(illisible()),
+        None if d.etat == "pret" => return Err(illisible()),
+        _ => {}
+    }
+    Ok(d)
 }
 
 /// Les images d'une page de mods : gardées seulement avec leur empreinte, servies par Firehouse pour CE mod.
@@ -2798,5 +2937,168 @@ mod tests_162 {
         cet.assert_hits(1);
         autre_400.assert_hits(1);
         quota.assert_hits(1);
+    }
+}
+
+/// M2d (04/12) : les exemples RÉELS des demandes (Firehouse 4.42.2, § 4 quater, JSON exacts de EXEMPLES-API-JEUX-V1.md)
+/// et de l'avertissement de pose (4.42.3).
+#[cfg(test)]
+pub(crate) mod exemples_m2d {
+    pub const DEMANDE_RE4_PRET: &str = include_str!("../fixtures/nexus162/demande-post-re4-pret.json");
+    pub const DEMANDE_KH2_SANS_POSE: &str = include_str!("../fixtures/nexus162/demande-post-kh2-pret-sans-pose.json");
+    pub const DEMANDE_RE2_POST: &str = include_str!("../fixtures/nexus162/demande-post-re2-en-preparation.json");
+    pub const DEMANDE_RE2_EN_ATTENTE: &str = include_str!("../fixtures/nexus162/demande-get-re2-en-attente.json");
+    pub const DEMANDE_RE2_PRET: &str = include_str!("../fixtures/nexus162/demande-get-re2-pret.json");
+    pub const DEMANDE_SURVIVOR_POST: &str = include_str!("../fixtures/nexus162/demande-post-survivor-en-preparation.json");
+    pub const DEMANDE_SURVIVOR_ECHEC: &str = include_str!("../fixtures/nexus162/demande-get-survivor-echec.json");
+    pub const PLAN_RE4_SKIP_INTRO: &str = include_str!("../fixtures/nexus162/plan-re4-3169-17791-pret-prerequis-fluffy.json");
+    pub const PLAN_FLUFFY_A_OBTENIR: &str = include_str!("../fixtures/nexus162/plan-re4-14-6737-a-obtenir-fluffy.json");
+    /// ⚠ Aucun savoir RE Engine COMPLET n'a été reçu : c'est le savoir RÉEL de Cyberpunk (4.41.5) auquel SEUL le champ
+    /// `avertissement_pose` a été ajouté, avec la valeur RÉELLE servie pour residentevil42023 / residentevil22019 (4.42.3).
+    pub const SAVOIR_AVEC_AVERTISSEMENT: &str = include_str!("../fixtures/nexus162/savoir-cyberpunk-4415-avertissement-re.json");
+    /// La phrase réelle de 4.42.3 (contrat, puce « 4.42.3 SERVIE »).
+    pub const AVERTISSEMENT_RE: &str = "Les mods de ce jeu qui remplacent des fichiers (dossier natives/) n'ont d'effet que si REFramework est installé et que son « Loose File Loader » est activé (menu de REFramework, touche Inser). Sans cela, le mod est posé mais le jeu ne le voit pas.";
+}
+
+#[cfg(test)]
+mod tests_m2d {
+    use super::exemples_162::{v, SAVOIR_CYBERPUNK_4415};
+    use super::exemples_m2d::*;
+    use super::*;
+    use httpmock::prelude::*;
+
+    fn horloge() -> u64 {
+        1_795_618_800
+    }
+
+    #[test]
+    fn avertissement_pose_et_famille_se_lisent() {
+        let s: SavoirNexus = serde_json::from_str(SAVOIR_AVEC_AVERTISSEMENT).unwrap();
+        assert_eq!(s.avertissement().as_deref(), Some(AVERTISSEMENT_RE));
+        assert!(s.utilisable() && s.famille.is_none());
+        // Le savoir d'avant 4.42.3 (sans le champ) : rien à dire ; `null` : rien non plus.
+        let s: SavoirNexus = serde_json::from_str(SAVOIR_CYBERPUNK_4415).unwrap();
+        assert_eq!(s.avertissement(), None);
+        let mut x = v(SAVOIR_CYBERPUNK_4415);
+        x["avertissement_pose"] = Value::Null;
+        x["famille"] = json!("re_engine");
+        let s: SavoirNexus = serde_json::from_value(x).unwrap();
+        assert_eq!((s.avertissement(), s.famille.as_ref().and_then(Value::as_str)), (None, Some("re_engine")));
+        // Que des blancs : rien.
+        let mut x = v(SAVOIR_CYBERPUNK_4415);
+        x["avertissement_pose"] = json!("   ");
+        assert_eq!(serde_json::from_value::<SavoirNexus>(x).unwrap().avertissement(), None);
+    }
+
+    /// `verifie` (annoncé par Firehouse le 04/12) : servi EXACTEMENT comme `valide`. Savoir RÉEL de Cyberpunk dont SEUL
+    /// `etat` est changé (aucun savoir `verifie` réel reçu).
+    #[test]
+    fn un_savoir_verifie_est_utilisable_comme_valide() {
+        let mut x = v(SAVOIR_CYBERPUNK_4415);
+        for (etat, ok) in [("verifie", true), ("valide", true), ("a_confirmer", true), ("inconnu", false), ("autre", false)] {
+            x["etat"] = json!(etat);
+            let s: SavoirNexus = serde_json::from_value(x.clone()).unwrap();
+            assert_eq!(s.utilisable(), ok, "{etat}");
+            if ok {
+                assert!(crate::mods::verifier_savoir(&s).is_ok(), "{etat}");
+            }
+        }
+    }
+
+    #[test]
+    fn les_demandes_reelles_se_lisent() {
+        let d = lire_demande(DEMANDE_RE4_PRET.as_bytes(), None).unwrap();
+        assert_eq!((d.demande_id, d.etat.as_str(), d.jeu.as_deref(), d.pose_automatique, d.pose_motif.as_deref()), (1, "pret", Some("residentevil42023"), Some(true), None));
+        let d = lire_demande(DEMANDE_KH2_SANS_POSE.as_bytes(), None).unwrap();
+        assert_eq!((d.jeu.as_deref(), d.pose_automatique), (Some("kingdomhearts2finalmix"), Some(false)));
+        assert!(d.pose_motif.as_deref().unwrap().starts_with("Frogtend ne sait pas encore poser seul"));
+        let d = lire_demande(DEMANDE_RE2_POST.as_bytes(), None).unwrap();
+        assert_eq!((d.demande_id, d.etat.as_str(), d.estimation_min, d.jeu.as_deref()), (3, "en_preparation", Some(15), None));
+        let d = lire_demande(DEMANDE_RE2_EN_ATTENTE.as_bytes(), Some(3)).unwrap();
+        assert_eq!((d.etape.as_deref(), d.estimation_min), (Some("en_attente"), Some(15)));
+        let d = lire_demande(DEMANDE_RE2_PRET.as_bytes(), Some(3)).unwrap();
+        assert_eq!((d.etat.as_str(), d.jeu.as_deref(), d.pose_automatique), ("pret", Some("residentevil22019"), Some(true)));
+        let d = lire_demande(DEMANDE_SURVIVOR_POST.as_bytes(), None).unwrap();
+        assert_eq!((d.demande_id, d.etat.as_str()), (4, "en_preparation"));
+        let d = lire_demande(DEMANDE_SURVIVOR_ECHEC.as_bytes(), Some(4)).unwrap();
+        assert_eq!((d.etat.as_str(), d.motif.as_deref()), ("echec", Some("jeu absent de Nexus (aucun jeu de ce nom)")));
+        // `attente_accord` : aucun cas réel, forme du § 0 (motif sans montant).
+        let d = lire_demande(
+            br#"{"ok":true,"demande_id":5,"etat":"attente_accord","jeu":null,"etape":null,"estimation_min":null,"motif":"en attente de l'accord de Seb (budget)"}"#,
+            Some(5),
+        )
+        .unwrap();
+        assert_eq!(d.etat, "attente_accord");
+        // Refusés : un autre numéro, un état inconnu, `pret` sans jeu, un domaine pas valable, un numéro nul.
+        assert!(lire_demande(DEMANDE_RE2_PRET.as_bytes(), Some(4)).is_err());
+        assert!(lire_demande(br#"{"demande_id":3,"etat":"fini"}"#, None).is_err());
+        assert!(lire_demande(br#"{"demande_id":3,"etat":"pret","jeu":null}"#, None).is_err());
+        assert!(lire_demande(br#"{"demande_id":3,"etat":"pret","jeu":"../x"}"#, None).is_err());
+        assert!(lire_demande(br#"{"demande_id":0,"etat":"echec"}"#, None).is_err());
+    }
+
+    #[test]
+    fn le_corps_d_une_demande_est_verifie() {
+        let ok = CorpsDemande { steam_appid: Some("883710".into()), titre: "Resident Evil 2".into(), ..Default::default() };
+        assert!(ok.verifier().is_ok());
+        // Forme envoyée : clés absentes omises, `version_jeu` toujours là (null).
+        assert_eq!(serde_json::to_value(&ok).unwrap(), json!({"steam_appid": "883710", "titre": "Resident Evil 2", "version_jeu": null}));
+        let lb = CorpsDemande { launchbox_id: Some("199527".into()), titre: "Kingdom Hearts".into(), version_jeu: Some(VersionDemande { exe: "1.0.0.10".into() }), ..Default::default() };
+        assert_eq!(serde_json::to_value(&lb).unwrap(), json!({"launchbox_id": "199527", "titre": "Kingdom Hearts", "version_jeu": {"exe": "1.0.0.10"}}));
+        assert!(CorpsDemande { titre: "Sans clé".into(), ..Default::default() }.verifier().is_err());
+        assert!(CorpsDemande { media_id: Some(110), titre: " ".into(), ..Default::default() }.verifier().is_err());
+        assert!(CorpsDemande { media_id: Some(-3), titre: "Local".into(), ..Default::default() }.verifier().is_err());
+        assert!(CorpsDemande { gog_id: Some("12&x=1".into()), titre: "Piège".into(), ..Default::default() }.verifier().is_err());
+        assert!(CorpsDemande { media_id: Some(110), titre: "Dune".into(), version_jeu: Some(VersionDemande { exe: "".into() }), ..Default::default() }.verifier().is_err());
+    }
+
+    #[tokio::test]
+    async fn demander_puis_suivre_avec_les_reponses_reelles() {
+        let s = MockServer::start();
+        let post = s.mock(|w, t| {
+            w.method(POST)
+                .path("/api/jeux/v1/nexus/demandes")
+                .header("authorization", "Bearer j")
+                .json_body(json!({"steam_appid": "883710", "titre": "Resident Evil 2", "version_jeu": null}));
+            t.status(200).body(DEMANDE_RE2_POST);
+        });
+        let get = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/demandes/3");
+            t.status(200).body(DEMANDE_RE2_PRET);
+        });
+        let perdue = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/demandes/9");
+            t.status(404).json_body(json!({"ok": false, "code": "introuvable", "detail": "inconnu"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let d = r.demander(&CorpsDemande { steam_appid: Some("883710".into()), titre: "Resident Evil 2".into(), ..Default::default() }).await.unwrap();
+        assert_eq!((d.demande_id, d.etat.as_str()), (3, "en_preparation"));
+        let d = r.demande(3).await.unwrap();
+        assert_eq!(d.jeu.as_deref(), Some("residentevil22019"));
+        assert!(matches!(r.demande(9).await, Err(Erreur::Introuvable(m)) if m == DEMANDE_PERDUE));
+        // Un corps sans clé : rien ne part.
+        assert!(r.demander(&CorpsDemande { titre: "x".into(), ..Default::default() }).await.is_err());
+        post.assert_hits(1);
+        get.assert_hits(1);
+        perdue.assert_hits(1);
+    }
+
+    /// Le plan réel du prérequis Fluffy (`a_obtenir` + `apercu`) : un ARRÊT, sans rien de l'aperçu (jamais utilisé pour
+    /// poser) ; le plan réel de RE4 « Skip Intro » demande ce prérequis (nexus:14, fichier principal).
+    #[test]
+    fn le_plan_fluffy_a_obtenir_est_un_arret_et_l_apercu_n_est_jamais_lu() {
+        match lire_plan(&v(PLAN_FLUFFY_A_OBTENIR), "residentevil42023", 14, 6737).unwrap() {
+            ReponsePlan::Arret { etat, motif, texte } => assert_eq!((etat.as_str(), motif, texte), ("a_obtenir", None, None)),
+            autre => panic!("{autre:?}"),
+        }
+        let p = match lire_plan(&v(PLAN_RE4_SKIP_INTRO), "residentevil42023", 3169, 17791).unwrap() {
+            ReponsePlan::Pret(p) => p,
+            autre => panic!("{autre:?}"),
+        };
+        let a = analyser_actions(&p.actions).unwrap();
+        assert_eq!(a[0], ActionPlan::InstallerPrerequis { cle: "nexus:14".into(), mod_id: 14, file_id: None });
+        assert!(matches!(&a[1], ActionPlan::PoserMod(m) if m.regles[0].vers == "natives/"));
     }
 }
