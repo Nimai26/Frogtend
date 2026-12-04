@@ -328,7 +328,7 @@ pub fn verifier_dll_proxy(jeu: &std::path::Path, noms: &[String], de_frogtend: &
         }
         let present = std::fs::symlink_metadata(jeu.join(n)).is_ok();
         if present && !de_frogtend.iter().any(|f| f.eq_ignore_ascii_case(n)) {
-            return Err(Erreur::Refus(CHARGEUR_EN_CONFLIT.into()));
+            return Err(crate::mods::code("chargeur_en_conflit", Erreur::Refus(CHARGEUR_EN_CONFLIT.into())));
         }
     }
     Ok(())

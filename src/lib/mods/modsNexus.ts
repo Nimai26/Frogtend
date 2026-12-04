@@ -167,15 +167,18 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   const ajoutes = p.prerequis.filter((x) => !x.deja_pose);
   const deja = p.prerequis.filter((x) => x.deja_pose);
   // M3a : les outils (REFramework…) reconnus parmi les prérequis de la fiche : ajoutés d'office, comptés dans le total.
-  const outils = (p.outils ?? []).filter((o) => o.etat === 'a_poser');
+  // M3a : tous les outils sont cités (à poser, nouvelle version proposée, déjà là) ; seuls ceux à poser comptent.
+  const tous = p.outils ?? [];
+  const outils = tous.filter((o) => o.etat === 'a_poser');
   const total = [p.fichier.taille, ...ajoutes.map((x) => x.fichier?.taille), ...outils.map((o) => o.taille)].reduce<number | null>(
     (s, t) => (s === null || typeof t !== 'number' ? null : s + t),
     0,
   );
   const l: string[] = [];
   l.push(`À télécharger : « ${nom} » (${tailleDite(p.fichier.taille)})${p.fichier.version ? `, version ${p.fichier.version}` : ''}.`);
-  for (const o of outils) l.push(ligneOutil(o));
-  const av = avertissementsOutils(outils, []);
+  for (const o of tous) l.push(ligneOutil(o));
+  // Les avertissements des outils à poser et ceux du plan (lus dès son état « a_obtenir »), chaque idée une fois.
+  const av = avertissementsOutils(outils, p.avertissements ?? []);
   if (av.length) l.push(av.join('\n'));
   if (outils.length) l.push(`⏱ ${dureeOutils(outils)}`);
   if (ajoutes.length) {
@@ -225,24 +228,40 @@ export const PHRASES_AVERTISSEMENT: Record<string, string> = {
   exe_patche: '🛠 Le programme du jeu est modifié (l’original est gardé de côté).',
 };
 
-/** La phrase d'un avertissement : la phrase courte de sa sorte, puis le texte de Firehouse en complément. */
+/** La phrase d'un avertissement : le texte de Firehouse SEUL quand il y en a un ; sinon la phrase courte de sa sorte
+ * (inconnue : une phrase neutre). */
 export function phraseAvertissement(a: AvertissementModPc): string {
-  const court = PHRASES_AVERTISSEMENT[a.sorte] ?? 'ℹ À savoir :';
   const texte = a.texte?.trim();
-  return texte ? `${court} ${texte}` : court;
+  if (texte) return texte;
+  return PHRASES_AVERTISSEMENT[a.sorte] ?? 'ℹ Firehouse signale une précaution pour ce mod.';
 }
 
-/** Les avertissements des outils et du plan, en phrases, sans doublon (même sorte et même texte : une fois). */
-export function avertissementsOutils(outils: OutilModPc[], plan: AvertissementModPc[]): string[] {
-  const vus = new Set<string>();
+/** L'IDÉE d'un avertissement, pour ne jamais la dire deux fois : un fichier déposé et l'antivirus qui peut le signaler
+ * sont la même idée ; une sorte inconnue : son texte. */
+export function ideeAvertissement(a: AvertissementModPc): string {
+  if (a.sorte === 'antivirus' || a.sorte === 'dll_deposee') return 'antivirus';
+  return a.sorte && PHRASES_AVERTISSEMENT[a.sorte] ? a.sorte : `texte:${a.texte?.trim() ?? ''}`;
+}
+
+/** Les sortes qui demandent une question même quand tous les outils ont déjà été acceptés. */
+export const SORTES_A_REDEMANDER: readonly string[] = ['exe_patche', 'registre', 'administrateur'];
+
+/** Les avertissements des outils et du plan, en phrases, chaque IDÉE une fois — sans celles déjà dites (`dejaDites`). */
+export function avertissementsOutils(outils: OutilModPc[], plan: AvertissementModPc[], dejaDites: Set<string> = new Set()): string[] {
+  const vus = new Set(dejaDites);
   const r: string[] = [];
   for (const a of [...outils.flatMap((o) => o.avertissements), ...plan]) {
-    const cle = `${a.sorte}|${a.texte?.trim() ?? ''}`;
-    if (vus.has(cle)) continue;
-    vus.add(cle);
+    const idee = ideeAvertissement(a);
+    if (vus.has(idee)) continue;
+    vus.add(idee);
     r.push(`⚠ ${phraseAvertissement(a)}`);
   }
   return r;
+}
+
+/** Les idées des avertissements (outils et plan) : ce qui a été dit. */
+export function ideesDites(outils: OutilModPc[], plan: AvertissementModPc[]): string[] {
+  return [...outils.flatMap((o) => o.avertissements), ...plan].map(ideeAvertissement);
 }
 
 /** « 🧰 REFramework, ajouté d'office (13 Mo, 22 Mo sur le disque) » ; déjà là ; ou une nouvelle version proposée. */
@@ -270,18 +289,28 @@ export function accordOutil(o: OutilModPc): string {
  * nouveau : un outil à poser pas encore annoncé (`annonces` : clés déjà dites dans l'accord du mod), les avertissements
  * du plan, les gestes à la main (le mod sera « posé, à activer » ; au canapé : à faire à la souris, sur l'écran du PC).
  * `null` : rien de nouveau, pas de question. Une mise à jour d'outil se demande à part (`texteMiseAJourOutil`). */
-export function texteAccordOutils(nom: string, plan: Pick<PlanPretModPc, 'outils' | 'avertissements' | 'a_la_main' | 'reglages'>, annonces: Set<string>, canape: boolean): string | null {
+export function texteAccordOutils(
+  nom: string,
+  plan: Pick<PlanPretModPc, 'outils' | 'avertissements' | 'a_la_main' | 'reglages'>,
+  annonces: Set<string>,
+  canape: boolean,
+  dejaDites: Set<string> = new Set(),
+): string | null {
   const nouveaux = (plan.outils ?? []).filter((o) => o.etat === 'a_poser' && !annonces.has(o.cle));
   const avPlan = plan.avertissements ?? [];
   const gestes = plan.a_la_main ?? [];
-  if (!nouveaux.length && !avPlan.length && !gestes.length) return null;
+  // Un seul oui : un avertissement « fichier déposé » ou « antivirus » ne rouvre pas de question quand tous les outils
+  // ont été annoncés ; seuls un outil nouveau, un exe modifié, un réglage de Windows, l'administrateur (pas encore
+  // dits) ou des gestes à la main en rouvrent une.
+  const importants = avPlan.filter((a) => SORTES_A_REDEMANDER.includes(a.sorte) && !dejaDites.has(ideeAvertissement(a)));
+  if (!nouveaux.length && !importants.length && !gestes.length) return null;
   const l: string[] = [];
   if (nouveaux.length) {
     l.push(`Pour que « ${nom} » marche, Frogtend installe aussi :`);
     for (const o of nouveaux) l.push(ligneOutil(o));
     l.push(`⏱ ${dureeOutils(nouveaux)}`);
   }
-  const av = avertissementsOutils(nouveaux, avPlan);
+  const av = avertissementsOutils(nouveaux, avPlan, dejaDites);
   if (av.length) l.push(av.join('\n'));
   if ((plan.reglages ?? 0) > 0 && (plan.outils ?? []).length) l.push('⚙ Frogtend active lui-même le réglage de l’outil qui permet au mod de marcher ; il le remet comme avant au retrait.');
   if (gestes.length) {

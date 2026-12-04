@@ -417,6 +417,8 @@ export interface PreparationModPc {
   avertissement_pose?: string | null;
   /** M3a : les prérequis de la fiche qui sont des OUTILS du registre, ajoutés d'office. */
   outils?: OutilModPc[];
+  /** M3a : les avertissements du plan, lus dès son état « a_obtenir » (dits dans ce premier accord). */
+  avertissements?: AvertissementModPc[];
 }
 
 /** M2c : une étape des choix d'un installateur de mod. */

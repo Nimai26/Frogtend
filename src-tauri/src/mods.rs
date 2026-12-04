@@ -860,26 +860,191 @@ fn cle_ini_partagee(garde: &Path, cle_mod: &str, p: &crate::mods_outils::IniPose
     installes_dans(garde).iter().any(|m| m.cle != cle_mod && m.ini.iter().any(|x| meme_cle(x, &p.racine, &p.chemin, &p.cle)))
 }
 
-/// M3a : retire les clés posées par un manifeste (valeur d'avant remise SEULEMENT si la valeur actuelle est encore la
-/// sienne ; une clé encore exigée par un autre mod est laissée). Rend le nombre de clés laissées faute de pouvoir les
-/// remettre (ligne disparue ou valeur changée : rien n'y est touché).
-fn retirer_ini(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<usize> {
+/// M3a : le retrait des clés d'un manifeste, calculé À BLANC (rien n'est écrit) : par fichier, son empreinte lue et ce
+/// qu'il deviendra (toutes ses clés retirées à la suite, en mémoire), et le nombre de clés laissées faute de pouvoir les
+/// remettre (ligne disparue ou valeur changée : rien n'y sera touché). Une clé encore exigée par un autre mod est laissée
+/// sans être comptée. Refusé (rien n'est touché) : un fichier qui passe par un lien, partagé (lien dur) ou en lecture
+/// seule.
+pub(crate) struct RetraitIni {
+    fichiers: Vec<(PathBuf, Option<String>, FinIni)>,
+    pub laissees: usize,
+}
+
+/// Ce que devient un fichier de réglages au retrait.
+enum FinIni {
+    Inchange,
+    Ecrire(Vec<u8>),
+    Supprimer,
+}
+
+impl RetraitIni {
+    /// Un fichier créé par Frogtend sera retiré : sa copie est gardée.
+    fn copie_gardee(&self) -> bool {
+        self.fichiers.iter().any(|(_, _, f)| matches!(f, FinIni::Supprimer))
+    }
+}
+
+fn sha_octets(o: &[u8]) -> String {
+    use sha2::Digest;
+    format!("{:x}", sha2::Sha256::digest(o))
+}
+
+fn preparer_retrait_ini(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<RetraitIni> {
     use crate::mods_outils::IniRetrait;
-    let mut laissees = 0;
+    let mut r = RetraitIni { fichiers: Vec::new(), laissees: 0 };
+    // Par fichier : son chemin, son empreinte lue, son contenu en cours, « à retirer ».
+    #[allow(clippy::type_complexity)]
+    let mut courants: Vec<(PathBuf, Option<String>, Option<Vec<u8>>, bool)> = Vec::new();
     for p in &m.ini {
         if cle_ini_partagee(garde, &m.cle, p) {
             continue;
         }
-        let f = racines.base_sure(&p.racine)?.join(&p.chemin);
-        let actuel = crate::mods_outils::lire_ini(&f)?;
-        match crate::mods_outils::ini_retirer(actuel.as_deref(), p) {
-            IniRetrait::Ecrire(o) => crate::mods_activation::ecrire(&f, &o)?,
-            IniRetrait::Supprimer => std::fs::remove_file(&f)?,
+        let b = racines.base_sure(&p.racine)?;
+        let f = b.join(&p.chemin);
+        if crate::garde::lien_entre(b, &f) || crate::garde::est_un_lien(&f) || crate::mods_vortex::liens(&f).is_some_and(|n| n >= 2) {
+            return Err(code(
+                "lecture_seule",
+                Erreur::Refus("Le fichier de réglages de l'outil passe par un lien (ou est partagé avec un autre dossier) : Frogtend n'y touche pas. Rien n'est retiré.".into()),
+            ));
+        }
+        if std::fs::metadata(&f).is_ok_and(|x| x.permissions().readonly()) {
+            return Err(code("lecture_seule", Erreur::Refus("Le fichier de réglages de l'outil est en lecture seule : rien n'est retiré.".into())));
+        }
+        let k = match courants.iter().position(|(x, ..)| *x == f) {
+            Some(k) => k,
+            None => {
+                let o = crate::mods_outils::lire_ini(&f)?;
+                courants.push((f.clone(), o.as_deref().map(sha_octets), o, false));
+                courants.len() - 1
+            }
+        };
+        match crate::mods_outils::ini_retirer(courants[k].2.as_deref(), p) {
+            IniRetrait::Ecrire(o) => courants[k].2 = Some(o),
+            IniRetrait::Supprimer => courants[k].3 = true,
             IniRetrait::Rien => {}
-            IniRetrait::Disparue | IniRetrait::Changee => laissees += 1,
+            IniRetrait::Disparue | IniRetrait::Changee => r.laissees += 1,
         }
     }
-    Ok(laissees)
+    for (f, sha, o, supprimer) in courants {
+        let fin = if supprimer {
+            FinIni::Supprimer
+        } else {
+            match o {
+                Some(o) if Some(sha_octets(&o)) != sha => FinIni::Ecrire(o),
+                _ => FinIni::Inchange,
+            }
+        };
+        r.fichiers.push((f, sha, fin));
+    }
+    Ok(r)
+}
+
+/// Applique un retrait des clés calculé à blanc : chaque fichier seulement s'il n'a pas changé depuis (sinon refusé) ;
+/// un fichier créé par Frogtend et devenu vide est COPIÉ dans `<travail>/ini/` avant d'être retiré.
+fn appliquer_retrait_ini(r: &RetraitIni, travail: &Path) -> Resultat<()> {
+    for (n, (f, sha, fin)) in r.fichiers.iter().enumerate() {
+        if matches!(fin, FinIni::Inchange) {
+            continue;
+        }
+        let actuel = crate::mods_outils::lire_ini(f)?.as_deref().map(sha_octets);
+        if actuel != *sha {
+            return Err(Erreur::Refus("Le fichier de réglages de l'outil a changé pendant le retrait (le jeu est-il ouvert ?) : il n'est pas touché.".into()));
+        }
+        match fin {
+            FinIni::Ecrire(o) => crate::mods_activation::ecrire(f, o)?,
+            FinIni::Supprimer => {
+                let copie = travail.join("ini").join(format!("supprime-{n}"));
+                if let Some(p) = copie.parent() {
+                    std::fs::create_dir_all(p)?;
+                }
+                std::fs::copy(f, &copie)?;
+                std::fs::remove_file(f)?;
+            }
+            FinIni::Inchange => {}
+        }
+    }
+    Ok(())
+}
+
+/// M3a : retire les clés posées par un manifeste (à blanc d'abord, puis appliqué) ; rend le nombre de clés laissées.
+fn retirer_ini(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<usize> {
+    let r = preparer_retrait_ini(racines, garde, m)?;
+    appliquer_retrait_ini(&r, &garde.join(&m.cle))?;
+    Ok(r.laissees)
+}
+
+thread_local! {
+    /// M3a : le code du PREMIER refus noté là où il se produit (retour de pose), pour l'opération en cours sur ce fil.
+    static CODE_REFUS: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// M3a : note le code d'un refus (liste fermée du retour de pose) là où il se produit ; le premier noté gagne.
+pub fn noter_code(c: &'static str) {
+    CODE_REFUS.with(|x| {
+        if x.get().is_none() {
+            x.set(Some(c));
+        }
+    });
+}
+
+/// M3a : prend (et oublie) le code noté sur ce fil.
+pub fn prendre_code() -> Option<&'static str> {
+    CODE_REFUS.with(|x| x.take())
+}
+
+/// M3a : une erreur dont le code de retour est noté.
+pub fn code(c: &'static str, e: Erreur) -> Erreur {
+    noter_code(c);
+    e
+}
+
+/// M3a : exécute `f` sur ce fil en recueillant le code du premier refus noté (rien de noté : `None`).
+pub fn avec_code<T>(f: impl FnOnce() -> T) -> (T, Option<&'static str>) {
+    let _ = prendre_code();
+    let r = f();
+    (r, prendre_code())
+}
+
+/// M3a : les clés `ini_cle` vérifiées À BLANC (rien n'est écrit) : chaque fichier sans lien, ni partagé (lien dur), ni
+/// en lecture seule, son dossier existant, lisible, et sa nouvelle valeur calculable (clés d'un même fichier à la suite) ;
+/// une même clé déjà posée par un AUTRE mod avec une autre valeur : refusé (jamais deux mods qui se la disputent).
+pub(crate) fn verifier_ini_a_blanc(racines: &Racines, garde: &Path, ini: &[IniCible]) -> Resultat<()> {
+    let deja = installes_dans(garde);
+    let mut courants: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    for i in ini {
+        if deja.iter().flat_map(|m| m.ini.iter()).any(|x| meme_cle(x, &i.racine, &i.chemin, &i.ic.cle) && x.valeur_posee != i.ic.valeur) {
+            return Err(code(
+                "activation_refusee",
+                Erreur::Refus("Un autre mod de ce jeu a déjà réglé l'outil autrement : les deux ne peuvent pas aller ensemble. Rien n'est installé.".into()),
+            ));
+        }
+        let b = racines.base_sure(&i.racine)?;
+        let f = b.join(&i.chemin);
+        if crate::garde::lien_entre(b, &f) || crate::garde::est_un_lien(&f) || crate::mods_vortex::liens(&f).is_some_and(|n| n >= 2) {
+            return Err(code(
+                "lecture_seule",
+                Erreur::Refus("Le fichier de réglages de l'outil passe par un lien (ou est partagé avec un autre dossier) : rien n'est installé.".into()),
+            ));
+        }
+        if std::fs::metadata(&f).is_ok_and(|x| x.permissions().readonly()) {
+            return Err(code("lecture_seule", Erreur::Refus("Le fichier de réglages de l'outil est en lecture seule : Frogtend n'y touche pas. Rien n'est installé.".into())));
+        }
+        if !f.parent().is_some_and(Path::is_dir) {
+            return Err(code("activation_refusee", Erreur::Refus("Le dossier du fichier de réglages de l'outil n'existe pas : rien n'est installé.".into())));
+        }
+        let k = match courants.iter().position(|(x, _)| *x == f) {
+            Some(k) => k,
+            None => {
+                courants.push((f.clone(), crate::mods_outils::lire_ini(&f)?));
+                courants.len() - 1
+            }
+        };
+        let c = crate::mods_outils::ini_calculer(courants[k].1.as_deref(), &i.ic).map_err(|e| code("activation_refusee", e))?;
+        if let Some(o) = c.octets {
+            courants[k].1 = Some(o);
+        }
+    }
+    Ok(())
 }
 
 /// Le dossier existant le plus proche (pour mesurer la place d'un disque).
@@ -953,6 +1118,7 @@ pub fn installer_dans(
 /// Le cœur d'une pose (anciennes poses et poses par règles) : refus par-dessus un autre mod ou un fichier de Vortex,
 /// contrôle de place, décompression à côté, originaux copiés à l'abri, manifeste « en cours » écrit AVANT de toucher au
 /// jeu, puis les fichiers, puis l'activation ; un échec DÉFAIT ce qui a été fait.
+#[allow(clippy::too_many_arguments)]
 fn poser(
     racines: &Racines,
     garde: &Path,
@@ -982,7 +1148,7 @@ fn poser(
     // Le dossier du fichier d'activation doit exister AVANT toute décompression (un refus qui ne coûte rien).
     if let Some(a) = activation {
         if !base(&a.racine).join(&a.chemin).parent().is_some_and(Path::is_dir) {
-            return Err(Erreur::Refus("Le dossier du fichier d'activation des mods n'existe pas encore (lance le jeu une fois) : le mod n'est pas posé.".into()));
+            return Err(code("activation_refusee", Erreur::Refus("Le dossier du fichier d'activation des mods n'existe pas encore (lance le jeu une fois) : le mod n'est pas posé.".into())));
         }
     }
     // Un fichier qui appartient déjà à un autre mod : refusé (désinstaller l'autre d'abord).
@@ -1050,7 +1216,7 @@ fn poser(
     }
     for (besoin, ou) in besoins.values() {
         if dossier_existant(ou).and_then(|d| crate::jeux_pc::place_libre(&d)).is_some_and(|l| *besoin > l) {
-            return Err(Erreur::Disque("Pas assez de place sur le disque pour ce mod.".into()));
+            return Err(code("disque_plein", Erreur::Disque("Pas assez de place sur le disque pour ce mod.".into())));
         }
     }
     ranger_les_restes(garde);
@@ -1154,7 +1320,7 @@ fn poser(
             }
             // M2c : un fichier en lecture seule ne serait pas remplacé (ni remis au retrait) : refusé AVANT de rien toucher.
             if std::fs::metadata(&dest).is_ok_and(|x| x.permissions().readonly()) {
-                return Err(Erreur::Refus(format!("Un fichier que ce mod remplacerait est en lecture seule ({}) : Frogtend n'y touche pas. Rien n'est installé.", c.chemin)));
+                return Err(code("lecture_seule", Erreur::Refus(format!("Un fichier que ce mod remplacerait est en lecture seule ({}) : Frogtend n'y touche pas. Rien n'est installé.", c.chemin))));
             }
             let copie = dossier_remplaces(&travail, &c.racine).join(&c.chemin);
             if let Some(p) = copie.parent() {
@@ -1213,9 +1379,9 @@ fn poser(
             }
             // M2c : en lecture seule, il ne serait pas écrit APRÈS la pose des fichiers (défaite) : refusé ici, avant.
             if std::fs::metadata(&fichier).is_ok_and(|x| x.permissions().readonly()) {
-                return Err(Erreur::Refus("Le fichier d'activation des mods est en lecture seule : Frogtend n'y touche pas. Rien n'est installé.".into()));
+                return Err(code("lecture_seule", Erreur::Refus("Le fichier d'activation des mods est en lecture seule : Frogtend n'y touche pas. Rien n'est installé.".into())));
             }
-            crate::mods_activation::preparer(&fichier, &copie_activation(&travail), &a.racine, &a.chemin, &a.format, &a.valeurs)?.map(|(p, o)| (fichier, p, o))
+            crate::mods_activation::preparer(&fichier, &copie_activation(&travail), &a.racine, &a.chemin, &a.format, &a.valeurs).map_err(|e| code("activation_refusee", e))?.map(|(p, o)| (fichier, p, o))
         }
         None => None,
     };
@@ -1223,6 +1389,7 @@ fn poser(
     // fichier calculées à la suite, en mémoire), copié à l'abri (jamais remis en entier : une trace), la valeur d'avant
     // notée — héritée du premier mod qui a posé la même clé (elle part avec le dernier).
     let deja_poses = installes_dans(garde);
+    verifier_ini_a_blanc(racines, garde, ini)?;
     let mut ini_fichiers: Vec<(PathBuf, Option<String>, Option<Vec<u8>>)> = Vec::new();
     let mut ini_posees: Vec<crate::mods_outils::IniPosee> = Vec::new();
     for (n, i) in ini.iter().enumerate() {
@@ -1331,7 +1498,7 @@ fn poser(
             progres("activation", 0, p.lignes.len() as u64);
             // Relu juste avant : changé depuis la préparation (le jeu, la personne) → refusé, la pose est défaite.
             if let Err(e) = crate::mods_activation::ecrire_si_inchange(fichier, octets, p.sha256_avant.as_deref()) {
-                return Err(echec(e, a_poser.len(), &m, false, ini_ecrit));
+                return Err(echec(code("activation_refusee", e), a_poser.len(), &m, false, ini_ecrit));
             }
             activation_ecrite = true;
             progres("activation", p.lignes.len() as u64, p.lignes.len() as u64);
@@ -1470,13 +1637,26 @@ pub fn mods_qui_exigent(garde: &Path, cle_outil: &str) -> Vec<Manifeste> {
     installes_dans(garde).into_iter().filter(|m| m.outil.is_none() && m.outils_requis.iter().any(|c| c == cle_outil)).collect()
 }
 
+/// M3a (prudence) : un manifeste que Frogtend ne peut pas croire (illisible ou douteux, donc ignoré ailleurs) mais qui
+/// semble exiger cet outil compte comme « exige » : l'outil n'est pas retiré.
+pub fn exige_par_un_illisible(garde: &Path, cle_outil: &str) -> bool {
+    let Ok(l) = std::fs::read_dir(garde) else { return false };
+    let lisibles: Vec<String> = installes_dans(garde).into_iter().map(|m| format!("{}.json", m.cle)).collect();
+    let cle = format!("\"{cle_outil}\"");
+    l.flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json") && !lisibles.contains(&e.file_name().to_string_lossy().to_string()))
+        .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() <= 4 * 1024 * 1024))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .any(|t| t.contains("outils_requis") && t.contains(&cle))
+}
+
 /// `desinstaller_racines` ; `outil_quand_meme` (M3a : défaire une pose d'outil de cette opération, ou le remplacer par sa
 /// mise à jour acceptée) : le retrait d'un outil exigé par un mod passe.
 fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_maj: bool, outil_quand_meme: bool) -> Resultat<Retrait> {
     let m = installes_dans(garde).into_iter().find(|m| m.cle == cle).ok_or_else(|| Erreur::Introuvable("Ce mod n'est pas installé dans ce jeu.".into()))?;
     // M3a : un outil exigé par un mod posé ne part pas (le mod ne marcherait plus).
     if let Some(o) = &m.outil {
-        if !outil_quand_meme && !mods_qui_exigent(garde, &o.cle).is_empty() {
+        if !outil_quand_meme && (!mods_qui_exigent(garde, &o.cle).is_empty() || exige_par_un_illisible(garde, &o.cle)) {
             return Err(Erreur::Refus(OUTIL_UTILISE.into()));
         }
     }
@@ -1516,26 +1696,18 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
         }
         // M2c (tout ou rien) : en lecture seule, il ne serait pas réécrit : refusé AVANT de toucher à quoi que ce soit.
         if a.ajoutee && std::fs::metadata(&f).is_ok_and(|x| x.permissions().readonly()) {
-            return Err(Erreur::Refus("Le fichier d'activation des mods est en lecture seule : rien n'est retiré.".into()));
+            return Err(code("lecture_seule", Erreur::Refus("Le fichier d'activation des mods est en lecture seule : rien n'est retiré.".into())));
         }
     }
-    // M3a (tout ou rien) : les fichiers de réglages (`ini_cle`) : sans lien, jamais en lecture seule.
-    for i in &m.ini {
-        let b = racines.base_sure(&i.racine)?;
-        let f = b.join(&i.chemin);
-        if crate::garde::lien_entre(b, &f) || crate::garde::est_un_lien(&f) {
-            return Err(Erreur::Refus("Le fichier de réglages de l'outil passe par un lien : Frogtend n'y touche pas.".into()));
-        }
-        if std::fs::metadata(&f).is_ok_and(|x| x.permissions().readonly()) {
-            return Err(Erreur::Refus("Le fichier de réglages de l'outil est en lecture seule : rien n'est retiré.".into()));
-        }
-    }
+    // M3a (tout ou rien) : le retrait des clés `ini_cle` calculé À BLANC ici (fichiers lus, sans lien, ni partagés, ni en
+    // lecture seule), AVANT de défaire l'activation ; il est appliqué plus bas, tel quel.
+    let retrait_ini = preparer_retrait_ini(racines, garde, &m)?;
     // M2c (tout ou rien) : un fichier posé en lecture seule ne pourrait être ni retiré ni remplacé par son original : le
     // retrait est refusé ICI, avant de toucher à l'activation.
     for p in &m.fichiers {
         let dest = racines.base_sure(&p.racine)?.join(&p.chemin);
         if std::fs::symlink_metadata(&dest).is_ok_and(|x| x.is_file() && x.permissions().readonly()) {
-            return Err(Erreur::Refus(format!("Un fichier de ce mod est en lecture seule ({}) : rien n'est retiré. Retire la lecture seule, puis réessaie.", p.chemin)));
+            return Err(code("lecture_seule", Erreur::Refus(format!("Un fichier de ce mod est en lecture seule ({}) : rien n'est retiré. Retire la lecture seule, puis réessaie.", p.chemin))));
         }
     }
     let travail = garde.join(&m.cle);
@@ -1574,7 +1746,8 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     }
     // M3a : les clés `ini_cle` (valeur d'avant remise seulement si la valeur actuelle est encore celle posée ; une clé
     // encore exigée par un autre mod reste). Une ligne disparue ou changée : rien n'y est touché, c'est dit.
-    let ini_laissees = retirer_ini(racines, garde, &m)?;
+    appliquer_retrait_ini(&retrait_ini, &garde.join(&m.cle))?;
+    let ini_laissees = retrait_ini.laissees;
     // 4. Les fichiers. Les originaux remis (leur copie peut alors être effacée) ; tout autre original reste à l'abri.
     let mut remis: Vec<PathBuf> = Vec::new();
     let mut originaux_restants = false;
@@ -1640,7 +1813,13 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     if !activation_laissee {
         let _ = std::fs::remove_dir_all(travail.join("activation"));
     }
-    if !originaux_restants && gardes.is_empty() && !activation_laissee {
+    // M3a : la copie d'avant des réglages (`ini/`) reste quand un réglage n'a pas pu être remis, ou quand un fichier
+    // créé par Frogtend a été retiré (sa copie est gardée).
+    let ini_garde = ini_laissees > 0 || retrait_ini.copie_gardee();
+    if !ini_garde {
+        let _ = std::fs::remove_dir_all(travail.join("ini"));
+    }
+    if !originaux_restants && gardes.is_empty() && !activation_laissee && !ini_garde {
         let _ = std::fs::remove_dir_all(&travail);
     }
     Ok(Retrait { gardes, gardes_racines, laisses_a_la_boutique: laisses, laisses_en_ligne, activation_laissee, lignes_absentes, ini_laissees })
@@ -1862,10 +2041,13 @@ pub fn plan_regles(entrees: &[Entree], racines: &[RacineSavoir], p: &PoserMod) -
         cibles.push(Cible { entree: e.clone(), racine: racine.base.clone(), chemin });
     }
     if non_couverts > 0 {
-        return Err(Erreur::Refus(format!(
-            "Le plan de pose de ce mod ne dit pas où mettre {non_couverts} de ses fichiers (dont « {} ») : rien n'est installé.",
-            premier.unwrap_or_default()
-        )));
+        return Err(code(
+            "non_couvert",
+            Erreur::Refus(format!(
+                "Le plan de pose de ce mod ne dit pas où mettre {non_couverts} de ses fichiers (dont « {} ») : rien n'est installé.",
+                premier.unwrap_or_default()
+            )),
+        ));
     }
     if cibles.is_empty() {
         return Err(refus_regles("aucun fichier à poser"));
@@ -1903,6 +2085,8 @@ pub struct Controles {
     pub fichiers: Option<u64>,
     /// `plan.fichiers_couverts` (posés + ignorés).
     pub fichiers_couverts: Option<u64>,
+    /// M3a : un OUTIL n'ajoute que des fichiers (un fichier déjà dans le jeu : refusé, jamais remplacé).
+    pub seulement_des_ajouts: bool,
 }
 
 /// I1 : aucune cible n'est un fichier de `ne_jamais_ecraser` (casse ignorée) ; sinon le mod ENTIER est refusé.
@@ -1910,7 +2094,7 @@ pub fn verifier_ne_jamais_ecraser(cibles: &[Cible], interdits: &[(String, String
     for c in cibles {
         let x = c.chemin.to_lowercase();
         if interdits.iter().any(|(b, ch)| *b == c.racine && ch.to_lowercase() == x) {
-            return Err(Erreur::Refus(format!("Ce mod remplacerait un fichier d'origine du jeu qu'il ne faut jamais écraser ({}) : rien n'est installé.", c.chemin)));
+            return Err(code("ne_jamais_ecraser", Erreur::Refus(format!("Ce mod remplacerait un fichier d'origine du jeu qu'il ne faut jamais écraser ({}) : rien n'est installé.", c.chemin))));
         }
     }
     Ok(())
@@ -2035,10 +2219,17 @@ pub fn installer_regles_controlees(
     }
     let cibles = plan_regles(&entrees, racines_savoir, regles)?;
     verifier_ne_jamais_ecraser(&cibles, &controles.ne_jamais_ecraser)?;
+    if controles.seulement_des_ajouts {
+        for c in &cibles {
+            if std::fs::symlink_metadata(racines.base_sure(&c.racine)?.join(&c.chemin)).is_ok() {
+                return Err(code("ne_jamais_ecraser", Erreur::Refus(OUTIL_REMPLACERAIT.into())));
+            }
+        }
+    }
     // M3a : un fichier de réglages protégé (`ne_jamais_ecraser`) n'est jamais écrit non plus.
     for i in &infos.ini {
         if controles.ne_jamais_ecraser.iter().any(|(b, c)| *b == i.racine && c.eq_ignore_ascii_case(&i.chemin)) {
-            return Err(Erreur::Refus("Ce mod voudrait changer un fichier d'origine du jeu qu'il ne faut jamais écraser : rien n'est installé.".into()));
+            return Err(code("ne_jamais_ecraser", Erreur::Refus("Ce mod voudrait changer un fichier d'origine du jeu qu'il ne faut jamais écraser : rien n'est installé.".into())));
         }
     }
     if let Some(a) = activation {
@@ -2179,6 +2370,10 @@ pub struct OutilFourni {
 pub struct SuiviPose {
     pub outils_poses: Vec<String>,
     pub outil_en_echec: Option<String>,
+    /// Le code du refus (liste fermée du retour de pose), noté LÀ où il s'est produit ; `None` : inconnu.
+    pub code: Option<&'static str>,
+    /// Ce qui n'a pas pu être défait après un échec (clé d'outil et étape : `retrait`, `remise`) — journalisé.
+    pub echecs_defaite: Vec<String>,
 }
 
 /// Les `mod_id` des mods de Nexus de ce domaine posés par Frogtend dans ce dossier de garde (manifestes lus).
@@ -2252,7 +2447,7 @@ pub fn ini_resolue(racines: &[RacineSavoir], ic: &crate::mods_outils::IniCle) ->
 
 /// M3a : un outil prêt à poser — son `installation` (une seule action `poser_mod`, toutes ses règles vers la base `jeu` :
 /// contrat 1.63 lot 1), ses DLL « proxy » contrôlées, son archive vérifiée (sha256 recalculé = `fichier.sha256`).
-fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni) -> Resultat<(PoserMod, PathBuf)> {
+fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, interdits: &[(String, String)]) -> Resultat<(PoserMod, PathBuf)> {
     use crate::nexus_relais::ActionPlan;
     let o = &f.outil;
     if !o.sain() {
@@ -2270,12 +2465,25 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni) -> Resultat<
     let archive = f.archive.clone().ok_or_else(|| Erreur::Refus(format!("L'archive de « {} » n'est pas sur le PC : rien n'est installé.", o.nom)))?;
     let sha = empreinte_sure(&archive)?;
     if !sha.eq_ignore_ascii_case(&o.fichier.sha256) {
-        return Err(Erreur::Conflit("L'archive de l'outil n'est pas celle que Firehouse annonce : rien n'est installé. Réessaie.".into()));
+        return Err(code("sha_different", Erreur::Conflit("L'archive de l'outil n'est pas celle que Firehouse annonce : rien n'est installé. Réessaie.".into())));
     }
     let de_frogtend: Vec<String> = installes_dans(garde).into_iter().flat_map(|m| m.fichiers).filter(|p| p.racine == RACINE_JEU).map(|p| p.chemin).collect();
     crate::mods_outils::verifier_dll_proxy(&racines.jeu, &o.dll_proxy, &de_frogtend)?;
+    // Un outil n'AJOUTE que des fichiers : jamais un fichier déjà dans le jeu (sauf ceux de sa version posée, retirés
+    // avant par sa mise à jour), jamais un fichier protégé par le savoir.
+    let cibles = plan_regles(&lister(&archive)?, &[], &regles)?;
+    verifier_ne_jamais_ecraser(&cibles, interdits)?;
+    let siens: Vec<String> = outil_pose(garde, &o.cle).map(|m| m.fichiers.into_iter().map(|p| p.chemin.to_lowercase()).collect()).unwrap_or_default();
+    for c in &cibles {
+        if std::fs::symlink_metadata(racines.jeu.join(&c.chemin)).is_ok() && !siens.contains(&c.chemin.to_lowercase()) {
+            return Err(code("ne_jamais_ecraser", Erreur::Refus(OUTIL_REMPLACERAIT.into())));
+        }
+    }
     Ok((regles, archive))
 }
+
+/// M3a : un outil ne remplace jamais un fichier déjà dans le jeu.
+pub const OUTIL_REMPLACERAIT: &str = "Cet outil remplacerait un fichier déjà dans le dossier du jeu : Frogtend ne pose un outil que s'il ne remplace rien. Rien n'est installé.";
 
 fn empreinte_sure(p: &Path) -> Resultat<String> {
     crate::sauvegarde::empreinte(p)
@@ -2283,7 +2491,17 @@ fn empreinte_sure(p: &Path) -> Resultat<String> {
 
 /// M3a : pose un outil (après `preparer_outil`) par le même moteur qu'un mod : manifeste propre à l'outil (clé, version,
 /// révision, sha256 de son archive), originaux gardés, défaite en cas d'échec.
-fn poser_outil(racines: &Racines, garde: &Path, o: &crate::nexus_relais::OutilNexus, regles: &PoserMod, archive: &Path, d: &DemandeNexus, progres: &(dyn Fn(&'static str, u64, u64) + Sync)) -> Resultat<Bilan> {
+#[allow(clippy::too_many_arguments)]
+fn poser_outil(
+    racines: &Racines,
+    garde: &Path,
+    o: &crate::nexus_relais::OutilNexus,
+    regles: &PoserMod,
+    archive: &Path,
+    d: &DemandeNexus,
+    interdits: &[(String, String)],
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<Bilan> {
     let infos = InfosPose {
         cle: crate::mods_outils::cle_manifeste_outil(&o.cle),
         mod_nom: o.nom.trim().chars().take(200).collect(),
@@ -2305,53 +2523,138 @@ fn poser_outil(racines: &Racines, garde: &Path, o: &crate::nexus_relais::OutilNe
         }),
         ..Default::default()
     };
-    installer_regles_controlees(racines, garde, archive, DECOMPRESSE_MAX, &[], regles, None, &infos, &Controles::default(), progres)
+    let controles = Controles { ne_jamais_ecraser: interdits.to_vec(), seulement_des_ajouts: true, ..Default::default() };
+    installer_regles_controlees(racines, garde, archive, DECOMPRESSE_MAX, &[], regles, None, &infos, &controles, progres)
 }
 
-/// M3a : l'ancien outil retiré pour sa mise à jour, gardé EN MÉMOIRE (fichiers et manifeste) pour être remis si la
-/// nouvelle version ne se pose pas.
+/// M3a : l'ancien outil retiré pour sa mise à jour : ses fichiers et son manifeste sont COPIÉS sur le disque, dans
+/// `<garde>/<clé>-maj-<n>/` (`fichiers/…` et `manifeste.json`), AVANT le retrait — une coupure en route laisse de quoi
+/// le remettre (`reprendre_mises_a_jour_abandonnees`).
 struct AncienOutil {
-    cle: String,
-    manifeste: Vec<u8>,
-    fichiers: Vec<(PathBuf, Vec<u8>)>,
+    dossier: PathBuf,
 }
 
-/// M3a : retire l'outil posé pour le remplacer par sa mise à jour (accord de la personne). Seulement un outil dont tous
-/// les fichiers ont été AJOUTÉS par Frogtend dans le dossier du jeu et sont intacts (sinon : refusé, rien n'est touché).
+/// Un manifeste lu sur le disque, plafonné (4 Mo) ; illisible : refus.
+fn lire_manifeste_plafonne(f: &Path) -> Resultat<Manifeste> {
+    let illisible = || Erreur::Disque("Le manifeste de l'outil est illisible : rien n'est touché.".into());
+    if std::fs::metadata(f).map(|m| m.len()).unwrap_or(u64::MAX) > 4 * 1024 * 1024 {
+        return Err(illisible());
+    }
+    serde_json::from_slice(&std::fs::read(f)?).map_err(|_| illisible())
+}
+
+/// M3a : copie l'outil posé dans sa garde de mise à jour, puis le retire (accord de la personne pour sa nouvelle
+/// version). Seulement un outil dont tous les fichiers ont été AJOUTÉS par Frogtend dans le dossier du jeu et sont
+/// intacts (sinon : refusé, rien n'est touché). Un retrait qui échoue en route : l'outil est remis depuis la garde.
 fn retirer_pour_mise_a_jour(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<AncienOutil> {
     let refus = || Erreur::Refus("L'outil déjà posé a été modifié depuis : Frogtend ne le met pas à jour. Rien n'est installé.".into());
-    let mut fichiers = Vec::new();
     for p in &m.fichiers {
         if p.sorte != "ajoute" || p.racine != RACINE_JEU {
             return Err(crate::mods_outils::pas_encore_gere("la mise à jour d'un outil qui remplace des fichiers du jeu"));
         }
         let f = racines.jeu.join(&p.chemin);
-        let o = std::fs::read(&f).map_err(|_| refus())?;
-        let sha = {
-            use sha2::Digest;
-            format!("{:x}", sha2::Sha256::digest(&o))
-        };
-        if sha != p.sha256_pose {
+        if !f.is_file() || crate::sauvegarde::empreinte(&f)? != p.sha256_pose {
             return Err(refus());
         }
-        fichiers.push((f, o));
     }
-    let manifeste = std::fs::read(garde.join(format!("{}.json", m.cle)))?;
-    desinstaller_racines_avec(racines, garde, &m.cle, false, true)?;
-    Ok(AncienOutil { cle: m.cle.clone(), manifeste, fichiers })
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dossier = garde.join(format!("{}-maj-{n}", m.cle));
+    let copier = || -> Resultat<()> {
+        for p in &m.fichiers {
+            let vers = dossier.join("fichiers").join(&p.chemin);
+            if let Some(x) = vers.parent() {
+                std::fs::create_dir_all(x)?;
+            }
+            std::fs::copy(racines.jeu.join(&p.chemin), &vers)?;
+            if crate::sauvegarde::empreinte(&vers)? != p.sha256_pose {
+                return Err(Erreur::Disque("La copie de l'outil déjà posé a échoué : rien n'est installé.".into()));
+            }
+        }
+        // Le manifeste, relu plafonné, puis réécrit par le même chemin que tous les manifestes.
+        let lu = lire_manifeste_plafonne(&garde.join(format!("{}.json", m.cle)))?;
+        ecrire_manifeste_sous(&dossier, "manifeste", &lu)
+    };
+    if let Err(e) = copier() {
+        let _ = std::fs::remove_dir_all(&dossier);
+        return Err(e);
+    }
+    let ancien = AncienOutil { dossier };
+    if let Err(e) = desinstaller_racines_avec(racines, garde, &m.cle, false, true) {
+        // Un retrait refusé avant de rien toucher, ou arrêté en route : remis depuis la garde.
+        remettre_ancien_outil(racines, garde, &ancien.dossier)?;
+        return Err(e);
+    }
+    Ok(ancien)
 }
 
-/// M3a : remet l'ancien outil (la mise à jour n'a pas pu être posée) : ses fichiers là où ils manquent, son manifeste.
-fn remettre_ancien_outil(garde: &Path, a: &AncienOutil) {
-    for (f, o) in &a.fichiers {
-        if !f.exists() {
-            if let Some(p) = f.parent() {
-                let _ = std::fs::create_dir_all(p);
+/// Écrit un manifeste sous `<dossier>/<nom>.json` (nom provisoire puis renommage, comme `ecrire_manifeste`).
+fn ecrire_manifeste_sous(dossier: &Path, nom: &str, m: &Manifeste) -> Resultat<()> {
+    std::fs::create_dir_all(dossier)?;
+    let f = dossier.join(format!("{nom}.json"));
+    let tmp = dossier.join(format!("{nom}.json.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(m).map_err(|e| Erreur::Disque(e.to_string()))?)?;
+    std::fs::rename(&tmp, &f)?;
+    Ok(())
+}
+
+/// M3a : remet l'ancien outil depuis sa garde de mise à jour : chaque fichier là où il manque (vérifié par son
+/// empreinte ; un fichier présent et différent : refus, rien n'est écrasé), puis son manifeste (`ecrire_manifeste`),
+/// puis la garde est retirée. Toute erreur REMONTE (la garde reste alors sur le disque).
+fn remettre_ancien_outil(racines: &Racines, garde: &Path, dossier: &Path) -> Resultat<()> {
+    let m = lire_manifeste_plafonne(&dossier.join("manifeste.json"))?;
+    if !manifeste_sain(&m, &format!("{}.json", m.cle)) || m.outil.is_none() {
+        return Err(Erreur::Disque("La garde de mise à jour de l'outil est illisible : elle est laissée telle quelle.".into()));
+    }
+    for p in &m.fichiers {
+        let dest = racines.jeu.join(&p.chemin);
+        let src = dossier.join("fichiers").join(&p.chemin);
+        if dest.exists() {
+            if crate::sauvegarde::empreinte(&dest)? != p.sha256_pose {
+                return Err(Erreur::Refus("Un fichier de l'ancien outil a été remplacé entre-temps : Frogtend ne l'écrase pas. La copie reste dans ses données.".into()));
             }
-            let _ = std::fs::write(f, o);
+            continue;
+        }
+        if let Some(x) = dest.parent() {
+            std::fs::create_dir_all(x)?;
+        }
+        poser_fichier(&src, &dest)?;
+        if crate::sauvegarde::empreinte(&dest)? != p.sha256_pose {
+            return Err(Erreur::Disque("La remise de l'ancien outil a échoué : sa copie reste dans les données de Frogtend.".into()));
         }
     }
-    let _ = std::fs::write(garde.join(format!("{}.json", a.cle)), &a.manifeste);
+    ecrire_manifeste(garde, &m)?;
+    std::fs::remove_dir_all(dossier)?;
+    Ok(())
+}
+
+/// M3a : les gardes de mise à jour d'outil laissées par une coupure (`<clé>-maj-<n>/`) : l'outil est remis quand aucun
+/// manifeste de cette clé n'existe plus ; la garde est simplement retirée quand la nouvelle version est posée en entier
+/// (`installe`) ; une pose de la nouvelle version interrompue (`en_cours`) : la garde est laissée (« Remettre le jeu
+/// comme avant » d'abord). Rend les clés dont la remise a échoué (à journaliser).
+pub fn reprendre_mises_a_jour_abandonnees(racines: &Racines, garde: &Path) -> Vec<String> {
+    let Ok(l) = std::fs::read_dir(garde) else { return Vec::new() };
+    let poses = installes_dans(garde);
+    let mut echecs = Vec::new();
+    for e in l.flatten() {
+        let nom = e.file_name().to_string_lossy().to_string();
+        let Some((cle, n)) = nom.split_once("-maj-") else { continue };
+        let sure = cle.len() == 16 && cle.chars().all(|c| c.is_ascii_hexdigit()) && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+        if !sure || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        match poses.iter().find(|m| m.cle == cle) {
+            Some(m) if m.etat == "installe" => {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+            Some(_) => {}
+            None => {
+                if remettre_ancien_outil(racines, garde, &e.path()).is_err() {
+                    echecs.push(format!("{cle} remise"));
+                }
+            }
+        }
+    }
+    echecs
 }
 
 /// M2c : la pose complète d'un fichier de mod de Nexus d'après le contrat 1.62, sur une archive DÉJÀ téléchargée.
@@ -2386,7 +2689,27 @@ pub fn installer_plan_nexus_complet(
     suivi: &mut SuiviPose,
     progres: &(dyn Fn(&'static str, u64, u64) + Sync),
 ) -> Resultat<Bilan> {
+    let (r, code) = avec_code(|| installer_plan_nexus_interne(racines, garde, archive, savoir, plan, d, suivi, progres));
+    if r.is_err() {
+        suivi.code = code;
+    }
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn installer_plan_nexus_interne(
+    racines: &Racines,
+    garde: &Path,
+    archive: &Path,
+    savoir: &crate::nexus_relais::SavoirNexus,
+    plan: &crate::nexus_relais::PlanNexus,
+    d: &DemandeNexus,
+    suivi: &mut SuiviPose,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<Bilan> {
     use crate::nexus_relais::ActionPlan;
+    // Une mise à jour d'outil abandonnée par une coupure : remise d'abord (ses échecs sont dits au journal).
+    suivi.echecs_defaite.extend(reprendre_mises_a_jour_abandonnees(racines, garde));
     if !crate::nexus_relais::domaine_valable(&d.domaine) {
         return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
     }
@@ -2403,13 +2726,13 @@ pub fn installer_plan_nexus_complet(
         return Err(refus_regles("un plan pour un autre mod"));
     }
     if plan.revision_savoir.is_none() || plan.revision_savoir != savoir.revision {
-        return Err(Erreur::Conflit("Ce que Firehouse sait de ce jeu a changé depuis le plan : relis-le avant de poser.".into()));
+        return Err(code("plan_change", Erreur::Conflit("Ce que Firehouse sait de ce jeu a changé depuis le plan : relis-le avant de poser.".into())));
     }
     if plan.revision_plan.as_deref().is_none_or(|r| r.trim().is_empty()) {
         return Err(refus_regles("sans révision"));
     }
     if d.revision_plan_acceptee.is_none() || d.revision_plan_acceptee != plan.revision_plan {
-        return Err(Erreur::Conflit("Le mod a changé chez Firehouse depuis ton accord : relis ce qui sera posé et redis oui.".into()));
+        return Err(code("plan_change", Erreur::Conflit("Le mod a changé chez Firehouse depuis ton accord : relis ce qui sera posé et redis oui.".into())));
     }
     // 3. La compatibilité (absente ou `null` : inconnue, jamais bloquante ; `en_cours` ne veut jamais dire compatible).
     if let Some(Some(c)) = &plan.compatibilite {
@@ -2426,7 +2749,7 @@ pub fn installer_plan_nexus_complet(
     // 4. L'archive : celle annoncée (sha256 recalculé sur le fichier, jamais cru sur parole), et celle du plan.
     let sha = crate::sauvegarde::empreinte(archive)?;
     if !sha.eq_ignore_ascii_case(d.sha256_archive.trim()) || plan.archive_sha256.as_deref().is_some_and(|p| !sha.eq_ignore_ascii_case(p.trim())) {
-        return Err(Erreur::Conflit("L'archive du mod n'est pas celle que Firehouse a lue : rien n'est installé. Redemande-la.".into()));
+        return Err(code("sha_different", Erreur::Conflit("L'archive du mod n'est pas celle que Firehouse a lue : rien n'est installé. Redemande-la.".into())));
     }
     // 5. Les actions, une à une (liste fermée).
     let actions = crate::nexus_relais::analyser_actions(&plan.actions)?;
@@ -2459,7 +2782,7 @@ pub fn installer_plan_nexus_complet(
         }
     }
     if !manquants.is_empty() {
-        return Err(Erreur::Refus(format!("Ce mod a besoin d'abord de : {}. Pose-le(s) avant : rien n'est installé.", manquants.join(", "))));
+        return Err(code("prerequis_refuse", Erreur::Refus(format!("Ce mod a besoin d'abord de : {}. Pose-le(s) avant : rien n'est installé.", manquants.join(", ")))));
     }
     let [regles] = poses.as_slice() else {
         return Err(refus_regles(if poses.is_empty() { "rien à poser" } else { "plusieurs poses" }));
@@ -2489,6 +2812,7 @@ pub fn installer_plan_nexus_complet(
         extensions: sv.activation.as_ref().and_then(|a| a.extensions.clone()),
         fichiers: Some(fichiers),
         fichiers_couverts: Some(couverts),
+        seulement_des_ajouts: false,
     };
     let cle = cle_nexus(&d.domaine, d.mod_id, d.file_id);
     if installes_dans(garde).iter().any(|m| m.cle == cle) {
@@ -2500,12 +2824,14 @@ pub fn installer_plan_nexus_complet(
         let entrees = lister_plafonne(archive, plafond)?;
         verifier_ne_jamais_ecraser(&plan_regles(&entrees, &sv.racines, regles)?, &controles.ne_jamais_ecraser)?;
     }
+    // Les réglages (`ini_cle`) calculés À BLANC avant le premier outil (rien n'est écrit).
+    verifier_ini_a_blanc(racines, garde, &ini)?;
     let mut prets: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf)> = Vec::new();
     for (f, b) in a_faire {
         if b == BesoinOutil::Rien {
             continue;
         }
-        match preparer_outil(racines, garde, f) {
+        match preparer_outil(racines, garde, f, &sv.ne_jamais_ecraser) {
             Ok((r, a)) => prets.push((f, b, r, a)),
             Err(e) => {
                 suivi.outil_en_echec = Some(f.outil.cle.clone());
@@ -2516,13 +2842,20 @@ pub fn installer_plan_nexus_complet(
     // 7. Les outils, dans l'ordre du plan. Un échec défait ce qui a été posé dans cette opération.
     let mut poses_ici: Vec<String> = Vec::new();
     let mut anciens: Vec<AncienOutil> = Vec::new();
-    let defaire_tout = |poses_ici: &[String], anciens: &[AncienOutil]| {
+    // Rend ce qui n'a pas pu être défait (clé d'outil et étape), pour le journal.
+    let defaire_tout = |poses_ici: &[String], anciens: &[AncienOutil]| -> Vec<String> {
+        let mut echecs = Vec::new();
         for c in poses_ici.iter().rev() {
-            let _ = desinstaller_racines_avec(racines, garde, &crate::mods_outils::cle_manifeste_outil(c), false, true);
+            if desinstaller_racines_avec(racines, garde, &crate::mods_outils::cle_manifeste_outil(c), false, true).is_err() {
+                echecs.push(format!("{c} retrait"));
+            }
         }
         for a in anciens.iter().rev() {
-            remettre_ancien_outil(garde, a);
+            if remettre_ancien_outil(racines, garde, &a.dossier).is_err() {
+                echecs.push(format!("{} remise", a.dossier.file_name().map(|n| n.to_string_lossy().chars().take(16).collect::<String>()).unwrap_or_default()));
+            }
         }
+        echecs
     };
     for (f, b, r, a) in &prets {
         let o = &f.outil;
@@ -2531,14 +2864,14 @@ pub fn installer_plan_nexus_complet(
             match retirer_pour_mise_a_jour(racines, garde, &m) {
                 Ok(x) => anciens.push(x),
                 Err(e) => {
-                    defaire_tout(&poses_ici, &anciens);
+                    suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
                     suivi.outil_en_echec = Some(o.cle.clone());
                     return Err(e);
                 }
             }
         }
-        if let Err(e) = poser_outil(racines, garde, o, r, a, d, progres) {
-            defaire_tout(&poses_ici, &anciens);
+        if let Err(e) = poser_outil(racines, garde, o, r, a, d, &sv.ne_jamais_ecraser, progres) {
+            suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
             suivi.outil_en_echec = Some(o.cle.clone());
             return Err(e);
         }
@@ -2569,10 +2902,14 @@ pub fn installer_plan_nexus_complet(
     match installer_regles_controlees(racines, garde, archive, plafond, &sv.racines, regles, activation.as_ref(), &infos, &controles, progres) {
         Ok(b) => {
             suivi.outils_poses = poses_ici;
+            // La mise à jour a réussi : les gardes des anciennes versions partent.
+            for a in &anciens {
+                let _ = std::fs::remove_dir_all(&a.dossier);
+            }
             Ok(b)
         }
         Err(e) => {
-            defaire_tout(&poses_ici, &anciens);
+            suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
             Err(e)
         }
     }
@@ -2583,7 +2920,7 @@ pub fn installer_plan_nexus_complet(
 /// en jeu. À appeler APRÈS `Noyau::occuper_si_libre` (qui empêche un lancement pendant la pose).
 pub fn jeu_libre_pour_une_pose(dossier_jeu: &Path, partie_en_cours: bool) -> Resultat<()> {
     if partie_en_cours || !crate::lancement::processus_du_dossier(dossier_jeu).is_empty() {
-        return Err(Erreur::Refus("Le jeu est ouvert : ferme-le avant de poser un mod.".into()));
+        return Err(code("jeu_occupe", Erreur::Refus("Le jeu est ouvert : ferme-le avant de poser un mod.".into())));
     }
     Ok(())
 }
@@ -4163,7 +4500,7 @@ mod tests {
         let dm = demande_re4(&a, vec![OutilFourni { outil: outil.clone(), archive: Some(ar.clone()) }]);
         let b = installer_plan_nexus_complet(&racines, &garde, &a, &savoir_re4(), &plan_re4(), &dm, &mut suivi, &|_, _, _| {}).unwrap();
         assert_eq!(b, Bilan { ajoutes: 3, remplaces: 0, identiques: 0 });
-        assert_eq!(suivi, SuiviPose { outils_poses: vec!["reframework".into()], outil_en_echec: None });
+        assert_eq!(suivi, SuiviPose { outils_poses: vec!["reframework".into()], ..Default::default() });
         // L'outil : SEULEMENT dinput8.dll à la racine du jeu (le reste de l'archive ignoré).
         assert_eq!(std::fs::read(jeu.join("dinput8.dll")).unwrap(), b"DLL REFramework");
         assert!(!jeu.join("reframework_revision.txt").exists());
@@ -4250,7 +4587,7 @@ mod tests {
         let e = installer_plan_nexus_complet(&racines, &garde, &a, &savoir_re4(), &plan_re4(), &demande_re4(&a, vec![OutilFourni { outil, archive: Some(ar) }]), &mut suivi, &|_, _, _| {})
             .unwrap_err();
         assert_eq!(e.to_string(), crate::mods_outils::CHARGEUR_EN_CONFLIT);
-        assert_eq!(crate::retours_pose::code_de(&e), "chargeur_en_conflit");
+        assert_eq!(suivi.code, Some("chargeur_en_conflit"), "noté là où le refus se produit");
         assert_eq!(suivi.outil_en_echec.as_deref(), Some("reframework"));
         assert_eq!(sans_frogtend(&jeu), avant, "jamais remplacé");
         assert!(installes_dans(&garde).is_empty());
@@ -4275,10 +4612,11 @@ mod tests {
         let mut suivi = SuiviPose::default();
         let e = installer_plan_nexus_complet(&racines, &garde, &a, &savoir_re4(), &plan_re4(), &demande_re4(&a, vec![OutilFourni { outil, archive: Some(ar) }]), &mut suivi, &|_, _, _| {})
             .unwrap_err();
-        assert_eq!(crate::retours_pose::code_de(&e), "lecture_seule", "{e}");
-        assert_eq!(suivi, SuiviPose::default(), "l'outil a été défait : rien n'est compté posé");
+        assert_eq!(suivi.code, Some("lecture_seule"), "{e}");
+        assert!(suivi.outils_poses.is_empty() && suivi.echecs_defaite.is_empty(), "l'outil a été défait : rien n'est compté posé");
         assert!(!jeu.join("dinput8.dll").exists() && !jeu.join("re2_fw_config.txt").exists());
         assert!(installes_dans(&garde).is_empty());
+        #[allow(clippy::permissions_set_readonly_false)]
         p.set_readonly(false);
         std::fs::set_permissions(&f, p).unwrap();
         assert_eq!(sans_frogtend(&jeu), avant);
@@ -4347,6 +4685,7 @@ mod tests {
         assert!(installer_plan_nexus(&racines, &garde, &a, &savoir_re4(), &plan_re4(), &dm, &|_, _, _| {}).is_err());
         assert_eq!(std::fs::read(jeu.join("dinput8.dll")).unwrap(), b"DLL v1");
         assert_eq!(outil_pose(&garde, "reframework").unwrap().outil.unwrap().revision, "5c8f3cc7a805");
+        #[allow(clippy::permissions_set_readonly_false)]
         p.set_readonly(false);
         std::fs::set_permissions(&f, p).unwrap();
     }
@@ -4407,5 +4746,219 @@ mod tests {
         installer_plan_nexus(&racines, &garde, &a, &savoir_re4(), &serde_json::from_value(p).unwrap(), &demande_re4(&a, vec![OutilFourni { outil, archive: Some(ar) }]), &|_, _, _| {}).unwrap();
         let m = installes_dans(&garde).into_iter().find(|m| m.mod_id == Some(3169)).unwrap();
         assert_eq!(m.a_activer, ["Lance le jeu une fois, puis reviens."]);
+    }
+
+    // --- M3a, corrections après revue (04/12) ---
+
+    /// Une pose du plan réel D3 avec ce plan (en JSON) et ces outils ; rend le résultat et le suivi.
+    fn poser_d3(racines: &Racines, garde: &Path, a: &Path, plan: &Value, outils: Vec<OutilFourni>, maj: Vec<String>) -> (Resultat<Bilan>, SuiviPose) {
+        let mut suivi = SuiviPose::default();
+        let dm = DemandeNexus { outils_maj: maj, ..demande_re4(a, outils) };
+        let r = installer_plan_nexus_complet(racines, garde, a, &savoir_re4(), &serde_json::from_value(plan.clone()).unwrap(), &dm, &mut suivi, &|_, _, _| {});
+        (r, suivi)
+    }
+
+    #[test]
+    fn chaque_code_de_retour_est_note_la_ou_le_refus_se_produit() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let (outil, ar) = reframework(d.path(), b"DLL");
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        let fourni = || vec![OutilFourni { outil: outil.clone(), archive: Some(ar.clone()) }];
+        let code_de = |p: Value, o: Vec<OutilFourni>| poser_d3(&racines, &garde, &a, &p, o, vec![]).1.code;
+        // Le plan accepté n'est pas celui posé : plan_change.
+        let mut p = plan_re4_v();
+        p["revision_plan"] = "autre".into();
+        assert_eq!(code_de(p, fourni()), Some("plan_change"));
+        // L'archive du mod n'est pas celle du plan : sha_different.
+        let mut p = plan_re4_v();
+        p["archive_sha256"] = "0".repeat(64).into();
+        assert_eq!(code_de(p, fourni()), Some("sha_different"));
+        // L'archive de l'outil n'est pas celle du registre : sha_different.
+        let mut faux = outil.clone();
+        faux.fichier.sha256 = "1".repeat(64);
+        assert_eq!(code_de(plan_re4_v(), vec![OutilFourni { outil: faux, archive: Some(ar.clone()) }]), Some("sha_different"));
+        // Un prérequis pas encore posé : prerequis_refuse.
+        let mut p = plan_re4_v();
+        p["actions"].as_array_mut().unwrap().insert(0, serde_json::json!({"action": "installer_prerequis", "cle": "nexus:14", "mod_id": 14, "file_id": null}));
+        assert_eq!(code_de(p, fourni()), Some("prerequis_refuse"));
+        // Des fichiers que les règles ne couvrent pas : non_couvert.
+        let mut p = plan_re4_v();
+        p["actions"][2]["ignorer"] = serde_json::json!([]);
+        p["fichiers_couverts"] = 5.into();
+        assert_eq!(code_de(p, fourni()), Some("non_couvert"));
+        // Un fichier protégé par le savoir : ne_jamais_ecraser.
+        let mut p = plan_re4_v();
+        p["actions"][2]["regles"] = serde_json::json!([{"depuis": "Skip Intro Movies for RE4R/natives/STM/_Chainsaw/Movie/Intro.bk2", "vers_racine": "jeu", "vers": "re4.exe"}, {"depuis": "Skip Intro Movies for RE4R/natives/", "vers_racine": "jeu", "vers": "natives/"}]);
+        assert_eq!(code_de(p, fourni()), Some("ne_jamais_ecraser"));
+        // Le fichier de réglages en lecture seule : lecture_seule.
+        std::fs::write(jeu.join("re2_fw_config.txt"), b"A=1\r\n").unwrap();
+        let mut pr = std::fs::metadata(jeu.join("re2_fw_config.txt")).unwrap().permissions();
+        pr.set_readonly(true);
+        std::fs::set_permissions(jeu.join("re2_fw_config.txt"), pr.clone()).unwrap();
+        assert_eq!(code_de(plan_re4_v(), fourni()), Some("lecture_seule"));
+        #[allow(clippy::permissions_set_readonly_false)]
+        pr.set_readonly(false);
+        std::fs::set_permissions(jeu.join("re2_fw_config.txt"), pr).unwrap();
+        // Un autre chargeur déjà là : chargeur_en_conflit (testé à part) ; un jeu ouvert : jeu_occupe.
+        let (_, c) = avec_code(|| jeu_libre_pour_une_pose(d.path(), true));
+        assert_eq!(c, Some("jeu_occupe"));
+        // Rien n'a été posé par ces refus.
+        assert!(installes_dans(&garde).is_empty() && !jeu.join("dinput8.dll").exists());
+    }
+
+    #[test]
+    fn un_outil_ne_remplace_jamais_un_fichier_deja_dans_le_jeu() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        // Un fichier de l'outil déjà là (pas une DLL proxy : un fichier quelconque) : refus, jamais remplacé.
+        let (mut outil, ar) = reframework(d.path(), b"DLL");
+        outil.dll_proxy = vec![];
+        std::fs::write(jeu.join("dinput8.dll"), b"autre chose").unwrap();
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        let (r, suivi) = poser_d3(&racines, &garde, &a, &plan_re4_v(), vec![OutilFourni { outil, archive: Some(ar) }], vec![]);
+        assert_eq!(r.unwrap_err().to_string(), OUTIL_REMPLACERAIT);
+        assert_eq!(suivi.code, Some("ne_jamais_ecraser"));
+        assert_eq!(std::fs::read(jeu.join("dinput8.dll")).unwrap(), b"autre chose");
+        assert!(installes_dans(&garde).is_empty());
+    }
+
+    #[test]
+    fn la_meme_cle_reglee_autrement_par_un_autre_mod_est_refusee() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let (outil, ar) = reframework(d.path(), b"DLL");
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        poser_d3(&racines, &garde, &a, &plan_re4_v(), vec![OutilFourni { outil: outil.clone(), archive: Some(ar) }], vec![]).0.unwrap();
+        let mut p = plan_re4_v();
+        p["file_id"] = 17792.into();
+        p["actions"][1]["valeur"] = "false".into();
+        p["actions"][2]["regles"][0]["vers"] = "natives2/".into();
+        let mut suivi = SuiviPose::default();
+        let dm = DemandeNexus { file_id: 17792, ..demande_re4(&a, vec![OutilFourni { outil, archive: None }]) };
+        let e = installer_plan_nexus_complet(&racines, &garde, &a, &savoir_re4(), &serde_json::from_value(p).unwrap(), &dm, &mut suivi, &|_, _, _| {}).unwrap_err();
+        assert!(e.to_string().contains("autrement"), "{e}");
+        assert_eq!(suivi.code, Some("activation_refusee"));
+        assert_eq!(std::fs::read(jeu.join("re2_fw_config.txt")).unwrap(), b"LooseFileLoader_Enabled=true\r\n");
+    }
+
+    #[test]
+    fn plus_de_deux_gestes_a_la_main_sont_refuses() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let (outil, ar) = reframework(d.path(), b"DLL");
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        let mut p = plan_re4_v();
+        p["a_la_main"] = serde_json::json!([{"geste_court": "Un."}, {"geste_court": "Deux."}, {"geste_court": "Trois."}]);
+        assert!(poser_d3(&racines, &garde, &a, &p, vec![OutilFourni { outil, archive: Some(ar) }], vec![]).0.unwrap_err().to_string().contains("trop de gestes"));
+        assert!(installes_dans(&garde).is_empty());
+    }
+
+    #[test]
+    fn le_retrait_des_reglages_est_verifie_a_blanc_avant_de_toucher_a_quoi_que_ce_soit() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let (outil, ar) = reframework(d.path(), b"DLL");
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        poser_d3(&racines, &garde, &a, &plan_re4_v(), vec![OutilFourni { outil, archive: Some(ar) }], vec![]).0.unwrap();
+        let cle = cle_nexus("residentevil42023", 3169, 17791);
+        let f = jeu.join("re2_fw_config.txt");
+        // Partagé par un lien dur : refusé AVANT de rien retirer (les fichiers du mod restent).
+        let lien = d.path().join("lien.txt");
+        std::fs::hard_link(&f, &lien).unwrap();
+        let (e, c) = avec_code(|| desinstaller_racines(&racines, &garde, &cle, false));
+        assert!(e.is_err());
+        assert_eq!(c, Some("lecture_seule"));
+        assert!(jeu.join("natives/STM/_Chainsaw/Movie/Intro.bk2").exists(), "rien n'a été retiré");
+        std::fs::remove_file(&lien).unwrap();
+        // En lecture seule : de même.
+        let mut pr = std::fs::metadata(&f).unwrap().permissions();
+        pr.set_readonly(true);
+        std::fs::set_permissions(&f, pr.clone()).unwrap();
+        assert!(desinstaller_racines(&racines, &garde, &cle, false).is_err());
+        assert!(jeu.join("natives/STM/_Chainsaw/Movie/Intro.bk2").exists());
+        #[allow(clippy::permissions_set_readonly_false)]
+        pr.set_readonly(false);
+        std::fs::set_permissions(&f, pr).unwrap();
+        // Libre : retiré ; le fichier créé par Frogtend et devenu vide est COPIÉ avant d'être retiré.
+        desinstaller_racines(&racines, &garde, &cle, false).unwrap();
+        assert!(!f.exists());
+        assert_eq!(std::fs::read(garde.join(&cle).join("ini").join("supprime-0")).unwrap(), b"LooseFileLoader_Enabled=true\r\n");
+    }
+
+    #[test]
+    fn la_copie_d_avant_des_reglages_reste_quand_un_reglage_n_a_pas_pu_etre_remis() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        std::fs::write(jeu.join("re2_fw_config.txt"), b"A=1\r\n").unwrap();
+        let (outil, ar) = reframework(d.path(), b"DLL");
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        poser_d3(&racines, &garde, &a, &plan_re4_v(), vec![OutilFourni { outil, archive: Some(ar) }], vec![]).0.unwrap();
+        std::fs::write(jeu.join("re2_fw_config.txt"), b"A=1\r\nLooseFileLoader_Enabled=false\r\n").unwrap();
+        let cle = cle_nexus("residentevil42023", 3169, 17791);
+        assert_eq!(desinstaller_racines(&racines, &garde, &cle, false).unwrap().ini_laissees, 1);
+        assert_eq!(std::fs::read(garde.join(&cle).join("ini").join("avant-0")).unwrap(), b"A=1\r\n");
+    }
+
+    #[test]
+    fn la_mise_a_jour_garde_l_ancien_outil_sur_le_disque_et_une_garde_abandonnee_est_remise() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let (outil, ar) = reframework(d.path(), b"DLL v1");
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        poser_d3(&racines, &garde, &a, &plan_re4_v(), vec![OutilFourni { outil, archive: Some(ar) }], vec![]).0.unwrap();
+        desinstaller_racines(&racines, &garde, &cle_nexus("residentevil42023", 3169, 17791), false).unwrap();
+        let m = outil_pose(&garde, "reframework").unwrap();
+        // Une coupure juste après le retrait de l'ancienne version : sa garde est sur le disque.
+        let ancien = retirer_pour_mise_a_jour(&racines, &garde, &m).unwrap();
+        assert!(ancien.dossier.join("manifeste.json").is_file());
+        assert_eq!(std::fs::read(ancien.dossier.join("fichiers/dinput8.dll")).unwrap(), b"DLL v1");
+        assert!(!jeu.join("dinput8.dll").exists() && outil_pose(&garde, "reframework").is_none());
+        // Au démarrage (ouverture des mods, pose, retrait) : remise.
+        assert!(reprendre_mises_a_jour_abandonnees(&racines, &garde).is_empty());
+        assert_eq!(std::fs::read(jeu.join("dinput8.dll")).unwrap(), b"DLL v1");
+        assert_eq!(outil_pose(&garde, "reframework").unwrap().outil.unwrap().revision, "5c8f3cc7a805");
+        assert!(!ancien.dossier.exists());
+        // Une garde dont l'ancien fichier a été remplacé entre-temps : rien n'est écrasé, l'échec est rendu.
+        let m = outil_pose(&garde, "reframework").unwrap();
+        let ancien = retirer_pour_mise_a_jour(&racines, &garde, &m).unwrap();
+        std::fs::write(jeu.join("dinput8.dll"), b"un autre").unwrap();
+        assert_eq!(reprendre_mises_a_jour_abandonnees(&racines, &garde).len(), 1);
+        assert_eq!(std::fs::read(jeu.join("dinput8.dll")).unwrap(), b"un autre");
+        assert!(ancien.dossier.exists(), "la garde reste");
+    }
+
+    #[test]
+    fn un_manifeste_illisible_qui_exige_l_outil_l_empeche_de_partir() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let (outil, ar) = reframework(d.path(), b"DLL");
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        poser_d3(&racines, &garde, &a, &plan_re4_v(), vec![OutilFourni { outil, archive: Some(ar) }], vec![]).0.unwrap();
+        let cle_mod = cle_nexus("residentevil42023", 3169, 17791);
+        // Le manifeste du mod abîmé (illisible pour Frogtend) mais qui exige encore l'outil.
+        let f = garde.join(format!("{cle_mod}.json"));
+        let t = std::fs::read_to_string(&f).unwrap();
+        std::fs::write(&f, format!("{t} abîmé")).unwrap();
+        assert!(mods_qui_exigent(&garde, "reframework").is_empty());
+        assert!(exige_par_un_illisible(&garde, "reframework"));
+        let e = desinstaller_racines(&racines, &garde, &crate::mods_outils::cle_manifeste_outil("reframework"), false).unwrap_err();
+        assert_eq!(e.to_string(), OUTIL_UTILISE);
     }
 }

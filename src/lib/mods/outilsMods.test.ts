@@ -9,6 +9,7 @@ import {
   avertissementsOutils,
   bilanPose,
   detailOutil,
+  ideeAvertissement,
   dureeOutils,
   ligneOutil,
   motifOutilUtilise,
@@ -45,19 +46,22 @@ const OUTIL: ModInstalle = manifeste({ cle: 'aaaa', mod_nom: 'REFramework', outi
 const SKIP: ModInstalle = manifeste({ cle: 'bbbb', mod_nom: 'Skip Intro Movies', domaine: 'residentevil42023', mod_id: 3169, file_id: 17791, outils_requis: ['reframework'] });
 
 describe('les avertissements', () => {
-  it('une phrase courte par sorte, le texte de Firehouse en complément ; une sorte inconnue : une phrase neutre', () => {
+  it('le texte de Firehouse SEUL quand il y en a un ; sinon la phrase courte de sa sorte ; inconnue : neutre', () => {
     expect(Object.keys(PHRASES_AVERTISSEMENT).sort()).toEqual(['administrateur', 'antivirus', 'dll_deposee', 'exe_patche', 'place', 'registre', 'verification_steam']);
     const d3 = planD3.avertissements[0];
-    expect(phraseAvertissement(d3)).toBe(`🧩 Un fichier est ajouté au dossier du jeu pour charger les mods. ${d3.texte}`);
-    expect(phraseAvertissement({ sorte: 'nouvelle_sorte', quand: '', texte: 'Un texte.' })).toBe('ℹ À savoir : Un texte.');
-    expect(phraseAvertissement({ sorte: '', quand: '', texte: '' })).toBe('ℹ À savoir :');
+    expect(phraseAvertissement(d3)).toBe(d3.texte);
+    expect(phraseAvertissement({ sorte: 'registre', quand: '', texte: '' })).toBe('⚙ Il écrit un réglage de Windows.');
+    expect(phraseAvertissement({ sorte: 'nouvelle_sorte', quand: '', texte: '' })).toBe('ℹ Firehouse signale une précaution pour ce mod.');
+    expect(phraseAvertissement({ sorte: 'nouvelle_sorte', quand: '', texte: 'Un texte.' })).toBe('Un texte.');
   });
 
-  it('sans doublon entre l’outil et le plan', () => {
+  it('la même idée n’est jamais dite deux fois (l’antivirus de l’outil et la DLL déposée du plan), ni ce qui l’a déjà été', () => {
     const o = outilVu('reframework');
+    expect(ideeAvertissement(planD3.avertissements[0])).toBe(ideeAvertissement(o.avertissements[0]));
     const l = avertissementsOutils([o, o], [...planD3.avertissements, ...planD3.avertissements]);
-    expect(l).toHaveLength(2);
-    expect(l.every((x) => x.startsWith('⚠ '))).toBe(true);
+    expect(l).toEqual([`⚠ ${o.avertissements[0].texte}`]);
+    expect(avertissementsOutils([o], planD3.avertissements, new Set(['antivirus']))).toEqual([]);
+    expect(avertissementsOutils([], [{ sorte: 'registre', quand: '', texte: '' }, { sorte: 'exe_patche', quand: '', texte: '' }])).toHaveLength(2);
   });
 });
 
@@ -85,26 +89,34 @@ describe('un outil dit avant l’accord', () => {
     };
     const t = texteAccordNexus('Skip Intro Movies', p, 'Garde.');
     expect(t).toContain('🧰 REFramework, ajouté d’office');
-    expect(t).toContain('🛡 Un antivirus peut le signaler à tort.');
+    expect(t).toContain('⚠ REFramework pose une DLL');
     expect(t).toMatch(/En tout : 13[,.]2 Mo/);
-    // Déjà là : ni ligne, ni total.
+    // Déjà là : cité « déjà là », pas dans le total.
     const deja = texteAccordNexus('Skip Intro Movies', { ...p, outils: [outilVu('reframework', 'deja_pose')] }, 'Garde.');
-    expect(deja).not.toContain('🧰');
+    expect(deja).toContain('🧰 REFramework, déjà là.');
     expect(deja).not.toContain('En tout');
+    // Une nouvelle version : citée dès ce premier accord.
+    expect(texteAccordNexus('Skip', { ...p, outils: [outilVu('reframework', 'mise_a_jour')] }, 'G.')).toContain('une nouvelle version existe');
+    // Les avertissements du plan « à obtenir » : dits ici, une idée une fois.
+    const ao = texteAccordNexus('Skip', { ...p, avertissements: [...planD3.avertissements, { sorte: 'exe_patche', quand: '', texte: '' }] }, 'G.');
+    expect(ao.split('⚠ ').length - 1).toBe(2);
+    expect(ao).toContain('🛠 Le programme du jeu est modifié');
   });
 
-  it('l’accord complémentaire du plan RÉEL D3 : seulement ce qui est nouveau', () => {
+  it('l’accord complémentaire du plan RÉEL D3 : seulement ce qui est NOUVEAU (un seul oui pour RE4)', () => {
     const plan = { outils: [outilVu('reframework')], avertissements: planD3.avertissements, a_la_main: planD3.a_la_main as string[], reglages: 1 };
-    // L'outil déjà annoncé : seuls l'avertissement du plan et le réglage sont dits.
-    const t = texteAccordOutils('Skip Intro Movies', plan, new Set(['reframework']), false)!;
-    expect(t).not.toContain('ajouté d’office');
-    expect(t).toContain('🧩 Un fichier est ajouté');
+    // L'outil annoncé, la DLL déposée et l'antivirus : rien de nouveau, pas de question.
+    expect(texteAccordOutils('Skip Intro Movies', plan, new Set(['reframework']), false, new Set(['antivirus']))).toBeNull();
+    expect(texteAccordOutils('Skip Intro Movies', plan, new Set(['reframework']), false)).toBeNull();
+    // Pas annoncé : l'outil est dit, avec son réglage.
+    const t = texteAccordOutils('Skip Intro Movies', plan, new Set(), false)!;
+    expect(t).toContain('Pour que « Skip Intro Movies » marche, Frogtend installe aussi :');
     expect(t).toContain('⚙ Frogtend active lui-même le réglage');
     expect(t).toContain('Rien n’est encore téléchargé sur ton PC.');
-    // Pas annoncé : l'outil est dit.
-    expect(texteAccordOutils('Skip Intro Movies', plan, new Set(), false)).toContain('Pour que « Skip Intro Movies » marche, Frogtend installe aussi :');
-    // Rien de nouveau : pas de question.
-    expect(texteAccordOutils('X', { outils: [outilVu('reframework')], avertissements: [], a_la_main: [], reglages: 1 }, new Set(['reframework']), false)).toBeNull();
+    // Un exe modifié pas encore dit : une question ; déjà dit : aucune.
+    const exe = { ...plan, avertissements: [...plan.avertissements, { sorte: 'exe_patche', quand: '', texte: 'Exe modifié.' }] };
+    expect(texteAccordOutils('X', exe, new Set(['reframework']), false, new Set(['antivirus']))).toContain('⚠ Exe modifié.');
+    expect(texteAccordOutils('X', exe, new Set(['reframework']), false, new Set(['antivirus', 'exe_patche']))).toBeNull();
     // Un geste à la main, au canapé.
     const g = texteAccordOutils('X', { outils: [], avertissements: [], a_la_main: ['Lance le jeu une fois.'], reglages: 0 }, new Set(), true)!;
     expect(g).toContain('un geste à faire toi-même, à la souris, sur l’écran du PC : Lance le jeu une fois.');

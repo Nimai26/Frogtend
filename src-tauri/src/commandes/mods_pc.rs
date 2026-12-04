@@ -215,7 +215,7 @@ fn verifier_domaine_pc(domaine: &str) -> Resultat<()> {
 
 /// 🧩 Ce que Firehouse sait des mods de ce jeu (savoir revérifié) et la version de son programme.
 #[tauri::command]
-pub async fn mods_pc_savoir(noyau: State<'_, Noyau>, id: i64, domaine: String) -> Resultat<SavoirVu> {
+pub async fn mods_pc_savoir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, domaine: String) -> Resultat<SavoirVu> {
     verifier_domaine_pc(&domaine)?;
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
@@ -226,7 +226,7 @@ pub async fn mods_pc_savoir(noyau: State<'_, Noyau>, id: i64, domaine: String) -
     }
     retenir_version(&s.dossier, id, &domaine, vu.version_exe.clone());
     // M3a : les retours de pose restés dans la file (hors ligne) repartent, en fond.
-    envoyer_retours_en_fond(&s);
+    envoyer_retours_en_fond(&app, &s);
     Ok(vu)
 }
 
@@ -352,6 +352,18 @@ pub struct Preparation {
     /// M3a (contrat 1.63) : les prérequis de la fiche qui sont des OUTILS du registre (portée `jeu`), ajoutés d'office
     /// (le plan dira s'ils sont vraiment exigés) ; ils ne sont plus dans `prerequis`.
     pub outils: Vec<OutilVu>,
+    /// M3a (réponse de Firehouse du 04/12) : les avertissements du plan, lus dès le plan `a_obtenir` (avant toute
+    /// préparation chez Firehouse) pour entrer dans ce premier accord ; vide si le plan n'en dit pas (ou n'est pas lu).
+    pub avertissements: Vec<AvertissementVu>,
+}
+
+/// M3a : les avertissements portés par une réponse du plan (prêt, à choisir, ou arrêté — `a_obtenir` compris).
+pub fn avertissements_du_plan(r: &nr::ReponsePlan) -> Vec<AvertissementVu> {
+    match r {
+        nr::ReponsePlan::Pret(p) | nr::ReponsePlan::AChoisir(p) => nr::avertissements_lus(&p.avertissements),
+        nr::ReponsePlan::Arret { avertissements, .. } => nr::avertissements_lus(avertissements),
+        _ => Vec::new(),
+    }
 }
 
 /// M3a : un avertissement dit à la personne (sorte fermée ; inconnue : vide, phrase neutre à l'écran) et le texte de
@@ -545,6 +557,7 @@ pub async fn preparer_outils(
         version_exe: savoir.version_exe.clone(),
         avertissement_pose: savoir.avertissement_pose.clone(),
         outils,
+        avertissements: Vec::new(),
     })
 }
 
@@ -574,7 +587,13 @@ pub async fn mods_pc_preparer(noyau: State<'_, Noyau>, id: i64, domaine: String,
     let poses = garde.as_ref().map(|g| crate::mods::mods_nexus_poses(g, &domaine)).unwrap_or_default();
     // M3a : le registre des outils (un échec n'empêche rien : les prérequis restent dits comme avant).
     let registre = registre_outils(&s, &relais).await.ok();
-    let p = preparer_outils(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref()).await?;
+    let mut p = preparer_outils(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref()).await?;
+    // M3a : les avertissements du plan, dès son état `a_obtenir` (une lecture du plan, rien n'est préparé chez
+    // Firehouse) ; un échec n'empêche rien (ils seront dits plus tard, avant tout téléchargement sur le PC).
+    let version = nr::VersionJeu { affichee: None, exe: savoir.version_exe.clone() };
+    if let Ok(r) = relais.plan(&domaine, mod_id, p.fichier.file_id, None, &[], None, &version).await {
+        p.avertissements = avertissements_du_plan(&r);
+    }
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
@@ -745,7 +764,7 @@ pub fn vu_du_plan(r: nr::ReponsePlan) -> PlanVu {
             Some(f) if !f.etapes.is_empty() && f.etapes.iter().all(|e| !e.choix.is_empty()) => PlanVu::AChoisir { fomod: f },
             _ => PlanVu::Arret { message: "Le plan de pose de ce mod est illisible : rien n'est installé.".into(), cause: "illisible".into() },
         },
-        nr::ReponsePlan::Arret { etat, motif, texte } => {
+        nr::ReponsePlan::Arret { etat, motif, texte, .. } => {
             // La cause dite à l'écran : un état connu du contrat, sinon « autre » (jamais une chaîne reçue telle quelle).
             let cause = if CAUSES_ARRET.contains(&etat.as_str()) { etat.clone() } else { "autre".into() };
             PlanVu::Arret { message: nr::texte_arret(&etat, motif.as_deref(), texte.as_deref()), cause }
@@ -1021,7 +1040,7 @@ async fn plan_complete(s: &crate::noyau::Session, relais: &nr::Relais<'_>, vu: P
 /// M3a : note les retours de pose d'une opération (outils posés ou en échec, puis le mod) dans la file du profil, puis
 /// les envoie en fond (hors ligne : gardés, renvoyés plus tard). Jamais un chemin ni un texte : des codes.
 #[allow(clippy::too_many_arguments)]
-fn noter_retours_pose(s: &std::sync::Arc<crate::noyau::Session>, domaine: &str, mod_id: u64, file_id: u64, plan: &nr::PlanNexus, version_exe: Option<String>, r: &Resultat<crate::mods::Bilan>, suivi: &crate::mods::SuiviPose) {
+fn noter_retours_pose(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Session>, domaine: &str, mod_id: u64, file_id: u64, plan: &nr::PlanNexus, version_exe: Option<String>, r: &Resultat<crate::mods::Bilan>, suivi: &crate::mods::SuiviPose) {
     let le = crate::mods_outils::iso_utc(nr::maintenant_unix());
     let base = nr::Retour {
         jeu: domaine.to_string(),
@@ -1035,7 +1054,8 @@ fn noter_retours_pose(s: &std::sync::Arc<crate::noyau::Session>, domaine: &str, 
         code: None,
         le,
     };
-    let code = r.as_ref().err().map(|e| crate::retours_pose::code_de(e).to_string());
+    // Le code noté là où le refus s'est produit ; à défaut, le repli (`inconnu`).
+    let code = r.as_ref().err().map(|e| suivi.code.unwrap_or_else(|| crate::retours_pose::code_de(e)).to_string());
     for c in &suivi.outils_poses {
         let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { outil: Some(c.clone()), evenement: "outil_pose_ok".into(), ..base.clone() });
     }
@@ -1044,19 +1064,34 @@ fn noter_retours_pose(s: &std::sync::Arc<crate::noyau::Session>, domaine: &str, 
     }
     let evenement = if r.is_ok() { "pose_ok" } else { "pose_echec" };
     let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { mod_id: Some(mod_id), file_id: Some(file_id), evenement: evenement.into(), code, ..base });
-    envoyer_retours_en_fond(s);
+    envoyer_retours_en_fond(app, s);
+}
+
+/// Le jeu est libre À L'INSTANT (aucun programme lancé depuis son dossier, aucune partie suivie) ; vérifié avant et
+/// APRÈS l'abri des parties (qui a pu durer).
+pub(crate) async fn jeu_libre_maintenant(app: &AppHandle, dossier: &std::path::Path, id: i64) -> Resultat<()> {
+    let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id);
+    let d2 = dossier.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || crate::mods::jeu_libre_pour_une_pose(&d2, partie))
+        .await
+        .map_err(|_| Erreur::Disque("La vérification du jeu s'est arrêtée brutalement.".into()))?
 }
 
 /// M3a : envoie la file des retours du profil, en fond (jamais pour une session remplacée).
-pub fn envoyer_retours_en_fond(s: &std::sync::Arc<crate::noyau::Session>) {
-    let s = s.clone();
+pub fn envoyer_retours_en_fond(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Session>) {
+    let (app, s) = (app.clone(), s.clone());
     tauri::async_runtime::spawn(async move {
         if s.est_perimee() {
             return;
         }
         if let Ok(c) = client_relais(&s) {
             let relais = nr::Relais::nouveau(c);
-            let _ = crate::retours_pose::envoyer(&relais, &s.dossier, nr::maintenant_unix()).await;
+            // Le journal : des nombres seulement (« retours : n reçus, m ignorés »).
+            if let Ok(b) = crate::retours_pose::envoyer(&relais, &s.dossier, nr::maintenant_unix()).await {
+                if let Some(t) = b.ligne_journal() {
+                    app.state::<Noyau>().journaliser(&t);
+                }
+            }
         }
     });
 }
@@ -1147,15 +1182,18 @@ pub async fn mods_pc_poser(
         .unwrap_or_default();
     // À partir d'ici, tout échec est un retour de pose (`pose_echec` avec son code).
     let mut suivi_pose = crate::mods::SuiviPose::default();
+    // Le code d'un refus noté ICI (occupation, jeu ouvert, abri), avant la pose elle-même.
+    let mut code_ici: Option<&'static str> = None;
     let r: Resultat<crate::mods::Bilan> = async {
         // Course jeu/mod : occupé d'un seul tenant, puis libre (l'archive a pu mettre longtemps à venir).
-        let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
-        let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id);
-        let d2 = dossier.clone();
-        tauri::async_runtime::spawn_blocking(move || crate::mods::jeu_libre_pour_une_pose(&d2, partie))
-            .await
-            .map_err(|_| Erreur::Disque("La vérification du jeu s'est arrêtée brutalement.".into()))??;
-        abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
+        let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| {
+            code_ici = Some("jeu_occupe");
+            Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into())
+        })?;
+        jeu_libre_maintenant(&app, &dossier, id).await.inspect_err(|_| code_ici = Some("jeu_occupe"))?;
+        abriter_tout_avant_mod(&noyau, id, steam.is_some()).await.inspect_err(|_| code_ici = Some("abri_impossible"))?;
+        // L'abri a pu durer : le jeu est toujours libre (revérifié APRÈS l'abri).
+        jeu_libre_maintenant(&app, &dossier, id).await.inspect_err(|_| code_ici = Some("jeu_occupe"))?;
         // L'abri a pu durer : la session est toujours celle de l'accord (sinon rien n'est posé).
         if s.est_perimee() {
             return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
@@ -1212,9 +1250,19 @@ pub async fn mods_pc_poser(
             b.remplaces,
             suivi_pose.outils_poses.len()
         )),
-        Err(e) => noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (code {})", crate::retours_pose::code_de(e))),
+        Err(e) => noyau.journaliser(&format!(
+            "mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (code {})",
+            code_ici.or(suivi_pose.code).unwrap_or_else(|| crate::retours_pose::code_de(e))
+        )),
     }
-    noter_retours_pose(&s, &domaine, mod_id, file_id, &plan, vu.version_exe.clone(), &r, &suivi_pose);
+    // Ce qui n'a pas pu être défait (clés d'outil et étape) : dit au journal, jamais en silence.
+    if !suivi_pose.echecs_defaite.is_empty() {
+        noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : défaite incomplète ({})", suivi_pose.echecs_defaite.join(", ")));
+    }
+    if suivi_pose.code.is_none() {
+        suivi_pose.code = code_ici;
+    }
+    noter_retours_pose(&app, &s, &domaine, mod_id, file_id, &plan, vu.version_exe.clone(), &r, &suivi_pose);
     r.map(|bilan| ResultatPose::Pose { bilan })
 }
 
@@ -2179,5 +2227,13 @@ mod tests {
         std::fs::write(&f, m.to_string()).unwrap();
         let v = OutilVu::de(&o, Some(d.path()));
         assert_eq!((v.etat.as_str(), v.version_posee.as_deref()), ("mise_a_jour", Some("v1")));
+    }
+
+    #[test]
+    fn les_avertissements_du_plan_se_lisent_des_a_obtenir() {
+        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})] };
+        assert_eq!(avertissements_du_plan(&a)[0].sorte, "antivirus");
+        assert_eq!(avertissements_du_plan(&plan_d3())[0].sorte, "dll_deposee");
+        assert!(avertissements_du_plan(&nr::ReponsePlan::ChoixInvalide("x".into())).is_empty());
     }
 }

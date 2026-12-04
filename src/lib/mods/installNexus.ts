@@ -28,7 +28,17 @@ import { aDesEmplacements } from '$lib/parties/parties';
 import { accordModSteam } from './cheatengine';
 import { proposerCopieAvantMod } from './copieAvantMod';
 import { ligneGardeDeCote } from './modsPc';
-import { accordOutil, bilanPose, texteAccordNexus, texteAccordOutils, texteAvertissementCompat, texteBlocagePrerequis, texteEchecPrerequis, texteMiseAJourOutil } from './modsNexus';
+import {
+  accordOutil,
+  bilanPose,
+  ideesDites,
+  texteAccordNexus,
+  texteAccordOutils,
+  texteAvertissementCompat,
+  texteBlocagePrerequis,
+  texteEchecPrerequis,
+  texteMiseAJourOutil,
+} from './modsNexus';
 import { avecProgres } from './progres.svelte';
 
 /** Ce que le parcours retient d'un mod à l'autre (le mod, puis ses prérequis). */
@@ -53,6 +63,8 @@ interface Parcours {
   outilsAnnonces: Set<string>;
   /** M3a : les mises à jour d'outil déjà décidées dans ce parcours (`true` : mettre à jour ; `false` : garder). */
   majDecidees: Map<string, boolean>;
+  /** M3a : les IDÉES d'avertissement déjà dites (jamais deux fois la même). */
+  ideesDites: Set<string>;
 }
 
 /** M3a : les outils acceptés pour un plan (`cle@revision`) et les mises à jour acceptées (clés), passés au cœur. */
@@ -87,10 +99,11 @@ interface APoser {
  * AVANT tout téléchargement sur le PC ; une mise à jour d'outil est proposée (jamais imposée : « Garder » laisse celui
  * déjà posé). `null` : la personne a refusé — rien n'est téléchargé. */
 async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Promise<OutilsAcceptes | null> {
-  const texte = texteAccordOutils(nom, plan, p.outilsAnnonces, auCanape());
+  const texte = texteAccordOutils(nom, plan, p.outilsAnnonces, auCanape(), p.ideesDites);
   if (texte && !(await confirmer(`🧰 Avant d’installer « ${nom} »`, { message: texte, libelleValider: '⬇ Continuer' }))) return null;
   const outils = plan.outils ?? [];
   for (const o of outils) p.outilsAnnonces.add(o.cle);
+  if (texte) for (const i of ideesDites(outils, plan.avertissements ?? [])) p.ideesDites.add(i);
   const maj: string[] = [];
   for (const o of outils.filter((x) => x.etat === 'mise_a_jour')) {
     let oui = p.majDecidees.get(o.cle);
@@ -103,7 +116,7 @@ async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Pr
         ],
         texteMiseAJourOutil(o),
       );
-      if (c === null) return null;
+      // Fermer la question = « Garder » (jamais l'annulation de toute l'installation).
       oui = c === 'maj';
       p.majDecidees.set(o.cle, oui);
     }
@@ -331,9 +344,10 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
     if (res === undefined) return false;
     if (res.etat === 'pose') {
       p.poses.add(m.mod_id);
-      // M3a : un geste à la main restant : « posé, à activer », jamais « installé et actif » (dit jusqu'à fermeture).
+      // M3a : un geste à la main restant : « posé, à activer », jamais « installé et actif » — dit dans une fenêtre
+      // maison qui se ferme avec A à la manette (au canapé comme au bureau).
       const gestes = plan.a_la_main ?? [];
-      if (gestes.length) toast(bilanPose(m.nom, res.bilan, plan.compatibilite, gestes), 'alerte', { jusquaFermeture: true });
+      if (gestes.length) await informer(`✋ « ${m.nom} » posé, à activer`, bilanPose(m.nom, res.bilan, plan.compatibilite, gestes));
       else toast(bilanPose(m.nom, res.bilan, plan.compatibilite));
       return true;
     }
@@ -387,6 +401,7 @@ export async function installerModNexus(
       // M3a : les outils déjà dits dans l'accord du mod (ceux à poser, et ceux déjà là).
       outilsAnnonces: new Set((prep.outils ?? []).filter((o) => o.etat !== 'mise_a_jour').map((o) => o.cle)),
       majDecidees: new Map(),
+      ideesDites: new Set(ideesDites((prep.outils ?? []).filter((o) => o.etat === 'a_poser'), prep.avertissements ?? [])),
     };
     // 1. Tout préparer (rien n'est téléchargé sur le PC avant que TOUT soit prêt) ; 2. tout poser, prérequis d'abord.
     const aPoser: APoser[] = [];

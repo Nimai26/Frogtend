@@ -132,16 +132,42 @@ fn retirer(dossier_profil: &Path, envoyes: &[Retour]) -> Resultat<()> {
     ecrire_sans_verrou(dossier_profil, &l)
 }
 
+/// Ce qu'un envoi de la file a donné (des nombres seulement, pour le journal).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BilanEnvoi {
+    /// Retours retirés de la file (reçus ou ignorés par Firehouse).
+    pub envoyes: usize,
+    pub recus: u64,
+    pub ignores: u64,
+    /// Retours d'un lot refusé tel quel (400 `corps_invalide`) : écartés, jamais renvoyés sans fin.
+    pub ecartes: usize,
+}
+
+impl BilanEnvoi {
+    /// La ligne du journal : « retours : n reçus, m ignorés » (et les lots écartés) ; `None` : rien n'est parti.
+    pub fn ligne_journal(&self) -> Option<String> {
+        if self.envoyes == 0 && self.ecartes == 0 {
+            return None;
+        }
+        let mut t = format!("retours : {} reçus, {} ignorés", self.recus, self.ignores);
+        if self.ecartes > 0 {
+            t.push_str(&format!(", {} écartés (lot refusé : 400)", self.ecartes));
+        }
+        Some(t)
+    }
+}
+
 /// Envoie la file du profil par lots (≤ 50), jusqu'à ce qu'elle soit vide, ou à un 429 (rien avant `Retry-After`), ou à
-/// une erreur (hors ligne : tout reste, renvoyé plus tard). Rend le nombre de retours envoyés. Jamais deux envois à la
-/// fois.
-pub async fn envoyer(relais: &Relais<'_>, dossier_profil: &Path, maintenant: u64) -> Resultat<usize> {
+/// une erreur (hors ligne : tout reste, renvoyé plus tard). Un lot refusé tel quel (400) est ÉCARTÉ de la file (compté) :
+/// jamais renvoyé sans fin. Jamais deux envois à la fois pour un profil.
+pub async fn envoyer(relais: &Relais<'_>, dossier_profil: &Path, maintenant: u64) -> Resultat<BilanEnvoi> {
+    let mut bilan = BilanEnvoi::default();
     let profil = dossier_profil.to_path_buf();
     if PAS_AVANT.lock().unwrap_or_else(|e| e.into_inner()).get(&profil).is_some_and(|t| *t > maintenant) {
-        return Ok(0);
+        return Ok(bilan);
     }
     if !EN_ENVOI.lock().unwrap_or_else(|e| e.into_inner()).insert(profil.clone()) {
-        return Ok(0);
+        return Ok(bilan);
     }
     struct Fin(PathBuf);
     impl Drop for Fin {
@@ -150,7 +176,6 @@ pub async fn envoyer(relais: &Relais<'_>, dossier_profil: &Path, maintenant: u64
         }
     }
     let _fin = Fin(profil.clone());
-    let mut envoyes = 0;
     // Au plus autant de tours qu'il y a de lots dans une file pleine (jamais une boucle sans fin).
     for _ in 0..(FILE_MAX / LOT_RETOURS + 1) {
         let l = lire(dossier_profil);
@@ -159,9 +184,15 @@ pub async fn envoyer(relais: &Relais<'_>, dossier_profil: &Path, maintenant: u64
         }
         let lot: Vec<Retour> = l.into_iter().take(LOT_RETOURS).collect();
         match relais.envoyer_retours(&lot).await? {
-            EnvoiRetours::Recus(_) => {
+            EnvoiRetours::Recus(r) => {
                 retirer(dossier_profil, &lot)?;
-                envoyes += lot.len();
+                bilan.envoyes += lot.len();
+                bilan.recus += r.recus;
+                bilan.ignores += r.ignores;
+            }
+            EnvoiRetours::Rejete => {
+                retirer(dossier_profil, &lot)?;
+                bilan.ecartes += lot.len();
             }
             EnvoiRetours::Attendre(s) => {
                 PAS_AVANT.lock().unwrap_or_else(|e| e.into_inner()).insert(profil.clone(), maintenant + s);
@@ -169,39 +200,13 @@ pub async fn envoyer(relais: &Relais<'_>, dossier_profil: &Path, maintenant: u64
             }
         }
     }
-    Ok(envoyes)
+    Ok(bilan)
 }
 
-/// Le code d'un échec, d'après l'erreur rendue par la pose ou le retrait (ses messages sont ceux de Frogtend : jamais
-/// un texte envoyé tel quel). Inconnu : `inconnu`.
-pub fn code_de(e: &Erreur) -> &'static str {
-    let t = e.to_string();
-    let a = |m: &str| t.contains(m);
-    if a(crate::mods_outils::CHARGEUR_EN_CONFLIT) {
-        "chargeur_en_conflit"
-    } else if matches!(e, Erreur::Conflit(_)) && (a("plan") || a("changé chez Firehouse") || a("a changé depuis le plan")) {
-        "plan_change"
-    } else if a("n'est pas celle") || a("empreinte") || a("pas celle que Firehouse") {
-        "sha_different"
-    } else if a("ne dit pas où mettre") || a("ne couvre pas") {
-        "non_couvert"
-    } else if a("qu'il ne faut jamais écraser") {
-        "ne_jamais_ecraser"
-    } else if a("lecture seule") {
-        "lecture_seule"
-    } else if a("a besoin d'abord de") {
-        "prerequis_refuse"
-    } else if a("Le jeu est ouvert") || a("Le jeu est en cours") || a("en cours (partie") {
-        "jeu_occupe"
-    } else if a("place") && matches!(e, Erreur::Disque(_)) {
-        "disque_plein"
-    } else if a("à l'abri") && a("parties") {
-        "abri_impossible"
-    } else if a("fichier d'activation") {
-        "activation_refusee"
-    } else {
-        "inconnu"
-    }
+/// Le code d'un échec quand AUCUN code n'a été noté là où le refus s'est produit (`SuiviPose::code`,
+/// `mods::avec_code`) : toujours `inconnu` (jamais deviné d'après un texte).
+pub fn code_de(_e: &Erreur) -> &'static str {
+    "inconnu"
 }
 
 #[cfg(test)]
@@ -299,7 +304,9 @@ mod tests {
         let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
         let g = Mutex::new(crate::nexus_relais::Garde::default());
         let r = Relais::avec(&c, &g, || 1_795_618_800);
-        assert_eq!(envoyer(&r, d.path(), 1_795_618_800).await.unwrap(), LOT_RETOURS + 5);
+        let b = envoyer(&r, d.path(), 1_795_618_800).await.unwrap();
+        assert_eq!((b.envoyes, b.recus, b.ignores, b.ecartes), (LOT_RETOURS + 5, 100, 0, 0));
+        assert_eq!(b.ligne_journal().as_deref(), Some("retours : 100 reçus, 0 ignorés"));
         m.assert_hits(2);
         assert!(lire(d.path()).is_empty());
         // Firehouse injoignable : la file reste, intacte.
@@ -322,24 +329,40 @@ mod tests {
         let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
         let g = Mutex::new(crate::nexus_relais::Garde::default());
         let r = Relais::avec(&c, &g, || 2_000_000_000);
-        assert_eq!(envoyer(&r, d.path(), 2_000_000_000).await.unwrap(), 0);
+        assert_eq!(envoyer(&r, d.path(), 2_000_000_000).await.unwrap(), BilanEnvoi::default());
         assert_eq!(lire(d.path()).len(), 1, "gardé pour plus tard");
         assert!(g.lock().unwrap().quota.is_none(), "le quota de Nexus n'est pas touché");
         // Avant la reprise : rien ne part.
-        assert_eq!(envoyer(&r, d.path(), 2_000_000_060).await.unwrap(), 0);
+        assert_eq!(envoyer(&r, d.path(), 2_000_000_060).await.unwrap().envoyes, 0);
         m.assert_hits(1);
     }
 
     #[test]
-    fn les_codes_d_echec() {
-        assert_eq!(code_de(&Erreur::Refus(crate::mods_outils::CHARGEUR_EN_CONFLIT.into())), "chargeur_en_conflit");
-        assert_eq!(code_de(&Erreur::Disque("Pas assez de place sur le disque pour ce mod.".into())), "disque_plein");
-        assert_eq!(code_de(&Erreur::Refus("Le jeu est ouvert : ferme-le avant de poser un mod.".into())), "jeu_occupe");
-        assert_eq!(code_de(&Erreur::Conflit("Le mod a changé chez Firehouse depuis ton accord : relis ce qui sera posé et redis oui.".into())), "plan_change");
-        assert_eq!(code_de(&Erreur::Refus("Un fichier que ce mod remplacerait est en lecture seule (x) : Frogtend n'y touche pas. Rien n'est installé.".into())), "lecture_seule");
-        assert_eq!(code_de(&Erreur::Refus("Quelque chose d'autre.".into())), "inconnu");
+    fn le_repli_ne_devine_jamais_un_code() {
+        assert_eq!(code_de(&Erreur::Refus(crate::mods_outils::CHARGEUR_EN_CONFLIT.into())), "inconnu");
+        assert_eq!(code_de(&Erreur::Disque("Pas assez de place sur le disque pour ce mod.".into())), "inconnu");
         for c in CODES {
             assert!(c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
         }
+    }
+
+    #[tokio::test]
+    async fn un_lot_refuse_400_est_ecarte_et_jamais_renvoye() {
+        let s = MockServer::start();
+        let d = tempfile::tempdir().unwrap();
+        ajouter(d.path(), retour("pose_ok", "2026-12-04T07:00:00+00:00")).unwrap();
+        let m = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/retours");
+            t.status(400).json_body(serde_json::json!({"ok": false, "code": "corps_invalide", "detail": "corps invalide"}));
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(crate::nexus_relais::Garde::default());
+        let r = Relais::avec(&c, &g, || 1_795_618_800);
+        let b = envoyer(&r, d.path(), 1_795_618_800).await.unwrap();
+        assert_eq!((b.envoyes, b.ecartes), (0, 1));
+        assert_eq!(b.ligne_journal().as_deref(), Some("retours : 0 reçus, 0 ignorés, 1 écartés (lot refusé : 400)"));
+        assert!(lire(d.path()).is_empty(), "écarté de la file");
+        envoyer(&r, d.path(), 1_795_618_800).await.unwrap();
+        m.assert_hits(1);
     }
 }

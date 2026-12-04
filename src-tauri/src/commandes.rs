@@ -12168,19 +12168,27 @@ fn buildid_steam(j: &crate::jeux_pc::JeuPc) -> Option<String> {
 pub async fn mods_installes(noyau: State<'_, Noyau>, id: i64) -> Resultat<Vec<ModInstalleVu>> {
     let j = noyau.jeu_visible(id).await?;
     let Some(garde) = garde_mods(&j) else { return Ok(Vec::new()) };
-    Ok(tauri::async_runtime::spawn_blocking(move || {
+    let dossier = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none()).map(|i| std::path::PathBuf::from(&i.dossier)).filter(|d| d.is_dir());
+    let (l, echecs) = tauri::async_runtime::spawn_blocking(move || {
+        // M3a : une mise à jour d'outil abandonnée par une coupure est remise d'abord (échecs au journal).
+        let echecs = dossier.map(|d| crate::mods::reprendre_mises_a_jour_abandonnees(&crate::mods::Racines::du_systeme(&d), &garde)).unwrap_or_default();
         let actuel = buildid_steam(&j);
-        crate::mods::installes_dans(&garde)
+        let l: Vec<ModInstalleVu> = crate::mods::installes_dans(&garde)
             .into_iter()
             .map(|m| ModInstalleVu {
                 // Seulement quand les deux versions sont connues et diffèrent (jamais une alerte sur une inconnue).
                 steam_mis_a_jour: matches!((&m.steam_buildid, &actuel), (Some(a), Some(b)) if a != b),
                 m,
             })
-            .collect()
+            .collect();
+        (l, echecs)
     })
     .await
-    .unwrap_or_default())
+    .unwrap_or_default();
+    if !echecs.is_empty() {
+        noyau.journaliser(&format!("jeu {id} : mise à jour d'outil abandonnée pas remise ({})", echecs.join(", ")));
+    }
+    Ok(l)
 }
 
 /// Télécharge et installe un mod (la personne a dit oui, taille et licence annoncées). `programme` : poser dans le
@@ -12279,12 +12287,10 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     // Occupé dès maintenant : ni une partie ni un second clic ne passent entre la vérification et la pose (M2c : vérifié
     // et marqué d'un seul tenant), puis libre (aucun programme ouvert depuis son dossier, aucune partie suivie).
     let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
-    let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id);
-    let d2 = dossier.clone();
-    tauri::async_runtime::spawn_blocking(move || crate::mods::jeu_libre_pour_une_pose(&d2, partie))
-        .await
-        .map_err(|_| Erreur::Disque("La vérification du jeu s'est arrêtée brutalement.".into()))??;
+    mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
     abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
+    // M3a : l'abri a pu durer : le jeu est toujours libre (revérifié APRÈS l'abri).
+    mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
     // Steam a mis le jeu à jour depuis la pose : un fichier qui n'est plus celui du mod est le sien.
     let apres_maj = match (&steam, crate::mods::installes_dans(&garde).into_iter().find(|m| m.cle == cle).and_then(|m| m.steam_buildid)) {
         (Some(Some(actuel)), Some(pose)) => *actuel != pose,
@@ -12297,9 +12303,18 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     // M3a : le manifeste d'avant le retrait (le retour de pose d'un mod ou d'un outil posé d'après Firehouse).
     let avant = crate::mods::installes_dans(&garde).into_iter().find(|m| m.cle == cle);
     let (d, g, c) = (dossier.clone(), garde.clone(), cle.clone());
-    let r = tauri::async_runtime::spawn_blocking(move || crate::mods::desinstaller_dans(&d, &g, &c, apres_maj))
-        .await
-        .map_err(|_| Erreur::Disque("Le retrait du mod s'est arrêté brutalement.".into()))?;
+    // M3a : le code d'un refus noté là où il se produit (retour de pose) ; une mise à jour d'outil abandonnée par une
+    // coupure est remise d'abord.
+    let (r, code, echecs) = tauri::async_runtime::spawn_blocking(move || {
+        let echecs = crate::mods::reprendre_mises_a_jour_abandonnees(&crate::mods::Racines::du_systeme(&d), &g);
+        let (r, code) = crate::mods::avec_code(|| crate::mods::desinstaller_dans(&d, &g, &c, apres_maj));
+        (r, code, echecs)
+    })
+    .await
+    .map_err(|_| Erreur::Disque("Le retrait du mod s'est arrêté brutalement.".into()))?;
+    if !echecs.is_empty() {
+        noyau.journaliser(&format!("jeu {id} : mise à jour d'outil abandonnée pas remise ({})", echecs.join(", ")));
+    }
     if let Ok(x) = &r {
         noyau.journaliser(&format!(
             "mod {cle} retiré, jeu {id} ({} fichier(s) gardé(s), modifiés par la personne ; {} laissé(s) à Steam ; {} ligne(s) d'activation déjà absente(s) ; {} réglage(s) d'outil laissé(s))",
@@ -12310,7 +12325,7 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
         ));
     }
     if let Some(m) = avant {
-        noter_retour_retrait(&s, &m, &r);
+        noter_retour_retrait(&app, &s, &m, &r, code);
     }
     r
 }
@@ -12318,7 +12333,7 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
 /// M3a (contrat 1.63) : le retour de pose d'un retrait — un mod ou un outil posé d'après Firehouse (son jeu de Nexus
 /// est noté) : `retrait_ok` (code `ligne_disparue` si un réglage n'a pas pu être remis) ou `retrait_echec` (avec son
 /// code). Gardé dans la file du profil, envoyé en fond. Jamais un chemin ni un texte.
-fn noter_retour_retrait(s: &std::sync::Arc<crate::noyau::Session>, m: &crate::mods::Manifeste, r: &Resultat<crate::mods::Retrait>) {
+fn noter_retour_retrait(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Session>, m: &crate::mods::Manifeste, r: &Resultat<crate::mods::Retrait>, code_note: Option<&'static str>) {
     let Some(jeu) = m.domaine.clone() else { return };
     let (mod_id, file_id, outil) = match &m.outil {
         Some(o) => (None, None, Some(o.cle.clone())),
@@ -12327,7 +12342,7 @@ fn noter_retour_retrait(s: &std::sync::Arc<crate::noyau::Session>, m: &crate::mo
     let (evenement, code) = match r {
         Ok(x) if x.ini_laissees > 0 => ("retrait_ok", Some("ligne_disparue".to_string())),
         Ok(_) => ("retrait_ok", None),
-        Err(e) => ("retrait_echec", Some(crate::retours_pose::code_de(e).to_string())),
+        Err(e) => ("retrait_echec", Some(code_note.unwrap_or_else(|| crate::retours_pose::code_de(e)).to_string())),
     };
     let retour = crate::nexus_relais::Retour {
         jeu,
@@ -12342,7 +12357,7 @@ fn noter_retour_retrait(s: &std::sync::Arc<crate::noyau::Session>, m: &crate::mo
         le: crate::mods_outils::iso_utc(crate::nexus_relais::maintenant_unix()),
     };
     let _ = crate::retours_pose::ajouter(&s.dossier, retour);
-    mods_pc::envoyer_retours_en_fond(s);
+    mods_pc::envoyer_retours_en_fond(app, s);
 }
 
 // --- Lot M1 (✅ Seb 25/11) : les mods posés par VORTEX (`mods_vortex`) — repérés, diagnostiqués, retirés avec preuve

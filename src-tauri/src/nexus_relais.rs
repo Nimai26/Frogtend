@@ -1204,7 +1204,9 @@ pub enum ReponsePlan {
     AChoisir(PlanNexus),
     /// Tout autre état (`a_obtenir`, `refuse`, `a_la_main`, `inconnu`…) : ARRÊT avant tout téléchargement sur le PC.
     /// Seuls `motif` et `texte` sont gardés, et seulement s'ils sont des chaînes (formes non montrées : rien d'autre).
-    Arret { etat: String, motif: Option<String>, texte: Option<String> },
+    /// M3a (contrat 1.63, réponse de Firehouse du 04/12) : `avertissements` porté aussi par un plan arrêté (`a_obtenir`
+    /// surtout : lu dès ce plan pour entrer dans le premier accord) ; absent = liste vide. Gardés bruts.
+    Arret { etat: String, motif: Option<String>, texte: Option<String>, avertissements: Vec<Value> },
     /// 400 `choix_invalide` : le `detail` de Firehouse, à montrer.
     ChoixInvalide(String),
     /// 409 `plan_change` (exemple réel du 04/12) : le `detail` de Firehouse et le NOUVEAU plan (porté à plat dans
@@ -1221,7 +1223,7 @@ impl ReponsePlan {
         match self {
             ReponsePlan::Pret(p) => Ok(p),
             ReponsePlan::AChoisir(_) => Err(Erreur::Refus("Ce mod demande des choix avant d'être posé.".into())),
-            ReponsePlan::Arret { etat, motif, texte } => Err(Erreur::Refus(texte_arret(&etat, motif.as_deref(), texte.as_deref()))),
+            ReponsePlan::Arret { etat, motif, texte, .. } => Err(Erreur::Refus(texte_arret(&etat, motif.as_deref(), texte.as_deref()))),
             ReponsePlan::ChoixInvalide(d) => Err(Erreur::Refus(format!("Ces choix ne vont pas ensemble : {d}."))),
             ReponsePlan::PlanChange { .. } => Err(Erreur::Conflit(PLAN_CHANGE.into())),
         }
@@ -1777,7 +1779,12 @@ pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resulta
             }
             Ok(if etat == "pret" { ReponsePlan::Pret(p) } else { ReponsePlan::AChoisir(p) })
         }
-        _ => Ok(ReponsePlan::Arret { etat: etat.to_string(), motif: v["motif"].as_str().map(String::from), texte: v["texte"].as_str().map(String::from) }),
+        _ => Ok(ReponsePlan::Arret {
+            etat: etat.to_string(),
+            motif: v["motif"].as_str().map(String::from),
+            texte: v["texte"].as_str().map(String::from),
+            avertissements: v["avertissements"].as_array().cloned().unwrap_or_default(),
+        }),
     }
 }
 
@@ -1933,6 +1940,10 @@ pub fn avertissements_lus(l: &[Value]) -> Vec<AvertissementFh> {
 /// encore d'exemple réel non vide). Toute autre forme (une chaîne nue, un objet sans `geste_court`, un texte vide ou sur
 /// plusieurs lignes) : REFUS prudent — le mod n'est pas posé.
 pub fn gestes_a_la_main(l: &[Value]) -> Resultat<Vec<String>> {
+    // Au plus 2 gestes (forme acceptée par Firehouse) : au-delà, refus prudent.
+    if l.len() > GESTES_MAX {
+        return Err(Erreur::Refus("Ce mod demande trop de gestes à faire à la main : Frogtend ne le pose pas.".into()));
+    }
     l.iter()
         .map(|v| {
             v.get("geste_court")
@@ -1944,6 +1955,9 @@ pub fn gestes_a_la_main(l: &[Value]) -> Resultat<Vec<String>> {
         })
         .collect()
 }
+
+/// Au plus ce nombre de gestes à la main dans un plan (contrat 1.63).
+pub const GESTES_MAX: usize = 2;
 
 /// L'outil est encore en préparation chez Firehouse (202 sur son fichier) : marque interne, jamais montrée.
 const OUTIL_EN_PREPARATION: &str = "outil en préparation";
@@ -1988,6 +2002,8 @@ pub const LOT_RETOURS: usize = 50;
 pub enum EnvoiRetours {
     Recus(RetoursRecus),
     Attendre(u64),
+    /// 400 (`corps_invalide`) : le lot est refusé tel quel — écarté, jamais renvoyé sans fin.
+    Rejete,
 }
 
 impl<'a> Relais<'a> {
@@ -2062,6 +2078,8 @@ impl<'a> Relais<'a> {
                 return Err(Erreur::Disque(format!("Pas assez de place pour télécharger cet outil ({} à recevoir).", crate::erreurs::taille_lisible(taille.saturating_sub(deja)))));
             }
             let changee = AtomicBool::new(false);
+            // Un 200/206 refusé (sans `X-Complet: 1` ou sans ETag) : le `.part` et son ETag ne valent plus rien.
+            let refusee = AtomicBool::new(false);
             let en_cours: Mutex<Option<u64>> = Mutex::new(None);
             let horloge = self.horloge;
             let traduire = |statut: u16, corps: &[u8], ra: Option<u64>| {
@@ -2087,6 +2105,7 @@ impl<'a> Relais<'a> {
                     *en_cours.lock().unwrap_or_else(|e| e.into_inner()) = Some(ra.unwrap_or(OBTENIR_ATTENTE_DEFAUT_S));
                     return Err(Erreur::Perimee(OUTIL_EN_PREPARATION.into()));
                 }
+                refusee.store(true, Ordering::Relaxed);
                 Err(Erreur::Serveur("Firehouse a répondu d'une façon inattendue pour cet outil : rien n'est gardé.".into()))
             };
             let etag_fichier = fichier_etag.clone();
@@ -2156,7 +2175,7 @@ impl<'a> Relais<'a> {
                         total_attente += pause;
                         continue;
                     }
-                    if changee.load(Ordering::Relaxed) || matches!(&e, Erreur::Conflit(m) if m == OUTIL_CHANGE) {
+                    if refusee.load(Ordering::Relaxed) || changee.load(Ordering::Relaxed) || matches!(&e, Erreur::Conflit(m) if m == OUTIL_CHANGE) {
                         let _ = std::fs::remove_file(&part);
                         let _ = std::fs::remove_file(&fichier_etag);
                     }
@@ -2180,6 +2199,7 @@ impl<'a> Relais<'a> {
         match b.statut {
             200..=299 => Ok(EnvoiRetours::Recus(lire(&b.octets)?)),
             429 => Ok(EnvoiRetours::Attendre(b.reessayer_apres.unwrap_or(60).clamp(1, 3600))),
+            400 => Ok(EnvoiRetours::Rejete),
             st => Err(crate::firehouse::erreur_du_statut(st, &b.octets)),
         }
     }
@@ -3092,7 +3112,7 @@ mod tests_162 {
         assert_eq!(texte_arret("refuse", None, Some(" ")), "Firehouse refuse de poser ce mod.");
         // Un arrêt garde motif et texte seulement s'ils sont des chaînes.
         let a = lire_plan(&json!({"ok": true, "etat": "a_la_main", "texte": "Lance l'installeur.", "motif": {"x": 1}}), "xcom2", 78, 2256).unwrap();
-        assert_eq!(a, ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()) });
+        assert_eq!(a, ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![] });
         assert!(matches!(a.pret(), Err(Erreur::Refus(m)) if m.contains("à la main") && m.contains("installeur")));
         for etat in ["a_obtenir", "refuse", "inconnu", "nouveau_jamais_vu"] {
             assert!(matches!(lire_plan(&json!({"ok": true, "etat": etat}), "xcom2", 78, 2256).unwrap(), ReponsePlan::Arret { .. }), "{etat}");
@@ -3566,7 +3586,7 @@ mod tests_m2d {
     #[test]
     fn le_plan_fluffy_a_obtenir_est_un_arret_et_l_apercu_n_est_jamais_lu() {
         match lire_plan(&v(PLAN_FLUFFY_A_OBTENIR), "residentevil42023", 14, 6737).unwrap() {
-            ReponsePlan::Arret { etat, motif, texte } => assert_eq!((etat.as_str(), motif, texte), ("a_obtenir", None, None)),
+            ReponsePlan::Arret { etat, motif, texte, avertissements } => assert_eq!((etat.as_str(), motif, texte, avertissements.len()), ("a_obtenir", None, None, 0)),
             autre => panic!("{autre:?}"),
         }
         let p = match lire_plan(&v(PLAN_RE4_SKIP_INTRO), "residentevil42023", 3169, 17791).unwrap() {
@@ -3702,9 +3722,14 @@ mod tests_163 {
             let c = Client::nouveau(&s.base_url(), "j").unwrap();
             let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
             let d = tempfile::tempdir().unwrap();
+            // Un `.part` et son ETag d'une réponse d'avant : retirés avec le refus.
+            let nom = format!("outil-{}", &sha[..16]);
+            std::fs::write(d.path().join(format!("{nom}.part")), b"PK").unwrap();
+            std::fs::write(d.path().join(format!("{nom}.etag")), format!("\"{sha}\"")).unwrap();
             let e = Relais::avec(&c, &g, horloge).telecharger_outil(&src, &outil, d.path(), &arret, &|_, _, _| {}).await.unwrap_err();
             assert!(matches!(e, Erreur::Serveur(_)), "{e:?}");
             assert_eq!(archives(d.path()), 0, "rien n'est gardé");
+            assert!(!d.path().join(format!("{nom}.part")).exists() && !d.path().join(format!("{nom}.etag")).exists(), "ni le .part ni son ETag");
         }
         let s = serveur_fichier(&o, true, true);
         let c = Client::nouveau(&s.base_url(), "j").unwrap();
@@ -3862,9 +3887,28 @@ mod tests_163 {
         assert_eq!((l[1].sorte.as_str(), l[2].sorte.as_str()), ("", ""), "illisible : phrase neutre, jamais un refus");
         assert!(SORTES_AVERTISSEMENT.contains(&"exe_patche"));
         assert_eq!(gestes_a_la_main(&[]).unwrap(), Vec::<String>::new());
+        let g = |n: usize| (0..n).map(|i| json!({"geste_court": format!("Geste {i}")})).collect::<Vec<_>>();
+        assert_eq!(gestes_a_la_main(&g(GESTES_MAX)).unwrap().len(), 2);
+        assert!(gestes_a_la_main(&g(GESTES_MAX + 1)).is_err(), "au plus 2 (contrat)");
         assert_eq!(gestes_a_la_main(&[json!({"geste_court": "Dans Fluffy, coche le mod puis clique Install"})]).unwrap(), ["Dans Fluffy, coche le mod puis clique Install"]);
         for faux in [json!("texte nu"), json!({"geste": "x"}), json!({"geste_court": ""}), json!({"geste_court": "a\nb"}), json!({"geste_court": 3})] {
             assert!(gestes_a_la_main(std::slice::from_ref(&faux)).is_err(), "{faux}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_163_avertissements_a_obtenir {
+    use super::*;
+
+    #[test]
+    fn un_plan_a_obtenir_porte_ses_avertissements_absents_vides() {
+        let v = json!({"ok": true, "jeu": "residentevil42023", "mod_id": 3169, "file_id": 17791, "etat": "a_obtenir", "apercu": {},
+            "avertissements": [{"sorte": "dll_deposee", "quand": "installation", "texte": "Un texte."}]});
+        let ReponsePlan::Arret { avertissements, .. } = lire_plan(&v, "residentevil42023", 3169, 17791).unwrap() else { panic!() };
+        assert_eq!(avertissements_lus(&avertissements)[0].sorte, "dll_deposee");
+        let sans = json!({"ok": true, "etat": "a_obtenir"});
+        let ReponsePlan::Arret { avertissements, .. } = lire_plan(&sans, "residentevil42023", 3169, 17791).unwrap() else { panic!() };
+        assert!(avertissements.is_empty(), "absent = liste vide");
     }
 }

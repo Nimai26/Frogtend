@@ -422,73 +422,94 @@ describe('installer un mod servi par Firehouse', () => {
   ];
   const planD3 = (x: Partial<Extract<PlanModPc, { etat: 'pret' }>> = {}) => pret('9a5c84bd', { outils: [REFRAMEWORK], avertissements: AV_D3, a_la_main: [], reglages: 1, ...x });
 
-  it('RE4 : REFramework reconnu dans la fiche est dans l’accord unique, le plan dit ses avertissements, les outils acceptés vont au cœur', async () => {
+  it('RE4 : UN SEUL oui — REFramework et son avertissement dans l’accord, le « fichier déposé » du plan ne redemande rien', async () => {
     f.preparer.mockResolvedValue({ ...prep(3169, 17791), outils: [REFRAMEWORK] });
     f.plan.mockResolvedValue(planD3());
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
     const accord = (f.confirmer.mock.calls[0][1] as { message: string }).message;
     expect(accord).toContain('🧰 REFramework, ajouté d’office (13 Mo, 21 Mo sur le disque).');
-    expect(accord).toContain('⚠ 🛡 Un antivirus peut le signaler à tort. REFramework pose une DLL');
+    // Le texte de Firehouse SEUL (jamais doublé d'une phrase de Frogtend).
+    expect(accord).toContain('⚠ REFramework pose une DLL (dinput8.dll) dans le dossier du jeu : un antivirus peut la signaler à tort.');
+    expect(accord).not.toContain('🛡');
     expect(accord).toContain('Durée d’installation : environ 1 à 2 min.');
-    // Le plan apporte un avertissement nouveau (DLL déposée) : dit avant tout téléchargement sur le PC.
-    expect(f.confirmer).toHaveBeenCalledTimes(2);
-    expect(f.confirmer.mock.calls[1][0]).toBe('🧰 Avant d’installer « Skip Intro Movies »');
-    const avant = (f.confirmer.mock.calls[1][1] as { message: string }).message;
-    expect(avant).toContain('🧩 Un fichier est ajouté au dossier du jeu pour charger les mods.');
-    expect(avant).not.toContain('ajouté d’office');
     expect(f.telecharger.mock.calls[0][2]).toMatchObject({ outilsAcceptes: ['reframework@5c8f3cc7a805'], outilsMaj: [] });
     expect(f.poser.mock.calls[0][2]).toMatchObject({ outilsAcceptes: ['reframework@5c8f3cc7a805'], outilsMaj: [] });
   });
 
+  it('les avertissements du plan « à obtenir » entrent dans le premier accord', async () => {
+    f.preparer.mockResolvedValue({ ...prep(3169, 17791), outils: [REFRAMEWORK], avertissements: [{ sorte: 'exe_patche', quand: 'installation', texte: 'Le programme du jeu est modifié.' }] });
+    f.plan.mockResolvedValue(planD3({ avertissements: [...AV_D3, { sorte: 'exe_patche', quand: 'installation', texte: 'Le programme du jeu est modifié.' }] }));
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('⚠ Le programme du jeu est modifié.');
+    // Déjà dit : pas de seconde question.
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+  });
+
+  it('un exe modifié (ou un réglage de Windows, l’administrateur) pas encore dit : une seconde question', async () => {
+    f.preparer.mockResolvedValue({ ...prep(3169, 17791), outils: [REFRAMEWORK] });
+    f.plan.mockResolvedValue(planD3({ avertissements: [...AV_D3, { sorte: 'registre', quand: 'installation', texte: '' }] }));
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
+    expect(f.confirmer).toHaveBeenCalledTimes(2);
+    const avant = (f.confirmer.mock.calls[1][1] as { message: string }).message;
+    expect(avant).toContain('⚙ Il écrit un réglage de Windows.');
+    // L'idée « antivirus » déjà dite n'est pas redite.
+    expect(avant).not.toContain('dinput8');
+  });
+
   it('un outil que la fiche ne disait pas : annoncé avant tout téléchargement ; refusé, rien n’est téléchargé', async () => {
     f.preparer.mockResolvedValue(prep(3169, 17791));
-    f.plan.mockResolvedValue(planD3({ avertissements: [] }));
+    f.plan.mockResolvedValue(planD3());
     f.confirmer.mockImplementationOnce(async () => true).mockImplementationOnce(async () => false);
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
-    expect((f.confirmer.mock.calls[1][1] as { message: string }).message).toContain('🧰 REFramework, ajouté d’office');
+    const avant = (f.confirmer.mock.calls[1][1] as { message: string }).message;
+    expect(avant).toContain('🧰 REFramework, ajouté d’office');
+    // L'antivirus de l'outil et la DLL déposée du plan : une seule idée, dite une fois.
+    expect(avant.split('⚠').length - 1).toBe(1);
     expect(f.telecharger).not.toHaveBeenCalled();
     expect(f.poser).not.toHaveBeenCalled();
   });
 
-  it('un outil déjà posé, rien de nouveau : pas de seconde question, rien à accepter', async () => {
+  it('un outil déjà posé est cité « déjà là » ; rien de nouveau : pas de seconde question, rien à accepter', async () => {
     const deja = { ...REFRAMEWORK, etat: 'deja_pose' as const, version_posee: 'nightly-01466 (03/12/2026)' };
     f.preparer.mockResolvedValue({ ...prep(3169, 17791), outils: [deja] });
-    f.plan.mockResolvedValue(planD3({ outils: [deja], avertissements: [] }));
+    f.plan.mockResolvedValue(planD3({ outils: [deja] }));
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
     expect(f.confirmer).toHaveBeenCalledTimes(1);
-    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).not.toContain('🧰');
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('🧰 REFramework, déjà là.');
     expect(f.poser.mock.calls[0][2]).toMatchObject({ outilsAcceptes: [], outilsMaj: [] });
   });
 
-  it('une nouvelle version d’un outil posé : proposée, jamais imposée', async () => {
+  it('une nouvelle version d’un outil posé : citée dès le premier accord, proposée, jamais imposée ; fermer = garder', async () => {
     const maj = { ...REFRAMEWORK, etat: 'mise_a_jour' as const, version_posee: 'v1' };
-    f.preparer.mockResolvedValue(prep(3169, 17791));
+    f.preparer.mockResolvedValue({ ...prep(3169, 17791), outils: [maj] });
     f.plan.mockResolvedValue(planD3({ outils: [maj], avertissements: [] }));
     f.choisir.mockResolvedValueOnce('garder');
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('🧰 REFramework : une nouvelle version existe');
     expect(f.choisir.mock.calls[0][0]).toBe('🧰 Mettre à jour « REFramework » ?');
     expect(f.poser.mock.calls[0][2]).toMatchObject({ outilsAcceptes: [], outilsMaj: [] });
     f.choisir.mockResolvedValueOnce('maj');
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
     expect(f.poser.mock.calls[1][2]).toMatchObject({ outilsAcceptes: ['reframework@5c8f3cc7a805'], outilsMaj: ['reframework'] });
-    // Fenêtre fermée : rien n'est téléchargé.
-    f.telecharger.mockClear();
+    // Question fermée : « Garder », l'installation continue.
     f.choisir.mockResolvedValueOnce(null);
-    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
-    expect(f.telecharger).not.toHaveBeenCalled();
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
+    expect(f.poser.mock.calls[2][2]).toMatchObject({ outilsAcceptes: [], outilsMaj: [] });
   });
 
-  it('un geste à la main : dit AVANT le oui (au canapé : à la souris, sur l’écran du PC) ; le mod est « posé, à activer »', async () => {
+  it('un geste à la main : dit AVANT le oui (au canapé : à la souris, sur l’écran du PC) ; « posé, à activer » dans une fenêtre qui se ferme avec A', async () => {
     f.canape = true;
     f.preparer.mockResolvedValue({ ...prep(3169, 17791), outils: [REFRAMEWORK] });
-    f.plan.mockResolvedValue(planD3({ avertissements: [], a_la_main: ['Dans Fluffy, coche le mod puis clique Install'] }));
+    f.plan.mockResolvedValue(planD3({ a_la_main: ['Dans Fluffy, coche le mod puis clique Install'] }));
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
     const avant = (f.confirmer.mock.calls[1][1] as { message: string }).message;
     expect(avant).toContain('à la souris, sur l’écran du PC : Dans Fluffy, coche le mod puis clique Install');
     expect(avant).toContain('« posé, à activer »');
-    const dernier = f.toast.mock.calls.at(-1)!;
-    expect(dernier[0]).toContain('posé, à activer');
-    expect(dernier[0]).not.toContain('installé :');
+    const [titre, texte] = f.informer.mock.calls.at(-1)!;
+    expect(titre).toBe('✋ « Skip Intro Movies » posé, à activer');
+    expect(texte).toContain('À faire : Dans Fluffy');
+    expect(f.toast.mock.calls.some((c) => String(c[0]).includes('posé'))).toBe(false);
     f.canape = false;
   });
 });
