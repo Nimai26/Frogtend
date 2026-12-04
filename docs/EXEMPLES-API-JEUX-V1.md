@@ -1737,3 +1737,18 @@ Une vraie demande lance une vraie constitution (IA) : Firehouse ne la lance que 
 RE4 2023 et Kingdom Hearts II Final Mix). Forme du § 0 du contrat seulement : POST → `{ok, etat: "pret", demande_id,
 jeu}` ou `{ok, etat: "en_preparation", demande_id, estimation_min}` ; GET → `{ok, etat: en_preparation | pret |
 attente_accord | echec, jeu, etape, estimation_min, motif}`. ⚠ Ne pas coder la demande avant l'exemple réel.
+
+> Complément du 04/12 (réponses de Firehouse aux 6 questions de Frogtend), JSON réels compactés.
+
+### 409 `plan_change` réel (nouveau plan à plat dans `plan`, identique à un 200)
+```json
+{"ok":false,"code":"plan_change","detail":"le plan a changé : le relire, et redemander l'accord si les actions ont changé","plan":{"ok":true,"jeu":"xcom2","mod_id":78,"file_id":2256,"etat":"pret","etat_savoir":"a_confirmer","revision_savoir":"2026-12-04.1","revision_plan":"1f02b106","taille_decompressee":99640,"actions":[{"action":"poser_mod","regles":[{"depuis":"Extra_WeaponSlot_WotC/","vers_racine":"mods_wotc","vers":"Extra_WeaponSlot_WotC/"}],"ignorer":[]},{"action":"activer","valeur":"Extra_WeaponSlot_WotC"}],"fomod":null,"fichiers":10,"fichiers_couverts":10}}
+```
+
+### Plan avec `installer_prerequis` — ArchiveXL 4198/184341 (`?version_affichee=2.50`)
+RED4ext 2380/176919 (archive gardée aussi) donne un plan pret avec un seul `poser_mod`. `file_id: null` → fichier
+principal le plus récent (176919) : obtenir, plan, pose AVANT ArchiveXL.
+```json
+{"ok":true,"jeu":"cyberpunk2077","mod_id":4198,"file_id":184341,"etat":"pret","etat_savoir":"a_confirmer","revision_savoir":"2026-12-04.3","revision_plan":"7d73287e","taille_decompressee":3587470,"actions":[{"action":"installer_prerequis","cle":"nexus:2380","mod_id":2380,"file_id":null},{"action":"poser_mod","regles":[{"depuis":"r6/","vers_racine":"jeu","vers":"r6/"},{"depuis":"red4ext/","vers_racine":"jeu","vers":"red4ext/"}],"ignorer":[]}],"fomod":null,"fichiers":29,"fichiers_couverts":29,"compatibilite":{"compatible":true,"certitude":"basse","raison":"la page du mod cite la version 2.5 (pas le fichier)"},"version_jeu_reconnue":"2.5"}
+```
+`argument_lancement` : AUCUN exemple réel (aucun savoir n'en porte) ; forme annoncée `{"action":"argument_lancement","valeur":"-modded"}`.

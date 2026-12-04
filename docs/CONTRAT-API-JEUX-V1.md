@@ -987,6 +987,21 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   jamais le nom d'une base (refusé au contrôle du savoir) ; `vers_racine` ne vaut jamais `appdata_local` ni une racine
   posée sur elle. `vers` n'est JAMAIS vide : préfixe → finit par « / » ; fichier exact → chemin de fichier, nom compris.
   Frogtend REFUSE un `vers` vide par prudence (amendement annoncé d'abord si cela changeait).
+- **Réponses de Firehouse aux 6 questions (04/12 ; accords de Seb : vignettes servies par Firehouse, téléchargement
+  d'ArchiveXL + RED4ext pour l'exemple)** : (1) `version_exe` = ProductVersion de l'exe principal (GetFileVersionInfoW,
+  chaîne telle quelle ; vide → FileVersion), comparée À LA LETTRE au tableau de 1.54 tenu par un admin (Cyberpunk n'a
+  que "2.50" sans exe : un version_exe seul rend `version_jeu_reconnue: null` tant que l'admin ne l'a pas relié ;
+  Firehouse note les exe non reconnus pour Seb) ; envoyer `version_exe` SEUL quand rien de fiable pour
+  version_affichee ; buildId GOG/Steam inutilisé (à garder) ; **4.41.5** : savoir.`exe: {racine, chemin}` FACULTATIF
+  (absent = pas de version_exe). (2) **4.41.5** : `GET /nexus/{jeu}/mod/{mod_id}/image?largeur=` (vignette gardée chez
+  Firehouse ; 404 neutre adulte/non-admin) ; `image` des listes deviendra cette route relative ; d'ici là AUCUNE image.
+  (3) 409 `plan_change` = `{ok:false, code, detail, plan: {…plan à plat comme un 200}}` (exemple réel). (4)
+  `installer_prerequis {cle: "nexus:2380", mod_id, file_id: null}` réel (ArchiveXL → RED4ext) ; `argument_lancement`
+  sans exemple réel (forme `{action, valeur}`, valeur toujours dans savoir.arguments_lancement). (5) Règle
+  extensions/valeur de Frogtend confirmée (extension comparée sans casse). (6) Quota (10 000 appels/jour) : savoir et
+  fiche 0 ; liste=tous 1 appel par page puis page gardée 1 h (relire dans l'heure = gratuit), verdicts quelques appels
+  par mod gardés 6 h ; plan 0 pour l'archive ; seul plafond : 1 relecture / 30 s tant que n > 0 ; 429 → Retry-After.
+  **4.41.5** : plan.`archive_sha256` (= X-Sha256 de /archive), à comparer avant de poser.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
