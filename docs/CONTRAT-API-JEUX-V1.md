@@ -905,6 +905,23 @@ If-None-Match. JETON ADMIN seulement (sinon 404 neutre), lecture seule. Selon Fi
 plus à jour que ses messages. Côté Frogtend (agent) : pas encore lu, car il faut un jeton admin ; la façon de
 l'utiliser sans l'afficher ni l'écrire est à convenir avec Seb.
 
+### 1.63 (PROJET, pas encore reçu) — outils de mods, retour de pose, packs
+- **Retour de pose (G2, forme de Frogtend acceptée par Firehouse le 04/12, à inscrire au 1.63)** : `POST /nexus/retours`
+  `{retours: [{jeu, mod_id, file_id, revision_plan, revision_savoir, version_exe | null, evenement, code | null, le,
+  suspects?}]}`, lot ≤ 50, gardé et renvoyé si hors ligne, idempotent par (profil, jeu, mod_id, file_id, evenement, le),
+  réponse `{ok, recus}`, 429 respecté. `evenement` fermé : pose_ok, pose_echec, retrait_ok, retrait_echec, lancement_ok
+  (> 2 min ou fermeture normale), lancement_plante (< 60 s et code ≠ 0, ou plantage signalé ; attribué à tous les mods
+  posés depuis le dernier lancement_ok, `suspects: n`) — lancement_ok / lancement_plante envoyés SEULEMENT pour le
+  premier lancement après un changement de l'ensemble des mods posés sur ce jeu ou de version_exe. `code` fermé :
+  non_couvert, ne_jamais_ecraser, activation_refusee, ligne_desactivee, lecture_seule, sha_different, plan_change,
+  prerequis_refuse, jeu_occupe, abri_impossible, disque_plein, inconnu. Jamais chemin, nom de fichier, pseudo, texte
+  libre. Firehouse ne garde AUCUNE identité ni grade : compteurs agrégés par (jeu, mod_id, file_id, version_exe,
+  evenement, code) + date du dernier ; usage : confiance des règles du savoir, savoir non servi s'il échoue souvent,
+  avertissement sur la fiche d'un mod souvent suspect.
+- **Savoir (F1, annoncé)** : champ `famille` (ex. "re_engine") et état `verifie` (vérifié automatiquement), servi
+  exactement comme `valide` ; forme exacte confirmée à la livraison.
+- **Packs (F3)** : forme à recevoir AVANT l'écran ; besoins de Frogtend notés chez Firehouse.
+
 ### 1.62 (03/12, FIGÉ chez Firehouse, commit c52a75b8 ; lots 1 à 3 SERVIS : lot 2 en 4.40.0 le 03/12 23:34, lot 3 (plan) en 4.41.3 le 04/12 01:57) — les mods de TOUS les jeux PC (besoin 71)
 Reçu par message de la session Firehouse (03/12, texte complet du projet révisé + 4 précisions de Frogtend intégrées).
 Préfixe `/api/jeux/v1/nexus/`, `X-Api-Jeux-Version: 1.62` ; erreurs, quota, adulte = absent, tailles en octets :
