@@ -897,7 +897,7 @@ Reçu par message de la session Firehouse (26/11), texte du BRIEF § 1.55 + exem
 - Où le poser côté Frogtend : à proposer à Firehouse (un dossier de mod à part, ex. « Firehouse — musiques », ne
   contenant que `romfs/Audio/Static/BGM.bars`, à côté des dossiers des mods).
 
-### 1.62 (03/12, FIGÉ chez Firehouse, commit c52a75b8 ; lot 2 SERVI le 03/12 à 23:34 en 4.40.0, savoir déjà servi ; lot 3 = plan, à venir) — les mods de TOUS les jeux PC (besoin 71)
+### 1.62 (03/12, FIGÉ chez Firehouse, commit c52a75b8 ; lots 1 à 3 SERVIS : lot 2 en 4.40.0 le 03/12 23:34, lot 3 (plan) en 4.41.3 le 04/12 01:57) — les mods de TOUS les jeux PC (besoin 71)
 Reçu par message de la session Firehouse (03/12, texte complet du projet révisé + 4 précisions de Frogtend intégrées).
 Préfixe `/api/jeux/v1/nexus/`, `X-Api-Jeux-Version: 1.62` ; erreurs, quota, adulte = absent, tailles en octets :
 comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, a_obtenir, refuse, a_la_main, pret).
@@ -973,6 +973,14 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   = 8 hexa, inclut la version du calcul ; prérequis adulte/absent ou compatibilité false/haute → refuse ; externes
   hors des actions ; préfixes « / » dans `ignorer` (demandés). Premier vrai plan relevé : CET 107/168615 → pret, 19/19
   couverts, `regles [{depuis "bin/", vers_racine "jeu", vers "bin/"}]`, taille_decompressee 45148141, compatible/haute.
+- **Lot 3 SERVI (4.41.3, 04/12 01:57) + § 4 bis (décision de Seb du 04/12 selon Firehouse, à confirmer par Seb)** :
+  3ᵉ base fermée `appdata_local` (= AppData\Local\, dossier connu de Windows résolu par Frogtend), SEULEMENT pour le
+  fichier d'activation (ex. `appdata_local/Skyrim Special Edition/plugins.txt`, liste_texte, préfixe `*`) ; JAMAIS une
+  destination de pose (refusée par Firehouse au contrôle du savoir ; Frogtend refuse aussi toute règle qui y mène) ;
+  `bases_connues = ["jeu","documents_my_games","appdata_local"]`. Savoirs Cyberpunk, Skyrim SE, XCOM 2 en
+  `a_confirmer` (forme définitive) ; un savoir par domaine Nexus (XCOM 2 = War of the Chosen seulement, limite connue).
+  Exemples réels (XCOM 2 78/2256, Skyrim SE Immersive Citizens 173/292849 a_choisir → pret, 400 choix_invalide, CET avec
+  version_affichee) dans SA docs/frogtend/EXEMPLES-API-JEUX-V1.md : texte exact demandé par message le 04/12.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
