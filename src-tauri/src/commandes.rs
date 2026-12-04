@@ -3135,10 +3135,9 @@ pub async fn jeu_jouer(
     };
     let par_emulateur = emulateur.is_some();
     // Déjà en cours (un second clic pendant que Steam démarre le jeu, une partie, un téléchargement) : refusé, jamais
-    // deux parties suivies du même jeu.
-    if noyau.utilise(id) {
-        return Err(Erreur::Refus("Ce jeu est déjà en train de se lancer ou de tourner.".into()));
-    }
+    // deux parties suivies du même jeu. M2c : vérifié et marqué d'un seul tenant, DÈS ICI (une pose de mod ne passe pas
+    // pendant la préparation) ; la garde rend le jeu sur chaque échec d'ici au lancement.
+    let occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Ce jeu est déjà en train de se lancer ou de tourner.".into()))?;
     // RetroArch, AVANT le lancement (il lit le `.cht` en chargeant le jeu) : où sont les parties, les triches du jeu
     // (lot 3) ; des triches restées cochées → la partie mise à l'abri d'abord (sinon rien ne se lance).
     let prep_ra = match (id_emulateur.as_deref(), dossier_emulateur.clone(), profil_ouvert(&noyau).await.ok()) {
@@ -3226,8 +3225,9 @@ pub async fn jeu_jouer(
     }
     // Un jeu resté figé d'une partie précédente repart d'abord.
     crate::figer::degeler();
-    // « Occupé » du lancement jusqu'à la fin du suivi de la partie (deux tâches) : jamais rattaché entre les deux.
-    noyau.marquer_occupe(id);
+    // « Occupé » du lancement jusqu'à la fin du suivi de la partie (deux tâches) : jamais rattaché entre les deux. La
+    // garde prise plus haut est gardée : `liberer` la rend (échec de `jouer`, fin du suivi).
+    occupe.garder();
     // Lot C4c-1 : un jeu GOG lancé par GOG Galaxy en secours (aucune tâche directe) est dit TOUT DE SUITE, avant
     // l'attente du jeu (fenêtre maison de l'interface).
     let app_avis = app.clone();
@@ -12209,8 +12209,9 @@ pub async fn mod_installer(
         return Err(Erreur::Refus("Frogtend ne connaît pas le programme d'un jeu Steam : choisis la racine du jeu.".into()));
     }
     let sous = if programme { dossier_du_programme(&j, &dossier)? } else { f.dossier.clone() };
-    // Occupé dès maintenant : ni une partie ni un second clic ne passent entre la vérification et la pose.
-    let _occupe = noyau.occuper(id);
+    // Occupé dès maintenant : ni une partie ni un second clic ne passent entre la vérification et la pose (M2c : vérifié
+    // et marqué d'un seul tenant).
+    let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
     abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
     let archive = garde.join("telechargements").join(f.nom_telechargement());
     let suivi = suivi_mod(&app, suivi);
@@ -12258,8 +12259,9 @@ pub async fn mod_installer(
 #[tauri::command]
 pub async fn mod_desinstaller(noyau: State<'_, Noyau>, id: i64, cle: String) -> Resultat<crate::mods::Retrait> {
     let PourMod { j, dossier, garde, steam, .. } = jeu_pour_un_mod(&noyau, id).await?;
-    // Occupé dès maintenant : ni une partie ni un second clic ne passent entre la vérification et la pose.
-    let _occupe = noyau.occuper(id);
+    // Occupé dès maintenant : ni une partie ni un second clic ne passent entre la vérification et la pose (M2c : vérifié
+    // et marqué d'un seul tenant).
+    let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
     abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
     // Steam a mis le jeu à jour depuis la pose : un fichier qui n'est plus celui du mod est le sien.
     let apres_maj = match (&steam, crate::mods::installes_dans(&garde).into_iter().find(|m| m.cle == cle).and_then(|m| m.steam_buildid)) {

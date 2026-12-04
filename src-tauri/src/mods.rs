@@ -406,9 +406,25 @@ pub const RACINE_JEU: &str = "jeu";
 /// compris) ; la seule écriture permise hors du dossier du jeu.
 pub const RACINE_MY_GAMES: &str = "documents_my_games";
 
-/// Une racine de la base FERMÉE ?
+/// M2c (contrat 1.62 § 4 bis, décision de Seb du 04/12) : `AppData\Local\`, résolu par Frogtend (dossier connu de
+/// Windows) ; SEULEMENT pour le fichier d'activation (ex. `Skyrim Special Edition/plugins.txt`), JAMAIS une destination
+/// de pose.
+pub const RACINE_APPDATA_LOCAL: &str = "appdata_local";
+
+/// Une base FERMÉE (jeu, `Documents\My Games`, `AppData\Local`) ?
 pub fn racine_connue(r: &str) -> bool {
+    r == RACINE_JEU || r == RACINE_MY_GAMES || r == RACINE_APPDATA_LOCAL
+}
+
+/// Une base où un mod peut POSER des fichiers (jamais `AppData\Local`).
+pub fn base_de_pose(r: &str) -> bool {
     r == RACINE_JEU || r == RACINE_MY_GAMES
+}
+
+/// Hors du dossier du jeu, un fichier est toujours dans un sous-dossier de la base (au moins deux composants), jamais à
+/// la racine même de « My Games » ou d'« AppData\Local ».
+fn profondeur_sure(racine: &str, c: &str) -> bool {
+    racine == RACINE_JEU || c.split('/').count() >= 2
 }
 
 fn racine_jeu() -> String {
@@ -475,6 +491,17 @@ pub struct Manifeste {
     /// changé au retrait — une redirection OneDrive modifiée).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub bases: std::collections::BTreeMap<String, String>,
+    /// M2c (contrat 1.62) : le mod de Nexus posé, en clair (domaine, mod, fichier) — les prérequis se reconnaissent par
+    /// eux, jamais par le nom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domaine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<u64>,
+    /// M2c : le texte `sauvegardes` du savoir à la pose (ce que le retrait peut faire aux parties en cours).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sauvegardes: Option<String>,
 }
 
 /// Le dossier de Frogtend pour les mods d'un jeu (dans le jeu : « pas de pieuvre »). Un jeu de BOUTIQUE garde le sien
@@ -493,17 +520,21 @@ fn chemin_relatif_sur(racine: &str, c: &str) -> bool {
 /// dossier est un chemin relatif sûr (hors du dossier de Frogtend), chaque sorte et chaque racine est connue. Sinon il
 /// n'existe pas pour Frogtend (un faux manifeste ne fera jamais effacer quoi que ce soit).
 fn manifeste_sain(m: &Manifeste, nom_fichier: &str) -> bool {
-    // Un FICHIER de `documents_my_games` est toujours sous le sous-dossier du jeu (au moins deux composants), jamais à
-    // la racine même de « My Games » (comme `verifier_racines`). Un DOSSIER créé peut être ce sous-dossier lui-même.
-    let fichier_sur = |racine: &str, c: &str| racine_connue(racine) && chemin_relatif_sur(racine, c) && (racine != RACINE_MY_GAMES || c.split('/').count() >= 2);
-    let activation_saine = m.activation.as_ref().is_none_or(|a| fichier_sur(&a.racine, &a.chemin) && (a.format == "ini_liste" || a.format == "liste_texte"));
+    // Un FICHIER hors du jeu est toujours sous un sous-dossier de sa base (au moins deux composants), jamais à la racine
+    // même de « My Games » ou d'« AppData\Local » (comme `verifier_racines`). Un DOSSIER créé peut être ce sous-dossier
+    // lui-même. `appdata_local` (M2c) : SEULEMENT pour le fichier d'activation, jamais pour un fichier posé.
+    let fichier_sur = |racine: &str, c: &str| racine_connue(racine) && chemin_relatif_sur(racine, c) && profondeur_sure(racine, c);
+    let pose_sure = |racine: &str, c: &str| base_de_pose(racine) && fichier_sur(racine, c);
+    let activation_saine = m.activation.as_ref().is_none_or(|a| {
+        fichier_sur(&a.racine, &a.chemin) && (a.format == "ini_liste" || a.format == "liste_texte") && a.lignes.iter().all(|l| !l.is_empty() && !l.contains(['\r', '\n']))
+    });
     m.cle.len() == 16
         && m.cle.chars().all(|c| c.is_ascii_hexdigit())
         && nom_fichier == format!("{}.json", m.cle)
         && m.bases.keys().all(|r| racine_connue(r))
-        && m.fichiers.iter().all(|p| fichier_sur(&p.racine, &p.chemin) && (p.sorte == "ajoute" || p.sorte == "remplace"))
+        && m.fichiers.iter().all(|p| pose_sure(&p.racine, &p.chemin) && (p.sorte == "ajoute" || p.sorte == "remplace"))
         && m.dossiers.iter().all(|d| chemin_relatif_sur(RACINE_JEU, d))
-        && m.dossiers_hors_jeu.iter().all(|d| racine_connue(&d.racine) && d.racine != RACINE_JEU && chemin_relatif_sur(&d.racine, &d.chemin))
+        && m.dossiers_hors_jeu.iter().all(|d| base_de_pose(&d.racine) && d.racine != RACINE_JEU && chemin_relatif_sur(&d.racine, &d.chemin))
         && activation_saine
 }
 
@@ -664,22 +695,24 @@ impl SourceMod {
     }
 }
 
-/// Les racines où un mod peut écrire : le dossier du jeu, et `Documents\My Games` quand Frogtend l'a trouvé.
+/// Les racines où un mod peut écrire : le dossier du jeu, `Documents\My Games` quand Frogtend l'a trouvé, et (M2c,
+/// fichier d'activation seulement) `AppData\Local`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Racines {
     pub jeu: PathBuf,
     pub documents_my_games: Option<PathBuf>,
+    pub appdata_local: Option<PathBuf>,
 }
 
 impl Racines {
     /// Le dossier du jeu seulement (les poses d'avant M2c).
     pub fn seulement_jeu(jeu: &Path) -> Self {
-        Racines { jeu: jeu.to_path_buf(), documents_my_games: None }
+        Racines { jeu: jeu.to_path_buf(), documents_my_games: None, appdata_local: None }
     }
 
-    /// Le dossier du jeu, et `Documents\My Games` résolu par Windows (jamais dans un test).
+    /// Le dossier du jeu, `Documents\My Games` et `AppData\Local` résolus par Windows (jamais dans un test).
     pub fn du_systeme(jeu: &Path) -> Self {
-        Racines { jeu: jeu.to_path_buf(), documents_my_games: dossier_documents().map(|d| d.join("My Games")) }
+        Racines { jeu: jeu.to_path_buf(), documents_my_games: dossier_documents().map(|d| d.join("My Games")), appdata_local: dossier_appdata_local() }
     }
 
     /// Le dossier d'une racine ; une racine inconnue, ou introuvable sur ce PC : refusée.
@@ -690,17 +723,21 @@ impl Racines {
                 .documents_my_games
                 .as_deref()
                 .ok_or_else(|| Erreur::Refus("Le dossier « Documents » de Windows est introuvable : Frogtend n'y touche pas.".into())),
+            RACINE_APPDATA_LOCAL => self
+                .appdata_local
+                .as_deref()
+                .ok_or_else(|| Erreur::Refus("Le dossier « AppData\\Local » de Windows est introuvable : Frogtend n'y touche pas.".into())),
             _ => Err(Erreur::Refus("Ce mod vise un dossier que Frogtend ne connaît pas : rien n'est fait.".into())),
         }
     }
 
-    /// `base`, contrôlée : hors du dossier du jeu, ni la racine (`My Games`) ni son parent (`Documents`) ne sont un lien
-    /// ou une jonction (`garde::lien_entre` ne regarde que ce qui est strictement EN DESSOUS). Le dossier du jeu garde
-    /// la règle d'avant M2c (seulement en dessous), pour ne rien changer aux poses existantes.
+    /// `base`, contrôlée : hors du dossier du jeu, ni la base (`My Games`, `AppData\Local`) ni son parent (`Documents`,
+    /// `AppData`) ne sont un lien ou une jonction (`garde::lien_entre` ne regarde que ce qui est strictement EN DESSOUS).
+    /// Le dossier du jeu garde la règle d'avant M2c (seulement en dessous), pour ne rien changer aux poses existantes.
     pub fn base_sure(&self, racine: &str) -> Resultat<&Path> {
         let b = self.base(racine)?;
         if racine != RACINE_JEU && (crate::garde::est_un_lien(b) || b.parent().is_some_and(crate::garde::est_un_lien)) {
-            return Err(Erreur::Refus("Le dossier « Documents\\My Games » passe par un lien ou une jonction : Frogtend n'y touche pas.".into()));
+            return Err(Erreur::Refus("Un dossier de Windows visé par ce mod (« Documents » ou « AppData ») passe par un lien ou une jonction : Frogtend n'y touche pas.".into()));
         }
         Ok(b)
     }
@@ -738,6 +775,29 @@ pub fn dossier_documents() -> Option<PathBuf> {
     }
 }
 
+/// M2c : le dossier « AppData\Local » de la personne, demandé à Windows (`SHGetKnownFolderPath(FOLDERID_LocalAppData)`) ;
+/// jamais un chemin écrit en dur. Jamais dans un test (le vrai AppData n'est pas touché) : `None`.
+pub fn dossier_appdata_local() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+        // SAFETY: appel Win32 documenté ; la chaîne rendue est copiée puis libérée par CoTaskMemFree, une seule fois.
+        unsafe {
+            let p = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
+            let s = p.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            s.map(PathBuf::from).filter(|d| d.is_dir())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Un fichier de l'archive et où il va : sa racine et son chemin relatif à elle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cible {
@@ -746,13 +806,14 @@ pub struct Cible {
     pub chemin: String,
 }
 
-/// L'activation demandée pour une pose, déjà RÉSOLUE (racine de base et chemin relatif à elle).
+/// L'activation demandée pour une pose, déjà RÉSOLUE (racine de base et chemin relatif à elle). M2c : une valeur par
+/// action `activer` du plan, toutes écrites en UNE fois dans le même fichier.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActivationCible {
     pub racine: String,
     pub chemin: String,
     pub format: crate::mods_activation::Format,
-    pub valeur: String,
+    pub valeurs: Vec<String>,
 }
 
 /// Le dossier existant le plus proche (pour mesurer la place d'un disque).
@@ -1015,6 +1076,10 @@ fn poser(
                 bilan.identiques += 1;
                 continue;
             }
+            // M2c : un fichier en lecture seule ne serait pas remplacé (ni remis au retrait) : refusé AVANT de rien toucher.
+            if std::fs::metadata(&dest).is_ok_and(|x| x.permissions().readonly()) {
+                return Err(Erreur::Refus(format!("Un fichier que ce mod remplacerait est en lecture seule ({}) : Frogtend n'y touche pas. Rien n'est installé.", c.chemin)));
+            }
             let copie = dossier_remplaces(&travail, &c.racine).join(&c.chemin);
             if let Some(p) = copie.parent() {
                 std::fs::create_dir_all(p)?;
@@ -1070,7 +1135,11 @@ fn poser(
             if crate::garde::lien_entre(&b, &fichier) || crate::garde::est_un_lien(&fichier) {
                 return Err(Erreur::Refus("Le fichier d'activation passe par un lien : rien n'est installé.".into()));
             }
-            crate::mods_activation::preparer(&fichier, &copie_activation(&travail), &a.racine, &a.chemin, &a.format, &a.valeur)?.map(|(p, o)| (fichier, p, o))
+            // M2c : en lecture seule, il ne serait pas écrit APRÈS la pose des fichiers (défaite) : refusé ici, avant.
+            if std::fs::metadata(&fichier).is_ok_and(|x| x.permissions().readonly()) {
+                return Err(Erreur::Refus("Le fichier d'activation des mods est en lecture seule : Frogtend n'y touche pas. Rien n'est installé.".into()));
+            }
+            crate::mods_activation::preparer(&fichier, &copie_activation(&travail), &a.racine, &a.chemin, &a.format, &a.valeurs)?.map(|(p, o)| (fichier, p, o))
         }
         None => None,
     };
@@ -1126,8 +1195,8 @@ fn defaire(racines: &Racines, garde: &Path, m: &Manifeste, n: usize, activation_
     if let (Some(a), true) = (&m.activation, activation_ecrite) {
         let r = racines.base_sure(&a.racine).and_then(|b| crate::mods_activation::defaire(&b.join(&a.chemin), &copie_activation(&travail), a));
         match r {
-            Ok(true) => {}
-            Ok(false) => erreur = Some(Erreur::Disque("La ligne d'activation du mod n'a pas été retrouvée : rien n'y a été touché.".into())),
+            Ok(absentes) if absentes.is_empty() => {}
+            Ok(_) => erreur = Some(Erreur::Disque("Une ligne d'activation du mod n'a pas été retrouvée : seules celles de Frogtend encore présentes ont été retirées.".into())),
             Err(e) => erreur = Some(e),
         }
     }
@@ -1202,6 +1271,10 @@ pub struct Retrait {
     /// touché.
     #[serde(default)]
     pub activation_laissee: bool,
+    /// M2c : les lignes d'activation de Frogtend introuvables au retrait (retirées par la personne ou le jeu) ; celles
+    /// encore présentes ont été retirées, rien d'autre n'a été touché, la copie du fichier d'avant est gardée.
+    #[serde(default)]
+    pub lignes_absentes: Vec<String>,
 }
 
 /// `desinstaller`, d'après le dossier de garde ; `apres_maj` : la boutique a mis le jeu à jour depuis la pose, donc un
@@ -1227,10 +1300,13 @@ pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_ma
         .collect();
     for r in &utilisees {
         let b = racines.base_sure(r)?;
-        if let Some(notee) = m.bases.get(*r) {
-            if !meme_dossier(Path::new(notee), b) {
-                return Err(Erreur::Refus("Le dossier « Documents » a changé de place depuis la pose de ce mod (OneDrive ?) : rien n'est retiré.".into()));
-            }
+        let deplace = || Erreur::Refus("Un dossier de Windows (« Documents » ou « AppData ») a changé de place depuis la pose de ce mod (OneDrive ?) : rien n'est retiré.".into());
+        match m.bases.get(*r) {
+            Some(notee) if !meme_dossier(Path::new(notee), b) => return Err(deplace()),
+            Some(_) => {}
+            // M2c : hors du jeu, la base résolue à la pose est TOUJOURS notée ; sans elle, rien ne prouve que c'est la même.
+            None if *r != RACINE_JEU => return Err(deplace()),
+            None => {}
         }
     }
     // 2. Les chemins : aucun lien ni jonction sous les racines (le fichier d'activation compris).
@@ -1246,6 +1322,18 @@ pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_ma
         if crate::garde::lien_entre(b, &f) || crate::garde::est_un_lien(&f) {
             return Err(Erreur::Refus("Le fichier d'activation passe par un lien : Frogtend n'y touche pas.".into()));
         }
+        // M2c (tout ou rien) : en lecture seule, il ne serait pas réécrit : refusé AVANT de toucher à quoi que ce soit.
+        if a.ajoutee && std::fs::metadata(&f).is_ok_and(|x| x.permissions().readonly()) {
+            return Err(Erreur::Refus("Le fichier d'activation des mods est en lecture seule : rien n'est retiré.".into()));
+        }
+    }
+    // M2c (tout ou rien) : un fichier posé en lecture seule ne pourrait être ni retiré ni remplacé par son original : le
+    // retrait est refusé ICI, avant de toucher à l'activation.
+    for p in &m.fichiers {
+        let dest = racines.base_sure(&p.racine)?.join(&p.chemin);
+        if std::fs::symlink_metadata(&dest).is_ok_and(|x| x.is_file() && x.permissions().readonly()) {
+            return Err(Erreur::Refus(format!("Un fichier de ce mod est en lecture seule ({}) : rien n'est retiré. Retire la lecture seule, puis réessaie.", p.chemin)));
+        }
     }
     let travail = garde.join(&m.cle);
     let mut laisses = Vec::new();
@@ -1253,10 +1341,12 @@ pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_ma
     let mut gardes = Vec::new();
     let mut gardes_racines = Vec::new();
     let mut activation_laissee = false;
+    let mut lignes_absentes = Vec::new();
     // 3. L'activation : seule la ligne de Frogtend part (ou le fichier est remis tel qu'il était).
     if let Some(a) = &m.activation {
         let fichier = racines.base_sure(&a.racine)?.join(&a.chemin);
-        activation_laissee = !crate::mods_activation::defaire(&fichier, &copie_activation(&travail), a)?;
+        lignes_absentes = crate::mods_activation::defaire(&fichier, &copie_activation(&travail), a)?;
+        activation_laissee = !lignes_absentes.is_empty();
     }
     // 4. Les fichiers. Les originaux remis (leur copie peut alors être effacée) ; tout autre original reste à l'abri.
     let mut remis: Vec<PathBuf> = Vec::new();
@@ -1323,7 +1413,7 @@ pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_ma
     if !originaux_restants && gardes.is_empty() && !activation_laissee {
         let _ = std::fs::remove_dir_all(&travail);
     }
-    Ok(Retrait { gardes, gardes_racines, laisses_a_la_boutique: laisses, laisses_en_ligne, activation_laissee })
+    Ok(Retrait { gardes, gardes_racines, laisses_a_la_boutique: laisses, laisses_en_ligne, activation_laissee, lignes_absentes })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1341,8 +1431,8 @@ pub struct RacineSavoir {
 }
 
 /// Une règle de pose : `depuis` (un préfixe de dossier de l'archive qui finit par `/`, `""` pour toute l'archive, ou un
-/// fichier exact), vers la racine `vers_racine`, au chemin `vers` (un dossier ; pour un fichier exact, un chemin de
-/// fichier : renommage).
+/// fichier exact), vers la racine `vers_racine` (un nom de racine du savoir OU un nom de base), au chemin `vers` (jamais
+/// vide : un dossier qui finit par `/` ; pour un fichier exact, un chemin de fichier : renommage).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Regle {
     pub depuis: String,
@@ -1375,6 +1465,11 @@ pub struct InfosPose {
     pub revision_savoir: Option<String>,
     pub revision_plan: Option<String>,
     pub version_jeu: Option<String>,
+    /// M2c : le mod de Nexus en clair, et le texte `sauvegardes` du savoir.
+    pub domaine: Option<String>,
+    pub mod_id: Option<u64>,
+    pub file_id: Option<u64>,
+    pub sauvegardes: Option<String>,
 }
 
 /// La clé du manifeste d'un fichier de mod de Nexus (domaine, mod, fichier) : 16 hexadécimaux, stable.
@@ -1386,6 +1481,10 @@ pub fn cle_nexus(domaine: &str, mod_id: u64, file_id: u64) -> String {
 
 fn refus_regles(quoi: &str) -> Erreur {
     Erreur::Refus(format!("Le plan de pose de ce mod n'est pas valable ({quoi}) : rien n'est installé."))
+}
+
+fn refus_savoir(quoi: &str) -> Erreur {
+    Erreur::Refus(format!("Ce que Firehouse sait des mods de ce jeu n'est pas valable ({quoi}) : rien n'est installé."))
 }
 
 /// `depuis` ou `ignorer` : `""` (toute l'archive), un préfixe sûr finissant par `/`, ou un fichier exact sûr.
@@ -1423,24 +1522,52 @@ fn sous_racine(r: &RacineSavoir, vers: &str) -> Resultat<String> {
     Ok(complet)
 }
 
-/// Les racines du savoir, revérifiées : noms uniques, base fermée, chemin relatif sûr ; `documents_my_games` jamais à
-/// la racine même de « My Games » (le sous-dossier du jeu est obligatoire).
+/// Les racines du savoir, revérifiées : noms uniques, jamais le nom d'une base (B3, refusé aussi par Firehouse), base
+/// fermée, chemin relatif sûr ; hors du jeu, jamais la base même (`documents_my_games`, `appdata_local` : le
+/// sous-dossier du jeu est obligatoire).
 fn verifier_racines(racines: &[RacineSavoir]) -> Resultat<()> {
     let mut noms = std::collections::HashSet::new();
     for r in racines {
         if r.nom.trim().is_empty() || !noms.insert(r.nom.as_str()) || !racine_connue(&r.base) {
             return Err(refus_regles("une racine inconnue"));
         }
-        if (r.base == RACINE_MY_GAMES && r.chemin.is_empty()) || (!r.chemin.is_empty() && !chemin_relatif_sur(&r.base, &r.chemin)) {
+        if racine_connue(&r.nom) {
+            return Err(refus_regles("une racine qui porte le nom d'une base"));
+        }
+        if (r.base != RACINE_JEU && r.chemin.is_empty()) || (!r.chemin.is_empty() && !chemin_relatif_sur(&r.base, &r.chemin)) {
             return Err(refus_regles("une racine dangereuse"));
         }
     }
     Ok(())
 }
 
+/// B3 (règle générale confirmée par Firehouse le 04/12) : partout où une racine est attendue, la valeur est un nom de
+/// racine du savoir OU un nom de base (`jeu` → le dossier du jeu, `documents_my_games`, `appdata_local` → le dossier de
+/// la base même).
+fn racine_nommee(racines: &[RacineSavoir], nom: &str) -> Resultat<RacineSavoir> {
+    if racine_connue(nom) {
+        return Ok(RacineSavoir { nom: nom.into(), base: nom.into(), chemin: String::new() });
+    }
+    racines.iter().find(|x| x.nom == nom).cloned().ok_or_else(|| refus_regles("une racine inconnue"))
+}
+
+/// Un `{racine, chemin}` (d'une entrée de `ne_jamais_ecraser`, du fichier d'activation, du programme du jeu) → (base,
+/// chemin relatif à la base), revérifié ; `None` : illisible.
+fn lieu_du_savoir(racines: &[RacineSavoir], v: &Value) -> Option<(String, String)> {
+    let racine = v.get("racine")?.as_str()?;
+    let chemin = v.get("chemin")?.as_str()?;
+    if chemin.is_empty() || chemin.ends_with('/') || crate::decompression::chemin_sur(chemin).as_deref() != Some(chemin) {
+        return None;
+    }
+    let r = racine_nommee(racines, racine).ok()?;
+    let complet = sous_racine(&r, chemin).ok()?;
+    (!complet.is_empty() && profondeur_sure(&r.base, &complet)).then_some((r.base, complet))
+}
+
 /// Le plan de pose (pur) : chaque fichier de l'archive → sa racine de base et son chemin. Un fichier couvert par
 /// `ignorer` n'est pas posé ; un fichier couvert par AUCUNE règle fait refuser le mod entier. La règle la plus précise
-/// gagne (fichier exact, puis le préfixe le plus long).
+/// gagne (fichier exact, puis le préfixe le plus long). M2c : `vers` vide refusé (jamais servi par Firehouse), une
+/// règle qui mène dans `AppData\Local` refusée (jamais une destination de pose).
 pub fn plan_regles(entrees: &[Entree], racines: &[RacineSavoir], p: &PoserMod) -> Resultat<Vec<Cible>> {
     verifier_racines(racines)?;
     if p.regles.is_empty() {
@@ -1456,15 +1583,14 @@ pub fn plan_regles(entrees: &[Entree], racines: &[RacineSavoir], p: &PoserMod) -
             return Err(refus_regles("une règle dangereuse"));
         }
         let vers = r.vers.strip_suffix('/').unwrap_or(&r.vers);
-        if !vers.is_empty() && crate::decompression::chemin_sur(vers).as_deref() != Some(vers) {
+        if vers.is_empty() {
+            return Err(refus_regles("une destination vide"));
+        }
+        if crate::decompression::chemin_sur(vers).as_deref() != Some(vers) {
             return Err(refus_regles("un chemin de destination dangereux"));
         }
-        if !racines.iter().any(|x| x.nom == r.vers_racine) {
-            return Err(refus_regles("une racine inconnue"));
-        }
-        // Un fichier exact renommé vers « rien » : jamais.
-        if !r.depuis.is_empty() && !r.depuis.ends_with('/') && vers.is_empty() {
-            return Err(refus_regles("un fichier sans destination"));
+        if !base_de_pose(&racine_nommee(racines, &r.vers_racine)?.base) {
+            return Err(Erreur::Refus("Ce mod voudrait poser des fichiers dans « AppData » : Frogtend ne le fait jamais. Rien n'est installé.".into()));
         }
     }
     if p.ignorer.iter().any(|m| !motif_sur(m)) {
@@ -1482,17 +1608,20 @@ pub fn plan_regles(entrees: &[Entree], racines: &[RacineSavoir], p: &PoserMod) -
             premier.get_or_insert_with(|| e.chemin.clone());
             continue;
         };
-        let racine = racines.iter().find(|x| x.nom == r.vers_racine).ok_or_else(|| refus_regles("une racine inconnue"))?;
+        let racine = racine_nommee(racines, &r.vers_racine)?;
         let dest_rel = match reste {
             // Un préfixe : le reste du chemin sous `vers`.
-            Some(reste) => if r.vers.trim_end_matches('/').is_empty() { reste } else { format!("{}/{reste}", r.vers.trim_end_matches('/')) },
+            Some(reste) => format!("{}/{reste}", r.vers.trim_end_matches('/')),
             // Un fichier exact : `vers` est un dossier (finit par `/`) ou le nouveau nom (renommage).
             None if r.vers.ends_with('/') => format!("{}/{}", r.vers.trim_end_matches('/'), e.chemin.rsplit('/').next().unwrap_or(&e.chemin)),
             None => r.vers.clone(),
         };
-        let chemin = sous_racine(racine, &dest_rel)?;
+        let chemin = sous_racine(&racine, &dest_rel)?;
         if chemin.is_empty() {
             return Err(refus_regles("un fichier sans destination"));
+        }
+        if !profondeur_sure(&racine.base, &chemin) {
+            return Err(refus_regles("un fichier à la racine même de « My Games »"));
         }
         cibles.push(Cible { entree: e.clone(), racine: racine.base.clone(), chemin });
     }
@@ -1508,15 +1637,106 @@ pub fn plan_regles(entrees: &[Entree], racines: &[RacineSavoir], p: &PoserMod) -
     Ok(cibles)
 }
 
-/// L'activation du savoir résolue : `fichier.racine` (un nom de racine du savoir) et son chemin → base et chemin
-/// relatif à elle, revérifiés.
-pub fn activation_resolue(racines: &[RacineSavoir], racine: &str, chemin: &str, format: crate::mods_activation::Format, valeur: &str) -> Resultat<ActivationCible> {
+/// L'activation du savoir résolue : `fichier.racine` (un nom de racine du savoir OU un nom de base, B3 ; `appdata_local`
+/// admis ICI seulement) et son chemin → base et chemin relatif à elle, revérifiés ; `valeurs` : une par action
+/// `activer`.
+pub fn activation_resolue(racines: &[RacineSavoir], racine: &str, chemin: &str, format: crate::mods_activation::Format, valeurs: Vec<String>) -> Resultat<ActivationCible> {
     verifier_racines(racines)?;
-    let r = racines.iter().find(|x| x.nom == racine).ok_or_else(|| refus_regles("une racine d'activation inconnue"))?;
+    let r = racine_nommee(racines, racine).map_err(|_| refus_regles("une racine d'activation inconnue"))?;
     if chemin.is_empty() || crate::decompression::chemin_sur(chemin).as_deref() != Some(chemin) {
         return Err(refus_regles("un fichier d'activation dangereux"));
     }
-    Ok(ActivationCible { racine: r.base.clone(), chemin: sous_racine(r, chemin)?, format, valeur: valeur.into() })
+    let complet = sous_racine(&r, chemin)?;
+    if !profondeur_sure(&r.base, &complet) {
+        return Err(refus_regles("un fichier d'activation dangereux"));
+    }
+    if valeurs.is_empty() {
+        return Err(refus_regles("une activation sans valeur"));
+    }
+    Ok(ActivationCible { racine: r.base.clone(), chemin: complet, format, valeurs })
+}
+
+/// Les contrôles d'une pose par règles en plus des règles elles-mêmes (M2c).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Controles {
+    /// `savoir.ne_jamais_ecraser`, déjà résolu : (base, chemin relatif à elle).
+    pub ne_jamais_ecraser: Vec<(String, String)>,
+    /// `savoir.activation.extensions` (minuscules, avec le point) ; `None` : pas de contrôle d'extension.
+    pub extensions: Option<Vec<String>>,
+    /// `plan.fichiers` : le nombre de fichiers de l'archive selon Firehouse.
+    pub fichiers: Option<u64>,
+    /// `plan.fichiers_couverts` (posés + ignorés).
+    pub fichiers_couverts: Option<u64>,
+}
+
+/// I1 : aucune cible n'est un fichier de `ne_jamais_ecraser` (casse ignorée) ; sinon le mod ENTIER est refusé.
+pub fn verifier_ne_jamais_ecraser(cibles: &[Cible], interdits: &[(String, String)]) -> Resultat<()> {
+    for c in cibles {
+        let x = c.chemin.to_lowercase();
+        if interdits.iter().any(|(b, ch)| *b == c.racine && ch.to_lowercase() == x) {
+            return Err(Erreur::Refus(format!("Ce mod remplacerait un fichier d'origine du jeu qu'il ne faut jamais écraser ({}) : rien n'est installé.", c.chemin)));
+        }
+    }
+    Ok(())
+}
+
+/// Une extension d'activation, mise en minuscules (comparaison sans casse, Firehouse 04/12) : avec le point, ASCII,
+/// courte (`.esp`) ; `None` : illisible.
+fn extension_minuscule(e: &str) -> Option<String> {
+    let e = e.to_ascii_lowercase();
+    let r = e.strip_prefix('.')?;
+    ((1..=16).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())).then_some(e)
+}
+
+/// I2 : chaque valeur d'activation correspond à un fichier posé (ou identique déjà présent) par CE plan, et à
+/// l'extension attendue. `liste_texte` (plugins.txt) : la valeur FINIT par une extension listée et un fichier de ce nom
+/// est posé directement dans une racine visée par les règles ; `ini_liste` (XCOM 2) : la valeur NE finit PAS par une
+/// extension listée et un fichier `<valeur><extension>` est posé (sans extensions : un fichier `<valeur>.<…>`).
+/// Comparaisons sans casse (confirmé par Firehouse le 04/12).
+pub fn verifier_valeurs_activation(cibles: &[Cible], racines: &[RacineSavoir], p: &PoserMod, a: &ActivationCible, extensions: Option<&[String]>) -> Resultat<()> {
+    use crate::mods_activation::Format;
+    let refus = |v: &str| Erreur::Refus(format!("Ce mod demande d'activer « {v} », mais ne pose aucun fichier de ce nom : rien n'est installé."));
+    let extensions: Option<Vec<String>> = match extensions {
+        None => None,
+        Some(ex) => Some(ex.iter().map(|e| extension_minuscule(e)).collect::<Option<Vec<_>>>().filter(|e| !e.is_empty()).ok_or_else(|| refus_savoir("des extensions d'activation illisibles"))?),
+    };
+    let extensions = extensions.as_deref();
+    let nom_de = |c: &Cible| c.chemin.rsplit('/').next().unwrap_or(&c.chemin).to_lowercase();
+    for v in &a.valeurs {
+        let bas = v.to_lowercase();
+        let finit = |ex: &[String]| ex.iter().any(|e| bas.ends_with(e.as_str()));
+        match &a.format {
+            Format::ListeTexte { .. } => {
+                if extensions.is_some_and(|ex| !finit(ex)) {
+                    return Err(Erreur::Refus(format!("Ce mod demande d'activer « {v} », qui n'a pas l'extension attendue par ce jeu : rien n'est installé.")));
+                }
+                // Directement dans une racine visée par une règle (le dossier `Data` de Skyrim, par exemple).
+                let mut trouve = false;
+                for r in &p.regles {
+                    let rs = racine_nommee(racines, &r.vers_racine)?;
+                    let attendu = if rs.chemin.is_empty() { bas.clone() } else { format!("{}/{bas}", rs.chemin.to_lowercase()) };
+                    trouve |= cibles.iter().any(|c| c.racine == rs.base && c.chemin.to_lowercase() == attendu);
+                }
+                if !trouve {
+                    return Err(refus(v));
+                }
+            }
+            Format::IniListe { .. } => {
+                if extensions.is_some_and(finit) {
+                    return Err(Erreur::Refus(format!("Ce mod demande d'activer « {v} », qui n'a pas la forme attendue par ce jeu : rien n'est installé.")));
+                }
+                let trouve = match extensions {
+                    Some(ex) => cibles.iter().any(|c| ex.iter().any(|e| nom_de(c) == format!("{bas}{e}"))),
+                    None => cibles.iter().any(|c| nom_de(c).rsplit_once('.').is_some_and(|(tige, _)| tige == bas)),
+                };
+                if !trouve {
+                    return Err(refus(v));
+                }
+            }
+            Format::Aucun => return Err(refus_savoir("une activation sans format")),
+        }
+    }
+    Ok(())
 }
 
 /// Pose une archive par RÈGLES (contrat 1.62) dans une ou plusieurs racines, puis l'active ; tout l'existant est gardé
@@ -1534,6 +1754,24 @@ pub fn installer_regles(
     infos: &InfosPose,
     progres: &(dyn Fn(&'static str, u64, u64) + Sync),
 ) -> Resultat<Bilan> {
+    installer_regles_controlees(racines, garde, archive, plafond, racines_savoir, regles, activation, infos, &Controles::default(), progres)
+}
+
+/// `installer_regles`, avec les contrôles M2c (`ne_jamais_ecraser`, extensions, nombre de fichiers). Toujours : chaque
+/// valeur d'activation doit correspondre à un fichier posé par ce plan.
+#[allow(clippy::too_many_arguments)]
+pub fn installer_regles_controlees(
+    racines: &Racines,
+    garde: &Path,
+    archive: &Path,
+    plafond: u64,
+    racines_savoir: &[RacineSavoir],
+    regles: &PoserMod,
+    activation: Option<&ActivationCible>,
+    infos: &InfosPose,
+    controles: &Controles,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<Bilan> {
     if infos.cle.len() != 16 || !infos.cle.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Erreur::Refus("Clé de mod inattendue.".into()));
     }
@@ -1541,12 +1779,29 @@ pub fn installer_regles(
         return Err(Erreur::Refus("Ce mod est déjà installé.".into()));
     }
     if let Some(a) = activation {
-        if !racine_connue(&a.racine) || !chemin_relatif_sur(&a.racine, &a.chemin) {
+        if !racine_connue(&a.racine) || !chemin_relatif_sur(&a.racine, &a.chemin) || !profondeur_sure(&a.racine, &a.chemin) {
             return Err(refus_regles("un fichier d'activation dangereux"));
         }
     }
     let entrees = lister_plafonne(archive, plafond)?;
+    // Le nombre de fichiers annoncé par Firehouse (`fichiers`) = celui de l'archive (dossiers non comptés) ; tous
+    // couverts (posés ou ignorés).
+    if let Some(n) = controles.fichiers {
+        if n != entrees.len() as u64 {
+            return Err(Erreur::Refus(format!(
+                "L'archive du mod ne contient pas ce que Firehouse a lu ({} fichiers au lieu de {n}) : rien n'est installé.",
+                entrees.len()
+            )));
+        }
+        if controles.fichiers_couverts.is_some_and(|c| c != n) {
+            return Err(refus_regles("des fichiers que le plan ne couvre pas"));
+        }
+    }
     let cibles = plan_regles(&entrees, racines_savoir, regles)?;
+    verifier_ne_jamais_ecraser(&cibles, &controles.ne_jamais_ecraser)?;
+    if let Some(a) = activation {
+        verifier_valeurs_activation(&cibles, racines_savoir, regles, a, controles.extensions.as_deref())?;
+    }
     let m = Manifeste {
         cle: infos.cle.clone(),
         mod_nom: infos.mod_nom.clone(),
@@ -1560,9 +1815,323 @@ pub fn installer_regles(
         revision_savoir: infos.revision_savoir.clone(),
         revision_plan: infos.revision_plan.clone(),
         version_jeu: infos.version_jeu.clone(),
+        domaine: infos.domaine.clone(),
+        mod_id: infos.mod_id,
+        file_id: infos.file_id,
+        sauvegardes: infos.sauvegardes.clone(),
         ..Default::default()
     };
     poser(racines, garde, archive, cibles, m, activation, progres)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// M2c (04/12) : la consommation du contrat 1.62 sur ses exemples RÉELS — savoir revérifié, plan prêt, pose, activation,
+// manifeste. Rien n'est encore branché à l'interface.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// L'activation du savoir, lue À PLAT (`{fichier: {racine, chemin}, format, section, cle | prefixe_actif, encodage,
+/// extensions}`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivationSavoir {
+    pub racine: String,
+    pub chemin: String,
+    pub format: crate::mods_activation::Format,
+    pub extensions: Option<Vec<String>>,
+}
+
+/// Un savoir revérifié par Frogtend.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavoirVerifie {
+    pub racines: Vec<RacineSavoir>,
+    /// `None` : pas d'activation (absente, ou `aucun`).
+    pub activation: Option<ActivationSavoir>,
+    /// `ne_jamais_ecraser`, résolu : (base, chemin relatif à elle).
+    pub ne_jamais_ecraser: Vec<(String, String)>,
+}
+
+/// Revérifie un savoir : utilisable (`valide` ou `a_confirmer`), racines sûres (B3), activation de format CONNU (sinon
+/// mod refusé) et extensions lisibles, chaque entrée de `ne_jamais_ecraser` lisible (sinon mod ENTIER refusé).
+pub fn verifier_savoir(s: &crate::nexus_relais::SavoirNexus) -> Resultat<SavoirVerifie> {
+    if !s.utilisable() {
+        return Err(Erreur::Refus("Firehouse ne sait pas encore comment poser les mods de ce jeu : rien n'est installé.".into()));
+    }
+    if s.revision.as_deref().is_none_or(|r| r.trim().is_empty()) {
+        return Err(refus_savoir("sans révision"));
+    }
+    verifier_racines(&s.racines)?;
+    let activation = match &s.activation {
+        None | Some(Value::Null) => None,
+        Some(v) => match crate::mods_activation::Format::depuis(v)? {
+            crate::mods_activation::Format::Aucun => None,
+            format => {
+                let f = v.get("fichier").ok_or_else(|| refus_savoir("un fichier d'activation absent"))?;
+                let racine = f.get("racine").and_then(Value::as_str).ok_or_else(|| refus_savoir("un fichier d'activation illisible"))?;
+                let chemin = f.get("chemin").and_then(Value::as_str).ok_or_else(|| refus_savoir("un fichier d'activation illisible"))?;
+                lieu_du_savoir(&s.racines, f).ok_or_else(|| refus_savoir("un fichier d'activation dangereux"))?;
+                let extensions = match v.get("extensions") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Array(l)) => {
+                        let ex: Option<Vec<String>> = l.iter().map(|e| e.as_str().and_then(extension_minuscule)).collect();
+                        Some(ex.filter(|e| !e.is_empty()).ok_or_else(|| refus_savoir("des extensions d'activation illisibles"))?)
+                    }
+                    Some(_) => return Err(refus_savoir("des extensions d'activation illisibles")),
+                };
+                Some(ActivationSavoir { racine: racine.into(), chemin: chemin.into(), format, extensions })
+            }
+        },
+    };
+    // `exe` (4.41.5) : `{racine, chemin}` ou `null` ; jamais sous AppData, toujours un `.exe`.
+    if s.exe.as_ref().is_some_and(|v| !v.is_null()) && exe_du_savoir(s).is_none() {
+        return Err(refus_savoir("un programme du jeu illisible"));
+    }
+    let ne_jamais_ecraser = s
+        .ne_jamais_ecraser
+        .iter()
+        .map(|v| lieu_du_savoir(&s.racines, v).ok_or_else(|| refus_savoir("une protection de fichier illisible")))
+        .collect::<Resultat<Vec<_>>>()?;
+    Ok(SavoirVerifie { racines: s.racines.clone(), activation, ne_jamais_ecraser })
+}
+
+/// Ce que l'orchestration sait d'une pose demandée (après le oui de la personne, l'archive téléchargée et vérifiée).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DemandeNexus {
+    pub domaine: String,
+    pub mod_id: u64,
+    pub file_id: u64,
+    pub mod_nom: String,
+    /// Le nom d'origine du fichier chez Nexus.
+    pub fichier: String,
+    /// Le sha256 de l'archive annoncé par `obtenir` (recalculé ici sur le fichier).
+    pub sha256_archive: String,
+    pub quand: String,
+    pub steam_buildid: Option<String>,
+    /// La version du jeu notée à la pose.
+    pub version_jeu: Option<String>,
+    /// La personne a accepté l'avertissement d'une compatibilité `false` de certitude moyenne.
+    pub avertissement_accepte: bool,
+    /// Les `mod_id` (même domaine) déjà posés par Frogtend : les prérequis du plan doivent y être.
+    pub prerequis_poses: Vec<u64>,
+    /// Les noms des prérequis (lus dans la fiche), pour les dire ; un prérequis sans nom est dit « mod <id> ».
+    pub noms_prerequis: std::collections::HashMap<u64, String>,
+    /// La `revision_plan` du plan que la personne a VU quand elle a dit oui : le plan posé doit être le même.
+    pub revision_plan_acceptee: Option<String>,
+}
+
+/// Les `mod_id` des mods de Nexus de ce domaine posés par Frogtend dans ce dossier de garde (manifestes lus).
+pub fn mods_nexus_poses(garde: &Path, domaine: &str) -> Vec<u64> {
+    installes_dans(garde).into_iter().filter(|m| m.etat == "installe" && m.domaine.as_deref() == Some(domaine)).filter_map(|m| m.mod_id).collect()
+}
+
+/// M2c : la pose complète d'un fichier de mod de Nexus d'après le contrat 1.62, sur une archive DÉJÀ téléchargée :
+/// savoir revérifié → plan `pret` (le bon mod, la bonne révision du savoir, compatibilité, empreinte de l'archive) →
+/// actions analysées (prérequis déjà posés par Frogtend, sinon refus en les listant) → règles sur les vraies entrées →
+/// `ne_jamais_ecraser` → extensions et fichiers des valeurs d'activation → pose → activations (une écriture) →
+/// manifeste (révisions, ids, version du jeu, texte des sauvegardes). Le jeu doit être libre (voir
+/// `jeu_libre_pour_une_pose`), vérifié par l'appelant juste avant.
+pub fn installer_plan_nexus(
+    racines: &Racines,
+    garde: &Path,
+    archive: &Path,
+    savoir: &crate::nexus_relais::SavoirNexus,
+    plan: &crate::nexus_relais::PlanNexus,
+    d: &DemandeNexus,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<Bilan> {
+    use crate::nexus_relais::ActionPlan;
+    if !crate::nexus_relais::domaine_valable(&d.domaine) {
+        return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
+    }
+    // 1. Le savoir, revérifié ; pour CE jeu (son `jeu` est exigé).
+    let sv = verifier_savoir(savoir)?;
+    if savoir.jeu.as_deref() != Some(d.domaine.as_str()) {
+        return Err(refus_savoir("un autre jeu"));
+    }
+    // 2. Le plan : prêt, pour CE mod et CE fichier, calculé sur CE savoir.
+    if plan.etat != "pret" {
+        return Err(Erreur::Refus("Le plan de pose de ce mod n'est pas prêt : rien n'est installé.".into()));
+    }
+    if plan.jeu.as_deref() != Some(d.domaine.as_str()) || plan.mod_id != Some(d.mod_id) || plan.file_id != Some(d.file_id) {
+        return Err(refus_regles("un plan pour un autre mod"));
+    }
+    if plan.revision_savoir.is_none() || plan.revision_savoir != savoir.revision {
+        return Err(Erreur::Conflit("Ce que Firehouse sait de ce jeu a changé depuis le plan : relis-le avant de poser.".into()));
+    }
+    if plan.revision_plan.as_deref().is_none_or(|r| r.trim().is_empty()) {
+        return Err(refus_regles("sans révision"));
+    }
+    if d.revision_plan_acceptee.is_none() || d.revision_plan_acceptee != plan.revision_plan {
+        return Err(Erreur::Conflit("Le mod a changé chez Firehouse depuis ton accord : relis ce qui sera posé et redis oui.".into()));
+    }
+    // 3. La compatibilité (absente ou `null` : inconnue, jamais bloquante ; `en_cours` ne veut jamais dire compatible).
+    if let Some(Some(c)) = &plan.compatibilite {
+        if c.compatible == Some(false) {
+            let raison = c.raison.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(|r| format!(" ({r})")).unwrap_or_default();
+            if c.certitude.as_deref() == Some("haute") {
+                return Err(Erreur::Refus(format!("Ce mod n'est pas compatible avec ta version du jeu{raison} : il n'est pas posé.")));
+            }
+            if !d.avertissement_accepte {
+                return Err(Erreur::Refus(format!("Ce mod n'est peut-être pas compatible avec ta version du jeu{raison} : confirme d'abord.")));
+            }
+        }
+    }
+    // 4. L'archive : celle annoncée (sha256 recalculé sur le fichier, jamais cru sur parole), et celle du plan.
+    let sha = crate::sauvegarde::empreinte(archive)?;
+    if !sha.eq_ignore_ascii_case(d.sha256_archive.trim()) || plan.archive_sha256.as_deref().is_some_and(|p| !sha.eq_ignore_ascii_case(p.trim())) {
+        return Err(Erreur::Conflit("L'archive du mod n'est pas celle que Firehouse a lue : rien n'est installé. Redemande-la.".into()));
+    }
+    // 5. Les actions, une à une (liste fermée).
+    let actions = crate::nexus_relais::analyser_actions(&plan.actions)?;
+    let mut poses: Vec<&PoserMod> = Vec::new();
+    let mut valeurs: Vec<String> = Vec::new();
+    let mut manquants: Vec<String> = Vec::new();
+    for a in &actions {
+        match a {
+            ActionPlan::InstallerPrerequis { mod_id, .. } => {
+                if !d.prerequis_poses.contains(mod_id) {
+                    manquants.push(match d.noms_prerequis.get(mod_id).map(|n| n.trim()).filter(|n| !n.is_empty()) {
+                        Some(n) => format!("« {n} » (mod {mod_id})"),
+                        None => format!("mod {mod_id}"),
+                    });
+                }
+            }
+            ActionPlan::PoserMod(p) => poses.push(p),
+            ActionPlan::Activer(v) => valeurs.push(v.clone()),
+        }
+    }
+    if !manquants.is_empty() {
+        return Err(Erreur::Refus(format!("Ce mod a besoin d'abord de : {}. Pose-le(s) avant : rien n'est installé.", manquants.join(", "))));
+    }
+    let [regles] = poses.as_slice() else {
+        return Err(refus_regles(if poses.is_empty() { "rien à poser" } else { "plusieurs poses" }));
+    };
+    // 6. L'activation : seulement si le savoir en a une (une valeur sans fichier d'activation : refusée).
+    let activation = match (&sv.activation, valeurs.is_empty()) {
+        (_, true) => None,
+        (None, false) => return Err(refus_savoir("une activation demandée sans fichier d'activation")),
+        (Some(a), false) => Some(activation_resolue(&sv.racines, &a.racine, &a.chemin, a.format.clone(), valeurs)?),
+    };
+    let (Some(plafond), Some(fichiers), Some(couverts)) = (plan.taille_decompressee, plan.fichiers, plan.fichiers_couverts) else {
+        return Err(refus_regles("des tailles absentes"));
+    };
+    let controles = Controles {
+        ne_jamais_ecraser: sv.ne_jamais_ecraser.clone(),
+        extensions: sv.activation.as_ref().and_then(|a| a.extensions.clone()),
+        fichiers: Some(fichiers),
+        fichiers_couverts: Some(couverts),
+    };
+    let infos = InfosPose {
+        cle: cle_nexus(&d.domaine, d.mod_id, d.file_id),
+        mod_nom: d.mod_nom.clone(),
+        fichier: d.fichier.clone(),
+        depot: format!("nexus/{}/{}", d.domaine, d.mod_id),
+        tag: d.file_id.to_string(),
+        sha256_archive: sha,
+        quand: d.quand.clone(),
+        steam_buildid: d.steam_buildid.clone(),
+        revision_savoir: savoir.revision.clone(),
+        revision_plan: plan.revision_plan.clone(),
+        version_jeu: d.version_jeu.clone(),
+        domaine: Some(d.domaine.clone()),
+        mod_id: Some(d.mod_id),
+        file_id: Some(d.file_id),
+        sauvegardes: savoir.sauvegardes.clone(),
+    };
+    installer_regles_controlees(racines, garde, archive, plafond, &sv.racines, regles, activation.as_ref(), &infos, &controles, progres)
+}
+
+/// Course jeu/mod : juste avant une pose (l'archive a pu mettre longtemps à venir), le jeu est toujours libre — aucun
+/// programme lancé depuis son dossier (tous les jeux, pas seulement ceux des boutiques), aucune partie suivie par le menu
+/// en jeu. À appeler APRÈS `Noyau::occuper_si_libre` (qui empêche un lancement pendant la pose).
+pub fn jeu_libre_pour_une_pose(dossier_jeu: &Path, partie_en_cours: bool) -> Resultat<()> {
+    if partie_en_cours || !crate::lancement::processus_du_dossier(dossier_jeu).is_empty() {
+        return Err(Erreur::Refus("Le jeu est ouvert : ferme-le avant de poser un mod.".into()));
+    }
+    Ok(())
+}
+
+/// La version du programme du jeu d'après `savoir.exe` (`{racine, chemin}`, annoncé pour Firehouse 4.41.5 ; absent :
+/// `None`, pas de `version_exe`). La racine est un nom de racine du savoir ou de base (B3), le chemin revérifié, sans
+/// lien sous la base ; la version est la `ProductVersion` du programme, telle quelle (sinon sa `FileVersion`).
+pub fn version_exe_du_savoir(s: &crate::nexus_relais::SavoirNexus, racines: &Racines) -> Option<String> {
+    let (base, chemin) = exe_du_savoir(s)?;
+    let b = racines.base_sure(&base).ok()?;
+    let exe = b.join(&chemin);
+    if crate::garde::lien_entre(b, &exe) || !exe.is_file() {
+        return None;
+    }
+    version_produit(&exe)
+}
+
+/// `savoir.exe` résolu (base, chemin) : jamais sous `appdata_local`, toujours un `.exe` (casse ignorée) ; `None` : absent,
+/// `null` ou illisible.
+fn exe_du_savoir(s: &crate::nexus_relais::SavoirNexus) -> Option<(String, String)> {
+    let v = s.exe.as_ref().filter(|v| v.is_object())?;
+    let (base, chemin) = lieu_du_savoir(&s.racines, v)?;
+    (base != RACINE_APPDATA_LOCAL && chemin.to_ascii_lowercase().ends_with(".exe")).then_some((base, chemin))
+}
+
+/// La `ProductVersion` d'un programme (`StringFileInfo`, première traduction déclarée), telle quelle ; vide : sa
+/// `FileVersion`. `None` : pas de ressource de version.
+#[cfg(windows)]
+pub fn version_produit(p: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    let large: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let w = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    // SAFETY: tampon à nous, de la taille annoncée par Windows ; les pointeurs rendus par VerQueryValueW pointent dedans
+    // (longueurs vérifiées avant lecture).
+    unsafe {
+        let n = GetFileVersionInfoSizeW(PCWSTR(large.as_ptr()), None);
+        if n == 0 || n > 16 * 1024 * 1024 {
+            return None;
+        }
+        let mut tampon = vec![0u8; n as usize];
+        GetFileVersionInfoW(PCWSTR(large.as_ptr()), None, n, tampon.as_mut_ptr() as *mut _).ok()?;
+        let lire = |cle: &str| -> Option<String> {
+            let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+            let mut taille = 0u32;
+            let c = w(cle);
+            if !VerQueryValueW(tampon.as_ptr() as *const _, PCWSTR(c.as_ptr()), &mut ptr, &mut taille).as_bool() || ptr.is_null() || taille == 0 {
+                return None;
+            }
+            let fin = tampon.as_ptr() as usize + tampon.len();
+            if (ptr as usize) < tampon.as_ptr() as usize || ptr as usize + taille as usize * 2 > fin {
+                return None;
+            }
+            let t = std::slice::from_raw_parts(ptr as *const u16, taille as usize);
+            let t: Vec<u16> = t.iter().copied().take_while(|c| *c != 0).collect();
+            Some(String::from_utf16_lossy(&t).trim().to_string()).filter(|s| !s.is_empty())
+        };
+        // Les traductions déclarées (langue, page de code) ; à défaut, les deux plus courantes.
+        let mut codes: Vec<String> = Vec::new();
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut taille = 0u32;
+        let t = w("\\VarFileInfo\\Translation");
+        if VerQueryValueW(tampon.as_ptr() as *const _, PCWSTR(t.as_ptr()), &mut ptr, &mut taille).as_bool() && !ptr.is_null() {
+            let fin = tampon.as_ptr() as usize + tampon.len();
+            if ptr as usize >= tampon.as_ptr() as usize && ptr as usize + taille as usize <= fin {
+                let l = std::slice::from_raw_parts(ptr as *const u16, taille as usize / 2);
+                for paire in l.chunks_exact(2) {
+                    codes.push(format!("{:04x}{:04x}", paire[0], paire[1]));
+                }
+            }
+        }
+        codes.extend(["040904b0".to_string(), "040904e4".to_string()]);
+        for cle in ["ProductVersion", "FileVersion"] {
+            for c in &codes {
+                if let Some(v) = lire(&format!("\\StringFileInfo\\{c}\\{cle}")) {
+                    return Some(v);
+                }
+            }
+        }
+        None
+    }
+}
+
+#[cfg(not(windows))]
+pub fn version_produit(_p: &Path) -> Option<String> {
+    None
 }
 
 #[cfg(test)]
@@ -2125,14 +2694,16 @@ mod tests {
         InfosPose { cle: cle.into(), mod_nom: "Mod d'exemple".into(), fichier: "m.zip".into(), depot: "nexus/exemple/1".into(), tag: "2".into(), sha256_archive: "abc".into(), quand: "t".into(), version_jeu: Some("1.0".into()), ..Default::default() }
     }
 
-    /// Un faux jeu et un faux « Documents\My Games » dans le temporaire (jamais les vrais).
+    /// Un faux jeu, un faux « Documents\My Games » et un faux « AppData\Local » dans le temporaire (jamais les vrais).
     fn bac_a_sable(d: &Path) -> (PathBuf, PathBuf, Racines) {
         let jeu = d.join("Jeu Exemple");
         let my_games = d.join("Documents").join("My Games");
+        let local = d.join("AppData").join("Local");
         std::fs::create_dir_all(jeu.join("bin")).unwrap();
         std::fs::create_dir_all(&my_games).unwrap();
+        std::fs::create_dir_all(&local).unwrap();
         std::fs::write(jeu.join("jeu.exe"), b"jeu").unwrap();
-        (jeu.clone(), my_games.clone(), Racines { jeu, documents_my_games: Some(my_games) })
+        (jeu.clone(), my_games.clone(), Racines { jeu, documents_my_games: Some(my_games), appdata_local: Some(local) })
     }
 
     #[test]
@@ -2144,7 +2715,7 @@ mod tests {
         std::fs::write(my_games.join("Jeu Exemple").join("Config").join("Autre.ini"), b"a moi").unwrap();
         let a = d.path().join("m.zip");
         zip_de(&a, &[("Mod/bin/plugin.dll", b"dll du mod"), ("Mod/bin/x64/extra.dll", b"extra"), ("Mod/config/mod.ini", b"[Mod]\r\nx=1\r\n"), ("Mod/readme.txt", b"lis-moi"), ("Mod/Docs/a.pdf", b"pdf")]);
-        let savoir = [racine("jeu", "jeu", ""), racine("config", RACINE_MY_GAMES, "Jeu Exemple/Config")];
+        let savoir = [racine("config", RACINE_MY_GAMES, "Jeu Exemple/Config")];
         let p = PoserMod { regles: vec![regle("Mod/bin/", "jeu", "bin"), regle("Mod/config/mod.ini", "config", "Mods/MonMod.ini")], ignorer: vec!["Mod/readme.txt".into(), "Mod/Docs/".into()] };
         let (avant_jeu, avant_docs) = (tous(&jeu), tous(&my_games));
         let garde = dossier_mods(&jeu);
@@ -2186,7 +2757,7 @@ mod tests {
         zip_de(&a, &[("MonMod/MonMod.XComMod", b"[mod]"), ("MonMod/Script/MonMod.u", b"script")]);
         let savoir = [racine("mods", "jeu", "XComGame/Mods"), racine("config", RACINE_MY_GAMES, "XCOM Exemple/XComGame/Config")];
         let p = PoserMod { regles: vec![regle("MonMod/", "mods", "MonMod")], ignorer: vec![] };
-        let act = activation_resolue(&savoir, "config", "XComModOptions.ini", Format::IniListe { section: "Engine.XComModOptions".into(), cle: "ActiveMods".into() }, "MonMod").unwrap();
+        let act = activation_resolue(&savoir, "config", "XComModOptions.ini", Format::IniListe { section: "Engine.XComModOptions".into(), cle: "ActiveMods".into() }, vec!["MonMod".into()]).unwrap();
         assert_eq!((act.racine.as_str(), act.chemin.as_str()), (RACINE_MY_GAMES, "XCOM Exemple/XComGame/Config/XComModOptions.ini"));
         let (avant_jeu, avant_docs) = (tous(&jeu), tous(&my_games));
         let garde = dossier_mods(&jeu);
@@ -2196,7 +2767,7 @@ mod tests {
         assert_eq!(std::fs::read(config.join("XComModOptions.ini")).unwrap(), b"[Engine.XComModOptions]\r\nActiveMods=Ancien\r\nActiveMods=MonMod\r\n\r\n[Autre]\r\ny=2");
         let m = &installes_dans(&garde)[0];
         let posee = m.activation.as_ref().unwrap();
-        assert_eq!((posee.ligne.as_str(), posee.ajoutee), ("ActiveMods=MonMod", true));
+        assert_eq!((posee.lignes.clone(), posee.ajoutee), (vec!["ActiveMods=MonMod".to_string()], true));
         assert_eq!(std::fs::read(garde.join(&i.cle).join("activation").join("avant")).unwrap(), ini_avant, "le fichier copié AVANT d'être modifié");
         desinstaller_racines(&racines, &garde, &i.cle, false).unwrap();
         assert_eq!(std::fs::read(config.join("XComModOptions.ini")).unwrap(), ini_avant, "ligne d'activation comprise, octet par octet");
@@ -2223,8 +2794,8 @@ mod tests {
         let a = d.path().join("m.zip");
         zip_de(&a, &[("\u{c9}t\u{e9}.esp", b"esp")]);
         let savoir = [racine("data", "jeu", "Data"), racine("profil", RACINE_MY_GAMES, "Jeu Exemple")];
-        let p = PoserMod { regles: vec![regle("", "data", "")], ignorer: vec![] };
-        let act = activation_resolue(&savoir, "profil", "plugins.txt", Format::ListeTexte { prefixe_actif: "*".into(), encodage: Encodage::Cp1252 }, "\u{c9}t\u{e9}.esp").unwrap();
+        let p = PoserMod { regles: vec![regle("\u{c9}t\u{e9}.esp", "data", "\u{c9}t\u{e9}.esp")], ignorer: vec![] };
+        let act = activation_resolue(&savoir, "profil", "plugins.txt", Format::ListeTexte { prefixe_actif: "*".into(), encodage: Encodage::Cp1252 }, vec!["\u{c9}t\u{e9}.esp".into()]).unwrap();
         let garde = dossier_mods(&jeu);
         let i = infos(&cle_nexus("exemple", 7, 8));
         installer_regles(&racines, &garde, &a, 1024, &savoir, &p, Some(&act), &i, &|_, _, _| {}).unwrap();
@@ -2246,7 +2817,7 @@ mod tests {
         let (jeu, _my, racines) = bac_a_sable(d.path());
         let a = d.path().join("m.zip");
         zip_de(&a, &[("Mod/bin/a.dll", b"a"), ("Mod/autre/b.dll", b"b")]);
-        let savoir = [racine("jeu", "jeu", "")];
+        let savoir: [RacineSavoir; 0] = [];
         let p = PoserMod { regles: vec![regle("Mod/bin/", "jeu", "bin")], ignorer: vec![] };
         let avant = tous(&jeu);
         let e = installer_regles(&racines, &dossier_mods(&jeu), &a, 1024, &savoir, &p, None, &infos(&cle_nexus("x", 1, 1)), &|_, _, _| {}).unwrap_err();
@@ -2265,13 +2836,13 @@ mod tests {
     fn les_regles_sont_reverifiees_par_frogtend() {
         let e = |c: &str| Entree { chemin: c.into(), taille: 1 };
         let entrees = [e("Mod/a.dll"), e("Mod/sous/b.ini"), e("lisez.txt")];
-        let savoir = [racine("jeu", "jeu", ""), racine("docs", RACINE_MY_GAMES, "Jeu")];
+        let savoir = [racine("docs", RACINE_MY_GAMES, "Jeu")];
         let ok = |regles: Vec<Regle>| plan_regles(&entrees, &savoir, &PoserMod { regles, ignorer: vec!["lisez.txt".into()] });
         // La règle la plus précise gagne : un fichier exact (renommé) avant le préfixe ; casse ignorée.
         let c = ok(vec![regle("mod/", "jeu", "bin"), regle("Mod/sous/b.ini", "docs", "Config/b2.ini")]).unwrap();
         assert_eq!(c.iter().map(|x| (x.racine.as_str(), x.chemin.as_str())).collect::<Vec<_>>(), [("jeu", "bin/a.dll"), (RACINE_MY_GAMES, "Jeu/Config/b2.ini")]);
         // Un fichier exact vers un dossier (« / » final) garde son nom.
-        let c = ok(vec![regle("Mod/", "jeu", ""), regle("Mod/a.dll", "jeu", "plugins/")]).unwrap();
+        let c = ok(vec![regle("Mod/", "jeu", "autre/"), regle("Mod/a.dll", "jeu", "plugins/")]).unwrap();
         assert_eq!(c[0].chemin, "plugins/a.dll");
         // Dangereux : refusés.
         for r in [
@@ -2283,6 +2854,11 @@ mod tests {
             vec![regle("Mod/", "inconnue", "x")],
             vec![regle("../Mod/", "jeu", "x")],
             vec![regle("Mod/a.dll", "jeu", "")],
+            // M2c : `vers` vide (jamais servi par Firehouse), même « / » seul.
+            vec![regle("Mod/", "jeu", "")],
+            vec![regle("Mod/", "jeu", "/")],
+            // M2c : jamais une destination dans AppData\Local, ni par la base ni par une racine posée sur elle.
+            vec![regle("Mod/", RACINE_APPDATA_LOCAL, "Jeu/")],
             vec![],
         ] {
             assert!(ok(r.clone()).is_err(), "{r:?}");
@@ -2291,19 +2867,36 @@ mod tests {
         for s in [
             vec![racine("docs", RACINE_MY_GAMES, "")],
             vec![racine("x", "appdata", "Jeu")],
-            vec![racine("jeu", "jeu", ""), racine("jeu", "jeu", "bin")],
-            vec![racine("jeu", "jeu", "../..")],
+            vec![racine("bin", "jeu", "bin"), racine("bin", "jeu", "bin2")],
+            vec![racine("x", "jeu", "../..")],
+            // B3 : une racine qui porte le nom d'une base.
+            vec![racine("jeu", "jeu", "bin")],
+            vec![racine(RACINE_APPDATA_LOCAL, RACINE_APPDATA_LOCAL, "Jeu")],
+            // AppData\Local même, sans sous-dossier.
+            vec![racine("local", RACINE_APPDATA_LOCAL, "")],
         ] {
-            assert!(plan_regles(&entrees, &s, &PoserMod { regles: vec![regle("", &s[0].nom, "")], ignorer: vec![] }).is_err(), "{s:?}");
+            assert!(plan_regles(&entrees, &s, &PoserMod { regles: vec![regle("", &s[0].nom, "x/")], ignorer: vec![] }).is_err(), "{s:?}");
         }
+        // Une racine posée sur AppData\Local : refusée comme destination, admise pour l'activation.
+        let local = [racine("local", RACINE_APPDATA_LOCAL, "Jeu")];
+        assert!(matches!(plan_regles(&entrees, &local, &PoserMod { regles: vec![regle("", "local", "x/")], ignorer: vec![] }), Err(Erreur::Refus(m)) if m.contains("AppData")));
+        let a = activation_resolue(&local, "local", "plugins.txt", crate::mods_activation::Format::Aucun, vec!["v".into()]).unwrap();
+        assert_eq!((a.racine.as_str(), a.chemin.as_str()), (RACINE_APPDATA_LOCAL, "Jeu/plugins.txt"));
+        // B3 : le nom d'une base en guise de racine : le dossier de la base même ; à la racine même de « My Games » ou
+        // d'AppData, jamais un fichier.
+        assert_eq!(activation_resolue(&[], RACINE_APPDATA_LOCAL, "Jeu/plugins.txt", crate::mods_activation::Format::Aucun, vec!["v".into()]).unwrap().chemin, "Jeu/plugins.txt");
+        assert!(activation_resolue(&[], RACINE_APPDATA_LOCAL, "plugins.txt", crate::mods_activation::Format::Aucun, vec!["v".into()]).is_err());
+        assert!(plan_regles(&entrees, &[], &PoserMod { regles: vec![regle("Mod/a.dll", RACINE_MY_GAMES, "a.dll")], ignorer: vec!["Mod/sous/".into(), "lisez.txt".into()] }).is_err());
+        let c = plan_regles(&entrees, &[], &PoserMod { regles: vec![regle("Mod/", RACINE_MY_GAMES, "Jeu/")], ignorer: vec!["lisez.txt".into()] }).unwrap();
+        assert_eq!(c[0].chemin, "Jeu/a.dll");
         // Deux fichiers vers le même endroit : refusés à la pose.
         let d = tempfile::tempdir().unwrap();
         let (jeu, _my, racines) = bac_a_sable(d.path());
         let a = d.path().join("m.zip");
         zip_de(&a, &[("A/x.dll", b"1"), ("B/X.dll", b"2")]);
-        let p = PoserMod { regles: vec![regle("A/", "jeu", ""), regle("B/", "jeu", "")], ignorer: vec![] };
-        assert!(installer_regles(&racines, &dossier_mods(&jeu), &a, 1024, &[racine("jeu", "jeu", "")], &p, None, &infos(&cle_nexus("x", 2, 2)), &|_, _, _| {}).is_err());
-        assert!(!jeu.join("x.dll").exists());
+        let p = PoserMod { regles: vec![regle("A/", "jeu", "y/"), regle("B/", "jeu", "y/")], ignorer: vec![] };
+        assert!(installer_regles(&racines, &dossier_mods(&jeu), &a, 1024, &[], &p, None, &infos(&cle_nexus("x", 2, 2)), &|_, _, _| {}).is_err());
+        assert!(!jeu.join("y").exists());
         // Une archive avec « a » ET « a/b » : refusée.
         zip_de(&a, &[("a", b"1"), ("a/b", b"2")]);
         assert!(lister(&a).is_err());
@@ -2320,7 +2913,7 @@ mod tests {
         let garde = dossier_mods(&jeu);
         let i = infos(&cle_nexus("x", 3, 3));
         let vus = std::sync::Mutex::new(Vec::new());
-        installer_regles(&racines, &garde, &a, 1024, &[racine("jeu", "jeu", "")], &p, None, &i, &|e, f, t| vus.lock().unwrap().push((e, f, t))).unwrap();
+        installer_regles(&racines, &garde, &a, 1024, &[], &p, None, &i, &|e, f, t| vus.lock().unwrap().push((e, f, t))).unwrap();
         assert_eq!(std::fs::read(jeu.join("docs").join("VERSION.txt")).unwrap(), b"unrar-0.4.0");
         assert_eq!(vus.into_inner().unwrap().last(), Some(&("pose", 1, 1)));
         assert!(!garde.join(&i.cle).join("brut").exists());
@@ -2353,7 +2946,7 @@ mod tests {
         std::fs::create_dir_all(fausse.parent().unwrap()).unwrap();
         let ok = crate::lancement::outil_sans_fenetre("cmd").args(["/C", "mklink", "/J"]).arg(&fausse).arg(&ailleurs).output().map(|o| o.status.success()).unwrap_or(false);
         assert!(ok, "la jonction de test n'a pas pu être créée");
-        let piegee = Racines { jeu: jeu.clone(), documents_my_games: Some(fausse.clone()) };
+        let piegee = Racines { jeu: jeu.clone(), documents_my_games: Some(fausse.clone()), appdata_local: None };
         assert!(matches!(installer_regles(&piegee, &garde, &a, 1024, &savoir, &p, None, &i, &|_, _, _| {}), Err(Erreur::Refus(_))));
         assert!(!ailleurs.join("Jeu Exemple").join("cfg.ini").exists());
         let _ = std::fs::remove_dir(&fausse);
@@ -2364,7 +2957,7 @@ mod tests {
         // « Documents » ailleurs depuis la pose (une autre redirection) : refusé AVANT de toucher à quoi que ce soit.
         let deplace = d.path().join("OneDrive").join("Documents").join("My Games");
         std::fs::create_dir_all(deplace.join("Jeu Exemple")).unwrap();
-        let e = desinstaller_racines(&Racines { jeu: jeu.clone(), documents_my_games: Some(deplace) }, &garde, &i.cle, false).unwrap_err();
+        let e = desinstaller_racines(&Racines { jeu: jeu.clone(), documents_my_games: Some(deplace), appdata_local: None }, &garde, &i.cle, false).unwrap_err();
         assert!(matches!(&e, Erreur::Refus(m) if m.contains("changé de place")), "{e:?}");
         assert_eq!(installes_dans(&garde).len(), 1);
         let r = desinstaller_racines(&racines, &garde, &i.cle, false).unwrap();
@@ -2373,7 +2966,7 @@ mod tests {
         assert_eq!(std::fs::read(garde.join(&i.cle).join(format!("gardes-{RACINE_MY_GAMES}")).join("Jeu Exemple/cfg.ini")).unwrap(), b"x=2");
         // Deux règles pour les mêmes fichiers (casse près) : refusées.
         let e2 = [Entree { chemin: "a/x".into(), taille: 1 }];
-        assert!(plan_regles(&e2, &[racine("jeu", "jeu", "")], &PoserMod { regles: vec![regle("a/", "jeu", "b"), regle("A/", "jeu", "c")], ignorer: vec![] }).is_err());
+        assert!(plan_regles(&e2, &[], &PoserMod { regles: vec![regle("a/", "jeu", "b"), regle("A/", "jeu", "c")], ignorer: vec![] }).is_err());
         // Un fichier de My Games à la racine même de « My Games » : manifeste douteux (ignoré).
         let faux = serde_json::json!({"cle": "0123456789abcdee", "mod_nom": "F", "fichier": "", "depot": "", "tag": "", "sha256_archive": "", "pose_le": "", "etat": "installe",
             "fichiers": [{"chemin": "x.ini", "sorte": "ajoute", "sha256_pose": "", "racine": RACINE_MY_GAMES}], "dossiers": []});
@@ -2423,5 +3016,479 @@ mod tests {
         }
         r.sort();
         r
+    }
+
+    // --- M2c (04/12) : le contrat 1.62 sur ses exemples RÉELS (savoirs et plans de `fixtures/nexus162/`). Les archives
+    // sont FABRIQUÉES ici : arborescences des vrais mods (d'après les règles et `ignorer` des plans), contenus inventés.
+
+    use crate::nexus_relais::exemples_162 as ex;
+    use crate::nexus_relais::{PlanNexus, SavoirNexus};
+
+    fn savoir_de(s: &str) -> SavoirNexus {
+        serde_json::from_str(s).unwrap()
+    }
+
+    fn plan_de(s: &str) -> PlanNexus {
+        serde_json::from_str(s).unwrap()
+    }
+
+    /// Un plan réel de Cyberpunk (4.41.3, calculé sur le savoir 2026-12-04.3) dont SEULE `revision_savoir` est portée à
+    /// celle du savoir réel de la 4.41.5 (2026-12-04.4) : le plan d'origine, sur ce savoir, est REFUSÉ (vérifié à part).
+    fn plan_cyberpunk_sur_savoir_4415(plan: &str) -> serde_json::Value {
+        let mut p = ex::v(plan);
+        p["revision_savoir"] = "2026-12-04.4".into();
+        p
+    }
+
+    fn demande(domaine: &str, mod_id: u64, file_id: u64, archive: &Path) -> DemandeNexus {
+        DemandeNexus {
+            domaine: domaine.into(),
+            mod_id,
+            file_id,
+            mod_nom: format!("Mod {mod_id}"),
+            fichier: "archive.zip".into(),
+            sha256_archive: crate::sauvegarde::empreinte(archive).unwrap(),
+            quand: "2026-12-04T10:00:00+01:00".into(),
+            version_jeu: Some("2.50".into()),
+            ..Default::default()
+        }
+    }
+
+    /// La demande, avec l'accord donné sur ce plan (sa `revision_plan`).
+    fn demande_pour(domaine: &str, mod_id: u64, file_id: u64, archive: &Path, plan: &str) -> DemandeNexus {
+        DemandeNexus { revision_plan_acceptee: ex::v(plan)["revision_plan"].as_str().map(String::from), ..demande(domaine, mod_id, file_id, archive) }
+    }
+
+    fn sans_frogtend(d: &Path) -> Vec<(PathBuf, String)> {
+        tous(d).into_iter().filter(|(p, _)| !p.starts_with("Frogtend")).collect()
+    }
+
+    /// XCOM 2 (War of the Chosen) : le .XComMod de l'exemple, 10 fichiers.
+    fn archive_xcom(a: &Path) {
+        let r = "Extra_WeaponSlot_WotC/";
+        let f = |x: &str| format!("{r}{x}");
+        let noms = [
+            f("Extra_WeaponSlot_WotC.XComMod"),
+            f("Config/XComEngine.ini"),
+            f("Config/XComGame.ini"),
+            f("Config/XComWeaponSlot.ini"),
+            f("Script/Extra_WeaponSlot_WotC.u"),
+            f("Src/Extra_WeaponSlot_WotC/Classes/X2DownloadableContentInfo_Extra_WeaponSlot_WotC.uc"),
+            f("Localization/Extra_WeaponSlot_WotC.int"),
+            f("Content/Extra_WeaponSlot_WotC.upk"),
+            f("ModPreview.jpg"),
+            f("ReadMe.txt"),
+        ];
+        let mut l: Vec<(&str, &[u8])> = vec![(r, b"")];
+        l.extend(noms.iter().map(|n| (n.as_str(), n.as_bytes())));
+        zip_de(a, &l);
+    }
+
+    fn bac_xcom(d: &Path) -> (PathBuf, PathBuf, Racines) {
+        let (jeu, my_games, racines) = bac_a_sable(d);
+        std::fs::create_dir_all(jeu.join("XCom2-WarOfTheChosen/XComGame/Mods")).unwrap();
+        std::fs::create_dir_all(jeu.join("XCom2-WarOfTheChosen/Binaries/Win64")).unwrap();
+        std::fs::write(jeu.join("XCom2-WarOfTheChosen/Binaries/Win64/XCom2.exe"), b"exe").unwrap();
+        let config = my_games.join("XCOM2 War of the Chosen/XComGame/Config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("XComModOptions.ini"), b"[Engine.XComModOptions]\r\nActiveMods=Autre\r\n").unwrap();
+        (jeu, my_games, racines)
+    }
+
+    #[test]
+    fn le_plan_reel_de_xcom2_se_pose_s_active_et_se_retire() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, my_games, racines) = bac_xcom(d.path());
+        let a = d.path().join("78-2256.zip");
+        archive_xcom(&a);
+        let (savoir, plan) = (savoir_de(ex::SAVOIR_XCOM2), plan_de(ex::PLAN_XCOM2));
+        let garde = dossier_mods(&jeu);
+        let (avant_jeu, avant_docs) = (sans_frogtend(&jeu), tous(&my_games));
+        let b = installer_plan_nexus(&racines, &garde, &a, &savoir, &plan, &demande_pour("xcom2", 78, 2256, &a, ex::PLAN_XCOM2), &|_, _, _| {}).unwrap();
+        assert_eq!(b, Bilan { ajoutes: 10, remplaces: 0, identiques: 0 });
+        let xcommod = jeu.join("XCom2-WarOfTheChosen/XComGame/Mods/Extra_WeaponSlot_WotC/Extra_WeaponSlot_WotC.XComMod");
+        assert_eq!(std::fs::read(&xcommod).unwrap(), b"Extra_WeaponSlot_WotC/Extra_WeaponSlot_WotC.XComMod");
+        let ini = my_games.join("XCOM2 War of the Chosen/XComGame/Config/XComModOptions.ini");
+        assert_eq!(std::fs::read(&ini).unwrap(), b"[Engine.XComModOptions]\r\nActiveMods=Autre\r\nActiveMods=Extra_WeaponSlot_WotC\r\n");
+        // Le manifeste : ids en clair, révisions, version du jeu, texte des sauvegardes, activation notée.
+        let m = &installes_dans(&garde)[0];
+        assert_eq!((m.domaine.as_deref(), m.mod_id, m.file_id), (Some("xcom2"), Some(78), Some(2256)));
+        assert_eq!((m.revision_savoir.as_deref(), m.revision_plan.as_deref(), m.version_jeu.as_deref()), (Some("2026-12-04.1"), Some("1f02b106"), Some("2.50")));
+        assert_eq!(m.sauvegardes, savoir.sauvegardes);
+        assert_eq!((m.cle.as_str(), m.depot.as_str(), m.tag.as_str()), (cle_nexus("xcom2", 78, 2256).as_str(), "nexus/xcom2/78", "2256"));
+        assert_eq!(m.activation.as_ref().unwrap().lignes, ["ActiveMods=Extra_WeaponSlot_WotC"]);
+        assert_eq!(mods_nexus_poses(&garde, "xcom2"), [78]);
+        assert!(mods_nexus_poses(&garde, "cyberpunk2077").is_empty());
+        // I5 : un fichier xcommod passé en lecture seule : le retrait est refusé AVANT de toucher à l'activation.
+        let mut p = std::fs::metadata(&xcommod).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&xcommod, p.clone()).unwrap();
+        let e = desinstaller_racines(&racines, &garde, &m.cle, false).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(x) if x.contains("lecture seule")), "{e:?}");
+        assert!(std::fs::read(&ini).unwrap().ends_with(b"ActiveMods=Extra_WeaponSlot_WotC\r\n"), "l'activation n'a pas été touchée");
+        assert!(xcommod.is_file() && installes_dans(&garde).len() == 1);
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        std::fs::set_permissions(&xcommod, p).unwrap();
+        desinstaller_racines(&racines, &garde, &m.cle, false).unwrap();
+        assert_eq!(sans_frogtend(&jeu), avant_jeu, "le jeu redevient identique");
+        assert_eq!(tous(&my_games), avant_docs, "l'ini redevient identique, octet par octet");
+        // ini_liste : une valeur qui porte déjà l'extension (« .XComMod ») est refusée.
+        let mut pv = serde_json::from_str::<serde_json::Value>(ex::PLAN_XCOM2).unwrap();
+        pv["actions"][1]["valeur"] = "Extra_WeaponSlot_WotC.XComMod".into();
+        let e = installer_plan_nexus(&racines, &garde, &a, &savoir, &serde_json::from_value(pv).unwrap(), &demande_pour("xcom2", 78, 2256, &a, ex::PLAN_XCOM2), &|_, _, _| {}).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(x) if x.contains("forme attendue")), "{e:?}");
+        assert_eq!(tous(&my_games), avant_docs);
+    }
+
+    /// Skyrim SE : Immersive Citizens après les choix (Base + ELE), 10 fichiers dont 5 ignorés (préfixes et un fichier).
+    fn archive_skyrim(a: &Path) {
+        let r = "Installer SSE - Immersive Citizens - AI Overhaul/";
+        let noms = [
+            "10_Main_Full_Version/Immersive Citizens - AI Overhaul.bsa",
+            "10_Main_Full_Version/Immersive Citizens - AI Overhaul.esp",
+            "30_ELE/Immersive Citizens - ELE patch.esp",
+            "40_ELFX_Enhancer/Immersive Citizens - ELFX Enhancer patch.esp",
+            "41_ELFX_Hardcore/Immersive Citizens - ELFX Hardcore patch.esp",
+            "50_Open_Cities_Skyrim/Immersive Citizens - OCS patch.esp",
+            "Fomod/info.xml",
+            "Fomod/ModuleConfig.xml",
+            "Fomod/Images/01_Base/base.png",
+            "Immersive Citizens - AI Overhaul.txt",
+        ]
+        .map(|n| format!("{r}{n}"));
+        // Les DOSSIERS de l'archive (relevé réel du .7z : 10 fichiers + 10 dossiers, dont un vide) : jamais comptés,
+        // jamais posés.
+        let dossiers = ["", "10_Main_Full_Version/", "30_ELE/", "40_ELFX_Enhancer/", "41_ELFX_Hardcore/", "50_Open_Cities_Skyrim/", "Fomod/", "Fomod/Images/", "Fomod/Images/01_Base/", "Fomod/Images/02_Patches/"].map(|n| format!("{r}{n}"));
+        let mut l: Vec<(&str, &[u8])> = dossiers.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        l.extend(noms.iter().map(|n| (n.as_str(), n.as_bytes())));
+        zip_de(a, &l);
+    }
+
+    const PLUGINS_AVANT: &[u8] = b"# This file is used by Skyrim to keep track of your downloaded content.\r\n*Unofficial Skyrim Special Edition Patch.esp\r\n";
+
+    fn bac_skyrim(d: &Path) -> (PathBuf, PathBuf, Racines) {
+        let (jeu, _my, racines) = bac_a_sable(d);
+        std::fs::create_dir_all(jeu.join("Data")).unwrap();
+        for f in ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"] {
+            std::fs::write(jeu.join("Data").join(f), f.as_bytes()).unwrap();
+        }
+        std::fs::write(jeu.join("SkyrimSE.exe"), b"exe").unwrap();
+        let local = racines.appdata_local.clone().unwrap();
+        std::fs::create_dir_all(local.join("Skyrim Special Edition")).unwrap();
+        let plugins = local.join("Skyrim Special Edition/plugins.txt");
+        std::fs::write(&plugins, PLUGINS_AVANT).unwrap();
+        (jeu, plugins, racines)
+    }
+
+    #[test]
+    fn le_plan_reel_de_skyrim_pose_dans_data_et_active_deux_plugins_dans_appdata() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, plugins, racines) = bac_skyrim(d.path());
+        let a = d.path().join("173-292849.zip");
+        archive_skyrim(&a);
+        // Des extensions servies en majuscules : comparées sans casse (mises en minuscules).
+        let mut sv = ex::v(ex::SAVOIR_SKYRIM);
+        sv["activation"]["extensions"] = serde_json::json!([".ESP", ".esm", ".Esl"]);
+        let (savoir, plan): (SavoirNexus, PlanNexus) = (serde_json::from_value(sv).unwrap(), plan_de(ex::PLAN_SKYRIM_PRET));
+        let garde = dossier_mods(&jeu);
+        let avant_jeu = sans_frogtend(&jeu);
+        let b = installer_plan_nexus(&racines, &garde, &a, &savoir, &plan, &demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET), &|_, _, _| {}).unwrap();
+        assert_eq!(b.ajoutes, 3);
+        for f in ["Immersive Citizens - AI Overhaul.bsa", "Immersive Citizens - AI Overhaul.esp", "Immersive Citizens - ELE patch.esp"] {
+            assert!(jeu.join("Data").join(f).is_file(), "{f}");
+        }
+        assert!(!jeu.join("Data/Immersive Citizens - ELFX Enhancer patch.esp").exists() && !jeu.join("Data/Fomod").exists() && !jeu.join("Fomod").exists());
+        assert!(!jeu.join("Data/02_Patches").exists() && !jeu.join("Data/Images").exists() && !jeu.join("Installer SSE - Immersive Citizens - AI Overhaul").exists(), "aucun dossier de l'archive créé");
+        assert_eq!(std::fs::read(&plugins).unwrap(), [PLUGINS_AVANT, b"*Immersive Citizens - AI Overhaul.esp\r\n*Immersive Citizens - ELE patch.esp\r\n"].concat());
+        let m = &installes_dans(&garde)[0];
+        let act = m.activation.as_ref().unwrap();
+        assert_eq!((act.racine.as_str(), act.chemin.as_str()), (RACINE_APPDATA_LOCAL, "Skyrim Special Edition/plugins.txt"));
+        assert_eq!(act.lignes, ["*Immersive Citizens - AI Overhaul.esp", "*Immersive Citizens - ELE patch.esp"]);
+        assert_eq!(m.bases.get(RACINE_APPDATA_LOCAL).map(PathBuf::from), racines.appdata_local.clone(), "la base AppData notée");
+        assert!(m.fichiers.iter().all(|p| p.racine == RACINE_JEU));
+        assert_eq!(m.revision_plan.as_deref(), Some("46c4574d"));
+        // Le jeu ajoute une ligne : au retrait, les DEUX lignes de Frogtend partent, la sienne reste.
+        let mut o = std::fs::read(&plugins).unwrap();
+        o.extend_from_slice(b"*Autre.esp\r\n");
+        std::fs::write(&plugins, &o).unwrap();
+        desinstaller_racines(&racines, &garde, &m.cle, false).unwrap();
+        assert_eq!(std::fs::read(&plugins).unwrap(), [PLUGINS_AVANT, b"*Autre.esp\r\n"].concat());
+        assert_eq!(sans_frogtend(&jeu), avant_jeu);
+        // 11 : la personne a retiré UNE des deux lignes de Frogtend : l'autre part, la manquante est dite, la copie
+        // d'avant est gardée, rien d'autre n'est touché.
+        installer_plan_nexus(&racines, &garde, &a, &savoir, &plan, &demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET), &|_, _, _| {}).unwrap();
+        let cle = installes_dans(&garde)[0].cle.clone();
+        let o = std::fs::read(&plugins).unwrap();
+        let sans_ele = String::from_utf8(o).unwrap().replace("*Immersive Citizens - ELE patch.esp\r\n", "");
+        std::fs::write(&plugins, &sans_ele).unwrap();
+        let r = desinstaller_racines(&racines, &garde, &cle, false).unwrap();
+        assert_eq!((r.activation_laissee, r.lignes_absentes.clone()), (true, vec!["*Immersive Citizens - ELE patch.esp".to_string()]));
+        assert_eq!(std::fs::read(&plugins).unwrap(), [PLUGINS_AVANT, b"*Autre.esp\r\n"].concat());
+        assert!(garde.join(&cle).join("activation").join("avant").is_file(), "la copie d'avant est gardée");
+        assert_eq!(sans_frogtend(&jeu), avant_jeu);
+        // 13 : un manifeste hors du jeu SANS sa base notée : le retrait est refusé (rien ne prouve que c'est la même).
+        installer_plan_nexus(&racines, &garde, &a, &savoir, &plan, &demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET), &|_, _, _| {}).unwrap();
+        let mf = garde.join(format!("{cle}.json"));
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&mf).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("bases");
+        std::fs::write(&mf, v.to_string()).unwrap();
+        let e = desinstaller_racines(&racines, &garde, &cle, false).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("AppData") && m.contains("changé de place")), "{e:?}");
+        assert!(jeu.join("Data/Immersive Citizens - AI Overhaul.esp").is_file());
+        std::fs::remove_file(&mf).unwrap();
+        // Un manifeste qui dirait avoir POSÉ un fichier dans AppData : il n'existe pas pour Frogtend.
+        let faux = serde_json::json!({"cle": "0123456789abcdee", "mod_nom": "F", "fichier": "", "depot": "", "tag": "", "sha256_archive": "", "pose_le": "", "etat": "installe",
+            "fichiers": [{"chemin": "Skyrim Special Edition/x.esp", "sorte": "ajoute", "sha256_pose": "", "racine": RACINE_APPDATA_LOCAL}], "dossiers": []});
+        std::fs::write(garde.join("0123456789abcdee.json"), faux.to_string()).unwrap();
+        assert!(installes_dans(&garde).is_empty());
+    }
+
+    /// Les refus, chacun AVANT de toucher au jeu ou à plugins.txt.
+    #[test]
+    fn les_plans_douteux_sont_refuses_sans_rien_toucher() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, plugins, racines) = bac_skyrim(d.path());
+        let a = d.path().join("173-292849.zip");
+        archive_skyrim(&a);
+        let garde = dossier_mods(&jeu);
+        let avant_jeu = sans_frogtend(&jeu);
+        let essai = |savoir: serde_json::Value, plan: serde_json::Value, dm: DemandeNexus| -> Erreur {
+            let e = installer_plan_nexus(&racines, &garde, &a, &serde_json::from_value(savoir).unwrap(), &serde_json::from_value(plan).unwrap(), &dm, &|_, _, _| {}).unwrap_err();
+            assert_eq!(sans_frogtend(&jeu), avant_jeu, "rien n'est xcommod ({e:?})");
+            assert_eq!(std::fs::read(&plugins).unwrap(), PLUGINS_AVANT, "plugins.txt intact ({e:?})");
+            assert!(installes_dans(&garde).is_empty());
+            e
+        };
+        let (s0, p0) = (ex::v(ex::SAVOIR_SKYRIM), ex::v(ex::PLAN_SKYRIM_PRET));
+        let d0 = demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET);
+        let refus = |e: &Erreur, mot: &str| assert!(matches!(e, Erreur::Refus(m) if m.contains(mot)), "« {mot} » attendu : {e:?}");
+        // B1 : une règle vers AppData\Local (par la racine du savoir ou par la base) : jamais.
+        for r in ["sse_local", RACINE_APPDATA_LOCAL] {
+            let mut p = p0.clone();
+            p["actions"][0]["regles"][0]["vers_racine"] = r.into();
+            refus(&essai(s0.clone(), p, d0.clone()), "AppData");
+        }
+        // I1 : `ne_jamais_ecraser` touché (casse ignorée) : le mod entier.
+        let mut p = p0.clone();
+        p["actions"][0]["regles"][0]["vers"] = "skyrim.ESM".into();
+        refus(&essai(s0.clone(), p, d0.clone()), "jamais écraser");
+        // I2 : une valeur sans fichier xcommod ; un fichier xcommod sans l'extension attendue.
+        let mut p = p0.clone();
+        p["actions"].as_array_mut().unwrap().push(serde_json::json!({"action": "activer", "valeur": "Absent.esp"}));
+        refus(&essai(s0.clone(), p, d0.clone()), "aucun fichier");
+        let mut p = p0.clone();
+        p["actions"][1]["valeur"] = "Immersive Citizens - AI Overhaul.bsa".into();
+        refus(&essai(s0.clone(), p, d0.clone()), "extension");
+        // `vers` vide.
+        let mut p = p0.clone();
+        p["actions"][0]["regles"][0]["vers"] = "".into();
+        refus(&essai(s0.clone(), p, d0.clone()), "destination vide");
+        // Une action pas encore gérée.
+        let mut p = p0.clone();
+        p["actions"].as_array_mut().unwrap().push(serde_json::json!({"action": "argument_lancement", "valeur": "-x"}));
+        refus(&essai(s0.clone(), p, d0.clone()), "pas encore gérée");
+        // Le nombre de fichiers lu par Firehouse ≠ l'archive ; des fichiers non couverts.
+        let mut p = p0.clone();
+        p["fichiers"] = 11.into();
+        refus(&essai(s0.clone(), p, d0.clone()), "11");
+        let mut p = p0.clone();
+        p["fichiers_couverts"] = 9.into();
+        refus(&essai(s0.clone(), p, d0.clone()), "ne couvre pas");
+        // Un plan calculé sur une autre révision du savoir.
+        let mut p = p0.clone();
+        p["revision_savoir"] = "2026-12-03.9".into();
+        assert!(matches!(essai(s0.clone(), p, d0.clone()), Erreur::Conflit(_)));
+        // Une archive qui n'est pas celle annoncée (par `obtenir`, ou par le plan : champ de 4.41.5).
+        assert!(matches!(essai(s0.clone(), p0.clone(), DemandeNexus { sha256_archive: "0".repeat(64), ..d0.clone() }), Erreur::Conflit(_)));
+        let mut p = p0.clone();
+        p["archive_sha256"] = "1".repeat(64).into();
+        assert!(matches!(essai(s0.clone(), p, d0.clone()), Erreur::Conflit(_)));
+        // Un plan pour un autre mod ; un plan pas prêt.
+        refus(&essai(s0.clone(), p0.clone(), DemandeNexus { mod_id: 174, ..d0.clone() }), "autre mod");
+        refus(&essai(s0.clone(), ex::v(ex::PLAN_SKYRIM_A_CHOISIR), d0.clone()), "pas prêt");
+        // Le savoir : inconnu ; une racine au nom d'une base (B3) ; une protection illisible ; un format inconnu.
+        refus(&essai(serde_json::json!({"ok": true, "etat": "inconnu"}), p0.clone(), d0.clone()), "ne sait pas encore");
+        let mut s = s0.clone();
+        s["racines"].as_array_mut().unwrap().push(serde_json::json!({"nom": "jeu", "base": "jeu", "chemin": "Data"}));
+        refus(&essai(s, p0.clone(), d0.clone()), "nom d'une base");
+        for faux in [serde_json::json!({"racine": "inconnue", "chemin": "x.esm"}), serde_json::json!({"chemin": "x.esm"}), serde_json::json!({"racine": "data", "chemin": "../x"}), serde_json::json!("Skyrim.esm")] {
+            let mut s = s0.clone();
+            s["ne_jamais_ecraser"].as_array_mut().unwrap().push(faux);
+            refus(&essai(s, p0.clone(), d0.clone()), "protection");
+        }
+        let mut s = s0.clone();
+        s["activation"]["format"] = "xml".into();
+        refus(&essai(s, p0.clone(), d0.clone()), "ne connaît pas");
+        let mut s = s0.clone();
+        s["activation"]["extensions"] = serde_json::json!(["ESP"]);
+        refus(&essai(s, p0.clone(), d0.clone()), "extensions");
+        // Le plan RÉEL de la 4.41.5 (savoir 2026-12-04.2, `archive_sha256` de la vraie archive) : sur le savoir réel de
+        // la 4.41.3 (2026-12-04.1), refusé ; sur un savoir dont SEULE la révision est portée à .2, l'empreinte de la
+        // vraie archive n'est pas celle de la fausse archive du test : refusé aussi.
+        let d45 = demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_4415);
+        assert!(matches!(essai(s0.clone(), ex::v(ex::PLAN_SKYRIM_4415), d45.clone()), Erreur::Conflit(m) if m.contains("a changé depuis le plan")));
+        let mut s2 = s0.clone();
+        s2["revision"] = "2026-12-04.2".into();
+        assert!(matches!(essai(s2, ex::v(ex::PLAN_SKYRIM_4415), d45), Erreur::Conflit(m) if m.contains("pas celle que Firehouse a lue")));
+        // Un accord donné sur une autre révision du plan, ou aucun : refusé (« redis oui »).
+        assert!(matches!(essai(s0.clone(), p0.clone(), DemandeNexus { revision_plan_acceptee: Some("251c53bd".into()), ..d0.clone() }), Erreur::Conflit(m) if m.contains("redis oui")));
+        assert!(matches!(essai(s0.clone(), p0.clone(), DemandeNexus { revision_plan_acceptee: None, ..d0.clone() }), Erreur::Conflit(_)));
+        // Un savoir sans `jeu`, ou pour un autre jeu.
+        let mut s = s0.clone();
+        s.as_object_mut().unwrap().remove("jeu");
+        refus(&essai(s, p0.clone(), d0.clone()), "autre jeu");
+        // I5 / 12 : plugins.txt en lecture seule : refusé AVANT de poser les fichiers.
+        let mut perm = std::fs::metadata(&plugins).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&plugins, perm.clone()).unwrap();
+        refus(&essai(s0.clone(), p0.clone(), d0.clone()), "lecture seule");
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&plugins, perm).unwrap();
+        // Une activation demandée sans fichier d'activation au savoir.
+        let mut s = s0.clone();
+        s["activation"] = serde_json::Value::Null;
+        refus(&essai(s, p0.clone(), d0.clone()), "sans fichier d'activation");
+        // I3 : plugins.txt où la personne a DÉSACTIVÉ ce plugin (ligne sans « * ») : refusé, sa ligne jamais réécrite.
+        let desactive = [PLUGINS_AVANT, b"Immersive Citizens - AI Overhaul.esp\r\n"].concat();
+        std::fs::write(&plugins, &desactive).unwrap();
+        let e = installer_plan_nexus(&racines, &garde, &a, &serde_json::from_value(s0.clone()).unwrap(), &serde_json::from_value(p0.clone()).unwrap(), &d0, &|_, _, _| {}).unwrap_err();
+        refus(&e, "désactivé");
+        assert_eq!(std::fs::read(&plugins).unwrap(), desactive);
+        assert_eq!(sans_frogtend(&jeu), avant_jeu);
+        assert!(installes_dans(&garde).is_empty());
+    }
+
+    /// CET : 19 fichiers sous `bin/`, vers la base `jeu` ; compatibilité ; I5 à la pose ; ArchiveXL et son prérequis.
+    fn archive_cet(a: &Path) {
+        let mut noms: Vec<String> = vec!["bin/x64/version.dll".into(), "bin/x64/global.ini".into(), "bin/x64/LICENSE".into(), "bin/x64/plugins/cyber_engine_tweaks.asi".into()];
+        for i in 0..15 {
+            noms.push(format!("bin/x64/plugins/cyber_engine_tweaks/scripts/json/f{i}.lua"));
+        }
+        let l: Vec<(&str, &[u8])> = noms.iter().map(|n| (n.as_str(), n.as_bytes())).collect();
+        zip_de(a, &l);
+    }
+
+    #[test]
+    fn le_plan_reel_de_cet_et_celui_d_archivexl_avec_son_prerequis() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, _my, racines) = bac_a_sable(d.path());
+        std::fs::create_dir_all(jeu.join("bin/x64")).unwrap();
+        std::fs::write(jeu.join("bin/x64/Cyberpunk2077.exe"), b"exe").unwrap();
+        std::fs::write(jeu.join("bin/x64/global.ini"), b"du jeu").unwrap();
+        let a = d.path().join("107-168615.zip");
+        archive_cet(&a);
+        let savoir = savoir_de(ex::SAVOIR_CYBERPUNK_4415);
+        let garde = dossier_mods(&jeu);
+        let avant = sans_frogtend(&jeu);
+        let d0 = demande_pour("cyberpunk2077", 107, 168615, &a, ex::PLAN_CET);
+        let pose = |p: &serde_json::Value, dm: &DemandeNexus| installer_plan_nexus(&racines, &garde, &a, &savoir, &serde_json::from_value(p.clone()).unwrap(), dm, &|_, _, _| {});
+        // Le plan réel tel quel (savoir 2026-12-04.3) sur le savoir réel de la 4.41.5 (2026-12-04.4) : refusé.
+        assert!(matches!(pose(&ex::v(ex::PLAN_CET), &d0), Err(Erreur::Conflit(m)) if m.contains("a changé depuis le plan")));
+        assert_eq!(sans_frogtend(&jeu), avant);
+        let p0 = plan_cyberpunk_sur_savoir_4415(ex::PLAN_CET);
+        // Compatibilité false/haute : refusée ; false/moyenne : seulement après l'accord de la personne.
+        let mut p = p0.clone();
+        p["compatibilite"] = serde_json::json!({"compatible": false, "certitude": "haute", "raison": "vise la 2.1"});
+        assert!(matches!(pose(&p, &d0), Err(Erreur::Refus(m)) if m.contains("pas compatible") && m.contains("vise la 2.1")));
+        p["compatibilite"]["certitude"] = "moyenne".into();
+        assert!(matches!(pose(&p, &d0), Err(Erreur::Refus(m)) if m.contains("confirme")));
+        // I5 : une destination en lecture seule : refusée avant la pose, avec un message clair.
+        let ini = jeu.join("bin/x64/global.ini");
+        let mut perm = std::fs::metadata(&ini).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&ini, perm.clone()).unwrap();
+        assert!(matches!(pose(&p0, &d0), Err(Erreur::Refus(m)) if m.contains("lecture seule")));
+        assert_eq!(sans_frogtend(&jeu), avant);
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&ini, perm).unwrap();
+        // L'empreinte annoncée par le plan (4.41.5), juste : xcommod ; l'original remplacé est gardé.
+        let mut p = p0.clone();
+        p["archive_sha256"] = d0.sha256_archive.to_uppercase().into();
+        let b = pose(&p, &DemandeNexus { avertissement_accepte: true, ..d0.clone() }).unwrap();
+        assert_eq!(b, Bilan { ajoutes: 18, remplaces: 1, identiques: 0 });
+        assert_eq!(std::fs::read(jeu.join("bin/x64/global.ini")).unwrap(), b"bin/x64/global.ini");
+        assert_eq!(std::fs::read(jeu.join("bin/x64/Cyberpunk2077.exe")).unwrap(), b"exe");
+        assert!(installes_dans(&garde)[0].activation.is_none());
+        assert_eq!(mods_nexus_poses(&garde, "cyberpunk2077"), [107]);
+        // ArchiveXL (plan réel) : son prérequis RED4ext (2380) pas xcommod par Frogtend : refusé, en le disant.
+        let ax = d.path().join("4198-184341.zip");
+        let mut noms: Vec<String> = (0..20).map(|i| format!("r6/scripts/ArchiveXL/f{i}.reds")).collect();
+        noms.extend((0..9).map(|i| format!("red4ext/plugins/ArchiveXL/f{i}.dll")));
+        zip_de(&ax, &noms.iter().map(|n| (n.as_str(), n.as_bytes())).collect::<Vec<(&str, &[u8])>>());
+        let pax: PlanNexus = serde_json::from_value(plan_cyberpunk_sur_savoir_4415(ex::PLAN_PREREQUIS)).unwrap();
+        let dax = demande_pour("cyberpunk2077", 4198, 184341, &ax, ex::PLAN_PREREQUIS);
+        let e = installer_plan_nexus(&racines, &garde, &ax, &savoir, &pax, &DemandeNexus { prerequis_poses: mods_nexus_poses(&garde, "cyberpunk2077"), ..dax.clone() }, &|_, _, _| {}).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("mod 2380")), "{e:?}");
+        // Avec le nom lu dans la fiche : dit par son nom.
+        let noms = std::collections::HashMap::from([(2380, "RED4ext".to_string())]);
+        let e = installer_plan_nexus(&racines, &garde, &ax, &savoir, &pax, &DemandeNexus { noms_prerequis: noms, ..dax.clone() }, &|_, _, _| {}).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("« RED4ext » (mod 2380)")), "{e:?}");
+        assert!(!jeu.join("r6").exists());
+        // Posé par Frogtend avant (dit par l'orchestration) : ArchiveXL se pose.
+        installer_plan_nexus(&racines, &garde, &ax, &savoir, &pax, &DemandeNexus { prerequis_poses: vec![107, 2380], ..dax }, &|_, _, _| {}).unwrap();
+        assert!(jeu.join("r6/scripts/ArchiveXL/f0.reds").is_file() && jeu.join("red4ext/plugins/ArchiveXL/f8.dll").is_file());
+        // Tout se retire : le jeu redevient identique.
+        for m in installes_dans(&garde) {
+            desinstaller_racines(&racines, &garde, &m.cle, false).unwrap();
+        }
+        assert_eq!(sans_frogtend(&jeu), avant);
+    }
+
+    /// `savoir.exe` (annoncé pour 4.41.5) : la version du programme lue par Windows. Aucun exe de jeu : une DLL de Windows
+    /// COPIÉE dans le temporaire (seule lecture du dossier système).
+    #[cfg(windows)]
+    #[test]
+    fn la_version_du_programme_du_jeu_se_lit_d_apres_le_savoir() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, _my, racines) = bac_a_sable(d.path());
+        std::fs::create_dir_all(jeu.join("bin/x64")).unwrap();
+        let systeme = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32").join("kernel32.dll");
+        let exe = jeu.join("bin/x64/Cyberpunk2077.exe");
+        std::fs::copy(&systeme, &exe).unwrap();
+        let v = version_produit(&exe).expect("une version");
+        let (fichier, _) = crate::mods_vortex::version_programme(&exe).unwrap();
+        assert_eq!(v.split('.').next(), fichier.split('.').next(), "{v} / {fichier}");
+        // Le savoir RÉEL de la 4.41.5 (`exe` : jeu, bin/x64/Cyberpunk2077.exe).
+        let mut s = savoir_de(ex::SAVOIR_CYBERPUNK_4415);
+        assert_eq!(version_exe_du_savoir(&s, &racines), Some(v));
+        assert!(verifier_savoir(&s).is_ok());
+        for vide in [None, Some(serde_json::Value::Null)] {
+            s.exe = vide;
+            assert_eq!(version_exe_du_savoir(&s, &racines), None, "absent ou null : pas de version_exe");
+            assert!(verifier_savoir(&s).is_ok());
+        }
+        // Douteux : pas de version ; sous AppData ou pas un .exe : le savoir est refusé.
+        std::fs::create_dir_all(racines.appdata_local.as_ref().unwrap().join("Jeu")).unwrap();
+        std::fs::copy(&systeme, racines.appdata_local.as_ref().unwrap().join("Jeu/x.exe")).unwrap();
+        std::fs::copy(&systeme, jeu.join("bin/x64/k.dll")).unwrap();
+        for (faux, savoir_refuse) in [
+            (serde_json::json!({"racine": "inconnue", "chemin": "bin/x64/Cyberpunk2077.exe"}), true),
+            (serde_json::json!({"racine": "jeu", "chemin": "../x.exe"}), true),
+            (serde_json::json!({"racine": "jeu", "chemin": "bin/x64/absent.exe"}), false),
+            (serde_json::json!({"racine": "appdata_local", "chemin": "Jeu/x.exe"}), true),
+            (serde_json::json!({"racine": "jeu", "chemin": "bin/x64/k.dll"}), true),
+            (serde_json::json!("bin/x64/Cyberpunk2077.exe"), true),
+        ] {
+            s.exe = Some(faux.clone());
+            assert_eq!(version_exe_du_savoir(&s, &racines), None, "{faux}");
+            assert_eq!(verifier_savoir(&s).is_err(), savoir_refuse, "{faux}");
+        }
+        // La casse de « .EXE » ne compte pas.
+        std::fs::copy(&systeme, jeu.join("bin/x64/MAJ.EXE")).unwrap();
+        s.exe = Some(serde_json::json!({"racine": "jeu", "chemin": "bin/x64/MAJ.EXE"}));
+        assert!(version_exe_du_savoir(&s, &racines).is_some());
+        // Un fichier sans ressource de version.
+        std::fs::write(jeu.join("bin/x64/vide.exe"), b"MZ").unwrap();
+        assert_eq!(version_produit(&jeu.join("bin/x64/vide.exe")), None);
+    }
+
+    #[test]
+    fn un_jeu_ouvert_n_est_jamais_modde() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(jeu_libre_pour_une_pose(d.path(), false).is_ok());
+        assert!(matches!(jeu_libre_pour_une_pose(d.path(), true), Err(Erreur::Refus(m)) if m.contains("ouvert")));
     }
 }

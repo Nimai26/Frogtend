@@ -226,6 +226,14 @@ impl Drop for Occupe<'_> {
     }
 }
 
+impl Occupe<'_> {
+    /// Garde le jeu « occupé » au-delà de cette garde (à rendre par `liberer`) : une partie, du lancement jusqu'à la fin
+    /// de son suivi, qui se passent dans deux tâches différentes.
+    pub(crate) fn garder(self) {
+        std::mem::forget(self);
+    }
+}
+
 pub(crate) fn maintenant() -> String {
     // Date ISO sans dépendance : secondes depuis 1970, lisibles par l'interface.
     let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -637,6 +645,21 @@ impl Noyau {
             }
             None => false,
         }
+    }
+
+    /// M2c (course jeu/mod) : marque le jeu « occupé » SEULEMENT s'il est libre, sous le même verrou que la
+    /// vérification (jamais un lancement et une pose de mod qui passent tous les deux entre « libre ? » et « occupé »).
+    /// `None` : déjà occupé (partie, lancement, téléchargement, installation, pose). Le téléchargement en cours est lu
+    /// sous le verrou des jeux occupés, dans le même ordre que partout (`occupes` puis `en_cours`).
+    pub(crate) fn occuper_si_libre(&self, id: i64) -> Option<Occupe<'_>> {
+        let mut o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+        let telechargement = self.en_cours.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(i, _)| *i) == Some(id);
+        if o.contains_key(&id) || telechargement {
+            return None;
+        }
+        o.insert(id, 1);
+        drop(o);
+        Some(Occupe(self, id))
     }
 
     pub(crate) fn occuper(&self, id: i64) -> Occupe<'_> {
@@ -2031,6 +2054,48 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let n = Noyau::nouveau(d.path(), Box::new(CoffreMemoire::default())).unwrap();
         (d, n)
+    }
+
+    /// M2c (course jeu/mod) : « libre ? » et « occupé » d'un seul tenant ; la garde rend le jeu ; `garder` le laisse
+    /// occupé jusqu'à `liberer` (le lancement) ; deux fils qui se disputent le même jeu : un seul gagne.
+    #[test]
+    fn occuper_si_libre_est_atomique() {
+        let (_d, n) = noyau();
+        let g = n.occuper_si_libre(5).expect("libre");
+        assert!(n.utilise(5) && n.occuper_si_libre(5).is_none());
+        drop(g);
+        assert!(!n.utilise(5));
+        // Occupé par une autre voie (un téléchargement) : refusé, et rendu tel quel.
+        let autre = n.occuper(5);
+        assert!(n.occuper_si_libre(5).is_none());
+        drop(autre);
+        assert!(!n.utilise(5));
+        // Le lancement : gardé au-delà de la garde, rendu par `liberer`.
+        n.occuper_si_libre(6).unwrap().garder();
+        assert!(n.utilise(6) && n.occuper_si_libre(6).is_none());
+        n.liberer(6);
+        assert!(!n.utilise(6));
+        // Un téléchargement en cours de ce jeu : refusé (un autre jeu, non).
+        *n.en_cours.lock().unwrap() = Some((8, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))));
+        assert!(n.occuper_si_libre(8).is_none() && n.utilise(8));
+        assert!(n.occuper_si_libre(9).is_some());
+        *n.en_cours.lock().unwrap() = None;
+        assert!(n.occuper_si_libre(8).is_some());
+        for _ in 0..50 {
+            let gagnants = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        if let Some(o) = n.occuper_si_libre(7) {
+                            gagnants.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            o.garder();
+                        }
+                    });
+                }
+            });
+            assert_eq!(gagnants.load(std::sync::atomic::Ordering::SeqCst), 1);
+            n.liberer(7);
+        }
     }
 
     #[test]

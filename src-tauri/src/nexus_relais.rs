@@ -315,10 +315,13 @@ pub struct Quota429 {
 pub struct Garde {
     pub quota: Option<Quota429>,
     pub dernier_504: Option<u64>,
+    /// 1.62 `liste=tous` : par page (jeu et paramètres), l'heure de la dernière lecture et si des vérifications y étaient
+    /// encore en cours (relecture de la MÊME page au plus toutes les 30 s). En mémoire seulement.
+    pub relectures: std::collections::BTreeMap<String, (u64, bool)>,
 }
 
 /// La garde de ce Frogtend (tous profils : le quota de Nexus est celui de la clé de Seb).
-pub static GARDE: Mutex<Garde> = Mutex::new(Garde { quota: None, dernier_504: None });
+pub static GARDE: Mutex<Garde> = Mutex::new(Garde { quota: None, dernier_504: None, relectures: std::collections::BTreeMap::new() });
 
 fn texte_quota(q: &Quota429, maintenant: u64) -> String {
     let reste = q.jusqua.saturating_sub(maintenant);
@@ -883,6 +886,698 @@ impl ArchiveObtenue {
             std::fs::remove_file(&self.chemin)?;
         }
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Contrat 1.62 (lot M2c, cœur seulement) : les mods de TOUS les jeux PC. Les formes ci-dessous suivent les exemples
+// RÉELS de Firehouse (04/12, `fixtures/nexus162/`) et rien d'autre : une forme jamais montrée est REFUSÉE, jamais
+// devinée. Rien n'est encore branché à l'interface.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Un chargeur du savoir (`savoir.chargeurs[]`, ex. SKSE64 : hors Nexus, `mod_id` nul).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Chargeur {
+    #[serde(default)]
+    pub nom: String,
+    #[serde(default)]
+    pub mod_id: Option<u64>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// `GET /nexus/{jeu}/savoir` : `{etat: "inconnu"}` seul, ou la forme complète (`valide` / `a_confirmer`, même forme).
+/// Seul `etat` est obligatoire. `activation` est lue À PLAT (`{fichier, format, section, cle, extensions}`) et gardée
+/// brute : elle est revérifiée par `mods::verifier_savoir` ; `ne_jamais_ecraser` aussi (une entrée illisible fait refuser
+/// le mod entier, jamais ignorée en silence).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavoirNexus {
+    #[serde(default)]
+    pub jeu: Option<String>,
+    pub etat: String,
+    #[serde(default)]
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub version_jeu_visee: Option<String>,
+    #[serde(default)]
+    pub racines: Vec<crate::mods::RacineSavoir>,
+    #[serde(default)]
+    pub bases_connues: Vec<String>,
+    /// Lue telle quelle (Frogtend pose d'après le PLAN, jamais d'après la reconnaissance).
+    #[serde(default)]
+    pub reconnaissance: Vec<Value>,
+    #[serde(default)]
+    pub chargeurs: Vec<Chargeur>,
+    #[serde(default)]
+    pub activation: Option<Value>,
+    #[serde(default)]
+    pub arguments_lancement: Vec<Value>,
+    #[serde(default)]
+    pub ne_jamais_ecraser: Vec<Value>,
+    #[serde(default)]
+    pub sauvegardes: Option<String>,
+    #[serde(default)]
+    pub a_confirmer: Option<String>,
+    /// Annoncé pour Firehouse 4.41.5 (pas encore servi : absent toléré) : `{racine, chemin}` du programme du jeu, pour
+    /// lire sa version (`mods::version_exe_du_savoir`). Gardé brut : revérifié à la lecture.
+    #[serde(default)]
+    pub exe: Option<Value>,
+}
+
+impl SavoirNexus {
+    /// Un savoir utilisable : `valide`, ou `a_confirmer` (préparé par l'IA, pas encore relu : même forme).
+    pub fn utilisable(&self) -> bool {
+        self.etat == "valide" || self.etat == "a_confirmer"
+    }
+}
+
+/// Le verdict de compatibilité (route 7 de 1.54) porté par un plan ou une entrée de `liste=tous`. `en_cours` : verdict
+/// pas encore calculé (JAMAIS « compatible »).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Compatibilite {
+    #[serde(default)]
+    pub compatible: Option<bool>,
+    #[serde(default)]
+    pub certitude: Option<String>,
+    #[serde(default)]
+    pub raison: Option<String>,
+    #[serde(default)]
+    pub en_cours: bool,
+}
+
+/// Un prérequis Nexus d'une fiche (`prerequis.nexus[]`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PrerequisNexus {
+    pub mod_id: u64,
+    #[serde(default)]
+    pub nom: String,
+    #[serde(default)]
+    pub essentiel: bool,
+}
+
+/// Les prérequis d'une fiche. `dlc` et `externes` : vides dans tous les exemples réels, gardés bruts.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Prerequis {
+    #[serde(default)]
+    pub nexus: Vec<PrerequisNexus>,
+    #[serde(default)]
+    pub dlc: Vec<Value>,
+    #[serde(default)]
+    pub externes: Vec<Value>,
+}
+
+/// La fiche française d'un mod : `GET /nexus/{jeu}/mod/{id}/fiche` (`etat` : `pret` ou `a_ecrire`), et `fiche_fr` des
+/// listes (le même objet sans ok/jeu/mod_id/etat). Seul `etat` est obligatoire pour la route ; pour `fiche_fr`, rien.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FicheNexus {
+    #[serde(default)]
+    pub jeu: Option<String>,
+    #[serde(default)]
+    pub mod_id: Option<u64>,
+    #[serde(default)]
+    pub etat: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// `technique`, `contenu`, `cosmetique`, `triche`, `autre` (1.46 ; chaîne ouverte).
+    #[serde(default, rename = "type")]
+    pub type_: Option<String>,
+    #[serde(default)]
+    pub interet: Option<u8>,
+    /// `tous`, `ado`, `adulte` (chaîne ouverte).
+    #[serde(default)]
+    pub public: Option<String>,
+    #[serde(default)]
+    pub prerequis: Option<Prerequis>,
+    #[serde(default)]
+    pub ce_que_ca_change: Option<String>,
+    #[serde(default)]
+    pub certitude: Option<String>,
+    /// `a_confirmer` ou `valide`.
+    #[serde(default)]
+    pub relecture: Option<String>,
+    /// Gardée seulement si servie par Firehouse pour ce mod ([`image_relais`]).
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Annoncé pour Firehouse 4.41.5 (absent toléré).
+    #[serde(default)]
+    pub image_empreinte: Option<String>,
+}
+
+/// Une entrée de `GET /nexus/{jeu}/mods?liste=tous`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModListe {
+    pub mod_id: u64,
+    #[serde(default)]
+    pub nom: String,
+    #[serde(default)]
+    pub auteur: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub maj_le: Option<String>,
+    /// Gardée seulement si servie par Firehouse pour ce mod ([`image_relais`]) : l'adresse du CDN de Nexus, jamais.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Annoncé pour Firehouse 4.41.5 (absent toléré).
+    #[serde(default)]
+    pub image_empreinte: Option<String>,
+    #[serde(default)]
+    pub endorsements: Option<u64>,
+    #[serde(default)]
+    pub telechargements: Option<u64>,
+    #[serde(default)]
+    pub fiche_fr: Option<FicheNexus>,
+    #[serde(default)]
+    pub compatibilite: Option<Compatibilite>,
+    /// Listes de recommandés seulement (`public` / `admin`), absents de `liste=tous` dans l'exemple réel.
+    #[serde(default)]
+    pub liste: Option<String>,
+    #[serde(default)]
+    pub essentiel: Option<bool>,
+    #[serde(default)]
+    pub adulte: Option<bool>,
+}
+
+/// `GET /nexus/{jeu}/mods?liste=tous…`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ListeTous {
+    #[serde(default)]
+    pub jeu: Option<String>,
+    #[serde(default)]
+    pub liste: Option<String>,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default)]
+    pub count: u64,
+    /// `null` : « version du jeu non reconnue : compatibilité inconnue pour tous ».
+    #[serde(default)]
+    pub version_jeu_reconnue: Option<String>,
+    /// Plus de 0 : relire la MÊME page, au plus toutes les 30 s.
+    #[serde(default)]
+    pub verifications_en_cours: u64,
+    #[serde(default)]
+    pub mods: Vec<ModListe>,
+}
+
+/// Une option d'une étape FOMOD (`choisi` : seulement quand des choix ont été envoyés).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChoixFomod {
+    pub id: String,
+    #[serde(default)]
+    pub libelle_fr: String,
+    #[serde(default)]
+    pub description_fr: Option<String>,
+    #[serde(default)]
+    pub conseille: bool,
+    #[serde(default)]
+    pub choisi: Option<bool>,
+}
+
+/// Une étape FOMOD (`selection` : `une`, `au_plus_une`, `au_moins_une`, `plusieurs` ; chaîne ouverte).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EtapeFomod {
+    #[serde(default)]
+    pub titre_fr: String,
+    #[serde(default)]
+    pub selection: String,
+    #[serde(default)]
+    pub choix: Vec<ChoixFomod>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fomod {
+    #[serde(default)]
+    pub etapes: Vec<EtapeFomod>,
+    #[serde(default)]
+    pub complet: Option<bool>,
+    #[serde(default)]
+    pub traduction: Option<String>,
+}
+
+/// Absent → `None` ; `null` → `Some(None)` ; un objet → `Some(Some(…))` (« absente ≠ null »).
+fn absent_ou_null<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// Un plan `pret` ou `a_choisir` (`GET /nexus/{jeu}/mod/{id}/fichier/{fid}/plan`). `actions` reste brute : analysée une
+/// à une par [`analyser_actions`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanNexus {
+    #[serde(default)]
+    pub jeu: Option<String>,
+    #[serde(default)]
+    pub mod_id: Option<u64>,
+    #[serde(default)]
+    pub file_id: Option<u64>,
+    pub etat: String,
+    #[serde(default)]
+    pub etat_savoir: Option<String>,
+    #[serde(default)]
+    pub revision_savoir: Option<String>,
+    #[serde(default)]
+    pub revision_plan: Option<String>,
+    #[serde(default)]
+    pub taille_decompressee: Option<u64>,
+    #[serde(default)]
+    pub actions: Vec<Value>,
+    /// `null` (pas de FOMOD) ou l'objet.
+    #[serde(default)]
+    pub fomod: Option<Fomod>,
+    #[serde(default)]
+    pub fichiers: Option<u64>,
+    #[serde(default)]
+    pub fichiers_couverts: Option<u64>,
+    /// Absente (plan demandé sans version du jeu) ≠ `null`.
+    #[serde(default, deserialize_with = "absent_ou_null", skip_serializing_if = "Option::is_none")]
+    pub compatibilite: Option<Option<Compatibilite>>,
+    #[serde(default)]
+    pub version_jeu_reconnue: Option<String>,
+    /// Annoncé pour Firehouse 4.41.5 (pas encore servi : absent toléré) : le sha256 de l'archive gardée ; présent, il
+    /// est comparé à l'archive téléchargée AVANT de poser (différent = refus).
+    #[serde(default)]
+    pub archive_sha256: Option<String>,
+}
+
+/// Ce que rend la route du plan.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReponsePlan {
+    Pret(PlanNexus),
+    /// Un FOMOD avec des choix à faire (redemander avec `?choix=`, cumulés).
+    AChoisir(PlanNexus),
+    /// Tout autre état (`a_obtenir`, `refuse`, `a_la_main`, `inconnu`…) : ARRÊT avant tout téléchargement sur le PC.
+    /// Seuls `motif` et `texte` sont gardés, et seulement s'ils sont des chaînes (formes non montrées : rien d'autre).
+    Arret { etat: String, motif: Option<String>, texte: Option<String> },
+    /// 400 `choix_invalide` : le `detail` de Firehouse, à montrer.
+    ChoixInvalide(String),
+    /// 409 `plan_change` (exemple réel du 04/12) : le `detail` de Firehouse et le NOUVEAU plan (porté à plat dans
+    /// `plan`, de la forme d'un 200), déjà lu. Relire ce qui sera posé et redemander l'accord si les actions changent.
+    PlanChange { detail: String, nouveau: Box<ReponsePlan> },
+}
+
+/// Le mod a changé chez Firehouse (409 `plan_change`) : relire le plan, redemander l'accord.
+pub const PLAN_CHANGE: &str = "Le mod a changé chez Firehouse depuis ta dernière lecture : relis ce qui sera posé avant de dire oui.";
+
+impl ReponsePlan {
+    /// Le plan prêt, ou l'erreur à dire (un plan qui n'est pas prêt ne se pose jamais).
+    pub fn pret(self) -> Resultat<PlanNexus> {
+        match self {
+            ReponsePlan::Pret(p) => Ok(p),
+            ReponsePlan::AChoisir(_) => Err(Erreur::Refus("Ce mod demande des choix avant d'être posé.".into())),
+            ReponsePlan::Arret { etat, motif, texte } => Err(Erreur::Refus(texte_arret(&etat, motif.as_deref(), texte.as_deref()))),
+            ReponsePlan::ChoixInvalide(d) => Err(Erreur::Refus(format!("Ces choix ne vont pas ensemble : {d}."))),
+            ReponsePlan::PlanChange { .. } => Err(Erreur::Conflit(PLAN_CHANGE.into())),
+        }
+    }
+}
+
+/// Ce qu'on dit d'un plan arrêté (`motif`/`texte` de Firehouse quand il y en a).
+pub fn texte_arret(etat: &str, motif: Option<&str>, texte: Option<&str>) -> String {
+    let debut = match etat {
+        "a_la_main" => "Ce mod s'installe à la main : Frogtend ne le pose pas.",
+        "refuse" => "Firehouse refuse de poser ce mod.",
+        "a_obtenir" => "Firehouse n'a pas encore ce fichier : il faut d'abord le lui faire obtenir.",
+        "inconnu" => "Firehouse ne connaît pas encore ce jeu pour les mods.",
+        _ => "Ce mod ne peut pas être posé pour l'instant.",
+    };
+    let net = |x: Option<&str>| x.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    // `a_la_main` : le texte (ce qu'il faut faire) d'abord, le motif à côté ; `refuse` et le reste : le motif d'abord.
+    let (premier, second) = if etat == "a_la_main" { (net(texte), net(motif)) } else { (net(motif), net(texte)) };
+    let mut r = debut.to_string();
+    for x in [premier, second].into_iter().flatten() {
+        r.push(' ');
+        r.push_str(&x);
+    }
+    r
+}
+
+/// Une action du plan que Frogtend sait exécuter. Liste FERMÉE de ce qui a été montré par un exemple réel.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActionPlan {
+    /// Un prérequis à poser AVANT (exemple réel ArchiveXL 4198 → RED4ext 2380) ; `file_id` nul : le fichier principal
+    /// le plus récent, choisi par l'orchestration (jamais par la pose).
+    InstallerPrerequis { cle: String, mod_id: u64, file_id: Option<u64> },
+    PoserMod(crate::mods::PoserMod),
+    Activer(String),
+}
+
+/// Les actions d'un plan, analysées UNE À UNE : seules `installer_prerequis`, `poser_mod` et `activer` sont acceptées ;
+/// toute autre (`argument_lancement` : aucun savoir réel n'en porte ; inconnue) fait refuser le mod (pas de forme
+/// supposée).
+pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
+    let illisible = || Erreur::Refus("Le plan de pose de ce mod est illisible : rien n'est installé.".into());
+    let mut r = Vec::new();
+    for a in actions {
+        match a["action"].as_str() {
+            Some("poser_mod") => r.push(ActionPlan::PoserMod(serde_json::from_value(a.clone()).map_err(|_| illisible())?)),
+            Some("installer_prerequis") => {
+                // `file_id` : présent, nombre ou `null` (forme réelle) ; `cle` : une chaîne courte.
+                let cle = a["cle"].as_str().filter(|c| !c.trim().is_empty() && c.len() <= 128).ok_or_else(illisible)?;
+                let mod_id = a["mod_id"].as_u64().ok_or_else(illisible)?;
+                let file_id = match a.get("file_id") {
+                    Some(Value::Null) => None,
+                    Some(f) => Some(f.as_u64().ok_or_else(illisible)?),
+                    None => return Err(illisible()),
+                };
+                r.push(ActionPlan::InstallerPrerequis { cle: cle.to_string(), mod_id, file_id });
+            }
+            Some("activer") => {
+                let v = a["valeur"].as_str().filter(|v| !v.trim().is_empty()).ok_or_else(illisible)?;
+                r.push(ActionPlan::Activer(v.to_string()));
+            }
+            Some(autre) => {
+                // Le nom de l'action seulement s'il est court et sûr (jamais un texte arbitraire).
+                let nom = if autre.len() <= 40 && autre.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { format!(" (« {autre} »)") } else { String::new() };
+                return Err(Erreur::Refus(format!("Ce mod demande une étape pas encore gérée par Frogtend{nom} : il n'est pas posé.")));
+            }
+            None => return Err(illisible()),
+        }
+    }
+    Ok(r)
+}
+
+/// Garde-fou d'adresse pour un id de choix FOMOD : des caractères sûrs seulement (lettres, chiffres, `_`, `-`), court.
+/// La vraie vérification : l'id fait partie des choix REÇUS ([`ids_du_fomod`]).
+pub fn id_choix_sur(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Les ids de tous les choix d'un FOMOD reçu.
+pub fn ids_du_fomod(f: &Fomod) -> Vec<String> {
+    f.etapes.iter().flat_map(|e| e.choix.iter().map(|c| c.id.clone())).collect()
+}
+
+/// 1.62 : l'image d'un mod n'est gardée que si elle est servie par Firehouse pour CE jeu et CE mod
+/// (`/api/jeux/v1/nexus/{jeu}/mod/{id}/image…`) ; une adresse du CDN de Nexus (ou toute autre) : jamais.
+pub fn image_relais(image: Option<String>, domaine: &str, mod_id: u64) -> Option<String> {
+    let i = image?;
+    let prefixe = format!("/api/jeux/v1/nexus/{domaine}/mod/{mod_id}/image");
+    let reste = i.strip_prefix(&prefixe)?;
+    let suite_sure = reste.is_empty() || reste.starts_with('/') || reste.starts_with('?') || reste.starts_with('.');
+    let sure = !i.contains("..") && !i.contains("//") && !i.contains('\\') && !i.chars().any(|c| c.is_whitespace() || c.is_control()) && i.len() <= 512;
+    (suite_sure && sure).then_some(i)
+}
+
+/// Une `image_empreinte` (4.41.5) : 24 chiffres hexadécimaux minuscules.
+pub fn empreinte_valable(e: &str) -> bool {
+    e.len() == 24 && e.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// 4.41.5 : l'image d'un mod et son empreinte vont ENSEMBLE (route relative de Firehouse pour ce mod, 24 hexa) ; sinon
+/// ni l'une ni l'autre (rien à garder sous une empreinte douteuse).
+pub fn image_et_empreinte(image: Option<String>, empreinte: Option<String>, domaine: &str, mod_id: u64) -> (Option<String>, Option<String>) {
+    match (image_relais(image, domaine, mod_id), empreinte.filter(|e| empreinte_valable(e))) {
+        (Some(i), Some(e)) => (Some(i), Some(e)),
+        _ => (None, None),
+    }
+}
+
+/// Les largeurs de vignette servies par Firehouse (4.41.5).
+pub const LARGEURS_VIGNETTE: [u32; 3] = [160, 320, 640];
+
+/// Une vignette au plus (WebP de quelques Ko ; 640 px : bien moins).
+const VIGNETTE_MAX: usize = 4 * 1024 * 1024;
+
+/// Les listes de mods autres que `tous` (contrat 1.62, route 2).
+pub const LISTES: [&str; 4] = ["recommandes", "essentiels", "recherche", "populaires"];
+
+/// Relire la MÊME page de `liste=tous` moins de 30 s après une lecture qui avait encore des vérifications en cours.
+pub const RELECTURE_TROP_TOT: &str = "La compatibilité de ces mods est encore en cours de vérification chez Firehouse : relis la page dans quelques secondes.";
+
+/// Le délai minimal entre deux lectures de la même page de `liste=tous` tant que des vérifications y sont en cours.
+pub const RELECTURE_MIN_S: u64 = 30;
+
+/// Une `revision_plan` (8 hexadécimaux dans les exemples ; jusqu'à 64 admis).
+fn revision_valable(r: &str) -> bool {
+    (1..=64).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// La version du jeu envoyée au relais (au moins une des deux pour `liste=tous`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VersionJeu {
+    pub affichee: Option<String>,
+    pub exe: Option<String>,
+}
+
+impl VersionJeu {
+    fn parametres(&self) -> Vec<String> {
+        let mut p = Vec::new();
+        if let Some(v) = self.affichee.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            p.push(format!("version_affichee={}", crate::source::encoder(v)));
+        }
+        if let Some(v) = self.exe.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            p.push(format!("version_exe={}", crate::source::encoder(v)));
+        }
+        p
+    }
+}
+
+/// Au plus ce nombre d'entrées par page des listes de mods (contrat 1.62).
+pub const COUNT_MAX: u64 = 50;
+
+impl<'a> Relais<'a> {
+    /// `GET /nexus/{jeu}/savoir`.
+    pub async fn savoir(&self, domaine: &str) -> Resultat<SavoirNexus> {
+        verifier_domaine(domaine)?;
+        let s: SavoirNexus = lire(&self.appeler(reqwest::Method::GET, &format!("/{domaine}/savoir"), None).await?)?;
+        if s.jeu.as_deref().is_some_and(|j| j != domaine) {
+            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+        }
+        Ok(s)
+    }
+
+    /// `GET /nexus/{jeu}/mods?liste=tous&offset&count&version_affichee&version_exe&q&tri` (au moins une version ;
+    /// `count` ramené à 1..=50 ; `tri` : `endorsements`, `downloads` ou `maj`).
+    pub async fn mods_tous(&self, domaine: &str, offset: u64, count: u64, version: &VersionJeu, q: Option<&str>, tri: Option<&str>) -> Resultat<ListeTous> {
+        verifier_domaine(domaine)?;
+        let mut p = vec!["liste=tous".to_string(), format!("offset={offset}"), format!("count={}", count.clamp(1, COUNT_MAX))];
+        let v = version.parametres();
+        if v.is_empty() {
+            return Err(Erreur::Refus("La version du jeu est inconnue : Frogtend ne peut pas demander les mods compatibles.".into()));
+        }
+        p.extend(v);
+        if let Some(q) = q.map(str::trim).filter(|q| !q.is_empty()) {
+            p.push(format!("q={}", crate::source::encoder(q)));
+        }
+        if let Some(t) = tri {
+            if !["endorsements", "downloads", "maj"].contains(&t) {
+                return Err(Erreur::Refus("Ce tri des mods n'existe pas.".into()));
+            }
+            p.push(format!("tri={t}"));
+        }
+        // La même page relue trop tôt alors que des vérifications y étaient en cours : refusée sur place (rien ne part).
+        let page = format!("{domaine}?{}", p.join("&"));
+        {
+            let maintenant = (self.horloge)();
+            let mut g = self.garde();
+            g.relectures.retain(|_, (t, _)| maintenant.saturating_sub(*t) < 3600);
+            if let Some((t, true)) = g.relectures.get(&page) {
+                if maintenant.saturating_sub(*t) < RELECTURE_MIN_S {
+                    return Err(Erreur::Refus(RELECTURE_TROP_TOT.into()));
+                }
+            }
+        }
+        let mut l: ListeTous = lire(&self.appeler(reqwest::Method::GET, &format!("/{domaine}/mods?{}", p.join("&")), None).await?)?;
+        if l.jeu.as_deref().is_some_and(|j| j != domaine) {
+            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+        }
+        let maintenant = (self.horloge)();
+        self.garde().relectures.insert(page, (maintenant, l.verifications_en_cours > 0));
+        nettoyer_images(&mut l, domaine);
+        Ok(l)
+    }
+
+    /// `GET /nexus/{jeu}/mods?liste=recommandes|essentiels|recherche&q=|populaires&tri=` (`offset`, `count` ≤ 50). Les
+    /// entrées portent `liste` (`public` / `admin`) et `essentiel` ; images comme partout ([`image_et_empreinte`]).
+    pub async fn mods_liste(&self, domaine: &str, liste: &str, offset: u64, count: u64, q: Option<&str>, tri: Option<&str>) -> Resultat<ListeTous> {
+        verifier_domaine(domaine)?;
+        if !LISTES.contains(&liste) {
+            return Err(Erreur::Refus("Cette liste de mods n'existe pas.".into()));
+        }
+        let mut p = vec![format!("liste={liste}"), format!("offset={offset}"), format!("count={}", count.clamp(1, COUNT_MAX))];
+        match q.map(str::trim).filter(|q| !q.is_empty()) {
+            Some(q) => p.push(format!("q={}", crate::source::encoder(q))),
+            None if liste == "recherche" => return Err(Erreur::Refus("Que faut-il chercher ?".into())),
+            None => {}
+        }
+        if let Some(t) = tri {
+            if !["endorsements", "downloads", "tendances"].contains(&t) {
+                return Err(Erreur::Refus("Ce tri des mods n'existe pas.".into()));
+            }
+            p.push(format!("tri={t}"));
+        }
+        let mut l: ListeTous = lire(&self.appeler(reqwest::Method::GET, &format!("/{domaine}/mods?{}", p.join("&")), None).await?)?;
+        if l.jeu.as_deref().is_some_and(|j| j != domaine) {
+            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+        }
+        nettoyer_images(&mut l, domaine);
+        Ok(l)
+    }
+
+    /// 4.41.5 : la vignette d'un mod (`GET` de la route relative REÇUE, `?largeur=` 160, 320 ou 640), gardée PAR PROFIL
+    /// sous `<dossier du profil>/vignettes-mods/<jeu>/<mod_id>-<largeur>-<empreinte>.webp`, sans revalidation (empreinte
+    /// changée = image changée : l'ancienne de ce mod est alors effacée, dans ce dossier seulement). Écriture atomique ;
+    /// `Content-Type: image/webp` exigé. Hors ligne : la même empreinte à une autre largeur, sinon rien. `None` : pas
+    /// d'image (404 neutre : adulte pour ce profil, ou sans image).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn image_mod(&self, domaine: &str, mod_id: u64, image: &str, empreinte: &str, largeur: u32, dossier_profil: &Path) -> Resultat<Option<PathBuf>> {
+        verifier_domaine(domaine)?;
+        if !LARGEURS_VIGNETTE.contains(&largeur) || !empreinte_valable(empreinte) {
+            return Err(Erreur::Refus("Vignette demandée pas valable.".into()));
+        }
+        let route = image_relais(Some(image.to_string()), domaine, mod_id)
+            .and_then(|i| i.strip_prefix(crate::firehouse::PREFIXE).map(String::from))
+            .ok_or_else(|| Erreur::Refus("Cette image n'est pas servie par Firehouse : Frogtend ne la suit pas.".into()))?;
+        let route = format!("{route}{}largeur={largeur}", if route.contains('?') { '&' } else { '?' });
+        let dossier = dossier_profil.join("vignettes-mods").join(domaine);
+        let nom = |w: u32| format!("{mod_id}-{w}-{empreinte}.webp");
+        let fichier = dossier.join(nom(largeur));
+        if fichier.is_file() {
+            return Ok(Some(fichier));
+        }
+        let b = match self.client.brute(reqwest::Method::GET, &route, None, &[]).await {
+            Ok(b) => b,
+            // Hors ligne : la même image (même empreinte) à une autre largeur, sinon rien.
+            Err(Erreur::Reseau(_)) => return Ok(LARGEURS_VIGNETTE.iter().map(|w| dossier.join(nom(*w))).find(|f| f.is_file())),
+            Err(e) => return Err(e),
+        };
+        if b.statut == 404 {
+            return Ok(None);
+        }
+        if !(200..300).contains(&b.statut) {
+            return Err(crate::firehouse::erreur_du_statut(b.statut, &b.octets));
+        }
+        let webp = b.octets.len() >= 12 && b.octets.starts_with(b"RIFF") && &b.octets[8..12] == b"WEBP";
+        if b.type_contenu.as_deref() != Some("image/webp") || !webp || b.octets.len() > VIGNETTE_MAX {
+            return Err(Erreur::Serveur("Firehouse a envoyé une vignette illisible.".into()));
+        }
+        std::fs::create_dir_all(&dossier)?;
+        let tmp = dossier.join(format!("{}.tmp", nom(largeur)));
+        std::fs::write(&tmp, &b.octets)?;
+        std::fs::rename(&tmp, &fichier).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+        // Les vignettes de CE mod sous une autre empreinte (l'image a changé) : effacées, dans ce dossier seulement.
+        if let Ok(l) = std::fs::read_dir(&dossier) {
+            for e in l.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                let Some(reste) = n.strip_prefix(&format!("{mod_id}-")).and_then(|r| r.strip_suffix(".webp")) else { continue };
+                let Some((w, emp)) = reste.split_once('-') else { continue };
+                if w.parse::<u32>().is_ok_and(|w| LARGEURS_VIGNETTE.contains(&w)) && empreinte_valable(emp) && emp != empreinte && e.file_type().is_ok_and(|t| t.is_file()) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        Ok(Some(fichier))
+    }
+
+    /// `GET /nexus/{jeu}/mod/{id}/fiche` : `etat` `pret` (la fiche) ou `a_ecrire` (rien d'autre). `None` : inconnu (404).
+    pub async fn fiche(&self, domaine: &str, mod_id: u64) -> Resultat<Option<FicheNexus>> {
+        verifier_domaine(domaine)?;
+        let o = match self.appeler(reqwest::Method::GET, &format!("/{domaine}/mod/{mod_id}/fiche"), None).await {
+            Ok(o) => o,
+            Err(Erreur::Introuvable(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mut f: FicheNexus = lire(&o)?;
+        (f.image, f.image_empreinte) = image_et_empreinte(f.image.take(), f.image_empreinte.take(), domaine, mod_id);
+        if f.etat.is_none() {
+            return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+        }
+        if f.jeu.as_deref().is_some_and(|j| j != domaine) || f.mod_id.is_some_and(|m| m != mod_id) {
+            return Err(Erreur::Serveur("Firehouse a répondu pour un autre mod.".into()));
+        }
+        Ok(Some(f))
+    }
+
+    /// `GET /nexus/{jeu}/mod/{id}/fichier/{fid}/plan[?choix=…][&revision_plan=…][&version_affichee=…][&version_exe=…]`.
+    /// `choix` : TOUS les choix faits jusqu'ici (cumulés), chacun pris parmi `ids_recus` (les choix du FOMOD déjà reçu,
+    /// [`ids_du_fomod`]) puis encodé ; `None` : paramètre absent ; `Some(&[])` : `choix=` vide (« aucune option »).
+    /// `revision_plan` (relevé réel du 04/12) : JAMAIS avec de nouveaux choix (celle d'un `a_choisir` ne vaut jamais celle
+    /// d'un plan résolu → 409) ; seulement pour relire un plan déjà montré et accepté, avec exactement les mêmes choix. Le 400
+    /// `choix_invalide` et le 409 `plan_change` sont LUS (variantes à part) ; toute autre erreur est traduite comme
+    /// partout (garde 429/504 comprise). Le jeu, le mod et le fichier reçus doivent être ceux demandés.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn plan(&self, domaine: &str, mod_id: u64, file_id: u64, choix: Option<&[String]>, ids_recus: &[String], revision_plan: Option<&str>, version: &VersionJeu) -> Resultat<ReponsePlan> {
+        verifier_domaine(domaine)?;
+        let mut p = Vec::new();
+        if let Some(choix) = choix {
+            if choix.iter().any(|c| !id_choix_sur(c) || !ids_recus.contains(c)) {
+                return Err(Erreur::Refus("Un choix d'installation de ce mod n'est pas valable.".into()));
+            }
+            p.push(format!("choix={}", choix.iter().map(|c| crate::source::encoder(c)).collect::<Vec<_>>().join(",")));
+        }
+        if let Some(r) = revision_plan {
+            if !revision_valable(r) {
+                return Err(Erreur::Refus("La révision du plan de ce mod n'est pas valable.".into()));
+            }
+            p.push(format!("revision_plan={r}"));
+        }
+        p.extend(version.parametres());
+        let route = format!("/{domaine}/mod/{mod_id}/fichier/{file_id}/plan{}", if p.is_empty() { String::new() } else { format!("?{}", p.join("&")) });
+        let (statut, o, ra) = self.appeler_brut_sauf(reqwest::Method::GET, &route, None, &[400, 409]).await?;
+        let v: Value = serde_json::from_slice(&o).unwrap_or(Value::Null);
+        match (statut, v["code"].as_str()) {
+            (400, Some("choix_invalide")) => {
+                let d = v["detail"].as_str().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("choix impossible");
+                return Ok(ReponsePlan::ChoixInvalide(d.to_string()));
+            }
+            (409, Some("plan_change")) => {
+                let detail = v["detail"].as_str().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("le plan a changé").to_string();
+                // Le nouveau plan, de la forme d'un 200 (jeu, mod et fichier revérifiés) ; absent : illisible.
+                let nouveau = v.get("plan").filter(|p| p.is_object()).ok_or_else(|| Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()))?;
+                let nouveau = lire_plan(nouveau, domaine, mod_id, file_id)?;
+                if matches!(nouveau, ReponsePlan::PlanChange { .. }) {
+                    return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+                }
+                return Ok(ReponsePlan::PlanChange { detail, nouveau: Box::new(nouveau) });
+            }
+            (400 | 409, _) => {
+                let maintenant = (self.horloge)();
+                return Err(erreur_relais(statut, &o, ra, &mut self.garde(), maintenant));
+            }
+            _ => {}
+        }
+        lire_plan(&v, domaine, mod_id, file_id)
+    }
+}
+
+/// Les images d'une page de mods : gardées seulement avec leur empreinte, servies par Firehouse pour CE mod.
+fn nettoyer_images(l: &mut ListeTous, domaine: &str) {
+    for m in &mut l.mods {
+        (m.image, m.image_empreinte) = image_et_empreinte(m.image.take(), m.image_empreinte.take(), domaine, m.mod_id);
+        if let Some(f) = &mut m.fiche_fr {
+            (f.image, f.image_empreinte) = image_et_empreinte(f.image.take(), f.image_empreinte.take(), domaine, m.mod_id);
+        }
+    }
+}
+
+/// Une réponse 200 de la route du plan → sa variante (pur ; vérifie jeu, mod et fichier).
+pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resultat<ReponsePlan> {
+    let illisible = || Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into());
+    let autre = || Erreur::Serveur("Firehouse a répondu pour un autre mod.".into());
+    let etat = v["etat"].as_str().ok_or_else(illisible)?;
+    // Présents et différents : jamais. Absents : seulement pour un arrêt (forme non montrée).
+    let jeu_ok = v.get("jeu").is_none_or(|j| j.as_str() == Some(domaine));
+    let mod_ok = v.get("mod_id").is_none_or(|m| m.as_u64() == Some(mod_id));
+    let fichier_ok = v.get("file_id").is_none_or(|f| f.as_u64() == Some(file_id));
+    if !(jeu_ok && mod_ok && fichier_ok) {
+        return Err(autre());
+    }
+    match etat {
+        "pret" | "a_choisir" => {
+            let p: PlanNexus = serde_json::from_value(v.clone()).map_err(|_| illisible())?;
+            if p.jeu.as_deref() != Some(domaine) || p.mod_id != Some(mod_id) || p.file_id != Some(file_id) {
+                return Err(autre());
+            }
+            Ok(if etat == "pret" { ReponsePlan::Pret(p) } else { ReponsePlan::AChoisir(p) })
+        }
+        _ => Ok(ReponsePlan::Arret { etat: etat.to_string(), motif: v["motif"].as_str().map(String::from), texte: v["texte"].as_str().map(String::from) }),
     }
 }
 
@@ -1640,5 +2335,468 @@ mod tests {
         let c = Client::nouveau("http://127.0.0.1:9", "j").unwrap();
         let g = Mutex::new(Garde::default());
         assert!(matches!(relais(&c, &g).etat().await, Err(Erreur::Reseau(_))));
+    }
+}
+
+/// Contrat 1.62 : les réponses RÉELLES de Firehouse (04/12), recopiées telles quelles dans `fixtures/nexus162/`.
+#[cfg(test)]
+pub(crate) mod exemples_162 {
+    pub const SAVOIR_XCOM2: &str = include_str!("../fixtures/nexus162/savoir-xcom2.json");
+    pub const PLAN_XCOM2: &str = include_str!("../fixtures/nexus162/plan-xcom2-78-2256-pret.json");
+    pub const SAVOIR_SKYRIM: &str = include_str!("../fixtures/nexus162/savoir-skyrimse.json");
+    pub const PLAN_SKYRIM_A_CHOISIR: &str = include_str!("../fixtures/nexus162/plan-skyrimse-173-292849-a-choisir.json");
+    pub const PLAN_SKYRIM_PRET: &str = include_str!("../fixtures/nexus162/plan-skyrimse-173-292849-pret-choix.json");
+    pub const CHOIX_INVALIDE: &str = include_str!("../fixtures/nexus162/erreur-400-choix-invalide.json");
+    pub const PLAN_CET: &str = include_str!("../fixtures/nexus162/plan-cyberpunk-107-168615-pret.json");
+    pub const TOUS_LECTURE1: &str = include_str!("../fixtures/nexus162/mods-cyberpunk-tous-lecture1.json");
+    pub const TOUS_RELUE: &str = include_str!("../fixtures/nexus162/mods-cyberpunk-tous-relue-compatibilites.json");
+    pub const FICHE_PRETE: &str = include_str!("../fixtures/nexus162/fiche-cyberpunk-4198-pret.json");
+    pub const FICHE_A_ECRIRE: &str = include_str!("../fixtures/nexus162/fiche-cyberpunk-40313-a-ecrire.json");
+    pub const PLAN_CHANGE_409: &str = include_str!("../fixtures/nexus162/erreur-409-plan-change-xcom2.json");
+    pub const PLAN_PREREQUIS: &str = include_str!("../fixtures/nexus162/plan-cyberpunk-4198-184341-prerequis.json");
+    // Firehouse 4.41.5 (04/12) : vignettes, archive_sha256, exe du savoir.
+    pub const RECOMMANDES_4415: &str = include_str!("../fixtures/nexus162/mods-cyberpunk-recommandes-4415.json");
+    pub const FICHE_IMAGE_4415: &str = include_str!("../fixtures/nexus162/fiche-cyberpunk-4198-pret-image-4415.json");
+    pub const SAVOIR_CYBERPUNK_4415: &str = include_str!("../fixtures/nexus162/savoir-cyberpunk-4415.json");
+    pub const PLAN_SKYRIM_4415: &str = include_str!("../fixtures/nexus162/plan-skyrimse-173-292849-pret-archive-sha-4415.json");
+
+    pub fn v(s: &str) -> serde_json::Value {
+        serde_json::from_str(s).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests_162 {
+    use super::exemples_162::*;
+    use super::*;
+    use httpmock::prelude::*;
+
+    const T0: u64 = 1_795_618_800;
+    fn horloge() -> u64 {
+        T0
+    }
+
+    #[test]
+    fn les_savoirs_reels_se_lisent() {
+        let x: SavoirNexus = serde_json::from_str(SAVOIR_XCOM2).unwrap();
+        assert_eq!((x.jeu.as_deref(), x.etat.as_str(), x.revision.as_deref()), (Some("xcom2"), "a_confirmer", Some("2026-12-04.1")));
+        assert!(x.utilisable());
+        assert_eq!(x.racines.iter().map(|r| (r.nom.as_str(), r.base.as_str())).collect::<Vec<_>>(), [("mods_wotc", "jeu"), ("config_wotc", "documents_my_games")]);
+        assert_eq!(x.bases_connues, ["jeu", "documents_my_games", "appdata_local"]);
+        let a = x.activation.as_ref().unwrap();
+        // À PLAT : `format` est une chaîne, `section`/`cle`/`extensions` à côté.
+        assert_eq!((a["format"].as_str(), a["section"].as_str(), a["extensions"][0].as_str()), (Some("ini_liste"), Some("Engine.XComModOptions"), Some(".xcommod")));
+        assert_eq!(x.ne_jamais_ecraser.len(), 1);
+        assert!(x.sauvegardes.as_deref().unwrap().contains("sauvegardes") && x.exe.is_none());
+        let s: SavoirNexus = serde_json::from_str(SAVOIR_SKYRIM).unwrap();
+        assert_eq!(s.racines[1].base, "appdata_local");
+        assert_eq!(s.chargeurs, [Chargeur { nom: "SKSE64".into(), mod_id: None, note: s.chargeurs[0].note.clone() }]);
+        assert_eq!(s.activation.as_ref().unwrap()["prefixe_actif"].as_str(), Some("*"));
+        assert_eq!((s.reconnaissance.len(), s.ne_jamais_ecraser.len()), (12, 6));
+        // `{etat: "inconnu"}` seul : lisible, pas utilisable.
+        let i: SavoirNexus = serde_json::from_str(r#"{"ok": true, "etat": "inconnu"}"#).unwrap();
+        assert!(!i.utilisable() && i.racines.is_empty());
+        // Sans `etat` : illisible.
+        assert!(serde_json::from_str::<SavoirNexus>(r#"{"ok": true}"#).is_err());
+    }
+
+    #[test]
+    fn les_plans_reels_se_lisent_et_leurs_actions_s_analysent() {
+        let x = match lire_plan(&v(PLAN_XCOM2), "xcom2", 78, 2256).unwrap() {
+            ReponsePlan::Pret(p) => p,
+            autre => panic!("{autre:?}"),
+        };
+        assert_eq!((x.revision_plan.as_deref(), x.taille_decompressee, x.fichiers, x.fichiers_couverts), (Some("1f02b106"), Some(99640), Some(10), Some(10)));
+        assert_eq!((x.fomod.is_none(), x.compatibilite.is_none(), x.archive_sha256.is_none()), (true, true, true), "fomod null, compatibilite ABSENTE");
+        let a = analyser_actions(&x.actions).unwrap();
+        assert_eq!(a.len(), 2);
+        assert!(matches!(&a[0], ActionPlan::PoserMod(p) if p.regles[0].vers == "Extra_WeaponSlot_WotC/" && p.regles[0].vers_racine == "mods_wotc"));
+        assert_eq!(a[1], ActionPlan::Activer("Extra_WeaponSlot_WotC".into()));
+        // FOMOD sans choix : a_choisir, pas d'actions, `choisi` absent.
+        let c = match lire_plan(&v(PLAN_SKYRIM_A_CHOISIR), "skyrimspecialedition", 173, 292849).unwrap() {
+            ReponsePlan::AChoisir(p) => p,
+            autre => panic!("{autre:?}"),
+        };
+        let f = c.fomod.as_ref().unwrap();
+        assert_eq!((f.etapes.len(), f.etapes[2].selection.as_str(), f.etapes[0].choix[0].id.as_str(), f.etapes[0].choix[0].choisi), (4, "au_plus_une", "c81dad3db", None));
+        assert!(c.actions.is_empty() && f.complet == Some(true));
+        // Avec les choix : prêt, deux activations, `choisi` dit.
+        let p = match lire_plan(&v(PLAN_SKYRIM_PRET), "skyrimspecialedition", 173, 292849).unwrap() {
+            ReponsePlan::Pret(p) => p,
+            autre => panic!("{autre:?}"),
+        };
+        assert_eq!(p.fomod.as_ref().unwrap().etapes[3].choix[0].choisi, Some(true));
+        let a = analyser_actions(&p.actions).unwrap();
+        assert_eq!(a[1..], [ActionPlan::Activer("Immersive Citizens - AI Overhaul.esp".into()), ActionPlan::Activer("Immersive Citizens - ELE patch.esp".into())]);
+        assert!(matches!(&a[0], ActionPlan::PoserMod(pm) if pm.regles.len() == 3 && pm.ignorer.len() == 5));
+        // CET : compatibilité PRÉSENTE.
+        let cet = lire_plan(&v(PLAN_CET), "cyberpunk2077", 107, 168615).unwrap().pret().unwrap();
+        assert_eq!(cet.compatibilite, Some(Some(Compatibilite { compatible: Some(true), certitude: Some("haute".into()), raison: Some("le fichier cite la version 2.5 du jeu".into()), en_cours: false })));
+        assert_eq!(cet.version_jeu_reconnue.as_deref(), Some("2.5"));
+        // `compatibilite: null` ≠ absente.
+        let mut nul = v(PLAN_CET);
+        nul["compatibilite"] = Value::Null;
+        assert_eq!(lire_plan(&nul, "cyberpunk2077", 107, 168615).unwrap().pret().unwrap().compatibilite, Some(None));
+        // Prérequis réel (ArchiveXL → RED4ext), `file_id` nul.
+        let pr = lire_plan(&v(PLAN_PREREQUIS), "cyberpunk2077", 4198, 184341).unwrap().pret().unwrap();
+        let a = analyser_actions(&pr.actions).unwrap();
+        assert_eq!(a[0], ActionPlan::InstallerPrerequis { cle: "nexus:2380".into(), mod_id: 2380, file_id: None });
+        assert_eq!(pr.compatibilite.unwrap().unwrap().certitude.as_deref(), Some("basse"));
+        // Un plan pour un autre mod, un autre fichier ou un autre jeu : refusé.
+        assert!(lire_plan(&v(PLAN_XCOM2), "xcom2", 78, 9999).is_err());
+        assert!(lire_plan(&v(PLAN_XCOM2), "xcom2", 79, 2256).is_err());
+        assert!(lire_plan(&v(PLAN_XCOM2), "cyberpunk2077", 78, 2256).is_err());
+        let mut sans = v(PLAN_XCOM2);
+        sans.as_object_mut().unwrap().remove("mod_id");
+        assert!(lire_plan(&sans, "xcom2", 78, 2256).is_err(), "un plan prêt sans son mod_id : refusé");
+    }
+
+    #[test]
+    fn seules_les_actions_montrees_sont_acceptees() {
+        use serde_json::json;
+        let poser = json!({"action": "poser_mod", "regles": [{"depuis": "bin/", "vers_racine": "jeu", "vers": "bin/"}], "ignorer": []});
+        assert!(analyser_actions(std::slice::from_ref(&poser)).is_ok());
+        for faux in [
+            json!({"action": "argument_lancement", "valeur": "-skipintro"}),
+            json!({"action": "supprimer", "chemin": "x"}),
+            json!({"action": "installer_prerequis", "cle": "nexus:1", "mod_id": 1}),
+            json!({"action": "installer_prerequis", "cle": "nexus:1", "mod_id": 1, "file_id": "x"}),
+            json!({"action": "activer", "valeur": ""}),
+            json!({"action": "activer"}),
+            json!({"action": "poser_mod"}),
+            json!({"pas_d_action": 1}),
+        ] {
+            assert!(matches!(analyser_actions(&[poser.clone(), faux.clone()]), Err(Erreur::Refus(_))), "{faux}");
+        }
+        let e = analyser_actions(&[json!({"action": "argument_lancement", "valeur": "-x"})]).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("pas encore gérée par Frogtend") && m.contains("argument_lancement")), "{e:?}");
+        assert!(id_choix_sur("c81dad3db") && id_choix_sur("C_1-x") && !id_choix_sur("") && !id_choix_sur("c1&x=1") && !id_choix_sur("c 1") && !id_choix_sur(&"c".repeat(65)));
+        // `a_la_main` : le texte d'abord, le motif à côté ; `refuse` : le motif d'abord.
+        assert_eq!(texte_arret("a_la_main", Some("M"), Some("T")), "Ce mod s'installe à la main : Frogtend ne le pose pas. T M");
+        assert_eq!(texte_arret("refuse", Some("M"), Some("T")), "Firehouse refuse de poser ce mod. M T");
+        assert_eq!(texte_arret("refuse", None, Some(" ")), "Firehouse refuse de poser ce mod.");
+        // Un arrêt garde motif et texte seulement s'ils sont des chaînes.
+        let a = lire_plan(&json!({"ok": true, "etat": "a_la_main", "texte": "Lance l'installeur.", "motif": {"x": 1}}), "xcom2", 78, 2256).unwrap();
+        assert_eq!(a, ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()) });
+        assert!(matches!(a.pret(), Err(Erreur::Refus(m)) if m.contains("à la main") && m.contains("installeur")));
+        for etat in ["a_obtenir", "refuse", "inconnu", "nouveau_jamais_vu"] {
+            assert!(matches!(lire_plan(&json!({"ok": true, "etat": etat}), "xcom2", 78, 2256).unwrap(), ReponsePlan::Arret { .. }), "{etat}");
+        }
+    }
+
+    #[test]
+    fn la_liste_tous_et_les_fiches_reelles_se_lisent() {
+        // L'image : seulement servie par Firehouse pour CE jeu et CE mod ; le CDN de Nexus (exemple réel), jamais.
+        assert_eq!(image_relais(Some("https://staticdelivery.nexusmods.com/mods/3333/images/thumbnails/107/x.png".into()), "cyberpunk2077", 107), None);
+        assert_eq!(image_relais(Some("/api/jeux/v1/nexus/cyberpunk2077/mod/107/image".into()), "cyberpunk2077", 107).as_deref(), Some("/api/jeux/v1/nexus/cyberpunk2077/mod/107/image"));
+        assert!(image_relais(Some("/api/jeux/v1/nexus/cyberpunk2077/mod/107/image?v=ab12".into()), "cyberpunk2077", 107).is_some());
+        for faux in ["/api/jeux/v1/nexus/cyberpunk2077/mod/1070/image", "/api/jeux/v1/nexus/xcom2/mod/107/image", "/api/jeux/v1/nexus/cyberpunk2077/mod/107/image/../../x", "/api/jeux/v1/nexus/cyberpunk2077/mod/107/imagex"] {
+            assert_eq!(image_relais(Some(faux.into()), "cyberpunk2077", 107), None, "{faux}");
+        }
+        let l: ListeTous = serde_json::from_str(TOUS_LECTURE1).unwrap();
+        assert_eq!((l.total, l.count, l.verifications_en_cours, l.version_jeu_reconnue.as_deref()), (24713, 3, 3, Some("2.5")));
+        assert!(l.mods.iter().all(|m| m.compatibilite.as_ref().is_some_and(|c| c.en_cours && c.compatible.is_none())), "en_cours ne veut jamais dire compatible");
+        assert_eq!(l.mods[0].fiche_fr.as_ref().unwrap().type_.as_deref(), Some("technique"));
+        assert!(l.mods[1].fiche_fr.is_none());
+        // Relue : plus de clé `en_cours` (défaut faux).
+        let r: HashMap<String, Compatibilite> = serde_json::from_str(TOUS_RELUE).unwrap();
+        assert!(r.values().all(|c| !c.en_cours && c.compatible == Some(true)));
+        let f: FicheNexus = serde_json::from_str(FICHE_PRETE).unwrap();
+        assert_eq!((f.etat.as_deref(), f.interet, f.relecture.as_deref()), (Some("pret"), Some(4), Some("a_confirmer")));
+        assert_eq!(f.prerequis.unwrap().nexus, [PrerequisNexus { mod_id: 2380, nom: "RED4ext".into(), essentiel: true }]);
+        let e: FicheNexus = serde_json::from_str(FICHE_A_ECRIRE).unwrap();
+        assert_eq!((e.etat.as_deref(), e.description.is_none()), (Some("a_ecrire"), true));
+    }
+
+    #[tokio::test]
+    async fn les_routes_1_62_partent_avec_les_bons_parametres() {
+        let s = MockServer::start();
+        let savoir = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir");
+            t.status(200).body(SAVOIR_XCOM2);
+        });
+        let tous = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "tous").query_param("version_affichee", "2.50").query_param("count", "50").query_param("offset", "0").query_param("q", "cyber engine").query_param("tri", "maj");
+            t.status(200).body(TOUS_LECTURE1);
+        });
+        let fiche = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/fiche");
+            t.status(200).body(FICHE_PRETE);
+        });
+        let a_ecrire = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/40313/fiche");
+            t.status(200).body(FICHE_A_ECRIRE);
+        });
+        let inconnu = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/666/fiche");
+            t.status(404).json_body(serde_json::json!({"ok": false, "code": "introuvable"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        assert_eq!(r.savoir("xcom2").await.unwrap().revision.as_deref(), Some("2026-12-04.1"));
+        // Le savoir d'un autre jeu : refusé.
+        assert!(r.savoir("xcom").await.is_err());
+        let v = VersionJeu { affichee: Some("2.50".into()), exe: None };
+        let l = r.mods_tous("cyberpunk2077", 0, 999, &v, Some("cyber engine"), Some("maj")).await.unwrap();
+        assert_eq!(l.mods.len(), 3);
+        assert!(l.mods.iter().all(|m| m.image.is_none()), "les images du CDN de Nexus ne sont jamais gardées");
+        // Sans version, ou un tri inconnu : rien ne part.
+        assert!(r.mods_tous("cyberpunk2077", 0, 3, &VersionJeu::default(), None, None).await.is_err());
+        assert!(r.mods_tous("cyberpunk2077", 0, 3, &v, None, Some("hasard")).await.is_err());
+        assert!(r.fiche("cyberpunk2077", 4198).await.unwrap().unwrap().ce_que_ca_change.is_some());
+        assert_eq!(r.fiche("cyberpunk2077", 40313).await.unwrap().unwrap().etat.as_deref(), Some("a_ecrire"));
+        assert_eq!(r.fiche("cyberpunk2077", 666).await.unwrap(), None);
+        // La fiche d'un autre mod (4198 demandée sous 4199) : refusée.
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4199/fiche");
+            t.status(200).body(FICHE_PRETE);
+        });
+        assert!(r.fiche("cyberpunk2077", 4199).await.is_err());
+        savoir.assert_hits(1);
+        tous.assert_hits(1);
+        fiche.assert_hits(1);
+        a_ecrire.assert_hits(1);
+        inconnu.assert_hits(1);
+    }
+
+    #[test]
+    fn les_exemples_reels_de_la_4_41_5_se_lisent() {
+        let s: SavoirNexus = serde_json::from_str(SAVOIR_CYBERPUNK_4415).unwrap();
+        assert_eq!((s.revision.as_deref(), s.a_confirmer.as_deref()), (Some("2026-12-04.4"), Some("")));
+        assert_eq!(s.exe, Some(serde_json::json!({"racine": "jeu", "chemin": "bin/x64/Cyberpunk2077.exe"})));
+        assert_eq!(s.activation.as_ref().unwrap()["format"].as_str(), Some("aucun"));
+        assert_eq!((s.racines.len(), s.chargeurs.len()), (6, 5));
+        let p = lire_plan(&v(PLAN_SKYRIM_4415), "skyrimspecialedition", 173, 292849).unwrap().pret().unwrap();
+        assert_eq!((p.revision_savoir.as_deref(), p.revision_plan.as_deref()), (Some("2026-12-04.2"), Some("6db013ae")));
+        assert_eq!(p.archive_sha256.as_deref(), Some("e9ad95ec93111da7ede575dc44908ea07b3c80afc9d5fb15068461273337818a"));
+        let f: FicheNexus = serde_json::from_str(FICHE_IMAGE_4415).unwrap();
+        assert_eq!((f.image.as_deref(), f.image_empreinte.as_deref()), (Some("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/image"), Some("a0449998e82dea0698c92b8c")));
+        let l: ListeTous = serde_json::from_str(RECOMMANDES_4415).unwrap();
+        let m = &l.mods[0];
+        assert_eq!((m.liste.as_deref(), m.essentiel, m.image_empreinte.as_deref()), (Some("public"), Some(true), Some("addfb73fd4a47fbbfdc036c0")));
+        // Image et empreinte : ensemble, ou ni l'une ni l'autre.
+        let i = |x: &str| Some(x.to_string());
+        assert_eq!(image_et_empreinte(i("/api/jeux/v1/nexus/cyberpunk2077/mod/107/image"), i("addfb73fd4a47fbbfdc036c0"), "cyberpunk2077", 107).1.as_deref(), Some("addfb73fd4a47fbbfdc036c0"));
+        assert_eq!(image_et_empreinte(i("/api/jeux/v1/nexus/cyberpunk2077/mod/107/image"), i("ADDFB73FD4A47FBBFDC036C0"), "cyberpunk2077", 107), (None, None));
+        assert_eq!(image_et_empreinte(i("/api/jeux/v1/nexus/cyberpunk2077/mod/107/image"), None, "cyberpunk2077", 107), (None, None));
+        assert_eq!(image_et_empreinte(i("https://staticdelivery.nexusmods.com/x.png"), i("addfb73fd4a47fbbfdc036c0"), "cyberpunk2077", 107), (None, None));
+    }
+
+    #[tokio::test]
+    async fn les_listes_recommandees_gardent_liste_essentiel_et_images() {
+        let s = MockServer::start();
+        let m = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "recommandes").query_param("count", "2");
+            t.status(200).body(RECOMMANDES_4415);
+        });
+        let f = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/fiche");
+            t.status(200).body(FICHE_IMAGE_4415);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let l = r.mods_liste("cyberpunk2077", "recommandes", 0, 2, None, None).await.unwrap();
+        assert_eq!((l.mods[0].image.as_deref(), l.mods[0].essentiel), (Some("/api/jeux/v1/nexus/cyberpunk2077/mod/107/image"), Some(true)));
+        let fi = r.fiche("cyberpunk2077", 4198).await.unwrap().unwrap();
+        assert_eq!(fi.image_empreinte.as_deref(), Some("a0449998e82dea0698c92b8c"));
+        // Une liste inconnue, une recherche sans texte, un tri inconnu : rien ne part.
+        assert!(r.mods_liste("cyberpunk2077", "tout", 0, 2, None, None).await.is_err());
+        assert!(r.mods_liste("cyberpunk2077", "recherche", 0, 2, Some(" "), None).await.is_err());
+        assert!(r.mods_liste("cyberpunk2077", "populaires", 0, 2, None, Some("maj")).await.is_err());
+        m.assert_hits(1);
+        f.assert_hits(1);
+    }
+
+    /// Une fausse vignette WebP (en-tête RIFF/WEBP, contenu inventé).
+    fn webp(n: u8) -> Vec<u8> {
+        let mut o = b"RIFF\x10\x00\x00\x00WEBPVP8 ".to_vec();
+        o.extend([n; 8]);
+        o
+    }
+
+    #[tokio::test]
+    async fn la_vignette_d_un_mod_est_gardee_par_profil_sous_son_empreinte() {
+        let s = MockServer::start();
+        const E1: &str = "a0449998e82dea0698c92b8c";
+        const E2: &str = "b0449998e82dea0698c92b8c";
+        let w320 = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/image").query_param("largeur", "320");
+            t.status(200).header("Content-Type", "image/webp").header("ETag", "\"a0449998e82dea0698c92b8c-320\"").body(webp(1));
+        });
+        let w640 = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/image").query_param("largeur", "640");
+            t.status(200).header("Content-Type", "image/png").body(webp(2));
+        });
+        let w160 = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/image").query_param("largeur", "160");
+            t.status(404).json_body(serde_json::json!({"ok": false, "code": "introuvable"}));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let profil = d.path().join("profil-test");
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let route = "/api/jeux/v1/nexus/cyberpunk2077/mod/4198/image";
+        let f = r.image_mod("cyberpunk2077", 4198, route, E1, 320, &profil).await.unwrap().unwrap();
+        assert_eq!(f, profil.join("vignettes-mods").join("cyberpunk2077").join(format!("4198-320-{E1}.webp")));
+        assert_eq!(std::fs::read(&f).unwrap(), webp(1));
+        // Gardée sous son empreinte : pas redemandée.
+        r.image_mod("cyberpunk2077", 4198, route, E1, 320, &profil).await.unwrap().unwrap();
+        w320.assert_hits(1);
+        // Pas du WebP annoncé : refusée, rien n'est écrit.
+        assert!(r.image_mod("cyberpunk2077", 4198, route, E1, 640, &profil).await.is_err());
+        assert!(!profil.join("vignettes-mods/cyberpunk2077").join(format!("4198-640-{E1}.webp")).exists());
+        // 404 neutre : pas d'image.
+        assert_eq!(r.image_mod("cyberpunk2077", 4198, route, E1, 160, &profil).await.unwrap(), None);
+        // Une adresse du CDN, un autre mod, une largeur ou une empreinte douteuses : rien ne part.
+        for (img, emp, w) in [("https://staticdelivery.nexusmods.com/x.png", E1, 320), ("/api/jeux/v1/nexus/cyberpunk2077/mod/4199/image", E1, 320), (route, E1, 300), (route, "zz", 320)] {
+            assert!(r.image_mod("cyberpunk2077", 4198, img, emp, w, &profil).await.is_err(), "{img} {emp} {w}");
+        }
+        w640.assert_hits(1);
+        w160.assert_hits(1);
+        // Un autre fichier du dossier (pas une vignette de ce mod) n'est jamais touché ; l'empreinte change : l'ancienne
+        // vignette de CE mod est effacée.
+        let dossier = profil.join("vignettes-mods/cyberpunk2077");
+        std::fs::write(dossier.join(format!("4199-320-{E1}.webp")), b"autre mod").unwrap();
+        std::fs::write(dossier.join("note.txt"), b"x").unwrap();
+        // Un second faux serveur sert la nouvelle image (nouvelle empreinte).
+        let s2 = MockServer::start();
+        s2.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/image").query_param("largeur", "320");
+            t.status(200).header("Content-Type", "image/webp; charset=binary").body(webp(4));
+        });
+        let c2 = Client::nouveau(&s2.base_url(), "j").unwrap();
+        let r2 = Relais::avec(&c2, &g, horloge);
+        let f2 = r2.image_mod("cyberpunk2077", 4198, route, E2, 320, &profil).await.unwrap().unwrap();
+        assert_eq!(std::fs::read(&f2).unwrap(), webp(4));
+        assert!(!f.exists(), "l'ancienne empreinte est effacée");
+        assert!(dossier.join(format!("4199-320-{E1}.webp")).exists() && dossier.join("note.txt").exists());
+        // Hors ligne : la même empreinte à une autre largeur, sinon rien.
+        let hors = Client::nouveau("http://127.0.0.1:9", "j").unwrap();
+        let r3 = Relais::avec(&hors, &g, horloge);
+        assert_eq!(r3.image_mod("cyberpunk2077", 4198, route, E2, 640, &profil).await.unwrap(), Some(f2.clone()));
+        assert_eq!(r3.image_mod("cyberpunk2077", 4198, route, E1, 640, &profil).await.unwrap(), None);
+    }
+
+    static HEURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(T0);
+    fn horloge_mobile() -> u64 {
+        HEURE.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// `liste=tous` : la même page, des vérifications en cours, relue avant 30 s : refusée sur place (rien ne part) ;
+    /// après 30 s, ou une autre page, ou une page sans vérifications en cours : relue.
+    #[tokio::test]
+    async fn la_meme_page_n_est_pas_relue_avant_trente_secondes() {
+        let s = MockServer::start();
+        let p0 = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("offset", "0");
+            t.status(200).body(TOUS_LECTURE1);
+        });
+        let mut relue = v(TOUS_LECTURE1);
+        relue["verifications_en_cours"] = 0.into();
+        let p3 = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("offset", "3");
+            t.status(200).json_body(relue.clone());
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge_mobile);
+        let ver = VersionJeu { affichee: Some("2.50".into()), exe: None };
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await.unwrap();
+        HEURE.store(T0 + 29, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await, Err(Erreur::Refus(m)) if m == RELECTURE_TROP_TOT));
+        p0.assert_hits(1);
+        // Une autre page part ; sans vérifications en cours, elle se relit tout de suite.
+        r.mods_tous("cyberpunk2077", 3, 3, &ver, None, None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 3, 3, &ver, None, None).await.unwrap();
+        p3.assert_hits(2);
+        HEURE.store(T0 + 30, std::sync::atomic::Ordering::SeqCst);
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await.unwrap();
+        p0.assert_hits(2);
+    }
+
+    #[tokio::test]
+    async fn le_plan_lit_les_choix_le_400_et_le_409() {
+        let s = MockServer::start();
+        let sans_choix = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/mod/173/fichier/292849/plan").matches(|r| r.query_params.as_ref().is_none_or(|q| q.is_empty()));
+            t.status(200).body(PLAN_SKYRIM_A_CHOISIR);
+        });
+        let aucune = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/mod/173/fichier/292849/plan").query_param("choix", "");
+            t.status(200).body(PLAN_SKYRIM_A_CHOISIR);
+        });
+        let avec_choix = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/mod/173/fichier/292849/plan").query_param("choix", "c81dad3db,c8087aa56").query_param("revision_plan", "251c53bd");
+            t.status(200).body(PLAN_SKYRIM_PRET);
+        });
+        let invalide = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/mod/173/fichier/292849/plan").query_param("choix", "c974f6391,ce7394fc6");
+            t.status(400).body(CHOIX_INVALIDE);
+        });
+        let change = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/mod/78/fichier/2256/plan").query_param("revision_plan", "00000000");
+            t.status(409).body(PLAN_CHANGE_409);
+        });
+        let cet = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/107/fichier/168615/plan").query_param("version_affichee", "2.50").query_param("version_exe", "3.0.88.46235");
+            t.status(200).body(PLAN_CET);
+        });
+        let autre_400 = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/mod/1/fichier/1/plan");
+            t.status(400).json_body(serde_json::json!({"ok": false, "code": "jeu_invalide", "detail": "x"}));
+        });
+        let quota = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/mod/2/fichier/2/plan");
+            t.status(429).header("Retry-After", "600").json_body(serde_json::json!({"ok": false, "code": "nexus_quota"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let v0 = VersionJeu::default();
+        let recus = match r.plan("skyrimspecialedition", 173, 292849, None, &[], None, &v0).await.unwrap() {
+            ReponsePlan::AChoisir(p) => ids_du_fomod(p.fomod.as_ref().unwrap()),
+            autre => panic!("{autre:?}"),
+        };
+        assert_eq!(recus, ["c81dad3db", "c7e75abe4", "c974f6391", "ce7394fc6", "c8087aa56"]);
+        let choix = vec!["c81dad3db".to_string(), "c8087aa56".to_string()];
+        assert!(matches!(r.plan("skyrimspecialedition", 173, 292849, Some(&choix), &recus, Some("251c53bd"), &v0).await.unwrap(), ReponsePlan::Pret(p) if p.revision_plan.as_deref() == Some("46c4574d")));
+        let mauvais = vec!["c974f6391".to_string(), "ce7394fc6".to_string()];
+        assert_eq!(r.plan("skyrimspecialedition", 173, 292849, Some(&mauvais), &recus, None, &v0).await.unwrap(), ReponsePlan::ChoixInvalide("une seule option pour « Enhanced Lights and FX »".into()));
+        // « Aucune option » : `choix=` vide est envoyé.
+        assert!(matches!(r.plan("skyrimspecialedition", 173, 292849, Some(&[]), &recus, None, &v0).await.unwrap(), ReponsePlan::AChoisir(_)));
+        // Un id jamais reçu (même de bonne forme) : rien ne part.
+        assert!(r.plan("skyrimspecialedition", 173, 292849, Some(&["c00000000".to_string()]), &recus, None, &v0).await.is_err());
+        // 409 plan_change : le detail et le NOUVEAU plan, typé ; jamais posé tel quel (`pret()` le refuse).
+        let rep = r.plan("xcom2", 78, 2256, None, &[], Some("00000000"), &v0).await.unwrap();
+        match &rep {
+            ReponsePlan::PlanChange { detail, nouveau } => {
+                assert!(detail.starts_with("le plan a changé"));
+                assert!(matches!(nouveau.as_ref(), ReponsePlan::Pret(p) if p.revision_plan.as_deref() == Some("1f02b106") && p.actions.len() == 2));
+            }
+            autre => panic!("{autre:?}"),
+        }
+        assert!(matches!(rep.pret(), Err(Erreur::Conflit(m)) if m == PLAN_CHANGE));
+        let v = VersionJeu { affichee: Some("2.50".into()), exe: Some("3.0.88.46235".into()) };
+        assert!(matches!(r.plan("cyberpunk2077", 107, 168615, None, &[], None, &v).await.unwrap(), ReponsePlan::Pret(_)));
+        // Un 400 d'un autre code : l'erreur habituelle.
+        assert!(matches!(r.plan("xcom2", 1, 1, None, &[], None, &v0).await, Err(Erreur::Refus(_))));
+        // Un id de choix aux caractères douteux (même « reçu »), une révision douteuse : rien ne part.
+        let piege = vec!["c1&x=1".to_string()];
+        assert!(r.plan("xcom2", 78, 2256, Some(&piege), &piege, None, &v0).await.is_err());
+        assert!(r.plan("xcom2", 78, 2256, None, &[], Some("../x"), &v0).await.is_err());
+        // 429 : la garde est armée, la question suivante ne part pas.
+        assert!(r.plan("xcom2", 2, 2, None, &[], None, &v0).await.is_err());
+        assert!(r.plan("skyrimspecialedition", 173, 292849, None, &[], None, &v0).await.is_err());
+        sans_choix.assert_hits(1);
+        aucune.assert_hits(1);
+        avec_choix.assert_hits(1);
+        invalide.assert_hits(1);
+        change.assert_hits(1);
+        cet.assert_hits(1);
+        autre_400.assert_hits(1);
+        quota.assert_hits(1);
     }
 }

@@ -8,7 +8,8 @@
 //! reste du fichier n'est jamais réécrit : encodage, BOM et fins de ligne conservés) ; la ligne ajoutée est notée dans
 //! le manifeste du mod, pour ne retirer QU'elle. Au retrait : un fichier que personne n'a touché depuis est remis
 //! depuis sa copie (octet par octet) ; sinon, seule la ligne de Frogtend est retirée ; introuvable, rien n'est touché.
-//! Rien n'est encore branché (1.62 pas servi) : la forme JSON exacte de `format` sera revue sur l'exemple réel.
+//! M2c (04/12) : forme confirmée par les exemples réels (`activation` À PLAT, plusieurs valeurs par mod) ; pas encore
+//! branché à l'interface.
 
 use crate::erreurs::{Erreur, Resultat};
 use serde::{Deserialize, Serialize};
@@ -116,9 +117,12 @@ pub struct ActivationPosee {
     #[serde(default)]
     pub section: Option<String>,
     pub encodage: Encodage,
-    /// La ligne ajoutée, telle qu'écrite (sans fin de ligne).
-    pub ligne: String,
-    /// Faux : la ligne y était déjà (rien n'a été écrit, rien ne sera retiré).
+    /// M2c (contrat 1.62 : une action `activer` par valeur) : les lignes AJOUTÉES par Frogtend, telles qu'écrites (sans
+    /// fin de ligne), dans l'ordre ; une valeur déjà présente n'y est pas (elle ne sera jamais retirée). Un manifeste
+    /// écrit avant (une seule `ligne`, en chaîne) se relit aussi.
+    #[serde(alias = "ligne", deserialize_with = "une_ou_plusieurs")]
+    pub lignes: Vec<String>,
+    /// Faux : toutes les lignes y étaient déjà (rien n'a été écrit, rien ne sera retiré).
     pub ajoutee: bool,
     /// La section `[…]` a été ajoutée avec la ligne.
     #[serde(default)]
@@ -128,6 +132,21 @@ pub struct ActivationPosee {
     pub cree: bool,
     pub sha256_avant: Option<String>,
     pub sha256_apres: String,
+}
+
+/// `lignes` : une liste, ou une seule chaîne (l'ancienne forme `ligne` ; vide : aucune).
+fn une_ou_plusieurs<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Forme {
+        Une(String),
+        Plusieurs(Vec<String>),
+    }
+    Ok(match Forme::deserialize(d)? {
+        Forme::Une(s) if s.is_empty() => Vec::new(),
+        Forme::Une(s) => vec![s],
+        Forme::Plusieurs(l) => l,
+    })
 }
 
 /// Le résultat (pur) d'un ajout.
@@ -254,12 +273,27 @@ pub fn ajouter(avant: Option<&[u8]>, format: &Format, valeur: &str) -> Resultat<
             if !lisible(o, *encodage) {
                 return Err(refus_encodage());
             }
+            // M2c : l'encodage UTF-8 d'un plugins.txt n'est pas confirmé (savoir `a_confirmer`) : une valeur non ASCII
+            // n'y est jamais écrite.
+            if *encodage == Encodage::Utf8 && !valeur.is_ascii() {
+                return Err(Erreur::Refus("Le nom de ce mod n'est pas en caractères simples, et l'encodage de la liste des mods du jeu n'est pas confirmé : le mod n'est pas posé.".into()));
+            }
             let ligne = format!("{prefixe_actif}{valeur}");
             let octets_ligne = encoder(&ligne, *encodage).ok_or_else(refus_valeur)?;
             let debut = sans_bom(o).1;
             let l = lignes(o, debut);
             if l.iter().any(|(d, f, _)| egal(&o[*d..*f], &octets_ligne)) {
                 return Ok(Ajout { octets: o.to_vec(), ligne, ajoutee: false, section_ajoutee: false });
+            }
+            // M2c : la valeur déjà là SANS le préfixe actif = désactivée par la personne (ou un autre outil). Sa ligne
+            // n'est jamais réécrite : refusé, et dit.
+            if !prefixe_actif.is_empty() {
+                let nue = encoder(valeur, *encodage).ok_or_else(refus_valeur)?;
+                if l.iter().any(|(d, f, _)| egal(&o[*d..*f], &nue)) {
+                    return Err(Erreur::Refus(format!(
+                        "« {valeur} » est déjà dans la liste des mods du jeu, mais désactivé (par toi ou un autre outil) : Frogtend ne réécrit pas ta ligne. Réactive-le toi-même si tu le veux ; le mod n'est pas posé."
+                    )));
+                }
             }
             let mut morceau = octets_ligne;
             morceau.extend_from_slice(eol);
@@ -291,6 +325,22 @@ pub fn ajouter(avant: Option<&[u8]>, format: &Format, valeur: &str) -> Resultat<
                     if deja {
                         return Ok(Ajout { octets: o.to_vec(), ligne, ajoutee: false, section_ajoutee: false });
                     }
+                    // M2c : `;cle=valeur` (ou `#`) dans la section = désactivé par la personne : jamais réécrit, refusé.
+                    let commentee = l[entete + 1..fin].iter().any(|(d, f, _)| {
+                        let t = o[*d..*f].trim_ascii();
+                        let Some(reste) = t.strip_prefix(b";").or_else(|| t.strip_prefix(b"#")) else { return false };
+                        let reste = reste.trim_ascii_start();
+                        let reste = reste.strip_prefix(b";").unwrap_or(reste);
+                        match reste.iter().position(|b| *b == b'=') {
+                            Some(k) => egal(&reste[..k], cle.as_bytes()) && egal(&reste[k + 1..], valeur.as_bytes()),
+                            None => false,
+                        }
+                    });
+                    if commentee {
+                        return Err(Erreur::Refus(format!(
+                            "« {valeur} » est déjà dans la liste des mods du jeu, mais désactivé (ligne mise en commentaire) : Frogtend ne réécrit pas ta ligne. Le mod n'est pas posé."
+                        )));
+                    }
                     // Après la dernière ligne non vide de la section (ses lignes vides de fin restent après).
                     let derniere = (entete..fin).rev().find(|i| !o[l[*i].0..l[*i].1].trim_ascii().is_empty()).unwrap_or(entete);
                     let pos = l[derniere].2;
@@ -307,12 +357,26 @@ pub fn ajouter(avant: Option<&[u8]>, format: &Format, valeur: &str) -> Resultat<
     }
 }
 
-/// Retire la ligne de Frogtend d'un fichier CHANGÉ depuis (pur) ; `None` : ligne introuvable (rien n'est touché).
-pub fn retirer(o: &[u8], a: &ActivationPosee) -> Option<Vec<u8>> {
+/// Retire les lignes de Frogtend d'un fichier CHANGÉ depuis (pur), une à une, en mémoire : celles ENCORE présentes
+/// partent ; rend le contenu et les lignes introuvables (retirées par la personne ou le jeu : rien d'autre n'est touché).
+pub fn retirer(o: &[u8], a: &ActivationPosee) -> (Vec<u8>, Vec<String>) {
+    let mut r = o.to_vec();
+    let mut absentes = Vec::new();
     if !a.ajoutee {
-        return Some(o.to_vec());
+        return (r, absentes);
     }
-    let octets_ligne = encoder(&a.ligne, a.encodage)?;
+    for ligne in &a.lignes {
+        match retirer_ligne(&r, a, ligne) {
+            Some(x) => r = x,
+            None => absentes.push(ligne.clone()),
+        }
+    }
+    (r, absentes)
+}
+
+/// Retire UNE ligne de Frogtend (et la section qu'il avait ajoutée, redevenue vide).
+fn retirer_ligne(o: &[u8], a: &ActivationPosee, ligne: &str) -> Option<Vec<u8>> {
+    let octets_ligne = encoder(ligne, a.encodage)?;
     let l = lignes(o, sans_bom(o).1);
     let (de, a_) = match (&a.section, a.format.as_str()) {
         (Some(s), "ini_liste") => {
@@ -391,8 +455,8 @@ pub fn ecrire(f: &Path, o: &[u8]) -> Resultat<()> {
 
 /// Active : copie le fichier dans `copie` (vérifiée) AVANT de le modifier, puis écrit la ligne. Le dossier du fichier
 /// doit exister (jamais une arborescence inventée). `racine`/`chemin` : notés tels quels dans le manifeste.
-pub fn appliquer(fichier: &Path, copie: &Path, racine: &str, chemin: &str, format: &Format, valeur: &str) -> Resultat<Option<ActivationPosee>> {
-    match preparer(fichier, copie, racine, chemin, format, valeur)? {
+pub fn appliquer<S: AsRef<str>>(fichier: &Path, copie: &Path, racine: &str, chemin: &str, format: &Format, valeurs: &[S]) -> Resultat<Option<ActivationPosee>> {
+    match preparer(fichier, copie, racine, chemin, format, valeurs)? {
         Some((p, octets)) => {
             if p.ajoutee {
                 ecrire_si_inchange(fichier, &octets, p.sha256_avant.as_deref())?;
@@ -404,17 +468,31 @@ pub fn appliquer(fichier: &Path, copie: &Path, racine: &str, chemin: &str, forma
 }
 
 /// La première moitié d'`appliquer` (la pose d'un mod note l'activation dans son manifeste ENTRE les deux) : lit le
-/// fichier, calcule la ligne, copie le fichier à l'abri (vérifiée) ; rend ce qui sera noté et les octets à écrire.
-/// Rien n'est modifié.
-pub fn preparer(fichier: &Path, copie: &Path, racine: &str, chemin: &str, format: &Format, valeur: &str) -> Resultat<Option<(ActivationPosee, Vec<u8>)>> {
+/// fichier, calcule les lignes (M2c : plusieurs valeurs, `ajouter` enchaîné EN MÉMOIRE), copie le fichier à l'abri
+/// UNE fois (vérifiée) ; rend ce qui sera noté et les octets à écrire (en UNE écriture). Rien n'est modifié.
+pub fn preparer<S: AsRef<str>>(fichier: &Path, copie: &Path, racine: &str, chemin: &str, format: &Format, valeurs: &[S]) -> Resultat<Option<(ActivationPosee, Vec<u8>)>> {
     if *format == Format::Aucun {
         return Ok(None);
+    }
+    if valeurs.is_empty() {
+        return Err(Erreur::Refus("La valeur d'activation de ce mod n'est pas valable : le mod n'est pas posé.".into()));
     }
     if !fichier.parent().is_some_and(Path::is_dir) {
         return Err(Erreur::Refus("Le dossier du fichier d'activation des mods n'existe pas encore (lance le jeu une fois) : le mod n'est pas posé.".into()));
     }
     let avant = lire_plafonne(fichier)?;
-    let ajout = ajouter(avant.as_deref(), format, valeur)?;
+    let mut courant: Option<Vec<u8>> = avant.clone();
+    let mut lignes_ajoutees = Vec::new();
+    let mut section_ajoutee = false;
+    for v in valeurs {
+        let a = ajouter(courant.as_deref(), format, v.as_ref())?;
+        if a.ajoutee {
+            lignes_ajoutees.push(a.ligne);
+            section_ajoutee |= a.section_ajoutee;
+        }
+        courant = Some(a.octets);
+    }
+    let ajout = Ajout { octets: courant.unwrap_or_default(), ligne: String::new(), ajoutee: !lignes_ajoutees.is_empty(), section_ajoutee };
     let (section, encodage) = match format {
         Format::IniListe { section, .. } => (Some(section.clone()), Encodage::Ascii),
         Format::ListeTexte { encodage, .. } => (None, *encodage),
@@ -426,7 +504,7 @@ pub fn preparer(fichier: &Path, copie: &Path, racine: &str, chemin: &str, format
         format: format.nom().into(),
         section,
         encodage,
-        ligne: ajout.ligne.clone(),
+        lignes: lignes_ajoutees,
         ajoutee: ajout.ajoutee,
         section_ajoutee: ajout.section_ajoutee,
         cree: avant.is_none() && ajout.ajoutee,
@@ -449,31 +527,30 @@ pub fn preparer(fichier: &Path, copie: &Path, racine: &str, chemin: &str, format
 }
 
 /// Retire l'activation : fichier inchangé depuis → remis depuis la copie (ou retiré s'il avait été créé) ; changé →
-/// seule la ligne de Frogtend part (reste du fichier intact). Rend `false` si la ligne est introuvable (rien touché).
-pub fn defaire(fichier: &Path, copie: &Path, a: &ActivationPosee) -> Resultat<bool> {
+/// seules les lignes de Frogtend ENCORE présentes partent (reste du fichier intact). Rend les lignes de Frogtend
+/// introuvables (vide : tout est retiré) ; le fichier absent : toutes, rien n'est touché.
+pub fn defaire(fichier: &Path, copie: &Path, a: &ActivationPosee) -> Resultat<Vec<String>> {
     if !a.ajoutee {
-        return Ok(true);
+        return Ok(Vec::new());
     }
-    let Some(actuel) = lire_plafonne(fichier)? else { return Ok(false) };
+    let Some(actuel) = lire_plafonne(fichier)? else { return Ok(a.lignes.clone()) };
     if sha(&actuel) == a.sha256_apres {
         if a.cree {
             std::fs::remove_file(fichier)?;
-            return Ok(true);
+            return Ok(Vec::new());
         }
         let origine = std::fs::read(copie).map_err(|_| Erreur::Disque("La copie du fichier d'activation n'est plus là : rien n'est retiré.".into()))?;
         if Some(sha(&origine)) != a.sha256_avant {
             return Err(Erreur::Disque("La copie du fichier d'activation a changé : rien n'est retiré.".into()));
         }
         ecrire(fichier, &origine)?;
-        return Ok(true);
+        return Ok(Vec::new());
     }
-    match retirer(&actuel, a) {
-        Some(o) => {
-            ecrire(fichier, &o)?;
-            Ok(true)
-        }
-        None => Ok(false),
+    let (o, absentes) = retirer(&actuel, a);
+    if o != actuel {
+        ecrire(fichier, &o)?;
     }
+    Ok(absentes)
 }
 
 #[cfg(test)]
@@ -548,7 +625,7 @@ mod tests {
             format: "ini_liste".into(),
             section: Some("S".into()),
             encodage: Encodage::Ascii,
-            ligne: a.ligne.clone(),
+            lignes: vec![a.ligne.clone()],
             ajoutee: true,
             section_ajoutee: false,
             cree: false,
@@ -558,15 +635,15 @@ mod tests {
         // La personne a ajouté une ligne ailleurs : seule celle de [S] part, celle de [T] (identique) reste.
         let mut change = a.octets.clone();
         change.extend_from_slice(b"Z=1\r\n");
-        assert_eq!(retirer(&change, &posee).unwrap(), [avant, b"Z=1\r\n"].concat());
+        assert_eq!(retirer(&change, &posee), ([avant, b"Z=1\r\n"].concat(), vec![]));
         // Introuvable : rien.
-        assert_eq!(retirer(avant, &posee), None);
+        assert_eq!(retirer(avant, &posee), (avant.to_vec(), vec!["K=MonMod".to_string()]));
         // Une section ajoutée par Frogtend : retirée avec la ligne si elle est redevenue vide.
         let b = ajouter(Some(b"[A]\nx=1\n"), &f, "M").unwrap();
-        let p2 = ActivationPosee { section_ajoutee: true, ligne: b.ligne.clone(), ..posee.clone() };
+        let p2 = ActivationPosee { section_ajoutee: true, lignes: vec![b.ligne.clone()], ..posee.clone() };
         let mut change = b.octets.clone();
         change.splice(0..0, b"; note\n".iter().copied());
-        assert_eq!(retirer(&change, &p2).unwrap(), b"; note\n[A]\nx=1\n");
+        assert_eq!(retirer(&change, &p2).0, b"; note\n[A]\nx=1\n");
     }
 
     #[test]
@@ -577,37 +654,112 @@ mod tests {
         let avant = b"# Liste\r\n*Base.esm".to_vec();
         std::fs::write(&f, &avant).unwrap();
         let fmt = Format::ListeTexte { prefixe_actif: "*".into(), encodage: Encodage::Cp1252 };
-        let p = appliquer(&f, &copie, "jeu", "plugins.txt", &fmt, "Mon.esp").unwrap().unwrap();
+        let p = appliquer(&f, &copie, "jeu", "plugins.txt", &fmt, &["Mon.esp"]).unwrap().unwrap();
         assert_eq!(std::fs::read(&f).unwrap(), b"# Liste\r\n*Base.esm\r\n*Mon.esp\r\n");
         assert_eq!(std::fs::read(&copie).unwrap(), avant, "copié AVANT");
-        assert!(defaire(&f, &copie, &p).unwrap());
+        assert!(defaire(&f, &copie, &p).unwrap().is_empty());
         assert_eq!(std::fs::read(&f).unwrap(), avant, "remis octet par octet (fin de ligne finale absente comprise)");
         // Changé depuis par la personne : seule la ligne part, son ajout reste.
-        let p = appliquer(&f, &copie, "jeu", "plugins.txt", &fmt, "Mon.esp").unwrap().unwrap();
+        let p = appliquer(&f, &copie, "jeu", "plugins.txt", &fmt, &["Mon.esp"]).unwrap().unwrap();
         let mut o = std::fs::read(&f).unwrap();
         o.extend_from_slice(b"*Autre.esp\r\n");
         std::fs::write(&f, &o).unwrap();
-        assert!(defaire(&f, &copie, &p).unwrap());
+        assert!(defaire(&f, &copie, &p).unwrap().is_empty());
         assert_eq!(std::fs::read(&f).unwrap(), b"# Liste\r\n*Base.esm\r\n*Autre.esp\r\n");
         // Fichier créé par Frogtend, inchangé : retiré.
         let neuf = d.path().join("neuf.txt");
-        let p = appliquer(&neuf, &d.path().join("c2"), "jeu", "neuf.txt", &fmt, "A.esp").unwrap().unwrap();
+        let p = appliquer(&neuf, &d.path().join("c2"), "jeu", "neuf.txt", &fmt, &["A.esp"]).unwrap().unwrap();
         assert!(p.cree && neuf.exists());
-        assert!(defaire(&neuf, &d.path().join("c2"), &p).unwrap());
+        assert!(defaire(&neuf, &d.path().join("c2"), &p).unwrap().is_empty());
         assert!(!neuf.exists());
         // Changé entre la lecture et l'écriture (le jeu, la personne) : refusé, rien n'est écrit.
-        let (p, octets) = preparer(&f, &copie, "jeu", "plugins.txt", &fmt, "B.esp").unwrap().unwrap();
+        let (p, octets) = preparer(&f, &copie, "jeu", "plugins.txt", &fmt, &["B.esp"]).unwrap().unwrap();
         std::fs::write(&f, b"change entre-temps").unwrap();
         assert!(ecrire_si_inchange(&f, &octets, p.sha256_avant.as_deref()).is_err());
         assert_eq!(std::fs::read(&f).unwrap(), b"change entre-temps");
         // Un lien dur : refusé (l'écrire changerait aussi l'autre fichier).
         let autre = d.path().join("autre.txt");
         std::fs::hard_link(&f, &autre).unwrap();
-        assert!(appliquer(&f, &copie, "jeu", "plugins.txt", &fmt, "C.esp").is_err());
+        assert!(appliquer(&f, &copie, "jeu", "plugins.txt", &fmt, &["C.esp"]).is_err());
         assert_eq!(std::fs::read(&autre).unwrap(), b"change entre-temps");
         std::fs::remove_file(&autre).unwrap();
         // Dossier absent : refusé ; format « aucun » : rien.
-        assert!(appliquer(&d.path().join("absent").join("x.ini"), &copie, "jeu", "absent/x.ini", &ini("S", "K"), "v").is_err());
-        assert_eq!(appliquer(&f, &copie, "jeu", "plugins.txt", &Format::Aucun, "v").unwrap(), None);
+        assert!(appliquer(&d.path().join("absent").join("x.ini"), &copie, "jeu", "absent/x.ini", &ini("S", "K"), &["v"]).is_err());
+        assert_eq!(appliquer(&f, &copie, "jeu", "plugins.txt", &Format::Aucun, &["v"]).unwrap(), None);
+    }
+
+    /// M2c (contrat 1.62 : une action `activer` par valeur) : plusieurs valeurs écrites en UNE fois (une seule copie
+    /// avant), seules les lignes ajoutées sont notées ; le retrait les enlève toutes, ou rien si l'une manque.
+    #[test]
+    fn plusieurs_valeurs_s_ecrivent_d_un_coup_et_se_retirent_toutes() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("plugins.txt");
+        let copie = d.path().join("garde").join("avant");
+        let avant = b"# Liste\r\n*Deja.esp\r\n".to_vec();
+        std::fs::write(&f, &avant).unwrap();
+        let fmt = Format::ListeTexte { prefixe_actif: "*".into(), encodage: Encodage::Utf8 };
+        let p = appliquer(&f, &copie, "appdata_local", "Skyrim Special Edition/plugins.txt", &fmt, &["A.esp", "Deja.esp", "B.esp"]).unwrap().unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"# Liste\r\n*Deja.esp\r\n*A.esp\r\n*B.esp\r\n");
+        assert_eq!(p.lignes, ["*A.esp", "*B.esp"], "la valeur déjà là n'est pas notée (jamais retirée)");
+        assert_eq!(std::fs::read(&copie).unwrap(), avant);
+        // Changé depuis par la personne : les deux lignes de Frogtend partent, la sienne reste.
+        let mut o = std::fs::read(&f).unwrap();
+        o.extend_from_slice(b"*Autre.esp\r\n");
+        std::fs::write(&f, &o).unwrap();
+        assert!(defaire(&f, &copie, &p).unwrap().is_empty());
+        assert_eq!(std::fs::read(&f).unwrap(), b"# Liste\r\n*Deja.esp\r\n*Autre.esp\r\n");
+        // Une des lignes retirée par la personne : celle qui reste part, la manquante est dite ; rien d'autre n'est touché.
+        let p = appliquer(&f, &copie, "appdata_local", "x/plugins.txt", &fmt, &["A.esp", "B.esp"]).unwrap().unwrap();
+        let sans_b = b"# Liste\r\n*Deja.esp\r\n*Autre.esp\r\n*A.esp\r\nmanuel\r\n".to_vec();
+        std::fs::write(&f, &sans_b).unwrap();
+        assert_eq!(defaire(&f, &copie, &p).unwrap(), ["*B.esp"]);
+        assert_eq!(std::fs::read(&f).unwrap(), b"# Liste\r\n*Deja.esp\r\n*Autre.esp\r\nmanuel\r\n");
+        // Plus aucune : rien n'est écrit, toutes sont dites.
+        let avant_rien = std::fs::read(&f).unwrap();
+        assert_eq!(defaire(&f, &copie, &p).unwrap(), ["*A.esp", "*B.esp"]);
+        assert_eq!(std::fs::read(&f).unwrap(), avant_rien);
+        // L'ancienne forme du manifeste (une seule `ligne`) se relit.
+        let mut v = serde_json::to_value(&p).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("lignes");
+        o.insert("ligne".into(), json!("*A.esp"));
+        assert_eq!(serde_json::from_value::<ActivationPosee>(v).unwrap().lignes, ["*A.esp"]);
+        // ini_liste : deux valeurs dans la même section ajoutée, retirée avec la dernière ligne.
+        let ini_f = d.path().join("XComModOptions.ini");
+        std::fs::write(&ini_f, b"[Autre]\r\nx=1\r\n").unwrap();
+        let p = appliquer(&ini_f, &d.path().join("c3"), "documents_my_games", "X/XComModOptions.ini", &ini("Engine.XComModOptions", "ActiveMods"), &["M1", "M2"]).unwrap().unwrap();
+        assert_eq!(std::fs::read(&ini_f).unwrap(), b"[Autre]\r\nx=1\r\n[Engine.XComModOptions]\r\nActiveMods=M1\r\nActiveMods=M2\r\n");
+        assert!(p.section_ajoutee);
+        let mut o = std::fs::read(&ini_f).unwrap();
+        o.splice(0..0, b"; note\r\n".iter().copied());
+        std::fs::write(&ini_f, &o).unwrap();
+        assert!(defaire(&ini_f, &d.path().join("c3"), &p).unwrap().is_empty());
+        assert_eq!(std::fs::read(&ini_f).unwrap(), b"; note\r\n[Autre]\r\nx=1\r\n");
+        // I3 côté ini : une ligne mise en commentaire par la personne = désactivée : refusé, jamais réécrite.
+        let ix = ini("Engine.XComModOptions", "ActiveMods");
+        for c in [&b"[Engine.XComModOptions]\r\n;ActiveMods=M1\r\n"[..], b"[Engine.XComModOptions]\r\n  ; activemods = m1\r\n", b"[Engine.XComModOptions]\r\n#ActiveMods=M1\r\n"] {
+            assert!(matches!(ajouter(Some(c), &ix, "M1"), Err(Erreur::Refus(m)) if m.contains("désactivé")), "{:?}", String::from_utf8_lossy(c));
+        }
+        // Un autre mod commenté : sans effet.
+        assert!(ajouter(Some(b"[Engine.XComModOptions]\r\n;ActiveMods=M2\r\n"), &ix, "M1").unwrap().ajoutee);
+        // Aucune valeur : refusé.
+        assert!(appliquer::<&str>(&f, &copie, "jeu", "plugins.txt", &fmt, &[]).is_err());
+    }
+
+    /// M2c (I3) : une valeur déjà présente SANS le préfixe (désactivée par la personne) n'est jamais réécrite ; une
+    /// valeur non ASCII n'est jamais écrite dans une liste annoncée UTF-8 (encodage du jeu pas confirmé).
+    #[test]
+    fn une_ligne_desactivee_par_la_personne_n_est_jamais_reecrite() {
+        let lt = Format::ListeTexte { prefixe_actif: "*".into(), encodage: Encodage::Utf8 };
+        let avant = b"*Base.esp\r\nImmersive Citizens - AI Overhaul.esp\r\n";
+        let e = ajouter(Some(avant), &lt, "Immersive Citizens - AI Overhaul.esp").unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("désactivé")), "{e:?}");
+        // La casse et les espaces n'y changent rien.
+        assert!(ajouter(Some(b"  immersive citizens - ai overhaul.ESP \r\n"), &lt, "Immersive Citizens - AI Overhaul.esp").is_err());
+        // Active (avec le préfixe) : rien à ajouter, pas d'erreur.
+        assert!(!ajouter(Some(b"*Immersive Citizens - AI Overhaul.esp\r\n"), &lt, "Immersive Citizens - AI Overhaul.esp").unwrap().ajoutee);
+        assert!(matches!(ajouter(Some(avant), &lt, "Caf\u{e9}.esp"), Err(Erreur::Refus(_))));
+        // En cp1252 (encodage annoncé autre), un accent reste possible.
+        assert!(ajouter(Some(avant), &Format::ListeTexte { prefixe_actif: "*".into(), encodage: Encodage::Cp1252 }, "Caf\u{e9}.esp").is_ok());
     }
 }
