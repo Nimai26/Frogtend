@@ -11,7 +11,7 @@
 // (accord simple, rien n'est téléchargé sur le PC), puis l'avancement, relu au plus une fois par minute tant que la page
 // est ouverte (la demande est gardée par le cœur pour ce profil et ce jeu : reprise à la réouverture, même après un
 // redémarrage) ; à `pret`, la liste s'affiche. `pose_automatique: false` : son motif en tête, « Installer » grisé.
-import { api, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
+import { api, estErreurCoeur, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, PaginationServeur, SourceMods, VueMods } from '$lib/contenus/sourceMods';
 import { choisir, confirmer, toast } from '$lib/dialogues/fenetres.svelte';
@@ -24,6 +24,7 @@ import { installerModNexus } from './installNexus';
 import {
   ajouterPage,
   demandeSuivie,
+  domaineProposeParDemande,
   incompatibleCertain,
   lignesNexus,
   majVerdicts,
@@ -36,6 +37,7 @@ import {
   RELECTURE_VERDICTS_MS,
   texteAccordDemande,
   texteDemande,
+  texteDomainePropose,
   TRIS_NEXUS,
   type ModNexusVu,
 } from './modsNexus';
@@ -74,6 +76,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   demande = $state<DemandeModsPc | null>(null);
   /** M2d : une demande est en train de partir. */
   demandeEnCours = $state(false);
+  /** M2d : le suivi de la demande s'est arrêté (jeton refusé) : le motif. */
+  erreurDemande = $state<string | null>(null);
   private minuterieDemande: ReturnType<typeof setTimeout> | null = null;
   charge = $state(false);
   onglet = $state('recommandes');
@@ -128,6 +132,19 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
    * être refaite ; une demande prête dont le jeu n'a pourtant pas ses mods aussi). */
   get peutDemander(): boolean {
     return this.aPreparer && !demandeSuivie(this.demande);
+  }
+  /** « 🔁 Redemander à Firehouse » : Firehouse a dit que Frogtend ne pose pas seul les mods de ce jeu ; plus tard, il
+   * le saura peut-être (une demande terminée est toujours renvoyée par le cœur). */
+  get peutRedemander(): boolean {
+    return !!motifSansPoseDemande(this.demande, this.domaine) && !demandeSuivie(this.demande);
+  }
+  /** Le motif en tête vient de Firehouse (`pose_automatique: false`) : une précaution, pas une erreur. */
+  get motifSansPoseDeFirehouse(): boolean {
+    return !!motifSansPoseDemande(this.demande, this.domaine);
+  }
+  /** Une demande prête sous un AUTRE jeu de Nexus que celui retenu : proposé, jamais pris en silence. */
+  get domainePropose(): string | null {
+    return domaineProposeParDemande(this.demande, this.domaine);
   }
   /** Ce que l'écran dit de la demande (avancement, attente de l'accord de Seb, échec) ; `null` : rien. */
   get texteDemande(): string | null {
@@ -229,6 +246,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.sansDomaine = false;
     this.demande = null;
     this.demandeEnCours = false;
+    this.erreurDemande = null;
     this.onglet = 'recommandes';
     this.tri = 'endorsements';
     this.q = '';
@@ -257,10 +275,10 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const id = this.id;
     try {
       // M2d : la demande gardée pour ce jeu et ce profil (relue chez Firehouse si une minute est passée).
-      const dem = await api.modsPcDemande(id).catch(() => null);
+      const dem = await this.lireDemande();
       if (!this.vivante(g)) return;
       this.demande = dem;
-      if (demandeSuivie(dem)) this.planifierDemande(g);
+      if (demandeSuivie(dem) && !this.erreurDemande) this.planifierDemande(g);
       let j: JeuNexusPc;
       try {
         j = jeu ?? (await api.modsPcJeuNexus(id));
@@ -465,18 +483,56 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     }, RELECTURE_DEMANDE_MS);
   }
 
+  /** La demande gardée (relue chez Firehouse au plus une fois par minute par le cœur). Un jeton refusé : dit, et le
+   * suivi s'arrête (jamais rejoué en boucle) ; toute autre erreur : rien (relue au tour suivant). */
+  private async lireDemande(): Promise<DemandeModsPc | null> {
+    try {
+      return await api.modsPcDemande(this.id, etat.profilOuvert?.id ?? null);
+    } catch (e) {
+      if (estErreurCoeur(e) && e.sorte === 'jeton_refuse') this.erreurDemande = motifDuRefus(e);
+      return this.demande;
+    }
+  }
+
   private async relireDemande(g: number) {
     if (!this.vivante(g)) return;
-    const d = await api.modsPcDemande(this.id).catch(() => null);
+    const d = await this.lireDemande();
     if (!this.vivante(g)) return;
     if (d) this.demande = d;
+    if (this.erreurDemande) return;
     if (d?.etat === 'pret') {
+      // Prête sous un autre jeu de Nexus que celui retenu : proposé, jamais pris en silence.
+      if (this.domainePropose) {
+        await this.proposerDomaine();
+        return;
+      }
       this.annonce = 'Firehouse a préparé les mods de ce jeu : la liste arrive.';
       await this.relireApresDemande(g);
       return;
     }
     if (d?.etat === 'echec') this.annonce = this.texteDemande ?? '';
     if (demandeSuivie(this.demande)) this.planifierDemande(g);
+  }
+
+  /** « Firehouse a préparé « X » : l'utiliser ? » (fenêtre maison) ; oui : X est retenu pour ce profil et ce jeu, et
+   * la liste est relue. */
+  async proposerDomaine() {
+    const d = this.demande;
+    const x = this.domainePropose;
+    if (!d || !x || this.bloque) return;
+    const id = this.id;
+    const o = this.ouverture;
+    const oui = await confirmer(`📦 Utiliser les mods préparés par Firehouse ?`, { message: texteDomainePropose(d, this.domaine), libelleValider: `✅ Utiliser « ${x} »` });
+    if (!oui || o !== this.ouverture || id !== this.id) return;
+    try {
+      const j = await api.modsPcJeuNexus(id, x, null);
+      if (o !== this.ouverture || id !== this.id) return;
+      this.jeu = j;
+      this.annonce = 'Les mods préparés par Firehouse arrivent.';
+      await this.relireApresDemande(this.generation);
+    } catch (e) {
+      toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+    }
   }
 
   /** La demande est prête : le jeu de Nexus (retenu par le cœur pour ce profil et ce jeu), puis la liste. */
@@ -498,7 +554,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
 
   /** 📨 Demande à Firehouse de préparer les mods de ce jeu (accord simple ; rien n'est téléchargé sur le PC). */
   async demander() {
-    if (this.bloque || !this.peutDemander) return;
+    if (this.bloque || !(this.peutDemander || this.peutRedemander)) return;
     const id = this.id;
     const o = this.ouverture;
     const g = this.generation;
@@ -509,9 +565,14 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       const d = await api.modsPcDemander(id, etat.profilOuvert?.id ?? null);
       if (o !== this.ouverture || !this.vivante(g)) return;
       this.demande = d;
+      this.erreurDemande = null;
       if (d.etat === 'pret') {
-        this.annonce = 'Firehouse a déjà préparé les mods de ce jeu : la liste arrive.';
         this.demandeEnCours = false;
+        if (this.domainePropose) {
+          await this.proposerDomaine();
+          return;
+        }
+        this.annonce = 'Firehouse a déjà préparé les mods de ce jeu : la liste arrive.';
         await this.relireApresDemande(g);
         return;
       }

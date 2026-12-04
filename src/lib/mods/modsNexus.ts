@@ -204,11 +204,11 @@ export const RELECTURE_DEMANDE_MS = 61_000;
 
 /** Les étapes d'une préparation chez Firehouse, en mots simples (une autre : rien de plus n'est dit). */
 const ETAPES_DEMANDE: Record<string, string> = {
-  en_attente: 'en attente de son tour',
+  en_attente: 'attente de son tour',
   domaine: 'recherche du jeu sur Nexus Mods',
   candidats: 'choix des mods à proposer',
-  savoir: 'apprend comment poser les mods de ce jeu',
-  fiches: 'écrit les fiches en français',
+  savoir: 'apprentissage de la pose des mods',
+  fiches: 'écriture des fiches en français',
 };
 
 /** L'étape dite en mots simples (`null` : rien à dire). */
@@ -254,11 +254,32 @@ export function motifSansPoseDemande(d: DemandeModsPc | null | undefined, domain
   return d.pose_motif?.trim() || 'Frogtend ne sait pas encore poser seul les mods de ce jeu : l’installation se fait à la main pour l’instant.';
 }
 
-/** Le message quand un PRÉREQUIS ne se pose pas seul (plan `a_obtenir`, `refuse` ou `a_la_main`) : le mod qui le
- * demande est bloqué avant tout téléchargement sur le PC. `null` : un autre arrêt (dit tel quel). */
+/** Le message quand un PRÉREQUIS ne se pose pas seul : le mod qui le demande est bloqué avant tout téléchargement sur le
+ * PC. Un texte par cause : `a_obtenir` (Firehouse ne l'a pas encore), `refuse` (Frogtend ne sait pas l'installer
+ * seul), `a_la_main` (avec le texte de Firehouse, jamais exécuté). `null` : un autre arrêt (dit tel quel). */
 export function texteBlocagePrerequis(nom: string, cause: string | undefined, message: string): string | null {
-  if (cause !== 'a_obtenir' && cause !== 'refuse' && cause !== 'a_la_main') return null;
-  const t = `Il a besoin de « ${nom} », qui s’installe à la main pour l’instant : rien n’a été installé.`;
-  // `a_la_main` : le texte de Firehouse (ce qu'il faut faire) est dit aussi, jamais exécuté.
-  return cause === 'a_la_main' ? `${t}\n\n${message}` : t;
+  if (cause === 'a_obtenir') return `Firehouse n’a pas encore « ${nom} » : réessaie plus tard. Rien n’a été installé.`;
+  if (cause === 'refuse') return `Il a besoin de « ${nom} », que Frogtend ne peut pas installer seul : rien n’a été installé.`;
+  if (cause === 'a_la_main') return `Il a besoin de « ${nom} », qui s’installe à la main pour l’instant : rien n’a été installé.\n\n${message}`;
+  return null;
+}
+
+/** Le message quand la préparation d'un PRÉREQUIS chez Firehouse échoue (dit au nom du mod qui le demande). */
+export function texteEchecPrerequis(nom: string, motif: string): string {
+  return `Il a besoin de « ${nom} », que Firehouse n’a pas pu préparer : rien n’a été installé.\n\n${motif}`;
+}
+
+/** Une demande prête dont le jeu de Nexus n'est pas celui retenu pour ce jeu (jamais remplacé en silence) : le jeu
+ * proposé, sinon `null`. */
+export function domaineProposeParDemande(d: DemandeModsPc | null | undefined, retenu: string | null): string | null {
+  if (!d || d.etat !== 'pret' || !d.jeu || !retenu || d.jeu === retenu) return null;
+  return d.jeu;
+}
+
+/** Le texte de la proposition « Firehouse a préparé « X » : l'utiliser ? », avec `jeu_motif` tel quel s'il est là. */
+export function texteDomainePropose(d: DemandeModsPc, retenu: string | null): string {
+  const l = [`Firehouse a préparé les mods de ce jeu sous « ${d.jeu} »${retenu ? `, alors que Frogtend utilise « ${retenu} »` : ''}.`];
+  if (d.jeu_motif?.trim()) l.push(d.jeu_motif.trim());
+  l.push('L’utiliser ? (Les mods déjà posés restent comme ils sont.)');
+  return l.join('\n\n');
 }

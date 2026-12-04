@@ -32,8 +32,11 @@ import {
   libelleEtapeDemande,
   motifSansPoseDemande,
   texteAccordDemande,
+  domaineProposeParDemande,
   texteBlocagePrerequis,
   texteDemande,
+  texteDomainePropose,
+  texteEchecPrerequis,
 } from './modsNexus';
 import { chiffresMod, ETAPE_MOD } from './mods';
 
@@ -178,12 +181,12 @@ const dem = (x: object): DemandeModsPc => ({ jeu: null, etape: null, estimation_
 describe('M2d : les demandes à Firehouse', () => {
   it('l’avancement : « Firehouse prépare les mods… environ N min » et l’étape en mots simples', () => {
     expect(texteDemande(dem(re2Post))).toBe('⏳ Firehouse prépare les mods… environ 15 min.');
-    expect(texteDemande(dem(re2Attente))).toBe('⏳ Firehouse prépare les mods… environ 15 min (en attente de son tour).');
+    expect(texteDemande(dem(re2Attente))).toBe('⏳ Firehouse prépare les mods… environ 15 min (attente de son tour).');
     for (const [e, l] of [
       ['domaine', 'recherche du jeu sur Nexus Mods'],
       ['candidats', 'choix des mods à proposer'],
-      ['savoir', 'apprend comment poser les mods de ce jeu'],
-      ['fiches', 'écrit les fiches en français'],
+      ['savoir', 'apprentissage de la pose des mods'],
+      ['fiches', 'écriture des fiches en français'],
     ])
       expect(libelleEtapeDemande(e)).toBe(l);
     expect(libelleEtapeDemande('inconnue')).toBeNull();
@@ -214,12 +217,29 @@ describe('M2d : les demandes à Firehouse', () => {
     expect(t).toContain('Rien n’est téléchargé sur ton PC');
   });
 
-  it('un prérequis qui s’installe à la main : le message demandé ; un autre arrêt : rien (dit tel quel)', () => {
-    const attendu = 'Il a besoin de « Fluffy Mod Manager », qui s’installe à la main pour l’instant : rien n’a été installé.';
-    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'a_obtenir', 'x')).toBe(attendu);
-    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'refuse', 'x')).toBe(attendu);
-    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'a_la_main', 'Copier.')).toBe(`${attendu}\n\nCopier.`);
+  it('un prérequis qui ne se pose pas seul : un texte par cause ; un autre arrêt : rien (dit tel quel)', () => {
+    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'a_obtenir', 'x')).toBe('Firehouse n’a pas encore « Fluffy Mod Manager » : réessaie plus tard. Rien n’a été installé.');
+    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'refuse', 'x')).toBe('Il a besoin de « Fluffy Mod Manager », que Frogtend ne peut pas installer seul : rien n’a été installé.');
+    expect(texteBlocagePrerequis('Fluffy Mod Manager', 'a_la_main', 'Copier.')).toBe(
+      'Il a besoin de « Fluffy Mod Manager », qui s’installe à la main pour l’instant : rien n’a été installé.\n\nCopier.',
+    );
+    expect(texteEchecPrerequis('Fluffy Mod Manager', 'Nexus Mods ne répond pas.')).toBe(
+      'Il a besoin de « Fluffy Mod Manager », que Firehouse n’a pas pu préparer : rien n’a été installé.\n\nNexus Mods ne répond pas.',
+    );
     expect(texteBlocagePrerequis('X', 'incompatible', 'x')).toBeNull();
     expect(texteBlocagePrerequis('X', undefined, 'x')).toBeNull();
+  });
+
+  it('besoin 72 : une demande prête sous un AUTRE jeu de Nexus est proposée (jeu_motif tel quel), jamais prise en silence', () => {
+    const d = dem({ ...re4Pret, jeu: 'residentevil22019', jeu_demande_ecarte: 'residentevil2', jeu_motif: 'L’année 2019 désigne le remake.' });
+    expect(domaineProposeParDemande(d, 'residentevil2')).toBe('residentevil22019');
+    expect(domaineProposeParDemande(d, 'residentevil22019')).toBeNull();
+    expect(domaineProposeParDemande(d, null)).toBeNull();
+    expect(domaineProposeParDemande(dem(re2Attente), 'x')).toBeNull();
+    const t = texteDomainePropose(d, 'residentevil2');
+    expect(t).toContain('« residentevil22019 »');
+    expect(t).toContain('L’année 2019 désigne le remake.');
+    // Sans jeu_motif (réponses réelles actuelles) : rien de plus.
+    expect(texteDomainePropose(dem(re4Pret), 'residentevil2').split('\n\n')).toHaveLength(2);
   });
 });

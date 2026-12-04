@@ -1567,15 +1567,29 @@ impl<'a> Relais<'a> {
     /// M2d : `POST /nexus/demandes` (amendement « à la demande » + § 4 quater, exemples RÉELS du 04/12) : demande à
     /// Firehouse de préparer les mods d'un jeu. Au moins une clé et un titre (sinon refusé sur place, rien ne part).
     /// 404 neutre : jeu réservé ou inconnu de Firehouse.
+    ///
+    /// Besoin 72 (accepté par Firehouse, 04/12) : `jeu` (le jeu de Nexus déjà retenu) part s'il y en a un ; un 400
+    /// `jeu_invalide` fait renvoyer la demande SANS `jeu`, une seule fois.
     pub async fn demander(&self, corps: &CorpsDemande) -> Resultat<Demande> {
         corps.verifier()?;
-        let c = serde_json::to_value(corps).map_err(|_| Erreur::Disque("Demande impossible à préparer.".into()))?;
-        let o = match self.appeler(reqwest::Method::POST, "/demandes", Some(&c)).await {
-            Ok(o) => o,
-            Err(Erreur::Introuvable(_)) => return Err(Erreur::Introuvable(DEMANDE_INCONNUE.into())),
-            Err(e) => return Err(e),
-        };
-        lire_demande(&o, None)
+        let mut corps = corps.clone();
+        loop {
+            let c = serde_json::to_value(&corps).map_err(|_| Erreur::Disque("Demande impossible à préparer.".into()))?;
+            let (statut, o, ra) = self.appeler_brut_sauf(reqwest::Method::POST, "/demandes", Some(&c), &[400, 404]).await?;
+            match statut {
+                404 => return Err(Erreur::Introuvable(DEMANDE_INCONNUE.into())),
+                400 => {
+                    let v: Value = serde_json::from_slice(&o).unwrap_or(Value::Null);
+                    if v["code"].as_str() == Some("jeu_invalide") && corps.jeu.is_some() {
+                        corps.jeu = None;
+                        continue;
+                    }
+                    let maintenant = (self.horloge)();
+                    return Err(erreur_relais(400, &o, ra, &mut self.garde(), maintenant));
+                }
+                _ => return lire_demande(&o, None),
+            }
+        }
     }
 
     /// M2d : `GET /nexus/demandes/{demande_id}` (au plus une fois par minute : c'est l'appelant qui tient le rythme).
@@ -1593,7 +1607,8 @@ impl<'a> Relais<'a> {
 /// 404 neutre au `POST /nexus/demandes`.
 pub const DEMANDE_INCONNUE: &str = "Firehouse ne connaît pas ce jeu (ou ne le montre pas à ce profil) : il ne peut pas en préparer les mods.";
 /// 404 au `GET /nexus/demandes/{id}`.
-pub const DEMANDE_PERDUE: &str = "Firehouse ne retrouve plus cette demande : tu peux la refaire.";
+/// Dit après « Firehouse n'a pas pu préparer les mods de ce jeu : » (sans redoubler « Firehouse »).
+pub const DEMANDE_PERDUE: &str = "la demande n'est plus retrouvée (tu peux la refaire)";
 
 /// La version du jeu envoyée avec une demande (`{exe}` seulement : c'est la seule que Frogtend lit de façon fiable).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1607,6 +1622,10 @@ pub struct VersionDemande {
 /// "199527"}`), `gog_id` aussi (comme `/nexus/jeux`) ; `media_id` en nombre (le numéro de la fiche Firehouse).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct CorpsDemande {
+    /// Besoin 72 : le jeu de Nexus déjà retenu pour ce profil et ce jeu (FACULTATIF ; ignoré par Firehouse 4.42.x, plus
+    /// tard prioritaire). `[a-z0-9]{1,60}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jeu: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1623,7 +1642,7 @@ impl CorpsDemande {
     /// Au moins une clé et un titre ; les clés de boutique et de LaunchBox : des chiffres seulement.
     pub fn verifier(&self) -> Resultat<()> {
         let chiffres = |c: &Option<String>| c.as_deref().is_none_or(|c| !c.is_empty() && c.len() <= 20 && c.bytes().all(|b| b.is_ascii_digit()));
-        if self.titre.trim().is_empty() || self.titre.len() > 300 {
+        if self.titre.trim().is_empty() || self.titre.chars().count() > 300 {
             return Err(Erreur::Refus("Ce jeu n'a pas de titre : Frogtend ne peut pas le demander à Firehouse.".into()));
         }
         if self.media_id.is_none_or(|m| m <= 0) && self.gog_id.is_none() && self.steam_appid.is_none() && self.launchbox_id.is_none() {
@@ -1634,11 +1653,19 @@ impl CorpsDemande {
         if !chiffres(&self.gog_id) || !chiffres(&self.steam_appid) || !chiffres(&self.launchbox_id) || self.media_id.is_some_and(|m| m <= 0) {
             return Err(Erreur::Refus("Les numéros de ce jeu ne sont pas valables : rien n'est demandé.".into()));
         }
+        if self.jeu.as_deref().is_some_and(|j| !jeu_demande_valable(j)) {
+            return Err(Erreur::Refus("Le jeu de Nexus retenu n'est pas valable : rien n'est demandé.".into()));
+        }
         if self.version_jeu.as_ref().is_some_and(|v| v.exe.trim().is_empty() || v.exe.len() > 64) {
             return Err(Erreur::Refus("La version du jeu n'est pas valable : rien n'est demandé.".into()));
         }
         Ok(())
     }
+}
+
+/// Besoin 72 : un jeu de Nexus envoyé avec une demande, `[a-z0-9]{1,60}`.
+pub fn jeu_demande_valable(j: &str) -> bool {
+    (1..=60).contains(&j.len()) && j.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 /// Les états d'une demande (contrat 1.62, amendement « à la demande »).
@@ -1666,6 +1693,12 @@ pub struct Demande {
     pub pose_automatique: Option<bool>,
     #[serde(default)]
     pub pose_motif: Option<String>,
+    /// Besoin 72 (facultatif, toléré) : le jeu de Nexus envoyé que Firehouse a écarté.
+    #[serde(default)]
+    pub jeu_demande_ecarte: Option<String>,
+    /// Besoin 72 (facultatif, toléré) : pourquoi Firehouse a choisi `jeu` (montré tel quel dans la proposition).
+    #[serde(default)]
+    pub jeu_motif: Option<String>,
 }
 
 /// Une réponse de demande lue et revérifiée (pur) : état connu, `pret` avec un domaine valable, le bon numéro.
@@ -3100,5 +3133,40 @@ mod tests_m2d {
         let a = analyser_actions(&p.actions).unwrap();
         assert_eq!(a[0], ActionPlan::InstallerPrerequis { cle: "nexus:14".into(), mod_id: 14, file_id: None });
         assert!(matches!(&a[1], ActionPlan::PoserMod(m) if m.regles[0].vers == "natives/"));
+    }
+    /// Besoin 72 : `jeu` part s'il est connu ; 400 `jeu_invalide` → renvoyée SANS `jeu`, une seule fois ; un autre 400
+    /// n'est pas renvoyé ; `jeu_demande_ecarte` et `jeu_motif` sont lus (facultatifs).
+    #[tokio::test]
+    async fn le_jeu_retenu_part_et_un_jeu_invalide_fait_renvoyer_sans_lui_une_fois() {
+        let s = MockServer::start();
+        let avec = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/demandes").json_body(json!({"jeu": "residentevil2", "steam_appid": "883710", "titre": "Resident Evil 2", "version_jeu": null}));
+            t.status(400).json_body(json!({"ok": false, "code": "jeu_invalide", "detail": "jeu inconnu"}));
+        });
+        let sans = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/demandes").json_body(json!({"steam_appid": "883710", "titre": "Resident Evil 2", "version_jeu": null}));
+            t.status(200).body(r#"{"ok":true,"demande_id":3,"etat":"pret","jeu":"residentevil22019","pose_automatique":true,"pose_motif":null,"jeu_demande_ecarte":"residentevil2","jeu_motif":"L'année 2019 désigne le remake."}"#);
+        });
+        let autre = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/demandes").json_body(json!({"jeu": "xcom2", "media_id": 7, "titre": "X", "version_jeu": null}));
+            t.status(400).json_body(json!({"ok": false, "code": "corps_invalide", "detail": "x"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let corps = CorpsDemande { jeu: Some("residentevil2".into()), steam_appid: Some("883710".into()), titre: "Resident Evil 2".into(), ..Default::default() };
+        let d = r.demander(&corps).await.unwrap();
+        assert_eq!((d.jeu.as_deref(), d.jeu_demande_ecarte.as_deref(), d.jeu_motif.as_deref()), (Some("residentevil22019"), Some("residentevil2"), Some("L'année 2019 désigne le remake.")));
+        assert!(r.demander(&CorpsDemande { jeu: Some("xcom2".into()), media_id: Some(7), titre: "X".into(), ..Default::default() }).await.is_err());
+        avec.assert_hits(1);
+        sans.assert_hits(1);
+        autre.assert_hits(1);
+        // Les champs du besoin 72 sont facultatifs (réponses réelles sans eux : lues).
+        assert_eq!(lire_demande(DEMANDE_RE4_PRET.as_bytes(), None).unwrap().jeu_motif, None);
+        // Un `jeu` pas valable ne part jamais.
+        for j in ["", "Resident", "re-4", &"a".repeat(61)] {
+            assert!(CorpsDemande { jeu: Some(j.to_string()), media_id: Some(1), titre: "x".into(), ..Default::default() }.verifier().is_err(), "{j}");
+        }
+        assert!(jeu_demande_valable(&"a".repeat(60)));
     }
 }

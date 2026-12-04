@@ -40,7 +40,7 @@ const f = vi.hoisted(() => ({
 
 vi.mock('$lib/api', () => ({
   taille: (o: number) => `${o} o`,
-  estErreurCoeur: () => false,
+  estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
   adresseVignetteMod: (d: string, m: number, e: string, l: number) => `http://vignette.localhost/${d}/${m}/${e}?largeur=${l}`,
   api: {
     modsInstalles: async () => structuredClone(simu.poses),
@@ -104,6 +104,8 @@ async function ouvrir(canape = false) {
   await attendre();
 }
 const lignes = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')];
+/** M2d : le paragraphe d'avancement d'une demande (sélectionnable quand il n'y a plus de bouton). */
+const avancement = () => document.querySelector<HTMLElement>('p[aria-live][tabindex="-1"]');
 const noms = () => lignes().map((l) => l.querySelector('[data-sorte="nom"]')?.textContent?.trim());
 
 beforeEach(() => {
@@ -414,7 +416,7 @@ describe('M2d : avertissement de pose et demandes à Firehouse', () => {
     expect(f.confirmer).toHaveBeenCalledTimes(1);
     expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('Rien n’est téléchargé sur ton PC');
     expect(f.demander).toHaveBeenCalledWith(12, 'seb');
-    expect(screen.getByText('⏳ Firehouse prépare les mods… environ 15 min.')).toBeTruthy();
+    expect(avancement()?.textContent).toBe('⏳ Firehouse prépare les mods… environ 15 min.');
     expect(screen.queryByRole('button', { name: /Demander à Firehouse/ })).toBeNull();
     expect(f.liste).not.toHaveBeenCalled();
   });
@@ -440,7 +442,7 @@ describe('M2d : avertissement de pose et demandes à Firehouse', () => {
     simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
     f.demande.mockImplementation(async () => copie(re2Attente));
     await ouvrir();
-    expect(screen.getByText('⏳ Firehouse prépare les mods… environ 15 min (en attente de son tour).')).toBeTruthy();
+    expect(avancement()?.textContent).toBe('⏳ Firehouse prépare les mods… environ 15 min (attente de son tour).');
     expect(screen.queryByRole('button', { name: /Demander à Firehouse/ })).toBeNull();
     cleanup();
     f.demande.mockImplementation(async () => copie(survivorEchec));
@@ -485,7 +487,8 @@ describe('M2d : avertissement de pose et demandes à Firehouse', () => {
     appliquer('valider');
     await attendre();
     expect(f.demander).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('⏳ Firehouse prépare les mods… environ 15 min.')).toBeTruthy();
+    expect(document.activeElement).toBe(avancement());
+    expect(avancement()?.textContent).toBe('⏳ Firehouse prépare les mods… environ 15 min.');
   });
 });
 
@@ -520,5 +523,79 @@ describe('M2d : le suivi d’une demande (source seule)', () => {
     s.fermer();
     await vi.advanceTimersByTimeAsync(300_000);
     expect(f.demande.mock.calls.length).toBe(m);
+  });
+});
+
+describe('M2d : corrections après revue', () => {
+  it('après la demande, la sélection va sur l’avancement (jamais dans le vide) ; l’annonce est dite hors de la liste', async () => {
+    simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.demander.mockImplementation(async () => copie(re2Post));
+    await ouvrir();
+    // Comme un vrai clic : le bouton a le focus, puis disparaît.
+    const b = screen.getByRole('button', { name: /Demander à Firehouse/ });
+    b.focus();
+    await fireEvent.click(b);
+    await attendre();
+    expect(document.activeElement).toBe(avancement());
+    expect(avancement()?.hasAttribute('data-focus-premier')).toBe(true);
+    expect(document.querySelector('span.annonce[aria-live]')?.textContent).toBe('⏳ Firehouse prépare les mods… environ 15 min.');
+  });
+
+  it('pose_automatique false : le motif en précaution (pas en erreur) et « 🔁 Redemander à Firehouse »', async () => {
+    simu.jeu = { etat: 'pret', domaine: 'kingdomhearts2finalmix', nom: null, candidats: [] } satisfies JeuNexusPc;
+    simu.savoir = { etat: 'inconnu', refus: null, version_exe: null, sauvegardes: null, avertissement_pose: null } satisfies SavoirModsPc;
+    f.demande.mockImplementation(async () => copie(kh2));
+    f.demander.mockImplementation(async () => copie(kh2));
+    await ouvrir();
+    const bandeau = screen.getByText(kh2.pose_motif).closest('div')!;
+    expect(bandeau.classList.contains('alerte')).toBe(true);
+    expect(bandeau.classList.contains('err')).toBe(false);
+    await fireEvent.click(within(bandeau).getByRole('button', { name: '🔁 Redemander à Firehouse' }));
+    await attendre();
+    expect(f.demander).toHaveBeenCalledWith(12, 'seb');
+  });
+
+  it('besoin 72 : une demande prête sous un autre jeu de Nexus est PROPOSÉE (jeu_motif tel quel), jamais prise en silence', async () => {
+    simu.jeu = { etat: 'pret', domaine: 'residentevil2', nom: 'Resident Evil 2 (1998)', candidats: [] } satisfies JeuNexusPc;
+    f.demande.mockImplementation(async () => ({ ...copie(re2Pret), jeu_demande_ecarte: 'residentevil2', jeu_motif: 'L’année 2019 désigne le remake.' }));
+    await ouvrir();
+    expect(f.liste.mock.calls.every((c) => c[1] === 'residentevil2')).toBe(true);
+    expect(screen.getByText('📦 Firehouse a préparé les mods de ce jeu sous « residentevil22019 ».')).toBeTruthy();
+    expect(screen.getByText('L’année 2019 désigne le remake.')).toBeTruthy();
+    f.jeuNexus.mockImplementation(async () => ({ etat: 'pret', domaine: 'residentevil22019', nom: null, candidats: [] }));
+    await fireEvent.click(screen.getByRole('button', { name: '✅ Utiliser « residentevil22019 »' }));
+    await attendre();
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('L’année 2019 désigne le remake.');
+    expect(f.jeuNexus).toHaveBeenCalledWith(12, 'residentevil22019', null);
+    expect(f.liste.mock.calls.at(-1)?.[1]).toBe('residentevil22019');
+    expect(document.querySelector('span.annonce[aria-live]')?.textContent).toBe('Les mods préparés par Firehouse arrivent.');
+  });
+
+  it('refuser la proposition : rien ne change', async () => {
+    simu.jeu = { etat: 'pret', domaine: 'residentevil2', nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.demande.mockImplementation(async () => copie(re2Pret));
+    f.confirmer.mockImplementation(async () => false);
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '✅ Utiliser « residentevil22019 »' }));
+    await attendre();
+    expect(f.jeuNexus).toHaveBeenCalledTimes(1);
+  });
+
+  it('un jeton refusé pendant le suivi : dit, et le suivi s’arrête', async () => {
+    vi.useFakeTimers();
+    simu.jeu = { etat: 'inconnu', domaine: null, nom: null, candidats: [] } satisfies JeuNexusPc;
+    f.demande.mockImplementationOnce(async () => copie(re2Attente)).mockImplementation(async () => {
+      throw { sorte: 'jeton_refuse', motif: 'Firehouse refuse le jeton de ce profil.' };
+    });
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Resident Evil 2', false);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(61_100);
+    expect(f.demande).toHaveBeenCalledTimes(2);
+    expect(s.erreurDemande).toBe('Firehouse refuse le jeton de ce profil.');
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(f.demande).toHaveBeenCalledTimes(2);
+    s.fermer();
   });
 });

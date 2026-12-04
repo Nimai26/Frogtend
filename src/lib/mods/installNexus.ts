@@ -22,7 +22,7 @@ import { aDesEmplacements } from '$lib/parties/parties';
 import { accordModSteam } from './cheatengine';
 import { proposerCopieAvantMod } from './copieAvantMod';
 import { ligneGardeDeCote } from './modsPc';
-import { bilanPose, texteAccordNexus, texteAvertissementCompat, texteBlocagePrerequis } from './modsNexus';
+import { bilanPose, texteAccordNexus, texteAvertissementCompat, texteBlocagePrerequis, texteEchecPrerequis } from './modsNexus';
 import { avecProgres } from './progres.svelte';
 
 /** Ce que le parcours retient d'un mod à l'autre (le mod, puis ses prérequis). */
@@ -135,10 +135,17 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], parent?
   p.enCours.add(m.mod_id);
   try {
     // Préparation chez Firehouse (rien sur le PC), avec sa progression.
-    await avecProgres(`Préparation de « ${m.nom} » chez Firehouse`, false, (suivi) => api.modsPcObtenir(p.id, p.domaine, m.mod_id, m.fichier.file_id, suivi, p.profil), {
-      etape: 'obtention',
-      total: m.fichier.taille ?? 0,
-    });
+    try {
+      await avecProgres(`Préparation de « ${m.nom} » chez Firehouse`, false, (suivi) => api.modsPcObtenir(p.id, p.domaine, m.mod_id, m.fichier.file_id, suivi, p.profil), {
+        etape: 'obtention',
+        total: m.fichier.taille ?? 0,
+      });
+    } catch (e) {
+      // M2d : un PRÉREQUIS que Firehouse n'a pas pu préparer est dit au nom du mod qui le demande.
+      if (!parent) throw e;
+      await informer(`🧩 ${parent}`, texteEchecPrerequis(m.nom, motifDuRefus(e)));
+      return false;
+    }
     const r = await planAvecChoix(p, m, parent);
     if (!r) return false;
     const avertissement = r.plan.compatibilite?.compatible === false;

@@ -310,6 +310,10 @@ export interface DemandeModsPc {
   motif: string | null;
   pose_automatique: boolean | null;
   pose_motif: string | null;
+  /** Besoin 72 (facultatif) : le jeu de Nexus envoyé que Firehouse a écarté. */
+  jeu_demande_ecarte?: string | null;
+  /** Besoin 72 (facultatif) : pourquoi Firehouse a choisi `jeu` (montré tel quel). */
+  jeu_motif?: string | null;
 }
 
 /** M2c : le verdict de compatibilité d'un mod avec la version du jeu (`en_cours` : pas encore calculé, JAMAIS
@@ -1876,7 +1880,7 @@ export const api = {
   modsPcDemander: (id: number, profil: string | null = null) => appeler<DemandeModsPc>('mods_pc_demander', { id, profil }),
   /** M2d : la demande gardée pour ce jeu et ce profil (`null` : aucune), relue chez Firehouse au plus une fois par
    * minute (le cœur tient le rythme). */
-  modsPcDemande: (id: number) => appeler<DemandeModsPc | null>('mods_pc_demande', { id }),
+  modsPcDemande: (id: number, profil: string | null = null) => appeler<DemandeModsPc | null>('mods_pc_demande', { id, profil }),
   tricheInstaller: (id: number, cle: string, programme: string, ligne: string) =>
     appeler<string>('triche_installer', { id, cle, programme, ligne }),
   jeuTailleInstallation: (id: number) => appeler<number>('jeu_taille_installation', { id }),

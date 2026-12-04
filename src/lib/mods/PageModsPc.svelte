@@ -319,7 +319,10 @@
 {#snippet demandeNx()}
   <!-- M2d : le jeu n'a pas encore ses mods chez Firehouse : la demande (accord simple, rien n'est téléchargé sur le PC),
        puis son avancement (une région permanente : seul son texte change, le lecteur d'écran l'annonce). -->
-  <p class="muted" aria-live="polite">{nx.texteDemande ?? ''}</p>
+  <!-- Sans bouton (demande en route), ce paragraphe reçoit la sélection (`data-focus-premier`, focalisable sans être
+       dans l'ordre de tabulation) : la manette et le clavier ne tombent jamais dans le vide. -->
+  <p class="muted" aria-live="polite" tabindex="-1" data-focus-premier={nx.peutDemander ? undefined : ''}>{nx.texteDemande ?? ''}</p>
+  {#if nx.erreurDemande}<p class="bord err">⚠ {nx.erreurDemande}</p>{/if}
   {#if nx.peutDemander}
     <div class="actions">
       <button class="btn petit" data-focus-premier onclick={() => nx.demander()} disabled={nx.bloque}>📨 Demander à Firehouse de préparer les mods de ce jeu</button>
@@ -345,7 +348,23 @@
       {#if nx.savoir?.etat === 'a_confirmer' && !nx.motifSansPose}
         <p class="muted">🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.</p>
       {/if}
-      {#if nx.motifSansPose}<p class="bord err" id={idMotifNx}>{nx.motifSansPose}</p>{/if}
+      {#if nx.motifSansPose}
+        <!-- `pose_automatique: false` : le motif de Firehouse, tel quel (une précaution) ; sinon un refus. -->
+        <div class={nx.motifSansPoseDeFirehouse ? 'bord alerte' : 'bord err'}>
+          <p id={idMotifNx}>{nx.motifSansPose}</p>
+          {#if nx.peutRedemander}
+            <div class="actions"><button class="btn petit" onclick={() => nx.demander()} disabled={nx.bloque}>🔁 Redemander à Firehouse</button></div>
+          {/if}
+        </div>
+      {/if}
+      {#if nx.domainePropose}
+        <!-- Une demande prête sous un autre jeu de Nexus que celui retenu : proposé, jamais pris en silence. -->
+        <div class="bord alerte">
+          <p>📦 Firehouse a préparé les mods de ce jeu sous « {nx.domainePropose} ».</p>
+          {#if nx.demande?.jeu_motif?.trim()}<p>{nx.demande.jeu_motif.trim()}</p>{/if}
+          <div class="actions"><button class="btn petit" onclick={() => nx.proposerDomaine()} disabled={nx.bloque}>✅ Utiliser « {nx.domainePropose} »</button></div>
+        </div>
+      {/if}
       {#if nx.aPreparer}{@render demandeNx()}{/if}
       {#if nx.onglet === 'tous' && messageVersion(nx.derniereTous)}<p class="muted">{messageVersion(nx.derniereTous)}</p>{/if}
       <!-- Une région permanente : seul son texte change (le lecteur d'écran l'annonce). -->
@@ -357,6 +376,8 @@
 {/snippet}
 
 {#if mode === 'tous'}
+  <!-- M2d : ce que la source annonce (demande prête, échec…) : une région permanente hors de la liste. -->
+  <span class="annonce" aria-live="polite">{nx.annonce}</span>
   <ListeMods
     source={nx}
     {titre}

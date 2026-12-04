@@ -115,9 +115,13 @@
   // Le mod choisi vient de la liste AFFICHÉE : sa ligne existe toujours (la fiche y renvoie par aria-describedby).
   const detailMod = $derived(canape ? null : (montres.find((x) => x.cle === choisi) ?? montres[0] ?? null));
 
-  // La source rend le focus dans la liste AFFICHÉE (filtrée), sinon sur « ← Retour ».
+  // La source rend le focus dans la liste AFFICHÉE (filtrée), sinon sur l'action proposée en tête (`data-focus-premier`,
+  // M2d), sinon sur « ← Retour ».
   $effect.pre(() => {
-    source.brancher({ ordreVisible: () => visibles.map((x) => x.cle), lieuDuFocus: () => ({ conteneur: liste_, secours: retourBtn }) });
+    source.brancher({
+      ordreVisible: () => visibles.map((x) => x.cle),
+      lieuDuFocus: () => ({ conteneur: liste_, secours: page_?.querySelector<HTMLElement>('[data-focus-premier]:not(:disabled)') ?? retourBtn }),
+    });
   });
 
   // Un autre jeu ou un autre profil : tout est remis à zéro (jamais les mods d'un autre profil).

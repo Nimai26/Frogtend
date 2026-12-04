@@ -335,7 +335,12 @@ describe('installer un mod servi par Firehouse', () => {
       expect(f.telecharger).not.toHaveBeenCalled();
       expect(f.poser).not.toHaveBeenCalled();
       expect(f.abri).not.toHaveBeenCalled();
-      expect(f.informer.mock.calls[0]).toEqual(['🧩 Skip Intro Movies', 'Il a besoin de « Fluffy Mod Manager », qui s’installe à la main pour l’instant : rien n’a été installé.']);
+      expect(f.informer.mock.calls[0][0]).toBe('🧩 Skip Intro Movies');
+      expect(f.informer.mock.calls[0][1]).toBe(
+        cas === 'a_obtenir'
+          ? 'Firehouse n’a pas encore « Fluffy Mod Manager » : réessaie plus tard. Rien n’a été installé.'
+          : 'Il a besoin de « Fluffy Mod Manager », que Frogtend ne peut pas installer seul : rien n’a été installé.',
+      );
     });
   }
 
@@ -361,6 +366,20 @@ describe('installer un mod servi par Firehouse', () => {
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
     expect(f.informer.mock.calls[0][1]).toContain('« mod 14 »');
     expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('la préparation du prérequis échoue chez Firehouse : dit au nom du mod qui le demande, rien téléchargé', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 3169 ? prepRe4('Fluffy Mod Manager') : prep(14, 6737)));
+    f.plan.mockImplementation(async (_id: number, _d: string, mod: number) => planRe4(mod, PLAN_FLUFFY_REFUSE));
+    f.obtenir.mockImplementation(async (...a: unknown[]) => {
+      if (a[2] === 14) throw new Error('Nexus Mods ne répond pas.');
+    });
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
+    expect(f.informer.mock.calls[0][0]).toBe('🧩 Skip Intro Movies');
+    expect(f.informer.mock.calls[0][1]).toMatch(/^Il a besoin de « Fluffy Mod Manager », que Firehouse n’a pas pu préparer : rien n’a été installé\./);
+    expect(f.toast).not.toHaveBeenCalled();
+    expect(f.telecharger).not.toHaveBeenCalled();
+    f.obtenir.mockImplementation(async () => {});
   });
 
   it('le mod demandé lui-même arrêté (pas un prérequis) : le message de Firehouse tel quel', async () => {

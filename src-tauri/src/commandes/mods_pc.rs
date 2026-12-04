@@ -407,9 +407,7 @@ pub async fn mods_pc_preparer(noyau: State<'_, Noyau>, id: i64, domaine: String,
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
     // M2d : Firehouse a dit que Frogtend ne pose pas seul les mods de ce jeu (`pose_automatique: false`) : refusé.
-    if let Some(m) = pose_refusee_par_demande(lire_demande_gardee(&s.dossier, id).as_ref(), &domaine) {
-        return Err(Erreur::Refus(m));
-    }
+    refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let (_, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
     retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
@@ -466,6 +464,7 @@ pub async fn mods_pc_obtenir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, d
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
+    refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
@@ -590,6 +589,7 @@ pub async fn mods_pc_plan(
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
+    refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let version = version_du_jeu(&s, &relais, &j, &domaine).await?;
     let choix = choix_nets(choix);
@@ -681,6 +681,7 @@ pub async fn mods_pc_telecharger(
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
+    refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let version = nr::VersionJeu { affichee: None, exe: version_du_jeu(&s, &relais, &j, &domaine).await? };
     let choix = choix_nets(choix);
@@ -731,9 +732,7 @@ pub async fn mods_pc_poser(
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
-    if let Some(m) = pose_refusee_par_demande(lire_demande_gardee(&s.dossier, id).as_ref(), &domaine) {
-        return Err(Erreur::Refus(m));
-    }
+    refuser_si_pose_manuelle(&s, id, &domaine)?;
     if steam.is_some() || gog {
         risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
     }
@@ -874,8 +873,12 @@ pub fn relire_demande_maintenant(g: &DemandeGardee, maintenant: u64) -> bool {
 /// Steam), la base LaunchBox (`launchbox`), le titre, la version du programme si Frogtend l'a lue.
 pub fn corps_demande(j: &crate::jeux_pc::JeuPc, launchbox: Option<i64>, version_exe: Option<String>) -> nr::CorpsDemande {
     let boutique = j.installation.as_ref().and_then(|i| i.boutique.as_ref());
-    let cle = |source: &str| boutique.filter(|b| b.source == source).map(|b| b.cle.trim().to_string()).filter(|c| !c.is_empty());
+    // Une clé de boutique qui n'est pas un numéro est omise (jamais toute la demande refusée pour elle).
+    let cle = |source: &str| {
+        boutique.filter(|b| b.source == source).map(|b| b.cle.trim().to_string()).filter(|c| !c.is_empty() && c.len() <= 20 && c.bytes().all(|b| b.is_ascii_digit()))
+    };
     nr::CorpsDemande {
+        jeu: None,
         media_id: (j.id > 0).then_some(j.id),
         gog_id: cle("gog"),
         steam_appid: cle("steam"),
@@ -907,10 +910,15 @@ fn garder_demande(s: &crate::noyau::Session, id: i64, d: &nr::Demande, maintenan
     let g = DemandeGardee { demande: d.clone(), lue_le: maintenant };
     s.garder_fichier(&fichier_demande(&s.dossier, id), &serde_json::to_vec(&g).map_err(|_| Erreur::Disque("La demande n'a pas pu être gardée.".into()))?)?;
     if let (true, Some(domaine)) = (d.etat == "pret", d.jeu.as_ref()) {
-        // Le nom déjà retenu pour ce même jeu de Nexus est gardé ; sinon aucun (jamais inventé).
-        let nom = lire_jeu_nexus(&s.dossier, id).filter(|g| g.domaine == *domaine).and_then(|g| g.nom);
-        let jg = JeuNexusGarde { domaine: domaine.clone(), nom };
-        s.garder_fichier(&fichier_jeu_nexus(&s.dossier, id), &serde_json::to_vec(&jg).map_err(|_| Erreur::Disque("Le choix n'a pas pu être gardé.".into()))?)?;
+        // Retenu seulement si AUCUN jeu de Nexus ne l'est pour ce profil et ce jeu, ou si c'est le même (son nom est
+        // alors gardé) : un autre choix n'est JAMAIS écrasé en silence — l'écran propose de l'utiliser.
+        match lire_jeu_nexus(&s.dossier, id) {
+            Some(g) if g.domaine != *domaine => {}
+            retenu => {
+                let jg = JeuNexusGarde { domaine: domaine.clone(), nom: retenu.and_then(|g| g.nom) };
+                s.garder_fichier(&fichier_jeu_nexus(&s.dossier, id), &serde_json::to_vec(&jg).map_err(|_| Erreur::Disque("Le choix n'a pas pu être gardé.".into()))?)?;
+            }
+        }
     }
     Ok(())
 }
@@ -932,6 +940,15 @@ pub fn pose_refusee_par_demande(g: Option<&DemandeGardee>, domaine: &str) -> Opt
     )
 }
 
+/// La garde des étapes d'un mod (accord, obtention, plan, téléchargement, pose) : refusée quand Firehouse a dit que
+/// Frogtend ne pose pas seul les mods de ce jeu de Nexus (`pose_automatique: false`), avec son motif tel quel.
+pub(crate) fn refuser_si_pose_manuelle(s: &crate::noyau::Session, id: i64, domaine: &str) -> Resultat<()> {
+    match pose_refusee_par_demande(lire_demande_gardee(&s.dossier, id).as_ref(), domaine) {
+        Some(m) => Err(Erreur::Refus(m)),
+        None => Ok(()),
+    }
+}
+
 /// 📨 Demande à Firehouse de préparer les mods de ce jeu (après l'accord simple de la personne ; rien n'est téléchargé
 /// sur le PC). Une demande déjà suivie pour ce jeu et ce profil n'est jamais refaite : elle est rendue telle quelle.
 #[tauri::command]
@@ -942,7 +959,9 @@ pub async fn mods_pc_demander(noyau: State<'_, Noyau>, id: i64, profil: Option<S
     if let Some(g) = lire_demande_gardee(&s.dossier, id).filter(|g| demande_suivie(&g.demande)) {
         return Ok(g.demande);
     }
-    let corps = corps_demande(&j, launchbox_du_jeu(&s, id), version_connue(&s.dossier, id));
+    let mut corps = corps_demande(&j, launchbox_du_jeu(&s, id), version_connue(&s.dossier, id));
+    // Besoin 72 : le jeu de Nexus déjà retenu pour ce profil et ce jeu, s'il y en a un (valable).
+    corps.jeu = lire_jeu_nexus(&s.dossier, id).map(|g| g.domaine).filter(|d| nr::jeu_demande_valable(d));
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let r = relais.demander(&corps).await;
     if s.est_perimee() {
@@ -960,34 +979,58 @@ pub async fn mods_pc_demander(noyau: State<'_, Noyau>, id: i64, profil: Option<S
     Ok(d)
 }
 
-/// 📨 La demande gardée pour ce jeu et ce profil (`None` : aucune), relue chez Firehouse si elle est suivie et lue il y
-/// a une minute au moins. Firehouse injoignable : la dernière réponse gardée (relue à l'appel suivant). Une demande
-/// que Firehouse ne retrouve plus (404) devient un échec dit (la personne peut la refaire).
-#[tauri::command]
-pub async fn mods_pc_demande(noyau: State<'_, Noyau>, id: i64) -> Resultat<Option<nr::Demande>> {
-    noyau.jeu_visible(id).await?;
-    let s = noyau.session().await?;
-    let Some(g) = lire_demande_gardee(&s.dossier, id) else { return Ok(None) };
-    let maintenant = nr::maintenant_unix();
+/// Ce que rend le suivi d'une demande : la demande (gardée), et son état d'avant quand il a changé (pour le journal).
+pub struct Suivi {
+    pub demande: Option<nr::Demande>,
+    pub avant: Option<String>,
+}
+
+/// Le suivi d'une demande gardée (`None` : aucune) : relue chez Firehouse seulement si elle est suivie et que la
+/// dernière TENTATIVE date d'une minute au moins. L'heure de la tentative est notée même en échec (une 500, une 400…
+/// n'est jamais relue avant une minute), sauf réseau absent (rien n'est parti). 404 : la demande devient un échec dit
+/// (la personne peut la refaire). 401 (jeton refusé) : l'erreur remonte (l'écran arrête de suivre). Toute autre
+/// erreur : la dernière réponse gardée.
+pub async fn suivre_demande(s: &crate::noyau::Session, relais: &nr::Relais<'_>, id: i64, maintenant: u64) -> Resultat<Suivi> {
+    let Some(g) = lire_demande_gardee(&s.dossier, id) else { return Ok(Suivi { demande: None, avant: None }) };
     if !relire_demande_maintenant(&g, maintenant) {
-        return Ok(Some(g.demande));
+        return Ok(Suivi { demande: Some(g.demande), avant: None });
     }
-    let Ok(client) = client_relais(&s) else { return Ok(Some(g.demande)) };
-    let r = nr::Relais::nouveau(client).demande(g.demande.demande_id).await;
+    let r = relais.demande(g.demande.demande_id).await;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     let d = match r {
         Ok(d) => d,
         Err(Erreur::Introuvable(m)) => nr::Demande { etat: "echec".into(), motif: Some(m), etape: None, estimation_min: None, ..g.demande.clone() },
-        // Hors ligne, quota, Firehouse en panne : rien ne change, relu à l'appel suivant.
-        Err(_) => return Ok(Some(g.demande)),
+        // Rien n'est parti : relu à l'appel suivant.
+        Err(Erreur::Reseau(_)) => return Ok(Suivi { demande: Some(g.demande), avant: None }),
+        Err(e) => {
+            // La tentative est notée (même demande, nouvelle heure) : pas de nouvelle question avant une minute.
+            garder_demande(s, id, &g.demande, maintenant)?;
+            return match e {
+                Erreur::JetonRefuse(_) => Err(e),
+                _ => Ok(Suivi { demande: Some(g.demande), avant: None }),
+            };
+        }
     };
-    garder_demande(&s, id, &d, maintenant)?;
-    if d.etat != g.demande.etat {
+    garder_demande(s, id, &d, maintenant)?;
+    let avant = (d.etat != g.demande.etat).then(|| g.demande.etat.clone());
+    Ok(Suivi { demande: Some(d), avant })
+}
+
+/// 📨 La demande gardée pour ce jeu et ce profil (`None` : aucune), relue chez Firehouse au plus une fois par minute
+/// ([`suivre_demande`]). Sans client vers Firehouse (mode simulé) : la dernière réponse gardée.
+#[tauri::command]
+pub async fn mods_pc_demande(noyau: State<'_, Noyau>, id: i64, profil: Option<String>) -> Resultat<Option<nr::Demande>> {
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let Ok(client) = client_relais(&s) else { return Ok(lire_demande_gardee(&s.dossier, id).map(|g| g.demande)) };
+    let r = suivre_demande(&s, &nr::Relais::nouveau(client), id, nr::maintenant_unix()).await?;
+    if let (Some(d), Some(_)) = (&r.demande, &r.avant) {
         noyau.journaliser(&format!("mods nexus du jeu {id} : demande {} → {}", d.demande_id, d.etat));
     }
-    Ok(Some(d))
+    Ok(r.demande)
 }
 
 #[cfg(test)]
@@ -1496,5 +1539,143 @@ mod tests {
         }
         // Le plan réel de RE4 « Skip Intro » : prêt, il demande Fluffy (nexus:14, fichier principal).
         assert!(matches!(vu_du_plan(plan_de(m::PLAN_RE4_SKIP_INTRO)), PlanVu::Pret { prerequis, .. } if prerequis == vec![PrerequisPlan { mod_id: 14, file_id: None }]));
+    }
+    // ---- M2d, corrections après revue ----
+
+    #[test]
+    fn pose_automatique_false_garde_chaque_etape() {
+        use crate::nexus_relais::exemples_m2d as m;
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path(), "seb");
+        assert!(refuser_si_pose_manuelle(&s, 40, "kingdomhearts2finalmix").is_ok());
+        garder_demande(&s, 40, &demande(m::DEMANDE_KH2_SANS_POSE), 1).unwrap();
+        assert!(matches!(refuser_si_pose_manuelle(&s, 40, "kingdomhearts2finalmix"), Err(Erreur::Refus(t)) if t.starts_with("Frogtend ne sait pas encore poser seul")));
+        // Un autre jeu (PC) ou un autre jeu de Nexus : rien.
+        assert!(refuser_si_pose_manuelle(&s, 41, "kingdomhearts2finalmix").is_ok());
+        assert!(refuser_si_pose_manuelle(&s, 40, "residentevil42023").is_ok());
+        // Les cinq commandes appellent la garde (accord, obtention, plan, téléchargement, pose).
+        let src = include_str!("mods_pc.rs");
+        let appel = format!("    refuser_si_pose_manuelle(&s, id, &domaine){};", "?");
+        assert_eq!(src.matches(appel.as_str()).count(), 5);
+    }
+
+    #[test]
+    fn pret_ne_remplace_jamais_en_silence_un_autre_jeu_de_nexus_retenu() {
+        use crate::nexus_relais::exemples_m2d as m;
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path(), "seb");
+        let ecrire = |id: i64, g: &JeuNexusGarde| s.garder_fichier(&fichier_jeu_nexus(d.path(), id), &serde_json::to_vec(g).unwrap()).unwrap();
+        // Un autre jeu de Nexus retenu (choisi par la personne) : gardé ; la demande prête est gardée à côté.
+        ecrire(30, &JeuNexusGarde { domaine: "residentevil2".into(), nom: Some("Resident Evil 2 (1998)".into()) });
+        garder_demande(&s, 30, &demande(m::DEMANDE_RE2_PRET), 1).unwrap();
+        assert_eq!(lire_jeu_nexus(d.path(), 30).map(|g| g.domaine), Some("residentevil2".into()));
+        assert_eq!(lire_demande_gardee(d.path(), 30).and_then(|g| g.demande.jeu), Some("residentevil22019".into()));
+        // Le même : son nom est gardé.
+        ecrire(31, &JeuNexusGarde { domaine: "residentevil22019".into(), nom: Some("Resident Evil 2".into()) });
+        garder_demande(&s, 31, &demande(m::DEMANDE_RE2_PRET), 1).unwrap();
+        assert_eq!(lire_jeu_nexus(d.path(), 31), Some(JeuNexusGarde { domaine: "residentevil22019".into(), nom: Some("Resident Evil 2".into()) }));
+    }
+
+    #[test]
+    fn une_cle_de_boutique_pas_numerique_est_omise_et_le_titre_compte_en_caracteres() {
+        let mut j = jeu(-7, &"é".repeat(300));
+        j.installation = Some(crate::jeux_pc::Installation {
+            dossier: String::new(),
+            methode: crate::installation::Methode::Aucune,
+            lanceur: None,
+            fichier_du_jeu: None,
+            installe_le: String::new(),
+            versions: vec![],
+            boutique: Some(crate::jeux_pc::LancementBoutique { source: "steam".into(), cle: "abc-12".into() }),
+            extraits: vec![],
+        });
+        let c = corps_demande(&j, Some(199527), None);
+        assert_eq!((c.steam_appid.as_deref(), c.launchbox_id.as_deref()), (None, Some("199527")));
+        // 300 caractères accentués (600 octets) : accepté.
+        assert!(c.verifier().is_ok());
+    }
+
+    /// Le suivi d'une demande avec un faux Firehouse : la demande RE2 en préparation gardée (lue à 1000), le serveur et
+    /// sa réponse au GET.
+    fn suivi_avec(statut: u16, corps: serde_json::Value) -> (tempfile::TempDir, httpmock::MockServer, usize) {
+        let d = tempfile::tempdir().unwrap();
+        let srv = MockServer::start();
+        let id = srv
+            .mock(|w, t| {
+                w.method(GET).path("/api/jeux/v1/nexus/demandes/3");
+                t.status(statut).json_body(corps);
+            })
+            .id;
+        let s = session(d.path(), "seb");
+        garder_demande(&s, 30, &demande(crate::nexus_relais::exemples_m2d::DEMANDE_RE2_EN_ATTENTE), 1000).unwrap();
+        (d, srv, id)
+    }
+
+    fn hits(srv: &httpmock::MockServer, id: usize) -> usize {
+        httpmock::Mock::new(id, srv).hits()
+    }
+
+    #[tokio::test]
+    async fn une_500_n_est_pas_relue_avant_une_minute() {
+        let (d, srv, m) = suivi_avec(500, serde_json::json!({"ok": false}));
+        let s = session(d.path(), "seb");
+        let c = crate::firehouse::Client::nouveau(&srv.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = relais(&c, &g);
+        let x = suivre_demande(&s, &r, 30, 2000).await.unwrap();
+        assert_eq!(x.demande.map(|d| d.etat), Some("en_preparation".into()));
+        assert_eq!(hits(&srv, m), 1);
+        // Rappel immédiat (puis à +59 s) : AUCUNE requête de plus.
+        suivre_demande(&s, &r, 30, 2000).await.unwrap();
+        suivre_demande(&s, &r, 30, 2059).await.unwrap();
+        assert_eq!(hits(&srv, m), 1);
+        assert_eq!(lire_demande_gardee(d.path(), 30).unwrap().lue_le, 2000, "la tentative est notée");
+        // Une minute après : relue.
+        suivre_demande(&s, &r, 30, 2060).await.unwrap();
+        assert_eq!(hits(&srv, m), 2);
+    }
+
+    #[tokio::test]
+    async fn un_jeton_refuse_remonte_et_la_tentative_est_notee() {
+        let (d, srv, _m) = suivi_avec(401, serde_json::json!({"ok": false}));
+        let s = session(d.path(), "seb");
+        let c = crate::firehouse::Client::nouveau(&srv.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        assert!(matches!(suivre_demande(&s, &relais(&c, &g), 30, 2000).await, Err(Erreur::JetonRefuse(_))));
+        assert_eq!(lire_demande_gardee(d.path(), 30).unwrap().lue_le, 2000);
+    }
+
+    #[tokio::test]
+    async fn un_404_devient_un_echec_et_pret_est_garde() {
+        let (d, srv, m) = suivi_avec(404, serde_json::json!({"ok": false, "code": "introuvable", "detail": "x"}));
+        let s = session(d.path(), "seb");
+        let c = crate::firehouse::Client::nouveau(&srv.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let x = suivre_demande(&s, &relais(&c, &g), 30, 2000).await.unwrap();
+        let dm = x.demande.unwrap();
+        assert_eq!((dm.etat.as_str(), dm.motif.as_deref(), x.avant.as_deref()), ("echec", Some(nr::DEMANDE_PERDUE), Some("en_preparation")));
+        // Plus jamais relue.
+        suivre_demande(&s, &relais(&c, &g), 30, 99_000).await.unwrap();
+        assert_eq!(hits(&srv, m), 1);
+        // Prête : gardée, et le jeu de Nexus retenu.
+        let (d, srv, _m) = suivi_avec(200, ex::v(crate::nexus_relais::exemples_m2d::DEMANDE_RE2_PRET));
+        let s = session(d.path(), "seb");
+        let c = crate::firehouse::Client::nouveau(&srv.base_url(), "j").unwrap();
+        let x = suivre_demande(&s, &relais(&c, &g), 30, 2000).await.unwrap();
+        assert_eq!(x.demande.and_then(|d| d.jeu), Some("residentevil22019".into()));
+        assert_eq!(lire_jeu_nexus(d.path(), 30).map(|g| g.domaine), Some("residentevil22019".into()));
+    }
+
+    #[tokio::test]
+    async fn sans_reseau_rien_n_est_note() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path(), "seb");
+        garder_demande(&s, 30, &demande(crate::nexus_relais::exemples_m2d::DEMANDE_RE2_EN_ATTENTE), 1000).unwrap();
+        // Un port fermé : la connexion échoue (aucun vrai serveur touché).
+        let c = crate::firehouse::Client::nouveau("http://127.0.0.1:9", "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let x = suivre_demande(&s, &relais(&c, &g), 30, 2000).await.unwrap();
+        assert_eq!(x.demande.map(|d| d.etat), Some("en_preparation".into()));
+        assert_eq!(lire_demande_gardee(d.path(), 30).unwrap().lue_le, 1000);
     }
 }
