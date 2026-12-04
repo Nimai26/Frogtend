@@ -347,3 +347,14 @@ codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exem
    3 914 528 o, sha256 15032930ca53ac9989b1975c3b79ddfd9f0baaa78408ca4ca318ca2170ac09fc (ReShade32/64.dll + 4 .json).
 6. `commandes: []` pour reshade ; executer_outil dans aucun plan ; VERSION_CALCUL = 5. Ignorer une commande
    reshade_installer annoncée brièvement avant la livraison. D5 réel juste après la livraison.
+
+## Registre : champs null (04/12) et lot 3b proposé
+- Défaut de Frogtend 0.245/0.246 : un champ null (version de reshade_shaders, ou fichier/revision/place/duree d'un outil
+  non gardé) faisait tomber la lecture du registre ENTIER. Firehouse 4.47.1 : `version` toujours chaîne ("" si
+  inconnue). Frogtend 0.246.1 : chaque entrée lue à part, entrée incomplète écartée, outil non gardé jamais proposé.
+  Demandé à Firehouse : ne pas lister un outil non gardé, ou des valeurs neutres au lieu de null.
+- Lot 3b (paquets d'effets EffectPackages.ini, préset d'ancien format résolu par `technique`) : forme acceptée par
+  Frogtend, SAUF le « : » des clés → `reshade_fx_<paquet>` (motif ^reshade_fx_[a-z0-9]+$ ; « : » interdit dans un nom
+  de fichier Windows ; plus tard `trainer_<id>`). Paquets résolus par Firehouse sans question, annoncés dans l'accord
+  unique ; reshade_shaders = dépendance des paquets (retrait refusé tant qu'un paquet l'exige) ; `requiert: [cle]`
+  demandé si un paquet dépend d'un autre ; ancien format seulement si runtime.cpp le lit.
