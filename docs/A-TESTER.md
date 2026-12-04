@@ -50,7 +50,7 @@
 - [x] 2. (validé par Seb le 04/12 : « ⏳ Vérification en cours… » puis « ✅ Marche avec ta version » sans que la liste bouge, après liaison de l'exe « 2.5 » à 2.50 dans Firehouse) Onglet « Tous » : le total s'affiche ; les lignes disent « ⏳ Vérification en cours… » puis, ~30 s après,
       leur verdict, sans que la liste bouge. (Tant que la version de ton exe n'est pas reliée à « 2.50 » dans
       Firehouse, tout peut rester « ❔ Compatibilité inconnue ».)
-- [ ] 3. Rechercher « archive », changer de tri : la liste est relue.
+- [ ] 3. Rechercher « archive », changer de tri : la liste est relue. (Seb 04/12 : recherche à 0 = défaut Firehouse corrigé en 4.47.2 ; tris qui vidaient la liste = défaut Frogtend corrigé en 0.246.2 → à refaire)
 - [ ] 4. Installer « Cyber Engine Tweaks » : lire l'accord (taille, mention de l'IA, parties), puis « préparation chez
       Firehouse », puis la pose ; le voir dans « Mes mods ».
 - [ ] 5. Installer « ArchiveXL » : RED4ext annoncé dans le même accord et posé AVANT.

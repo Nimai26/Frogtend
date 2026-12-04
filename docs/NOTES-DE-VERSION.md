@@ -1,5 +1,10 @@
 # Notes de version de Frogtend
 
+## 0.246.2 — 🛠 Correctif : les tris de « Tous les mods »
+
+- Changer de tri (« Les plus téléchargés », « Les plus récents ») ne vide plus la liste : ce qui vient d'être reçu
+  reste affiché, et la compatibilité se met à jour toute seule quelques secondes plus tard.
+
 ## 0.246.1 — 🛠 Correctif : la liste des outils de mods
 
 - Si Firehouse sert un outil avec une information manquante, Frogtend l'écarte simplement : les autres outils
