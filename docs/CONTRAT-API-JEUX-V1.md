@@ -981,6 +981,12 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   `a_confirmer` (forme définitive) ; un savoir par domaine Nexus (XCOM 2 = War of the Chosen seulement, limite connue).
   Exemples réels (XCOM 2 78/2256, Skyrim SE Immersive Citizens 173/292849 a_choisir → pret, 400 choix_invalide, CET avec
   version_affichee) dans SA docs/frogtend/EXEMPLES-API-JEUX-V1.md : texte exact demandé par message le 04/12.
+- **Précisions de forme (Firehouse, 04/12)** : partout où une racine est attendue (`alors.racine`,
+  `ne_jamais_ecraser[].racine`, `activation.fichier.racine`, `vers_racine`), la valeur est un nom de racine du savoir OU
+  un nom de BASE (= le dossier de la base lui-même : `jeu`, `documents_my_games`, `appdata_local`) ; une racine ne porte
+  jamais le nom d'une base (refusé au contrôle du savoir) ; `vers_racine` ne vaut jamais `appdata_local` ni une racine
+  posée sur elle. `vers` n'est JAMAIS vide : préfixe → finit par « / » ; fichier exact → chemin de fichier, nom compris.
+  Frogtend REFUSE un `vers` vide par prudence (amendement annoncé d'abord si cela changeait).
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
