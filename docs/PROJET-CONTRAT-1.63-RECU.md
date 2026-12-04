@@ -333,3 +333,17 @@ codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exem
   ReShade.ini réel (setup/Utilities/IniFile.cs:80-102) : « [GENERAL] », lignes Cle=Valeur sans espace, ligne vide après
   la section et en fin, CRLF, UTF-8 AVEC BOM → ini_cle `encodage "utf-8-bom"`, `section "GENERAL"`. executer_outil
   retiré de la 4.46.0. Exe 64 bits seulement (forme de l'indication demandée). D5 réel attendu.
+
+## Lot 3 « ReShade sans exécution » — réponses de Firehouse (04/12, codé en 4.47.0 ; § G de son projet)
+1. 64 bits : Frogtend lit lui-même l'en-tête PE de savoir.exe (PE32+, machine 0x8664) ; 32 bits ou illisible = refus.
+2. `installation_selon {parametre:"api", installations:{d3d9|dxgi|opengl: [poser_mod ReShade64.dll → jeu:<nom>,
+   ignorer le reste, ini_cle EffectSearchPaths, ini_cle TextureSearchPaths]}}` (d3d10/11/12 → dxgi côté savoir) ;
+   dll_proxy = les 6 noms.
+3. ini_cle : section GENERAL, "=", "utf-8-bom", CRLF ; section absente d'un fichier existant = ajoutée à la fin ;
+   PresetPath aussi en utf-8-bom ; valeurs `.\reshade-shaders\Shaders\**` et `.\reshade-shaders\Textures\**`.
+4. Signature : ReShade64.dll signée par un certificat AUTO-SIGNÉ (CN=ReShade) → WinVerifyTrust échouerait toujours ;
+   AUCUN champ signature servi ; le sha256 de l'archive suffit (Firehouse a vérifié l'installateur d'origine).
+5. `/nexus/outils/reshade/fichier` = l'archive embarquée extraite comme l'installateur : pour 6.8.0, ReShade_6.8.0.zip,
+   3 914 528 o, sha256 15032930ca53ac9989b1975c3b79ddfd9f0baaa78408ca4ca318ca2170ac09fc (ReShade32/64.dll + 4 .json).
+6. `commandes: []` pour reshade ; executer_outil dans aucun plan ; VERSION_CALCUL = 5. Ignorer une commande
+   reshade_installer annoncée brièvement avant la livraison. D5 réel juste après la livraison.
