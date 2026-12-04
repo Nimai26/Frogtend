@@ -897,6 +897,14 @@ Reçu par message de la session Firehouse (26/11), texte du BRIEF § 1.55 + exem
 - Où le poser côté Frogtend : à proposer à Firehouse (un dossier de mod à part, ex. « Firehouse — musiques », ne
   contenant que `romfs/Audio/Static/BGM.bars`, à côté des dossiers des mods).
 
+### Documentation par l'API (Firehouse 4.41.4, 04/12 02:20, décision de Seb selon Firehouse)
+`GET /api/jeux/v1/docs` → `{ok, docs: [{nom, taille_octets, sha256, modifie_le, url}]}` (les .md de SON
+docs/frogtend/ : contrats 1.54, 1.57, 1.62, EXEMPLES-API-JEUX-V1.md, BRIEF, CHARTE, MÉTHODE…) ; `GET
+/api/jeux/v1/docs/{nom}` → Markdown tel quel (`text/markdown; charset=utf-8`), ETag `"<sha256>"`, 304 sur
+If-None-Match. JETON ADMIN seulement (sinon 404 neutre), lecture seule. Selon Firehouse, c'est la source qui fait foi,
+plus à jour que ses messages. Côté Frogtend (agent) : pas encore lu, car il faut un jeton admin ; la façon de
+l'utiliser sans l'afficher ni l'écrire est à convenir avec Seb.
+
 ### 1.62 (03/12, FIGÉ chez Firehouse, commit c52a75b8 ; lots 1 à 3 SERVIS : lot 2 en 4.40.0 le 03/12 23:34, lot 3 (plan) en 4.41.3 le 04/12 01:57) — les mods de TOUS les jeux PC (besoin 71)
 Reçu par message de la session Firehouse (03/12, texte complet du projet révisé + 4 précisions de Frogtend intégrées).
 Préfixe `/api/jeux/v1/nexus/`, `X-Api-Jeux-Version: 1.62` ; erreurs, quota, adulte = absent, tailles en octets :
