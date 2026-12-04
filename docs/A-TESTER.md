@@ -47,7 +47,7 @@
 (Une étape à la fois. Les « savoirs » de Firehouse sont encore « préparés par l'IA, pas encore relus ».)
 - [x] 1. (validé par Seb le 04/12 : Tous les mods (28 212), Recommandés (3) avec vignettes et fiche) Cyberpunk 2077 ▸ ⚙ Gérer le jeu ▸ 🧩 Mods : le choix « 🧩 Mes mods | 📚 Tous les mods » est en tête ;
       « Mes mods » est comme avant ; « Tous les mods » montre les Recommandés avec leurs vignettes.
-- [ ] 2. Onglet « Tous » : le total s'affiche ; les lignes disent « ⏳ Vérification en cours… » puis, ~30 s après,
+- [x] 2. (validé par Seb le 04/12 : « ⏳ Vérification en cours… » puis « ✅ Marche avec ta version » sans que la liste bouge, après liaison de l'exe « 2.5 » à 2.50 dans Firehouse) Onglet « Tous » : le total s'affiche ; les lignes disent « ⏳ Vérification en cours… » puis, ~30 s après,
       leur verdict, sans que la liste bouge. (Tant que la version de ton exe n'est pas reliée à « 2.50 » dans
       Firehouse, tout peut rester « ❔ Compatibilité inconnue ».)
 - [ ] 3. Rechercher « archive », changer de tri : la liste est relue.
