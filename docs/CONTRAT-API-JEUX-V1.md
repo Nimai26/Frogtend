@@ -973,7 +973,7 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   = 8 hexa, inclut la version du calcul ; prérequis adulte/absent ou compatibilité false/haute → refuse ; externes
   hors des actions ; préfixes « / » dans `ignorer` (demandés). Premier vrai plan relevé : CET 107/168615 → pret, 19/19
   couverts, `regles [{depuis "bin/", vers_racine "jeu", vers "bin/"}]`, taille_decompressee 45148141, compatible/haute.
-- **Lot 3 SERVI (4.41.3, 04/12 01:57) + § 4 bis (décision de Seb du 04/12 selon Firehouse, à confirmer par Seb)** :
+- **Lot 3 SERVI (4.41.3, 04/12 01:57) + § 4 bis (décision de Seb du 04/12, confirmée par Seb à Frogtend le 04/12)** :
   3ᵉ base fermée `appdata_local` (= AppData\Local\, dossier connu de Windows résolu par Frogtend), SEULEMENT pour le
   fichier d'activation (ex. `appdata_local/Skyrim Special Edition/plugins.txt`, liste_texte, préfixe `*`) ; JAMAIS une
   destination de pose (refusée par Firehouse au contrôle du savoir ; Frogtend refuse aussi toute règle qui y mène) ;
