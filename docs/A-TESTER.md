@@ -6,6 +6,10 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🖼 Images des serveurs hors ligne (0.244.1)
+- [ ] 1. Page des serveurs avec Internet : images de Minecraft et Palworld. Ferme Frogtend, coupe le réseau, rouvre la
+      page : les images sont toujours là (bureau et Taodbox).
+
 ## 📨 Demander les mods d'un jeu (0.244.0, lot M2d)
 - [ ] 1. Resident Evil 4 (2023) ▸ 🧩 Mods ▸ « 📚 Tous les mods » : la phrase sur REFramework et son « Loose File
       Loader » est en tête.

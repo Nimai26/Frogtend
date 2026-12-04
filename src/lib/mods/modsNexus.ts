@@ -209,6 +209,7 @@ const ETAPES_DEMANDE: Record<string, string> = {
   candidats: 'choix des mods à proposer',
   savoir: 'apprentissage de la pose des mods',
   fiches: 'écriture des fiches en français',
+  verification: 'vérification sur les mods les plus utilisés', // Firehouse 4.43.0
 };
 
 /** L'étape dite en mots simples (`null` : rien à dire). */

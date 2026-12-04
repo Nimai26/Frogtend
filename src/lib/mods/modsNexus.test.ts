@@ -187,6 +187,7 @@ describe('M2d : les demandes à Firehouse', () => {
       ['candidats', 'choix des mods à proposer'],
       ['savoir', 'apprentissage de la pose des mods'],
       ['fiches', 'écriture des fiches en français'],
+      ['verification', 'vérification sur les mods les plus utilisés'],
     ])
       expect(libelleEtapeDemande(e)).toBe(l);
     expect(libelleEtapeDemande('inconnue')).toBeNull();

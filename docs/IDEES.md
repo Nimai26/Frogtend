@@ -257,3 +257,4 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   l'adresse et du mot de passe dans Palworld à la manette est le point faible. Piste : clavier à l'écran de Steam
   (Big Picture, non vérifié) ou saisie simulée par Frogtend. À étudier, pas dans SV4.
 - (04/12) Images des serveurs gardées par profil : les faire entrer dans le plafond des images et le ménage (serveurs retirés de la liste), comme les jaquettes. Volume faible aujourd'hui.
+- (04/12) vignette.localhost sert une vignette déjà gardée par ce profil sans revérifier que le mod est encore dans ses listes (même compte). Risque faible (dossier du profil, oublié au changement de compte) ; à revoir si un mod peut devenir caché pour un même compte.

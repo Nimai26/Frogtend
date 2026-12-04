@@ -1,5 +1,13 @@
 # Notes de version de Frogtend
 
+## 0.244.1 — 🖼 Images des serveurs gardées sur le PC
+
+- Les images des serveurs de jeux (Minecraft, Palworld…) sont gardées sur le PC, pour chaque profil : elles restent
+  visibles sans réseau, et se mettent à jour quand Firehouse les change.
+- Prudence : quand un profil change de compte Firehouse, ces images et les vignettes de mods reçues par l'ancien
+  compte sont effacées.
+- Demande de mods : la nouvelle étape de Firehouse « vérification sur les mods les plus utilisés » est dite.
+
 ## 0.244.0 — 📨 Demander les mods d'un jeu à Firehouse
 
 - Un jeu PC dont Firehouse n'a pas encore les mods : « 📨 Demander à Firehouse de préparer les mods de ce jeu ». Rien
