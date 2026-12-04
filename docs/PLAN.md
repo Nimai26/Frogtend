@@ -1162,6 +1162,10 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Décisions de Seb (04/12) sur les TRAINERS (lot 4a du 1.63)** : (1) un trainer administrateur est proposé, Frogtend
+  demande avant chaque lancement (puis UAC) ; (2) un admin peut poser une exception anti-triche « hors ligne
+  seulement » pour un jeu jouable hors ligne ; (3) avant une partie avec trainer, si AUCUNE sauvegarde n'est trouvée à
+  mettre à l'abri : DEMANDER (« Lancer quand même avec le trainer ? »). Trainer admin refusé au canapé (UAC).
 - **M3c LIVRÉ en 0.247.0 (04/12) — lots 3/3b du 1.63 (ReShade)** : installation_selon (api du savoir), jeu 64 bits lu dans
   l'en-tête PE, ini_cle avec section et utf-8-bom (format réel de ReShade.ini), paquets reshade_fx_* et `requiert`, un
   seul PresetPath par jeu (refusé dès le plan), un seul oui (outils_attendus toléré), retrait groupé, réglages de la
