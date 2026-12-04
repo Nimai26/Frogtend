@@ -11,7 +11,7 @@
 //     si le plan a changé chez Firehouse depuis l'accord et que ce qui sera posé est différent.
 // Tout le parcours reste sous le profil de l'accord (un autre profil ouvert entre-temps : le cœur refuse). Jamais une
 // boîte native ; tout se fait aussi à la manette (au canapé).
-import { api, taille, type CompatibiliteModPc, type FichierModPc, type PlanPretModPc } from '$lib/api';
+import { api, taille, type CompatibiliteModPc, type FichierModPc, type PlanModPc, type PlanPretModPc } from '$lib/api';
 import { choisirFomod, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
 import { etapesDeFirehouse, type ReponseRappel } from '$lib/dialogues/fomod';
 import { motifDuRefus } from '$lib/dialogues/messages';
@@ -164,13 +164,57 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[]): Promis
   }
 }
 
-/** POSE un mod préparé (abri des parties d'abord). Un plan changé depuis l'accord : relu ; nouvel accord seulement si ce
- * qui sera posé diffère ; une compatibilité devenue douteuse : redemandée. `true` : posé. */
+/** POSE un mod préparé : l'archive d'abord téléchargée sur le PC (rien n'est écrit dans le jeu), PUIS l'abri des parties
+ * et la pose (le choix « continuer sans abri », valable une minute, vient donc juste avant la pose, jamais avant un long
+ * téléchargement). Un plan changé depuis l'accord : relu ; nouvel accord seulement si ce qui sera posé diffère ; une
+ * compatibilité devenue douteuse : redemandée. `true` : posé. */
 async function poser(p: Parcours, x: APoser): Promise<boolean> {
   const { m, r } = x;
   let plan = r.plan;
   let avertissement = x.avertissement;
+  /** Un plan changé : `true` si on continue avec lui (sinon dit, et arrêt). */
+  const changer = async (n: PlanModPc): Promise<boolean> => {
+    if (n.etat !== 'pret') {
+      await informer(`🧩 ${m.nom}`, n.etat === 'arret' ? n.message : 'Le mod a changé chez Firehouse : relance son installation pour revoir tes choix.');
+      return false;
+    }
+    if (n.prerequis.some((y) => !p.poses.has(y.mod_id))) {
+      await informer(`🧩 ${m.nom}`, 'Le mod a changé chez Firehouse et demande maintenant un autre outil : relance son installation.');
+      return false;
+    }
+    if (n.signature !== plan.signature) {
+      const oui = await confirmer('🔁 Le mod a changé chez Firehouse', {
+        message: `Ce qui sera posé pour « ${m.nom} » a changé depuis ton accord. Continuer avec la nouvelle version de Firehouse ?`,
+        libelleValider: '⬇ Continuer',
+      });
+      if (!oui) return false;
+    }
+    if (n.compatibilite?.compatible === false && !avertissement) {
+      if (!(await accepterCompat(m.nom, n.compatibilite))) return false;
+      avertissement = true;
+    }
+    plan = n;
+    return true;
+  };
   for (let essai = 0; essai < 3; essai++) {
+    // 1. L'archive sur le PC (reprise si elle y est déjà, vérifiée), le plan relu.
+    const t = await avecProgres(
+      `Téléchargement de « ${m.nom} » (ne ferme pas Frogtend)`,
+      false,
+      (suivi) =>
+        api.modsPcTelecharger(
+          p.id,
+          p.domaine,
+          { modId: m.mod_id, fileId: m.fichier.file_id, choix: r.choix, idsRecus: r.ids, revisionPlan: plan.revision_plan, profil: p.profil },
+          suivi,
+        ),
+      { etape: 'telechargement', total: m.fichier.taille ?? 0 },
+    );
+    if (t.etat === 'plan_change') {
+      if (!(await changer(t.plan))) return false;
+      continue;
+    }
+    // 2. L'abri des parties, puis la pose (l'archive déjà là n'est pas retéléchargée).
     const res = await avecAbriAvant(
       p.id,
       'avant_mod',
@@ -196,7 +240,7 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
               },
               suivi,
             ),
-          { etape: 'telechargement', total: m.fichier.taille ?? 0 },
+          { etape: 'pose', total: 0 },
         ),
       { jeuPc: aDesEmplacements(tele.jeux[p.id]?.plateforme) },
     );
@@ -206,27 +250,7 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
       toast(bilanPose(m.nom, res.bilan, plan.compatibilite));
       return true;
     }
-    const n = res.plan;
-    if (n.etat !== 'pret') {
-      await informer(`🧩 ${m.nom}`, n.etat === 'arret' ? n.message : 'Le mod a changé chez Firehouse : relance son installation pour revoir tes choix.');
-      return false;
-    }
-    if (n.prerequis.some((y) => !p.poses.has(y.mod_id))) {
-      await informer(`🧩 ${m.nom}`, 'Le mod a changé chez Firehouse et demande maintenant un autre outil : relance son installation.');
-      return false;
-    }
-    if (n.signature !== plan.signature) {
-      const oui = await confirmer('🔁 Le mod a changé chez Firehouse', {
-        message: `Ce qui sera posé pour « ${m.nom} » a changé depuis ton accord. Continuer avec la nouvelle version de Firehouse ?`,
-        libelleValider: '⬇ Continuer',
-      });
-      if (!oui) return false;
-    }
-    if (n.compatibilite?.compatible === false && !avertissement) {
-      if (!(await accepterCompat(m.nom, n.compatibilite))) return false;
-      avertissement = true;
-    }
-    plan = n;
+    if (!(await changer(res.plan))) return false;
   }
   await informer(`🧩 ${m.nom}`, 'Le mod change sans cesse chez Firehouse : réessaie plus tard.');
   return false;

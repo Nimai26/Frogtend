@@ -10,6 +10,8 @@ const f = vi.hoisted(() => ({
   obtenir: vi.fn(async (..._a: unknown[]) => {}),
   plan: vi.fn(),
   poser: vi.fn(),
+  telecharger: vi.fn(),
+  ordre: [] as string[],
   installes: vi.fn(async (..._a: unknown[]) => [] as unknown[]),
   confirmer: vi.fn(async (..._a: unknown[]) => true),
   informer: vi.fn(async (..._a: unknown[]) => {}),
@@ -17,7 +19,10 @@ const f = vi.hoisted(() => ({
   fomod: vi.fn(),
   accordSteam: vi.fn(async (..._a: unknown[]): Promise<boolean | null> => false),
   copie: vi.fn(async (..._a: unknown[]) => true),
-  abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => faire()),
+  abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => {
+    f.ordre.push('abri');
+    return faire();
+  }),
   journal: [] as string[],
 }));
 const simu = vi.hoisted(() => ({ jeux: {} as Record<number, unknown> }));
@@ -33,6 +38,10 @@ vi.mock('$lib/api', () => ({
     modsPcPlan: (...a: unknown[]) => {
       f.journal.push(`plan ${a[2]}`);
       return f.plan(...a);
+    },
+    modsPcTelecharger: (...a: unknown[]) => {
+      f.ordre.push('telecharger');
+      return f.telecharger(...a);
     },
     modsPcPoser: (...a: unknown[]) => {
       f.journal.push(`poser ${(a[2] as { modId: number }).modId}`);
@@ -80,9 +89,11 @@ const pose = { etat: 'pose', bilan: { ajoutes: 3, remplaces: 0, identiques: 0 } 
 beforeEach(() => {
   simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Jeu', boutique: null } } };
   f.journal = [];
+  f.ordre = [];
   for (const x of Object.values(f)) if (typeof x === 'function' && 'mockClear' in x) (x as ReturnType<typeof vi.fn>).mockClear();
   f.confirmer.mockImplementation(async () => true);
   f.poser.mockImplementation(async () => pose);
+  f.telecharger.mockImplementation(async () => ({ etat: 'pret' }));
   f.installes.mockImplementation(async () => []);
   f.accordSteam.mockImplementation(async () => false);
 });
@@ -229,6 +240,24 @@ describe('installer un mod servi par Firehouse', () => {
     f.plan.mockResolvedValue(pret('r1'));
     await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL', compatibilite: { compatible: false, certitude: 'moyenne', raison: 'fondation' } });
     expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('ne marche sans doute pas');
+  });
+
+  it('l’archive est téléchargée AVANT l’abri des parties (le choix « continuer sans abri » vient juste avant la pose)', async () => {
+    f.preparer.mockResolvedValue(prep(107, 168615));
+    f.plan.mockResolvedValue(pret('8df12a08'));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(true);
+    expect(f.ordre).toEqual(['telecharger', 'abri']);
+    expect(f.telecharger.mock.calls[0][2]).toEqual({ modId: 107, fileId: 168615, choix: null, idsRecus: [], revisionPlan: '8df12a08', profil: 'seb' });
+  });
+
+  it('un plan changé vu au téléchargement : mêmes actions → continué avec la nouvelle révision, sans question', async () => {
+    f.preparer.mockResolvedValue(prep(78, 2256));
+    f.plan.mockResolvedValue(pret('a1'));
+    f.telecharger.mockResolvedValueOnce({ etat: 'plan_change', plan: pret('a2', { signature: 'sig-a1' }) }).mockResolvedValueOnce({ etat: 'pret' });
+    expect(await installerModNexus(12, 'xcom2', { mod_id: 78, nom: 'Mod' })).toBe(true);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ revisionPlan: 'a2' });
+    expect(f.ordre).toEqual(['telecharger', 'telecharger', 'abri']);
   });
 
   it('les choix annulés : rien n’est posé', async () => {

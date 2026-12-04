@@ -682,6 +682,12 @@ impl Noyau {
     }
 
     pub(crate) fn liberer(&self, id: i64) {
+        self.liberer_avec(id, true);
+    }
+
+    /// `liberer`, en disant si la file de téléchargements peut repartir pour ce jeu (`false` : la partie va être relancée
+    /// depuis le menu en jeu — la file repartira à la fin de celle-là).
+    pub(crate) fn liberer_avec(&self, id: i64, relancer_file: bool) {
         let mut o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
         let mut rendu = false;
         if let Some(n) = o.get_mut(&id) {
@@ -702,7 +708,7 @@ impl Noyau {
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().a_un_telechargement_en_attente(id).unwrap_or(false),
             Err(std::sync::TryLockError::WouldBlock) => true,
         };
-        if rendu && attend() {
+        if rendu && relancer_file && attend() {
             let relance = self.relance_file.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(r) = relance {
                 r();

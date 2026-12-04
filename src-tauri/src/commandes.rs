@@ -349,6 +349,8 @@ pub async fn profil_ouvrir(
 ) -> Resultat<ProfilVisible> {
     // Un émulateur ouvert seul tourne avec le profil d'avant (✅ Seb 17/11) : on ne change pas de profil sous lui.
     noyau.refuser_si_emulateur_seul("change de profil")?;
+    // M2c : une pose ou un retrait de mod en cours se fait au nom du profil ouvert — on ne change pas de profil sous lui.
+    mods_pc::refuser_si_mod_en_cours()?;
     // Un jeu en cours (Seb, 23/11) : ses parties appartiennent au profil qui joue — on ne change pas de profil sous lui.
     let changement = noyau.changer_de_profil(partie_suivie(&app), "change de profil")?;
     // Les accords « continuer sans abri » / « abri déjà fait » de l'autre profil ne valent plus (I3).
@@ -381,6 +383,7 @@ fn partie_suivie(app: &AppHandle) -> bool {
 #[tauri::command]
 pub async fn profil_fermer(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<()> {
     noyau.refuser_si_emulateur_seul("change de profil")?;
+    mods_pc::refuser_si_mod_en_cours()?;
     let _changement = noyau.changer_de_profil(partie_suivie(&app), "change de profil")?;
     oublier_accords_abri(&noyau);
     noyau.fermer().await;
@@ -3580,10 +3583,12 @@ pub async fn jeu_jouer(
                 }
             }
         }
+        // La relance depuis le menu en jeu est lue AVANT de rendre le jeu : une partie relancée ne laisse pas partir un
+        // téléchargement de ce jeu entre deux parties (il repartira à la fin de la suivante).
+        let relancer = menu.prendre_relance(numero);
         // Rendu APRÈS la remise des réglages de RetroArch (contre-relecture M2c) : aucune pose ni partie ne passe entre
         // la fin du jeu et ces écritures.
-        noyau.liberer(id);
-        let relancer = menu.prendre_relance(numero);
+        noyau.liberer_avec(id, !relancer);
         if !relancer {
             *menu.charger_apres.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
@@ -10941,8 +10946,10 @@ pub(crate) async fn abriter_auto_avec(
     if ABRIS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).contains(&(noyau.dossier.clone(), id)) {
         return Err(Erreur::Refus("Une mise à l'abri de ce jeu est déjà en cours : attends qu'elle finisse.".into()));
     }
-    if !d.deja_occupe && noyau.utilise(id) {
-        return Err(Erreur::Refus("Ce jeu est occupé (partie, téléchargement ou installation en cours) : réessaie après.".into()));
+    // Les occupations seules (partie, pose de mod, installation) : un téléchargement d'une version ajoutée ne touche
+    // pas aux parties et ne retarde jamais leur abri.
+    if !d.deja_occupe && noyau.est_occupe(id) {
+        return Err(Erreur::Refus("Ce jeu est occupé (partie ou installation en cours) : réessaie après.".into()));
     }
     let tourne = |d: &std::path::Path| match &rattrapage.processus {
         Some(i) => i.tourne_dans(d),
@@ -11394,7 +11401,7 @@ pub(crate) async fn abri_apres_partie_avec(
     let w = windows.clone();
     let lieux = tauri::async_runtime::spawn_blocking(move || lieux_resolus(&lieux_non_resolus, contexte, w())).await.unwrap_or_default();
     let processus = processus.unwrap_or_else(|| std::sync::Arc::new(move || dossier_jeu.as_deref().is_some_and(|d| d.is_dir() && !crate::lancement::processus_du_dossier(d).is_empty())));
-    match ap::attendre_calme(delais, lieux, processus, || noyau.utilise(id)).await {
+    match ap::attendre_calme(delais, lieux, processus, || noyau.est_occupe(id)).await {
         ap::FinAttente::Calme(_) => {}
         ap::FinAttente::Reprise => {
             noyau.journaliser(&format!("jeu {id} : abri après la partie remis à plus tard (le jeu est repris)"));
@@ -11409,7 +11416,7 @@ pub(crate) async fn abri_apres_partie_avec(
     let b = match abriter_auto(noyau, &d, windows, emettre).await {
         Ok(b) => b,
         // Repris entre-temps (▶ Jouer…) : l'abri attendra la fin de cette partie-là.
-        Err(_) if noyau.utilise(id) => return None,
+        Err(_) if noyau.est_occupe(id) => return None,
         Err(e) => BilanAbriAuto::echec(id, profil, declencheur, motif_sans_chemin(&e)),
     };
     match b.etat {
@@ -12264,11 +12271,19 @@ pub async fn mod_installer(
 /// Désinstalle un mod : rend les fichiers GARDÉS parce que la personne les avait modifiés (copiés à l'abri), et ceux
 /// laissés à Steam (remplacés par une mise à jour depuis la pose).
 #[tauri::command]
-pub async fn mod_desinstaller(noyau: State<'_, Noyau>, id: i64, cle: String) -> Resultat<crate::mods::Retrait> {
+pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, cle: String) -> Resultat<crate::mods::Retrait> {
     let PourMod { j, dossier, garde, steam, .. } = jeu_pour_un_mod(&noyau, id).await?;
+    // M2c : un retrait à la fois par (profil, jeu), comme une pose ; le profil ne change pas pendant ce temps.
+    let s = noyau.session().await?;
+    let _travail = mods_pc::TravailPc::prendre(&s.dossier, id)?;
     // Occupé dès maintenant : ni une partie ni un second clic ne passent entre la vérification et la pose (M2c : vérifié
-    // et marqué d'un seul tenant).
+    // et marqué d'un seul tenant), puis libre (aucun programme ouvert depuis son dossier, aucune partie suivie).
     let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
+    let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id);
+    let d2 = dossier.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::mods::jeu_libre_pour_une_pose(&d2, partie))
+        .await
+        .map_err(|_| Erreur::Disque("La vérification du jeu s'est arrêtée brutalement.".into()))??;
     abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
     // Steam a mis le jeu à jour depuis la pose : un fichier qui n'est plus celui du mod est le sien.
     let apres_maj = match (&steam, crate::mods::installes_dans(&garde).into_iter().find(|m| m.cle == cle).and_then(|m| m.steam_buildid)) {

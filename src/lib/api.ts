@@ -1827,6 +1827,14 @@ export const api = {
     revisionPlan: string | null,
     profil: string | null = null,
   ) => appeler<PlanModPc>('mods_pc_plan', { id, domaine, modId, fileId, choix, idsRecus, revisionPlan, profil }),
+  /** M2c : télécharge l'archive d'un fichier de mod sur le PC (avant l'abri et la pose ; rien n'est écrit dans le jeu)
+   * et relit le plan accepté. */
+  modsPcTelecharger: (
+    id: number,
+    domaine: string,
+    p: { modId: number; fileId: number; choix: string[] | null; idsRecus: string[]; revisionPlan: string; profil: string | null },
+    suivi: number,
+  ) => appeler<{ etat: 'pret' } | { etat: 'plan_change'; plan: PlanModPc }>('mods_pc_telecharger', { id, domaine, ...p, suivi }),
   /** M2c : pose un fichier de mod (au plan accepté `p.revisionPlan`, avec ces choix). */
   modsPcPoser: (
     id: number,

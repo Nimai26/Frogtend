@@ -656,27 +656,42 @@ impl Noyau {
     /// Fait tourner la file : télécharge les jeux en attente l'un après l'autre, avec le jeton de la session donnée.
     /// Ne fait rien si la file tourne déjà.
     pub async fn executer_file(&self, s: Arc<Session>, emettre: &(dyn Fn(Evenement) + Send + Sync)) -> Resultat<()> {
+        // La demande est notée AVANT de regarder si la file tourne : une file qui se termine au même instant la voit
+        // forcément (jamais un réveil perdu entre « elle tourne » et « elle vient de finir »).
+        self.relance_demandee.store(true, Ordering::SeqCst);
         if self.file_active.swap(true, Ordering::SeqCst) {
-            // Elle tourne déjà : elle refera un tour en finissant (un jeu rendu pendant qu'elle se terminait).
-            self.relance_demandee.store(true, Ordering::SeqCst);
             return Ok(());
         }
+        let mut deja_retentee = false;
         loop {
+            // Chaque tour prend en compte les demandes faites jusqu'ici.
             self.relance_demandee.store(false, Ordering::SeqCst);
             let resultat = self.boucle_file(&s, emettre).await;
-            self.file_active.store(false, Ordering::SeqCst);
-            // Une demande arrivée pendant le tour, et personne d'autre n'a repris la file : un tour de plus.
-            if resultat.is_err() || !self.relance_demandee.load(Ordering::SeqCst) || self.file_active.swap(true, Ordering::SeqCst) {
+            let erreur = resultat.is_err();
+            if !self.finir_tour(erreur, deja_retentee) {
                 return resultat;
             }
+            // Une erreur avec une demande en attente : UN seul tour de plus (jamais une boucle sur une erreur).
+            deja_retentee |= erreur;
         }
+    }
+
+    /// La fin d'un tour de la file : elle est rendue ; `true` s'il faut refaire un tour (une demande est arrivée pendant
+    /// celui-ci, et ce tour a repris la file). Après une erreur déjà retentée une fois : jamais.
+    pub(crate) fn finir_tour(&self, erreur: bool, deja_retentee: bool) -> bool {
+        self.file_active.store(false, Ordering::SeqCst);
+        if !self.relance_demandee.load(Ordering::SeqCst) || (erreur && deja_retentee) {
+            return false;
+        }
+        !self.file_active.swap(true, Ordering::SeqCst)
     }
 
     async fn boucle_file(&self, s: &Session, emettre: &(dyn Fn(Evenement) + Send + Sync)) -> Resultat<()> {
         let c = client(s)?;
         loop {
             // Les jeux entiers d'abord ; puis les versions ajoutées à un jeu déjà là (jamais à la place d'un jeu). Un jeu
-            // occupé (partie, pose de mod) est sauté : il reste en attente, et `liberer` relance la file quand il est rendu.
+            // occupé (partie, pose de mod) est sauté : il reste en attente ; quand il est rendu, `liberer` redemande la
+            // file (qui refait un tour si elle tourne encore), sauf si la partie va être relancée depuis le menu en jeu.
             let occupes = self.ids_occupes();
             let Some(jeu) = self.registre().prochain_hors(&occupes)? else {
                 // (Lue avant : le verrou du registre n'est jamais tenu pendant le téléchargement.)
@@ -1277,10 +1292,21 @@ mod tests {
     async fn une_demande_pendant_que_la_file_tourne_est_retenue() {
         let (s, _) = serveur_mario();
         let (_d, n, e) = noyau_ouvert(&s).await;
+        // L'ordre perdant d'avant : A tourne ; B demande (drapeau posé, A tient encore la file) ; A rend la file : il
+        // VOIT la demande et refait un tour.
         n.file_active.store(true, Ordering::SeqCst);
+        n.relance_demandee.store(false, Ordering::SeqCst);
         n.executer_file(n.session().await.unwrap(), &|_| {}).await.unwrap();
         assert!(n.relance_demandee.load(Ordering::SeqCst), "la demande est notée");
-        n.file_active.store(false, Ordering::SeqCst);
+        assert!(n.finir_tour(false, false), "A refait un tour");
+        assert!(n.file_active.load(Ordering::SeqCst), "A a repris la file");
+        // Une erreur déjà retentée une fois : jamais une boucle.
+        assert!(!n.finir_tour(true, true));
+        assert!(n.finir_tour(true, false), "une erreur avec une demande : un tour de plus");
+        // Pas de demande : fini.
+        n.relance_demandee.store(false, Ordering::SeqCst);
+        assert!(!n.finir_tour(false, false));
+        assert!(!n.file_active.load(Ordering::SeqCst));
         // La file tourne pour de bon (le jeu en attente arrive), et la demande notée est consommée.
         n.ajouter(300, 31, &e.defaut[0].clone(), &e).await.unwrap();
         n.executer_file(n.session().await.unwrap(), &|_| {}).await.unwrap();

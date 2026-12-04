@@ -410,11 +410,22 @@ pub async fn mods_pc_preparer(noyau: State<'_, Noyau>, id: i64, domaine: String,
 /// que lire.)
 static EN_COURS: std::sync::Mutex<std::collections::BTreeSet<(std::path::PathBuf, i64)>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 
-/// Tenu pendant une préparation ou une pose ; rendu à la fin, quoi qu'il arrive.
-struct TravailPc((std::path::PathBuf, i64));
+/// Tenu pendant une obtention, un téléchargement, une pose ou un retrait ; rendu à la fin, quoi qu'il arrive.
+pub(crate) struct TravailPc((std::path::PathBuf, i64));
+
+/// Le message quand on veut changer de profil pendant une pose ou un retrait de mod.
+pub const MOD_EN_COURS: &str = "Un mod est en cours de téléchargement, d'installation ou de retrait : attends la fin avant de changer de profil.";
+
+/// Refuse de changer de profil (ouvrir, fermer) tant qu'un mod est en cours pour un profil (son jeton, son dossier).
+pub fn refuser_si_mod_en_cours() -> Resultat<()> {
+    if EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        return Ok(());
+    }
+    Err(Erreur::Refus(MOD_EN_COURS.into()))
+}
 
 impl TravailPc {
-    fn prendre(dossier_profil: &std::path::Path, id: i64) -> Resultat<Self> {
+    pub(crate) fn prendre(dossier_profil: &std::path::Path, id: i64) -> Resultat<Self> {
         let cle = (dossier_profil.to_path_buf(), id);
         if !EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone()) {
             return Err(Erreur::Refus("Un mod de ce jeu est déjà en cours de préparation ou d'installation : attends la fin.".into()));
@@ -614,6 +625,57 @@ pub async fn archive_puis_plan(
     }
 }
 
+/// Ce que rend le téléchargement d'une archive : prête sur le PC (et le plan relu inchangé), ou le plan a changé.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(tag = "etat", rename_all = "snake_case")]
+pub enum ResultatTelechargement {
+    Pret,
+    PlanChange { plan: PlanVu },
+}
+
+/// 🧩 Télécharge l'archive d'un fichier de mod sur le PC (après l'accord, AVANT l'abri des parties et la pose) et relit
+/// le plan accepté. Rien n'est écrit dans le jeu. Ainsi l'abri (et le choix « continuer sans abri », valable une minute)
+/// vient juste avant la pose, jamais avant un long téléchargement : la pose reprend l'archive déjà là, vérifiée.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn mods_pc_telecharger(
+    app: AppHandle,
+    noyau: State<'_, Noyau>,
+    id: i64,
+    domaine: String,
+    mod_id: u64,
+    file_id: u64,
+    choix: Option<Vec<String>>,
+    ids_recus: Vec<String>,
+    revision_plan: String,
+    suivi: u32,
+    profil: Option<String>,
+) -> Resultat<ResultatTelechargement> {
+    verifier_domaine_pc(&domaine)?;
+    let PourMod { j, garde, .. } = jeu_pour_un_mod(&noyau, id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let _travail = TravailPc::prendre(&s.dossier, id)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let version = nr::VersionJeu { affichee: None, exe: version_du_jeu(&s, &relais, &j, &domaine).await? };
+    let choix = choix_nets(choix);
+    let arret = std::sync::atomic::AtomicBool::new(false);
+    let progres = suivi_mod(&app, suivi);
+    let r = archive_puis_plan(&relais, &s.source, &domaine, mod_id, file_id, choix.as_deref(), &ids_recus, &revision_plan, &version, &garde.join("telechargements"), &arret, &progres).await;
+    noyau.journaliser(&format!(
+        "mod nexus {domaine}/{mod_id}/{file_id} : archive {}",
+        match &r {
+            Ok(Ok(_)) => "reçue et vérifiée",
+            Ok(Err(_)) => "reçue, plan changé (409)",
+            Err(_) => "pas reçue",
+        }
+    ));
+    match r? {
+        Ok(_) => Ok(ResultatTelechargement::Pret),
+        Err(plan) => Ok(ResultatTelechargement::PlanChange { plan }),
+    }
+}
+
 /// 🧩 Pose un fichier de mod (la personne a dit oui, au plan accepté `revision_plan` avec ces `choix`). Dans l'ordre :
 /// jeu prêt à recevoir un mod (risque d'un jeu de boutique en ligne, anti-triche), savoir revérifié, archive téléchargée
 /// et vérifiée (progression `mod-progres`), plan relu avec la révision acceptée (409 → rendu à l'écran, l'archive
@@ -691,6 +753,10 @@ pub async fn mods_pc_poser(
         .await
         .map_err(|_| Erreur::Disque("La vérification du jeu s'est arrêtée brutalement.".into()))??;
     abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
+    // L'abri a pu durer : la session est toujours celle de l'accord (sinon rien n'est posé).
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
+    }
     if let Some(vu) = &steam {
         steam_inchange(&j, &dossier, vu)?;
     }
@@ -712,6 +778,10 @@ pub async fn mods_pc_poser(
     };
     let (g, a) = (garde.clone(), archive.chemin.clone());
     let p2 = progres.clone();
+    // Juste avant d'écrire : toujours la session de l'accord.
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
+    }
     let r = tauri::async_runtime::spawn_blocking(move || crate::mods::installer_plan_nexus(&racines, &g, &a, &savoir, &plan, &demande, &p2))
         .await
         .map_err(|_| Erreur::Disque("L'installation du mod s'est arrêtée brutalement.".into()))?;
@@ -840,6 +910,18 @@ mod tests {
         assert!(meme_profil(&s, &None).is_ok());
         assert!(meme_profil(&s, &Some("seb".into())).is_ok());
         assert!(matches!(meme_profil(&s, &Some("lea".into())), Err(Erreur::Perimee(_))));
+    }
+
+    /// Changer de profil pendant une pose ou un retrait de mod : refusé (le travail se fait au nom du profil ouvert).
+    #[test]
+    fn pas_de_changement_de_profil_pendant_un_mod() {
+        let d = tempfile::tempdir().unwrap();
+        let t = TravailPc::prendre(d.path(), 41).unwrap();
+        assert!(matches!(refuser_si_mod_en_cours(), Err(Erreur::Refus(m)) if m == MOD_EN_COURS));
+        assert!(TravailPc::prendre(d.path(), 41).is_err(), "un seul travail par (profil, jeu)");
+        drop(t);
+        assert!(refuser_si_mod_en_cours().is_ok());
+        assert!(TravailPc::prendre(d.path(), 41).is_ok());
     }
 
     #[test]
