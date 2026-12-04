@@ -294,3 +294,12 @@ codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exem
   Retrait écrit pour chaque action. admin:true jamais servi avant essai ; ReShade Vulkan/OpenXR jamais ; patch direct
   OpenKH jamais. installer_prerequis nexus:14 → installer_outil fluffy (table mod_id → cle) ; gestionnaire
   "frogtend" : prérequis « Fluffy » d'un auteur SAUTÉ.
+
+## Compléments (04/12)
+- ini_cle : écriture ET retrait jeu fermé ; ligne disparue au retrait → rien n'est fait, c'est dit (`retrait_ok` avec
+  le code `ligne_disparue`, ajouté à la liste fermée des codes du retour de pose).
+- Prérequis Fluffy avec gestionnaire "frogtend" : sauté PAR FIREHOUSE dans le plan (action absente) ; aucune règle
+  « Fluffy » chez Frogtend.
+- Packs (décision de Seb transmise par Firehouse) : « personnels, partage au choix » ; chacun garde ses packs et peut
+  cocher « partager avec la famille » ; un pack partagé qui contient un mod adulte n'est visible que des admins. Forme
+  détaillée dans l'amendement des packs.
