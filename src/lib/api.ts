@@ -314,6 +314,10 @@ export interface OutilPcVu {
   /** Installé dans un autre dossier que celui réglé aujourd'hui (rien n'y est touché). */
   ailleurs: boolean;
   interrompu: boolean;
+  /** Un de ses fichiers a changé depuis la pose (il s'est mis à jour tout seul). */
+  modifie?: boolean;
+  /** Le registre des mods confiés aux outils est abîmé : à écarter (à l'abri) avant tout retrait. */
+  registre_abime?: boolean;
 }
 
 /** M3b : le dossier des outils de mods (réglé, sinon proposé) et les outils installés pour tout le PC. */
@@ -1901,6 +1905,8 @@ export const api = {
   modsOutilsPcRefus: (chemin: string) => appeler<string | null>('mods_outils_pc_refus', { chemin }),
   /** M3b : retire un outil installé pour tout le PC (refusé tant qu'un mod lui est confié, ou s'il est ouvert). */
   modsOutilPcRetirer: (cle: string) => appeler<RetraitModPc>('mods_outil_pc_retirer', { cle }),
+  /** M3b : écarte à l'abri (jamais effacées) les entrées illisibles du registre des mods confiés ; rend leur nombre. */
+  modsOutilsPcEcarterRegistre: () => appeler<number>('mods_outils_pc_ecarter_registre'),
   /** Lot M1 : les mods posés par Vortex dans un jeu du PC (`null` : pas installé ici). */
   modsVortexEtat: (id: number) => appeler<EtatVortex | null>('mods_vortex_etat', { id }),
   /** Lot M1 : retire les mods de Vortex (rangés dans le jeu, jamais effacés ; parties à l'abri avant). */

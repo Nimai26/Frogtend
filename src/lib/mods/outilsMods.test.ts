@@ -116,7 +116,7 @@ describe('un outil dit avant l’accord', () => {
     // Un exe modifié pas encore dit : une question ; déjà dit : aucune.
     const exe = { ...plan, avertissements: [...plan.avertissements, { sorte: 'exe_patche', quand: '', texte: 'Exe modifié.' }] };
     expect(texteAccordOutils('X', exe, new Set(['reframework']), false, new Set(['antivirus']))).toContain('⚠ Exe modifié.');
-    expect(texteAccordOutils('X', exe, new Set(['reframework']), false, new Set(['antivirus', 'exe_patche']))).toBeNull();
+    expect(texteAccordOutils('X', exe, new Set(['reframework']), false, new Set(['antivirus', ideeAvertissement({ sorte: 'exe_patche', quand: '', texte: 'Exe modifié.' })]))).toBeNull();
     // Un geste à la main, au canapé.
     const g = texteAccordOutils('X', { outils: [], avertissements: [], a_la_main: ['Lance le jeu une fois.'], reglages: 0 }, new Set(), true)!;
     expect(g).toContain('un geste à faire toi-même, à la souris, sur l’écran du PC : Lance le jeu une fois.');

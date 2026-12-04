@@ -12369,6 +12369,10 @@ async fn retirer_mod_depose(
     m: crate::mods::Manifeste,
     desactive_confirme: bool,
 ) -> Resultat<crate::mods::Retrait> {
+    // Sans le oui de la personne : refusé AVANT tout (aucun retour de pose pour un appel sans ce oui).
+    if !desactive_confirme {
+        return Err(Erreur::Refus("Désactive d'abord ce mod dans le gestionnaire de mods, puis confirme-le : rien n'est retiré.".into()));
+    }
     let op = outils_pc(app)?;
     let outil = m.archive_deposee.as_ref().map(|a| a.outil.clone()).unwrap_or_default();
     if op.dossier_de(&outil).is_ok_and(|d| !crate::lancement::processus_du_dossier(&d).is_empty()) {
@@ -12519,6 +12523,11 @@ pub struct OutilPcVu {
     pub ailleurs: bool,
     /// Une installation interrompue.
     pub interrompu: bool,
+    /// Un de ses fichiers a changé depuis la pose (Fluffy qui s'est mis à jour tout seul) : Frogtend ne peut plus ni le
+    /// mettre à jour ni le réinstaller ; le dire (jamais une impasse muette).
+    pub modifie: bool,
+    /// Le registre des mods confiés aux outils est abîmé (des entrées illisibles) : aucun retrait avant de les écarter.
+    pub registre_abime: bool,
 }
 
 /// M3b : le dossier des outils de mods et les outils installés pour tout le PC.
@@ -12544,7 +12553,9 @@ pub(crate) fn outils_pc_vus(op: &crate::mods::OutilsPc) -> Vec<OutilPcVu> {
             let dossier = op.dossier_de(&o.cle).ok();
             let ailleurs = !matches!((&m.dossier_outil, &dossier), (Some(n), Some(d)) if crate::garde::meme(std::path::Path::new(n), d));
             let utilise_par = dossier.as_deref().or(m.dossier_outil.as_deref().map(std::path::Path::new)).map(|d| crate::mods::depots_actifs(op, &o.cle, d)).unwrap_or(0);
-            Some(OutilPcVu { cle: o.cle, manifeste: m.cle.clone(), nom: m.mod_nom.clone(), version: o.version, pose_le: m.pose_le.clone(), utilise_par, ailleurs, interrompu: m.etat != "installe" })
+            let modifie = !ailleurs && m.etat == "installe" && crate::mods::outil_pc_change(op, &m);
+            let registre_abime = !crate::mods::depots_illisibles(op).is_empty();
+            Some(OutilPcVu { cle: o.cle, manifeste: m.cle.clone(), nom: m.mod_nom.clone(), version: o.version, pose_le: m.pose_le.clone(), utilise_par, ailleurs, interrompu: m.etat != "installe", modifie, registre_abime })
         })
         .collect()
 }
@@ -12568,12 +12579,34 @@ pub async fn mods_outils_pc(app: AppHandle) -> Resultat<OutilsPcVu> {
 /// 🧰 M3b : un dossier pour les outils de mods convient-il ? (absolu, jamais un dossier de Windows, ni un lien ni une
 /// jonction, jamais « en ligne seulement ») ; `None` : il convient. Rien n'est créé.
 #[tauri::command]
-pub fn mods_outils_pc_refus(chemin: String) -> Option<String> {
+pub fn mods_outils_pc_refus(app: AppHandle, chemin: String) -> Option<String> {
     let d = std::path::PathBuf::from(chemin.trim());
     if let Some(r) = refus_dossier(&d, "outils") {
         return Some(r);
     }
+    // M3b : jamais un autre dossier tant qu'un outil est installé dans l'actuel (il ne suivrait pas, et ne se retirerait
+    // plus : son dossier noté ne serait plus celui réglé).
+    if let Ok(op) = outils_pc(&app) {
+        if !crate::garde::meme(&d, &op.dossier) {
+            let la: Vec<String> = outils_pc_vus(&op).into_iter().filter(|o| !o.ailleurs).map(|o| format!("« {} »", o.nom)).collect();
+            if !la.is_empty() {
+                return Some(format!("{} {} dans le dossier actuel des outils de mods : retire-le d'abord pour changer de dossier.", la.join(", "), if la.len() > 1 { "sont installés" } else { "est installé" }));
+            }
+        }
+    }
     crate::mods::OutilsPc { dossier: d, garde: std::path::PathBuf::new() }.dossier_sur().err().map(|e| e.to_string())
+}
+
+/// 🧰 M3b : écarte à l'abri (jamais effacées) les entrées illisibles du registre des mods confiés aux outils, après
+/// l'accord de la personne. Rend leur nombre (journal : un nombre).
+#[tauri::command]
+pub async fn mods_outils_pc_ecarter_registre(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<usize> {
+    let op = outils_pc(&app)?;
+    let n = tauri::async_runtime::spawn_blocking(move || crate::mods::ecarter_depots_illisibles(&op))
+        .await
+        .map_err(|_| Erreur::Disque("L'opération s'est arrêtée brutalement.".into()))??;
+    noyau.journaliser(&format!("registre des outils du PC : {n} entrée(s) illisible(s) écartée(s) à l'abri"));
+    Ok(n)
 }
 
 /// 🧰 M3b : retire un outil installé pour tout le PC (Fluffy) — refusé tant qu'un mod lui est confié (tous les jeux), ou

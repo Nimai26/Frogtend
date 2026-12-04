@@ -2587,6 +2587,21 @@ pub fn verifier_meme_voie(garde: &Path, g: Gestionnaire) -> Resultat<()> {
 /// retrait d'un outil), tous jeux confondus.
 static VERROU_OUTILS_PC: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// M3b : un outil du PC dont des fichiers ont changé depuis sa pose (Fluffy qui s'est mis à jour lui-même par son
+/// Updater.exe) : Frogtend ne peut plus ni le mettre à jour ni le réinstaller.
+pub fn outil_pc_modifie(nom: &str) -> String {
+    format!("« {nom} » s'est mis à jour tout seul : Frogtend ne peut plus le mettre à jour ni le réinstaller. Retire-le à la main (son dossier est dans ⚙ Réglages ▸ Emplacements). Rien n'est installé.")
+}
+
+/// M3b : un outil du PC posé dont un fichier a changé (ou disparu) depuis sa pose.
+pub fn outil_pc_change(op: &OutilsPc, m: &Manifeste) -> bool {
+    let Some(d) = m.dossier_outil.as_deref() else { return false };
+    m.fichiers.iter().any(|p| {
+        let f = Path::new(d).join(&p.chemin);
+        !f.is_file() || crate::sauvegarde::empreinte(&f).map(|x| x != p.sha256_pose).unwrap_or(true)
+    }) && op.dossier_de(m.outil.as_ref().map(|o| o.cle.as_str()).unwrap_or("")).is_ok()
+}
+
 /// M3b : le dossier des outils de mods n'est pas connu.
 pub const SANS_DOSSIER_OUTILS: &str = "Le dossier des outils de mods n'est pas réglé (⚙ Réglages ▸ Emplacements) : rien n'est installé.";
 
@@ -2684,8 +2699,45 @@ fn oublier_depot(op: &OutilsPc, cle: &str) {
     }
 }
 
+/// M3b : une entrée du registre des dépôts, lue (plafonnée) ; illisible : `None`.
+fn lire_entree_depot(p: &Path) -> Option<EntreeDepot> {
+    std::fs::metadata(p)
+        .ok()
+        .filter(|m| m.is_file() && m.len() <= 64 * 1024)
+        .and_then(|_| std::fs::read(p).ok())
+        .and_then(|o| serde_json::from_slice::<EntreeDepot>(&o).ok())
+}
+
+/// M3b : les entrées ILLISIBLES du registre des dépôts (un registre abîmé) : tant qu'il y en a, aucun outil du PC ne se
+/// retire (prudence) ; la personne peut les écarter à l'abri ([`ecarter_depots_illisibles`]), jamais effacées.
+pub fn depots_illisibles(op: &OutilsPc) -> Vec<PathBuf> {
+    let Ok(l) = std::fs::read_dir(op.depots()) else { return Vec::new() };
+    let mut r: Vec<PathBuf> = l.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json") && lire_entree_depot(p).is_none()).collect();
+    r.sort();
+    r
+}
+
+/// M3b : écarte (après l'accord de la personne) les entrées illisibles du registre des dépôts dans `depots/abimes/` —
+/// jamais effacées. Rend leur nombre.
+pub fn ecarter_depots_illisibles(op: &OutilsPc) -> Resultat<usize> {
+    let _verrou = VERROU_OUTILS_PC.lock().unwrap_or_else(|e| e.into_inner());
+    let l = depots_illisibles(op);
+    let abri = op.depots().join("abimes");
+    for p in &l {
+        std::fs::create_dir_all(&abri)?;
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let nom = p.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        std::fs::rename(p, abri.join(format!("{n}-{nom}")))?;
+    }
+    Ok(l.len())
+}
+
+/// M3b : le registre des dépôts est abîmé.
+pub const REGISTRE_ABIME: &str = "Le registre des mods confiés aux outils est abîmé : Frogtend ne sait plus si des mods sont encore confiés à cet outil. Écarte d'abord les entrées abîmées (elles sont gardées à l'abri). Rien n'est retiré.";
+
 /// M3b : le nombre de mods encore confiés à l'outil `cle` (tous les jeux) : un dépôt compte tant que le manifeste de son
-/// mod existe OU que l'archive déposée est encore dans le dossier de l'outil ; une entrée illisible compte (prudence).
+/// mod existe OU que l'archive déposée est encore dans le dossier de l'outil. Une entrée illisible n'est pas comptée ici :
+/// elle est dite à part ([`depots_illisibles`]) et bloque le retrait tant qu'elle n'est pas écartée.
 pub fn depots_actifs(op: &OutilsPc, cle: &str, dossier_outil: &Path) -> usize {
     let Ok(l) = std::fs::read_dir(op.depots()) else { return 0 };
     let mut n = 0;
@@ -2694,15 +2746,7 @@ pub fn depots_actifs(op: &OutilsPc, cle: &str, dossier_outil: &Path) -> usize {
         if p.extension().is_none_or(|x| x != "json") {
             continue;
         }
-        let lue = std::fs::metadata(&p)
-            .ok()
-            .filter(|m| m.is_file() && m.len() <= 64 * 1024)
-            .and_then(|_| std::fs::read(&p).ok())
-            .and_then(|o| serde_json::from_slice::<EntreeDepot>(&o).ok());
-        let Some(x) = lue else {
-            n += 1;
-            continue;
-        };
+        let Some(x) = lire_entree_depot(&p) else { continue };
         if x.outil != cle {
             continue;
         }
@@ -2779,7 +2823,7 @@ fn preparer_outil_pc(op: &OutilsPc, f: &OutilFourni) -> Resultat<(PoserMod, Path
 /// M3b : l'ancien outil de portée `pc` mis de côté pour sa mise à jour (copie de ses fichiers et de son manifeste dans
 /// `<garde>/<clé>-maj-<n>/`, le manifeste retiré de la garde) ; ses fichiers RESTENT en place.
 fn garder_pour_mise_a_jour_pc(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<AncienOutil> {
-    let refus = || Erreur::Refus("L'outil déjà posé a été modifié depuis : Frogtend ne le met pas à jour. Rien n'est installé.".into());
+    let refus = || Erreur::Refus(outil_pc_modifie(&m.mod_nom));
     for p in &m.fichiers {
         if p.sorte != "ajoute" || p.racine != RACINE_JEU {
             return Err(crate::mods_outils::pas_encore_gere("la mise à jour d'un outil qui remplace des fichiers"));
@@ -2971,6 +3015,17 @@ pub fn preparer_depot(
         return Err(Erreur::Refus("L'archive de ce mod ne correspond pas à son nom d'origine : Frogtend ne la dépose pas. Rien n'est installé.".into()));
     }
     let dossier_outil = op.dossier_de(&cle)?;
+    // Un outil DÉJÀ posé : son dossier est bien celui noté à sa pose (dossier des outils déplacé depuis : refus), et ses
+    // fichiers sont là (supprimé à la main : refus, jamais un dépôt dans un outil absent).
+    if let Some(m) = outil_pose(&op.garde, &cle) {
+        let note = m.dossier_outil.as_deref().map(Path::new);
+        if !note.is_some_and(|n| meme_dossier(n, &dossier_outil)) {
+            return Err(Erreur::Refus("Le dossier des outils de mods a changé depuis l'installation de cet outil : Frogtend ne dépose rien. Rien n'est installé.".into()));
+        }
+        if m.fichiers.iter().any(|f| !dossier_outil.join(&f.chemin).is_file()) {
+            return Err(Erreur::Refus(format!("Des fichiers de « {} » ont disparu de son dossier : retire-le puis réinstalle-le. Rien n'est installé.", m.mod_nom)));
+        }
+    }
     let p = DepotPrepare { outil: cle, dossier_outil, racine: r.chemin.clone(), dossier, nom };
     if std::fs::symlink_metadata(p.dossier_outil.join(p.chemin())).is_ok() {
         return Err(code("ne_jamais_ecraser", Erreur::Refus(format!("Une archive « {} » est déjà chez l'outil : Frogtend ne l'écrase jamais. Rien n'est installé.", p.nom))));
@@ -3017,18 +3072,28 @@ fn deposer(garde: &Path, op: &OutilsPc, p: &DepotPrepare, archive: &Path, sha: &
         defaire(false);
         return Err(e.into());
     }
-    let tmp = dossier.join(format!("{}.frogtend-tmp", p.nom));
-    let copie = std::fs::copy(archive, &tmp).map_err(Erreur::from).and_then(|_| {
-        // Jamais par-dessus : le nom est revérifié juste avant le renommage.
-        if std::fs::symlink_metadata(&dest).is_ok() {
+    // Écrit directement à sa place, créé NEUF (`create_new` : jamais par-dessus un fichier apparu entre-temps) ; un échec
+    // ne retire que CE fichier, créé par Frogtend.
+    let cree = match std::fs::OpenOptions::new().write(true).create_new(true).open(&dest) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            defaire(false);
             return Err(code("ne_jamais_ecraser", Erreur::Refus("Une archive du même nom est apparue chez l'outil : Frogtend ne l'écrase pas. Rien n'est installé.".into())));
         }
-        std::fs::rename(&tmp, &dest).map_err(Erreur::from)
-    });
+        Err(e) => {
+            defaire(false);
+            return Err(e.into());
+        }
+    };
+    let copie = (|| -> std::io::Result<()> {
+        let mut sortie = cree;
+        std::io::copy(&mut std::fs::File::open(archive)?, &mut sortie)?;
+        sortie.sync_all()
+    })();
     if let Err(e) = copie {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&dest);
         defaire(false);
-        return Err(e);
+        return Err(e.into());
     }
     // Vérifier le résultat, pas le retour : l'archive posée est bien celle du plan.
     match crate::sauvegarde::empreinte(&dest) {
@@ -3146,6 +3211,9 @@ pub fn desinstaller_outil_pc(op: &OutilsPc, cle: &str) -> Resultat<Retrait> {
     if !meme_dossier(Path::new(&note), &actuel) {
         return Err(Erreur::Refus("Le dossier des outils de mods a changé depuis l'installation de cet outil : Frogtend n'y touche pas. Rien n'est retiré.".into()));
     }
+    if !depots_illisibles(op).is_empty() {
+        return Err(Erreur::Refus(REGISTRE_ABIME.into()));
+    }
     if depots_actifs(op, cle, &actuel) > 0 {
         return Err(Erreur::Refus(OUTIL_PC_UTILISE.into()));
     }
@@ -3158,7 +3226,22 @@ pub fn desinstaller_outil_pc(op: &OutilsPc, cle: &str) -> Resultat<Retrait> {
 /// M3b : les gardes de mise à jour d'outils de portée `pc` laissées par une coupure (`<clé>-maj-<n>/`), comme
 /// `reprendre_mises_a_jour_abandonnees`, chacune remise dans le dossier de SON outil (lu dans son manifeste mis de côté).
 /// Rend les clés dont la remise a échoué (à journaliser).
+/// Prend le verrou des outils du PC s'il est libre ; pris (une pose ou un retrait en cours) : rien n'est fait cette fois.
 pub fn reprendre_mises_a_jour_pc(op: &OutilsPc) -> Vec<String> {
+    match VERROU_OUTILS_PC.try_lock() {
+        Ok(_verrou) => reprendre_mises_a_jour_pc_sans_verrou(op),
+        Err(std::sync::TryLockError::Poisoned(e)) => {
+            let _verrou = e.into_inner();
+            reprendre_mises_a_jour_pc_sans_verrou(op)
+        }
+        Err(std::sync::TryLockError::WouldBlock) => Vec::new(),
+    }
+}
+
+/// `reprendre_mises_a_jour_pc`, pour qui TIENT déjà le verrou des outils du PC (la pose). Une nouvelle version posée en
+/// entier dont la copie de l'ancienne est restée (coupure entre la pose et la fusion) : la fusion est refaite (elle ne
+/// change rien si elle était faite) AVANT d'effacer la copie.
+fn reprendre_mises_a_jour_pc_sans_verrou(op: &OutilsPc) -> Vec<String> {
     let Ok(l) = std::fs::read_dir(&op.garde) else { return Vec::new() };
     let poses = installes_dans(&op.garde);
     let mut echecs = Vec::new();
@@ -3170,9 +3253,12 @@ pub fn reprendre_mises_a_jour_pc(op: &OutilsPc) -> Vec<String> {
             continue;
         }
         match poses.iter().find(|m| m.cle == cle) {
-            Some(m) if m.etat == "installe" => {
-                let _ = std::fs::remove_dir_all(e.path());
-            }
+            Some(m) if m.etat == "installe" => match lire_manifeste_plafonne(&e.path().join("manifeste.json")) {
+                Ok(ancien) if fusionner_mise_a_jour_pc(&op.garde, &m.cle, &ancien).is_ok() => {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+                _ => echecs.push(format!("{cle} fusion")),
+            },
             Some(_) => {}
             None => {
                 let dossier = lire_manifeste_plafonne(&e.path().join("manifeste.json")).ok().and_then(|m| m.outil).and_then(|o| op.dossier_de(&o.cle).ok());
@@ -3473,7 +3559,7 @@ fn installer_plan_nexus_interne(
     suivi.echecs_defaite.extend(reprendre_mises_a_jour_abandonnees(racines, garde));
     // M3b : de même pour les outils installés pour tout le PC (Fluffy), chacun dans son dossier.
     if let Some(op) = &d.outils_pc {
-        suivi.echecs_defaite.extend(reprendre_mises_a_jour_pc(op));
+        suivi.echecs_defaite.extend(reprendre_mises_a_jour_pc_sans_verrou(op));
     }
     if !crate::nexus_relais::domaine_valable(&d.domaine) {
         return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
@@ -6369,19 +6455,124 @@ mod tests {
         garder_pour_mise_a_jour_pc(&Racines::seulement_jeu(&dossier), &op.garde, &m).unwrap();
         assert!(outil_pose(&op.garde, "fluffy").is_none());
         std::fs::remove_file(dossier.join("Modmanager.exe")).unwrap();
-        assert!(reprendre_mises_a_jour_pc(&op).is_empty());
+        // (Sans le verrou : les tests tournent en parallèle et d'autres poses le tiennent.)
+        assert!(reprendre_mises_a_jour_pc_sans_verrou(&op).is_empty());
         assert_eq!(outil_pose(&op.garde, "fluffy").unwrap().outil.unwrap().revision, "216c0d7b4356");
         assert_eq!(std::fs::read(dossier.join("Modmanager.exe")).unwrap(), b"Fluffy");
         assert!(std::fs::read_dir(&op.garde).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("-maj-")));
     }
 
     #[test]
-    fn un_depot_illisible_au_registre_compte_comme_utilise() {
+    fn un_registre_abime_bloque_le_retrait_jusqu_a_ce_que_ses_entrees_soient_ecartees_a_l_abri() {
         let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
         let op = outils_pc_bac(d.path());
+        let (fl, ar) = fluffy(d.path(), b"Fluffy", true);
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        installer_plan_nexus(&racines, &garde, &a, &savoir_fluffy(), &plan_fluffy(), &demande_fluffy(&a, &op, vec![OutilFourni { outil: fl, archive: Some(ar) }]), &|_, _, _| {}).unwrap();
+        desinstaller_depot(&garde, &op, &cle_nexus("residentevil42023", 3169, 17791), true).unwrap();
+        // Une entrée illisible : pas comptée comme un mod confié, mais le retrait est refusé (dit), jamais pour toujours.
+        let abimee = op.depots().join("0123456789abcdef.json");
+        std::fs::write(&abimee, b"{pas du json").unwrap();
         assert_eq!(depots_actifs(&op, "fluffy", &op.dossier.join("fluffy")), 0);
-        std::fs::create_dir_all(op.depots()).unwrap();
-        std::fs::write(op.depots().join("0123456789abcdef.json"), b"{pas du json").unwrap();
-        assert_eq!(depots_actifs(&op, "fluffy", &op.dossier.join("fluffy")), 1);
+        assert_eq!(depots_illisibles(&op), vec![abimee.clone()]);
+        assert_eq!(desinstaller_outil_pc(&op, "fluffy").unwrap_err().to_string(), REGISTRE_ABIME);
+        // Écartée à l'abri (jamais effacée) : le retrait passe.
+        assert_eq!(ecarter_depots_illisibles(&op).unwrap(), 1);
+        assert!(!abimee.exists());
+        let abri: Vec<_> = std::fs::read_dir(op.depots().join("abimes")).unwrap().flatten().collect();
+        assert_eq!(abri.len(), 1);
+        assert_eq!(std::fs::read(abri[0].path()).unwrap(), b"{pas du json");
+        desinstaller_outil_pc(&op, "fluffy").unwrap();
+    }
+
+    #[test]
+    fn un_depot_chez_un_fluffy_deplace_ou_incomplet_est_refuse() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let op = outils_pc_bac(d.path());
+        let (fl, ar) = fluffy(d.path(), b"Fluffy", true);
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        installer_plan_nexus(&racines, &garde, &a, &savoir_fluffy(), &plan_fluffy(), &demande_fluffy(&a, &op, vec![OutilFourni { outil: fl.clone(), archive: Some(ar.clone()) }]), &|_, _, _| {}).unwrap();
+        desinstaller_depot(&garde, &op, &cle_nexus("residentevil42023", 3169, 17791), true).unwrap();
+        // Un fichier de Fluffy disparu : aucun dépôt dans un outil incomplet.
+        std::fs::remove_file(op.dossier.join("fluffy/unrar.dll")).unwrap();
+        let e = installer_plan_nexus(&racines, &garde, &a, &savoir_fluffy(), &plan_fluffy(), &demande_fluffy(&a, &op, vec![OutilFourni { outil: fl.clone(), archive: Some(ar.clone()) }]), &|_, _, _| {}).unwrap_err();
+        assert!(e.to_string().contains("ont disparu"), "{e}");
+        // Le dossier des outils réglé ailleurs depuis : aucun dépôt.
+        let ailleurs = OutilsPc { dossier: d.path().join("autre"), ..op.clone() };
+        let e = installer_plan_nexus(&racines, &garde, &a, &savoir_fluffy(), &plan_fluffy(), &demande_fluffy(&a, &ailleurs, vec![OutilFourni { outil: fl, archive: Some(ar) }]), &|_, _, _| {}).unwrap_err();
+        assert!(e.to_string().contains("a changé"), "{e}");
+        assert!(installes_dans(&garde).is_empty());
+    }
+
+    #[test]
+    fn un_fluffy_mis_a_jour_tout_seul_est_dit_et_jamais_ecrase() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let op = outils_pc_bac(d.path());
+        let (v1, a1) = fluffy(d.path(), b"Fluffy 3.020", true);
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        installer_plan_nexus(&racines, &garde, &a, &savoir_fluffy(), &plan_fluffy(), &demande_fluffy(&a, &op, vec![OutilFourni { outil: v1, archive: Some(a1) }]), &|_, _, _| {}).unwrap();
+        assert!(!outil_pc_change(&op, &outil_pose(&op.garde, "fluffy").unwrap()));
+        // Son Updater.exe l'a mis à jour : Frogtend le voit, et refuse sa propre mise à jour en le disant.
+        std::fs::write(op.dossier.join("fluffy/Modmanager.exe"), b"Fluffy 3.050 par Updater").unwrap();
+        assert!(outil_pc_change(&op, &outil_pose(&op.garde, "fluffy").unwrap()));
+        let (mut v2, a2) = fluffy(d.path(), b"Fluffy 3.040 de Firehouse", true);
+        v2.revision = "bbbb00000000".into();
+        let m2 = d.path().join("4000.zip");
+        zip_de(&m2, &[("x/a.pak", b"pak")]);
+        let mut p = plan_fluffy_v();
+        p["mod_id"] = 4000.into();
+        let dm = DemandeNexus {
+            mod_id: 4000,
+            outils_maj: vec!["fluffy".into()],
+            nom_archive: Some("Autre-4000.zip".into()),
+            sha256_archive: crate::sauvegarde::empreinte(&m2).unwrap(),
+            ..demande_fluffy(&m2, &op, vec![OutilFourni { outil: v2, archive: Some(a2) }])
+        };
+        let e = installer_plan_nexus(&racines, &garde, &m2, &savoir_fluffy(), &serde_json::from_value(p).unwrap(), &dm, &|_, _, _| {}).unwrap_err();
+        assert!(e.to_string().contains("s'est mis à jour tout seul"), "{e}");
+        assert_eq!(std::fs::read(op.dossier.join("fluffy/Modmanager.exe")).unwrap(), b"Fluffy 3.050 par Updater");
+    }
+
+    #[test]
+    fn une_mise_a_jour_posee_dont_la_fusion_a_ete_coupee_est_fusionnee_avant_d_effacer_la_copie() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_re4(d.path());
+        let garde = dossier_mods(&jeu);
+        let op = outils_pc_bac(d.path());
+        let (v1, a1) = fluffy(d.path(), b"Fluffy", true);
+        let a = d.path().join("3169-17791.zip");
+        archive_skip_intro(&a);
+        installer_plan_nexus(&racines, &garde, &a, &savoir_fluffy(), &plan_fluffy(), &demande_fluffy(&a, &op, vec![OutilFourni { outil: v1, archive: Some(a1) }]), &|_, _, _| {}).unwrap();
+        let dossier = op.dossier.join("fluffy");
+        let ancien = outil_pose(&op.garde, "fluffy").unwrap();
+        // La coupure : l'ancienne mise de côté, la nouvelle posée par le moteur (sans Updater.exe), mais pas fusionnée.
+        let racines_f = Racines::seulement_jeu(&dossier);
+        let (mut v2, a2) = fluffy(d.path(), b"Fluffy v2 plus long", false);
+        v2.revision = "cccc00000000".into();
+        let (r, ar2, _) = preparer_outil_pc(&op, &OutilFourni { outil: v2.clone(), archive: Some(a2) }).unwrap();
+        garder_pour_mise_a_jour_pc(&racines_f, &op.garde, &ancien).unwrap();
+        let infos = InfosPose {
+            cle: ancien.cle.clone(),
+            mod_nom: "Fluffy Mod Manager".into(),
+            outil: Some(crate::mods_outils::OutilPose { cle: "fluffy".into(), revision: v2.revision.clone(), portee: "pc".into(), ..Default::default() }),
+            dossier_outil: Some(dossier.to_string_lossy().to_string()),
+            ..Default::default()
+        };
+        installer_regles_controlees(&racines_f, &op.garde, &ar2, DECOMPRESSE_MAX, &[], &r, None, &infos, &Controles::default(), &|_, _, _| {}).unwrap();
+        assert!(outil_pose(&op.garde, "fluffy").unwrap().fichiers.iter().any(|f| f.sorte == "remplace"));
+        assert!(reprendre_mises_a_jour_pc_sans_verrou(&op).is_empty());
+        let m = outil_pose(&op.garde, "fluffy").unwrap();
+        assert!(m.fichiers.iter().all(|f| f.sorte == "ajoute"), "fusionnée : l'ancienne version n'est pas un original à remettre");
+        assert!(m.fichiers.iter().any(|f| f.chemin == "Updater.exe"));
+        assert!(std::fs::read_dir(&op.garde).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("-maj-")));
     }
 }

@@ -12,8 +12,13 @@ import { demanderUnDossier } from '$lib/reglages/choixDossier';
 /** Le réglage (`pc.json`). */
 export const REGLAGE_OUTILS_MODS = 'dossierOutilsMods';
 
+/** La lecture du dossier des outils de mods a échoué (dit, avec « Réessayer »). */
+export const LECTURE_IMPOSSIBLE = 'Frogtend n’a pas pu lire ce dossier pour l’instant : réessaie.';
+
 /** Ce que dit la ligne d'un outil installé pour tout le PC. */
-export function detailOutilPc(o: Pick<OutilPcVu, 'utilise_par' | 'ailleurs' | 'interrompu' | 'version'>): string {
+export function detailOutilPc(o: Pick<OutilPcVu, 'utilise_par' | 'ailleurs' | 'interrompu' | 'version' | 'modifie' | 'registre_abime'> & { nom?: string }): string {
+  if (o.registre_abime) return '⚠ Le registre des mods confiés est abîmé : « Retirer » propose d’abord d’écarter les entrées abîmées (gardées à l’abri).';
+  if (o.modifie) return `⚠ ${o.nom ? `« ${o.nom} »` : 'Il'} s’est mis à jour tout seul : Frogtend ne peut plus le mettre à jour ni le réinstaller ; retire-le à la main si besoin.`;
   if (o.interrompu) return '⚠ Installation interrompue : « Retirer » remet son dossier comme avant (ses réglages restent).';
   if (o.ailleurs) return '📁 Installé dans l’ancien dossier des outils : Frogtend n’y touche plus.';
   const v = o.version?.trim() ? `version ${o.version.trim()} · ` : '';
@@ -43,7 +48,11 @@ export async function choisirDossierOutilsMods(e: OutilsPcEtat | null): Promise<
     await informer('🧰 Le dossier des outils de mods', fige);
     return null;
   }
-  const c = await demanderUnDossier('🧰 Le dossier des outils de mods', 'Où installer les outils de mods pour tout le PC (par exemple Fluffy Mod Manager) ?', e?.propose ?? 'D:\\Outils de mods');
+  if (!e) {
+    await informer('🧰 Le dossier des outils de mods', LECTURE_IMPOSSIBLE);
+    return null;
+  }
+  const c = await demanderUnDossier('🧰 Le dossier des outils de mods', 'Où installer les outils de mods pour tout le PC (par exemple Fluffy Mod Manager) ?', e.propose);
   if (!c) return null;
   return regler(c);
 }
@@ -80,7 +89,10 @@ export async function choisirDossierOutilsModsAuCanape(e: OutilsPcEtat | null): 
     await informer('🧰 Le dossier des outils de mods', fige);
     return null;
   }
-  if (!e) return null;
+  if (!e) {
+    await informer('🧰 Le dossier des outils de mods', LECTURE_IMPOSSIBLE);
+    return null;
+  }
   const options = [{ valeur: e.propose, libelle: `📁 ${e.propose}`, detail: 'proposé par Frogtend (conseillé)' }];
   if (e.regle && e.dossier !== e.propose) options.push({ valeur: e.dossier, libelle: `📁 ${e.dossier}`, detail: 'celui choisi jusqu’ici' });
   options.push({ valeur: '', libelle: '⏭ Un autre dossier : plus tard, au bureau', detail: '⚙ Réglages ▸ Emplacements' });
@@ -92,9 +104,24 @@ export async function choisirDossierOutilsModsAuCanape(e: OutilsPcEtat | null): 
 
 /** 🗑 Retire un outil installé pour tout le PC, après un oui (refusé par le cœur tant qu'un mod lui est confié, ou s'il est
  * ouvert). Son dossier reste, avec ses réglages et les mods qu'on lui a confiés. `true` : retiré. */
-export async function retirerOutilPc(o: Pick<OutilPcVu, 'cle' | 'nom' | 'utilise_par' | 'ailleurs' | 'interrompu'>): Promise<boolean> {
+export async function retirerOutilPc(o: Pick<OutilPcVu, 'cle' | 'nom' | 'utilise_par' | 'ailleurs' | 'interrompu' | 'registre_abime'>): Promise<boolean> {
+  // Un registre abîmé : écarter ses entrées à l'abri (accord), jamais les effacer, puis continuer.
+  if (o.registre_abime) {
+    const ok = await confirmer('🧰 Registre des mods confiés abîmé', {
+      message: 'Frogtend ne sait plus lire certaines entrées du registre des mods confiés aux outils : il ne peut donc pas savoir si des mods sont encore confiés à cet outil. Les écarter ? Elles sont gardées à l’abri, jamais effacées. Vérifie ensuite qu’aucun mod confié ne reste dans tes jeux.',
+      libelleValider: 'Écarter à l’abri',
+    });
+    if (!ok) return false;
+    try {
+      const n = await api.modsOutilsPcEcarterRegistre();
+      toast(`🧰 ${n} entrée(s) abîmée(s) écartée(s) à l’abri.`);
+    } catch (x) {
+      toast(`Refusé : ${motifDuRefus(x)}`, 'erreur');
+      return false;
+    }
+  }
   if (!outilPcRetirable(o)) {
-    await informer(`🧰 ${o.nom}`, detailOutilPc({ ...o, version: '' }));
+    await informer(`🧰 ${o.nom}`, detailOutilPc({ ...o, registre_abime: false, version: '' }));
     return false;
   }
   const oui = await confirmer(`🧰 Retirer « ${o.nom} » ?`, {

@@ -253,11 +253,26 @@ export function phraseAvertissement(a: AvertissementModPc): string {
   return PHRASES_AVERTISSEMENT[a.sorte] ?? 'ℹ Firehouse signale une précaution pour ce mod.';
 }
 
+/** Un texte nettoyé pour comparer deux avertissements : minuscules, apostrophes unifiées, blancs réduits, sans
+ * ponctuation finale. */
+function texteNet(t: string | undefined): string {
+  return (t ?? '')
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!…]+$/u, '')
+    .trim();
+}
+
 /** L'IDÉE d'un avertissement, pour ne jamais la dire deux fois : un fichier déposé et l'antivirus qui peut le signaler
- * sont la même idée ; une sorte inconnue : son texte. */
+ * sont la même idée ; toute autre sorte AVEC un texte : la sorte et son texte nettoyé (le même texte servi par l'outil et
+ * par le plan n'est dit qu'une fois, mais deux textes différents de la même sorte sont dits tous les deux — D4c : « Avant
+ * une mise à jour du jeu… ») ; sans texte : la sorte. */
 export function ideeAvertissement(a: AvertissementModPc): string {
   if (a.sorte === 'antivirus' || a.sorte === 'dll_deposee') return 'antivirus';
-  return a.sorte && PHRASES_AVERTISSEMENT[a.sorte] ? a.sorte : `texte:${a.texte?.trim() ?? ''}`;
+  const t = texteNet(a.texte);
+  if (t) return `${a.sorte || 'texte'}:${t}`;
+  return a.sorte && PHRASES_AVERTISSEMENT[a.sorte] ? a.sorte : 'texte:';
 }
 
 /** Les sortes qui demandent une question même quand tous les outils ont déjà été acceptés. */

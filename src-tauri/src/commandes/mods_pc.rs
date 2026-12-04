@@ -611,6 +611,12 @@ pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     let (_, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
     retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
     let garde = garde_mods(&j);
+    // M3b : jamais deux poseurs — le gestionnaire a changé alors que des mods sont posés par l'autre voie : refusé AVANT
+    // tout accord et tout téléchargement (la pose le revérifie, dernier filet).
+    if let (Some(g), true) = (&garde, savoir.utilisable()) {
+        let gestionnaire = if savoir.gestionnaire == "fluffy" { crate::mods::Gestionnaire::Fluffy } else { crate::mods::Gestionnaire::Frogtend };
+        crate::mods::verifier_meme_voie(g, gestionnaire)?;
+    }
     let poses = garde.as_ref().map(|g| crate::mods::mods_nexus_poses(g, &domaine)).unwrap_or_default();
     // M3a : le registre des outils (un échec n'empêche rien : les prérequis restent dits comme avant).
     let registre = registre_outils(&s, &relais).await.ok();
@@ -889,6 +895,13 @@ pub async fn archive_puis_plan(
 ) -> Resultat<std::result::Result<(nr::ArchiveObtenue, nr::PlanNexus), PlanVu>> {
     let archive = relais.telecharger_archive(source, domaine, mod_id, file_id, None, dossier_travail, arret, progres).await?;
     match relais.plan(domaine, mod_id, file_id, choix, ids_recus, Some(revision_plan), version).await? {
+        // M3b : une archive à DÉPOSER (Fluffy) dont le nom d'origine n'est pas connu (reçue avant 0.246, ou nom vide) :
+        // reçue de nouveau, UNE fois, pour lire son nom (seulement dans ce cas).
+        nr::ReponsePlan::Pret(p) if archive.nom_d_origine.is_none() && plan_depose(&p) => {
+            oublier_archive(&archive);
+            let archive = relais.telecharger_archive(source, domaine, mod_id, file_id, None, dossier_travail, arret, progres).await?;
+            Ok(Ok((archive, p)))
+        }
         nr::ReponsePlan::Pret(p) => Ok(Ok((archive, p))),
         nr::ReponsePlan::PlanChange { nouveau, .. } => Ok(Err(vu_du_plan(*nouveau))),
         autre => Err(match vu_du_plan(autre) {
@@ -897,6 +910,30 @@ pub async fn archive_puis_plan(
             _ => Erreur::Conflit(nr::PLAN_CHANGE.into()),
         }),
     }
+}
+
+/// M3b : un outil pour tout le PC que cette pose installe ou met à jour (Fluffy) ne doit pas être ouvert (un programme
+/// lancé depuis son dossier) : refus, rien n'est posé.
+pub fn outils_pc_fermes(op: Option<&crate::mods::OutilsPc>, outils: &[crate::mods::OutilFourni]) -> Resultat<()> {
+    let Some(op) = op else { return Ok(()) };
+    for f in outils.iter().filter(|f| f.outil.portee == "pc" && f.archive.is_some()) {
+        if op.dossier_de(&f.outil.cle).is_ok_and(|d| !crate::lancement::processus_du_dossier(&d).is_empty()) {
+            return Err(Erreur::Refus(format!("Ferme {}, puis réessaie. Rien n'est installé.", f.outil.nom.trim())));
+        }
+    }
+    Ok(())
+}
+
+/// M3b : le plan dépose-t-il l'archive chez un outil (`deposer_archive`) ?
+pub fn plan_depose(p: &nr::PlanNexus) -> bool {
+    nr::analyser_actions(&p.actions).is_ok_and(|a| a.iter().any(|x| matches!(x, nr::ActionPlan::DeposerArchive { .. })))
+}
+
+/// M3b : retire de la garde de téléchargement une archive (et son nom noté) pour la recevoir de nouveau — une copie de
+/// Frogtend : Firehouse garde l'archive.
+pub fn oublier_archive(a: &nr::ArchiveObtenue) {
+    let _ = std::fs::remove_file(&a.chemin);
+    let _ = std::fs::remove_file(a.chemin.with_extension("nom"));
 }
 
 /// Ce que rend le téléchargement d'une archive : prête sur le PC (et le plan relu inchangé), ou le plan a changé.
@@ -1211,6 +1248,11 @@ pub async fn mods_pc_poser(
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
+    // M3b : un outil pour tout le PC à poser ou mettre à jour (Fluffy) ne doit pas être ouvert.
+    if let Err(e) = outils_pc_fermes(op.as_ref(), &outils) {
+        noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outil du PC ouvert)"));
+        return Err(e);
+    }
     let noms_prerequis = relais
         .fiche(&domaine, mod_id)
         .await
@@ -1266,6 +1308,8 @@ pub async fn mods_pc_poser(
         if s.est_perimee() {
             return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
         }
+        // M3b : revérifié juste avant d'écrire (l'abri a pu durer).
+        outils_pc_fermes(demande.outils_pc.as_ref(), &demande.outils)?;
         let racines2 = racines.clone();
         let (r, suivi) = tauri::async_runtime::spawn_blocking(move || {
             let mut suivi = crate::mods::SuiviPose::default();
@@ -1281,6 +1325,10 @@ pub async fn mods_pc_poser(
     // Les archives partent après une pose réussie (Firehouse les garde) ; sinon elles restent pour reprendre sans
     // retélécharger.
     let _ = archive.retirer_apres_pose(r.is_ok());
+    // M3b : un dépôt refusé faute de nom d'origine : le nom vide noté est oublié (l'archive sera reçue de nouveau).
+    if r.is_err() && archive.nom_d_origine.is_none() && plan_depose(&plan) {
+        let _ = std::fs::remove_file(archive.chemin.with_extension("nom"));
+    }
     for a in &archives_outils {
         let _ = a.retirer_apres_pose(r.is_ok());
     }
@@ -2319,6 +2367,28 @@ mod tests_m3b {
         let mut v = ex::v(ex3::PLAN_RE4_FLUFFY_D4C);
         v["a_la_main"] = serde_json::json!(["texte nu"]);
         assert!(gestes_du_plan(&nr::lire_plan(&v, "residentevil42023", 3169, 17791).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn seul_un_plan_qui_depose_exige_le_nom_d_origine_et_un_fluffy_ferme_laisse_poser() {
+        let d4c: nr::PlanNexus = serde_json::from_str(ex3::PLAN_RE4_FLUFFY_D4C).unwrap();
+        let d3bis: nr::PlanNexus = serde_json::from_str(ex3::PLAN_RE4_D3_BIS).unwrap();
+        assert!(plan_depose(&d4c) && !plan_depose(&d3bis));
+        // Aucun programme lancé depuis le dossier de Fluffy (un bac à sable) : la pose passe ; sans dossier des outils, ou
+        // sans outil du PC à poser, rien n'est vérifié.
+        let d = tempfile::tempdir().unwrap();
+        let op = crate::mods::OutilsPc { dossier: d.path().join("outils-mods"), garde: d.path().join("garde") };
+        let f: nr::OutilNexus = serde_json::from_str(ex3::OUTIL_FLUFFY_D4A).unwrap();
+        let fourni = vec![crate::mods::OutilFourni { outil: f.clone(), archive: Some(d.path().join("a.zip")) }];
+        outils_pc_fermes(Some(&op), &fourni).unwrap();
+        outils_pc_fermes(None, &fourni).unwrap();
+        outils_pc_fermes(Some(&op), &[crate::mods::OutilFourni { outil: f, archive: None }]).unwrap();
+        // Une archive oubliée part avec son nom noté.
+        let a = d.path().join("cle.archive");
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(d.path().join("cle.nom"), b"").unwrap();
+        oublier_archive(&nr::ArchiveObtenue { chemin: a.clone(), taille: 1, sha256: String::new(), cle: "cle".into(), nom_d_origine: None });
+        assert!(!a.exists() && !d.path().join("cle.nom").exists());
     }
 
     #[test]

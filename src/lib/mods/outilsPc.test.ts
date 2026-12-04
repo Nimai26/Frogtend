@@ -59,8 +59,11 @@ describe('l’accord unique d’un mod confié à Fluffy', () => {
     const t = texteAccordNexus('Skip Intro Movies', prepFluffy(), 'GARDE DE CÔTÉ');
     expect(t).toContain('🧰 Fluffy Mod Manager, ajouté d’office');
     expect(t).toContain("Fluffy peut demander les droits d'administrateur quand on l'ouvre.");
-    // Deux « verification_steam » (outil et plan) : une seule idée, dite une fois (mécanisme du lot 1).
+    // Le même texte servi par l'outil ET par le plan : dit une fois ; le 3e avertissement de D4c (même sorte, autre
+    // texte) est dit aussi.
     expect(t.match(/vérification des fichiers du jeu par la boutique/g)?.length).toBe(1);
+    expect(t.match(/droits d'administrateur/g)?.length).toBe(1);
+    expect(t).toContain('Avant une mise à jour du jeu, désactive tous ses mods dans Fluffy, puis réactive-les après');
     expect(t).toContain(`✋ Après l’installation, il restera un geste à faire toi-même : ${GESTE}`);
     expect(t).toContain('« posé, à activer »');
     expect(t).toContain(LIGNE_GARDE_FLUFFY);
@@ -69,14 +72,26 @@ describe('l’accord unique d’un mod confié à Fluffy', () => {
     expect(texteAccordNexus('Skip Intro Movies', prepFluffy(), 'G', true)).toContain('à faire toi-même, à la souris, sur l’écran du PC');
   });
 
-  it('un geste déjà dit ne rouvre pas de question ; un nouveau geste, si', () => {
+  it('un geste déjà dit ne rouvre pas de question ; un nouveau geste, si', async () => {
     const plan = { outils: [fluffyVu()], avertissements: planD4c.avertissements, a_la_main: [GESTE], reglages: 0 };
     const annonces = new Set(['fluffy']);
-    const dites = new Set(['administrateur', 'verification_steam']);
+    // Ce que l'accord du mod a déjà dit (ses idées, comme le parcours les note).
+    const { ideesDites } = await import('./modsNexus');
+    const dites = new Set(ideesDites([fluffyVu()], planD4c.avertissements));
     expect(texteAccordOutils('X', plan, annonces, false, dites, new Set([GESTE]))).toBeNull();
     const t = texteAccordOutils('X', plan, annonces, true, dites, new Set());
     expect(t).toContain(GESTE);
     expect(t).toContain('à la souris, sur l’écran du PC');
+  });
+
+  it('l’idée d’un avertissement : antivirus et fichier déposé ensemble ; sinon la sorte et son texte nettoyé', async () => {
+    const { ideeAvertissement } = await import('./modsNexus');
+    expect(ideeAvertissement({ sorte: 'dll_deposee', quand: '', texte: 'A' })).toBe(ideeAvertissement({ sorte: 'antivirus', quand: '', texte: 'B' }));
+    expect(ideeAvertissement({ sorte: 'administrateur', quand: '', texte: 'Fluffy peut  demander l’accord.' })).toBe(
+      ideeAvertissement({ sorte: 'administrateur', quand: '', texte: "fluffy peut demander l'accord" }),
+    );
+    expect(ideeAvertissement(planD4c.avertissements[1])).not.toBe(ideeAvertissement(planD4c.avertissements[2]));
+    expect(ideeAvertissement({ sorte: 'place', quand: '', texte: '' })).toBe('place');
   });
 
   it('les avertissements de Fluffy sont typés (administrateur au lancement, vérification à l’installation)', () => {
@@ -138,9 +153,9 @@ function fluffyPose(utilise: number): ModInstalle {
 describe('« Mes mods » : un mod confié et Fluffy', () => {
   it('un mod confié dit le geste (et l’indice de Fluffy, jamais une preuve), jamais un nom de fichier', () => {
     const [l] = modsPcVus([confie()], [], null);
-    expect(detailPc(l)).toBe(`✋ Confié à Fluffy, à activer : ${GESTE}`);
+    expect(detailPc(l)).toBe(`✋ Confié à Fluffy, à activer : ${GESTE} · Avant une mise à jour du jeu : désactive ses mods dans Fluffy`);
     const [l2] = modsPcVus([confie(true)], [], null);
-    expect(detailPc(l2)).toContain('Fluffy semble l’avoir activé');
+    expect(detailPc(l2)).toBe('✅ Confié à Fluffy, activé dans Fluffy (indice) · Avant une mise à jour du jeu : désactive ses mods dans Fluffy');
     expect(detailPc(l2)).not.toContain('a.zip');
   });
 
@@ -185,6 +200,8 @@ describe('les outils installés pour tout le PC (Réglages ▸ Emplacements)', (
     expect(detailOutilPc(o({ utilise_par: 2 }))).toBe('version 3.020 · 2 mods lui sont confiés : il ne se retire qu’après eux.');
     expect(detailOutilPc(o())).toBe('version 3.020 · plus aucun mod ne lui est confié.');
     expect(detailOutilPc(o({ ailleurs: true }))).toContain('ancien dossier');
+    expect(detailOutilPc({ ...o({ modifie: true }), nom: 'Fluffy Mod Manager' })).toContain('« Fluffy Mod Manager » s’est mis à jour tout seul');
+    expect(detailOutilPc(o({ registre_abime: true }))).toContain('registre des mods confiés est abîmé');
   });
 
   it('le dossier ne change pas tant qu’un outil y est installé', () => {

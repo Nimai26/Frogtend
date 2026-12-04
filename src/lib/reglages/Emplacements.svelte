@@ -11,14 +11,17 @@
   import { etat, reglerPc } from '$lib/etat.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { choisirDossierAnciensMods } from './choixDossier';
-  import { choisirDossierOutilsMods, detailOutilPc, motifDossierFige, outilPcRetirable, retirerOutilPc, revenirAuDossierPropose } from '$lib/mods/outilsPc';
+  import { choisirDossierOutilsMods, detailOutilPc, LECTURE_IMPOSSIBLE, motifDossierFige, outilPcRetirable, retirerOutilPc, revenirAuDossierPropose } from '$lib/mods/outilsPc';
 
   /** M3b : le dossier des outils de mods (réglé, sinon proposé) et les outils installés pour tout le PC (Fluffy). */
   let outilsPc = $state<OutilsPcEtat | null>(null);
+  /** La lecture a échoué : dit, avec « Réessayer » (jamais un « … » sans fin). */
+  let outilsPcEchec = $state(false);
   async function lireOutilsPc() {
     outilsPc = await Promise.resolve()
       .then(() => api.modsOutilsPc())
       .catch(() => null);
+    outilsPcEchec = outilsPc === null;
   }
   $effect(() => {
     void etat.pc.dossierOutilsMods;
@@ -419,8 +422,17 @@
     <dl class="cx-kv">
       <dt>🧰 Dossier</dt>
       <dd>
-        <span class="chemin">{outilsPc?.dossier ?? '…'}</span>
-        <button class="btn petit" onclick={async () => { if (await choisirDossierOutilsMods(outilsPc)) await lireOutilsPc(); }} aria-describedby={motifDossierFige(outilsPc) ? 'outils-pc-fige' : undefined}>📂 Choisir</button>
+        {#if outilsPcEchec}
+          <span class="alerte" role="alert">⚠ {LECTURE_IMPOSSIBLE}</span>
+          <button class="btn petit" onclick={lireOutilsPc}>🔄 Réessayer</button>
+        {:else}
+          <span class="chemin">{outilsPc?.dossier ?? '…'}</span>
+        {/if}
+        <button
+          class="btn petit"
+          onclick={async () => { if (await choisirDossierOutilsMods(outilsPc)) await lireOutilsPc(); }}
+          aria-disabled={!outilsPc || !!motifDossierFige(outilsPc)}
+          aria-describedby={motifDossierFige(outilsPc) ? 'outils-pc-fige' : undefined}>📂 Choisir</button>
         {#if outilsPc?.regle}<button class="btn petit" onclick={async () => { if (await revenirAuDossierPropose(outilsPc)) await lireOutilsPc(); }}>↩ Dossier proposé</button>{/if}
         <span class="muted">{outilsPc?.regle ? 'choisi par toi' : 'proposé par Frogtend, dans ses données'}</span>
         {#if outilsPc?.refus}<span class="alerte" role="alert">⚠ {outilsPc.refus}</span>{/if}
@@ -429,7 +441,7 @@
       {#each outilsPc?.outils ?? [] as o (o.cle)}
         <dt>🧰 {o.nom}</dt>
         <dd>
-          <span class="muted" id={`outil-pc-${o.cle}`}>{detailOutilPc(o)}</span>
+          <span class="muted" id={`outil-pc-${o.cle}`}>{detailOutilPc({ ...o, nom: o.nom })}</span>
           <button class="btn petit" aria-describedby={`outil-pc-${o.cle}`} aria-disabled={!outilPcRetirable(o)} onclick={async () => { if (await retirerOutilPc(o)) await lireOutilsPc(); }}>🗑 Retirer</button>
         </dd>
       {/each}

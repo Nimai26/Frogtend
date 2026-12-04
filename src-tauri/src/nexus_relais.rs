@@ -676,9 +676,9 @@ impl<'a> Relais<'a> {
             let fichier_etag = dossier.join(format!("{}.etag", pret.cle));
             // M3b : le nom d'origine (Content-Disposition), gardé à côté ; un fichier vide = « Firehouse ne l'a pas dit ».
             let fichier_nom = dossier.join(format!("{}.nom", pret.cle));
-            // Déjà là (une pose précédente n'a pas réussi) : gardée si son empreinte est la bonne ET son nom d'origine
-            // noté (une archive d'avant 0.246 sans `.nom` est reçue de nouveau, une fois).
-            if fichier_nom.is_file() && std::fs::metadata(&cible).is_ok_and(|m| m.is_file() && m.len() == pret.taille) {
+            // Déjà là (une pose précédente n'a pas réussi) : gardée si son empreinte est la bonne (son nom d'origine relu
+            // s'il est noté ; sinon inconnu — l'appelant la fait recevoir de nouveau SEULEMENT s'il doit la déposer).
+            if std::fs::metadata(&cible).is_ok_and(|m| m.is_file() && m.len() == pret.taille) {
                 let c = cible.clone();
                 let sha = tokio::task::spawn_blocking(move || crate::sauvegarde::empreinte(&c))
                     .await
@@ -2715,11 +2715,11 @@ mod tests {
         let b = relais(&c, &g).telecharger_archive(&src, "xcom2", 345, 9001, Some("1.2"), &travail, &arret, &|_, _, _| {}).await.unwrap();
         archive.assert_hits(1);
         assert_eq!(b.nom_d_origine, a.nom_d_origine);
-        // Une archive d'avant 0.246 (sans nom noté) : reçue de nouveau, une fois.
+        // Une archive d'avant 0.246 (sans nom noté) : reprise telle quelle, nom inconnu (l'appelant décide).
         std::fs::remove_file(travail.join(format!("{CLE_XCOM}.nom"))).unwrap();
         let b = relais(&c, &g).telecharger_archive(&src, "xcom2", 345, 9001, Some("1.2"), &travail, &arret, &|_, _, _| {}).await.unwrap();
-        archive.assert_hits(2);
-        assert_eq!(b.nom_d_origine.as_deref(), Some("Mon mod été-345-1-0.zip"));
+        archive.assert_hits(1);
+        assert_eq!(b.nom_d_origine, None);
         // Gardée tant que la pose n'a pas réussi ; retirée après (son nom avec elle).
         a.retirer_apres_pose(false).unwrap();
         assert!(a.chemin.exists());

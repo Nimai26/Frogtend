@@ -12,7 +12,7 @@
   import { aDesEmplacements } from '$lib/parties/parties';
   import { fenetreOuverte, selectionner } from '$lib/taodbox/manette.svelte';
   import { api, type OutilsPcEtat } from '$lib/api';
-  import { choisirDossierOutilsModsAuCanape } from '$lib/mods/outilsPc';
+  import { choisirDossierOutilsModsAuCanape, LECTURE_IMPOSSIBLE } from '$lib/mods/outilsPc';
 
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
   const titre = $derived(page.url.searchParams.get('titre') ?? tele.jeux[jeu]?.titre ?? '');
@@ -28,16 +28,23 @@
   const rattrapage = $derived(etat.profil.parties?.rattrapage !== false);
   // M3b : le dossier des outils de mods pour tout le PC (Fluffy), réglable aussi au canapé (règle « réglages au canapé »).
   let outilsPc = $state<OutilsPcEtat | null>(null);
+  let outilsPcEchec = $state(false);
   async function lireOutilsPc() {
     outilsPc = await Promise.resolve()
       .then(() => api.modsOutilsPc())
       .catch(() => null);
+    outilsPcEchec = outilsPc === null;
   }
   $effect(() => {
     if (jeuPc) void lireOutilsPc();
   });
   async function choisirOutilsPc() {
     if (enregistrement) return;
+    // La lecture avait échoué : ce bouton réessaie d'abord.
+    if (!outilsPc) {
+      await lireOutilsPc();
+      return;
+    }
     enregistrement = true;
     try {
       if (await choisirDossierOutilsModsAuCanape(outilsPc)) await lireOutilsPc();
@@ -151,8 +158,8 @@
         </button>
       </div>
       <div class="auto">
-        <span id="outils-pc-libelle">🧰 Dossier des outils de mods (pour tout le PC) : <span class="chemin">{outilsPc?.dossier ?? '…'}</span></span>
-        <button class="btn" aria-labelledby="outils-pc-libelle" aria-disabled={enregistrement || !outilsPc} onclick={choisirOutilsPc}>📁 Changer</button>
+        <span id="outils-pc-libelle">🧰 Dossier des outils de mods (pour tout le PC) : <span class="chemin">{outilsPcEchec ? `⚠ ${LECTURE_IMPOSSIBLE}` : (outilsPc?.dossier ?? '…')}</span></span>
+        <button class="btn" aria-describedby="outils-pc-libelle" aria-disabled={enregistrement} onclick={choisirOutilsPc}>{outilsPcEchec ? '🔄 Réessayer' : '📁 Changer'}</button>
       </div>
     {/if}
     <BlocContenus id={jeu} {titre} {plateforme} deplie bind:vide />

@@ -221,8 +221,11 @@ export function detailPc(m: ModPcVu): string {
     }
     // M3b : un mod confié à Fluffy (son archive déposée chez lui) : à activer dans Fluffy.
     if (m.pose.archive_deposee) {
+      // L'indice de `installed.ini` (jamais une preuve) ; et toujours le rappel avant une mise à jour du jeu (D4c).
+      const rappel = ' · Avant une mise à jour du jeu : désactive ses mods dans Fluffy';
+      if (m.pose.indice_actif) return `✅ Confié à Fluffy, activé dans Fluffy (indice)${rappel}`;
       const g = m.pose.a_activer?.length ? m.pose.a_activer.join(' ; ') : 'active-le dans Fluffy Mod Manager';
-      return `✋ Confié à Fluffy, à activer : ${g}${m.pose.indice_actif ? ' · Fluffy semble l’avoir activé' : ''}`;
+      return `✋ Confié à Fluffy, à activer : ${g}${rappel}`;
     }
     if (m.pose.a_activer?.length) return `✋ Posé, à activer : ${m.pose.a_activer.join(' ; ')}`;
     if (m.pose.steam_mis_a_jour) return '⚠ Le jeu a été mis à jour par sa boutique depuis : le mod a pu être défait. Retire-le, puis réinstalle-le.';

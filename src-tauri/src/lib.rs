@@ -675,6 +675,7 @@ pub fn run() {
             commandes::mods_outils_pc,
             commandes::mods_outils_pc_refus,
             commandes::mods_outil_pc_retirer,
+            commandes::mods_outils_pc_ecarter_registre,
             commandes::mod_installer,
             commandes::mod_desinstaller,
             commandes::mods_vortex_etat,
