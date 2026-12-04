@@ -1912,3 +1912,114 @@ Lot > 50 → 400 `corps_invalide` ; 429 `trop_de_retours` au-delà de 30 lots pa
 `X-Content-Type-Options: nosniff` ; `Last-Modified: Fri, 04 Dec 2026 05:34:07 GMT` ; `X-Api-Jeux-Version: 1.63`.
 Idem pour `/nexus/fichier/{cle}/archive` (1.54). `X-Complet: 1` = le fichier GARDÉ est complet chez Firehouse (pas la
 complétude de la réponse partielle). La règle stricte de Frogtend (200/206 + X-Complet: 1 + ETag) tient.
+
+## 🧰 1.63 lot 2 — exemples RÉELS (04/12/2026, Firehouse 4.45.0 : deposer_archive, gestionnaire Fluffy)
+
+> Reçus par message de Firehouse, relevés par le réseau. ⚠ VERSION_CALCUL = 3 : tous les `revision_plan` ont changé ;
+> le D3 du lot 1 (9a5c84bd) est PÉRIMÉ, remplacé par D3 bis. Décisions : `fluffy_mods` = `{base:"outil",
+> outil:"fluffy", chemin:"Games/<nom court>"}`, `vers` = "Mods/" (jamais vide), archive déposée INTACTE ; nom court
+> RE4 2023 = "RE4R" (tiré du JOURNAL de Fluffy, À CONFIRMER sur un vrai PC avec « Fluffy voit l'archive déposée ») ;
+> installation de Fluffy : `vers_racine "outil"` = le dossier de l'outil EN COURS d'installation ; sous Fluffy, un
+> prérequis REFramework reste `installer_outil reframework`, AVANT `installer_outil fluffy` ; FOMOD sous Fluffy : avec
+> options → refusé, sans option → déposé tel quel ; changer de gestionnaire avec des mods posés : c'est FROGTEND qui
+> refuse ; plan a_obtenir : `avertissements` (attendus) et `a_la_main`.
+
+### D4a — `GET /nexus/outils`, entrée fluffy
+```json
+{"cle":"fluffy","nom":"Fluffy Mod Manager","role":"Le gestionnaire de mods des jeux Capcom : il pose et retire lui-même les mods qu'on lui confie.","portee":"pc","version":"3.020","revision":"216c0d7b4356","fichier":{"nom_d_origine":"Fluffy Mod Manager-14-3-020-1698963636.zip","taille_octets":22178964,"sha256":"216c0d7b43569de82e3517c3f6e1a447dde7a1724427c960418293490253f43d"},"source":{"sorte":"nexus","jeu":"residentevil42023","mod_id":14,"file_id":6737},"mods_nexus":[{"jeu":"residentevil42023","mod_id":14},{"jeu":"residentevil22019","mod_id":119},{"jeu":"site","mod_id":818}],"place_disque_octets":24832671,"duree_estimee_min":{"max":2,"min":1},"dll_proxy":[],"avertissements":[{"quand":"lancement","sorte":"administrateur","texte":"Fluffy peut demander les droits d'administrateur quand on l'ouvre."},{"quand":"installation","sorte":"verification_steam","texte":"Une vérification des fichiers du jeu par la boutique, ou une mise à jour du jeu, défait les mods posés par Fluffy."}],"installation":[{"action":"poser_mod","regles":[{"depuis":"Data/","vers_racine":"outil","vers":"Data/"},{"depuis":"fmodex64.dll","vers_racine":"outil","vers":"fmodex64.dll"},{"depuis":"Modmanager.exe","vers_racine":"outil","vers":"Modmanager.exe"},{"depuis":"unrar.dll","vers_racine":"outil","vers":"unrar.dll"},{"depuis":"Updater.exe","vers_racine":"outil","vers":"Updater.exe"}],"ignorer":["Legalese/","change-log.txt","readme.txt"]}],"commandes":[]}
+```
+Avertissements de reframework (texte reformulé) :
+```json
+[{"quand":"installation","sorte":"antivirus","texte":"REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort (dinput8.dll)."}]
+```
+
+### D4b — savoir RE4 2023 confié à Fluffy (geste d'admin, rendu à Frogtend juste après)
+```json
+{"ok":true,"jeu":"residentevil42023","etat":"verifie","revision":"2026-12-04.11","version_jeu_visee":null,"exe":{"racine":"jeu","chemin":"re4.exe"},"avertissement_pose":"Les mods de ce jeu passent par Fluffy : Frogtend les y dépose, puis il faut les activer dans Fluffy.","famille":"re_engine","gestionnaire":"fluffy","api_graphique":null,"racines":[{"nom":"reframework_autorun","base":"jeu","chemin":"reframework/autorun"},{"nom":"reframework_plugins","base":"jeu","chemin":"reframework/plugins"},{"nom":"fluffy_mods","base":"outil","outil":"fluffy","chemin":"Games/RE4R"}],"bases_connues":["jeu","documents_my_games","appdata_local"],"reconnaissance":[{"si":{"dossier":"natives"},"alors":{"racine":"jeu","niveau":"dossier_parent"}},{"si":{"dossier":"reframework"},"alors":{"racine":"jeu","niveau":"dossier_parent"}},{"si":{"extension":".lua"},"alors":{"racine":"reframework_autorun","niveau":"fichier"}}],"chargeurs":[{"nom":"REFramework","mod_id":12,"note":"scripts .lua dans reframework/autorun"},{"nom":"Fluffy Mod Manager","mod_id":14,"note":"gestionnaire de mods par archives PAK (contrat 1.63)"}],"activation":{"format":"aucun"},"arguments_lancement":[],"ne_jamais_ecraser":[{"racine":"jeu","chemin":"re4.exe"}],"sauvegardes":"","a_confirmer":"Les mods en .pak de patch passent par Fluffy Mod Manager : ils attendent l'action deposer_archive du contrat 1.63 (gestionnaire « fluffy »)."}
+```
+
+### D4c — plan « Skip Intro Movies » sous Fluffy
+```json
+{"ok":true,"jeu":"residentevil42023","mod_id":3169,"file_id":17791,"etat":"pret","etat_savoir":"verifie","revision_savoir":"2026-12-04.11","revision_plan":"40245d1a","archive_sha256":"27bab942507e2e0c799a023929496d810ce228099b5072661d6e4c206a219ae5","taille_decompressee":692155,"actions":[{"action":"installer_outil","cle":"fluffy"},{"action":"deposer_archive","vers_racine":"fluffy_mods","vers":"Mods/"}],"fomod":null,"fichiers":5,"fichiers_couverts":5,"avertissements":[{"quand":"lancement","sorte":"administrateur","texte":"Fluffy peut demander les droits d'administrateur quand on l'ouvre."},{"quand":"installation","sorte":"verification_steam","texte":"Une vérification des fichiers du jeu par la boutique, ou une mise à jour du jeu, défait les mods posés par Fluffy."},{"sorte":"verification_steam","quand":"installation","texte":"Avant une mise à jour du jeu, désactive tous ses mods dans Fluffy, puis réactive-les après : sinon Fluffy ne sait plus quels fichiers il a changés."}],"a_la_main":[{"geste_court":"Ouvrir Fluffy Mod Manager et activer « Skip Intro Movies for RE4R »"}]}
+```
+
+### D3 bis — le même plan, jeu RENDU à Frogtend (remplace le D3 du lot 1)
+```json
+{"ok":true,"jeu":"residentevil42023","mod_id":3169,"file_id":17791,"etat":"pret","etat_savoir":"verifie","revision_savoir":"2026-12-04.12","revision_plan":"ef0ca136","archive_sha256":"27bab942507e2e0c799a023929496d810ce228099b5072661d6e4c206a219ae5","taille_decompressee":692155,"actions":[{"action":"installer_outil","cle":"reframework"},{"action":"ini_cle","racine":"jeu","chemin":"re2_fw_config.txt","section":null,"cle":"LooseFileLoader_Enabled","valeur":"true","separateur":"=","encodage":"utf-8","si_absent":"creer"},{"action":"poser_mod","regles":[{"depuis":"Skip Intro Movies for RE4R/natives/","vers_racine":"jeu","vers":"natives/"}],"ignorer":["Skip Intro Movies for RE4R/modinfo.ini","Skip Intro Movies for RE4R/screenshot.jpg"]}],"fomod":null,"fichiers":5,"fichiers_couverts":5,"avertissements":[{"sorte":"dll_deposee","quand":"installation","texte":"REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."}],"a_la_main":[]}
+```
+Savoir après ce retour (extrait servi par Firehouse) :
+```json
+{"etat":"verifie","revision":"2026-12-04.12","avertissement_pose":"Frogtend installe et règle lui-même l'outil dont ces mods ont besoin.","gestionnaire":"frogtend"}
+```
+
+### Plan a_obtenir avec avertissements ATTENDUS (mod 5138 / 19410, archive pas gardée) — `apercu` ÉLIDÉ par Firehouse dans son message (15 lignes de motifs natives/stm/…), donc PAS recopiable tel quel
+`{"ok":true,"jeu":"residentevil42023","mod_id":5138,"file_id":19410,"etat":"a_obtenir","apercu":{…},"avertissements":[{"sorte":"dll_deposee","quand":"installation","texte":"REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."}],"a_la_main":[]}`
+
+### Retour réel : `POST /nexus/retours` avec un `pose_ok`, `"outil": null` → 200 (compteur d'essai remis à zéro ensuite)
+```json
+{"ok":true,"recus":1,"ignores":0}
+```
+
+## 🧰 1.63 lot 2 — exemples RÉELS (04/12/2026, Firehouse 4.45.0 : deposer_archive, gestionnaire Fluffy)
+
+> Reçus par message de Firehouse, relevés par le réseau. ⚠ VERSION_CALCUL = 3 : tous les `revision_plan` ont changé ;
+> le D3 du lot 1 (9a5c84bd) est PÉRIMÉ, remplacé par D3 bis. Décisions : `fluffy_mods` = `{base:"outil",
+> outil:"fluffy", chemin:"Games/<nom court>"}`, `vers` = "Mods/" (jamais vide), archive déposée INTACTE ; nom court
+> RE4 2023 = "RE4R" (tiré du JOURNAL de Fluffy, À CONFIRMER sur un vrai PC avec « Fluffy voit l'archive déposée ») ;
+> installation de Fluffy : `vers_racine "outil"` = le dossier de l'outil EN COURS d'installation ; sous Fluffy, un
+> prérequis REFramework reste `installer_outil reframework`, AVANT `installer_outil fluffy` ; FOMOD sous Fluffy : avec
+> options → refusé, sans option → déposé tel quel ; changer de gestionnaire avec des mods posés : c'est FROGTEND qui
+> refuse ; plan a_obtenir : `avertissements` (attendus) et `a_la_main`.
+
+### D4a — `GET /nexus/outils`, entrée fluffy
+```json
+{"cle":"fluffy","nom":"Fluffy Mod Manager","role":"Le gestionnaire de mods des jeux Capcom : il pose et retire lui-même les mods qu'on lui confie.","portee":"pc","version":"3.020","revision":"216c0d7b4356","fichier":{"nom_d_origine":"Fluffy Mod Manager-14-3-020-1698963636.zip","taille_octets":22178964,"sha256":"216c0d7b43569de82e3517c3f6e1a447dde7a1724427c960418293490253f43d"},"source":{"sorte":"nexus","jeu":"residentevil42023","mod_id":14,"file_id":6737},"mods_nexus":[{"jeu":"residentevil42023","mod_id":14},{"jeu":"residentevil22019","mod_id":119},{"jeu":"site","mod_id":818}],"place_disque_octets":24832671,"duree_estimee_min":{"max":2,"min":1},"dll_proxy":[],"avertissements":[{"quand":"lancement","sorte":"administrateur","texte":"Fluffy peut demander les droits d'administrateur quand on l'ouvre."},{"quand":"installation","sorte":"verification_steam","texte":"Une vérification des fichiers du jeu par la boutique, ou une mise à jour du jeu, défait les mods posés par Fluffy."}],"installation":[{"action":"poser_mod","regles":[{"depuis":"Data/","vers_racine":"outil","vers":"Data/"},{"depuis":"fmodex64.dll","vers_racine":"outil","vers":"fmodex64.dll"},{"depuis":"Modmanager.exe","vers_racine":"outil","vers":"Modmanager.exe"},{"depuis":"unrar.dll","vers_racine":"outil","vers":"unrar.dll"},{"depuis":"Updater.exe","vers_racine":"outil","vers":"Updater.exe"}],"ignorer":["Legalese/","change-log.txt","readme.txt"]}],"commandes":[]}
+```
+Avertissements de reframework (texte reformulé) :
+```json
+[{"quand":"installation","sorte":"antivirus","texte":"REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort (dinput8.dll)."}]
+```
+
+### D4b — savoir RE4 2023 confié à Fluffy (geste d'admin, rendu à Frogtend juste après)
+```json
+{"ok":true,"jeu":"residentevil42023","etat":"verifie","revision":"2026-12-04.11","version_jeu_visee":null,"exe":{"racine":"jeu","chemin":"re4.exe"},"avertissement_pose":"Les mods de ce jeu passent par Fluffy : Frogtend les y dépose, puis il faut les activer dans Fluffy.","famille":"re_engine","gestionnaire":"fluffy","api_graphique":null,"racines":[{"nom":"reframework_autorun","base":"jeu","chemin":"reframework/autorun"},{"nom":"reframework_plugins","base":"jeu","chemin":"reframework/plugins"},{"nom":"fluffy_mods","base":"outil","outil":"fluffy","chemin":"Games/RE4R"}],"bases_connues":["jeu","documents_my_games","appdata_local"],"reconnaissance":[{"si":{"dossier":"natives"},"alors":{"racine":"jeu","niveau":"dossier_parent"}},{"si":{"dossier":"reframework"},"alors":{"racine":"jeu","niveau":"dossier_parent"}},{"si":{"extension":".lua"},"alors":{"racine":"reframework_autorun","niveau":"fichier"}}],"chargeurs":[{"nom":"REFramework","mod_id":12,"note":"scripts .lua dans reframework/autorun"},{"nom":"Fluffy Mod Manager","mod_id":14,"note":"gestionnaire de mods par archives PAK (contrat 1.63)"}],"activation":{"format":"aucun"},"arguments_lancement":[],"ne_jamais_ecraser":[{"racine":"jeu","chemin":"re4.exe"}],"sauvegardes":"","a_confirmer":"Les mods en .pak de patch passent par Fluffy Mod Manager : ils attendent l'action deposer_archive du contrat 1.63 (gestionnaire « fluffy »)."}
+```
+
+### D4c — plan « Skip Intro Movies » sous Fluffy
+```json
+{"ok":true,"jeu":"residentevil42023","mod_id":3169,"file_id":17791,"etat":"pret","etat_savoir":"verifie","revision_savoir":"2026-12-04.11","revision_plan":"40245d1a","archive_sha256":"27bab942507e2e0c799a023929496d810ce228099b5072661d6e4c206a219ae5","taille_decompressee":692155,"actions":[{"action":"installer_outil","cle":"fluffy"},{"action":"deposer_archive","vers_racine":"fluffy_mods","vers":"Mods/"}],"fomod":null,"fichiers":5,"fichiers_couverts":5,"avertissements":[{"quand":"lancement","sorte":"administrateur","texte":"Fluffy peut demander les droits d'administrateur quand on l'ouvre."},{"quand":"installation","sorte":"verification_steam","texte":"Une vérification des fichiers du jeu par la boutique, ou une mise à jour du jeu, défait les mods posés par Fluffy."},{"sorte":"verification_steam","quand":"installation","texte":"Avant une mise à jour du jeu, désactive tous ses mods dans Fluffy, puis réactive-les après : sinon Fluffy ne sait plus quels fichiers il a changés."}],"a_la_main":[{"geste_court":"Ouvrir Fluffy Mod Manager et activer « Skip Intro Movies for RE4R »"}]}
+```
+
+### D3 bis — le même plan, jeu RENDU à Frogtend (remplace le D3 du lot 1)
+```json
+{"ok":true,"jeu":"residentevil42023","mod_id":3169,"file_id":17791,"etat":"pret","etat_savoir":"verifie","revision_savoir":"2026-12-04.12","revision_plan":"ef0ca136","archive_sha256":"27bab942507e2e0c799a023929496d810ce228099b5072661d6e4c206a219ae5","taille_decompressee":692155,"actions":[{"action":"installer_outil","cle":"reframework"},{"action":"ini_cle","racine":"jeu","chemin":"re2_fw_config.txt","section":null,"cle":"LooseFileLoader_Enabled","valeur":"true","separateur":"=","encodage":"utf-8","si_absent":"creer"},{"action":"poser_mod","regles":[{"depuis":"Skip Intro Movies for RE4R/natives/","vers_racine":"jeu","vers":"natives/"}],"ignorer":["Skip Intro Movies for RE4R/modinfo.ini","Skip Intro Movies for RE4R/screenshot.jpg"]}],"fomod":null,"fichiers":5,"fichiers_couverts":5,"avertissements":[{"sorte":"dll_deposee","quand":"installation","texte":"REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."}],"a_la_main":[]}
+```
+Savoir après ce retour (extrait servi par Firehouse) :
+```json
+{"etat":"verifie","revision":"2026-12-04.12","avertissement_pose":"Frogtend installe et règle lui-même l'outil dont ces mods ont besoin.","gestionnaire":"frogtend"}
+```
+
+### Plan a_obtenir avec avertissements ATTENDUS (mod 5138 / 19410, archive pas gardée) — `apercu` ÉLIDÉ par Firehouse dans son message (15 lignes de motifs natives/stm/…), donc PAS recopiable tel quel
+`{"ok":true,"jeu":"residentevil42023","mod_id":5138,"file_id":19410,"etat":"a_obtenir","apercu":{…},"avertissements":[{"sorte":"dll_deposee","quand":"installation","texte":"REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."}],"a_la_main":[]}`
+
+### Retour réel : `POST /nexus/retours` avec un `pose_ok`, `"outil": null` → 200 (compteur d'essai remis à zéro ensuite)
+```json
+{"ok":true,"recus":1,"ignores":0}
+```
+
+### Plan a_obtenir 5138/19410 — JSON COMPLET (envoyé ensuite par Firehouse)
+```json
+{"ok":true,"jeu":"residentevil42023","mod_id":5138,"file_id":19410,"etat":"a_obtenir","apercu":{"file_id":19410,"motifs":["natives/stm/_chainsaw/character/ch/cha3/cha300/10/*.143221013 (7)","natives/stm/_chainsaw/character/ch/cha3/cha300/12/*.143221013 (6)","*.ini (1)","*.png (1)","natives/stm/_anotherorder/appsystem/ui/figure/figure20_010/*.17 (1)","natives/stm/_chainsaw/appsystem/character/ch2a3z0/costume/*.17 (1)","natives/stm/_chainsaw/appsystem/ui/figure/Figure00_070/*.17 (1)","natives/stm/_chainsaw/character/ch/cha3/cha300/10/*.221108797 (1)","natives/stm/_chainsaw/character/ch/cha3/cha300/11/*.221108797 (1)","natives/stm/_chainsaw/character/ch/cha3/cha300/11/*.32 (1)","natives/stm/_chainsaw/character/ch/cha3/cha300/20/*.221108797 (1)","natives/stm/_chainsaw/environment/sm/sm6x/sm61/sm61_516/*.221108797 (1)","natives/stm/_mercenaries/character/ch/chi1/chi100/10/*.221108797 (1)","natives/stm/_mercenaries/character/ch/chi1/chi100/10/*.32 (1)","natives/stm/_mercenaries/character/ch/chi1/chi100/20/*.221108797 (1)"],"source":"nexus"},"avertissements":[{"sorte":"dll_deposee","quand":"installation","texte":"REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."}],"a_la_main":[]}
+```
+
+### Règles Fluffy convenues (04/12 ; sources : readme.txt et change-log.txt de Fluffy 3.020)
+- Retrait d'une archive déposée : seulement après un OUI explicite à « As-tu désactivé « X » dans Fluffy ? », le geste
+  montré avant ; jamais de retrait automatique. `installed.ini` (Games/<jeu>/installed.ini ou Games/<jeu>/Mods/,
+  format NON documenté [NV]) : au plus un INDICE (« Fluffy semble encore l'avoir activé »), jamais une preuve, JAMAIS
+  modifié par Frogtend.
+- `Data/` = `data/` (casse indifférente) : fichiers livrés (Data.pkg, MiniGames.pkg, Wallpapers.pkg, default.cfg,
+  Version/modmanager.txt) ET état de l'utilisateur écrit par Fluffy (config.cfg, GameInfo.bin). L'installation n'écrit
+  dans Data/ QUE les fichiers de ses règles ; une mise à jour remplace seulement ceux-là ; rien n'est supprimé ;
+  config.cfg, GameInfo.bin et tout fichier absent des règles ne sont jamais touchés ; Games/ jamais (installed.ini,
+  archives déposées, sauvegardes de Fluffy). Inscrit par Firehouse à l'amendement 1, § B (installer_outil).
+- Dossier des outils de portée « pc » : un réglage de Frogtend.
