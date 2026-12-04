@@ -479,7 +479,20 @@ impl Noyau {
         // `contenus-switch-noms` : les noms des DLC et MAJ Switch reçus par l'ancien jeton (contrat 1.47).
         // `mods-anciens` (M2b) : ce que Nexus a dit des anciennes archives de mods (un mod adulte n'est reçu que par un
         // admin).
-        for sous in ["jaquettes", "visuels", "systemes", "base", "mods-switch", crate::noms_switch::DOSSIER_CACHE, crate::mods_anciens::DOSSIER_CACHE] {
+        // `images-serveurs` (4.41.5) : les images des serveurs vus par l'ancien jeton ; `vignettes-mods` (4.41.5) : les
+        // vignettes des mods PC reçues par l'ancien jeton (un mod adulte n'est montré qu'à un admin).
+        let sous_dossiers = [
+            "jaquettes",
+            "visuels",
+            "systemes",
+            "base",
+            "mods-switch",
+            crate::noms_switch::DOSSIER_CACHE,
+            crate::mods_anciens::DOSSIER_CACHE,
+            crate::serveurs::DOSSIER_IMAGES,
+            crate::nexus_relais::DOSSIER_VIGNETTES,
+        ];
+        for sous in sous_dossiers {
             let d = dossier.join(sous);
             if std::fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()) {
                 if let Err(e) = std::fs::remove_dir_all(&d) {

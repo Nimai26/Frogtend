@@ -718,7 +718,9 @@ impl Noyau {
         }
         // Garder est un plus : un disque plein n'empêche pas de montrer l'image ; une session remplacée, si.
         match s.garder_fichier(&fichier, &img.octets) {
-            Ok(_) => effacer_autres_empreintes(&dossier, cle, &empreinte),
+            // Relue juste avant d'effacer : une liste plus récente lue entre-temps (autre empreinte) → rien n'est effacé.
+            Ok(_) if empreinte_actuelle(&s.dossier, cle).as_deref() == Some(empreinte.as_str()) => effacer_autres_empreintes(&dossier, cle, &empreinte),
+            Ok(_) => {}
             Err(e @ Erreur::Perimee(_)) => return Err(e),
             Err(_) => {}
         }
@@ -726,12 +728,22 @@ impl Noyau {
     }
 }
 
-/// Le dossier (dans celui du profil) où sont gardées les images des serveurs.
-const DOSSIER_IMAGES: &str = "images-serveurs";
+/// Le dossier (dans celui du profil) où sont gardées les images des serveurs (oublié avec le compte, `Noyau::oublier`).
+pub(crate) const DOSSIER_IMAGES: &str = "images-serveurs";
 
 /// Le nom du fichier gardé d'une image de serveur.
 fn nom_image(cle: &str, largeur: u32, empreinte: &str) -> String {
     format!("{cle}-{largeur}-{empreinte}.img")
+}
+
+/// L'empreinte de l'image de CE serveur dans la dernière liste gardée de ce profil (24 hexa vérifiés), sinon `None`.
+fn empreinte_actuelle(dossier_session: &Path, cle: &str) -> Option<String> {
+    lire_cache(dossier_session)?
+        .serveurs
+        .into_iter()
+        .find(|x| x.cle == cle && x.image.as_deref() == Some(chemin_image(cle).as_str()))?
+        .image_empreinte
+        .filter(|e| crate::nexus_relais::empreinte_valable(e))
 }
 
 /// L'empreinte lue dans un ETag de `/serveurs/{cle}/image` : `"<empreinte>-hd"` ou `"<empreinte>-<largeur>"`, entre
@@ -2578,6 +2590,95 @@ mod tests {
         assert!(fichiers_images(&n.session().await.unwrap().dossier).is_empty());
         n.image_serveur("minecraft-hikari", 600).await.unwrap().unwrap();
         image.assert_hits(2);
+    }
+
+    #[test]
+    fn la_liste_reelle_de_l_exemple_donne_les_deux_empreintes() {
+        // docs/EXEMPLES-API-JEUX-V1.md, « GET /serveurs — champs d'image seulement » (04/12), recopié À LA LETTRE ; servi
+        // dans `serveurs` comme toute liste.
+        const EXEMPLE: &str = r#"[{"cle":"minecraft-hikari","nom":"Hikari no Sekai","jeu":"minecraft","image":"/api/jeux/v1/serveurs/minecraft-hikari/image","image_empreinte":"e7c8145d8f58b8fe3e4b7628","statut":"en_ligne"},{"cle":"palworld","nom":"Hikari no Sekai — Palworld","jeu":"palworld","image":"/api/jeux/v1/serveurs/palworld/image","image_empreinte":"1c244503ffd731cf79211c3f","statut":"en_ligne"}]"#;
+        let l = lire_reponse(format!("{{\"ok\":true,\"serveurs\":{EXEMPLE}}}").as_bytes()).unwrap();
+        let vu: Vec<(&str, Option<&str>, Option<&str>)> = l.iter().map(|s| (s.cle.as_str(), s.image.as_deref(), s.image_empreinte.as_deref())).collect();
+        assert_eq!(
+            vu,
+            [
+                ("minecraft-hikari", Some("/api/jeux/v1/serveurs/minecraft-hikari/image"), Some(EMP_A)),
+                ("palworld", Some("/api/jeux/v1/serveurs/palworld/image"), Some(EMP_B)),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn un_jeton_d_un_autre_compte_oublie_les_images_des_serveurs_et_les_vignettes_des_mods() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("admin", &format!("\"{EMP_A}\"")));
+        });
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/image");
+            t.status(200).header("content-type", "image/webp").body(b"IMG");
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, _) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        n.image_serveur("minecraft-hikari", 400).await.unwrap().unwrap();
+        let dossier = n.session().await.unwrap().dossier.clone();
+        let vignettes = dossier.join(crate::nexus_relais::DOSSIER_VIGNETTES).join("cyberpunk2077");
+        std::fs::create_dir_all(&vignettes).unwrap();
+        std::fs::write(vignettes.join(format!("4198-320-{EMP_A}.webp")), b"RIFF0000WEBP").unwrap();
+        assert!(dossier.join(DOSSIER_IMAGES).is_dir());
+        // Le même compte retenu : rien ne part.
+        assert!(!n.suivre_compte(&n.session().await.unwrap(), "seb#admin", false).unwrap());
+        assert!(dossier.join(DOSSIER_IMAGES).is_dir() && vignettes.is_dir());
+        // Un jeton d'un autre compte : les deux dossiers sont oubliés.
+        assert!(n.suivre_compte(&n.session().await.unwrap(), "niece#mineur", false).unwrap());
+        assert!(!dossier.join(DOSSIER_IMAGES).exists());
+        assert!(!dossier.join(crate::nexus_relais::DOSSIER_VIGNETTES).exists());
+    }
+
+    #[tokio::test]
+    async fn une_liste_plus_recente_lue_pendant_la_lecture_de_l_image_n_efface_rien() {
+        let m = MockServer::start();
+        let mut liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("mineur", &format!("\"{EMP_A}\"")));
+        });
+        // L'image arrive lentement (sans ETag : rien ne dit qu'elle a changé).
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/image");
+            t.status(200).delay(std::time::Duration::from_millis(800)).header("content-type", "image/webp").body(b"IMG-A");
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, _) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        let dossier = n.session().await.unwrap().dossier.clone();
+        // Une image gardée sous une troisième empreinte : effacée seulement si l'empreinte écrite est encore l'actuelle.
+        let emp_c = "0123456789abcdef01234567";
+        let ancienne = dossier.join(DOSSIER_IMAGES).join(format!("minecraft-hikari-800-{emp_c}.img"));
+        std::fs::create_dir_all(ancienne.parent().unwrap()).unwrap();
+        std::fs::write(&ancienne, b"C").unwrap();
+        liste.delete();
+        liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("mineur", &format!("\"{EMP_B}\"")));
+        });
+        let relire = async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            n.serveurs().await.unwrap();
+        };
+        let (r, ()) = tokio::join!(n.image_serveur("minecraft-hikari", 400), relire);
+        assert_eq!(r.unwrap().unwrap().octets, b"IMG-A");
+        assert!(ancienne.is_file(), "la liste a changé entre-temps : rien n'est effacé");
+        // Sans liste plus récente, le ménage se fait (l'empreinte écrite est l'actuelle).
+        liste.delete();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("mineur", &format!("\"{EMP_A}\"")));
+        });
+        n.serveurs().await.unwrap();
+        n.image_serveur("minecraft-hikari", 600).await.unwrap().unwrap();
+        assert!(!ancienne.exists());
     }
 
     #[tokio::test]

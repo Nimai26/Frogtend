@@ -1315,6 +1315,9 @@ pub fn image_et_empreinte(image: Option<String>, empreinte: Option<String>, doma
     }
 }
 
+/// Le dossier (dans celui du profil) où sont gardées les vignettes des mods (oublié avec le compte, `Noyau::oublier`).
+pub(crate) const DOSSIER_VIGNETTES: &str = "vignettes-mods";
+
 /// Les largeurs de vignette servies par Firehouse (4.41.5).
 pub const LARGEURS_VIGNETTE: [u32; 3] = [160, 320, 640];
 
@@ -1452,7 +1455,7 @@ impl<'a> Relais<'a> {
             .and_then(|i| i.strip_prefix(crate::firehouse::PREFIXE).map(String::from))
             .ok_or_else(|| Erreur::Refus("Cette image n'est pas servie par Firehouse : Frogtend ne la suit pas.".into()))?;
         let route = format!("{route}{}largeur={largeur}", if route.contains('?') { '&' } else { '?' });
-        let dossier = dossier_profil.join("vignettes-mods").join(domaine);
+        let dossier = dossier_profil.join(DOSSIER_VIGNETTES).join(domaine);
         let nom = |w: u32| format!("{mod_id}-{w}-{empreinte}.webp");
         let fichier = dossier.join(nom(largeur));
         if fichier.is_file() {
