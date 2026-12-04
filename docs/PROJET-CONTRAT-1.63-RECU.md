@@ -507,3 +507,10 @@ seulement » posée par un admin : CONFIRMÉES par Seb à Frogtend le 04/12.**
   jeu ; touches dans l'accord et dans une page « 🎯 Trainer » du menu en jeu (pas de superposition). Demandés :
   lancement_ok (> 120 s ou fermeture normale) / lancement_plante (< 60 s) sur la durée seule ; déclencheur d'abri
   « avant_trainer » ; bits, signature Authenticode, .NET vérifiés sur le PC ; exemples réels avant le code.
+- **§ J bis (Firehouse 4.50.0, 04/12) — accord sur tout** : retours lancement_ok / lancement_plante avec `outil =
+  trainer_<n>` (un lancement_ok pour une version_exe rend le trainer « confirme ») ; Firehouse n'a AUCUNE liste fermée de
+  déclencheurs d'abri (« avant_trainer » libre côté Frogtend) ; nouvelle sorte d'avertissement `version` (« pas encore
+  essayé avec ta version » / « fait pour une version plus ancienne ») ajoutée à la liste fermée ; anti-triche d'après
+  PCGamingWiki (connu sans exception = refuse + `anti_triche: [...]`, avec exception = pret + « Hors ligne seulement ») ;
+  routes GET trainers (+ `bits`) et trainer/{cle}/plan. Exemples réels : attendent que Seb dépose de vrais trainers
+  FLiNG (Cyberpunk 2077, puis Elden Ring).
