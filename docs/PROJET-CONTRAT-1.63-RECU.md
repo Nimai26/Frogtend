@@ -501,3 +501,9 @@ et `version_exe`. C'est ce qui rend un trainer « confirmé ».
 
 **Décisions (1) trainer administrateur demandé avant chaque lancement et (2) exception anti-triche « hors ligne
 seulement » posée par un admin : CONFIRMÉES par Seb à Frogtend le 04/12.**
+- **Réponse de Frogtend au § J (04/12)** : admin → question puis « runas » avec handle gardé, TerminateProcess en fin
+  de jeu (sinon « ferme-le »), pas de Job Object pour un élevé avant essai ; trainer admin REFUSÉ au canapé (UAC sur
+  le bureau sécurisé) ; lancement après la fenêtre visible du jeu PUIS delai_s (plafond 180 s), premier plan rendu au
+  jeu ; touches dans l'accord et dans une page « 🎯 Trainer » du menu en jeu (pas de superposition). Demandés :
+  lancement_ok (> 120 s ou fermeture normale) / lancement_plante (< 60 s) sur la durée seule ; déclencheur d'abri
+  « avant_trainer » ; bits, signature Authenticode, .NET vérifiés sur le PC ; exemples réels avant le code.
