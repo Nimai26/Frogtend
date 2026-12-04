@@ -1002,6 +1002,13 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   fiche 0 ; liste=tous 1 appel par page puis page gardée 1 h (relire dans l'heure = gratuit), verdicts quelques appels
   par mod gardés 6 h ; plan 0 pour l'archive ; seul plafond : 1 relecture / 30 s tant que n > 0 ; 429 → Retry-After.
   **4.41.5** : plan.`archive_sha256` (= X-Sha256 de /archive), à comparer avant de poser.
+- **Images (règle de Seb, 04/12 ; annoncé pour 4.41.5, PAS ENCORE SERVI)** : `image_empreinte` à côté de `image`
+  dans TOUTES les listes de mods PC et dans la fiche ; `image` = route relative `/api/jeux/v1/nexus/{jeu}/mod/{id}/image`
+  (`?largeur=`) ; `image_empreinte` aussi dans `GET /serveurs` par serveur (empreinte de l'original ; null sans image).
+  Garder sous l'empreinte, SANS revalidation (empreinte changée = image changée). ETag des routes d'images TOUJOURS
+  entre guillemets, comparé à la lettre (`W/` accepté dans If-None-Match) : jaquettes/médias `"<sha256>-<étiquette>"`,
+  serveurs `"<empreinte 24 hexa>-hd"` (original) ou `"<empreinte>-<largeur>"`, vignette PC même forme. Mods Switch :
+  aucune image servie.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
