@@ -1903,3 +1903,12 @@ Corps :
 {"ok":true,"recus":0,"ignores":1}
 ```
 Lot > 50 → 400 `corps_invalide` ; 429 `trop_de_retours` au-delà de 30 lots par minute et par compte.
+
+### D2 complété (04/12) — le 206 réel porte aussi X-Complet et X-Sha256
+`GET …/nexus/outils/reframework/fichier`, `Range: bytes=0-99`, `If-Range: "5c8f…b641"` → 206 : `ETag: "5c8f3cc7a8057f52a4b5501dd464d1fef3a7a47c5abfee9e59b178f3bfa0b641"` ;
+`X-Sha256: 5c8f3cc7a8057f52a4b5501dd464d1fef3a7a47c5abfee9e59b178f3bfa0b641` ; `X-Complet: 1` ; `Content-Range: bytes 0-99/13159999` ;
+`Content-Length: 100` ; `Accept-Ranges: bytes` ; `Content-Type: application/octet-stream` ;
+`Content-Disposition: attachment; filename*=UTF-8''REFramework.zip` ; `Cache-Control: private, no-cache` ;
+`X-Content-Type-Options: nosniff` ; `Last-Modified: Fri, 04 Dec 2026 05:34:07 GMT` ; `X-Api-Jeux-Version: 1.63`.
+Idem pour `/nexus/fichier/{cle}/archive` (1.54). `X-Complet: 1` = le fichier GARDÉ est complet chez Firehouse (pas la
+complétude de la réponse partielle). La règle stricte de Frogtend (200/206 + X-Complet: 1 + ETag) tient.
