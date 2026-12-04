@@ -1010,7 +1010,7 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   fiche 0 ; liste=tous 1 appel par page puis page gardée 1 h (relire dans l'heure = gratuit), verdicts quelques appels
   par mod gardés 6 h ; plan 0 pour l'archive ; seul plafond : 1 relecture / 30 s tant que n > 0 ; 429 → Retry-After.
   **4.41.5** : plan.`archive_sha256` (= X-Sha256 de /archive), à comparer avant de poser.
-- **Images (règle de Seb, 04/12 ; annoncé pour 4.41.5, PAS ENCORE SERVI)** : `image_empreinte` à côté de `image`
+- **Images (règle de Seb, 04/12 ; SERVI en 4.41.5, exemples réels demandés)** : `image_empreinte` à côté de `image`
   dans TOUTES les listes de mods PC et dans la fiche ; `image` = route relative `/api/jeux/v1/nexus/{jeu}/mod/{id}/image`
   (`?largeur=`) ; `image_empreinte` aussi dans `GET /serveurs` par serveur (empreinte de l'original ; null sans image).
   Garder sous l'empreinte, SANS revalidation (empreinte changée = image changée). ETag des routes d'images TOUJOURS
@@ -1021,6 +1021,13 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   (vides ou non) ne comptent jamais et ne sont jamais posées ; en pret, `fichiers_couverts` = `fichiers`. Relevé réel :
   XCOM 2 78/2256 .7z 16 entrées = 10 fichiers + 6 dossiers ; Immersive Citizens .7z 20 = 10 + 10 dossiers dont 1 VIDE
   (`…/Fomod/Images/02_Patches`) ; CET .zip 19 = 19 + 0 ; ArchiveXL .zip 31 = 29 + 2.
+- **revision_plan et choix (relevé réel, Firehouse 4.41.5, 04/12)** : A. `?choix=c81dad3db,c8087aa56&revision_plan=251c53bd`
+  (révision de l'a_choisir) → 409 plan_change avec le plan PRET complet dans `plan` (revision_plan 46c4574d,
+  archive_sha256) : la révision inclut les choix, celle d'un a_choisir ne vaut jamais celle d'un plan résolu. B. mêmes
+  choix + `revision_plan=46c4574d` → 200 pret 46c4574d (rien n'a bougé). RÈGLE Frogtend : en envoyant de nouveaux choix,
+  NE PAS envoyer revision_plan ; ne la passer que pour relire un plan déjà montré et accepté, avec exactement les mêmes
+  choix. **4.41.5 SERVIE (04/12)** : vignettes + `image_empreinte`, `archive_sha256`, `exe` du savoir, `image_empreinte`
+  des serveurs (§ 4 ter de SON PROJET-CONTRAT-1.62-MODS-PC.md) ; archive_sha256 n'a pas changé les révisions.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
