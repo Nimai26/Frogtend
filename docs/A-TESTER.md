@@ -6,6 +6,24 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📚 Tous les mods d'un jeu PC (0.243.0, lot M2c) — ⚠ premières vraies poses par Frogtend
+(Une étape à la fois. Les « savoirs » de Firehouse sont encore « préparés par l'IA, pas encore relus ».)
+- [ ] 1. Cyberpunk 2077 ▸ ⚙ Gérer le jeu ▸ 🧩 Mods : le choix « 🧩 Mes mods | 📚 Tous les mods » est en tête ;
+      « Mes mods » est comme avant ; « Tous les mods » montre les Recommandés avec leurs vignettes.
+- [ ] 2. Onglet « Tous » : le total s'affiche ; les lignes disent « ⏳ Vérification en cours… » puis, ~30 s après,
+      leur verdict, sans que la liste bouge. (Tant que la version de ton exe n'est pas reliée à « 2.50 » dans
+      Firehouse, tout peut rester « ❔ Compatibilité inconnue ».)
+- [ ] 3. Rechercher « archive », changer de tri : la liste est relue.
+- [ ] 4. Installer « Cyber Engine Tweaks » : lire l'accord (taille, mention de l'IA, parties), puis « préparation chez
+      Firehouse », puis la pose ; le voir dans « Mes mods ».
+- [ ] 5. Installer « ArchiveXL » : RED4ext annoncé dans le même accord et posé AVANT.
+- [ ] 6. Skyrim SE ▸ « Immersive Citizens » : la fenêtre des options ; essayer deux options du groupe « une au plus »
+      (refusé, dit dans la fenêtre), puis valider ; le mod est allumé dans le jeu.
+- [ ] 7. Retirer un mod posé : le texte sur les parties est dit ; le jeu revient comme avant.
+- [ ] 8. Les étapes 1 à 6 au canapé, à la manette (croix, A, B, LB/RB ; pas de recherche).
+- [ ] 9. Pendant le téléchargement d'une nouvelle version d'un jeu, lancer ce jeu : la version attend, puis repart à la
+      fin de la partie.
+
 ## 🔎 Reconnaître ses anciens mods (0.242.0, lot M2b) — ⚠ premières vraies questions au relais Nexus de Firehouse
 (Seb 03/12 : essais ARRÊTÉS après l'étape 1, on repartira d'une installation propre.)
 - [x] 1. (validé par Seb le 03/12) Réglages ▸ Emplacements : choisir le dossier des anciens téléchargements de mods (chez toi :

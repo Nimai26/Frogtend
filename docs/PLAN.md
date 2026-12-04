@@ -1142,7 +1142,14 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   immuable ; image personnelle jamais remplacée. État (04/12) : jaquettes, galerie, visuels déjà conformes (par profil,
   sous empreinte, repli hors ligne) ; À FAIRE : images des serveurs (relues à chaque fois, aucun cache disque),
   vignettes des mods PC (route Firehouse 4.41.5 ; `image_empreinte` demandée dans les listes et la fiche).
-- **M2c (04/12, EN COURS) — consommer 1.62 sur ses exemples réels** (Firehouse 4.41.3 ; Seb a confirmé la base
+- **M2c LIVRÉ en 0.243.0 (04/12)** : cœur (commit « M2c cœur », revues contrat + lancement, contre-relecture) puis
+  orchestration et interface (`commandes/mods_pc.rs`, `installNexus.ts`, `modsNexus*.ts`, fenêtre `fomod`, ListeMods
+  paginée par le serveur, protocole `vignette.localhost`), revues interface + contrat + lancement ; courses
+  jeu/téléchargement/mod fermées (une version ajoutée attend la fin de partie). Restes connus : place dans le jeu pas
+  dite à l'accord (connue au plan seulement), préparation chez Firehouse sans « Arrêter », abri proposé à chaque mod
+  du parcours (prérequis compris), fiche complète (`mods_pc_fiche`) pas encore affichée (fiche_fr des listes),
+  POST /nexus/demandes pas codé (pas d'exemple réel).
+- **M2c (04/12) — consommer 1.62 sur ses exemples réels** (Firehouse 4.41.3 ; Seb a confirmé la base
   `appdata_local`, SEULEMENT pour le fichier d'activation). Experts consultés (contrat, lancement, interface).
   Partie CŒUR confiée à un agent : types serde sur les 11 exemples, routes savoir / mods?liste=tous / fiche / plan
   (400 choix_invalide et 409 plan_change lus), base appdata_local (jamais destination), plusieurs activations, racine =

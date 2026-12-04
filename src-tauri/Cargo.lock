@@ -1601,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "frogtend"
-version = "0.242.0"
+version = "0.243.0"
 dependencies = [
  "aes",
  "argon2",

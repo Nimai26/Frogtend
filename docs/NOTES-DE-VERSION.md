@@ -1,5 +1,22 @@
 # Notes de version de Frogtend
 
+## 0.243.0 — 📚 Tous les mods d'un jeu PC, installés par Frogtend
+
+- Page « 🧩 Mods » d'un jeu PC : un choix en tête, « 🧩 Mes mods » (comme avant) ou « 📚 Tous les mods ».
+- « Tous les mods » : les mods recommandés, les essentiels, et TOUS les mods du jeu servis par Firehouse, avec leur
+  vignette, leur fiche en français et, pour chacun, s'il marche avec ta version du jeu (« ⏳ Vérification en cours… »
+  au début : la réponse arrive d'elle-même, sans que la liste bouge). Recherche et tris au bureau.
+- « Installer » : un seul accord qui dit tout (taille, mods dont il a besoin, ajoutés d'office, avertissement si la
+  façon de poser a été préparée par l'IA et pas encore relue, ce que le mod peut faire aux parties). Les mods dont il a
+  besoin sont posés AVANT. Si l'auteur propose des options, une fenêtre les montre en français, étape par étape.
+- Tes parties sont mises à l'abri avant de poser ou de retirer un mod. Frogtend garde de côté tout ce qu'il remplace
+  et peut tout retirer ; un mod que tu as éteint toi-même n'est jamais rallumé.
+- Un mod qui ne marche pas avec ta version ne s'installe pas ; un mod qui s'installe à la main est expliqué, jamais
+  lancé.
+- Au canapé : tout à la manette (sans recherche).
+- Prudence en plus : une partie, la pose d'un mod et le téléchargement d'une nouvelle version d'un même jeu ne peuvent
+  plus se croiser (la version attend la fin de la partie).
+
 ## 0.242.0 — 🔎 Reconnaître ses anciens mods (tous les jeux PC)
 
 - Nouveau réglage (Emplacements) : le dossier où un ancien gestionnaire de mods (Vortex) a gardé ses téléchargements.
