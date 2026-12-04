@@ -1028,6 +1028,16 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   NE PAS envoyer revision_plan ; ne la passer que pour relire un plan déjà montré et accepté, avec exactement les mêmes
   choix. **4.41.5 SERVIE (04/12)** : vignettes + `image_empreinte`, `archive_sha256`, `exe` du savoir, `image_empreinte`
   des serveurs (§ 4 ter de SON PROJET-CONTRAT-1.62-MODS-PC.md) ; archive_sha256 n'a pas changé les révisions.
+- **§ 4 ter (Firehouse 4.41.5, 04/12, texte reçu par message ; exemples réels dans EXEMPLES)** : vignette
+  `GET /nexus/{jeu}/mod/{mod_id}/image?largeur=` (160, 320 par défaut, 640 ; WebP), ETag `"<image_empreinte>-<largeur>"`,
+  304 sur If-None-Match, 404 neutre (adulte/non-admin ou sans image) ; dans TOUTES les listes et la fiche `pret`,
+  `image` = cette route RELATIVE et `image_empreinte` = 24 hexa (ou les deux `null`) : garder sous l'empreinte, sans
+  revalidation. `archive_sha256` dans le plan (= X-Sha256 de /archive), comparé avant de poser. `exe` dans le savoir
+  TOUJOURS présent : `{racine, chemin}` ou `null`, jamais sous appdata_local, finit par `.exe` ; ProductVersion (sinon
+  FileVersion) envoyée en `version_exe`, comparée à la lettre ; inconnue → notée pour un admin, `version_jeu_reconnue:
+  null` en attendant. Serveurs : `image_empreinte` par serveur (24 hexa = celle de l'ETag de /serveurs/{cle}/image, ou
+  null ; sans image `"image": ""`). NB : une révision du savoir changée (ajout d'`exe`) change revision_plan (Skyrim :
+  46c4574d → 6db013ae) → 409 plan_change pour qui relit avec l'ancienne.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
