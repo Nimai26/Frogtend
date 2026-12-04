@@ -1732,7 +1732,7 @@ ici par mod_id :
 {"ok":true,"etat":"a_ecrire"}
 ```
 
-### `POST /nexus/demandes` et `GET /nexus/demandes/{id}` — PAS d'exemple réel (04/12)
+### `POST /nexus/demandes` et `GET /nexus/demandes/{id}` — PÉRIMÉ : exemples réels plus bas (« premiers exemples RÉELS des DEMANDES »)
 Une vraie demande lance une vraie constitution (IA) : Firehouse ne la lance que sur demande de Seb (essai envisagé sur
 RE4 2023 et Kingdom Hearts II Final Mix). Forme du § 0 du contrat seulement : POST → `{ok, etat: "pret", demande_id,
 jeu}` ou `{ok, etat: "en_preparation", demande_id, estimation_min}` ; GET → `{ok, etat: en_preparation | pret |
