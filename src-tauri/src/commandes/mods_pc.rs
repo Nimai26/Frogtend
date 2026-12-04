@@ -364,6 +364,37 @@ pub struct Preparation {
     pub a_la_main: Vec<String>,
     /// M3b : `frogtend` ou `fluffy` (le savoir du jeu).
     pub gestionnaire: String,
+    /// M3c : le mod est un PRESET ReShade (plan prêt, ou `preset_reshade` d'un plan arrêté).
+    pub preset: bool,
+    /// M3c : tous les outils exigés sont connus dès ce premier accord (plan prêt, ou `outils_attendus` servi et tous
+    /// dans le registre) ; sinon l'écran ne dit pas « En tout ».
+    pub outils_connus: bool,
+    /// M3c : la place du mod décompressé (plan prêt), en octets.
+    pub place_mod: Option<u64>,
+}
+
+/// M3c : ce que le plan lu avant le premier accord dit des OUTILS : leurs clés (actions `installer_outil` d'un plan prêt,
+/// `outils_attendus` d'un plan `a_obtenir`), s'ils sont tous connus, s'il s'agit d'un preset, la place du mod.
+pub fn outils_du_plan_lu(r: &nr::ReponsePlan) -> (Vec<String>, bool, bool, Option<u64>) {
+    match r {
+        nr::ReponsePlan::Pret(p) | nr::ReponsePlan::AChoisir(p) => {
+            let mut cles: Vec<String> = Vec::new();
+            let lues = nr::analyser_actions(&p.actions);
+            for a in lues.iter().flatten() {
+                if let nr::ActionPlan::InstallerOutil(c) = a {
+                    if !cles.contains(c) {
+                        cles.push(c.clone());
+                    }
+                }
+            }
+            // À choisir : les outils dépendent des choix (inconnus ici).
+            let connus = lues.is_ok() && matches!(r, nr::ReponsePlan::Pret(_));
+            let place = if connus { p.taille_decompressee } else { None };
+            (cles, connus, p.preset_reshade.as_ref().is_some_and(|x| !x.is_null()), place)
+        }
+        nr::ReponsePlan::Arret { outils_attendus, preset, .. } => (outils_attendus.clone().unwrap_or_default(), outils_attendus.is_some(), *preset, None),
+        _ => (Vec::new(), false, false, None),
+    }
 }
 
 /// M3b : les gestes à la main portés par une réponse du plan (prêt, à choisir, ou arrêté — `a_obtenir` compris) ; une
@@ -591,6 +622,9 @@ pub async fn preparer_outils(
         avertissements: Vec::new(),
         a_la_main: Vec::new(),
         gestionnaire: savoir.gestionnaire.clone(),
+        preset: false,
+        outils_connus: false,
+        place_mod: None,
     })
 }
 
@@ -614,7 +648,7 @@ pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     // M2d : Firehouse a dit que Frogtend ne pose pas seul les mods de ce jeu (`pose_automatique: false`) : refusé.
     refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let (_, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
+    let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
     retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
     let garde = garde_mods(&j);
     // M3b : jamais deux poseurs — le gestionnaire a changé alors que des mods sont posés par l'autre voie : refusé AVANT
@@ -624,22 +658,63 @@ pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
         crate::mods::verifier_meme_voie(g, gestionnaire)?;
     }
     let poses = garde.as_ref().map(|g| crate::mods::mods_nexus_poses(g, &domaine)).unwrap_or_default();
-    // M3a : le registre des outils (un échec n'empêche rien : les prérequis restent dits comme avant).
-    let registre = registre_outils(&s, &relais).await.ok();
+    // M3a : le registre des outils (un échec n'empêche rien : les prérequis restent dits comme avant ; M3c : sauf un jeton
+    // refusé, qui remonte).
+    let registre = garder_401(registre_outils(&s, &relais).await)?;
     let garde_pc = outils_pc(&app).ok().map(|o| o.garde);
     let mut p = preparer_outils(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref(), garde_pc.as_deref()).await?;
     // M3a : les avertissements du plan, dès son état `a_obtenir` (une lecture du plan, rien n'est préparé chez
     // Firehouse) ; un échec n'empêche rien (ils seront dits plus tard, avant tout téléchargement sur le PC).
     let version = nr::VersionJeu { affichee: None, exe: savoir.version_exe.clone() };
-    if let Ok(r) = relais.plan(&domaine, mod_id, p.fichier.file_id, None, &[], None, &version).await {
+    if let Some(r) = garder_401(relais.plan(&domaine, mod_id, p.fichier.file_id, None, &[], None, &version).await)? {
         p.avertissements = avertissements_du_plan(&r);
         // M3b : les gestes à la main aussi (plan `a_obtenir` compris) : dits AVANT le oui, dans ce premier accord.
         p.a_la_main = gestes_du_plan(&r);
+        // M3c : un preset dont des effets manquent : dit AVANT le oui (leur nombre seul).
+        if let nr::ReponsePlan::Arret { etat, motif, texte, effets_absents, .. } = &r {
+            if !effets_absents.is_empty() {
+                return Err(Erreur::Refus(nr::message_arret(etat, motif.as_deref(), texte.as_deref(), effets_absents)));
+            }
+        }
+        // M3c : un second preset : dit AVANT le oui.
+        if let (nr::ReponsePlan::Pret(pl), Some(g)) = (&r, &garde) {
+            if crate::mods::preset_deja_choisi(g, pl) {
+                return Err(Erreur::Refus(crate::mods::PRESET_DEJA_CHOISI.into()));
+            }
+        }
+        completer_preparation(&mut p, &r, registre.as_ref(), garde.as_deref(), garde_pc.as_deref());
+        // M3c : un outil posé selon le jeu (ReShade) qui ne peut pas l'être (64 bits, affichage) : dit AVANT le oui.
+        if let (Some(reg), Some(racines)) = (registre.as_ref(), racines_du_jeu(&j)) {
+            for o in p.outils.iter().filter(|o| o.etat != "deja_pose") {
+                if let Some(x) = reg.outil(&o.cle) {
+                    crate::mods::installation_de_l_outil(x, &savoir_brut, &racines)?;
+                }
+            }
+        }
     }
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     Ok(p)
+}
+
+/// M3c : complète la préparation avec ce que le plan lu dit des outils (ajoutés d'après le registre s'ils n'y sont pas
+/// déjà ; une clé absente du registre : outils pas tous connus), du preset et de la place du mod.
+pub fn completer_preparation(p: &mut Preparation, r: &nr::ReponsePlan, registre: Option<&nr::RegistreOutils>, garde: Option<&std::path::Path>, garde_pc: Option<&std::path::Path>) {
+    let (cles, mut connus, preset, place) = outils_du_plan_lu(r);
+    for c in &cles {
+        if p.outils.iter().any(|o| o.cle == *c) {
+            continue;
+        }
+        match registre.and_then(|reg| reg.outil(c)) {
+            Some(o) if o.portee == "jeu" => p.outils.push(OutilVu::de(o, garde)),
+            Some(o) if o.portee == "pc" => p.outils.push(OutilVu::de(o, garde_pc)),
+            _ => connus = false,
+        }
+    }
+    p.preset = preset;
+    p.outils_connus = connus;
+    p.place_mod = place;
 }
 
 /// Une obtention ou une pose à la fois par (profil, jeu) — bureau et Taodbox compris. (Le verrou ne tient qu'une étape :
@@ -861,26 +936,43 @@ pub async fn mods_pc_plan(
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
+    // M3c : un second PRESET (un autre déjà choisi dans ce jeu) : arrêt dès le plan, avant toute question et tout
+    // téléchargement (la pose le revérifie, sans retour de pose).
+    let garde = garde_mods(&j);
+    let deja_choisi = matches!((&r, &garde), (nr::ReponsePlan::Pret(p), Some(g)) if crate::mods::preset_deja_choisi(g, p));
     // M3a : les outils exigés, décrits d'après le registre du profil (un outil inconnu : arrêt, rien n'est téléchargé).
-    let vu = plan_complete(&s, &relais, vu_du_plan(r), garde_mods(&j).as_deref(), outils_pc(&app).ok().map(|o| o.garde).as_deref()).await;
+    let vu = plan_complete(&s, &relais, vu_du_plan(r), garde.as_deref(), outils_pc(&app).ok().map(|o| o.garde).as_deref()).await;
+    let vu = if deja_choisi { PlanVu::Arret { message: crate::mods::PRESET_DEJA_CHOISI.into(), cause: "refuse".into() } } else { vu };
     // M3c : un outil posé SELON le jeu (ReShade : sa façon d'afficher les images, 64 bits) qui ne peut pas l'être est dit
-    // dès le plan, avant l'accord et tout téléchargement (la pose le revérifie).
+    // dès le plan, avant l'accord et tout téléchargement (la pose le revérifie). Un jeton refusé (401) remonte ; une autre
+    // erreur de lecture laisse la pose revérifier.
     let vu = if outils_selon_le_jeu(&vu, None).is_empty() {
         vu
     } else {
-        match (racines_du_jeu(&j), registre_outils(&s, &relais).await.ok()) {
-            (Some(racines), Some(registre)) if !outils_selon_le_jeu(&vu, Some(&registre)).is_empty() => match lire_savoir(&relais, &domaine, None).await {
-                Ok((savoir, _)) => {
+        let registre = garder_401(registre_outils(&s, &relais).await)?;
+        match (racines_du_jeu(&j), registre) {
+            (Some(racines), Some(registre)) if !outils_selon_le_jeu(&vu, Some(&registre)).is_empty() => match garder_401(lire_savoir(&relais, &domaine, None).await)? {
+                Some((savoir, _)) => {
                     let r2 = racines.clone();
                     tauri::async_runtime::spawn_blocking(move || arret_si_outil_impossible(vu, &registre, &savoir, &r2)).await.map_err(|_| Erreur::Disque("La lecture du programme du jeu s'est arrêtée brutalement.".into()))?
                 }
-                Err(_) => vu,
+                None => vu,
             },
             _ => vu,
         }
     };
     noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : plan {}", journal_plan(&vu)));
     Ok(vu)
+}
+
+/// M3c : une lecture facultative : son résultat, ou `None` sur une erreur — SAUF un jeton refusé (401), qui remonte
+/// toujours (jamais avalé).
+pub fn garder_401<T>(r: Resultat<T>) -> Resultat<Option<T>> {
+    match r {
+        Ok(x) => Ok(Some(x)),
+        Err(e @ Erreur::JetonRefuse(_)) => Err(e),
+        Err(_) => Ok(None),
+    }
 }
 
 /// M3c : les outils d'un plan prêt, à poser ou à mettre à jour, dont l'installation dépend du jeu
@@ -1401,7 +1493,10 @@ pub async fn mods_pc_poser(
     if suivi_pose.code.is_none() {
         suivi_pose.code = code_ici;
     }
-    noter_retours_pose(&app, &s, &domaine, mod_id, file_id, &plan, vu.version_exe.clone(), &r, &suivi_pose);
+    // M3c : un refus dû à un état de ce PC (un autre preset déjà choisi) n'est pas un retour de pose.
+    if !suivi_pose.pas_de_retour {
+        noter_retours_pose(&app, &s, &domaine, mod_id, file_id, &plan, vu.version_exe.clone(), &r, &suivi_pose);
+    }
     r.map(|bilan| ResultatPose::Pose { bilan })
 }
 
@@ -2401,7 +2496,7 @@ mod tests {
 
     #[test]
     fn les_avertissements_du_plan_se_lisent_des_a_obtenir() {
-        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})], a_la_main: vec![], effets_absents: vec![] };
+        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})], a_la_main: vec![], effets_absents: vec![], outils_attendus: None, preset: false };
         assert_eq!(avertissements_du_plan(&a)[0].sorte, "antivirus");
         assert_eq!(avertissements_du_plan(&plan_d3())[0].sorte, "dll_deposee");
         assert!(avertissements_du_plan(&nr::ReponsePlan::ChoixInvalide("x".into())).is_empty());
@@ -2505,10 +2600,63 @@ mod tests_m3b {
         match vu_du_plan(plan_texte(ex3::PLAN_SHARP_REFUSE_D5D, "skyrimspecialedition", 102004, 447467)) {
             PlanVu::Arret { message, cause } => {
                 assert_eq!(cause, "refuse");
-                assert!(message.contains("CAS.fx, Clarity.fx, Curves.fx, Tonemap.fx") && message.contains("Rien n'est téléchargé"), "{message}");
+                assert_eq!(message, "Ce preset a besoin de 4 effets d'image que Firehouse n'a pas encore : rien n'est téléchargé.");
             }
             autre => panic!("{autre:?}"),
         }
+    }
+
+    fn preparation_vide() -> Preparation {
+        Preparation {
+            fichier: FichierVu { file_id: 1, nom: "f".into(), version: None, taille: Some(1356) },
+            prerequis: vec![],
+            autres_prerequis: vec![],
+            a_confirmer: false,
+            sauvegardes: None,
+            version_exe: None,
+            avertissement_pose: None,
+            outils: vec![],
+            avertissements: vec![],
+            a_la_main: vec![],
+            gestionnaire: "frogtend".into(),
+            preset: false,
+            outils_connus: false,
+            place_mod: None,
+        }
+    }
+
+    #[test]
+    fn le_premier_accord_d_un_preset_connait_ses_outils_et_sa_place() {
+        use crate::nexus_relais::exemples_163 as ex3;
+        let registre = ex3::registre_reshade();
+        // Plan prêt : les 4 outils, preset, place du mod, tous connus.
+        let mut p = preparation_vide();
+        completer_preparation(&mut p, &plan_texte(ex3::PLAN_SHARP_PRET_3B, "skyrimspecialedition", 102004, 447467), Some(&registre), None, None);
+        assert_eq!(p.outils.iter().map(|o| o.cle.as_str()).collect::<Vec<_>>(), ["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx"]);
+        assert_eq!((p.preset, p.outils_connus, p.place_mod), (true, true, Some(1356)));
+        // `a_obtenir` sans `outils_attendus` (forme actuelle) : outils inconnus, pas de « En tout ».
+        let mut v: serde_json::Value = serde_json::from_str(ex3::PLAN_SHARP_REFUSE_D5D).unwrap();
+        v["etat"] = "a_obtenir".into();
+        v.as_object_mut().unwrap().remove("effets_absents");
+        let mut p = preparation_vide();
+        completer_preparation(&mut p, &nr::lire_plan(&v, "skyrimspecialedition", 102004, 447467).unwrap(), Some(&registre), None, None);
+        assert!(p.outils.is_empty() && !p.outils_connus && p.preset);
+        // `outils_attendus` servi : les outils annoncés dès le premier accord ; une clé hors du registre : pas tous connus.
+        v["outils_attendus"] = serde_json::json!(["reshade", "reshade_shaders", "reshade_fx_sweetfx"]);
+        let mut p = preparation_vide();
+        completer_preparation(&mut p, &nr::lire_plan(&v, "skyrimspecialedition", 102004, 447467).unwrap(), Some(&registre), None, None);
+        assert_eq!((p.outils.len(), p.outils_connus), (3, true));
+        v["outils_attendus"] = serde_json::json!(["reshade", "reshade_fx_inconnu"]);
+        let mut p = preparation_vide();
+        completer_preparation(&mut p, &nr::lire_plan(&v, "skyrimspecialedition", 102004, 447467).unwrap(), Some(&registre), None, None);
+        assert_eq!((p.outils.len(), p.outils_connus), (1, false));
+    }
+
+    #[test]
+    fn un_jeton_refuse_n_est_jamais_avale() {
+        assert!(matches!(garder_401::<u8>(Err(Erreur::JetonRefuse("x".into()))), Err(Erreur::JetonRefuse(_))));
+        assert_eq!(garder_401::<u8>(Err(Erreur::Reseau("x".into()))).unwrap(), None);
+        assert_eq!(garder_401(Ok(3u8)).unwrap(), Some(3));
     }
 
     #[test]

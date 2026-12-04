@@ -480,6 +480,12 @@ export interface PreparationModPc {
   a_la_main?: string[];
   /** M3b : `frogtend` (Frogtend pose lui-même) ou `fluffy` (Frogtend dépose chez Fluffy, la personne y active). */
   gestionnaire?: string;
+  /** M3c : le mod est un PRESET ReShade (lu dès ce premier accord). */
+  preset?: boolean;
+  /** M3c : tous les outils exigés sont connus dès ce premier accord (`false` : l'écran ne dit pas « En tout »). */
+  outils_connus?: boolean;
+  /** M3c : la place du mod décompressé (plan prêt), en octets. */
+  place_mod?: number | null;
 }
 
 /** M2c : une étape des choix d'un installateur de mod. */

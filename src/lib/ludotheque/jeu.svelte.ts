@@ -39,8 +39,8 @@ import { BOUTONS, detailTouche, libelleClavier, memes, nettoyer, PREREGLAGES, to
 import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
 import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
 import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
-import { boutiqueAccepteLesMods, ligneGardeDeCote, outilsLibres } from '$lib/mods/modsPc';
-import { questionRetraitConfie, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
+import { boutiqueAccepteLesMods, ligneGardeDeCote } from '$lib/mods/modsPc';
+import { outilsARetirerEnsemble, questionRetraitConfie, questionRetraitOutils, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
 import { outilPcRetirable, retirerOutilPc } from '$lib/mods/outilsPc';
 import { nomAffiche } from './ludotheque.svelte';
 import { EFFETS_IMAGE, libelleEffet } from './effetsImage';
@@ -1636,28 +1636,40 @@ async function proposerRetraitOutils(id: number, cles: string[]) {
       toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
     }
   }
-  // M3c : un outil requis par un autre outil (les effets standards par un paquet d'effets) n'est libre qu'une fois
-  // celui-là retiré : la liste est relue après chaque passage, chaque outil n'est proposé qu'une fois.
-  const proposes = new Set<string>();
-  for (;;) {
-    const poses = await api.modsInstalles(id).catch(() => null);
-    if (!poses) return;
-    const libres = outilsLibres(poses, cles).filter((o) => !proposes.has(o.cle));
-    if (!libres.length) return;
-    for (const o of libres) {
-      proposes.add(o.cle);
-      const oui = await confirmer(`🧰 Retirer aussi « ${o.mod_nom} » ?`, {
-        message: 'Plus aucun mod de ce jeu ne se sert de cet outil. Le retirer aussi ? Sinon, il reste dans le jeu, prêt pour un prochain mod.',
-        libelleValider: 'Retirer l’outil',
-      });
-      if (!oui) continue;
-      try {
-        const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, o.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
-        if (r !== undefined) toast(`🧰 « ${o.mod_nom} » retiré.`);
-      } catch (e) {
-        toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
-      }
-    }
+  // M3c : les outils libérés partent ENSEMBLE, sur UNE question (« Tout retirer » / « Tout garder »), dans l'ordre des
+  // dépendants (paquets d'effets, effets standards, puis ReShade), sous UN abri des parties : jamais d'effets orphelins.
+  const poses = await api.modsInstalles(id).catch(() => null);
+  if (!poses) return;
+  const lot = outilsARetirerEnsemble(poses, cles);
+  if (!lot.length) return;
+  const q = questionRetraitOutils(lot);
+  const c = await choisir<'tout' | 'garder'>(
+    q.titre,
+    [
+      { valeur: 'tout', libelle: lot.length > 1 ? '🗑 Tout retirer' : '🗑 Retirer l’outil' },
+      { valeur: 'garder', libelle: lot.length > 1 ? '✋ Tout garder' : '✋ Le garder' },
+    ],
+    q.message,
+  );
+  // Fermer la question = garder (jamais un retrait sans oui).
+  if (c !== 'tout') return;
+  let retires = 0;
+  try {
+    const r = await avecAbriAvant(
+      id,
+      'avant_mod',
+      async () => {
+        for (const o of lot) {
+          await api.modDesinstaller(id, o.cle);
+          retires++;
+        }
+        return true;
+      },
+      { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) },
+    );
+    if (r !== undefined) toast(lot.length > 1 ? `🧰 ${lot.length} outils retirés.` : '🧰 Outil retiré.');
+  } catch (e) {
+    toast(`Refusé : ${motifDuRefus(e)}${retires ? ` (${retires} outil${retires > 1 ? 's' : ''} sur ${lot.length} déjà retiré${retires > 1 ? 's' : ''})` : ''}`, 'erreur');
   }
 }
 

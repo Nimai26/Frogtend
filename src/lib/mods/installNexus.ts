@@ -34,7 +34,9 @@ import { ligneGardeDeCote } from './modsPc';
 import {
   accordOutil,
   bilanPose,
+  IDEE_PRESET,
   ideesDites,
+  nomOutilAffiche,
   texteAccordNexus,
   texteAccordOutils,
   texteAvertissementCompat,
@@ -111,13 +113,14 @@ async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Pr
   const outils = plan.outils ?? [];
   for (const o of outils) p.outilsAnnonces.add(o.cle);
   if (texte) for (const i of ideesDites(outils, plan.avertissements ?? [])) p.ideesDites.add(i);
+  if (texte && plan.preset) p.ideesDites.add(IDEE_PRESET);
   if (texte) for (const g of plan.a_la_main ?? []) p.gestesDits.add(g);
   const maj: string[] = [];
   for (const o of outils.filter((x) => x.etat === 'mise_a_jour')) {
     let oui = p.majDecidees.get(o.cle);
     if (oui === undefined) {
       const c = await choisir<'maj' | 'garder'>(
-        `🧰 Mettre à jour « ${o.nom} » ?`,
+        `🧰 Mettre à jour « ${nomOutilAffiche(o.cle, o.nom)} » ?`,
         [
           { valeur: 'maj', libelle: '⬇ Mettre à jour avec ce mod' },
           { valeur: 'garder', libelle: '✋ Garder celle déjà posée' },
@@ -419,7 +422,8 @@ export async function installerModNexus(
       // M3a : les outils déjà dits dans l'accord du mod (ceux à poser, et ceux déjà là).
       outilsAnnonces: new Set((prep.outils ?? []).filter((o) => o.etat !== 'mise_a_jour').map((o) => o.cle)),
       majDecidees: new Map(),
-      ideesDites: new Set(ideesDites((prep.outils ?? []).filter((o) => o.etat === 'a_poser'), prep.avertissements ?? [])),
+      // M3c : la ligne du preset, dite dans ce premier accord, n'est jamais redite.
+      ideesDites: new Set([...ideesDites((prep.outils ?? []).filter((o) => o.etat === 'a_poser'), prep.avertissements ?? []), ...(prep.preset ? [IDEE_PRESET] : [])]),
       // M3b : les gestes dits dans l'accord du mod (lus dès le plan « a_obtenir »).
       gestesDits: new Set(prep.a_la_main ?? []),
       gestionnaire: prep.gestionnaire ?? 'frogtend',

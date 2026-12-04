@@ -209,7 +209,8 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   );
   const l: string[] = [];
   l.push(`À télécharger : « ${nom} » (${tailleDite(p.fichier.taille)})${p.fichier.version ? `, version ${p.fichier.version}` : ''}.`);
-  for (const o of tous) l.push(ligneOutil(o));
+  // M3c : les paquets d'effets d'un preset regroupés en UNE ligne française.
+  l.push(...lignesOutils(tous));
   // Les avertissements des outils à poser et ceux du plan (lus dès son état « a_obtenir »), chaque idée une fois.
   const av = avertissementsOutils(outils, p.avertissements ?? []);
   if (av.length) l.push(av.join('\n'));
@@ -223,8 +224,14 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   }
   if (deja.length) l.push(`Déjà là : ${deja.map((x) => `« ${x.nom || `mod ${x.mod_id}`} »`).join(', ')}.`);
   if (p.autres_prerequis.length) l.push(`⚠ Il demande aussi, à installer toi-même : ${p.autres_prerequis.join(', ')}.`);
-  if (ajoutes.length || outils.length) l.push(`En tout : ${total === null ? 'taille en partie inconnue' : taille(total)}, préparé par Firehouse puis téléchargé.`);
-  l.push('La place prise dans le jeu sera connue une fois le mod préparé par Firehouse.');
+  // M3c : « En tout » seulement quand tous les outils sont connus (sinon une seconde question les dira).
+  if ((ajoutes.length || outils.length) && p.outils_connus !== false) l.push(`En tout : ${total === null ? 'taille en partie inconnue' : taille(total)}, préparé par Firehouse puis téléchargé.`);
+  if (typeof p.place_mod === 'number' && p.place_mod > 0 && p.outils_connus !== false) {
+    const place = p.place_mod + outils.reduce((s, o) => s + (o.place || 0), 0);
+    l.push(`Place prise sur le disque : ${taille(place)}${outils.length ? ' (le mod et ses outils)' : ''}.`);
+  } else l.push('La place prise dans le jeu sera connue une fois le mod préparé par Firehouse.');
+  // M3c : un preset : Frogtend le choisit lui-même (dit même si ReShade est déjà là).
+  if (p.preset) l.push(LIGNE_PRESET);
   // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
   if (p.avertissement_pose?.trim()) l.push(`⚠ ${p.avertissement_pose.trim()}`);
   l.push(...texteGestes(p.a_la_main ?? [], canape));
@@ -321,10 +328,45 @@ export function ideesDites(outils: OutilModPc[], plan: AvertissementModPc[]): st
 
 /** « 🧰 REFramework, ajouté d'office (13 Mo, 22 Mo sur le disque) » ; déjà là ; ou une nouvelle version proposée. */
 export function ligneOutil(o: OutilModPc): string {
+  if (estPaquetEffets(o.cle)) return lignesOutils([o])[0];
   if (o.etat === 'deja_pose') return `🧰 ${o.nom}, déjà là.`;
   const t = `${tailleDite(o.taille)}${o.place > 0 ? `, ${taille(o.place)} sur le disque` : ''}`;
   if (o.etat === 'mise_a_jour') return `🧰 ${o.nom} : une nouvelle version existe (${t})${o.version_posee ? ` ; tu as « ${o.version_posee} »` : ''}.`;
   return `🧰 ${o.nom}, ajouté d’office (${t}).${o.role?.trim() ? ` ${o.role.trim()}` : ''}`;
+}
+
+/** M3c : un paquet d'effets ReShade (clé du registre `reshade_fx_…`) : son nom et son rôle (anglais, ceux du dépôt) ne
+ * sont jamais montrés. */
+export function estPaquetEffets(cle: string): boolean {
+  return cle.startsWith('reshade_fx_');
+}
+
+/** M3c : un outil de la famille des effets d'image (les effets standards, les paquets). */
+export function estEffetsImage(cle: string): boolean {
+  return cle === 'reshade_shaders' || estPaquetEffets(cle);
+}
+
+/** M3c : le nom d'un outil tel qu'on le dit (un paquet d'effets : en français, jamais son nom anglais). */
+export function nomOutilAffiche(cle: string, nom: string): string {
+  return estPaquetEffets(cle) ? 'Effets d’image pour presets' : nom;
+}
+
+/** M3c : les lignes des outils : une par outil, sauf les paquets d'effets d'un preset, regroupés en UNE ligne française
+ * (« 🎨 Effets d'image pour ce preset (2 paquets, 463,9 Ko) »). */
+export function lignesOutils(outils: OutilModPc[]): string[] {
+  const l = outils.filter((o) => !estPaquetEffets(o.cle)).map(ligneOutil);
+  const paquets = outils.filter((o) => estPaquetEffets(o.cle));
+  if (!paquets.length) return l;
+  const nouveaux = paquets.filter((o) => o.etat !== 'deja_pose');
+  if (!nouveaux.length) {
+    l.push('🎨 Effets d’image pour ce preset, déjà là.');
+    return l;
+  }
+  const t = nouveaux.reduce((s, o) => s + (o.taille || 0), 0);
+  const place = nouveaux.reduce((s, o) => s + (o.place || 0), 0);
+  const n = nouveaux.length;
+  l.push(`🎨 Effets d’image pour ce preset (${n} paquet${n > 1 ? 's' : ''}, ${tailleDite(t)}${place > 0 ? `, ${taille(place)} sur le disque` : ''}), ajouté${n > 1 ? 's' : ''} d’office.`);
+  return l;
 }
 
 /** La durée d'installation des outils, dite en minutes (« environ 1 à 2 min »). */
@@ -364,18 +406,21 @@ export function texteAccordOutils(
   const l: string[] = [];
   if (nouveaux.length) {
     l.push(`Pour que « ${nom} » marche, Frogtend installe aussi :`);
-    for (const o of nouveaux) l.push(ligneOutil(o));
+    l.push(...lignesOutils(nouveaux));
     l.push(`⏱ ${dureeOutils(nouveaux)}`);
   }
   const av = avertissementsOutils(nouveaux, avPlan, dejaDites);
   if (av.length) l.push(av.join('\n'));
-  // M3c : un preset : Frogtend le choisit lui-même (un seul à la fois par jeu).
-  if (plan.preset) l.push(LIGNE_PRESET);
+  // M3c : un preset : Frogtend le choisit lui-même (un seul à la fois par jeu) — pas redit s'il l'a été au premier accord.
+  if (plan.preset && !dejaDites.has(IDEE_PRESET)) l.push(LIGNE_PRESET);
   else if ((plan.reglages ?? 0) > 0 && (plan.outils ?? []).length) l.push('⚙ Frogtend active lui-même le réglage de l’outil qui permet au mod de marcher ; il le remet comme avant au retrait.');
   l.push(...texteGestes(gestes, canape));
   l.push('Rien n’est encore téléchargé sur ton PC.');
   return l.join('\n\n');
 }
+
+/** M3c : l'« idée » de la ligne du preset, notée quand elle a été dite (jamais deux fois). */
+export const IDEE_PRESET = 'preset';
 
 /** M3c : ce que Frogtend fait d'un preset, dit avant le oui. */
 export const LIGNE_PRESET = '🎨 Frogtend choisit lui-même ce preset pour le jeu et remet le réglage d’avant au retrait. Un seul preset à la fois : pour en changer, retire d’abord celui-ci.';
@@ -383,7 +428,7 @@ export const LIGNE_PRESET = '🎨 Frogtend choisit lui-même ce preset pour le j
 /** Le texte de la proposition de mise à jour d'un outil déjà posé (jamais imposée : « Garder » laisse l'actuel). */
 export function texteMiseAJourOutil(o: OutilModPc): string {
   return [
-    `Une nouvelle version de « ${o.nom} » existe${o.version ? ` (${o.version})` : ''}${o.version_posee ? ` ; ce jeu a « ${o.version_posee} »` : ''}.`,
+    `Une nouvelle version de « ${nomOutilAffiche(o.cle, o.nom)} » existe${o.version ? ` (${o.version})` : ''}${o.version_posee ? ` ; ce jeu a « ${o.version_posee} »` : ''}.`,
     `La mettre à jour avec ce mod ? (${tailleDite(o.taille)} à télécharger.) Sinon, Frogtend garde celle déjà posée.`,
   ].join('\n\n');
 }
@@ -395,10 +440,63 @@ export function detailOutil(utilisePar: number): string {
 }
 
 /** Pourquoi le retrait d'un outil est grisé : des mods posés l'exigent encore. M3c : ou d'autres outils posés le
- * requièrent (`parOutils`, ex. les effets standards requis par un paquet d'effets). */
-export function motifOutilUtilise(utilisePar: number, parOutils = 0): string {
-  if (utilisePar <= 0 && parOutils > 0) return `Cet outil sert encore à ${parOutils > 1 ? `${parOutils} autres outils` : 'un autre outil'} de ce jeu : retire-${parOutils > 1 ? 'les' : 'le'} d’abord.`;
-  return `Cet outil sert encore à ${utilisePar} mod${utilisePar > 1 ? 's' : ''} de ce jeu : retire-${utilisePar > 1 ? 'les' : 'le'} d’abord.`;
+ * requièrent (`outils` : leurs noms tels qu'on les dit, ex. les effets standards requis par un paquet d'effets) —
+ * nommés, et « N mods et M outils » quand il y a les deux. */
+export function motifOutilUtilise(utilisePar: number, outils: string[] = []): string {
+  const m = outils.length;
+  const noms = [...new Set(outils)].map((n) => `« ${n} »`).join(', ');
+  const mods = `${utilisePar} mod${utilisePar > 1 ? 's' : ''}`;
+  if (m && utilisePar > 0) return `Cet outil sert encore à ${mods} et ${m} outil${m > 1 ? 's' : ''} de ce jeu (${noms}) : retire-les d’abord.`;
+  if (m > 1) return `Cet outil sert encore à ${m} autres outils de ce jeu (${noms}) : retire-les d’abord.`;
+  if (m === 1) return `Cet outil sert encore à ${noms} : retire-le d’abord.`;
+  return `Cet outil sert encore à ${mods} de ce jeu : retire-${utilisePar > 1 ? 'les' : 'le'} d’abord.`;
+}
+
+/** M3c : les outils à retirer ENSEMBLE après le retrait d'un mod (ceux de `cles`, posés, qu'aucun mod n'exige plus, et
+ * qu'aucun outil GARDÉ ne requiert), dans l'ordre des dépendants : un outil ne part qu'après ceux qui le requièrent (les
+ * paquets, puis les effets standards, puis ReShade). Jamais d'effets laissés orphelins. */
+export function outilsARetirerEnsemble(poses: ModInstalle[], cles: string[]): ModInstalle[] {
+  const reste = poses.filter((m) => !m.outil || m.etat !== 'installe' || !cles.includes(m.outil.cle) || poses.some((x) => !x.outil && (x.outils_requis ?? []).includes(m.outil!.cle)));
+  let lot = poses.filter((m) => !reste.includes(m));
+  // Un outil requis par un outil gardé reste aussi (jusqu'à ce que plus rien ne bouge).
+  for (;;) {
+    const garde = poses.filter((m) => !lot.includes(m));
+    const suivant = lot.filter((m) => !garde.some((x) => x.outil && x.outil.cle !== m.outil!.cle && (x.outil.requiert ?? []).includes(m.outil!.cle)));
+    if (suivant.length === lot.length) break;
+    lot = suivant;
+  }
+  // L'ordre : d'abord ceux qu'aucun outil restant du lot ne requiert.
+  const ordre: ModInstalle[] = [];
+  let restants = [...lot];
+  while (restants.length) {
+    const libres = restants.filter((m) => !restants.some((x) => x !== m && (x.outil!.requiert ?? []).includes(m.outil!.cle)));
+    const pris = libres.length ? libres : [restants[0]];
+    ordre.push(...pris);
+    restants = restants.filter((m) => !pris.includes(m));
+  }
+  return ordre;
+}
+
+/** M3c : UNE question pour retirer les outils libérés : « Retirer aussi « ReShade » et ses effets d'image (4 outils) ? ». */
+export function questionRetraitOutils(lot: ModInstalle[]): { titre: string; message: string } {
+  if (lot.length === 1) {
+    const o = lot[0];
+    return {
+      titre: `🧰 Retirer aussi « ${nomOutilAffiche(o.outil!.cle, o.mod_nom)} » ?`,
+      message: 'Plus aucun mod de ce jeu ne se sert de cet outil. Le retirer aussi ? Sinon, il reste dans le jeu, prêt pour un prochain mod.',
+    };
+  }
+  const n = lot.length;
+  const principaux = lot.filter((o) => !estEffetsImage(o.outil!.cle));
+  const effets = n - principaux.length;
+  const titre =
+    principaux.length === 1 && effets > 0
+      ? `🧰 Retirer aussi « ${principaux[0].mod_nom} » et ses effets d’image (${n} outils) ?`
+      : principaux.length === 0
+        ? `🧰 Retirer aussi les effets d’image (${n} outils) ?`
+        : `🧰 Retirer aussi ces ${n} outils ?`;
+  const noms = [...new Set(lot.map((o) => nomOutilAffiche(o.outil!.cle, o.mod_nom)))].map((x) => `« ${x} »`).join(', ');
+  return { titre, message: `${noms}.\n\nPlus aucun mod de ce jeu ne s’en sert. Les retirer aussi ? Sinon, ils restent dans le jeu, prêts pour un prochain mod.` };
 }
 
 /** Ce que dit le retrait quand des lignes qui allumaient le mod n'étaient déjà plus là (en français simple : leur nombre,

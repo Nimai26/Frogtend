@@ -1358,7 +1358,19 @@ pub enum ReponsePlan {
     /// arrêté, lus dès ce plan pour entrer dans le premier accord ; absent = liste vide. Gardés bruts.
     /// M3c (contrat 1.63 lot 3, D5d) : `effets_absents` d'un preset refusé (les effets que personne ne fournit), lus un à
     /// un (chaînes courtes seulement) ; absent = liste vide.
-    Arret { etat: String, motif: Option<String>, texte: Option<String>, avertissements: Vec<Value>, a_la_main: Vec<Value>, effets_absents: Vec<String> },
+    /// M3c (demandé à Firehouse, pas encore servi) : `outils_attendus` d'un plan `a_obtenir` — les clés des outils que le
+    /// mod exigera, calculées sur l'aperçu ; `None` : absent (outils pas encore connus). Une clé douteuse est écartée.
+    /// `preset` : le plan porte `preset_reshade`.
+    Arret {
+        etat: String,
+        motif: Option<String>,
+        texte: Option<String>,
+        avertissements: Vec<Value>,
+        a_la_main: Vec<Value>,
+        effets_absents: Vec<String>,
+        outils_attendus: Option<Vec<String>>,
+        preset: bool,
+    },
     /// 400 `choix_invalide` : le `detail` de Firehouse, à montrer.
     ChoixInvalide(String),
     /// 409 `plan_change` (exemple réel du 04/12) : le `detail` de Firehouse et le NOUVEAU plan (porté à plat dans
@@ -1382,22 +1394,28 @@ impl ReponsePlan {
     }
 }
 
-/// M3c : ce qu'on dit d'un plan arrêté — un preset dont des effets manquent (`effets_absents`, D5d) : leur liste, en
-/// français simple ; sinon [`texte_arret`].
+/// M3c : ce qu'on dit d'un plan arrêté — un preset dont des effets manquent (`effets_absents`, D5d) : leur NOMBRE seul,
+/// en français simple (jamais un nom de fichier) ; sinon [`texte_arret`].
 pub fn message_arret(etat: &str, motif: Option<&str>, texte: Option<&str>, effets_absents: &[String]) -> String {
-    if effets_absents.is_empty() {
-        return texte_arret(etat, motif, texte);
+    match effets_absents.len() {
+        0 => texte_arret(etat, motif, texte),
+        1 => "Ce preset a besoin d'un effet d'image que Firehouse n'a pas encore : rien n'est téléchargé.".into(),
+        n => format!("Ce preset a besoin de {n} effets d'image que Firehouse n'a pas encore : rien n'est téléchargé."),
     }
-    let plus = effets_absents.len().saturating_sub(EFFETS_DITS_MAX);
-    let mut l = effets_absents.iter().take(EFFETS_DITS_MAX).cloned().collect::<Vec<_>>().join(", ");
-    if plus > 0 {
-        l.push_str(&format!(" et {plus} autre(s)"));
-    }
-    format!("Ce preset a besoin d'effets d'image que Firehouse ne fournit pas encore : {l}. Rien n'est téléchargé.")
 }
 
-/// Au plus ce nombre d'effets manquants cités par leur nom.
-pub const EFFETS_DITS_MAX: usize = 20;
+/// M3c : `outils_attendus` d'un plan (facultatif) : `None` s'il est absent (ou n'est pas une liste) ; sinon ses clés
+/// d'outil de forme sûre, sans doublon (une autre : écartée).
+pub fn outils_attendus_lus(v: &Value) -> Option<Vec<String>> {
+    let l = v.get("outils_attendus")?.as_array()?;
+    let mut r: Vec<String> = Vec::new();
+    for c in l.iter().filter_map(Value::as_str) {
+        if crate::mods_outils::cle_outil_sure(c) && !r.iter().any(|x| x == c) {
+            r.push(c.to_string());
+        }
+    }
+    Some(r)
+}
 
 /// M3c : `effets_absents` d'un plan, lus un à un : des noms courts sur une ligne (un autre : écarté), sans doublon.
 pub fn effets_absents_lus(v: &Value) -> Vec<String> {
@@ -1983,6 +2001,8 @@ pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resulta
             avertissements: v["avertissements"].as_array().cloned().unwrap_or_default(),
             a_la_main: v["a_la_main"].as_array().cloned().unwrap_or_default(),
             effets_absents: effets_absents_lus(v),
+            outils_attendus: outils_attendus_lus(v),
+            preset: v.get("preset_reshade").is_some_and(|x| !x.is_null()),
         }),
     }
 }
@@ -2104,8 +2124,13 @@ impl OutilNexus {
             && self.fichier.sha256.len() == 64
             && self.fichier.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             && self.fichier.taille_octets > 0
-            && self.requiert.iter().all(|r| crate::mods_outils::cle_outil_sure(r) && *r != self.cle)
+            && self.requiert.iter().all(|r| cle_requise_sure(r) && *r != self.cle)
     }
+}
+
+/// M3c : une clé de `requiert` : `[a-z0-9_]` seulement (jamais « : », ni un trainer), courte.
+pub fn cle_requise_sure(c: &str) -> bool {
+    (1..=40).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// `GET /nexus/outils` → `{ok, outils}`. Lu ENTRÉE PAR ENTRÉE (0.246.1) : une entrée illisible est écartée (comptée
@@ -3426,7 +3451,10 @@ mod tests_162 {
         assert_eq!(texte_arret("refuse", None, Some(" ")), "Firehouse refuse de poser ce mod.");
         // Un arrêt garde motif et texte seulement s'ils sont des chaînes.
         let a = lire_plan(&json!({"ok": true, "etat": "a_la_main", "texte": "Lance l'installeur.", "motif": {"x": 1}}), "xcom2", 78, 2256).unwrap();
-        assert_eq!(a, ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![], a_la_main: vec![], effets_absents: vec![] });
+        assert_eq!(
+            a,
+            ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![], a_la_main: vec![], effets_absents: vec![], outils_attendus: None, preset: false }
+        );
         assert!(matches!(a.pret(), Err(Erreur::Refus(m)) if m.contains("à la main") && m.contains("installeur")));
         for etat in ["a_obtenir", "refuse", "inconnu", "nouveau_jamais_vu"] {
             assert!(matches!(lire_plan(&json!({"ok": true, "etat": etat}), "xcom2", 78, 2256).unwrap(), ReponsePlan::Arret { .. }), "{etat}");
@@ -4072,7 +4100,8 @@ mod tests_163 {
         let ReponsePlan::Arret { etat, effets_absents, .. } = r.clone() else { panic!("{r:?}") };
         assert_eq!((etat.as_str(), effets_absents.clone()), ("refuse", vec!["CAS.fx".to_string(), "Clarity.fx".into(), "Curves.fx".into(), "Tonemap.fx".into()]));
         let e = r.pret().unwrap_err().to_string();
-        assert_eq!(e, "Ce preset a besoin d'effets d'image que Firehouse ne fournit pas encore : CAS.fx, Clarity.fx, Curves.fx, Tonemap.fx. Rien n'est téléchargé.");
+        assert_eq!(e, "Ce preset a besoin de 4 effets d'image que Firehouse n'a pas encore : rien n'est téléchargé.");
+        assert!(!e.contains(".fx"), "jamais un nom de fichier à l'écran");
         // D5e (ancien format, avant le lot 3b) : pas d'effets absents, le motif de Firehouse.
         let v: Value = serde_json::from_str(PLAN_UBERMUT_REFUSE_D5E).unwrap();
         let ReponsePlan::Arret { etat, motif, texte, effets_absents, .. } = lire_plan(&v, "skyrimspecialedition", 36860, 143850).unwrap() else { panic!() };
@@ -4082,8 +4111,19 @@ mod tests_163 {
         // Lus un à un : chaînes courtes sur une ligne, sans doublon ; au-delà de 20, le nombre des autres.
         let l = effets_absents_lus(&serde_json::json!({"effets_absents": ["A.fx", 3, "A.fx", "", "B\n.fx", "x".repeat(200), " C.fx "]}));
         assert_eq!(l, ["A.fx", "C.fx"]);
-        let beaucoup: Vec<String> = (0..23).map(|i| format!("E{i}.fx")).collect();
-        assert!(message_arret("refuse", None, None, &beaucoup).contains("E19.fx et 3 autre(s)."));
+        assert!(message_arret("refuse", None, None, &["A.fx".to_string()]).starts_with("Ce preset a besoin d'un effet d'image"));
+        // `outils_attendus` (facultatif) : absent = inconnu ; présent : ses clés sûres, sans doublon.
+        let ReponsePlan::Arret { outils_attendus, preset, .. } = lire_plan(&v, "skyrimspecialedition", 36860, 143850).unwrap() else { panic!() };
+        assert_eq!((outils_attendus, preset), (None, true));
+        let mut v2 = v.clone();
+        v2["etat"] = "a_obtenir".into();
+        v2["outils_attendus"] = serde_json::json!(["reshade", "reshade_shaders", "reshade", "a:b", 3, "reshade_fx_sweetfx"]);
+        let ReponsePlan::Arret { outils_attendus, .. } = lire_plan(&v2, "skyrimspecialedition", 36860, 143850).unwrap() else { panic!() };
+        assert_eq!(outils_attendus.unwrap(), ["reshade", "reshade_shaders", "reshade_fx_sweetfx"]);
+        v2["outils_attendus"] = serde_json::json!([]);
+        assert!(matches!(lire_plan(&v2, "skyrimspecialedition", 36860, 143850).unwrap(), ReponsePlan::Arret { outils_attendus: Some(l), .. } if l.is_empty()));
+        v2["outils_attendus"] = Value::Null;
+        assert!(matches!(lire_plan(&v2, "skyrimspecialedition", 36860, 143850).unwrap(), ReponsePlan::Arret { outils_attendus: None, .. }));
     }
 
     #[test]
@@ -4091,7 +4131,7 @@ mod tests_163 {
         let r = exemples_163::registre_reshade();
         assert_eq!(r.outil("reshade_fx_astrayfx").unwrap().requiert, ["reshade_shaders"]);
         let mut o = r.outil("reshade_fx_sweetfx").unwrap().clone();
-        for douteux in [vec!["reshade_fx_sweetfx".to_string()], vec!["Reshade".into()], vec!["a:b".into()]] {
+        for douteux in [vec!["reshade_fx_sweetfx".to_string()], vec!["Reshade".into()], vec!["a:b".into()], vec!["trainer:12".into()]] {
             o.requiert = douteux.clone();
             assert!(!o.sain(), "{douteux:?}");
         }

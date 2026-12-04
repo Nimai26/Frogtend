@@ -172,6 +172,21 @@ pub struct IniPosee {
     /// M3c : la section n'existait pas, Frogtend l'a ajoutée (dans cette pose) : vidée au retrait, son en-tête part aussi.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub section_ajoutee: bool,
+    /// M3c : `encodage: "utf-8-bom"` noté à la pose (un fichier recréé l'est avec le BOM).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bom: bool,
+    /// M3c : `si_absent` noté à la pose (`Some(false)` : `refuser` ; absent : `creer`, comme le lot 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creer_si_absent: Option<bool>,
+}
+
+/// M3c : deux noms de section désignent-ils la même (casse ignorée ; aucune des deux = même) ?
+pub fn meme_section(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.eq_ignore_ascii_case(y),
+        _ => false,
+    }
 }
 
 /// Ce que la pose d'une clé changerait au fichier (pur ; rien n'est écrit).
@@ -252,12 +267,13 @@ fn vide(o: &[u8], l: &(usize, usize, usize)) -> bool {
     o[l.0..l.1].iter().all(|b| b.is_ascii_whitespace())
 }
 
-/// M3c : la section `s` (nom comparé À LA LETTRE) : (index de son en-tête, fin exclusive de ses lignes). `Ok(None)` :
+/// M3c : la section `s` (nom comparé SANS la casse, par prudence : `[General]` et `[GENERAL]` sont la même — deux en-têtes
+/// qui ne diffèrent que par la casse font refuser) : (index de son en-tête, fin exclusive de ses lignes). `Ok(None)` :
 /// absente ; `Err(())` : en double (Frogtend n'y touche pas).
 #[allow(clippy::result_unit_err)]
 fn plage_section(o: &[u8], l: &[(usize, usize, usize)], s: &str) -> Result<Option<(usize, usize)>, ()> {
     let entetes: Vec<usize> = (0..l.len()).filter(|i| entete(o, &l[*i]).is_some()).collect();
-    let siennes: Vec<usize> = entetes.iter().copied().filter(|i| entete(o, &l[*i]) == Some(s)).collect();
+    let siennes: Vec<usize> = entetes.iter().copied().filter(|i| entete(o, &l[*i]).is_some_and(|e| e.eq_ignore_ascii_case(s))).collect();
     match siennes.as_slice() {
         [] => Ok(None),
         [e] => Ok(Some((*e, entetes.iter().copied().find(|i| i > e).unwrap_or(l.len())))),
@@ -710,7 +726,7 @@ mod tests {
         for ic in cles {
             let c = ini_calculer(courant.as_deref(), ic).unwrap();
             let cree = c.cree || notes.iter().any(|n| n.cree);
-            let section_ajoutee = c.section_ajoutee || notes.iter().any(|n| n.section_ajoutee && n.section == ic.section);
+            let section_ajoutee = c.section_ajoutee || notes.iter().any(|n| n.section_ajoutee && meme_section(n.section.as_deref(), ic.section.as_deref()));
             notes.push(IniPosee {
                 racine: "jeu".into(),
                 chemin: "ReShade.ini".into(),
@@ -721,6 +737,7 @@ mod tests {
                 cree,
                 section: ic.section.clone(),
                 section_ajoutee,
+                ..Default::default()
             });
             if let Some(o) = c.octets {
                 courant = Some(o);
@@ -783,7 +800,11 @@ mod tests {
         // Deux fois la section, ou deux fois la clé dans la section : rien n'est touché.
         assert!(ini_calculer(Some(b"[GENERAL]\r\nA=1\r\n[GENERAL]\r\nB=2\r\n"), &pp).is_err());
         assert!(ini_calculer(Some(b"[GENERAL]\r\nPresetPath=a\r\nPresetPath=b\r\n"), &pp).is_err());
-        // Un en-tête comparé à la lettre ; blancs autour tolérés.
+        // Prudence : [General] et [GENERAL] sont la même section (deux en-têtes : refus) ; la clé y est trouvée.
+        assert!(ini_calculer(Some(b"[General]\r\nPresetPath=a\r\n[GENERAL]\r\nB=2\r\n"), &pp).is_err());
+        assert_eq!(ini_calculer(Some(b"[General]\r\nPresetPath=a\r\n"), &pp).unwrap().valeur_avant.as_deref(), Some("a"));
+        assert!(meme_section(Some("General"), Some("GENERAL")) && meme_section(None, None) && !meme_section(Some("A"), None));
+        // Blancs autour de l'en-tête tolérés.
         let c = ini_calculer(Some(b"  [GENERAL]  \nA=1\n"), &pp).unwrap();
         assert_eq!(c.octets.unwrap(), b"  [GENERAL]  \nA=1\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\n");
     }

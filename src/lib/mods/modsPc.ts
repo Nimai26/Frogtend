@@ -6,7 +6,7 @@
 import { taille, type ArchiveAncienne, type EtatVortex, type ModInstalle, type ModVortex, type ReconnaissanceAnciens } from '$lib/api';
 import { comptesAnciens, detailArchive, indexRanges, lienArchive, nomArchive, type LienArchive } from './anciens';
 import { fichierInstallable, pageNexus, raisonSansClic, type ModJeu } from './mods';
-import { detailOutil, motifOutilUtilise } from './modsNexus';
+import { detailOutil, motifOutilUtilise, nomOutilAffiche } from './modsNexus';
 import { detailMod, modsEnPlace, nb, neDemarrePlus, trier } from './vortex';
 
 /** Les boutiques dont le cœur accepte de poser des mods dans les jeux (`jeu_pour_un_mod` et `garde_mods` de
@@ -39,7 +39,8 @@ export interface ModPcVu {
   /** M3a : un outil posé — le nombre de mods posés qui l'exigent (son retrait est refusé tant qu'il y en a). M3c : les
    * outils posés qui le requièrent y sont comptés aussi (`parOutils` : combien parmi eux). */
   utilisePar?: number;
-  parOutils?: number;
+  /** M3c : les noms (tels qu'on les dit) des outils posés qui le requièrent. */
+  requisPar?: string[];
 }
 
 /** M3b : un outil installé pour tout le PC (Fluffy Mod Manager), pas dans le dossier du jeu. */
@@ -62,6 +63,11 @@ export function modsQuiExigent(poses: ModInstalle[], cle: string): number {
  * les effets standards) — la même règle que le cœur, qui refuse alors son retrait. */
 export function outilsQuiExigent(poses: ModInstalle[], cle: string): number {
   return poses.filter((m) => m.outil && m.outil.cle !== cle && (m.outil.requiert ?? []).includes(cle)).length;
+}
+
+/** M3c : les noms (tels qu'on les dit) des autres outils posés qui requièrent l'outil `cle`, un par outil. */
+export function nomsDesRequerants(poses: ModInstalle[], cle: string): string[] {
+  return poses.filter((m) => m.outil && m.outil.cle !== cle && (m.outil.requiert ?? []).includes(cle)).map((m) => nomOutilAffiche(m.outil!.cle, m.mod_nom));
 }
 
 /** M3a : un outil posé que plus aucun mod n'exige (proposé au retrait après celui du dernier mod, jamais retiré seul).
@@ -106,10 +112,11 @@ export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vorte
         const c = cle(`ou-${empreinte(m.outil.cle)}`, `ou-${empreinte(`cle:${m.cle}`)}`);
         // M3b : un outil installé pour tout le PC (Fluffy) : les mods qui lui sont confiés dans TOUS les jeux (dit par le
         // cœur), pas seulement ceux de ce jeu.
-        // M3c : les outils posés qui le requièrent comptent aussi (son retrait est refusé tant qu'il y en a).
-        const parOutils = outilDuPc(m) ? 0 : outilsQuiExigent(poses, m.outil.cle);
-        const utilisePar = outilDuPc(m) ? (m.utilise_par_pc ?? 0) : modsQuiExigent(poses, m.outil.cle) + parOutils;
-        return c ? { cle: c, nom: m.mod_nom, description: '', sorte: 'outil' as const, pose: m, utilisePar, parOutils } : null;
+        // M3c : les outils posés qui le requièrent comptent aussi (son retrait est refusé tant qu'il y en a), nommés ; un
+        // paquet d'effets est dit en français.
+        const requisPar = outilDuPc(m) ? [] : nomsDesRequerants(poses, m.outil.cle);
+        const utilisePar = outilDuPc(m) ? (m.utilise_par_pc ?? 0) : modsQuiExigent(poses, m.outil.cle) + requisPar.length;
+        return c ? { cle: c, nom: nomOutilAffiche(m.outil.cle, m.mod_nom), description: '', sorte: 'outil' as const, pose: m, utilisePar, requisPar } : null;
       }
       const c = cle(`fr-${empreinte(m.mod_nom)}`, `fr-${empreinte(`cle:${m.cle}`)}`);
       return c ? { cle: c, nom: m.mod_nom, description: decrits.get(m.mod_nom) ?? '', sorte: 'pose' as const, pose: m } : null;
@@ -228,11 +235,11 @@ export function detailPc(m: ModPcVu): string {
           ? `🧰 Outil pour tout le PC · ${n} mod${n > 1 ? 's lui sont confiés' : ' lui est confié'} (tous jeux) : il ne se retire qu’après ${n > 1 ? 'eux' : 'lui'}.`
           : '🧰 Outil pour tout le PC · plus aucun mod ne lui est confié';
       }
-      // M3c : les mods d'un côté, les outils qui le requièrent de l'autre.
-      const parOutils = m.parOutils ?? 0;
-      const mods = n - parOutils;
-      if (mods <= 0 && parOutils > 0) return `🧰 Outil · ${motifOutilUtilise(0, parOutils)}`;
-      return mods > 0 ? `${detailOutil(mods)} — ${motifOutilUtilise(mods)}` : detailOutil(mods);
+      // M3c : les mods d'un côté, les outils qui le requièrent (nommés) de l'autre.
+      const outils = m.requisPar ?? [];
+      const mods = n - outils.length;
+      if (mods <= 0 && outils.length) return `🧰 Outil · ${motifOutilUtilise(0, outils)}`;
+      return mods > 0 ? `${detailOutil(mods)} — ${motifOutilUtilise(mods, outils)}` : detailOutil(mods);
     }
     // M3b : un mod confié à Fluffy (son archive déposée chez lui) : à activer dans Fluffy.
     if (m.pose.archive_deposee) {
