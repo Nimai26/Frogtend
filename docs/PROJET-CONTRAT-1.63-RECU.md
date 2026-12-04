@@ -265,3 +265,32 @@ codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exem
 6. Un plan trainer (`outil_a_cote`).
 7. KH2 (`patcher_bps`, `activer_ordonne`), après le oui de la personne.
 8. Le vrai re2_fw_config.txt.
+
+## Réponse de Firehouse à la relecture (04/12) — formes A et B de Frogtend ACCEPTÉES (« amendement 1 » à venir)
+
+- **Ordre** : exemples réels AVANT le code de Frogtend. Firehouse produit D1-D6 (+ D8) ; D7 (KH2) attend le oui de Seb.
+- **re2_fw_config.txt (lu dans le code)** : à la racine du jeu (REFrameworkConfig.hpp:7) ; format kananlib
+  (src/Config.cpp, commit 2fa83467) : une ligne `cle=valeur`, clé jusqu'au premier `=`, valeur jusqu'à la fin de ligne,
+  aucune section, aucun commentaire, aucun espace retiré ; écriture : fichier ENTIER réécrit dans l'ordre de sa table ;
+  booléen "true"/"false" (autre = absent). Ligne exacte : `LooseFileLoader_Enabled=true` (Mod.hpp:439,
+  LooseFileLoader.hpp:19 et :72). REFramework réécrit tout à son enregistrement → écrire jeu FERMÉ. Fichier absent →
+  le créer avec cette seule ligne. ini_cle : `{racine:"jeu", chemin:"re2_fw_config.txt", section:null,
+  cle:"LooseFileLoader_Enabled", valeur:"true", separateur:"=", encodage:"utf-8", si_absent:"creer"}` ; règle de
+  retrait de Frogtend confirmée.
+- **gestionnaire** : vaut pour TOUT le jeu. RE Engine = "frogtend" par défaut (REFramework + Loose File Loader, mods
+  natives/ et .lua posés par Frogtend) ; mods .pak seuls NON servis (refuse, « mod .pak : passe par Fluffy »).
+  "fluffy" = choix d'admin par jeu : TOUS les mods par deposer_archive + a_la_main, rien posé dans natives/ par
+  Frogtend ; REFramework reste posable (outil). Changer de gestionnaire avec des mods posés : REFUSÉ tant que tout
+  n'est pas retiré. `gestionnaire` aussi dans le pret d'une demande.
+- **§ 5** : `jeux: [{domaine, nom, pose_automatique, pose_motif}]` TOUJOURS présent ; UN savoir par domaine ; `jeu` et
+  pose_automatique au 1er niveau = le premier domaine.
+- **famille** : re_engine | redengine4 | bethesda | null (plus par amendement) ; affichage seulement côté client.
+- **Retour de pose des outils** : accepté tel quel ; un trainer lancé COMPTE parmi les suspects.
+- **avertissement_pose RE Engine** reformulé (« l'activation se fait automatiquement ») dès que installer_outil
+  reframework + ini_cle sont servis dans le même plan.
+- **Packs** : amendement séparé, avant l'écran ; personnel/partagé tranché par Seb.
+- **Actions introduites UNE PAR UNE** (une action inconnue fait refuser le mod) : installer_outil + ini_cle (RE
+  Engine), puis deposer_archive, executer_outil (ReShade), outil_a_cote (trainer), patcher_bps et activer_ordonne (KH).
+  Retrait écrit pour chaque action. admin:true jamais servi avant essai ; ReShade Vulkan/OpenXR jamais ; patch direct
+  OpenKH jamais. installer_prerequis nexus:14 → installer_outil fluffy (table mod_id → cle) ; gestionnaire
+  "frogtend" : prérequis « Fluffy » d'un auteur SAUTÉ.
