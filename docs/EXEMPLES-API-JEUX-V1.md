@@ -1849,3 +1849,57 @@ Mod Manager : à installer à la main », rien n'est posé).
 ```json
 {"ok":true,"jeu":"residentevil42023","mod_id":14,"file_id":6737,"etat":"a_obtenir","apercu":{"file_id":6737,"motifs":["Data/*.pkg (3)","*.dll (2)","*.exe (2)","*.txt (2)","Data/*.cfg (1)","Data/Version/*.txt (1)","Legalese/*.txt (1)","Legalese/Curl/*.txt (1)","Legalese/OpenSans/*.txt (1)","Legalese/miniz/LICENSE (1)"],"source":"nexus"}}
 ```
+
+## 🧰 1.63 lot 1 — exemples RÉELS (04/12/2026, Firehouse 4.44.0, `X-Api-Jeux-Version: 1.63`)
+
+> Reçus par message de Firehouse : relevés par le réseau sur Shyrka avec un jeton jeux temporaire révoqué ensuite.
+> JSON tels quels. 202 `en_cours` et 409 `archive_changee` sur le fichier d'un outil : formes du code, PAS relevées.
+
+### D1 — `GET /api/jeux/v1/nexus/outils`
+200 ; `Content-Type: application/json` ; `ETag: "8f528f2e01b5dced6fac1682c4135fa3b4f83525ef220e13ecfce44909945014"` ;
+`Cache-Control: private, no-cache` ; `X-Api-Jeux-Version: 1.63`. Même GET avec ce `If-None-Match` → 304, même ETag,
+`X-Api-Jeux-Version: 1.63`, sans corps. (fluffy : `place_disque_octets` 0 et `installation` [] jusqu'au lot 2.)
+```json
+{"ok":true,"outils":[{"cle":"reframework","nom":"REFramework","role":"Le chargeur des jeux Capcom (RE Engine) : il lit les scripts et les fichiers posés à côté du jeu.","portee":"jeu","version":"nightly-01466 (03/12/2026)","revision":"5c8f3cc7a805","fichier":{"nom_d_origine":"REFramework.zip","taille_octets":13159999,"sha256":"5c8f3cc7a8057f52a4b5501dd464d1fef3a7a47c5abfee9e59b178f3bfa0b641"},"source":{"sorte":"officiel","url_affichee":"https://github.com/praydog/REFramework-nightly/releases"},"mods_nexus":[{"jeu":"residentevil42023","mod_id":12},{"jeu":"residentevil22019","mod_id":1097}],"place_disque_octets":22421504,"duree_estimee_min":{"max":2,"min":1},"dll_proxy":["dinput8.dll"],"avertissements":[{"quand":"installation","sorte":"antivirus","texte":"REFramework pose une DLL (dinput8.dll) dans le dossier du jeu : un antivirus peut la signaler à tort."}],"installation":[{"action":"poser_mod","regles":[{"depuis":"dinput8.dll","vers_racine":"jeu","vers":"dinput8.dll"}],"ignorer":["reframework_revision.txt"]}],"commandes":[]},{"cle":"fluffy","nom":"Fluffy Mod Manager","role":"Le gestionnaire de mods des jeux Capcom pour les mods en archives .pak.","portee":"pc","version":"3.020","revision":"216c0d7b4356","fichier":{"nom_d_origine":"Fluffy Mod Manager-14-3-020-1698963636.zip","taille_octets":22178964,"sha256":"216c0d7b43569de82e3517c3f6e1a447dde7a1724427c960418293490253f43d"},"source":{"sorte":"nexus","jeu":"residentevil42023","mod_id":14,"file_id":6737},"mods_nexus":[{"jeu":"residentevil42023","mod_id":14},{"jeu":"residentevil22019","mod_id":119},{"jeu":"site","mod_id":818}],"place_disque_octets":0,"duree_estimee_min":{"max":2,"min":1},"dll_proxy":[],"avertissements":[],"installation":[],"commandes":[]}]}
+```
+
+### D2 — le fichier d'un outil
+- `HEAD /api/jeux/v1/nexus/outils/reframework/fichier` → 200 ; `Content-Type: application/octet-stream` ;
+  `Content-Length: 13159999` ; `Accept-Ranges: bytes` ;
+  `ETag: "5c8f3cc7a8057f52a4b5501dd464d1fef3a7a47c5abfee9e59b178f3bfa0b641"` ;
+  `X-Sha256: 5c8f3cc7a8057f52a4b5501dd464d1fef3a7a47c5abfee9e59b178f3bfa0b641` ; `X-Complet: 1` ;
+  `Content-Disposition: attachment; filename*=UTF-8''REFramework.zip` ; `Cache-Control: private, no-cache`.
+- GET, `Range: bytes=0-99` + `If-Range: "5c8f…b641"` → 206 ; `Content-Range: bytes 0-99/13159999` ;
+  `Content-Length: 100` ; même ETag ; corps de 100 octets.
+- HEAD ou GET `/api/jeux/v1/nexus/outils/inconnu/fichier` → 404 ; `Content-Type: application/json` ;
+  `X-Api-Jeux-Version: 1.63` ; corps du GET :
+```json
+{"ok":false,"code":"introuvable","detail":"introuvable"}
+```
+
+### D3 — `GET /api/jeux/v1/nexus/residentevil42023/mod/3169/fichier/17791/plan` → 200
+```json
+{"ok":true,"jeu":"residentevil42023","mod_id":3169,"file_id":17791,"etat":"pret","etat_savoir":"verifie","revision_savoir":"2026-12-04.10","revision_plan":"9a5c84bd","archive_sha256":"27bab942507e2e0c799a023929496d810ce228099b5072661d6e4c206a219ae5","taille_decompressee":692155,"actions":[{"action":"installer_outil","cle":"reframework"},{"action":"ini_cle","racine":"jeu","chemin":"re2_fw_config.txt","section":null,"cle":"LooseFileLoader_Enabled","valeur":"true","separateur":"=","encodage":"utf-8","si_absent":"creer"},{"action":"poser_mod","regles":[{"depuis":"Skip Intro Movies for RE4R/natives/","vers_racine":"jeu","vers":"natives/"}],"ignorer":["Skip Intro Movies for RE4R/modinfo.ini","Skip Intro Movies for RE4R/screenshot.jpg"]}],"fomod":null,"fichiers":5,"fichiers_couverts":5,"avertissements":[{"sorte":"dll_deposee","quand":"installation","texte":"Frogtend dépose dinput8.dll (REFramework) dans le dossier du jeu : un antivirus peut la signaler à tort. Elle est retirée avec l'outil."}],"a_la_main":[]}
+```
+
+### Savoir RE4 2023 complet (révision 2026-12-04.10, réécrite pour porter `gestionnaire`) — `GET …/residentevil42023/savoir` → 200
+```json
+{"ok":true,"jeu":"residentevil42023","etat":"verifie","revision":"2026-12-04.10","version_jeu_visee":null,"exe":{"racine":"jeu","chemin":"re4.exe"},"avertissement_pose":"L'activation se fait automatiquement : REFramework est installé et son Loose File Loader activé par Frogtend.","famille":"re_engine","gestionnaire":"frogtend","api_graphique":null,"racines":[{"nom":"reframework_autorun","base":"jeu","chemin":"reframework/autorun"},{"nom":"reframework_plugins","base":"jeu","chemin":"reframework/plugins"}],"bases_connues":["jeu","documents_my_games","appdata_local"],"reconnaissance":[{"si":{"dossier":"natives"},"alors":{"racine":"jeu","niveau":"dossier_parent"}},{"si":{"dossier":"reframework"},"alors":{"racine":"jeu","niveau":"dossier_parent"}},{"si":{"extension":".lua"},"alors":{"racine":"reframework_autorun","niveau":"fichier"}}],"chargeurs":[{"nom":"REFramework","mod_id":12,"note":"scripts .lua dans reframework/autorun"},{"nom":"Fluffy Mod Manager","mod_id":14,"note":"gestionnaire de mods par archives PAK (contrat 1.63)"}],"activation":{"format":"aucun"},"arguments_lancement":[],"ne_jamais_ecraser":[{"racine":"jeu","chemin":"re4.exe"}],"sauvegardes":"","a_confirmer":"Les mods en .pak de patch passent par Fluffy Mod Manager : ils attendent l'action deposer_archive du contrat 1.63 (gestionnaire « fluffy »)."}
+```
+
+### D8 — re2_fw_config.txt (syntaxe réelle, lue dans le code)
+Une ligne par réglage `cle=valeur` ; pas de section, pas de commentaire, aucun espace retiré ; booléens `true` /
+`false` ; REFramework réécrit le fichier ENTIER quand il enregistre ; ligne posée `LooseFileLoader_Enabled=true`.
+Sources : kananlib src/Config.cpp et include/utility/Config.hpp (commit 2fa83467) ; REFramework
+src/mods/REFrameworkConfig.hpp:7, src/Mod.hpp:439, src/mods/LooseFileLoader.hpp:19,72.
+
+### Retour de pose — `POST /api/jeux/v1/nexus/retours` (réel ; événement volontairement hors liste)
+Corps :
+```json
+{"retours":[{"jeu":"residentevil42023","mod_id":3169,"file_id":17791,"revision_plan":"9a5c84bd","revision_savoir":"2026-12-04.10","version_exe":null,"evenement":"essai_de_forme","code":null,"le":"2026-12-04T07:00:00+01:00"}]}
+```
+→ 200 (un retour invalide est ignoré et compté ; le lot passe ; un retour valide donnerait `recus: 1`) :
+```json
+{"ok":true,"recus":0,"ignores":1}
+```
+Lot > 50 → 400 `corps_invalide` ; 429 `trop_de_retours` au-delà de 30 lots par minute et par compte.

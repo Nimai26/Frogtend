@@ -905,7 +905,19 @@ If-None-Match. JETON ADMIN seulement (sinon 404 neutre), lecture seule. Selon Fi
 plus à jour que ses messages. Côté Frogtend (agent) : pas encore lu, car il faut un jeton admin ; la façon de
 l'utiliser sans l'afficher ni l'écrire est à convenir avec Seb.
 
-### 1.63 (PROJET, pas encore reçu) — outils de mods, retour de pose, packs
+### 1.63 (LOT 1 SERVI en Firehouse 4.44.0, 04/12 06:46) — outils de mods, retour de pose, packs
+- **Texte** : docs/PROJET-CONTRAT-1.63-RECU.md (projet reçu, réponse de Frogtend, amendement 1 accepté) ; exemples
+  réels du lot 1 dans EXEMPLES « 🧰 1.63 lot 1 ». Lot 1 = registre `GET /nexus/outils` (ETag + 304),
+  `/nexus/outils/{cle}/fichier` (HEAD, 206, 404 `introuvable` ; 202 `en_cours` pendant la préparation — jamais un 200
+  JSON —, 409 `archive_changee` : formes non relevées), actions `installer_outil {cle}` et `ini_cle`, `plan.avertissements`
+  et `plan.a_la_main`, savoir `gestionnaire`/`api_graphique`, `POST /nexus/retours` → `{ok, recus, ignores}` (lot > 50
+  → 400 `corps_invalide` ; 429 `trop_de_retours` > 30 lots/min/compte ; retour invalide ignoré et compté).
+- **Choix validés par Frogtend (04/12)** : (1) fichier d'outil en préparation = 202 (Frogtend n'accepte comme fichier
+  qu'un 200/206 avec `X-Complet: 1` et un ETag) ; (2) sortes d'avertissement, liste fermée commune : antivirus |
+  administrateur | verification_steam | place | registre | dll_deposee | exe_patche (sorte inconnue = phrase neutre,
+  jamais un refus) ; (3) `ini_cle` Loose File Loader servi seulement si le plan pose des natives/ ; installer_outil
+  reframework pour natives/, .lua ou reframework/. Code `ligne_disparue` ajouté aux codes du retour de pose.
+
 - **Retour de pose (G2, forme de Frogtend acceptée par Firehouse le 04/12, à inscrire au 1.63)** : `POST /nexus/retours`
   `{retours: [{jeu, mod_id, file_id, revision_plan, revision_savoir, version_exe | null, evenement, code | null, le,
   suspects?}]}`, lot ≤ 50, gardé et renvoyé si hors ligne, idempotent par (profil, jeu, mod_id, file_id, evenement, le),
