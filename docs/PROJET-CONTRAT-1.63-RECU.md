@@ -435,3 +435,69 @@ nulle part, ou si elle est déclarée par plusieurs effets posés (ReShade les a
   - `reshade_fx_reshadeshades` → `reshade_fx_immerse`.
   Un paquet choisi pour un preset amène ceux qu'il requiert. Si l'un d'eux n'est pas encore gardé, le plan est
   refusé avec le motif « pas encore disponible ».
+
+## § J du contrat de Firehouse — PROJET lot 4a TRAINERS (lu par /docs le 04/12, tel quel)
+
+### J. PROJET lot 4a (04/12/2026) : les TRAINERS (décisions de Seb, étude docs/jeux/ETUDE-TRAINERS-CHEATENGINE-04-12.md § 8)
+
+**Décisions de Seb :**
+- **Source** : Firehouse dresse la liste des trainers FLiNG à récupérer (jeux possédés, versions, flux RSS de FLiNG).
+  Seb les télécharge lui-même et les dépose dans un écran de Firehouse. Jamais de moisson automatique.
+- **Droits administrateur** : un trainer qui les exige est servi (`admin: true`), et Frogtend **demande** avant de le
+  lancer.
+- **Anti-triche** : un jeu jouable hors ligne peut recevoir une **exception** posée par un admin, avec l'avertissement
+  « hors ligne seulement ». Sans exception, un trainer est refusé sur un jeu dont l'anti-triche est connu.
+- **Tables Cheat Engine** (lot 4c) : avec la fenêtre de Cheat Engine visible.
+
+**Clés** : `trainer_<n>` (motif `^trainer_[0-9]+$`, `n` = numéro Firehouse). Elles remplacent `trainer:<id>`, jamais
+servi. **Un fichier = une clé.**
+
+**Au registre `GET /nexus/outils`**, chaque trainer gardé est un outil de la forme A habituelle :
+- `portee: "pc"`, `version` (lue dans le nom du fichier) ;
+- `source: {sorte: "depot", url_affichee}` : nouvelle sorte, « déposé par un admin », avec la page FLiNG en
+  `url_affichee` ;
+- `installation` : un `poser_mod` de l'archive dans le dossier de l'outil ;
+- `avertissements` : `antivirus` à l'installation, et `administrateur` au lancement si le trainer l'exige ;
+- un objet de plus, **`trainer`** :
+```
+trainer: {jeu: "<domaine Nexus>", exe: "<chemin de l'exe dans l'archive>", admin: bool (LU dans le manifeste),
+          dotnet: bool (LU), bits: 32|64 (LU), signe: bool,
+          plage: {texte: "v1.02-v1.16.1+", min: "1.02"|null, max: "1.16.1"|null, ouverte: bool},
+          touches: [{touche: "F1", effet_fr: "Santé infinie"}]}
+```
+
+**`GET /nexus/{jeu}/trainers?version_affichee=&version_exe=`** →
+`{ok, jeu, version_jeu_reconnue, choix: "<cle>"|null, trainers: [{cle, nom, version, verdict, admin}]}`.
+`verdict` vaut `confirme`, `plage_couvre`, `non_confirme` ou `trop_ancien`. `choix` est le trainer retenu par la règle
+de Seb, dans cet ordre :
+1. un trainer confirmé chez nous pour cette version exacte (`lancement_ok` dans les retours) ;
+2. sinon, celui dont la plage couvre la version ;
+3. sinon, le plus récent, avec l'avertissement « pas encore essayé avec ta version ».
+
+**`GET /nexus/{jeu}/trainer/{cle}/plan?version_affichee=&version_exe=`** → la forme des plans 1.62/1.63, avec ces
+actions :
+```
+[{action: "installer_outil", cle},
+ {action: "outil_a_cote", cle, programme: {base: "outil", outil: cle, chemin: exe}, arguments: [],
+  dossier_travail: "outil", quand: "apres_jeu", delai_s: 20, fermer_avec_le_jeu: true, admin,
+  version_exe: [versions confirmées ou couvertes], touches}]
+```
+- `avertissements` : antivirus, anti-triche (« hors ligne seulement » sous exception), administrateur, et « pas encore
+  essayé avec ta version » si `non_confirme`.
+- `a_la_main` : « Après le lancement, active les options avec les touches (F1…) ».
+- `refuse` (avec motif) : anti-triche sans exception, ou trainer d'un autre jeu.
+
+**Retour de pose** : de nouveaux événements, `lancement_ok` et `lancement_plante`, avec `outil` égal à la clé du trainer
+et `version_exe`. C'est ce qui rend un trainer « confirmé ».
+
+**Packs** : un élément `{sorte: "outil", cle: "trainer_<n>"}`. Le plan du pack porte alors le plan du trainer.
+
+**Questions à Frogtend :**
+1. **`admin: true`** : ta question avant le lancement, puis l'UAC de Windows. Le Job Object peut-il encore fermer un
+   programme élevé lancé par un Frogtend non élevé ? Sinon, quelle solution ?
+2. **`delai_s`** : 20 secondes après le lancement du jeu (FLiNG demande que le jeu tourne), ou plutôt « quand la
+   fenêtre du jeu est visible » ?
+3. **`touches`** : tu les affiches comme un pense-bête pendant la partie (superposition), ou seulement avant ?
+
+**Décisions (1) trainer administrateur demandé avant chaque lancement et (2) exception anti-triche « hors ligne
+seulement » posée par un admin : CONFIRMÉES par Seb à Frogtend le 04/12.**
