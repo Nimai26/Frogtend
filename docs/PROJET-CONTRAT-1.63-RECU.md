@@ -313,3 +313,16 @@ codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exem
 4. Textes servis sans nom technique en clair (au besoin entre parenthèses) ; reprises telles quelles : « REFramework
    ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil. » et « Frogtend installe
    et règle lui-même l'outil dont ces mods ont besoin. »
+
+## Lot 3 (ReShade) — proposé par Firehouse le 04/12 (livraison 4.46.0), réponse de Frogtend
+- Accepté : verification `{fichier: {a_cote_de: "exe_du_jeu", nom_selon: {parametre: "api", noms: {…}}}, product_name:
+  "ReShade"}` (nom pris SEULEMENT dans `noms`) ; outil `reshade_shaders` (servi par Firehouse, jamais GitHub depuis le
+  PC) ; sorte `anti_triche` (liste commune : antivirus | administrateur | verification_steam | place | registre |
+  dll_deposee | exe_patche | anti_triche) ; retrait = `supprimer_poses` (fichiers NOUVEAUX notés avant/après, retirés
+  s'ils sont inchangés ; fichier existant modifié = défait et refusé) ; executer_outil idempotent (ReShade d'un autre =
+  refus) ; api_graphique "dxgi" pour D3D10/11/12 ; plusieurs presets = geste à la main ; base `exe` et paquets
+  d'effets : plus tard par amendement. VERSION_CALCUL = 4.
+- Réserves de Frogtend : (a) l'installateur lit Compatibility.ini sur raw.githubusercontent.com à chaque lancement →
+  contraire à la règle (a) de Seb (seul OpenKH toléré) → DÉCISION DE SEB demandée, installateur NON lancé en attendant ;
+  (b) signature : WinVerifyTrust + `editeur_attendu` servi dans le registre ; (c) dossier courant vide, Job Object,
+  `delai_max_s`, jamais administrateur ; (d) ini_cle avec section : ReShade.ini RÉEL demandé avant de coder la section.
