@@ -1156,8 +1156,8 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   ça coûte (place, téléchargement, argent). Sécurité des outils (1.63) : (a) mods toujours par Firehouse, jamais le
   téléchargeur de Fluffy, lectures GitHub d'OpenKH tolérées ; (b) DLL injectées et fichiers du jeu modifiés AUTORISÉS
   avec original sauvegardé/restaurable, empreinte contrôlée, personne prévenue ; (c) TRAINERS ouverts à TOUS les
-  profils ; (d) OpenKH/KH : ~43 Go et durée annoncés, seulement sur le oui de la personne. ⚠ (b) et (c) À CONFIRMER
-  PAR SEB À FROGTEND avant tout code qui les exécute. Partage accepté : Firehouse F1 familles de moteurs +
+  profils ; (d) OpenKH/KH : ~43 Go et durée annoncés, seulement sur le oui de la personne. ✅ (b) et (c) CONFIRMÉS par Seb
+  à Frogtend le 04/12 (« Je confirme ce que t'as transmis firehouse »). Partage accepté : Firehouse F1 familles de moteurs +
   auto-vérification, F2 contrat 1.63 outils, F3 packs côté serveur, F4 étude « Cheat Engine piloté par IA » ;
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
