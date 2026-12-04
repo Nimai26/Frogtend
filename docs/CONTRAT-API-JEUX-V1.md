@@ -1017,6 +1017,10 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   entre guillemets, comparé à la lettre (`W/` accepté dans If-None-Match) : jaquettes/médias `"<sha256>-<étiquette>"`,
   serveurs `"<empreinte 24 hexa>-hd"` (original) ou `"<empreinte>-<largeur>"`, vignette PC même forme. Mods Switch :
   aucune image servie.
+- **Comptage (Firehouse, 04/12)** : `fichiers` = entrées FICHIERS de l'archive seulement ; les entrées de dossier
+  (vides ou non) ne comptent jamais et ne sont jamais posées ; en pret, `fichiers_couverts` = `fichiers`. Relevé réel :
+  XCOM 2 78/2256 .7z 16 entrées = 10 fichiers + 6 dossiers ; Immersive Citizens .7z 20 = 10 + 10 dossiers dont 1 VIDE
+  (`…/Fomod/Images/02_Patches`) ; CET .zip 19 = 19 + 0 ; ArchiveXL .zip 31 = 29 + 2.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
