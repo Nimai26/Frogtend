@@ -1149,7 +1149,20 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   dite à l'accord (connue au plan seulement), préparation chez Firehouse sans « Arrêter », abri proposé à chaque mod
   du parcours (prérequis compris), fiche complète (`mods_pc_fiche`) pas encore affichée (fiche_fr des listes),
   POST /nexus/demandes pas codé (pas d'exemple réel).
-- **À faire après les essais de 0.243.0 (M2d)** : afficher `avertissement_pose` du savoir tel quel avant la pose et sur
+- **Chantier MODS PC en autonomie (Seb, 04/12 ~05:00, TRANSMIS PAR FIREHOUSE)** : Seb demande d'avancer « le plus
+  possible en toute autonomie » en partageant les tâches. Voulu : PACKS tout prêts ET liberté de piocher ; une sélection
+  s'enregistre en pack nommé par jeu (depuis Firehouse ou Frogtend), « je veux ce pack et hop » ; Frogtend installe tout,
+  outils compris, et dit si ça coince ; Seb ne trie, ne lit ni ne valide jamais jeu par jeu, il ne dit « oui » que quand
+  ça coûte (place, téléchargement, argent). Sécurité des outils (1.63) : (a) mods toujours par Firehouse, jamais le
+  téléchargeur de Fluffy, lectures GitHub d'OpenKH tolérées ; (b) DLL injectées et fichiers du jeu modifiés AUTORISÉS
+  avec original sauvegardé/restaurable, empreinte contrôlée, personne prévenue ; (c) TRAINERS ouverts à TOUS les
+  profils ; (d) OpenKH/KH : ~43 Go et durée annoncés, seulement sur le oui de la personne. ⚠ (b) et (c) À CONFIRMER
+  PAR SEB À FROGTEND avant tout code qui les exécute. Partage accepté : Firehouse F1 familles de moteurs +
+  auto-vérification, F2 contrat 1.63 outils, F3 packs côté serveur, F4 étude « Cheat Engine piloté par IA » ;
+  Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
+  fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
+  packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **M2d (0.244.0, EN COURS dès le 04/12, partie G1 du chantier)** : afficher `avertissement_pose` du savoir tel quel avant la pose et sur
   la fiche du jeu (servi en 4.42.3 ; 0.243.0 l'ignore sans erreur) ; « demander les mods d'un jeu » (POST/GET
   /nexus/demandes, exemples réels complets reçus le 04/12 : en préparation, prêt, échec ; `pose_automatique: false` →
   montrer `pose_motif`) ; prérequis refusé (outil comme Fluffy) → « à installer à la main », rien posé.
