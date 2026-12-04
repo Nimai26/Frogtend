@@ -1162,6 +1162,7 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Décision de Seb (04/12)** : la lecture de Compatibility.ini sur GitHub par l'installateur de ReShade est TOLÉRÉE (comme OpenKH) ; sans objet tant que ReShade est servi « sans exécution » (version retenue avec Firehouse).
 - **M3a LIVRÉ en 0.245.0 (04/12) — lot 1 du 1.63** : registre des outils (ETag/304, par profil), fichier d'outil (202,
   206 + X-Complet, 404, 409), installer_outil portée « jeu » (REFramework), ini_cle (Loose File Loader : valeur
   d'avant, retrait seulement si inchangée, jamais le fichier entier), DLL proxy jamais écrasée, outil = fichiers

@@ -326,3 +326,10 @@ codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exem
   contraire à la règle (a) de Seb (seul OpenKH toléré) → DÉCISION DE SEB demandée, installateur NON lancé en attendant ;
   (b) signature : WinVerifyTrust + `editeur_attendu` servi dans le registre ; (c) dossier courant vide, Job Object,
   `delai_max_s`, jamais administrateur ; (d) ini_cle avec section : ReShade.ini RÉEL demandé avant de coder la section.
+- **Décision de Seb (04/12, à Frogtend)** : la lecture de Compatibility.ini sur GitHub par l'installateur de ReShade est
+  TOLÉRÉE (comme OpenKH). Firehouse propose mieux, accepté par Frogtend : ReShade « SANS EXÉCUTION » — Firehouse extrait
+  le ZIP embarqué de l'installateur officiel et le sert comme archive de l'outil ; `installation_selon {parametre:"api",
+  installations:{dxgi:[poser_mod ReShade64.dll → dxgi.dll ; ini_cle EffectSearchPaths ; ini_cle TextureSearchPaths]}}` ;
+  ReShade.ini réel (setup/Utilities/IniFile.cs:80-102) : « [GENERAL] », lignes Cle=Valeur sans espace, ligne vide après
+  la section et en fin, CRLF, UTF-8 AVEC BOM → ini_cle `encodage "utf-8-bom"`, `section "GENERAL"`. executer_outil
+  retiré de la 4.46.0. Exe 64 bits seulement (forme de l'indication demandée). D5 réel attendu.
