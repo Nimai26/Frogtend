@@ -1134,6 +1134,20 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   `mods_activation.rs` (ini_liste, liste_texte, aucun ; octets conservés, copie avant, relu avant d'écrire, seule la
   ligne de Frogtend retirée). Retrait tout ou rien, OneDrive jamais lu. Revues lancement + contrat : 0 bloquant,
   importants corrigés. Formes 1.62 SUPPOSÉES (activation.format, ignorer, depuis "") à revoir sur les exemples réels.
+- **M2c (04/12, EN COURS) — consommer 1.62 sur ses exemples réels** (Firehouse 4.41.3 ; Seb a confirmé la base
+  `appdata_local`, SEULEMENT pour le fichier d'activation). Experts consultés (contrat, lancement, interface).
+  Partie CŒUR confiée à un agent : types serde sur les 11 exemples, routes savoir / mods?liste=tous / fiche / plan
+  (400 choix_invalide et 409 plan_change lus), base appdata_local (jamais destination), plusieurs activations, racine =
+  racine du savoir OU base, `ne_jamais_ecraser`, `activation.extensions` + valeur liée à un fichier posé, plugins.txt
+  (ligne désactivée par la personne jamais réécrite), ids Nexus et `sauvegardes` au manifeste, retrait tout ou rien
+  (lecture seule vérifiée avant), `occuper_si_libre` atomique (jeu ↔ mod). Refus prudent « pas encore géré » :
+  `installer_prerequis`, `argument_lancement`, états de plan sans exemple. Questions envoyées à Firehouse (04/12) :
+  version du jeu PC à envoyer (Frogtend n'en lit AUCUNE aujourd'hui ; liste=tous en exige une), vignettes (image
+  Nexus en direct = hors contrat), corps du 409, exemple d'installer_prerequis, règle extensions/valeur, quota.
+  Ensuite : interface (sélecteur « Mes mods | Tous les mods », ListeMods paginée par le serveur, fiche FR, fenêtre
+  maison de choix d'options pour les installeurs, même chose au canapé), abri des parties avant pose ET retrait
+  (`abriter_tout_avant_mod`), texte `sauvegardes` montré à l'accord. La demande (POST /nexus/demandes) attend son
+  exemple réel.
 - **M3 (savoir de Firehouse, besoin 61 B)** : compatibilité par version du jeu affichée (« compatibilité inconnue » jamais « compatible »).
 
 
