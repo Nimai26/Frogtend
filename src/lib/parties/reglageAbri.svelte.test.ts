@@ -20,7 +20,7 @@ vi.mock('$lib/etat.svelte', () => ({
   reglerProfil: (c: string, v: unknown) => reglerProfil(c, v),
   reglerPc: vi.fn(),
 }));
-vi.mock('$lib/api', () => ({ api: { restaurationConflits: async () => [] }, taille: (o: number) => `${o} o` }));
+vi.mock('$lib/api', () => ({ api: { restaurationConflits: async () => [], modsOutilsPc: async () => null }, taille: (o: number) => `${o} o` }));
 vi.mock('$lib/ludotheque/ludotheque.svelte', () => ({ depuis: () => 'hier' }));
 vi.mock('$lib/sauvegarde.svelte', () => ({
   sauvegarde: { derniere: null, enCours: false, restauration: null },

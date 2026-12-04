@@ -16,6 +16,9 @@
 // avertissements, des gestes à la main) le dit AVANT tout téléchargement sur le PC ; une mise à jour d'outil est
 // proposée, jamais imposée. Ce qui est accepté (`cle@revision`) est revérifié par le cœur, qui pose outils puis mod en
 // UNE occupation du jeu et UN abri des parties.
+// M3b (contrat 1.63, lot 2) : un jeu confié à Fluffy Mod Manager — Fluffy (installé pour tout le PC) et le DÉPÔT de
+// l'archive intacte ; les gestes à la main (lus dès le plan « a_obtenir ») sont dits dans l'accord unique, et le mod est
+// « ✋ posé, à activer » après la pose. Un installateur à options sous Fluffy est refusé (avant tout téléchargement).
 import { api, taille, type CompatibiliteModPc, type FichierModPc, type PlanModPc, type PlanPretModPc } from '$lib/api';
 import { choisir, choisirFomod, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
 import { auCanape } from '$lib/taodbox/canape';
@@ -65,6 +68,10 @@ interface Parcours {
   majDecidees: Map<string, boolean>;
   /** M3a : les IDÉES d'avertissement déjà dites (jamais deux fois la même). */
   ideesDites: Set<string>;
+  /** M3b : les gestes à la main déjà dits (accord du mod) : jamais redemandés. */
+  gestesDits: Set<string>;
+  /** M3b : `frogtend` ou `fluffy` (le savoir du jeu). */
+  gestionnaire: string;
 }
 
 /** M3a : les outils acceptés pour un plan (`cle@revision`) et les mises à jour acceptées (clés), passés au cœur. */
@@ -99,11 +106,12 @@ interface APoser {
  * AVANT tout téléchargement sur le PC ; une mise à jour d'outil est proposée (jamais imposée : « Garder » laisse celui
  * déjà posé). `null` : la personne a refusé — rien n'est téléchargé. */
 async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Promise<OutilsAcceptes | null> {
-  const texte = texteAccordOutils(nom, plan, p.outilsAnnonces, auCanape(), p.ideesDites);
+  const texte = texteAccordOutils(nom, plan, p.outilsAnnonces, auCanape(), p.ideesDites, p.gestesDits);
   if (texte && !(await confirmer(`🧰 Avant d’installer « ${nom} »`, { message: texte, libelleValider: '⬇ Continuer' }))) return null;
   const outils = plan.outils ?? [];
   for (const o of outils) p.outilsAnnonces.add(o.cle);
   if (texte) for (const i of ideesDites(outils, plan.avertissements ?? [])) p.ideesDites.add(i);
+  if (texte) for (const g of plan.a_la_main ?? []) p.gestesDits.add(g);
   const maj: string[] = [];
   for (const o of outils.filter((x) => x.etat === 'mise_a_jour')) {
     let oui = p.majDecidees.get(o.cle);
@@ -128,6 +136,9 @@ async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Pr
 
 const ids = (etapes: { choix: { id: string }[] }[]) => etapes.flatMap((e) => e.choix.map((c) => c.id));
 
+/** M3b : un mod à options dans un jeu confié à Fluffy. */
+export const TEXTE_OPTIONS_FLUFFY = 'Ce mod propose des options d’installation : les mods de ce jeu passent par Fluffy Mod Manager, et Frogtend ne sait pas encore lui confier un mod à options. Rien n’est installé.';
+
 /** Un plan arrêté, dit à la personne. M2d : celui d'un PRÉREQUIS (`parent` : le mod qui le demande) qui ne se pose
  * pas seul (`a_obtenir`, `refuse`, `a_la_main`) est dit au nom du mod qui le demande — rien n'a été téléchargé sur le
  * PC ni posé (l'aperçu d'un `a_obtenir` n'est jamais lu). */
@@ -145,6 +156,12 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir, parent?: string): Pr
   if (premier.etat !== 'a_choisir') {
     if (premier.etat === 'arret') await direArret(m, premier.message, premier.cause, parent);
     else await informer(`🧩 ${m.nom}`, 'Firehouse a répondu d’une façon inattendue : rien n’est installé.');
+    return null;
+  }
+  // M3b : sous Fluffy, un installateur à options ne se choisit pas (Firehouse le refuse déjà : refus prudent ici aussi,
+  // avant tout téléchargement sur le PC).
+  if (p.gestionnaire === 'fluffy') {
+    await informer(`🧩 ${m.nom}`, TEXTE_OPTIONS_FLUFFY);
     return null;
   }
   let recus = ids(premier.fomod.etapes);
@@ -347,8 +364,9 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
       // M3a : un geste à la main restant : « posé, à activer », jamais « installé et actif » — dit dans une fenêtre
       // maison qui se ferme avec A à la manette (au canapé comme au bureau).
       const gestes = plan.a_la_main ?? [];
-      if (gestes.length) await informer(`✋ « ${m.nom} » posé, à activer`, bilanPose(m.nom, res.bilan, plan.compatibilite, gestes));
-      else toast(bilanPose(m.nom, res.bilan, plan.compatibilite));
+      const confie = p.gestionnaire === 'fluffy';
+      if (gestes.length) await informer(`✋ « ${m.nom} » posé, à activer`, bilanPose(m.nom, res.bilan, plan.compatibilite, gestes, auCanape(), confie));
+      else toast(bilanPose(m.nom, res.bilan, plan.compatibilite, [], false, confie));
       return true;
     }
     if (!(await changer(res.plan))) return false;
@@ -381,7 +399,7 @@ export async function installerModNexus(
     }
     const prep = await api.modsPcPreparer(id, domaine, mod.mod_id, null, profil);
     const douteux = mod.compatibilite && !mod.compatibilite.en_cours && mod.compatibilite.compatible === false ? `⚠ ${texteAvertissementCompat(mod.nom, mod.compatibilite)}` : '';
-    const message = [texteAccordNexus(mod.nom, prep, ligneGardeDeCote(boutique)), douteux].filter(Boolean).join('\n\n');
+    const message = [texteAccordNexus(mod.nom, prep, ligneGardeDeCote(boutique), auCanape()), douteux].filter(Boolean).join('\n\n');
     if (!(await confirmer(`🧩 Installer « ${mod.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) return false;
     if (!(await proposerCopieAvantMod(id))) return false;
     const installes = await api.modsInstalles(id).catch(() => []);
@@ -402,6 +420,9 @@ export async function installerModNexus(
       outilsAnnonces: new Set((prep.outils ?? []).filter((o) => o.etat !== 'mise_a_jour').map((o) => o.cle)),
       majDecidees: new Map(),
       ideesDites: new Set(ideesDites((prep.outils ?? []).filter((o) => o.etat === 'a_poser'), prep.avertissements ?? [])),
+      // M3b : les gestes dits dans l'accord du mod (lus dès le plan « a_obtenir »).
+      gestesDits: new Set(prep.a_la_main ?? []),
+      gestionnaire: prep.gestionnaire ?? 'frogtend',
     };
     // 1. Tout préparer (rien n'est téléchargé sur le PC avant que TOUT soit prêt) ; 2. tout poser, prérequis d'abord.
     const aPoser: APoser[] = [];

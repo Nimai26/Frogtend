@@ -11,6 +11,8 @@
   import { tele } from '$lib/ludotheque/telechargements.svelte';
   import { aDesEmplacements } from '$lib/parties/parties';
   import { fenetreOuverte, selectionner } from '$lib/taodbox/manette.svelte';
+  import { api, type OutilsPcEtat } from '$lib/api';
+  import { choisirDossierOutilsModsAuCanape } from '$lib/mods/outilsPc';
 
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
   const titre = $derived(page.url.searchParams.get('titre') ?? tele.jeux[jeu]?.titre ?? '');
@@ -24,6 +26,25 @@
   // Lot S7 (Seb 24/11) : rattraper à l'ouverture du profil les parties jouées hors de Frogtend (à part de l'abri après
   // une partie), réglable aussi au canapé.
   const rattrapage = $derived(etat.profil.parties?.rattrapage !== false);
+  // M3b : le dossier des outils de mods pour tout le PC (Fluffy), réglable aussi au canapé (règle « réglages au canapé »).
+  let outilsPc = $state<OutilsPcEtat | null>(null);
+  async function lireOutilsPc() {
+    outilsPc = await Promise.resolve()
+      .then(() => api.modsOutilsPc())
+      .catch(() => null);
+  }
+  $effect(() => {
+    if (jeuPc) void lireOutilsPc();
+  });
+  async function choisirOutilsPc() {
+    if (enregistrement) return;
+    enregistrement = true;
+    try {
+      if (await choisirDossierOutilsModsAuCanape(outilsPc)) await lireOutilsPc();
+    } finally {
+      enregistrement = false;
+    }
+  }
   let vide = $state(false);
   let enregistrement = $state(false);
   let page_ = $state<HTMLElement | null>(null);
@@ -129,6 +150,10 @@
           <span id="rattrapage-etat">{rattrapage ? '✅ Oui (conseillé)' : '⬜ Non'}</span>
         </button>
       </div>
+      <div class="auto">
+        <span id="outils-pc-libelle">🧰 Dossier des outils de mods (pour tout le PC) : <span class="chemin">{outilsPc?.dossier ?? '…'}</span></span>
+        <button class="btn" aria-labelledby="outils-pc-libelle" aria-disabled={enregistrement || !outilsPc} onclick={choisirOutilsPc}>📁 Changer</button>
+      </div>
     {/if}
     <BlocContenus id={jeu} {titre} {plateforme} deplie bind:vide />
     <!-- M2a : les mods d'un jeu PC — un résumé et « 🧩 Gérer les mods », qui ouvre leur page au canapé (à la manette :
@@ -171,6 +196,10 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: calc(10 * var(--u));
     align-items: center;
+  }
+  .chemin {
+    overflow-wrap: anywhere;
+    color: var(--dim);
   }
   .aide {
     color: var(--dim);

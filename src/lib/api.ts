@@ -278,11 +278,64 @@ export interface ModInstalle {
   /** M2c : ce que retirer un mod peut faire aux parties (noté à la pose : lisible hors ligne). */
   sauvegardes?: string | null;
   /** M3a (contrat 1.63) : ce manifeste est celui d'un OUTIL posé par Frogtend (REFramework…), pas d'un mod. */
-  outil?: { cle: string; nom: string; version: string; revision: string } | null;
+  outil?: { cle: string; nom: string; version: string; revision: string; portee?: string } | null;
   /** M3a : les outils (clés du registre) que ce mod exige. */
   outils_requis?: string[];
   /** M3a : les gestes à faire à la main (le mod est « posé, à activer »). */
   a_activer?: string[];
+  /** M3b : un mod CONFIÉ à un gestionnaire de mods (Fluffy) : son archive déposée intacte chez lui. */
+  archive_deposee?: ArchiveDeposee | null;
+  /** M3b : un outil installé pour tout le PC (Fluffy) : le nombre de mods encore confiés à lui, tous jeux confondus. */
+  utilise_par_pc?: number;
+  /** M3b : le nom de l'archive figure encore dans un fichier de Fluffy : un INDICE (« Fluffy semble encore l'avoir
+   * activé »), jamais une preuve. */
+  indice_actif?: boolean;
+}
+
+/** M3b (contrat 1.63 lot 2) : l'archive d'un mod déposée chez un outil (Fluffy). Jamais montrée telle quelle. */
+export interface ArchiveDeposee {
+  outil: string;
+  dossier_outil: string;
+  racine: string;
+  chemin: string;
+  nom: string;
+  sha256: string;
+}
+
+/** M3b : un outil installé pour tout le PC (Fluffy Mod Manager). */
+export interface OutilPcVu {
+  cle: string;
+  manifeste: string;
+  nom: string;
+  version: string;
+  pose_le: string;
+  /** Le nombre de mods encore confiés à cet outil (tous les jeux) : son retrait est refusé tant qu'il y en a. */
+  utilise_par: number;
+  /** Installé dans un autre dossier que celui réglé aujourd'hui (rien n'y est touché). */
+  ailleurs: boolean;
+  interrompu: boolean;
+}
+
+/** M3b : le dossier des outils de mods (réglé, sinon proposé) et les outils installés pour tout le PC. */
+export interface OutilsPcEtat {
+  dossier: string;
+  propose: string;
+  regle: boolean;
+  /** Pourquoi ce dossier ne convient pas (lien, « en ligne seulement »…), sinon `null`. */
+  refus: string | null;
+  outils: OutilPcVu[];
+}
+
+/** Ce que rend le retrait d'un mod (ou d'un outil). */
+export interface RetraitModPc {
+  gardes: string[];
+  laisses_a_la_boutique: string[];
+  lignes_absentes?: string[];
+  ini_laissees?: number;
+  /** M3b : un mod confié à Fluffy — son archive avait changé depuis le dépôt : gardée telle quelle. */
+  archive_changee?: boolean;
+  /** M3b : un mod confié à Fluffy — son archive n'y était déjà plus. */
+  archive_absente?: boolean;
 }
 
 /** M3a (contrat 1.63) : un avertissement de Firehouse (sorte fermée ; inconnue : vide, phrase neutre) et son texte. */
@@ -419,6 +472,10 @@ export interface PreparationModPc {
   outils?: OutilModPc[];
   /** M3a : les avertissements du plan, lus dès son état « a_obtenir » (dits dans ce premier accord). */
   avertissements?: AvertissementModPc[];
+  /** M3b : les gestes à la main du plan, lus dès son état « a_obtenir » (dits AVANT le oui, dans ce premier accord). */
+  a_la_main?: string[];
+  /** M3b : `frogtend` (Frogtend pose lui-même) ou `fluffy` (Frogtend dépose chez Fluffy, la personne y active). */
+  gestionnaire?: string;
 }
 
 /** M2c : une étape des choix d'un installateur de mod. */
@@ -1835,9 +1892,15 @@ export const api = {
    * programme du jeu plutôt qu'à sa racine. */
   modInstaller: (id: number, modNom: string, fichier: string, programme: boolean, suivi: number, risqueAccepte = false) =>
     appeler<{ ajoutes: number; remplaces: number; identiques: number }>('mod_installer', { id, modNom, fichier, programme, suivi, risqueAccepte }),
-  /** Retire un mod ; rend les fichiers gardés (modifiés par la personne) et ceux laissés à Steam (sa mise à jour). */
-  modDesinstaller: (id: number, cle: string) =>
-    appeler<{ gardes: string[]; laisses_a_la_boutique: string[]; lignes_absentes?: string[]; ini_laissees?: number }>('mod_desinstaller', { id, cle }),
+  /** Retire un mod ; rend les fichiers gardés (modifiés par la personne) et ceux laissés à Steam (sa mise à jour).
+   * M3b : un mod confié à Fluffy ne se retire qu'avec `desactiveConfirme` (la personne a dit l'avoir désactivé). */
+  modDesinstaller: (id: number, cle: string, desactiveConfirme = false) => appeler<RetraitModPc>('mod_desinstaller', { id, cle, desactiveConfirme }),
+  /** M3b : le dossier des outils de mods (réglé ou proposé) et les outils installés pour tout le PC. */
+  modsOutilsPc: () => appeler<OutilsPcEtat>('mods_outils_pc'),
+  /** M3b : pourquoi ce dossier ne convient pas aux outils de mods (`null` : il convient). */
+  modsOutilsPcRefus: (chemin: string) => appeler<string | null>('mods_outils_pc_refus', { chemin }),
+  /** M3b : retire un outil installé pour tout le PC (refusé tant qu'un mod lui est confié, ou s'il est ouvert). */
+  modsOutilPcRetirer: (cle: string) => appeler<RetraitModPc>('mods_outil_pc_retirer', { cle }),
   /** Lot M1 : les mods posés par Vortex dans un jeu du PC (`null` : pas installé ici). */
   modsVortexEtat: (id: number) => appeler<EtatVortex | null>('mods_vortex_etat', { id }),
   /** Lot M1 : retire les mods de Vortex (rangés dans le jeu, jamais effacés ; parties à l'abri avant). */

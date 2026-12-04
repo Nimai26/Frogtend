@@ -160,10 +160,24 @@ function tailleDite(n: number | null | undefined): string {
   return typeof n === 'number' && n > 0 ? taille(n) : 'taille inconnue';
 }
 
+/** M3b : les gestes à faire à la main après la pose, dits AVANT le oui (au canapé : à la souris, sur l'écran du PC). */
+export function texteGestes(gestes: string[], canape: boolean): string[] {
+  if (!gestes.length) return [];
+  return [
+    `✋ Après l’installation, il restera ${gestes.length > 1 ? 'des gestes' : 'un geste'} à faire toi-même${canape ? ', à la souris, sur l’écran du PC' : ''} : ${gestes.join(' ; ')}`,
+    'Le mod sera « posé, à activer » tant que ce n’est pas fait.',
+  ];
+}
+
+/** M3b : ce que Frogtend fait d'un mod confié à Fluffy, dit avant le oui (à la place de ce qu'il garde de côté). */
+export const LIGNE_GARDE_FLUFFY =
+  'Frogtend ne touche pas aux fichiers du jeu : il dépose le mod, intact, chez Fluffy Mod Manager, qui le pose quand tu l’actives. Tes parties sont mises à l’abri avant.';
+
 /** Le texte de l'accord chiffré d'un mod, AVANT tout téléchargement : ce qui sera téléchargé (le mod et ses prérequis
  * ajoutés d'office), le savoir préparé par l'IA, ce que le mod peut faire aux parties, et ce que Frogtend garde de côté
- * (`garde` : la ligne selon la boutique du jeu). */
-export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string): string {
+ * (`garde` : la ligne selon la boutique du jeu). M3b : les gestes à la main (lus dès le plan « a_obtenir ») y sont dits,
+ * au canapé « à la souris, sur l'écran du PC » ; un jeu confié à Fluffy dit qu'il ne touche pas au jeu. */
+export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string, canape = false): string {
   const ajoutes = p.prerequis.filter((x) => !x.deja_pose);
   const deja = p.prerequis.filter((x) => x.deja_pose);
   // M3a : les outils (REFramework…) reconnus parmi les prérequis de la fiche : ajoutés d'office, comptés dans le total.
@@ -194,9 +208,10 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   l.push('La place prise dans le jeu sera connue une fois le mod préparé par Firehouse.');
   // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
   if (p.avertissement_pose?.trim()) l.push(`⚠ ${p.avertissement_pose.trim()}`);
+  l.push(...texteGestes(p.a_la_main ?? [], canape));
   if (p.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
   if (p.sauvegardes?.trim()) l.push(`💾 Tes parties : ${p.sauvegardes.trim()}`);
-  l.push(garde);
+  l.push(p.gestionnaire === 'fluffy' ? LIGNE_GARDE_FLUFFY : garde);
   return l.join('\n\n');
 }
 
@@ -208,10 +223,12 @@ export function texteAvertissementCompat(nom: string, c: CompatibiliteModPc): st
 
 /** Ce que dit le compte rendu d'une pose réussie. M3a : un mod qui attend un geste à la main est « posé, à activer »
  * (jamais « installé et actif »), avec le geste. */
-export function bilanPose(nom: string, b: { ajoutes: number; remplaces: number }, compat: CompatibiliteModPc | null, gestes: string[] = []): string {
+export function bilanPose(nom: string, b: { ajoutes: number; remplaces: number }, compat: CompatibiliteModPc | null, gestes: string[] = [], canape = false, confie = false): string {
   const inconnue = !compat || compat.compatible === null || compat.en_cours ? ' Compatibilité avec ta version : inconnue.' : '';
-  const etat = gestes.length ? 'posé, à activer' : 'installé';
-  const reste = gestes.length ? ` À faire : ${gestes.join(' ; ')}` : '';
+  const etat = gestes.length ? '✋ posé, à activer' : 'installé';
+  const reste = gestes.length ? ` À faire${canape ? ' à la souris, sur l’écran du PC' : ''} : ${gestes.join(' ; ')}` : '';
+  // M3b : un mod confié à Fluffy : son archive est déposée chez lui (rien n'est posé dans le jeu par Frogtend).
+  if (confie) return `🧩 « ${nom} » ${etat} : déposé chez Fluffy Mod Manager, rien n’a été changé dans le jeu.${inconnue}${reste}`;
   return `🧩 « ${nom} » ${etat} : ${b.ajoutes} fichier(s) ajouté(s), ${b.remplaces} remplacé(s) (gardés de côté).${inconnue}${reste}`;
 }
 
@@ -295,10 +312,12 @@ export function texteAccordOutils(
   annonces: Set<string>,
   canape: boolean,
   dejaDites: Set<string> = new Set(),
+  gestesDits: Set<string> = new Set(),
 ): string | null {
   const nouveaux = (plan.outils ?? []).filter((o) => o.etat === 'a_poser' && !annonces.has(o.cle));
   const avPlan = plan.avertissements ?? [];
-  const gestes = plan.a_la_main ?? [];
+  // M3b : un geste déjà dit dans l'accord du mod (lu dès le plan « a_obtenir ») ne rouvre pas de question.
+  const gestes = (plan.a_la_main ?? []).filter((g) => !gestesDits.has(g));
   // Un seul oui : un avertissement « fichier déposé » ou « antivirus » ne rouvre pas de question quand tous les outils
   // ont été annoncés ; seuls un outil nouveau, un exe modifié, un réglage de Windows, l'administrateur (pas encore
   // dits) ou des gestes à la main en rouvrent une.
@@ -313,10 +332,7 @@ export function texteAccordOutils(
   const av = avertissementsOutils(nouveaux, avPlan, dejaDites);
   if (av.length) l.push(av.join('\n'));
   if ((plan.reglages ?? 0) > 0 && (plan.outils ?? []).length) l.push('⚙ Frogtend active lui-même le réglage de l’outil qui permet au mod de marcher ; il le remet comme avant au retrait.');
-  if (gestes.length) {
-    l.push(`✋ Après l’installation, il restera ${gestes.length > 1 ? 'des gestes' : 'un geste'} à faire toi-même${canape ? ', à la souris, sur l’écran du PC' : ''} : ${gestes.join(' ; ')}`);
-    l.push('Le mod sera « posé, à activer » tant que ce n’est pas fait.');
-  }
+  l.push(...texteGestes(gestes, canape));
   l.push('Rien n’est encore téléchargé sur ton PC.');
   return l.join('\n\n');
 }
@@ -356,6 +372,32 @@ export function texteReglagesLaisses(n: number): string | null {
   return n === 1
     ? 'Un réglage d’outil posé par Frogtend avait été changé ou retiré entre-temps (par toi ou par l’outil) : Frogtend n’y a pas touché.'
     : `${n} réglages d’outil posés par Frogtend avaient été changés ou retirés entre-temps (par toi ou par l’outil) : Frogtend n’y a pas touché.`;
+}
+
+// ---- M3b (04/12) : le retrait d'un mod confié à Fluffy (contrat 1.63 lot 2, « Règles Fluffy convenues ») ----
+
+/** Le geste montré AVANT la question (au canapé : à la souris, sur l'écran du PC), avec l'indice de `installed.ini`
+ * quand il y en a un (jamais une preuve). */
+export function texteGesteRetraitConfie(nom: string, canape: boolean, indice: boolean): string {
+  const l = [`Ouvre Fluffy Mod Manager${canape ? ', à la souris, sur l’écran du PC' : ''}, désactive « ${nom} » dans Fluffy, puis ferme Fluffy.`];
+  if (indice) l.push('⚠ Fluffy semble encore l’avoir activé (ce n’est qu’un indice : Frogtend ne peut pas en être sûr).');
+  l.push('Frogtend ne retire jamais un mod à la place de Fluffy.');
+  return l.join('\n\n');
+}
+
+/** La question : un OUI explicite avant de retirer l'archive déposée. */
+export function questionRetraitConfie(nom: string): { titre: string; message: string } {
+  return {
+    titre: `✋ As-tu désactivé « ${nom} » dans Fluffy ?`,
+    message: 'Sinon le jeu garde des fichiers modifiés. Frogtend retire seulement l’archive qu’il avait déposée chez Fluffy ; rien d’autre n’est touché.',
+  };
+}
+
+/** Le compte rendu du retrait d'un mod confié à Fluffy. */
+export function texteRetraitConfie(nom: string, r: { archive_changee?: boolean; archive_absente?: boolean }): string {
+  if (r.archive_changee) return `🧩 « ${nom} » retiré de Frogtend ; son archive chez Fluffy avait changé depuis : elle est gardée telle quelle.`;
+  if (r.archive_absente) return `🧩 « ${nom} » retiré ; son archive n’était déjà plus chez Fluffy.`;
+  return `🧩 « ${nom} » retiré : son archive n’est plus chez Fluffy.`;
 }
 
 // ---- M2d (04/12) : les demandes de préparation des mods d'un jeu à Firehouse ----

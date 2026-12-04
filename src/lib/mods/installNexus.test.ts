@@ -508,8 +508,62 @@ describe('installer un mod servi par Firehouse', () => {
     expect(avant).toContain('« posé, à activer »');
     const [titre, texte] = f.informer.mock.calls.at(-1)!;
     expect(titre).toBe('✋ « Skip Intro Movies » posé, à activer');
-    expect(texte).toContain('À faire : Dans Fluffy');
+    expect(texte).toContain('À faire à la souris, sur l’écran du PC : Dans Fluffy');
     expect(f.toast.mock.calls.some((c) => String(c[0]).includes('posé'))).toBe(false);
     f.canape = false;
+  });
+});
+
+// M3b (contrat 1.63 lot 2) : un jeu confié à Fluffy Mod Manager (D4a, D4c réels).
+describe('installer un mod confié à Fluffy', () => {
+  const FLUFFY = {
+    cle: 'fluffy',
+    nom: 'Fluffy Mod Manager',
+    role: 'Le gestionnaire de mods des jeux Capcom : il pose et retire lui-même les mods qu’on lui confie.',
+    version: '3.020',
+    revision: '216c0d7b4356',
+    taille: 22178964,
+    place: 24832671,
+    duree_min: 1,
+    duree_max: 2,
+    avertissements: [
+      { quand: 'lancement', sorte: 'administrateur', texte: 'Fluffy peut demander les droits d’administrateur quand on l’ouvre.' },
+      { quand: 'installation', sorte: 'verification_steam', texte: 'Une vérification des fichiers du jeu par la boutique, ou une mise à jour du jeu, défait les mods posés par Fluffy.' },
+    ],
+    etat: 'a_poser' as const,
+    version_posee: null,
+  };
+  const GESTE = 'Ouvrir Fluffy Mod Manager et activer « Skip Intro Movies for RE4R »';
+  const AV_D4C = [
+    ...FLUFFY.avertissements,
+    { sorte: 'verification_steam', quand: 'installation', texte: 'Avant une mise à jour du jeu, désactive tous ses mods dans Fluffy, puis réactive-les après.' },
+  ];
+  const prepFluffy = (): PreparationModPc => ({ ...prep(3169, 17791), outils: [FLUFFY], avertissements: AV_D4C, a_la_main: [GESTE], gestionnaire: 'fluffy' });
+  const planD4c = () => pret('40245d1a', { outils: [FLUFFY], avertissements: AV_D4C, a_la_main: [GESTE], reglages: 0 });
+
+  it('UN SEUL oui : Fluffy, ses avertissements et le geste dits avant ; après la pose, « ✋ posé, à activer », déposé chez Fluffy', async () => {
+    f.preparer.mockResolvedValue(prepFluffy());
+    f.plan.mockResolvedValue(planD4c());
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    const accord = (f.confirmer.mock.calls[0][1] as { message: string }).message;
+    expect(accord).toContain('🧰 Fluffy Mod Manager, ajouté d’office');
+    expect(accord).toContain(`il restera un geste à faire toi-même : ${GESTE}`);
+    expect(accord).toContain('Frogtend ne touche pas aux fichiers du jeu');
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ outilsAcceptes: ['fluffy@216c0d7b4356'] });
+    const [titre, texte] = f.informer.mock.calls.at(-1)!;
+    expect(titre).toBe('✋ « Skip Intro Movies » posé, à activer');
+    expect(texte).toContain('déposé chez Fluffy Mod Manager, rien n’a été changé dans le jeu');
+    expect(texte).toContain(`À faire : ${GESTE}`);
+  });
+
+  it('un installateur à options sous Fluffy : refusé AVANT tout téléchargement', async () => {
+    f.preparer.mockResolvedValue(prepFluffy());
+    f.plan.mockResolvedValue({ etat: 'a_choisir', fomod: { etapes: [{ titre_fr: 'Options', selection: 'une', choix: [{ id: 'a', libelle_fr: 'A', conseille: true }] }] } });
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
+    expect(f.fomod).not.toHaveBeenCalled();
+    expect(f.telecharger).not.toHaveBeenCalled();
+    expect(f.poser).not.toHaveBeenCalled();
+    expect(String(f.informer.mock.calls.at(-1)?.[1])).toContain('options d’installation');
   });
 });

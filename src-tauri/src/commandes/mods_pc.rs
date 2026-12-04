@@ -138,6 +138,9 @@ pub struct SavoirVu {
     /// M2d (4.42.3) : la phrase de Firehouse à montrer TELLE QUELLE avant la pose et en tête des mods du jeu (`None` :
     /// rien à dire).
     pub avertissement_pose: Option<String>,
+    /// M3b (contrat 1.63 § 6) : qui pose les mods de ce jeu — `frogtend` (absent ou `null`) ou `fluffy` (Frogtend les
+    /// dépose chez Fluffy Mod Manager, la personne les y active) ; un autre : `refus`.
+    pub gestionnaire: String,
 }
 
 impl SavoirVu {
@@ -154,6 +157,7 @@ pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option
         etat: s.etat.clone(),
         sauvegardes: s.sauvegardes.clone().filter(|t| !t.trim().is_empty()),
         avertissement_pose: s.avertissement(),
+        gestionnaire: if matches!(crate::mods::gestionnaire_du_savoir(&s), Ok(crate::mods::Gestionnaire::Fluffy)) { "fluffy".into() } else { "frogtend".into() },
         ..Default::default()
     };
     if !s.utilisable() {
@@ -167,8 +171,8 @@ pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option
     if let Err(e) = crate::mods::verifier_savoir(&s) {
         vu.refus = Some(e.to_string());
     }
-    // M3a (contrat 1.63) : un jeu dont les mods passent par un autre gestionnaire (Fluffy, OpenKH) : Frogtend ne les
-    // pose pas lui-même (seuls des outils le seraient, et aucun plan de ce lot n'en porte seuls).
+    // M3a + M3b (contrat 1.63) : un jeu dont les mods passent par un gestionnaire que Frogtend ne suit pas (OpenKH, ou
+    // inconnu) : Frogtend ne les pose pas ; Fluffy est suivi (dépôt de l'archive, activation à la main).
     if vu.refus.is_none() {
         if let Err(e) = crate::mods::verifier_gestionnaire(&s, false) {
             vu.refus = Some(e.to_string());
@@ -355,6 +359,22 @@ pub struct Preparation {
     /// M3a (réponse de Firehouse du 04/12) : les avertissements du plan, lus dès le plan `a_obtenir` (avant toute
     /// préparation chez Firehouse) pour entrer dans ce premier accord ; vide si le plan n'en dit pas (ou n'est pas lu).
     pub avertissements: Vec<AvertissementVu>,
+    /// M3b : les gestes à la main du plan (lus dès son état `a_obtenir`, comme ses avertissements) : dits AVANT le oui dans
+    /// ce premier accord ; vide si le plan n'en dit pas (une forme inconnue : vide ici, l'arrêt viendra du plan prêt).
+    pub a_la_main: Vec<String>,
+    /// M3b : `frogtend` ou `fluffy` (le savoir du jeu).
+    pub gestionnaire: String,
+}
+
+/// M3b : les gestes à la main portés par une réponse du plan (prêt, à choisir, ou arrêté — `a_obtenir` compris) ; une
+/// forme inconnue : aucun (le plan prêt l'arrêtera avant tout téléchargement).
+pub fn gestes_du_plan(r: &nr::ReponsePlan) -> Vec<String> {
+    let l = match r {
+        nr::ReponsePlan::Pret(p) | nr::ReponsePlan::AChoisir(p) => &p.a_la_main,
+        nr::ReponsePlan::Arret { a_la_main, .. } => a_la_main,
+        _ => return Vec::new(),
+    };
+    nr::gestes_a_la_main(l).unwrap_or_default()
 }
 
 /// M3a : les avertissements portés par une réponse du plan (prêt, à choisir, ou arrêté — `a_obtenir` compris).
@@ -391,7 +411,8 @@ pub struct OutilVu {
 }
 
 impl OutilVu {
-    /// L'outil du registre, et son état dans ce jeu (`garde` : `None` = jeu pas installé ici, « à poser »).
+    /// L'outil du registre, et son état dans ce jeu (`garde` : `None` = jeu pas installé ici, « à poser ») — pour un outil
+    /// de portée `pc`, `garde` est celle des outils du PC.
     pub fn de(o: &nr::OutilNexus, garde: Option<&std::path::Path>) -> Self {
         let pose = garde.and_then(|g| crate::mods::outil_pose(g, &o.cle));
         let (etat, version_posee) = match pose.as_ref().and_then(|m| m.outil.as_ref()) {
@@ -493,7 +514,7 @@ pub async fn registre_du_profil(dossier_profil: &std::path::Path, perimee: impl 
 /// avec leur fichier principal ; un prérequis sans fichier à installer d'un clic : refusé dès ici). `poses` : les mods de
 /// ce domaine déjà posés par Frogtend dans ce jeu.
 pub async fn preparer_avec(relais: &nr::Relais<'_>, domaine: &str, mod_id: u64, file_id: Option<u64>, savoir: &SavoirVu, poses: &[u64]) -> Resultat<Preparation> {
-    preparer_outils(relais, domaine, mod_id, file_id, savoir, poses, None, None).await
+    preparer_outils(relais, domaine, mod_id, file_id, savoir, poses, None, None, None).await
 }
 
 /// `preparer_avec` (M3a) : un prérequis de la fiche qui EST un outil du registre (`mods_nexus`) n'est pas un mod de
@@ -509,6 +530,7 @@ pub async fn preparer_outils(
     poses: &[u64],
     registre: Option<&nr::RegistreOutils>,
     garde: Option<&std::path::Path>,
+    garde_pc: Option<&std::path::Path>,
 ) -> Resultat<Preparation> {
     if !savoir.utilisable() {
         return Err(Erreur::Refus(
@@ -529,8 +551,11 @@ pub async fn preparer_outils(
             continue;
         }
         if let Some(o) = registre.and_then(|r| nr::OutilNexus::du_mod(&r.outils, domaine, x.mod_id)) {
-            if o.portee == "jeu" && !outils.iter().any(|v: &OutilVu| v.cle == o.cle) {
-                outils.push(OutilVu::de(o, garde));
+            // M3b : un outil de portée `pc` (Fluffy) n'est dit que si les mods de ce jeu passent par lui (sinon Firehouse
+            // saute ce prérequis dans le plan) ; son état se lit dans la garde des outils du PC.
+            let dit = o.portee == "jeu" || (o.portee == "pc" && savoir.gestionnaire == "fluffy");
+            if dit && !outils.iter().any(|v: &OutilVu| v.cle == o.cle) {
+                outils.push(OutilVu::de(o, if o.portee == "pc" { garde_pc } else { garde }));
             }
             continue;
         }
@@ -558,6 +583,8 @@ pub async fn preparer_outils(
         avertissement_pose: savoir.avertissement_pose.clone(),
         outils,
         avertissements: Vec::new(),
+        a_la_main: Vec::new(),
+        gestionnaire: savoir.gestionnaire.clone(),
     })
 }
 
@@ -573,7 +600,7 @@ fn meme_profil(s: &crate::noyau::Session, attendu: &Option<String>) -> Resultat<
 /// 🧩 L'accord d'un mod, chiffré AVANT tout téléchargement (rien n'est demandé à Firehouse de télécharger). `file_id` :
 /// le fichier imposé par un plan (un prérequis) ; sinon le principal le plus récent.
 #[tauri::command]
-pub async fn mods_pc_preparer(noyau: State<'_, Noyau>, id: i64, domaine: String, mod_id: u64, file_id: Option<u64>, profil: Option<String>) -> Resultat<Preparation> {
+pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, domaine: String, mod_id: u64, file_id: Option<u64>, profil: Option<String>) -> Resultat<Preparation> {
     verifier_domaine_pc(&domaine)?;
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
@@ -587,12 +614,15 @@ pub async fn mods_pc_preparer(noyau: State<'_, Noyau>, id: i64, domaine: String,
     let poses = garde.as_ref().map(|g| crate::mods::mods_nexus_poses(g, &domaine)).unwrap_or_default();
     // M3a : le registre des outils (un échec n'empêche rien : les prérequis restent dits comme avant).
     let registre = registre_outils(&s, &relais).await.ok();
-    let mut p = preparer_outils(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref()).await?;
+    let garde_pc = outils_pc(&app).ok().map(|o| o.garde);
+    let mut p = preparer_outils(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref(), garde_pc.as_deref()).await?;
     // M3a : les avertissements du plan, dès son état `a_obtenir` (une lecture du plan, rien n'est préparé chez
     // Firehouse) ; un échec n'empêche rien (ils seront dits plus tard, avant tout téléchargement sur le PC).
     let version = nr::VersionJeu { affichee: None, exe: savoir.version_exe.clone() };
     if let Ok(r) = relais.plan(&domaine, mod_id, p.fichier.file_id, None, &[], None, &version).await {
         p.avertissements = avertissements_du_plan(&r);
+        // M3b : les gestes à la main aussi (plan `a_obtenir` compris) : dits AVANT le oui, dans ce premier accord.
+        p.a_la_main = gestes_du_plan(&r);
     }
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
@@ -792,6 +822,7 @@ fn choix_nets(choix: Option<Vec<String>>) -> Option<Vec<String>> {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn mods_pc_plan(
+    app: AppHandle,
     noyau: State<'_, Noyau>,
     id: i64,
     domaine: String,
@@ -815,7 +846,7 @@ pub async fn mods_pc_plan(
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     // M3a : les outils exigés, décrits d'après le registre du profil (un outil inconnu : arrêt, rien n'est téléchargé).
-    let vu = plan_complete(&s, &relais, vu_du_plan(r), garde_mods(&j).as_deref()).await;
+    let vu = plan_complete(&s, &relais, vu_du_plan(r), garde_mods(&j).as_deref(), outils_pc(&app).ok().map(|o| o.garde).as_deref()).await;
     noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : plan {}", journal_plan(&vu)));
     Ok(vu)
 }
@@ -913,7 +944,8 @@ pub async fn mods_pc_telecharger(
     let r = match r {
         Ok(Ok((_, plan))) => {
             let (acceptes, maj) = (outils_acceptes.unwrap_or_default(), outils_maj.unwrap_or_default());
-            outils_pour_la_pose(&s, &relais, &plan, &garde, &acceptes, &maj, &arret, &progres).await.map(|_| Ok(()))
+            let op = outils_pc(&app).ok();
+            outils_pour_la_pose(&s, &relais, &plan, &garde, op.as_ref(), &acceptes, &maj, &arret, &progres).await.map(|_| Ok(()))
         }
         Ok(Err(plan)) => Ok(Err(plan)),
         Err(e) => Err(e),
@@ -929,7 +961,7 @@ pub async fn mods_pc_telecharger(
     match r? {
         Ok(()) => Ok(ResultatTelechargement::Pret),
         Err(plan) => {
-            let plan = plan_complete(&s, &relais, plan, Some(&garde)).await;
+            let plan = plan_complete(&s, &relais, plan, Some(&garde), outils_pc(&app).ok().map(|o| o.garde).as_deref()).await;
             Ok(ResultatTelechargement::PlanChange { plan: Box::new(plan) })
         }
     }
@@ -946,6 +978,7 @@ pub async fn outils_pour_la_pose(
     relais: &nr::Relais<'_>,
     plan: &nr::PlanNexus,
     garde: &std::path::Path,
+    outils_pc: Option<&crate::mods::OutilsPc>,
     acceptes: &[String],
     maj: &[String],
     arret: &std::sync::atomic::AtomicBool,
@@ -966,7 +999,8 @@ pub async fn outils_pour_la_pose(
     let (mut fournis, mut archives) = (Vec::new(), Vec::new());
     for c in &cles {
         let o = registre.outil(c).ok_or_else(|| Erreur::Refus("Ce mod demande un outil que Firehouse ne décrit pas (ou plus) : rien n'est installé.".into()))?;
-        let besoin = crate::mods::besoin_outil(garde, o, maj.contains(c))?;
+        let g = crate::mods::garde_de_l_outil(o, garde, outils_pc)?;
+        let besoin = crate::mods::besoin_outil(g, o, maj.contains(c))?;
         if besoin == crate::mods::BesoinOutil::Rien {
             fournis.push(crate::mods::OutilFourni { outil: o.clone(), archive: None });
             continue;
@@ -991,7 +1025,7 @@ pub async fn outils_pour_la_pose(
 
 /// M3a : un plan vu, complété des outils qu'il exige (d'après le registre du profil ; un 409 imbriqué aussi). Un outil
 /// inconnu du registre, ou de portée `pc` (pas encore géré) : ARRÊT, rien n'est téléchargé.
-pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde: Option<&std::path::Path>) -> PlanVu {
+pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde: Option<&std::path::Path>, garde_pc: Option<&std::path::Path>) -> PlanVu {
     match vu {
         PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils_cles, avertissements, a_la_main, reglages, .. } => {
             let mut outils = Vec::new();
@@ -1005,8 +1039,11 @@ pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde
                 for c in &outils_cles {
                     match r.outil(c) {
                         None => return PlanVu::Arret { message: "Ce mod demande un outil que Firehouse ne décrit pas : rien n'est installé.".into(), cause: "illisible".into() },
+                        // M3b : un outil de portée `pc` (Fluffy) : son état dans la garde des outils du PC ; une portée
+                        // inconnue : arrêt.
+                        Some(o) if o.portee == "pc" => outils.push(OutilVu::de(o, garde_pc)),
                         Some(o) if o.portee != "jeu" => {
-                            return PlanVu::Arret { message: crate::mods_outils::pas_encore_gere("un outil installé pour tout le PC").to_string(), cause: "refuse".into() }
+                            return PlanVu::Arret { message: crate::mods_outils::pas_encore_gere("un outil d'une portée inconnue").to_string(), cause: "refuse".into() }
                         }
                         Some(o) => outils.push(OutilVu::de(o, garde)),
                     }
@@ -1014,7 +1051,7 @@ pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde
             }
             PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages }
         }
-        PlanVu::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(completer_outils(*nouveau, registre, garde)) },
+        PlanVu::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(completer_outils(*nouveau, registre, garde, garde_pc)) },
         autre => autre,
     }
 }
@@ -1029,12 +1066,12 @@ fn exige_des_outils(vu: &PlanVu) -> bool {
 }
 
 /// `completer_outils`, le registre lu seulement si le plan exige des outils.
-async fn plan_complete(s: &crate::noyau::Session, relais: &nr::Relais<'_>, vu: PlanVu, garde: Option<&std::path::Path>) -> PlanVu {
+async fn plan_complete(s: &crate::noyau::Session, relais: &nr::Relais<'_>, vu: PlanVu, garde: Option<&std::path::Path>, garde_pc: Option<&std::path::Path>) -> PlanVu {
     if !exige_des_outils(&vu) {
         return vu;
     }
     let registre = registre_outils(s, relais).await.ok();
-    completer_outils(vu, registre.as_ref(), garde)
+    completer_outils(vu, registre.as_ref(), garde, garde_pc)
 }
 
 /// M3a : note les retours de pose d'une opération (outils posés ou en échec, puis le mod) dans la file du profil, puis
@@ -1152,7 +1189,7 @@ pub async fn mods_pc_poser(
         Ok(Ok(x)) => x,
         Ok(Err(nouveau)) => {
             noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : plan changé depuis l'accord (409), rien n'est posé"));
-            let plan = plan_complete(&s, &relais, nouveau, Some(&garde)).await;
+            let plan = plan_complete(&s, &relais, nouveau, Some(&garde), outils_pc(&app).ok().map(|o| o.garde).as_deref()).await;
             return Ok(ResultatPose::PlanChange { plan: Box::new(plan) });
         }
         Err(e) => {
@@ -1162,7 +1199,9 @@ pub async fn mods_pc_poser(
     };
     // M3a : les outils du plan, revérifiés contre l'accord, leurs archives sur le PC (déjà là : reprises telles quelles).
     let maj = outils_maj.unwrap_or_default();
-    let (outils, archives_outils) = match outils_pour_la_pose(&s, &relais, &plan, &garde, &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await {
+    // M3b : le dossier des outils de mods réglé (sinon proposé) et la garde des outils du PC.
+    let op = outils_pc(&app).ok();
+    let (outils, archives_outils) = match outils_pour_la_pose(&s, &relais, &plan, &garde, op.as_ref(), &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await {
         Ok(x) => x,
         Err(e) => {
             noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outils pas prêts)"));
@@ -1218,6 +1257,8 @@ pub async fn mods_pc_poser(
             revision_plan_acceptee: Some(revision_plan.clone()),
             outils,
             outils_maj: maj,
+            outils_pc: op.clone(),
+            nom_archive: archive.nom_d_origine.clone(),
         };
         let (g, a, sv, pl) = (garde.clone(), archive.chemin.clone(), savoir.clone(), plan.clone());
         let p2 = progres.clone();
@@ -2138,7 +2179,7 @@ mod tests {
 
     #[test]
     fn le_plan_reel_d3_se_lit_avec_son_outil_son_reglage_et_son_avertissement() {
-        let vu = completer_outils(vu_du_plan(plan_d3()), Some(&registre_d1()), None);
+        let vu = completer_outils(vu_du_plan(plan_d3()), Some(&registre_d1()), None, None);
         let PlanVu::Pret { outils, outils_cles, avertissements, a_la_main, reglages, revision_plan, .. } = &vu else { panic!("{vu:?}") };
         assert_eq!((revision_plan.as_str(), outils_cles.as_slice(), *reglages), ("9a5c84bd", &["reframework".to_string()][..], 1));
         assert_eq!(avertissements[0].sorte, "dll_deposee");
@@ -2150,16 +2191,20 @@ mod tests {
         // Sérialisé pour l'écran : les clés internes (`outils_cles`) ne partent pas.
         let j = serde_json::to_value(&vu).unwrap();
         assert!(j.get("outils_cles").is_none() && j["outils"][0]["cle"] == "reframework" && j["reglages"] == 1);
-        // Sans registre : arrêt (rien n'est téléchargé) ; un outil inconnu du registre ou de portée « pc » : arrêt.
-        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), None, None), PlanVu::Arret { .. }));
+        // Sans registre : arrêt (rien n'est téléchargé) ; un outil inconnu du registre ou d'une portée inconnue : arrêt.
+        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), None, None, None), PlanVu::Arret { .. }));
         let vide = nr::RegistreOutils::default();
-        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), Some(&vide), None), PlanVu::Arret { cause, .. } if cause == "illisible"));
+        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), Some(&vide), None, None), PlanVu::Arret { cause, .. } if cause == "illisible"));
+        let mut autre = registre_d1();
+        autre.outils[0].portee = "galaxie".into();
+        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), Some(&autre), None, None), PlanVu::Arret { message, .. } if message.contains("pas encore gérée")));
+        // M3b : un outil de portée « pc » est accepté (son état lu dans la garde des outils du PC).
         let mut pc = registre_d1();
         pc.outils[0].portee = "pc".into();
-        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), Some(&pc), None), PlanVu::Arret { message, .. } if message.contains("pas encore gérée")));
+        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), Some(&pc), None, None), PlanVu::Pret { ref outils, .. } if outils[0].etat == "a_poser"));
         // Un 409 imbriqué est complété aussi.
         let change = PlanVu::PlanChange { detail: "x".into(), nouveau: Box::new(vu_du_plan(plan_d3())) };
-        let PlanVu::PlanChange { nouveau, .. } = completer_outils(change, Some(&registre_d1()), None) else { panic!() };
+        let PlanVu::PlanChange { nouveau, .. } = completer_outils(change, Some(&registre_d1()), None, None) else { panic!() };
         assert!(matches!(*nouveau, PlanVu::Pret { ref outils, .. } if outils.len() == 1));
     }
 
@@ -2231,9 +2276,60 @@ mod tests {
 
     #[test]
     fn les_avertissements_du_plan_se_lisent_des_a_obtenir() {
-        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})] };
+        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})], a_la_main: vec![] };
         assert_eq!(avertissements_du_plan(&a)[0].sorte, "antivirus");
         assert_eq!(avertissements_du_plan(&plan_d3())[0].sorte, "dll_deposee");
         assert!(avertissements_du_plan(&nr::ReponsePlan::ChoixInvalide("x".into())).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests_m3b {
+    use super::*;
+    use crate::nexus_relais::exemples_162 as ex;
+    use crate::nexus_relais::exemples_163 as ex3;
+
+    /// Le registre réel D1 dont l'entrée `fluffy` est celle du lot 2 (D4a).
+    fn registre_lot2() -> nr::RegistreOutils {
+        let mut r: nr::RegistreOutils = serde_json::from_str(ex3::REGISTRE_D1).unwrap();
+        let f: nr::OutilNexus = serde_json::from_str(ex3::OUTIL_FLUFFY_D4A).unwrap();
+        r.outils.retain(|o| o.cle != "fluffy");
+        r.outils.push(f);
+        r
+    }
+
+    #[test]
+    fn le_plan_reel_sous_fluffy_se_lit_avec_fluffy_son_geste_et_ses_avertissements() {
+        let p = nr::lire_plan(&ex::v(ex3::PLAN_RE4_FLUFFY_D4C), "residentevil42023", 3169, 17791).unwrap();
+        assert_eq!(gestes_du_plan(&p), vec!["Ouvrir Fluffy Mod Manager et activer « Skip Intro Movies for RE4R »".to_string()]);
+        let d = tempfile::tempdir().unwrap();
+        let vu = completer_outils(vu_du_plan(p), Some(&registre_lot2()), None, Some(d.path()));
+        let PlanVu::Pret { outils, outils_cles, avertissements, a_la_main, reglages, revision_plan, .. } = &vu else { panic!("{vu:?}") };
+        assert_eq!((revision_plan.as_str(), outils_cles.as_slice(), *reglages), ("40245d1a", &["fluffy".to_string()][..], 0));
+        assert_eq!(a_la_main.len(), 1);
+        assert_eq!(avertissements.iter().map(|a| a.sorte.as_str()).collect::<Vec<_>>(), vec!["administrateur", "verification_steam", "verification_steam"]);
+        let o = &outils[0];
+        assert_eq!((o.nom.as_str(), o.place, o.etat.as_str()), ("Fluffy Mod Manager", 24_832_671, "a_poser"));
+        assert_eq!(o.accord(), "fluffy@216c0d7b4356");
+        // Le plan a_obtenir complet : ses gestes (aucun) et ses avertissements attendus lus dès cet état.
+        let a = nr::lire_plan(&ex::v(ex3::PLAN_A_OBTENIR_5138), "residentevil42023", 5138, 19410).unwrap();
+        assert!(gestes_du_plan(&a).is_empty());
+        assert_eq!(avertissements_du_plan(&a)[0].sorte, "dll_deposee");
+        // Une forme inconnue de geste : aucun dit ici (le plan prêt l'arrêtera).
+        let mut v = ex::v(ex3::PLAN_RE4_FLUFFY_D4C);
+        v["a_la_main"] = serde_json::json!(["texte nu"]);
+        assert!(gestes_du_plan(&nr::lire_plan(&v, "residentevil42023", 3169, 17791).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn le_savoir_confie_a_fluffy_est_suivi_openkh_ne_l_est_pas() {
+        let s: nr::SavoirNexus = serde_json::from_str(ex3::SAVOIR_RE4_FLUFFY_D4B).unwrap();
+        assert_eq!(crate::mods::gestionnaire_du_savoir(&s).unwrap(), crate::mods::Gestionnaire::Fluffy);
+        crate::mods::verifier_gestionnaire(&s, false).unwrap();
+        let mut o = ex::v(ex3::SAVOIR_RE4_FLUFFY_D4B);
+        o["gestionnaire"] = "openkh".into();
+        let o: nr::SavoirNexus = serde_json::from_value(o).unwrap();
+        assert!(crate::mods::verifier_gestionnaire(&o, false).unwrap_err().to_string().contains("OpenKH"));
+        assert!(crate::mods::verifier_gestionnaire(&o, true).is_ok(), "un plan fait d'outils seulement");
     }
 }

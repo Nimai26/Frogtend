@@ -4,13 +4,26 @@
   import { nomAffiche } from '$lib/ludotheque/ludotheque.svelte';
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
-  import { api, taille, type EmulateurInstalle, type Plateforme } from '$lib/api';
+  import { api, taille, type EmulateurInstalle, type OutilsPcEtat, type Plateforme } from '$lib/api';
   import { choisir, confirmer, demander, fermerToast, informer, majProgres, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
   import { listen } from '@tauri-apps/api/event';
   import { dureeEstimee } from '$lib/decompression/decompression';
   import { etat, reglerPc } from '$lib/etat.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { choisirDossierAnciensMods } from './choixDossier';
+  import { choisirDossierOutilsMods, detailOutilPc, motifDossierFige, outilPcRetirable, retirerOutilPc, revenirAuDossierPropose } from '$lib/mods/outilsPc';
+
+  /** M3b : le dossier des outils de mods (réglé, sinon proposé) et les outils installés pour tout le PC (Fluffy). */
+  let outilsPc = $state<OutilsPcEtat | null>(null);
+  async function lireOutilsPc() {
+    outilsPc = await Promise.resolve()
+      .then(() => api.modsOutilsPc())
+      .catch(() => null);
+  }
+  $effect(() => {
+    void etat.pc.dossierOutilsMods;
+    void lireOutilsPc();
+  });
 
   /** M2b : le dossier des anciens téléchargements n'est plus lu (rien n'y est touché). */
   async function oublierAnciens() {
@@ -397,9 +410,37 @@
       </dd>
     </dl>
   </div>
+
+  <!-- M3b (contrat 1.63 lot 2) : les outils de mods installés pour TOUT LE PC (Fluffy Mod Manager), chacun dans son
+       sous-dossier de ce dossier ; leur retrait ne touche jamais aux mods qu'on leur a confiés ni à leurs réglages. -->
+  <div class="cx-block">
+    <h3>🧰 Outils de mods pour tout le PC</h3>
+    <p class="muted">Certains jeux confient leurs mods à un gestionnaire (par exemple Fluffy Mod Manager pour les jeux Capcom). Frogtend l’installe ici, une seule fois pour tout le PC, et y dépose les mods ; tu les actives ensuite dans ce gestionnaire.</p>
+    <dl class="cx-kv">
+      <dt>🧰 Dossier</dt>
+      <dd>
+        <span class="chemin">{outilsPc?.dossier ?? '…'}</span>
+        <button class="btn petit" onclick={async () => { if (await choisirDossierOutilsMods(outilsPc)) await lireOutilsPc(); }} aria-describedby={motifDossierFige(outilsPc) ? 'outils-pc-fige' : undefined}>📂 Choisir</button>
+        {#if outilsPc?.regle}<button class="btn petit" onclick={async () => { if (await revenirAuDossierPropose(outilsPc)) await lireOutilsPc(); }}>↩ Dossier proposé</button>{/if}
+        <span class="muted">{outilsPc?.regle ? 'choisi par toi' : 'proposé par Frogtend, dans ses données'}</span>
+        {#if outilsPc?.refus}<span class="alerte" role="alert">⚠ {outilsPc.refus}</span>{/if}
+        {#if motifDossierFige(outilsPc)}<span class="muted" id="outils-pc-fige">{motifDossierFige(outilsPc)}</span>{/if}
+      </dd>
+      {#each outilsPc?.outils ?? [] as o (o.cle)}
+        <dt>🧰 {o.nom}</dt>
+        <dd>
+          <span class="muted" id={`outil-pc-${o.cle}`}>{detailOutilPc(o)}</span>
+          <button class="btn petit" aria-describedby={`outil-pc-${o.cle}`} aria-disabled={!outilPcRetirable(o)} onclick={async () => { if (await retirerOutilPc(o)) await lireOutilsPc(); }}>🗑 Retirer</button>
+        </dd>
+      {/each}
+    </dl>
+  </div>
 </div>
 
 <style>
+  .alerte {
+    color: var(--err-texte);
+  }
   .hors {
     display: flex;
     flex-wrap: wrap;

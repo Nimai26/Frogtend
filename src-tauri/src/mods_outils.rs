@@ -57,6 +57,14 @@ pub struct OutilPose {
     pub revision: String,
     /// `fichier.sha256` du registre (l'archive de l'outil posée).
     pub sha256: String,
+    /// M3b : `jeu` (dans le dossier d'un jeu ; un ancien manifeste sans ce champ) ou `pc` (une fois pour le PC, dans le
+    /// dossier des outils de mods RÉGLÉ : Fluffy).
+    #[serde(default = "portee_jeu")]
+    pub portee: String,
+}
+
+fn portee_jeu() -> String {
+    "jeu".into()
 }
 
 /// L'action `ini_cle` du plan (contrat 1.63, forme de l'exemple réel D3).

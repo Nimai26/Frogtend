@@ -158,7 +158,12 @@
   {#if x.sorte === 'pose'}<p class="muted">Frogtend a gardé de côté les fichiers du jeu qu’il remplace : le retirer remet le jeu comme avant.</p>{/if}
   {#if x.sorte === 'outil'}
     <!-- M3a : un outil de mods posé par Frogtend (jamais un nom de fichier technique). -->
-    <p class="muted">🧰 Un outil dont des mods de ce jeu ont besoin, posé par Frogtend{x.pose?.outil?.version ? ` (version ${x.pose.outil.version})` : ''}. Il ne se retire que lorsque plus aucun mod ne s’en sert.</p>
+    {#if x.pose?.outil?.portee === 'pc'}
+      <!-- M3b : un outil installé pour tout le PC (Fluffy), dans le dossier des outils de mods réglé. -->
+      <p class="muted">🧰 Un gestionnaire de mods installé par Frogtend pour tout le PC{x.pose?.outil?.version ? ` (version ${x.pose.outil.version})` : ''}, dans le dossier des outils de mods (⚙ Réglages ▸ Emplacements). Il ne se retire que lorsque plus aucun mod ne lui est confié, dans aucun jeu.</p>
+    {:else}
+      <p class="muted">🧰 Un outil dont des mods de ce jeu ont besoin, posé par Frogtend{x.pose?.outil?.version ? ` (version ${x.pose.outil.version})` : ''}. Il ne se retire que lorsque plus aucun mod ne s’en sert.</p>
+    {/if}
   {/if}
 {/snippet}
 

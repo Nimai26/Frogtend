@@ -40,7 +40,8 @@ import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
 import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
 import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
 import { boutiqueAccepteLesMods, ligneGardeDeCote, outilsLibres } from '$lib/mods/modsPc';
-import { texteLignesAbsentes, texteReglagesLaisses } from '$lib/mods/modsNexus';
+import { questionRetraitConfie, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
+import { outilPcRetirable, retirerOutilPc } from '$lib/mods/outilsPc';
 import { nomAffiche } from './ludotheque.svelte';
 import { EFFETS_IMAGE, libelleEffet } from './effetsImage';
 import { proposerCopieAvantMod } from '$lib/mods/copieAvantMod';
@@ -1546,6 +1547,11 @@ export function modsPcPossibles(id: number): boolean {
 export async function retirerModPose(id: number, m: ModInstalle): Promise<boolean> {
   const j = tele.jeux[id];
   if (!j) return false;
+  // M3b : un mod CONFIÉ à Fluffy : le geste d'abord, puis un oui explicite ; rien n'est touché dans le jeu.
+  if (m.archive_deposee) return retirerModConfie(id, m);
+  // M3b : un outil installé pour tout le PC (Fluffy) : son propre retrait (refusé tant qu'un mod lui est confié).
+  if (m.outil?.portee === 'pc')
+    return retirerOutilPc({ cle: m.outil.cle, nom: m.mod_nom, utilise_par: m.utilise_par_pc ?? 0, ailleurs: false, interrompu: m.etat !== 'installe' });
   // Un jeu Steam (lot B3) : après une mise à jour de Steam, il peut revérifier ses fichiers.
   const appidSteam = j.installation?.boutique?.source === 'steam' ? j.installation.boutique.cle : null;
   const message = m.steam_mis_a_jour
@@ -1594,9 +1600,42 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
   }
 }
 
+/** M3b : retire un mod confié à Fluffy — le geste « désactive « X » dans Fluffy » montré d'abord (au canapé : à la souris,
+ * sur l'écran du PC ; l'indice de Fluffy dit s'il y en a un), puis un OUI explicite ; jamais de retrait automatique. Le
+ * cœur ne retire que l'archive déposée par Frogtend, si elle n'a pas changé. Pas d'abri : rien n'est touché au jeu. */
+async function retirerModConfie(id: number, m: ModInstalle): Promise<boolean> {
+  await informer('✋ D’abord, dans Fluffy Mod Manager', texteGesteRetraitConfie(m.mod_nom, auCanape(), !!m.indice_actif));
+  const q = questionRetraitConfie(m.mod_nom);
+  if (!(await confirmer(q.titre, { message: q.message, libelleValider: 'Oui, je l’ai désactivé' }))) return false;
+  try {
+    const r = await api.modDesinstaller(id, m.cle, true);
+    toast(texteRetraitConfie(m.mod_nom, r), r.archive_changee ? 'alerte' : undefined);
+    if (m.outils_requis?.length) await proposerRetraitOutils(id, m.outils_requis);
+    return true;
+  } catch (e) {
+    toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+    return false;
+  }
+}
+
 /** M3a : après le retrait d'un mod, chaque outil qu'il exigeait et dont plus aucun mod ne se sert est PROPOSÉ au retrait
- * (jamais retiré sans le oui de la personne ; « Garder » le laisse, prêt pour un prochain mod). */
+ * (jamais retiré sans le oui de la personne ; « Garder » le laisse, prêt pour un prochain mod). M3b : un outil installé
+ * pour tout le PC (Fluffy) n'est proposé que si plus aucun mod ne lui est confié, dans AUCUN jeu. */
 async function proposerRetraitOutils(id: number, cles: string[]) {
+  const pc = await api.modsOutilsPc().catch(() => null);
+  for (const o of (pc?.outils ?? []).filter((x) => cles.includes(x.cle) && outilPcRetirable(x))) {
+    const oui = await confirmer(`🧰 Retirer aussi « ${o.nom} » ?`, {
+      message: 'Plus aucun mod ne lui est confié, dans aucun jeu. Le retirer aussi ? Sinon, il reste installé pour tout le PC, prêt pour un prochain mod.',
+      libelleValider: 'Retirer l’outil',
+    });
+    if (!oui) continue;
+    try {
+      await api.modsOutilPcRetirer(o.cle);
+      toast(`🧰 « ${o.nom} » retiré ; son dossier reste, avec ses réglages.`);
+    } catch (e) {
+      toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+    }
+  }
   const poses = await api.modsInstalles(id).catch(() => null);
   if (!poses) return;
   for (const o of outilsLibres(poses, cles)) {

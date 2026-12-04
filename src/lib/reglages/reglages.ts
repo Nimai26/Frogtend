@@ -41,6 +41,10 @@ export interface ReglagesPc {
    * sous-dossier par jeu de Nexus, `cyberpunk2077`…). Frogtend ne fait que le LISTER et le LIRE (jamais d'écriture) ;
    * vide : pas choisi. */
   dossierAnciensMods: string;
+  /** M3b (contrat 1.63 lot 2) : où Frogtend installe les outils de mods pour tout le PC (Fluffy Mod Manager), chacun dans
+   * son sous-dossier ; vide : le dossier proposé d'office sous les données de Frogtend. Jamais un lien ni un dossier
+   * OneDrive « en ligne seulement » (le cœur le revérifie). */
+  dossierOutilsMods: string;
   /** Les anciens dossiers d'abris où il reste des abris (un déplacement incomplet) : toujours lus, jamais écrits. */
   anciensDossiersAbris: string[];
   /** La place au plus des images gardées pour chaque profil (jaquettes, visuels, consoles), en Go : au-delà, les moins
@@ -198,6 +202,7 @@ export const DEFAUTS_PC: ReglagesPc = {
   dossierAbris: '',
   dossierCaptures: '',
   dossierAnciensMods: '',
+  dossierOutilsMods: '',
   anciensDossiersAbris: [],
   plafondImagesGo: 2,
   seuilSauvegardeMo: 200,

@@ -12145,6 +12145,13 @@ pub struct ModInstalleVu {
     #[serde(flatten)]
     m: crate::mods::Manifeste,
     steam_mis_a_jour: bool,
+    /// M3b : un outil installé pour tout le PC (Fluffy) exigé par un mod de ce jeu : le nombre de mods encore confiés à
+    /// lui, tous jeux confondus (`None` : pas un outil du PC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    utilise_par_pc: Option<usize>,
+    /// M3b : un mod déposé chez Fluffy dont le nom figure encore dans un `installed.ini` de Fluffy : un INDICE (« Fluffy
+    /// semble encore l'avoir activé »), jamais une preuve.
+    indice_actif: bool,
 }
 
 /// Le dossier où Frogtend garde les mods d'un jeu (voir `PourMod::garde`), sans rien vérifier d'autre (lecture).
@@ -12165,22 +12172,38 @@ fn buildid_steam(j: &crate::jeux_pc::JeuPc) -> Option<String> {
 
 /// Les mods installés dans un jeu du PC (manifestes du dossier de garde).
 #[tauri::command]
-pub async fn mods_installes(noyau: State<'_, Noyau>, id: i64) -> Resultat<Vec<ModInstalleVu>> {
+pub async fn mods_installes(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> Resultat<Vec<ModInstalleVu>> {
     let j = noyau.jeu_visible(id).await?;
     let Some(garde) = garde_mods(&j) else { return Ok(Vec::new()) };
+    let op = outils_pc(&app).ok();
     let dossier = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none()).map(|i| std::path::PathBuf::from(&i.dossier)).filter(|d| d.is_dir());
     let (l, echecs) = tauri::async_runtime::spawn_blocking(move || {
         // M3a : une mise à jour d'outil abandonnée par une coupure est remise d'abord (échecs au journal).
         let echecs = dossier.map(|d| crate::mods::reprendre_mises_a_jour_abandonnees(&crate::mods::Racines::du_systeme(&d), &garde)).unwrap_or_default();
         let actuel = buildid_steam(&j);
-        let l: Vec<ModInstalleVu> = crate::mods::installes_dans(&garde)
+        let mut l: Vec<ModInstalleVu> = crate::mods::installes_dans(&garde)
             .into_iter()
             .map(|m| ModInstalleVu {
                 // Seulement quand les deux versions sont connues et diffèrent (jamais une alerte sur une inconnue).
                 steam_mis_a_jour: matches!((&m.steam_buildid, &actuel), (Some(a), Some(b)) if a != b),
+                indice_actif: m.archive_deposee.as_ref().is_some_and(crate::mods::indice_encore_active),
+                utilise_par_pc: None,
                 m,
             })
             .collect();
+        // M3b : les outils installés pour tout le PC exigés par un mod de ce jeu (Fluffy), avec le nombre de mods qui
+        // leur sont confiés (tous jeux) : montrés avec les outils du jeu.
+        if let Some(op) = &op {
+            let exiges: Vec<String> = l.iter().flat_map(|x| x.m.outils_requis.clone()).collect();
+            for m in crate::mods::installes_dans(&op.garde) {
+                let Some(o) = m.outil.clone() else { continue };
+                if !exiges.contains(&o.cle) {
+                    continue;
+                }
+                let n = outils_pc_vus(op).into_iter().find(|v| v.cle == o.cle).map(|v| v.utilise_par).unwrap_or(0);
+                l.push(ModInstalleVu { steam_mis_a_jour: false, indice_actif: false, utilise_par_pc: Some(n), m });
+            }
+        }
         (l, echecs)
     })
     .await
@@ -12279,7 +12302,7 @@ pub async fn mod_installer(
 /// Désinstalle un mod : rend les fichiers GARDÉS parce que la personne les avait modifiés (copiés à l'abri), et ceux
 /// laissés à Steam (remplacés par une mise à jour depuis la pose).
 #[tauri::command]
-pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, cle: String) -> Resultat<crate::mods::Retrait> {
+pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, cle: String, desactive_confirme: Option<bool>) -> Resultat<crate::mods::Retrait> {
     let PourMod { j, dossier, garde, steam, .. } = jeu_pour_un_mod(&noyau, id).await?;
     // M2c : un retrait à la fois par (profil, jeu), comme une pose ; le profil ne change pas pendant ce temps.
     let s = noyau.session().await?;
@@ -12288,6 +12311,11 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     // et marqué d'un seul tenant), puis libre (aucun programme ouvert depuis son dossier, aucune partie suivie).
     let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
     mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
+    // M3b : un mod DÉPOSÉ chez Fluffy : rien n'est touché dans le jeu (pas d'abri) ; seulement son archive chez Fluffy,
+    // après le oui de la personne (« As-tu désactivé « X » dans Fluffy ? »), Fluffy fermé.
+    if let Some(m) = crate::mods::installes_dans(&garde).into_iter().find(|m| m.cle == cle && m.archive_deposee.is_some()) {
+        return retirer_mod_depose(&app, &noyau, &s, id, &garde, m, desactive_confirme.unwrap_or(false)).await;
+    }
     abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
     // M3a : l'abri a pu durer : le jeu est toujours libre (revérifié APRÈS l'abri).
     mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
@@ -12327,6 +12355,39 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     if let Some(m) = avant {
         noter_retour_retrait(&app, &s, &m, &r, code);
     }
+    r
+}
+
+/// M3b : le retrait d'un mod déposé chez un outil (Fluffy) : l'outil fermé, puis `desinstaller_depot` (seulement l'archive
+/// déposée par Frogtend, si elle n'a pas changé) ; journal en nombres, retour de pose noté.
+async fn retirer_mod_depose(
+    app: &AppHandle,
+    noyau: &Noyau,
+    s: &std::sync::Arc<crate::noyau::Session>,
+    id: i64,
+    garde: &std::path::Path,
+    m: crate::mods::Manifeste,
+    desactive_confirme: bool,
+) -> Resultat<crate::mods::Retrait> {
+    let op = outils_pc(app)?;
+    let outil = m.archive_deposee.as_ref().map(|a| a.outil.clone()).unwrap_or_default();
+    if op.dossier_de(&outil).is_ok_and(|d| !crate::lancement::processus_du_dossier(&d).is_empty()) {
+        return Err(Erreur::Refus("Fluffy Mod Manager est ouvert : désactive le mod, ferme Fluffy, puis réessaie. Rien n'est retiré.".into()));
+    }
+    let (g, c, op2) = (garde.to_path_buf(), m.cle.clone(), op.clone());
+    let (r, code) = tauri::async_runtime::spawn_blocking(move || crate::mods::avec_code(|| crate::mods::desinstaller_depot(&g, &op2, &c, desactive_confirme)))
+        .await
+        .map_err(|_| Erreur::Disque("Le retrait du mod s'est arrêté brutalement.".into()))?;
+    let r = r.map(|x| crate::mods::Retrait { archive_changee: x.archive_changee, archive_absente: x.archive_absente, ..Default::default() });
+    match &r {
+        Ok(x) => noyau.journaliser(&format!(
+            "mod {} retiré de chez l'outil, jeu {id} (archive {})",
+            m.cle,
+            if x.archive_changee { "changée, gardée" } else if x.archive_absente { "déjà absente" } else { "retirée" }
+        )),
+        Err(_) => noyau.journaliser(&format!("mod {} pas retiré de chez l'outil, jeu {id}", m.cle)),
+    }
+    noter_retour_retrait(app, s, &m, &r, code);
     r
 }
 
@@ -12419,6 +12480,129 @@ pub async fn mods_vortex_etat(noyau: State<'_, Noyau>, id: i64) -> Resultat<Opti
 fn dossier_anciens_mods(app: &AppHandle) -> Option<std::path::PathBuf> {
     let r = app.store("pc.json").ok()?.get("reglages")?;
     r[crate::mods_anciens::REGLAGE].as_str().map(str::trim).filter(|s| !s.is_empty()).map(std::path::PathBuf::from)
+}
+
+/// M3b : le réglage du dossier des outils de mods (`pc.json` ▸ `dossierOutilsMods`) : les outils installés pour tout le
+/// PC (Fluffy Mod Manager), chacun dans `<dossier>\<clé>` (« pas de pieuvre »).
+pub(crate) const REGLAGE_OUTILS_MODS: &str = "dossierOutilsMods";
+
+/// M3b : le dossier des outils de mods proposé d'office (sous les données de Frogtend) et la garde des outils du PC
+/// (leurs manifestes et le registre des dépôts, dans les données de Frogtend).
+fn dossiers_outils_pc_proposes(app: &AppHandle) -> Resultat<(std::path::PathBuf, std::path::PathBuf)> {
+    let donnees = app.path().app_data_dir().map_err(|_| Erreur::Disque("Dossier des données introuvable.".into()))?;
+    Ok((donnees.join("outils-mods"), donnees.join("outils-pc")))
+}
+
+/// M3b : le dossier des outils de mods RÉGLÉ, sinon celui proposé d'office.
+pub(crate) fn outils_pc(app: &AppHandle) -> Resultat<crate::mods::OutilsPc> {
+    let (propose, garde) = dossiers_outils_pc_proposes(app)?;
+    let regle = app
+        .store("pc.json")
+        .ok()
+        .and_then(|s| s.get("reglages"))
+        .and_then(|r| r[REGLAGE_OUTILS_MODS].as_str().map(str::trim).filter(|s| !s.is_empty()).map(std::path::PathBuf::from));
+    Ok(crate::mods::OutilsPc { dossier: regle.unwrap_or(propose), garde })
+}
+
+/// M3b : un outil installé pour tout le PC, tel que l'écran le montre (jamais un nom de fichier technique).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct OutilPcVu {
+    pub cle: String,
+    /// La clé de son manifeste (pour le retirer).
+    pub manifeste: String,
+    pub nom: String,
+    pub version: String,
+    pub pose_le: String,
+    /// Le nombre de mods encore confiés à cet outil (tous les jeux) : son retrait est refusé tant qu'il y en a.
+    pub utilise_par: usize,
+    /// Installé dans un autre dossier que celui réglé aujourd'hui (le réglage a changé depuis) : rien n'y est touché.
+    pub ailleurs: bool,
+    /// Une installation interrompue.
+    pub interrompu: bool,
+}
+
+/// M3b : le dossier des outils de mods et les outils installés pour tout le PC.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct OutilsPcVu {
+    /// Le dossier utilisé (réglé, sinon proposé).
+    pub dossier: String,
+    /// Le dossier proposé d'office.
+    pub propose: String,
+    /// La personne a choisi un dossier (sinon : le dossier proposé).
+    pub regle: bool,
+    /// Pourquoi ce dossier ne convient pas (lien, OneDrive « en ligne seulement »…), sinon `None`.
+    pub refus: Option<String>,
+    pub outils: Vec<OutilPcVu>,
+}
+
+/// M3b : les outils installés pour tout le PC (lus dans la garde des outils du PC, même hors ligne).
+pub(crate) fn outils_pc_vus(op: &crate::mods::OutilsPc) -> Vec<OutilPcVu> {
+    crate::mods::installes_dans(&op.garde)
+        .into_iter()
+        .filter_map(|m| {
+            let o = m.outil.clone()?;
+            let dossier = op.dossier_de(&o.cle).ok();
+            let ailleurs = !matches!((&m.dossier_outil, &dossier), (Some(n), Some(d)) if crate::garde::meme(std::path::Path::new(n), d));
+            let utilise_par = dossier.as_deref().or(m.dossier_outil.as_deref().map(std::path::Path::new)).map(|d| crate::mods::depots_actifs(op, &o.cle, d)).unwrap_or(0);
+            Some(OutilPcVu { cle: o.cle, manifeste: m.cle.clone(), nom: m.mod_nom.clone(), version: o.version, pose_le: m.pose_le.clone(), utilise_par, ailleurs, interrompu: m.etat != "installe" })
+        })
+        .collect()
+}
+
+/// 🧰 M3b : le dossier des outils de mods (réglé ou proposé, et s'il convient) et les outils installés pour tout le PC.
+#[tauri::command]
+pub async fn mods_outils_pc(app: AppHandle) -> Resultat<OutilsPcVu> {
+    let op = outils_pc(&app)?;
+    let (propose, _) = dossiers_outils_pc_proposes(&app)?;
+    let regle = !crate::garde::meme(&op.dossier, &propose);
+    tauri::async_runtime::spawn_blocking(move || {
+        // Une mise à jour d'outil interrompue par une coupure : remise d'abord (comme pour les outils d'un jeu).
+        let _ = crate::mods::reprendre_mises_a_jour_pc(&op);
+        let refus = op.dossier_sur().err().map(|e| e.to_string());
+        OutilsPcVu { dossier: op.dossier.to_string_lossy().to_string(), propose: propose.to_string_lossy().to_string(), regle, refus, outils: outils_pc_vus(&op) }
+    })
+    .await
+    .map_err(|_| Erreur::Disque("La lecture des outils de mods s'est arrêtée brutalement.".into()))
+}
+
+/// 🧰 M3b : un dossier pour les outils de mods convient-il ? (absolu, jamais un dossier de Windows, ni un lien ni une
+/// jonction, jamais « en ligne seulement ») ; `None` : il convient. Rien n'est créé.
+#[tauri::command]
+pub fn mods_outils_pc_refus(chemin: String) -> Option<String> {
+    let d = std::path::PathBuf::from(chemin.trim());
+    if let Some(r) = refus_dossier(&d, "outils") {
+        return Some(r);
+    }
+    crate::mods::OutilsPc { dossier: d, garde: std::path::PathBuf::new() }.dossier_sur().err().map(|e| e.to_string())
+}
+
+/// 🧰 M3b : retire un outil installé pour tout le PC (Fluffy) — refusé tant qu'un mod lui est confié (tous les jeux), ou
+/// qu'il est ouvert ; seuls les fichiers de ses règles partent, jamais les mods qu'on lui a confiés ni ses réglages (son
+/// dossier reste). Le retour de pose (`retrait_ok` / `retrait_echec`, `outil`) est noté.
+#[tauri::command]
+pub async fn mods_outil_pc_retirer(app: AppHandle, noyau: State<'_, Noyau>, cle: String) -> Resultat<crate::mods::Retrait> {
+    if !crate::mods::cle_outil_dossier_sure(&cle) {
+        return Err(Erreur::Refus("Outil inconnu.".into()));
+    }
+    let op = outils_pc(&app)?;
+    let s = noyau.session().await?;
+    let dossier = op.dossier_de(&cle)?;
+    if !crate::lancement::processus_du_dossier(&dossier).is_empty() {
+        return Err(Erreur::Refus("Cet outil est ouvert : ferme-le d'abord. Rien n'est retiré.".into()));
+    }
+    let avant = crate::mods::outil_pose(&op.garde, &cle);
+    let (op2, c2) = (op.clone(), cle.clone());
+    let (r, code) = tauri::async_runtime::spawn_blocking(move || crate::mods::avec_code(|| crate::mods::desinstaller_outil_pc(&op2, &c2)))
+        .await
+        .map_err(|_| Erreur::Disque("Le retrait de l'outil s'est arrêté brutalement.".into()))?;
+    match &r {
+        Ok(x) => noyau.journaliser(&format!("outil {cle} retiré du PC ({} fichier(s) gardé(s), modifiés depuis)", x.gardes.len())),
+        Err(_) => noyau.journaliser(&format!("outil {cle} pas retiré du PC")),
+    }
+    if let Some(m) = avant {
+        noter_retour_retrait(&app, &s, &m, &r, code);
+    }
+    r
 }
 
 /// Le client de Firehouse du profil ouvert, pour le relais Nexus (jamais en mode simulé : Nexus n'y est pas simulé).

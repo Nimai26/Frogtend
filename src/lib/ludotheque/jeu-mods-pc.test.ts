@@ -134,6 +134,38 @@ describe('retirer un mod posé', () => {
     await retirerModPose(3, pose);
     expect((f.confirmer.mock.calls[0][1] as { message: string }).message).not.toContain('💾');
   });
+  it('M3b : un mod confié à Fluffy — le geste d’abord, puis un OUI explicite ; jamais d’abri ni de retrait sans ce oui', async () => {
+    const confie: ModInstalle = {
+      ...pose,
+      mod_nom: 'Skip Intro Movies',
+      domaine: 'residentevil42023',
+      mod_id: 3169,
+      outils_requis: ['fluffy'],
+      archive_deposee: { outil: 'fluffy', dossier_outil: 'X:/o/fluffy', racine: 'Games/RE4R', chemin: 'Games/RE4R/Mods/a.zip', nom: 'a.zip', sha256: '0'.repeat(64) },
+      indice_actif: true,
+    };
+    f.canape = true;
+    expect(await retirerModPose(3, confie)).toBe(true);
+    const [titreGeste, geste] = f.informer.mock.calls[0];
+    expect(titreGeste).toBe('✋ D’abord, dans Fluffy Mod Manager');
+    expect(String(geste)).toContain('désactive « Skip Intro Movies » dans Fluffy');
+    expect(String(geste)).toContain('à la souris, sur l’écran du PC');
+    expect(String(geste)).toContain('Fluffy semble encore l’avoir activé');
+    expect(f.confirmer.mock.calls[0][0]).toBe('✋ As-tu désactivé « Skip Intro Movies » dans Fluffy ?');
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('Sinon le jeu garde des fichiers modifiés.');
+    expect(f.desinstaller).toHaveBeenCalledWith(3, 'm1', true);
+    expect(f.abri).not.toHaveBeenCalled();
+    // « Non » : rien n'est retiré.
+    f.desinstaller.mockClear();
+    f.confirmer.mockImplementation(async () => false);
+    expect(await retirerModPose(3, confie)).toBe(false);
+    expect(f.desinstaller).not.toHaveBeenCalled();
+    // Une archive changée depuis : gardée, et dit.
+    f.confirmer.mockImplementation(async () => true);
+    f.desinstaller.mockImplementationOnce(async () => ({ gardes: [], laisses_a_la_boutique: [], archive_changee: true }) as never);
+    await retirerModPose(3, confie);
+    expect(f.toast.mock.calls.some((c) => String(c[0]).includes('gardée telle quelle'))).toBe(true);
+  });
 });
 
 describe('installer un mod proposé', () => {

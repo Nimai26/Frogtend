@@ -127,7 +127,7 @@ describe('un outil dit avant l’accord', () => {
     const b = { ajoutes: 3, remplaces: 0 };
     expect(bilanPose('Skip', b, null)).toContain('installé');
     const a = bilanPose('Skip', b, null, ['Lance le jeu une fois.']);
-    expect(a).toContain('« Skip » posé, à activer');
+    expect(a).toContain('« Skip » ✋ posé, à activer');
     expect(a).toContain('À faire : Lance le jeu une fois.');
   });
 });

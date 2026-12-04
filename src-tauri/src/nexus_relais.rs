@@ -674,15 +674,19 @@ impl<'a> Relais<'a> {
             let cible = dossier.join(format!("{}.archive", pret.cle));
             let part = dossier.join(format!("{}.part", pret.cle));
             let fichier_etag = dossier.join(format!("{}.etag", pret.cle));
-            // Déjà là (une pose précédente n'a pas réussi) : gardée si son empreinte est la bonne.
-            if std::fs::metadata(&cible).is_ok_and(|m| m.is_file() && m.len() == pret.taille) {
+            // M3b : le nom d'origine (Content-Disposition), gardé à côté ; un fichier vide = « Firehouse ne l'a pas dit ».
+            let fichier_nom = dossier.join(format!("{}.nom", pret.cle));
+            // Déjà là (une pose précédente n'a pas réussi) : gardée si son empreinte est la bonne ET son nom d'origine
+            // noté (une archive d'avant 0.246 sans `.nom` est reçue de nouveau, une fois).
+            if fichier_nom.is_file() && std::fs::metadata(&cible).is_ok_and(|m| m.is_file() && m.len() == pret.taille) {
                 let c = cible.clone();
                 let sha = tokio::task::spawn_blocking(move || crate::sauvegarde::empreinte(&c))
                     .await
                     .map_err(|_| Erreur::Disque("Le contrôle de l'archive s'est arrêté.".into()))??;
                 if sha.eq_ignore_ascii_case(&pret.sha256) {
                     let _ = std::fs::remove_file(&fichier_etag);
-                    return Ok(ArchiveObtenue { chemin: cible, taille: pret.taille, sha256: pret.sha256, cle: pret.cle });
+                    let nom_d_origine = lire_nom_garde(&fichier_nom);
+                    return Ok(ArchiveObtenue { chemin: cible, taille: pret.taille, sha256: pret.sha256, cle: pret.cle, nom_d_origine });
                 }
             }
             std::fs::create_dir_all(dossier)?;
@@ -707,12 +711,21 @@ impl<'a> Relais<'a> {
             };
             let sha_attendu = pret.sha256.clone();
             let etag_fichier = fichier_etag.clone();
+            let nom_fichier = fichier_nom.clone();
             let entetes = move |h: &reqwest::header::HeaderMap, reprise: bool| -> Resultat<()> {
                 // `X-Sha256` (nu) : l'archive servie doit être celle annoncée par `obtenir`, dès la première réponse.
                 if let Some(x) = h.get("x-sha256").and_then(|v| v.to_str().ok()) {
                     if !x.trim().eq_ignore_ascii_case(&sha_attendu) {
                         return Err(Erreur::Conflit("Firehouse sert une autre archive que celle annoncée : rien n'est gardé. Réessaie plus tard.".into()));
                     }
+                }
+                // M3b : le nom d'origine (`Content-Disposition`), noté à chaque réponse qui le porte (200 ou 206) ; une
+                // réponse entière sans lui : noté « inconnu » (fichier vide).
+                let nom = h.get(reqwest::header::CONTENT_DISPOSITION).and_then(|v| v.to_str().ok()).and_then(nom_de_disposition).filter(|n| n.len() <= 600);
+                match nom {
+                    Some(n) => std::fs::write(&nom_fichier, n)?,
+                    None if !reprise => std::fs::write(&nom_fichier, "")?,
+                    None => {}
                 }
                 // Une réponse ENTIÈRE (200) : son ETag est gardé tel quel pour la prochaine reprise.
                 if !reprise {
@@ -742,11 +755,16 @@ impl<'a> Relais<'a> {
             match r {
                 Ok(n) if n == pret.taille => {
                     let _ = std::fs::remove_file(&fichier_etag);
-                    return Ok(ArchiveObtenue { chemin: cible, taille: n, sha256: pret.sha256, cle: pret.cle });
+                    if !fichier_nom.is_file() {
+                        let _ = std::fs::write(&fichier_nom, "");
+                    }
+                    let nom_d_origine = lire_nom_garde(&fichier_nom);
+                    return Ok(ArchiveObtenue { chemin: cible, taille: n, sha256: pret.sha256, cle: pret.cle, nom_d_origine });
                 }
                 Ok(_) => {
                     let _ = std::fs::remove_file(&cible);
                     let _ = std::fs::remove_file(&fichier_etag);
+                    let _ = std::fs::remove_file(&fichier_nom);
                     return Err(Erreur::Serveur("L'archive reçue n'a pas la taille annoncée : elle n'est pas gardée.".into()));
                 }
                 // L'archive a changé chez Firehouse : le début reçu ne vaut plus rien ; `obtenir` relu UNE fois.
@@ -759,9 +777,13 @@ impl<'a> Relais<'a> {
                     if changee.load(Ordering::Relaxed) {
                         let _ = std::fs::remove_file(&part);
                     }
-                    // Plus de `.part` (archive abîmée, trop grosse…) : son ETag ne sert plus à rien.
+                    // Plus de `.part` (archive abîmée, trop grosse…) : son ETag (et son nom noté, M3b) ne servent plus à
+                    // rien — sauf si l'archive complète d'avant est encore là.
                     if !part.exists() {
                         let _ = std::fs::remove_file(&fichier_etag);
+                        if !cible.exists() {
+                            let _ = std::fs::remove_file(&fichier_nom);
+                        }
                     }
                     return Err(e);
                 }
@@ -876,17 +898,92 @@ pub struct ArchiveObtenue {
     pub taille: u64,
     pub sha256: String,
     pub cle: String,
+    /// M3b : le nom d'origine du fichier chez Nexus, lu dans `Content-Disposition` (`filename*=UTF-8''…`, relevé réel du
+    /// 1.54) et gardé à côté de l'archive (`<clé>.nom`) ; `None` : Firehouse ne l'a pas dit. Revérifié avant tout usage
+    /// (`nom_archive_sur`) : il ne sert qu'à déposer l'archive intacte chez un outil (Fluffy), jamais à autre chose.
+    pub nom_d_origine: Option<String>,
 }
 
 impl ArchiveObtenue {
     /// Seb (03/12) : Firehouse garde les archives ; sur le PC, l'archive part APRÈS une pose réussie, et reste sinon
-    /// (pour reprendre sans retélécharger).
+    /// (pour reprendre sans retélécharger). Son nom gardé à côté part avec elle.
     pub fn retirer_apres_pose(&self, pose_reussie: bool) -> Resultat<()> {
         if pose_reussie && self.chemin.is_file() {
             std::fs::remove_file(&self.chemin)?;
+            let _ = std::fs::remove_file(self.chemin.with_extension("nom"));
         }
         Ok(())
     }
+}
+
+/// M3b : le nom de fichier d'un en-tête `Content-Disposition` : `filename*=UTF-8''<octets encodés>` d'abord (forme
+/// réelle de Firehouse), sinon `filename="…"`. Rien d'autre n'est deviné ; `None` : absent ou illisible.
+pub fn nom_de_disposition(v: &str) -> Option<String> {
+    let parties: Vec<&str> = v.split(';').map(str::trim).collect();
+    for p in &parties {
+        if let Some((k, val)) = p.split_once('=') {
+            if k.trim().eq_ignore_ascii_case("filename*") {
+                let val = val.trim().trim_matches('"');
+                let (charset, reste) = val.split_once('\'')?;
+                if !charset.eq_ignore_ascii_case("utf-8") {
+                    return None;
+                }
+                let (_, encode) = reste.split_once('\'')?;
+                return decoder_pourcent(encode);
+            }
+        }
+    }
+    for p in &parties {
+        if let Some((k, val)) = p.split_once('=') {
+            if k.trim().eq_ignore_ascii_case("filename") {
+                let val = val.trim();
+                let val = val.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(val);
+                return (!val.is_empty()).then(|| val.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// M3b : le nom d'origine gardé à côté d'une archive (`<clé>.nom`), plafonné ; vide ou illisible : `None`.
+fn lire_nom_garde(f: &Path) -> Option<String> {
+    if std::fs::metadata(f).map(|m| m.len()).unwrap_or(u64::MAX) > 2048 {
+        return None;
+    }
+    std::fs::read_to_string(f).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// `%XX` → octets, puis UTF-8 strict (un encodage faux : `None`).
+fn decoder_pourcent(t: &str) -> Option<String> {
+    let o = t.as_bytes();
+    let mut r = Vec::with_capacity(o.len());
+    let mut i = 0;
+    while i < o.len() {
+        if o[i] == b'%' {
+            let h = std::str::from_utf8(o.get(i + 1..i + 3)?).ok()?;
+            r.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            r.push(o[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(r).ok().filter(|s| !s.is_empty())
+}
+
+/// M3b : un nom d'archive qu'on peut poser tel quel sur le disque (le nom d'origine d'un mod déposé chez Fluffy) : un nom
+/// de fichier SEUL (jamais un chemin, `..`, un lecteur, un caractère interdit par Windows ou de contrôle, un nom réservé),
+/// court, finissant par `.zip`, `.7z` ou `.rar` (les archives que Fluffy lit).
+pub fn nom_archive_sur(n: &str) -> bool {
+    let bas = n.to_ascii_lowercase();
+    (5..=200).contains(&n.chars().count())
+        && n.trim() == n
+        && !n.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !n.chars().any(char::is_control)
+        && !n.starts_with('.')
+        && !crate::mods::nom_reserve(n)
+        && crate::decompression::chemin_sur(n).as_deref() == Some(n)
+        && (bas.ends_with(".zip") || bas.ends_with(".7z") || bas.ends_with(".rar"))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1206,7 +1303,9 @@ pub enum ReponsePlan {
     /// Seuls `motif` et `texte` sont gardés, et seulement s'ils sont des chaînes (formes non montrées : rien d'autre).
     /// M3a (contrat 1.63, réponse de Firehouse du 04/12) : `avertissements` porté aussi par un plan arrêté (`a_obtenir`
     /// surtout : lu dès ce plan pour entrer dans le premier accord) ; absent = liste vide. Gardés bruts.
-    Arret { etat: String, motif: Option<String>, texte: Option<String>, avertissements: Vec<Value> },
+    /// M3b (lot 2 : « plan a_obtenir : avertissements (attendus) et a_la_main ») : les gestes à la main portés par un plan
+    /// arrêté, lus dès ce plan pour entrer dans le premier accord ; absent = liste vide. Gardés bruts.
+    Arret { etat: String, motif: Option<String>, texte: Option<String>, avertissements: Vec<Value>, a_la_main: Vec<Value> },
     /// 400 `choix_invalide` : le `detail` de Firehouse, à montrer.
     ChoixInvalide(String),
     /// 409 `plan_change` (exemple réel du 04/12) : le `detail` de Firehouse et le NOUVEAU plan (porté à plat dans
@@ -1263,11 +1362,15 @@ pub enum ActionPlan {
     InstallerOutil(String),
     /// M3a (contrat 1.63) : une clé écrite dans un fichier de réglages (forme réelle seulement).
     IniCle(crate::mods_outils::IniCle),
+    /// M3b (contrat 1.63 lot 2, exemple réel D4c) : l'archive du mod copiée INTACTE dans un sous-dossier d'une racine du
+    /// savoir de base `outil` (ex. `fluffy_mods`, `Mods/`). `vers` finit toujours par « / », jamais vide.
+    DeposerArchive { vers_racine: String, vers: String },
 }
 
-/// Les actions d'un plan, analysées UNE À UNE : seules `installer_prerequis`, `poser_mod`, `activer` et (M3a, contrat
-/// 1.63 lot 1) `installer_outil` et `ini_cle` sont acceptées ; toute autre (`argument_lancement` : aucun savoir réel n'en
-/// porte ; `deposer_archive`, `executer_outil`… : lots suivants ; inconnue) fait refuser le mod (pas de forme supposée).
+/// Les actions d'un plan, analysées UNE À UNE : seules `installer_prerequis`, `poser_mod`, `activer`, (M3a, contrat
+/// 1.63 lot 1) `installer_outil` et `ini_cle`, et (M3b, lot 2) `deposer_archive` sont acceptées ; toute autre
+/// (`argument_lancement` : aucun savoir réel n'en porte ; `executer_outil`… : lots suivants ; inconnue) fait refuser le
+/// mod (pas de forme supposée).
 pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
     let illisible = || Erreur::Refus("Le plan de pose de ce mod est illisible : rien n'est installé.".into());
     let mut r = Vec::new();
@@ -1295,6 +1398,17 @@ pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
                 r.push(ActionPlan::InstallerOutil(cle.to_string()));
             }
             Some("ini_cle") => r.push(ActionPlan::IniCle(crate::mods_outils::IniCle::depuis(a)?)),
+            // M3b : `deposer_archive {vers_racine, vers}` (forme réelle D4c) ; `vers` : un dossier relatif sûr finissant
+            // par « / » (jamais vide, jamais `..`, jamais absolu) ; toute autre forme : le mod est refusé.
+            Some("deposer_archive") => {
+                let vers_racine = a["vers_racine"].as_str().filter(|r| (1..=64).contains(&r.len()) && !r.contains(['\r', '\n', '\0'])).ok_or_else(illisible)?;
+                let vers = a["vers"].as_str().ok_or_else(illisible)?;
+                let sans = vers.strip_suffix('/').filter(|v| !v.is_empty()).ok_or_else(illisible)?;
+                if crate::decompression::chemin_sur(sans).as_deref() != Some(sans) || sans.split('/').any(crate::mods::nom_reserve) {
+                    return Err(illisible());
+                }
+                r.push(ActionPlan::DeposerArchive { vers_racine: vers_racine.to_string(), vers: vers.to_string() });
+            }
             Some(autre) => {
                 // Le nom de l'action seulement s'il est court et sûr (jamais un texte arbitraire).
                 let nom = if autre.len() <= 40 && autre.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { format!(" (« {autre} »)") } else { String::new() };
@@ -1784,6 +1898,7 @@ pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resulta
             motif: v["motif"].as_str().map(String::from),
             texte: v["texte"].as_str().map(String::from),
             avertissements: v["avertissements"].as_array().cloned().unwrap_or_default(),
+            a_la_main: v["a_la_main"].as_array().cloned().unwrap_or_default(),
         }),
     }
 }
@@ -2064,7 +2179,7 @@ impl<'a> Relais<'a> {
                     .map_err(|_| Erreur::Disque("Le contrôle de l'outil s'est arrêté.".into()))??;
                 if calcule.eq_ignore_ascii_case(&sha) {
                     let _ = std::fs::remove_file(&fichier_etag);
-                    return Ok(ArchiveObtenue { chemin: cible, taille, sha256: sha, cle: nom });
+                    return Ok(ArchiveObtenue { chemin: cible, taille, sha256: sha, cle: nom, nom_d_origine: None });
                 }
                 let _ = std::fs::remove_file(&cible);
             }
@@ -2149,7 +2264,7 @@ impl<'a> Relais<'a> {
             match r {
                 Ok(n) if n == taille => {
                     let _ = std::fs::remove_file(&fichier_etag);
-                    return Ok(ArchiveObtenue { chemin: cible, taille: n, sha256: sha, cle: nom });
+                    return Ok(ArchiveObtenue { chemin: cible, taille: n, sha256: sha, cle: nom, nom_d_origine: None });
                 }
                 Ok(_) => {
                     let _ = std::fs::remove_file(&cible);
@@ -2571,7 +2686,13 @@ mod tests {
         });
         let archive = s.mock(|w, t| {
             w.method(GET).path(format!("/api/jeux/v1/nexus/fichier/{CLE_XCOM}/archive")).header("authorization", "Bearer j");
-            t.status(200).header("ETag", format!("\"{}\"", sha_de(&o))).header("X-Sha256", sha_de(&o)).header("X-Complet", "1").body(o.clone());
+            // M3b : le nom d'origine, forme réelle (`filename*` UTF-8 encodé, relevé du 1.54).
+            t.status(200)
+                .header("ETag", format!("\"{}\"", sha_de(&o)))
+                .header("X-Sha256", sha_de(&o))
+                .header("X-Complet", "1")
+                .header("Content-Disposition", "attachment; filename*=UTF-8''Mon%20mod%20%C3%A9t%C3%A9-345-1-0.zip")
+                .body(o.clone());
         });
         let c = Client::nouveau(&s.base_url(), "j").unwrap();
         let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
@@ -2588,14 +2709,22 @@ mod tests {
         assert_eq!(vus.lock().unwrap().last(), Some(&("telechargement", o.len() as u64, o.len() as u64)));
         obtenir.assert_hits(1);
         archive.assert_hits(1);
-        // Déjà là et juste (une pose ratée) : pas retéléchargée.
-        relais(&c, &g).telecharger_archive(&src, "xcom2", 345, 9001, Some("1.2"), &travail, &arret, &|_, _, _| {}).await.unwrap();
+        // M3b : le nom d'origine, décodé et gardé à côté (`<clé>.nom`).
+        assert_eq!(a.nom_d_origine.as_deref(), Some("Mon mod été-345-1-0.zip"));
+        // Déjà là et juste (une pose ratée) : pas retéléchargée ; son nom relu.
+        let b = relais(&c, &g).telecharger_archive(&src, "xcom2", 345, 9001, Some("1.2"), &travail, &arret, &|_, _, _| {}).await.unwrap();
         archive.assert_hits(1);
-        // Gardée tant que la pose n'a pas réussi ; retirée après.
+        assert_eq!(b.nom_d_origine, a.nom_d_origine);
+        // Une archive d'avant 0.246 (sans nom noté) : reçue de nouveau, une fois.
+        std::fs::remove_file(travail.join(format!("{CLE_XCOM}.nom"))).unwrap();
+        let b = relais(&c, &g).telecharger_archive(&src, "xcom2", 345, 9001, Some("1.2"), &travail, &arret, &|_, _, _| {}).await.unwrap();
+        archive.assert_hits(2);
+        assert_eq!(b.nom_d_origine.as_deref(), Some("Mon mod été-345-1-0.zip"));
+        // Gardée tant que la pose n'a pas réussi ; retirée après (son nom avec elle).
         a.retirer_apres_pose(false).unwrap();
         assert!(a.chemin.exists());
         a.retirer_apres_pose(true).unwrap();
-        assert!(!a.chemin.exists());
+        assert!(!a.chemin.exists() && !travail.join(format!("{CLE_XCOM}.nom")).exists());
     }
 
     /// Un téléchargement COUPÉ (arrêté au premier morceau) reprend : l'ETag de la première réponse est gardé à côté du
@@ -2989,6 +3118,36 @@ pub(crate) mod exemples_162 {
     }
 }
 
+#[cfg(test)]
+mod tests_m3b {
+    use super::*;
+
+    #[test]
+    fn le_nom_d_origine_se_lit_dans_content_disposition() {
+        // Forme réelle (1.54, CET 107) : `filename*` UTF-8 encodé.
+        let reel = "attachment; filename*=UTF-8''CET%201.38.1%20-%20Game%20version%202.5%20107%201.38.1%202026-10-26T01-28Z%20ozVyzbb0n.zip";
+        assert_eq!(nom_de_disposition(reel).as_deref(), Some("CET 1.38.1 - Game version 2.5 107 1.38.1 2026-10-26T01-28Z ozVyzbb0n.zip"));
+        assert_eq!(nom_de_disposition("attachment; filename*=UTF-8''REFramework.zip").as_deref(), Some("REFramework.zip"));
+        assert_eq!(nom_de_disposition("attachment; filename=\"BGM.bars\"").as_deref(), Some("BGM.bars"));
+        // `filename*` d'abord ; un autre jeu de caractères, un encodage faux, ou rien : inconnu.
+        assert_eq!(nom_de_disposition("attachment; filename=\"a.zip\"; filename*=UTF-8''b.zip").as_deref(), Some("b.zip"));
+        for faux in ["attachment", "attachment; filename*=ISO-8859-1''a.zip", "attachment; filename*=UTF-8''%E9.zip", "attachment; filename*=UTF-8''%Z1.zip", "attachment; filename*=UTF-8''"] {
+            assert_eq!(nom_de_disposition(faux), None, "{faux}");
+        }
+    }
+
+    #[test]
+    fn seul_un_nom_d_archive_sur_se_depose() {
+        for ok in ["Skip Intro Movies for RE4R-3169-1-0-1680000000.zip", "mod.7z", "Mon mod été.RAR"] {
+            assert!(nom_archive_sur(ok), "{ok}");
+        }
+        for faux in ["../a.zip", "a/b.zip", "a\\b.zip", "C:a.zip", "CON.zip", "nul.7z", "a.exe", "a.zip ", " a.zip", ".zip", "a?.zip", "a\u{7}.zip", "a.zip.", "x.zi"] {
+            assert!(!nom_archive_sur(faux), "{faux:?}");
+        }
+        assert!(!nom_archive_sur(&format!("{}.zip", "a".repeat(200))));
+    }
+}
+
 /// M3a : les exemples RÉELS du contrat 1.63, lot 1 (Firehouse 4.44.0, 04/12), recopiés TELS QUELS.
 #[cfg(test)]
 pub(crate) mod exemples_163 {
@@ -2998,6 +3157,17 @@ pub(crate) mod exemples_163 {
     pub const SAVOIR_RE4: &str = include_str!("../fixtures/nexus163/savoir-re4-2026-12-04.10.json");
     /// L'ETag réel du registre D1 (servi entre guillemets).
     pub const ETAG_D1: &str = "\"8f528f2e01b5dced6fac1682c4135fa3b4f83525ef220e13ecfce44909945014\"";
+    // M3b : le lot 2 (Firehouse 4.45.0, 04/12) — EXEMPLES « 🧰 1.63 lot 2 », tels quels.
+    /// D4a : l'entrée `fluffy` du registre (portée « pc », installation dans son dossier).
+    pub const OUTIL_FLUFFY_D4A: &str = include_str!("../fixtures/nexus163/outil-fluffy-d4a.json");
+    /// D4b : le savoir RE4 2023 confié à Fluffy (racine `fluffy_mods` de base `outil`).
+    pub const SAVOIR_RE4_FLUFFY_D4B: &str = include_str!("../fixtures/nexus163/savoir-re4-fluffy-2026-12-04.11-d4b.json");
+    /// D4c : le plan « Skip Intro Movies » sous Fluffy (`installer_outil fluffy`, `deposer_archive`, un geste à la main).
+    pub const PLAN_RE4_FLUFFY_D4C: &str = include_str!("../fixtures/nexus163/plan-re4-3169-17791-fluffy-d4c.json");
+    /// D3 bis : le même plan, jeu rendu à Frogtend (remplace le D3 du lot 1).
+    pub const PLAN_RE4_D3_BIS: &str = include_str!("../fixtures/nexus163/plan-re4-3169-17791-pret-d3bis.json");
+    /// Le plan `a_obtenir` 5138/19410 complet (avertissements attendus, `a_la_main` vide).
+    pub const PLAN_A_OBTENIR_5138: &str = include_str!("../fixtures/nexus163/plan-re4-5138-19410-a-obtenir.json");
 }
 
 #[cfg(test)]
@@ -3112,7 +3282,7 @@ mod tests_162 {
         assert_eq!(texte_arret("refuse", None, Some(" ")), "Firehouse refuse de poser ce mod.");
         // Un arrêt garde motif et texte seulement s'ils sont des chaînes.
         let a = lire_plan(&json!({"ok": true, "etat": "a_la_main", "texte": "Lance l'installeur.", "motif": {"x": 1}}), "xcom2", 78, 2256).unwrap();
-        assert_eq!(a, ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![] });
+        assert_eq!(a, ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![], a_la_main: vec![] });
         assert!(matches!(a.pret(), Err(Erreur::Refus(m)) if m.contains("à la main") && m.contains("installeur")));
         for etat in ["a_obtenir", "refuse", "inconnu", "nouveau_jamais_vu"] {
             assert!(matches!(lire_plan(&json!({"ok": true, "etat": etat}), "xcom2", 78, 2256).unwrap(), ReponsePlan::Arret { .. }), "{etat}");
@@ -3586,7 +3756,7 @@ mod tests_m2d {
     #[test]
     fn le_plan_fluffy_a_obtenir_est_un_arret_et_l_apercu_n_est_jamais_lu() {
         match lire_plan(&v(PLAN_FLUFFY_A_OBTENIR), "residentevil42023", 14, 6737).unwrap() {
-            ReponsePlan::Arret { etat, motif, texte, avertissements } => assert_eq!((etat.as_str(), motif, texte, avertissements.len()), ("a_obtenir", None, None, 0)),
+            ReponsePlan::Arret { etat, motif, texte, avertissements, .. } => assert_eq!((etat.as_str(), motif, texte, avertissements.len()), ("a_obtenir", None, None, 0)),
             autre => panic!("{autre:?}"),
         }
         let p = match lire_plan(&v(PLAN_RE4_SKIP_INTRO), "residentevil42023", 3169, 17791).unwrap() {

@@ -40,6 +40,11 @@ export interface ModPcVu {
   utilisePar?: number;
 }
 
+/** M3b : un outil installé pour tout le PC (Fluffy Mod Manager), pas dans le dossier du jeu. */
+export function outilDuPc(m: ModInstalle): boolean {
+  return m.outil?.portee === 'pc';
+}
+
 /** M3a : les mods posés par Frogtend, sans les OUTILS (comptés à part). */
 export function modsSeulement(poses: ModInstalle[]): ModInstalle[] {
   return poses.filter((m) => !m.outil);
@@ -90,7 +95,10 @@ export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vorte
       // M3a : un outil posé a sa clé à part (jamais confondu avec un mod du même nom).
       if (m.outil) {
         const c = cle(`ou-${empreinte(m.outil.cle)}`, `ou-${empreinte(`cle:${m.cle}`)}`);
-        return c ? { cle: c, nom: m.mod_nom, description: '', sorte: 'outil' as const, pose: m, utilisePar: modsQuiExigent(poses, m.outil.cle) } : null;
+        // M3b : un outil installé pour tout le PC (Fluffy) : les mods qui lui sont confiés dans TOUS les jeux (dit par le
+        // cœur), pas seulement ceux de ce jeu.
+        const utilisePar = outilDuPc(m) ? (m.utilise_par_pc ?? 0) : modsQuiExigent(poses, m.outil.cle);
+        return c ? { cle: c, nom: m.mod_nom, description: '', sorte: 'outil' as const, pose: m, utilisePar } : null;
       }
       const c = cle(`fr-${empreinte(m.mod_nom)}`, `fr-${empreinte(`cle:${m.cle}`)}`);
       return c ? { cle: c, nom: m.mod_nom, description: decrits.get(m.mod_nom) ?? '', sorte: 'pose' as const, pose: m } : null;
@@ -203,7 +211,18 @@ export function detailPc(m: ModPcVu): string {
     // M3a : un outil (« utilisé par N mods », et pourquoi il ne se retire pas encore) ; un mod qui attend un geste.
     if (m.sorte === 'outil') {
       const n = m.utilisePar ?? 0;
+      // M3b : un outil pour tout le PC : les mods qui lui sont confiés, tous jeux confondus.
+      if (outilDuPc(m.pose)) {
+        return n > 0
+          ? `🧰 Outil pour tout le PC · ${n} mod${n > 1 ? 's lui sont confiés' : ' lui est confié'} (tous jeux) : il ne se retire qu’après ${n > 1 ? 'eux' : 'lui'}.`
+          : '🧰 Outil pour tout le PC · plus aucun mod ne lui est confié';
+      }
       return n > 0 ? `${detailOutil(n)} — ${motifOutilUtilise(n)}` : detailOutil(n);
+    }
+    // M3b : un mod confié à Fluffy (son archive déposée chez lui) : à activer dans Fluffy.
+    if (m.pose.archive_deposee) {
+      const g = m.pose.a_activer?.length ? m.pose.a_activer.join(' ; ') : 'active-le dans Fluffy Mod Manager';
+      return `✋ Confié à Fluffy, à activer : ${g}${m.pose.indice_actif ? ' · Fluffy semble l’avoir activé' : ''}`;
     }
     if (m.pose.a_activer?.length) return `✋ Posé, à activer : ${m.pose.a_activer.join(' ; ')}`;
     if (m.pose.steam_mis_a_jour) return '⚠ Le jeu a été mis à jour par sa boutique depuis : le mod a pu être défait. Retire-le, puis réinstalle-le.';
