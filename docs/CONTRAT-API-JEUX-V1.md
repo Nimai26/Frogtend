@@ -1056,6 +1056,13 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   annoncée** : `avertissement_pose` dans le savoir (une phrase ou null, TOUJOURS présent comme `exe`), posé sur les
   savoirs RE Engine (Loose File Loader de REFramework). Seb a tranché la sécurité du 1.63 ; projet « outils de mods »
   à venir.
+- **4.42.3 SERVIE (04/12 04:43)** : `avertissement_pose` dans le savoir, TOUJOURS présent (phrase ou null), à afficher
+  TEL QUEL avant la pose et sur la fiche du jeu. Valeur réelle (residentevil42023, residentevil22019) : « Les mods de ce
+  jeu qui remplacent des fichiers (dossier natives/) n'ont d'effet que si REFramework est installé et que son « Loose
+  File Loader » est activé (menu de REFramework, touche Inser). Sans cela, le mod est posé mais le jeu ne le voit
+  pas. » ; tous les autres savoirs : null. Cap annoncé (Seb, pas de validation jeu par jeu) : « familles de moteurs »
+  (RE Engine, REDengine, Bethesda, Unreal, Unity…) héritées par chaque jeu, auto-vérification du savoir sur les
+  archives des mods populaires, puis 1.63 ; formes actuelles inchangées (un champ `famille` pourrait s'ajouter).
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
