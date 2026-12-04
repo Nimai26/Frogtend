@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.246.1 — 🛠 Correctif : la liste des outils de mods
+
+- Si Firehouse sert un outil avec une information manquante, Frogtend l'écarte simplement : les autres outils
+  (REFramework, Fluffy…) restent installables. Avant, toute la liste devenait illisible.
+- Petit détail : une espace manquait avant la raison de la compatibilité d'un mod (« Marche avec ta version — … »).
+
 ## 0.246.0 — 🧰 Fluffy Mod Manager
 
 - Nouveau réglage (Emplacements, et au canapé) : « Dossier des outils de mods », où vont les outils qui servent à tout
