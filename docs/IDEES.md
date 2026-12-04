@@ -256,3 +256,4 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **Frogtend tape l'adresse du serveur dans le jeu** (30/11, avis de l'expert lancement) : au canapé, la saisie de
   l'adresse et du mot de passe dans Palworld à la manette est le point faible. Piste : clavier à l'écran de Steam
   (Big Picture, non vérifié) ou saisie simulée par Frogtend. À étudier, pas dans SV4.
+- (04/12) Images des serveurs gardées par profil : les faire entrer dans le plafond des images et le ménage (serveurs retirés de la liste), comme les jaquettes. Volume faible aujourd'hui.

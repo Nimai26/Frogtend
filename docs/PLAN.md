@@ -1140,7 +1140,7 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   que ce soit lui qui ait choisi une image personnelle. » → toute image servie par Firehouse est gardée PAR PROFIL et
   montrée hors ligne ; empreinte changée ou ETag (If-None-Match → 304 garde, 200 remplace) ; image désignée par id =
   immuable ; image personnelle jamais remplacée. État (04/12) : jaquettes, galerie, visuels déjà conformes (par profil,
-  sous empreinte, repli hors ligne) ; À FAIRE : images des serveurs (relues à chaque fois, aucun cache disque),
+  sous empreinte, repli hors ligne) ; images des serveurs FAITES le 04/12 (commit a0b14e9 : par profil, sous l'empreinte, hors ligne ; plafond/ménage pas inclus, cf. IDEES),
   vignettes des mods PC (route Firehouse 4.41.5 ; `image_empreinte` demandée dans les listes et la fiche).
 - **M2c LIVRÉ en 0.243.0 (04/12)** : cœur (commit « M2c cœur », revues contrat + lancement, contre-relecture) puis
   orchestration et interface (`commandes/mods_pc.rs`, `installNexus.ts`, `modsNexus*.ts`, fenêtre `fomod`, ListeMods
