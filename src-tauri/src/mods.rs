@@ -532,6 +532,10 @@ pub struct Manifeste {
     /// M3b : un mod DÉPOSÉ chez un outil (`deposer_archive`, Fluffy) : son archive intacte, et où elle est.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_deposee: Option<ArchiveDeposee>,
+    /// M4a (contrat 1.64, packs) : les choix FOMOD faits à la pose (ids de Firehouse), pour « Garder ma sélection comme
+    /// pack ». Absent : pas d'installateur à choix, ou mod posé avant la 0.248.0 (ses choix ne sont pas connus).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choix: Option<Vec<String>>,
 }
 
 /// M3b (contrat 1.63 lot 2) : l'archive d'un mod déposée INTACTE chez un outil (Fluffy). Frogtend ne retire QUE ce
@@ -2038,6 +2042,8 @@ pub struct InfosPose {
     pub dossier_outil: Option<String>,
     /// M3c : la mise à jour d'un outil — les clés notées par SA version d'avant (reprises à la pose).
     pub ini_herite: Vec<crate::mods_outils::IniPosee>,
+    /// M4a : les choix FOMOD faits à la pose (notés au manifeste).
+    pub choix: Option<Vec<String>>,
 }
 
 /// La clé du manifeste d'un fichier de mod de Nexus (domaine, mod, fichier) : 16 hexadécimaux, stable.
@@ -2433,6 +2439,7 @@ pub fn installer_regles_controlees(
         outils_requis: infos.outils_requis.clone(),
         a_activer: infos.a_activer.clone(),
         dossier_outil: infos.dossier_outil.clone(),
+        choix: infos.choix.clone(),
         ..Default::default()
     };
     poser(racines, garde, archive, cibles, m, activation, &infos.ini, &infos.ini_herite, progres)
@@ -2539,6 +2546,8 @@ pub struct DemandeNexus {
     pub outils_pc: Option<OutilsPc>,
     /// M3b : le nom d'origine de l'archive du mod (`Content-Disposition`), pour la déposer intacte chez un outil.
     pub nom_archive: Option<String>,
+    /// M4a : les choix FOMOD de cette pose (notés au manifeste, repris par « Garder ma sélection comme pack »).
+    pub choix: Option<Vec<String>>,
 }
 
 /// M3a : un outil du registre, et son archive (téléchargée et vérifiée) quand il est à poser.
@@ -4107,6 +4116,7 @@ fn installer_plan_nexus_interne(
         a_activer,
         dossier_outil: None,
         ini_herite: Vec::new(),
+        choix: d.choix.clone().filter(|c| !c.is_empty()),
     };
     let r = match (&depot, regles, d.outils_pc.as_ref()) {
         (Some(p), _, Some(op)) => {
@@ -4128,6 +4138,7 @@ fn installer_plan_nexus_interne(
                 sauvegardes: infos.sauvegardes.clone(),
                 outils_requis: infos.outils_requis.clone(),
                 a_activer: infos.a_activer.clone(),
+                choix: infos.choix.clone(),
                 ..Default::default()
             };
             progres("pose", 0, 1);
@@ -4154,6 +4165,133 @@ fn installer_plan_nexus_interne(
             Err(e)
         }
     }
+}
+
+/// M4a (contrat 1.64, packs) : pose des OUTILS SEULS — l'élément `{sorte: "outil", cle}` d'un pack, « posé même sans mod
+/// qui l'exige » — dans l'ordre de `d.outils`, chacun avec son manifeste, comme la pose d'un plan les pose : savoir
+/// revérifié pour CE jeu, outil sain et de portée `jeu` (un outil pour tout le PC posé seul : pas encore géré), ce qu'il
+/// faut en faire (déjà posé à cette révision : rien ; mise à jour seulement si acceptée), ceux qu'il requiert déjà posés
+/// ou posés avant lui ici, réglages calculés à blanc. Tout échec DÉFAIT ce qui a été posé dans cette opération (une mise
+/// à jour : l'ancienne version remise). Le jeu doit être libre (vérifié par l'appelant juste avant).
+pub fn installer_outils_seuls(
+    racines: &Racines,
+    garde: &Path,
+    savoir: &crate::nexus_relais::SavoirNexus,
+    d: &DemandeNexus,
+    suivi: &mut SuiviPose,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<()> {
+    let _verrou = VERROU_OUTILS_PC.lock().unwrap_or_else(|e| e.into_inner());
+    let (r, code) = avec_code(|| installer_outils_seuls_interne(racines, garde, savoir, d, suivi, progres));
+    if r.is_err() {
+        suivi.code = code;
+    }
+    r
+}
+
+fn installer_outils_seuls_interne(
+    racines: &Racines,
+    garde: &Path,
+    savoir: &crate::nexus_relais::SavoirNexus,
+    d: &DemandeNexus,
+    suivi: &mut SuiviPose,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<()> {
+    suivi.echecs_defaite.extend(reprendre_mises_a_jour_abandonnees(racines, garde));
+    if !crate::nexus_relais::domaine_valable(&d.domaine) {
+        return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
+    }
+    let sv = verifier_savoir(savoir)?;
+    if savoir.jeu.as_deref() != Some(d.domaine.as_str()) {
+        return Err(refus_savoir("un autre jeu"));
+    }
+    let cles: Vec<&str> = d.outils.iter().map(|f| f.outil.cle.as_str()).collect();
+    let mut a_faire: Vec<(&OutilFourni, BesoinOutil)> = Vec::new();
+    for (k, f) in d.outils.iter().enumerate() {
+        let o = &f.outil;
+        if !o.sain() {
+            suivi.outil_en_echec = Some(o.cle.clone());
+            return Err(Erreur::Refus("Firehouse décrit cet outil d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into()));
+        }
+        if o.portee != "jeu" {
+            suivi.outil_en_echec = Some(o.cle.clone());
+            return Err(crate::mods_outils::pas_encore_gere("un outil pour tout le PC posé sans mod"));
+        }
+        let b = besoin_outil(garde, o, d.outils_maj.contains(&o.cle))?;
+        if b == BesoinOutil::Rien {
+            continue;
+        }
+        for r in &o.requiert {
+            let avant_lui = cles[..k].contains(&r.as_str());
+            let deja = outil_pose(garde, r).is_some_and(|m| m.etat == "installe");
+            if !avant_lui && !deja {
+                suivi.outil_en_echec = Some(o.cle.clone());
+                return Err(code("non_couvert", Erreur::Refus(format!("« {} » a besoin d'un autre outil que ce pack n'installe pas : rien n'est installé.", o.nom.trim()))));
+            }
+        }
+        a_faire.push((f, b));
+    }
+    // Ce qui se vérifie sans rien toucher, AVANT le premier outil.
+    let mut prets: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf, Vec<IniCible>)> = Vec::new();
+    for (f, b) in a_faire {
+        match preparer_outil(racines, garde, f, savoir, &sv) {
+            Ok((r, a, ini)) => prets.push((f, b, r, a, ini)),
+            Err(e) => {
+                suivi.outil_en_echec = Some(f.outil.cle.clone());
+                return Err(e);
+            }
+        }
+    }
+    let tous: Vec<IniCible> = prets.iter().flat_map(|p| p.4.iter().cloned()).collect();
+    if !tous.is_empty() {
+        verifier_ini_a_blanc(racines, garde, &tous)?;
+    }
+    let mut poses_ici: Vec<String> = Vec::new();
+    let mut anciens: Vec<AncienOutil> = Vec::new();
+    let defaire_tout = |poses_ici: &[String], anciens: &[AncienOutil]| -> Vec<String> {
+        let mut echecs = Vec::new();
+        for c in poses_ici.iter().rev() {
+            if desinstaller_racines_avec(racines, garde, &crate::mods_outils::cle_manifeste_outil(c), false, true).is_err() {
+                echecs.push(format!("{c} retrait"));
+            }
+        }
+        for a in anciens.iter().rev() {
+            let nom = a.dossier.file_name().map(|n| n.to_string_lossy().chars().take(16).collect::<String>()).unwrap_or_default();
+            match remettre_ancien_outil(racines, garde, &a.dossier) {
+                Err(_) => echecs.push(format!("{nom} remise")),
+                Ok(n) if n > 0 => echecs.push(format!("{nom} reglages laisses {n}")),
+                Ok(_) => {}
+            }
+        }
+        echecs
+    };
+    for (f, b, r, a, ini_outil) in &prets {
+        let o = &f.outil;
+        let mut ini_herite: Vec<crate::mods_outils::IniPosee> = Vec::new();
+        if *b == BesoinOutil::MettreAJour {
+            let Some(m) = outil_pose(garde, &o.cle) else { continue };
+            ini_herite = m.ini.clone();
+            match retirer_pour_mise_a_jour(racines, garde, &m) {
+                Ok(x) => anciens.push(x),
+                Err(e) => {
+                    suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
+                    suivi.outil_en_echec = Some(o.cle.clone());
+                    return Err(e);
+                }
+            }
+        }
+        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, d, &sv.ne_jamais_ecraser, progres) {
+            suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
+            suivi.outil_en_echec = Some(o.cle.clone());
+            return Err(e);
+        }
+        poses_ici.push(o.cle.clone());
+    }
+    suivi.outils_poses.extend(poses_ici);
+    for a in &anciens {
+        let _ = std::fs::remove_dir_all(&a.dossier);
+    }
+    Ok(())
 }
 
 /// Course jeu/mod : juste avant une pose (l'archive a pu mettre longtemps à venir), le jeu est toujours libre — aucun
@@ -5310,8 +5448,13 @@ mod tests {
         archive_skyrim(&a);
         let (savoir, plan): (SavoirNexus, PlanNexus) = (serde_json::from_value(ex::v(ex::SAVOIR_SKYRIM)).unwrap(), plan_de(ex::PLAN_SKYRIM_PRET));
         let garde = dossier_mods(&jeu);
-        let b = installer_plan_nexus(&racines, &garde, &a, &savoir, &plan, &demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET), &|_, _, _| {}).unwrap();
+        // M4a : les choix FOMOD de la pose (ceux du plan réel prêt) sont notés au manifeste.
+        let choix: Vec<String> = plan.fomod.as_ref().unwrap().etapes.iter().flat_map(|e| e.choix.iter().filter(|c| c.choisi == Some(true)).map(|c| c.id.clone())).collect();
+        assert!(!choix.is_empty());
+        let dm = DemandeNexus { choix: Some(choix.clone()), ..demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET) };
+        let b = installer_plan_nexus(&racines, &garde, &a, &savoir, &plan, &dm, &|_, _, _| {}).unwrap();
         assert_eq!(b.remplaces, 1);
+        assert_eq!(installes_dans(&garde)[0].choix.as_ref(), Some(&choix));
         let cle = installes_dans(&garde)[0].cle.clone();
         let active = std::fs::read(&plugins).unwrap();
         // L'original gardé disparaît.
@@ -7432,5 +7575,78 @@ mod tests {
         let (r, _) = poser(&demande_sharp(&a, outils_sharp(d.path())), &plan, &sv);
         assert!(r.unwrap_err().to_string().contains("comment ce jeu affiche ses images"));
         assert_eq!(sans_frogtend(&jeu), photo);
+    }
+
+    // --- M4a (04/12) : les OUTILS SEULS d'un pack (`{sorte: "outil", cle: "reshade"}` du pack réel de Skyrim SE), posés
+    // par `installer_outils_seuls` avec l'entrée réelle du registre et une archive fabriquée.
+
+    fn demande_outils(outils: Vec<OutilFourni>) -> DemandeNexus {
+        DemandeNexus { domaine: "skyrimspecialedition".into(), quand: "2026-12-04T19:51:12+01:00".into(), version_jeu: Some("1.6.1170.0".into()), outils, ..Default::default() }
+    }
+
+    #[test]
+    fn un_outil_du_pack_se_pose_seul_et_se_retire_comme_les_autres() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        let avant = sans_frogtend(&jeu);
+        let mut suivi = SuiviPose::default();
+        installer_outils_seuls(&racines, &garde, &savoir_d5c(), &demande_outils(vec![outil_3c(d.path(), "reshade")]), &mut suivi, &|_, _, _| {}).unwrap();
+        assert_eq!(suivi.outils_poses, ["reshade"]);
+        // Posé comme par un plan : la DLL sous le nom choisi selon le jeu, ses réglages, son manifeste d'outil.
+        assert_eq!(std::fs::read(jeu.join("dxgi.dll")).unwrap(), b"ReShade64.dll 6.8.0");
+        let m = outil_pose(&garde, "reshade").unwrap();
+        assert_eq!((m.etat.as_str(), m.mod_id, m.outil.as_ref().map(|o| o.portee.as_str())), ("installe", None, Some("jeu")));
+        assert!(m.ini.len() >= 2, "EffectSearchPaths et TextureSearchPaths notés");
+        // Déjà posé à la même révision : rien n'est refait.
+        let mut s2 = SuiviPose::default();
+        installer_outils_seuls(&racines, &garde, &savoir_d5c(), &demande_outils(vec![outil_3c(d.path(), "reshade")]), &mut s2, &|_, _, _| {}).unwrap();
+        assert!(s2.outils_poses.is_empty());
+        // Il se retire comme tout outil : le jeu redevient comme avant.
+        desinstaller_racines(&racines, &garde, &m.cle, false).unwrap();
+        assert_eq!(sans_frogtend(&jeu), avant);
+    }
+
+    #[test]
+    fn un_outil_seul_sans_ce_qu_il_requiert_ou_d_un_autre_jeu_est_refuse_sans_rien_poser() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        let photo = sans_frogtend(&jeu);
+        // Un paquet d'effets sans les effets standards qu'il requiert : refus, rien n'est posé.
+        let mut suivi = SuiviPose::default();
+        let e = installer_outils_seuls(&racines, &garde, &savoir_d5c(), &demande_outils(vec![outil_3c(d.path(), "reshade_fx_sweetfx")]), &mut suivi, &|_, _, _| {}).unwrap_err();
+        assert!(e.to_string().contains("a besoin d'un autre outil"), "{e}");
+        assert_eq!((suivi.outil_en_echec.as_deref(), suivi.code), (Some("reshade_fx_sweetfx"), Some("non_couvert")));
+        // Avec eux, posés avant lui dans la même opération : posé.
+        let mut suivi = SuiviPose::default();
+        installer_outils_seuls(&racines, &garde, &savoir_d5c(), &demande_outils(vec![outil_3c(d.path(), "reshade_shaders"), outil_3c(d.path(), "reshade_fx_sweetfx")]), &mut suivi, &|_, _, _| {}).unwrap();
+        assert_eq!(suivi.outils_poses, ["reshade_shaders", "reshade_fx_sweetfx"]);
+        for c in ["reshade_fx_sweetfx", "reshade_shaders"] {
+            desinstaller_racines(&racines, &garde, &outil_pose(&garde, c).unwrap().cle, false).unwrap();
+        }
+        assert_eq!(sans_frogtend(&jeu), photo);
+        // Le savoir d'un autre jeu : refus.
+        let mut autre = demande_outils(vec![outil_3c(d.path(), "reshade")]);
+        autre.domaine = "cyberpunk2077".into();
+        assert!(installer_outils_seuls(&racines, &garde, &savoir_d5c(), &autre, &mut SuiviPose::default(), &|_, _, _| {}).is_err());
+        // Un outil pour tout le PC, posé seul : pas encore géré.
+        let mut pc = outil_3c(d.path(), "reshade");
+        pc.outil.portee = "pc".into();
+        let mut suivi = SuiviPose::default();
+        assert!(installer_outils_seuls(&racines, &garde, &savoir_d5c(), &demande_outils(vec![pc]), &mut suivi, &|_, _, _| {}).is_err());
+        assert_eq!(suivi.outil_en_echec.as_deref(), Some("reshade"));
+        assert_eq!(sans_frogtend(&jeu), photo);
+        assert!(installes_dans(&garde).is_empty());
+    }
+
+    #[test]
+    fn les_choix_fomod_de_la_pose_sont_notes_au_manifeste() {
+        // Le manifeste d'avant la 0.248.0 (sans `choix`) se lit encore ; `choix` absent n'est pas écrit.
+        let ancien: Manifeste = serde_json::from_value(serde_json::json!({"cle": "a", "mod_nom": "m", "fichier": "f", "depot": "d", "tag": "t", "sha256_archive": "s", "pose_le": "p", "etat": "installe", "fichiers": [], "dossiers": []})).unwrap();
+        assert_eq!(ancien.choix, None);
+        assert!(serde_json::to_value(&ancien).unwrap().get("choix").is_none());
+        let avec = Manifeste { choix: Some(vec!["c81dad3db".into()]), ..ancien };
+        assert_eq!(serde_json::to_value(&avec).unwrap()["choix"], serde_json::json!(["c81dad3db"]));
     }
 }

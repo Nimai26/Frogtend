@@ -1,0 +1,40 @@
+{
+ "ok": true,
+ "jeu": "skyrimspecialedition",
+ "packs": [
+  {
+   "id": "2",
+   "nom": "Exemple partagé (Claude, à supprimer)",
+   "jeu": "skyrimspecialedition",
+   "auteur": {
+    "sorte": "personne",
+    "username": "sebastien",
+    "nom_affiche": "Sebastien"
+   },
+   "partage": "famille",
+   "adulte": false,
+   "version_jeu": null,
+   "revision": "18eaf3874d5f",
+   "cree_le": "2026-12-04T19:51:12+01:00",
+   "maj_le": "2026-12-04T19:51:12+01:00",
+   "nb_elements": 1
+  },
+  {
+   "id": "1",
+   "nom": "Exemple Skyrim (Claude, à supprimer)",
+   "jeu": "skyrimspecialedition",
+   "auteur": {
+    "sorte": "personne",
+    "username": "sebastien",
+    "nom_affiche": "Sebastien"
+   },
+   "partage": "prive",
+   "adulte": false,
+   "version_jeu": null,
+   "revision": "be29c528f083",
+   "cree_le": "2026-12-04T19:51:12+01:00",
+   "maj_le": "2026-12-04T19:51:12+01:00",
+   "nb_elements": 5
+  }
+ ]
+}

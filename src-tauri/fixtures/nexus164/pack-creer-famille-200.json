@@ -1,0 +1,28 @@
+{
+ "ok": true,
+ "pack": {
+  "id": "2",
+  "nom": "Exemple partagé (Claude, à supprimer)",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "personne",
+   "username": "sebastien",
+   "nom_affiche": "Sebastien"
+  },
+  "partage": "famille",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 102004,
+    "file_id": null,
+    "choix": null,
+    "nom": "Sharp and Colorful ReShade preset"
+   }
+  ],
+  "revision": "18eaf3874d5f",
+  "cree_le": "2026-12-04T19:51:12+01:00",
+  "maj_le": "2026-12-04T19:51:12+01:00"
+ }
+}

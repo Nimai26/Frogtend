@@ -11,6 +11,9 @@
   // M2c (04/12) : un sélecteur en tête, « 🧩 Mes mods | 📚 Tous les mods (total) » : « Mes mods » est la liste d'avant,
   // inchangée ; « Tous les mods » est servie page par page par Firehouse (contrat 1.62 : Recommandés, Essentiels, Tous,
   // compatibilité avec la version du jeu, fiche, vignette, installation avec ses choix), au bureau comme au canapé.
+  // M4a (04/12, contrat 1.64) : un troisième mode, « 📦 Packs » (⭐ conseillés par Firehouse, les miens, ceux de la
+  // famille ; installer, copier, renommer, partager, supprimer), et « 💾 Garder ma sélection comme pack » dans « Mes
+  // mods » — au bureau comme au canapé (renommer, qui demande un champ de texte, se fait à l'écran du PC).
   import { page } from '$app/state';
   import { adresseVignetteMod, taille } from '$lib/api';
   import { motifIncomplet, resumeAnciens } from './anciens';
@@ -29,6 +32,8 @@
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
   import { blocsFiche, libelleCompat, libelleTousLesMods, mentionsNexus, messageVersion, type ModNexusVu } from './modsNexus';
   import { ModsNexusJeu } from './modsNexus.svelte';
+  import { garderSelectionCommePack, PACKS_HORS_LIGNE, PacksJeu } from './packs.svelte';
+  import { auteurDit, detailPack, type PackLigne } from './packs';
   import { seulementAuBureau } from '$lib/taodbox/canape';
   import { ouvrirPageWeb } from '$lib/web';
 
@@ -42,8 +47,14 @@
   /** M2c : « Tous les mods » (servis par Firehouse), ouverte au premier passage sur ce mode. */
   const nx = new ModsNexusJeu();
   const idMotifNx = 'mods-nx-motif';
-  let mode = $state<'mes' | 'tous'>('mes');
+  let mode = $state<'mes' | 'tous' | 'packs'>('mes');
   let nxOuverte = false;
+  /** M4a : « 📦 Packs », ouverte au premier passage sur ce mode. */
+  const pk = new PacksJeu();
+  let pkOuverte = false;
+  // Après l'installation d'un pack : « Mes mods » est relu.
+  pk.apres = () => ms.relire();
+  const idMotifPk = 'mods-pk-motif';
   // On quitte la page : plus aucune relecture des verdicts.
   $effect(() => () => nx.fermer());
   let boutonVerifier = $state<HTMLButtonElement | null>(null);
@@ -66,13 +77,20 @@
       // Un autre jeu ou un autre profil : « Tous les mods » repart de zéro (jamais la liste d'un autre profil).
       nx.fermer();
       nxOuverte = false;
+      // M4a : jamais les packs d'un autre profil ; relus au prochain passage.
+      pkOuverte = false;
+      pk.fermer();
       mode = 'mes';
     });
   });
 
   /** « 🧩 Mes mods » ou « 📚 Tous les mods » : la liste change, le focus reste sur le bouton du sélecteur. */
-  async function changerMode(m: 'mes' | 'tous') {
+  async function changerMode(m: 'mes' | 'tous' | 'packs') {
     if (m === mode) return;
+    if (m === 'packs' && !pkOuverte) {
+      pk.ouvrir(jeu, titre);
+      pkOuverte = true;
+    } else if (m === 'packs') void pk.relire();
     if (m === 'tous' && !nxOuverte) {
       nx.ouvrir(jeu, titre, canape);
       nxOuverte = true;
@@ -100,11 +118,31 @@
       untrack(() => {
         void ms.relire();
         if (nxOuverte) void nx.relire();
+        if (pkOuverte) void pk.relire();
       });
     partieAvant = p;
   });
 
   const enTete = $derived(blocVortexEnTete(ms.vortex));
+
+  /** M4a : « 💾 Garder ma sélection comme pack » : seulement quand Frogtend a posé des mods de Nexus dans ce jeu. */
+  const peutGarderSelection = $derived(ms.possibles && ms.poses.some((m) => m.etat === 'installe' && !!m.domaine && typeof m.mod_id === 'number' && !m.outil));
+  let gardeEnCours = $state(false);
+  async function garderSelection() {
+    if (gardeEnCours) return;
+    gardeEnCours = true;
+    try {
+      // Un pack gardé : la liste des packs sera relue au prochain passage.
+      if ((await garderSelectionCommePack(jeu, titre, canape)) && pkOuverte) void pk.relire();
+    } finally {
+      gardeEnCours = false;
+    }
+    await tick();
+    selectionner(document.querySelector<HTMLElement>('[data-cle="garder-pack"]'));
+  }
+
+  /** M4a : le libellé de la case « Partager avec la famille ». */
+  const libellePartage = (x: PackLigne) => (x.pack.partage === 'famille' ? '☑ Partagé avec la famille' : '☐ Partager avec la famille');
 
   function agir(x: ModPcVu, c: CtxLigne<ModPcVu>) {
     c.garder([x.cle]);
@@ -231,8 +269,12 @@
 {/snippet}
 
 {#snippet outils()}
-  {#if ms.peutToutRanger || ms.peutToutRemettre}
+  {#if ms.peutToutRanger || ms.peutToutRemettre || peutGarderSelection}
     <div class="actions">
+      {#if peutGarderSelection}
+        <!-- M4a : les mods de Nexus posés par Frogtend, gardés comme un pack (au canapé : le nom proposé). -->
+        <button class="btn petit" data-cle="garder-pack" onclick={garderSelection} disabled={ms.bloque || gardeEnCours}>💾 Garder ma sélection comme pack</button>
+      {/if}
       {#if ms.peutToutRanger}
         {@const n = ms.vortex?.remis?.length ?? 0}
         <button class="btn petit" onclick={() => ms.toutRanger()} disabled={ms.bloque || !!ms.verrouVortex} aria-describedby={ms.verrouVortex ? idMotif : undefined}
@@ -255,6 +297,7 @@
     <div class="selecteur" role="group" aria-label="Quels mods montrer">
       <button class="btn petit" data-mode="mes" aria-pressed={mode === 'mes'} onclick={() => changerMode('mes')}>🧩 Mes mods</button>
       <button class="btn petit" data-mode="tous" aria-pressed={mode === 'tous'} onclick={() => changerMode('tous')}>📚 {libelleTousLesMods(nx.totalTous)}</button>
+      <button class="btn petit" data-mode="packs" aria-pressed={mode === 'packs'} onclick={() => changerMode('packs')}>📦 Packs</button>
     </div>
   {/if}
 {/snippet}
@@ -386,7 +429,121 @@
   </section>
 {/snippet}
 
-{#if mode === 'tous'}
+{#snippet commandePk(x: PackLigne, c: CtxLigne<PackLigne>)}
+  <!-- M4a : installer le pack (accord unique d'abord) ; grisé hors ligne ou pendant une action (motif en tête). -->
+  <button
+    class="btn petit"
+    data-commande
+    data-sorte="commande"
+    tabindex={c.tab(x, 'commande')}
+    aria-label={`📦 Installer ce pack : ${x.nom}`}
+    aria-describedby={pk.horsLigne ? idMotifPk : undefined}
+    disabled={pk.bloque || pk.sansAction}
+    onclick={() => {
+      c.garder([x.cle]);
+      void pk.installer(x);
+    }}
+    onfocus={() => c.surFocus(x, 'commande')}
+    onkeydown={(e) => c.surTouche(e, x, 'commande')}>📦 Installer ce pack</button
+  >
+{/snippet}
+
+{#snippet sousLignePk(x: PackLigne)}
+  <p class="muted" id={ident('etat', x)}>{auteurDit(x.pack)} · {detailPack(x.pack)}</p>
+{/snippet}
+
+{#snippet fichePk(x: PackLigne, ou: 'ligne' | 'detail', c: CtxLigne<PackLigne>)}
+  <!-- La fiche d'un pack : qui l'a fait, ce qu'il contient (lu à la demande), et les gestes permis. -->
+  {#if ou === 'detail'}<h2>{x.nom}</h2>{/if}
+  {#if ou === 'detail'}<p>{auteurDit(x.pack)} · {detailPack(x.pack)}</p>{/if}
+  {#if x.pack.adulte}<p class="muted">🔞 Il contient un mod réservé aux adultes.</p>{/if}
+  {#if pk.contenus[x.pack.id]}
+    <ol class="contenu-pack" aria-label={`Ce que contient « ${x.nom} », dans l’ordre d’installation`}>
+      {#each pk.contenus[x.pack.id].elements as e, i (i)}
+        <li>
+          {#if e.sorte === 'mod'}🧩 {e.nom ?? `mod ${e.mod_id}`}{#if e.choix?.length}<span class="muted"> · choix d’installation gardés</span>{/if}{#if e.file_id !== null}<span class="muted"> · version épinglée</span>{/if}
+          {:else if e.sorte === 'outil'}🧰 {e.nom ?? e.cle}
+          {:else}❔ {e.nom ?? 'Un élément'}<span class="muted"> · Frogtend ne sait pas encore l’installer (il sera sauté)</span>{/if}
+        </li>
+      {/each}
+    </ol>
+  {/if}
+  <div class="actions" role="group" aria-label={`Ce que tu peux faire du pack « ${x.nom} »`}>
+    {#if !pk.contenus[x.pack.id]}
+      <button class="btn petit" onclick={() => pk.voirContenu(x)} disabled={pk.bloque || pk.sansAction}>📋 Voir ce qu’il contient</button>
+    {/if}
+    {#if !x.pack.a_moi}
+      <button
+        class="btn petit"
+        onclick={() => {
+          c.garder([x.cle]);
+          void pk.copier(x);
+        }}
+        disabled={pk.bloque || pk.sansAction}>📋 Copier dans mes packs</button
+      >
+    {:else}
+      {#if !canape}
+        <!-- Renommer demande un champ de texte : au bureau seulement (au canapé, le bouton n'est pas proposé). -->
+        <button
+          class="btn petit"
+          onclick={() => {
+            c.garder([x.cle]);
+            void pk.renommer(x);
+          }}
+          disabled={pk.bloque || pk.sansAction}>✏ Renommer</button
+        >
+      {/if}
+      <button
+        class="btn petit"
+        role="switch"
+        aria-checked={x.pack.partage === 'famille'}
+        onclick={() => {
+          c.garder([x.cle]);
+          void pk.partager(x);
+        }}
+        disabled={pk.bloque || pk.sansAction}>👪 {libellePartage(x)}</button
+      >
+      {#if x.pack.auteur.sorte === 'personne'}
+        <button
+          class="btn petit danger"
+          onclick={() => {
+            c.garder([x.cle]);
+            void pk.supprimer(x);
+          }}
+          disabled={pk.bloque || pk.sansAction}>🗑 Supprimer</button
+        >
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet etatPk()}
+  <section class="etat" aria-label="Les packs de mods de ce jeu">
+    <p class="resume">📦 Les packs de mods de ce jeu : choisis-en un, Frogtend installe tout ce qu’il faut.</p>
+    {#if pk.horsLigne}<p class="bord alerte" id={idMotifPk}>{PACKS_HORS_LIGNE}</p>{/if}
+    {#if pk.erreur && pk.packs.length}<p class="bord err">⚠ {pk.erreur}</p>{/if}
+    <p class="muted">Un pack, c’est une liste de mods et d’outils gardée avec un nom. Avant d’installer, Frogtend dit tout ce qu’il va faire, avec la taille et la durée, et ne demande qu’un seul oui.</p>
+    {#if canape}<p class="muted">✏ Pour renommer un de tes packs, passe par l’écran du PC (il faut un clavier).</p>{/if}
+    <!-- Ce que la source annonce (copié, partagé…) : une région permanente. -->
+    <span class="annonce" aria-live="polite">{pk.annonce}</span>
+  </section>
+{/snippet}
+
+{#if mode === 'packs'}
+  <ListeMods
+    source={pk}
+    {titre}
+    {canape}
+    ouverture={`${jeu}:${profil ?? ''}:packs`}
+    placeholder="🔎 Chercher un pack par son nom…"
+    aide="🎮 Croix pour choisir · A pour installer ou voir le pack · LB / RB pour changer d’onglet · B pour revenir"
+    etat={etatPk}
+    commande={commandePk}
+    sousLigne={sousLignePk}
+    fiche={fichePk}
+    {selecteur}
+  />
+{:else if mode === 'tous'}
   <!-- M2d : ce que la source annonce (demande prête, échec…) : une région permanente hors de la liste. -->
   <span class="annonce" aria-live="polite">{nx.annonce}</span>
   <ListeMods
@@ -475,6 +632,14 @@
     width: 100%;
     height: auto;
     aspect-ratio: 16 / 9;
+  }
+  /* M4a : le contenu d'un pack, dans l'ordre d'installation. */
+  .contenu-pack {
+    margin: 0;
+    padding-left: calc(20 * var(--u));
+    display: grid;
+    gap: calc(2 * var(--u));
+    overflow-wrap: anywhere;
   }
   .bilan,
   .anciens {

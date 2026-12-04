@@ -1,0 +1,53 @@
+{
+ "ok": true,
+ "pack": {
+  "id": "1",
+  "nom": "Exemple Skyrim (Claude, à supprimer)",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "personne",
+   "username": "sebastien",
+   "nom_affiche": "Sebastien"
+  },
+  "partage": "prive",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 102004,
+    "file_id": 447467,
+    "choix": null,
+    "nom": "Sharp and Colorful ReShade preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 173,
+    "file_id": 292849,
+    "choix": null,
+    "nom": "Immersive Citizens - AI Overhaul"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 36860,
+    "file_id": 143850,
+    "choix": null,
+    "nom": "Ubermut preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 12604,
+    "file_id": null,
+    "choix": null,
+    "nom": "SkyUI"
+   },
+   {
+    "sorte": "outil",
+    "cle": "reshade"
+   }
+  ],
+  "revision": "be29c528f083",
+  "cree_le": "2026-12-04T19:51:12+01:00",
+  "maj_le": "2026-12-04T19:51:12+01:00"
+ }
+}

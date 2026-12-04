@@ -16,6 +16,8 @@ use tauri_plugin_store::StoreExt;
 
 /// M2c, partie visible (04/12) : les mods de tous les jeux PC servis par Firehouse (contrat 1.62).
 pub mod mods_pc;
+/// M4a (04/12) : les PACKS de mods d'un jeu PC (contrat 1.64).
+pub mod packs_pc;
 
 const ADRESSE_PAR_DEFAUT: &str = "https://jeux.hikari-no-sekai.fr";
 
@@ -11177,6 +11179,8 @@ pub(crate) fn oublier_accords_abri(noyau: &Noyau) {
     for l in [&SANS_ABRI, &ABRI_DEJA_FAIT] {
         l.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| a.0 != noyau.dossier);
     }
+    // M4a : la pose d'un pack de l'autre profil ne tient plus le jeu.
+    packs_pc::liberer_les_packs(noyau);
 }
 
 /// « Continuer sans abri » de la session pour cette opération (consommé).
@@ -11872,6 +11876,12 @@ const MOTIF_GALAXY: &str = "Ferme GOG Galaxy d'abord : il pourrait écrire dans 
 /// un jeu de boutique : Steam (lot B3), prêt (ni mise à jour ni partie en cours chez Steam), ou GOG (lot M1), le jeu
 /// et GOG Galaxy fermés.
 async fn jeu_pour_un_mod(noyau: &Noyau, id: i64) -> Resultat<PourMod> {
+    jeu_pour_un_mod_avec(noyau, id, false).await
+}
+
+/// `jeu_pour_un_mod` ; M4a : `occupe_par_le_pack` — le jeu est déjà occupé par la pose d'un PACK de ce profil
+/// (`packs_pc::pack_tenu`, vérifié par l'appelant) : cette occupation-là n'est pas un refus.
+async fn jeu_pour_un_mod_avec(noyau: &Noyau, id: i64, occupe_par_le_pack: bool) -> Resultat<PourMod> {
     let j = noyau.jeu_visible(id).await?;
     let i = j.installation.as_ref().ok_or_else(|| Erreur::Refus("Installe d'abord le jeu.".into()))?;
     let dossier = std::path::PathBuf::from(&i.dossier);
@@ -11881,7 +11891,7 @@ async fn jeu_pour_un_mod(noyau: &Noyau, id: i64) -> Resultat<PourMod> {
     if i.fichier_du_jeu.is_some() {
         return Err(Erreur::Refus("Ce jeu se lance par un émulateur : Frogtend n'y installe pas de mod de jeu PC.".into()));
     }
-    if noyau.utilise(id) {
+    if !occupe_par_le_pack && noyau.utilise(id) {
         return Err(Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()));
     }
     let Some(b) = &i.boutique else {

@@ -58,6 +58,7 @@ pub mod mods_switch;
 pub mod noms_switch;
 pub mod nexus;
 pub mod nexus_relais;
+pub mod nexus_packs;
 pub mod nuage_steam;
 pub mod abri_parties;
 pub mod moteurs_parties;
@@ -699,6 +700,17 @@ pub fn run() {
             commandes::mods_pc::mods_pc_poser,
             commandes::mods_pc::mods_pc_demander,
             commandes::mods_pc::mods_pc_demande,
+            commandes::packs_pc::mods_pc_packs,
+            commandes::packs_pc::mods_pc_pack,
+            commandes::packs_pc::mods_pc_pack_garder_selection,
+            commandes::packs_pc::mods_pc_pack_modifier,
+            commandes::packs_pc::mods_pc_pack_noter_choix,
+            commandes::packs_pc::mods_pc_pack_copier,
+            commandes::packs_pc::mods_pc_pack_supprimer,
+            commandes::packs_pc::mods_pc_pack_plan,
+            commandes::packs_pc::mods_pc_pack_debut,
+            commandes::packs_pc::mods_pc_pack_fin,
+            commandes::packs_pc::mods_pc_pack_outils,
             commandes::mods_anciens_arreter,
             commandes::mods_anciens_dossiers_proposes,
             commandes::nexus_etat,

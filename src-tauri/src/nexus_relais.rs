@@ -521,18 +521,31 @@ impl<'a> Relais<'a> {
     /// Le cœur des questions : rend (statut, corps, `Retry-After`) d'une réponse réussie OU d'un statut de `passer` (ni
     /// erreur, ni garde touchée : l'appelant le traite) ; tout autre statut est une erreur traduite.
     async fn appeler_brut_sauf(&self, methode: reqwest::Method, route: &str, corps: Option<&Value>, passer: &[u16]) -> Resultat<(u16, Vec<u8>, Option<u64>)> {
+        self.appeler_brut_entetes(methode, route, corps, passer, &[]).await
+    }
+
+    /// M4a (contrat 1.64, packs) : une pause de `secondes` « secondes » du relais (raccourcies dans les tests).
+    pub(crate) async fn pause(&self, secondes: u64) {
+        for _ in 0..secondes {
+            tokio::time::sleep(self.seconde).await;
+        }
+    }
+
+    /// Comme `appeler_brut_sauf`, avec des en-têtes en plus (M4a : `If-Match` d'une modification de pack).
+    pub(crate) async fn appeler_brut_entetes(&self, methode: reqwest::Method, route: &str, corps: Option<&Value>, passer: &[u16], en_plus: &[(&str, String)]) -> Resultat<(u16, Vec<u8>, Option<u64>)> {
         // `/etat` n'appelle jamais Nexus (contrat 1.54) : jamais retenu par la garde.
         let question = question_de_lecture(&methode, route);
         if route != "/etat" {
             self.garde().verifier_question((self.horloge)(), question.as_deref())?;
         }
-        let (octets, entetes): (Option<Vec<u8>>, Vec<(&str, String)>) = match corps {
+        let (octets, mut entetes): (Option<Vec<u8>>, Vec<(&str, String)>) = match corps {
             Some(c) => (
                 Some(serde_json::to_vec(c).map_err(|_| Erreur::Disque("Demande impossible à préparer.".into()))?),
                 vec![("content-type", "application/json".into())],
             ),
             None => (None, vec![]),
         };
+        entetes.extend(en_plus.iter().cloned());
         let b = self.client.brute(methode, &format!("/nexus{route}"), octets, &entetes).await?;
         if (200..300).contains(&b.statut) || passer.contains(&b.statut) {
             return Ok((b.statut, b.octets, b.reessayer_apres));
@@ -1588,7 +1601,7 @@ pub struct VersionJeu {
 }
 
 impl VersionJeu {
-    fn parametres(&self) -> Vec<String> {
+    pub(crate) fn parametres(&self) -> Vec<String> {
         let mut p = Vec::new();
         if let Some(v) = self.affichee.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
             p.push(format!("version_affichee={}", crate::source::encoder(v)));

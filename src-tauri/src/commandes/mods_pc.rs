@@ -185,7 +185,7 @@ pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option
 /// relire le savoir à chaque page. Remplie par `mods_pc_savoir`.
 static VERSIONS: std::sync::Mutex<std::collections::BTreeMap<(std::path::PathBuf, i64), (String, Option<String>)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-fn retenir_version(dossier_profil: &std::path::Path, id: i64, domaine: &str, v: Option<String>) {
+pub(crate) fn retenir_version(dossier_profil: &std::path::Path, id: i64, domaine: &str, v: Option<String>) {
     VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).insert((dossier_profil.to_path_buf(), id), (domaine.to_string(), v));
 }
 
@@ -194,14 +194,14 @@ fn version_retenue(dossier_profil: &std::path::Path, id: i64, domaine: &str) -> 
 }
 
 /// Les racines d'un jeu installé sur ce PC (pas un jeu d'émulateur), sinon `None`.
-fn racines_du_jeu(j: &crate::jeux_pc::JeuPc) -> Option<crate::mods::Racines> {
+pub(crate) fn racines_du_jeu(j: &crate::jeux_pc::JeuPc) -> Option<crate::mods::Racines> {
     let i = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none())?;
     let d = std::path::PathBuf::from(&i.dossier);
     d.is_dir().then(|| crate::mods::Racines::du_systeme(&d))
 }
 
 /// La version du jeu pour ce domaine : retenue, sinon relue (savoir + programme).
-async fn version_du_jeu(s: &crate::noyau::Session, relais: &nr::Relais<'_>, j: &crate::jeux_pc::JeuPc, domaine: &str) -> Resultat<Option<String>> {
+pub(crate) async fn version_du_jeu(s: &crate::noyau::Session, relais: &nr::Relais<'_>, j: &crate::jeux_pc::JeuPc, domaine: &str) -> Resultat<Option<String>> {
     if let Some(v) = version_retenue(&s.dossier, j.id, domaine) {
         return Ok(v);
     }
@@ -210,7 +210,7 @@ async fn version_du_jeu(s: &crate::noyau::Session, relais: &nr::Relais<'_>, j: &
     Ok(vu.version_exe)
 }
 
-fn verifier_domaine_pc(domaine: &str) -> Resultat<()> {
+pub(crate) fn verifier_domaine_pc(domaine: &str) -> Resultat<()> {
     if !nr::domaine_valable(domaine) {
         return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
     }
@@ -323,7 +323,7 @@ pub struct FichierVu {
 }
 
 impl FichierVu {
-    fn de(f: &nr::FichierRelais) -> Self {
+    pub(crate) fn de(f: &nr::FichierRelais) -> Self {
         FichierVu { file_id: f.file_id, nom: f.nom.clone(), version: f.version.clone(), taille: f.taille_octets }
     }
 }
@@ -630,7 +630,7 @@ pub async fn preparer_outils(
 
 /// Le parcours a été accordé sous le profil `attendu` : une session d'un autre profil n'y touche jamais (ni jeton, ni
 /// dossier de garde, ni accord d'un autre).
-fn meme_profil(s: &crate::noyau::Session, attendu: &Option<String>) -> Resultat<()> {
+pub(crate) fn meme_profil(s: &crate::noyau::Session, attendu: &Option<String>) -> Resultat<()> {
     match attendu {
         Some(p) if *p != s.profil.id => Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into())),
         _ => Ok(()),
@@ -1107,11 +1107,13 @@ pub async fn mods_pc_telecharger(
     profil: Option<String>,
     outils_acceptes: Option<Vec<String>>,
     outils_maj: Option<Vec<String>>,
+    pack: Option<bool>,
 ) -> Resultat<ResultatTelechargement> {
     verifier_domaine_pc(&domaine)?;
-    let PourMod { j, garde, .. } = jeu_pour_un_mod(&noyau, id).await?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
+    // M4a : pendant la pose d'un pack, le jeu est occupé par le pack lui-même (une seule occupation pour tout).
+    let PourMod { j, garde, .. } = jeu_pour_un_mod_avec(&noyau, id, super::packs_pc::pack_exige(&noyau, &s, id, pack)?).await?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
     refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
@@ -1340,11 +1342,15 @@ pub async fn mods_pc_poser(
     profil: Option<String>,
     outils_acceptes: Option<Vec<String>>,
     outils_maj: Option<Vec<String>>,
+    pack: Option<bool>,
 ) -> Resultat<ResultatPose> {
     verifier_domaine_pc(&domaine)?;
-    let PourMod { j, dossier, garde, steam, gog } = jeu_pour_un_mod(&noyau, id).await?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
+    // M4a : la pose d'un élément de PACK — le jeu est déjà occupé par le pack (`mods_pc_pack_debut`) et ses parties déjà
+    // à l'abri : ni une seconde occupation, ni un second abri. Sans pack tenu par ce profil : refusé.
+    let dans_un_pack = super::packs_pc::pack_exige(&noyau, &s, id, pack)?;
+    let PourMod { j, dossier, garde, steam, gog } = jeu_pour_un_mod_avec(&noyau, id, dans_un_pack).await?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
     refuser_si_pose_manuelle(&s, id, &domaine)?;
     if steam.is_some() || gog {
@@ -1408,15 +1414,24 @@ pub async fn mods_pc_poser(
     // Le code d'un refus noté ICI (occupation, jeu ouvert, abri), avant la pose elle-même.
     let mut code_ici: Option<&'static str> = None;
     let r: Resultat<crate::mods::Bilan> = async {
-        // Course jeu/mod : occupé d'un seul tenant, puis libre (l'archive a pu mettre longtemps à venir).
-        let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| {
-            code_ici = Some("jeu_occupe");
-            Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into())
-        })?;
+        // Course jeu/mod : occupé d'un seul tenant, puis libre (l'archive a pu mettre longtemps à venir). M4a : dans un
+        // pack, l'occupation et l'abri sont ceux du pack (faits une fois, à son début) ; le jeu est revérifié libre.
+        let _occupe = if dans_un_pack {
+            None
+        } else {
+            Some(noyau.occuper_si_libre(id).ok_or_else(|| {
+                code_ici = Some("jeu_occupe");
+                Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into())
+            })?)
+        };
         jeu_libre_maintenant(&app, &dossier, id).await.inspect_err(|_| code_ici = Some("jeu_occupe"))?;
-        abriter_tout_avant_mod(&noyau, id, steam.is_some()).await.inspect_err(|_| code_ici = Some("abri_impossible"))?;
-        // L'abri a pu durer : le jeu est toujours libre (revérifié APRÈS l'abri).
-        jeu_libre_maintenant(&app, &dossier, id).await.inspect_err(|_| code_ici = Some("jeu_occupe"))?;
+        if !dans_un_pack {
+            abriter_tout_avant_mod(&noyau, id, steam.is_some()).await.inspect_err(|_| code_ici = Some("abri_impossible"))?;
+            // L'abri a pu durer : le jeu est toujours libre (revérifié APRÈS l'abri).
+            jeu_libre_maintenant(&app, &dossier, id).await.inspect_err(|_| code_ici = Some("jeu_occupe"))?;
+        } else {
+            super::packs_pc::pack_exige(&noyau, &s, id, Some(true)).inspect_err(|_| code_ici = Some("jeu_occupe"))?;
+        }
         // L'abri a pu durer : la session est toujours celle de l'accord (sinon rien n'est posé).
         if s.est_perimee() {
             return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
@@ -1443,6 +1458,8 @@ pub async fn mods_pc_poser(
             outils_maj: maj,
             outils_pc: op.clone(),
             nom_archive: archive.nom_d_origine.clone(),
+            // M4a : les choix FOMOD de cette pose, notés au manifeste (« Garder ma sélection comme pack »).
+            choix: choix.clone(),
         };
         let (g, a, sv, pl) = (garde.clone(), archive.chemin.clone(), savoir.clone(), plan.clone());
         let p2 = progres.clone();

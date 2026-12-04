@@ -1,0 +1,154 @@
+{
+ "ok": true,
+ "etat": "pret",
+ "jeu": "skyrimspecialedition",
+ "pack_id": "1",
+ "pack_revision": "f019df4d8752",
+ "version_jeu_reconnue": null,
+ "elements": [
+  {
+   "index": 0,
+   "sorte": "mod",
+   "mod_id": 102004,
+   "nom": "Sharp and Colorful ReShade preset",
+   "prerequis": [
+    42731,
+    86492,
+    43158
+   ],
+   "file_id_retenu": 447467,
+   "revision_plan": "de455d2d",
+   "avertissements": [
+    {
+     "quand": "installation",
+     "sorte": "dll_deposee",
+     "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    },
+    {
+     "quand": "lancement",
+     "sorte": "anti_triche",
+     "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+    }
+   ],
+   "a_la_main": [],
+   "etat": "pret",
+   "taille_octets": 824,
+   "taille_decompressee": 1356,
+   "outils": [
+    "reshade",
+    "reshade_shaders",
+    "reshade_fx_sweetfx",
+    "reshade_fx_astrayfx"
+   ]
+  },
+  {
+   "index": 1,
+   "sorte": "mod",
+   "mod_id": 173,
+   "nom": "Immersive Citizens - AI Overhaul",
+   "prerequis": [],
+   "file_id_retenu": 292849,
+   "revision_plan": "27bd615c",
+   "avertissements": [],
+   "a_la_main": [],
+   "etat": "a_choisir",
+   "motif": "des choix d'installation à faire une fois",
+   "taille_octets": 1864732
+  },
+  {
+   "index": 2,
+   "sorte": "mod",
+   "mod_id": 36860,
+   "nom": "Ubermut preset",
+   "prerequis": [],
+   "file_id_retenu": 143850,
+   "revision_plan": "0dc3a26f",
+   "avertissements": [
+    {
+     "quand": "installation",
+     "sorte": "dll_deposee",
+     "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    },
+    {
+     "quand": "lancement",
+     "sorte": "anti_triche",
+     "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+    }
+   ],
+   "a_la_main": [],
+   "etat": "refuse",
+   "taille_octets": 8802776,
+   "taille_decompressee": 9652652,
+   "outils": [
+    "reshade",
+    "reshade_shaders"
+   ],
+   "motif": "un seul preset par jeu (déjà l'élément n° 1)"
+  },
+  {
+   "index": 3,
+   "sorte": "mod",
+   "mod_id": 12604,
+   "nom": "SkyUI",
+   "prerequis": [],
+   "file_id_retenu": 749043,
+   "revision_plan": null,
+   "avertissements": [],
+   "a_la_main": [],
+   "etat": "a_obtenir",
+   "taille_octets": 2693003,
+   "outils": []
+  },
+  {
+   "index": 4,
+   "sorte": "outil",
+   "cle": "reshade",
+   "nom": "ReShade",
+   "etat": "pret",
+   "taille_octets": 3914528,
+   "outils": [
+    "reshade"
+   ],
+   "avertissements": [
+    {
+     "quand": "installation",
+     "sorte": "dll_deposee",
+     "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    },
+    {
+     "quand": "lancement",
+     "sorte": "anti_triche",
+     "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+    }
+   ],
+   "a_la_main": []
+  }
+ ],
+ "outils": [
+  "reshade",
+  "reshade_shaders",
+  "reshade_fx_sweetfx",
+  "reshade_fx_astrayfx"
+ ],
+ "taille_totale_octets": 7140101,
+ "place_disque_octets": 16538238,
+ "duree_estimee_min": {
+  "min": 5,
+  "max": 5
+ },
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "dll_deposee",
+   "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "anti_triche",
+   "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+  }
+ ],
+ "a_la_main": [],
+ "prerequis_dans_le_pack": [],
+ "installable": true
+}

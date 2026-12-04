@@ -46,8 +46,9 @@ import {
 } from './modsNexus';
 import { avecProgres } from './progres.svelte';
 
-/** Ce que le parcours retient d'un mod à l'autre (le mod, puis ses prérequis). */
-interface Parcours {
+/** Ce que le parcours retient d'un mod à l'autre (le mod, puis ses prérequis). M4a : aussi celui d'un PACK
+ * (`installPack.ts`), avec ses options. */
+export interface Parcours {
   id: number;
   domaine: string;
   /** Le profil de l'accord : chaque appel au cœur le redit (un autre profil : refusé). */
@@ -74,19 +75,31 @@ interface Parcours {
   gestesDits: Set<string>;
   /** M3b : `frogtend` ou `fluffy` (le savoir du jeu). */
   gestionnaire: string;
+  /** M4a : les choix d'un installateur faits dans la fenêtre (un élément de pack : enregistrés dans le pack). `false` :
+   * on s'arrête là (le pack a changé). */
+  surChoix?: (m: ModAParcourir, choix: string[]) => Promise<boolean>;
+  /** M4a : la pose d'un PACK — le jeu tenu et les parties à l'abri une fois pour tout le pack (`mods_pc_pack_debut`) ;
+   * le bilan est dit à la fin du pack (pas un message par mod). */
+  pack?: boolean;
+  /** M4a : les mods posés qui attendent un geste à la main (dits dans le bilan du pack). */
+  gestesPoses?: { nom: string; gestes: string[] }[];
+  /** M4a : les mods dont la compatibilité douteuse a été dite dans l'accord unique du pack (pas redemandée). */
+  compatDites?: Set<number>;
 }
 
 /** M3a : les outils acceptés pour un plan (`cle@revision`) et les mises à jour acceptées (clés), passés au cœur. */
-interface OutilsAcceptes {
+export interface OutilsAcceptes {
   acceptes: string[];
   maj: string[];
 }
 
-/** Un mod à parcourir : son numéro, son nom, son fichier (le principal le plus récent, ou celui du plan). */
-interface ModAParcourir {
+/** Un mod à parcourir : son numéro, son nom, son fichier (le principal le plus récent, ou celui du plan). M4a : `choix`,
+ * les choix d'installation déjà enregistrés (un élément de pack) : repris sans fenêtre quand Firehouse les accepte. */
+export interface ModAParcourir {
   mod_id: number;
   nom: string;
   fichier: FichierModPc;
+  choix?: string[] | null;
 }
 
 /** Le plan prêt et les choix qui y mènent (TOUS, cumulés ; `null` : pas d'installateur à choix). */
@@ -97,7 +110,7 @@ interface PlanChoisi {
 }
 
 /** Un mod préparé, prêt à poser (dans l'ordre : prérequis d'abord). */
-interface APoser {
+export interface APoser {
   m: ModAParcourir;
   r: PlanChoisi;
   avertissement: boolean;
@@ -107,7 +120,7 @@ interface APoser {
 /** M3a : ce qu'un plan prêt apporte de NOUVEAU (outil pas encore annoncé, avertissements, gestes à la main) est dit
  * AVANT tout téléchargement sur le PC ; une mise à jour d'outil est proposée (jamais imposée : « Garder » laisse celui
  * déjà posé). `null` : la personne a refusé — rien n'est téléchargé. */
-async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Promise<OutilsAcceptes | null> {
+export async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Promise<OutilsAcceptes | null> {
   const texte = texteAccordOutils(nom, plan, p.outilsAnnonces, auCanape(), p.ideesDites, p.gestesDits);
   if (texte && !(await confirmer(`🧰 Avant d’installer « ${nom} »`, { message: texte, libelleValider: '⬇ Continuer' }))) return null;
   const outils = plan.outils ?? [];
@@ -168,6 +181,22 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir, parent?: string): Pr
     return null;
   }
   let recus = ids(premier.fomod.etapes);
+  // M4a : des choix déjà enregistrés (un élément de pack) : envoyés étape par étape (seulement ceux que Firehouse a
+  // proposés jusqu'ici) ; acceptés jusqu'au plan prêt : pas de fenêtre. Sinon (étapes nouvelles sans choix enregistré,
+  // choix refusés) : la fenêtre des choix, comme d'habitude.
+  if (m.choix?.length) {
+    for (let tour = 0; tour < 10; tour++) {
+      const connus = m.choix.filter((c) => recus.includes(c));
+      if (!connus.length) break;
+      const q = await api.modsPcPlan(p.id, p.domaine, m.mod_id, m.fichier.file_id, connus, recus, null, p.profil);
+      if (q.etat === 'pret') return { plan: q, choix: connus, ids: recus };
+      if (q.etat !== 'a_choisir') break;
+      const nouveaux = ids(q.fomod.etapes).filter((x) => !recus.includes(x));
+      if (!nouveaux.length) break;
+      recus = [...recus, ...nouveaux];
+    }
+    recus = ids(premier.fomod.etapes);
+  }
   let pret: PlanPretModPc | null = null;
   let arret: { message: string; cause?: string } | null = null;
   const rappel = async (choix: string[]): Promise<ReponseRappel> => {
@@ -199,6 +228,8 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir, parent?: string): Pr
     return null;
   }
   if (!pret) return null;
+  // M4a : un élément de pack — les choix faits une fois sont gardés dans le pack (ou dits gardés pour cette fois).
+  if (p.surChoix && !(await p.surChoix(m, choix))) return null;
   return { plan: pret, choix, ids: recus };
 }
 
@@ -211,7 +242,7 @@ async function accepterCompat(nom: string, c: CompatibiliteModPc | null): Promis
 
 /** PRÉPARE un mod et (avant lui) ses prérequis, sans rien poser : la liste `aPoser` reçoit chacun dans l'ordre de pose.
  * `false` : arrêté (dit) ou annulé — rien n'a été téléchargé sur le PC. `parent` : le mod qui demande celui-ci. */
-async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], parent?: string): Promise<boolean> {
+export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], parent?: string): Promise<boolean> {
   p.enCours.add(m.mod_id);
   try {
     // Préparation chez Firehouse (rien sur le PC), avec sa progression.
@@ -229,7 +260,8 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], parent?
     const r = await planAvecChoix(p, m, parent);
     if (!r) return false;
     const avertissement = r.plan.compatibilite?.compatible === false;
-    if (!(await accepterCompat(m.nom, r.plan.compatibilite))) return false;
+    // M4a : une compatibilité douteuse déjà dite dans l'accord unique d'un pack n'est pas redemandée.
+    if (!p.compatDites?.has(m.mod_id) && !(await accepterCompat(m.nom, r.plan.compatibilite))) return false;
     // M3a : les outils du plan (et ce qu'il apporte de nouveau), dits avant tout téléchargement sur le PC.
     const outils = await accepterOutils(p, m.nom, r.plan);
     if (!outils) return false;
@@ -269,7 +301,7 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], parent?
  * et la pose (le choix « continuer sans abri », valable une minute, vient donc juste avant la pose, jamais avant un long
  * téléchargement). Un plan changé depuis l'accord : relu ; nouvel accord seulement si ce qui sera posé diffère ; une
  * compatibilité devenue douteuse : redemandée. `true` : posé. */
-async function poser(p: Parcours, x: APoser): Promise<boolean> {
+export async function poser(p: Parcours, x: APoser): Promise<boolean> {
   const { m, r } = x;
   let plan = r.plan;
   let avertissement = x.avertissement;
@@ -320,6 +352,7 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
             profil: p.profil,
             outilsAcceptes: outils.acceptes,
             outilsMaj: outils.maj,
+            pack: p.pack,
           },
           suivi,
         ),
@@ -329,41 +362,44 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
       if (!(await changer(t.plan))) return false;
       continue;
     }
-    // 2. L'abri des parties, puis la pose (l'archive déjà là n'est pas retéléchargée).
-    const res = await avecAbriAvant(
-      p.id,
-      'avant_mod',
-      () =>
-        avecProgres(
-          `Installation de « ${m.nom} » (ne ferme pas Frogtend)`,
-          false,
-          (suivi) =>
-            api.modsPcPoser(
-              p.id,
-              p.domaine,
-              {
-                modId: m.mod_id,
-                fileId: m.fichier.file_id,
-                modNom: m.nom,
-                fichier: m.fichier.nom,
-                choix: r.choix,
-                idsRecus: r.ids,
-                revisionPlan: plan.revision_plan,
-                avertissementAccepte: avertissement,
-                risqueAccepte: p.risque,
-                profil: p.profil,
-                outilsAcceptes: outils.acceptes,
-                outilsMaj: outils.maj,
-              },
-              suivi,
-            ),
-          { etape: 'pose', total: 0 },
-        ),
-      { jeuPc: aDesEmplacements(tele.jeux[p.id]?.plateforme) },
-    );
+    // 2. L'abri des parties, puis la pose (l'archive déjà là n'est pas retéléchargée). M4a : dans un pack, le jeu est
+    // déjà tenu et ses parties déjà à l'abri (une fois pour tout le pack).
+    const pose = () =>
+      avecProgres(
+        `Installation de « ${m.nom} » (ne ferme pas Frogtend)`,
+        false,
+        (suivi) =>
+          api.modsPcPoser(
+            p.id,
+            p.domaine,
+            {
+              modId: m.mod_id,
+              fileId: m.fichier.file_id,
+              modNom: m.nom,
+              fichier: m.fichier.nom,
+              choix: r.choix,
+              idsRecus: r.ids,
+              revisionPlan: plan.revision_plan,
+              avertissementAccepte: avertissement,
+              risqueAccepte: p.risque,
+              profil: p.profil,
+              outilsAcceptes: outils.acceptes,
+              outilsMaj: outils.maj,
+              pack: p.pack,
+            },
+            suivi,
+          ),
+        { etape: 'pose', total: 0 },
+      );
+    const res = p.pack ? await pose() : await avecAbriAvant(p.id, 'avant_mod', pose, { jeuPc: aDesEmplacements(tele.jeux[p.id]?.plateforme) });
     if (res === undefined) return false;
     if (res.etat === 'pose') {
       p.poses.add(m.mod_id);
+      // M4a : dans un pack, le bilan est dit à la fin (les gestes à la main y sont réunis).
+      if (p.pack) {
+        if (plan.a_la_main?.length) p.gestesPoses?.push({ nom: m.nom, gestes: plan.a_la_main });
+        return true;
+      }
       // M3a : un geste à la main restant : « posé, à activer », jamais « installé et actif » — dit dans une fenêtre
       // maison qui se ferme avec A à la manette (au canapé comme au bureau).
       const gestes = plan.a_la_main ?? [];

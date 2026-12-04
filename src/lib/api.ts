@@ -528,6 +528,101 @@ export type ResultatPoseModPc =
   | { etat: 'pose'; bilan: { ajoutes: number; remplaces: number; identiques: number } }
   | { etat: 'plan_change'; plan: PlanModPc };
 
+// ---- M4a (04/12) : les PACKS de mods d'un jeu PC (contrat 1.64) ----
+
+/** M4a : un pack (sans ses éléments) ; `a_moi` : renommer, partager et supprimer sont proposés. */
+export interface PackModsPc {
+  id: string;
+  nom: string;
+  jeu: string;
+  /** `personne` (pseudo, nom affiché), `firehouse` (⭐ Conseillé), ou `autre`. */
+  auteur: { sorte: string; username?: string | null; nom_affiche?: string | null };
+  partage: 'prive' | 'famille';
+  adulte: boolean;
+  version_jeu: { affichee: string | null; exe: string | null } | null;
+  revision: string;
+  cree_le: string | null;
+  maj_le: string | null;
+  nb_elements: number;
+  a_moi: boolean;
+}
+
+/** M4a : un élément d'un pack, dans l'ordre de pose. `inconnue` : une sorte que Frogtend ne connaît pas (sautée). */
+export interface ElementPackModsPc {
+  sorte: 'mod' | 'outil' | 'inconnue';
+  mod_id: number | null;
+  /** `null` : « le fichier principal le plus récent compatible ». */
+  file_id: number | null;
+  choix: string[] | null;
+  nom: string | null;
+  cle: string | null;
+}
+
+/** M4a : un pack complet. */
+export interface PackCompletModsPc extends PackModsPc {
+  elements: ElementPackModsPc[];
+}
+
+/** M4a : la liste des packs d'un jeu (`hors_ligne` : celle gardée pour ce profil, Firehouse n'a pas répondu). */
+export interface PacksModsPc {
+  packs: PackModsPc[];
+  hors_ligne: boolean;
+}
+
+/** M4a : une modification (faite, ou refusée : le pack a changé chez Firehouse, le voici). */
+export type ModificationPackPc = { etat: 'fait'; pack: Omit<PackCompletModsPc, 'a_moi'> } | { etat: 'pack_change'; detail: string; pack: Omit<PackCompletModsPc, 'a_moi'> };
+
+/** M4a : un élément du plan d'un pack. */
+export interface ElementPlanPackPc {
+  index: number;
+  sorte: 'mod' | 'outil' | 'inconnue';
+  mod_id: number | null;
+  cle: string | null;
+  nom: string;
+  etat: 'pret' | 'a_obtenir' | 'a_choisir' | 'refuse' | 'incompatible';
+  motif: string | null;
+  revision_plan: string | null;
+  file_id_retenu: number | null;
+  taille_octets: number | null;
+  taille_decompressee: number | null;
+  outils: string[];
+  outils_attendus: string[];
+  avertissements: AvertissementModPc[];
+  a_la_main: string[];
+  prerequis: number[];
+  compatibilite: CompatibiliteModPc | null;
+  /** Déjà posé par Frogtend dans ce jeu : pas reposé. */
+  deja_pose: boolean;
+  /** Les choix d'installation enregistrés dans le pack. */
+  choix: string[] | null;
+  file_id_epingle: number | null;
+}
+
+/** M4a : le plan d'un pack pour ce PC — l'accord unique. */
+export interface PlanPackPc {
+  pack: PackCompletModsPc;
+  pack_revision: string;
+  elements: ElementPlanPackPc[];
+  outils: OutilModPc[];
+  outils_inconnus: string[];
+  prerequis_ajoutes: { mod_id: number; nom: string; pour: number[]; fichier: FichierModPc | null }[];
+  prerequis_dans_le_pack: { mod_id: number; index: number }[];
+  taille_totale_octets: number | null;
+  place_disque_octets: number | null;
+  duree_min: number | null;
+  duree_max: number | null;
+  avertissements: AvertissementModPc[];
+  a_la_main: string[];
+  installable: boolean;
+  version_pack: string | null;
+  version_ici: string | null;
+  version_reconnue: string | null;
+  gestionnaire: string;
+  a_confirmer: boolean;
+  sauvegardes: string | null;
+  avertissement_pose: string | null;
+}
+
 /** Lot M1 : un mod posé par Vortex — `source` (son dossier dans le dépôt de Vortex) est la clé, jamais montrée. */
 export interface ModVortex {
   source: string;
@@ -1983,6 +2078,8 @@ export const api = {
       /** M3a : les outils acceptés (`cle@revision`) et ceux dont la mise à jour est acceptée (clés). */
       outilsAcceptes?: string[];
       outilsMaj?: string[];
+      /** M4a : un élément d'un pack en cours de pose (le jeu tenu par le pack, ses parties déjà à l'abri). */
+      pack?: boolean;
     },
     suivi: number,
   ) => appeler<{ etat: 'pret' } | { etat: 'plan_change'; plan: PlanModPc }>('mods_pc_telecharger', { id, domaine, ...p, suivi }),
@@ -2005,6 +2102,8 @@ export const api = {
       /** M3a : les outils acceptés (`cle@revision`) et ceux dont la mise à jour est acceptée (clés). */
       outilsAcceptes?: string[];
       outilsMaj?: string[];
+      /** M4a : un élément d'un pack en cours de pose (le jeu tenu par le pack, ses parties déjà à l'abri). */
+      pack?: boolean;
     },
     suivi: number,
   ) => appeler<ResultatPoseModPc>('mods_pc_poser', { id, domaine, ...p, suivi }),
@@ -2014,6 +2113,32 @@ export const api = {
   /** M2d : la demande gardée pour ce jeu et ce profil (`null` : aucune), relue chez Firehouse au plus une fois par
    * minute (le cœur tient le rythme). */
   modsPcDemande: (id: number, profil: string | null = null) => appeler<DemandeModsPc | null>('mods_pc_demande', { id, profil }),
+  /** M4a : les packs de ce jeu visibles par ce profil (⭐ Firehouse, les miens, ceux de la famille). */
+  modsPcPacks: (id: number, domaine: string, profil: string | null = null) => appeler<PacksModsPc>('mods_pc_packs', { id, domaine, profil }),
+  /** M4a : un pack complet (ses éléments). */
+  modsPcPack: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<PackCompletModsPc>('mods_pc_pack', { id, domaine, packId, profil }),
+  /** M4a : garde comme pack les mods de Nexus posés par Frogtend dans ce jeu ; `choix_inconnus` : gardés sans leurs choix. */
+  modsPcPackGarderSelection: (id: number, domaine: string, nom: string, partage: 'prive' | 'famille', profil: string | null = null) =>
+    appeler<{ pack: PackCompletModsPc; choix_inconnus: number }>('mods_pc_pack_garder_selection', { id, domaine, nom, partage, profil }),
+  /** M4a : renomme un pack ou change son partage (`revision` : celle lue). */
+  modsPcPackModifier: (id: number, domaine: string, packId: string, revision: string, c: { nom?: string; partage?: 'prive' | 'famille' }, profil: string | null = null) =>
+    appeler<ModificationPackPc>('mods_pc_pack_modifier', { id, domaine, packId, revision, nom: c.nom ?? null, partage: c.partage ?? null, profil }),
+  /** M4a : enregistre dans le pack les choix d'installation faits une fois pour un élément. */
+  modsPcPackNoterChoix: (id: number, domaine: string, packId: string, revision: string, index: number, modId: number, choix: string[], profil: string | null = null) =>
+    appeler<ModificationPackPc>('mods_pc_pack_noter_choix', { id, domaine, packId, revision, index, modId, choix, profil }),
+  /** M4a : copie un pack dans mes packs (privé). */
+  modsPcPackCopier: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<PackCompletModsPc>('mods_pc_pack_copier', { id, domaine, packId, profil }),
+  /** M4a : supprime un de mes packs. */
+  modsPcPackSupprimer: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<void>('mods_pc_pack_supprimer', { id, domaine, packId, profil }),
+  /** M4a : le plan d'un pack pour ce PC (l'accord unique ; rien n'est préparé ni téléchargé). */
+  modsPcPackPlan: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<PlanPackPc>('mods_pc_pack_plan', { id, domaine, packId, profil }),
+  /** M4a : le début de la pose d'un pack — le jeu occupé et ses parties à l'abri UNE fois pour tout le pack. */
+  modsPcPackDebut: (id: number, profil: string | null, risqueAccepte: boolean) => appeler<void>('mods_pc_pack_debut', { id, profil, risqueAccepte }),
+  /** M4a : la fin de la pose d'un pack (le jeu est rendu). */
+  modsPcPackFin: (id: number) => appeler<boolean>('mods_pc_pack_fin', { id }),
+  /** M4a : pose les outils seuls d'un pack (pendant sa pose) ; rend les clés posées. */
+  modsPcPackOutils: (id: number, domaine: string, cles: string[], outilsAcceptes: string[], outilsMaj: string[], suivi: number, profil: string | null = null) =>
+    appeler<string[]>('mods_pc_pack_outils', { id, domaine, cles, outilsAcceptes, outilsMaj, suivi, profil }),
   tricheInstaller: (id: number, cle: string, programme: string, ligne: string) =>
     appeler<string>('triche_installer', { id, cle, programme, ligne }),
   jeuTailleInstallation: (id: number) => appeler<number>('jeu_taille_installation', { id }),

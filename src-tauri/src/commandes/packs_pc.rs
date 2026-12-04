@@ -1,0 +1,868 @@
+//! M4a (04/12) : les PACKS de mods d'un jeu PC (contrat 1.64), partie commandes. Les routes sont dans
+//! `nexus_packs.rs` ; ici : la liste gardée PAR PROFIL (`<profil>/mods-pc/packs/<domaine>.json`, jamais montrée à un
+//! autre profil, jamais écrite par une session remplacée), « Garder ma sélection comme pack », les gestes sur un pack
+//! (renommer, partager, copier, supprimer, enregistrer des choix), le PLAN d'un pack complété pour l'accord unique
+//! (outils décrits d'après le registre, éléments « déjà là », prérequis hors du pack chiffrés, version du pack), et la
+//! POSE d'un pack en UNE occupation du jeu et UN abri des parties (`mods_pc_pack_debut` … `mods_pc_pack_fin`) : chaque
+//! élément passe ensuite par les routes existantes (`mods_pc_telecharger`, `mods_pc_poser` avec `pack: true`), les
+//! outils posés seuls par `mods_pc_pack_outils`.
+//!
+//! Le journal ne dit que des identifiants et des nombres (jeu, pack, révisions, comptes) : jamais un nom de pack ni un
+//! pseudo.
+
+use super::mods_pc::{garder_401, lire_savoir, meme_profil, racines_du_jeu, registre_outils, retenir_version, verifier_domaine_pc, FichierVu, OutilVu};
+use super::*;
+use crate::nexus_packs as np;
+use crate::nexus_relais as nr;
+use serde_json::json;
+
+// ---------------------------------------------------------------------------------------------------------------
+// La liste gardée par profil.
+// ---------------------------------------------------------------------------------------------------------------
+
+fn fichier_packs(dossier_profil: &std::path::Path, domaine: &str) -> std::path::PathBuf {
+    dossier_profil.join("mods-pc").join("packs").join(format!("{domaine}.json"))
+}
+
+/// Les packs gardés pour ce profil et ce jeu de Nexus (absents ou illisibles : `None`).
+pub fn packs_gardes(dossier_profil: &std::path::Path, domaine: &str) -> Option<Vec<np::PackResume>> {
+    let f = fichier_packs(dossier_profil, domaine);
+    if std::fs::metadata(&f).map(|m| m.len()).unwrap_or(u64::MAX) > 4 * 1024 * 1024 {
+        return None;
+    }
+    serde_json::from_slice(&std::fs::read(f).ok()?).ok()
+}
+
+/// Garde la liste reçue pour ce profil (écrite à côté puis renommée).
+pub fn garder_packs(dossier_profil: &std::path::Path, domaine: &str, l: &[np::PackResume]) {
+    let f = fichier_packs(dossier_profil, domaine);
+    if let Some(p) = f.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    if let Ok(o) = serde_json::to_vec(l) {
+        let tmp = f.with_extension("json.tmp");
+        if std::fs::write(&tmp, o).is_ok() {
+            let _ = std::fs::rename(&tmp, &f);
+        }
+    }
+}
+
+/// Remplace (ou ajoute, ou retire avec `None`) un pack dans la liste gardée de ce profil.
+pub fn majer_pack_garde(dossier_profil: &std::path::Path, domaine: &str, id: &str, p: Option<&np::PackResume>) {
+    let mut l = packs_gardes(dossier_profil, domaine).unwrap_or_default();
+    let place = l.iter().position(|x| x.id == id);
+    match (place, p) {
+        (Some(i), Some(p)) => l[i] = p.clone(),
+        (None, Some(p)) => l.push(p.clone()),
+        (Some(i), None) => {
+            l.remove(i);
+        }
+        (None, None) => return,
+    }
+    garder_packs(dossier_profil, domaine, &l);
+}
+
+/// Le compte Firehouse du profil ouvert (`username#grade`), s'il est connu.
+fn compte_du_profil(noyau: &Noyau, s: &crate::noyau::Session) -> Option<String> {
+    noyau.profils.trouver(&s.profil.id).ok().and_then(|p| p.compte)
+}
+
+/// Un pack tel que l'écran le lit : `a_moi` (renommer, partager, supprimer proposés).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PackVu {
+    #[serde(flatten)]
+    pub pack: np::PackResume,
+    pub a_moi: bool,
+}
+
+/// La liste des packs d'un jeu ; `hors_ligne` : Firehouse n'a pas répondu, c'est la liste gardée pour ce profil.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PacksVus {
+    pub packs: Vec<PackVu>,
+    pub hors_ligne: bool,
+}
+
+/// Un pack complet (ses éléments) et s'il est à moi.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PackCompletVu {
+    #[serde(flatten)]
+    pub pack: np::Pack,
+    pub a_moi: bool,
+}
+
+fn vus(l: Vec<np::PackResume>, compte: Option<&str>) -> Vec<PackVu> {
+    l.into_iter().map(|p| PackVu { a_moi: np::a_moi(&p, compte), pack: p }).collect()
+}
+
+/// La liste lue chez Firehouse, sinon (réseau coupé, Firehouse qui ne répond pas) celle gardée pour CE profil.
+pub async fn packs_du_profil(dossier_profil: &std::path::Path, perimee: impl Fn() -> bool, relais: &nr::Relais<'_>, domaine: &str) -> Resultat<(Vec<np::PackResume>, bool, usize)> {
+    match relais.packs(domaine).await {
+        Ok((l, ecartes)) => {
+            if !perimee() {
+                garder_packs(dossier_profil, domaine, &l);
+            }
+            Ok((l, false, ecartes))
+        }
+        Err(e @ (Erreur::Reseau(_) | Erreur::Serveur(_))) => match packs_gardes(dossier_profil, domaine) {
+            Some(l) => Ok((l, true, 0)),
+            None => Err(e),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+/// 📦 Les packs de ce jeu visibles par ce profil : ⭐ de Firehouse, les miens, ceux de la famille.
+#[tauri::command]
+pub async fn mods_pc_packs(noyau: State<'_, Noyau>, id: i64, domaine: String, profil: Option<String>) -> Resultat<PacksVus> {
+    verifier_domaine_pc(&domaine)?;
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let (l, hors_ligne, ecartes) = packs_du_profil(&s.dossier, || s.est_perimee(), &relais, &domaine).await?;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    if ecartes > 0 {
+        noyau.journaliser(&format!("packs de {domaine} : {ecartes} entrée(s) illisible(s) écartée(s)"));
+    }
+    let compte = compte_du_profil(&noyau, &s);
+    Ok(PacksVus { packs: vus(l, compte.as_deref()), hors_ligne })
+}
+
+/// 📦 Un pack complet (ses éléments, dans l'ordre de pose).
+#[tauri::command]
+pub async fn mods_pc_pack(noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, profil: Option<String>) -> Resultat<PackCompletVu> {
+    verifier_domaine_pc(&domaine)?;
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let p = relais.pack(&domaine, &pack_id).await?;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    let a_moi = np::a_moi(&p.resume, compte_du_profil(&noyau, &s).as_deref());
+    Ok(PackCompletVu { pack: p, a_moi })
+}
+
+/// Ce que rend « Garder ma sélection comme pack » : le pack créé, et le nombre de mods gardés sans leurs choix
+/// d'installation (posés avant que Frogtend ne les note : le pack les demandera une fois).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct SelectionGardee {
+    pub pack: PackCompletVu,
+    pub choix_inconnus: usize,
+}
+
+/// 💾 Garde comme pack les mods de Nexus posés par Frogtend dans ce jeu (ordre de pose, fichier « le plus récent
+/// compatible », choix notés), et les outils posés seuls. `partage` : `prive` ou `famille`.
+#[tauri::command]
+pub async fn mods_pc_pack_garder_selection(noyau: State<'_, Noyau>, id: i64, domaine: String, nom: String, partage: String, profil: Option<String>) -> Resultat<SelectionGardee> {
+    verifier_domaine_pc(&domaine)?;
+    let j = noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let garde = garde_mods(&j).ok_or_else(|| Erreur::Refus("Frogtend n'a posé aucun mod dans ce jeu : rien à garder comme pack.".into()))?;
+    let g2 = garde.clone();
+    let manifestes = tauri::async_runtime::spawn_blocking(move || crate::mods::installes_dans(&g2)).await.map_err(|_| Erreur::Disque("La lecture des mods posés s'est arrêtée brutalement.".into()))?;
+    let elements = np::elements_de_la_selection(&manifestes, &domaine)?;
+    let choix_inconnus = np::choix_inconnus(&manifestes, &domaine);
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    // La version pour laquelle le pack est composé : celle du programme du jeu, lue sur le disque (inconnue : aucune).
+    let (_, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
+    let version = np::VersionPack { affichee: None, exe: savoir.version_exe.clone() };
+    let p = relais.pack_creer(&domaine, &nom, &partage, Some(&version), &elements).await?;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    majer_pack_garde(&s.dossier, &domaine, &p.resume.id, Some(&p.resume));
+    noyau.journaliser(&format!("pack {} de {domaine} créé ({} élément(s), {choix_inconnus} sans choix connus)", p.resume.id, elements.len()));
+    let a_moi = np::a_moi(&p.resume, compte_du_profil(&noyau, &s).as_deref());
+    Ok(SelectionGardee { pack: PackCompletVu { pack: p, a_moi }, choix_inconnus })
+}
+
+/// Après une modification : la liste gardée suit (le pack à jour, ou celui que Firehouse a rendu avec son 409).
+fn suivre_modification(s: &crate::noyau::Session, domaine: &str, m: &np::Modification) {
+    if s.est_perimee() {
+        return;
+    }
+    let p = match m {
+        np::Modification::Fait { pack } | np::Modification::PackChange { pack, .. } => pack,
+    };
+    majer_pack_garde(&s.dossier, domaine, &p.resume.id, Some(&p.resume));
+}
+
+/// ✏ Renomme un pack ou 👪 change son partage (réservé à l'auteur ou à un admin). `revision` : celle lue (If-Match) ;
+/// un pack changé entre-temps rend `pack_change` et le pack actuel.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn mods_pc_pack_modifier(
+    noyau: State<'_, Noyau>,
+    id: i64,
+    domaine: String,
+    pack_id: String,
+    revision: String,
+    nom: Option<String>,
+    partage: Option<String>,
+    profil: Option<String>,
+) -> Resultat<np::Modification> {
+    verifier_domaine_pc(&domaine)?;
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let mut champs = serde_json::Map::new();
+    if let Some(n) = nom {
+        let n = np::nom_net(&n).ok_or_else(|| Erreur::Refus(format!("Le nom d'un pack fait de 1 à {} caractères.", np::NOM_MAX)))?;
+        champs.insert("nom".into(), n.into());
+    }
+    if let Some(p) = partage {
+        if !np::partage_valable(&p) {
+            return Err(Erreur::Refus("Partage inconnu.".into()));
+        }
+        champs.insert("partage".into(), p.into());
+    }
+    if champs.is_empty() {
+        return Err(Erreur::Refus("Rien à changer.".into()));
+    }
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let m = relais.pack_modifier(&domaine, &pack_id, &revision, &Value::Object(champs)).await?;
+    suivre_modification(&s, &domaine, &m);
+    noyau.journaliser(&format!("pack {pack_id} de {domaine} : {}", if matches!(m, np::Modification::Fait { .. }) { "modifié" } else { "changé entre-temps (409)" }));
+    Ok(m)
+}
+
+/// Les choix d'un élément, nets (ids sûrs, sans doublon) ; aucun : refusé.
+pub fn choix_nets_pack(choix: &[String]) -> Resultat<Vec<String>> {
+    let mut r: Vec<String> = Vec::new();
+    for c in choix.iter().map(|c| c.trim()) {
+        if !nr::id_choix_sur(c) {
+            return Err(Erreur::Refus("Un de ces choix n'est pas valable.".into()));
+        }
+        if !r.iter().any(|x| x == c) {
+            r.push(c.to_string());
+        }
+    }
+    if r.is_empty() {
+        return Err(Erreur::Refus("Aucun choix à garder.".into()));
+    }
+    Ok(r)
+}
+
+/// Les éléments d'un pack avec les choix d'UN élément (`index`, un mod `mod_id`) remplacés ; tous les autres renvoyés
+/// TELS QUELS (un élément d'une sorte inconnue n'est jamais perdu).
+pub fn elements_avec_choix(bruts: &[Value], index: usize, mod_id: u64, choix: &[String]) -> Resultat<Vec<Value>> {
+    let e = bruts.get(index).ok_or_else(|| Erreur::Conflit(np::PACK_CHANGE.into()))?;
+    if e["sorte"].as_str() != Some("mod") || e["mod_id"].as_u64() != Some(mod_id) {
+        return Err(Erreur::Conflit(np::PACK_CHANGE.into()));
+    }
+    let mut l = bruts.to_vec();
+    l[index]["choix"] = Value::String(choix.join(","));
+    Ok(l)
+}
+
+/// 🧩 Enregistre dans le pack les choix d'installation faits une fois pour un élément (`index`, `mod_id`). Le pack est
+/// relu : une autre révision que `revision` rend `pack_change` (rien n'est écrit). Réservé à l'auteur ou à un admin (un
+/// pack d'un autre : 403, dit).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn mods_pc_pack_noter_choix(
+    noyau: State<'_, Noyau>,
+    id: i64,
+    domaine: String,
+    pack_id: String,
+    revision: String,
+    index: usize,
+    mod_id: u64,
+    choix: Vec<String>,
+    profil: Option<String>,
+) -> Resultat<np::Modification> {
+    verifier_domaine_pc(&domaine)?;
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let choix = choix_nets_pack(&choix)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let p = relais.pack(&domaine, &pack_id).await?;
+    let m = if p.resume.revision != revision {
+        np::Modification::PackChange { detail: np::PACK_CHANGE.into(), pack: p }
+    } else {
+        let elements = elements_avec_choix(&p.bruts, index, mod_id, &choix)?;
+        relais.pack_modifier(&domaine, &pack_id, &revision, &json!({ "elements": elements })).await?
+    };
+    suivre_modification(&s, &domaine, &m);
+    noyau.journaliser(&format!(
+        "pack {pack_id} de {domaine} : choix de l'élément {index} {}",
+        if matches!(m, np::Modification::Fait { .. }) { "enregistrés" } else { "pas enregistrés (pack changé)" }
+    ));
+    Ok(m)
+}
+
+/// 📋 Copie un pack dans mes packs (privé, « <nom> (copie) »).
+#[tauri::command]
+pub async fn mods_pc_pack_copier(noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, profil: Option<String>) -> Resultat<PackCompletVu> {
+    verifier_domaine_pc(&domaine)?;
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let p = relais.pack_copier(&domaine, &pack_id).await?;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    majer_pack_garde(&s.dossier, &domaine, &p.resume.id, Some(&p.resume));
+    noyau.journaliser(&format!("pack {pack_id} de {domaine} copié en pack {}", p.resume.id));
+    let a_moi = np::a_moi(&p.resume, compte_du_profil(&noyau, &s).as_deref());
+    Ok(PackCompletVu { pack: p, a_moi })
+}
+
+/// 🗑 Supprime un de mes packs (après l'accord de la personne ; un pack de Firehouse : refusé par Firehouse).
+#[tauri::command]
+pub async fn mods_pc_pack_supprimer(noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, profil: Option<String>) -> Resultat<()> {
+    verifier_domaine_pc(&domaine)?;
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let r = relais.pack_supprimer(&domaine, &pack_id).await;
+    // Supprimé, ou déjà introuvable : il ne reste pas dans la liste gardée de ce profil.
+    if (r.is_ok() || matches!(r, Err(Erreur::Introuvable(_)))) && !s.est_perimee() {
+        majer_pack_garde(&s.dossier, &domaine, &pack_id, None);
+    }
+    noyau.journaliser(&format!("pack {pack_id} de {domaine} : {}", if r.is_ok() { "supprimé" } else { "pas supprimé" }));
+    r
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Le plan d'un pack, complété pour l'accord unique.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Un élément du plan, tel que l'écran le lit.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct ElementPlanVu {
+    #[serde(flatten)]
+    pub e: np::ElementPlan,
+    /// Déjà posé par Frogtend dans ce jeu (un mod : ce `mod_id` ; un outil : à cette révision) : pas reposé.
+    pub deja_pose: bool,
+    /// Les choix enregistrés dans le pack pour cet élément.
+    pub choix: Option<Vec<String>>,
+    /// Le fichier épinglé par l'auteur (`None` : « le plus récent compatible »).
+    pub file_id_epingle: Option<u64>,
+}
+
+/// Un prérequis d'un élément qui n'est ni dans le pack, ni déjà posé : ajouté d'office (dit dans l'accord unique).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PrerequisAjoute {
+    pub mod_id: u64,
+    pub nom: String,
+    /// Les index des éléments qui le demandent.
+    pub pour: Vec<usize>,
+    /// Son fichier principal (`None` : pas de fichier à installer d'un clic, ou inconnu).
+    pub fichier: Option<FichierVu>,
+}
+
+/// Le plan d'un pack pour l'écran.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PlanPackVu {
+    pub pack: PackCompletVu,
+    pub pack_revision: String,
+    pub elements: Vec<ElementPlanVu>,
+    /// Les outils exigés, décrits d'après le registre (état dans ce jeu : à poser, déjà là, nouvelle version).
+    pub outils: Vec<OutilVu>,
+    /// Des clés d'outil que le registre ne décrit pas : les éléments qui les exigent sont sautés.
+    pub outils_inconnus: Vec<String>,
+    pub prerequis_ajoutes: Vec<PrerequisAjoute>,
+    pub prerequis_dans_le_pack: Vec<np::PrerequisDansLePack>,
+    pub taille_totale_octets: Option<u64>,
+    pub place_disque_octets: Option<u64>,
+    pub duree_min: Option<u64>,
+    pub duree_max: Option<u64>,
+    pub avertissements: Vec<nr::AvertissementFh>,
+    pub a_la_main: Vec<String>,
+    pub installable: bool,
+    /// La version pour laquelle le pack a été composé, et celle de ce PC (« composé pour 2.50, tu as 2.51 »).
+    pub version_pack: Option<String>,
+    pub version_ici: Option<String>,
+    pub version_reconnue: Option<String>,
+    pub gestionnaire: String,
+    pub a_confirmer: bool,
+    pub sauvegardes: Option<String>,
+    pub avertissement_pose: Option<String>,
+}
+
+/// Saute (`refuse`, avec `motif`) les éléments qui exigent l'outil `cle` (outils du plan prêt, attendus, ou l'outil lui-même).
+pub fn sauter_ceux_qui_exigent(elements: &mut [ElementPlanVu], cle: &str, motif: &str) {
+    for x in elements.iter_mut().filter(|x| x.e.a_poser() && !x.deja_pose) {
+        if x.e.cle.as_deref() == Some(cle) || x.e.outils.iter().any(|c| c == cle) || x.e.outils_attendus.iter().any(|c| c == cle) {
+            x.e.etat = "refuse".into();
+            x.e.motif = Some(motif.into());
+        }
+    }
+}
+
+/// Les éléments du plan, complétés : « déjà là » (mods posés par Frogtend, outils posés à la même révision), choix et
+/// fichier épinglé lus dans le pack.
+pub fn elements_vus(plan: &np::PlanPack, pack: &np::Pack, poses: &[u64], outils: &[OutilVu]) -> Vec<ElementPlanVu> {
+    plan.elements
+        .iter()
+        .map(|e| {
+            let du_pack = pack.elements.get(e.index).filter(|x| x.sorte == e.sorte && x.mod_id == e.mod_id && x.cle == e.cle);
+            let deja_pose = match e.sorte.as_str() {
+                "mod" => e.mod_id.is_some_and(|m| poses.contains(&m)),
+                "outil" => outils.iter().any(|o| Some(&o.cle) == e.cle.as_ref() && o.etat == "deja_pose"),
+                _ => false,
+            };
+            ElementPlanVu { e: e.clone(), deja_pose, choix: du_pack.and_then(|x| x.choix.clone()), file_id_epingle: du_pack.and_then(|x| x.file_id) }
+        })
+        .collect()
+}
+
+/// 📦 Le plan d'un pack pour ce PC : l'accord UNIQUE (rien n'est demandé à Firehouse de préparer, rien n'est téléchargé).
+#[tauri::command]
+pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, profil: Option<String>) -> Resultat<PlanPackVu> {
+    verifier_domaine_pc(&domaine)?;
+    let j = noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    super::mods_pc::refuser_si_pose_manuelle(&s, id, &domaine)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let racines = racines_du_jeu(&j);
+    let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines.clone()).await?;
+    if !savoir.utilisable() {
+        return Err(Erreur::Refus(savoir.refus.clone().unwrap_or_else(|| "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.".into())));
+    }
+    retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
+    let pack = relais.pack(&domaine, &pack_id).await?;
+    let plan = relais.pack_plan(&domaine, &pack_id, &nr::VersionJeu { affichee: None, exe: savoir.version_exe.clone() }).await?;
+    let garde = garde_mods(&j);
+    let poses = garde.as_ref().map(|g| crate::mods::mods_nexus_poses(g, &domaine)).unwrap_or_default();
+    let registre = garder_401(registre_outils(&s, &relais).await)?;
+    let garde_pc = outils_pc(&app).ok().map(|o| o.garde);
+    // Les outils : ceux du plan, puis les éléments « outil » qui n'y seraient pas.
+    let mut cles = plan.outils.clone();
+    for e in plan.elements.iter().filter(|e| e.a_poser()) {
+        for c in e.cle.iter().chain(e.outils.iter()).chain(e.outils_attendus.iter()) {
+            if !cles.contains(c) {
+                cles.push(c.clone());
+            }
+        }
+    }
+    let (mut outils, mut outils_inconnus) = (Vec::new(), Vec::new());
+    for c in &cles {
+        match registre.as_ref().and_then(|r| r.outil(c)) {
+            Some(o) if o.portee == "pc" => outils.push(OutilVu::de(o, garde_pc.as_deref())),
+            Some(o) => outils.push(OutilVu::de(o, garde.as_deref())),
+            None => outils_inconnus.push(c.clone()),
+        }
+    }
+    let mut elements = elements_vus(&plan, &pack, &poses, &outils);
+    for c in &outils_inconnus {
+        sauter_ceux_qui_exigent(&mut elements, c, "Firehouse ne décrit pas (ou plus) un outil dont il a besoin : il est sauté.");
+    }
+    // Un outil posé SELON le jeu (ReShade : sa façon d'afficher les images, 64 bits) qui ne peut pas l'être : les éléments
+    // qui l'exigent sont sautés, avec la raison, AVANT l'accord.
+    if let (Some(reg), Some(r)) = (registre.as_ref(), racines.as_ref()) {
+        let a_verifier: Vec<String> = outils.iter().filter(|o| o.etat != "deja_pose").map(|o| o.cle.clone()).collect();
+        for c in a_verifier {
+            let Some(x) = reg.outil(&c).cloned() else { continue };
+            let (sv, r2) = (savoir_brut.clone(), r.clone());
+            let res = tauri::async_runtime::spawn_blocking(move || crate::mods::installation_de_l_outil(&x, &sv, &r2)).await.map_err(|_| Erreur::Disque("La lecture du programme du jeu s'est arrêtée brutalement.".into()))?;
+            if let Err(e) = res {
+                sauter_ceux_qui_exigent(&mut elements, &c, &e.to_string());
+            }
+        }
+    }
+    // Les prérequis hors du pack et pas encore posés : nommés et chiffrés ici (ajoutés d'office, dits dans l'accord).
+    let dans_le_pack: Vec<u64> = plan.elements.iter().filter_map(|e| e.mod_id).collect();
+    let mut prerequis_ajoutes: Vec<PrerequisAjoute> = Vec::new();
+    for x in elements.iter().filter(|x| x.e.a_poser() && !x.deja_pose && x.e.sorte == "mod") {
+        let pre: Vec<u64> = x.e.prerequis.iter().copied().filter(|m| !poses.contains(m) && !dans_le_pack.contains(m)).collect();
+        if pre.is_empty() {
+            continue;
+        }
+        let noms: Vec<(u64, String)> = match x.e.mod_id {
+            Some(m) => garder_401(relais.fiche(&domaine, m).await)?.flatten().and_then(|f| f.prerequis).map(|p| p.nexus.into_iter().map(|n| (n.mod_id, n.nom)).collect()).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        for m in pre {
+            // Un prérequis qui est un OUTIL du registre est posé comme outil par le plan de l'élément, jamais comme mod.
+            if registre.as_ref().is_some_and(|r| nr::OutilNexus::du_mod(&r.outils, &domaine, m).is_some()) {
+                continue;
+            }
+            if let Some(a) = prerequis_ajoutes.iter_mut().find(|a| a.mod_id == m) {
+                a.pour.push(x.e.index);
+                continue;
+            }
+            let fichier = garder_401(relais.fichiers(&domaine, m).await)?.flatten().as_ref().and_then(super::mods_pc::fichier_principal).map(FichierVu::de);
+            let nom = noms.iter().find(|(i, _)| *i == m).map(|(_, n)| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("mod {m}"));
+            prerequis_ajoutes.push(PrerequisAjoute { mod_id: m, nom, pour: vec![x.e.index], fichier });
+        }
+    }
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    let a_poser = elements.iter().filter(|x| x.e.a_poser() && !x.deja_pose).count();
+    noyau.journaliser(&format!("pack {pack_id} de {domaine} : plan révision {}, {} élément(s), {a_poser} à poser", plan.pack_revision, elements.len()));
+    let a_moi = np::a_moi(&pack.resume, compte_du_profil(&noyau, &s).as_deref());
+    Ok(PlanPackVu {
+        version_pack: pack.resume.version_jeu.as_ref().and_then(|v| v.dite()).map(String::from),
+        pack: PackCompletVu { pack, a_moi },
+        pack_revision: plan.pack_revision.clone(),
+        installable: plan.installable && a_poser > 0,
+        elements,
+        outils,
+        outils_inconnus,
+        prerequis_ajoutes,
+        prerequis_dans_le_pack: plan.prerequis_dans_le_pack.clone(),
+        taille_totale_octets: plan.taille_totale_octets,
+        place_disque_octets: plan.place_disque_octets,
+        duree_min: plan.duree_min,
+        duree_max: plan.duree_max,
+        avertissements: plan.avertissements.clone(),
+        a_la_main: plan.a_la_main.clone(),
+        version_ici: savoir.version_exe.clone(),
+        version_reconnue: plan.version_jeu_reconnue.clone(),
+        gestionnaire: savoir.gestionnaire.clone(),
+        a_confirmer: savoir.etat == "a_confirmer",
+        sauvegardes: savoir.sauvegardes.clone(),
+        avertissement_pose: savoir.avertissement_pose.clone(),
+    })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// La pose d'un pack : UNE occupation du jeu et UN abri des parties pour tout le pack.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Au-delà, une pose de pack oubliée (l'interface a disparu en route) ne tient plus le jeu.
+pub const PACK_DUREE_MAX: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
+
+/// Les poses de pack en cours : (dossier des données, profil, jeu, depuis). Le jeu y est OCCUPÉ (`garder`), rendu par
+/// `mods_pc_pack_fin`, un changement de profil, ou au-delà de `PACK_DUREE_MAX`.
+static PACKS_EN_POSE: std::sync::Mutex<Vec<(std::path::PathBuf, String, i64, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+pub const PACK_PLUS_EN_COURS: &str = "La pose de ce pack n'est plus en cours (Frogtend a rendu le jeu) : relance l'installation du pack.";
+
+/// Rend le jeu de chaque pose de pack de ce Frogtend trop ancienne (ou de toutes, `tout`).
+fn rendre_les_packs(noyau: &Noyau, tout: bool) {
+    let rendus: Vec<i64> = {
+        let mut l = PACKS_EN_POSE.lock().unwrap_or_else(|e| e.into_inner());
+        let (partis, restes): (Vec<_>, Vec<_>) = l.drain(..).partition(|p| p.0 == noyau.dossier && (tout || p.3.elapsed() > PACK_DUREE_MAX));
+        *l = restes;
+        partis.into_iter().map(|p| p.2).collect()
+    };
+    for id in rendus {
+        noyau.liberer(id);
+        noyau.journaliser(&format!("jeu {id} : la pose d'un pack ne tient plus le jeu"));
+    }
+}
+
+/// Un changement de profil : aucune pose de pack de l'autre profil ne tient plus le jeu.
+pub(crate) fn liberer_les_packs(noyau: &Noyau) {
+    rendre_les_packs(noyau, true);
+}
+
+/// La pose d'un pack de CE profil tient-elle ce jeu ?
+pub fn pack_tenu(noyau: &Noyau, profil: &str, id: i64) -> bool {
+    rendre_les_packs(noyau, false);
+    PACKS_EN_POSE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p.0 == noyau.dossier && p.1 == profil && p.2 == id)
+}
+
+/// `pack` demandé par l'interface (`Some(true)`) : la pose d'un pack de ce profil doit tenir le jeu (sinon refusé) ;
+/// rend `true` alors (le jeu est occupé PAR le pack). Sans pack : `false`.
+pub fn pack_exige(noyau: &Noyau, s: &crate::noyau::Session, id: i64, pack: Option<bool>) -> Resultat<bool> {
+    if pack != Some(true) {
+        return Ok(false);
+    }
+    if pack_tenu(noyau, &s.profil.id, id) {
+        Ok(true)
+    } else {
+        Err(Erreur::Refus(PACK_PLUS_EN_COURS.into()))
+    }
+}
+
+/// 📦 Le début de la pose d'un pack (APRÈS l'accord unique) : le jeu prêt à recevoir des mods (risque d'un jeu de
+/// boutique en ligne, anti-triche), occupé d'un seul tenant et libre, ses parties mises à l'abri UNE fois, puis tenu
+/// jusqu'à `mods_pc_pack_fin`. Un abri impossible : l'erreur `abri_impossible` (la personne choisit), rien n'est tenu.
+#[tauri::command]
+pub async fn mods_pc_pack_debut(app: AppHandle, noyau: State<'_, Noyau>, id: i64, profil: Option<String>, risque_accepte: Option<bool>) -> Resultat<()> {
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    if pack_tenu(&noyau, &s.profil.id, id) {
+        return Err(Erreur::Refus("Un pack est déjà en cours d'installation dans ce jeu : attends la fin.".into()));
+    }
+    let PourMod { j, dossier, steam, gog, .. } = jeu_pour_un_mod(&noyau, id).await?;
+    if steam.is_some() || gog {
+        risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
+    }
+    refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
+    let occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
+    super::mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
+    abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
+    // L'abri a pu durer : le jeu est toujours libre, la session toujours celle de l'accord.
+    super::mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
+    }
+    occupe.garder();
+    PACKS_EN_POSE.lock().unwrap_or_else(|e| e.into_inner()).push((noyau.dossier.clone(), s.profil.id.clone(), id, std::time::Instant::now()));
+    noyau.journaliser(&format!("jeu {id} : pose d'un pack commencée (une occupation, un abri)"));
+    Ok(())
+}
+
+/// 📦 La fin de la pose d'un pack (réussie ou non) : le jeu est rendu. `false` : aucune pose de pack ne le tenait.
+#[tauri::command]
+pub fn mods_pc_pack_fin(noyau: State<'_, Noyau>, id: i64) -> bool {
+    let rendu = {
+        let mut l = PACKS_EN_POSE.lock().unwrap_or_else(|e| e.into_inner());
+        let avant = l.len();
+        l.retain(|p| !(p.0 == noyau.dossier && p.2 == id));
+        avant != l.len()
+    };
+    if rendu {
+        noyau.liberer(id);
+        noyau.journaliser(&format!("jeu {id} : pose d'un pack finie, jeu rendu"));
+    }
+    rendu
+}
+
+/// 🧰 Pose les OUTILS SEULS d'un pack (`{sorte: "outil"}`), pendant la pose du pack (le jeu tenu par lui) : chacun dans
+/// le registre du profil, de portée `jeu`, accepté à CETTE révision (`cle@revision`) s'il faut le poser ou le mettre à
+/// jour, son archive téléchargée et vérifiée, puis posé (tout échec défait ce qui vient d'être posé). Rend les clés
+/// posées. Les retours de pose de chaque outil sont notés comme ceux d'un mod.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn mods_pc_pack_outils(
+    app: AppHandle,
+    noyau: State<'_, Noyau>,
+    id: i64,
+    domaine: String,
+    cles: Vec<String>,
+    outils_acceptes: Option<Vec<String>>,
+    outils_maj: Option<Vec<String>>,
+    suivi: u32,
+    profil: Option<String>,
+) -> Resultat<Vec<String>> {
+    verifier_domaine_pc(&domaine)?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    pack_exige(&noyau, &s, id, Some(true))?;
+    let PourMod { j, dossier, garde, steam, .. } = jeu_pour_un_mod_avec(&noyau, id, true).await?;
+    let _travail = super::mods_pc::TravailPc::prendre(&s.dossier, id)?;
+    super::mods_pc::refuser_si_pose_manuelle(&s, id, &domaine)?;
+    if cles.is_empty() || cles.len() > np::ELEMENTS_MAX || cles.iter().any(|c| !crate::mods_outils::cle_outil_sure(c)) {
+        return Err(Erreur::Refus("Ces outils ne sont pas valables.".into()));
+    }
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let racines = crate::mods::Racines::du_systeme(&dossier);
+    let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone())).await?;
+    if !vu.utilisable() {
+        return Err(Erreur::Refus(vu.refus.unwrap_or_else(|| "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.".into())));
+    }
+    let registre = registre_outils(&s, &relais).await?;
+    let (acceptes, maj) = (outils_acceptes.unwrap_or_default(), outils_maj.unwrap_or_default());
+    let arret = std::sync::atomic::AtomicBool::new(false);
+    let progres = suivi_mod(&app, suivi);
+    let (mut fournis, mut archives) = (Vec::new(), Vec::new());
+    for c in &cles {
+        let o = registre.outil(c).ok_or_else(|| Erreur::Refus("Ce pack demande un outil que Firehouse ne décrit pas (ou plus) : il n'est pas installé.".into()))?;
+        if o.portee != "jeu" {
+            return Err(crate::mods_outils::pas_encore_gere("un outil pour tout le PC posé sans mod"));
+        }
+        if crate::mods::besoin_outil(&garde, o, maj.contains(c))? == crate::mods::BesoinOutil::Rien {
+            fournis.push(crate::mods::OutilFourni { outil: o.clone(), archive: None });
+            continue;
+        }
+        if !acceptes.contains(&format!("{}@{}", o.cle, o.revision)) {
+            return Err(Erreur::Conflit(format!("L'outil « {} » a changé chez Firehouse depuis ton accord : relis ce qui sera posé et redis oui.", o.nom.trim())));
+        }
+        let a = match relais.telecharger_outil(&s.source, o, &garde.join("telechargements"), &arret, &progres).await {
+            Ok(a) => a,
+            Err(e) => {
+                if matches!(&e, Erreur::Conflit(m) if m == nr::OUTIL_CHANGE) {
+                    super::mods_pc::oublier_registre(&s.dossier);
+                }
+                return Err(e);
+            }
+        };
+        fournis.push(crate::mods::OutilFourni { outil: o.clone(), archive: Some(a.chemin.clone()) });
+        archives.push(a);
+    }
+    // Juste avant d'écrire : le jeu toujours libre, sa boutique inchangée, la session celle de l'accord.
+    super::mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
+    if let Some(v) = &steam {
+        steam_inchange(&j, &dossier, v)?;
+    }
+    gog_inchange(&j, &dossier)?;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
+    }
+    let demande = crate::mods::DemandeNexus {
+        domaine: domaine.clone(),
+        quand: crate::noyau::maintenant(),
+        steam_buildid: steam.clone().flatten(),
+        version_jeu: vu.version_exe.clone(),
+        outils: fournis,
+        outils_maj: maj,
+        ..Default::default()
+    };
+    let (g, sv, p2) = (garde.clone(), savoir.clone(), progres.clone());
+    let (r, suivi_pose) = tauri::async_runtime::spawn_blocking(move || {
+        let mut suivi = crate::mods::SuiviPose::default();
+        let r = crate::mods::installer_outils_seuls(&racines, &g, &sv, &demande, &mut suivi, &p2);
+        (r, suivi)
+    })
+    .await
+    .map_err(|_| Erreur::Disque("L'installation des outils s'est arrêtée brutalement.".into()))?;
+    for a in &archives {
+        let _ = a.retirer_apres_pose(r.is_ok());
+    }
+    noter_retours_outils(&app, &s, &domaine, vu.version_exe.clone(), &r, &suivi_pose);
+    match &r {
+        Ok(()) => noyau.journaliser(&format!("pack de {domaine}, jeu {id} : {} outil(s) posé(s) seul(s)", suivi_pose.outils_poses.len())),
+        Err(e) => noyau.journaliser(&format!("pack de {domaine}, jeu {id} : outils pas posés (code {})", suivi_pose.code.unwrap_or_else(|| crate::retours_pose::code_de(e)))),
+    }
+    if !suivi_pose.echecs_defaite.is_empty() {
+        noyau.journaliser(&format!("pack de {domaine}, jeu {id} : défaite incomplète ({})", suivi_pose.echecs_defaite.join(", ")));
+    }
+    r.map(|_| suivi_pose.outils_poses)
+}
+
+/// Les retours de pose des outils posés seuls (`outil_pose_ok` / `outil_pose_echec`, comme ceux d'un plan), puis envoyés
+/// en fond. Jamais un chemin ni un texte : des codes.
+fn noter_retours_outils(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Session>, domaine: &str, version_exe: Option<String>, r: &Resultat<()>, suivi: &crate::mods::SuiviPose) {
+    let base = nr::Retour {
+        jeu: domaine.to_string(),
+        mod_id: None,
+        file_id: None,
+        outil: None,
+        revision_plan: None,
+        revision_savoir: None,
+        version_exe,
+        evenement: String::new(),
+        code: None,
+        le: crate::mods_outils::iso_utc(nr::maintenant_unix()),
+    };
+    for c in &suivi.outils_poses {
+        let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { outil: Some(c.clone()), evenement: "outil_pose_ok".into(), ..base.clone() });
+    }
+    if let (Err(e), Some(c)) = (r, &suivi.outil_en_echec) {
+        let code = suivi.code.unwrap_or_else(|| crate::retours_pose::code_de(e)).to_string();
+        let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { outil: Some(c.clone()), evenement: "outil_pose_echec".into(), code: Some(code), ..base });
+    }
+    super::mods_pc::envoyer_retours_en_fond(app, s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nexus_packs::exemples_164::*;
+
+    #[test]
+    fn la_liste_gardee_est_celle_du_profil_et_suit_les_gestes() {
+        let d = tempfile::tempdir().unwrap();
+        let (seb, flip) = (d.path().join("profils/seb"), d.path().join("profils/flip"));
+        let (l, _) = np::lire_packs(&v(PACKS)).unwrap();
+        garder_packs(&seb, "skyrimspecialedition", &l);
+        assert_eq!(packs_gardes(&seb, "skyrimspecialedition").unwrap(), l);
+        // Jamais la liste d'un autre profil, ni celle d'un autre jeu.
+        assert!(packs_gardes(&flip, "skyrimspecialedition").is_none());
+        assert!(packs_gardes(&seb, "cyberpunk2077").is_none());
+        // Renommé, ajouté, retiré.
+        let m = np::lire_pack(&v(MODIFIER)["pack"]).unwrap();
+        majer_pack_garde(&seb, "skyrimspecialedition", "1", Some(&m.resume));
+        assert_eq!(packs_gardes(&seb, "skyrimspecialedition").unwrap()[1].nom, "Exemple Skyrim (renommé)");
+        let k = np::lire_pack(&v(COPIER)["pack"]).unwrap();
+        majer_pack_garde(&seb, "skyrimspecialedition", "3", Some(&k.resume));
+        majer_pack_garde(&seb, "skyrimspecialedition", "2", None);
+        let ids: Vec<String> = packs_gardes(&seb, "skyrimspecialedition").unwrap().into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["1", "3"]);
+    }
+
+    #[tokio::test]
+    async fn hors_ligne_la_liste_gardee_du_profil_est_rendue_et_une_session_remplacee_n_ecrit_rien() {
+        use httpmock::prelude::*;
+        let d = tempfile::tempdir().unwrap();
+        let s = MockServer::start();
+        let mut liste = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
+            t.status(200).body(PACKS);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        // Une session remplacée en route : rien n'est gardé.
+        let (l, hors, _) = packs_du_profil(d.path(), || true, &r, "skyrimspecialedition").await.unwrap();
+        assert!(!hors && l.len() == 2 && packs_gardes(d.path(), "skyrimspecialedition").is_none());
+        packs_du_profil(d.path(), || false, &r, "skyrimspecialedition").await.unwrap();
+        assert_eq!(packs_gardes(d.path(), "skyrimspecialedition").unwrap().len(), 2);
+        liste.delete();
+        // Firehouse ne répond plus (503) : la liste gardée de CE profil.
+        let mut panne = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
+            t.status(503);
+        });
+        let (l, hors, _) = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition").await.unwrap();
+        assert!(hors && l.len() == 2);
+        // Sans liste gardée : l'erreur.
+        assert!(packs_du_profil(&d.path().join("autre"), || false, &r, "skyrimspecialedition").await.is_err());
+        panne.delete();
+        // Un jeton refusé n'est jamais masqué par la liste gardée.
+        let refus = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
+            t.status(401);
+        });
+        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition").await, Err(Erreur::JetonRefuse(_))));
+        refus.assert();
+    }
+
+    #[test]
+    fn les_choix_d_un_element_sont_enregistres_sans_perdre_les_autres() {
+        let mut p = v(PACK_1);
+        p["pack"]["elements"].as_array_mut().unwrap().push(json!({"sorte": "trainer", "id": 9}));
+        let pack = np::lire_pack(&p["pack"]).unwrap();
+        let l = elements_avec_choix(&pack.bruts, 1, 173, &["c81dad3db".into(), "b2".into()]).unwrap();
+        assert_eq!(l[1]["choix"], "c81dad3db,b2");
+        assert_eq!(l[5], json!({"sorte": "trainer", "id": 9}), "l'élément inconnu renvoyé tel quel");
+        assert_eq!((l[0].clone(), l.len()), (pack.bruts[0].clone(), 6));
+        // Un autre mod à cette place (le pack a changé) : refusé.
+        assert!(elements_avec_choix(&pack.bruts, 1, 12604, &["x".into()]).is_err());
+        assert!(elements_avec_choix(&pack.bruts, 4, 173, &["x".into()]).is_err());
+        assert!(elements_avec_choix(&pack.bruts, 40, 173, &["x".into()]).is_err());
+        assert_eq!(choix_nets_pack(&[" a ".into(), "a".into(), "b".into()]).unwrap(), ["a", "b"]);
+        assert!(choix_nets_pack(&[]).is_err() && choix_nets_pack(&["a b,c".into()]).is_err());
+    }
+
+    fn outil_vu(cle: &str, etat: &str) -> OutilVu {
+        OutilVu {
+            cle: cle.into(),
+            nom: cle.into(),
+            role: String::new(),
+            version: String::new(),
+            revision: "r".into(),
+            taille: 1,
+            place: 1,
+            duree_min: 1,
+            duree_max: 1,
+            avertissements: Vec::new(),
+            etat: etat.into(),
+            version_posee: None,
+        }
+    }
+
+    #[test]
+    fn le_plan_reel_est_complete_deja_la_choix_et_outils_impossibles() {
+        let plan = np::lire_plan_pack(&v(PLAN_1), "1").unwrap();
+        let mut pack = np::lire_pack(&v(MODIFIER)["pack"]).unwrap();
+        pack.elements[1].choix = Some(vec!["c81dad3db".into()]);
+        // SkyUI déjà posé par Frogtend ; ReShade déjà posé à la même révision.
+        let outils = vec![outil_vu("reshade", "deja_pose"), outil_vu("reshade_shaders", "a_poser")];
+        let mut l = elements_vus(&plan, &pack, &[12604], &outils);
+        assert!(l[3].deja_pose && l[4].deja_pose && !l[0].deja_pose);
+        assert_eq!((l[0].file_id_epingle, l[3].file_id_epingle), (Some(447467), None));
+        assert_eq!(l[1].choix.as_deref(), Some(&["c81dad3db".to_string()][..]));
+        // Un outil qui ne peut pas être posé dans ce jeu : ceux qui l'exigent sont sautés avec la raison, pas les autres.
+        sauter_ceux_qui_exigent(&mut l, "reshade_shaders", "ReShade n'est proposé que pour les jeux 64 bits.");
+        assert_eq!((l[0].e.etat.as_str(), l[0].e.motif.as_deref()), ("refuse", Some("ReShade n'est proposé que pour les jeux 64 bits.")));
+        assert_eq!(l[1].e.etat, "a_choisir");
+        assert_eq!(l[2].e.motif.as_deref(), Some("un seul preset par jeu (déjà l'élément n° 1)"), "déjà refusé : son motif reste");
+    }
+}
