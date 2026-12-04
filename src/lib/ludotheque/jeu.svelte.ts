@@ -39,8 +39,8 @@ import { BOUTONS, detailTouche, libelleClavier, memes, nettoyer, PREREGLAGES, to
 import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
 import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
 import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
-import { boutiqueAccepteLesMods, ligneGardeDeCote } from '$lib/mods/modsPc';
-import { texteLignesAbsentes } from '$lib/mods/modsNexus';
+import { boutiqueAccepteLesMods, ligneGardeDeCote, outilsLibres } from '$lib/mods/modsPc';
+import { texteLignesAbsentes, texteReglagesLaisses } from '$lib/mods/modsNexus';
 import { nomAffiche } from './ludotheque.svelte';
 import { EFFETS_IMAGE, libelleEffet } from './effetsImage';
 import { proposerCopieAvantMod } from '$lib/mods/copieAvantMod';
@@ -1553,7 +1553,10 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
     : 'Les fichiers d’origine du jeu sont remis en place. Un fichier du mod que tu as modifié est gardé (et copié de côté).';
   // M2c : un mod posé d'après Firehouse dit ce que son retrait peut faire aux parties (noté à la pose : lu hors ligne).
   const parties = m.sauvegardes?.trim() ? `\n\n💾 Tes parties : ${m.sauvegardes.trim()}` : '';
-  if (!(await confirmer(`🧩 Retirer « ${m.mod_nom} » ?`, { message: message + parties, libelleValider: 'Retirer' }))) return false;
+  // M3a : un OUTIL (REFramework…) se dit comme tel ; le cœur refuse son retrait tant qu'un mod posé l'exige.
+  const titre = m.outil ? `🧰 Retirer « ${m.mod_nom} » ?` : `🧩 Retirer « ${m.mod_nom} » ?`;
+  const texte = m.outil ? 'Frogtend retire cet outil du dossier du jeu. Aucun mod de ce jeu ne s’en sert plus.' : message + parties;
+  if (!(await confirmer(titre, { message: texte, libelleValider: 'Retirer' }))) return false;
   try {
     const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, m.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
     if (r === undefined) return false;
@@ -1570,6 +1573,11 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
     // M2c : des réglages qui allumaient le mod avaient déjà disparu (dit simplement : leur nombre, jamais un nom technique).
     const absentes = texteLignesAbsentes(r.lignes_absentes?.length ?? 0);
     if (absentes) toast(absentes, 'alerte');
+    // M3a : un réglage d'outil changé ou disparu entre-temps : rien n'y a été touché (dit, en nombre).
+    const reglages = texteReglagesLaisses(r.ini_laissees ?? 0);
+    if (reglages) toast(reglages, 'alerte');
+    // M3a : le dernier mod qui exigeait un outil est retiré : l'outil reste, sauf si la personne dit oui.
+    if (m.outils_requis?.length) await proposerRetraitOutils(id, m.outils_requis);
     // Après une mise à jour de Steam, les fichiers d'origine remis peuvent être d'une version d'avant : Steam les
     // répare (« Vérifier l'intégrité »), avec l'accord de la personne — au bureau (la fenêtre de Steam se pilote à
     // la souris).
@@ -1583,6 +1591,26 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
   } catch (e) {
     toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
     return false;
+  }
+}
+
+/** M3a : après le retrait d'un mod, chaque outil qu'il exigeait et dont plus aucun mod ne se sert est PROPOSÉ au retrait
+ * (jamais retiré sans le oui de la personne ; « Garder » le laisse, prêt pour un prochain mod). */
+async function proposerRetraitOutils(id: number, cles: string[]) {
+  const poses = await api.modsInstalles(id).catch(() => null);
+  if (!poses) return;
+  for (const o of outilsLibres(poses, cles)) {
+    const oui = await confirmer(`🧰 Retirer aussi « ${o.mod_nom} » ?`, {
+      message: 'Plus aucun mod de ce jeu ne se sert de cet outil. Le retirer aussi ? Sinon, il reste dans le jeu, prêt pour un prochain mod.',
+      libelleValider: 'Retirer l’outil',
+    });
+    if (!oui) continue;
+    try {
+      const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, o.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
+      if (r !== undefined) toast(`🧰 « ${o.mod_nom} » retiré.`);
+    } catch (e) {
+      toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+    }
   }
 }
 

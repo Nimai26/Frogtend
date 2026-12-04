@@ -12294,19 +12294,55 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
         steam_inchange(&j, &dossier, vu)?;
     }
     gog_inchange(&j, &dossier)?;
+    // M3a : le manifeste d'avant le retrait (le retour de pose d'un mod ou d'un outil posé d'après Firehouse).
+    let avant = crate::mods::installes_dans(&garde).into_iter().find(|m| m.cle == cle);
     let (d, g, c) = (dossier.clone(), garde.clone(), cle.clone());
     let r = tauri::async_runtime::spawn_blocking(move || crate::mods::desinstaller_dans(&d, &g, &c, apres_maj))
         .await
         .map_err(|_| Erreur::Disque("Le retrait du mod s'est arrêté brutalement.".into()))?;
     if let Ok(x) = &r {
         noyau.journaliser(&format!(
-            "mod {cle} retiré, jeu {id} ({} fichier(s) gardé(s), modifiés par la personne ; {} laissé(s) à Steam ; {} ligne(s) d'activation déjà absente(s))",
+            "mod {cle} retiré, jeu {id} ({} fichier(s) gardé(s), modifiés par la personne ; {} laissé(s) à Steam ; {} ligne(s) d'activation déjà absente(s) ; {} réglage(s) d'outil laissé(s))",
             x.gardes.len(),
             x.laisses_a_la_boutique.len(),
-            x.lignes_absentes.len()
+            x.lignes_absentes.len(),
+            x.ini_laissees
         ));
     }
+    if let Some(m) = avant {
+        noter_retour_retrait(&s, &m, &r);
+    }
     r
+}
+
+/// M3a (contrat 1.63) : le retour de pose d'un retrait — un mod ou un outil posé d'après Firehouse (son jeu de Nexus
+/// est noté) : `retrait_ok` (code `ligne_disparue` si un réglage n'a pas pu être remis) ou `retrait_echec` (avec son
+/// code). Gardé dans la file du profil, envoyé en fond. Jamais un chemin ni un texte.
+fn noter_retour_retrait(s: &std::sync::Arc<crate::noyau::Session>, m: &crate::mods::Manifeste, r: &Resultat<crate::mods::Retrait>) {
+    let Some(jeu) = m.domaine.clone() else { return };
+    let (mod_id, file_id, outil) = match &m.outil {
+        Some(o) => (None, None, Some(o.cle.clone())),
+        None => (m.mod_id, m.file_id, None),
+    };
+    let (evenement, code) = match r {
+        Ok(x) if x.ini_laissees > 0 => ("retrait_ok", Some("ligne_disparue".to_string())),
+        Ok(_) => ("retrait_ok", None),
+        Err(e) => ("retrait_echec", Some(crate::retours_pose::code_de(e).to_string())),
+    };
+    let retour = crate::nexus_relais::Retour {
+        jeu,
+        mod_id,
+        file_id,
+        outil,
+        revision_plan: m.revision_plan.clone(),
+        revision_savoir: m.revision_savoir.clone(),
+        version_exe: m.version_jeu.clone(),
+        evenement: evenement.into(),
+        code,
+        le: crate::mods_outils::iso_utc(crate::nexus_relais::maintenant_unix()),
+    };
+    let _ = crate::retours_pose::ajouter(&s.dossier, retour);
+    mods_pc::envoyer_retours_en_fond(s);
 }
 
 // --- Lot M1 (✅ Seb 25/11) : les mods posés par VORTEX (`mods_vortex`) — repérés, diagnostiqués, retirés avec preuve

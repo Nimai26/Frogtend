@@ -1,0 +1,157 @@
+// 🧰 M3a (04/12) : les OUTILS de mods (contrat 1.63, lot 1) à l'écran — fonctions pures, sur le registre RÉEL D1 et le
+// plan RÉEL D3 (RE4 2023 « Skip Intro Movies »). Jamais un nom de fichier technique hors du texte servi par Firehouse.
+import { describe, expect, it } from 'vitest';
+import registre from '../../../src-tauri/fixtures/nexus163/outils-registre-d1.json';
+import planD3 from '../../../src-tauri/fixtures/nexus163/plan-re4-3169-17791-pret-outil-ini.json';
+import type { ModInstalle, OutilModPc, PreparationModPc } from '$lib/api';
+import {
+  accordOutil,
+  avertissementsOutils,
+  bilanPose,
+  detailOutil,
+  dureeOutils,
+  ligneOutil,
+  motifOutilUtilise,
+  phraseAvertissement,
+  PHRASES_AVERTISSEMENT,
+  texteAccordNexus,
+  texteAccordOutils,
+  texteMiseAJourOutil,
+  texteReglagesLaisses,
+} from './modsNexus';
+import { commandePc, dansOngletPc, detailPc, modsPcVus, modsQuiExigent, modsSeulement, ONGLETS_PC, outilsLibres } from './modsPc';
+
+/** L'outil du registre RÉEL D1, tel que le cœur le rend à l'écran (`OutilVu::de`). */
+function outilVu(cle: string, etat: OutilModPc['etat'] = 'a_poser'): OutilModPc {
+  const o = registre.outils.find((x) => x.cle === cle)!;
+  return {
+    cle: o.cle,
+    nom: o.nom,
+    role: o.role,
+    version: o.version,
+    revision: o.revision,
+    taille: o.fichier.taille_octets,
+    place: o.place_disque_octets,
+    duree_min: o.duree_estimee_min.min,
+    duree_max: o.duree_estimee_min.max,
+    avertissements: o.avertissements,
+    etat,
+    version_posee: etat === 'a_poser' ? null : 'v1',
+  };
+}
+
+const manifeste = (x: Partial<ModInstalle>): ModInstalle => ({ cle: '0', mod_nom: 'M', fichier: '', pose_le: '', etat: 'installe', fichiers: [], ...x });
+const OUTIL: ModInstalle = manifeste({ cle: 'aaaa', mod_nom: 'REFramework', outil: { cle: 'reframework', nom: 'REFramework', version: 'nightly-01466', revision: '5c8f3cc7a805' }, domaine: 'residentevil42023' });
+const SKIP: ModInstalle = manifeste({ cle: 'bbbb', mod_nom: 'Skip Intro Movies', domaine: 'residentevil42023', mod_id: 3169, file_id: 17791, outils_requis: ['reframework'] });
+
+describe('les avertissements', () => {
+  it('une phrase courte par sorte, le texte de Firehouse en complément ; une sorte inconnue : une phrase neutre', () => {
+    expect(Object.keys(PHRASES_AVERTISSEMENT).sort()).toEqual(['administrateur', 'antivirus', 'dll_deposee', 'exe_patche', 'place', 'registre', 'verification_steam']);
+    const d3 = planD3.avertissements[0];
+    expect(phraseAvertissement(d3)).toBe(`🧩 Un fichier est ajouté au dossier du jeu pour charger les mods. ${d3.texte}`);
+    expect(phraseAvertissement({ sorte: 'nouvelle_sorte', quand: '', texte: 'Un texte.' })).toBe('ℹ À savoir : Un texte.');
+    expect(phraseAvertissement({ sorte: '', quand: '', texte: '' })).toBe('ℹ À savoir :');
+  });
+
+  it('sans doublon entre l’outil et le plan', () => {
+    const o = outilVu('reframework');
+    const l = avertissementsOutils([o, o], [...planD3.avertissements, ...planD3.avertissements]);
+    expect(l).toHaveLength(2);
+    expect(l.every((x) => x.startsWith('⚠ '))).toBe(true);
+  });
+});
+
+describe('un outil dit avant l’accord', () => {
+  it('REFramework (registre réel) : ajouté d’office, sa taille, sa place, sa durée', () => {
+    const o = outilVu('reframework');
+    expect(ligneOutil(o)).toMatch(/^🧰 REFramework, ajouté d’office \(12[,.]6 Mo, 21[,.]4 Mo sur le disque\)\. Le chargeur des jeux Capcom/);
+    expect(ligneOutil({ ...o, etat: 'deja_pose' })).toBe('🧰 REFramework, déjà là.');
+    expect(ligneOutil({ ...o, etat: 'mise_a_jour' })).toContain('une nouvelle version existe');
+    expect(dureeOutils([o])).toBe('Durée d’installation : environ 1 à 2 min.');
+    expect(dureeOutils([{ ...o, duree_min: 0, duree_max: 0 }])).toBe('Durée d’installation : quelques instants.');
+    expect(accordOutil(o)).toBe('reframework@5c8f3cc7a805');
+    expect(texteMiseAJourOutil({ ...o, etat: 'mise_a_jour' })).toContain('Sinon, Frogtend garde celle déjà posée.');
+  });
+
+  it('l’accord du mod compte l’outil dans le total et dit ses avertissements', () => {
+    const p: PreparationModPc = {
+      fichier: { file_id: 17791, nom: 'Skip Intro', version: '1.0', taille: 692155 },
+      prerequis: [],
+      autres_prerequis: [],
+      a_confirmer: false,
+      sauvegardes: null,
+      version_exe: null,
+      outils: [outilVu('reframework')],
+    };
+    const t = texteAccordNexus('Skip Intro Movies', p, 'Garde.');
+    expect(t).toContain('🧰 REFramework, ajouté d’office');
+    expect(t).toContain('🛡 Un antivirus peut le signaler à tort.');
+    expect(t).toMatch(/En tout : 13[,.]2 Mo/);
+    // Déjà là : ni ligne, ni total.
+    const deja = texteAccordNexus('Skip Intro Movies', { ...p, outils: [outilVu('reframework', 'deja_pose')] }, 'Garde.');
+    expect(deja).not.toContain('🧰');
+    expect(deja).not.toContain('En tout');
+  });
+
+  it('l’accord complémentaire du plan RÉEL D3 : seulement ce qui est nouveau', () => {
+    const plan = { outils: [outilVu('reframework')], avertissements: planD3.avertissements, a_la_main: planD3.a_la_main as string[], reglages: 1 };
+    // L'outil déjà annoncé : seuls l'avertissement du plan et le réglage sont dits.
+    const t = texteAccordOutils('Skip Intro Movies', plan, new Set(['reframework']), false)!;
+    expect(t).not.toContain('ajouté d’office');
+    expect(t).toContain('🧩 Un fichier est ajouté');
+    expect(t).toContain('⚙ Frogtend active lui-même le réglage');
+    expect(t).toContain('Rien n’est encore téléchargé sur ton PC.');
+    // Pas annoncé : l'outil est dit.
+    expect(texteAccordOutils('Skip Intro Movies', plan, new Set(), false)).toContain('Pour que « Skip Intro Movies » marche, Frogtend installe aussi :');
+    // Rien de nouveau : pas de question.
+    expect(texteAccordOutils('X', { outils: [outilVu('reframework')], avertissements: [], a_la_main: [], reglages: 1 }, new Set(['reframework']), false)).toBeNull();
+    // Un geste à la main, au canapé.
+    const g = texteAccordOutils('X', { outils: [], avertissements: [], a_la_main: ['Lance le jeu une fois.'], reglages: 0 }, new Set(), true)!;
+    expect(g).toContain('un geste à faire toi-même, à la souris, sur l’écran du PC : Lance le jeu une fois.');
+    expect(g).toContain('« posé, à activer »');
+  });
+
+  it('le compte rendu d’une pose avec un geste : « posé, à activer »', () => {
+    const b = { ajoutes: 3, remplaces: 0 };
+    expect(bilanPose('Skip', b, null)).toContain('installé');
+    const a = bilanPose('Skip', b, null, ['Lance le jeu une fois.']);
+    expect(a).toContain('« Skip » posé, à activer');
+    expect(a).toContain('À faire : Lance le jeu une fois.');
+  });
+});
+
+describe('« Mes mods » : la section 🧰 Outils', () => {
+  it('un outil posé est une ligne à part, dans l’onglet « 🧰 Outils », jamais compté parmi les mods', () => {
+    expect(ONGLETS_PC.map((o) => o.cle)).toContain('outils');
+    const l = modsPcVus([OUTIL, SKIP], [], null);
+    const o = l.find((x) => x.sorte === 'outil')!;
+    expect(o.nom).toBe('REFramework');
+    expect(o.utilisePar).toBe(1);
+    expect(dansOngletPc(o, 'outils') && !dansOngletPc(o, 'poses') && dansOngletPc(o, 'tout')).toBe(true);
+    expect(detailPc(o)).toBe('🧰 Outil · utilisé par 1 mod — Cet outil sert encore à 1 mod de ce jeu : retire-le d’abord.');
+    expect(commandePc(o)).toBe('retirer');
+    expect(modsSeulement([OUTIL, SKIP]).map((m) => m.mod_nom)).toEqual(['Skip Intro Movies']);
+    // Le mod qui l'exige reste une ligne de mod.
+    expect(l.find((x) => x.nom === 'Skip Intro Movies')!.sorte).toBe('pose');
+  });
+
+  it('plus aucun mod ne l’exige : il se retire (proposé après le dernier mod, jamais seul)', () => {
+    expect(modsQuiExigent([OUTIL], 'reframework')).toBe(0);
+    expect(detailPc(modsPcVus([OUTIL], [], null)[0])).toBe('🧰 Outil · plus utilisé par aucun mod de ce jeu');
+    expect(outilsLibres([OUTIL], ['reframework']).map((m) => m.cle)).toEqual(['aaaa']);
+    expect(outilsLibres([OUTIL, SKIP], ['reframework'])).toEqual([]);
+    expect(detailOutil(2)).toBe('🧰 Outil · utilisé par 2 mods');
+    expect(motifOutilUtilise(2)).toBe('Cet outil sert encore à 2 mods de ce jeu : retire-les d’abord.');
+  });
+
+  it('un mod qui attend un geste à la main : « posé, à activer »', () => {
+    const m = manifeste({ mod_nom: 'Un mod', a_activer: ['Lance le jeu une fois.'] });
+    expect(detailPc(modsPcVus([m], [], null)[0])).toBe('✋ Posé, à activer : Lance le jeu une fois.');
+  });
+
+  it('les réglages d’outil laissés au retrait se disent en nombre', () => {
+    expect(texteReglagesLaisses(0)).toBeNull();
+    expect(texteReglagesLaisses(1)).toContain('Un réglage d’outil');
+    expect(texteReglagesLaisses(2)).toContain('2 réglages');
+  });
+});

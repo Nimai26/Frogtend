@@ -167,6 +167,13 @@ pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option
     if let Err(e) = crate::mods::verifier_savoir(&s) {
         vu.refus = Some(e.to_string());
     }
+    // M3a (contrat 1.63) : un jeu dont les mods passent par un autre gestionnaire (Fluffy, OpenKH) : Frogtend ne les
+    // pose pas lui-même (seuls des outils le seraient, et aucun plan de ce lot n'en porte seuls).
+    if vu.refus.is_none() {
+        if let Err(e) = crate::mods::verifier_gestionnaire(&s, false) {
+            vu.refus = Some(e.to_string());
+        }
+    }
     Ok((s, vu))
 }
 
@@ -218,6 +225,8 @@ pub async fn mods_pc_savoir(noyau: State<'_, Noyau>, id: i64, domaine: String) -
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     retenir_version(&s.dossier, id, &domaine, vu.version_exe.clone());
+    // M3a : les retours de pose restés dans la file (hors ligne) repartent, en fond.
+    envoyer_retours_en_fond(&s);
     Ok(vu)
 }
 
@@ -340,6 +349,131 @@ pub struct Preparation {
     pub version_exe: Option<String>,
     /// M2d (4.42.3) : l'avertissement de pose du savoir, montré tel quel dans l'accord.
     pub avertissement_pose: Option<String>,
+    /// M3a (contrat 1.63) : les prérequis de la fiche qui sont des OUTILS du registre (portée `jeu`), ajoutés d'office
+    /// (le plan dira s'ils sont vraiment exigés) ; ils ne sont plus dans `prerequis`.
+    pub outils: Vec<OutilVu>,
+}
+
+/// M3a : un avertissement dit à la personne (sorte fermée ; inconnue : vide, phrase neutre à l'écran) et le texte de
+/// Firehouse en complément.
+pub type AvertissementVu = nr::AvertissementFh;
+
+/// M3a : un outil dit avant l'accord.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct OutilVu {
+    pub cle: String,
+    pub nom: String,
+    pub role: String,
+    pub version: String,
+    pub revision: String,
+    /// En octets : l'archive à télécharger, et la place prise dans le jeu.
+    pub taille: u64,
+    pub place: u64,
+    pub duree_min: u64,
+    pub duree_max: u64,
+    pub avertissements: Vec<AvertissementVu>,
+    /// `a_poser`, `deja_pose` (même révision), `mise_a_jour` (une autre révision est posée : proposée, jamais imposée).
+    pub etat: String,
+    /// La version déjà posée (une mise à jour).
+    pub version_posee: Option<String>,
+}
+
+impl OutilVu {
+    /// L'outil du registre, et son état dans ce jeu (`garde` : `None` = jeu pas installé ici, « à poser »).
+    pub fn de(o: &nr::OutilNexus, garde: Option<&std::path::Path>) -> Self {
+        let pose = garde.and_then(|g| crate::mods::outil_pose(g, &o.cle));
+        let (etat, version_posee) = match pose.as_ref().and_then(|m| m.outil.as_ref()) {
+            None => ("a_poser", None),
+            Some(x) if x.revision == o.revision => ("deja_pose", Some(x.version.clone())),
+            Some(x) => ("mise_a_jour", Some(x.version.clone())),
+        };
+        OutilVu {
+            cle: o.cle.clone(),
+            nom: o.nom.trim().chars().take(120).collect(),
+            role: o.role.trim().chars().take(300).collect(),
+            version: o.version.trim().chars().take(100).collect(),
+            revision: o.revision.clone(),
+            taille: o.fichier.taille_octets,
+            place: o.place_disque_octets,
+            duree_min: o.duree_estimee_min.min,
+            duree_max: o.duree_estimee_min.max,
+            avertissements: nr::avertissements_lus(&o.avertissements),
+            etat: etat.into(),
+            version_posee,
+        }
+    }
+
+    /// Ce que la personne accepte : `cle@revision` (revérifié à la pose : une autre révision = relire).
+    pub fn accord(&self) -> String {
+        format!("{}@{}", self.cle, self.revision)
+    }
+}
+
+/// M3a : le registre des outils gardé pour un profil (`<profil>/mods-pc/outils.json`) avec son ETag.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct RegistreGarde {
+    pub etag: Option<String>,
+    pub registre: nr::RegistreOutils,
+}
+
+fn fichier_registre(dossier_profil: &std::path::Path) -> std::path::PathBuf {
+    dossier_profil.join(DOSSIER_JEUX_NEXUS).join("outils.json")
+}
+
+/// Le registre gardé pour ce profil (illisible ou absent : `None`).
+pub fn registre_garde(dossier_profil: &std::path::Path) -> Option<RegistreGarde> {
+    let f = fichier_registre(dossier_profil);
+    if std::fs::metadata(&f).map(|m| m.len()).unwrap_or(u64::MAX) > 4 * 1024 * 1024 {
+        return None;
+    }
+    serde_json::from_slice(&std::fs::read(f).ok()?).ok()
+}
+
+/// Oublie le registre gardé (le fichier d'un outil a changé chez Firehouse : 409 `archive_changee`).
+pub fn oublier_registre(dossier_profil: &std::path::Path) {
+    let _ = std::fs::remove_file(fichier_registre(dossier_profil));
+}
+
+/// Garde le registre reçu pour ce profil, avec son ETag (jamais pour une session remplacée).
+pub fn garder_registre(dossier_profil: &std::path::Path, g: &RegistreGarde) {
+    let f = fichier_registre(dossier_profil);
+    if let Some(p) = f.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    if let Ok(o) = serde_json::to_vec(g) {
+        let tmp = f.with_extension("json.tmp");
+        if std::fs::write(&tmp, o).is_ok() {
+            let _ = std::fs::rename(&tmp, &f);
+        }
+    }
+}
+
+/// M3a : le registre des outils pour ce profil : relu chez Firehouse avec l'ETag gardé (`If-None-Match` → 304 : le
+/// registre gardé vaut, rien n'est réécrit), sinon gardé avec son nouvel ETag. Jamais montré à un autre profil (une
+/// session remplacée n'écrit rien).
+pub async fn registre_outils(s: &crate::noyau::Session, relais: &nr::Relais<'_>) -> Resultat<nr::RegistreOutils> {
+    registre_du_profil(&s.dossier, || s.est_perimee(), relais).await
+}
+
+/// `registre_outils`, d'après le dossier du profil (tests : un dossier temporaire).
+pub async fn registre_du_profil(dossier_profil: &std::path::Path, perimee: impl Fn() -> bool, relais: &nr::Relais<'_>) -> Resultat<nr::RegistreOutils> {
+    let garde = registre_garde(dossier_profil);
+    match relais.outils(garde.as_ref().and_then(|g| g.etag.as_deref())).await? {
+        nr::ReponseOutils::Inchange => match garde {
+            Some(g) => Ok(g.registre),
+            // Un 304 sans registre gardé (jamais attendu : l'ETag vient du fichier) : relu en entier.
+            None => match relais.outils(None).await? {
+                nr::ReponseOutils::Nouveau(r, _) => Ok(r),
+                nr::ReponseOutils::Inchange => Err(Erreur::Serveur("Firehouse a répondu d'une façon inattendue pour ses outils.".into())),
+            },
+        },
+        nr::ReponseOutils::Nouveau(r, etag) => {
+            if !perimee() {
+                garder_registre(dossier_profil, &RegistreGarde { etag, registre: r.clone() });
+            }
+            Ok(r)
+        }
+    }
 }
 
 /// Prépare l'accord : savoir utilisable (`a_confirmer` accepté mais dit), fichier du mod (`file_id` imposé par un plan,
@@ -347,6 +481,23 @@ pub struct Preparation {
 /// avec leur fichier principal ; un prérequis sans fichier à installer d'un clic : refusé dès ici). `poses` : les mods de
 /// ce domaine déjà posés par Frogtend dans ce jeu.
 pub async fn preparer_avec(relais: &nr::Relais<'_>, domaine: &str, mod_id: u64, file_id: Option<u64>, savoir: &SavoirVu, poses: &[u64]) -> Resultat<Preparation> {
+    preparer_outils(relais, domaine, mod_id, file_id, savoir, poses, None, None).await
+}
+
+/// `preparer_avec` (M3a) : un prérequis de la fiche qui EST un outil du registre (`mods_nexus`) n'est pas un mod de
+/// Nexus à ajouter : un outil de portée `jeu` est dit « ajouté d'office » (avec sa taille, sa place, sa durée et ses
+/// avertissements) ; un outil de portée `pc` n'est pas dit (le plan décidera ; ce lot ne les pose pas).
+#[allow(clippy::too_many_arguments)]
+pub async fn preparer_outils(
+    relais: &nr::Relais<'_>,
+    domaine: &str,
+    mod_id: u64,
+    file_id: Option<u64>,
+    savoir: &SavoirVu,
+    poses: &[u64],
+    registre: Option<&nr::RegistreOutils>,
+    garde: Option<&std::path::Path>,
+) -> Resultat<Preparation> {
     if !savoir.utilisable() {
         return Err(Erreur::Refus(
             savoir.refus.clone().unwrap_or_else(|| "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.".into()),
@@ -360,8 +511,15 @@ pub async fn preparer_avec(relais: &nr::Relais<'_>, domaine: &str, mod_id: u64, 
     let fiche = relais.fiche(domaine, mod_id).await?;
     let p = fiche.as_ref().and_then(|f| f.prerequis.clone()).unwrap_or_default();
     let mut prerequis = Vec::new();
+    let mut outils: Vec<OutilVu> = Vec::new();
     for x in p.nexus.iter().filter(|x| x.mod_id != mod_id) {
         if prerequis.iter().any(|y: &PrerequisVu| y.mod_id == x.mod_id) {
+            continue;
+        }
+        if let Some(o) = registre.and_then(|r| nr::OutilNexus::du_mod(&r.outils, domaine, x.mod_id)) {
+            if o.portee == "jeu" && !outils.iter().any(|v: &OutilVu| v.cle == o.cle) {
+                outils.push(OutilVu::de(o, garde));
+            }
             continue;
         }
         let deja_pose = poses.contains(&x.mod_id);
@@ -386,6 +544,7 @@ pub async fn preparer_avec(relais: &nr::Relais<'_>, domaine: &str, mod_id: u64, 
         sauvegardes: savoir.sauvegardes.clone(),
         version_exe: savoir.version_exe.clone(),
         avertissement_pose: savoir.avertissement_pose.clone(),
+        outils,
     })
 }
 
@@ -411,8 +570,11 @@ pub async fn mods_pc_preparer(noyau: State<'_, Noyau>, id: i64, domaine: String,
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let (_, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
     retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
-    let poses = garde_mods(&j).map(|g| crate::mods::mods_nexus_poses(&g, &domaine)).unwrap_or_default();
-    let p = preparer_avec(&relais, &domaine, mod_id, file_id, &savoir, &poses).await?;
+    let garde = garde_mods(&j);
+    let poses = garde.as_ref().map(|g| crate::mods::mods_nexus_poses(g, &domaine)).unwrap_or_default();
+    // M3a : le registre des outils (un échec n'empêche rien : les prérequis restent dits comme avant).
+    let registre = registre_outils(&s, &relais).await.ok();
+    let p = preparer_outils(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref()).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
@@ -492,6 +654,17 @@ pub enum PlanVu {
         /// `None` : compatibilité inconnue (absente ou nulle) ; sinon le verdict (jamais false/haute ici : arrêté).
         compatibilite: Option<nr::Compatibilite>,
         signature: String,
+        /// M3a : les outils exigés (`installer_outil`), décrits d'après le registre (rempli par `mods_pc_plan`).
+        outils: Vec<OutilVu>,
+        /// M3a : les clés des outils exigés, dans l'ordre du plan.
+        #[serde(skip)]
+        outils_cles: Vec<String>,
+        /// M3a : les avertissements du plan (sorte, moment, texte de Firehouse).
+        avertissements: Vec<AvertissementVu>,
+        /// M3a : les gestes à faire à la main après la pose (dits AVANT le oui) : le mod sera « posé, à activer ».
+        a_la_main: Vec<String>,
+        /// M3a : le nombre de réglages d'outil écrits (`ini_cle`).
+        reglages: usize,
     },
     /// Des choix à faire (installateur du mod) : `fomod` complet, à cocher, puis redemander avec TOUS les choix.
     AChoisir { fomod: nr::Fomod },
@@ -541,7 +714,32 @@ pub fn vu_du_plan(r: nr::ReponsePlan) -> PlanVu {
                     _ => None,
                 })
                 .collect();
-            PlanVu::Pret { revision_plan, taille_decompressee: p.taille_decompressee, prerequis, compatibilite, signature: signature_actions(&p.actions) }
+            // M3a : les gestes à la main (une forme inconnue : arrêt prudent), les outils, les réglages.
+            let a_la_main = match nr::gestes_a_la_main(&p.a_la_main) {
+                Ok(g) => g,
+                Err(e) => return PlanVu::Arret { message: e.to_string(), cause: "illisible".into() },
+            };
+            let mut outils_cles: Vec<String> = Vec::new();
+            for a in &actions {
+                if let nr::ActionPlan::InstallerOutil(c) = a {
+                    if !outils_cles.contains(c) {
+                        outils_cles.push(c.clone());
+                    }
+                }
+            }
+            let reglages = actions.iter().filter(|a| matches!(a, nr::ActionPlan::IniCle(_))).count();
+            PlanVu::Pret {
+                revision_plan,
+                taille_decompressee: p.taille_decompressee,
+                prerequis,
+                compatibilite,
+                signature: signature_actions(&p.actions),
+                outils: Vec::new(),
+                outils_cles,
+                avertissements: nr::avertissements_lus(&p.avertissements),
+                a_la_main,
+                reglages,
+            }
         }
         nr::ReponsePlan::AChoisir(p) => match p.fomod {
             Some(f) if !f.etapes.is_empty() && f.etapes.iter().all(|e| !e.choix.is_empty()) => PlanVu::AChoisir { fomod: f },
@@ -597,7 +795,8 @@ pub async fn mods_pc_plan(
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
-    let vu = vu_du_plan(r);
+    // M3a : les outils exigés, décrits d'après le registre du profil (un outil inconnu : arrêt, rien n'est téléchargé).
+    let vu = plan_complete(&s, &relais, vu_du_plan(r), garde_mods(&j).as_deref()).await;
     noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : plan {}", journal_plan(&vu)));
     Ok(vu)
 }
@@ -618,7 +817,7 @@ fn journal_plan(p: &PlanVu) -> String {
 #[serde(tag = "etat", rename_all = "snake_case")]
 pub enum ResultatPose {
     Pose { bilan: crate::mods::Bilan },
-    PlanChange { plan: PlanVu },
+    PlanChange { plan: Box<PlanVu> },
 }
 
 /// L'archive téléchargée et vérifiée, puis le plan relu AVEC la révision acceptée et les mêmes choix. `Err(plan)` : le
@@ -655,12 +854,14 @@ pub async fn archive_puis_plan(
 #[serde(tag = "etat", rename_all = "snake_case")]
 pub enum ResultatTelechargement {
     Pret,
-    PlanChange { plan: PlanVu },
+    PlanChange { plan: Box<PlanVu> },
 }
 
 /// 🧩 Télécharge l'archive d'un fichier de mod sur le PC (après l'accord, AVANT l'abri des parties et la pose) et relit
 /// le plan accepté. Rien n'est écrit dans le jeu. Ainsi l'abri (et le choix « continuer sans abri », valable une minute)
 /// vient juste avant la pose, jamais avant un long téléchargement : la pose reprend l'archive déjà là, vérifiée.
+/// M3a : les archives des OUTILS exigés par le plan (à poser, ou mise à jour acceptée) sont téléchargées aussi, chacune
+/// revérifiée contre l'accord (`outils_acceptes` : `cle@revision`).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn mods_pc_telecharger(
@@ -675,6 +876,8 @@ pub async fn mods_pc_telecharger(
     revision_plan: String,
     suivi: u32,
     profil: Option<String>,
+    outils_acceptes: Option<Vec<String>>,
+    outils_maj: Option<Vec<String>>,
 ) -> Resultat<ResultatTelechargement> {
     verifier_domaine_pc(&domaine)?;
     let PourMod { j, garde, .. } = jeu_pour_un_mod(&noyau, id).await?;
@@ -688,6 +891,14 @@ pub async fn mods_pc_telecharger(
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
     let r = archive_puis_plan(&relais, &s.source, &domaine, mod_id, file_id, choix.as_deref(), &ids_recus, &revision_plan, &version, &garde.join("telechargements"), &arret, &progres).await;
+    let r = match r {
+        Ok(Ok((_, plan))) => {
+            let (acceptes, maj) = (outils_acceptes.unwrap_or_default(), outils_maj.unwrap_or_default());
+            outils_pour_la_pose(&s, &relais, &plan, &garde, &acceptes, &maj, &arret, &progres).await.map(|_| Ok(()))
+        }
+        Ok(Err(plan)) => Ok(Err(plan)),
+        Err(e) => Err(e),
+    };
     noyau.journaliser(&format!(
         "mod nexus {domaine}/{mod_id}/{file_id} : archive {}",
         match &r {
@@ -697,17 +908,167 @@ pub async fn mods_pc_telecharger(
         }
     ));
     match r? {
-        Ok(_) => Ok(ResultatTelechargement::Pret),
-        Err(plan) => Ok(ResultatTelechargement::PlanChange { plan }),
+        Ok(()) => Ok(ResultatTelechargement::Pret),
+        Err(plan) => {
+            let plan = plan_complete(&s, &relais, plan, Some(&garde)).await;
+            Ok(ResultatTelechargement::PlanChange { plan: Box::new(plan) })
+        }
     }
+}
+
+/// M3a : les outils exigés par un plan prêt (`installer_outil`), d'après le registre du profil : chacun dans le registre
+/// (sinon refus), de portée `jeu`, et — s'il faut le poser ou le mettre à jour — accepté par la personne à CETTE
+/// révision (`cle@revision` ; une autre : relire et redire oui), puis son archive téléchargée et vérifiée. Rend les
+/// outils fournis à la pose et les archives (retirées après une pose réussie). Un 409 `archive_changee` : le registre
+/// gardé est oublié (relu à la prochaine lecture).
+#[allow(clippy::too_many_arguments)]
+pub async fn outils_pour_la_pose(
+    s: &crate::noyau::Session,
+    relais: &nr::Relais<'_>,
+    plan: &nr::PlanNexus,
+    garde: &std::path::Path,
+    acceptes: &[String],
+    maj: &[String],
+    arret: &std::sync::atomic::AtomicBool,
+    progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
+) -> Resultat<(Vec<crate::mods::OutilFourni>, Vec<nr::ArchiveObtenue>)> {
+    let mut cles: Vec<String> = Vec::new();
+    for a in nr::analyser_actions(&plan.actions)? {
+        if let nr::ActionPlan::InstallerOutil(c) = a {
+            if !cles.contains(&c) {
+                cles.push(c);
+            }
+        }
+    }
+    if cles.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let registre = registre_outils(s, relais).await?;
+    let (mut fournis, mut archives) = (Vec::new(), Vec::new());
+    for c in &cles {
+        let o = registre.outil(c).ok_or_else(|| Erreur::Refus("Ce mod demande un outil que Firehouse ne décrit pas (ou plus) : rien n'est installé.".into()))?;
+        let besoin = crate::mods::besoin_outil(garde, o, maj.contains(c))?;
+        if besoin == crate::mods::BesoinOutil::Rien {
+            fournis.push(crate::mods::OutilFourni { outil: o.clone(), archive: None });
+            continue;
+        }
+        if !acceptes.contains(&format!("{}@{}", o.cle, o.revision)) {
+            return Err(Erreur::Conflit(format!("L'outil « {} » a changé chez Firehouse depuis ton accord : relis ce qui sera posé et redis oui.", o.nom.trim())));
+        }
+        let a = match relais.telecharger_outil(&s.source, o, &garde.join("telechargements"), arret, progres).await {
+            Ok(a) => a,
+            Err(e) => {
+                if matches!(&e, Erreur::Conflit(m) if m == nr::OUTIL_CHANGE) {
+                    oublier_registre(&s.dossier);
+                }
+                return Err(e);
+            }
+        };
+        fournis.push(crate::mods::OutilFourni { outil: o.clone(), archive: Some(a.chemin.clone()) });
+        archives.push(a);
+    }
+    Ok((fournis, archives))
+}
+
+/// M3a : un plan vu, complété des outils qu'il exige (d'après le registre du profil ; un 409 imbriqué aussi). Un outil
+/// inconnu du registre, ou de portée `pc` (pas encore géré) : ARRÊT, rien n'est téléchargé.
+pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde: Option<&std::path::Path>) -> PlanVu {
+    match vu {
+        PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils_cles, avertissements, a_la_main, reglages, .. } => {
+            let mut outils = Vec::new();
+            if !outils_cles.is_empty() {
+                let Some(r) = registre else {
+                    return PlanVu::Arret {
+                        message: "Firehouse ne dit pas quels outils il sert en ce moment : réessaie plus tard. Rien n'est installé.".into(),
+                        cause: "autre".into(),
+                    };
+                };
+                for c in &outils_cles {
+                    match r.outil(c) {
+                        None => return PlanVu::Arret { message: "Ce mod demande un outil que Firehouse ne décrit pas : rien n'est installé.".into(), cause: "illisible".into() },
+                        Some(o) if o.portee != "jeu" => {
+                            return PlanVu::Arret { message: crate::mods_outils::pas_encore_gere("un outil installé pour tout le PC").to_string(), cause: "refuse".into() }
+                        }
+                        Some(o) => outils.push(OutilVu::de(o, garde)),
+                    }
+                }
+            }
+            PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages }
+        }
+        PlanVu::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(completer_outils(*nouveau, registre, garde)) },
+        autre => autre,
+    }
+}
+
+/// Un plan vu (ou celui d'un 409 imbriqué) exige-t-il des outils ?
+fn exige_des_outils(vu: &PlanVu) -> bool {
+    match vu {
+        PlanVu::Pret { outils_cles, .. } => !outils_cles.is_empty(),
+        PlanVu::PlanChange { nouveau, .. } => exige_des_outils(nouveau),
+        _ => false,
+    }
+}
+
+/// `completer_outils`, le registre lu seulement si le plan exige des outils.
+async fn plan_complete(s: &crate::noyau::Session, relais: &nr::Relais<'_>, vu: PlanVu, garde: Option<&std::path::Path>) -> PlanVu {
+    if !exige_des_outils(&vu) {
+        return vu;
+    }
+    let registre = registre_outils(s, relais).await.ok();
+    completer_outils(vu, registre.as_ref(), garde)
+}
+
+/// M3a : note les retours de pose d'une opération (outils posés ou en échec, puis le mod) dans la file du profil, puis
+/// les envoie en fond (hors ligne : gardés, renvoyés plus tard). Jamais un chemin ni un texte : des codes.
+#[allow(clippy::too_many_arguments)]
+fn noter_retours_pose(s: &std::sync::Arc<crate::noyau::Session>, domaine: &str, mod_id: u64, file_id: u64, plan: &nr::PlanNexus, version_exe: Option<String>, r: &Resultat<crate::mods::Bilan>, suivi: &crate::mods::SuiviPose) {
+    let le = crate::mods_outils::iso_utc(nr::maintenant_unix());
+    let base = nr::Retour {
+        jeu: domaine.to_string(),
+        mod_id: None,
+        file_id: None,
+        outil: None,
+        revision_plan: plan.revision_plan.clone(),
+        revision_savoir: plan.revision_savoir.clone(),
+        version_exe,
+        evenement: String::new(),
+        code: None,
+        le,
+    };
+    let code = r.as_ref().err().map(|e| crate::retours_pose::code_de(e).to_string());
+    for c in &suivi.outils_poses {
+        let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { outil: Some(c.clone()), evenement: "outil_pose_ok".into(), ..base.clone() });
+    }
+    if let Some(c) = &suivi.outil_en_echec {
+        let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { outil: Some(c.clone()), evenement: "outil_pose_echec".into(), code: code.clone(), ..base.clone() });
+    }
+    let evenement = if r.is_ok() { "pose_ok" } else { "pose_echec" };
+    let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { mod_id: Some(mod_id), file_id: Some(file_id), evenement: evenement.into(), code, ..base });
+    envoyer_retours_en_fond(s);
+}
+
+/// M3a : envoie la file des retours du profil, en fond (jamais pour une session remplacée).
+pub fn envoyer_retours_en_fond(s: &std::sync::Arc<crate::noyau::Session>) {
+    let s = s.clone();
+    tauri::async_runtime::spawn(async move {
+        if s.est_perimee() {
+            return;
+        }
+        if let Ok(c) = client_relais(&s) {
+            let relais = nr::Relais::nouveau(c);
+            let _ = crate::retours_pose::envoyer(&relais, &s.dossier, nr::maintenant_unix()).await;
+        }
+    });
 }
 
 /// 🧩 Pose un fichier de mod (la personne a dit oui, au plan accepté `revision_plan` avec ces `choix`). Dans l'ordre :
 /// jeu prêt à recevoir un mod (risque d'un jeu de boutique en ligne, anti-triche), savoir revérifié, archive téléchargée
 /// et vérifiée (progression `mod-progres`), plan relu avec la révision acceptée (409 → rendu à l'écran, l'archive
-/// reste), jeu occupé d'un seul tenant, libre (aucun programme ouvert, aucune partie), parties à l'abri (« continuer
-/// sans abri » reste un choix de la personne), revérifié chez sa boutique, puis la pose par règles et l'archive retirée
-/// après une pose réussie. Les prérequis du plan doivent déjà être posés par Frogtend (l'écran les pose d'abord).
+/// reste), M3a : outils du plan revérifiés contre l'accord et leurs archives là ; puis jeu occupé d'un seul tenant, libre
+/// (aucun programme ouvert, aucune partie), parties à l'abri (« continuer sans abri » reste un choix de la personne),
+/// revérifié chez sa boutique — UNE occupation et UN abri pour tout —, puis outils, réglages (`ini_cle`), fichiers du mod
+/// et activation (tout échec défait ce qui vient d'être posé), les archives retirées après une pose réussie, et le
+/// retour de pose noté. Les prérequis du plan doivent déjà être posés par Frogtend (l'écran les pose d'abord).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn mods_pc_poser(
@@ -726,6 +1087,8 @@ pub async fn mods_pc_poser(
     risque_accepte: Option<bool>,
     suivi: u32,
     profil: Option<String>,
+    outils_acceptes: Option<Vec<String>>,
+    outils_maj: Option<Vec<String>>,
 ) -> Resultat<ResultatPose> {
     verifier_domaine_pc(&domaine)?;
     let PourMod { j, dossier, garde, steam, gog } = jeu_pour_un_mod(&noyau, id).await?;
@@ -754,10 +1117,20 @@ pub async fn mods_pc_poser(
         Ok(Ok(x)) => x,
         Ok(Err(nouveau)) => {
             noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : plan changé depuis l'accord (409), rien n'est posé"));
-            return Ok(ResultatPose::PlanChange { plan: nouveau });
+            let plan = plan_complete(&s, &relais, nouveau, Some(&garde)).await;
+            return Ok(ResultatPose::PlanChange { plan: Box::new(plan) });
         }
         Err(e) => {
             noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (avant la pose)"));
+            return Err(e);
+        }
+    };
+    // M3a : les outils du plan, revérifiés contre l'accord, leurs archives sur le PC (déjà là : reprises telles quelles).
+    let maj = outils_maj.unwrap_or_default();
+    let (outils, archives_outils) = match outils_pour_la_pose(&s, &relais, &plan, &garde, &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await {
+        Ok(x) => x,
+        Err(e) => {
+            noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outils pas prêts)"));
             return Err(e);
         }
     };
@@ -772,55 +1145,76 @@ pub async fn mods_pc_poser(
         .and_then(|f| f.prerequis)
         .map(|p| p.nexus.into_iter().map(|x| (x.mod_id, x.nom)).collect())
         .unwrap_or_default();
-    // Course jeu/mod : occupé d'un seul tenant, puis libre (l'archive a pu mettre longtemps à venir).
-    let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
-    let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id);
-    let d2 = dossier.clone();
-    tauri::async_runtime::spawn_blocking(move || crate::mods::jeu_libre_pour_une_pose(&d2, partie))
-        .await
-        .map_err(|_| Erreur::Disque("La vérification du jeu s'est arrêtée brutalement.".into()))??;
-    abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
-    // L'abri a pu durer : la session est toujours celle de l'accord (sinon rien n'est posé).
-    if s.est_perimee() {
-        return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
-    }
-    if let Some(vu) = &steam {
-        steam_inchange(&j, &dossier, vu)?;
-    }
-    gog_inchange(&j, &dossier)?;
-    let demande = crate::mods::DemandeNexus {
-        domaine: domaine.clone(),
-        mod_id,
-        file_id,
-        mod_nom: mod_nom.trim().chars().take(200).collect(),
-        fichier: fichier.trim().chars().take(260).collect(),
-        sha256_archive: archive.sha256.clone(),
-        quand: crate::noyau::maintenant(),
-        steam_buildid: steam.flatten(),
-        version_jeu: vu.version_exe.clone(),
-        avertissement_accepte: avertissement_accepte.unwrap_or(false),
-        prerequis_poses: crate::mods::mods_nexus_poses(&garde, &domaine),
-        noms_prerequis,
-        revision_plan_acceptee: Some(revision_plan.clone()),
-    };
-    let (g, a) = (garde.clone(), archive.chemin.clone());
-    let p2 = progres.clone();
-    // Juste avant d'écrire : toujours la session de l'accord.
-    if s.est_perimee() {
-        return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
-    }
-    let r = tauri::async_runtime::spawn_blocking(move || crate::mods::installer_plan_nexus(&racines, &g, &a, &savoir, &plan, &demande, &p2))
+    // À partir d'ici, tout échec est un retour de pose (`pose_echec` avec son code).
+    let mut suivi_pose = crate::mods::SuiviPose::default();
+    let r: Resultat<crate::mods::Bilan> = async {
+        // Course jeu/mod : occupé d'un seul tenant, puis libre (l'archive a pu mettre longtemps à venir).
+        let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
+        let partie = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id);
+        let d2 = dossier.clone();
+        tauri::async_runtime::spawn_blocking(move || crate::mods::jeu_libre_pour_une_pose(&d2, partie))
+            .await
+            .map_err(|_| Erreur::Disque("La vérification du jeu s'est arrêtée brutalement.".into()))??;
+        abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
+        // L'abri a pu durer : la session est toujours celle de l'accord (sinon rien n'est posé).
+        if s.est_perimee() {
+            return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
+        }
+        if let Some(vu) = &steam {
+            steam_inchange(&j, &dossier, vu)?;
+        }
+        gog_inchange(&j, &dossier)?;
+        let demande = crate::mods::DemandeNexus {
+            domaine: domaine.clone(),
+            mod_id,
+            file_id,
+            mod_nom: mod_nom.trim().chars().take(200).collect(),
+            fichier: fichier.trim().chars().take(260).collect(),
+            sha256_archive: archive.sha256.clone(),
+            quand: crate::noyau::maintenant(),
+            steam_buildid: steam.clone().flatten(),
+            version_jeu: vu.version_exe.clone(),
+            avertissement_accepte: avertissement_accepte.unwrap_or(false),
+            prerequis_poses: crate::mods::mods_nexus_poses(&garde, &domaine),
+            noms_prerequis,
+            revision_plan_acceptee: Some(revision_plan.clone()),
+            outils,
+            outils_maj: maj,
+        };
+        let (g, a, sv, pl) = (garde.clone(), archive.chemin.clone(), savoir.clone(), plan.clone());
+        let p2 = progres.clone();
+        // Juste avant d'écrire : toujours la session de l'accord.
+        if s.est_perimee() {
+            return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
+        }
+        let racines2 = racines.clone();
+        let (r, suivi) = tauri::async_runtime::spawn_blocking(move || {
+            let mut suivi = crate::mods::SuiviPose::default();
+            let r = crate::mods::installer_plan_nexus_complet(&racines2, &g, &a, &sv, &pl, &demande, &mut suivi, &p2);
+            (r, suivi)
+        })
         .await
         .map_err(|_| Erreur::Disque("L'installation du mod s'est arrêtée brutalement.".into()))?;
-    // L'archive part après une pose réussie (Firehouse la garde) ; sinon elle reste pour reprendre sans retélécharger.
+        suivi_pose = suivi;
+        r
+    }
+    .await;
+    // Les archives partent après une pose réussie (Firehouse les garde) ; sinon elles restent pour reprendre sans
+    // retélécharger.
     let _ = archive.retirer_apres_pose(r.is_ok());
+    for a in &archives_outils {
+        let _ = a.retirer_apres_pose(r.is_ok());
+    }
     match &r {
         Ok(b) => noyau.journaliser(&format!(
-            "mod nexus {domaine}/{mod_id}/{file_id} posé, jeu {id}, révision {revision_plan} ({} ajouté(s), {} remplacé(s) — originaux à l'abri)",
-            b.ajoutes, b.remplaces
+            "mod nexus {domaine}/{mod_id}/{file_id} posé, jeu {id}, révision {revision_plan} ({} ajouté(s), {} remplacé(s) — originaux à l'abri ; {} outil(s) posé(s))",
+            b.ajoutes,
+            b.remplaces,
+            suivi_pose.outils_poses.len()
         )),
-        Err(_) => noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id}")),
+        Err(e) => noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (code {})", crate::retours_pose::code_de(e))),
     }
+    noter_retours_pose(&s, &domaine, mod_id, file_id, &plan, vu.version_exe.clone(), &r, &suivi_pose);
     r.map(|bilan| ResultatPose::Pose { bilan })
 }
 
@@ -1052,8 +1446,10 @@ mod tests {
     #[test]
     fn un_plan_pret_se_lit_avec_ses_prerequis_et_sa_signature() {
         match vu_du_plan(plan_de(ex::PLAN_PREREQUIS)) {
-            PlanVu::Pret { revision_plan, prerequis, compatibilite, signature, taille_decompressee } => {
+            PlanVu::Pret { revision_plan, prerequis, compatibilite, signature, taille_decompressee, outils, outils_cles, avertissements, a_la_main, reglages } => {
                 assert_eq!(revision_plan, "7d73287e");
+                // M3a : un plan 1.62 n'a ni outil, ni avertissement, ni geste à la main, ni réglage.
+                assert!(outils.is_empty() && outils_cles.is_empty() && avertissements.is_empty() && a_la_main.is_empty() && reglages == 0);
                 assert_eq!(prerequis, vec![PrerequisPlan { mod_id: 2380, file_id: None }]);
                 assert_eq!(compatibilite.and_then(|c| c.compatible), Some(true));
                 assert_eq!((signature.len(), taille_decompressee), (16, Some(3_587_470)));
@@ -1677,5 +2073,111 @@ mod tests {
         let x = suivre_demande(&s, &relais(&c, &g), 30, 2000).await.unwrap();
         assert_eq!(x.demande.map(|d| d.etat), Some("en_preparation".into()));
         assert_eq!(lire_demande_gardee(d.path(), 30).unwrap().lue_le, 1000);
+    }
+
+    // --- M3a (04/12) : le contrat 1.63, lot 1 (exemples RÉELS D1, D3). ---
+
+    use crate::nexus_relais::exemples_163 as ex3;
+
+    fn registre_d1() -> nr::RegistreOutils {
+        serde_json::from_str(ex3::REGISTRE_D1).unwrap()
+    }
+
+    fn plan_d3() -> nr::ReponsePlan {
+        let v = ex::v(ex3::PLAN_RE4_D3);
+        nr::lire_plan(&v, "residentevil42023", 3169, 17791).unwrap()
+    }
+
+    #[test]
+    fn le_plan_reel_d3_se_lit_avec_son_outil_son_reglage_et_son_avertissement() {
+        let vu = completer_outils(vu_du_plan(plan_d3()), Some(&registre_d1()), None);
+        let PlanVu::Pret { outils, outils_cles, avertissements, a_la_main, reglages, revision_plan, .. } = &vu else { panic!("{vu:?}") };
+        assert_eq!((revision_plan.as_str(), outils_cles.as_slice(), *reglages), ("9a5c84bd", &["reframework".to_string()][..], 1));
+        assert_eq!(avertissements[0].sorte, "dll_deposee");
+        assert!(a_la_main.is_empty());
+        let o = &outils[0];
+        assert_eq!((o.nom.as_str(), o.taille, o.place, o.duree_min, o.duree_max, o.etat.as_str()), ("REFramework", 13_159_999, 22_421_504, 1, 2, "a_poser"));
+        assert_eq!(o.avertissements[0].sorte, "antivirus");
+        assert_eq!(o.accord(), "reframework@5c8f3cc7a805");
+        // Sérialisé pour l'écran : les clés internes (`outils_cles`) ne partent pas.
+        let j = serde_json::to_value(&vu).unwrap();
+        assert!(j.get("outils_cles").is_none() && j["outils"][0]["cle"] == "reframework" && j["reglages"] == 1);
+        // Sans registre : arrêt (rien n'est téléchargé) ; un outil inconnu du registre ou de portée « pc » : arrêt.
+        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), None, None), PlanVu::Arret { .. }));
+        let vide = nr::RegistreOutils::default();
+        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), Some(&vide), None), PlanVu::Arret { cause, .. } if cause == "illisible"));
+        let mut pc = registre_d1();
+        pc.outils[0].portee = "pc".into();
+        assert!(matches!(completer_outils(vu_du_plan(plan_d3()), Some(&pc), None), PlanVu::Arret { message, .. } if message.contains("pas encore gérée")));
+        // Un 409 imbriqué est complété aussi.
+        let change = PlanVu::PlanChange { detail: "x".into(), nouveau: Box::new(vu_du_plan(plan_d3())) };
+        let PlanVu::PlanChange { nouveau, .. } = completer_outils(change, Some(&registre_d1()), None) else { panic!() };
+        assert!(matches!(*nouveau, PlanVu::Pret { ref outils, .. } if outils.len() == 1));
+    }
+
+    #[test]
+    fn un_geste_a_la_main_illisible_arrete_le_plan() {
+        let mut v = ex::v(ex3::PLAN_RE4_D3);
+        v["a_la_main"] = serde_json::json!(["texte nu"]);
+        let vu = vu_du_plan(nr::lire_plan(&v, "residentevil42023", 3169, 17791).unwrap());
+        assert!(matches!(vu, PlanVu::Arret { .. }));
+        v["a_la_main"] = serde_json::json!([{"geste_court": "Lance le jeu une fois."}]);
+        let vu = vu_du_plan(nr::lire_plan(&v, "residentevil42023", 3169, 17791).unwrap());
+        assert!(matches!(vu, PlanVu::Pret { ref a_la_main, .. } if a_la_main == &["Lance le jeu une fois."]));
+    }
+
+    #[tokio::test]
+    async fn le_registre_est_garde_par_profil_avec_son_etag() {
+        let s = MockServer::start();
+        let premier = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils").matches(|r| !r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case("if-none-match"))));
+            t.status(200).header("ETag", ex3::ETAG_D1).body(ex3::REGISTRE_D1);
+        });
+        let ensuite = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils").header("if-none-match", ex3::ETAG_D1);
+            t.status(304).header("ETag", ex3::ETAG_D1);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("profil-a"), d.path().join("profil-b"));
+        let r1 = registre_du_profil(&a, || false, &r).await.unwrap();
+        assert_eq!(registre_garde(&a).unwrap().etag.as_deref(), Some(ex3::ETAG_D1));
+        // Relu : 304, le registre gardé vaut.
+        assert_eq!(registre_du_profil(&a, || false, &r).await.unwrap(), r1);
+        premier.assert_hits(1);
+        ensuite.assert_hits(1);
+        // Un autre profil ne lit jamais celui du premier.
+        assert!(registre_garde(&b).is_none());
+        registre_du_profil(&b, || false, &r).await.unwrap();
+        premier.assert_hits(2);
+        // Une session remplacée n'écrit rien.
+        let c2 = d.path().join("profil-c");
+        registre_du_profil(&c2, || true, &r).await.unwrap();
+        assert!(registre_garde(&c2).is_none());
+        // Oublié (409 `archive_changee`) : relu en entier.
+        oublier_registre(&a);
+        registre_du_profil(&a, || false, &r).await.unwrap();
+        premier.assert_hits(4);
+    }
+
+    #[test]
+    fn l_etat_d_un_outil_dans_un_jeu() {
+        let d = tempfile::tempdir().unwrap();
+        let o = registre_d1().outil("reframework").unwrap().clone();
+        assert_eq!(OutilVu::de(&o, Some(d.path())).etat, "a_poser");
+        // Un manifeste d'outil posé (même révision, puis une autre).
+        let mut m = serde_json::json!({"cle": crate::mods_outils::cle_manifeste_outil("reframework"), "mod_nom": "REFramework", "fichier": "", "depot": "", "tag": "",
+            "sha256_archive": "", "pose_le": "", "etat": "installe", "fichiers": [], "dossiers": [],
+            "outil": {"cle": "reframework", "nom": "REFramework", "version": "nightly-01466 (03/12/2026)", "revision": "5c8f3cc7a805", "sha256": ""}});
+        let f = d.path().join(format!("{}.json", crate::mods_outils::cle_manifeste_outil("reframework")));
+        std::fs::write(&f, m.to_string()).unwrap();
+        assert_eq!(OutilVu::de(&o, Some(d.path())).etat, "deja_pose");
+        m["outil"]["revision"] = "ancienne".into();
+        m["outil"]["version"] = "v1".into();
+        std::fs::write(&f, m.to_string()).unwrap();
+        let v = OutilVu::de(&o, Some(d.path()));
+        assert_eq!((v.etat.as_str(), v.version_posee.as_deref()), ("mise_a_jour", Some("v1")));
     }
 }

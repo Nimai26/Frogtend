@@ -116,6 +116,8 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     const c = commandePc(m);
     if (c === null || this.bloque) return true;
     if (c === 'ranger' || c === 'remettre') return this.verrouVortex !== null || this.retraitInterrompu;
+    // M3a : un outil encore exigé par un mod posé ne se retire pas (le cœur le refuserait).
+    if (c === 'retirer' && m.sorte === 'outil' && (m.utilisePar ?? 0) > 0) return true;
     // Installer : Firehouse doit répondre (le cœur reprend le mod dans sa liste) ; ouvrir une page n'écrit rien.
     if (c === 'nexus' || c === 'page') return this.proposes === null;
     // Écrire dans le jeu (installer, retirer) : jamais quand le cœur dit que sa boutique y écrit peut-être (GOG Galaxy

@@ -950,6 +950,13 @@ pub struct SavoirNexus {
     /// ou toute autre forme : gardée brute), jamais affichée ni utilisée pour l'instant.
     #[serde(default)]
     pub famille: Option<Value>,
+    /// M3a (contrat 1.63) : qui pose les mods de ce jeu — `frogtend` (absent ou `null` : comme avant), `fluffy`, `openkh`.
+    /// Gardé brut : lu par `mods::verifier_gestionnaire` (autre que `frogtend` : Frogtend ne pose que des outils).
+    #[serde(default)]
+    pub gestionnaire: Option<Value>,
+    /// M3a (contrat 1.63) : l'API graphique du jeu (pour ReShade, lot suivant). Tolérée, gardée brute, jamais utilisée.
+    #[serde(default)]
+    pub api_graphique: Option<Value>,
 }
 
 /// Les états d'un savoir que Frogtend suit (même forme) : `valide` (relu par un admin), `verifie` (vérifié
@@ -1180,6 +1187,13 @@ pub struct PlanNexus {
     /// est comparé à l'archive téléchargée AVANT de poser (différent = refus).
     #[serde(default)]
     pub archive_sha256: Option<String>,
+    /// M3a (contrat 1.63) : `[{sorte, quand, texte}]` pour la personne, gardés bruts (lus par [`avertissements_lus`]).
+    #[serde(default)]
+    pub avertissements: Vec<Value>,
+    /// M3a (contrat 1.63) : les gestes à faire à la main APRÈS la pose (au plus 2 selon la réponse de Frogtend). Forme : un
+    /// seul exemple réel, VIDE ; gardés bruts, lus par [`gestes_a_la_main`] (seul `geste_court` en chaîne est accepté).
+    #[serde(default)]
+    pub a_la_main: Vec<Value>,
 }
 
 /// Ce que rend la route du plan.
@@ -1242,11 +1256,16 @@ pub enum ActionPlan {
     InstallerPrerequis { cle: String, mod_id: u64, file_id: Option<u64> },
     PoserMod(crate::mods::PoserMod),
     Activer(String),
+    /// M3a (contrat 1.63) : un OUTIL du registre à installer AVANT le mod (clé de forme sûre ; sa présence dans le
+    /// registre est vérifiée par l'appelant).
+    InstallerOutil(String),
+    /// M3a (contrat 1.63) : une clé écrite dans un fichier de réglages (forme réelle seulement).
+    IniCle(crate::mods_outils::IniCle),
 }
 
-/// Les actions d'un plan, analysées UNE À UNE : seules `installer_prerequis`, `poser_mod` et `activer` sont acceptées ;
-/// toute autre (`argument_lancement` : aucun savoir réel n'en porte ; inconnue) fait refuser le mod (pas de forme
-/// supposée).
+/// Les actions d'un plan, analysées UNE À UNE : seules `installer_prerequis`, `poser_mod`, `activer` et (M3a, contrat
+/// 1.63 lot 1) `installer_outil` et `ini_cle` sont acceptées ; toute autre (`argument_lancement` : aucun savoir réel n'en
+/// porte ; `deposer_archive`, `executer_outil`… : lots suivants ; inconnue) fait refuser le mod (pas de forme supposée).
 pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
     let illisible = || Erreur::Refus("Le plan de pose de ce mod est illisible : rien n'est installé.".into());
     let mut r = Vec::new();
@@ -1268,6 +1287,12 @@ pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
                 let v = a["valeur"].as_str().filter(|v| !v.trim().is_empty()).ok_or_else(illisible)?;
                 r.push(ActionPlan::Activer(v.to_string()));
             }
+            // M3a : `installer_outil {cle}` (forme réelle D3) ; une clé de forme non sûre : le mod est refusé.
+            Some("installer_outil") => {
+                let cle = a["cle"].as_str().filter(|c| crate::mods_outils::cle_outil_sure(c)).ok_or_else(illisible)?;
+                r.push(ActionPlan::InstallerOutil(cle.to_string()));
+            }
+            Some("ini_cle") => r.push(ActionPlan::IniCle(crate::mods_outils::IniCle::depuis(a)?)),
             Some(autre) => {
                 // Le nom de l'action seulement s'il est court et sûr (jamais un texte arbitraire).
                 let nom = if autre.len() <= 40 && autre.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { format!(" (« {autre} »)") } else { String::new() };
@@ -1753,6 +1778,410 @@ pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resulta
             Ok(if etat == "pret" { ReponsePlan::Pret(p) } else { ReponsePlan::AChoisir(p) })
         }
         _ => Ok(ReponsePlan::Arret { etat: etat.to_string(), motif: v["motif"].as_str().map(String::from), texte: v["texte"].as_str().map(String::from) }),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// M3a (04/12) : le contrat 1.63, LOT 1 (Firehouse 4.44.0) — le registre des OUTILS, le fichier d'un outil, les
+// avertissements et gestes à la main d'un plan, le retour de pose. Formes des exemples RÉELS (EXEMPLES « 🧰 1.63 lot 1 »).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `fichier` d'un outil du registre.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FichierOutil {
+    #[serde(default)]
+    pub nom_d_origine: String,
+    pub taille_octets: u64,
+    pub sha256: String,
+}
+
+/// `source` d'un outil : `{sorte: "officiel", url_affichee}` ou `{sorte: "nexus", jeu, mod_id, file_id}`. Le PC ne
+/// contacte JAMAIS l'éditeur ni Nexus pour un outil (tout passe par `/nexus/outils/{cle}/fichier`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceOutil {
+    #[serde(default)]
+    pub sorte: String,
+    #[serde(default)]
+    pub url_affichee: Option<String>,
+    #[serde(default)]
+    pub jeu: Option<String>,
+    #[serde(default)]
+    pub mod_id: Option<u64>,
+    #[serde(default)]
+    pub file_id: Option<u64>,
+}
+
+/// Un mod de Nexus qui EST cet outil (la table `mod_id → cle` : un prérequis de fiche reconnu comme outil).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModDeLOutil {
+    pub jeu: String,
+    pub mod_id: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DureeEstimee {
+    #[serde(default)]
+    pub min: u64,
+    #[serde(default)]
+    pub max: u64,
+}
+
+/// Un avertissement pour la personne (outil ou plan). `sorte` : liste fermée commune (antivirus | administrateur |
+/// verification_steam | place | registre | dll_deposee | exe_patche) — une sorte inconnue se dit par une phrase neutre,
+/// jamais un refus.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AvertissementFh {
+    #[serde(default)]
+    pub sorte: String,
+    #[serde(default)]
+    pub quand: String,
+    #[serde(default)]
+    pub texte: String,
+}
+
+/// Les sortes d'avertissement connues (contrat 1.63, choix validés par Frogtend le 04/12).
+pub const SORTES_AVERTISSEMENT: [&str; 7] = ["antivirus", "administrateur", "verification_steam", "place", "registre", "dll_deposee", "exe_patche"];
+
+/// Un outil du registre (`GET /nexus/outils`, exemple réel D1). `installation` et `commandes` restent brutes (actions
+/// analysées par [`analyser_actions`] ; commandes : lot suivant).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OutilNexus {
+    pub cle: String,
+    #[serde(default)]
+    pub nom: String,
+    #[serde(default)]
+    pub role: String,
+    /// `jeu` (dans le dossier d'un jeu) ou `pc` (une fois pour le PC : pas encore géré).
+    #[serde(default)]
+    pub portee: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub revision: String,
+    pub fichier: FichierOutil,
+    #[serde(default)]
+    pub source: SourceOutil,
+    #[serde(default)]
+    pub mods_nexus: Vec<ModDeLOutil>,
+    #[serde(default)]
+    pub place_disque_octets: u64,
+    #[serde(default)]
+    pub duree_estimee_min: DureeEstimee,
+    #[serde(default)]
+    pub dll_proxy: Vec<String>,
+    #[serde(default)]
+    pub avertissements: Vec<Value>,
+    #[serde(default)]
+    pub installation: Vec<Value>,
+    #[serde(default)]
+    pub commandes: Vec<Value>,
+}
+
+impl OutilNexus {
+    /// L'outil de ce registre qui EST ce mod de Nexus (`mods_nexus`), s'il y en a un.
+    pub fn du_mod<'a>(registre: &'a [OutilNexus], domaine: &str, mod_id: u64) -> Option<&'a OutilNexus> {
+        registre.iter().find(|o| o.sain() && o.mods_nexus.iter().any(|m| m.jeu == domaine && m.mod_id == mod_id))
+    }
+
+    /// Un outil qu'on peut croire : clé de forme sûre, révision et empreinte lisibles.
+    pub fn sain(&self) -> bool {
+        crate::mods_outils::cle_outil_sure(&self.cle)
+            && (1..=64).contains(&self.revision.len())
+            && self.revision.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
+            && self.fichier.sha256.len() == 64
+            && self.fichier.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            && self.fichier.taille_octets > 0
+    }
+}
+
+/// `GET /nexus/outils` → `{ok, outils}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RegistreOutils {
+    #[serde(default)]
+    pub outils: Vec<OutilNexus>,
+}
+
+impl RegistreOutils {
+    /// L'outil de cette clé, s'il est sain.
+    pub fn outil(&self, cle: &str) -> Option<&OutilNexus> {
+        self.outils.iter().find(|o| o.cle == cle && o.sain())
+    }
+}
+
+/// Ce que rend la lecture du registre : nouveau (avec son ETag, tel quel), ou inchangé (304 : le registre gardé vaut).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReponseOutils {
+    Nouveau(RegistreOutils, Option<String>),
+    Inchange,
+}
+
+/// Les avertissements reçus (plan ou outil), lus un à un : un objet aux champs en chaîne ; une entrée illisible devient
+/// une sorte vide (phrase neutre), jamais un refus. Textes plafonnés.
+pub fn avertissements_lus(l: &[Value]) -> Vec<AvertissementFh> {
+    let net = |v: Option<&Value>, max: usize| v.and_then(Value::as_str).map(|t| t.trim().chars().take(max).collect::<String>()).unwrap_or_default();
+    l.iter()
+        .map(|v| {
+            let sorte = net(v.get("sorte"), 40);
+            // La sorte seulement si elle est d'une forme sûre (jamais un texte arbitraire comme clé d'affichage).
+            let sorte = if sorte.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { sorte } else { String::new() };
+            AvertissementFh { sorte, quand: net(v.get("quand"), 40), texte: net(v.get("texte"), 600) }
+        })
+        .collect()
+}
+
+/// Les gestes à la main d'un plan : chacun un objet `{geste_court: "<une ligne>"}` (forme proposée par Frogtend, pas
+/// encore d'exemple réel non vide). Toute autre forme (une chaîne nue, un objet sans `geste_court`, un texte vide ou sur
+/// plusieurs lignes) : REFUS prudent — le mod n'est pas posé.
+pub fn gestes_a_la_main(l: &[Value]) -> Resultat<Vec<String>> {
+    l.iter()
+        .map(|v| {
+            v.get("geste_court")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|g| !g.is_empty() && g.chars().count() <= 300 && !g.contains(['\r', '\n']))
+                .map(String::from)
+                .ok_or_else(|| Erreur::Refus("Ce mod demande un geste à la main que Frogtend ne sait pas encore dire : il n'est pas posé.".into()))
+        })
+        .collect()
+}
+
+/// L'outil est encore en préparation chez Firehouse (202 sur son fichier) : marque interne, jamais montrée.
+const OUTIL_EN_PREPARATION: &str = "outil en préparation";
+
+/// Le fichier d'un outil a changé chez Firehouse depuis la lecture du registre (409 `archive_changee`).
+pub const OUTIL_CHANGE: &str = "L'outil a changé chez Firehouse depuis ta dernière lecture : relance l'installation pour revoir ce qui sera posé.";
+
+/// Un retour de pose (contrat 1.63, forme de Frogtend acceptée le 04/12 ; exemple réel `POST /nexus/retours`). Jamais un
+/// chemin, un nom de fichier, un pseudo ni un texte libre : des identifiants, des révisions, un événement et un code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Retour {
+    pub jeu: String,
+    pub mod_id: Option<u64>,
+    pub file_id: Option<u64>,
+    /// Un outil : sa clé (`mod_id` et `file_id` nuls) ; un mod : `null`.
+    #[serde(default)]
+    pub outil: Option<String>,
+    pub revision_plan: Option<String>,
+    pub revision_savoir: Option<String>,
+    pub version_exe: Option<String>,
+    pub evenement: String,
+    pub code: Option<String>,
+    pub le: String,
+}
+
+/// La réponse de `POST /nexus/retours`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RetoursRecus {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub recus: u64,
+    #[serde(default)]
+    pub ignores: u64,
+}
+
+/// Au plus ce nombre de retours par envoi (contrat : lot > 50 → 400 `corps_invalide`).
+pub const LOT_RETOURS: usize = 50;
+
+/// Ce que rend un envoi de retours : reçus (avec les comptes), ou « attends » (429 `trop_de_retours` : secondes).
+#[derive(Debug, Clone, PartialEq)]
+pub enum EnvoiRetours {
+    Recus(RetoursRecus),
+    Attendre(u64),
+}
+
+impl<'a> Relais<'a> {
+    /// M3a : `GET /nexus/outils` (0 appel à Nexus). `si` : l'ETag gardé, renvoyé TEL QUEL dans `If-None-Match` → 304 =
+    /// le registre gardé vaut ([`ReponseOutils::Inchange`]).
+    pub async fn outils(&self, si: Option<&str>) -> Resultat<ReponseOutils> {
+        let entetes: Vec<(&str, String)> = si.map(|e| vec![("if-none-match", e.to_string())]).unwrap_or_default();
+        let b = self.client.brute(reqwest::Method::GET, "/nexus/outils", None, &entetes).await?;
+        if b.statut == 304 {
+            return Ok(ReponseOutils::Inchange);
+        }
+        if !(200..300).contains(&b.statut) {
+            let maintenant = (self.horloge)();
+            return Err(match b.statut {
+                404 => Erreur::Introuvable("Ce Firehouse ne sert pas encore d'outils de mods.".into()),
+                _ => erreur_relais(b.statut, &b.octets, b.reessayer_apres, &mut self.garde(), maintenant),
+            });
+        }
+        let r: RegistreOutils = lire(&b.octets)?;
+        Ok(ReponseOutils::Nouveau(r, b.etag))
+    }
+
+    /// M3a : télécharge l'archive d'un outil (`GET /nexus/outils/{cle}/fichier`) dans `dossier`, sous un nom tiré de son
+    /// empreinte (`outil-<16 hexa>.archive` : jamais la clé ni le nom d'origine). N'est pris comme fichier QU'UN 200/206
+    /// portant `X-Complet: 1` et un `ETag` ; `X-Sha256` (nu) doit valoir `fichier.sha256` du registre ; plafond =
+    /// `taille_octets`, sha256 vérifié à la fin. 202 (`en_cours`, outil en préparation chez Firehouse) : attendu au rythme
+    /// de `Retry-After` (comme `attendre_pret`, plafonné), jamais pris pour le fichier ; 404 : introuvable ; 409
+    /// `archive_changee` : le `.part` est retiré et l'erreur [`OUTIL_CHANGE`] rendue (l'appelant relit le registre).
+    /// Reprise `Range` + `If-Range` (l'ETag de la première réponse, gardé à côté, renvoyé tel quel et comparé à la
+    /// lettre). Une archive déjà complète et juste est reprise telle quelle.
+    pub async fn telecharger_outil(
+        &self,
+        source: &crate::source::Source,
+        outil: &OutilNexus,
+        dossier: &Path,
+        arret: &AtomicBool,
+        progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
+    ) -> Resultat<ArchiveObtenue> {
+        if !outil.sain() {
+            return Err(Erreur::Refus("Firehouse décrit cet outil d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into()));
+        }
+        let sha = outil.fichier.sha256.to_ascii_lowercase();
+        let taille = outil.fichier.taille_octets;
+        let nom = format!("outil-{}", &sha[..16]);
+        let cible = dossier.join(format!("{nom}.archive"));
+        let part = dossier.join(format!("{nom}.part"));
+        let fichier_etag = dossier.join(format!("{nom}.etag"));
+        let route = format!("/nexus/outils/{}/fichier", outil.cle);
+        let (mut attente, mut total_attente) = (0u64, 0u64);
+        loop {
+            if arret.load(Ordering::Relaxed) {
+                return Err(Erreur::Perimee(OBTENTION_ARRETEE.into()));
+            }
+            if std::fs::metadata(&cible).is_ok_and(|m| m.is_file() && m.len() == taille) {
+                let c = cible.clone();
+                let calcule = tokio::task::spawn_blocking(move || crate::sauvegarde::empreinte(&c))
+                    .await
+                    .map_err(|_| Erreur::Disque("Le contrôle de l'outil s'est arrêté.".into()))??;
+                if calcule.eq_ignore_ascii_case(&sha) {
+                    let _ = std::fs::remove_file(&fichier_etag);
+                    return Ok(ArchiveObtenue { chemin: cible, taille, sha256: sha, cle: nom });
+                }
+                let _ = std::fs::remove_file(&cible);
+            }
+            std::fs::create_dir_all(dossier)?;
+            let etag = std::fs::read_to_string(&fichier_etag).ok().map(|e| e.trim().to_string()).filter(|e| !e.is_empty() && e.len() <= 200);
+            if etag.is_none() {
+                let _ = std::fs::remove_file(&part);
+            }
+            let deja = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            if crate::jeux_pc::place_libre(dossier).is_some_and(|l| l < taille.saturating_sub(deja)) {
+                return Err(Erreur::Disque(format!("Pas assez de place pour télécharger cet outil ({} à recevoir).", crate::erreurs::taille_lisible(taille.saturating_sub(deja)))));
+            }
+            let changee = AtomicBool::new(false);
+            let en_cours: Mutex<Option<u64>> = Mutex::new(None);
+            let horloge = self.horloge;
+            let traduire = |statut: u16, corps: &[u8], ra: Option<u64>| {
+                let v: Value = serde_json::from_slice(corps).unwrap_or(Value::Null);
+                let code = v["code"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+                match statut {
+                    409 if code == "archive_changee" => {
+                        changee.store(true, Ordering::Relaxed);
+                        Erreur::Conflit(OUTIL_CHANGE.into())
+                    }
+                    404 => Erreur::Introuvable("Firehouse ne sert plus cet outil : rien n'est installé.".into()),
+                    _ => erreur_relais(statut, corps, ra, &mut self.garde(), horloge()),
+                }
+            };
+            let statut = |st: u16, h: &reqwest::header::HeaderMap| -> Resultat<()> {
+                let complet = h.get("x-complet").and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim() == "1");
+                let a_etag = h.get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).is_some_and(|e| !e.trim().is_empty());
+                if (st == 200 || st == 206) && complet && a_etag {
+                    return Ok(());
+                }
+                if st == 202 {
+                    let ra = h.get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+                    *en_cours.lock().unwrap_or_else(|e| e.into_inner()) = Some(ra.unwrap_or(OBTENIR_ATTENTE_DEFAUT_S));
+                    return Err(Erreur::Perimee(OUTIL_EN_PREPARATION.into()));
+                }
+                Err(Erreur::Serveur("Firehouse a répondu d'une façon inattendue pour cet outil : rien n'est gardé.".into()))
+            };
+            let etag_fichier = fichier_etag.clone();
+            let sha_attendu = sha.clone();
+            let etag_garde = etag.clone();
+            let entetes = move |h: &reqwest::header::HeaderMap, reprise: bool| -> Resultat<()> {
+                if let Some(x) = h.get("x-sha256").and_then(|v| v.to_str().ok()) {
+                    if !x.trim().eq_ignore_ascii_case(&sha_attendu) {
+                        return Err(Erreur::Conflit("Firehouse sert un autre outil que celui annoncé : rien n'est gardé. Réessaie plus tard.".into()));
+                    }
+                }
+                let e = h.get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(str::trim).filter(|e| !e.is_empty() && e.len() <= 200);
+                if reprise {
+                    // Une reprise (206) : le MÊME fichier (ETag comparé à la lettre), sinon rien n'est ajouté au `.part`.
+                    if e != etag_garde.as_deref() {
+                        return Err(Erreur::Conflit(OUTIL_CHANGE.into()));
+                    }
+                } else {
+                    match e {
+                        Some(e) => std::fs::write(&etag_fichier, e)?,
+                        None => {
+                            let _ = std::fs::remove_file(&etag_fichier);
+                        }
+                    }
+                }
+                Ok(())
+            };
+            let o = crate::source::OptionsTelechargement {
+                sha256: Some(&sha),
+                plafond: Some(taille),
+                si: etag.as_deref(),
+                part: Some(&part),
+                arret: Some(arret),
+                erreur: Some(&traduire),
+                entetes: Some(&entetes),
+                statut: Some(&statut),
+                ..Default::default()
+            };
+            self.garde().verifier((self.horloge)())?;
+            let r = source.telecharger_avec(&route, &cible, &o, &|faits, _| progres("telechargement", faits.min(taille), taille)).await;
+            match r {
+                Ok(n) if n == taille => {
+                    let _ = std::fs::remove_file(&fichier_etag);
+                    return Ok(ArchiveObtenue { chemin: cible, taille: n, sha256: sha, cle: nom });
+                }
+                Ok(_) => {
+                    let _ = std::fs::remove_file(&cible);
+                    let _ = std::fs::remove_file(&fichier_etag);
+                    return Err(Erreur::Serveur("L'outil reçu n'a pas la taille annoncée : il n'est pas gardé.".into()));
+                }
+                Err(e) => {
+                    let pause = en_cours.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(pause) = pause {
+                        // En préparation chez Firehouse : attendre au rythme de `Retry-After`, plafonné.
+                        let pause = pause.clamp(OBTENIR_ATTENTE_MIN_S, OBTENIR_ATTENTE_MAX_S);
+                        if attente + pause > OBTENIR_SANS_PROGRES_MAX_S || total_attente + pause > OBTENIR_TOTAL_MAX_S {
+                            return Err(Erreur::Serveur("Firehouse prépare cet outil sans avancer depuis 30 minutes : réessaie plus tard.".into()));
+                        }
+                        progres("obtention", 0, taille);
+                        for _ in 0..pause {
+                            if arret.load(Ordering::Relaxed) {
+                                return Err(Erreur::Perimee(OBTENTION_ARRETEE.into()));
+                            }
+                            tokio::time::sleep(self.seconde).await;
+                        }
+                        attente += pause;
+                        total_attente += pause;
+                        continue;
+                    }
+                    if changee.load(Ordering::Relaxed) || matches!(&e, Erreur::Conflit(m) if m == OUTIL_CHANGE) {
+                        let _ = std::fs::remove_file(&part);
+                        let _ = std::fs::remove_file(&fichier_etag);
+                    }
+                    if !part.exists() {
+                        let _ = std::fs::remove_file(&fichier_etag);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    /// M3a : `POST /nexus/retours` (un lot ≤ 50 ; 0 appel à Nexus, jamais retenu par la garde des quotas). 429
+    /// `trop_de_retours` : rendu comme « attendre » (`Retry-After`, sinon 60 s), sans toucher à la garde de Nexus.
+    pub async fn envoyer_retours(&self, lot: &[Retour]) -> Resultat<EnvoiRetours> {
+        if lot.is_empty() || lot.len() > LOT_RETOURS {
+            return Err(Erreur::Refus("Lot de retours de pose inattendu.".into()));
+        }
+        let corps = serde_json::to_vec(&json!({ "retours": lot })).map_err(|_| Erreur::Disque("Demande impossible à préparer.".into()))?;
+        let b = self.client.brute(reqwest::Method::POST, "/nexus/retours", Some(corps), &[("content-type", "application/json".into())]).await?;
+        match b.statut {
+            200..=299 => Ok(EnvoiRetours::Recus(lire(&b.octets)?)),
+            429 => Ok(EnvoiRetours::Attendre(b.reessayer_apres.unwrap_or(60).clamp(1, 3600))),
+            st => Err(crate::firehouse::erreur_du_statut(st, &b.octets)),
+        }
     }
 }
 
@@ -2540,6 +2969,17 @@ pub(crate) mod exemples_162 {
     }
 }
 
+/// M3a : les exemples RÉELS du contrat 1.63, lot 1 (Firehouse 4.44.0, 04/12), recopiés TELS QUELS.
+#[cfg(test)]
+pub(crate) mod exemples_163 {
+    pub const REGISTRE_D1: &str = include_str!("../fixtures/nexus163/outils-registre-d1.json");
+    pub const FICHIER_404: &str = include_str!("../fixtures/nexus163/outil-fichier-404-introuvable.json");
+    pub const PLAN_RE4_D3: &str = include_str!("../fixtures/nexus163/plan-re4-3169-17791-pret-outil-ini.json");
+    pub const SAVOIR_RE4: &str = include_str!("../fixtures/nexus163/savoir-re4-2026-12-04.10.json");
+    /// L'ETag réel du registre D1 (servi entre guillemets).
+    pub const ETAG_D1: &str = "\"8f528f2e01b5dced6fac1682c4135fa3b4f83525ef220e13ecfce44909945014\"";
+}
+
 #[cfg(test)]
 mod tests_162 {
     use super::exemples_162::*;
@@ -3171,5 +3611,260 @@ mod tests_m2d {
             assert!(CorpsDemande { jeu: Some(j.to_string()), media_id: Some(1), titre: "x".into(), ..Default::default() }.verifier().is_err(), "{j}");
         }
         assert!(jeu_demande_valable(&"a".repeat(60)));
+    }
+}
+
+#[cfg(test)]
+mod tests_163 {
+    use super::exemples_163::*;
+    use super::*;
+    use httpmock::prelude::*;
+
+    fn horloge() -> u64 {
+        1_795_618_800
+    }
+
+    fn sha_de(o: &[u8]) -> String {
+        use sha2::Digest;
+        format!("{:x}", sha2::Sha256::digest(o))
+    }
+
+    fn a_entete(r: &HttpMockRequest, nom: &str) -> bool {
+        r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case(nom)))
+    }
+
+    /// L'outil REFramework du registre RÉEL, pour ce contenu (empreinte et taille remplacées : la vraie archive de
+    /// 13 Mo n'est pas dans le dépôt).
+    fn outil_pour(o: &[u8]) -> OutilNexus {
+        let r: RegistreOutils = serde_json::from_str(REGISTRE_D1).unwrap();
+        let mut x = r.outil("reframework").unwrap().clone();
+        x.fichier.sha256 = sha_de(o);
+        x.fichier.taille_octets = o.len() as u64;
+        x
+    }
+
+    fn archives(d: &Path) -> usize {
+        std::fs::read_dir(d).map(|l| l.filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "archive")).count()).unwrap_or(0)
+    }
+
+    #[tokio::test]
+    async fn le_registre_reel_se_lit_puis_un_304_le_garde() {
+        let s = MockServer::start();
+        let premier = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils").header("authorization", "Bearer j").matches(|r| !a_entete(r, "if-none-match"));
+            t.status(200).header("ETag", ETAG_D1).header("X-Api-Jeux-Version", "1.63").header("Content-Type", "application/json").body(REGISTRE_D1);
+        });
+        let ensuite = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils").header("if-none-match", ETAG_D1);
+            t.status(304).header("ETag", ETAG_D1);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let ReponseOutils::Nouveau(reg, etag) = r.outils(None).await.unwrap() else { panic!("200 attendu") };
+        assert_eq!(etag.as_deref(), Some(ETAG_D1), "l'ETag gardé TEL QUEL, guillemets compris");
+        assert_eq!(reg.outils.iter().map(|o| o.cle.as_str()).collect::<Vec<_>>(), ["reframework", "fluffy"]);
+        assert!(reg.outils.iter().all(OutilNexus::sain));
+        assert_eq!(r.outils(etag.as_deref()).await.unwrap(), ReponseOutils::Inchange);
+        premier.assert_hits(1);
+        ensuite.assert_hits(1);
+        // 0 appel à Nexus : la garde des quotas n'est jamais touchée.
+        assert_eq!(*g.lock().unwrap(), Garde::default());
+    }
+
+    /// Un serveur qui sert le fichier de l'outil en 200, avec ou sans `X-Complet: 1` et `ETag`.
+    fn serveur_fichier(o: &[u8], complet: bool, avec_etag: bool) -> MockServer {
+        let s = MockServer::start();
+        let (sha, o) = (sha_de(o), o.to_vec());
+        s.mock(move |w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils/reframework/fichier").header("authorization", "Bearer j");
+            let mut t = t.status(200).header("X-Sha256", sha.clone()).header("Content-Type", "application/octet-stream");
+            if complet {
+                t = t.header("X-Complet", "1");
+            }
+            if avec_etag {
+                t = t.header("ETag", format!("\"{sha}\""));
+            }
+            t.body(o.clone());
+        });
+        s
+    }
+
+    #[tokio::test]
+    async fn le_fichier_d_un_outil_n_est_pris_qu_avec_x_complet_et_etag() {
+        let o: Vec<u8> = b"PK\x03\x04 REFramework de test".to_vec();
+        let sha = sha_de(&o);
+        let outil = outil_pour(&o);
+        let g = Mutex::new(Garde::default());
+        let arret = AtomicBool::new(false);
+        for (complet, avec_etag) in [(false, true), (true, false)] {
+            let s = serveur_fichier(&o, complet, avec_etag);
+            let c = Client::nouveau(&s.base_url(), "j").unwrap();
+            let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+            let d = tempfile::tempdir().unwrap();
+            let e = Relais::avec(&c, &g, horloge).telecharger_outil(&src, &outil, d.path(), &arret, &|_, _, _| {}).await.unwrap_err();
+            assert!(matches!(e, Erreur::Serveur(_)), "{e:?}");
+            assert_eq!(archives(d.path()), 0, "rien n'est gardé");
+        }
+        let s = serveur_fichier(&o, true, true);
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+        let d = tempfile::tempdir().unwrap();
+        let a = Relais::avec(&c, &g, horloge).telecharger_outil(&src, &outil, d.path(), &arret, &|_, _, _| {}).await.unwrap();
+        assert_eq!(std::fs::read(&a.chemin).unwrap(), o, "les octets reçus, comptés");
+        assert_eq!(a.chemin, d.path().join(format!("outil-{}.archive", &sha[..16])), "nommée par son empreinte, jamais par la clé");
+        // Déjà là et juste : reprise telle quelle (aucune question).
+        let s_vide = MockServer::start();
+        let c2 = Client::nouveau(&s_vide.base_url(), "j").unwrap();
+        let src2 = crate::source::Source::Firehouse(Client::nouveau(&s_vide.base_url(), "j").unwrap());
+        Relais::avec(&c2, &g, horloge).telecharger_outil(&src2, &outil, d.path(), &arret, &|_, _, _| {}).await.unwrap();
+        // L'empreinte du registre n'est pas celle servie : rien n'est gardé.
+        let mut faux = outil.clone();
+        faux.fichier.sha256 = "1".repeat(64);
+        let d2 = tempfile::tempdir().unwrap();
+        assert!(Relais::avec(&c, &g, horloge).telecharger_outil(&src, &faux, d2.path(), &arret, &|_, _, _| {}).await.is_err());
+        assert_eq!(archives(d2.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn un_outil_en_preparation_202_est_attendu_puis_recu() {
+        let o: Vec<u8> = b"PK\x03\x04 REFramework en preparation".to_vec();
+        let sha = sha_de(&o);
+        let s = MockServer::start();
+        let mut prep = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils/reframework/fichier");
+            t.status(202).header("Retry-After", "3").json_body(json!({"ok": true, "etat": "en_cours"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+        let g = Mutex::new(Garde::default());
+        let d = tempfile::tempdir().unwrap();
+        let arret = AtomicBool::new(false);
+        let attendu = AtomicBool::new(false);
+        let outil = outil_pour(&o);
+        // Une « seconde » de 50 ms : l'attente de 3 s en dure 150.
+        let r = Relais::avec(&c, &g, horloge).avec_seconde(std::time::Duration::from_millis(50));
+        let suivi = |e: &'static str, _: u64, _: u64| {
+            if e == "obtention" {
+                attendu.store(true, Ordering::SeqCst);
+            }
+        };
+        let telechargement = r.telecharger_outil(&src, &outil, d.path(), &arret, &suivi);
+        // Pendant l'attente, Firehouse finit de préparer : le fichier complet est servi.
+        let bascule = async {
+            while !attendu.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert_eq!(archives(d.path()), 0, "un 202 n'est jamais pris pour le fichier");
+            prep.assert_hits(1);
+            prep.delete();
+            let (sha, o) = (sha.clone(), o.clone());
+            s.mock(move |w, t| {
+                w.method(GET).path("/api/jeux/v1/nexus/outils/reframework/fichier");
+                t.status(200).header("X-Sha256", sha.clone()).header("X-Complet", "1").header("ETag", format!("\"{sha}\"")).body(o.clone());
+            });
+        };
+        let (a, _) = tokio::join!(telechargement, bascule);
+        let a = a.unwrap();
+        assert_eq!(crate::sauvegarde::empreinte(&a.chemin).unwrap(), sha);
+    }
+
+    #[tokio::test]
+    async fn introuvable_et_archive_changee() {
+        let o: Vec<u8> = b"PK\x03\x04 REFramework".to_vec();
+        let outil = outil_pour(&o);
+        let g = Mutex::new(Garde::default());
+        let arret = AtomicBool::new(false);
+        // 404 réel (D2) : introuvable, dit comme tel (jamais « mod non reconnu »).
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils/reframework/fichier");
+            t.status(404).header("Content-Type", "application/json").body(FICHIER_404);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+        let d = tempfile::tempdir().unwrap();
+        let e = Relais::avec(&c, &g, horloge).telecharger_outil(&src, &outil, d.path(), &arret, &|_, _, _| {}).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Introuvable(m) if m.contains("outil")), "{e:?}");
+        // 409 `archive_changee` sur une reprise : le `.part` et son ETag partent, l'erreur dit de relire.
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils/reframework/fichier");
+            t.status(409).json_body(json!({"ok": false, "code": "archive_changee", "detail": "archive changée"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+        let nom = format!("outil-{}", &outil.fichier.sha256[..16]);
+        std::fs::write(d.path().join(format!("{nom}.part")), b"PK").unwrap();
+        std::fs::write(d.path().join(format!("{nom}.etag")), "\"ancien\"").unwrap();
+        let e = Relais::avec(&c, &g, horloge).telecharger_outil(&src, &outil, d.path(), &arret, &|_, _, _| {}).await.unwrap_err();
+        assert_eq!(e.to_string(), OUTIL_CHANGE);
+        assert!(!d.path().join(format!("{nom}.part")).exists() && !d.path().join(format!("{nom}.etag")).exists());
+    }
+
+    #[tokio::test]
+    async fn un_telechargement_d_outil_coupe_reprend_avec_if_range() {
+        let o: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();
+        let sha = sha_de(&o);
+        let etag = format!("\"{sha}\"");
+        let outil = outil_pour(&o);
+        let s = MockServer::start();
+        let premier = {
+            let (sha, etag, o) = (sha.clone(), etag.clone(), o.clone());
+            s.mock(move |w, t| {
+                w.method(GET).path("/api/jeux/v1/nexus/outils/reframework/fichier").matches(|r| !a_entete(r, "range"));
+                t.status(200).header("ETag", etag.clone()).header("X-Sha256", sha.clone()).header("X-Complet", "1").body(o.clone());
+            })
+        };
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+        let g = Mutex::new(Garde::default());
+        let d = tempfile::tempdir().unwrap();
+        let arret = AtomicBool::new(false);
+        let e = Relais::avec(&c, &g, horloge)
+            .telecharger_outil(&src, &outil, d.path(), &arret, &|etape, _, _| {
+                if etape == "telechargement" {
+                    arret.store(true, Ordering::Relaxed);
+                }
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(e, Erreur::Perimee(_)), "{e:?}");
+        premier.assert_hits(1);
+        let nom = format!("outil-{}", &sha[..16]);
+        let n = std::fs::metadata(d.path().join(format!("{nom}.part"))).unwrap().len() as usize;
+        assert!(n > 0 && n < o.len());
+        assert_eq!(std::fs::read_to_string(d.path().join(format!("{nom}.etag"))).unwrap(), etag);
+        let suite = {
+            let (sha, etag, o) = (sha.clone(), etag.clone(), o.clone());
+            s.mock(move |w, t| {
+                w.method(GET).path("/api/jeux/v1/nexus/outils/reframework/fichier").header("range", format!("bytes={n}-")).header("if-range", etag.clone());
+                t.status(206)
+                    .header("content-range", format!("bytes {n}-{}/{}", o.len() - 1, o.len()))
+                    .header("ETag", etag.clone())
+                    .header("X-Sha256", sha.clone())
+                    .header("X-Complet", "1")
+                    .body(&o[n..]);
+            })
+        };
+        arret.store(false, Ordering::Relaxed);
+        let a = Relais::avec(&c, &g, horloge).telecharger_outil(&src, &outil, d.path(), &arret, &|_, _, _| {}).await.unwrap();
+        suite.assert_hits(1);
+        premier.assert_hits(1);
+        assert_eq!(std::fs::read(&a.chemin).unwrap(), o);
+        assert!(!d.path().join(format!("{nom}.part")).exists() && !d.path().join(format!("{nom}.etag")).exists());
+    }
+
+    #[test]
+    fn avertissements_et_gestes() {
+        let l = avertissements_lus(&[json!({"sorte": "dll_deposee", "quand": "installation", "texte": "  Un texte.  "}), json!("pas un objet"), json!({"sorte": "Une Sorte !"})]);
+        assert_eq!(l[0], AvertissementFh { sorte: "dll_deposee".into(), quand: "installation".into(), texte: "Un texte.".into() });
+        assert_eq!((l[1].sorte.as_str(), l[2].sorte.as_str()), ("", ""), "illisible : phrase neutre, jamais un refus");
+        assert!(SORTES_AVERTISSEMENT.contains(&"exe_patche"));
+        assert_eq!(gestes_a_la_main(&[]).unwrap(), Vec::<String>::new());
+        assert_eq!(gestes_a_la_main(&[json!({"geste_court": "Dans Fluffy, coche le mod puis clique Install"})]).unwrap(), ["Dans Fluffy, coche le mod puis clique Install"]);
+        for faux in [json!("texte nu"), json!({"geste": "x"}), json!({"geste_court": ""}), json!({"geste_court": "a\nb"}), json!({"geste_court": 3})] {
+            assert!(gestes_a_la_main(std::slice::from_ref(&faux)).is_err(), "{faux}");
+        }
     }
 }

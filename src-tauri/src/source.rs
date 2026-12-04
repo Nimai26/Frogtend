@@ -104,7 +104,13 @@ pub struct OptionsTelechargement<'a> {
     /// Vu à chaque réponse réussie AVANT d'écrire un octet : (en-têtes, reprise 206 ?). Une erreur arrête tout, le
     /// `.part` tel qu'il était.
     pub entetes: Option<LireEntetes<'a>>,
+    /// M3a (contrat 1.63) : vu à chaque réponse réussie AVANT `entetes` : (statut, en-têtes). Une erreur arrête tout, le
+    /// `.part` tel qu'il était (le fichier d'un outil en préparation répond 202 : jamais pris pour le fichier).
+    pub statut: Option<LireStatut<'a>>,
 }
+
+/// Un contrôle du statut d'une réponse de fichier réussie (`OptionsTelechargement::statut`).
+pub type LireStatut<'a> = &'a (dyn Fn(u16, &reqwest::header::HeaderMap) -> Resultat<()> + Send + Sync);
 
 /// Un contrôle des en-têtes d'une réponse de fichier (`OptionsTelechargement::entetes`).
 pub type LireEntetes<'a> = &'a (dyn Fn(&reqwest::header::HeaderMap, bool) -> Resultat<()> + Send + Sync);
@@ -548,6 +554,9 @@ impl Source {
             }
             Err(e) => return Err(e),
         };
+        if let Some(f) = o.statut {
+            f(flux.reponse.status().as_u16(), flux.reponse.headers())?;
+        }
         if let Some(f) = o.entetes {
             f(flux.reponse.headers(), flux.reprise && debut > 0)?;
         }

@@ -277,6 +277,37 @@ export interface ModInstalle {
   file_id?: number | null;
   /** M2c : ce que retirer un mod peut faire aux parties (noté à la pose : lisible hors ligne). */
   sauvegardes?: string | null;
+  /** M3a (contrat 1.63) : ce manifeste est celui d'un OUTIL posé par Frogtend (REFramework…), pas d'un mod. */
+  outil?: { cle: string; nom: string; version: string; revision: string } | null;
+  /** M3a : les outils (clés du registre) que ce mod exige. */
+  outils_requis?: string[];
+  /** M3a : les gestes à faire à la main (le mod est « posé, à activer »). */
+  a_activer?: string[];
+}
+
+/** M3a (contrat 1.63) : un avertissement de Firehouse (sorte fermée ; inconnue : vide, phrase neutre) et son texte. */
+export interface AvertissementModPc {
+  sorte: string;
+  quand: string;
+  texte: string;
+}
+
+/** M3a (contrat 1.63) : un outil de mods (REFramework…) dit avant l'accord. `etat` : `a_poser`, `deja_pose` (même
+ * révision) ou `mise_a_jour` (une autre révision est posée : proposée, jamais imposée). */
+export interface OutilModPc {
+  cle: string;
+  nom: string;
+  role: string;
+  version: string;
+  revision: string;
+  /** En octets : l'archive à télécharger, puis la place prise dans le jeu. */
+  taille: number;
+  place: number;
+  duree_min: number;
+  duree_max: number;
+  avertissements: AvertissementModPc[];
+  etat: 'a_poser' | 'deja_pose' | 'mise_a_jour';
+  version_posee: string | null;
 }
 
 /** M2c : le jeu de Nexus Mods d'un jeu du PC (`a_choisir` : la personne choisit parmi `candidats`). */
@@ -384,6 +415,8 @@ export interface PreparationModPc {
   version_exe: string | null;
   /** M2d : l'avertissement de pose du savoir, montré tel quel dans l'accord. */
   avertissement_pose?: string | null;
+  /** M3a : les prérequis de la fiche qui sont des OUTILS du registre, ajoutés d'office. */
+  outils?: OutilModPc[];
 }
 
 /** M2c : une étape des choix d'un installateur de mod. */
@@ -401,6 +434,14 @@ export interface PlanPretModPc {
   prerequis: { mod_id: number; file_id: number | null }[];
   compatibilite: CompatibiliteModPc | null;
   signature: string;
+  /** M3a : les outils exigés par le plan (`installer_outil`). */
+  outils?: OutilModPc[];
+  /** M3a : les avertissements du plan. */
+  avertissements?: AvertissementModPc[];
+  /** M3a : les gestes à faire à la main après la pose (dits AVANT le oui) : le mod sera « posé, à activer ». */
+  a_la_main?: string[];
+  /** M3a : le nombre de réglages d'outil écrits (`ini_cle`). */
+  reglages?: number;
 }
 
 /** M2c : le plan d'un fichier de mod, tel que le cœur le rend. */
@@ -1794,7 +1835,7 @@ export const api = {
     appeler<{ ajoutes: number; remplaces: number; identiques: number }>('mod_installer', { id, modNom, fichier, programme, suivi, risqueAccepte }),
   /** Retire un mod ; rend les fichiers gardés (modifiés par la personne) et ceux laissés à Steam (sa mise à jour). */
   modDesinstaller: (id: number, cle: string) =>
-    appeler<{ gardes: string[]; laisses_a_la_boutique: string[]; lignes_absentes?: string[] }>('mod_desinstaller', { id, cle }),
+    appeler<{ gardes: string[]; laisses_a_la_boutique: string[]; lignes_absentes?: string[]; ini_laissees?: number }>('mod_desinstaller', { id, cle }),
   /** Lot M1 : les mods posés par Vortex dans un jeu du PC (`null` : pas installé ici). */
   modsVortexEtat: (id: number) => appeler<EtatVortex | null>('mods_vortex_etat', { id }),
   /** Lot M1 : retire les mods de Vortex (rangés dans le jeu, jamais effacés ; parties à l'abri avant). */
@@ -1853,7 +1894,17 @@ export const api = {
   modsPcTelecharger: (
     id: number,
     domaine: string,
-    p: { modId: number; fileId: number; choix: string[] | null; idsRecus: string[]; revisionPlan: string; profil: string | null },
+    p: {
+      modId: number;
+      fileId: number;
+      choix: string[] | null;
+      idsRecus: string[];
+      revisionPlan: string;
+      profil: string | null;
+      /** M3a : les outils acceptés (`cle@revision`) et ceux dont la mise à jour est acceptée (clés). */
+      outilsAcceptes?: string[];
+      outilsMaj?: string[];
+    },
     suivi: number,
   ) => appeler<{ etat: 'pret' } | { etat: 'plan_change'; plan: PlanModPc }>('mods_pc_telecharger', { id, domaine, ...p, suivi }),
   /** M2c : pose un fichier de mod (au plan accepté `p.revisionPlan`, avec ces choix). */
@@ -1872,6 +1923,9 @@ export const api = {
       risqueAccepte: boolean;
       /** Le profil de l'accord (un autre profil ouvert entre-temps : refusé). */
       profil: string | null;
+      /** M3a : les outils acceptés (`cle@revision`) et ceux dont la mise à jour est acceptée (clés). */
+      outilsAcceptes?: string[];
+      outilsMaj?: string[];
     },
     suivi: number,
   ) => appeler<ResultatPoseModPc>('mods_pc_poser', { id, domaine, ...p, suivi }),

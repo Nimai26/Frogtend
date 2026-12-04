@@ -1,0 +1,345 @@
+//! M3a (04/12) : le RETOUR DE POSE (contrat 1.63, forme proposée par Frogtend et acceptée par Firehouse le 04/12 ;
+//! exemple réel `POST /nexus/retours` → `{ok, recus, ignores}`).
+//!
+//! Après chaque pose ou retrait d'un mod (ou d'un outil) d'après Firehouse, Frogtend note un retour : des identifiants,
+//! des révisions, un événement et un code — JAMAIS un chemin, un nom de fichier, un pseudo ni un texte libre. Les retours
+//! sont gardés dans le dossier du PROFIL (`<profil>/mods-pc/retours.json`), envoyés par lots de 50 au plus, et renvoyés
+//! plus tard s'ils n'ont pas pu partir (hors ligne). Idempotents par (jeu, mod_id, file_id, outil, evenement, le) : un
+//! retour déjà dans la file n'y entre pas deux fois. Un 429 `trop_de_retours` fait attendre (`Retry-After`).
+//!
+//! Événements de CE lot : pose_ok, pose_echec, retrait_ok, retrait_echec, outil_pose_ok, outil_pose_echec.
+//! `lancement_ok` / `lancement_plante` ne sont PAS envoyés dans ce lot (ils demandent le suivi du premier lancement
+//! après un changement des mods posés : lot suivant).
+
+use crate::erreurs::{Erreur, Resultat};
+use crate::nexus_relais::{EnvoiRetours, Relais, Retour, LOT_RETOURS};
+use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+
+/// Les événements envoyés par ce lot (liste fermée du contrat, sans ceux du lancement).
+pub const EVENEMENTS: [&str; 6] = ["pose_ok", "pose_echec", "retrait_ok", "retrait_echec", "outil_pose_ok", "outil_pose_echec"];
+
+/// Les codes (liste fermée du contrat 1.63 et de son amendement).
+pub const CODES: [&str; 20] = [
+    "non_couvert",
+    "ne_jamais_ecraser",
+    "activation_refusee",
+    "ligne_desactivee",
+    "lecture_seule",
+    "sha_different",
+    "plan_change",
+    "prerequis_refuse",
+    "jeu_occupe",
+    "abri_impossible",
+    "disque_plein",
+    "inconnu",
+    "crc_different",
+    "sortie_en_echec",
+    "verification_echouee",
+    "admin_refuse",
+    "antivirus",
+    "chargeur_en_conflit",
+    "restaure_par_la_boutique",
+    "ligne_disparue",
+];
+
+/// Au plus ce nombre de retours gardés (les plus anciens partent d'abord) : jamais une file sans fin.
+pub const FILE_MAX: usize = 500;
+
+/// Les lectures et écritures de la file (tous profils : chacun son fichier, une seule main à la fois).
+static FILE: Mutex<()> = Mutex::new(());
+/// Un envoi à la fois par profil (son dossier).
+static EN_ENVOI: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// Après un 429, par profil : rien avant cette heure (secondes depuis 1970).
+static PAS_AVANT: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+/// Le fichier de la file d'un profil.
+pub fn chemin(dossier_profil: &Path) -> PathBuf {
+    dossier_profil.join("mods-pc").join("retours.json")
+}
+
+fn cle(r: &Retour) -> (String, Option<u64>, Option<u64>, Option<String>, String, String) {
+    (r.jeu.clone(), r.mod_id, r.file_id, r.outil.clone(), r.evenement.clone(), r.le.clone())
+}
+
+/// Un retour qu'on peut envoyer : un événement et un code de la liste fermée, un jeu de Nexus valable, un outil de
+/// forme sûre (avec `mod_id`/`file_id` nuls) ou un mod (avec ses numéros), des révisions courtes.
+pub fn valable(r: &Retour) -> bool {
+    let court = |x: &Option<String>| x.as_deref().is_none_or(|t| t.len() <= 64 && !t.chars().any(char::is_control));
+    let qui = match &r.outil {
+        Some(o) => crate::mods_outils::cle_outil_sure(o) && r.mod_id.is_none() && r.file_id.is_none(),
+        None => r.mod_id.is_some() && r.file_id.is_some(),
+    };
+    crate::nexus_relais::domaine_valable(&r.jeu)
+        && EVENEMENTS.contains(&r.evenement.as_str())
+        && r.code.as_deref().is_none_or(|c| CODES.contains(&c))
+        && qui
+        && court(&r.revision_plan)
+        && court(&r.revision_savoir)
+        && court(&r.version_exe)
+        && crate::nexus_relais::iso_vers_unix(&r.le).is_some()
+}
+
+/// La file d'un profil (illisible : vide).
+pub fn lire(dossier_profil: &Path) -> Vec<Retour> {
+    let _g = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    lire_sans_verrou(dossier_profil)
+}
+
+fn lire_sans_verrou(dossier_profil: &Path) -> Vec<Retour> {
+    let f = chemin(dossier_profil);
+    if std::fs::metadata(&f).is_ok_and(|m| m.len() > 4 * 1024 * 1024) {
+        return Vec::new();
+    }
+    std::fs::read(&f).ok().and_then(|o| serde_json::from_slice::<Vec<Retour>>(&o).ok()).unwrap_or_default().into_iter().filter(valable).collect()
+}
+
+fn ecrire_sans_verrou(dossier_profil: &Path, l: &[Retour]) -> Resultat<()> {
+    let f = chemin(dossier_profil);
+    if let Some(p) = f.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    let tmp = f.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(l).map_err(|e| Erreur::Disque(e.to_string()))?)?;
+    std::fs::rename(&tmp, &f)?;
+    Ok(())
+}
+
+/// Ajoute un retour à la file du profil (un retour pas valable : ignoré ; déjà dans la file : une seule fois).
+pub fn ajouter(dossier_profil: &Path, r: Retour) -> Resultat<()> {
+    if !valable(&r) {
+        return Ok(());
+    }
+    let _g = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut l = lire_sans_verrou(dossier_profil);
+    if l.iter().any(|x| cle(x) == cle(&r)) {
+        return Ok(());
+    }
+    l.push(r);
+    if l.len() > FILE_MAX {
+        let trop = l.len() - FILE_MAX;
+        l.drain(..trop);
+    }
+    ecrire_sans_verrou(dossier_profil, &l)
+}
+
+/// Retire de la file les retours envoyés (reçus ou ignorés par Firehouse : jamais renvoyés).
+fn retirer(dossier_profil: &Path, envoyes: &[Retour]) -> Resultat<()> {
+    let _g = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut l = lire_sans_verrou(dossier_profil);
+    l.retain(|x| !envoyes.iter().any(|e| cle(e) == cle(x)));
+    ecrire_sans_verrou(dossier_profil, &l)
+}
+
+/// Envoie la file du profil par lots (≤ 50), jusqu'à ce qu'elle soit vide, ou à un 429 (rien avant `Retry-After`), ou à
+/// une erreur (hors ligne : tout reste, renvoyé plus tard). Rend le nombre de retours envoyés. Jamais deux envois à la
+/// fois.
+pub async fn envoyer(relais: &Relais<'_>, dossier_profil: &Path, maintenant: u64) -> Resultat<usize> {
+    let profil = dossier_profil.to_path_buf();
+    if PAS_AVANT.lock().unwrap_or_else(|e| e.into_inner()).get(&profil).is_some_and(|t| *t > maintenant) {
+        return Ok(0);
+    }
+    if !EN_ENVOI.lock().unwrap_or_else(|e| e.into_inner()).insert(profil.clone()) {
+        return Ok(0);
+    }
+    struct Fin(PathBuf);
+    impl Drop for Fin {
+        fn drop(&mut self) {
+            EN_ENVOI.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        }
+    }
+    let _fin = Fin(profil.clone());
+    let mut envoyes = 0;
+    // Au plus autant de tours qu'il y a de lots dans une file pleine (jamais une boucle sans fin).
+    for _ in 0..(FILE_MAX / LOT_RETOURS + 1) {
+        let l = lire(dossier_profil);
+        if l.is_empty() {
+            break;
+        }
+        let lot: Vec<Retour> = l.into_iter().take(LOT_RETOURS).collect();
+        match relais.envoyer_retours(&lot).await? {
+            EnvoiRetours::Recus(_) => {
+                retirer(dossier_profil, &lot)?;
+                envoyes += lot.len();
+            }
+            EnvoiRetours::Attendre(s) => {
+                PAS_AVANT.lock().unwrap_or_else(|e| e.into_inner()).insert(profil.clone(), maintenant + s);
+                break;
+            }
+        }
+    }
+    Ok(envoyes)
+}
+
+/// Le code d'un échec, d'après l'erreur rendue par la pose ou le retrait (ses messages sont ceux de Frogtend : jamais
+/// un texte envoyé tel quel). Inconnu : `inconnu`.
+pub fn code_de(e: &Erreur) -> &'static str {
+    let t = e.to_string();
+    let a = |m: &str| t.contains(m);
+    if a(crate::mods_outils::CHARGEUR_EN_CONFLIT) {
+        "chargeur_en_conflit"
+    } else if matches!(e, Erreur::Conflit(_)) && (a("plan") || a("changé chez Firehouse") || a("a changé depuis le plan")) {
+        "plan_change"
+    } else if a("n'est pas celle") || a("empreinte") || a("pas celle que Firehouse") {
+        "sha_different"
+    } else if a("ne dit pas où mettre") || a("ne couvre pas") {
+        "non_couvert"
+    } else if a("qu'il ne faut jamais écraser") {
+        "ne_jamais_ecraser"
+    } else if a("lecture seule") {
+        "lecture_seule"
+    } else if a("a besoin d'abord de") {
+        "prerequis_refuse"
+    } else if a("Le jeu est ouvert") || a("Le jeu est en cours") || a("en cours (partie") {
+        "jeu_occupe"
+    } else if a("place") && matches!(e, Erreur::Disque(_)) {
+        "disque_plein"
+    } else if a("à l'abri") && a("parties") {
+        "abri_impossible"
+    } else if a("fichier d'activation") {
+        "activation_refusee"
+    } else {
+        "inconnu"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use httpmock::prelude::*;
+
+    fn retour(evenement: &str, le: &str) -> Retour {
+        Retour {
+            jeu: "residentevil42023".into(),
+            mod_id: Some(3169),
+            file_id: Some(17791),
+            outil: None,
+            revision_plan: Some("9a5c84bd".into()),
+            revision_savoir: Some("2026-12-04.10".into()),
+            version_exe: None,
+            evenement: evenement.into(),
+            code: None,
+            le: le.into(),
+        }
+    }
+
+    #[test]
+    fn le_corps_reel_a_la_forme_d_un_retour() {
+        // Le corps RÉEL envoyé par Firehouse pour son essai (événement volontairement hors liste) se relit en `Retour`.
+        let v: serde_json::Value = serde_json::from_str(include_str!("../fixtures/nexus163/retours-post-corps.json")).unwrap();
+        let r: Retour = serde_json::from_value(v["retours"][0].clone()).unwrap();
+        assert_eq!((r.jeu.as_str(), r.mod_id, r.file_id, r.evenement.as_str()), ("residentevil42023", Some(3169), Some(17791), "essai_de_forme"));
+        // Hors liste : jamais envoyé par Frogtend.
+        assert!(!valable(&r));
+        let ok = Retour { evenement: "pose_ok".into(), ..r };
+        assert!(valable(&ok));
+        // Sérialisé : les champs de la forme réelle, `outil` en plus (null pour un mod), rien d'autre.
+        let s = serde_json::to_value(&ok).unwrap();
+        let mut cles: Vec<&str> = s.as_object().unwrap().keys().map(String::as_str).collect();
+        cles.sort();
+        assert_eq!(cles, ["code", "evenement", "file_id", "jeu", "le", "mod_id", "outil", "revision_plan", "revision_savoir", "version_exe"]);
+        let r: crate::nexus_relais::RetoursRecus = serde_json::from_str(include_str!("../fixtures/nexus163/retours-post-reponse.json")).unwrap();
+        assert_eq!((r.ok, r.recus, r.ignores), (true, 0, 1));
+    }
+
+    #[test]
+    fn un_retour_d_outil_n_a_ni_mod_ni_fichier() {
+        let o = Retour { outil: Some("reframework".into()), mod_id: None, file_id: None, evenement: "outil_pose_ok".into(), ..retour("pose_ok", "2026-12-04T07:00:00+01:00") };
+        assert!(valable(&o));
+        assert!(!valable(&Retour { mod_id: Some(1), ..o.clone() }));
+        assert!(!valable(&Retour { outil: Some("../x".into()), ..o.clone() }));
+        assert!(!valable(&Retour { code: Some("texte libre".into()), ..o.clone() }));
+        assert!(valable(&Retour { code: Some("chargeur_en_conflit".into()), evenement: "outil_pose_echec".into(), ..o }));
+        // `lancement_ok` : pas dans ce lot.
+        assert!(!valable(&retour("lancement_ok", "2026-12-04T07:00:00+01:00")));
+        assert!(!valable(&retour("pose_ok", "hier")));
+    }
+
+    #[test]
+    fn la_file_est_gardee_par_profil_sans_doublon() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("profil-a"), d.path().join("profil-b"));
+        ajouter(&a, retour("pose_ok", "2026-12-04T07:00:00+00:00")).unwrap();
+        ajouter(&a, retour("pose_ok", "2026-12-04T07:00:00+00:00")).unwrap();
+        ajouter(&a, retour("retrait_ok", "2026-12-04T07:05:00+00:00")).unwrap();
+        ajouter(&a, retour("essai", "2026-12-04T07:05:00+00:00")).unwrap();
+        assert_eq!(lire(&a).len(), 2);
+        assert!(lire(&b).is_empty(), "jamais la file d'un autre profil");
+        // Jamais un chemin ni un nom de fichier dans la file.
+        let t = std::fs::read_to_string(chemin(&a)).unwrap();
+        assert!(!t.contains('\\') && !t.contains(".txt") && !t.contains(".dll"));
+    }
+
+    #[test]
+    fn la_file_est_plafonnee() {
+        let d = tempfile::tempdir().unwrap();
+        for i in 0..(FILE_MAX + 3) {
+            ajouter(d.path(), retour("pose_ok", &crate::mods_outils::iso_utc(1_795_618_800 + i as u64))).unwrap();
+        }
+        let l = lire(d.path());
+        assert_eq!(l.len(), FILE_MAX);
+        assert_eq!(l[0].le, crate::mods_outils::iso_utc(1_795_618_800 + 3), "les plus anciens partent d'abord");
+    }
+
+    #[tokio::test]
+    async fn la_file_part_par_lots_et_reste_si_firehouse_ne_repond_pas() {
+        let s = MockServer::start();
+        let d = tempfile::tempdir().unwrap();
+        for i in 0..(LOT_RETOURS + 5) {
+            ajouter(d.path(), retour("pose_ok", &crate::mods_outils::iso_utc(1_795_618_800 + i as u64))).unwrap();
+        }
+        let m = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/retours").header("authorization", "Bearer j").matches(|r| {
+                let v: serde_json::Value = serde_json::from_slice(r.body.as_deref().unwrap_or_default()).unwrap_or_default();
+                v["retours"].as_array().is_some_and(|l| !l.is_empty() && l.len() <= LOT_RETOURS)
+            });
+            t.status(200).json_body(serde_json::json!({"ok": true, "recus": 50, "ignores": 0}));
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(crate::nexus_relais::Garde::default());
+        let r = Relais::avec(&c, &g, || 1_795_618_800);
+        assert_eq!(envoyer(&r, d.path(), 1_795_618_800).await.unwrap(), LOT_RETOURS + 5);
+        m.assert_hits(2);
+        assert!(lire(d.path()).is_empty());
+        // Firehouse injoignable : la file reste, intacte.
+        ajouter(d.path(), retour("retrait_ok", "2026-12-04T08:00:00+00:00")).unwrap();
+        let c2 = crate::firehouse::Client::nouveau("http://127.0.0.1:9", "j").unwrap();
+        let r2 = Relais::avec(&c2, &g, || 1_795_618_800);
+        assert!(envoyer(&r2, d.path(), 1_795_618_800).await.is_err());
+        assert_eq!(lire(d.path()).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn un_429_fait_attendre_sans_toucher_au_quota_de_nexus() {
+        let s = MockServer::start();
+        let d = tempfile::tempdir().unwrap();
+        ajouter(d.path(), retour("pose_ok", "2026-12-04T07:00:00+00:00")).unwrap();
+        let m = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/retours");
+            t.status(429).header("Retry-After", "120").json_body(serde_json::json!({"ok": false, "code": "trop_de_retours"}));
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(crate::nexus_relais::Garde::default());
+        let r = Relais::avec(&c, &g, || 2_000_000_000);
+        assert_eq!(envoyer(&r, d.path(), 2_000_000_000).await.unwrap(), 0);
+        assert_eq!(lire(d.path()).len(), 1, "gardé pour plus tard");
+        assert!(g.lock().unwrap().quota.is_none(), "le quota de Nexus n'est pas touché");
+        // Avant la reprise : rien ne part.
+        assert_eq!(envoyer(&r, d.path(), 2_000_000_060).await.unwrap(), 0);
+        m.assert_hits(1);
+    }
+
+    #[test]
+    fn les_codes_d_echec() {
+        assert_eq!(code_de(&Erreur::Refus(crate::mods_outils::CHARGEUR_EN_CONFLIT.into())), "chargeur_en_conflit");
+        assert_eq!(code_de(&Erreur::Disque("Pas assez de place sur le disque pour ce mod.".into())), "disque_plein");
+        assert_eq!(code_de(&Erreur::Refus("Le jeu est ouvert : ferme-le avant de poser un mod.".into())), "jeu_occupe");
+        assert_eq!(code_de(&Erreur::Conflit("Le mod a changé chez Firehouse depuis ton accord : relis ce qui sera posé et redis oui.".into())), "plan_change");
+        assert_eq!(code_de(&Erreur::Refus("Un fichier que ce mod remplacerait est en lecture seule (x) : Frogtend n'y touche pas. Rien n'est installé.".into())), "lecture_seule");
+        assert_eq!(code_de(&Erreur::Refus("Quelque chose d'autre.".into())), "inconnu");
+        for c in CODES {
+            assert!(c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
+        }
+    }
+}

@@ -110,6 +110,8 @@ pub struct Brute {
     pub reessayer_apres: Option<u64>,
     /// Contrat 1.62 (vignettes des mods, 4.41.5) : le `Content-Type` sans ses paramètres, en minuscules.
     pub type_contenu: Option<String>,
+    /// M3a (contrat 1.63, registre des outils) : l'`ETag` TEL QUEL (guillemets compris), s'il y est.
+    pub etag: Option<String>,
     pub octets: Vec<u8>,
 }
 
@@ -467,6 +469,7 @@ impl Client {
         let code = rep.headers().get("x-code").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
         let reessayer_apres = rep.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
         let type_contenu = rep.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|v| v.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+        let etag = rep.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && v.len() <= 200);
         let gzip = rep.headers().get(reqwest::header::CONTENT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim().eq_ignore_ascii_case("gzip"));
         let octets = rep.bytes().await.map_err(Self::erreur_reseau)?.to_vec();
         // Relevé réel du 24/11 : Firehouse compresse ses grosses réponses JSON (manifeste, liste des sauvegardes) même
@@ -483,7 +486,7 @@ impl Client {
         } else {
             octets
         };
-        Ok(Brute { statut, recu, complet, sha256, modifie, taille, version_jeu, code, reessayer_apres, type_contenu, octets })
+        Ok(Brute { statut, recu, complet, sha256, modifie, taille, version_jeu, code, reessayer_apres, type_contenu, etag, octets })
     }
 
     /// Envoie `e.source` par morceaux à partir de `e.depart` ; rend les octets envoyés et la dernière réponse (celle qui

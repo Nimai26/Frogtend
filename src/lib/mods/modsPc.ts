@@ -6,6 +6,7 @@
 import { taille, type ArchiveAncienne, type EtatVortex, type ModInstalle, type ModVortex, type ReconnaissanceAnciens } from '$lib/api';
 import { comptesAnciens, detailArchive, indexRanges, lienArchive, nomArchive, type LienArchive } from './anciens';
 import { fichierInstallable, pageNexus, raisonSansClic, type ModJeu } from './mods';
+import { detailOutil, motifOutilUtilise } from './modsNexus';
 import { detailMod, modsEnPlace, nb, neDemarrePlus, trier } from './vortex';
 
 /** Les boutiques dont le cœur accepte de poser des mods dans les jeux (`jeu_pour_un_mod` et `garde_mods` de
@@ -18,8 +19,9 @@ export function boutiqueAccepteLesMods(source: string | null | undefined): boole
   return !source || BOUTIQUES_MODS.includes(source);
 }
 
-/** `archive` (M2b) : une ancienne archive de mod laissée par Vortex, reconnue (ou non) sur Nexus. */
-export type SortePc = 'pose' | 'propose' | 'remis' | 'range' | 'archive';
+/** `archive` (M2b) : une ancienne archive de mod laissée par Vortex, reconnue (ou non) sur Nexus. `outil` (M3a) : un
+ * outil de mods posé par Frogtend (REFramework…), d'après le contrat 1.63. */
+export type SortePc = 'pose' | 'propose' | 'remis' | 'range' | 'archive' | 'outil';
 
 /** Une ligne de la page des mods d'un jeu PC. `cle` : une empreinte courte de ce qui désigne le mod (sûre dans un
  * sélecteur et un identifiant HTML, stable d'une lecture à l'autre ; jamais montrée). */
@@ -34,6 +36,24 @@ export interface ModPcVu {
   archive?: ArchiveAncienne;
   /** Une archive : l'ancien mod de Vortex (rangé ou remis) qui lui correspond (même nom, sinon même numéro Nexus). */
   lie?: LienArchive | null;
+  /** M3a : un outil posé — le nombre de mods posés qui l'exigent (son retrait est refusé tant qu'il y en a). */
+  utilisePar?: number;
+}
+
+/** M3a : les mods posés par Frogtend, sans les OUTILS (comptés à part). */
+export function modsSeulement(poses: ModInstalle[]): ModInstalle[] {
+  return poses.filter((m) => !m.outil);
+}
+
+/** M3a : le nombre de mods posés (manifestes de mods, pas d'outils) qui exigent l'outil `cle` — la même règle que le
+ * cœur, qui refuse le retrait d'un outil exigé. */
+export function modsQuiExigent(poses: ModInstalle[], cle: string): number {
+  return poses.filter((m) => !m.outil && (m.outils_requis ?? []).includes(cle)).length;
+}
+
+/** M3a : un outil posé que plus aucun mod n'exige (proposé au retrait après celui du dernier mod, jamais retiré seul). */
+export function outilsLibres(poses: ModInstalle[], cles: string[]): ModInstalle[] {
+  return poses.filter((m) => m.outil && m.etat === 'installe' && cles.includes(m.outil.cle) && modsQuiExigent(poses, m.outil.cle) === 0);
 }
 
 /** Une empreinte courte et stable (FNV-1a sur 32 bits, deux fois) : la clé d'origine d'un mod peut contenir des
@@ -67,6 +87,11 @@ export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vorte
   const decrits = new Map((proposes ?? []).map((m) => [m.nom, m.description?.trim() ?? '']));
   const l: (ModPcVu | null)[] = [
     ...poses.map((m) => {
+      // M3a : un outil posé a sa clé à part (jamais confondu avec un mod du même nom).
+      if (m.outil) {
+        const c = cle(`ou-${empreinte(m.outil.cle)}`, `ou-${empreinte(`cle:${m.cle}`)}`);
+        return c ? { cle: c, nom: m.mod_nom, description: '', sorte: 'outil' as const, pose: m, utilisePar: modsQuiExigent(poses, m.outil.cle) } : null;
+      }
       const c = cle(`fr-${empreinte(m.mod_nom)}`, `fr-${empreinte(`cle:${m.cle}`)}`);
       return c ? { cle: c, nom: m.mod_nom, description: decrits.get(m.mod_nom) ?? '', sorte: 'pose' as const, pose: m } : null;
     }),
@@ -101,13 +126,14 @@ export function poseARegarder(m: ModInstalle): boolean {
 export const ONGLETS_PC = [
   { cle: 'tout', libelle: 'Tout' },
   { cle: 'poses', libelle: '✅ Posés par Frogtend' },
+  { cle: 'outils', libelle: '🧰 Outils' },
   { cle: 'dans_le_jeu', libelle: '🧩 Anciens mods remis' },
   { cle: 'proposes', libelle: '⬇ Proposés par Firehouse' },
   { cle: 'ranges', libelle: '📦 Anciens mods rangés' },
   { cle: 'archives', libelle: '🗂 Anciens téléchargements' },
 ];
 
-const SORTE_DE_L_ONGLET: Record<string, SortePc> = { poses: 'pose', dans_le_jeu: 'remis', proposes: 'propose', ranges: 'range', archives: 'archive' };
+const SORTE_DE_L_ONGLET: Record<string, SortePc> = { poses: 'pose', outils: 'outil', dans_le_jeu: 'remis', proposes: 'propose', ranges: 'range', archives: 'archive' };
 
 export function dansOngletPc(m: ModPcVu, o: string): boolean {
   return o === 'tout' || SORTE_DE_L_ONGLET[o] === m.sorte;
@@ -174,6 +200,12 @@ export function libelleCommandePc(m: ModPcVu): string {
 export function detailPc(m: ModPcVu): string {
   if (m.pose) {
     if (m.pose.etat !== 'installe') return '⚠ Installation interrompue : le bouton remet le jeu comme avant.';
+    // M3a : un outil (« utilisé par N mods », et pourquoi il ne se retire pas encore) ; un mod qui attend un geste.
+    if (m.sorte === 'outil') {
+      const n = m.utilisePar ?? 0;
+      return n > 0 ? `${detailOutil(n)} — ${motifOutilUtilise(n)}` : detailOutil(n);
+    }
+    if (m.pose.a_activer?.length) return `✋ Posé, à activer : ${m.pose.a_activer.join(' ; ')}`;
     if (m.pose.steam_mis_a_jour) return '⚠ Le jeu a été mis à jour par sa boutique depuis : le mod a pu être défait. Retire-le, puis réinstalle-le.';
     return '✅ Posé par Frogtend';
   }

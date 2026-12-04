@@ -24,7 +24,7 @@
   import { selectionner } from '$lib/taodbox/manette.svelte';
   import { tick, untrack } from 'svelte';
   import BlocModsVortex from './BlocModsVortex.svelte';
-  import { blocVortexEnTete, commandePc, detailPc, libelleCommandePc, resumeModsPc } from './modsPc';
+  import { blocVortexEnTete, commandePc, detailPc, libelleCommandePc, modsSeulement, resumeModsPc } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
   import { blocsFiche, libelleCompat, libelleTousLesMods, mentionsNexus, messageVersion, type ModNexusVu } from './modsNexus';
@@ -134,7 +134,7 @@
       data-sorte="commande"
       tabindex={c.tab(x, 'commande')}
       aria-label={`${libelleCommandePc(x)} : ${x.nom}`}
-      aria-describedby={ms.motifDe(x) ? idMotif : undefined}
+      aria-describedby={ms.motifDe(x) ? idMotif : x.sorte === 'outil' && ms.desactivee(x) ? ident('etat', x) : undefined}
       disabled={ms.desactivee(x)}
       onclick={() => agir(x, c)}
       onfocus={() => c.surFocus(x, 'commande')}
@@ -156,11 +156,15 @@
   {#if x.sorte === 'range'}<p class="muted">Posé autrefois par Vortex, rangé à part dans le dossier du jeu (rien n’est effacé). « ↩ Remettre » le remet dans le jeu.</p>{/if}
   {#if x.sorte === 'archive' && x.archive}<p class="muted">Ancienne archive de {taille(x.archive.taille)}, laissée par un ancien gestionnaire de mods. Frogtend ne fait que la lire : rien n’est téléchargé, rien n’est écrit dans le jeu.</p>{/if}
   {#if x.sorte === 'pose'}<p class="muted">Frogtend a gardé de côté les fichiers du jeu qu’il remplace : le retirer remet le jeu comme avant.</p>{/if}
+  {#if x.sorte === 'outil'}
+    <!-- M3a : un outil de mods posé par Frogtend (jamais un nom de fichier technique). -->
+    <p class="muted">🧰 Un outil dont des mods de ce jeu ont besoin, posé par Frogtend{x.pose?.outil?.version ? ` (version ${x.pose.outil.version})` : ''}. Il ne se retire que lorsque plus aucun mod ne s’en sert.</p>
+  {/if}
 {/snippet}
 
 {#snippet etatPc()}
   <section class="etat" aria-label="Où en sont les mods">
-    <p class="resume">🧩 <span aria-live="polite">{resumeModsPc(ms.poses.length, ms.vortex, ms.anciens)}</span></p>
+    <p class="resume">🧩 <span aria-live="polite">{resumeModsPc(modsSeulement(ms.poses).length, ms.vortex, ms.anciens)}</span></p>
     {#if !ms.possibles}
       <!-- Tant que la liste des jeux de ce PC n'est pas lue, rien n'est affirmé. -->
       {#if tele.charge}<p class="muted">Frogtend ne sait pas encore poser de mods dans ce jeu (sa boutique, ou un jeu lancé par un émulateur).</p>{/if}

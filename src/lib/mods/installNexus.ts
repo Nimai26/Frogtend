@@ -11,8 +11,14 @@
 //     si le plan a changé chez Firehouse depuis l'accord et que ce qui sera posé est différent.
 // Tout le parcours reste sous le profil de l'accord (un autre profil ouvert entre-temps : le cœur refuse). Jamais une
 // boîte native ; tout se fait aussi à la manette (au canapé).
+// M3a (contrat 1.63, lot 1) : un plan peut exiger des OUTILS (REFramework) et écrire un réglage (`ini_cle`). Les outils
+// reconnus dans la fiche sont dans l'accord du mod ; un plan qui apporte du NOUVEAU (un outil pas annoncé, ses
+// avertissements, des gestes à la main) le dit AVANT tout téléchargement sur le PC ; une mise à jour d'outil est
+// proposée, jamais imposée. Ce qui est accepté (`cle@revision`) est revérifié par le cœur, qui pose outils puis mod en
+// UNE occupation du jeu et UN abri des parties.
 import { api, taille, type CompatibiliteModPc, type FichierModPc, type PlanModPc, type PlanPretModPc } from '$lib/api';
-import { choisirFomod, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
+import { choisir, choisirFomod, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
+import { auCanape } from '$lib/taodbox/canape';
 import { etapesDeFirehouse, type ReponseRappel } from '$lib/dialogues/fomod';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { etat } from '$lib/etat.svelte';
@@ -22,7 +28,7 @@ import { aDesEmplacements } from '$lib/parties/parties';
 import { accordModSteam } from './cheatengine';
 import { proposerCopieAvantMod } from './copieAvantMod';
 import { ligneGardeDeCote } from './modsPc';
-import { bilanPose, texteAccordNexus, texteAvertissementCompat, texteBlocagePrerequis, texteEchecPrerequis } from './modsNexus';
+import { accordOutil, bilanPose, texteAccordNexus, texteAccordOutils, texteAvertissementCompat, texteBlocagePrerequis, texteEchecPrerequis, texteMiseAJourOutil } from './modsNexus';
 import { avecProgres } from './progres.svelte';
 
 /** Ce que le parcours retient d'un mod à l'autre (le mod, puis ses prérequis). */
@@ -43,6 +49,16 @@ interface Parcours {
   enCours: Set<number>;
   /** Les noms connus (fiches lues). */
   noms: Map<number, string>;
+  /** M3a : les outils déjà dits à la personne (accord du mod, puis accords complémentaires). */
+  outilsAnnonces: Set<string>;
+  /** M3a : les mises à jour d'outil déjà décidées dans ce parcours (`true` : mettre à jour ; `false` : garder). */
+  majDecidees: Map<string, boolean>;
+}
+
+/** M3a : les outils acceptés pour un plan (`cle@revision`) et les mises à jour acceptées (clés), passés au cœur. */
+interface OutilsAcceptes {
+  acceptes: string[];
+  maj: string[];
 }
 
 /** Un mod à parcourir : son numéro, son nom, son fichier (le principal le plus récent, ou celui du plan). */
@@ -64,6 +80,37 @@ interface APoser {
   m: ModAParcourir;
   r: PlanChoisi;
   avertissement: boolean;
+  outils: OutilsAcceptes;
+}
+
+/** M3a : ce qu'un plan prêt apporte de NOUVEAU (outil pas encore annoncé, avertissements, gestes à la main) est dit
+ * AVANT tout téléchargement sur le PC ; une mise à jour d'outil est proposée (jamais imposée : « Garder » laisse celui
+ * déjà posé). `null` : la personne a refusé — rien n'est téléchargé. */
+async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Promise<OutilsAcceptes | null> {
+  const texte = texteAccordOutils(nom, plan, p.outilsAnnonces, auCanape());
+  if (texte && !(await confirmer(`🧰 Avant d’installer « ${nom} »`, { message: texte, libelleValider: '⬇ Continuer' }))) return null;
+  const outils = plan.outils ?? [];
+  for (const o of outils) p.outilsAnnonces.add(o.cle);
+  const maj: string[] = [];
+  for (const o of outils.filter((x) => x.etat === 'mise_a_jour')) {
+    let oui = p.majDecidees.get(o.cle);
+    if (oui === undefined) {
+      const c = await choisir<'maj' | 'garder'>(
+        `🧰 Mettre à jour « ${o.nom} » ?`,
+        [
+          { valeur: 'maj', libelle: '⬇ Mettre à jour avec ce mod' },
+          { valeur: 'garder', libelle: '✋ Garder celle déjà posée' },
+        ],
+        texteMiseAJourOutil(o),
+      );
+      if (c === null) return null;
+      oui = c === 'maj';
+      p.majDecidees.set(o.cle, oui);
+    }
+    if (oui) maj.push(o.cle);
+  }
+  const acceptes = outils.filter((o) => o.etat === 'a_poser' || (o.etat === 'mise_a_jour' && maj.includes(o.cle))).map(accordOutil);
+  return { acceptes, maj };
 }
 
 const ids = (etapes: { choix: { id: string }[] }[]) => etapes.flatMap((e) => e.choix.map((c) => c.id));
@@ -150,6 +197,9 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], parent?
     if (!r) return false;
     const avertissement = r.plan.compatibilite?.compatible === false;
     if (!(await accepterCompat(m.nom, r.plan.compatibilite))) return false;
+    // M3a : les outils du plan (et ce qu'il apporte de nouveau), dits avant tout téléchargement sur le PC.
+    const outils = await accepterOutils(p, m.nom, r.plan);
+    if (!outils) return false;
     for (const x of r.plan.prerequis) {
       if (p.poses.has(x.mod_id) || p.prevus.has(x.mod_id)) continue;
       if (p.enCours.has(x.mod_id)) {
@@ -174,7 +224,7 @@ async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], parent?
       }
       if (!(await preparer(p, { mod_id: x.mod_id, nom, fichier: prep.fichier }, aPoser, m.nom))) return false;
     }
-    aPoser.push({ m, r, avertissement });
+    aPoser.push({ m, r, avertissement, outils });
     p.prevus.add(m.mod_id);
     return true;
   } finally {
@@ -190,6 +240,7 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
   const { m, r } = x;
   let plan = r.plan;
   let avertissement = x.avertissement;
+  let outils = x.outils;
   /** Un plan changé : `true` si on continue avec lui (sinon dit, et arrêt). */
   const changer = async (n: PlanModPc): Promise<boolean> => {
     if (n.etat !== 'pret') {
@@ -211,6 +262,10 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
       if (!(await accepterCompat(m.nom, n.compatibilite))) return false;
       avertissement = true;
     }
+    // M3a : les outils du nouveau plan (seul ce qui n'a pas encore été dit est redemandé).
+    const o = await accepterOutils(p, m.nom, n);
+    if (!o) return false;
+    outils = o;
     plan = n;
     return true;
   };
@@ -223,7 +278,16 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
         api.modsPcTelecharger(
           p.id,
           p.domaine,
-          { modId: m.mod_id, fileId: m.fichier.file_id, choix: r.choix, idsRecus: r.ids, revisionPlan: plan.revision_plan, profil: p.profil },
+          {
+            modId: m.mod_id,
+            fileId: m.fichier.file_id,
+            choix: r.choix,
+            idsRecus: r.ids,
+            revisionPlan: plan.revision_plan,
+            profil: p.profil,
+            outilsAcceptes: outils.acceptes,
+            outilsMaj: outils.maj,
+          },
           suivi,
         ),
       { etape: 'telechargement', total: m.fichier.taille ?? 0 },
@@ -255,6 +319,8 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
                 avertissementAccepte: avertissement,
                 risqueAccepte: p.risque,
                 profil: p.profil,
+                outilsAcceptes: outils.acceptes,
+                outilsMaj: outils.maj,
               },
               suivi,
             ),
@@ -265,7 +331,10 @@ async function poser(p: Parcours, x: APoser): Promise<boolean> {
     if (res === undefined) return false;
     if (res.etat === 'pose') {
       p.poses.add(m.mod_id);
-      toast(bilanPose(m.nom, res.bilan, plan.compatibilite));
+      // M3a : un geste à la main restant : « posé, à activer », jamais « installé et actif » (dit jusqu'à fermeture).
+      const gestes = plan.a_la_main ?? [];
+      if (gestes.length) toast(bilanPose(m.nom, res.bilan, plan.compatibilite, gestes), 'alerte', { jusquaFermeture: true });
+      else toast(bilanPose(m.nom, res.bilan, plan.compatibilite));
       return true;
     }
     if (!(await changer(res.plan))) return false;
@@ -315,6 +384,9 @@ export async function installerModNexus(
       prevus: new Set(),
       enCours: new Set(),
       noms: new Map([...nomsConnus, ...prep.prerequis.filter((x) => x.nom?.trim()).map((x) => [x.mod_id, x.nom] as [number, string])]),
+      // M3a : les outils déjà dits dans l'accord du mod (ceux à poser, et ceux déjà là).
+      outilsAnnonces: new Set((prep.outils ?? []).filter((o) => o.etat !== 'mise_a_jour').map((o) => o.cle)),
+      majDecidees: new Map(),
     };
     // 1. Tout préparer (rien n'est téléchargé sur le PC avant que TOUT soit prêt) ; 2. tout poser, prérequis d'abord.
     const aPoser: APoser[] = [];

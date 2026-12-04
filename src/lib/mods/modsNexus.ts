@@ -2,7 +2,19 @@
 // Fonctions pures : les onglets du serveur, les libellés de compatibilité et de la fiche, la ligne d'un mod, la mise à
 // jour des verdicts sans bouger l'ordre, l'accord chiffré. Pour des gens qui veulent juste jouer : jamais un nom de
 // fichier technique, jamais un chemin ; un verdict « en cours » n'est JAMAIS montré comme bon.
-import { taille, type CompatibiliteModPc, type DemandeModsPc, type FicheModPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type PreparationModPc } from '$lib/api';
+import {
+  taille,
+  type AvertissementModPc,
+  type CompatibiliteModPc,
+  type DemandeModsPc,
+  type FicheModPc,
+  type ListeModsPc,
+  type ModInstalle,
+  type ModPcNexus,
+  type OutilModPc,
+  type PlanPretModPc,
+  type PreparationModPc,
+} from '$lib/api';
 import type { ChoixListe } from '$lib/contenus/sourceMods';
 
 /** Les onglets du serveur, dans l'ordre de l'écran (LB / RB au canapé). */
@@ -154,9 +166,18 @@ function tailleDite(n: number | null | undefined): string {
 export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string): string {
   const ajoutes = p.prerequis.filter((x) => !x.deja_pose);
   const deja = p.prerequis.filter((x) => x.deja_pose);
-  const total = [p.fichier.taille, ...ajoutes.map((x) => x.fichier?.taille)].reduce<number | null>((s, t) => (s === null || typeof t !== 'number' ? null : s + t), 0);
+  // M3a : les outils (REFramework…) reconnus parmi les prérequis de la fiche : ajoutés d'office, comptés dans le total.
+  const outils = (p.outils ?? []).filter((o) => o.etat === 'a_poser');
+  const total = [p.fichier.taille, ...ajoutes.map((x) => x.fichier?.taille), ...outils.map((o) => o.taille)].reduce<number | null>(
+    (s, t) => (s === null || typeof t !== 'number' ? null : s + t),
+    0,
+  );
   const l: string[] = [];
   l.push(`À télécharger : « ${nom} » (${tailleDite(p.fichier.taille)})${p.fichier.version ? `, version ${p.fichier.version}` : ''}.`);
+  for (const o of outils) l.push(ligneOutil(o));
+  const av = avertissementsOutils(outils, []);
+  if (av.length) l.push(av.join('\n'));
+  if (outils.length) l.push(`⏱ ${dureeOutils(outils)}`);
   if (ajoutes.length) {
     l.push(
       `Il a besoin de ${ajoutes.length > 1 ? 'ces outils, ajoutés d’office' : 'cet outil, ajouté d’office'} : ${ajoutes
@@ -166,7 +187,7 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   }
   if (deja.length) l.push(`Déjà là : ${deja.map((x) => `« ${x.nom || `mod ${x.mod_id}`} »`).join(', ')}.`);
   if (p.autres_prerequis.length) l.push(`⚠ Il demande aussi, à installer toi-même : ${p.autres_prerequis.join(', ')}.`);
-  if (ajoutes.length) l.push(`En tout : ${total === null ? 'taille en partie inconnue' : taille(total)}, préparé par Firehouse puis téléchargé.`);
+  if (ajoutes.length || outils.length) l.push(`En tout : ${total === null ? 'taille en partie inconnue' : taille(total)}, préparé par Firehouse puis téléchargé.`);
   l.push('La place prise dans le jeu sera connue une fois le mod préparé par Firehouse.');
   // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
   if (p.avertissement_pose?.trim()) l.push(`⚠ ${p.avertissement_pose.trim()}`);
@@ -182,10 +203,112 @@ export function texteAvertissementCompat(nom: string, c: CompatibiliteModPc): st
   return `Firehouse pense que « ${nom} » ne marche sans doute pas avec ta version du jeu${raison ? ` (${raison})` : ''}. Tu peux l’installer quand même : Frogtend garde de côté tout ce qu’il remplace et peut le retirer.`;
 }
 
-/** Ce que dit le compte rendu d'une pose réussie. */
-export function bilanPose(nom: string, b: { ajoutes: number; remplaces: number }, compat: CompatibiliteModPc | null): string {
+/** Ce que dit le compte rendu d'une pose réussie. M3a : un mod qui attend un geste à la main est « posé, à activer »
+ * (jamais « installé et actif »), avec le geste. */
+export function bilanPose(nom: string, b: { ajoutes: number; remplaces: number }, compat: CompatibiliteModPc | null, gestes: string[] = []): string {
   const inconnue = !compat || compat.compatible === null || compat.en_cours ? ' Compatibilité avec ta version : inconnue.' : '';
-  return `🧩 « ${nom} » installé : ${b.ajoutes} fichier(s) ajouté(s), ${b.remplaces} remplacé(s) (gardés de côté).${inconnue}`;
+  const etat = gestes.length ? 'posé, à activer' : 'installé';
+  const reste = gestes.length ? ` À faire : ${gestes.join(' ; ')}` : '';
+  return `🧩 « ${nom} » ${etat} : ${b.ajoutes} fichier(s) ajouté(s), ${b.remplaces} remplacé(s) (gardés de côté).${inconnue}${reste}`;
+}
+
+// ---- M3a (04/12) : les OUTILS de mods (contrat 1.63, lot 1) ----
+
+/** Une phrase courte par sorte d'avertissement (liste fermée du contrat) ; une sorte inconnue : une phrase neutre. */
+export const PHRASES_AVERTISSEMENT: Record<string, string> = {
+  antivirus: '🛡 Un antivirus peut le signaler à tort.',
+  administrateur: '🔑 Windows peut demander une autorisation d’administrateur.',
+  verification_steam: '🔁 Une vérification des fichiers par Steam peut défaire ce mod.',
+  place: '💽 Il prend de la place sur le disque.',
+  registre: '⚙ Il écrit un réglage de Windows.',
+  dll_deposee: '🧩 Un fichier est ajouté au dossier du jeu pour charger les mods.',
+  exe_patche: '🛠 Le programme du jeu est modifié (l’original est gardé de côté).',
+};
+
+/** La phrase d'un avertissement : la phrase courte de sa sorte, puis le texte de Firehouse en complément. */
+export function phraseAvertissement(a: AvertissementModPc): string {
+  const court = PHRASES_AVERTISSEMENT[a.sorte] ?? 'ℹ À savoir :';
+  const texte = a.texte?.trim();
+  return texte ? `${court} ${texte}` : court;
+}
+
+/** Les avertissements des outils et du plan, en phrases, sans doublon (même sorte et même texte : une fois). */
+export function avertissementsOutils(outils: OutilModPc[], plan: AvertissementModPc[]): string[] {
+  const vus = new Set<string>();
+  const r: string[] = [];
+  for (const a of [...outils.flatMap((o) => o.avertissements), ...plan]) {
+    const cle = `${a.sorte}|${a.texte?.trim() ?? ''}`;
+    if (vus.has(cle)) continue;
+    vus.add(cle);
+    r.push(`⚠ ${phraseAvertissement(a)}`);
+  }
+  return r;
+}
+
+/** « 🧰 REFramework, ajouté d'office (13 Mo, 22 Mo sur le disque) » ; déjà là ; ou une nouvelle version proposée. */
+export function ligneOutil(o: OutilModPc): string {
+  if (o.etat === 'deja_pose') return `🧰 ${o.nom}, déjà là.`;
+  const t = `${tailleDite(o.taille)}${o.place > 0 ? `, ${taille(o.place)} sur le disque` : ''}`;
+  if (o.etat === 'mise_a_jour') return `🧰 ${o.nom} : une nouvelle version existe (${t})${o.version_posee ? ` ; tu as « ${o.version_posee} »` : ''}.`;
+  return `🧰 ${o.nom}, ajouté d’office (${t}).${o.role?.trim() ? ` ${o.role.trim()}` : ''}`;
+}
+
+/** La durée d'installation des outils, dite en minutes (« environ 1 à 2 min »). */
+export function dureeOutils(outils: OutilModPc[]): string {
+  const min = outils.reduce((s, o) => s + (o.duree_min || 0), 0);
+  const max = outils.reduce((s, o) => s + (o.duree_max || 0), 0);
+  if (max <= 0) return 'Durée d’installation : quelques instants.';
+  return min > 0 && min < max ? `Durée d’installation : environ ${min} à ${max} min.` : `Durée d’installation : environ ${max} min.`;
+}
+
+/** Ce que la personne accepte pour un outil : `cle@revision` (revérifié par le cœur à la pose). */
+export function accordOutil(o: OutilModPc): string {
+  return `${o.cle}@${o.revision}`;
+}
+
+/** Le texte de l'accord complémentaire d'un plan prêt, AVANT tout téléchargement sur le PC — seulement s'il apporte du
+ * nouveau : un outil à poser pas encore annoncé (`annonces` : clés déjà dites dans l'accord du mod), les avertissements
+ * du plan, les gestes à la main (le mod sera « posé, à activer » ; au canapé : à faire à la souris, sur l'écran du PC).
+ * `null` : rien de nouveau, pas de question. Une mise à jour d'outil se demande à part (`texteMiseAJourOutil`). */
+export function texteAccordOutils(nom: string, plan: Pick<PlanPretModPc, 'outils' | 'avertissements' | 'a_la_main' | 'reglages'>, annonces: Set<string>, canape: boolean): string | null {
+  const nouveaux = (plan.outils ?? []).filter((o) => o.etat === 'a_poser' && !annonces.has(o.cle));
+  const avPlan = plan.avertissements ?? [];
+  const gestes = plan.a_la_main ?? [];
+  if (!nouveaux.length && !avPlan.length && !gestes.length) return null;
+  const l: string[] = [];
+  if (nouveaux.length) {
+    l.push(`Pour que « ${nom} » marche, Frogtend installe aussi :`);
+    for (const o of nouveaux) l.push(ligneOutil(o));
+    l.push(`⏱ ${dureeOutils(nouveaux)}`);
+  }
+  const av = avertissementsOutils(nouveaux, avPlan);
+  if (av.length) l.push(av.join('\n'));
+  if ((plan.reglages ?? 0) > 0 && (plan.outils ?? []).length) l.push('⚙ Frogtend active lui-même le réglage de l’outil qui permet au mod de marcher ; il le remet comme avant au retrait.');
+  if (gestes.length) {
+    l.push(`✋ Après l’installation, il restera ${gestes.length > 1 ? 'des gestes' : 'un geste'} à faire toi-même${canape ? ', à la souris, sur l’écran du PC' : ''} : ${gestes.join(' ; ')}`);
+    l.push('Le mod sera « posé, à activer » tant que ce n’est pas fait.');
+  }
+  l.push('Rien n’est encore téléchargé sur ton PC.');
+  return l.join('\n\n');
+}
+
+/** Le texte de la proposition de mise à jour d'un outil déjà posé (jamais imposée : « Garder » laisse l'actuel). */
+export function texteMiseAJourOutil(o: OutilModPc): string {
+  return [
+    `Une nouvelle version de « ${o.nom} » existe${o.version ? ` (${o.version})` : ''}${o.version_posee ? ` ; ce jeu a « ${o.version_posee} »` : ''}.`,
+    `La mettre à jour avec ce mod ? (${tailleDite(o.taille)} à télécharger.) Sinon, Frogtend garde celle déjà posée.`,
+  ].join('\n\n');
+}
+
+/** Un outil posé : « 🧰 Outil · utilisé par 2 mods » (ou « plus utilisé par aucun mod »). */
+export function detailOutil(utilisePar: number): string {
+  if (utilisePar <= 0) return '🧰 Outil · plus utilisé par aucun mod de ce jeu';
+  return `🧰 Outil · utilisé par ${utilisePar} mod${utilisePar > 1 ? 's' : ''}`;
+}
+
+/** Pourquoi le retrait d'un outil est grisé : des mods posés l'exigent encore. */
+export function motifOutilUtilise(utilisePar: number): string {
+  return `Cet outil sert encore à ${utilisePar} mod${utilisePar > 1 ? 's' : ''} de ce jeu : retire-${utilisePar > 1 ? 'les' : 'le'} d’abord.`;
 }
 
 /** Ce que dit le retrait quand des lignes qui allumaient le mod n'étaient déjà plus là (en français simple : leur nombre,
@@ -195,6 +318,15 @@ export function texteLignesAbsentes(n: number): string | null {
   return n === 1
     ? 'Un réglage qui allumait ce mod dans le jeu avait déjà disparu (retiré par toi ou par le jeu) : rien d’autre n’a été touché.'
     : `${n} réglages qui allumaient ce mod dans le jeu avaient déjà disparu (retirés par toi ou par le jeu) : rien d’autre n’a été touché.`;
+}
+
+/** M3a : ce que dit le retrait quand des réglages d'outil écrits par Frogtend avaient été changés ou retirés entre-temps
+ * (par toi ou par l'outil) : rien n'y a été touché. Leur nombre, jamais un nom technique. */
+export function texteReglagesLaisses(n: number): string | null {
+  if (n <= 0) return null;
+  return n === 1
+    ? 'Un réglage d’outil posé par Frogtend avait été changé ou retiré entre-temps (par toi ou par l’outil) : Frogtend n’y a pas touché.'
+    : `${n} réglages d’outil posés par Frogtend avaient été changés ou retirés entre-temps (par toi ou par l’outil) : Frogtend n’y a pas touché.`;
 }
 
 // ---- M2d (04/12) : les demandes de préparation des mods d'un jeu à Firehouse ----

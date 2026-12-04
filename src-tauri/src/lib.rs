@@ -64,6 +64,8 @@ pub mod moteurs_parties;
 pub mod sept_z;
 pub mod lecteur_rar;
 pub mod mods_activation;
+pub mod mods_outils;
+pub mod retours_pose;
 pub mod registre;
 pub mod reconciliation;
 pub mod empreintes;

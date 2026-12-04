@@ -12,7 +12,7 @@
   import { auCanape } from '$lib/taodbox/canape';
   import { selectionner } from '$lib/taodbox/manette.svelte';
   import { tick, untrack } from 'svelte';
-  import { resumeModsPc, urgenceVortex } from './modsPc';
+  import { modsSeulement, resumeModsPc, urgenceVortex } from './modsPc';
   import { blocVortexVisible } from './vortex';
 
   let { id, titre }: { id: number; titre: string } = $props();
@@ -33,7 +33,8 @@
     const ok = modsPcPossibles(jeu);
     const [n, e] = await Promise.all([
       // Un échec, même immédiat, ne casse jamais le résumé.
-      ok ? Promise.resolve().then(() => api.modsInstalles(jeu)).then((l) => l.length, () => null) : Promise.resolve(0),
+      // M3a : les outils posés (REFramework…) ne sont pas comptés parmi les mods.
+      ok ? Promise.resolve().then(() => api.modsInstalles(jeu)).then((l) => modsSeulement(l).length, () => null) : Promise.resolve(0),
       Promise.resolve()
         .then(() => api.modsVortexEtat(jeu))
         .catch(() => null),
