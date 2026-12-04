@@ -1162,7 +1162,11 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
-- **M2d (0.244.0, EN COURS dès le 04/12, partie G1 du chantier)** : afficher `avertissement_pose` du savoir tel quel avant la pose et sur
+- **M2d LIVRÉ en 0.244.0 (04/12)** : demandes (POST/GET, suivi ≤ 1/min par profil, reprise au redémarrage, page
+  ouverte seulement), avertissement_pose, prérequis bloqué par cause, pose_automatique:false (garde dans les 5
+  commandes), savoir `verifie`, besoin 72 (`jeu` envoyé, jamais d'écrasement en silence). Revues contrat, lancement,
+  interface : 0 bloquant, importants corrigés. Description d'origine :
+- **M2d (partie G1 du chantier)** : afficher `avertissement_pose` du savoir tel quel avant la pose et sur
   la fiche du jeu (servi en 4.42.3 ; 0.243.0 l'ignore sans erreur) ; « demander les mods d'un jeu » (POST/GET
   /nexus/demandes, exemples réels complets reçus le 04/12 : en préparation, prêt, échec ; `pose_automatique: false` →
   montrer `pose_motif`) ; prérequis refusé (outil comme Fluffy) → « à installer à la main », rien posé.

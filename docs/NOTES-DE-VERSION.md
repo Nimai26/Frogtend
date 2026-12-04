@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.244.0 — 📨 Demander les mods d'un jeu à Firehouse
+
+- Un jeu PC dont Firehouse n'a pas encore les mods : « 📨 Demander à Firehouse de préparer les mods de ce jeu ». Rien
+  ne se télécharge sur le PC ; Frogtend montre l'avancement (« Firehouse prépare les mods… environ N min »), même après
+  avoir été fermé puis rouvert, et la liste arrive toute seule.
+- Un jeu dont les mods passent par un outil (Kingdom Hearts) : Firehouse dit pourquoi, la liste et les fiches restent
+  visibles, « Installer » est grisé ; « 🔁 Redemander à Firehouse » plus tard.
+- Un avertissement propre à un jeu (Resident Evil : REFramework et son « Loose File Loader ») est montré en tête des
+  mods et dans l'accord.
+- Un mod qui a besoin d'un outil à installer à la main (Fluffy) : Frogtend le dit clairement, rien n'est installé.
+- Si tu avais choisi toi-même le jeu Nexus, Firehouse ne le remplace jamais sans te demander.
+- Au canapé : tout à la manette.
+
 ## 0.243.0 — 📚 Tous les mods d'un jeu PC, installés par Frogtend
 
 - Page « 🧩 Mods » d'un jeu PC : un choix en tête, « 🧩 Mes mods » (comme avant) ou « 📚 Tous les mods ».

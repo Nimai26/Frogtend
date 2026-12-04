@@ -6,6 +6,18 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📨 Demander les mods d'un jeu (0.244.0, lot M2d)
+- [ ] 1. Resident Evil 4 (2023) ▸ 🧩 Mods ▸ « 📚 Tous les mods » : la phrase sur REFramework et son « Loose File
+      Loader » est en tête.
+- [ ] 2. « Skip Intro Movies » ▸ ⬇ Installer : l'accord contient la même phrase (⚠). Dis oui ; attendu : « Il a besoin
+      de « Fluffy Mod Manager »… rien n'a été installé. » ; le dossier `natives` du jeu n'a pas bougé.
+- [ ] 3. Un jeu PC dont Firehouse n'a pas les mods ▸ « Tous les mods » ▸ « 📨 Demander… » : accord, puis « ⏳
+      Firehouse prépare les mods… environ N min ». Ferme et rouvre Frogtend : l'avancement est toujours là.
+- [ ] 4. Page laissée ouverte jusqu'à la fin : la liste s'affiche toute seule.
+- [ ] 5. Kingdom Hearts II Final Mix ▸ « Tous les mods » : le motif de Firehouse en encadré, « Installer » grisé, la
+      liste visible ; « 🔁 Redemander à Firehouse » marche.
+- [ ] 6. Au canapé : l'essai 3 à la manette ; après « Demander », la sélection se pose sur la ligne d'avancement.
+
 ## 📚 Tous les mods d'un jeu PC (0.243.0, lot M2c) — ⚠ premières vraies poses par Frogtend
 (Une étape à la fois. Les « savoirs » de Firehouse sont encore « préparés par l'IA, pas encore relus ».)
 - [ ] 1. Cyberpunk 2077 ▸ ⚙ Gérer le jeu ▸ 🧩 Mods : le choix « 🧩 Mes mods | 📚 Tous les mods » est en tête ;
