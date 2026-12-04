@@ -2009,3 +2009,1016 @@ Savoir après ce retour (extrait servi par Firehouse) :
 
 ### Forme « PRÊT » d'un preset — ⚠ PAS UN EXEMPLE RÉEL (test Firehouse `test_d5_un_preset_installe_reshade_ses_effets_puis_regle_preset_path`, archive d'essai « Joli/… », champs communs omis) : NE PAS CODER DESSUS
 `{"etat":"pret", …, "actions":[{"action":"installer_outil","cle":"reshade"},{"action":"installer_outil","cle":"reshade_shaders"},{"action":"poser_mod","regles":[{"depuis":"Joli/Joli.ini","vers_racine":"jeu","vers":"Joli.ini"},{"depuis":"Joli/reshade-shaders/Shaders/Vibrance.fx","vers_racine":"jeu","vers":"reshade-shaders/Shaders/Vibrance.fx"}],"ignorer":["Joli/ReShade.ini","Joli/dxgi.dll","Joli/reshade-shaders/Shaders/ReShade.fxh","Joli/screenshot.png"]},{"action":"ini_cle","racine":"jeu","chemin":"ReShade.ini","section":"GENERAL","cle":"PresetPath","separateur":"=","encodage":"utf-8-bom","si_absent":"creer","valeur":".\\Joli.ini"}],"avertissements":[{"sorte":"dll_deposee","quand":"installation",…},{"sorte":"anti_triche","quand":"lancement",…}],"a_la_main":[],"preset_reshade":{"presets":["Joli.ini"]},"fichiers":6,"fichiers_couverts":6}`
+
+> Section suivante recopiée TELLE QUELLE depuis GET /api/jeux/v1/docs/EXEMPLES-API-JEUX-V1.md (04/12, Firehouse 4.48.0).
+
+## 🎨 1.63 lot 3b — D5 RÉEL « PRÊT » : paquets d'effets (04/12/2026, Firehouse 4.48.0, relevé par le réseau)
+
+Contrat : § H. Jeton d'essai temporaire (usage « jeux », admin), révoqué juste après. Le registre réel liste 11 outils,
+tous gardés : reframework, fluffy, reshade, reshade_shaders et 7 paquets (sweetfx, legacy, otisfx, fxshaders, quint,
+pd80, astrayfx). Les 38 autres paquets ne sont pas listés, puisqu'ils ne sont pas gardés.
+
+### Registre (extrait) : `reshade_shaders`, `reshade_fx_sweetfx`, `reshade_fx_astrayfx`
+```json
+[
+ {
+  "cle": "reshade_shaders",
+  "nom": "Effets standards de ReShade",
+  "role": "Les effets de base dont les presets ReShade ont besoin.",
+  "portee": "jeu",
+  "version": "",
+  "revision": "0726711922a9",
+  "fichier": {
+   "nom_d_origine": "slim.zip",
+   "taille_octets": 56723,
+   "sha256": "0726711922a9a22267721618b47e18229929a74aa1039762ed5fd43e43193939"
+  },
+  "source": {
+   "sorte": "officiel",
+   "url_affichee": "https://github.com/crosire/reshade-shaders/tree/slim"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 133300,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "reshade-shaders-slim/Shaders/",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/"
+     },
+     {
+      "depuis": "reshade-shaders-slim/Textures/",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Textures/"
+     }
+    ],
+    "ignorer": [
+     "reshade-shaders-slim/README.md",
+     "reshade-shaders-slim/REFERENCE.md"
+    ]
+   }
+  ],
+  "requiert": [],
+  "commandes": []
+ },
+ {
+  "cle": "reshade_fx_sweetfx",
+  "nom": "SweetFX by CeeJay.dk",
+  "role": "The original SweetFX shader collection (LumaSharpen, SMAA, ...)",
+  "portee": "jeu",
+  "version": "",
+  "revision": "001fc959d7ce",
+  "fichier": {
+   "nom_d_origine": "master.zip",
+   "taille_octets": 121252,
+   "sha256": "001fc959d7ce13adf5ce981aaad81b40dbf4616f531d41013053d16c8c88d74c"
+  },
+  "source": {
+   "sorte": "officiel",
+   "url_affichee": "https://github.com/CeeJayDK/SweetFX"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 313245,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/ASCII.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/ASCII.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Border.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Border.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Cartoon.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Cartoon.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/CAS.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/CAS.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/ChromaticAberration.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/ChromaticAberration.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/ColorMatrix.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/ColorMatrix.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Compare.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Compare.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/CRT.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/CRT.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Curves.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Curves.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/DPX.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/DPX.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/FakeHDR.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/FakeHDR.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/FilmGrain.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/FilmGrain.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/FXAA.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/FXAA.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/FXAA.fxh",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/FXAA.fxh"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Layer.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Layer.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Levels.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Levels.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/LiftGammaGain.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/LiftGammaGain.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/LumaSharpen.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/LumaSharpen.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Monochrome.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Monochrome.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Nostalgia.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Nostalgia.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Sepia.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Sepia.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/SMAA.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/SMAA.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/SMAA.fxh",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/SMAA.fxh"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Splitscreen.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Splitscreen.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Technicolor.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Technicolor.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Technicolor2.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Technicolor2.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Tonemap.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Tonemap.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Vibrance.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Vibrance.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Vignette.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Vignette.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Textures/",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Textures/"
+     }
+    ],
+    "ignorer": [
+     "SweetFX-master/LICENSE",
+     "SweetFX-master/README.md",
+     "SweetFX-master/Shaders/SweetFX/Template.fx"
+    ]
+   }
+  ],
+  "requiert": [
+   "reshade_shaders"
+  ],
+  "commandes": []
+ },
+ {
+  "cle": "reshade_fx_astrayfx",
+  "nom": "AstrayFX by BlueSkyDefender",
+  "role": "Effects that strayed away from the Depth3D repository",
+  "portee": "jeu",
+  "version": "",
+  "revision": "80fee8698073",
+  "fichier": {
+   "nom_d_origine": "master.zip",
+   "taille_octets": 353771,
+   "sha256": "80fee86980737115bed7616e20448e0c4d6332c603bdf9e6f487677ba59de61a"
+  },
+  "source": {
+   "sorte": "officiel",
+   "url_affichee": "https://github.com/BlueSkyDefender/AstrayFX"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 312830,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "AstrayFX-master/Shaders/BloomingHDR.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/BloomingHDR.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Clarity.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Clarity.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Depth_Cues.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Depth_Cues.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/DLAA_Plus.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/DLAA_Plus.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Flair.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Flair.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/GloomAO.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/GloomAO.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/NFAA.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/NFAA.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/RadiantGI.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/RadiantGI.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Smart_Sharp.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Smart_Sharp.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Temporal_AA.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Temporal_AA.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Trails.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Trails.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Textures/",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Textures/AstrayFX/"
+     }
+    ],
+    "ignorer": [
+     "AstrayFX-master/.github/",
+     "AstrayFX-master/Shaders/OneShot/",
+     "AstrayFX-master/README.md",
+     "AstrayFX-master/_config.yml"
+    ]
+   }
+  ],
+  "requiert": [
+   "reshade_shaders"
+  ],
+  "commandes": []
+ }
+]
+```
+
+### « Sharp and Colorful » (skyrimspecialedition 102004 / 447467) : PRÊT, sweetfx et astrayfx choisis par Firehouse
+Les trois `installer_prerequis` sont les prérequis déclarés par l'auteur sur Nexus.
+```json
+{
+ "ok": true,
+ "jeu": "skyrimspecialedition",
+ "mod_id": 102004,
+ "file_id": 447467,
+ "etat": "pret",
+ "etat_savoir": "verifie",
+ "revision_savoir": "2026-12-04.5",
+ "revision_plan": "de455d2d",
+ "archive_sha256": "b9173f93c53facc454bf6aefff347fecb316c3b8594cdf43e53fe258a4b8bf79",
+ "taille_decompressee": 1356,
+ "actions": [
+  {
+   "action": "installer_prerequis",
+   "cle": "nexus:42731",
+   "mod_id": 42731,
+   "file_id": null
+  },
+  {
+   "action": "installer_prerequis",
+   "cle": "nexus:86492",
+   "mod_id": 86492,
+   "file_id": null
+  },
+  {
+   "action": "installer_prerequis",
+   "cle": "nexus:43158",
+   "mod_id": 43158,
+   "file_id": null
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade"
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade_shaders"
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade_fx_sweetfx"
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade_fx_astrayfx"
+  },
+  {
+   "action": "poser_mod",
+   "regles": [
+    {
+     "depuis": "Sharp and Colorful ReShade for Azurite Weathers II.ini",
+     "vers_racine": "jeu",
+     "vers": "Sharp and Colorful ReShade for Azurite Weathers II.ini"
+    }
+   ],
+   "ignorer": []
+  },
+  {
+   "action": "ini_cle",
+   "racine": "jeu",
+   "chemin": "ReShade.ini",
+   "section": "GENERAL",
+   "cle": "PresetPath",
+   "separateur": "=",
+   "encodage": "utf-8-bom",
+   "si_absent": "creer",
+   "valeur": ".\\Sharp and Colorful ReShade for Azurite Weathers II.ini"
+  }
+ ],
+ "fomod": null,
+ "fichiers": 1,
+ "fichiers_couverts": 1,
+ "preset_reshade": {
+  "presets": [
+   "Sharp and Colorful ReShade for Azurite Weathers II.ini"
+  ]
+ },
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "dll_deposee",
+   "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "anti_triche",
+   "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+  }
+ ],
+ "a_la_main": []
+}
+```
+
+### « Ubermut » (36860 / 143850) : PRÊT, preset d'ANCIEN FORMAT résolu par ses propres effets
+Les copies de l'archive qui doublonnent les effets standards sont dans `ignorer` : la copie de l'outil fait foi.
+```json
+{
+ "ok": true,
+ "jeu": "skyrimspecialedition",
+ "mod_id": 36860,
+ "file_id": 143850,
+ "etat": "pret",
+ "etat_savoir": "verifie",
+ "revision_savoir": "2026-12-04.5",
+ "revision_plan": "0dc3a26f",
+ "archive_sha256": "31ac9bc7ae9294fb36fde1792293f5e34533105b761d6af4a8bafde37740abb5",
+ "taille_decompressee": 9652652,
+ "actions": [
+  {
+   "action": "installer_outil",
+   "cle": "reshade"
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade_shaders"
+  },
+  {
+   "action": "poser_mod",
+   "regles": [
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/3DFX.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/3DFX.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/AdaptiveFog.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/AdaptiveFog.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/AdaptiveSharpen.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/AdaptiveSharpen.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/AmbientLight.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/AmbientLight.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/ASCII.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/ASCII.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/AspectRatio.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/AspectRatio.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Bloom.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Bloom.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Border.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Border.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Cartoon.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Cartoon.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Chromakey.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Chromakey.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/ChromaticAberration.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/ChromaticAberration.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/CinematicDOF.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/CinematicDOF.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Clarity.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Clarity.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Clarity2.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Clarity2.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/ColorMatrix.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/ColorMatrix.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Colourfulness.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Colourfulness.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/CRT.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/CRT.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Curves.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Curves.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Denoise.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Denoise.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Depth3D.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Depth3D.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/DepthHaze.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/DepthHaze.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/DOF.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/DOF.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/DPX.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/DPX.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/EGAFilter.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/EGAFilter.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Emphasize.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Emphasize.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/EyeAdaption.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/EyeAdaption.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FakeHDR.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FakeHDR.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FakeMotionBlur.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FakeMotionBlur.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FilmGrain.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FilmGrain.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FilmGrain2.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FilmGrain2.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FilmicAnamorphSharpen.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FilmicAnamorphSharpen.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FilmicPass.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FilmicPass.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FineSharp.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FineSharp.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FXAA.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FXAA.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/FXAA.fxh",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/FXAA.fxh"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/GaussianBlur.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/GaussianBlur.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Glitch.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Glitch.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Grim.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Grim.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/HighPassSharpen.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/HighPassSharpen.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/HQ4X.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/HQ4X.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/HSLShift.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/HSLShift.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Layer.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Layer.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Levels.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Levels.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/LevelsPlus.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/LevelsPlus.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/LiftGammaGain.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/LiftGammaGain.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/LightDoF.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/LightDoF.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Lightroom.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Lightroom.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/LumaSharpen.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/LumaSharpen.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/MagicBloom.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/MagicBloom.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Monochrome.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Monochrome.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/MultiLUT.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/MultiLUT.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/MXAO.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/MXAO.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/NightVision.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/NightVision.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Nostalgia.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Nostalgia.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/PerfectPerspective.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/PerfectPerspective.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/PPFX_Bloom.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/PPFX_Bloom.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/PPFX_Godrays.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/PPFX_Godrays.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/PPFX_SSDO.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/PPFX_SSDO.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Prism.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Prism.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/qUINT_bloom.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/qUINT_bloom.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/qUINT_common.fxh",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/qUINT_common.fxh"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/ReflectiveBumpMapping.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/ReflectiveBumpMapping.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Sepia.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Sepia.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/SMAA.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/SMAA.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/SMAA.fxh",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/SMAA.fxh"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Splitscreen.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Splitscreen.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/StageDepth.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/StageDepth.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/SurfaceBlur.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/SurfaceBlur.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/SurfaceSharpen.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/SurfaceSharpen.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Technicolor.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Technicolor.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Technicolor2.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Technicolor2.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/TiltShift.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/TiltShift.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Tonemap.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Tonemap.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/TriDither.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/TriDither.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/UIDetect.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/UIDetect.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/UIDetect.fxh",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/UIDetect.fxh"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Vibrance.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Vibrance.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Shaders/Vignette.fx",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Shaders/Vignette.fx"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/AreaTex.dds",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/AreaTex.dds"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/bayer16x16.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/bayer16x16.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/Dirt.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/Dirt.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/DirtA.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/DirtA.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/DirtOVB.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/DirtOVB.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/DirtOVR.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/DirtOVR.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/Layer.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/Layer.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/LensDB.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/LensDB.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/LensDB2.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/LensDB2.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/LensDOV.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/LensDOV.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/LensDUV.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/LensDUV.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/LensSprite.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/LensSprite.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/MagicBloom_Dirt.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/MagicBloom_Dirt.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/MultiLut_atlas1.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/MultiLut_atlas1.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/SearchTex.dds",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/SearchTex.dds"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/ssdonoise.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/ssdonoise.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/Stage.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/Stage.png"
+    },
+    {
+     "depuis": "Ubermut/reshade-shaders/Textures/UIMask.png",
+     "vers_racine": "jeu",
+     "vers": "reshade-shaders/Textures/UIMask.png"
+    },
+    {
+     "depuis": "Ubermut/Ubermut.ini",
+     "vers_racine": "jeu",
+     "vers": "Ubermut.ini"
+    }
+   ],
+   "ignorer": [
+    "Ubermut/reshade-shaders/Shaders/Daltonize.fx",
+    "Ubermut/reshade-shaders/Shaders/Deband.fx",
+    "Ubermut/reshade-shaders/Shaders/DisplayDepth.fx",
+    "Ubermut/reshade-shaders/Shaders/DrawText.fxh",
+    "Ubermut/reshade-shaders/Shaders/LUT.fx",
+    "Ubermut/reshade-shaders/Shaders/Macros.fxh",
+    "Ubermut/reshade-shaders/Shaders/ReShade.fxh",
+    "Ubermut/reshade-shaders/Shaders/ReShadeUI.fxh",
+    "Ubermut/reshade-shaders/Shaders/UIMask.fx",
+    "Ubermut/reshade-shaders/Textures/FontAtlas.png",
+    "Ubermut/reshade-shaders/Textures/lut.png"
+   ]
+  },
+  {
+   "action": "ini_cle",
+   "racine": "jeu",
+   "chemin": "ReShade.ini",
+   "section": "GENERAL",
+   "cle": "PresetPath",
+   "separateur": "=",
+   "encodage": "utf-8-bom",
+   "si_absent": "creer",
+   "valeur": ".\\Ubermut.ini"
+  }
+ ],
+ "fomod": null,
+ "fichiers": 108,
+ "fichiers_couverts": 108,
+ "preset_reshade": {
+  "presets": [
+   "Ubermut.ini"
+  ]
+ },
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "dll_deposee",
+   "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "anti_triche",
+   "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+  }
+ ],
+ "a_la_main": []
+}
+```

@@ -358,3 +358,60 @@ codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exem
   de fichier Windows ; plus tard `trainer_<id>`). Paquets résolus par Firehouse sans question, annoncés dans l'accord
   unique ; reshade_shaders = dépendance des paquets (retrait refusé tant qu'un paquet l'exige) ; `requiert: [cle]`
   demandé si un paquet dépend d'un autre ; ancien format seulement si runtime.cpp le lit.
+
+## § H du contrat de Firehouse (lu par /docs le 04/12, tel quel)
+
+### H. Lot 3b (04/12/2026, 4.48.0) : les PAQUETS D'EFFETS de ReShade (forme acceptée par Frogtend)
+
+**Le registre ne liste plus que les outils GARDÉS et vérifiés.** Tout champ servi est donc rempli : `fichier`,
+`revision`, `place_disque_octets` et `duree_estimee_min` ne sont jamais null. `version` est une chaîne, `""` si inconnue
+(4.47.1). Un plan qui exige un outil absent du registre est refusé par Firehouse (« pas encore disponible »).
+
+**Nouveau champ `requiert: [cle]`** pour chaque outil : les outils dont il a besoin. Frogtend refuse le retrait d'un
+outil requis par un outil encore posé. Un paquet requiert `reshade_shaders`, qui fournit ReShade.fxh et ReShadeUI.fxh.
+Aucun paquet n'en requiert un autre aujourd'hui.
+
+**Nouvelles clés `reshade_fx_<paquet>`** (motif `^reshade_fx_[a-z0-9]+$`, jamais « : », que Windows interdit dans un
+nom de dossier). Il y a 45 paquets, ceux de la liste OFFICIELLE de l'installateur (EffectPackages.ini, entrées 01 à 45 ;
+l'entrée 00 est `reshade_shaders`).
+- Les 15 premiers ont un nom court : sweetfx, legacy, otisfx, depth3d, fxshaders, daodan, brussell, fubax, quint, dh,
+  warpfx, pd80, corgifx, insane, cobrafx.
+- Les autres portent le nom de leur dépôt, ou de son auteur quand ce nom est générique. Exemples : astrayfx,
+  gshadeshaders, immerse.
+- Forme : portee `jeu`, source officielle (dépôt GitHub), installation = un `poser_mod`, `commandes: []`,
+  `dll_proxy: []`, `avertissements: []`.
+
+**Installation, comme l'installateur** (setup/MainWindow.xaml.cs l. 1549-1600 et 1641-1650) :
+- Le premier dossier « Shaders » de l'archive est posé dans son InstallPath. À défaut, c'est le dossier le moins
+  profond qui contient des .fx.
+- Le premier dossier « Textures » est posé dans son TextureInstallPath. À défaut, c'est le dossier le moins profond qui
+  contient des images.
+- Exemples : SweetFX → `reshade-shaders/Shaders/SweetFX/…` ; qUINT → `reshade-shaders/Shaders/qUINT/` ; PD80 →
+  `Shaders/PD80/` et `Textures/PD80/`.
+- Sont dans `ignorer` : un .fx de DenyEffectFiles, tout ce qui est hors de ces deux dossiers, et tout fichier dont la
+  destination est déjà posée par `reshade_shaders` (ReShade.fxh…). Ce fichier n'appartient jamais au paquet.
+- Deux dossiers possibles à égalité : le paquet n'est pas servi.
+- Aucune `ini_cle` : `EffectSearchPaths=.\reshade-shaders\Shaders\**` est récursif.
+
+**Dans le plan d'un preset**, Firehouse résout seul, sans rien demander à la personne. Chaque paquet est annoncé dans
+l'accord unique, avec sa taille et sa place.
+1. Les effets de l'archive, puis les effets standards.
+2. Pour un effet manquant : le PREMIER paquet gardé qui le porte, dans l'ordre de la liste.
+3. Un effet que seul un paquet non gardé déclare : refus « pas encore disponible (paquet …) ».
+4. Un effet que personne ne porte : refus avec `effets_absents` (inchangé).
+5. Ordre des actions : `installer_outil reshade`, `installer_outil reshade_shaders`, `installer_outil
+   reshade_fx_<p>…` (ordre de la liste), `poser_mod`, `ini_cle PresetPath`.
+6. Une copie dans l'archive d'un fichier qu'un outil pose (même destination, ou effet du même nom qu'un paquet
+   choisi) est mise dans `ignorer` : la copie de l'outil fait foi.
+7. Deux paquets choisis qui poseraient le même fichier, ou deux effets du même nom : refus.
+
+**Preset d'ANCIEN FORMAT** (`Techniques=Curves,Tint`, sans `@fichier.fx`). ReShade 6 le lit encore, c'est vérifié dans
+runtime.cpp :
+- l. 1170-1172 et 1626-1627 : sans « @ », TOUS les effets sont chargés ;
+- l. 1312-1316 : une technique est activée par son NOM seul, donc toutes les techniques de ce nom.
+
+Firehouse lit donc les déclarations `technique <Nom>` des .fx : ceux de l'archive, des effets standards, puis des
+paquets gardés, dans l'ordre de la liste. Le preset est posé tel quel. Il est refusé si une technique n'est déclarée
+nulle part, ou si elle est déclarée par plusieurs effets posés (ReShade les allumerait toutes).
+
+`VERSION_CALCUL` passe à 6.
