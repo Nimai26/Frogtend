@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import Dialogues from './Dialogues.svelte';
-import { attendreTouche, attente, choisir, cocher, confirmer, deciderConflit, demander, demanderSiCestToi, GRACE_ATTENTE_MS, informer, MESSAGE_ARRET_ATTENTE, pile, rejoindre, toast } from './fenetres.svelte';
+import { attendreTouche, attente, choisir, choisirFomod, cocher, confirmer, deciderConflit, demander, demanderSiCestToi, GRACE_ATTENTE_MS, informer, MESSAGE_ARRET_ATTENTE, pile, rejoindre, toast } from './fenetres.svelte';
+
+Element.prototype.scrollIntoView ??= () => {};
 
 afterEach(() => {
   cleanup();
@@ -567,6 +569,111 @@ describe('SV7 : un choix « prudent » focalisé d’office, sans « Annuler » 
     await tick();
     expect(screen.queryByRole('button', { name: 'Annuler' })).not.toBeNull();
     await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await r).toBeNull();
+  });
+});
+
+describe('M2c : les choix d’un installateur de mod (fenêtre maison « fomod »)', () => {
+  const etape = (titre: string, selection: string, ids: string[], conseilles: string[] = []) => ({
+    titre,
+    selection,
+    choix: ids.map((id) => ({ id, libelle: `Option ${id}`, description: `Ce que fait ${id}`, conseille: conseilles.includes(id), choisi: null })),
+  });
+
+  it('un groupe par étape, radio ou cases avec aria-checked (aucun input natif), description visible, ⭐ conseillé', async () => {
+    render(Dialogues);
+    const r = choisirFomod('Comment installer ?', { etapes: [etape('Version', 'une', ['a', 'b'], ['b']), etape('Extras', 'plusieurs', ['c'])], rappel: async () => ({ sorte: 'fini' }) });
+    await tick();
+    expect(document.querySelector('.boite input')).toBeNull();
+    const radios = screen.getAllByRole('radio');
+    expect(radios.map((x) => x.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    expect(screen.getByRole('radiogroup', { name: 'Version' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: /Option c/ }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText('Ce que fait a')).toBeTruthy();
+    expect(screen.getByText(/⭐ conseillé/)).toBeTruthy();
+    // Le focus d'office : la première option de la première étape.
+    expect(document.activeElement?.getAttribute('data-choix-fomod')).toBe('a');
+    await fireEvent.click(screen.getByRole('checkbox', { name: /Option c/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continuer ▸' }));
+    expect(await r).toEqual(['b', 'c']);
+  });
+
+  it('« une » sans choix : « Continuer » refuse en le disant (rien n’est envoyé) ; « Aucune » d’une étape « au plus une »', async () => {
+    render(Dialogues);
+    const rappel = vi.fn(async (_c: string[]) => ({ sorte: 'fini' as const }));
+    const r = choisirFomod('Choix', { etapes: [etape('Taille', 'une', ['a', 'b']), etape('Patch', 'au_plus_une', ['p', 'q'], ['p'])], rappel });
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: 'Continuer ▸' }));
+    expect(rappel).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('choisis une option');
+    await fireEvent.click(screen.getByRole('radio', { name: /Option a/ }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await fireEvent.click(screen.getByRole('radio', { name: /Aucune/ }));
+    expect(screen.getByRole('radio', { name: /Option p/ }).getAttribute('aria-checked')).toBe('false');
+    await fireEvent.click(screen.getByRole('button', { name: 'Continuer ▸' }));
+    expect(rappel).toHaveBeenCalledWith(['a']);
+    expect(await r).toEqual(['a']);
+  });
+
+  it('rien de coché du tout : dit, jamais refusé ; « au moins une » vide : refusé', async () => {
+    render(Dialogues);
+    const r = choisirFomod('Choix', { etapes: [etape('Extras', 'plusieurs', ['c'])], rappel: async () => ({ sorte: 'fini' }) });
+    await tick();
+    expect(screen.getByText('Tu n’as rien coché : rien ne sera installé.')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Continuer ▸' }));
+    expect(await r).toEqual([]);
+    const r2 = choisirFomod('Choix', { etapes: [etape('Au moins', 'au_moins_une', ['x'])], rappel: async () => ({ sorte: 'fini' }) });
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: 'Continuer ▸' }));
+    expect(screen.getByRole('alert').textContent).toContain('au moins une');
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await r2).toBeNull();
+  });
+
+  it('le rappel ajoute les étapes nouvelles DESSOUS (focus sur leur premier choix) ; aria-disabled pendant ; un refus reste dans la fenêtre', async () => {
+    render(Dialogues);
+    let fin: (v: { sorte: 'etapes'; etapes: ReturnType<typeof etape>[] }) => void = () => {};
+    const rappel = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((ok) => (fin = ok)))
+      .mockResolvedValueOnce({ sorte: 'refus', detail: 'Ces choix ne vont pas ensemble : une seule option.' })
+      .mockResolvedValueOnce({ sorte: 'fini' });
+    const r = choisirFomod('Choix', { etapes: [etape('Base', 'une', ['a'], ['a'])], rappel });
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: 'Continuer ▸' }));
+    await tick();
+    const continuer = screen.getByRole('button', { name: 'Continuer ▸' });
+    expect(continuer.getAttribute('aria-disabled')).toBe('true');
+    expect(continuer.hasAttribute('disabled')).toBe(false);
+    // Pendant le rappel, un appui ne change rien.
+    await fireEvent.click(screen.getByRole('radio', { name: /Option a/ }));
+    expect(rappel).toHaveBeenCalledTimes(1);
+    fin({ sorte: 'etapes', etapes: [etape('Base', 'une', ['a'], ['a']), etape('Patchs', 'plusieurs', ['p1', 'p2'])] });
+    for (let i = 0; i < 5; i++) await tick();
+    expect(document.querySelectorAll('.boite fieldset').length).toBe(2);
+    expect(document.querySelector('.boite fieldset:last-of-type legend')?.textContent).toBe('Patchs');
+    expect(screen.getByRole('radio', { name: /Option a/ }).getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement?.getAttribute('data-choix-fomod')).toBe('p1');
+    expect(continuer.getAttribute('aria-disabled')).toBeNull();
+    await fireEvent.click(screen.getByRole('checkbox', { name: /Option p2/ }));
+    await fireEvent.click(continuer);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(rappel).toHaveBeenLastCalledWith(['a', 'p2']);
+    expect(screen.getByRole('alert').textContent).toContain('une seule option');
+    await fireEvent.click(continuer);
+    expect(await r).toEqual(['a', 'p2']);
+  });
+
+  it('au canapé : A coche l’option qui a le focus, B (Échap) annule', async () => {
+    const { appliquer } = await import('$lib/taodbox/manette.svelte');
+    render(Dialogues);
+    const r = choisirFomod('Choix', { etapes: [etape('Extras', 'plusieurs', ['a', 'b'])], rappel: async () => ({ sorte: 'fini' }) });
+    await tick();
+    expect(document.activeElement?.getAttribute('data-choix-fomod')).toBe('a');
+    appliquer('valider');
+    await tick();
+    expect(screen.getByRole('checkbox', { name: /Option a/ }).getAttribute('aria-checked')).toBe('true');
+    appliquer('retour');
     expect(await r).toBeNull();
   });
 });

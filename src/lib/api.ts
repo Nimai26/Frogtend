@@ -271,7 +271,129 @@ export interface ModInstalle {
   fichiers: { chemin: string; sorte: string }[];
   /** Un jeu Steam : Steam a mis le jeu à jour depuis la pose (le mod a pu être défait). */
   steam_mis_a_jour?: boolean;
+  /** M2c : un mod de Nexus posé par Frogtend d'après Firehouse (contrat 1.62) — son jeu de Nexus et son numéro. */
+  domaine?: string | null;
+  mod_id?: number | null;
+  file_id?: number | null;
+  /** M2c : ce que retirer un mod peut faire aux parties (noté à la pose : lisible hors ligne). */
+  sauvegardes?: string | null;
 }
+
+/** M2c : le jeu de Nexus Mods d'un jeu du PC (`a_choisir` : la personne choisit parmi `candidats`). */
+export interface JeuNexusPc {
+  etat: 'pret' | 'a_choisir' | 'inconnu';
+  domaine: string | null;
+  nom: string | null;
+  candidats: { domaine: string; nom: string; certitude: string }[];
+}
+
+/** M2c : ce que Firehouse sait des mods d'un jeu (`a_confirmer` : préparé par l'IA, pas encore relu). */
+export interface SavoirModsPc {
+  etat: string;
+  /** Frogtend ne sait pas suivre ce savoir : le motif (aucun mod ne se pose). */
+  refus: string | null;
+  /** La version du programme du jeu ; `null` : pas de liste de tous les mods. */
+  version_exe: string | null;
+  sauvegardes: string | null;
+}
+
+/** M2c : le verdict de compatibilité d'un mod avec la version du jeu (`en_cours` : pas encore calculé, JAMAIS
+ * « compatible »). */
+export interface CompatibiliteModPc {
+  compatible: boolean | null;
+  certitude: string | null;
+  raison: string | null;
+  en_cours?: boolean;
+}
+
+/** M2c : la fiche française d'un mod (forme 1.46). */
+export interface FicheModPc {
+  etat?: string | null;
+  description?: string | null;
+  type?: string | null;
+  interet?: number | null;
+  public?: string | null;
+  prerequis?: { nexus: { mod_id: number; nom: string; essentiel: boolean }[]; dlc: { nom?: string }[]; externes: { nom?: string; url?: string }[] } | null;
+  ce_que_ca_change?: string | null;
+  certitude?: string | null;
+  relecture?: string | null;
+}
+
+/** M2c : un mod d'une liste (recommandés, essentiels, tous). */
+export interface ModPcNexus {
+  mod_id: number;
+  nom: string;
+  auteur?: string | null;
+  version?: string | null;
+  maj_le?: string | null;
+  image?: string | null;
+  image_empreinte?: string | null;
+  endorsements?: number | null;
+  telechargements?: number | null;
+  fiche_fr?: FicheModPc | null;
+  compatibilite?: CompatibiliteModPc | null;
+  liste?: string | null;
+  essentiel?: boolean | null;
+  adulte?: boolean | null;
+}
+
+/** M2c : une page d'une liste de mods. */
+export interface ListeModsPc {
+  total: number;
+  offset: number;
+  count: number;
+  version_jeu_reconnue: string | null;
+  verifications_en_cours: number;
+  mods: ModPcNexus[];
+}
+
+/** M2c : un fichier de mod dit avant l'accord (le nom donné par l'auteur, jamais un nom de fichier technique). */
+export interface FichierModPc {
+  file_id: number;
+  nom: string;
+  version: string | null;
+  taille: number | null;
+}
+
+/** M2c : l'accord chiffré d'un mod, avant tout téléchargement. */
+export interface PreparationModPc {
+  fichier: FichierModPc;
+  prerequis: { mod_id: number; nom: string; essentiel: boolean; deja_pose: boolean; fichier: FichierModPc | null }[];
+  autres_prerequis: string[];
+  a_confirmer: boolean;
+  sauvegardes: string | null;
+  version_exe: string | null;
+}
+
+/** M2c : une étape des choix d'un installateur de mod. */
+export interface EtapeFomodPc {
+  titre_fr: string;
+  selection: string;
+  choix: { id: string; libelle_fr: string; description_fr?: string | null; conseille: boolean; choisi?: boolean | null }[];
+}
+
+/** M2c : un plan prêt (à poser une fois l'archive téléchargée). */
+export interface PlanPretModPc {
+  etat: 'pret';
+  revision_plan: string;
+  taille_decompressee: number | null;
+  prerequis: { mod_id: number; file_id: number | null }[];
+  compatibilite: CompatibiliteModPc | null;
+  signature: string;
+}
+
+/** M2c : le plan d'un fichier de mod, tel que le cœur le rend. */
+export type PlanModPc =
+  | PlanPretModPc
+  | { etat: 'a_choisir'; fomod: { etapes: EtapeFomodPc[]; complet?: boolean | null; traduction?: string | null } }
+  | { etat: 'arret'; message: string }
+  | { etat: 'choix_invalide'; detail: string }
+  | { etat: 'plan_change'; detail: string; nouveau: PlanModPc };
+
+/** M2c : ce que rend une pose (posée, ou le plan a changé depuis l'accord). */
+export type ResultatPoseModPc =
+  | { etat: 'pose'; bilan: { ajoutes: number; remplaces: number; identiques: number } }
+  | { etat: 'plan_change'; plan: PlanModPc };
 
 /** Lot M1 : un mod posé par Vortex — `source` (son dossier dans le dépôt de Vortex) est la clé, jamais montrée. */
 export interface ModVortex {
@@ -1650,7 +1772,8 @@ export const api = {
   modInstaller: (id: number, modNom: string, fichier: string, programme: boolean, suivi: number, risqueAccepte = false) =>
     appeler<{ ajoutes: number; remplaces: number; identiques: number }>('mod_installer', { id, modNom, fichier, programme, suivi, risqueAccepte }),
   /** Retire un mod ; rend les fichiers gardés (modifiés par la personne) et ceux laissés à Steam (sa mise à jour). */
-  modDesinstaller: (id: number, cle: string) => appeler<{ gardes: string[]; laisses_a_la_boutique: string[] }>('mod_desinstaller', { id, cle }),
+  modDesinstaller: (id: number, cle: string) =>
+    appeler<{ gardes: string[]; laisses_a_la_boutique: string[]; lignes_absentes?: string[] }>('mod_desinstaller', { id, cle }),
   /** Lot M1 : les mods posés par Vortex dans un jeu du PC (`null` : pas installé ici). */
   modsVortexEtat: (id: number) => appeler<EtatVortex | null>('mods_vortex_etat', { id }),
   /** Lot M1 : retire les mods de Vortex (rangés dans le jeu, jamais effacés ; parties à l'abri avant). */
@@ -1675,6 +1798,54 @@ export const api = {
   modsAnciensArreter: (id: number) => appeler<boolean>('mods_anciens_arreter', { id }),
   /** M2b : les dossiers d'anciens téléchargements que Frogtend trouve seul (au canapé : choix à la manette). */
   modsAnciensDossiersProposes: () => appeler<string[]>('mods_anciens_dossiers_proposes'),
+  /** M2c : le jeu de Nexus Mods d'un jeu du PC (pour ce profil) ; `domaine` : choisi par la personne. */
+  modsPcJeuNexus: (id: number, domaine: string | null = null, nom: string | null = null, changer = false) =>
+    appeler<JeuNexusPc>('mods_pc_jeu_nexus', { id, domaine, nom, changer }),
+  /** M2c : ce que Firehouse sait des mods de ce jeu, et la version de son programme. */
+  modsPcSavoir: (id: number, domaine: string) => appeler<SavoirModsPc>('mods_pc_savoir', { id, domaine }),
+  /** M2c : une page d'une liste de mods (`recommandes`, `essentiels`, `tous`). */
+  modsPcListe: (id: number, domaine: string, liste: string, offset: number, count: number, q: string | null = null, tri: string | null = null) =>
+    appeler<ListeModsPc>('mods_pc_liste', { id, domaine, liste, offset, count, q, tri }),
+  /** M2c : la fiche française d'un mod (`null` : inconnu). */
+  modsPcFiche: (id: number, domaine: string, modId: number) => appeler<FicheModPc | null>('mods_pc_fiche', { id, domaine, modId }),
+  /** M2c : l'accord chiffré d'un mod (rien n'est téléchargé) ; `fileId` : le fichier imposé par un plan (sinon le
+   * principal le plus récent) ; `profil` : celui de l'accord (un autre profil ouvert entre-temps : refusé). */
+  modsPcPreparer: (id: number, domaine: string, modId: number, fileId: number | null = null, profil: string | null = null) =>
+    appeler<PreparationModPc>('mods_pc_preparer', { id, domaine, modId, fileId, profil }),
+  /** M2c : fait préparer le fichier chez Firehouse (après l'accord ; rien n'est téléchargé sur le PC). */
+  modsPcObtenir: (id: number, domaine: string, modId: number, fileId: number, suivi: number, profil: string | null = null) =>
+    appeler<void>('mods_pc_obtenir', { id, domaine, modId, fileId, suivi, profil }),
+  /** M2c : le plan d'un fichier de mod ; `choix` : TOUS les choix faits (cumulés) ; `revisionPlan` : jamais avec de
+   * nouveaux choix. */
+  modsPcPlan: (
+    id: number,
+    domaine: string,
+    modId: number,
+    fileId: number,
+    choix: string[] | null,
+    idsRecus: string[],
+    revisionPlan: string | null,
+    profil: string | null = null,
+  ) => appeler<PlanModPc>('mods_pc_plan', { id, domaine, modId, fileId, choix, idsRecus, revisionPlan, profil }),
+  /** M2c : pose un fichier de mod (au plan accepté `p.revisionPlan`, avec ces choix). */
+  modsPcPoser: (
+    id: number,
+    domaine: string,
+    p: {
+      modId: number;
+      fileId: number;
+      modNom: string;
+      fichier: string;
+      choix: string[] | null;
+      idsRecus: string[];
+      revisionPlan: string;
+      avertissementAccepte: boolean;
+      risqueAccepte: boolean;
+      /** Le profil de l'accord (un autre profil ouvert entre-temps : refusé). */
+      profil: string | null;
+    },
+    suivi: number,
+  ) => appeler<ResultatPoseModPc>('mods_pc_poser', { id, domaine, ...p, suivi }),
   tricheInstaller: (id: number, cle: string, programme: string, ligne: string) =>
     appeler<string>('triche_installer', { id, cle, programme, ligne }),
   jeuTailleInstallation: (id: number) => appeler<number>('jeu_taille_installation', { id }),
@@ -1864,6 +2035,12 @@ export function adresseJaquette(id: number, largeur?: number): string {
   if (!largeur) return `http://jaquette.localhost/${id}`;
   const l = Math.min(1000, Math.max(100, Math.ceil(largeur / 100) * 100));
   return `http://jaquette.localhost/${id}?largeur=${l}`;
+}
+
+/** M2c : la vignette d'un mod de jeu PC (servie par le cœur pour le profil ouvert, gardée sous son empreinte ; jamais
+ * une adresse de Nexus). `largeur` : 160, 320 ou 640. */
+export function adresseVignetteMod(domaine: string, modId: number, empreinte: string, largeur: 160 | 320 | 640 = 160): string {
+  return `http://vignette.localhost/${encodeURIComponent(domaine)}/${modId}/${encodeURIComponent(empreinte)}?largeur=${largeur}`;
 }
 
 /** UNE image précise de la galerie d'un jeu, en miniature (100 à 1 000 px), sans repli. */

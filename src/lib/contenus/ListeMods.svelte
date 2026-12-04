@@ -26,6 +26,7 @@
     apresNom,
     sousLigne,
     fiche,
+    selecteur,
   }: {
     source: SourceMods<M>;
     titre: string;
@@ -47,9 +48,18 @@
     sousLigne?: Snippet<[M]>;
     /** La fiche du mod : en colonne au bureau (`detail`), dans la ligne dépliée au canapé (`ligne`). */
     fiche: Snippet<[M, 'ligne' | 'detail', CtxLigne<M>]>;
+    /** M2c : ce qui vient juste sous le titre, avant tout le reste (le choix « Mes mods | Tous les mods »). */
+    selecteur?: Snippet;
   } = $props();
 
   const paquet = $derived(canape ? PAQUET_CANAPE : PAQUET_BUREAU);
+  /** M2c : une liste servie page par page par Firehouse (onglets, recherche, tri et pages chez lui). */
+  const srv = $derived(source.serveur ?? null);
+  /** La recherche part chez Firehouse ≈ 400 ms après la dernière frappe. */
+  let minuterieRecherche: ReturnType<typeof setTimeout> | null = null;
+  $effect(() => () => {
+    if (minuterieRecherche) clearTimeout(minuterieRecherche);
+  });
 
   let onglet = $state('tout');
   let filtre = $state<string | null>(null);
@@ -81,19 +91,26 @@
   const index = $derived(source.indexRecherche(mods));
   const nombres = $derived(nombresPar(mods, source.onglets, (m, o) => source.dansOnglet(m, o)));
 
-  const dansLOnglet = $derived(mods.filter((x) => source.dansOnglet(x, onglet)));
+  const dansLOnglet = $derived(srv ? mods : mods.filter((x) => source.dansOnglet(x, onglet)));
   const nombresFiltres = $derived(nombresPar(dansLOnglet, source.filtres, (m, f) => source.repondAuFiltre(m, f)));
   const filtres = $derived(filtre ? dansLOnglet.filter((x) => source.repondAuFiltre(x, filtre!)) : dansLOnglet);
-  const trouves = $derived(!canape && recherche.trim() ? chercherDans(index, recherche) : null);
+  const trouves = $derived(!srv && !canape && recherche.trim() ? chercherDans(index, recherche) : null);
   const repondent = $derived(trouves ? filtres.filter((x) => trouves.has(x.cle)) : filtres);
   const visibles = $derived.by(() => {
     if (!gardes.length) return repondent;
     const ok = new Set(repondent.map((x) => x.cle));
     return figer(mods.filter((x) => ok.has(x.cle) || gardes.includes(x.cle)), ordreFige);
   });
-  const montres = $derived(visibles.slice(0, limite));
+  const montres = $derived(srv ? visibles : visibles.slice(0, limite));
   const partiel = $derived(onglet !== 'tout' || !!filtre || !!trouves);
-  const ongletsMontres = $derived(source.onglets.filter((o) => o.cle === 'tout' || o.cle === onglet || nombres[o.cle] > 0));
+  const ongletsMontres = $derived(srv ? source.onglets : source.onglets.filter((o) => o.cle === 'tout' || o.cle === onglet || nombres[o.cle] > 0));
+  /** Le libellé d'un onglet : avec son nombre (servi : seulement quand Firehouse l'a dit). */
+  function libelleOnglet(cle: string): string {
+    if (!srv) return libelleChoix(source.onglets, cle, nombres[cle]);
+    const n = srv.nombre(cle);
+    const l = source.onglets.find((x) => x.cle === cle)?.libelle ?? cle;
+    return n === null ? l : libelleChoix(source.onglets, cle, n);
+  }
   const filtresMontres = $derived(source.filtres.filter((f) => f.cle === filtre || nombresFiltres[f.cle] > 0));
   // Le mod choisi vient de la liste AFFICHÉE : sa ligne existe toujours (la fiche y renvoie par aria-describedby).
   const detailMod = $derived(canape ? null : (montres.find((x) => x.cle === choisi) ?? montres[0] ?? null));
@@ -107,7 +124,7 @@
   $effect(() => {
     void ouverture;
     untrack(() => {
-      onglet = 'tout';
+      onglet = source.serveur?.onglet ?? 'tout';
       filtre = null;
       recherche = '';
       choisi = null;
@@ -147,7 +164,36 @@
   }
   function changerOnglet(o: string) {
     onglet = o;
+    if (srv) {
+      // Un autre onglet chez Firehouse : la recherche repart de zéro.
+      recherche = '';
+      if (minuterieRecherche) clearTimeout(minuterieRecherche);
+      srv.changerOnglet(o);
+    }
     remettre();
+  }
+
+  /** M2c : la recherche chez Firehouse, ≈ 400 ms après la dernière frappe (la source jette les réponses dépassées). */
+  function surRecherche() {
+    remettre();
+    if (!srv) return;
+    if (minuterieRecherche) clearTimeout(minuterieRecherche);
+    const q = recherche;
+    minuterieRecherche = setTimeout(() => {
+      minuterieRecherche = null;
+      srv?.rechercher(q);
+    }, 400);
+  }
+
+  /** M2c : « Voir N de plus » chez Firehouse : le focus va au premier mod ajouté. */
+  async function voirPlusServeur() {
+    if (!srv || srv.enChargement) return;
+    const premier = visibles.length;
+    const n = await srv.chargerSuite();
+    await tick();
+    const cle = n > 0 ? visibles[premier]?.cle : null;
+    const e = cle ? liste_?.querySelector<HTMLElement>(`li[data-cle="${cle}"] [data-sorte="nom"]`) : null;
+    if (e) selectionner(e);
   }
   function changerFiltre(f: string) {
     filtre = filtre === f ? null : f;
@@ -253,7 +299,7 @@
     e.preventDefault();
     if (!canape && e.target === champ && recherche) {
       recherche = '';
-      remettre();
+      surRecherche();
       return;
     }
     if (canape) {
@@ -303,6 +349,7 @@
     <button class="btn" bind:this={retourBtn} onclick={() => history.back()}>← Retour</button>
     <h1>🧩 Mods{titre ? ` — ${titre}` : ''}</h1>
   </header>
+  {#if selecteur}{@render selecteur()}{/if}
   {#if !source.charge}
     <p class="muted">Chargement…</p>
   {:else if source.messageSansListe !== null}
@@ -310,10 +357,10 @@
   {:else}
     {#if etat}{@render etat()}{/if}
 
-    {#if mods.length}
-      {#if !canape}
+    {#if mods.length || srv}
+      {#if !canape && (!srv || srv.recherchable)}
         <div class="recherche">
-          <input class="filtre" type="search" bind:this={champ} {placeholder} aria-label="Chercher un mod" bind:value={recherche} oninput={remettre} />
+          <input class="filtre" type="search" bind:this={champ} {placeholder} aria-label="Chercher un mod" bind:value={recherche} oninput={surRecherche} />
           <!-- Sans résultat, un seul message : celui de la liste vide (qui dit pourquoi). -->
           <p class="muted" aria-live="polite">{trouves && repondent.length ? compteRecherche(repondent.length, filtres.length) : ''}</p>
         </div>
@@ -329,10 +376,18 @@
             onclick={() => changerOnglet(o.cle)}
             onkeydown={surToucheOnglet}
           >
-            {libelleChoix(source.onglets, o.cle, nombres[o.cle])}
+            {libelleOnglet(o.cle)}
           </button>
         {/each}
       </div>
+      {#if srv && srv.tris.length && !canape}
+        <!-- M2c : le tri chez Firehouse (un seul à la fois). -->
+        <div class="filtres" role="group" aria-label="Trier">
+          {#each srv.tris as t (t.cle)}
+            <button class="btn petit" aria-pressed={srv.tri === t.cle} onclick={() => srv?.trier(t.cle)}>{t.libelle}</button>
+          {/each}
+        </div>
+      {/if}
       {#if filtresMontres.length}
         <div class="filtres" role="group" aria-label="Filtrer par état">
           {#each filtresMontres as f (f.cle)}
@@ -351,7 +406,15 @@
           <ul bind:this={liste_} aria-label="Mods">
             {#each montres as x (x.cle)}{@render ligne(x)}{/each}
           </ul>
-          {#if visibles.length > limite}
+          {#if srv}
+            {#if srv.auPlafond && srv.encore > 0}
+              <p class="muted">{canape ? 'Tu as vu les mods les plus appréciés de ce jeu.' : 'D’autres mods existent : affine la recherche pour les trouver.'}</p>
+            {:else if srv.encore > 0}
+              <button class="btn petit" bind:this={boutonPlus} aria-disabled={srv.enChargement ? 'true' : undefined} onclick={voirPlusServeur}
+                >{srv.enChargement ? 'Chargement…' : libelleVoirPlus(0, srv.encore, srv.paquet)}</button
+              >
+            {/if}
+          {:else if visibles.length > limite}
             <button class="btn petit" bind:this={boutonPlus} onclick={voirPlus}>{libelleVoirPlus(limite, visibles.length, paquet)}</button>
           {/if}
         {/if}

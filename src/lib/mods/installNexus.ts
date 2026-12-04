@@ -1,0 +1,287 @@
+// 🧩 M2c (04/12) : installer un mod de N'IMPORTE QUEL jeu PC servi par Firehouse (contrat 1.62), de l'accord à la
+// pose. Le parcours (le cœur revérifie chaque étape) :
+//  1. le risque d'un jeu de boutique en ligne (anti-triche : refus) ;
+//  2. l'accord chiffré UNIQUE (le mod, ses prérequis ajoutés d'office, le savoir préparé par l'IA, les parties) ;
+//  3. la copie du jeu proposée (hors boutique) ;
+//  4. TOUT est préparé avant de rien poser : pour le mod et chacun de ses prérequis (récursivement), préparation chez
+//     Firehouse → plan (choix de l'installateur dans la fenêtre maison) → compatibilité. Un plan qui ne se pose pas
+//     arrête tout AVANT le moindre téléchargement sur le PC ;
+//  5. puis la pose, prérequis d'abord (abri des parties avant chacune) ;
+//  6. un nouvel accord SEULEMENT si un plan ajoute un prérequis non annoncé (ou un autre fichier que celui annoncé), ou
+//     si le plan a changé chez Firehouse depuis l'accord et que ce qui sera posé est différent.
+// Tout le parcours reste sous le profil de l'accord (un autre profil ouvert entre-temps : le cœur refuse). Jamais une
+// boîte native ; tout se fait aussi à la manette (au canapé).
+import { api, taille, type CompatibiliteModPc, type FichierModPc, type PlanPretModPc } from '$lib/api';
+import { choisirFomod, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
+import { etapesDeFirehouse, type ReponseRappel } from '$lib/dialogues/fomod';
+import { motifDuRefus } from '$lib/dialogues/messages';
+import { etat } from '$lib/etat.svelte';
+import { tele } from '$lib/ludotheque/telechargements.svelte';
+import { avecAbriAvant } from '$lib/parties/abriAvant';
+import { aDesEmplacements } from '$lib/parties/parties';
+import { accordModSteam } from './cheatengine';
+import { proposerCopieAvantMod } from './copieAvantMod';
+import { ligneGardeDeCote } from './modsPc';
+import { bilanPose, texteAccordNexus, texteAvertissementCompat } from './modsNexus';
+import { avecProgres } from './progres.svelte';
+
+/** Ce que le parcours retient d'un mod à l'autre (le mod, puis ses prérequis). */
+interface Parcours {
+  id: number;
+  domaine: string;
+  /** Le profil de l'accord : chaque appel au cœur le redit (un autre profil : refusé). */
+  profil: string | null;
+  /** Le risque d'un jeu en ligne accepté (jeu de boutique). */
+  risque: boolean;
+  /** Les prérequis annoncés dans un accord, avec le fichier annoncé (pas de nouvel accord pour eux). */
+  annonces: Map<number, number | null>;
+  /** Les mods posés par Frogtend dans ce jeu (au départ, et ceux posés pendant ce parcours). */
+  poses: Set<number>;
+  /** Les mods déjà préparés dans ce parcours (posés ensuite, dans l'ordre). */
+  prevus: Set<number>;
+  /** Les mods en cours de préparation (un prérequis qui en demanderait un en cours : refusé, jamais une boucle). */
+  enCours: Set<number>;
+  /** Les noms connus (fiches lues). */
+  noms: Map<number, string>;
+}
+
+/** Un mod à parcourir : son numéro, son nom, son fichier (le principal le plus récent, ou celui du plan). */
+interface ModAParcourir {
+  mod_id: number;
+  nom: string;
+  fichier: FichierModPc;
+}
+
+/** Le plan prêt et les choix qui y mènent (TOUS, cumulés ; `null` : pas d'installateur à choix). */
+interface PlanChoisi {
+  plan: PlanPretModPc;
+  choix: string[] | null;
+  ids: string[];
+}
+
+/** Un mod préparé, prêt à poser (dans l'ordre : prérequis d'abord). */
+interface APoser {
+  m: ModAParcourir;
+  r: PlanChoisi;
+  avertissement: boolean;
+}
+
+const ids = (etapes: { choix: { id: string }[] }[]) => etapes.flatMap((e) => e.choix.map((c) => c.id));
+
+/** Le plan d'un fichier, avec les choix de l'installateur faits dans la fenêtre maison (rappel à Firehouse avec TOUS les
+ * choix, jamais avec une révision). `null` : arrêté (dit à la personne) ou annulé. Rien coché du tout : rien n'est
+ * installé (dit). */
+async function planAvecChoix(p: Parcours, m: ModAParcourir): Promise<PlanChoisi | null> {
+  const premier = await api.modsPcPlan(p.id, p.domaine, m.mod_id, m.fichier.file_id, null, [], null, p.profil);
+  if (premier.etat === 'pret') return { plan: premier, choix: null, ids: [] };
+  if (premier.etat !== 'a_choisir') {
+    await informer(`🧩 ${m.nom}`, premier.etat === 'arret' ? premier.message : 'Firehouse a répondu d’une façon inattendue : rien n’est installé.');
+    return null;
+  }
+  let recus = ids(premier.fomod.etapes);
+  let pret: PlanPretModPc | null = null;
+  let arret: string | null = null;
+  const rappel = async (choix: string[]): Promise<ReponseRappel> => {
+    // Rien coché : la fenêtre l'a dit (« rien ne sera installé ») ; rien n'est demandé à Firehouse.
+    if (!choix.length) return { sorte: 'fini' };
+    const q = await api.modsPcPlan(p.id, p.domaine, m.mod_id, m.fichier.file_id, choix, recus, null, p.profil);
+    if (q.etat === 'a_choisir') {
+      recus = [...new Set([...recus, ...ids(q.fomod.etapes)])];
+      return { sorte: 'etapes', etapes: etapesDeFirehouse(q.fomod.etapes) };
+    }
+    if (q.etat === 'choix_invalide') return { sorte: 'refus', detail: `Ces choix ne vont pas ensemble : ${q.detail}.` };
+    if (q.etat === 'pret') pret = q;
+    else arret = q.etat === 'arret' ? q.message : 'Firehouse a répondu d’une façon inattendue : rien n’est installé.';
+    return { sorte: 'fini' };
+  };
+  const choix = await choisirFomod(`🧩 Comment installer « ${m.nom} » ?`, {
+    message: 'Ce mod propose des options : choisis celles que tu veux (⭐ conseillé). Rien n’est encore téléchargé sur ton PC.',
+    etapes: etapesDeFirehouse(premier.fomod.etapes),
+    rappel,
+  });
+  if (choix === null) return null;
+  if (!choix.length) {
+    toast(`🧩 Rien n’est coché pour « ${m.nom} » : rien n’est installé.`);
+    return null;
+  }
+  if (arret) {
+    await informer(`🧩 ${m.nom}`, arret);
+    return null;
+  }
+  if (!pret) return null;
+  return { plan: pret, choix, ids: recus };
+}
+
+/** Une compatibilité douteuse (`false`, pas certaine : la certaine est arrêtée par le cœur) : l'avertissement à accepter.
+ * Rend `true` si on continue. */
+async function accepterCompat(nom: string, c: CompatibiliteModPc | null): Promise<boolean> {
+  if (c?.compatible !== false) return true;
+  return confirmer('⚠ Sans doute pas avec ta version', { message: texteAvertissementCompat(nom, c), libelleValider: 'Installer quand même', danger: true });
+}
+
+/** PRÉPARE un mod et (avant lui) ses prérequis, sans rien poser : la liste `aPoser` reçoit chacun dans l'ordre de pose.
+ * `false` : arrêté (dit) ou annulé — rien n'a été téléchargé sur le PC. */
+async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[]): Promise<boolean> {
+  p.enCours.add(m.mod_id);
+  try {
+    // Préparation chez Firehouse (rien sur le PC), avec sa progression.
+    await avecProgres(`Préparation de « ${m.nom} » chez Firehouse`, false, (suivi) => api.modsPcObtenir(p.id, p.domaine, m.mod_id, m.fichier.file_id, suivi, p.profil), {
+      etape: 'obtention',
+      total: m.fichier.taille ?? 0,
+    });
+    const r = await planAvecChoix(p, m);
+    if (!r) return false;
+    const avertissement = r.plan.compatibilite?.compatible === false;
+    if (!(await accepterCompat(m.nom, r.plan.compatibilite))) return false;
+    for (const x of r.plan.prerequis) {
+      if (p.poses.has(x.mod_id) || p.prevus.has(x.mod_id)) continue;
+      if (p.enCours.has(x.mod_id)) {
+        await informer(`🧩 ${m.nom}`, 'Ce mod et un de ses outils se demandent l’un l’autre : Frogtend ne sait pas les poser. Rien n’est installé.');
+        return false;
+      }
+      // Le fichier imposé par le plan, sinon le principal le plus récent.
+      const prep = await api.modsPcPreparer(p.id, p.domaine, x.mod_id, x.file_id, p.profil);
+      for (const y of prep.prerequis) if (y.nom && !p.noms.has(y.mod_id)) p.noms.set(y.mod_id, y.nom);
+      const nom = p.noms.get(x.mod_id) ?? `Mod ${x.mod_id}`;
+      const annonce = p.annonces.get(x.mod_id);
+      // Jamais annoncé, ou annoncé avec un autre fichier : un nouvel accord, chiffré.
+      if (annonce === undefined || (annonce !== null && annonce !== prep.fichier.file_id)) {
+        const t = typeof prep.fichier.taille === 'number' && prep.fichier.taille > 0 ? taille(prep.fichier.taille) : 'taille inconnue';
+        const oui = await confirmer(`🧩 « ${m.nom} » a besoin de « ${nom} »`, {
+          message: `Firehouse dit qu’il faut aussi « ${nom} » (${t}), posé avant lui. L’ajouter ? Rien n’est encore téléchargé sur ton PC.`,
+          libelleValider: '⬇ Ajouter et continuer',
+        });
+        if (!oui) return false;
+        p.annonces.set(x.mod_id, prep.fichier.file_id);
+      }
+      if (!(await preparer(p, { mod_id: x.mod_id, nom, fichier: prep.fichier }, aPoser))) return false;
+    }
+    aPoser.push({ m, r, avertissement });
+    p.prevus.add(m.mod_id);
+    return true;
+  } finally {
+    p.enCours.delete(m.mod_id);
+  }
+}
+
+/** POSE un mod préparé (abri des parties d'abord). Un plan changé depuis l'accord : relu ; nouvel accord seulement si ce
+ * qui sera posé diffère ; une compatibilité devenue douteuse : redemandée. `true` : posé. */
+async function poser(p: Parcours, x: APoser): Promise<boolean> {
+  const { m, r } = x;
+  let plan = r.plan;
+  let avertissement = x.avertissement;
+  for (let essai = 0; essai < 3; essai++) {
+    const res = await avecAbriAvant(
+      p.id,
+      'avant_mod',
+      () =>
+        avecProgres(
+          `Installation de « ${m.nom} » (ne ferme pas Frogtend)`,
+          false,
+          (suivi) =>
+            api.modsPcPoser(
+              p.id,
+              p.domaine,
+              {
+                modId: m.mod_id,
+                fileId: m.fichier.file_id,
+                modNom: m.nom,
+                fichier: m.fichier.nom,
+                choix: r.choix,
+                idsRecus: r.ids,
+                revisionPlan: plan.revision_plan,
+                avertissementAccepte: avertissement,
+                risqueAccepte: p.risque,
+                profil: p.profil,
+              },
+              suivi,
+            ),
+          { etape: 'telechargement', total: m.fichier.taille ?? 0 },
+        ),
+      { jeuPc: aDesEmplacements(tele.jeux[p.id]?.plateforme) },
+    );
+    if (res === undefined) return false;
+    if (res.etat === 'pose') {
+      p.poses.add(m.mod_id);
+      toast(bilanPose(m.nom, res.bilan, plan.compatibilite));
+      return true;
+    }
+    const n = res.plan;
+    if (n.etat !== 'pret') {
+      await informer(`🧩 ${m.nom}`, n.etat === 'arret' ? n.message : 'Le mod a changé chez Firehouse : relance son installation pour revoir tes choix.');
+      return false;
+    }
+    if (n.prerequis.some((y) => !p.poses.has(y.mod_id))) {
+      await informer(`🧩 ${m.nom}`, 'Le mod a changé chez Firehouse et demande maintenant un autre outil : relance son installation.');
+      return false;
+    }
+    if (n.signature !== plan.signature) {
+      const oui = await confirmer('🔁 Le mod a changé chez Firehouse', {
+        message: `Ce qui sera posé pour « ${m.nom} » a changé depuis ton accord. Continuer avec la nouvelle version de Firehouse ?`,
+        libelleValider: '⬇ Continuer',
+      });
+      if (!oui) return false;
+    }
+    if (n.compatibilite?.compatible === false && !avertissement) {
+      if (!(await accepterCompat(m.nom, n.compatibilite))) return false;
+      avertissement = true;
+    }
+    plan = n;
+  }
+  await informer(`🧩 ${m.nom}`, 'Le mod change sans cesse chez Firehouse : réessaie plus tard.');
+  return false;
+}
+
+/** ⬇ Installe un mod de la liste « Tous les mods » (accord chiffré d'abord). `compatibilite` : le verdict de la liste,
+ * dit dans l'accord s'il est douteux. `true` : posé. */
+export async function installerModNexus(id: number, domaine: string, mod: { mod_id: number; nom: string; compatibilite?: CompatibiliteModPc | null }): Promise<boolean> {
+  const j = tele.jeux[id];
+  if (!j) return false;
+  const boutique = j.installation?.boutique?.source ?? null;
+  const profil = etat.profilOuvert?.id ?? null;
+  const posesIci: string[] = [];
+  try {
+    // Un jeu de boutique : le risque d'un jeu en ligne D'ABORD (un anti-triche connu : refus, sans rien préparer).
+    let risque = false;
+    if (boutique) {
+      const a = await accordModSteam(id);
+      if (a === null) return false;
+      risque = a;
+    }
+    const prep = await api.modsPcPreparer(id, domaine, mod.mod_id, null, profil);
+    const douteux = mod.compatibilite && !mod.compatibilite.en_cours && mod.compatibilite.compatible === false ? `⚠ ${texteAvertissementCompat(mod.nom, mod.compatibilite)}` : '';
+    const message = [texteAccordNexus(mod.nom, prep, ligneGardeDeCote(boutique)), douteux].filter(Boolean).join('\n\n');
+    if (!(await confirmer(`🧩 Installer « ${mod.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) return false;
+    if (!(await proposerCopieAvantMod(id))) return false;
+    const installes = await api.modsInstalles(id).catch(() => []);
+    const p: Parcours = {
+      id,
+      domaine,
+      profil,
+      risque,
+      annonces: new Map(prep.prerequis.filter((x) => !x.deja_pose).map((x) => [x.mod_id, x.fichier?.file_id ?? null])),
+      poses: new Set([
+        ...prep.prerequis.filter((x) => x.deja_pose).map((x) => x.mod_id),
+        ...installes.filter((x) => x.etat === 'installe' && x.domaine === domaine && typeof x.mod_id === 'number').map((x) => x.mod_id as number),
+      ]),
+      prevus: new Set(),
+      enCours: new Set(),
+      noms: new Map(prep.prerequis.map((x) => [x.mod_id, x.nom])),
+    };
+    // 1. Tout préparer (rien n'est téléchargé sur le PC avant que TOUT soit prêt) ; 2. tout poser, prérequis d'abord.
+    const aPoser: APoser[] = [];
+    if (!(await preparer(p, { mod_id: mod.mod_id, nom: mod.nom, fichier: prep.fichier }, aPoser))) return false;
+    for (const x of aPoser) {
+      if (!(await poser(p, x))) {
+        if (posesIci.length) await informer(`🧩 ${mod.nom}`, `Déjà posé${posesIci.length > 1 ? 's' : ''} pendant cette installation : ${posesIci.map((n) => `« ${n} »`).join(', ')}. Le reste n’est pas installé ; tu peux le retirer depuis « Mes mods ».`);
+        return false;
+      }
+      posesIci.push(x.m.nom);
+    }
+    return true;
+  } catch (e) {
+    toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+    if (posesIci.length) toast(`Déjà posé${posesIci.length > 1 ? 's' : ''} : ${posesIci.map((n) => `« ${n} »`).join(', ')} ; le reste n’est pas installé.`, 'alerte');
+    return false;
+  }
+}

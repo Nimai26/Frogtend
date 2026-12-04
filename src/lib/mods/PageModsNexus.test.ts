@@ -1,0 +1,365 @@
+// 🧩 M2c : « Tous les mods » sur la page des mods d'un jeu PC (servis page par page par Firehouse, contrat 1.62) — le
+// sélecteur « Mes mods | Tous les mods (total) », les onglets du serveur, « Voir N de plus » chez Firehouse (un mod déjà
+// affiché écarté), la recherche ≈ 400 ms après la dernière frappe (réponses dépassées jetées), la relecture des verdicts
+// PAR mod sans bouger l'ordre (arrêtée en quittant la page ou pendant une partie), le jeu de Nexus à choisir, la vignette
+// (taille fixe, alt vide), et le canapé (pas de recherche, LB / RB, paquets de 25).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import lecture1 from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-tous-lecture1.json';
+import recommandes from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-recommandes-4415.json';
+import type { JeuNexusPc, ListeModsPc, ModInstalle, ModPcNexus, SavoirModsPc } from '$lib/api';
+
+const simu = vi.hoisted(() => ({
+  enPartie: false,
+  tele: { charge: true },
+  pc: { dossierAnciensMods: '' },
+  jeu: null as unknown,
+  savoir: null as unknown,
+  poses: [] as unknown[],
+}));
+const f = vi.hoisted(() => ({
+  liste: vi.fn(),
+  jeuNexus: vi.fn(),
+  savoir: vi.fn(),
+  installer: vi.fn(async (..._a: unknown[]) => true),
+  retirer: vi.fn(async (..._a: unknown[]) => true),
+  choisir: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
+  toast: vi.fn(),
+  ouvrirPage: vi.fn(async (..._a: unknown[]) => {}),
+}));
+
+vi.mock('$lib/api', () => ({
+  taille: (o: number) => `${o} o`,
+  estErreurCoeur: () => false,
+  adresseVignetteMod: (d: string, m: number, e: string, l: number) => `http://vignette.localhost/${d}/${m}/${e}?largeur=${l}`,
+  api: {
+    modsInstalles: async () => structuredClone(simu.poses),
+    jeuTriches: async () => ({ mods: [] }),
+    modsVortexEtat: async () => null,
+    modsAnciensLire: async () => null,
+    modsPcJeuNexus: (...a: unknown[]) => f.jeuNexus(...a),
+    modsPcSavoir: (...a: unknown[]) => f.savoir(...a),
+    modsPcListe: (...a: unknown[]) => f.liste(...a),
+  },
+}));
+vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: async () => null }));
+vi.mock('$lib/dialogues/fenetres.svelte', () => ({
+  confirmer: async () => true,
+  toast: (...a: unknown[]) => f.toast(...a),
+  choisir: (...a: unknown[]) => f.choisir(...a),
+  informer: async () => {},
+}));
+vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {}, pc: simu.pc }, reglerPc: async () => {} }));
+vi.mock('$lib/ludotheque/jeu.svelte', () => ({
+  lancementImpossible: () => simu.enPartie,
+  modsPcPossibles: () => true,
+  retirerModPose: (...a: unknown[]) => f.retirer(...a),
+  installerModPropose: async () => true,
+}));
+vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu.tele }));
+vi.mock('./installNexus', () => ({ installerModNexus: (...a: unknown[]) => f.installer(...a) }));
+vi.mock('$lib/web', () => ({ ouvrirPageWeb: (...a: unknown[]) => f.ouvrirPage(...a) }));
+const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/mods?jeu=12&titre=Cyberpunk&sorte=pc') }));
+vi.mock('$app/state', () => ({
+  get page() {
+    return adresse;
+  },
+}));
+
+import PageModsPc from './PageModsPc.svelte';
+import { appliquer } from '$lib/taodbox/manette.svelte';
+import { ModsNexusJeu } from './modsNexus.svelte';
+
+Element.prototype.scrollIntoView = () => {};
+vi.spyOn(history, 'back').mockImplementation(() => {});
+
+const copie = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+const mod = (id: number, x: Partial<ModPcNexus> = {}): ModPcNexus => ({ mod_id: id, nom: `Mod ${id}`, endorsements: 10, telechargements: 100, fiche_fr: null, ...x });
+const page = (mods: ModPcNexus[], x: Partial<ListeModsPc> = {}): ListeModsPc => ({ total: mods.length, offset: 0, count: mods.length, version_jeu_reconnue: '2.5', verifications_en_cours: 0, mods, ...x });
+
+async function attendre() {
+  for (let i = 0; i < 12; i++) {
+    await tick();
+    await Promise.resolve();
+  }
+}
+async function ouvrir(canape = false) {
+  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/mods?jeu=12&titre=Cyberpunk&sorte=pc`);
+  if (canape) document.documentElement.setAttribute('data-taodbox', '');
+  render(PageModsPc);
+  await attendre();
+  await fireEvent.click(screen.getByRole('button', { name: /Tous les mods/ }));
+  await attendre();
+}
+const lignes = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')];
+const noms = () => lignes().map((l) => l.querySelector('[data-sorte="nom"]')?.textContent?.trim());
+
+beforeEach(() => {
+  simu.enPartie = false;
+  simu.poses = [];
+  simu.jeu = { etat: 'pret', domaine: 'cyberpunk2077', nom: 'Cyberpunk 2077', candidats: [] } satisfies JeuNexusPc;
+  simu.savoir = { etat: 'a_confirmer', refus: null, version_exe: '3.0.76', sauvegardes: 'Prudence.' } satisfies SavoirModsPc;
+  for (const x of Object.values(f)) x.mockClear();
+  f.jeuNexus.mockImplementation(async () => structuredClone(simu.jeu));
+  f.savoir.mockImplementation(async () => structuredClone(simu.savoir));
+  f.liste.mockImplementation(async (_id: number, _d: string, liste: string) =>
+    liste === 'tous' ? copie({ ...lecture1, total: 24713 }) : liste === 'recommandes' ? copie(recommandes) : page([]),
+  );
+  document.documentElement.removeAttribute('data-taodbox');
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  document.documentElement.removeAttribute('data-taodbox');
+});
+
+describe('« Tous les mods » au bureau', () => {
+  it('le sélecteur, les recommandés d’abord, le total de tous dans le sélecteur ; « Mes mods » reste la liste d’avant', async () => {
+    await ouvrir();
+    expect(screen.getByRole('group', { name: 'Quels mods montrer' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `📚 Tous les mods (${(24713).toLocaleString('fr-FR')})` }).getAttribute('aria-pressed')).toBe('true');
+    expect(f.liste.mock.calls.map((c) => [c[2], c[3], c[4]])).toEqual([
+      ['recommandes', 0, 50],
+      ['tous', 0, 50],
+    ]);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['⭐ Recommandés (3)', '🔧 Essentiels', `📚 Tous (${(24713).toLocaleString('fr-FR')})`]);
+    expect(noms()).toEqual(recommandes.mods.map((m) => m.nom));
+    expect(screen.getByText(/préparée par l’IA, pas encore relue par un admin/)).toBeTruthy();
+    // La vignette : taille fixe, décorative, servie par le cœur (jamais l'adresse de Nexus).
+    const img = lignes()[0].querySelector('img')!;
+    expect(img.getAttribute('alt')).toBe('');
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('src')).toBe(`http://vignette.localhost/cyberpunk2077/107/${recommandes.mods[0].image_empreinte}?largeur=160`);
+    // Retour à « Mes mods » : la liste d'avant.
+    await fireEvent.click(screen.getByRole('button', { name: '🧩 Mes mods' }));
+    await attendre();
+    expect(screen.getByRole('button', { name: '🧩 Mes mods' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Où en sont les mods' })).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe('🧩 Mes mods');
+  });
+
+  it('l’onglet « Tous » (déjà lu : pas redemandé) dit les verdicts, jamais vert pendant la vérification', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(f.liste).toHaveBeenCalledTimes(2);
+    expect(noms()).toEqual(lecture1.mods.map((m) => m.nom));
+    expect(within(lignes()[0]).getByText('⏳ Vérification en cours…')).toBeTruthy();
+    expect(screen.queryByText('✅ Marche avec ta version')).toBeNull();
+    expect(screen.getByText('⏳ Vérification de la compatibilité en cours chez Firehouse…')).toBeTruthy();
+    expect(within(lignes()[1]).getByText('Pas encore de fiche en français')).toBeTruthy();
+    // Les tris (au bureau).
+    expect(screen.getByRole('group', { name: 'Trier' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'Les plus téléchargés' }));
+    await attendre();
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'downloads']);
+  });
+
+  it('« Voir 50 de plus » demande la page suivante chez Firehouse et écarte un mod déjà affiché ; le focus va au premier ajouté', async () => {
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string, offset: number) => {
+      if (liste !== 'tous') return page([]);
+      if (offset === 0) return page([mod(1), mod(2)], { total: 5 });
+      return page([mod(2), mod(3), mod(4)], { total: 5, offset });
+    });
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    await fireEvent.click(screen.getByRole('button', { name: 'Voir 3 de plus' }));
+    await attendre();
+    expect(f.liste.mock.calls.at(-1)?.slice(2, 5)).toEqual(['tous', 2, 50]);
+    expect(noms()).toEqual(['Mod 1', 'Mod 2', 'Mod 3', 'Mod 4']);
+    expect(document.activeElement?.textContent?.trim()).toBe('Mod 3');
+    // Firehouse a SERVI 5 mods (un en double) : plus rien à demander, jamais un bouton qui ne ferait rien.
+    expect(screen.queryByRole('button', { name: /de plus/ })).toBeNull();
+  });
+
+  it('la recherche part ≈ 400 ms après la dernière frappe (une seule question)', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    vi.useFakeTimers();
+    const champ = screen.getByRole('searchbox', { name: 'Chercher un mod' });
+    const avant = f.liste.mock.calls.length;
+    await fireEvent.input(champ, { target: { value: 'ar' } });
+    await vi.advanceTimersByTimeAsync(200);
+    await fireEvent.input(champ, { target: { value: 'arc' } });
+    await vi.advanceTimersByTimeAsync(399);
+    expect(f.liste.mock.calls.length).toBe(avant);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(f.liste.mock.calls.length).toBe(avant + 1);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'arc', 'endorsements']);
+  });
+
+  it('installer et retirer : la commande de la ligne ; un mod posé par Frogtend se retire', async () => {
+    simu.poses = [{ cle: 'k', mod_nom: 'CET', fichier: 'x', pose_le: '1', etat: 'installe', fichiers: [], domaine: 'cyberpunk2077', mod_id: 107 } satisfies ModInstalle];
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string) => (liste === 'recommandes' ? page([mod(107, { nom: 'CET' }), mod(4198, { nom: 'ArchiveXL' })]) : page([])));
+    await ouvrir();
+    const [premiere, seconde] = lignes();
+    expect(within(premiere).getByText('✅ Posé par Frogtend')).toBeTruthy();
+    await fireEvent.click(within(seconde).getByRole('button', { name: /^⬇ Installer/ }));
+    await attendre();
+    expect(f.installer).toHaveBeenCalledWith(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL', compatibilite: null });
+    await fireEvent.click(within(premiere).getByRole('button', { name: /^🗑 Retirer/ }));
+    await attendre();
+    expect(f.retirer).toHaveBeenCalledWith(12, expect.objectContaining({ cle: 'k' }));
+  });
+
+  it('« ⛔ Ne marche pas avec ta version » : la ligne éteinte, « Installer » grisé, son motif désigné', async () => {
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string) =>
+      liste === 'recommandes' ? page([mod(5, { nom: 'Vieux', compatibilite: { compatible: false, certitude: 'haute', raison: 'vise la 2.1' } })]) : page([]),
+    );
+    await ouvrir();
+    const b = within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toContain('⛔ Ne marche pas avec ta version');
+    expect(lignes()[0].classList.contains('grise')).toBe(true);
+  });
+
+  it('une recherche oubliée en changeant d’onglet : « Tous » est relu sans elle (jamais ses résultats sous un champ vide)', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    vi.useFakeTimers();
+    await fireEvent.input(screen.getByRole('searchbox', { name: 'Chercher un mod' }), { target: { value: 'arc' } });
+    await vi.advanceTimersByTimeAsync(450);
+    vi.useRealTimers();
+    await attendre();
+    await fireEvent.click(screen.getByRole('tab', { name: /Recommandés/ }));
+    await attendre();
+    const avant = f.liste.mock.calls.length;
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(f.liste.mock.calls.length).toBe(avant + 1);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'endorsements']);
+  });
+
+  it('une page suivante qui échoue est dite', async () => {
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string, offset: number) => {
+      if (liste !== 'tous') return page([]);
+      if (offset === 0) return page([mod(1)], { total: 9 });
+      throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    });
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    await fireEvent.click(screen.getByRole('button', { name: /de plus/ }));
+    await attendre();
+    expect(String(f.toast.mock.calls.at(-1)?.[0])).toContain('Firehouse n’a pas répondu');
+    expect(noms()).toEqual(['Mod 1']);
+  });
+
+  it('un savoir inconnu : on parcourt, on n’installe pas (motif désigné par le bouton grisé)', async () => {
+    simu.savoir = { etat: 'inconnu', refus: null, version_exe: null, sauvegardes: null };
+    await ouvrir();
+    const b = within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toContain('pas encore poser');
+    // Sans version du jeu : « Tous » n'est pas demandé, et c'est dit.
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(f.liste.mock.calls.some((c) => c[2] === 'tous')).toBe(false);
+    expect(screen.getByText(/pas pu lire la version de ton jeu/)).toBeTruthy();
+  });
+
+  it('Firehouse n’est pas sûr du jeu de Nexus : la personne choisit', async () => {
+    simu.jeu = { etat: 'a_choisir', domaine: null, nom: null, candidats: [{ domaine: 'xcom2', nom: 'XCOM 2', certitude: 'moyenne' }] };
+    f.choisir.mockImplementation(async (_t: unknown, options: unknown) => (options as { valeur: unknown }[])[0].valeur);
+    f.jeuNexus.mockImplementationOnce(async () => structuredClone(simu.jeu)).mockImplementationOnce(async () => ({ etat: 'pret', domaine: 'xcom2', nom: 'XCOM 2', candidats: [] }));
+    await ouvrir();
+    expect(screen.getByText('Choisis d’abord le jeu sur Nexus Mods (ci-dessus).')).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Choisir le jeu sur Nexus Mods' }));
+    await attendre();
+    expect(f.jeuNexus).toHaveBeenLastCalledWith(12, 'xcom2', 'XCOM 2');
+    expect(f.liste.mock.calls.at(-2)?.slice(1, 3)).toEqual(['xcom2', 'recommandes']);
+  });
+});
+
+describe('« Tous les mods » au canapé', () => {
+  it('pas de recherche ni de tri, paquets de 25, LB / RB changent d’onglet', async () => {
+    await ouvrir(true);
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Trier' })).toBeNull();
+    expect(f.liste.mock.calls[0].slice(2, 5)).toEqual(['recommandes', 0, 25]);
+    appliquer('suivant');
+    await attendre();
+    expect(screen.getByRole('tab', { name: /Essentiels/ }).getAttribute('aria-selected')).toBe('true');
+    expect(f.liste.mock.calls.at(-1)?.slice(2, 5)).toEqual(['essentiels', 0, 25]);
+  });
+});
+
+describe('la relecture des verdicts (source seule)', () => {
+  function source() {
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    return s;
+  }
+
+  it('relue au plus toutes les 30 s, verdicts mis à jour PAR mod sans bouger l’ordre ; arrêtée en quittant ou pendant une partie', async () => {
+    vi.useFakeTimers();
+    let relue = false;
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string) => {
+      if (liste !== 'tous') return page([]);
+      if (!relue) return copie({ ...lecture1, total: 3 });
+      return page(
+        lecture1.mods.map((m) => ({ ...(m as ModPcNexus), compatibilite: { compatible: true, certitude: 'haute', raison: 'ok' } })).reverse(),
+        { total: 3, verifications_en_cours: 0 },
+      );
+    });
+    const s = source();
+    await vi.advanceTimersByTimeAsync(0);
+    s.changerOnglet('tous');
+    await vi.advanceTimersByTimeAsync(0);
+    const ordre = s.mods.map((m) => m.cle);
+    const appels = f.liste.mock.calls.length;
+    relue = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.liste.mock.calls.length).toBe(appels);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(f.liste.mock.calls.length).toBe(appels + 1);
+    expect(f.liste.mock.calls.at(-1)?.slice(2, 5)).toEqual(['tous', 0, 50]);
+    expect(s.mods.map((m) => m.cle)).toEqual(ordre);
+    expect(s.mods.every((m) => m.mod.compatibilite?.compatible === true)).toBe(true);
+    // Plus rien en cours : plus de relecture.
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(f.liste.mock.calls.length).toBe(appels + 1);
+  });
+
+  it('pendant une partie : pas de relecture ; en quittant la page : plus jamais', async () => {
+    vi.useFakeTimers();
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string) => (liste === 'tous' ? copie({ ...lecture1, total: 3 }) : page([])));
+    const s = source();
+    await vi.advanceTimersByTimeAsync(0);
+    s.changerOnglet('tous');
+    await vi.advanceTimersByTimeAsync(0);
+    const appels = f.liste.mock.calls.length;
+    simu.enPartie = true;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(f.liste.mock.calls.length).toBe(appels);
+    // La partie finie : la relecture reprend.
+    simu.enPartie = false;
+    await s.relire();
+    await vi.advanceTimersByTimeAsync(32_000);
+    expect(f.liste.mock.calls.length).toBe(appels + 1);
+    s.fermer();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(f.liste.mock.calls.length).toBe(appels + 1);
+  });
+
+  it('une réponse dépassée (recherche changée) est jetée', async () => {
+    const attentes: ((l: ListeModsPc) => void)[] = [];
+    f.liste.mockImplementation((_id: number, _d: string, liste: string) => (liste === 'tous' ? new Promise<ListeModsPc>((ok) => attentes.push(ok)) : Promise.resolve(page([]))));
+    const s = source();
+    await attendre();
+    s.changerOnglet('tous');
+    s.rechercher('a');
+    s.rechercher('ab');
+    await attendre();
+    // Trois questions en route (l'onglet, « a », « ab ») : la dernière répond d'abord, puis les anciennes.
+    attentes.at(-1)!(page([mod(9, { nom: 'AB' })]));
+    await attendre();
+    for (const ok of attentes.slice(0, -1)) ok(page([mod(1, { nom: 'vieux' })]));
+    await attendre();
+    expect(s.mods.map((m) => m.nom)).toEqual(['AB']);
+  });
+});

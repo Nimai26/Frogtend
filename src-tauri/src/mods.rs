@@ -1170,11 +1170,14 @@ fn poser(
     let mut activation_ecrite = false;
     if let Some((fichier, p, octets)) = &activation_prete {
         if p.ajoutee {
+            // M2c (interface) : l'étape « Allumage dans le jeu », comptée en lignes.
+            progres("activation", 0, p.lignes.len() as u64);
             // Relu juste avant : changé depuis la préparation (le jeu, la personne) → refusé, la pose est défaite.
             if let Err(e) = crate::mods_activation::ecrire_si_inchange(fichier, octets, p.sha256_avant.as_deref()) {
                 return Err(echec(e, a_poser.len(), &m, false));
             }
             activation_ecrite = true;
+            progres("activation", p.lignes.len() as u64, p.lignes.len() as u64);
         }
     }
     m.etat = "installe".into();
@@ -1267,8 +1270,9 @@ pub struct Retrait {
     /// M2c-prépa : « en ligne seulement » (OneDrive) : jamais lus, laissés tels quels ; leur original reste à l'abri.
     #[serde(default)]
     pub laisses_en_ligne: Vec<DossierPose>,
-    /// M2c-prépa : la ligne d'activation de Frogtend n'a pas été retrouvée (fichier changé ou retiré) : rien n'y a été
-    /// touché.
+    /// M2c : au moins une ligne d'activation de Frogtend n'a pas été retrouvée (retirée par la personne ou le jeu, ou le
+    /// fichier retiré) : les lignes encore présentes ont été retirées, les absentes sont nommées dans `lignes_absentes`, et
+    /// la copie du fichier d'avant est gardée.
     #[serde(default)]
     pub activation_laissee: bool,
     /// M2c : les lignes d'activation de Frogtend introuvables au retrait (retirées par la personne ou le jeu) ; celles
@@ -1336,6 +1340,27 @@ pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_ma
         }
     }
     let travail = garde.join(&m.cle);
+    // Contre-relecture M2c (I3, tout ou rien) : l'empreinte de chaque fichier posé encore là (lue UNE fois, reprise
+    // plus bas) ; un fichier qui sera remis à son original exige un original à l'abri ET lisible, vérifié ICI, avant
+    // de toucher à l'activation.
+    let mut empreintes: Vec<Option<String>> = Vec::with_capacity(m.fichiers.len());
+    for p in &m.fichiers {
+        let dest = racines.base_sure(&p.racine)?.join(&p.chemin);
+        let lisible = dest.is_file() && !std::fs::metadata(&dest).is_ok_and(|x| crate::nuage_steam::en_ligne_seulement(&x));
+        let actuel = if lisible { Some(crate::sauvegarde::empreinte(&dest)?) } else { None };
+        if p.sorte == "remplace" {
+            if let Some(a) = actuel.as_deref() {
+                let deja_remis = p.sha256_origine.as_deref() == Some(a);
+                if !deja_remis && a == p.sha256_pose {
+                    let origine = dossier_remplaces(&travail, &p.racine).join(&p.chemin);
+                    if !origine.is_file() || std::fs::File::open(&origine).is_err() {
+                        return Err(Erreur::Disque(format!("L'original de {} n'est plus à l'abri (ou illisible) : rien n'est retiré.", p.chemin)));
+                    }
+                }
+            }
+        }
+        empreintes.push(actuel);
+    }
     let mut laisses = Vec::new();
     let mut laisses_en_ligne = Vec::new();
     let mut gardes = Vec::new();
@@ -1351,7 +1376,7 @@ pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_ma
     // 4. Les fichiers. Les originaux remis (leur copie peut alors être effacée) ; tout autre original reste à l'abri.
     let mut remis: Vec<PathBuf> = Vec::new();
     let mut originaux_restants = false;
-    for p in &m.fichiers {
+    for (p, deja_lue) in m.fichiers.iter().zip(empreintes) {
         let b = racines.base_sure(&p.racine)?;
         let dest = b.join(&p.chemin);
         let origine = dossier_remplaces(&travail, &p.racine).join(&p.chemin);
@@ -1366,7 +1391,10 @@ pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_ma
             originaux_restants |= p.sorte == "remplace" && origine.is_file();
             continue;
         }
-        let actuel = crate::sauvegarde::empreinte(&dest)?;
+        let actuel = match deja_lue {
+            Some(a) => a,
+            None => crate::sauvegarde::empreinte(&dest)?,
+        };
         // Déjà remis (une désinstallation reprise après une coupure).
         if p.sorte == "remplace" && p.sha256_origine.as_deref() == Some(actuel.as_str()) {
             remis.push(origine);
@@ -3179,6 +3207,35 @@ mod tests {
         let plugins = local.join("Skyrim Special Edition/plugins.txt");
         std::fs::write(&plugins, PLUGINS_AVANT).unwrap();
         (jeu, plugins, racines)
+    }
+
+    /// Contre-relecture M2c (I3) : un original à remettre qui n'est plus à l'abri fait refuser le retrait AVANT de toucher à
+    /// l'activation (« rien n'est retiré » est vrai : les lignes de Frogtend sont toujours là, le mod aussi).
+    #[test]
+    fn un_original_perdu_refuse_le_retrait_avant_l_activation() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, plugins, racines) = bac_skyrim(d.path());
+        std::fs::create_dir_all(jeu.join("Data")).unwrap();
+        std::fs::write(jeu.join("Data/Immersive Citizens - AI Overhaul.bsa"), b"original").unwrap();
+        let a = d.path().join("173-292849.zip");
+        archive_skyrim(&a);
+        let (savoir, plan): (SavoirNexus, PlanNexus) = (serde_json::from_value(ex::v(ex::SAVOIR_SKYRIM)).unwrap(), plan_de(ex::PLAN_SKYRIM_PRET));
+        let garde = dossier_mods(&jeu);
+        let b = installer_plan_nexus(&racines, &garde, &a, &savoir, &plan, &demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET), &|_, _, _| {}).unwrap();
+        assert_eq!(b.remplaces, 1);
+        let cle = installes_dans(&garde)[0].cle.clone();
+        let active = std::fs::read(&plugins).unwrap();
+        // L'original gardé disparaît.
+        std::fs::remove_file(garde.join(&cle).join("remplaces/Data/Immersive Citizens - AI Overhaul.bsa")).unwrap();
+        let e = desinstaller_racines(&racines, &garde, &cle, false).unwrap_err();
+        assert!(matches!(&e, Erreur::Disque(m) if m.contains("rien n'est retiré")), "{e:?}");
+        assert_eq!(std::fs::read(&plugins).unwrap(), active, "l'activation n'a pas été touchée");
+        assert!(jeu.join("Data/Immersive Citizens - ELE patch.esp").is_file() && installes_dans(&garde).len() == 1, "rien n'est retiré");
+        // Le fichier changé par la personne n'a pas besoin de son original (il est gardé) : le retrait passe.
+        std::fs::write(jeu.join("Data/Immersive Citizens - AI Overhaul.bsa"), b"change par la personne").unwrap();
+        let r = desinstaller_racines(&racines, &garde, &cle, false).unwrap();
+        assert_eq!(r.gardes, ["Data/Immersive Citizens - AI Overhaul.bsa"]);
+        assert_eq!(std::fs::read(&plugins).unwrap(), PLUGINS_AVANT);
     }
 
     #[test]

@@ -548,7 +548,8 @@ pub fn defaire(fichier: &Path, copie: &Path, a: &ActivationPosee) -> Resultat<Ve
     }
     let (o, absentes) = retirer(&actuel, a);
     if o != actuel {
-        ecrire(fichier, &o)?;
+        // Comme à la pose : écrit seulement si le fichier n'a pas changé depuis sa lecture (le jeu ouvert entre-temps).
+        ecrire_si_inchange(fichier, &o, Some(&sha(&actuel)))?;
     }
     Ok(absentes)
 }
@@ -689,7 +690,8 @@ mod tests {
     }
 
     /// M2c (contrat 1.62 : une action `activer` par valeur) : plusieurs valeurs écrites en UNE fois (une seule copie
-    /// avant), seules les lignes ajoutées sont notées ; le retrait les enlève toutes, ou rien si l'une manque.
+    /// avant), seules les lignes ajoutées sont notées ; au retrait, les lignes de Frogtend encore présentes partent et les
+    /// absentes sont nommées (rien d'autre n'est touché).
     #[test]
     fn plusieurs_valeurs_s_ecrivent_d_un_coup_et_se_retirent_toutes() {
         let d = tempfile::tempdir().unwrap();

@@ -1,0 +1,288 @@
+// 🧩 M2c : installer un mod de n'importe quel jeu PC servi par Firehouse — l'accord chiffré UNIQUE, les prérequis posés
+// AVANT, les choix de l'installateur (TOUS les choix au rappel, jamais de révision avec de nouveaux choix), l'arrêt
+// AVANT tout téléchargement, la compatibilité douteuse à accepter, le plan changé depuis l'accord.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PlanModPc, PreparationModPc } from '$lib/api';
+import type { ReponseRappel } from '$lib/dialogues/fomod';
+
+const f = vi.hoisted(() => ({
+  preparer: vi.fn(),
+  obtenir: vi.fn(async (..._a: unknown[]) => {}),
+  plan: vi.fn(),
+  poser: vi.fn(),
+  installes: vi.fn(async (..._a: unknown[]) => [] as unknown[]),
+  confirmer: vi.fn(async (..._a: unknown[]) => true),
+  informer: vi.fn(async (..._a: unknown[]) => {}),
+  toast: vi.fn(),
+  fomod: vi.fn(),
+  accordSteam: vi.fn(async (..._a: unknown[]): Promise<boolean | null> => false),
+  copie: vi.fn(async (..._a: unknown[]) => true),
+  abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => faire()),
+  journal: [] as string[],
+}));
+const simu = vi.hoisted(() => ({ jeux: {} as Record<number, unknown> }));
+
+vi.mock('$lib/api', () => ({
+  taille: (o: number) => `${Math.round(o / 1048576)} Mo`,
+  api: {
+    modsPcPreparer: (...a: unknown[]) => f.preparer(...a),
+    modsPcObtenir: (...a: unknown[]) => {
+      f.journal.push(`obtenir ${a[2]}`);
+      return f.obtenir(...a);
+    },
+    modsPcPlan: (...a: unknown[]) => {
+      f.journal.push(`plan ${a[2]}`);
+      return f.plan(...a);
+    },
+    modsPcPoser: (...a: unknown[]) => {
+      f.journal.push(`poser ${(a[2] as { modId: number }).modId}`);
+      return f.poser(...a);
+    },
+    modsInstalles: (...a: unknown[]) => f.installes(...a),
+  },
+}));
+vi.mock('$lib/dialogues/fenetres.svelte', () => ({
+  confirmer: (...a: unknown[]) => f.confirmer(...a),
+  informer: (...a: unknown[]) => f.informer(...a),
+  toast: (...a: unknown[]) => f.toast(...a),
+  choisirFomod: (...a: unknown[]) => f.fomod(...a),
+}));
+vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu }));
+vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' } } }));
+vi.mock('$lib/parties/abriAvant', () => ({ avecAbriAvant: (...a: unknown[]) => f.abri(...(a as Parameters<typeof f.abri>)) }));
+vi.mock('$lib/parties/parties', () => ({ aDesEmplacements: () => true }));
+vi.mock('./cheatengine', () => ({ accordModSteam: (...a: unknown[]) => f.accordSteam(...a) }));
+vi.mock('./copieAvantMod', () => ({ proposerCopieAvantMod: (...a: unknown[]) => f.copie(...a) }));
+vi.mock('./progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>) => travail(7) }));
+
+import { installerModNexus } from './installNexus';
+
+const fichier = (file_id: number, taille = 1048576) => ({ file_id, nom: `Fichier ${file_id}`, version: '1.0', taille });
+const prep = (mod: number, file: number, prerequis: PreparationModPc['prerequis'] = []): PreparationModPc => ({
+  fichier: fichier(file),
+  prerequis,
+  autres_prerequis: [],
+  a_confirmer: true,
+  sauvegardes: 'Attention aux parties.',
+  version_exe: '3.0',
+});
+const pret = (revision: string, x: Partial<Extract<PlanModPc, { etat: 'pret' }>> = {}): PlanModPc => ({
+  etat: 'pret',
+  revision_plan: revision,
+  taille_decompressee: 1000,
+  prerequis: [],
+  compatibilite: { compatible: true, certitude: 'haute', raison: null },
+  signature: `sig-${revision}`,
+  ...x,
+});
+const pose = { etat: 'pose', bilan: { ajoutes: 3, remplaces: 0, identiques: 0 } };
+
+beforeEach(() => {
+  simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Jeu', boutique: null } } };
+  f.journal = [];
+  for (const x of Object.values(f)) if (typeof x === 'function' && 'mockClear' in x) (x as ReturnType<typeof vi.fn>).mockClear();
+  f.confirmer.mockImplementation(async () => true);
+  f.poser.mockImplementation(async () => pose);
+  f.installes.mockImplementation(async () => []);
+  f.accordSteam.mockImplementation(async () => false);
+});
+afterEach(() => vi.clearAllMocks());
+
+describe('installer un mod servi par Firehouse', () => {
+  it('un mod simple : accord chiffré, préparation chez Firehouse, plan, pose avec la révision acceptée', async () => {
+    f.preparer.mockResolvedValue(prep(107, 168615));
+    f.plan.mockResolvedValue(pret('8df12a08'));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'Cyber Engine Tweaks' })).toBe(true);
+    expect(f.journal).toEqual(['obtenir 107', 'plan 107', 'poser 107']);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    const accord = f.confirmer.mock.calls[0][1] as { message: string };
+    expect(accord.message).toContain('🤖');
+    expect(accord.message).toContain('Attention aux parties.');
+    // Le premier plan : sans choix ni révision ; la pose : la révision acceptée, aucun choix.
+    expect(f.plan.mock.calls[0].slice(4)).toEqual([null, [], null, 'seb']);
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ modId: 107, fileId: 168615, revisionPlan: '8df12a08', choix: null, avertissementAccepte: false, risqueAccepte: false, profil: 'seb' });
+    // Tout le parcours sous le profil de l'accord.
+    expect(f.preparer.mock.calls[0]).toEqual([12, 'cyberpunk2077', 107, null, 'seb']);
+    expect(f.obtenir.mock.calls[0].at(-1)).toBe('seb');
+    expect(f.copie).toHaveBeenCalledWith(12);
+    expect(f.toast.mock.calls.at(-1)?.[0]).toContain('installé');
+  });
+
+  it('un prérequis annoncé (RED4ext pour ArchiveXL) est posé AVANT, sans nouvel accord', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) =>
+      mod === 4198 ? prep(4198, 184341, [{ mod_id: 2380, nom: 'RED4ext', essentiel: true, deja_pose: false, fichier: fichier(176919) }]) : prep(2380, 176919),
+    );
+    f.plan.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 4198 ? pret('7d73287e', { prerequis: [{ mod_id: 2380, file_id: null }] }) : pret('aa000001')));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL' })).toBe(true);
+    expect(f.journal).toEqual(['obtenir 4198', 'plan 4198', 'obtenir 2380', 'plan 2380', 'poser 2380', 'poser 4198']);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('« RED4ext »');
+  });
+
+  it('un prérequis déjà posé par Frogtend n’est pas reposé', async () => {
+    f.preparer.mockResolvedValue(prep(4198, 184341, [{ mod_id: 2380, nom: 'RED4ext', essentiel: true, deja_pose: true, fichier: null }]));
+    f.plan.mockResolvedValue(pret('7d73287e', { prerequis: [{ mod_id: 2380, file_id: null }] }));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL' })).toBe(true);
+    expect(f.journal).toEqual(['obtenir 4198', 'plan 4198', 'poser 4198']);
+  });
+
+  it('un prérequis JAMAIS annoncé : un nouvel accord ; refusé, rien n’est posé', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => prep(mod, mod * 10));
+    f.plan.mockResolvedValue(pret('7d73287e', { prerequis: [{ mod_id: 2380, file_id: null }] }));
+    f.confirmer.mockImplementationOnce(async () => true).mockImplementationOnce(async () => false);
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL' })).toBe(false);
+    expect(f.confirmer).toHaveBeenCalledTimes(2);
+    expect(f.confirmer.mock.calls[1][0]).toContain('a besoin de');
+    expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('un plan arrêté (à la main) : le texte affiché, rien n’est téléchargé sur le PC', async () => {
+    f.preparer.mockResolvedValue(prep(40313, 1));
+    f.plan.mockResolvedValue({ etat: 'arret', message: 'Ce mod s’installe à la main : Frogtend ne le pose pas. Copier le dossier.' });
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 40313, nom: 'Un mod' })).toBe(false);
+    expect(f.informer.mock.calls[0][1]).toContain('Copier le dossier');
+    expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('les choix de l’installateur : TOUS les choix au rappel, sans révision ; la pose avec ces choix', async () => {
+    f.preparer.mockResolvedValue(prep(173, 292849));
+    const etapes = [{ titre_fr: 'Options', selection: 'plusieurs', choix: [{ id: 'c81dad3db', libelle_fr: 'Base', conseille: false }] }];
+    f.plan
+      .mockResolvedValueOnce({ etat: 'a_choisir', fomod: { etapes } })
+      .mockResolvedValueOnce({ etat: 'choix_invalide', detail: 'une seule option' })
+      .mockResolvedValueOnce(pret('46c4574d'));
+    f.fomod.mockImplementation(async (_t: string, o: { rappel: (c: string[]) => Promise<ReponseRappel>; etapes: { titre: string }[] }) => {
+      expect(o.etapes[0].titre).toBe('Options');
+      expect(await o.rappel(['c81dad3db'])).toEqual({ sorte: 'refus', detail: 'Ces choix ne vont pas ensemble : une seule option.' });
+      expect(await o.rappel(['c81dad3db'])).toEqual({ sorte: 'fini' });
+      return ['c81dad3db'];
+    });
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 173, nom: 'Immersive Citizens' })).toBe(true);
+    expect(f.plan.mock.calls[1].slice(4)).toEqual([['c81dad3db'], ['c81dad3db'], null, 'seb']);
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ choix: ['c81dad3db'], idsRecus: ['c81dad3db'], revisionPlan: '46c4574d' });
+  });
+
+  it('rien coché du tout : rien n’est demandé à Firehouse, rien n’est posé (dit)', async () => {
+    f.preparer.mockResolvedValue(prep(173, 292849));
+    f.plan.mockResolvedValue({ etat: 'a_choisir', fomod: { etapes: [{ titre_fr: 'O', selection: 'plusieurs', choix: [{ id: 'a', libelle_fr: 'A', conseille: false }] }] } });
+    f.fomod.mockImplementation(async (_t: string, o: { rappel: (c: string[]) => Promise<ReponseRappel> }) => {
+      expect(await o.rappel([])).toEqual({ sorte: 'fini' });
+      return [];
+    });
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 173, nom: 'X' })).toBe(false);
+    expect(f.plan).toHaveBeenCalledTimes(1);
+    expect(f.poser).not.toHaveBeenCalled();
+    expect(f.toast.mock.calls.at(-1)?.[0]).toContain('rien n’est installé');
+  });
+
+  it('TOUT est préparé avant de rien poser : un prérequis arrêté = rien de posé (ni lui, ni les autres)', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) =>
+      mod === 1
+        ? prep(1, 10, [
+            { mod_id: 2, nom: 'A', essentiel: true, deja_pose: false, fichier: fichier(20) },
+            { mod_id: 3, nom: 'B', essentiel: true, deja_pose: false, fichier: fichier(30) },
+          ])
+        : prep(mod, mod * 10),
+    );
+    f.plan.mockImplementation(async (_id: number, _d: string, mod: number) =>
+      mod === 1 ? pret('m1', { prerequis: [{ mod_id: 2, file_id: null }, { mod_id: 3, file_id: null }] }) : mod === 2 ? pret('m2') : { etat: 'arret', message: 'À la main.' },
+    );
+    expect(await installerModNexus(12, 'jeu', { mod_id: 1, nom: 'Principal' })).toBe(false);
+    expect(f.poser).not.toHaveBeenCalled();
+    expect(f.informer.mock.calls[0][1]).toBe('À la main.');
+  });
+
+  it('une pose qui échoue en route dit ce qui est déjà posé', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) =>
+      mod === 1 ? prep(1, 10, [{ mod_id: 2, nom: 'Outil', essentiel: true, deja_pose: false, fichier: fichier(20) }]) : prep(mod, mod * 10),
+    );
+    f.plan.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 1 ? pret('m1', { prerequis: [{ mod_id: 2, file_id: null }] }) : pret('m2')));
+    f.poser.mockImplementationOnce(async () => pose).mockImplementationOnce(async () => ({ etat: 'plan_change', plan: { etat: 'arret', message: 'Refusé.' } }));
+    expect(await installerModNexus(12, 'jeu', { mod_id: 1, nom: 'Principal' })).toBe(false);
+    expect(f.informer.mock.calls.at(-1)?.[1]).toContain('« Outil »');
+  });
+
+  it('un prérequis imposé avec un autre fichier que celui annoncé : un nouvel accord', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number, fileId: number | null) =>
+      mod === 1 ? prep(1, 10, [{ mod_id: 2, nom: 'Outil', essentiel: true, deja_pose: false, fichier: fichier(20) }]) : prep(2, fileId ?? 20),
+    );
+    f.plan.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 1 ? pret('m1', { prerequis: [{ mod_id: 2, file_id: 21 }] }) : pret('m2')));
+    expect(await installerModNexus(12, 'jeu', { mod_id: 1, nom: 'Principal' })).toBe(true);
+    expect(f.preparer.mock.calls[1]).toEqual([12, 'jeu', 2, 21, 'seb']);
+    expect(f.confirmer).toHaveBeenCalledTimes(2);
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ modId: 2, fileId: 21 });
+  });
+
+  it('après un plan changé, une compatibilité devenue douteuse est redemandée', async () => {
+    f.preparer.mockResolvedValue(prep(78, 2256));
+    f.plan.mockResolvedValue(pret('a1'));
+    f.poser
+      .mockResolvedValueOnce({ etat: 'plan_change', plan: pret('a2', { signature: 'sig-a1', compatibilite: { compatible: false, certitude: 'moyenne', raison: 'r' } }) })
+      .mockResolvedValueOnce(pose);
+    expect(await installerModNexus(12, 'xcom2', { mod_id: 78, nom: 'Mod' })).toBe(true);
+    expect(f.confirmer.mock.calls[1][0]).toContain('Sans doute pas');
+    expect(f.poser.mock.calls[1][2]).toMatchObject({ revisionPlan: 'a2', avertissementAccepte: true });
+  });
+
+  it('un verdict douteux de la liste est dit dès l’accord', async () => {
+    f.preparer.mockResolvedValue(prep(4198, 1));
+    f.plan.mockResolvedValue(pret('r1'));
+    await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL', compatibilite: { compatible: false, certitude: 'moyenne', raison: 'fondation' } });
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('ne marche sans doute pas');
+  });
+
+  it('les choix annulés : rien n’est posé', async () => {
+    f.preparer.mockResolvedValue(prep(173, 292849));
+    f.plan.mockResolvedValue({ etat: 'a_choisir', fomod: { etapes: [{ titre_fr: 'O', selection: 'une', choix: [{ id: 'a', libelle_fr: 'A', conseille: true }] }] } });
+    f.fomod.mockResolvedValue(null);
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 173, nom: 'X' })).toBe(false);
+    expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('compatibilité douteuse (false, moyenne) : un avertissement à accepter, passé au cœur', async () => {
+    f.preparer.mockResolvedValue(prep(4198, 1));
+    f.plan.mockResolvedValue(pret('r1', { compatibilite: { compatible: false, certitude: 'moyenne', raison: 'fondation' } }));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL' })).toBe(true);
+    expect(f.confirmer.mock.calls[1][0]).toContain('Sans doute pas');
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ avertissementAccepte: true });
+    // Refusé : rien n'est posé.
+    f.poser.mockClear();
+    f.confirmer.mockImplementationOnce(async () => true).mockImplementationOnce(async () => false);
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL' })).toBe(false);
+    expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('le plan a changé depuis l’accord : mêmes actions → reposé sans question ; autres actions → nouvel accord', async () => {
+    f.preparer.mockResolvedValue(prep(78, 2256));
+    f.plan.mockResolvedValue(pret('a1'));
+    f.poser.mockResolvedValueOnce({ etat: 'plan_change', plan: pret('a2', { signature: 'sig-a1' }) }).mockResolvedValueOnce(pose);
+    expect(await installerModNexus(12, 'xcom2', { mod_id: 78, nom: 'Mod XCOM' })).toBe(true);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    expect(f.poser.mock.calls.map((c) => (c[2] as { revisionPlan: string }).revisionPlan)).toEqual(['a1', 'a2']);
+    // Des actions différentes : redemandé.
+    f.confirmer.mockClear();
+    f.poser.mockReset();
+    f.poser.mockResolvedValueOnce({ etat: 'plan_change', plan: pret('a3') }).mockResolvedValueOnce(pose);
+    expect(await installerModNexus(12, 'xcom2', { mod_id: 78, nom: 'Mod XCOM' })).toBe(true);
+    expect(f.confirmer).toHaveBeenCalledTimes(2);
+    expect(f.confirmer.mock.calls[1][0]).toContain('a changé');
+  });
+
+  it('un jeu de boutique : le risque d’un jeu en ligne d’abord (refus : rien n’est préparé)', async () => {
+    simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Jeu', boutique: { source: 'gog', cle: '1' } } } };
+    f.accordSteam.mockResolvedValueOnce(null);
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(false);
+    expect(f.preparer).not.toHaveBeenCalled();
+    f.accordSteam.mockResolvedValueOnce(true);
+    f.preparer.mockResolvedValue(prep(107, 1));
+    f.plan.mockResolvedValue(pret('r'));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(true);
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ risqueAccepte: true });
+  });
+
+  it('une erreur du cœur est dite, jamais muette', async () => {
+    f.preparer.mockRejectedValue(new Error('Firehouse ne répond pas'));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(false);
+    expect(f.toast.mock.calls[0][0]).toContain('Refusé');
+  });
+});

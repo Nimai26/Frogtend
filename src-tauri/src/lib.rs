@@ -225,6 +225,30 @@ fn repondre_serveur(app: &tauri::AppHandle, chemin: &str, requete: Option<&str>)
     }
 }
 
+/// `vignette.localhost/<domaine>/<mod_id>/<empreinte>?largeur=N` (M2c) : la vignette d'un mod de jeu PC servie par
+/// Firehouse, pour le profil OUVERT seulement, gardée sous son empreinte dans le dossier de CE profil ; jamais une
+/// adresse de Nexus. Pas d'image (404 neutre, hors ligne sans copie) : 404, l'interface ne montre rien.
+fn repondre_vignette(app: &tauri::AppHandle, chemin: &str, requete: Option<&str>) -> tauri::http::Response<Vec<u8>> {
+    let largeur = parametre(requete, "largeur").and_then(|l| l.parse::<u32>().ok());
+    let noyau = app.state::<noyau::Noyau>();
+    match tauri::async_runtime::block_on(commandes::mods_pc::vignette(&noyau, chemin, largeur)) {
+        Ok(Some(octets)) => tauri::http::Response::builder()
+            .status(200)
+            .header("Content-Type", "image/webp")
+            // Jamais gardée par le navigateur (son cache est commun à tous les profils), comme les jaquettes.
+            .header("Cache-Control", "no-store")
+            .body(octets)
+            .unwrap(),
+        // Hors ligne, aucun profil ouvert, profil changé, rien chez Firehouse : une vignette absente, sans bruit au journal.
+        Ok(None) | Err(erreurs::Erreur::Reseau(_) | erreurs::Erreur::Profil(_) | erreurs::Erreur::Perimee(_) | erreurs::Erreur::Introuvable(_)) => reponse_vide(404),
+        Err(e) => {
+            // Identifiants seulement (le chemin ne porte que domaine, numéro et empreinte : jamais un chemin du PC).
+            noyau.journaliser(&format!("vignette de mod {} : {e:?}", chemin.trim_matches('/')));
+            reponse_vide(404)
+        }
+    }
+}
+
 /// `capture.localhost/<id>` : une capture d'écran du profil OUVERT (jamais celle d'un autre profil).
 fn repondre_capture(app: &tauri::AppHandle, chemin: &str) -> tauri::http::Response<Vec<u8>> {
     let id = chemin.trim_matches('/');
@@ -434,6 +458,9 @@ pub fn run() {
             if relances > 0 {
                 n.journaliser(&format!("Menu en jeu : {relances} fils d'un jeu resté figé relancés au démarrage"));
             }
+            // Un jeu rendu (fin de partie, pose de mod) dont un téléchargement attendait : la file repart.
+            let poignee = app.handle().clone();
+            *n.relance_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(move || commandes::lancer_file(&poignee)));
             app.manage(n);
             // SV7 (interface 5) : Alt+F4 ou la fermeture de la fenêtre principale pendant un rangement de Minecraft
             // Hikari APRÈS le retrait de l'ancien dossier (ou pendant un installeur de SV6 qui tourne) : refusée, et
@@ -560,6 +587,17 @@ pub fn run() {
                 repondeur.respond(reponse)
             });
         })
+        .register_asynchronous_uri_scheme_protocol("vignette", |ctx, requete, repondeur| {
+            let app = ctx.app_handle().clone();
+            let chemin = requete.uri().path().to_string();
+            let parametres = requete.uri().query().map(String::from);
+            // Hors du fil de l'interface : l'image vient du réseau.
+            std::thread::spawn(move || {
+                let reponse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| repondre_vignette(&app, &chemin, parametres.as_deref())))
+                    .unwrap_or_else(|_| reponse_vide(500));
+                repondeur.respond(reponse)
+            });
+        })
         .register_asynchronous_uri_scheme_protocol("boutique", |ctx, requete, repondeur| {
             let app = ctx.app_handle().clone();
             let chemin = requete.uri().path().to_string();
@@ -642,6 +680,14 @@ pub fn run() {
             commandes::mods_anciens_lire,
             commandes::mods_anciens_prevoir,
             commandes::mods_anciens_reconnaitre,
+            commandes::mods_pc::mods_pc_jeu_nexus,
+            commandes::mods_pc::mods_pc_savoir,
+            commandes::mods_pc::mods_pc_liste,
+            commandes::mods_pc::mods_pc_fiche,
+            commandes::mods_pc::mods_pc_preparer,
+            commandes::mods_pc::mods_pc_obtenir,
+            commandes::mods_pc::mods_pc_plan,
+            commandes::mods_pc::mods_pc_poser,
             commandes::mods_anciens_arreter,
             commandes::mods_anciens_dossiers_proposes,
             commandes::nexus_etat,

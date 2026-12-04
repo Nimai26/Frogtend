@@ -176,6 +176,9 @@ pub struct Noyau {
     pub(crate) en_cours: std::sync::Mutex<Option<(i64, Arc<std::sync::atomic::AtomicBool>)>>,
     /// Vrai tant que la file de téléchargements tourne.
     pub(crate) file_active: std::sync::atomic::AtomicBool,
+    /// La file a été demandée pendant qu'elle tournait (un jeu rendu par `liberer` juste après qu'elle l'a sauté) : elle
+    /// refait un tour en finissant, jamais un réveil perdu.
+    pub(crate) relance_demandee: std::sync::atomic::AtomicBool,
     /// La dernière partie MAME lancée a reçu le script de pause du menu en jeu (sinon, le menu ne promet aucune pause).
     pub(crate) pause_mame: std::sync::atomic::AtomicBool,
     /// Le dossier des abris de parties (réglage du PC « dossierAbris », règle « pas de pieuvre »). `None` : pas réglé.
@@ -206,6 +209,9 @@ pub struct Noyau {
     /// chemin normalisé, quand). Une commande sensible n'accepte un chemin libre que s'il en vient (durcissement,
     /// étape 4) ; chacun ne sert qu'une fois, dans les 10 minutes.
     pub(crate) choix: std::sync::Mutex<Vec<(bool, String, std::time::Instant)>>,
+    /// Relance la file de téléchargements (posée au démarrage de l'application) : appelée quand `liberer` rend un jeu
+    /// qui a un téléchargement en attente (la file l'a sauté pendant qu'il était occupé).
+    pub(crate) relance_file: std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// Un lancement de partie en préparation tant que cette garde vit (`Noyau::commencer_lancement`).
@@ -253,6 +259,7 @@ impl Noyau {
             registre: std::sync::Mutex::new(registre),
             en_cours: std::sync::Mutex::new(None),
             file_active: std::sync::atomic::AtomicBool::new(false),
+            relance_demandee: std::sync::atomic::AtomicBool::new(false),
             pause_mame: std::sync::atomic::AtomicBool::new(false),
             occupes: std::sync::Mutex::new(Default::default()),
             emulateurs_seuls: std::sync::Mutex::new(Vec::new()),
@@ -261,6 +268,7 @@ impl Noyau {
             parties_boutique: std::sync::Mutex::new(Default::default()),
             desinstalleurs: std::sync::Mutex::new(Default::default()),
             choix: std::sync::Mutex::new(Default::default()),
+            relance_file: std::sync::Mutex::new(None),
             abris: std::sync::Mutex::new(None),
             abris_anciens: std::sync::Mutex::new(Vec::new()),
         })
@@ -675,14 +683,36 @@ impl Noyau {
 
     pub(crate) fn liberer(&self, id: i64) {
         let mut o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rendu = false;
         if let Some(n) = o.get_mut(&id) {
             *n -= 1;
             if *n == 0 {
                 o.remove(&id);
+                rendu = true;
                 // Plus occupé : sa partie de boutique n'est plus suivie (verrou pris après `occupes`, comme partout).
                 self.parties_boutique.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             }
         }
+        drop(o);
+        // Un téléchargement de ce jeu attendait (sauté par la file pendant qu'il était occupé) : la file repart. Le
+        // registre est essayé sans attendre (une garde rendue pendant qu'il est tenu ne se bloque jamais) : tenu
+        // ailleurs, la file est relancée quand même (elle ne fait rien s'il n'y a rien à prendre).
+        let attend = || match self.registre.try_lock() {
+            Ok(r) => r.a_un_telechargement_en_attente(id).unwrap_or(false),
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().a_un_telechargement_en_attente(id).unwrap_or(false),
+            Err(std::sync::TryLockError::WouldBlock) => true,
+        };
+        if rendu && attend() {
+            let relance = self.relance_file.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(r) = relance {
+                r();
+            }
+        }
+    }
+
+    /// Les jeux occupés en ce moment (la file de téléchargements les saute).
+    pub(crate) fn ids_occupes(&self) -> Vec<i64> {
+        self.occupes.lock().unwrap_or_else(|e| e.into_inner()).keys().copied().collect()
     }
 
     /// Contrat 1.14 : garde les fiches réunies de ce profil (rattrapage UNIQUE de celles d'avant, que `depuis` ne

@@ -40,6 +40,7 @@ import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
 import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
 import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
 import { boutiqueAccepteLesMods, ligneGardeDeCote } from '$lib/mods/modsPc';
+import { texteLignesAbsentes } from '$lib/mods/modsNexus';
 import { nomAffiche } from './ludotheque.svelte';
 import { EFFETS_IMAGE, libelleEffet } from './effetsImage';
 import { proposerCopieAvantMod } from '$lib/mods/copieAvantMod';
@@ -1550,13 +1551,25 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
   const message = m.steam_mis_a_jour
     ? 'La boutique a mis le jeu à jour depuis ce mod : les fichiers qu’elle a déjà changés restent tels quels ; les autres fichiers d’origine sont remis, et elle pourra ensuite tout revérifier.'
     : 'Les fichiers d’origine du jeu sont remis en place. Un fichier du mod que tu as modifié est gardé (et copié de côté).';
-  if (!(await confirmer(`🧩 Retirer « ${m.mod_nom} » ?`, { message, libelleValider: 'Retirer' }))) return false;
+  // M2c : un mod posé d'après Firehouse dit ce que son retrait peut faire aux parties (noté à la pose : lu hors ligne).
+  const parties = m.sauvegardes?.trim() ? `\n\n💾 Tes parties : ${m.sauvegardes.trim()}` : '';
+  if (!(await confirmer(`🧩 Retirer « ${m.mod_nom} » ?`, { message: message + parties, libelleValider: 'Retirer' }))) return false;
   try {
     const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, m.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
     if (r === undefined) return false;
-    toast(
-      `🧩 « ${m.mod_nom} » retiré${r.gardes.length ? ` ; gardé(s) car modifié(s) : ${r.gardes.join(', ')}` : ''}${r.laisses_a_la_boutique.length ? ` ; laissé(s) à la boutique (sa mise à jour) : ${r.laisses_a_la_boutique.join(', ')}` : ''}.`,
-    );
+    // M2c : un mod de Nexus (posé d'après Firehouse) se dit en nombres, jamais en noms de fichiers techniques ; les autres
+    // gardent le compte rendu d'avant.
+    if (m.domaine)
+      toast(
+        `🧩 « ${m.mod_nom} » retiré${r.gardes.length ? ` ; ${r.gardes.length} fichier(s) que tu avais modifié(s) gardé(s) de côté` : ''}${r.laisses_a_la_boutique.length ? ` ; ${r.laisses_a_la_boutique.length} fichier(s) laissé(s) à la boutique (sa mise à jour)` : ''}.`,
+      );
+    else
+      toast(
+        `🧩 « ${m.mod_nom} » retiré${r.gardes.length ? ` ; gardé(s) car modifié(s) : ${r.gardes.join(', ')}` : ''}${r.laisses_a_la_boutique.length ? ` ; laissé(s) à la boutique (sa mise à jour) : ${r.laisses_a_la_boutique.join(', ')}` : ''}.`,
+      );
+    // M2c : des réglages qui allumaient le mod avaient déjà disparu (dit simplement : leur nombre, jamais un nom technique).
+    const absentes = texteLignesAbsentes(r.lignes_absentes?.length ?? 0);
+    if (absentes) toast(absentes, 'alerte');
     // Après une mise à jour de Steam, les fichiers d'origine remis peuvent être d'une version d'avant : Steam les
     // répare (« Vérifier l'intégrité »), avec l'accord de la personne — au bureau (la fenêtre de Steam se pilote à
     // la souris).

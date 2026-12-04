@@ -2,6 +2,10 @@
   // Affiche la pile des fenêtres maison et les toasts. À poser une seule fois, dans la mise en page.
   import { annulerDessus, fermerToast, MESSAGE_ARRET_ATTENTE, pile, type Dialogue } from './fenetres.svelte';
   import { retenirFocus } from './focus';
+  import { aucune, basculer as basculerFomod, choixCoches, cleEtape, cochesInitiales, estRadio, premierNouveau, refusFomod, rienCoche, type EtapeFomodFenetre } from './fomod';
+  import { motifDuRefus } from './messages';
+  import { tick } from 'svelte';
+  import { selectionner } from '$lib/taodbox/manette.svelte';
   import { filtrerOptions, SEUIL_FILTRE } from './filtre';
 
   // Texte en cours de saisie de la fenêtre « Demander », par identifiant de fenêtre.
@@ -70,7 +74,62 @@
     cases[d.id] = d.options.map(() => oui);
   }
 
+  type Fomod = Extract<Dialogue, { sorte: 'fomod' }>;
+  /** M2c : un appui sur une option (rien pendant un rappel). */
+  function cocherFomod(d: Fomod, e: EtapeFomodFenetre, id: string) {
+    if (d.enRappel) return;
+    d.coches = basculerFomod(e, d.coches, id);
+    d.refus = null;
+  }
+  function aucuneFomod(d: Fomod, e: EtapeFomodFenetre) {
+    if (d.enRappel) return;
+    d.coches = aucune(e, d.coches);
+    d.refus = null;
+  }
+  /** « Continuer ▸ » : refusé sur place s'il manque un choix (dit) ; sinon Firehouse est rappelé avec TOUS les choix. */
+  async function continuerFomod(d: Fomod) {
+    if (d.enRappel) return;
+    const r = refusFomod(d.etapes, d.coches);
+    if (r) {
+      d.refus = r;
+      return;
+    }
+    const choix = choixCoches(d.etapes, d.coches);
+    d.enRappel = true;
+    d.refus = null;
+    try {
+      const rep = await d.rappel(choix);
+      if (!pile.dialogues.some((x) => x.id === d.id)) return;
+      if (rep.sorte === 'fini') {
+        d.fermer(choix);
+        return;
+      }
+      if (rep.sorte === 'refus') {
+        d.refus = rep.detail;
+        return;
+      }
+      const avant = d.etapes;
+      d.coches = cochesInitiales(rep.etapes, d.coches);
+      d.etapes = rep.etapes;
+      d.focusSur = premierNouveau(avant, rep.etapes);
+    } catch (x) {
+      d.refus = `Firehouse n’a pas pu répondre : ${motifDuRefus(x)}`;
+    } finally {
+      d.enRappel = false;
+    }
+    if (d.focusSur) {
+      await tick();
+      const id = d.focusSur;
+      selectionner([...document.querySelectorAll<HTMLElement>('[data-choix-fomod]')].find((e) => e.dataset.choixFomod === id));
+      d.focusSur = null;
+    }
+  }
+
   function valider(d: Dialogue) {
+    if (d.sorte === 'fomod') {
+      void continuerFomod(d);
+      return;
+    }
     if (d.sorte === 'cocher') {
       const v = valeursCochees(d);
       if (v.length && !d.refus?.(v)) d.fermer(v);
@@ -100,7 +159,8 @@
 
 {#each pile.dialogues as d (d.id)}
   <!-- Lot C4c-3 : le voile d'une fenêtre d'attente ne fait rien (un clic à côté n'arrête jamais un travail). -->
-  <div class="voile" role="presentation" onclick={(e) => e.target === e.currentTarget && d === dessus && d.sorte !== 'attente' && annulerDessus()}>
+  <!-- M2c : la fenêtre des choix d'un mod ne se ferme pas non plus d'un clic à côté (les choix faits seraient perdus). -->
+  <div class="voile" role="presentation" onclick={(e) => e.target === e.currentTarget && d === dessus && d.sorte !== 'attente' && d.sorte !== 'fomod' && annulerDessus()}>
     <div
       class="boite"
       role={d.sorte === 'confirmer' || d.sorte === 'informer' || d.sorte === 'conflit' || d.sorte === 'cestToi' || d.sorte === 'attente' || d.sorte === 'rejoindre'
@@ -167,6 +227,51 @@
             {/each}
           </ul>
         {/if}
+      {/if}
+
+      {#if d.sorte === 'fomod'}
+        <!-- M2c : une étape = un groupe ; radio (une, au plus une) ou cases (au moins une, plusieurs) ; jamais d'input
+             natif ; la description toujours visible ; pendant le rappel, aria-disabled (le focus reste où il est). -->
+        <div class="fomod" aria-busy={d.enRappel ? 'true' : undefined}>
+          {#each d.etapes as e, ie (cleEtape(e, ie))}
+            <fieldset class="etape-fomod">
+              <legend>{e.titre}</legend>
+              <div role={estRadio(e) ? 'radiogroup' : 'group'} aria-label={e.titre}>
+                {#each e.choix as c, ic (c.id)}
+                  <button
+                    class="btn option"
+                    role={estRadio(e) ? 'radio' : 'checkbox'}
+                    aria-checked={!!d.coches[c.id]}
+                    aria-disabled={d.enRappel ? 'true' : undefined}
+                    data-choix-fomod={c.id}
+                    data-premier={ie === 0 && ic === 0 ? '' : undefined}
+                    onclick={() => cocherFomod(d, e, c.id)}
+                  >
+                    <span>
+                      <span aria-hidden="true">{estRadio(e) ? (d.coches[c.id] ? '◉' : '○') : d.coches[c.id] ? '☑' : '☐'}</span>
+                      {c.libelle}{#if c.conseille}<span class="conseille"> ⭐ conseillé</span>{/if}
+                    </span>
+                    {#if c.description}<span class="muted description-fomod">{c.description}</span>{/if}
+                  </button>
+                {/each}
+                {#if e.selection === 'au_plus_une'}
+                  <button
+                    class="btn option"
+                    role="radio"
+                    aria-checked={e.choix.every((c) => !d.coches[c.id])}
+                    aria-disabled={d.enRappel ? 'true' : undefined}
+                    onclick={() => aucuneFomod(d, e)}
+                  >
+                    <span><span aria-hidden="true">{e.choix.every((c) => !d.coches[c.id]) ? '◉' : '○'}</span> Aucune</span>
+                  </button>
+                {/if}
+              </div>
+            </fieldset>
+          {/each}
+        </div>
+        {#if rienCoche(d.etapes, d.coches)}<p class="muted">Tu n’as rien coché : rien ne sera installé.</p>{/if}
+        {#if d.enRappel}<p class="muted" aria-live="polite">⏳ Firehouse prépare la suite…</p>{/if}
+        {#if d.refus}<p class="refus" role="alert">{d.refus}</p>{/if}
       {/if}
 
       {#if d.sorte === 'rejoindre'}
@@ -248,6 +353,8 @@
             <button class="btn primary" data-valider onclick={() => valider(d)}>{d.libelleValider}</button>
           {:else if d.sorte === 'cocher'}
             <button class="btn primary" disabled={valeursCochees(d).length === 0 || !!d.refus?.(valeursCochees(d))} onclick={() => valider(d)}>{d.libelleValider}</button>
+          {:else if d.sorte === 'fomod'}
+            <button class="btn primary" data-valider aria-disabled={d.enRappel ? 'true' : undefined} onclick={() => continuerFomod(d)}>Continuer ▸</button>
           {:else if d.sorte === 'touche'}
             <button class="btn" onclick={() => d.fermer('rien')}>⬜ Aucune touche</button>
             <button class="btn" onclick={() => d.fermer('liste')}>📋 Dans la liste…</button>
@@ -397,6 +504,47 @@
   .refus {
     color: var(--err);
     margin: 0 0 calc(10 * var(--u));
+  }
+  /* M2c : les choix d'un installateur de mod (une fenêtre plus large : descriptions longues). */
+  .boite:has(.fomod) {
+    width: min(calc(640 * var(--u)), 94vw);
+  }
+  .fomod {
+    display: grid;
+    gap: calc(10 * var(--u));
+    margin: 0 0 calc(10 * var(--u));
+  }
+  .etape-fomod {
+    border: 1px solid var(--line);
+    border-radius: calc(10 * var(--u));
+    padding: calc(8 * var(--u)) calc(10 * var(--u));
+    margin: 0;
+  }
+  .etape-fomod legend {
+    font-weight: 600;
+    padding: 0 calc(4 * var(--u));
+  }
+  .etape-fomod [role='radiogroup'],
+  .etape-fomod [role='group'] {
+    display: grid;
+    gap: calc(6 * var(--u));
+  }
+  .etape-fomod .option {
+    display: grid;
+    justify-items: start;
+    gap: calc(2 * var(--u));
+  }
+  .etape-fomod [aria-checked='true'] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .description-fomod {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    font-size: calc(12 * var(--u));
+  }
+  .conseille {
+    font-weight: 600;
   }
   .actions {
     display: flex;

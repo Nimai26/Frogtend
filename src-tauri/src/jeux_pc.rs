@@ -669,14 +669,31 @@ impl Registre {
 
     /// Le prochain jeu à télécharger (le plus ancien en attente).
     pub fn prochain(&self) -> Resultat<Option<JeuPc>> {
-        Ok(self
-            .db
-            .query_row(
-                &format!("SELECT {} FROM jeux_pc WHERE etat = 'attente' ORDER BY ajoute_le LIMIT 1", Self::COLONNES),
-                [],
-                Self::lire,
-            )
-            .optional()?)
+        self.prochain_hors(&[])
+    }
+
+    /// Le prochain jeu à télécharger, en sautant les jeux `occupes` (partie, pose de mod) : ils restent en attente et
+    /// repartent quand ils sont rendus.
+    pub fn prochain_hors(&self, occupes: &[i64]) -> Resultat<Option<JeuPc>> {
+        let mut st = self.db.prepare(&format!("SELECT {} FROM jeux_pc WHERE etat = 'attente' ORDER BY ajoute_le", Self::COLONNES))?;
+        let l = st.query_map([], Self::lire)?;
+        for j in l {
+            let j = j?;
+            if !occupes.contains(&j.id) {
+                return Ok(Some(j));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Ce jeu a-t-il un téléchargement en attente (le jeu entier, ou une version ajoutée) ?
+    pub fn a_un_telechargement_en_attente(&self, id: i64) -> Resultat<bool> {
+        let n: i64 = self.db.query_row(
+            "SELECT (SELECT COUNT(*) FROM jeux_pc WHERE id = ?1 AND etat = 'attente') + (SELECT COUNT(*) FROM versions_pc WHERE id = ?1 AND etat = 'attente')",
+            [id],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
     }
 
     pub fn changer_etat(&self, id: i64, etat: Etat, message: Option<&str>) -> Resultat<()> {
@@ -756,10 +773,20 @@ impl Registre {
 
     /// La prochaine version ajoutée à télécharger (la plus ancienne en attente) : (jeu, version).
     pub fn prochaine_version(&self) -> Resultat<Option<(i64, i64)>> {
-        Ok(self
-            .db
-            .query_row("SELECT id, version FROM versions_pc WHERE etat = 'attente' ORDER BY ajoute_le, version LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?)
+        self.prochaine_version_hors(&[])
+    }
+
+    /// La prochaine version ajoutée à télécharger, en sautant celles des jeux `occupes` (elles restent en attente).
+    pub fn prochaine_version_hors(&self, occupes: &[i64]) -> Resultat<Option<(i64, i64)>> {
+        let mut st = self.db.prepare("SELECT id, version FROM versions_pc WHERE etat = 'attente' ORDER BY ajoute_le, version")?;
+        let l = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        for x in l {
+            let x = x?;
+            if !occupes.contains(&x.0) {
+                return Ok(Some(x));
+            }
+        }
+        Ok(None)
     }
 
     /// Oublie une version ajoutée (annulée ou retirée).

@@ -657,20 +657,30 @@ impl Noyau {
     /// Ne fait rien si la file tourne déjà.
     pub async fn executer_file(&self, s: Arc<Session>, emettre: &(dyn Fn(Evenement) + Send + Sync)) -> Resultat<()> {
         if self.file_active.swap(true, Ordering::SeqCst) {
+            // Elle tourne déjà : elle refera un tour en finissant (un jeu rendu pendant qu'elle se terminait).
+            self.relance_demandee.store(true, Ordering::SeqCst);
             return Ok(());
         }
-        let resultat = self.boucle_file(&s, emettre).await;
-        self.file_active.store(false, Ordering::SeqCst);
-        resultat
+        loop {
+            self.relance_demandee.store(false, Ordering::SeqCst);
+            let resultat = self.boucle_file(&s, emettre).await;
+            self.file_active.store(false, Ordering::SeqCst);
+            // Une demande arrivée pendant le tour, et personne d'autre n'a repris la file : un tour de plus.
+            if resultat.is_err() || !self.relance_demandee.load(Ordering::SeqCst) || self.file_active.swap(true, Ordering::SeqCst) {
+                return resultat;
+            }
+        }
     }
 
     async fn boucle_file(&self, s: &Session, emettre: &(dyn Fn(Evenement) + Send + Sync)) -> Resultat<()> {
         let c = client(s)?;
         loop {
-            // Les jeux entiers d'abord ; puis les versions ajoutées à un jeu déjà là (jamais à la place d'un jeu).
-            let Some(jeu) = self.registre().prochain()? else {
+            // Les jeux entiers d'abord ; puis les versions ajoutées à un jeu déjà là (jamais à la place d'un jeu). Un jeu
+            // occupé (partie, pose de mod) est sauté : il reste en attente, et `liberer` relance la file quand il est rendu.
+            let occupes = self.ids_occupes();
+            let Some(jeu) = self.registre().prochain_hors(&occupes)? else {
                 // (Lue avant : le verrou du registre n'est jamais tenu pendant le téléchargement.)
-                let suivante = self.registre().prochaine_version()?;
+                let suivante = self.registre().prochaine_version_hors(&occupes)?;
                 match suivante {
                     Some((id, version)) => {
                         self.telecharger_une_version(c, id, version, emettre).await?;
@@ -683,8 +693,9 @@ impl Noyau {
             {
                 // Sous le verrou des jeux occupés (celui du rattachement) : un jeu rattaché entre-temps est repris au
                 // tour suivant sous son nouveau numéro.
-                let _o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
-                if self.registre().jeu(jeu.id)?.is_none() {
+                let o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+                // Occupé entre-temps : laissé en attente (le tour suivant le saute, sans boucler à vide).
+                if o.contains_key(&jeu.id) || self.registre().jeu(jeu.id)?.is_none() {
                     continue;
                 }
                 *self.en_cours.lock().unwrap_or_else(|e| e.into_inner()) = Some((jeu.id, arret.clone()));
@@ -738,7 +749,11 @@ impl Noyau {
         // Prise sous le verrou des jeux occupés (celui de `retirer_version`) : seulement si elle est TOUJOURS en attente
         // (retirée ou mise en pause entre-temps : laissée).
         let j = {
-            let _o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+            let o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+            // Le jeu est occupé (partie, pose de mod) : la version reste en attente ; `liberer` relance la file.
+            if o.contains_key(&id) {
+                return Ok(());
+            }
             let Some(j) = self.registre().jeu(id)? else {
                 self.registre().oublier_version(id, version)?;
                 return Ok(());
@@ -1219,6 +1234,58 @@ mod tests {
         assert!(de(31).cochable && de(32).cochable && !de(34).cochable);
         assert!(de(33).rang < de(31).rang && de(31).rang < de(32).rang, "{avis:?}");
         assert_eq!(de(35).fichiers, ["Super Mario World (USA).sfc"]);
+    }
+
+    /// Contre-relecture M2c (I1) : une version ajoutée d'un jeu OCCUPÉ (partie, pose de mod) ne démarre pas — elle reste
+    /// en attente, la file ne boucle pas à vide, et rendre le jeu relance la file.
+    #[tokio::test]
+    async fn une_version_d_un_jeu_occupe_attend_qu_il_soit_rendu() {
+        let (s, _) = serveur_mario();
+        let (_d, n, e) = noyau_ouvert(&s).await;
+        let empl = e.defaut[0].clone();
+        n.ajouter(300, 31, &empl, &e).await.unwrap();
+        n.executer_file(n.session().await.unwrap(), &|_| {}).await.unwrap();
+        n.installer(300, true).await.unwrap();
+        n.ajouter(300, 32, &empl, &e).await.unwrap();
+        let relances = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let r2 = relances.clone();
+        *n.relance_file.lock().unwrap() = Some(std::sync::Arc::new(move || {
+            r2.fetch_add(1, Ordering::SeqCst);
+        }));
+        let occupe = n.occuper_si_libre(300).expect("libre");
+        // La file tourne, saute le jeu occupé et s'arrête (jamais une boucle à vide).
+        tokio::time::timeout(std::time::Duration::from_secs(20), n.executer_file(n.session().await.unwrap(), &|_| {})).await.expect("pas de boucle").unwrap();
+        assert_eq!(n.registre().versions_ajoutees(300).unwrap()[0].etat, Etat::Attente, "rien ne démarre pendant que le jeu est occupé");
+        assert_eq!(n.registre().prochaine_version_hors(&[300]).unwrap(), None);
+        assert_eq!(n.registre().prochaine_version().unwrap(), Some((300, 32)));
+        assert!(n.registre().a_un_telechargement_en_attente(300).unwrap());
+        assert_eq!(relances.load(Ordering::SeqCst), 0);
+        // Rendu : la file est relancée (une fois), et la version se télécharge.
+        drop(occupe);
+        assert_eq!(relances.load(Ordering::SeqCst), 1);
+        n.executer_file(n.session().await.unwrap(), &|_| {}).await.unwrap();
+        assert_eq!(n.registre().versions_ajoutees(300).unwrap()[0].etat, Etat::Telecharge);
+        assert!(!n.registre().a_un_telechargement_en_attente(300).unwrap());
+        // Rien n'attend : rendre le jeu ne relance rien.
+        drop(n.occuper_si_libre(300).unwrap());
+        assert_eq!(relances.load(Ordering::SeqCst), 1);
+    }
+
+    /// Contre-relecture M2c : une demande de la file pendant qu'elle tourne n'est jamais perdue (elle est notée, et la file
+    /// refait un tour en finissant).
+    #[tokio::test]
+    async fn une_demande_pendant_que_la_file_tourne_est_retenue() {
+        let (s, _) = serveur_mario();
+        let (_d, n, e) = noyau_ouvert(&s).await;
+        n.file_active.store(true, Ordering::SeqCst);
+        n.executer_file(n.session().await.unwrap(), &|_| {}).await.unwrap();
+        assert!(n.relance_demandee.load(Ordering::SeqCst), "la demande est notée");
+        n.file_active.store(false, Ordering::SeqCst);
+        // La file tourne pour de bon (le jeu en attente arrive), et la demande notée est consommée.
+        n.ajouter(300, 31, &e.defaut[0].clone(), &e).await.unwrap();
+        n.executer_file(n.session().await.unwrap(), &|_| {}).await.unwrap();
+        assert!(!n.relance_demandee.load(Ordering::SeqCst) && !n.file_active.load(Ordering::SeqCst));
+        assert_eq!(n.registre().jeu(300).unwrap().unwrap().etat, Etat::Telecharge);
     }
 
     #[tokio::test]

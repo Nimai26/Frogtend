@@ -25,7 +25,38 @@ export interface VueMods {
   lieuDuFocus: () => { conteneur: ParentNode | null; secours: HTMLElement | null };
 }
 
+/** M2c (04/12) : une liste servie PAGE PAR PAGE par Firehouse (les mods de tous les jeux PC). La liste commune ne filtre
+ * plus rien elle-même : l'onglet, la recherche (≈ 400 ms après la dernière frappe) et le tri partent chez Firehouse ;
+ * « Voir N de plus » demande la page suivante ; au plafond (~500 lignes), « Affine la recherche ». */
+export interface PaginationServeur {
+  /** L'onglet affiché (la source ne garde que ses mods). */
+  readonly onglet: string;
+  changerOnglet(o: string): void;
+  /** Le nombre de mods d'un onglet chez Firehouse (`null` : pas encore lu). */
+  nombre(o: string): number | null;
+  /** Combien d'autres mods attendent chez Firehouse dans cet onglet (0 : aucun). */
+  readonly encore: number;
+  /** Au plafond de lignes chargées : plus de « Voir de plus », « Affine la recherche ». */
+  readonly auPlafond: boolean;
+  /** Une page est en route. */
+  readonly enChargement: boolean;
+  /** La page suivante ; rend le nombre de mods ajoutés (un mod déjà affiché est écarté). */
+  chargerSuite(): Promise<number>;
+  /** La recherche se fait chez Firehouse dans cet onglet (sinon, pas de champ de recherche). */
+  readonly recherchable: boolean;
+  /** Cherche (les réponses dépassées sont jetées par la source). */
+  rechercher(q: string): void;
+  /** Les tris proposés dans cet onglet (vide : aucun). */
+  readonly tris: ChoixListe[];
+  readonly tri: string;
+  trier(t: string): void;
+  /** La taille d'une page (50 au bureau, 25 au canapé). */
+  readonly paquet: number;
+}
+
 export interface SourceMods<M extends ModListe> {
+  /** M2c : la liste est servie page par page par Firehouse (option). */
+  readonly serveur?: PaginationServeur | null;
   /** La liste a été lue (même en échec) : avant, « Chargement… ». */
   readonly charge: boolean;
   /** Ce qu'il faut dire À LA PLACE de la liste (illisible, aucun mod) ; `null` : la liste se montre. */

@@ -2,6 +2,7 @@
 // Aucune fenêtre native : ces fonctions ouvrent des fenêtres propres à l'application et rendent une promesse.
 
 import { deduireTypeToast, dureeToast, type TypeToast } from './messages';
+import { cochesInitiales, type EtapeFomodFenetre, type ReponseRappel } from './fomod';
 
 export interface OptionChoix<T = string> {
   valeur: T;
@@ -52,6 +53,22 @@ export type Dialogue =
       fermer: (r: unknown[] | null) => void;
     })
   | (Base & { sorte: 'informer'; fermer: () => void })
+  | (Base & {
+      /** M2c : les choix d'un installateur de mod. Un groupe par étape (radio ou cases, `role` + `aria-checked`, jamais
+       * d'`input` natif), la description toujours visible, ⭐ conseillé ; « Continuer ▸ » rappelle Firehouse avec TOUS
+       * les choix : des étapes nouvelles s'ajoutent dessous (le focus va sur leur premier choix), un refus se dit dans
+       * la fenêtre (qui reste ouverte), fini la ferme avec les choix. */
+      sorte: 'fomod';
+      etapes: EtapeFomodFenetre[];
+      coches: Record<string, boolean>;
+      /** Un rappel à Firehouse est en cours : les boutons sont `aria-disabled` (jamais `disabled` : le focus reste). */
+      enRappel: boolean;
+      refus: string | null;
+      /** Après un rappel : l'option qui prend le focus (la première de la première étape nouvelle). */
+      focusSur: string | null;
+      rappel: (choix: string[]) => Promise<ReponseRappel>;
+      fermer: (r: string[] | null) => void;
+    })
   | (Base & {
       /** SV4 : « Comment rejoindre » un serveur — des étapes numérotées, des valeurs EN GRAND (adresse, mot de passe),
        * « Lancer » (focalisé d'office) et « Annuler » ; au bureau, un bouton de copie qui ne ferme pas la fenêtre. */
@@ -224,6 +241,27 @@ export function cocher<T>(
     libelleValider: o.libelleValider ?? 'Valider',
     toutCocher: o.toutCocher,
     fermer: fermer as (r: unknown[] | null) => void,
+  }));
+}
+
+/** M2c : les choix d'un installateur de mod (fenêtre maison, même au canapé : la croix, A coche, B annule). `rappel`
+ * reçoit TOUS les choix cochés et dit la suite. Rend les choix quand c'est fini, ou `null` (annulé). */
+export function choisirFomod(
+  titre: string,
+  o: { message?: string; etapes: EtapeFomodFenetre[]; rappel: (choix: string[]) => Promise<ReponseRappel> },
+): Promise<string[] | null> {
+  return ouvrir<string[] | null>((id, fermer) => ({
+    id,
+    sorte: 'fomod',
+    titre,
+    message: o.message,
+    etapes: o.etapes,
+    coches: cochesInitiales(o.etapes),
+    enRappel: false,
+    refus: null,
+    focusSur: null,
+    rappel: o.rappel,
+    fermer,
   }));
 }
 

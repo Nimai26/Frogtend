@@ -1,0 +1,426 @@
+// 🧩 M2c (04/12) : la source « Tous les mods » de la page des mods d'un jeu PC (bureau et canapé), servie PAGE PAR PAGE
+// par Firehouse (contrat 1.62) — pour N'IMPORTE QUEL jeu PC. Elle lit le jeu de Nexus (la personne choisit si Firehouse
+// n'est pas sûr), le savoir (préparé par l'IA ? la version du programme), les mods déjà posés par Frogtend, puis la page
+// de l'onglet (Recommandés, Essentiels, Tous). La liste de TOUS les mods porte un verdict de compatibilité par mod,
+// calculé en fond chez Firehouse : tant qu'il y en a « en cours », la même page est relue au plus toutes les 30 s et
+// chaque verdict est mis à jour PAR mod, sans bouger ni l'ordre ni le focus ; la relecture s'arrête en quittant la page
+// ou au lancement d'une partie. Une action à la fois ; après chacune, les mods posés sont relus et le focus revient à
+// la ligne.
+import { api, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
+import { cibleDuFocus } from '$lib/contenus/mods';
+import type { ChoixListe, PaginationServeur, SourceMods, VueMods } from '$lib/contenus/sourceMods';
+import { choisir, toast } from '$lib/dialogues/fenetres.svelte';
+import { motifDuRefus } from '$lib/dialogues/messages';
+import { lancementImpossible, retirerModPose } from '$lib/ludotheque/jeu.svelte';
+import { selectionner } from '$lib/taodbox/manette.svelte';
+import { tick } from 'svelte';
+import { installerModNexus } from './installNexus';
+import {
+  ajouterPage,
+  incompatibleCertain,
+  lignesNexus,
+  majVerdicts,
+  ONGLETS_NEXUS,
+  paquetNexus,
+  PLAFOND_NEXUS,
+  pourquoiVideNexus,
+  RELECTURE_VERDICTS_MS,
+  TRIS_NEXUS,
+  type ModNexusVu,
+} from './modsNexus';
+
+/** Ce que la source garde d'un onglet. */
+interface EtatOnglet {
+  mods: ModPcNexus[];
+  total: number | null;
+  /** La position de la page suivante chez Firehouse (ce qu'il a SERVI, doublons compris : jamais redemandé). */
+  suivant: number;
+  /** La dernière page lue (version reconnue, vérifications en cours). */
+  derniere: ListeModsPc | null;
+  erreur: string | null;
+  /** Les pages dont des verdicts sont encore en cours (offset → count), pour les relire. */
+  aRelire: Map<number, number>;
+}
+
+const vide = (): EtatOnglet => ({ mods: [], total: null, suivant: 0, derniere: null, erreur: null, aRelire: new Map() });
+
+/** Le message quand la version du jeu n'a pas pu être lue (la liste de tous les mods n'est pas demandée). */
+export const SANS_VERSION =
+  'Frogtend n’a pas pu lire la version de ton jeu : la liste de tous les mods compatibles n’est pas disponible. Les recommandés et les essentiels restent là.';
+
+export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
+  id = $state(0);
+  titre = $state('');
+  canape = $state(false);
+  jeu = $state<JeuNexusPc | null>(null);
+  savoir = $state<SavoirModsPc | null>(null);
+  poses = $state<ModInstalle[]>([]);
+  /** Ce qui empêche de lire (Firehouse injoignable…), dit à la place de la liste. */
+  erreurJeu = $state<string | null>(null);
+  charge = $state(false);
+  onglet = $state('recommandes');
+  tri = $state('endorsements');
+  q = $state('');
+  enChargement = $state(false);
+  /** L'action en cours (la clé de sa ligne), de la question à la fin. */
+  action = $state<string | null>(null);
+  /** Ce que le lecteur d'écran entend. */
+  annonce = $state('');
+  private parOnglet = $state<Record<string, EtatOnglet>>({ recommandes: vide(), essentiels: vide(), tous: vide() });
+  /** Le total de TOUS les mods (pour « Tous les mods (24 713) »), dès qu'il est connu. */
+  totalTous = $state<number | null>(null);
+
+  /** Une lecture en cours (un autre jeu, profil, onglet, recherche ou tri : les réponses d'avant sont jetées). */
+  private generation = 0;
+  /** L'ouverture de la page pour un jeu et un profil (une action finie sur une autre ouverture ne touche à rien). */
+  private ouverture = 0;
+  private minuterie: ReturnType<typeof setTimeout> | null = null;
+  private ordre: string[] = [];
+  private vue: VueMods = { ordreVisible: () => this.mods.map((m) => m.cle), lieuDuFocus: () => ({ conteneur: null, secours: null }) };
+
+  readonly onglets = ONGLETS_NEXUS;
+  readonly filtres: ChoixListe[] = [];
+  get serveur(): PaginationServeur {
+    return this;
+  }
+  get domaine(): string | null {
+    return this.jeu?.etat === 'pret' ? this.jeu.domaine : null;
+  }
+  get courant(): EtatOnglet {
+    return this.parOnglet[this.onglet] ?? vide();
+  }
+  mods = $derived(lignesNexus(this.parOnglet[this.onglet]?.mods ?? [], this.poses, this.jeu?.etat === 'pret' ? this.jeu.domaine : null));
+
+  get paquet() {
+    return paquetNexus(this.canape);
+  }
+  get messageSansListe(): string | null {
+    if (this.erreurJeu) return `⚠ ${this.erreurJeu}`;
+    if (this.jeu?.etat === 'inconnu') return 'Firehouse ne trouve pas ce jeu sur Nexus Mods : pas de mods à proposer pour l’instant.';
+    if (this.jeu?.etat === 'a_choisir') return null;
+    return null;
+  }
+  /** Le savoir ne permet pas de poser (inconnu, ou refusé par Frogtend) : le motif, dit en tête. */
+  get motifSansPose(): string | null {
+    const s = this.savoir;
+    if (!s) return null;
+    if (s.refus) return `⚠ ${s.refus}`;
+    if (s.etat !== 'valide' && s.etat !== 'a_confirmer') return 'Firehouse ne sait pas encore poser les mods de ce jeu : tu peux les parcourir, pas les installer.';
+    return null;
+  }
+  get bloque() {
+    return lancementImpossible() || this.action !== null;
+  }
+  nombre(o: string): number | null {
+    return this.parOnglet[o]?.total ?? null;
+  }
+  get encore(): number {
+    const c = this.courant;
+    if (c.total === null) return 0;
+    return Math.max(0, c.total - c.suivant);
+  }
+  get auPlafond(): boolean {
+    return this.courant.mods.length >= PLAFOND_NEXUS;
+  }
+  get recherchable(): boolean {
+    return this.onglet === 'tous' && !!this.savoir?.version_exe;
+  }
+  get tris(): ChoixListe[] {
+    return this.onglet === 'tous' && !!this.savoir?.version_exe ? TRIS_NEXUS : [];
+  }
+  /** Des verdicts de compatibilité encore en cours de calcul chez Firehouse (dans « Tous »). */
+  get verificationsEnCours(): number {
+    return this.parOnglet.tous.derniere?.verifications_en_cours ?? 0;
+  }
+  /** La dernière page lue de « Tous » (la version du jeu reconnue par Firehouse, ou non). */
+  get derniereTous(): ListeModsPc | null {
+    return this.parOnglet.tous.derniere;
+  }
+
+  dansOnglet() {
+    return true;
+  }
+  repondAuFiltre() {
+    return true;
+  }
+  indexRecherche() {
+    return [];
+  }
+  pourquoiVide(o: string, _f: string | null, r: string) {
+    if (this.enChargement) return 'Chargement…';
+    if (this.jeu?.etat === 'a_choisir') return 'Choisis d’abord le jeu sur Nexus Mods (ci-dessus).';
+    const sansVersion = o === 'tous' && this.savoir && !this.savoir.version_exe ? SANS_VERSION : null;
+    return pourquoiVideNexus(o, r || this.q, this.parOnglet[o]?.erreur ?? null, sansVersion);
+  }
+  grise(m: ModNexusVu) {
+    return !m.pose && incompatibleCertain(m.mod.compatibilite);
+  }
+  commandeActive(m: ModNexusVu) {
+    return !this.desactivee(m);
+  }
+  /** La commande de la ligne est grisée : partie en cours, action en cours, ou (installer) le savoir ne permet pas de
+   * poser, ou le mod ne marche certainement pas avec cette version du jeu (dit sur sa ligne). */
+  desactivee(m: ModNexusVu): boolean {
+    if (this.bloque) return true;
+    if (m.pose) return false;
+    return this.motifSansPose !== null || this.domaine === null || incompatibleCertain(m.mod.compatibilite);
+  }
+  brancher(v: VueMods) {
+    this.vue = v;
+  }
+
+  private vivante(g: number) {
+    return g === this.generation;
+  }
+
+  /** Un autre jeu, ou un autre profil : tout est remis à zéro, puis lu. */
+  ouvrir(id: number, titre: string, canape: boolean) {
+    this.fermer();
+    this.generation++;
+    this.ouverture++;
+    this.id = id;
+    this.titre = titre;
+    this.canape = canape;
+    this.jeu = null;
+    this.savoir = null;
+    this.poses = [];
+    this.erreurJeu = null;
+    this.onglet = 'recommandes';
+    this.tri = 'endorsements';
+    this.q = '';
+    this.totalTous = null;
+    this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
+    this.action = null;
+    this.charge = false;
+    void this.lireTout(this.generation);
+  }
+
+  /** On quitte la page : plus aucune relecture. */
+  fermer() {
+    if (this.minuterie) clearTimeout(this.minuterie);
+    this.minuterie = null;
+    this.generation++;
+  }
+
+  /** Le jeu de Nexus, puis (s'il est connu) le savoir, les mods posés, la page de l'onglet et le total de tous. */
+  private async lireTout(g: number, jeu?: JeuNexusPc) {
+    const id = this.id;
+    try {
+      const j = jeu ?? (await api.modsPcJeuNexus(id));
+      if (!this.vivante(g)) return;
+      this.jeu = j;
+      if (j.etat !== 'pret' || !j.domaine) {
+        this.charge = true;
+        return;
+      }
+      const d = j.domaine;
+      const [savoir, poses] = await Promise.all([api.modsPcSavoir(id, d).catch((e) => ({ erreur: motifDuRefus(e) })), api.modsInstalles(id).catch(() => [] as ModInstalle[])]);
+      if (!this.vivante(g)) return;
+      this.savoir = 'erreur' in savoir ? null : savoir;
+      if ('erreur' in savoir) this.erreurJeu = savoir.erreur;
+      this.poses = poses;
+      await this.lirePage(g, this.onglet, 0);
+      // Le total de TOUS les mods (le sélecteur le dit) : la première page, gardée pour l'onglet « Tous ».
+      if (this.onglet !== 'tous' && this.savoir?.version_exe) void this.lirePage(g, 'tous', 0);
+    } catch (e) {
+      if (this.vivante(g)) this.erreurJeu = motifDuRefus(e);
+    } finally {
+      if (this.vivante(g)) this.charge = true;
+    }
+  }
+
+  /** Une page d'un onglet (offset 0 : la remplace ; sinon : l'ajoute, mods déjà affichés écartés). Rend le nombre ajouté. */
+  private async lirePage(g: number, onglet: string, offset: number): Promise<number> {
+    const d = this.domaine;
+    if (!d) return 0;
+    if (onglet === 'tous' && !this.savoir?.version_exe) return 0;
+    const q = onglet === 'tous' ? this.q.trim() || null : null;
+    const tri = onglet === 'tous' ? this.tri : null;
+    const count = this.paquet;
+    if (onglet === this.onglet) this.enChargement = true;
+    try {
+      const l = await api.modsPcListe(this.id, d, onglet, offset, count, q, tri);
+      if (!this.vivante(g)) return 0;
+      const e = this.parOnglet[onglet];
+      const { mods, ajoutes } = offset === 0 ? { mods: ajouterPage([], l.mods).mods, ajoutes: l.mods.length } : ajouterPage(e.mods, l.mods);
+      const aRelire = offset === 0 ? new Map<number, number>() : new Map(e.aRelire);
+      if (l.verifications_en_cours > 0) aRelire.set(offset, count);
+      // Une page vide avant le total annoncé : la liste s'arrête là (jamais un « Voir de plus » qui ne ferait rien).
+      const suivant = offset + l.mods.length;
+      const total = l.mods.length === 0 && offset > 0 ? suivant : l.total;
+      this.parOnglet[onglet] = { mods, total, suivant, derniere: l, erreur: null, aRelire };
+      if (onglet === 'tous' && !q) this.totalTous = l.total;
+      if (aRelire.size) this.planifierRelecture(g);
+      return ajoutes;
+    } catch (x) {
+      if (this.vivante(g)) this.parOnglet[onglet] = { ...this.parOnglet[onglet], erreur: motifDuRefus(x) };
+      return 0;
+    } finally {
+      if (this.vivante(g) && onglet === this.onglet) this.enChargement = false;
+    }
+  }
+
+  /** Relit, au plus toutes les 30 s, les pages de « Tous » dont des verdicts sont en cours ; s'arrête en quittant la page
+   * ou au lancement d'une partie. */
+  private planifierRelecture(g: number) {
+    if (this.minuterie || !this.vivante(g)) return;
+    this.minuterie = setTimeout(() => {
+      this.minuterie = null;
+      void this.relireVerdicts(g);
+    }, RELECTURE_VERDICTS_MS);
+  }
+
+  private async relireVerdicts(g: number) {
+    if (!this.vivante(g) || lancementImpossible()) return;
+    const d = this.domaine;
+    const e = this.parOnglet.tous;
+    if (!d || !e.aRelire.size) return;
+    const q = this.q.trim() || null;
+    for (const [offset, count] of [...e.aRelire]) {
+      try {
+        const l = await api.modsPcListe(this.id, d, 'tous', offset, count, q, this.tri);
+        if (!this.vivante(g)) return;
+        majVerdicts(this.parOnglet.tous.mods, l.mods);
+        if (l.verifications_en_cours > 0) this.parOnglet.tous.aRelire.set(offset, count);
+        else this.parOnglet.tous.aRelire.delete(offset);
+        this.parOnglet.tous.derniere = l;
+      } catch {
+        // Trop tôt (le cœur garde le rythme des 30 s) ou Firehouse injoignable : la page sera relue au tour suivant.
+      }
+    }
+    if (this.vivante(g) && this.parOnglet.tous.aRelire.size) this.planifierRelecture(g);
+  }
+
+  changerOnglet(o: string) {
+    if (o === this.onglet) return;
+    // Une recherche en cours s'efface avec l'onglet : ses résultats aussi (jamais une liste trouvée sous un champ vide).
+    if (this.q.trim()) this.oublierRecherche();
+    this.onglet = o;
+    const e = this.parOnglet[o];
+    // Déjà lu (sans recherche) : rien à redemander ; sinon la première page.
+    if (e && e.total !== null && !e.erreur) return;
+    void this.lirePage(this.generation, o, 0);
+  }
+
+  rechercher(q: string) {
+    if (q.trim() === this.q.trim()) return;
+    this.q = q;
+    // Une nouvelle recherche : les relectures et réponses d'avant sont jetées ; « Tous » relu tout de suite s'il est
+    // affiché, sinon à son ouverture.
+    if (this.onglet === 'tous') this.relancer();
+    else this.oublierRecherche();
+  }
+
+  /** La recherche oubliée : « Tous » repart de zéro (relu à son ouverture). */
+  private oublierRecherche() {
+    this.q = '';
+    if (this.minuterie) clearTimeout(this.minuterie);
+    this.minuterie = null;
+    this.generation++;
+    this.parOnglet.tous = vide();
+  }
+
+  trier(t: string) {
+    if (t === this.tri || !TRIS_NEXUS.some((x) => x.cle === t)) return;
+    this.tri = t;
+    this.relancer();
+  }
+
+  /** Repart de la première page de « Tous » (recherche ou tri changés) : les réponses d'avant sont jetées. */
+  private relancer() {
+    if (this.minuterie) clearTimeout(this.minuterie);
+    this.minuterie = null;
+    this.generation++;
+    this.parOnglet.tous = vide();
+    void this.lirePage(this.generation, 'tous', 0);
+  }
+
+  async chargerSuite(): Promise<number> {
+    if (this.enChargement || this.auPlafond || this.encore <= 0) return 0;
+    const o = this.onglet;
+    const n = await this.lirePage(this.generation, o, this.courant.suivant);
+    // Un échec de la page suivante est dit (la liste déjà là reste affichée).
+    const e = this.parOnglet[o]?.erreur;
+    if (e) {
+      toast(`Firehouse n’a pas répondu : ${e} Réessaie.`, 'erreur');
+      this.parOnglet[o] = { ...this.parOnglet[o], erreur: null };
+    }
+    return n;
+  }
+
+  /** Après une partie : les mods posés sont relus, la relecture des verdicts reprend. */
+  async relire() {
+    const g = this.generation;
+    const poses = await api.modsInstalles(this.id).catch(() => null);
+    if (!this.vivante(g)) return;
+    if (poses) this.poses = poses;
+    if (this.parOnglet.tous.aRelire.size) this.planifierRelecture(g);
+  }
+
+  /** 🔎 Le jeu de Nexus choisi par la personne (Firehouse n'était pas sûr), ou un autre (`changer`). */
+  async choisirJeu(changer = false) {
+    if (this.bloque) return;
+    const id = this.id;
+    let j = this.jeu;
+    try {
+      if (changer) {
+        j = await api.modsPcJeuNexus(id, null, null, true);
+        if (id !== this.id) return;
+      }
+      if (j?.etat === 'a_choisir') {
+        const c = await choisir(
+          '🔎 Quel jeu sur Nexus Mods ?',
+          j.candidats.map((x) => ({ valeur: x, libelle: x.nom || x.domaine, detail: x.certitude === 'moyenne' ? 'Firehouse n’en est pas sûr' : undefined })),
+          'Firehouse n’est pas sûr du jeu de Nexus Mods qui correspond à celui-ci : choisis-le (ou annule).',
+        );
+        if (!c || id !== this.id) return;
+        j = await api.modsPcJeuNexus(id, c.domaine, c.nom);
+      }
+      if (!j || id !== this.id) return;
+      this.fermer();
+      this.generation++;
+      this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
+      this.totalTous = null;
+      this.savoir = null;
+      this.charge = false;
+      await this.lireTout(this.generation, j);
+    } catch (e) {
+      toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+    }
+  }
+
+  /** Après une action, le focus revient à la ligne du mod (ou à la suivante), jamais en haut de la page. */
+  private async rendreFocus(cle: string) {
+    await tick();
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return;
+    const { conteneur, secours } = this.vue.lieuDuFocus();
+    const lignes = [...(conteneur?.querySelectorAll<HTMLElement>('li[data-cle]') ?? [])];
+    const cible = cibleDuFocus(lignes, cle, this.ordre, secours);
+    if (cible) selectionner(cible);
+  }
+
+  /** La commande d'une ligne : installer (accord chiffré d'abord), ou retirer un mod posé par Frogtend. */
+  async agir(m: ModNexusVu) {
+    if (this.desactivee(m)) return;
+    const d = this.domaine;
+    if (!d) return;
+    const o = this.ouverture;
+    const id = this.id;
+    this.action = m.cle;
+    this.ordre = this.vue.ordreVisible();
+    try {
+      if (m.pose) await retirerModPose(id, m.pose);
+      else await installerModNexus(id, d, { mod_id: m.mod.mod_id, nom: m.nom, compatibilite: m.mod.compatibilite ?? null });
+    } catch (x) {
+      toast(`Impossible : ${motifDuRefus(x)}`, 'erreur');
+    } finally {
+      if (o === this.ouverture) {
+        this.action = null;
+        const poses = await api.modsInstalles(id).catch(() => null);
+        if (o === this.ouverture && poses) this.poses = poses;
+      }
+    }
+    if (o === this.ouverture) await this.rendreFocus(m.cle);
+  }
+}

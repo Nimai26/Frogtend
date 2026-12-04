@@ -8,8 +8,11 @@
   // M2b (03/12) : les anciennes archives de mods (onglet « 🗂 Anciens téléchargements ») et « 🔎 Reconnaître mes anciens
   // mods », au bureau comme au canapé (au canapé, le dossier se choisit dans une liste à la manette), « ⏹ Arrêter » la
   // lecture, « 🔁 Changer de jeu Nexus ».
+  // M2c (04/12) : un sélecteur en tête, « 🧩 Mes mods | 📚 Tous les mods (total) » : « Mes mods » est la liste d'avant,
+  // inchangée ; « Tous les mods » est servie page par page par Firehouse (contrat 1.62 : Recommandés, Essentiels, Tous,
+  // compatibilité avec la version du jeu, fiche, vignette, installation avec ses choix), au bureau comme au canapé.
   import { page } from '$app/state';
-  import { taille } from '$lib/api';
+  import { adresseVignetteMod, taille } from '$lib/api';
   import { motifIncomplet, resumeAnciens } from './anciens';
   import type { ModPcVu } from './modsPc';
   import ListeMods from '$lib/contenus/ListeMods.svelte';
@@ -24,6 +27,10 @@
   import { blocVortexEnTete, commandePc, detailPc, libelleCommandePc, resumeModsPc } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
+  import { blocsFiche, libelleCompat, libelleTousLesMods, mentionsNexus, messageVersion, type ModNexusVu } from './modsNexus';
+  import { ModsNexusJeu } from './modsNexus.svelte';
+  import { seulementAuBureau } from '$lib/taodbox/canape';
+  import { ouvrirPageWeb } from '$lib/web';
 
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
   const titre = $derived(page.url.searchParams.get('titre') ?? '');
@@ -32,6 +39,13 @@
 
   const ms = new ModsPcJeu();
   const idMotif = 'mods-pc-motif';
+  /** M2c : « Tous les mods » (servis par Firehouse), ouverte au premier passage sur ce mode. */
+  const nx = new ModsNexusJeu();
+  const idMotifNx = 'mods-nx-motif';
+  let mode = $state<'mes' | 'tous'>('mes');
+  let nxOuverte = false;
+  // On quitte la page : plus aucune relecture des verdicts.
+  $effect(() => () => nx.fermer());
   let boutonVerifier = $state<HTMLButtonElement | null>(null);
   let boutonArreter = $state<HTMLButtonElement | null>(null);
   // La lecture commence : « ⏹ Arrêter » prend la sélection (à la manette comme au clavier).
@@ -47,15 +61,46 @@
   $effect(() => {
     const [j, p, ok] = [jeu, profil, possibles];
     void p;
-    untrack(() => ms.ouvrir(j, titre, ok));
+    untrack(() => {
+      ms.ouvrir(j, titre, ok);
+      // Un autre jeu ou un autre profil : « Tous les mods » repart de zéro (jamais la liste d'un autre profil).
+      nx.fermer();
+      nxOuverte = false;
+      mode = 'mes';
+    });
   });
+
+  /** « 🧩 Mes mods » ou « 📚 Tous les mods » : la liste change, le focus reste sur le bouton du sélecteur. */
+  async function changerMode(m: 'mes' | 'tous') {
+    if (m === mode) return;
+    if (m === 'tous' && !nxOuverte) {
+      nx.ouvrir(jeu, titre, canape);
+      nxOuverte = true;
+    } else if (m === 'tous') {
+      // La liste remonte avec un champ de recherche vide : la recherche d'avant est oubliée (jamais ses résultats seuls).
+      nx.rechercher('');
+    }
+    mode = m;
+    await tick();
+    selectionner(document.querySelector<HTMLElement>(`[data-mode="${m}"]`));
+  }
+
+  /** 🌐 La page du mod sur Nexus Mods : au bureau seulement (au canapé, le navigateur passerait derrière la télé). */
+  async function voirSurNexus(x: ModNexusVu) {
+    if (!nx.domaine || (await seulementAuBureau(`Ouvrir la page de « ${x.nom} »`))) return;
+    await ouvrirPageWeb(`https://www.nexusmods.com/${nx.domaine}/mods/${x.mod.mod_id}`);
+  }
 
   // Une partie finie : tout est relu (le jeu a pu changer, GOG Galaxy a pu s'ouvrir). Une valeur simple (leçon 28/10).
   const partieEnCours = $derived(lancementImpossible());
   let partieAvant = false;
   $effect(() => {
     const p = partieEnCours;
-    if (partieAvant && !p) untrack(() => void ms.relire());
+    if (partieAvant && !p)
+      untrack(() => {
+        void ms.relire();
+        if (nxOuverte) void nx.relire();
+      });
     partieAvant = p;
   });
 
@@ -195,19 +240,132 @@
   {/if}
 {/snippet}
 
-<ListeMods
-  source={ms}
-  {titre}
-  {canape}
-  ouverture={`${jeu}:${profil ?? ''}`}
-  placeholder="🔎 Chercher un mod (nom, ce qu’il fait)…"
-  aide="🎮 Croix pour choisir · A pour agir ou lire la fiche · LB / RB pour changer d’onglet · B pour revenir"
-  etat={etatPc}
-  {outils}
-  {commande}
-  {sousLigne}
-  {fiche}
-/>
+{#snippet selecteur()}
+  {#if ms.possibles}
+    <!-- M2c : « Mes mods » (la liste d'avant) ou « Tous les mods » (servis par Firehouse) ; un seul à la fois. -->
+    <div class="selecteur" role="group" aria-label="Quels mods montrer">
+      <button class="btn petit" data-mode="mes" aria-pressed={mode === 'mes'} onclick={() => changerMode('mes')}>🧩 Mes mods</button>
+      <button class="btn petit" data-mode="tous" aria-pressed={mode === 'tous'} onclick={() => changerMode('tous')}>📚 {libelleTousLesMods(nx.totalTous)}</button>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet commandeNx(x: ModNexusVu, c: CtxLigne<ModNexusVu>)}
+  <!-- Installer (accord chiffré d'abord) ou retirer un mod posé par Frogtend ; une commande grisée désigne son motif. -->
+  <button
+    class="btn petit"
+    class:danger={!!x.pose}
+    data-commande
+    data-sorte="commande"
+    tabindex={c.tab(x, 'commande')}
+    aria-label={`${x.pose ? '🗑 Retirer' : '⬇ Installer'} : ${x.nom}`}
+    aria-describedby={!x.pose && nx.motifSansPose ? idMotifNx : !x.pose && nx.desactivee(x) ? ident('etat', x) : undefined}
+    disabled={nx.desactivee(x)}
+    onclick={() => {
+      c.garder([x.cle]);
+      void nx.agir(x);
+    }}
+    onfocus={() => c.surFocus(x, 'commande')}
+    onkeydown={(e) => c.surTouche(e, x, 'commande')}>{x.pose ? '🗑 Retirer' : '⬇ Installer'}</button
+  >
+{/snippet}
+
+{#snippet sousLigneNx(x: ModNexusVu)}
+  <div class="ligne-nx">
+    {#if x.mod.image_empreinte && nx.domaine}
+      <!-- Une vignette de taille fixe, décorative ; absente ou introuvable : rien. -->
+      <img
+        class="vignette"
+        src={adresseVignetteMod(nx.domaine, x.mod.mod_id, x.mod.image_empreinte, 160)}
+        alt=""
+        loading="lazy"
+        onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)}
+      />
+    {/if}
+    <p class="muted" id={ident('etat', x)}>
+      {#if x.pose}<span>✅ Posé par Frogtend</span>{/if}
+      {#if libelleCompat(x.mod.compatibilite)}<span class="compat">{libelleCompat(x.mod.compatibilite)}</span>{/if}
+      {#each mentionsNexus(x.mod) as m (m)}<span>{m}</span>{/each}
+    </p>
+  </div>
+{/snippet}
+
+{#snippet ficheNx(x: ModNexusVu, ou: 'ligne' | 'detail')}
+  <!-- La fiche d'un mod : jamais un chemin ni un nom de fichier technique. -->
+  {#if ou === 'detail'}<h2>{x.nom}</h2>{/if}
+  {#if ou === 'detail' && x.mod.image_empreinte && nx.domaine}
+    <img
+      class="vignette grande"
+      src={adresseVignetteMod(nx.domaine, x.mod.mod_id, x.mod.image_empreinte, 320)}
+      alt=""
+      loading="lazy"
+      onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)}
+    />
+  {/if}
+  {#if libelleCompat(x.mod.compatibilite)}
+    <p>{libelleCompat(x.mod.compatibilite)}{#if !x.mod.compatibilite?.en_cours && x.mod.compatibilite?.raison} — {x.mod.compatibilite.raison}{/if}</p>
+  {/if}
+  {#each blocsFiche(x.mod.fiche_fr) as b (b.titre)}
+    <p class="description"><strong>{b.titre} :</strong> {b.texte}</p>
+  {/each}
+  {#if !x.mod.fiche_fr && ou === 'detail'}<p class="muted">Pas encore de fiche en français.</p>{/if}
+  {#if x.mod.auteur || x.mod.version}
+    <p class="muted">{x.mod.auteur ? `Par ${x.mod.auteur}` : ''}{x.mod.auteur && x.mod.version ? ' · ' : ''}{x.mod.version ? `version ${x.mod.version}` : ''}</p>
+  {/if}
+  {#if x.pose}<p class="muted">Frogtend a gardé de côté les fichiers du jeu qu’il remplace : le retirer remet le jeu comme avant.</p>{/if}
+  <div class="actions"><button class="btn petit" onclick={() => voirSurNexus(x)}>🌐 Voir sur Nexus Mods</button></div>
+{/snippet}
+
+{#snippet etatNx()}
+  <section class="etat" aria-label="Où en sont les mods de Nexus Mods">
+    {#if nx.jeu?.etat === 'a_choisir'}
+      <p>Firehouse n’est pas sûr du jeu de Nexus Mods qui correspond à celui-ci.</p>
+      <div class="actions"><button class="btn petit" onclick={() => nx.choisirJeu()} disabled={nx.bloque}>🔎 Choisir le jeu sur Nexus Mods</button></div>
+    {:else if nx.jeu?.etat === 'pret'}
+      <p class="resume">🧩 Les mods de Nexus Mods{nx.jeu.nom ? ` pour ${nx.jeu.nom}` : ''}, préparés par Firehouse.</p>
+      {#if nx.savoir?.etat === 'a_confirmer' && !nx.motifSansPose}
+        <p class="muted">🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.</p>
+      {/if}
+      {#if nx.motifSansPose}<p class="bord err" id={idMotifNx}>{nx.motifSansPose}</p>{/if}
+      {#if nx.onglet === 'tous' && messageVersion(nx.derniereTous)}<p class="muted">{messageVersion(nx.derniereTous)}</p>{/if}
+      <!-- Une région permanente : seul son texte change (le lecteur d'écran l'annonce). -->
+      <p class="muted" aria-live="polite">{nx.onglet === 'tous' && nx.verificationsEnCours > 0 ? '⏳ Vérification de la compatibilité en cours chez Firehouse…' : ''}</p>
+      <p class="muted">Frogtend garde de côté tout ce qu’un mod remplace et peut tout retirer.</p>
+      <div class="actions"><button class="btn petit" onclick={() => nx.choisirJeu(true)} disabled={nx.bloque}>🔁 Changer de jeu Nexus</button></div>
+    {/if}
+  </section>
+{/snippet}
+
+{#if mode === 'tous'}
+  <ListeMods
+    source={nx}
+    {titre}
+    {canape}
+    ouverture={`${jeu}:${profil ?? ''}:tous`}
+    placeholder="🔎 Chercher un mod par son nom…"
+    aide="🎮 Croix pour choisir · A pour installer ou lire la fiche · LB / RB pour changer d’onglet · B pour revenir"
+    etat={etatNx}
+    commande={commandeNx}
+    sousLigne={sousLigneNx}
+    fiche={ficheNx}
+    {selecteur}
+  />
+{:else}
+  <ListeMods
+    source={ms}
+    {titre}
+    {canape}
+    ouverture={`${jeu}:${profil ?? ''}`}
+    placeholder="🔎 Chercher un mod (nom, ce qu’il fait)…"
+    aide="🎮 Croix pour choisir · A pour agir ou lire la fiche · LB / RB pour changer d’onglet · B pour revenir"
+    etat={etatPc}
+    {outils}
+    {commande}
+    {sousLigne}
+    {fiche}
+    {selecteur}
+  />
+{/if}
 
 <style>
   h2 {
@@ -226,6 +384,45 @@
     display: flex;
     gap: calc(6 * var(--u));
     flex-wrap: wrap;
+  }
+  /* M2c : le sélecteur « Mes mods | Tous les mods » (le mode choisi : la sélection de la charte, jamais la couleur seule). */
+  .selecteur {
+    display: flex;
+    gap: calc(6 * var(--u));
+    flex-wrap: wrap;
+  }
+  .selecteur [aria-pressed='true'] {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  .ligne-nx {
+    display: flex;
+    gap: calc(8 * var(--u));
+    align-items: center;
+  }
+  .ligne-nx p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(4 * var(--u)) calc(10 * var(--u));
+  }
+  .compat {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  /* La vignette : une boîte de taille fixe (16:9), rien ne bouge quand elle arrive. */
+  .vignette {
+    flex: none;
+    width: calc(96 * var(--u));
+    height: calc(54 * var(--u));
+    object-fit: cover;
+    border-radius: calc(6 * var(--u));
+    background: var(--bg2);
+  }
+  .vignette.grande {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
   }
   .bilan,
   .anciens {

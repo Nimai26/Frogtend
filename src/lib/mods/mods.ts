@@ -107,7 +107,11 @@ export interface ProgresMod {
     | 'verification_finale'
     // M2b : la lecture des anciennes archives de mods (en octets), puis leur reconnaissance sur Nexus (en mods).
     | 'lecture'
-    | 'reconnaissance';
+    | 'reconnaissance'
+    // M2c : le fichier préparé chez Firehouse (en octets, reçus de Nexus par Firehouse), puis les lignes qui allument le
+    // mod dans le jeu (comptées, jamais montrées : pas de nom de fichier technique).
+    | 'obtention'
+    | 'activation';
   faits: number;
   total: number;
   /** Octets par seconde (0 : inconnu). */
@@ -132,6 +136,8 @@ export const ETAPE_MOD: Record<ProgresMod['etape'], string> = {
   verification_finale: 'Vérification',
   lecture: 'Lecture des anciennes archives',
   reconnaissance: 'Reconnaissance sur Nexus Mods',
+  obtention: 'Préparation chez Firehouse',
+  activation: 'Allumage dans le jeu',
 };
 
 /** Les étapes sans rien à compter (un programme travaille) : une phrase et une barre animée, jamais « 0 o ». */
@@ -153,6 +159,8 @@ export function pourcentMod(p: ProgresMod): number {
  * « Infinity ». */
 export function chiffresMod(p: ProgresMod, approx = false): string {
   if (etapeSansCompte(p.etape)) return PENDANT_INSTALLATION;
+  // M2c : l'allumage est instantané ; rien à chiffrer (jamais un nom de fichier technique).
+  if (p.etape === 'activation') return '';
   if (p.etape === 'reconnaissance') {
     const fr = (n: number) => n.toLocaleString('fr-FR');
     return `${fr(p.faits)} mod${p.faits > 1 ? 's' : ''} sur ${fr(p.total)}`;

@@ -120,6 +120,20 @@ describe('retirer un mod posé', () => {
     expect(await retirerModPose(3, pose)).toBe(false);
     expect(f.desinstaller).not.toHaveBeenCalled();
   });
+  it('M2c : un mod posé d’après Firehouse dit ce que son retrait fait aux parties ; les réglages absents : leur nombre, en français simple', async () => {
+    f.desinstaller.mockImplementationOnce(async () => ({ gardes: [], laisses_a_la_boutique: [], lignes_absentes: ['*Immersive Citizens - ELE patch.esp'] }) as never);
+    const nexus: ModInstalle = { ...pose, mod_nom: 'Immersive Citizens', domaine: 'skyrimspecialedition', mod_id: 173, sauvegardes: 'Retirer un mod de contenu peut casser une partie en cours.' };
+    expect(await retirerModPose(3, nexus)).toBe(true);
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('💾 Tes parties : Retirer un mod de contenu');
+    const dits = f.toast.mock.calls.map((c) => String(c[0]));
+    expect(dits.some((t) => t.includes('Un réglage qui allumait ce mod'))).toBe(true);
+    // Jamais le nom technique de la ligne.
+    expect(dits.some((t) => t.includes('.esp'))).toBe(false);
+    // Un mod d'avant (sans texte des parties) : le message d'avant, inchangé.
+    f.confirmer.mockClear();
+    await retirerModPose(3, pose);
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).not.toContain('💾');
+  });
 });
 
 describe('installer un mod proposé', () => {

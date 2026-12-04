@@ -14,6 +14,9 @@ use crate::locale::JeuPcVu;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_store::StoreExt;
 
+/// M2c, partie visible (04/12) : les mods de tous les jeux PC servis par Firehouse (contrat 1.62).
+pub mod mods_pc;
+
 const ADRESSE_PAR_DEFAUT: &str = "https://jeux.hikari-no-sekai.fr";
 
 /// Les réglages de connexion de ce PC, tels que l'interface les a enregistrés.
@@ -2848,6 +2851,12 @@ pub async fn jeu_jouer(
     // suivie (menu en jeu, ou jeu encore marqué occupé — lu avant que ce lancement ne le marque).
     let deja_suivi = app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id) || noyau.est_occupe(id);
     let rattraper = crate::partie::rattrapage_permis(de_boutique, deja_suivi);
+    // Déjà en cours (un second clic pendant que Steam démarre le jeu, une partie, un téléchargement) : refusé, jamais
+    // deux parties suivies du même jeu. M2c : vérifié et marqué d'un seul tenant, DÈS ICI — avant la préparation de
+    // l'émulateur (profils, contenus et mods Switch) : une pose de mod ne passe pas pendant ce temps (contre-relecture
+    // M2c ; `deja_suivi` est lu AVANT, il consulte `est_occupe`). La garde rend le jeu sur chaque échec d'ici au
+    // lancement.
+    let occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Ce jeu est déjà en train de se lancer ou de tourner.".into()))?;
     let (plateforme, titre) = jeu.map(|j| (j.plateforme, j.titre)).unwrap_or_default();
     // Pour l'index des captures (la galerie montre le titre même si le jeu quitte le PC).
     let (titre_captures, plateforme_captures) = (titre.clone(), plateforme.clone());
@@ -3134,10 +3143,6 @@ pub async fn jeu_jouer(
         None => None,
     };
     let par_emulateur = emulateur.is_some();
-    // Déjà en cours (un second clic pendant que Steam démarre le jeu, une partie, un téléchargement) : refusé, jamais
-    // deux parties suivies du même jeu. M2c : vérifié et marqué d'un seul tenant, DÈS ICI (une pose de mod ne passe pas
-    // pendant la préparation) ; la garde rend le jeu sur chaque échec d'ici au lancement.
-    let occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Ce jeu est déjà en train de se lancer ou de tourner.".into()))?;
     // RetroArch, AVANT le lancement (il lit le `.cht` en chargeant le jeu) : où sont les parties, les triches du jeu
     // (lot 3) ; des triches restées cochées → la partie mise à l'abri d'abord (sinon rien ne se lance).
     let prep_ra = match (id_emulateur.as_deref(), dossier_emulateur.clone(), profil_ouvert(&noyau).await.ok()) {
@@ -3557,7 +3562,6 @@ pub async fn jeu_jouer(
                 }
             }
         }
-        noyau.liberer(id);
         // Seulement si c'est bien la partie en cours qui finit (une partie plus récente garde sa touche et son menu).
         let menu = app2.state::<crate::menu_jeu::MenuJeu>();
         // RetroArch a recopié `video_shader_enable = "true"` en quittant : rendu à « false » si c'était le réglage de la
@@ -3576,6 +3580,9 @@ pub async fn jeu_jouer(
                 }
             }
         }
+        // Rendu APRÈS la remise des réglages de RetroArch (contre-relecture M2c) : aucune pose ni partie ne passe entre
+        // la fin du jeu et ces écritures.
+        noyau.liberer(id);
         let relancer = menu.prendre_relance(numero);
         if !relancer {
             *menu.charger_apres.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -12074,7 +12081,7 @@ impl CadenceMod {
                 }
                 // Les étapes qui comptent des fichiers (pose, lot M1 : vérification, retrait et remise) : pas de débit.
                 // M2b : `reconnaissance` compte des mods.
-                if matches!(etape, "pose" | "verification" | "retrait" | "remise" | "reconnaissance") || ms == 0 { 0 } else { faits.saturating_sub(avant).saturating_mul(1000) / ms }
+                if matches!(etape, "pose" | "verification" | "retrait" | "remise" | "reconnaissance" | "activation") || ms == 0 { 0 } else { faits.saturating_sub(avant).saturating_mul(1000) / ms }
             }
             _ => 0,
         };
@@ -12278,9 +12285,10 @@ pub async fn mod_desinstaller(noyau: State<'_, Noyau>, id: i64, cle: String) -> 
         .map_err(|_| Erreur::Disque("Le retrait du mod s'est arrêté brutalement.".into()))?;
     if let Ok(x) = &r {
         noyau.journaliser(&format!(
-            "mod {cle} retiré, jeu {id} ({} fichier(s) gardé(s), modifiés par la personne ; {} laissé(s) à Steam)",
+            "mod {cle} retiré, jeu {id} ({} fichier(s) gardé(s), modifiés par la personne ; {} laissé(s) à Steam ; {} ligne(s) d'activation déjà absente(s))",
             x.gardes.len(),
-            x.laisses_a_la_boutique.len()
+            x.laisses_a_la_boutique.len(),
+            x.lignes_absentes.len()
         ));
     }
     r
@@ -12841,7 +12849,8 @@ pub enum BilanVortex {
 async fn operer_vortex(app: &AppHandle, noyau: &Noyau, id: i64, suivi: u32, op: OperationVortex) -> Resultat<BilanVortex> {
     let PourMod { j, dossier, garde, steam, .. } = jeu_pour_un_mod(noyau, id).await?;
     refus_vortex(crate::lancement::vortex_ouvert())?;
-    let _occupe = noyau.occuper(id);
+    // Vérifié et marqué d'un seul tenant (contre-relecture M2c) : jamais deux opérations sur le même jeu.
+    let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
     // Un abri impossible arrête tout : c'est dit au journal (la personne choisit ensuite dans sa fenêtre).
     if let Err(e) = abriter_tout_avant_mod(noyau, id, steam.is_some()).await {
         let r = Err(e);
@@ -13079,8 +13088,8 @@ pub async fn nexus_installer(app: AppHandle, noyau: State<'_, Noyau>, n: u32, pr
     }
     let PourMod { j, dossier, garde, steam, gog } = jeu_pour_un_mod(&noyau, id).await?;
     // Occupé aussitôt (aucune attente depuis la vérification) : ni une partie ni un second clic ne passent pendant les
-    // appels à Nexus.
-    let _occupe = noyau.occuper(id);
+    // appels à Nexus. Vérifié et marqué d'un seul tenant (contre-relecture M2c).
+    let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
     if steam.is_some() || gog {
         risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
     }
@@ -13260,8 +13269,9 @@ pub async fn jeu_copie_avant_mod(noyau: State<'_, Noyau>, id: i64) -> Resultat<S
     if i.boutique.is_some() {
         return Err(Erreur::Refus("Un jeu de boutique n'est pas copié en entier : sa boutique sait le réparer, et Frogtend garde les fichiers qu'un mod remplace.".into()));
     }
-    // Ni partie ni mod pendant la copie (elle peut prendre longtemps).
-    let _occupe = noyau.occuper(id);
+    // Ni partie ni mod pendant la copie (elle peut prendre longtemps) ; refusée si le jeu est déjà utilisé (contre-relecture
+    // M2c : vérifié et marqué d'un seul tenant).
+    let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
     let source = std::path::PathBuf::from(&i.dossier);
     let copie = crate::locale::dossier_frogtend(&j).join("copies").join(format!("avant-mod-{}", crate::noyau::maintenant()));
     let (s, c) = (source.clone(), copie.clone());
