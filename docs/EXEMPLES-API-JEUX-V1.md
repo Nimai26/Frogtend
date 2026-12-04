@@ -1790,3 +1790,26 @@ Sans image : `"image":""` et `"image_empreinte":null` (forme vide historique de 
 ```json
 [{"cle":"minecraft-hikari","nom":"Hikari no Sekai","jeu":"minecraft","image":"/api/jeux/v1/serveurs/minecraft-hikari/image","image_empreinte":"e7c8145d8f58b8fe3e4b7628","statut":"en_ligne"},{"cle":"palworld","nom":"Hikari no Sekai — Palworld","jeu":"palworld","image":"/api/jeux/v1/serveurs/palworld/image","image_empreinte":"1c244503ffd731cf79211c3f","statut":"en_ligne"}]
 ```
+
+## 🧩 1.62 — premiers exemples RÉELS des DEMANDES (04/12/2026, Firehouse 4.42.2, § 4 quater)
+
+> Reçus par message de Firehouse : essai réel voulu par Seb (RE4 2023, Kingdom Hearts II Final Mix). JSON exacts.
+> Constitution de RE4 en 54 s, en fond : Frogtend voit d'abord `en_preparation` + `estimation_min`.
+
+### `POST /nexus/demandes` — RE4 (2023), clés `{steam_appid: "2050650"}`
+```json
+{"ok":true,"demande_id":1,"etat":"pret","jeu":"residentevil42023","pose_automatique":true,"pose_motif":null}
+```
+
+### `POST /nexus/demandes` — Kingdom Hearts II Final Mix, clés `{launchbox_id: "199527"}` (fiche PC « Kingdom Hearts HD 1.5+2.5 ReMIX »)
+```json
+{"ok":true,"demande_id":2,"etat":"pret","jeu":"kingdomhearts2finalmix","pose_automatique":false,"pose_motif":"Frogtend ne sait pas encore poser seul les mods de ce jeu (ils passent par un outil comme un gestionnaire de mods ou un patcheur) : la liste des mods et leurs fiches sont là, l'installation se fait à la main pour l'instant."}
+```
+
+### `GET /nexus/demandes/{id}` — forme (pas de JSON brut reçu)
+`{ok, demande_id, etat, jeu, etape, estimation_min, motif}`, plus `pose_automatique` et `pose_motif` quand `etat = pret`.
+
+### Plan réel RE4 2023 « Skip Intro Movies » (residentevil42023 3169/17791) — décrit par Firehouse, JSON brut non reçu
+`installer_prerequis nexus:14` (Fluffy Mod Manager, déclaré par l'auteur) ; `poser_mod` « Skip Intro Movies for
+RE4R/natives/ » → `jeu:natives/`, `ignorer [modinfo.ini, screenshot.jpg]`. Le prérequis Fluffy n'est PAS posable
+aujourd'hui : son plan est refusé.

@@ -1038,6 +1038,17 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   null` en attendant. Serveurs : `image_empreinte` par serveur (24 hexa = celle de l'ETag de /serveurs/{cle}/image, ou
   null ; sans image `"image": ""`). NB : une révision du savoir changée (ajout d'`exe`) change revision_plan (Skyrim :
   46c4574d → 6db013ae) → 409 plan_change pour qui relit avec l'ancienne.
+- **§ 4 quater (Firehouse 4.42.2, 04/12 04:21) — demandes RÉELLES** (RE4 2023, KH II FM ; exemples dans EXEMPLES) :
+  la réponse `pret` porte `pose_automatique` (bool) et `pose_motif` (texte | null) ; `pose_automatique: false` quand
+  le jeu n'a pas de savoir (mods passant par un OUTIL : KH2 .kh2pcpatch/.bps pour OpenKH / KH ReFined) → montrer
+  `pose_motif`, la liste et les fiches restent servies, les plans rendent `inconnu`. GET `/nexus/demandes/{id}` =
+  `{ok, demande_id, etat, jeu, etape, estimation_min, motif}` (+ pose_automatique, pose_motif si pret). Remake /
+  original départagés par l'année (RE4 2023 → residentevil42023 ; RE2, RE3 idem). Fluffy : modinfo.ini ignoré en pose
+  directe ; prérequis `nexus:14` (Fluffy Mod Manager) pas posable → plan refusé. ⚠ RE Engine : une pose `natives/` n'a
+  d'effet que si REFramework est installé avec son Loose File Loader activé → NE PAS présenter ces mods comme
+  « installés et actifs » tant que 1.63 n'a pas l'activation `ini_cle`. À VENIR : contrat 1.63 « outils de mods »
+  (Fluffy, OpenKH/KH ReFined, trainers, ReShade ; Seb tranche d'abord la sécurité) ; un jeu « collection » (KH HD
+  1.5+2.5) relié à plusieurs domaines Nexus.
 - **Parcours Frogtend** : fichiers (taille) → accord → obtenir (1.54) → plan → refuse/a_la_main = arrêt AVANT tout
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
