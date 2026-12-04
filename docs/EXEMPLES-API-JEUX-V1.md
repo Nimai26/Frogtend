@@ -3022,3 +3022,548 @@ Les copies de l'archive qui doublonnent les effets standards sont dans `ignorer`
  "a_la_main": []
 }
 ```
+
+> Section suivante recopiée TELLE QUELLE depuis GET /api/jeux/v1/docs/EXEMPLES-API-JEUX-V1.md (04/12, Firehouse 4.49.0).
+
+## 📦 1.64 — PACKS : exemples RÉELS (04/12/2026, Firehouse 4.49.0, relevés par le réseau)
+
+Jeton d'essai temporaire (usage « jeux », compte admin `sebastien`), révoqué juste après. Jeu : `skyrimspecialedition`.
+Les packs d'essai ont été supprimés à la fin, et ces suppressions sont elles-mêmes des exemples.
+- **Pack ⭐ de Firehouse** : Skyrim SE n'a pas encore de recommandés, donc pas de pack « conseille », et
+  `…/pack/conseille/supprimer` répond **404**. Sur un jeu qui en a (Cyberpunk 2077), la liste porte en plus `{"id":
+  "conseille", "nom": "⭐ Conseillé par Firehouse", "auteur": {"sorte": "firehouse"}, "partage": "famille", …}`, et sa
+  suppression répond **403** `pas_l_auteur` (essai automatique `test_les_packs_conseilles_de_firehouse_viennent_des_recommandes`).
+- **État `incompatible`** : aucun mod réel n'a aujourd'hui de verdict « pas compatible » avec certitude **haute**. Six
+  vieux mods Cyberpunk essayés donnent tous `compatible: null`. Sa forme est celle de l'essai automatique
+  `test_le_plan_reunit_les_etats_les_outils_la_taille_et_les_conflits` : `{"etat": "incompatible", "motif": "<raison
+  du verdict>", "compatibilite": {"compatible": false, "certitude": "haute", "raison": …}, "file_id_retenu": …}`,
+  sans `outils` ni `taille_octets` comptés.
+
+### POST /packs (créer, privé) → 200
+```json
+{
+ "ok": true,
+ "pack": {
+  "id": "1",
+  "nom": "Exemple Skyrim (Claude, à supprimer)",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "personne",
+   "username": "sebastien",
+   "nom_affiche": "Sebastien"
+  },
+  "partage": "prive",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 102004,
+    "file_id": 447467,
+    "choix": null,
+    "nom": "Sharp and Colorful ReShade preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 173,
+    "file_id": 292849,
+    "choix": null,
+    "nom": "Immersive Citizens - AI Overhaul"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 36860,
+    "file_id": 143850,
+    "choix": null,
+    "nom": "Ubermut preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 12604,
+    "file_id": null,
+    "choix": null,
+    "nom": "SkyUI"
+   },
+   {
+    "sorte": "outil",
+    "cle": "reshade"
+   }
+  ],
+  "revision": "be29c528f083",
+  "cree_le": "2026-12-04T19:51:12+01:00",
+  "maj_le": "2026-12-04T19:51:12+01:00"
+ }
+}
+```
+
+### POST /packs (créer, partagé famille) → 200
+```json
+{
+ "ok": true,
+ "pack": {
+  "id": "2",
+  "nom": "Exemple partagé (Claude, à supprimer)",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "personne",
+   "username": "sebastien",
+   "nom_affiche": "Sebastien"
+  },
+  "partage": "famille",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 102004,
+    "file_id": null,
+    "choix": null,
+    "nom": "Sharp and Colorful ReShade preset"
+   }
+  ],
+  "revision": "18eaf3874d5f",
+  "cree_le": "2026-12-04T19:51:12+01:00",
+  "maj_le": "2026-12-04T19:51:12+01:00"
+ }
+}
+```
+
+### GET /packs → 200
+```json
+{
+ "ok": true,
+ "jeu": "skyrimspecialedition",
+ "packs": [
+  {
+   "id": "2",
+   "nom": "Exemple partagé (Claude, à supprimer)",
+   "jeu": "skyrimspecialedition",
+   "auteur": {
+    "sorte": "personne",
+    "username": "sebastien",
+    "nom_affiche": "Sebastien"
+   },
+   "partage": "famille",
+   "adulte": false,
+   "version_jeu": null,
+   "revision": "18eaf3874d5f",
+   "cree_le": "2026-12-04T19:51:12+01:00",
+   "maj_le": "2026-12-04T19:51:12+01:00",
+   "nb_elements": 1
+  },
+  {
+   "id": "1",
+   "nom": "Exemple Skyrim (Claude, à supprimer)",
+   "jeu": "skyrimspecialedition",
+   "auteur": {
+    "sorte": "personne",
+    "username": "sebastien",
+    "nom_affiche": "Sebastien"
+   },
+   "partage": "prive",
+   "adulte": false,
+   "version_jeu": null,
+   "revision": "be29c528f083",
+   "cree_le": "2026-12-04T19:51:12+01:00",
+   "maj_le": "2026-12-04T19:51:12+01:00",
+   "nb_elements": 5
+  }
+ ]
+}
+```
+
+### GET /pack/1 → 200
+```json
+{
+ "ok": true,
+ "pack": {
+  "id": "1",
+  "nom": "Exemple Skyrim (Claude, à supprimer)",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "personne",
+   "username": "sebastien",
+   "nom_affiche": "Sebastien"
+  },
+  "partage": "prive",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 102004,
+    "file_id": 447467,
+    "choix": null,
+    "nom": "Sharp and Colorful ReShade preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 173,
+    "file_id": 292849,
+    "choix": null,
+    "nom": "Immersive Citizens - AI Overhaul"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 36860,
+    "file_id": 143850,
+    "choix": null,
+    "nom": "Ubermut preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 12604,
+    "file_id": null,
+    "choix": null,
+    "nom": "SkyUI"
+   },
+   {
+    "sorte": "outil",
+    "cle": "reshade"
+   }
+  ],
+  "revision": "be29c528f083",
+  "cree_le": "2026-12-04T19:51:12+01:00",
+  "maj_le": "2026-12-04T19:51:12+01:00"
+ }
+}
+```
+
+### POST /pack/{id} modifier (If-Match juste) → 200
+```json
+{
+ "ok": true,
+ "pack": {
+  "id": "1",
+  "nom": "Exemple Skyrim (renommé)",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "personne",
+   "username": "sebastien",
+   "nom_affiche": "Sebastien"
+  },
+  "partage": "prive",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 102004,
+    "file_id": 447467,
+    "choix": null,
+    "nom": "Sharp and Colorful ReShade preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 173,
+    "file_id": 292849,
+    "choix": null,
+    "nom": "Immersive Citizens - AI Overhaul"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 36860,
+    "file_id": 143850,
+    "choix": null,
+    "nom": "Ubermut preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 12604,
+    "file_id": null,
+    "choix": null,
+    "nom": "SkyUI"
+   },
+   {
+    "sorte": "outil",
+    "cle": "reshade"
+   }
+  ],
+  "revision": "f019df4d8752",
+  "cree_le": "2026-12-04T19:51:12+01:00",
+  "maj_le": "2026-12-04T19:51:12+01:00"
+ }
+}
+```
+
+### POST /pack/{id} modifier (If-Match périmé) → 409 → 409
+```json
+{
+ "ok": false,
+ "code": "pack_change",
+ "detail": "le pack a changé : relire le pack",
+ "pack": {
+  "id": "1",
+  "nom": "Exemple Skyrim (renommé)",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "personne",
+   "username": "sebastien",
+   "nom_affiche": "Sebastien"
+  },
+  "partage": "prive",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 102004,
+    "file_id": 447467,
+    "choix": null,
+    "nom": "Sharp and Colorful ReShade preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 173,
+    "file_id": 292849,
+    "choix": null,
+    "nom": "Immersive Citizens - AI Overhaul"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 36860,
+    "file_id": 143850,
+    "choix": null,
+    "nom": "Ubermut preset"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 12604,
+    "file_id": null,
+    "choix": null,
+    "nom": "SkyUI"
+   },
+   {
+    "sorte": "outil",
+    "cle": "reshade"
+   }
+  ],
+  "revision": "f019df4d8752",
+  "cree_le": "2026-12-04T19:51:12+01:00",
+  "maj_le": "2026-12-04T19:51:12+01:00"
+ }
+}
+```
+
+### POST /pack/{id}/copier → 200
+```json
+{
+ "ok": true,
+ "pack": {
+  "id": "3",
+  "nom": "Exemple partagé (Claude, à supprimer) (copie)",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "personne",
+   "username": "sebastien",
+   "nom_affiche": "Sebastien"
+  },
+  "partage": "prive",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 102004,
+    "file_id": null,
+    "choix": null,
+    "nom": "Sharp and Colorful ReShade preset"
+   }
+  ],
+  "revision": "25c49f7f89a2",
+  "cree_le": "2026-12-04T19:51:12+01:00",
+  "maj_le": "2026-12-04T19:51:12+01:00"
+ }
+}
+```
+
+### POST /pack/conseille/supprimer → 403 (ou 404 sans recommandés) → 404
+```json
+{
+ "ok": false,
+ "code": "introuvable",
+ "detail": "introuvable"
+}
+```
+
+### GET /pack/{id}/plan → 200
+```json
+{
+ "ok": true,
+ "etat": "pret",
+ "jeu": "skyrimspecialedition",
+ "pack_id": "1",
+ "pack_revision": "f019df4d8752",
+ "version_jeu_reconnue": null,
+ "elements": [
+  {
+   "index": 0,
+   "sorte": "mod",
+   "mod_id": 102004,
+   "nom": "Sharp and Colorful ReShade preset",
+   "prerequis": [
+    42731,
+    86492,
+    43158
+   ],
+   "file_id_retenu": 447467,
+   "revision_plan": "de455d2d",
+   "avertissements": [
+    {
+     "quand": "installation",
+     "sorte": "dll_deposee",
+     "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    },
+    {
+     "quand": "lancement",
+     "sorte": "anti_triche",
+     "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+    }
+   ],
+   "a_la_main": [],
+   "etat": "pret",
+   "taille_octets": 824,
+   "taille_decompressee": 1356,
+   "outils": [
+    "reshade",
+    "reshade_shaders",
+    "reshade_fx_sweetfx",
+    "reshade_fx_astrayfx"
+   ]
+  },
+  {
+   "index": 1,
+   "sorte": "mod",
+   "mod_id": 173,
+   "nom": "Immersive Citizens - AI Overhaul",
+   "prerequis": [],
+   "file_id_retenu": 292849,
+   "revision_plan": "27bd615c",
+   "avertissements": [],
+   "a_la_main": [],
+   "etat": "a_choisir",
+   "motif": "des choix d'installation à faire une fois",
+   "taille_octets": 1864732
+  },
+  {
+   "index": 2,
+   "sorte": "mod",
+   "mod_id": 36860,
+   "nom": "Ubermut preset",
+   "prerequis": [],
+   "file_id_retenu": 143850,
+   "revision_plan": "0dc3a26f",
+   "avertissements": [
+    {
+     "quand": "installation",
+     "sorte": "dll_deposee",
+     "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    },
+    {
+     "quand": "lancement",
+     "sorte": "anti_triche",
+     "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+    }
+   ],
+   "a_la_main": [],
+   "etat": "refuse",
+   "taille_octets": 8802776,
+   "taille_decompressee": 9652652,
+   "outils": [
+    "reshade",
+    "reshade_shaders"
+   ],
+   "motif": "un seul preset par jeu (déjà l'élément n° 1)"
+  },
+  {
+   "index": 3,
+   "sorte": "mod",
+   "mod_id": 12604,
+   "nom": "SkyUI",
+   "prerequis": [],
+   "file_id_retenu": 749043,
+   "revision_plan": null,
+   "avertissements": [],
+   "a_la_main": [],
+   "etat": "a_obtenir",
+   "taille_octets": 2693003,
+   "outils": []
+  },
+  {
+   "index": 4,
+   "sorte": "outil",
+   "cle": "reshade",
+   "nom": "ReShade",
+   "etat": "pret",
+   "taille_octets": 3914528,
+   "outils": [
+    "reshade"
+   ],
+   "avertissements": [
+    {
+     "quand": "installation",
+     "sorte": "dll_deposee",
+     "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    },
+    {
+     "quand": "lancement",
+     "sorte": "anti_triche",
+     "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+    }
+   ],
+   "a_la_main": []
+  }
+ ],
+ "outils": [
+  "reshade",
+  "reshade_shaders",
+  "reshade_fx_sweetfx",
+  "reshade_fx_astrayfx"
+ ],
+ "taille_totale_octets": 7140101,
+ "place_disque_octets": 16538238,
+ "duree_estimee_min": {
+  "min": 5,
+  "max": 5
+ },
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "dll_deposee",
+   "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "anti_triche",
+   "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+  }
+ ],
+ "a_la_main": [],
+ "prerequis_dans_le_pack": [],
+ "installable": true
+}
+```
+
+### POST /pack/1/supprimer → 200
+```json
+{
+ "ok": true,
+ "id": "1"
+}
+```
+
+### POST /pack/2/supprimer → 200
+```json
+{
+ "ok": true,
+ "id": "2"
+}
+```
+
+### POST /pack/3/supprimer → 200
+```json
+{
+ "ok": true,
+ "id": "3"
+}
+```

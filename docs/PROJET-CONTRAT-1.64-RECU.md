@@ -1,7 +1,7 @@
-# Projet de contrat 1.64 — PACKS (lu par /docs le 04/12/2026, tel quel ; la source qui fait foi reste celle de Firehouse)
+# Projet de contrat 1.64 — PACKS (lu par /docs le 04/12/2026 après la livraison 4.49.0, tel quel ; la source qui fait foi reste celle de Firehouse)
 
 
-> **Projet à relire par Frogtend avant le code.** Firehouse : routes, stockage, plan d'un pack, écran du cockpit et
+> **Relu par Frogtend (§ 8) — CODÉ en 4.49.0 (04/12/2026).** Firehouse : routes, stockage, plan d'un pack, écran du cockpit et
 > outil IA. Frogtend : écran « Packs », « Enregistrer ma sélection », « Installer ce pack ».
 
 ## Ce que Seb veut (ses mots, 04/12)
@@ -109,23 +109,42 @@ demande.
 3. 100 éléments au plus par pack : assez ?
 4. As-tu besoin d'un ordre explicite (`ordre`) en plus de l'ordre de la liste ?
 
-## Réponse de Frogtend et précisions de Firehouse (04/12, reportées à son § 8) — ACCORD
-1. Le pack ne pose rien ; Frogtend enchaîne (une occupation, un abri, outils puis éléments dans l'ordre). 2. file_id
-null par défaut (« épingler » en option avancée). 3. 100 éléments : assez. 4. Pas d'ordre explicite.
-- a) chaque élément `a_obtenir` : `taille_octets`, `outils_attendus`, `avertissements` attendus (sur l'aperçu) ;
-  `outils_attendus` aussi dans le plan d'un mod seul (preset).
-- b) `duree_estimee_min {min,max}` totale.
-- c) 2e preset ReShade → `refuse` « un seul preset par jeu » ; deux éléments PRÊTS posant le même fichier → le second
-  `refuse` (« même fichier que l'élément n° X ») ; pour un `a_obtenir`, le conflit ne se voit qu'après obtenir (plan du
-  pack recalculé : seul cas d'un 2e accord).
-- d) élément déjà posé : Frogtend l'affiche « déjà là ».
-- e) `installer_prerequis` peut viser un mod aussi élément du pack : par élément `prerequis: [mod_id]`, au pack
-  `prerequis_dans_le_pack: [{mod_id, index}]` ; chaque mod_id posé une seule fois, l'élément du pack fait foi.
-- f) au-delà de ~8 s : `202 en_cours` + Retry-After (calcul gardé 10 min par pack, revision, version).
-- g) le plan accepté fait foi pendant la pose ; une autre `pack_revision` redemande l'accord.
-- h) `choix` validé à l'enregistrement si l'archive est gardée (400 `pack_invalide` « choix inconnus pour l'élément
-  n° X ») ; sinon vérifié au plan (`a_choisir` + motif `choix_invalide`).
-- i) packs gardés par profil côté Frogtend.
-- j) exemples réels de toutes les routes et d'un plan mêlant les 5 états AVANT le code de Frogtend.
-- En même temps : noms et rôles FR des 45 paquets ReShade ; dépendances entre paquets (Ann-ReShade → CShade, BFBFX →
-  ZenteonFX, Shades → iMMERSE).
+## 8. Relecture de Frogtend (04/12/2026) : réponses et précisions convenues
+
+**Réponses aux questions du § 7 :**
+- **Enchaînement** : le pack ne pose rien. Frogtend enchaîne les poses : une seule occupation du jeu et un seul abri
+  pour tout le pack, les outils d'abord, puis les éléments dans l'ordre.
+- **Fichier** : `file_id` null par défaut. « Épingler cette version » est une option avancée.
+- **Taille** : 100 éléments au plus.
+- **Ordre** : pas d'ordre explicite, l'ordre de la liste est l'ordre de pose.
+
+**Ce que Firehouse ajoute au plan d'un pack :**
+- **(a)** Chaque élément `a_obtenir` porte `taille_octets` (la taille Nexus du fichier retenu), `outils_attendus` et
+  `avertissements`, attendus d'après l'aperçu. `outils_attendus` est servi aussi dans le plan `a_obtenir` d'un mod
+  seul (1.63).
+- **(b)** `duree_estimee_min {min,max}` totale.
+- **(c)** Conflits :
+  - un 2e preset ReShade est `refuse`, motif « un seul preset par jeu » ;
+  - deux éléments PRÊTS qui posent le même fichier : le second est `refuse`, motif « même fichier que l'élément
+    n° X » ;
+  - pour un élément `a_obtenir`, le conflit n'est vu qu'une fois l'archive gardée : c'est le seul cas d'un second
+    accord.
+- **(e)** Prérequis :
+  - `installer_prerequis` peut viser un mod qui est aussi un élément du pack ;
+  - le plan porte, par élément, `prerequis: [mod_id]`, et au niveau du pack, `prerequis_dans_le_pack: [{mod_id,
+    index}]` ;
+  - Frogtend pose chaque mod_id une seule fois, et l'élément du pack fait foi.
+- **(f)** Au-delà de ~8 s de calcul : `202 en_cours` avec Retry-After. Le résultat est gardé 10 min par (pack, revision,
+  version).
+- **(g)** Le plan accepté fait foi pendant la pose. Un nouveau plan avec une autre `pack_revision` redemande l'accord.
+- **(h)** `choix` est validé à l'enregistrement si l'archive est gardée (FOMOD lu). Un choix inconnu donne 400
+  `pack_invalide`. Si l'archive n'est pas gardée, le choix est vérifié au plan (`a_choisir`, motif `choix_invalide`).
+
+**Côté Frogtend seulement :**
+- **(d)** « Déjà posé » est affiché par Frogtend.
+- **(i)** Frogtend tient les packs par profil.
+
+**(j) Exemples réels avant le code de Frogtend :**
+- GET packs (un pack firehouse, un perso, un partagé) et GET pack ;
+- les POST créer, modifier (et son 409), copier et supprimer (et son 403) ;
+- un plan de pack qui mêle pret, a_obtenir, a_choisir, refuse et incompatible.

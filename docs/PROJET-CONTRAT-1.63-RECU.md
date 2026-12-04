@@ -415,3 +415,23 @@ paquets gardés, dans l'ordre de la liste. Le preset est posé tel quel. Il est 
 nulle part, ou si elle est déclarée par plusieurs effets posés (ReShade les allumerait toutes).
 
 `VERSION_CALCUL` passe à 6.
+
+## § I du contrat de Firehouse (lu par /docs le 04/12, tel quel)
+
+### I. 4.49.0 (04/12/2026) : demandes de Frogtend pour le « un seul oui »
+
+- **`outils_attendus: [cle]`** dans tout plan `a_obtenir`, estimé d'après l'aperçu Nexus comme `avertissements` :
+  - un preset ReShade donne `["reshade", "reshade_shaders"]` (les paquets d'effets ne se devinent pas sans lire le
+    preset) ;
+  - un mod RE Engine `natives/` donne `["reframework"]` ;
+  - sous Fluffy, c'est `["fluffy"]` ;
+  - si Firehouse ne sait pas, la liste est vide.
+  Le plan prêt fait foi. Un outil EN PLUS au plan prêt est la seule raison d'une seconde question.
+- **Noms et rôles en français** des 45 paquets d'effets, courts et sans jargon (« SweetFX » / « Effets d'image
+  classiques : netteté, couleurs, contraste, anticrénelage. »). L'écran d'admin garde le nom officiel.
+- **Dépendances entre paquets** (`requiert`), dites par la liste officielle :
+  - `reshade_fx_annreshade` → `reshade_fx_cshade` ;
+  - `reshade_fx_bfbfx` → `reshade_fx_zenteonfx` ;
+  - `reshade_fx_reshadeshades` → `reshade_fx_immerse`.
+  Un paquet choisi pour un preset amène ceux qu'il requiert. Si l'un d'eux n'est pas encore gardé, le plan est
+  refusé avec le motif « pas encore disponible ».
