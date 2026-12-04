@@ -1134,6 +1134,14 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   `mods_activation.rs` (ini_liste, liste_texte, aucun ; octets conservés, copie avant, relu avant d'écrire, seule la
   ligne de Frogtend retirée). Retrait tout ou rien, OneDrive jamais lu. Revues lancement + contrat : 0 bloquant,
   importants corrigés. Formes 1.62 SUPPOSÉES (activation.format, ignorer, depuis "") à revoir sur les exemples réels.
+- **Règle de Seb sur les IMAGES (04/12, transmise par Firehouse, tel quel)** : « pour tout ce qui est images,
+  également celles des jeux, il faudrait qu'elles soient téléchargées en local chez le user pour éviter d'avoir une UI
+  sans aucune image en cas de perte de réseau. Bien entendu une mise à jour d'image se répercute chez le user, à moins
+  que ce soit lui qui ait choisi une image personnelle. » → toute image servie par Firehouse est gardée PAR PROFIL et
+  montrée hors ligne ; empreinte changée ou ETag (If-None-Match → 304 garde, 200 remplace) ; image désignée par id =
+  immuable ; image personnelle jamais remplacée. État (04/12) : jaquettes, galerie, visuels déjà conformes (par profil,
+  sous empreinte, repli hors ligne) ; À FAIRE : images des serveurs (relues à chaque fois, aucun cache disque),
+  vignettes des mods PC (route Firehouse 4.41.5 ; `image_empreinte` demandée dans les listes et la fiche).
 - **M2c (04/12, EN COURS) — consommer 1.62 sur ses exemples réels** (Firehouse 4.41.3 ; Seb a confirmé la base
   `appdata_local`, SEULEMENT pour le fichier d'activation). Experts consultés (contrat, lancement, interface).
   Partie CŒUR confiée à un agent : types serde sur les 11 exemples, routes savoir / mods?liste=tous / fiche / plan
