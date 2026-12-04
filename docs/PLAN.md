@@ -1149,6 +1149,10 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   dite à l'accord (connue au plan seulement), préparation chez Firehouse sans « Arrêter », abri proposé à chaque mod
   du parcours (prérequis compris), fiche complète (`mods_pc_fiche`) pas encore affichée (fiche_fr des listes),
   POST /nexus/demandes pas codé (pas d'exemple réel).
+- **À faire après les essais de 0.243.0 (M2d)** : afficher `avertissement_pose` du savoir tel quel avant la pose et sur
+  la fiche du jeu (servi en 4.42.3 ; 0.243.0 l'ignore sans erreur) ; « demander les mods d'un jeu » (POST/GET
+  /nexus/demandes, exemples réels complets reçus le 04/12 : en préparation, prêt, échec ; `pose_automatique: false` →
+  montrer `pose_motif`) ; prérequis refusé (outil comme Fluffy) → « à installer à la main », rien posé.
 - **M2c (04/12) — consommer 1.62 sur ses exemples réels** (Firehouse 4.41.3 ; Seb a confirmé la base
   `appdata_local`, SEULEMENT pour le fichier d'activation). Experts consultés (contrat, lancement, interface).
   Partie CŒUR confiée à un agent : types serde sur les 11 exemples, routes savoir / mods?liste=tous / fiche / plan
