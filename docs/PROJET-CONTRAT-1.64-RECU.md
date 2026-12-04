@@ -108,3 +108,24 @@ demande.
 2. `file_id null` par défaut à l'enregistrement : d'accord ?
 3. 100 éléments au plus par pack : assez ?
 4. As-tu besoin d'un ordre explicite (`ordre`) en plus de l'ordre de la liste ?
+
+## Réponse de Frogtend et précisions de Firehouse (04/12, reportées à son § 8) — ACCORD
+1. Le pack ne pose rien ; Frogtend enchaîne (une occupation, un abri, outils puis éléments dans l'ordre). 2. file_id
+null par défaut (« épingler » en option avancée). 3. 100 éléments : assez. 4. Pas d'ordre explicite.
+- a) chaque élément `a_obtenir` : `taille_octets`, `outils_attendus`, `avertissements` attendus (sur l'aperçu) ;
+  `outils_attendus` aussi dans le plan d'un mod seul (preset).
+- b) `duree_estimee_min {min,max}` totale.
+- c) 2e preset ReShade → `refuse` « un seul preset par jeu » ; deux éléments PRÊTS posant le même fichier → le second
+  `refuse` (« même fichier que l'élément n° X ») ; pour un `a_obtenir`, le conflit ne se voit qu'après obtenir (plan du
+  pack recalculé : seul cas d'un 2e accord).
+- d) élément déjà posé : Frogtend l'affiche « déjà là ».
+- e) `installer_prerequis` peut viser un mod aussi élément du pack : par élément `prerequis: [mod_id]`, au pack
+  `prerequis_dans_le_pack: [{mod_id, index}]` ; chaque mod_id posé une seule fois, l'élément du pack fait foi.
+- f) au-delà de ~8 s : `202 en_cours` + Retry-After (calcul gardé 10 min par pack, revision, version).
+- g) le plan accepté fait foi pendant la pose ; une autre `pack_revision` redemande l'accord.
+- h) `choix` validé à l'enregistrement si l'archive est gardée (400 `pack_invalide` « choix inconnus pour l'élément
+  n° X ») ; sinon vérifié au plan (`a_choisir` + motif `choix_invalide`).
+- i) packs gardés par profil côté Frogtend.
+- j) exemples réels de toutes les routes et d'un plan mêlant les 5 états AVANT le code de Frogtend.
+- En même temps : noms et rôles FR des 45 paquets ReShade ; dépendances entre paquets (Ann-ReShade → CShade, BFBFX →
+  ZenteonFX, Shades → iMMERSE).
