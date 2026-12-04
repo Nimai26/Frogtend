@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.246.3 — 🛠 Correctif : la recherche des mods
+
+- Quand Nexus ne répond pas à une recherche, seule cette recherche attend 5 minutes : la liste sans recherche et les
+  autres tris marchent toujours. Une erreur ne vide plus jamais la liste affichée.
+- La recherche part à partir de 3 lettres, quand tu t'arrêtes de taper (ou sur Entrée). Elle cherche le MOT ENTIER :
+  « archive » trouve ArchiveXL, « arch » non. Une aide le rappelle sous le champ.
+
 ## 0.246.2 — 🛠 Correctif : les tris de « Tous les mods »
 
 - Changer de tri (« Les plus téléchargés », « Les plus récents ») ne vide plus la liste : ce qui vient d'être reçu
