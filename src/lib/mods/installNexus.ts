@@ -85,6 +85,12 @@ export interface Parcours {
   gestesPoses?: { nom: string; gestes: string[] }[];
   /** M4a : les mods dont la compatibilité douteuse a été dite dans l'accord unique du pack (pas redemandée). */
   compatDites?: Set<number>;
+  /** M4a : ce qui arrête un mod est NOTÉ (pas une fenêtre) : le bilan du pack le dit, avec la vraie raison. */
+  noter?: (nom: string, motif: string) => void;
+  /** M4a : la pose d'un pack tient le jeu en ce moment (`pack: true` passé au cœur). */
+  packTenu?: boolean;
+  /** M4a : la case « mettre aussi à jour les outils » de l'accord unique (par défaut : garder ceux déjà posés). */
+  majOutils?: boolean;
 }
 
 /** M3a : les outils acceptés pour un plan (`cle@revision`) et les mises à jour acceptées (clés), passés au cœur. */
@@ -115,6 +121,8 @@ export interface APoser {
   r: PlanChoisi;
   avertissement: boolean;
   outils: OutilsAcceptes;
+  /** M4a : l'archive est déjà sur le PC (téléchargée, plan relu) : la pose ne la redemande pas. */
+  telecharge?: boolean;
 }
 
 /** M3a : ce qu'un plan prêt apporte de NOUVEAU (outil pas encore annoncé, avertissements, gestes à la main) est dit
@@ -131,6 +139,11 @@ export async function accepterOutils(p: Parcours, nom: string, plan: PlanPretMod
   const maj: string[] = [];
   for (const o of outils.filter((x) => x.etat === 'mise_a_jour')) {
     let oui = p.majDecidees.get(o.cle);
+    // M4a : dans un pack, une seule décision (la case de l'accord) : jamais une question par outil.
+    if (oui === undefined && p.pack) {
+      oui = p.majOutils === true;
+      p.majDecidees.set(o.cle, oui);
+    }
     if (oui === undefined) {
       const c = await choisir<'maj' | 'garder'>(
         `🧰 Mettre à jour « ${nomOutilAffiche(o.cle, o.nom)} » ?`,
@@ -158,9 +171,16 @@ export const TEXTE_OPTIONS_FLUFFY = 'Ce mod propose des options d’installation
 /** Un plan arrêté, dit à la personne. M2d : celui d'un PRÉREQUIS (`parent` : le mod qui le demande) qui ne se pose
  * pas seul (`a_obtenir`, `refuse`, `a_la_main`) est dit au nom du mod qui le demande — rien n'a été téléchargé sur le
  * PC ni posé (l'aperçu d'un `a_obtenir` n'est jamais lu). */
-async function direArret(m: ModAParcourir, message: string, cause: string | undefined, parent: string | undefined) {
+async function direArret(p: Parcours, m: ModAParcourir, message: string, cause: string | undefined, parent: string | undefined) {
   const bloque = parent ? texteBlocagePrerequis(m.nom, cause, message) : null;
-  await informer(`🧩 ${parent ?? m.nom}`, bloque ?? message);
+  await dire(p, parent ?? m.nom, bloque ?? message);
+}
+
+/** Ce qu'on dit au nom d'un mod (un arrêt, un refus) : une fenêtre maison ; M4a : dans un pack, noté (le bilan de fin
+ * le dit, avec la vraie raison — jamais une fenêtre par élément). */
+async function dire(p: Parcours, nom: string, message: string) {
+  if (p.noter) p.noter(nom, message);
+  else await informer(`🧩 ${nom}`, message);
 }
 
 /** Le plan d'un fichier, avec les choix de l'installateur faits dans la fenêtre maison (rappel à Firehouse avec TOUS les
@@ -170,14 +190,14 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir, parent?: string): Pr
   const premier = await api.modsPcPlan(p.id, p.domaine, m.mod_id, m.fichier.file_id, null, [], null, p.profil);
   if (premier.etat === 'pret') return { plan: premier, choix: null, ids: [] };
   if (premier.etat !== 'a_choisir') {
-    if (premier.etat === 'arret') await direArret(m, premier.message, premier.cause, parent);
-    else await informer(`🧩 ${m.nom}`, 'Firehouse a répondu d’une façon inattendue : rien n’est installé.');
+    if (premier.etat === 'arret') await direArret(p, m, premier.message, premier.cause, parent);
+    else await dire(p, m.nom, 'Firehouse a répondu d’une façon inattendue : rien n’est installé.');
     return null;
   }
   // M3b : sous Fluffy, un installateur à options ne se choisit pas (Firehouse le refuse déjà : refus prudent ici aussi,
   // avant tout téléchargement sur le PC).
   if (p.gestionnaire === 'fluffy') {
-    await informer(`🧩 ${m.nom}`, TEXTE_OPTIONS_FLUFFY);
+    await dire(p, m.nom, TEXTE_OPTIONS_FLUFFY);
     return null;
   }
   let recus = ids(premier.fomod.etapes);
@@ -217,14 +237,18 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir, parent?: string): Pr
     etapes: etapesDeFirehouse(premier.fomod.etapes),
     rappel,
   });
-  if (choix === null) return null;
+  if (choix === null) {
+    p.noter?.(m.nom, 'pas installé : tu as fermé la fenêtre des choix');
+    return null;
+  }
   if (!choix.length) {
-    toast(`🧩 Rien n’est coché pour « ${m.nom} » : rien n’est installé.`);
+    if (p.noter) p.noter(m.nom, 'pas installé : rien n’était coché dans ses choix');
+    else toast(`🧩 Rien n’est coché pour « ${m.nom} » : rien n’est installé.`);
     return null;
   }
   if (arret) {
     const a: { message: string; cause?: string } = arret;
-    await direArret(m, a.message, a.cause, parent);
+    await direArret(p, m, a.message, a.cause, parent);
     return null;
   }
   if (!pret) return null;
@@ -254,21 +278,27 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
     } catch (e) {
       // M2d : un PRÉREQUIS que Firehouse n'a pas pu préparer est dit au nom du mod qui le demande.
       if (!parent) throw e;
-      await informer(`🧩 ${parent}`, texteEchecPrerequis(m.nom, motifDuRefus(e)));
+      await dire(p, parent, texteEchecPrerequis(m.nom, motifDuRefus(e)));
       return false;
     }
     const r = await planAvecChoix(p, m, parent);
     if (!r) return false;
     const avertissement = r.plan.compatibilite?.compatible === false;
     // M4a : une compatibilité douteuse déjà dite dans l'accord unique d'un pack n'est pas redemandée.
-    if (!p.compatDites?.has(m.mod_id) && !(await accepterCompat(m.nom, r.plan.compatibilite))) return false;
+    if (!p.compatDites?.has(m.mod_id) && !(await accepterCompat(m.nom, r.plan.compatibilite))) {
+      p.noter?.(m.nom, 'pas installé : sans doute pas compatible avec ta version (tu as dit non)');
+      return false;
+    }
     // M3a : les outils du plan (et ce qu'il apporte de nouveau), dits avant tout téléchargement sur le PC.
     const outils = await accepterOutils(p, m.nom, r.plan);
-    if (!outils) return false;
+    if (!outils) {
+      p.noter?.(m.nom, 'pas installé : tu n’as pas accepté l’outil qu’il demande');
+      return false;
+    }
     for (const x of r.plan.prerequis) {
       if (p.poses.has(x.mod_id) || p.prevus.has(x.mod_id)) continue;
       if (p.enCours.has(x.mod_id)) {
-        await informer(`🧩 ${m.nom}`, 'Ce mod et un de ses outils se demandent l’un l’autre : Frogtend ne sait pas les poser. Rien n’est installé.');
+        await dire(p, m.nom, 'Ce mod et un de ses outils se demandent l’un l’autre : Frogtend ne sait pas les poser. Rien n’est installé.');
         return false;
       }
       // Le fichier imposé par le plan, sinon le principal le plus récent.
@@ -284,7 +314,10 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
           message: `Firehouse dit qu’il faut aussi « ${nom} » (${t}), posé avant lui. L’ajouter ? Rien n’est encore téléchargé sur ton PC.`,
           libelleValider: '⬇ Ajouter et continuer',
         });
-        if (!oui) return false;
+        if (!oui) {
+          p.noter?.(m.nom, `pas installé : tu n’as pas accepté « ${nom} », dont il a besoin`);
+          return false;
+        }
         p.annonces.set(x.mod_id, prep.fichier.file_id);
       }
       if (!(await preparer(p, { mod_id: x.mod_id, nom, fichier: prep.fichier }, aPoser, m.nom))) return false;
@@ -297,45 +330,53 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
   }
 }
 
-/** POSE un mod préparé : l'archive d'abord téléchargée sur le PC (rien n'est écrit dans le jeu), PUIS l'abri des parties
- * et la pose (le choix « continuer sans abri », valable une minute, vient donc juste avant la pose, jamais avant un long
- * téléchargement). Un plan changé depuis l'accord : relu ; nouvel accord seulement si ce qui sera posé diffère ; une
- * compatibilité devenue douteuse : redemandée. `true` : posé. */
-export async function poser(p: Parcours, x: APoser): Promise<boolean> {
-  const { m, r } = x;
-  let plan = r.plan;
-  let avertissement = x.avertissement;
-  let outils = x.outils;
-  /** Un plan changé : `true` si on continue avec lui (sinon dit, et arrêt). */
-  const changer = async (n: PlanModPc): Promise<boolean> => {
-    if (n.etat !== 'pret') {
-      await informer(`🧩 ${m.nom}`, n.etat === 'arret' ? n.message : 'Le mod a changé chez Firehouse : relance son installation pour revoir tes choix.');
+/** Un plan changé depuis l'accord (409) : `true` si on continue avec lui — `x` porte alors ce plan, ses outils et son
+ * avertissement (sinon dit, et arrêt). Nouvel accord seulement si ce qui sera posé diffère ; une compatibilité devenue
+ * douteuse : redemandée. */
+async function changerPlan(p: Parcours, x: APoser, n: PlanModPc): Promise<boolean> {
+  const m = x.m;
+  if (n.etat !== 'pret') {
+    await dire(p, m.nom, n.etat === 'arret' ? n.message : 'Le mod a changé chez Firehouse : relance son installation pour revoir tes choix.');
+    return false;
+  }
+  if (n.prerequis.some((y) => !p.poses.has(y.mod_id) && !p.prevus.has(y.mod_id))) {
+    await dire(p, m.nom, 'Le mod a changé chez Firehouse et demande maintenant un autre outil : relance son installation.');
+    return false;
+  }
+  if (n.signature !== x.r.plan.signature) {
+    const oui = await confirmer('🔁 Le mod a changé chez Firehouse', {
+      message: `Ce qui sera posé pour « ${m.nom} » a changé depuis ton accord. Continuer avec la nouvelle version de Firehouse ?`,
+      libelleValider: '⬇ Continuer',
+    });
+    if (!oui) {
+      p.noter?.(m.nom, 'pas installé : il a changé chez Firehouse depuis ton accord');
       return false;
     }
-    if (n.prerequis.some((y) => !p.poses.has(y.mod_id))) {
-      await informer(`🧩 ${m.nom}`, 'Le mod a changé chez Firehouse et demande maintenant un autre outil : relance son installation.');
+  }
+  if (n.compatibilite?.compatible === false && !x.avertissement) {
+    if (!(await accepterCompat(m.nom, n.compatibilite))) {
+      p.noter?.(m.nom, 'pas installé : sans doute pas compatible avec ta version (tu as dit non)');
       return false;
     }
-    if (n.signature !== plan.signature) {
-      const oui = await confirmer('🔁 Le mod a changé chez Firehouse', {
-        message: `Ce qui sera posé pour « ${m.nom} » a changé depuis ton accord. Continuer avec la nouvelle version de Firehouse ?`,
-        libelleValider: '⬇ Continuer',
-      });
-      if (!oui) return false;
-    }
-    if (n.compatibilite?.compatible === false && !avertissement) {
-      if (!(await accepterCompat(m.nom, n.compatibilite))) return false;
-      avertissement = true;
-    }
-    // M3a : les outils du nouveau plan (seul ce qui n'a pas encore été dit est redemandé).
-    const o = await accepterOutils(p, m.nom, n);
-    if (!o) return false;
-    outils = o;
-    plan = n;
-    return true;
-  };
+    x.avertissement = true;
+  }
+  // M3a : les outils du nouveau plan (seul ce qui n'a pas encore été dit est redemandé).
+  const o = await accepterOutils(p, m.nom, n);
+  if (!o) {
+    p.noter?.(m.nom, 'pas installé : tu n’as pas accepté l’outil qu’il demande');
+    return false;
+  }
+  x.outils = o;
+  x.r = { ...x.r, plan: n };
+  return true;
+}
+
+/** TÉLÉCHARGE l'archive d'un mod préparé sur le PC (reprise si elle y est déjà, vérifiée) et relit le plan accepté ; rien
+ * n'est écrit dans le jeu. Un plan changé : relu (`changerPlan`). M4a : un pack télécharge TOUTES ses archives avant de
+ * tenir le jeu. `true` : l'archive est là, `x` porte le plan accepté. */
+export async function telecharger(p: Parcours, x: APoser): Promise<boolean> {
+  const { m } = x;
   for (let essai = 0; essai < 3; essai++) {
-    // 1. L'archive sur le PC (reprise si elle y est déjà, vérifiée), le plan relu.
     const t = await avecProgres(
       `Téléchargement de « ${m.nom} » (ne ferme pas Frogtend)`,
       false,
@@ -346,22 +387,37 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
           {
             modId: m.mod_id,
             fileId: m.fichier.file_id,
-            choix: r.choix,
-            idsRecus: r.ids,
-            revisionPlan: plan.revision_plan,
+            choix: x.r.choix,
+            idsRecus: x.r.ids,
+            revisionPlan: x.r.plan.revision_plan,
             profil: p.profil,
-            outilsAcceptes: outils.acceptes,
-            outilsMaj: outils.maj,
-            pack: p.pack,
+            outilsAcceptes: x.outils.acceptes,
+            outilsMaj: x.outils.maj,
+            pack: p.packTenu,
           },
           suivi,
         ),
       { etape: 'telechargement', total: m.fichier.taille ?? 0 },
     );
     if (t.etat === 'plan_change') {
-      if (!(await changer(t.plan))) return false;
+      if (!(await changerPlan(p, x, t.plan))) return false;
       continue;
     }
+    x.telecharge = true;
+    return true;
+  }
+  await dire(p, m.nom, 'Le mod change sans cesse chez Firehouse : réessaie plus tard.');
+  return false;
+}
+
+/** POSE un mod préparé : l'archive d'abord téléchargée sur le PC (rien n'est écrit dans le jeu ; déjà là pour un pack),
+ * PUIS l'abri des parties et la pose (le choix « continuer sans abri », valable une minute, vient donc juste avant la
+ * pose, jamais avant un long téléchargement). Un plan changé depuis l'accord : relu (`changerPlan`). `true` : posé. */
+export async function poser(p: Parcours, x: APoser): Promise<boolean> {
+  const { m } = x;
+  for (let essai = 0; essai < 3; essai++) {
+    // 1. L'archive sur le PC, le plan relu (un pack l'a déjà fait avant de tenir le jeu).
+    if (!x.telecharge && !(await telecharger(p, x))) return false;
     // 2. L'abri des parties, puis la pose (l'archive déjà là n'est pas retéléchargée). M4a : dans un pack, le jeu est
     // déjà tenu et ses parties déjà à l'abri (une fois pour tout le pack).
     const pose = () =>
@@ -377,15 +433,15 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
               fileId: m.fichier.file_id,
               modNom: m.nom,
               fichier: m.fichier.nom,
-              choix: r.choix,
-              idsRecus: r.ids,
-              revisionPlan: plan.revision_plan,
-              avertissementAccepte: avertissement,
+              choix: x.r.choix,
+              idsRecus: x.r.ids,
+              revisionPlan: x.r.plan.revision_plan,
+              avertissementAccepte: x.avertissement,
               risqueAccepte: p.risque,
               profil: p.profil,
-              outilsAcceptes: outils.acceptes,
-              outilsMaj: outils.maj,
-              pack: p.pack,
+              outilsAcceptes: x.outils.acceptes,
+              outilsMaj: x.outils.maj,
+              pack: p.packTenu,
             },
             suivi,
           ),
@@ -393,6 +449,7 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
       );
     const res = p.pack ? await pose() : await avecAbriAvant(p.id, 'avant_mod', pose, { jeuPc: aDesEmplacements(tele.jeux[p.id]?.plateforme) });
     if (res === undefined) return false;
+    const plan = x.r.plan;
     if (res.etat === 'pose') {
       p.poses.add(m.mod_id);
       // M4a : dans un pack, le bilan est dit à la fin (les gestes à la main y sont réunis).
@@ -408,9 +465,11 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
       else toast(bilanPose(m.nom, res.bilan, plan.compatibilite, [], false, confie));
       return true;
     }
-    if (!(await changer(res.plan))) return false;
+    if (!(await changerPlan(p, x, res.plan))) return false;
+    // Le plan a changé : son archive est relue au tour suivant.
+    x.telecharge = false;
   }
-  await informer(`🧩 ${m.nom}`, 'Le mod change sans cesse chez Firehouse : réessaie plus tard.');
+  await dire(p, m.nom, 'Le mod change sans cesse chez Firehouse : réessaie plus tard.');
   return false;
 }
 

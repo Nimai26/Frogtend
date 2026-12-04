@@ -2135,7 +2135,10 @@ export const api = {
   /** M4a : le début de la pose d'un pack — le jeu occupé et ses parties à l'abri UNE fois pour tout le pack. */
   modsPcPackDebut: (id: number, profil: string | null, risqueAccepte: boolean) => appeler<void>('mods_pc_pack_debut', { id, profil, risqueAccepte }),
   /** M4a : la fin de la pose d'un pack (le jeu est rendu). */
-  modsPcPackFin: (id: number) => appeler<boolean>('mods_pc_pack_fin', { id }),
+  modsPcPackFin: (id: number, profil: string | null = null) => appeler<boolean>('mods_pc_pack_fin', { id, profil }),
+  /** M4a : télécharge les archives des outils seuls d'un pack AVANT le début de sa pose (rien n'est écrit dans le jeu). */
+  modsPcPackOutilsTelecharger: (id: number, domaine: string, cles: string[], outilsAcceptes: string[], outilsMaj: string[], suivi: number, profil: string | null = null) =>
+    appeler<void>('mods_pc_pack_outils_telecharger', { id, domaine, cles, outilsAcceptes, outilsMaj, suivi, profil }),
   /** M4a : pose les outils seuls d'un pack (pendant sa pose) ; rend les clés posées. */
   modsPcPackOutils: (id: number, domaine: string, cles: string[], outilsAcceptes: string[], outilsMaj: string[], suivi: number, profil: string | null = null) =>
     appeler<string[]>('mods_pc_pack_outils', { id, domaine, cles, outilsAcceptes, outilsMaj, suivi, profil }),

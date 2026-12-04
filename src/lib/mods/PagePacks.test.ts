@@ -165,9 +165,21 @@ describe('« 📦 Packs » au bureau', () => {
     await fireEvent.click(screen.getByRole('switch', { name: /Partager avec la famille/ }));
     await attendre();
     expect(f.toast.mock.calls.at(-1)?.[0]).toContain('a changé chez Firehouse');
-    await fireEvent.click(screen.getByRole('button', { name: '📋 Voir ce qu’il contient' }));
+    // L'interrupteur de partage : un libellé fixe, l'état dit par aria-checked seul.
+    expect(screen.getByRole('switch', { name: /Partager avec la famille/ }).textContent?.trim()).toBe('👪 Partager avec la famille');
+    const voir = screen.getByRole('button', { name: '📋 Voir ce qu’il contient' });
+    voir.focus();
+    await fireEvent.click(voir);
     await attendre();
     expect(screen.getByRole('list', { name: /Ce que contient/ }).textContent).toContain('🧰 reshade');
+    // Le même bouton, devenu « Masquer le contenu », garde le focus ; il replie la liste.
+    const masquer = screen.getByRole('button', { name: '📋 Masquer le contenu' });
+    expect(masquer.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(masquer);
+    await fireEvent.click(masquer);
+    await attendre();
+    expect(screen.queryByRole('list', { name: /Ce que contient/ })).toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe('📋 Voir ce qu’il contient');
     await fireEvent.click(screen.getByRole('button', { name: '🗑 Supprimer' }));
     await attendre();
     expect(f.confirmer.mock.calls.at(-1)?.[1]).toMatchObject({ danger: true });

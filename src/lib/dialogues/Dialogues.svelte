@@ -201,6 +201,19 @@
       {/if}
 
       {#if d.sorte === 'choisir'}
+        {#if d.case}
+          {@const cas = d.case}
+          <!-- M4a : une case (interrupteur maison, jamais un input natif) ; A ou Entrée la coche ou la décoche. -->
+          <button
+            class="btn case"
+            role="switch"
+            aria-checked={cas.coche}
+            onclick={() => {
+              cas.coche = !cas.coche;
+              cas.changer(cas.coche);
+            }}><span aria-hidden="true">{cas.coche ? '☑' : '☐'}</span> {cas.libelle}</button
+          >
+        {/if}
         {#if d.options.length === 0}
           <p class="muted">Aucun choix possible pour l'instant.</p>
         {:else}

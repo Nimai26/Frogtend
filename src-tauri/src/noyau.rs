@@ -867,6 +867,14 @@ impl Noyau {
     }
 
     /// Un jeu en cours de téléchargement, de partie ou d'installation.
+    /// M4a : le jeu n'est occupé QUE par une seule occupation (celle de la pose d'un pack, qui le tient) — aucune autre
+    /// occupation (partie, installation, autre pose), aucun téléchargement de ce jeu en cours. Lu dans le même ordre que
+    /// partout (`occupes` puis `en_cours`).
+    pub(crate) fn seul_le_pack(&self, id: i64) -> bool {
+        let o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+        o.get(&id) == Some(&1) && self.en_cours.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(i, _)| *i) != Some(id)
+    }
+
     pub(crate) fn utilise(&self, id: i64) -> bool {
         self.occupes.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id)
             || self.en_cours.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(i, _)| *i) == Some(id)
@@ -2103,6 +2111,24 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let n = Noyau::nouveau(d.path(), Box::new(CoffreMemoire::default())).unwrap();
         (d, n)
+    }
+
+    /// M4a : la pose d'un pack n'est tolérée que si elle est la SEULE occupation du jeu.
+    #[test]
+    fn seul_le_pack_exige_une_seule_occupation_et_aucun_telechargement() {
+        let (_d, n) = noyau();
+        assert!(!n.seul_le_pack(4), "pas occupé : pas de pack");
+        n.occuper_si_libre(4).unwrap().garder();
+        assert!(n.seul_le_pack(4));
+        let pose = n.occuper(4);
+        assert!(!n.seul_le_pack(4), "une autre occupation en plus");
+        drop(pose);
+        assert!(n.seul_le_pack(4));
+        *n.en_cours.lock().unwrap() = Some((4, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))));
+        assert!(!n.seul_le_pack(4), "un téléchargement de ce jeu");
+        *n.en_cours.lock().unwrap() = None;
+        n.liberer(4);
+        assert!(!n.utilise(4));
     }
 
     /// M2c (course jeu/mod) : « libre ? » et « occupé » d'un seul tenant ; la garde rend le jeu ; `garder` le laisse

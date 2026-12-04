@@ -141,8 +141,12 @@
     selectionner(document.querySelector<HTMLElement>('[data-cle="garder-pack"]'));
   }
 
-  /** M4a : le libellé de la case « Partager avec la famille ». */
-  const libellePartage = (x: PackLigne) => (x.pack.partage === 'famille' ? '☑ Partagé avec la famille' : '☐ Partager avec la famille');
+  /** M4a : « 📋 Voir ce qu'il contient » / « Masquer le contenu » : le focus reste sur ce bouton. */
+  async function basculerContenu(x: PackLigne) {
+    await pk.basculerContenu(x);
+    await tick();
+    selectionner(document.querySelector<HTMLElement>(`[data-contenu="${x.cle}"]`));
+  }
 
   function agir(x: ModPcVu, c: CtxLigne<ModPcVu>) {
     c.garder([x.cle]);
@@ -469,9 +473,10 @@
     </ol>
   {/if}
   <div class="actions" role="group" aria-label={`Ce que tu peux faire du pack « ${x.nom} »`}>
-    {#if !pk.contenus[x.pack.id]}
-      <button class="btn petit" onclick={() => pk.voirContenu(x)} disabled={pk.bloque || pk.sansAction}>📋 Voir ce qu’il contient</button>
-    {/if}
+    <!-- Un seul bouton, dont le libellé change : le focus ne se perd jamais. -->
+    <button class="btn petit" data-contenu={x.cle} aria-expanded={!!pk.contenus[x.pack.id]} onclick={() => basculerContenu(x)} disabled={pk.bloque || (pk.sansAction && !pk.contenus[x.pack.id])}
+      >📋 {pk.contenus[x.pack.id] ? 'Masquer le contenu' : 'Voir ce qu’il contient'}</button
+    >
     {#if !x.pack.a_moi}
       <button
         class="btn petit"
@@ -501,7 +506,7 @@
           c.garder([x.cle]);
           void pk.partager(x);
         }}
-        disabled={pk.bloque || pk.sansAction}>👪 {libellePartage(x)}</button
+        disabled={pk.bloque || pk.sansAction}>👪 Partager avec la famille</button
       >
       {#if x.pack.auteur.sorte === 'personne'}
         <button
@@ -522,14 +527,14 @@
     <p class="resume">📦 Les packs de mods de ce jeu : choisis-en un, Frogtend installe tout ce qu’il faut.</p>
     {#if pk.horsLigne}<p class="bord alerte" id={idMotifPk}>{PACKS_HORS_LIGNE}</p>{/if}
     {#if pk.erreur && pk.packs.length}<p class="bord err">⚠ {pk.erreur}</p>{/if}
-    <p class="muted">Un pack, c’est une liste de mods et d’outils gardée avec un nom. Avant d’installer, Frogtend dit tout ce qu’il va faire, avec la taille et la durée, et ne demande qu’un seul oui.</p>
+    <p class="muted">Un pack, c’est une liste de mods et d’outils gardée avec un nom. Avant d’installer, Frogtend dit tout ce qu’il va faire, avec la taille et la durée, et ne demande qu’un seul oui, sauf si un mod propose des options à choisir une fois.</p>
     {#if canape}<p class="muted">✏ Pour renommer un de tes packs, passe par l’écran du PC (il faut un clavier).</p>{/if}
-    <!-- Ce que la source annonce (copié, partagé…) : une région permanente. -->
-    <span class="annonce" aria-live="polite">{pk.annonce}</span>
   </section>
 {/snippet}
 
 {#if mode === 'packs'}
+  <!-- Ce que la source annonce (copié, partagé…) : une région permanente hors de la liste (toujours rendue). -->
+  <span class="annonce" aria-live="polite">{pk.annonce}</span>
   <ListeMods
     source={pk}
     {titre}

@@ -1416,13 +1416,15 @@ pub async fn mods_pc_poser(
     let r: Resultat<crate::mods::Bilan> = async {
         // Course jeu/mod : occupé d'un seul tenant, puis libre (l'archive a pu mettre longtemps à venir). M4a : dans un
         // pack, l'occupation et l'abri sont ceux du pack (faits une fois, à son début) ; le jeu est revérifié libre.
+        // Dans un pack, une occupation EN PLUS de celle du pack (compteur à 2), tenue jusqu'à la fin de l'écriture : même
+        // si le pack est rendu entre-temps (profil changé, délai), le jeu reste occupé pendant que ce mod s'écrit.
         let _occupe = if dans_un_pack {
-            None
+            noyau.occuper(id)
         } else {
-            Some(noyau.occuper_si_libre(id).ok_or_else(|| {
+            noyau.occuper_si_libre(id).ok_or_else(|| {
                 code_ici = Some("jeu_occupe");
                 Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into())
-            })?)
+            })?
         };
         jeu_libre_maintenant(&app, &dossier, id).await.inspect_err(|_| code_ici = Some("jeu_occupe"))?;
         if !dans_un_pack {

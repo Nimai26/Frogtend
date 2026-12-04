@@ -236,16 +236,18 @@ export class PacksJeu implements SourceMods<PackLigne> {
     });
   }
 
-  /** 📋 Ce que contient un pack (lu chez Firehouse à la demande). */
-  async voirContenu(x: PackLigne) {
-    if (this.bloque || !this.domaine || this.horsLigne) return;
-    const g = this.lecture;
-    try {
-      const p = await api.modsPcPack(this.id, this.domaine, x.pack.id, etat.profilOuvert?.id ?? null);
-      if (this.vivante(g)) this.contenus = { ...this.contenus, [x.pack.id]: p };
-    } catch (e) {
-      toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+  /** 📋 Ce que contient un pack : lu chez Firehouse à la demande (une action, comme les autres), ou masqué. */
+  basculerContenu(x: PackLigne) {
+    if (this.contenus[x.pack.id]) {
+      const reste = { ...this.contenus };
+      delete reste[x.pack.id];
+      this.contenus = reste;
+      return Promise.resolve();
     }
+    return this.une(x.cle, async (d) => {
+      const p = await api.modsPcPack(this.id, d, x.pack.id, etat.profilOuvert?.id ?? null);
+      this.contenus = { ...this.contenus, [x.pack.id]: p };
+    });
   }
 }
 

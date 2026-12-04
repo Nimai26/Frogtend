@@ -711,6 +711,7 @@ pub fn run() {
             commandes::packs_pc::mods_pc_pack_debut,
             commandes::packs_pc::mods_pc_pack_fin,
             commandes::packs_pc::mods_pc_pack_outils,
+            commandes::packs_pc::mods_pc_pack_outils_telecharger,
             commandes::mods_anciens_arreter,
             commandes::mods_anciens_dossiers_proposes,
             commandes::nexus_etat,

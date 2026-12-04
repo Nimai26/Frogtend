@@ -134,6 +134,9 @@ export function ligneTotaux(plan: Pick<PlanPackPc, 'taille_totale_octets' | 'pla
   return `${l.join(', ')}.`;
 }
 
+/** Dit dans l'accord quand un outil déjà posé a une nouvelle version (une seule décision : la case de l'accord). */
+export const LIGNE_MAJ_OUTILS = '🧰 Par défaut, Frogtend garde les outils déjà posés. Coche « Mettre aussi à jour les outils déjà posés » pour prendre leur nouvelle version.';
+
 /** Le texte de l'accord UNIQUE d'un pack, AVANT tout téléchargement. `garde` : ce que Frogtend garde de côté (selon la
  * boutique du jeu). Au canapé, les gestes à la main se font à la souris, sur l'écran du PC. */
 export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false): string {
@@ -165,6 +168,8 @@ export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false)
   if (sautes.length) l.push(`⏭ Sauté${sautes.length > 1 ? 's' : ''} (le reste s’installe quand même) :\n${sautes.map((s) => `• « ${s.nom} » : ${s.motif}`).join('\n')}`);
   // Les outils : une ligne par outil, les paquets d'effets d'un preset regroupés.
   l.push(...lignesOutils(plan.outils));
+  // Une nouvelle version d'un outil déjà posé : gardé tel quel, sauf si la personne coche la case de l'accord.
+  if (plan.outils.some((o) => o.etat === 'mise_a_jour')) l.push(LIGNE_MAJ_OUTILS);
   // Les avertissements des outils à poser et ceux du pack, chaque idée une fois.
   const av = avertissementsOutils(plan.outils.filter((o) => o.etat === 'a_poser'), plan.avertissements);
   if (av.length) l.push(av.join('\n'));
@@ -244,7 +249,7 @@ export interface BilanPack {
 }
 
 /** Le bilan de fin, en français simple : posés, déjà là, sautés avec leur raison, gestes à faire à la main. */
-export function texteBilanPack(b: BilanPack, canape = false): string {
+export function texteBilanPack(b: BilanPack, canape = false, gestionnaire = 'frogtend'): string {
   const l: string[] = [];
   l.push(b.poses.length ? `✅ Installé${b.poses.length > 1 ? 's' : ''} : ${liste(b.poses)}.` : '✅ Rien de nouveau n’a été installé.');
   if (b.deja.length) l.push(`✔ Déjà là : ${liste(b.deja)}.`);
@@ -253,7 +258,9 @@ export function texteBilanPack(b: BilanPack, canape = false): string {
     l.push(`✋ À faire toi-même${canape ? ', à la souris, sur l’écran du PC' : ''} :\n${b.aActiver.map((x) => `• « ${x.nom} » : ${x.gestes.join(' ; ')}`).join('\n')}`);
     l.push('Ces mods sont « posés, à activer » tant que ce n’est pas fait.');
   }
-  if (b.poses.length) l.push('Frogtend a gardé de côté tout ce qu’il a remplacé : chaque mod se retire depuis « 🧩 Mes mods ».');
+  // Sous Fluffy, Frogtend ne remplace rien dans le jeu (il dépose les mods chez Fluffy) : rien n'est « gardé de côté ».
+  if (b.poses.length && gestionnaire !== 'fluffy') l.push('Frogtend a gardé de côté tout ce qu’il a remplacé : chaque mod se retire depuis « 🧩 Mes mods ».');
+  if (b.poses.length && gestionnaire === 'fluffy') l.push('Ces mods sont déposés chez Fluffy Mod Manager : ils se retirent depuis « 🧩 Mes mods ».');
   return l.join('\n\n');
 }
 

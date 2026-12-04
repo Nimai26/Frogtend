@@ -36,6 +36,8 @@ export type Dialogue =
       options: OptionChoix<unknown>[];
       /** SV7 : pas de bouton « Annuler » (un des choix dit déjà « ne rien faire ») ; Échap ferme quand même (`null`). */
       sansAnnuler?: boolean;
+      /** M4a : une case au-dessus des choix (« mettre aussi à jour les outils ») ; son état est rendu par `changer`. */
+      case?: { libelle: string; coche: boolean; changer: (v: boolean) => void };
       fermer: (r: unknown | null) => void;
     })
   | (Base & {
@@ -210,7 +212,12 @@ export function demander(
 }
 
 /** Un choix dans une liste. Rend la valeur choisie, ou `null`. */
-export function choisir<T>(titre: string, options: OptionChoix<T>[], message?: string, o: { sansAnnuler?: boolean } = {}): Promise<T | null> {
+export function choisir<T>(
+  titre: string,
+  options: OptionChoix<T>[],
+  message?: string,
+  o: { sansAnnuler?: boolean; case?: { libelle: string; coche: boolean; changer: (v: boolean) => void } } = {},
+): Promise<T | null> {
   return ouvrir<T | null>((id, fermer) => ({
     id,
     sorte: 'choisir',
@@ -218,6 +225,7 @@ export function choisir<T>(titre: string, options: OptionChoix<T>[], message?: s
     message,
     options: options as OptionChoix<unknown>[],
     sansAnnuler: o.sansAnnuler,
+    case: o.case ? { ...o.case } : undefined,
     fermer: fermer as (r: unknown | null) => void,
   }));
 }

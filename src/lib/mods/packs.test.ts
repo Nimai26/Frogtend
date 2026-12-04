@@ -221,5 +221,16 @@ describe('l’ordre de pose et le second accord', () => {
     expect(t).toContain('✋ À faire toi-même, à la souris, sur l’écran du PC');
     expect(t).toContain('posés, à activer');
     expect(texteBilanPack({ poses: [], deja: [], sautes: [], aActiver: [] })).toContain('Rien de nouveau');
+    // Sous Fluffy, rien n'est « gardé de côté » (Frogtend dépose les mods chez Fluffy).
+    const fluffy = texteBilanPack({ poses: ['Skip Intro'], deja: [], sautes: [], aActiver: [] }, false, 'fluffy');
+    expect(fluffy).not.toContain('gardé de côté');
+    expect(fluffy).toContain('déposés chez Fluffy Mod Manager');
+  });
+
+  it('une nouvelle version d’un outil déjà posé : l’accord dit qu’il est gardé par défaut', () => {
+    const plan = planVu();
+    expect(texteAccordPack(plan, 'g')).not.toContain('garde les outils déjà posés');
+    plan.outils[0] = { ...plan.outils[0], etat: 'mise_a_jour', version_posee: '6.7.0' };
+    expect(texteAccordPack(plan, 'g')).toContain('Par défaut, Frogtend garde les outils déjà posés');
   });
 });

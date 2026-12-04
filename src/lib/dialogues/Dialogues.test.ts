@@ -163,6 +163,27 @@ describe('Choisir, Informer, Toast', () => {
     expect(await reponse).toBe('E');
   });
 
+  it('M4a : une case au-dessus des choix (interrupteur maison) se coche et se décoche, son état est rendu', async () => {
+    render(Dialogues);
+    const vus: boolean[] = [];
+    const reponse = choisir('📦 Installer ?', [{ valeur: 'tout', libelle: '⬇ Tout installer', premier: true }], 'Accord', {
+      case: { libelle: 'Mettre aussi à jour les outils déjà posés', coche: false, changer: (v) => vus.push(v) },
+    });
+    await tick();
+    const c = screen.getByRole('switch', { name: /Mettre aussi à jour les outils déjà posés/ });
+    expect(c.getAttribute('aria-checked')).toBe('false');
+    await fireEvent.click(c);
+    await tick();
+    expect(c.getAttribute('aria-checked')).toBe('true');
+    await fireEvent.click(c);
+    await fireEvent.click(c);
+    expect(vus).toEqual([true, false, true]);
+    // La case ne ferme pas la fenêtre ; le choix, si.
+    expect(screen.getByRole('button', { name: '⬇ Tout installer' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: '⬇ Tout installer' }));
+    expect(await reponse).toBe('tout');
+  });
+
   it('Informer n’a qu’un bouton OK', async () => {
     render(Dialogues);
     const reponse = informer('Jeton révoqué', 'Demande un nouveau jeton à un admin.');

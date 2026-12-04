@@ -11,16 +11,31 @@ import { tele } from '$lib/ludotheque/telechargements.svelte';
  * ne repropose pas une copie complète à chaque mod installé à la suite. */
 const dejaDecide = new Set<number>();
 
+/** M4a : une copie du jeu est-elle à proposer avant de le modifier ? `false` : non (jeu de boutique, pas installé, déjà
+ * décidé) ; sinon la taille de la copie en octets (`null` : inconnue). Pour une décision prise DANS un accord (un pack). */
+export async function copieAProposer(id: number): Promise<number | null | false> {
+  const i = tele.jeux[id]?.installation;
+  if (!i || i.boutique || dejaDecide.has(id)) return false;
+  return api.jeuTailleInstallation(id).catch(() => null);
+}
+
 /** Rend `true` pour continuer (copie faite, ou refusée en connaissance de cause), `false` si la personne renonce ou si
- * la copie demandée a échoué. */
-export async function proposerCopieAvantMod(id: number): Promise<boolean> {
+ * la copie demandée a échoué. M4a : `decision` — déjà prise dans un accord (« copier » ou « sans copie ») : aucune
+ * question de plus. */
+export async function proposerCopieAvantMod(id: number, decision?: 'copier' | 'sans_copie'): Promise<boolean> {
   const i = tele.jeux[id]?.installation;
   if (!i || i.boutique || dejaDecide.has(id)) return true;
-  const octets = await api.jeuTailleInstallation(id).catch(() => null);
-  const copier = await confirmer('💾 Copier le jeu avant de le modifier ?', {
-    message: `Conseillé : un mod peut abîmer le jeu. La copie prend ${octets !== null ? taille(octets) : 'la taille du jeu'}, dans le dossier du jeu (sous « Frogtend\\copies »).`,
-    libelleValider: '💾 Copier d’abord',
-  });
+  if (decision === 'sans_copie') {
+    dejaDecide.add(id);
+    return true;
+  }
+  const octets = decision ? null : await api.jeuTailleInstallation(id).catch(() => null);
+  const copier =
+    decision === 'copier' ||
+    (await confirmer('💾 Copier le jeu avant de le modifier ?', {
+      message: `Conseillé : un mod peut abîmer le jeu. La copie prend ${octets !== null ? taille(octets) : 'la taille du jeu'}, dans le dossier du jeu (sous « Frogtend\\copies »).`,
+      libelleValider: '💾 Copier d’abord',
+    }));
   if (copier) {
     const attente = toast('💾 Copie du jeu en cours… (ne ferme pas Frogtend)', 'neutre', { jusquaFermeture: true });
     try {

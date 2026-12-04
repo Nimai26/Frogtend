@@ -4269,7 +4269,12 @@ fn installer_outils_seuls_interne(
         let o = &f.outil;
         let mut ini_herite: Vec<crate::mods_outils::IniPosee> = Vec::new();
         if *b == BesoinOutil::MettreAJour {
-            let Some(m) = outil_pose(garde, &o.cle) else { continue };
+            // L'outil à mettre à jour n'est plus posé (retiré entre-temps) : jamais sauté en silence.
+            let Some(m) = outil_pose(garde, &o.cle) else {
+                suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
+                suivi.outil_en_echec = Some(o.cle.clone());
+                return Err(Erreur::Refus(format!("« {} » à mettre à jour n'est plus posé dans ce jeu : rien n'est installé. Relance l'installation du pack.", o.nom.trim())));
+            };
             ini_herite = m.ini.clone();
             match retirer_pour_mise_a_jour(racines, garde, &m) {
                 Ok(x) => anciens.push(x),

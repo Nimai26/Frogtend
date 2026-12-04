@@ -30,7 +30,11 @@ pub const PLAN_TROP_LONG: &str = "Firehouse calcule encore le plan de ce pack de
 pub const SORTE_INCONNUE: &str = "Frogtend ne sait pas encore installer ce genre d'élément : il est sauté.";
 pub const ELEMENT_ILLISIBLE: &str = "Firehouse décrit cet élément d'une façon que Frogtend ne sait pas lire : il est sauté.";
 pub const ETAT_INCONNU: &str = "Frogtend ne connaît pas l'état que Firehouse donne à cet élément : il est sauté.";
-const ILLISIBLE: &str = "Firehouse a envoyé une réponse illisible pour ce pack.";
+pub const ILLISIBLE: &str = "Firehouse a envoyé une réponse illisible pour ce pack.";
+/// 404 sur la liste des packs : le jeu (pas un pack) est inconnu ou invisible.
+pub const PACKS_INCONNUS: &str = "Firehouse ne connaît pas encore les packs de ce jeu (ou ils ne te sont pas visibles).";
+/// L'attente du calcul du plan d'un pack (`202 en_cours`) : au plus ce nombre de secondes.
+pub const PLAN_ATTENTE_MAX_S: u64 = 5 * 60;
 
 /// Un identifiant de pack sûr dans une route (`1`, `conseille`…).
 pub fn pack_id_valable(id: &str) -> bool {
@@ -155,7 +159,8 @@ pub fn lire_element(v: &Value) -> ElementPack {
         },
         "outil" => match v["cle"].as_str().filter(|c| crate::mods_outils::cle_outil_sure(c)) {
             Some(c) => ElementPack { sorte: "outil".into(), cle: Some(c.to_string()), nom: texte(&v["nom"], 200), ..Default::default() },
-            None => ElementPack { sorte: "inconnue".into(), ..Default::default() },
+            // Une clé illisible : l'élément est sauté, mais garde son nom (dit à la personne).
+            None => ElementPack { sorte: "inconnue".into(), nom: texte(&v["nom"], 200), ..Default::default() },
         },
         _ => ElementPack { sorte: "inconnue".into(), nom: texte(&v["nom"], 200), ..Default::default() },
     }
@@ -352,6 +357,11 @@ pub fn lire_element_plan(v: &Value, position: usize) -> ElementPlan {
         return refus(e, ETAT_INCONNU);
     }
     e.etat = etat.to_string();
+    // Un élément `a_obtenir` porte ses outils attendus sous `outils` (4.49.0) ; à partir de 4.50.1 AUSSI sous
+    // `outils_attendus` (toujours présent) : celui-ci d'abord, sinon `outils`.
+    if etat == "a_obtenir" && v.get("outils_attendus").is_none() {
+        e.outils_attendus = e.outils.clone();
+    }
     // Un mod à poser sans le fichier retenu, ou prêt / à choisir sans révision du plan : illisible (sauté).
     if e.sorte == "mod" && e.a_poser() && (e.file_id_retenu.is_none() || (etat != "a_obtenir" && e.revision_plan.is_none())) {
         return refus(e, ELEMENT_ILLISIBLE);
@@ -494,6 +504,10 @@ impl nr::Relais<'_> {
     async fn appel_pack(&self, methode: reqwest::Method, route: &str, corps: Option<&Value>, en_plus: &[(&str, String)], passer_409: bool) -> Resultat<(u16, Value, Option<u64>)> {
         let (statut, o, ra) = self.appeler_brut_entetes(methode, route, corps, &[400, 403, 404, 409], en_plus).await?;
         let v: Value = serde_json::from_slice(&o).unwrap_or(Value::Null);
+        // Un 202 (calcul en cours) peut venir sans corps : rendu tel quel, avant le contrôle du corps.
+        if statut == 202 {
+            return Ok((statut, v, ra));
+        }
         if statut == 409 && passer_409 && v["code"].as_str() == Some("pack_change") {
             return Ok((statut, v, ra));
         }
@@ -510,7 +524,10 @@ impl nr::Relais<'_> {
     /// Firehouse) et le nombre d'entrées illisibles écartées.
     pub async fn packs(&self, domaine: &str) -> Resultat<(Vec<PackResume>, usize)> {
         verifier(domaine, None)?;
-        let (_, v, _) = self.appel_pack(reqwest::Method::GET, &format!("/{domaine}/packs"), None, &[], false).await?;
+        let (_, v, _) = match self.appel_pack(reqwest::Method::GET, &format!("/{domaine}/packs"), None, &[], false).await {
+            Err(Erreur::Introuvable(_)) => return Err(Erreur::Introuvable(PACKS_INCONNUS.into())),
+            r => r?,
+        };
         lire_packs(&v)
     }
 
@@ -548,12 +565,13 @@ impl nr::Relais<'_> {
         }
         let si = [("if-match", format!("\"{revision}\""))];
         let (statut, v, _) = self.appel_pack(reqwest::Method::POST, &format!("/{domaine}/pack/{id}"), Some(champs), &si, true).await?;
-        let pack = lire_pack(&v["pack"])?;
         if statut == 409 {
+            // Un 409 sans le pack actuel (ou illisible) : le pack a changé, à relire.
+            let Ok(pack) = lire_pack(&v["pack"]) else { return Err(Erreur::Conflit(PACK_CHANGE.into())) };
             let detail = crate::firehouse::motif_du_serveur(&serde_json::to_vec(&v).unwrap_or_default()).unwrap_or_else(|| PACK_CHANGE.into());
             return Ok(Modification::PackChange { detail, pack });
         }
-        Ok(Modification::Fait { pack })
+        Ok(Modification::Fait { pack: lire_pack(&v["pack"])? })
     }
 
     /// `POST /nexus/{jeu}/pack/{id}/copier` : un pack personnel et privé, « <nom> (copie) ».
@@ -575,22 +593,32 @@ impl nr::Relais<'_> {
 
     /// `GET /nexus/{jeu}/pack/{id}/plan?version_affichee=&version_exe=` : le plan du pack pour la version possédée. Un
     /// `202 en_cours` (calcul de plus de ~8 s chez Firehouse) est relu au rythme de son `Retry-After` (borné comme
-    /// `obtenir`), au plus `nr::OBTENIR_SANS_PROGRES_MAX_S` en tout.
-    pub async fn pack_plan(&self, domaine: &str, id: &str, version: &nr::VersionJeu) -> Resultat<PlanPack> {
+    /// `obtenir`), au plus `PLAN_ATTENTE_MAX_S` en tout ; `arret` (la session remplacée, la personne qui s'en va) est
+    /// vu à chaque tour.
+    pub async fn pack_plan(&self, domaine: &str, id: &str, version: &nr::VersionJeu, arret: &(dyn Fn() -> bool + Send + Sync)) -> Resultat<PlanPack> {
         verifier(domaine, Some(id))?;
         let p = version.parametres();
         let route = if p.is_empty() { format!("/{domaine}/pack/{id}/plan") } else { format!("/{domaine}/pack/{id}/plan?{}", p.join("&")) };
         let mut attendu = 0u64;
         loop {
+            if arret() {
+                return Err(Erreur::Perimee("Le profil a changé.".into()));
+            }
             let (statut, v, ra) = self.appel_pack(reqwest::Method::GET, &route, None, &[], false).await?;
             if statut != 202 {
                 return lire_plan_pack(&v, id);
             }
             let pause = ra.unwrap_or(nr::OBTENIR_ATTENTE_DEFAUT_S).clamp(nr::OBTENIR_ATTENTE_MIN_S, nr::OBTENIR_ATTENTE_MAX_S);
-            if attendu + pause > nr::OBTENIR_SANS_PROGRES_MAX_S {
+            if attendu + pause > PLAN_ATTENTE_MAX_S {
                 return Err(Erreur::Serveur(PLAN_TROP_LONG.into()));
             }
-            self.pause(pause).await;
+            // La pause, seconde par seconde : un arrêt n'attend jamais la fin du Retry-After.
+            for _ in 0..pause {
+                if arret() {
+                    return Err(Erreur::Perimee("Le profil a changé.".into()));
+                }
+                self.pause(1).await;
+            }
             attendu += pause;
         }
     }
@@ -609,6 +637,8 @@ pub(crate) mod exemples_164 {
     pub const SUPPRIMER_CONSEILLE_404: &str = include_str!("../fixtures/nexus164/pack-conseille-supprimer-404.json");
     pub const PLAN_1: &str = include_str!("../fixtures/nexus164/pack-1-plan-200.json");
     pub const SUPPRIMER_1: &str = include_str!("../fixtures/nexus164/pack-1-supprimer-200.json");
+    /// Complément réel (04/12, Firehouse) : supprimer le pack conseillé de Skyrim SE → 403 `pas_l_auteur`.
+    pub const SUPPRIMER_CONSEILLE_403: &str = include_str!("../fixtures/nexus164/supprimer-conseille-403.json");
 
     pub fn v(s: &str) -> serde_json::Value {
         serde_json::from_str(s).unwrap()
@@ -875,18 +905,74 @@ mod tests {
         let g = Mutex::new(nr::Garde::default());
         let r = nr::Relais::avec(&c, &g, horloge).avec_seconde(std::time::Duration::from_millis(1));
         let version = nr::VersionJeu { affichee: None, exe: Some("1.6.1170.0".into()) };
-        let attente = r.pack_plan("skyrimspecialedition", "1", &version);
-        // Tant que le calcul dure : relu au rythme de Retry-After, jusqu'au plafond (30 min « relues » en 1 ms chacune).
-        let e = attente.await.unwrap_err();
+        let jamais = || false;
+        // Tant que le calcul dure : relu au rythme de Retry-After, jusqu'au plafond (5 min « relues » en 1 ms chacune).
+        let e = r.pack_plan("skyrimspecialedition", "1", &version, &jamais).await.unwrap_err();
         assert_eq!(e.to_string(), PLAN_TROP_LONG);
-        assert!(en_cours.hits() >= 2);
+        assert_eq!(en_cours.hits(), (PLAN_ATTENTE_MAX_S / 3) as usize + 1);
+        // Un arrêt (session remplacée) est vu à chaque tour : plus aucune question.
+        let avant = en_cours.hits();
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let arret = || n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 3;
+        assert!(matches!(r.pack_plan("skyrimspecialedition", "1", &version, &arret).await.unwrap_err(), Erreur::Perimee(_)));
+        assert_eq!(en_cours.hits() - avant, 1);
         en_cours.delete();
+        // Un 202 SANS corps : attendu comme les autres (jamais « illisible »).
+        let mut vide = s.mock(|w, t| {
+            w.method(GET).path(route);
+            t.status(202).header("Retry-After", "300");
+        });
+        assert_eq!(r.pack_plan("skyrimspecialedition", "1", &version, &jamais).await.unwrap_err().to_string(), PLAN_TROP_LONG);
+        assert_eq!(vide.hits(), 2);
+        vide.delete();
         let pret = s.mock(|w, t| {
             w.method(GET).path(route);
             t.status(200).body(PLAN_1);
         });
-        let p = r.pack_plan("skyrimspecialedition", "1", &version).await.unwrap();
+        let p = r.pack_plan("skyrimspecialedition", "1", &version, &jamais).await.unwrap();
         assert_eq!(p.elements.len(), 5);
         pret.assert();
+    }
+
+    #[tokio::test]
+    async fn le_403_reel_du_pack_conseille_le_404_de_la_liste_et_un_409_sans_pack() {
+        let s = MockServer::start();
+        let base = "/api/jeux/v1/nexus/skyrimspecialedition";
+        let interdit = s.mock(|w, t| {
+            w.method(POST).path(format!("{base}/pack/conseille/supprimer"));
+            t.status(403).body(SUPPRIMER_CONSEILLE_403);
+        });
+        let inconnu = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeuinconnu/packs");
+            t.status(404).json_body(json!({"ok": false, "code": "introuvable", "detail": "introuvable"}));
+        });
+        let sans_pack = s.mock(|w, t| {
+            w.method(POST).path(format!("{base}/pack/1"));
+            t.status(409).json_body(json!({"ok": false, "code": "pack_change", "detail": "le pack a changé"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, horloge);
+        assert!(matches!(r.pack_supprimer("skyrimspecialedition", "conseille").await.unwrap_err(), Erreur::Refus(m) if m == PAS_L_AUTEUR));
+        assert!(matches!(r.packs("jeuinconnu").await.unwrap_err(), Erreur::Introuvable(m) if m == PACKS_INCONNUS));
+        assert!(matches!(r.pack_modifier("skyrimspecialedition", "1", "abc", &json!({"nom": "x"})).await.unwrap_err(), Erreur::Conflit(m) if m == PACK_CHANGE));
+        interdit.assert();
+        inconnu.assert();
+        sans_pack.assert();
+    }
+
+    #[test]
+    fn les_outils_attendus_d_un_element_a_obtenir_et_le_nom_d_un_outil_illisible() {
+        // 4.49.0 : l'élément `a_obtenir` porte ses outils sous `outils` seulement : ils sont pris comme attendus.
+        let ancien = lire_element_plan(&json!({"index": 0, "sorte": "mod", "mod_id": 5, "nom": "M", "etat": "a_obtenir", "file_id_retenu": 9, "outils": ["reshade"]}), 0);
+        assert_eq!(ancien.outils_attendus, ["reshade"]);
+        // 4.50.1 : `outils_attendus` toujours présent : il fait foi (même vide).
+        let nouveau = lire_element_plan(&json!({"index": 0, "sorte": "mod", "mod_id": 5, "nom": "M", "etat": "a_obtenir", "file_id_retenu": 9, "outils": ["reshade"], "outils_attendus": []}), 0);
+        assert!(nouveau.outils_attendus.is_empty());
+        let pret = lire_element_plan(&json!({"index": 0, "sorte": "mod", "mod_id": 5, "nom": "M", "etat": "pret", "file_id_retenu": 9, "revision_plan": "r", "outils": ["reshade"]}), 0);
+        assert!(pret.outils_attendus.is_empty() && pret.outils == ["reshade"]);
+        // Un outil à la clé illisible : sauté, mais son nom reste.
+        let e = lire_element(&json!({"sorte": "outil", "cle": "Pas Sûre!", "nom": "Mon outil"}));
+        assert_eq!((e.sorte.as_str(), e.nom.as_deref()), ("inconnue", Some("Mon outil")));
     }
 }

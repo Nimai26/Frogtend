@@ -2844,6 +2844,8 @@ pub async fn jeu_jouer(
     // Et tant que ce lancement se prépare (jusqu'au retour, la partie est alors celle du menu en jeu), aucun émulateur
     // ne s'ouvre seul.
     let _lancement = noyau.commencer_lancement()?;
+    // M4a : une pose de pack oubliée (plus aucun geste depuis longtemps) rend le jeu ; une pose EN COURS : refusé, dit.
+    packs_pc::refuser_si_pack_en_cours(&noyau, id)?;
     // Mods Switch : jamais de partie pendant qu'un mod de CE jeu arrive (tous profils confondus) — la pose lirait un
     // rangement en train de changer. Refusé (pas d'attente : un téléchargement peut durer), avec un message clair.
     if app.state::<crate::mods_switch::Travail>().actif(id) {
@@ -3993,8 +3995,11 @@ pub async fn fiches_reliees_prelire(noyau: State<'_, Noyau>) -> Resultat<usize> 
 }
 
 /// Frogtend a-t-il été lancé en Taodbox (`--taodbox`, par exemple comme application de Sunshine) ?
+/// Appelé au démarrage de l'interface : M4a, les poses de pack oubliées (plus aucun geste depuis longtemps) rendent
+/// leur jeu.
 #[tauri::command]
-pub fn taodbox_lance() -> bool {
+pub fn taodbox_lance(noyau: State<'_, Noyau>) -> bool {
+    packs_pc::rendre_les_packs(&noyau, false);
     lance_en_taodbox(std::env::args())
 }
 
@@ -11891,7 +11896,9 @@ async fn jeu_pour_un_mod_avec(noyau: &Noyau, id: i64, occupe_par_le_pack: bool) 
     if i.fichier_du_jeu.is_some() {
         return Err(Erreur::Refus("Ce jeu se lance par un émulateur : Frogtend n'y installe pas de mod de jeu PC.".into()));
     }
-    if !occupe_par_le_pack && noyau.utilise(id) {
+    // M4a : l'occupation du pack n'est tolérée que s'il est le SEUL à tenir le jeu (ni partie, ni autre pose, ni
+    // téléchargement de ce jeu).
+    if noyau.utilise(id) && !(occupe_par_le_pack && noyau.seul_le_pack(id)) {
         return Err(Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()));
     }
     let Some(b) = &i.boutique else {
