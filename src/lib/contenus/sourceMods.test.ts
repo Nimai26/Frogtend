@@ -1,6 +1,6 @@
 // 🧩 M2a : les petites fonctions de la liste commune des mods (nombres par onglet ou filtre, libellés, recherche).
 import { describe, expect, it } from 'vitest';
-import { chercherDans, figer, ident, libelleChoix, nombresPar } from './sourceMods';
+import { AIDE_RECHERCHE_SERVEUR, chercherDans, figer, ident, libelleChoix, nombresPar, RECHERCHE_SERVEUR_MIN, RECHERCHE_SERVEUR_MS, rechercheAEnvoyer } from './sourceMods';
 
 const CHOIX = [
   { cle: 'tout', libelle: 'Tout' },
@@ -40,5 +40,22 @@ describe('la liste commune des mods', () => {
     expect(figer([e, c, a], ['a', 'b', 'c']).map((x) => x.cle)).toEqual(['e', 'a', 'c']);
     const l = [b, a];
     expect(figer(l, null)).toBe(l);
+  });
+});
+
+describe('0.246.3 : la recherche chez Firehouse', () => {
+  it('ne part qu’à partir de 3 caractères ; un champ vidé redemande la liste sans recherche', () => {
+    expect(rechercheAEnvoyer('')).toBe('');
+    expect(rechercheAEnvoyer('   ')).toBe('');
+    expect(rechercheAEnvoyer('a')).toBeNull();
+    expect(rechercheAEnvoyer(' ar ')).toBeNull();
+    expect(rechercheAEnvoyer('arc')).toBe('arc');
+    expect(rechercheAEnvoyer('  archive ')).toBe('archive');
+    expect(rechercheAEnvoyer('é€')).toBeNull();
+  });
+  it('attend 800 ms sans frappe et dit que le mot est pris entier', () => {
+    expect(RECHERCHE_SERVEUR_MIN).toBe(3);
+    expect(RECHERCHE_SERVEUR_MS).toBe(800);
+    expect(AIDE_RECHERCHE_SERVEUR).toBe('La recherche cherche le mot entier (ex. « archive », pas « arch »).');
   });
 });

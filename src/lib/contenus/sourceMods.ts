@@ -132,3 +132,19 @@ export function libelleChoix(choix: ChoixListe[], cle: string, n: number): strin
 export function chercherDans(index: { libelle: string; cle: string }[], texte: string): Set<string> {
   return new Set(filtrerOptions(index, texte).map((o) => o.cle));
 }
+
+/** 0.246.3 : la recherche de Nexus Mods prend le MOT ENTIER (« archives » : 2 mods, « archive » : 2 350) — rien ne part
+ * avant ce nombre de caractères. */
+export const RECHERCHE_SERVEUR_MIN = 3;
+/** 0.246.3 : la recherche chez Firehouse part après ce temps sans frappe (ou tout de suite sur Entrée). */
+export const RECHERCHE_SERVEUR_MS = 800;
+/** 0.246.3 : l'aide courte sous le champ de recherche d'une liste servie par Firehouse. */
+export const AIDE_RECHERCHE_SERVEUR = 'La recherche cherche le mot entier (ex. « archive », pas « arch »).';
+
+/** 0.246.3 : ce qu'il faut demander à Firehouse pour ce texte tapé : `''` (champ vidé : la liste sans recherche), le texte
+ * (au moins `RECHERCHE_SERVEUR_MIN` caractères), ou `null` (trop court : rien ne part, la liste affichée reste). */
+export function rechercheAEnvoyer(texte: string): string | null {
+  const q = texte.trim();
+  if (!q) return '';
+  return [...q].length >= RECHERCHE_SERVEUR_MIN ? q : null;
+}

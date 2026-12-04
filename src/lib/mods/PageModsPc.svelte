@@ -378,6 +378,8 @@
       {#if nx.onglet === 'tous' && messageVersion(nx.derniereTous)}<p class="muted">{messageVersion(nx.derniereTous)}</p>{/if}
       <!-- Une région permanente : seul son texte change (le lecteur d'écran l'annonce). -->
       <p class="muted" aria-live="polite">{nx.onglet === 'tous' && (nx.verificationsEnCours > 0 || nx.verificationEnAttente) ? '⏳ Vérification de la compatibilité en cours chez Firehouse…' : ''}</p>
+      <!-- 0.246.3 : une recherche ou un tri en échec : le motif, au-dessus de la liste d'avant (gardée, jamais vidée). -->
+      {#if nx.messageErreurTous}<p class="bord err" role="status">{nx.messageErreurTous}</p>{/if}
       <p class="muted">Frogtend garde de côté tout ce qu’un mod remplace et peut tout retirer.</p>
       <div class="actions"><button class="btn petit" onclick={() => nx.choisirJeu(true)} disabled={nx.bloque}>🔁 Changer de jeu Nexus</button></div>
     {/if}

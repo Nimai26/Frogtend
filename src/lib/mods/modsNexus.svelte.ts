@@ -17,6 +17,9 @@
 // qui avait été reçu est réaffiché sans rien redemander ; la relecture des verdicts saute une page lue il y a moins de
 // 30 s ; et si le cœur refuse malgré tout (« trop tôt »), rien n'est vidé ni dit comme une erreur : la liste affichée
 // reste, « vérification en cours », et la page est relue d'elle-même après le délai.
+// 0.246.3 (vu par Seb) : une recherche ou un tri de « Tous » en échec (Nexus ne répond pas…) ne vide JAMAIS la liste
+// affichée : le motif est dit au-dessus (`erreurTous`), la liste d'avant reste, marquée provisoire ; vider la recherche
+// réaffiche la liste sans recherche (gardée 30 s, sinon relue).
 import { api, estErreurCoeur, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, PaginationServeur, SourceMods, VueMods } from '$lib/contenus/sourceMods';
@@ -71,6 +74,9 @@ interface EtatOnglet {
 
 const vide = (): EtatOnglet => ({ mods: [], total: null, suivant: 0, derniere: null, erreur: null, aRelire: new Map(), lues: new Map() });
 
+/** 0.246.3 : dit après le motif d'une recherche ou d'un tri en échec (la liste affichée n'a pas été vidée). */
+export const LISTE_D_AVANT = 'La liste ci-dessous est celle d’avant, en attendant.';
+
 /** Le message quand la version du jeu n'a pas pu être lue (la liste de tous les mods n'est pas demandée). */
 export const SANS_VERSION =
   'Frogtend n’a pas pu lire la version de ton jeu : la liste de tous les mods compatibles n’est pas disponible. Les recommandés et les essentiels restent là.';
@@ -113,6 +119,9 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   private minuterie: ReturnType<typeof setTimeout> | null = null;
   /** 0.246.2 : une page de « Tous » refusée « trop tôt » par le cœur attend d'être relue (vrai : « vérification en cours »). */
   verificationEnAttente = $state(false);
+  /** 0.246.3 : une recherche ou un tri de « Tous » en échec alors qu'une liste était affichée : le motif, dit au-dessus de
+   * cette liste (gardée, provisoire). `null` : rien. */
+  erreurTous = $state<string | null>(null);
   private minuterieAttente: ReturnType<typeof setTimeout> | null = null;
   /** 0.246.2 : les lectures en route (même page : une seule question, partagée). */
   private enVol = new Map<string, Promise<ListeModsPc>>();
@@ -213,6 +222,11 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   get verificationsEnCours(): number {
     return this.parOnglet.tous.derniere?.verifications_en_cours ?? 0;
   }
+  /** 0.246.3 : ce que l'écran dit, au-dessus de la liste gardée, quand une recherche ou un tri de « Tous » a échoué. */
+  get messageErreurTous(): string | null {
+    if (this.onglet !== 'tous' || !this.erreurTous) return null;
+    return `⚠ ${this.erreurTous} ${LISTE_D_AVANT}`;
+  }
   /** La dernière page lue de « Tous » (la version du jeu reconnue par Firehouse, ou non). */
   get derniereTous(): ListeModsPc | null {
     return this.parOnglet.tous.derniere;
@@ -290,6 +304,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.enVol.clear();
     this.memoire.clear();
     this.precedente = null;
+    this.erreurTous = null;
     this.generation++;
   }
 
@@ -391,6 +406,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       if (onglet === 'tous') {
         this.arreterAttente();
         this.precedente = null;
+        if (offset === 0) this.erreurTous = null;
       }
       if (onglet === 'tous' && !q) this.totalTous = l.total;
       if (aRelire.size) this.planifierRelecture(g);
@@ -404,6 +420,13 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
         if (!e.mods.length && this.precedente?.mods.length)
           this.parOnglet.tous = { ...this.precedente, erreur: null, aRelire: new Map(), lues: new Map(), provisoire: true };
         this.attendrePuisRelire(g, offset);
+        return 0;
+      }
+      // 0.246.3 : la première page d'une recherche ou d'un tri de « Tous » en échec, alors qu'une liste était affichée :
+      // cette liste reste (provisoire), le motif est dit au-dessus ; jamais une liste vidée.
+      if (onglet === 'tous' && offset === 0 && this.precedente?.mods.length) {
+        this.parOnglet.tous = { ...this.precedente, erreur: null, aRelire: new Map(), lues: new Map(), provisoire: true };
+        this.erreurTous = motifDuRefus(x);
         return 0;
       }
       this.parOnglet[onglet] = { ...this.parOnglet[onglet], erreur: motifDuRefus(x) };
@@ -504,7 +527,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   }
 
   rechercher(q: string) {
-    if (q.trim() === this.q.trim()) return;
+    // La même recherche n'est redemandée que si elle avait échoué (le cœur dit lui-même s'il est encore trop tôt).
+    if (q.trim() === this.q.trim() && !(this.erreurTous && this.onglet === 'tous')) return;
     this.garderTous();
     this.q = q;
     // Une nouvelle recherche : les relectures et réponses d'avant sont jetées ; « Tous » relu tout de suite s'il est
@@ -521,6 +545,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.minuterie = null;
     this.arreterAttente();
     this.precedente = null;
+    this.erreurTous = null;
     this.generation++;
     this.parOnglet.tous = vide();
   }
@@ -539,6 +564,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.minuterie = null;
     this.arreterAttente();
     this.generation++;
+    this.erreurTous = null;
     const e = this.parOnglet.tous;
     if (this.reprendreTous()) {
       this.precedente = null;

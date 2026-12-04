@@ -11,7 +11,7 @@
   import { compteRecherche } from '$lib/dialogues/filtre';
   import { fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
   import { libelleVoirPlus, PAQUET_BUREAU, PAQUET_CANAPE } from './mods';
-  import { chercherDans, figer, ident, libelleChoix, nombresPar, type CtxLigne, type CtxOutils, type ModListe, type SourceMods } from './sourceMods';
+  import { AIDE_RECHERCHE_SERVEUR, chercherDans, figer, ident, libelleChoix, nombresPar, RECHERCHE_SERVEUR_MS, rechercheAEnvoyer, type CtxLigne, type CtxOutils, type ModListe, type SourceMods } from './sourceMods';
 
   let {
     source,
@@ -55,7 +55,7 @@
   const paquet = $derived(canape ? PAQUET_CANAPE : PAQUET_BUREAU);
   /** M2c : une liste servie page par page par Firehouse (onglets, recherche, tri et pages chez lui). */
   const srv = $derived(source.serveur ?? null);
-  /** La recherche part chez Firehouse ≈ 400 ms après la dernière frappe. */
+  /** La recherche part chez Firehouse ≈ 800 ms après la dernière frappe (0.246.3 : à partir de 3 caractères), ou sur Entrée. */
   let minuterieRecherche: ReturnType<typeof setTimeout> | null = null;
   $effect(() => () => {
     if (minuterieRecherche) clearTimeout(minuterieRecherche);
@@ -64,6 +64,9 @@
   let onglet = $state('tout');
   let filtre = $state<string | null>(null);
   let recherche = $state('');
+  /** 0.246.3 : l'aide sous le champ de recherche servie par Firehouse (lue par le lecteur d'écran avec le champ). */
+  const uidListe = $props.id();
+  const idAideRecherche = `aide-recherche-${uidListe}`;
   let limite = $state(PAQUET_BUREAU);
   /** Les mods sur lesquels la personne vient d'agir : ils restent affichés, avec leur nouvel état, jusqu'au prochain
    * changement d'onglet, de filtre ou de recherche (jamais une ligne qui disparaît sous le doigt). */
@@ -182,16 +185,35 @@
     remettre();
   }
 
-  /** M2c : la recherche chez Firehouse, ≈ 400 ms après la dernière frappe (la source jette les réponses dépassées). */
+  /** M2c : la recherche chez Firehouse (la source jette les réponses dépassées). 0.246.3 : Nexus prend le mot entier,
+   * donc jamais une question par lettre : rien avant 3 caractères, puis ≈ 800 ms après la dernière frappe ; un champ
+   * vidé (✕, Échap) réaffiche tout de suite la liste sans recherche. */
   function surRecherche() {
     remettre();
     if (!srv) return;
     if (minuterieRecherche) clearTimeout(minuterieRecherche);
-    const q = recherche;
+    minuterieRecherche = null;
+    const q = rechercheAEnvoyer(recherche);
+    if (q === null) return;
+    if (q === '') {
+      srv.rechercher('');
+      return;
+    }
     minuterieRecherche = setTimeout(() => {
       minuterieRecherche = null;
       srv?.rechercher(q);
-    }, 400);
+    }, RECHERCHE_SERVEUR_MS);
+  }
+
+  /** 0.246.3 : Entrée lance la recherche chez Firehouse tout de suite (au moins 3 caractères). */
+  function surEntreeRecherche(e: KeyboardEvent) {
+    if (e.key !== 'Enter' || !srv) return;
+    e.preventDefault();
+    const q = rechercheAEnvoyer(recherche);
+    if (q === null) return;
+    if (minuterieRecherche) clearTimeout(minuterieRecherche);
+    minuterieRecherche = null;
+    srv.rechercher(q);
   }
 
   /** M2c : « Voir N de plus » chez Firehouse : le focus va au premier mod ajouté. */
@@ -369,7 +391,8 @@
     {#if mods.length || srv}
       {#if !canape && (!srv || srv.recherchable)}
         <div class="recherche">
-          <input class="filtre" type="search" bind:this={champ} {placeholder} aria-label="Chercher un mod" bind:value={recherche} oninput={surRecherche} />
+          <input class="filtre" type="search" bind:this={champ} {placeholder} aria-label="Chercher un mod" bind:value={recherche} oninput={surRecherche} onkeydown={surEntreeRecherche} aria-describedby={srv ? idAideRecherche : undefined} />
+          {#if srv}<p class="muted aide-recherche" id={idAideRecherche}>{AIDE_RECHERCHE_SERVEUR}</p>{/if}
           <!-- Sans résultat, un seul message : celui de la liste vide (qui dit pourquoi). -->
           <p class="muted" aria-live="polite">{trouves && repondent.length ? compteRecherche(repondent.length, filtres.length) : ''}</p>
         </div>
@@ -476,6 +499,10 @@
   .recherche {
     display: grid;
     gap: calc(4 * var(--u));
+  }
+  .aide-recherche {
+    margin: 0;
+    font-size: calc(12 * var(--u));
   }
   .onglets,
   .filtres {

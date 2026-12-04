@@ -318,10 +318,14 @@ pub struct Garde {
     /// 1.62 `liste=tous` : par page (jeu et paramètres), l'heure de la dernière lecture et si des vérifications y étaient
     /// encore en cours (relecture de la MÊME page au plus toutes les 30 s). En mémoire seulement.
     pub relectures: std::collections::BTreeMap<String, (u64, bool)>,
+    /// 0.246.3 : les 504 reçus par une question « de lecture » (listes de mods, fiche, savoir), par question (sa route
+    /// exacte, paramètres compris) : seule LA MÊME question attend 5 min ; les autres partent (une recherche en échec ne
+    /// bloque plus la liste sans recherche). `obtenir` et l'archive gardent la garde commune (`dernier_504`). En mémoire.
+    pub questions_504: std::collections::BTreeMap<String, u64>,
 }
 
 /// La garde de ce Frogtend (tous profils : le quota de Nexus est celui de la clé de Seb).
-pub static GARDE: Mutex<Garde> = Mutex::new(Garde { quota: None, dernier_504: None, relectures: std::collections::BTreeMap::new() });
+pub static GARDE: Mutex<Garde> = Mutex::new(Garde { quota: None, dernier_504: None, relectures: std::collections::BTreeMap::new(), questions_504: std::collections::BTreeMap::new() });
 
 fn texte_quota(q: &Quota429, maintenant: u64) -> String {
     let reste = q.jusqua.saturating_sub(maintenant);
@@ -354,10 +358,47 @@ impl Garde {
         }
         Ok(())
     }
+
+    /// Comme [`Garde::verifier`], puis, pour une question de lecture (`question`, voir [`question_de_lecture`]), son
+    /// propre 504 récent : seule cette même question est refusée sur place.
+    pub fn verifier_question(&mut self, maintenant: u64, question: Option<&str>) -> Resultat<()> {
+        self.verifier(maintenant)?;
+        self.questions_504.retain(|_, t| maintenant.saturating_sub(*t) < ATTENTE_504_S);
+        if let Some(t) = question.and_then(|q| self.questions_504.get(q)) {
+            let depuis = maintenant.saturating_sub(*t);
+            return Err(Erreur::Serveur(format!(
+                "Nexus Mods n'a pas répondu à cette même demande il y a peu : réessaie {}. Le reste marche toujours.",
+                duree_lisible(ATTENTE_504_S - depuis)
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// 0.246.3 : la clé d'une question « de lecture » dont un 504 ne retient QUE elle-même (listes de mods, fiche, savoir :
+/// `GET /{jeu}/mods?…`, `GET /{jeu}/mod/{id}/fiche`, `GET /{jeu}/savoir`) ; `None` : garde commune (obtenir, archive et
+/// le reste).
+pub fn question_de_lecture(methode: &reqwest::Method, route: &str) -> Option<String> {
+    if *methode != reqwest::Method::GET {
+        return None;
+    }
+    let chemin = route.split('?').next().unwrap_or("");
+    let morceaux: Vec<&str> = chemin.trim_start_matches('/').split('/').collect();
+    let lecture = match morceaux.as_slice() {
+        [_, "mods"] | [_, "savoir"] => true,
+        [_, "mod", id, "fiche"] => id.parse::<u64>().is_ok(),
+        _ => false,
+    };
+    lecture.then(|| route.to_string())
 }
 
 /// Traduit une réponse d'erreur du relais (par son `code`, CONTRAT § 1.54) et met la garde à jour (429, 504).
 pub fn erreur_relais(statut: u16, corps: &[u8], reessayer_apres: Option<u64>, garde: &mut Garde, maintenant: u64) -> Erreur {
+    erreur_relais_question(statut, corps, reessayer_apres, garde, maintenant, None)
+}
+
+/// Comme [`erreur_relais`] ; un 504 d'une question de lecture (`question`) ne retient que cette question.
+pub fn erreur_relais_question(statut: u16, corps: &[u8], reessayer_apres: Option<u64>, garde: &mut Garde, maintenant: u64, question: Option<&str>) -> Erreur {
     let v: Value = serde_json::from_slice(corps).unwrap_or(Value::Null);
     let code = v["code"].as_str().unwrap_or("").trim().to_ascii_lowercase();
     match statut {
@@ -409,7 +450,12 @@ pub fn erreur_relais(statut: u16, corps: &[u8], reessayer_apres: Option<u64>, ga
             "Nexus Mods est coupé dans Firehouse pour l'instant (choix d'un admin). Frogtend ne réessaie pas seul.".into(),
         ),
         504 => {
-            garde.dernier_504 = Some(maintenant);
+            match question {
+                Some(q) => {
+                    garde.questions_504.insert(q.to_string(), maintenant);
+                }
+                None => garde.dernier_504 = Some(maintenant),
+            }
             Erreur::Serveur(format!("Nexus Mods ne répond pas en ce moment : réessaie {}.", duree_lisible(ATTENTE_504_S)))
         }
         409 if code == "archive_changee" => Erreur::Conflit("L'archive a changé chez Firehouse : redemande-la.".into()),
@@ -476,8 +522,9 @@ impl<'a> Relais<'a> {
     /// erreur, ni garde touchée : l'appelant le traite) ; tout autre statut est une erreur traduite.
     async fn appeler_brut_sauf(&self, methode: reqwest::Method, route: &str, corps: Option<&Value>, passer: &[u16]) -> Resultat<(u16, Vec<u8>, Option<u64>)> {
         // `/etat` n'appelle jamais Nexus (contrat 1.54) : jamais retenu par la garde.
+        let question = question_de_lecture(&methode, route);
         if route != "/etat" {
-            self.garde().verifier((self.horloge)())?;
+            self.garde().verifier_question((self.horloge)(), question.as_deref())?;
         }
         let (octets, entetes): (Option<Vec<u8>>, Vec<(&str, String)>) = match corps {
             Some(c) => (
@@ -491,7 +538,7 @@ impl<'a> Relais<'a> {
             return Ok((b.statut, b.octets, b.reessayer_apres));
         }
         let maintenant = (self.horloge)();
-        Err(erreur_relais(b.statut, &b.octets, b.reessayer_apres, &mut self.garde(), maintenant))
+        Err(erreur_relais_question(b.statut, &b.octets, b.reessayer_apres, &mut self.garde(), maintenant, question.as_deref()))
     }
 
     /// `GET /nexus/etat` : le relais est-il en marche, et le quota restant (n'appelle jamais Nexus).
@@ -3554,6 +3601,113 @@ mod tests_162 {
         HEURE.store(T0 + 30, std::sync::atomic::Ordering::SeqCst);
         r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await.unwrap();
         p0.assert_hits(2);
+    }
+
+    static HEURE_504: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(T0);
+    fn horloge_504() -> u64 {
+        HEURE_504.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// 0.246.3 (défaut vu par Seb) : un 504 sur une RECHERCHE ne retient que cette recherche 5 min (rien ne part) ; la
+    /// liste sans recherche, un autre tri, la fiche, le savoir et `liste=populaires` partent toujours. `obtenir` garde la
+    /// garde commune : après son 504, plus rien ne part pendant 5 min.
+    #[tokio::test]
+    async fn un_504_sur_une_recherche_ne_retient_que_cette_recherche() {
+        fn sans_q(r: &httpmock::prelude::HttpMockRequest) -> bool {
+            !r.query_params.as_ref().is_some_and(|q| q.iter().any(|(k, _)| k == "q"))
+        }
+        let s = MockServer::start();
+        let rech = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("q", "archives");
+            t.status(504).json_body(json!({"ok": false, "code": "nexus_indisponible", "detail": "GraphQL"}));
+        });
+        let liste = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "tous").matches(sans_q);
+            t.status(200).body(TOUS_LECTURE1);
+        });
+        let autre = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("q", "archive");
+            t.status(200).body(TOUS_LECTURE1);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge_504);
+        let ver = VersionJeu { affichee: Some("2.50".into()), exe: None };
+        let e = r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Serveur(t) if t.contains("dans 5 min")), "{e:?}");
+        rech.assert_hits(1);
+        {
+            let g = g.lock().unwrap();
+            assert_eq!(g.dernier_504, None, "la garde commune n'est pas touchée");
+            assert_eq!(g.questions_504.len(), 1);
+        }
+        // La liste sans recherche part toujours (deux tris), une autre recherche aussi.
+        HEURE_504.store(T0 + 60, std::sync::atomic::Ordering::SeqCst);
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, Some("downloads")).await.unwrap();
+        liste.assert_hits(2);
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archive"), None).await.unwrap();
+        autre.assert_hits(1);
+        // La MÊME recherche : refusée sur place pendant 5 min, rien n'est envoyé.
+        HEURE_504.store(T0 + 120, std::sync::atomic::Ordering::SeqCst);
+        let e = r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Serveur(t) if t.contains("même demande") && t.contains("dans 3 min")), "{e:?}");
+        rech.assert_hits(1);
+        HEURE_504.store(T0 + 299, std::sync::atomic::Ordering::SeqCst);
+        assert!(r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.is_err());
+        rech.assert_hits(1);
+        // Après 5 min : elle repart.
+        HEURE_504.store(T0 + 300, std::sync::atomic::Ordering::SeqCst);
+        assert!(r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.is_err());
+        rech.assert_hits(2);
+    }
+
+    /// 0.246.3 : quelles questions sont « de lecture » (504 par question) et lesquelles gardent la garde commune.
+    #[test]
+    fn les_questions_de_lecture_sont_reconnues() {
+        let get = reqwest::Method::GET;
+        for r in ["/cyberpunk2077/mods?liste=tous&offset=0", "/xcom2/mods?liste=recherche&q=x", "/xcom2/savoir", "/xcom2/mod/78/fiche"] {
+            assert_eq!(question_de_lecture(&get, r).as_deref(), Some(r), "{r}");
+        }
+        for r in ["/etat", "/jeux?nom=x", "/xcom2/mod/78?prerequis=1", "/xcom2/mod/78/fichiers", "/xcom2/mod/78/fichier/2256/plan", "/demandes", "/xcom2/mod/x/fiche"] {
+            assert_eq!(question_de_lecture(&get, r), None, "{r}");
+        }
+        assert_eq!(question_de_lecture(&reqwest::Method::POST, "/xcom2/mod/78/fichier/2256/obtenir"), None);
+        assert_eq!(question_de_lecture(&reqwest::Method::POST, "/xcom2/mods?liste=tous"), None);
+    }
+
+    /// 0.246.3 : un 504 de la fiche ne retient que cette fiche ; un 504 de `obtenir` retient TOUT 5 min (contrat 1.54).
+    #[tokio::test]
+    async fn un_504_de_la_fiche_reste_a_elle_et_celui_d_obtenir_retient_tout() {
+        let s = MockServer::start();
+        let fiche = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/mod/78/fiche");
+            t.status(504).json_body(json!({"ok": false, "code": "nexus_indisponible"}));
+        });
+        let savoir = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir");
+            t.status(200).body(SAVOIR_XCOM2);
+        });
+        let obtenir = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/xcom2/mod/78/fichier/2256/obtenir");
+            t.status(504).json_body(json!({"ok": false, "code": "nexus_indisponible"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        assert!(r.fiche("xcom2", 78).await.is_err());
+        assert!(r.fiche("xcom2", 78).await.is_err());
+        fiche.assert_hits(1);
+        r.savoir("xcom2").await.unwrap();
+        savoir.assert_hits(1);
+        // `obtenir` : la garde commune, comme avant.
+        let e = r.obtenir("xcom2", 78, 2256, None).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Serveur(t) if t.contains("dans 5 min")), "{e:?}");
+        assert_eq!(g.lock().unwrap().dernier_504, Some(T0));
+        assert!(r.savoir("xcom2").await.is_err());
+        assert!(r.obtenir("xcom2", 78, 2256, None).await.is_err());
+        savoir.assert_hits(1);
+        obtenir.assert_hits(1);
     }
 
     #[tokio::test]

@@ -196,7 +196,31 @@ describe('« Tous les mods » au bureau', () => {
     expect(screen.queryByRole('button', { name: /de plus/ })).toBeNull();
   });
 
-  it('la recherche part ≈ 400 ms après la dernière frappe (une seule question)', async () => {
+  it('0.246.3 : la recherche part ≈ 800 ms après la dernière frappe, à partir de 3 caractères (une seule question)', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    vi.useFakeTimers();
+    const champ = screen.getByRole('searchbox', { name: 'Chercher un mod' });
+    // L'aide courte sous le champ, lue avec lui.
+    expect(document.getElementById(champ.getAttribute('aria-describedby')!)?.textContent).toBe('La recherche cherche le mot entier (ex. « archive », pas « arch »).');
+    const avant = f.liste.mock.calls.length;
+    await fireEvent.input(champ, { target: { value: 'a' } });
+    await fireEvent.input(champ, { target: { value: 'ar' } });
+    // Moins de 3 caractères : rien ne part, même longtemps après.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(f.liste.mock.calls.length).toBe(avant);
+    await fireEvent.input(champ, { target: { value: 'arc' } });
+    await vi.advanceTimersByTimeAsync(500);
+    await fireEvent.input(champ, { target: { value: 'arch' } });
+    await vi.advanceTimersByTimeAsync(799);
+    expect(f.liste.mock.calls.length).toBe(avant);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(f.liste.mock.calls.length).toBe(avant + 1);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'arch', 'endorsements']);
+  });
+
+  it('0.246.3 : Entrée lance la recherche tout de suite (jamais sous 3 caractères)', async () => {
     await ouvrir();
     await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
     await attendre();
@@ -204,13 +228,17 @@ describe('« Tous les mods » au bureau', () => {
     const champ = screen.getByRole('searchbox', { name: 'Chercher un mod' });
     const avant = f.liste.mock.calls.length;
     await fireEvent.input(champ, { target: { value: 'ar' } });
-    await vi.advanceTimersByTimeAsync(200);
-    await fireEvent.input(champ, { target: { value: 'arc' } });
-    await vi.advanceTimersByTimeAsync(399);
+    await fireEvent.keyDown(champ, { key: 'Enter' });
+    await vi.advanceTimersByTimeAsync(0);
     expect(f.liste.mock.calls.length).toBe(avant);
-    await vi.advanceTimersByTimeAsync(2);
+    await fireEvent.input(champ, { target: { value: 'archive' } });
+    await fireEvent.keyDown(champ, { key: 'Enter' });
+    await vi.advanceTimersByTimeAsync(0);
     expect(f.liste.mock.calls.length).toBe(avant + 1);
-    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'arc', 'endorsements']);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'archive', 'endorsements']);
+    // La minuterie de la frappe ne la renvoie pas une seconde fois.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(f.liste.mock.calls.length).toBe(avant + 1);
   });
 
   it('installer et retirer : la commande de la ligne ; un mod posé par Frogtend se retire', async () => {
@@ -249,7 +277,7 @@ describe('« Tous les mods » au bureau', () => {
     await attendre();
     vi.useFakeTimers();
     await fireEvent.input(screen.getByRole('searchbox', { name: 'Chercher un mod' }), { target: { value: 'arc' } });
-    await vi.advanceTimersByTimeAsync(450);
+    await vi.advanceTimersByTimeAsync(850);
     vi.useRealTimers();
     await attendre();
     expect(noms()).toEqual(['trouvé arc']);
@@ -265,7 +293,7 @@ describe('« Tous les mods » au bureau', () => {
     expect((screen.getByRole('searchbox', { name: 'Chercher un mod' }) as HTMLInputElement).value).toBe('');
     // Plus de 30 s après : relu chez Firehouse (sans la recherche).
     await fireEvent.input(screen.getByRole('searchbox', { name: 'Chercher un mod' }), { target: { value: 'arc' } });
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 850));
     await attendre();
     await fireEvent.click(screen.getByRole('tab', { name: /Recommandés/ }));
     await attendre();
@@ -821,5 +849,99 @@ describe('0.246.2 : la garde des 30 s du cœur (tri, onglets, « Voir de plus »
     await fireEvent.click(screen.getByRole('button', { name: /de plus/ }));
     await attendre();
     expect(String(f.toast.mock.calls.at(-1)?.[0])).toContain('Firehouse n’a pas répondu');
+  });
+});
+
+// 0.246.3 (vu par Seb, Cyberpunk) : une recherche (« archives ») a reçu un 504 de Nexus ; la liste sans recherche, qui
+// marchait, a disparu derrière « Nexus Mods ne répondait pas il y a peu ». Une recherche ou un tri en échec ne vide plus
+// jamais la liste affichée : le motif est dit au-dessus, la liste d'avant reste (provisoire).
+describe('0.246.3 : une recherche ou un tri en échec ne vide jamais la liste', () => {
+  const NEXUS_504 = { sorte: 'serveur', motif: 'Nexus Mods ne répond pas en ce moment : réessaie dans 5 min.' };
+  function coeur() {
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string, _o: number, _c: number, q: string | null, tri: string | null) => {
+      if (liste !== 'tous') return page([]);
+      if (q === 'archives' || tri === 'maj') throw NEXUS_504;
+      return page([mod(1, { nom: `liste ${q ?? ''}`.trim() }), mod(2, { nom: 'deux' })], { total: 9 });
+    });
+  }
+
+  it('au bureau : la recherche en échec garde la liste, le motif au-dessus ; ✕ réaffiche la liste sans recherche', async () => {
+    coeur();
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(noms()).toEqual(['liste', 'deux']);
+    const champ = screen.getByRole('searchbox', { name: 'Chercher un mod' });
+    await fireEvent.input(champ, { target: { value: 'archives' } });
+    await fireEvent.keyDown(champ, { key: 'Enter' });
+    await attendre();
+    expect(noms()).toEqual(['liste', 'deux']);
+    const message = screen.getByRole('status');
+    expect(message.textContent).toContain('Nexus Mods ne répond pas en ce moment');
+    expect(message.textContent).toContain('celle d’avant');
+    // Provisoire : jamais de « Voir de plus » sur elle.
+    expect(screen.queryByRole('button', { name: /de plus/ })).toBeNull();
+    // ✕ (le champ vidé) : la liste sans recherche, reçue il y a moins de 30 s, réaffichée sans rien redemander.
+    const avant = f.liste.mock.calls.length;
+    await fireEvent.input(champ, { target: { value: '' } });
+    await attendre();
+    expect(f.liste.mock.calls.length).toBe(avant);
+    expect(noms()).toEqual(['liste', 'deux']);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('button', { name: /de plus/ })).toBeTruthy();
+  });
+
+  it('un tri en échec garde la liste ; un autre tri réussi efface le motif', async () => {
+    coeur();
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    s.changerOnglet('tous');
+    await attendre();
+    s.trier('maj');
+    await attendre();
+    expect(s.mods.map((m) => m.nom)).toEqual(['liste', 'deux']);
+    expect(s.courant.provisoire).toBe(true);
+    expect(s.courant.erreur).toBeNull();
+    expect(s.messageErreurTous).toContain('Nexus Mods ne répond pas');
+    expect(s.encore).toBe(0);
+    s.trier('downloads');
+    await attendre();
+    expect(s.messageErreurTous).toBeNull();
+    expect(s.courant.provisoire).toBeFalsy();
+    s.fermer();
+  });
+
+  it('la même recherche en échec peut être relancée (le cœur dit lui-même s’il est trop tôt)', async () => {
+    coeur();
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    s.changerOnglet('tous');
+    await attendre();
+    s.rechercher('archives');
+    await attendre();
+    const n = f.liste.mock.calls.length;
+    s.rechercher('archives');
+    await attendre();
+    expect(f.liste.mock.calls.length).toBe(n + 1);
+    expect(s.mods.map((m) => m.nom)).toEqual(['liste', 'deux']);
+    s.fermer();
+  });
+
+  it('sans liste affichée avant : le motif est dit à la place de la liste (comme avant)', async () => {
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string) => {
+      if (liste !== 'tous') return page([]);
+      throw NEXUS_504;
+    });
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    s.changerOnglet('tous');
+    await attendre();
+    expect(s.mods).toEqual([]);
+    expect(s.messageErreurTous).toBeNull();
+    expect(s.pourquoiVide('tous', null, '')).toContain('Nexus Mods ne répond pas');
+    s.fermer();
   });
 });
