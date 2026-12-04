@@ -14,6 +14,8 @@ export interface Serveur {
   description: string;
   /** Le chemin d'une image servie par l'API, sinon `null` (un bandeau au nom du jeu). */
   image: string | null;
+  /** 4.41.5 : l'empreinte de l'image (24 hexa), gardée alors sur le PC par profil ; `null`/absente : pas gardée. */
+  image_empreinte?: string | null;
   statut: 'en_ligne' | 'demarre' | 'arrete' | 'injoignable' | 'inconnu' | string;
   /** Secondes UTC. */
   depuis: number | null;
@@ -229,9 +231,13 @@ export function derniereDemandeTexte(s: Pick<Serveur, 'statut' | 'demande' | 'de
   return motif ? `${phrase} : ${motif}` : `${phrase}.`;
 }
 
-/** L'adresse de l'image d'un serveur, servie par le cœur (protocole `serveur`), ou `null` sans image servie par l'API. */
-export function adresseImageServeur(s: Pick<Serveur, 'cle' | 'image'>, largeur: number): string | null {
-  return s.image ? `http://serveur.localhost/${encodeURIComponent(s.cle)}?largeur=${Math.round(largeur)}` : null;
+/** L'adresse de l'image d'un serveur, servie par le cœur (protocole `serveur`), ou `null` sans image servie par l'API.
+ * L'empreinte (si servie) entre dans l'adresse : une image changée chez Firehouse change l'adresse, et la page la relit
+ * (le cœur ne lit que `largeur`). */
+export function adresseImageServeur(s: Pick<Serveur, 'cle' | 'image' | 'image_empreinte'>, largeur: number): string | null {
+  if (!s.image) return null;
+  const empreinte = s.image_empreinte ? `&empreinte=${encodeURIComponent(s.image_empreinte)}` : '';
+  return `http://serveur.localhost/${encodeURIComponent(s.cle)}?largeur=${Math.round(largeur)}${empreinte}`;
 }
 
 const heureMinute = (secondes: number) =>

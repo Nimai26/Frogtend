@@ -269,6 +269,15 @@ describe('les textes des serveurs', () => {
       'http://serveur.localhost/minecraft-hikari?largeur=600',
     );
     expect(adresseImageServeur({ cle: 'palworld', image: null }, 600)).toBeNull();
+    // 4.41.5 : l'empreinte entre dans l'adresse (une image changée est relue par la page) ; sans image, rien.
+    const image = '/api/jeux/v1/serveurs/minecraft-hikari/image';
+    expect(adresseImageServeur({ cle: 'minecraft-hikari', image, image_empreinte: 'e7c8145d8f58b8fe3e4b7628' }, 800)).toBe(
+      'http://serveur.localhost/minecraft-hikari?largeur=800&empreinte=e7c8145d8f58b8fe3e4b7628',
+    );
+    expect(adresseImageServeur({ cle: 'minecraft-hikari', image, image_empreinte: null }, 600)).toBe(
+      'http://serveur.localhost/minecraft-hikari?largeur=600',
+    );
+    expect(adresseImageServeur({ cle: 'palworld', image: null, image_empreinte: 'e7c8145d8f58b8fe3e4b7628' }, 600)).toBeNull();
   });
 
   it('la ligne d’état : hors ligne (état vu à HH:MM), sans cache, relecture ratée', () => {

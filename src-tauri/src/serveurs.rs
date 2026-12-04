@@ -99,6 +99,8 @@ struct ServeurRecu {
     jeu_nom: Value,
     description: Value,
     image: Value,
+    /// 4.41.5 : l'empreinte de l'original de l'image (24 hexa), ou `null` sans image.
+    image_empreinte: Value,
     statut: Value,
     depuis: Value,
     version: Value,
@@ -335,6 +337,11 @@ pub struct Serveur {
     pub description: String,
     /// Le chemin d'une image servie par l'API (sinon `None` : un bandeau au nom du jeu).
     pub image: Option<String>,
+    /// 4.41.5 (règle de Seb sur les IMAGES) : l'empreinte de l'image servie (24 hexa vérifiés), SEULEMENT avec une
+    /// `image` sûre ; l'image est alors gardée sur le PC, par profil, sous cette empreinte (sans revalidation). `None`
+    /// (absente, `null`, douteuse) : rien n'est gardé, l'image est relue à chaque fois. Absente d'un cache ancien.
+    #[serde(default)]
+    pub image_empreinte: Option<String>,
     /// `en_ligne`, `demarre`, `arrete`, `injoignable`, ou `inconnu`.
     pub statut: String,
     /// Secondes UTC.
@@ -423,6 +430,7 @@ fn lire_serveur(r: ServeurRecu) -> Option<Serveur> {
         jeu_nom: nom_du_jeu(en_texte(&r.jeu_nom).as_deref(), &jeu),
         jeu,
         description: en_texte(&r.description).unwrap_or_default(),
+        image_empreinte: image_sure(&r.image, &cle).and(r.image_empreinte.as_str()).filter(|e| crate::nexus_relais::empreinte_valable(e)).map(String::from),
         image: image_sure(&r.image, &cle),
         statut,
         depuis: r.depuis.as_str().and_then(|d| date_firehouse(d, false)),
@@ -656,26 +664,99 @@ impl Noyau {
     }
 
     /// L'image d'un serveur (protocole `serveur.localhost`), SEULEMENT si la dernière liste de ce profil la donne sous
-    /// la forme de l'API (`/api/jeux/v1/serveurs/…`), à la largeur voulue. Sinon, ou en cas d'échec : rien (l'interface
-    /// montre un bandeau).
+    /// la forme de l'API (`/api/jeux/v1/serveurs/…`), à la largeur voulue (arrondie à la centaine au-dessus, 100 à
+    /// 1 000). Sinon, ou en cas d'échec : rien (l'interface montre un bandeau).
+    ///
+    /// Règle de Seb sur les IMAGES (4.41.5) : avec une `image_empreinte`, l'image est GARDÉE dans le dossier de CE profil,
+    /// `images-serveurs/<cle>-<largeur>-<empreinte>.img`, et relue de là sans réseau (pas de revalidation : une
+    /// empreinte changée = une image changée). La nouvelle gardée, celles de CE serveur sous une autre empreinte sont
+    /// effacées (dans ce dossier seulement). Hors ligne : la même empreinte à une autre largeur, sinon rien. Sans
+    /// empreinte (Firehouse plus ancien, `null`, douteuse) : relue à chaque fois, rien n'est gardé.
+    /// Pas de ménage des serveurs qui ont quitté la liste : leurs images restent dans ce dossier.
     pub async fn image_serveur(&self, cle: &str, largeur: u32) -> Resultat<Option<crate::source::Image>> {
         if !cle_sure(cle) {
             return Ok(None);
         }
         let s = self.session().await?;
-        let Some(chemin) = lire_cache(&s.dossier).and_then(|c| c.serveurs.into_iter().find(|x| x.cle == cle)).and_then(|x| x.image) else {
+        let Some(serveur) = lire_cache(&s.dossier).and_then(|c| c.serveurs.into_iter().find(|x| x.cle == cle)) else {
             return Ok(None);
         };
+        let Some(chemin) = serveur.image else { return Ok(None) };
         // Revérifiée ici aussi : seule la forme exacte de CE serveur part chez Firehouse.
         if chemin != chemin_image(cle) {
             return Ok(None);
         }
         let Some(route) = chemin.strip_prefix(PREFIXE) else { return Ok(None) };
-        let img = s.source.image_serveur(&format!("{route}?largeur={}", largeur.clamp(100, 1000))).await?;
+        let largeur = largeur.clamp(100, 1000).div_ceil(100) * 100;
+        // Revérifiée aussi (elle entre dans un nom de fichier) : 24 hexa, sinon rien n'est gardé.
+        let empreinte = serveur.image_empreinte.filter(|e| crate::nexus_relais::empreinte_valable(e));
+        let dossier = s.dossier.join(DOSSIER_IMAGES);
+        let fichier = empreinte.as_ref().map(|e| dossier.join(nom_image(cle, largeur, e)));
+        if let Some(octets) = fichier.as_ref().and_then(|f| std::fs::read(f).ok()) {
+            return Ok(Some(crate::source::Image { type_contenu: None, octets }));
+        }
+        let recue = match s.source.image_serveur(&format!("{route}?largeur={largeur}")).await {
+            Ok(r) => r,
+            // Hors ligne ou serveur en panne : la même image (même empreinte) gardée à une autre largeur, sinon l'erreur.
+            Err(e @ (Erreur::Reseau(_) | Erreur::Serveur(_))) => {
+                let autre = empreinte.as_ref().and_then(|emp| crate::medias::autre_largeur(&dossier, &format!("{cle}-"), emp, largeur));
+                return match autre {
+                    Some(octets) => Ok(Some(crate::source::Image { type_contenu: None, octets })),
+                    None => Err(e),
+                };
+            }
+            Err(e) => return Err(e),
+        };
         if s.est_perimee() {
             return Ok(None);
         }
-        Ok(img)
+        let Some((img, etag)) = recue else { return Ok(None) };
+        let (Some(fichier), Some(empreinte)) = (fichier, empreinte) else { return Ok(Some(img)) };
+        // Un ETag d'une AUTRE empreinte (l'image a changé depuis la liste) : montrée, jamais gardée sous la mauvaise.
+        if etag.as_deref().is_some_and(|t| empreinte_de_l_etag(t) != Some(empreinte.as_str())) {
+            return Ok(Some(img));
+        }
+        // Garder est un plus : un disque plein n'empêche pas de montrer l'image ; une session remplacée, si.
+        match s.garder_fichier(&fichier, &img.octets) {
+            Ok(_) => effacer_autres_empreintes(&dossier, cle, &empreinte),
+            Err(e @ Erreur::Perimee(_)) => return Err(e),
+            Err(_) => {}
+        }
+        Ok(Some(img))
+    }
+}
+
+/// Le dossier (dans celui du profil) où sont gardées les images des serveurs.
+const DOSSIER_IMAGES: &str = "images-serveurs";
+
+/// Le nom du fichier gardé d'une image de serveur.
+fn nom_image(cle: &str, largeur: u32, empreinte: &str) -> String {
+    format!("{cle}-{largeur}-{empreinte}.img")
+}
+
+/// L'empreinte lue dans un ETag de `/serveurs/{cle}/image` : `"<empreinte>-hd"` ou `"<empreinte>-<largeur>"`, entre
+/// guillemets (`W/` accepté) ; toute autre forme → `None`.
+fn empreinte_de_l_etag(etag: &str) -> Option<&str> {
+    let t = etag.trim();
+    let t = t.strip_prefix("W/").unwrap_or(t);
+    let t = t.strip_prefix('"')?.strip_suffix('"')?;
+    let (emp, suite) = t.split_once('-')?;
+    (crate::nexus_relais::empreinte_valable(emp) && (suite == "hd" || suite.parse::<u32>().is_ok())).then_some(emp)
+}
+
+/// Les images gardées de CE serveur sous une AUTRE empreinte (l'image a changé) : effacées, dans `dossier` seulement, et
+/// seulement les fichiers de la forme exacte `<cle>-<largeur>-<empreinte 24 hexa>.img` (une clé qui commence comme une
+/// autre, `palworld` et `palworld-2`, n'est jamais confondue : la largeur doit suivre la clé).
+fn effacer_autres_empreintes(dossier: &Path, cle: &str, empreinte: &str) {
+    let Ok(liste) = std::fs::read_dir(dossier) else { return };
+    for e in liste.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let Some(reste) = n.strip_prefix(&format!("{cle}-")).and_then(|r| r.strip_suffix(".img")) else { continue };
+        let Some((l, emp)) = reste.split_once('-') else { continue };
+        let forme = !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()) && crate::nexus_relais::empreinte_valable(emp);
+        if forme && emp != empreinte && e.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }
 
@@ -2298,6 +2379,205 @@ mod tests {
         let (n2, _) = noyau_firehouse(d2.path(), &m2.base_url(), "Seb").await;
         n2.serveurs().await.unwrap();
         assert!(matches!(n2.image_serveur("minecraft-hikari", 400).await, Err(Erreur::Serveur(_))));
+    }
+
+    // --- Règle de Seb sur les IMAGES (4.41.5) : l'image d'un serveur gardée par profil sous son empreinte ---
+
+    const EMP_A: &str = "e7c8145d8f58b8fe3e4b7628";
+    const EMP_B: &str = "1c244503ffd731cf79211c3f";
+
+    /// La liste réelle (`quoi`), avec `image_empreinte` posée sur Minecraft (la valeur JSON brute : `"…"`, `null`…).
+    fn liste_avec_empreinte(quoi: &str, empreinte_json: &str) -> String {
+        let image = "\"image\":\"/api/jeux/v1/serveurs/minecraft-hikari/image\"";
+        let b = brut(quoi);
+        assert!(b.contains(image));
+        b.replacen(image, &format!("{image},\"image_empreinte\":{empreinte_json}"), 1)
+    }
+
+    fn fichiers_images(dossier_session: &Path) -> Vec<String> {
+        let mut l: Vec<String> = std::fs::read_dir(dossier_session.join(DOSSIER_IMAGES))
+            .map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
+            .unwrap_or_default();
+        l.sort();
+        l
+    }
+
+    #[test]
+    fn l_empreinte_n_est_lue_qu_avec_une_image_sure_et_sous_sa_forme_exacte() {
+        let lire = |emp: &str| lire_reponse(liste_avec_empreinte("mineur", emp).as_bytes()).unwrap().into_iter().find(|s| s.cle == "minecraft-hikari").unwrap();
+        assert_eq!(lire(&format!("\"{EMP_A}\"")).image_empreinte.as_deref(), Some(EMP_A));
+        for douteuse in ["null", "\"\"", "\"E7C8145D8F58B8FE3E4B7628\"", "\"e7c8145d8f58b8fe3e4b762\"", "\"../../e7c8145d8f58b8fe3\"", "12"] {
+            assert_eq!(lire(douteuse).image_empreinte, None, "{douteuse}");
+        }
+        // Sans image (forme vide historique `""`), l'empreinte n'est jamais gardée.
+        let sans = liste_avec_empreinte("mineur", &format!("\"{EMP_A}\"")).replacen("\"image\":\"/api/jeux/v1/serveurs/minecraft-hikari/image\"", "\"image\":\"\"", 1);
+        let s = lire_reponse(sans.as_bytes()).unwrap().into_iter().find(|s| s.cle == "minecraft-hikari").unwrap();
+        assert_eq!((s.image, s.image_empreinte), (None, None));
+        // Palworld n'en porte pas dans cette liste : rien.
+        let l = lire_reponse(liste_avec_empreinte("mineur", &format!("\"{EMP_A}\"")).as_bytes()).unwrap();
+        assert_eq!(l.iter().find(|s| s.cle == "palworld").unwrap().image_empreinte, None);
+    }
+
+    #[test]
+    fn l_empreinte_d_un_etag_se_lit_sous_ses_seules_formes_servies() {
+        assert_eq!(empreinte_de_l_etag(&format!("\"{EMP_A}-hd\"")), Some(EMP_A));
+        assert_eq!(empreinte_de_l_etag(&format!("W/\"{EMP_A}-640\"")), Some(EMP_A));
+        for faux in [EMP_A.to_string(), format!("\"{EMP_A}\""), format!("\"{EMP_A}-x\""), "\"abc-640\"".into(), String::new()] {
+            assert_eq!(empreinte_de_l_etag(&faux), None, "{faux}");
+        }
+    }
+
+    #[tokio::test]
+    async fn l_image_d_un_serveur_est_gardee_par_profil_et_relue_sans_reseau() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("mineur", &format!("\"{EMP_A}\"")));
+        });
+        let image = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/image").query_param("largeur", "400");
+            t.status(200).header("content-type", "image/webp").header("etag", format!("\"{EMP_A}-320\"")).body(b"RIFF0000WEBP-A");
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, seb) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        let dossier_seb = n.session().await.unwrap().dossier.clone();
+        // 350 est arrondie à 400 : la même image, le même fichier.
+        assert_eq!(n.image_serveur("minecraft-hikari", 350).await.unwrap().unwrap().octets, b"RIFF0000WEBP-A");
+        assert_eq!(n.image_serveur("minecraft-hikari", 400).await.unwrap().unwrap().octets, b"RIFF0000WEBP-A");
+        image.assert_hits(1);
+        let attendu = format!("minecraft-hikari-400-{EMP_A}.img");
+        assert_eq!(fichiers_images(&dossier_seb), [attendu.clone()]);
+        assert_eq!(std::fs::read(dossier_seb.join(DOSSIER_IMAGES).join(&attendu)).unwrap(), b"RIFF0000WEBP-A");
+        // Hors ligne (Firehouse injoignable) : relue depuis le disque.
+        n.ouvrir(&seb, None, &Connexion { adresse: INJOIGNABLE.into(), simule: false }).await.unwrap();
+        assert_eq!(n.image_serveur("minecraft-hikari", 400).await.unwrap().unwrap().octets, b"RIFF0000WEBP-A");
+        // Un autre profil (même liste, même empreinte) ne lit jamais le fichier de Seb : il demande la sienne.
+        let autre = n.creer_profil("Nièce", None, Some("jeton-autre")).unwrap().id;
+        n.ouvrir(&autre, None, &Connexion { adresse: m.base_url(), simule: false }).await.unwrap();
+        n.serveurs().await.unwrap();
+        let dossier_niece = n.session().await.unwrap().dossier.clone();
+        assert_ne!(dossier_niece, dossier_seb);
+        assert!(fichiers_images(&dossier_niece).is_empty());
+        assert_eq!(n.image_serveur("minecraft-hikari", 400).await.unwrap().unwrap().octets, b"RIFF0000WEBP-A");
+        image.assert_hits(2);
+        assert_eq!(fichiers_images(&dossier_niece), [attendu.clone()]);
+        // Hors ligne, un profil qui n'a pas gardé l'image n'emprunte jamais celle d'un autre.
+        std::fs::remove_dir_all(dossier_niece.join(DOSSIER_IMAGES)).unwrap();
+        n.ouvrir(&autre, None, &Connexion { adresse: INJOIGNABLE.into(), simule: false }).await.unwrap();
+        assert!(matches!(n.image_serveur("minecraft-hikari", 400).await, Err(Erreur::Reseau(_))));
+        assert!(dossier_seb.join(DOSSIER_IMAGES).join(&attendu).is_file(), "celle de Seb est restée");
+    }
+
+    #[tokio::test]
+    async fn une_empreinte_changee_remplace_l_image_de_ce_serveur_seulement() {
+        let m = MockServer::start();
+        let mut liste = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("mineur", &format!("\"{EMP_A}\"")));
+        });
+        let mut ancienne = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/image");
+            t.status(200).header("content-type", "image/webp").body(b"ANCIENNE");
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, _) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        let dossier = n.session().await.unwrap().dossier.clone();
+        n.image_serveur("minecraft-hikari", 400).await.unwrap().unwrap();
+        n.image_serveur("minecraft-hikari", 800).await.unwrap().unwrap();
+        // Des fichiers voisins qui ne sont PAS des images de ce serveur : jamais touchés.
+        let voisins = [format!("minecraft-hikari-2-400-{EMP_B}.img"), "minecraft-hikari-note.txt".to_string(), format!("palworld-400-{EMP_A}.img")];
+        for v in &voisins {
+            std::fs::write(dossier.join(DOSSIER_IMAGES).join(v), b"x").unwrap();
+        }
+        ancienne.delete();
+        liste.delete();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("mineur", &format!("\"{EMP_B}\"")));
+        });
+        let nouvelle = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/image").query_param("largeur", "400");
+            t.status(200).header("content-type", "image/webp").header("etag", format!("\"{EMP_B}-320\"")).body(b"NOUVELLE");
+        });
+        n.serveurs().await.unwrap();
+        assert_eq!(n.image_serveur("minecraft-hikari", 400).await.unwrap().unwrap().octets, b"NOUVELLE");
+        nouvelle.assert_hits(1);
+        let mut attendu = vec![format!("minecraft-hikari-400-{EMP_B}.img")];
+        attendu.extend(voisins.iter().cloned());
+        attendu.sort();
+        assert_eq!(fichiers_images(&dossier), attendu, "les deux largeurs de l'ancienne empreinte effacées, rien d'autre");
+    }
+
+    #[tokio::test]
+    async fn hors_ligne_la_meme_empreinte_a_une_autre_largeur_sinon_rien() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("mineur", &format!("\"{EMP_A}\"")));
+        });
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/image");
+            t.status(200).header("content-type", "image/webp").body(b"IMAGE-600");
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, seb) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        n.image_serveur("minecraft-hikari", 600).await.unwrap().unwrap();
+        n.ouvrir(&seb, None, &Connexion { adresse: INJOIGNABLE.into(), simule: false }).await.unwrap();
+        assert_eq!(n.image_serveur("minecraft-hikari", 300).await.unwrap().unwrap().octets, b"IMAGE-600");
+        assert_eq!(n.image_serveur("minecraft-hikari", 1000).await.unwrap().unwrap().octets, b"IMAGE-600");
+        // Palworld (sans empreinte, jamais gardée) : rien, l'interface montre le bandeau.
+        assert!(matches!(n.image_serveur("palworld", 600).await, Err(Erreur::Reseau(_))));
+        // Une image gardée sous une AUTRE empreinte n'est jamais prise pour celle-ci.
+        let dossier = n.session().await.unwrap().dossier.clone();
+        std::fs::remove_file(dossier.join(DOSSIER_IMAGES).join(format!("minecraft-hikari-600-{EMP_A}.img"))).unwrap();
+        std::fs::write(dossier.join(DOSSIER_IMAGES).join(format!("minecraft-hikari-600-{EMP_B}.img")), b"AUTRE").unwrap();
+        assert!(matches!(n.image_serveur("minecraft-hikari", 600).await, Err(Erreur::Reseau(_))));
+    }
+
+    #[tokio::test]
+    async fn sans_empreinte_valable_rien_n_est_garde_et_l_image_est_relue() {
+        for emp in ["null", "\"pas-une-empreinte\"", "\"E7C8145D8F58B8FE3E4B7628\""] {
+            let m = MockServer::start();
+            m.mock(|w, t| {
+                w.method(GET).path("/api/jeux/v1/serveurs");
+                t.status(200).body(liste_avec_empreinte("mineur", emp));
+            });
+            let image = m.mock(|w, t| {
+                w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/image");
+                t.status(200).header("content-type", "image/webp").body(b"IMG");
+            });
+            let d = tempfile::tempdir().unwrap();
+            let (n, _) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+            n.serveurs().await.unwrap();
+            n.image_serveur("minecraft-hikari", 400).await.unwrap().unwrap();
+            n.image_serveur("minecraft-hikari", 400).await.unwrap().unwrap();
+            image.assert_hits(2);
+            assert!(!n.session().await.unwrap().dossier.join(DOSSIER_IMAGES).exists(), "{emp}");
+        }
+    }
+
+    #[tokio::test]
+    async fn une_image_d_une_autre_empreinte_est_montree_mais_jamais_gardee() {
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs");
+            t.status(200).body(liste_avec_empreinte("mineur", &format!("\"{EMP_A}\"")));
+        });
+        // L'image a changé entre la liste et sa lecture : l'ETag porte une autre empreinte.
+        let image = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/serveurs/minecraft-hikari/image");
+            t.status(200).header("content-type", "image/webp").header("etag", format!("\"{EMP_B}-640\"")).body(b"PLUS-RECENTE");
+        });
+        let d = tempfile::tempdir().unwrap();
+        let (n, _) = noyau_firehouse(d.path(), &m.base_url(), "Seb").await;
+        n.serveurs().await.unwrap();
+        assert_eq!(n.image_serveur("minecraft-hikari", 600).await.unwrap().unwrap().octets, b"PLUS-RECENTE");
+        assert!(fichiers_images(&n.session().await.unwrap().dossier).is_empty());
+        n.image_serveur("minecraft-hikari", 600).await.unwrap().unwrap();
+        image.assert_hits(2);
     }
 
     #[tokio::test]

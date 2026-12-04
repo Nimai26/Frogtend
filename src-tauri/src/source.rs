@@ -716,13 +716,13 @@ impl Source {
 
     /// L'image d'un serveur (`route` : `/serveurs/{cle}/image?largeur=N`, déjà vérifiée par `Noyau::image_serveur`), lue
     /// jusqu'à `serveurs::PLAFOND_IMAGE` octets au plus ; rien si ce n'est pas une image (`Content-Type` hors `image/…`).
-    /// 404 → `None`. En mode simulé : aucune.
-    pub async fn image_serveur(&self, route: &str) -> Resultat<Option<Image>> {
+    /// 404 → `None`. Rendue avec son `ETag` (s'il est servi). En mode simulé : aucune.
+    pub async fn image_serveur(&self, route: &str) -> Resultat<Option<(Image, Option<String>)>> {
         match self {
             Source::Firehouse(c) => match c.obtenir_gros(route, None, crate::serveurs::PLAFOND_IMAGE).await {
-                Ok(Reponse::Corps { octets, type_contenu, .. }) => {
+                Ok(Reponse::Corps { octets, type_contenu, etag }) => {
                     let image = type_contenu.as_deref().is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("image/"));
-                    Ok(image.then_some(Image { octets, type_contenu }))
+                    Ok(image.then_some((Image { octets, type_contenu }, etag)))
                 }
                 Ok(Reponse::NonModifie) | Err(Erreur::Introuvable(_)) => Ok(None),
                 Err(e) => Err(e),

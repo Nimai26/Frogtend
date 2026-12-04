@@ -485,6 +485,7 @@
   // Une autre image servie (relecture) : on la réessaie.
   $effect(() => {
     void serveur.image;
+    void serveur.image_empreinte;
     imageEnEchec = false;
   });
 

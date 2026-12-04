@@ -202,7 +202,9 @@ fn repondre_document(app: &tauri::AppHandle, chemin: &str, requete: Option<&str>
 }
 
 /// `serveur.localhost/<clé>?largeur=N` : l'image d'un serveur de jeux (contrat 1.56) pour le profil OUVERT, seulement si
-/// sa dernière liste la donne sous la forme de l'API ; sinon 404 (l'interface montre un bandeau au nom du jeu).
+/// sa dernière liste la donne sous la forme de l'API ; sinon 404 (l'interface montre un bandeau au nom du jeu). Gardée
+/// sur le disque, dans le dossier de CE profil, sous son empreinte (`Noyau::image_serveur`) ; `&empreinte=` dans
+/// l'adresse ne sert qu'à la page (une image changée = une autre adresse) et n'est pas lu ici.
 fn repondre_serveur(app: &tauri::AppHandle, chemin: &str, requete: Option<&str>) -> tauri::http::Response<Vec<u8>> {
     let cle = chemin.trim_matches('/');
     let largeur = parametre(requete, "largeur").and_then(|l| l.parse::<u32>().ok()).unwrap_or(600);
