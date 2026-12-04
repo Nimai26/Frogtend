@@ -1636,19 +1636,27 @@ async function proposerRetraitOutils(id: number, cles: string[]) {
       toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
     }
   }
-  const poses = await api.modsInstalles(id).catch(() => null);
-  if (!poses) return;
-  for (const o of outilsLibres(poses, cles)) {
-    const oui = await confirmer(`🧰 Retirer aussi « ${o.mod_nom} » ?`, {
-      message: 'Plus aucun mod de ce jeu ne se sert de cet outil. Le retirer aussi ? Sinon, il reste dans le jeu, prêt pour un prochain mod.',
-      libelleValider: 'Retirer l’outil',
-    });
-    if (!oui) continue;
-    try {
-      const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, o.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
-      if (r !== undefined) toast(`🧰 « ${o.mod_nom} » retiré.`);
-    } catch (e) {
-      toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+  // M3c : un outil requis par un autre outil (les effets standards par un paquet d'effets) n'est libre qu'une fois
+  // celui-là retiré : la liste est relue après chaque passage, chaque outil n'est proposé qu'une fois.
+  const proposes = new Set<string>();
+  for (;;) {
+    const poses = await api.modsInstalles(id).catch(() => null);
+    if (!poses) return;
+    const libres = outilsLibres(poses, cles).filter((o) => !proposes.has(o.cle));
+    if (!libres.length) return;
+    for (const o of libres) {
+      proposes.add(o.cle);
+      const oui = await confirmer(`🧰 Retirer aussi « ${o.mod_nom} » ?`, {
+        message: 'Plus aucun mod de ce jeu ne se sert de cet outil. Le retirer aussi ? Sinon, il reste dans le jeu, prêt pour un prochain mod.',
+        libelleValider: 'Retirer l’outil',
+      });
+      if (!oui) continue;
+      try {
+        const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, o.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
+        if (r !== undefined) toast(`🧰 « ${o.mod_nom} » retiré.`);
+      } catch (e) {
+        toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+      }
     }
   }
 }

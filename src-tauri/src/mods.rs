@@ -903,14 +903,14 @@ pub struct IniCible {
     pub ic: crate::mods_outils::IniCle,
 }
 
-/// M3a : la même clé (même fichier, même clé) qu'une autre déjà notée ?
-fn meme_cle(a: &crate::mods_outils::IniPosee, racine: &str, chemin: &str, cle: &str) -> bool {
-    a.racine == racine && a.chemin.eq_ignore_ascii_case(chemin) && a.cle == cle
+/// M3a : la même clé (même fichier, même section — M3c —, même clé) qu'une autre déjà notée ?
+fn meme_cle(a: &crate::mods_outils::IniPosee, racine: &str, chemin: &str, section: Option<&str>, cle: &str) -> bool {
+    a.racine == racine && a.chemin.eq_ignore_ascii_case(chemin) && a.section.as_deref() == section && a.cle == cle
 }
 
 /// M3a : la clé `p` du manifeste `cle_mod` est-elle AUSSI exigée par un autre mod posé (elle part avec le dernier) ?
 fn cle_ini_partagee(garde: &Path, cle_mod: &str, p: &crate::mods_outils::IniPosee) -> bool {
-    installes_dans(garde).iter().any(|m| m.cle != cle_mod && m.ini.iter().any(|x| meme_cle(x, &p.racine, &p.chemin, &p.cle)))
+    installes_dans(garde).iter().any(|m| m.cle != cle_mod && m.ini.iter().any(|x| meme_cle(x, &p.racine, &p.chemin, p.section.as_deref(), &p.cle)))
 }
 
 /// M3a : le retrait des clés d'un manifeste, calculé À BLANC (rien n'est écrit) : par fichier, son empreinte lue et ce
@@ -1065,7 +1065,7 @@ pub(crate) fn verifier_ini_a_blanc(racines: &Racines, garde: &Path, ini: &[IniCi
     let deja = installes_dans(garde);
     let mut courants: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     for i in ini {
-        if deja.iter().flat_map(|m| m.ini.iter()).any(|x| meme_cle(x, &i.racine, &i.chemin, &i.ic.cle) && x.valeur_posee != i.ic.valeur) {
+        if deja.iter().flat_map(|m| m.ini.iter()).any(|x| meme_cle(x, &i.racine, &i.chemin, i.ic.section.as_deref(), &i.ic.cle) && x.valeur_posee != i.ic.valeur) {
             return Err(code(
                 "activation_refusee",
                 Erreur::Refus("Un autre mod de ce jeu a déjà réglé l'outil autrement : les deux ne peuvent pas aller ensemble. Rien n'est installé.".into()),
@@ -1476,9 +1476,18 @@ fn poser(
         let courant = ini_fichiers[k].2.clone();
         let calc = crate::mods_outils::ini_calculer(courant.as_deref(), &i.ic)?;
         // Héritées du premier mod qui a posé la même clé : la valeur d'avant ET « fichier créé par Frogtend ».
-        let heritee = deja_poses.iter().flat_map(|x| x.ini.iter()).find(|x| meme_cle(x, &i.racine, &i.chemin, &i.ic.cle)).map(|x| (x.valeur_avant.clone(), x.cree));
-        let cree = calc.cree || heritee.as_ref().is_some_and(|(_, c)| *c) || ini_posees.iter().any(|p| p.cree && p.racine == i.racine && p.chemin.eq_ignore_ascii_case(&i.chemin));
-        let heritee = heritee.map(|(v, _)| v);
+        let heritee = deja_poses
+            .iter()
+            .flat_map(|x| x.ini.iter())
+            .find(|x| meme_cle(x, &i.racine, &i.chemin, i.ic.section.as_deref(), &i.ic.cle))
+            .map(|x| (x.valeur_avant.clone(), x.cree, x.section_ajoutee));
+        let cree = calc.cree || heritee.as_ref().is_some_and(|(_, c, _)| *c) || ini_posees.iter().any(|p| p.cree && p.racine == i.racine && p.chemin.eq_ignore_ascii_case(&i.chemin));
+        // M3c : la section ajoutée par cette pose (ou héritée de la même clé) : toutes ses clés de cette pose le notent.
+        let section_ajoutee = i.ic.section.is_some()
+            && (calc.section_ajoutee
+                || heritee.as_ref().is_some_and(|(_, _, s)| *s)
+                || ini_posees.iter().any(|p| p.section_ajoutee && p.racine == i.racine && p.chemin.eq_ignore_ascii_case(&i.chemin) && p.section == i.ic.section));
+        let heritee = heritee.map(|(v, _, _)| v);
         if let Some(o) = calc.octets {
             ini_fichiers[k].2 = Some(o);
         }
@@ -1490,6 +1499,8 @@ fn poser(
             valeur_avant: heritee.unwrap_or(calc.valeur_avant),
             valeur_posee: i.ic.valeur.clone(),
             cree,
+            section: i.ic.section.clone(),
+            section_ajoutee,
         });
     }
     // 4. Le manifeste « en cours » AVANT de toucher au jeu (dossiers, réglages, fichiers, activation) ; à partir de là,
@@ -1691,6 +1702,14 @@ pub fn desinstaller_racines(racines: &Racines, garde: &Path, cle: &str, apres_ma
 /// M3a : le retrait d'un outil est refusé tant qu'un mod posé l'exige.
 pub const OUTIL_UTILISE: &str = "Cet outil sert encore à d'autres mods de ce jeu : retire-les d'abord. Rien n'est retiré.";
 
+/// M3c (contrat 1.63 lot 3b, § H) : le retrait d'un outil est refusé tant qu'un AUTRE outil posé le requiert.
+pub const OUTIL_REQUIS: &str = "Cet outil sert encore à un autre outil de ce jeu : retire d'abord celui-là. Rien n'est retiré.";
+
+/// M3c : les outils posés (manifestes de `garde`) qui requièrent l'outil `cle_outil` (`requiert` noté à leur pose).
+pub fn outils_qui_exigent(garde: &Path, cle_outil: &str) -> Vec<Manifeste> {
+    installes_dans(garde).into_iter().filter(|m| m.outil.as_ref().is_some_and(|o| o.cle != cle_outil && o.requiert.iter().any(|c| c == cle_outil))).collect()
+}
+
 /// Les mods posés (manifestes de `garde`) qui exigent l'outil `cle_outil`.
 pub fn mods_qui_exigent(garde: &Path, cle_outil: &str) -> Vec<Manifeste> {
     installes_dans(garde).into_iter().filter(|m| m.outil.is_none() && m.outils_requis.iter().any(|c| c == cle_outil)).collect()
@@ -1706,7 +1725,7 @@ pub fn exige_par_un_illisible(garde: &Path, cle_outil: &str) -> bool {
         .filter(|e| e.path().extension().is_some_and(|x| x == "json") && !lisibles.contains(&e.file_name().to_string_lossy().to_string()))
         .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() <= 4 * 1024 * 1024))
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .any(|t| t.contains("outils_requis") && t.contains(&cle))
+        .any(|t| (t.contains("outils_requis") || t.contains("\"requiert\"")) && t.contains(&cle))
 }
 
 /// `desinstaller_racines` ; `outil_quand_meme` (M3a : défaire une pose d'outil de cette opération, ou le remplacer par sa
@@ -1722,6 +1741,10 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     if let Some(o) = &m.outil {
         if !outil_quand_meme && (!mods_qui_exigent(garde, &o.cle).is_empty() || exige_par_un_illisible(garde, &o.cle)) {
             return Err(Erreur::Refus(OUTIL_UTILISE.into()));
+        }
+        // M3c : un outil requis par un autre outil posé (les effets standards par un paquet d'effets) ne part pas.
+        if !outil_quand_meme && !outils_qui_exigent(garde, &o.cle).is_empty() {
+            return Err(Erreur::Refus(OUTIL_REQUIS.into()));
         }
     }
     // 1. Les racines : trouvées, sans lien ; hors du jeu, au MÊME endroit qu'à la pose (une redirection OneDrive
@@ -2935,6 +2958,7 @@ fn poser_outil_pc(
             revision: o.revision.clone(),
             sha256: o.fichier.sha256.to_ascii_lowercase(),
             portee: "pc".into(),
+            requiert: o.requiert.clone(),
         }),
         dossier_outil: Some(dossier.to_string_lossy().to_string()),
         ..Default::default()
@@ -3289,18 +3313,70 @@ pub fn ini_resolue(racines: &[RacineSavoir], ic: &crate::mods_outils::IniCle) ->
     Ok(IniCible { racine: r.base, chemin: complet, ic: ic.clone() })
 }
 
-/// M3a : un outil prêt à poser — son `installation` (une seule action `poser_mod`, toutes ses règles vers la base `jeu` :
-/// contrat 1.63 lot 1), ses DLL « proxy » contrôlées, son archive vérifiée (sha256 recalculé = `fichier.sha256`).
-fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, interdits: &[(String, String)]) -> Resultat<(PoserMod, PathBuf)> {
+/// M3c (contrat 1.63 lot 3, § G 2) : les API graphiques pour lesquelles un outil peut être posé selon le jeu
+/// (`installation_selon {parametre: "api"}`) — jamais Vulkan ni OpenXR (couche dans le registre, administrateur).
+pub const API_POSABLES: [&str; 3] = ["d3d9", "dxgi", "opengl"];
+
+/// M3c : l'installation d'un outil pour CE jeu. Une installation ordinaire : telle quelle. `[installation_selon
+/// {parametre: "api", installations: {d3d9|dxgi|opengl: [actions]}}]` (ReShade sans exécution) : la liste choisie par
+/// `savoir.api_graphique` (absente, `null`, inconnue ou sans installation : refus clair), et seulement pour un jeu 64 bits
+/// (en-tête PE de `savoir.exe` lu sans l'exécuter ; 32 bits ou illisible : refus clair).
+pub fn installation_de_l_outil(o: &crate::nexus_relais::OutilNexus, savoir: &crate::nexus_relais::SavoirNexus, racines: &Racines) -> Resultat<Vec<Value>> {
+    let [a] = o.installation.as_slice() else { return Ok(o.installation.clone()) };
+    if a["action"].as_str() != Some("installation_selon") {
+        return Ok(o.installation.clone());
+    }
+    let nom = o.nom.trim();
+    if a["parametre"].as_str() != Some("api") {
+        return Err(crate::mods_outils::pas_encore_gere("une installation d'outil selon un autre critère"));
+    }
+    let installations = a["installations"].as_object().ok_or_else(|| Erreur::Refus("Firehouse décrit cet outil d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into()))?;
+    let api = match &savoir.api_graphique {
+        Some(Value::String(x)) if !x.trim().is_empty() => x.trim(),
+        _ => return Err(Erreur::Refus(format!("Firehouse ne sait pas encore comment ce jeu affiche ses images : « {nom} » ne peut pas y être ajouté. Rien n'est installé."))),
+    };
+    let liste = installations
+        .get(api)
+        .filter(|_| API_POSABLES.contains(&api))
+        .and_then(Value::as_array)
+        .ok_or_else(|| Erreur::Refus(format!("« {nom} » ne sait pas encore s'ajouter à ce jeu (sa façon d'afficher les images n'est pas prise en charge). Rien n'est installé.")))?;
+    // Le programme du jeu, lu sans l'exécuter : seulement un jeu 64 bits.
+    let exe = exe_du_savoir(savoir).and_then(|(base, chemin)| {
+        let b = racines.base_sure(&base).ok()?;
+        let f = b.join(&chemin);
+        (!crate::garde::lien_entre(b, &f)).then_some(f)
+    });
+    match exe.map(|f| crate::mods_outils::bits_du_programme(&f)) {
+        Some(crate::mods_outils::Bits::Soixante4) => Ok(liste.clone()),
+        Some(crate::mods_outils::Bits::Autre) => Err(Erreur::Refus(format!("{nom} n'est proposé que pour les jeux 64 bits : ce jeu ne l'est pas. Rien n'est installé."))),
+        _ => Err(Erreur::Refus(format!("{nom} n'est proposé que pour les jeux 64 bits, et Frogtend n'a pas pu lire le programme du jeu pour le vérifier. Rien n'est installé."))),
+    }
+}
+
+/// M3a : un outil prêt à poser — son `installation` (une action `poser_mod`, toutes ses règles vers la base `jeu` :
+/// contrat 1.63 lot 1 ; M3c : suivie de clés `ini_cle`, résolues ici ; `installation_selon` choisie pour ce jeu), ses DLL
+/// « proxy » contrôlées, son archive vérifiée (sha256 recalculé = `fichier.sha256`).
+fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &crate::nexus_relais::SavoirNexus, sv: &SavoirVerifie) -> Resultat<(PoserMod, PathBuf, Vec<IniCible>)> {
     use crate::nexus_relais::ActionPlan;
     let o = &f.outil;
+    let interdits = &sv.ne_jamais_ecraser;
     if !o.sain() {
         return Err(Erreur::Refus("Firehouse décrit cet outil d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into()));
     }
-    let actions = crate::nexus_relais::analyser_actions(&o.installation)?;
-    let regles = match actions.as_slice() {
-        [ActionPlan::PoserMod(p)] => p.clone(),
-        [] => return Err(crate::mods_outils::pas_encore_gere("un outil sans installation décrite")),
+    let installation = installation_de_l_outil(o, savoir, racines)?;
+    let actions = crate::nexus_relais::analyser_actions(&installation)?;
+    let (regles, ini) = match actions.split_first() {
+        Some((ActionPlan::PoserMod(p), reste)) => {
+            let mut ini = Vec::new();
+            for a in reste {
+                match a {
+                    ActionPlan::IniCle(ic) => ini.push(ini_resolue(&sv.racines, ic)?),
+                    _ => return Err(crate::mods_outils::pas_encore_gere("une installation d'outil en plusieurs étapes")),
+                }
+            }
+            (p.clone(), ini)
+        }
+        None => return Err(crate::mods_outils::pas_encore_gere("un outil sans installation décrite")),
         _ => return Err(crate::mods_outils::pas_encore_gere("une installation d'outil en plusieurs étapes")),
     };
     if regles.regles.iter().any(|r| r.vers_racine != RACINE_JEU) {
@@ -3323,8 +3399,11 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, interdits: &
             return Err(code("ne_jamais_ecraser", Erreur::Refus(OUTIL_REMPLACERAIT.into())));
         }
     }
-    Ok((regles, archive))
+    Ok((regles, archive, ini))
 }
+
+/// M3c : un autre preset ReShade est déjà choisi pour ce jeu (un seul à la fois).
+pub const PRESET_DEJA_CHOISI: &str = "Un autre preset est déjà choisi pour ce jeu : retire-le d'abord. Rien n'est installé.";
 
 /// M3a : un outil ne remplace jamais un fichier déjà dans le jeu.
 pub const OUTIL_REMPLACERAIT: &str = "Cet outil remplacerait un fichier déjà dans le dossier du jeu : Frogtend ne pose un outil que s'il ne remplace rien. Rien n'est installé.";
@@ -3342,6 +3421,7 @@ fn poser_outil(
     o: &crate::nexus_relais::OutilNexus,
     regles: &PoserMod,
     archive: &Path,
+    ini: &[IniCible],
     d: &DemandeNexus,
     interdits: &[(String, String)],
     progres: &(dyn Fn(&'static str, u64, u64) + Sync),
@@ -3365,7 +3445,10 @@ fn poser_outil(
             revision: o.revision.clone(),
             sha256: o.fichier.sha256.to_ascii_lowercase(),
             portee: "jeu".into(),
+            requiert: o.requiert.clone(),
         }),
+        // M3c : les réglages de l'outil (ReShade.ini), notés à SON manifeste (retirés avec lui).
+        ini: ini.to_vec(),
         ..Default::default()
     };
     let controles = Controles { ne_jamais_ecraser: interdits.to_vec(), seulement_des_ajouts: true, ..Default::default() };
@@ -3467,8 +3550,52 @@ fn remettre_ancien_outil(racines: &Racines, garde: &Path, dossier: &Path) -> Res
             return Err(Erreur::Disque("La remise de l'ancien outil a échoué : sa copie reste dans les données de Frogtend.".into()));
         }
     }
+    // M3c : ses réglages (ReShade.ini), retirés avec lui, sont remis à la valeur qu'il avait posée (son manifeste garde
+    // la valeur d'avant d'origine).
+    remettre_reglages(racines, &m.ini)?;
     ecrire_manifeste(garde, &m)?;
     std::fs::remove_dir_all(dossier)?;
+    Ok(())
+}
+
+/// M3c : remet des clés posées par un outil (après un retrait pour sa mise à jour qui a échoué) : par fichier, toutes ses
+/// clés calculées à la suite puis UNE écriture ; un fichier absent est recréé (BOM pour un fichier à sections, comme
+/// ReShade.ini). Jamais par un lien ; une erreur remonte (la garde de mise à jour reste).
+fn remettre_reglages(racines: &Racines, ini: &[crate::mods_outils::IniPosee]) -> Resultat<()> {
+    let mut fichiers: Vec<(PathBuf, Option<Vec<u8>>, bool)> = Vec::new();
+    for p in ini {
+        let b = racines.base_sure(&p.racine)?;
+        let f = b.join(&p.chemin);
+        if crate::garde::lien_entre(b, &f) || crate::garde::est_un_lien(&f) {
+            return Err(Erreur::Refus("Le fichier de réglages de l'outil passe par un lien : Frogtend n'y touche pas.".into()));
+        }
+        let k = match fichiers.iter().position(|(x, ..)| *x == f) {
+            Some(k) => k,
+            None => {
+                fichiers.push((f.clone(), crate::mods_outils::lire_ini(&f)?, false));
+                fichiers.len() - 1
+            }
+        };
+        let ic = crate::mods_outils::IniCle {
+            racine: p.racine.clone(),
+            chemin: p.chemin.clone(),
+            cle: p.cle.clone(),
+            valeur: p.valeur_posee.clone(),
+            separateur: p.separateur.clone(),
+            creer_si_absent: true,
+            section: p.section.clone(),
+            bom: p.section.is_some(),
+        };
+        if let Some(o) = crate::mods_outils::ini_calculer(fichiers[k].1.as_deref(), &ic)?.octets {
+            fichiers[k].1 = Some(o);
+            fichiers[k].2 = true;
+        }
+    }
+    for (f, o, change) in fichiers {
+        if let (true, Some(o)) = (change, o) {
+            crate::mods_activation::ecrire(&f, &o)?;
+        }
+    }
     Ok(())
 }
 
@@ -3681,6 +3808,21 @@ fn installer_plan_nexus_interne(
         let b = besoin_outil(g, &f.outil, d.outils_maj.contains(c))?;
         a_faire.push((f, b));
     }
+    // M3c (contrat 1.63 lot 3b, § H) : un outil à poser n'arrive jamais sans ceux qu'il requiert — déjà posés par Frogtend,
+    // ou posés AVANT lui par ce même plan (un paquet d'effets après les effets standards).
+    for (k, (f, b)) in a_faire.iter().enumerate() {
+        if *b == BesoinOutil::Rien {
+            continue;
+        }
+        for r in &f.outil.requiert {
+            let avant_lui = outils_requis[..k].contains(r);
+            let deja = outil_pose(garde, r).is_some_and(|m| m.etat == "installe") || d.outils_pc.as_ref().is_some_and(|op| outil_pose(&op.garde, r).is_some_and(|m| m.etat == "installe"));
+            if !avant_lui && !deja {
+                suivi.outil_en_echec = Some(f.outil.cle.clone());
+                return Err(Erreur::Refus(format!("« {} » a besoin d'un autre outil que ce mod n'installe pas : rien n'est installé.", f.outil.nom.trim())));
+            }
+        }
+    }
     // 6. L'activation : seulement si le savoir en a une (une valeur sans fichier d'activation : refusée).
     let activation = match (&sv.activation, valeurs.is_empty()) {
         (_, true) => None,
@@ -3714,30 +3856,43 @@ fn installer_plan_nexus_interne(
             verifier_ne_jamais_ecraser(&plan_regles(&entrees, &sv.racines, regles)?, &controles.ne_jamais_ecraser)?;
         }
     }
+    // M3c : un PRESET ReShade quand un autre mod a déjà choisi un autre preset (même clé, autre valeur : règle du lot 1),
+    // dit en français simple.
+    if plan.preset_reshade.as_ref().is_some_and(|x| !x.is_null()) {
+        let deja = installes_dans(garde);
+        if ini.iter().any(|i| deja.iter().flat_map(|m| m.ini.iter()).any(|x| meme_cle(x, &i.racine, &i.chemin, i.ic.section.as_deref(), &i.ic.cle) && x.valeur_posee != i.ic.valeur)) {
+            return Err(code("activation_refusee", Erreur::Refus(PRESET_DEJA_CHOISI.into())));
+        }
+    }
     // Les réglages (`ini_cle`) calculés À BLANC avant le premier outil (rien n'est écrit).
     verifier_ini_a_blanc(racines, garde, &ini)?;
-    // Les outils prêts : (outil, besoin, règles, archive, dossier de l'outil de portée `pc`).
+    // Les outils prêts : (outil, besoin, règles, archive, dossier de l'outil de portée `pc`, réglages de l'outil).
     #[allow(clippy::type_complexity)]
-    let mut prets: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf, Option<PathBuf>)> = Vec::new();
+    let mut prets: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf, Option<PathBuf>, Vec<IniCible>)> = Vec::new();
     for (f, b) in a_faire {
         if b == BesoinOutil::Rien {
             continue;
         }
         let pret = if f.outil.portee == "pc" {
             match d.outils_pc.as_ref() {
-                Some(op) => preparer_outil_pc(op, f).map(|(r, a, dossier)| (r, a, Some(dossier))),
+                Some(op) => preparer_outil_pc(op, f).map(|(r, a, dossier)| (r, a, Some(dossier), Vec::new())),
                 None => Err(Erreur::Refus(SANS_DOSSIER_OUTILS.into())),
             }
         } else {
-            preparer_outil(racines, garde, f, &sv.ne_jamais_ecraser).map(|(r, a)| (r, a, None))
+            preparer_outil(racines, garde, f, savoir, &sv).map(|(r, a, ini)| (r, a, None, ini))
         };
         match pret {
-            Ok((r, a, dossier)) => prets.push((f, b, r, a, dossier)),
+            Ok((r, a, dossier, ini_outil)) => prets.push((f, b, r, a, dossier, ini_outil)),
             Err(e) => {
                 suivi.outil_en_echec = Some(f.outil.cle.clone());
                 return Err(e);
             }
         }
+    }
+    // M3c : les réglages des outils (ReShade.ini) PUIS ceux du mod, calculés à la suite, à blanc (rien n'est écrit).
+    if prets.iter().any(|p| !p.5.is_empty()) {
+        let tous: Vec<IniCible> = prets.iter().flat_map(|p| p.5.iter().cloned()).chain(ini.iter().cloned()).collect();
+        verifier_ini_a_blanc(racines, garde, &tous)?;
     }
     // 7. Les outils, dans l'ordre du plan. Un échec défait ce qui a été posé dans cette opération.
     let mut poses_ici: Vec<(String, Option<PathBuf>)> = Vec::new();
@@ -3763,7 +3918,7 @@ fn installer_plan_nexus_interne(
         }
         echecs
     };
-    for (f, b, r, a, dossier_pc) in &prets {
+    for (f, b, r, a, dossier_pc, ini_outil) in &prets {
         let o = &f.outil;
         if let (Some(dossier), Some(op)) = (dossier_pc, d.outils_pc.as_ref()) {
             // M3b : un outil pour tout le PC (Fluffy), dans son dossier réglé ; sa mise à jour ne supprime rien.
@@ -3791,7 +3946,7 @@ fn installer_plan_nexus_interne(
                 }
             }
         }
-        if let Err(e) = poser_outil(racines, garde, o, r, a, d, &sv.ne_jamais_ecraser, progres) {
+        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, d, &sv.ne_jamais_ecraser, progres) {
             suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
             suivi.outil_en_echec = Some(o.cle.clone());
             return Err(e);
@@ -6574,5 +6729,416 @@ mod tests {
         assert!(m.fichiers.iter().all(|f| f.sorte == "ajoute"), "fusionnée : l'ancienne version n'est pas un original à remettre");
         assert!(m.fichiers.iter().any(|f| f.chemin == "Updater.exe"));
         assert!(std::fs::read_dir(&op.garde).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("-maj-")));
+    }
+
+    // --- M3c (04/12) : un PRESET ReShade « prêt » (contrat 1.63 lots 3 et 3b), sur les exemples RÉELS : savoir D5c de
+    // Skyrim SE, registre (reshade de D5a, extrait du lot 3b), plans prêts « Sharp and Colorful » et « Ubermut ». Les
+    // archives sont FABRIQUÉES d'après les règles et `ignorer` réels ; le programme du jeu est un en-tête PE fabriqué.
+
+    fn registre_3c() -> crate::nexus_relais::RegistreOutils {
+        ex3::registre_reshade()
+    }
+
+    /// Un en-tête PE minimal (« MZ », e_lfanew = 0x80, « PE\0\0 », machine, magic).
+    fn exe_pe(machine: u16, magic: u16) -> Vec<u8> {
+        let mut v = vec![0u8; 0x200];
+        v[..2].copy_from_slice(b"MZ");
+        v[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        v[0x80..0x84].copy_from_slice(b"PE\0\0");
+        v[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
+        v[0x98..0x9a].copy_from_slice(&magic.to_le_bytes());
+        v
+    }
+
+    /// Les fichiers d'une archive d'après une action `poser_mod` réelle : chaque fichier exact (règle ou `ignorer`), et
+    /// un fichier dans chaque dossier (`…/`). Le contenu dit d'où il vient.
+    fn fichiers_de_pose(p: &Value) -> Vec<(String, Vec<u8>)> {
+        let mut r = Vec::new();
+        for x in p["regles"].as_array().unwrap().iter().map(|r| &r["depuis"]).chain(p["ignorer"].as_array().unwrap().iter()) {
+            let d = x.as_str().unwrap();
+            let nom = if d.ends_with('/') { format!("{d}dedans.png") } else { d.to_string() };
+            r.push((nom.clone(), format!("contenu de {nom}").into_bytes()));
+        }
+        r
+    }
+
+    fn zip_de_vec(a: &Path, f: &[(String, Vec<u8>)]) {
+        let l: Vec<(&str, &[u8])> = f.iter().map(|(n, c)| (n.as_str(), c.as_slice())).collect();
+        zip_de(a, &l);
+    }
+
+    /// Les effets standards fabriqués (dossier `reshade-shaders-slim/`) : ceux que l'archive d'Ubermut ignore.
+    fn fichiers_slim() -> Vec<(String, Vec<u8>)> {
+        let mut r: Vec<(String, Vec<u8>)> = ["Daltonize.fx", "Deband.fx", "DisplayDepth.fx", "DrawText.fxh", "LUT.fx", "Macros.fxh", "ReShade.fxh", "ReShadeUI.fxh", "UIMask.fx"]
+            .iter()
+            .map(|n| (format!("reshade-shaders-slim/Shaders/{n}"), format!("standard {n}").into_bytes()))
+            .collect();
+        for n in ["FontAtlas.png", "lut.png"] {
+            r.push((format!("reshade-shaders-slim/Textures/{n}"), format!("standard {n}").into_bytes()));
+        }
+        for n in ["README.md", "REFERENCE.md"] {
+            r.push((format!("reshade-shaders-slim/{n}"), b"doc".to_vec()));
+        }
+        r
+    }
+
+    /// L'outil `cle` du registre réel, avec l'archive fabriquée (empreinte et taille de CETTE archive).
+    fn outil_3c(d: &Path, cle: &str) -> OutilFourni {
+        let mut o = registre_3c().outil(cle).unwrap().clone();
+        let fichiers = match cle {
+            "reshade" => ["ReShade32.dll", "ReShade64.dll", "ReShade32.json", "ReShade32_XR.json", "ReShade64.json", "ReShade64_XR.json"]
+                .iter()
+                .map(|n| (n.to_string(), format!("{n} 6.8.0").into_bytes()))
+                .collect(),
+            "reshade_shaders" => fichiers_slim(),
+            _ => fichiers_de_pose(&o.installation[0]),
+        };
+        let a = d.join(format!("outil-{cle}.zip"));
+        zip_de_vec(&a, &fichiers);
+        o.fichier.sha256 = crate::sauvegarde::empreinte(&a).unwrap();
+        o.fichier.taille_octets = std::fs::metadata(&a).unwrap().len();
+        OutilFourni { outil: o, archive: Some(a) }
+    }
+
+    /// Tous les outils de « Sharp and Colorful », dans l'ordre du plan.
+    fn outils_sharp(d: &Path) -> Vec<OutilFourni> {
+        ["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx"].iter().map(|c| outil_3c(d, c)).collect()
+    }
+
+    /// Skyrim SE en bac à sable, programme 64 bits (en-tête PE fabriqué).
+    fn bac_skyrim_64(d: &Path) -> (PathBuf, Racines) {
+        let (jeu, _, racines) = bac_skyrim(d);
+        std::fs::write(jeu.join("SkyrimSE.exe"), exe_pe(0x8664, 0x20b)).unwrap();
+        (jeu, racines)
+    }
+
+    fn savoir_d5c() -> SavoirNexus {
+        savoir_de(ex3::SAVOIR_SKYRIM_D5C)
+    }
+
+    /// Un plan prêt réel SANS son `archive_sha256` (l'archive des tests est fabriquée).
+    fn plan_3c(t: &str) -> PlanNexus {
+        let mut p = ex::v(t);
+        p.as_object_mut().unwrap().remove("archive_sha256");
+        serde_json::from_value(p).unwrap()
+    }
+
+    const PRESET_SHARP: &str = "Sharp and Colorful ReShade for Azurite Weathers II.ini";
+
+    fn archive_sharp(a: &Path) {
+        zip_de(a, &[(PRESET_SHARP, b"[Sharp]\r\nTechniques=CAS@CAS.fx\r\n")]);
+    }
+
+    /// La demande de « Sharp and Colorful » : ses trois prérequis Nexus déjà posés, l'accord sur CE plan.
+    fn demande_sharp(a: &Path, outils: Vec<OutilFourni>) -> DemandeNexus {
+        DemandeNexus { outils, prerequis_poses: vec![42731, 86492, 43158], ..demande_pour("skyrimspecialedition", 102004, 447467, a, ex3::PLAN_SHARP_PRET_3B) }
+    }
+
+    fn archive_ubermut(a: &Path) {
+        let p = ex::v(ex3::PLAN_UBERMUT_PRET_3B);
+        let pose = p["actions"].as_array().unwrap().iter().find(|x| x["action"] == "poser_mod").unwrap().clone();
+        zip_de_vec(a, &fichiers_de_pose(&pose));
+    }
+
+    const INI_SHARP: &[u8] = b"\xef\xbb\xbf[GENERAL]\r\nEffectSearchPaths=.\\reshade-shaders\\Shaders\\**\r\nTextureSearchPaths=.\\reshade-shaders\\Textures\\**\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\n\r\n\r\n";
+
+    #[test]
+    fn les_exemples_reels_des_lots_3_et_3b_se_lisent() {
+        let r = registre_3c();
+        assert_eq!(r.ecartes, 0);
+        for c in ["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx"] {
+            assert!(r.outil(c).is_some(), "{c} sain");
+        }
+        assert_eq!(r.outil("reshade_fx_sweetfx").unwrap().requiert, ["reshade_shaders"]);
+        assert!(r.outil("reshade").unwrap().requiert.is_empty() && r.outil("reshade_shaders").unwrap().requiert.is_empty());
+        assert_eq!(r.outil("reshade_shaders").unwrap().version, "");
+        // Le plan prêt de « Sharp and Colorful » : 3 prérequis, 4 outils dans l'ordre, la pose, PresetPath (section, BOM).
+        let p = plan_3c(ex3::PLAN_SHARP_PRET_3B);
+        let a = crate::nexus_relais::analyser_actions(&p.actions).unwrap();
+        use crate::nexus_relais::ActionPlan as A;
+        assert_eq!(a.iter().filter(|x| matches!(x, A::InstallerPrerequis { .. })).count(), 3);
+        let outils: Vec<&str> = a.iter().filter_map(|x| if let A::InstallerOutil(c) = x { Some(c.as_str()) } else { None }).collect();
+        assert_eq!(outils, ["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx"]);
+        let A::IniCle(ic) = a.last().unwrap() else { panic!() };
+        assert_eq!((ic.cle.as_str(), ic.section.as_deref(), ic.bom, ic.valeur.as_str()), ("PresetPath", Some("GENERAL"), true, ".\\Sharp and Colorful ReShade for Azurite Weathers II.ini"));
+        assert!(p.preset_reshade.is_some());
+        let u = plan_3c(ex3::PLAN_UBERMUT_PRET_3B);
+        assert_eq!(crate::nexus_relais::analyser_actions(&u.actions).unwrap().len(), 4);
+        // Le savoir D5c : utilisable, `exe` et `api_graphique` servis.
+        let s = savoir_d5c();
+        verifier_savoir(&s).unwrap();
+        assert_eq!(s.api_graphique.as_ref().and_then(Value::as_str), Some("dxgi"));
+    }
+
+    #[test]
+    fn l_installation_de_reshade_est_choisie_selon_le_jeu_et_seulement_en_64_bits() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let reshade = registre_3c().outil("reshade").unwrap().clone();
+        let s = savoir_d5c();
+        // dxgi : la DLL posée sous le nom dxgi.dll, puis les deux réglages.
+        let l = installation_de_l_outil(&reshade, &s, &racines).unwrap();
+        assert_eq!(l[0]["regles"][0]["vers"], "dxgi.dll");
+        assert_eq!(l.len(), 3);
+        for api in ["d3d9", "opengl"] {
+            let mut s2 = s.clone();
+            s2.api_graphique = Some(api.into());
+            assert_eq!(installation_de_l_outil(&reshade, &s2, &racines).unwrap()[0]["regles"][0]["vers"], if api == "d3d9" { "d3d9.dll" } else { "opengl32.dll" });
+        }
+        // API absente, nulle, inconnue ou jamais posable (Vulkan) : refus clair.
+        for api in [None, Some(Value::Null), Some(Value::from("d3d11")), Some(Value::from("vulkan")), Some(Value::from(""))] {
+            let mut s2 = s.clone();
+            s2.api_graphique = api.clone();
+            let e = installation_de_l_outil(&reshade, &s2, &racines).unwrap_err().to_string();
+            assert!(e.contains("Rien n'est installé") && !e.contains("dxgi"), "{api:?} : {e}");
+        }
+        let mut vulkan = reshade.clone();
+        vulkan.installation[0]["installations"]["vulkan"] = serde_json::json!([]);
+        let mut s2 = s.clone();
+        s2.api_graphique = Some("vulkan".into());
+        assert!(installation_de_l_outil(&vulkan, &s2, &racines).is_err(), "Vulkan jamais posé, même servi");
+        // 32 bits, ARM, illisible ou absent : refus clair.
+        for (octets, mot) in [(exe_pe(0x014c, 0x10b), "ne l'est pas"), (exe_pe(0xaa64, 0x20b), "ne l'est pas"), (b"MZ court".to_vec(), "pas pu lire"), (b"pas un programme".to_vec(), "pas pu lire")] {
+            std::fs::write(jeu.join("SkyrimSE.exe"), &octets).unwrap();
+            let e = installation_de_l_outil(&reshade, &s, &racines).unwrap_err().to_string();
+            assert!(e.starts_with("ReShade n'est proposé que pour les jeux 64 bits") && e.contains(mot), "{e}");
+        }
+        std::fs::remove_file(jeu.join("SkyrimSE.exe")).unwrap();
+        assert!(installation_de_l_outil(&reshade, &s, &racines).unwrap_err().to_string().contains("64 bits"));
+        let mut sans_exe = s.clone();
+        sans_exe.exe = None;
+        assert!(installation_de_l_outil(&reshade, &sans_exe, &racines).is_err());
+        // Un outil ordinaire (sans `installation_selon`) : tel quel, sans rien lire.
+        let shaders = registre_3c().outil("reshade_shaders").unwrap().clone();
+        assert_eq!(installation_de_l_outil(&shaders, &sans_exe, &racines).unwrap(), shaders.installation);
+    }
+
+    #[test]
+    fn sharp_and_colorful_pose_reshade_les_effets_puis_le_preset_et_tout_se_retire_dans_l_ordre() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        let avant = sans_frogtend(&jeu);
+        let a = d.path().join("102004-447467.zip");
+        archive_sharp(&a);
+        let mut suivi = SuiviPose::default();
+        let b = installer_plan_nexus_complet(&racines, &garde, &a, &savoir_d5c(), &plan_3c(ex3::PLAN_SHARP_PRET_3B), &demande_sharp(&a, outils_sharp(d.path())), &mut suivi, &|_, _, _| {}).unwrap();
+        assert_eq!(b.ajoutes, 1);
+        // Le retour de pose : chaque outil posé, dans l'ordre du plan.
+        assert_eq!(suivi.outils_poses, ["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx"]);
+        assert!(suivi.outil_en_echec.is_none());
+        // ReShade : SEULEMENT ReShade64.dll, sous le nom dxgi.dll (le reste de l'archive ignoré).
+        assert_eq!(std::fs::read(jeu.join("dxgi.dll")).unwrap(), b"ReShade64.dll 6.8.0");
+        for n in ["ReShade32.dll", "ReShade64.dll", "ReShade64.json", "d3d9.dll", "opengl32.dll"] {
+            assert!(!jeu.join(n).exists(), "{n}");
+        }
+        // ReShade.ini : le format réel (BOM, [GENERAL], CRLF, ligne vide après la section et en fin), trois clés à la suite.
+        assert_eq!(std::fs::read(jeu.join("ReShade.ini")).unwrap(), INI_SHARP);
+        // Les effets standards, puis les paquets (hors `ignorer`), puis le preset à la racine du jeu.
+        assert_eq!(std::fs::read(jeu.join("reshade-shaders/Shaders/ReShade.fxh")).unwrap(), b"standard ReShade.fxh");
+        assert!(jeu.join("reshade-shaders/Textures/lut.png").is_file());
+        assert!(!jeu.join("reshade-shaders/README.md").exists() && !jeu.join("README.md").exists());
+        assert!(jeu.join("reshade-shaders/Shaders/SweetFX/CAS.fx").is_file());
+        assert!(!jeu.join("reshade-shaders/Shaders/SweetFX/Template.fx").exists(), "ignoré par Firehouse : jamais posé");
+        assert!(jeu.join("reshade-shaders/Shaders/AstrayFX/Smart_Sharp.fx").is_file());
+        assert!(jeu.join("reshade-shaders/Textures/AstrayFX/dedans.png").is_file());
+        assert!(!jeu.join("reshade-shaders/Shaders/OneShot").exists() && !jeu.join("reshade-shaders/Shaders/AstrayFX/OneShot").exists());
+        assert!(jeu.join(PRESET_SHARP).is_file());
+        // Les manifestes : ReShade note ses deux réglages (fichier créé, section ajoutée), les paquets ce qu'ils requièrent.
+        let ms = installes_dans(&garde);
+        assert_eq!(ms.len(), 5);
+        let rs = outil_pose(&garde, "reshade").unwrap();
+        assert_eq!(rs.ini.iter().map(|i| (i.cle.as_str(), i.section.as_deref(), i.cree, i.section_ajoutee)).collect::<Vec<_>>(), [("EffectSearchPaths", Some("GENERAL"), true, true), ("TextureSearchPaths", Some("GENERAL"), true, true)]);
+        assert_eq!(outil_pose(&garde, "reshade_fx_sweetfx").unwrap().outil.unwrap().requiert, ["reshade_shaders"]);
+        let preset = ms.iter().find(|m| m.mod_id == Some(102004)).unwrap();
+        assert_eq!(preset.outils_requis, ["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx"]);
+        assert_eq!((preset.ini[0].cle.as_str(), preset.ini[0].cree, preset.ini[0].section_ajoutee), ("PresetPath", false, false));
+        // Retraits refusés : un outil exigé par le preset, puis les effets standards requis par un paquet.
+        assert_eq!(desinstaller_racines(&racines, &garde, &rs.cle, false).unwrap_err().to_string(), OUTIL_UTILISE);
+        desinstaller_racines(&racines, &garde, &preset.cle, false).unwrap();
+        assert!(!jeu.join(PRESET_SHARP).exists());
+        assert_eq!(
+            std::fs::read(jeu.join("ReShade.ini")).unwrap(),
+            b"\xef\xbb\xbf[GENERAL]\r\nEffectSearchPaths=.\\reshade-shaders\\Shaders\\**\r\nTextureSearchPaths=.\\reshade-shaders\\Textures\\**\r\n\r\n\r\n"
+        );
+        let shaders = outil_pose(&garde, "reshade_shaders").unwrap();
+        assert_eq!(desinstaller_racines(&racines, &garde, &shaders.cle, false).unwrap_err().to_string(), OUTIL_REQUIS);
+        assert!(jeu.join("reshade-shaders/Shaders/ReShade.fxh").is_file(), "rien n'est retiré");
+        for c in ["reshade_fx_sweetfx", "reshade_fx_astrayfx", "reshade", "reshade_shaders"] {
+            let m = outil_pose(&garde, c).unwrap();
+            desinstaller_racines(&racines, &garde, &m.cle, false).unwrap_or_else(|e| panic!("{c} : {e}"));
+        }
+        // Le jeu redevient celui d'avant : ReShade.ini (créé par Frogtend, vidé) et dxgi.dll partis.
+        assert!(!jeu.join("ReShade.ini").exists() && !jeu.join("dxgi.dll").exists());
+        assert_eq!(sans_frogtend(&jeu), avant);
+        assert!(installes_dans(&garde).is_empty());
+    }
+
+    #[test]
+    fn un_autre_preset_deja_choisi_est_refuse_puis_le_second_se_pose_sans_rien_refaire_de_reshade() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        let a = d.path().join("102004-447467.zip");
+        archive_sharp(&a);
+        installer_plan_nexus(&racines, &garde, &a, &savoir_d5c(), &plan_3c(ex3::PLAN_SHARP_PRET_3B), &demande_sharp(&a, outils_sharp(d.path())), &|_, _, _| {}).unwrap();
+        let reshade_avant = outil_pose(&garde, "reshade").unwrap();
+        let photo = sans_frogtend(&jeu);
+        // « Ubermut » : ReShade et les effets standards déjà posés (même révision : aucune archive fournie, rien refait).
+        let u = d.path().join("36860-143850.zip");
+        archive_ubermut(&u);
+        let deja = || vec![OutilFourni { outil: registre_3c().outil("reshade").unwrap().clone(), archive: None }, OutilFourni { outil: registre_3c().outil("reshade_shaders").unwrap().clone(), archive: None }];
+        let mut du = DemandeNexus { outils: deja(), ..demande_pour("skyrimspecialedition", 36860, 143850, &u, ex3::PLAN_UBERMUT_PRET_3B) };
+        // Les outils déjà posés le sont avec les archives fabriquées : même révision que le registre réel.
+        let mut suivi = SuiviPose::default();
+        let e = installer_plan_nexus_complet(&racines, &garde, &u, &savoir_d5c(), &plan_3c(ex3::PLAN_UBERMUT_PRET_3B), &du, &mut suivi, &|_, _, _| {}).unwrap_err();
+        assert_eq!(e.to_string(), PRESET_DEJA_CHOISI);
+        assert_eq!(suivi.code, Some("activation_refusee"));
+        assert_eq!(sans_frogtend(&jeu), photo, "rien n'est touché");
+        // Le premier preset retiré : le second se pose, sans rien refaire de ReShade.
+        let sharp = installes_dans(&garde).into_iter().find(|m| m.mod_id == Some(102004)).unwrap();
+        desinstaller_racines(&racines, &garde, &sharp.cle, false).unwrap();
+        du.outils = deja();
+        let mut suivi = SuiviPose::default();
+        installer_plan_nexus_complet(&racines, &garde, &u, &savoir_d5c(), &plan_3c(ex3::PLAN_UBERMUT_PRET_3B), &du, &mut suivi, &|_, _, _| {}).unwrap();
+        assert!(suivi.outils_poses.is_empty(), "ReShade déjà posé, même révision : rien n'est refait");
+        assert_eq!(outil_pose(&garde, "reshade").unwrap(), reshade_avant);
+        assert_eq!(
+            std::fs::read(jeu.join("ReShade.ini")).unwrap(),
+            b"\xef\xbb\xbf[GENERAL]\r\nEffectSearchPaths=.\\reshade-shaders\\Shaders\\**\r\nTextureSearchPaths=.\\reshade-shaders\\Textures\\**\r\nPresetPath=.\\Ubermut.ini\r\n\r\n\r\n"
+        );
+        // Les copies de l'archive qui doublonnent les effets standards sont ignorées : la copie de l'outil fait foi.
+        assert_eq!(std::fs::read(jeu.join("reshade-shaders/Shaders/ReShade.fxh")).unwrap(), b"standard ReShade.fxh");
+        assert!(jeu.join("reshade-shaders/Shaders/3DFX.fx").is_file() && jeu.join("Ubermut.ini").is_file());
+    }
+
+    #[test]
+    fn un_reshade_ini_de_la_personne_est_complete_puis_rendu_a_l_octet_pres() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        // Un ReShade.ini laissé par un ancien ReShade (sans section GENERAL), en CRLF avec BOM.
+        let ini_avant: &[u8] = b"\xef\xbb\xbf[INPUT]\r\nKeyOverlay=36,0,0,0\r\n\r\n";
+        std::fs::write(jeu.join("ReShade.ini"), ini_avant).unwrap();
+        let a = d.path().join("102004-447467.zip");
+        archive_sharp(&a);
+        installer_plan_nexus(&racines, &garde, &a, &savoir_d5c(), &plan_3c(ex3::PLAN_SHARP_PRET_3B), &demande_sharp(&a, outils_sharp(d.path())), &|_, _, _| {}).unwrap();
+        let mut attendu = ini_avant.to_vec();
+        attendu.extend_from_slice(b"[GENERAL]\r\nEffectSearchPaths=.\\reshade-shaders\\Shaders\\**\r\nTextureSearchPaths=.\\reshade-shaders\\Textures\\**\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\n\r\n");
+        assert_eq!(std::fs::read(jeu.join("ReShade.ini")).unwrap(), attendu, "section ajoutée à la fin, le reste intact");
+        let preset = installes_dans(&garde).into_iter().find(|m| m.mod_id == Some(102004)).unwrap();
+        desinstaller_racines(&racines, &garde, &preset.cle, false).unwrap();
+        for c in ["reshade_fx_sweetfx", "reshade_fx_astrayfx", "reshade", "reshade_shaders"] {
+            desinstaller_racines(&racines, &garde, &outil_pose(&garde, c).unwrap().cle, false).unwrap();
+        }
+        assert_eq!(std::fs::read(jeu.join("ReShade.ini")).unwrap(), ini_avant, "le fichier de la personne, à l'octet près");
+    }
+
+    #[test]
+    fn une_mise_a_jour_de_reshade_qui_echoue_remet_l_ancien_et_ses_reglages() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        let a = d.path().join("102004-447467.zip");
+        archive_sharp(&a);
+        installer_plan_nexus(&racines, &garde, &a, &savoir_d5c(), &plan_3c(ex3::PLAN_SHARP_PRET_3B), &demande_sharp(&a, outils_sharp(d.path())), &|_, _, _| {}).unwrap();
+        let sharp = installes_dans(&garde).into_iter().find(|m| m.mod_id == Some(102004)).unwrap();
+        desinstaller_racines(&racines, &garde, &sharp.cle, false).unwrap();
+        let ini_avant = std::fs::read(jeu.join("ReShade.ini")).unwrap();
+        let reshade_avant = outil_pose(&garde, "reshade").unwrap();
+        // Une nouvelle version de ReShade acceptée, mais le preset échoue (un fichier du jeu en lecture seule).
+        let f = jeu.join("Ubermut.ini");
+        std::fs::write(&f, b"original").unwrap();
+        let mut p = std::fs::metadata(&f).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&f, p.clone()).unwrap();
+        let d2 = d.path().join("v2");
+        std::fs::create_dir_all(&d2).unwrap();
+        let mut v2 = outil_3c(&d2, "reshade");
+        let a2 = v2.archive.clone().unwrap();
+        zip_de(&a2, &[("ReShade32.dll", b"v2"), ("ReShade64.dll", b"ReShade64 v2"), ("ReShade32.json", b"j"), ("ReShade32_XR.json", b"j"), ("ReShade64.json", b"j"), ("ReShade64_XR.json", b"j")]);
+        v2.outil.fichier.sha256 = crate::sauvegarde::empreinte(&a2).unwrap();
+        v2.outil.revision = "aaaa00000000".into();
+        let shaders = OutilFourni { outil: registre_3c().outil("reshade_shaders").unwrap().clone(), archive: None };
+        let u = d.path().join("36860-143850.zip");
+        archive_ubermut(&u);
+        let du = DemandeNexus { outils: vec![v2, shaders], outils_maj: vec!["reshade".into()], ..demande_pour("skyrimspecialedition", 36860, 143850, &u, ex3::PLAN_UBERMUT_PRET_3B) };
+        let mut suivi = SuiviPose::default();
+        assert!(installer_plan_nexus_complet(&racines, &garde, &u, &savoir_d5c(), &plan_3c(ex3::PLAN_UBERMUT_PRET_3B), &du, &mut suivi, &|_, _, _| {}).is_err());
+        assert!(suivi.echecs_defaite.is_empty(), "{:?}", suivi.echecs_defaite);
+        // L'ancien ReShade revient, ses réglages aussi, à l'octet près.
+        assert_eq!(std::fs::read(jeu.join("dxgi.dll")).unwrap(), b"ReShade64.dll 6.8.0");
+        assert_eq!(std::fs::read(jeu.join("ReShade.ini")).unwrap(), ini_avant);
+        assert_eq!(outil_pose(&garde, "reshade").unwrap(), reshade_avant);
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        std::fs::set_permissions(&f, p).unwrap();
+    }
+
+    #[test]
+    fn les_refus_du_lot_3_ne_touchent_a_rien() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        let a = d.path().join("102004-447467.zip");
+        archive_sharp(&a);
+        let poser = |dm: &DemandeNexus, plan: &PlanNexus, savoir: &SavoirNexus| {
+            let mut suivi = SuiviPose::default();
+            let r = installer_plan_nexus_complet(&racines, &garde, &a, savoir, plan, dm, &mut suivi, &|_, _, _| {});
+            (r, suivi)
+        };
+        let plan = plan_3c(ex3::PLAN_SHARP_PRET_3B);
+        // 1. Une DLL proxy d'un autre (dxgi.dll d'un ancien ReShade) : refus, jamais remplacée.
+        std::fs::write(jeu.join("dxgi.dll"), b"un autre").unwrap();
+        let photo = sans_frogtend(&jeu);
+        let (r, s) = poser(&demande_sharp(&a, outils_sharp(d.path())), &plan, &savoir_d5c());
+        assert_eq!(r.unwrap_err().to_string(), crate::mods_outils::CHARGEUR_EN_CONFLIT);
+        assert_eq!((s.outil_en_echec.as_deref(), s.code), (Some("reshade"), Some("chargeur_en_conflit")));
+        assert_eq!(sans_frogtend(&jeu), photo);
+        std::fs::remove_file(jeu.join("dxgi.dll")).unwrap();
+        // 2. Un jeu 32 bits : refus clair, rien posé.
+        std::fs::write(jeu.join("SkyrimSE.exe"), exe_pe(0x014c, 0x10b)).unwrap();
+        let photo = sans_frogtend(&jeu);
+        let (r, s) = poser(&demande_sharp(&a, outils_sharp(d.path())), &plan, &savoir_d5c());
+        assert!(r.unwrap_err().to_string().starts_with("ReShade n'est proposé que pour les jeux 64 bits"));
+        assert_eq!(s.outil_en_echec.as_deref(), Some("reshade"));
+        assert_eq!(sans_frogtend(&jeu), photo);
+        std::fs::write(jeu.join("SkyrimSE.exe"), exe_pe(0x8664, 0x20b)).unwrap();
+        // 3. Un fichier d'un paquet déjà dans le jeu (posé à la main) : jamais remplacé, rien n'est posé.
+        std::fs::create_dir_all(jeu.join("reshade-shaders/Shaders/SweetFX")).unwrap();
+        std::fs::write(jeu.join("reshade-shaders/Shaders/SweetFX/CAS.fx"), b"le mien").unwrap();
+        let photo = sans_frogtend(&jeu);
+        let (r, s) = poser(&demande_sharp(&a, outils_sharp(d.path())), &plan, &savoir_d5c());
+        assert_eq!(r.unwrap_err().to_string(), OUTIL_REMPLACERAIT);
+        assert_eq!(s.outil_en_echec.as_deref(), Some("reshade_fx_sweetfx"));
+        assert_eq!(sans_frogtend(&jeu), photo);
+        assert!(installes_dans(&garde).is_empty());
+        std::fs::remove_dir_all(jeu.join("reshade-shaders")).unwrap();
+        // 4. Un paquet sans les effets standards qu'il requiert (ni posés, ni dans le plan) : refus.
+        let mut v = ex::v(ex3::PLAN_SHARP_PRET_3B);
+        v.as_object_mut().unwrap().remove("archive_sha256");
+        v["actions"].as_array_mut().unwrap().retain(|x| x["cle"] != "reshade_shaders");
+        let sans: PlanNexus = serde_json::from_value(v).unwrap();
+        let outils: Vec<OutilFourni> = outils_sharp(d.path()).into_iter().filter(|o| o.outil.cle != "reshade_shaders").collect();
+        let photo = sans_frogtend(&jeu);
+        let (r, s) = poser(&demande_sharp(&a, outils), &sans, &savoir_d5c());
+        assert!(r.unwrap_err().to_string().contains("a besoin d'un autre outil"));
+        assert_eq!(s.outil_en_echec.as_deref(), Some("reshade_fx_sweetfx"));
+        assert_eq!(sans_frogtend(&jeu), photo);
+        // 5. Une archive de paquet qui n'est pas celle annoncée : refus avant de rien poser.
+        let mut outils = outils_sharp(d.path());
+        outils[3].outil.fichier.sha256 = "0".repeat(64);
+        let photo = sans_frogtend(&jeu);
+        let (r, s) = poser(&demande_sharp(&a, outils), &plan, &savoir_d5c());
+        assert!(r.is_err());
+        assert_eq!((s.outil_en_echec.as_deref(), s.code), (Some("reshade_fx_astrayfx"), Some("sha_different")));
+        assert_eq!(sans_frogtend(&jeu), photo);
+        assert!(installes_dans(&garde).is_empty());
+        // 6. Sans API graphique dans le savoir : refus clair.
+        let mut sv = savoir_d5c();
+        sv.api_graphique = None;
+        let (r, _) = poser(&demande_sharp(&a, outils_sharp(d.path())), &plan, &sv);
+        assert!(r.unwrap_err().to_string().contains("comment ce jeu affiche ses images"));
+        assert_eq!(sans_frogtend(&jeu), photo);
     }
 }

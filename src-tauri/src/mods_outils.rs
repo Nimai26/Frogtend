@@ -61,6 +61,10 @@ pub struct OutilPose {
     /// dossier des outils de mods RÉGLÉ : Fluffy).
     #[serde(default = "portee_jeu")]
     pub portee: String,
+    /// M3c (contrat 1.63 lot 3b, § H) : les outils dont celui-ci a besoin (`requiert` du registre) — son retrait n'est
+    /// jamais exigé par eux, mais LEUR retrait est refusé tant qu'il est posé.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requiert: Vec<String>,
 }
 
 fn portee_jeu() -> String {
@@ -77,15 +81,25 @@ pub struct IniCle {
     pub separateur: String,
     /// `true` : le fichier absent est créé avec cette seule ligne (`si_absent: "creer"`) ; `false` : refus (`refuser`).
     pub creer_si_absent: bool,
+    /// M3c (contrat 1.63 lot 3, ReShade.ini) : la section de la clé (`GENERAL`) ; `None` : aucune (re2_fw_config.txt).
+    pub section: Option<String>,
+    /// M3c : `encodage: "utf-8-bom"` — un fichier CRÉÉ commence par le BOM (un fichier existant garde ce qu'il a).
+    pub bom: bool,
 }
 
 fn sans_fin_de_ligne(s: &str) -> bool {
     !s.contains(['\r', '\n', '\0'])
 }
 
+/// Un nom de section sûr : court, sans crochet ni fin de ligne, sans blanc autour.
+fn section_sure(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && sans_fin_de_ligne(s) && !s.contains(['[', ']']) && s.trim() == s
+}
+
 impl IniCle {
-    /// Lit et revérifie une action `ini_cle`. Seules les formes RÉELLES sont acceptées : `section: null`, `encodage:
-    /// "utf-8"` ; une section ou un autre encodage = « pas encore géré » (mod refusé). Tous les champs sont exigés.
+    /// Lit et revérifie une action `ini_cle`. Seules les formes RÉELLES sont acceptées : `section: null` (D3) ou une
+    /// section (M3c, `GENERAL` de ReShade.ini), `encodage: "utf-8"` ou `"utf-8-bom"` (M3c) ; un autre encodage = « pas
+    /// encore géré » (mod refusé). Tous les champs sont exigés.
     pub fn depuis(a: &Value) -> Resultat<Self> {
         let texte = |k: &str| a.get(k).and_then(Value::as_str).ok_or_else(illisible);
         let racine = texte("racine")?;
@@ -95,14 +109,18 @@ impl IniCle {
         let separateur = texte("separateur")?;
         let encodage = texte("encodage")?;
         let si_absent = texte("si_absent")?;
-        match a.get("section") {
-            Some(Value::Null) => {}
-            Some(Value::String(_)) => return Err(pas_encore_gere("un réglage rangé dans une section")),
+        let section = match a.get("section") {
+            Some(Value::Null) => None,
+            Some(Value::String(s)) if section_sure(s) => Some(s.clone()),
             _ => return Err(illisible()),
-        }
-        if !encodage.eq_ignore_ascii_case("utf-8") {
+        };
+        let bom = if encodage.eq_ignore_ascii_case("utf-8") {
+            false
+        } else if encodage.eq_ignore_ascii_case("utf-8-bom") {
+            true
+        } else {
             return Err(pas_encore_gere("un fichier de réglages d'un autre encodage"));
-        }
+        };
         let creer_si_absent = match si_absent {
             "creer" => true,
             "refuser" => false,
@@ -124,6 +142,8 @@ impl IniCle {
             valeur: valeur.into(),
             separateur: separateur.into(),
             creer_si_absent,
+            section,
+            bom,
         })
     }
 
@@ -133,7 +153,7 @@ impl IniCle {
 }
 
 /// Une clé écrite par Frogtend (notée dans le manifeste du mod qui l'exige).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct IniPosee {
     /// La BASE du fichier (`jeu` ou `documents_my_games`) et son chemin relatif à elle.
     pub racine: String,
@@ -146,15 +166,23 @@ pub struct IniPosee {
     /// Le fichier n'existait pas : Frogtend l'a créé (avec cette seule ligne).
     #[serde(default)]
     pub cree: bool,
+    /// M3c : la section de la clé (`None` : aucune ; un ancien manifeste).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// M3c : la section n'existait pas, Frogtend l'a ajoutée (dans cette pose) : vidée au retrait, son en-tête part aussi.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub section_ajoutee: bool,
 }
 
 /// Ce que la pose d'une clé changerait au fichier (pur ; rien n'est écrit).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct IniCalcul {
     /// Les octets à écrire ; `None` : la valeur y est déjà, rien à écrire.
     pub octets: Option<Vec<u8>>,
     pub valeur_avant: Option<String>,
     pub cree: bool,
+    /// M3c : la section a été ajoutée (fichier créé, ou section absente d'un fichier existant).
+    pub section_ajoutee: bool,
 }
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
@@ -213,44 +241,120 @@ fn remplacer(o: &[u8], l: &[(usize, usize, usize)], i: usize, debut_ligne: &str,
     r
 }
 
+/// M3c : l'en-tête de section d'une ligne (`[GENERAL]` → `GENERAL`, blancs autour ignorés), sinon `None`.
+fn entete<'a>(o: &'a [u8], l: &(usize, usize, usize)) -> Option<&'a str> {
+    let t = std::str::from_utf8(&o[l.0..l.1]).ok()?.trim();
+    (t.len() >= 2 && t.starts_with('[') && t.ends_with(']')).then(|| &t[1..t.len() - 1])
+}
+
+/// M3c : une ligne vide (ou seulement des blancs).
+fn vide(o: &[u8], l: &(usize, usize, usize)) -> bool {
+    o[l.0..l.1].iter().all(|b| b.is_ascii_whitespace())
+}
+
+/// M3c : la section `s` (nom comparé À LA LETTRE) : (index de son en-tête, fin exclusive de ses lignes). `Ok(None)` :
+/// absente ; `Err(())` : en double (Frogtend n'y touche pas).
+#[allow(clippy::result_unit_err)]
+fn plage_section(o: &[u8], l: &[(usize, usize, usize)], s: &str) -> Result<Option<(usize, usize)>, ()> {
+    let entetes: Vec<usize> = (0..l.len()).filter(|i| entete(o, &l[*i]).is_some()).collect();
+    let siennes: Vec<usize> = entetes.iter().copied().filter(|i| entete(o, &l[*i]) == Some(s)).collect();
+    match siennes.as_slice() {
+        [] => Ok(None),
+        [e] => Ok(Some((*e, entetes.iter().copied().find(|i| i > e).unwrap_or(l.len())))),
+        _ => Err(()),
+    }
+}
+
+/// Les lignes de la clé qui comptent : toutes (sans section), ou celles de SA section seulement.
+fn trouver_dans(o: &[u8], l: &[(usize, usize, usize)], cle: &str, separateur: &str, plage: Option<(usize, usize)>) -> Vec<(usize, String)> {
+    trouver(o, l, cle, separateur).into_iter().filter(|(i, _)| plage.is_none_or(|(e, fin)| *i > e && *i < fin)).collect()
+}
+
+fn double() -> Erreur {
+    Erreur::Refus("Le fichier de réglages de l'outil contient deux fois le même réglage : Frogtend n'y touche pas. Rien n'est installé.".into())
+}
+
 /// Calcule la pose d'une clé (`avant` : `None` si le fichier n'existe pas). Fichier absent : créé avec cette seule ligne
 /// et une fin CRLF (`si_absent: creer`), sinon refusé. Ligne présente : sa valeur remplacée (le reste intact) ; déjà la
 /// bonne valeur : rien à écrire. Ligne absente : ajoutée à la fin, avec la fin de ligne du fichier. Une clé en double, ou
 /// un fichier qui n'est pas en UTF-8 : refusé (rien n'est touché).
+///
+/// M3c (ReShade.ini, format de setup/Utilities/IniFile.cs:80-102 d'après Firehouse) : avec une `section`, le fichier
+/// créé vaut `[SECTION]`, la ligne `Cle=Valeur`, une ligne vide après la section et une ligne vide finale, en CRLF, avec
+/// le BOM si `utf-8-bom` ; la clé n'est cherchée QUE dans sa section ; absente, elle est ajoutée après la dernière ligne
+/// non vide de la section ; une section absente d'un fichier existant est ajoutée à la fin (en-tête, ligne, ligne vide).
+/// Le BOM d'un fichier existant est gardé tel quel (jamais ajouté ni retiré).
 pub fn ini_calculer(avant: Option<&[u8]>, ic: &IniCle) -> Resultat<IniCalcul> {
     let debut = ic.debut();
     let Some(o) = avant else {
         if !ic.creer_si_absent {
             return Err(Erreur::Refus("Le fichier de réglages de l'outil n'existe pas encore (lance le jeu une fois) : rien n'est installé.".into()));
         }
-        let mut r = format!("{debut}{}", ic.valeur).into_bytes();
+        let mut r = if ic.bom { BOM.to_vec() } else { Vec::new() };
+        if let Some(s) = &ic.section {
+            r.extend_from_slice(format!("[{s}]\r\n{debut}{}\r\n\r\n\r\n", ic.valeur).as_bytes());
+            return Ok(IniCalcul { octets: Some(r), valeur_avant: None, cree: true, section_ajoutee: true });
+        }
+        r.extend_from_slice(format!("{debut}{}", ic.valeur).as_bytes());
         r.extend_from_slice(b"\r\n");
-        return Ok(IniCalcul { octets: Some(r), valeur_avant: None, cree: true });
+        return Ok(IniCalcul { octets: Some(r), valeur_avant: None, cree: true, section_ajoutee: false });
     };
     if !lisible(o) {
         return Err(Erreur::Refus("Le fichier de réglages de l'outil n'est pas lisible : Frogtend n'y touche pas. Rien n'est installé.".into()));
     }
     let l = lignes(o);
-    let trouvees = trouver(o, &l, &ic.cle, &ic.separateur);
+    let eol = fin_de_ligne(o);
+    let corps_vide = o.len() <= if o.starts_with(BOM) { 3 } else { 0 };
+    let plage = match &ic.section {
+        None => None,
+        Some(s) => match plage_section(o, &l, s) {
+            Err(()) => return Err(Erreur::Refus("Le fichier de réglages de l'outil contient deux fois la même section : Frogtend n'y touche pas. Rien n'est installé.".into())),
+            Ok(Some(p)) => Some(p),
+            // M3c : la section absente est ajoutée à la fin (en-tête, la ligne, une ligne vide).
+            Ok(None) => {
+                let mut r = o.to_vec();
+                if !corps_vide && !r.ends_with(b"\n") {
+                    r.extend_from_slice(eol);
+                }
+                for x in [format!("[{s}]"), format!("{debut}{}", ic.valeur), String::new()] {
+                    r.extend_from_slice(x.as_bytes());
+                    r.extend_from_slice(eol);
+                }
+                return Ok(IniCalcul { octets: Some(r), valeur_avant: None, cree: false, section_ajoutee: true });
+            }
+        },
+    };
+    let trouvees = trouver_dans(o, &l, &ic.cle, &ic.separateur, plage);
     match trouvees.as_slice() {
         [] => {
-            let eol = fin_de_ligne(o);
             let mut r = o.to_vec();
-            let corps_vide = r.len() <= if o.starts_with(BOM) { 3 } else { 0 };
+            if let Some((e, fin)) = plage {
+                // M3c : après la dernière ligne non vide de la section (son en-tête s'il n'y en a pas).
+                let k = (e..fin).rev().find(|i| !vide(o, &l[*i])).unwrap_or(e);
+                let pos = l[k].2;
+                let mut ins = Vec::new();
+                if !o[..pos].ends_with(b"\n") {
+                    ins.extend_from_slice(eol);
+                }
+                ins.extend_from_slice(format!("{debut}{}", ic.valeur).as_bytes());
+                ins.extend_from_slice(eol);
+                r.splice(pos..pos, ins);
+                return Ok(IniCalcul { octets: Some(r), ..Default::default() });
+            }
             if !corps_vide && !r.ends_with(b"\n") {
                 r.extend_from_slice(eol);
             }
             r.extend_from_slice(format!("{debut}{}", ic.valeur).as_bytes());
             r.extend_from_slice(eol);
-            Ok(IniCalcul { octets: Some(r), valeur_avant: None, cree: false })
+            Ok(IniCalcul { octets: Some(r), ..Default::default() })
         }
         [(i, actuelle)] => {
             if *actuelle == ic.valeur {
-                return Ok(IniCalcul { octets: None, valeur_avant: Some(actuelle.clone()), cree: false });
+                return Ok(IniCalcul { octets: None, valeur_avant: Some(actuelle.clone()), ..Default::default() });
             }
-            Ok(IniCalcul { octets: Some(remplacer(o, &l, *i, &debut, &ic.valeur)), valeur_avant: Some(actuelle.clone()), cree: false })
+            Ok(IniCalcul { octets: Some(remplacer(o, &l, *i, &debut, &ic.valeur)), valeur_avant: Some(actuelle.clone()), ..Default::default() })
         }
-        _ => Err(Erreur::Refus("Le fichier de réglages de l'outil contient deux fois le même réglage : Frogtend n'y touche pas. Rien n'est installé.".into())),
+        _ => Err(double()),
     }
 }
 
@@ -271,14 +375,24 @@ pub enum IniRetrait {
 
 /// Calcule le retrait d'une clé posée par Frogtend : seulement si la valeur actuelle est ENCORE celle posée — alors la
 /// valeur d'avant est remise (ou la ligne retirée si elle était absente ; un fichier créé par Frogtend et devenu vide est
-/// retiré). Jamais le fichier entier.
+/// retiré). Jamais le fichier entier. M3c : une clé de section n'est cherchée que dans sa section (section disparue :
+/// `Disparue`) ; une section AJOUTÉE par Frogtend et restée sans ligne part avec son en-tête ; un fichier créé par
+/// Frogtend qui ne garde que des en-têtes vides et des lignes vides est retiré.
 pub fn ini_retirer(actuel: Option<&[u8]>, p: &IniPosee) -> IniRetrait {
     let Some(o) = actuel else { return IniRetrait::Disparue };
     if !lisible(o) {
         return IniRetrait::Changee;
     }
     let l = lignes(o);
-    let trouvees = trouver(o, &l, &p.cle, &p.separateur);
+    let plage = match &p.section {
+        None => None,
+        Some(s) => match plage_section(o, &l, s) {
+            Ok(Some(x)) => Some(x),
+            Ok(None) => return IniRetrait::Disparue,
+            Err(()) => return IniRetrait::Changee,
+        },
+    };
+    let trouvees = trouver_dans(o, &l, &p.cle, &p.separateur, plage);
     let (i, valeur) = match trouvees.as_slice() {
         [] => return IniRetrait::Disparue,
         [(i, v)] => (*i, v.clone()),
@@ -295,8 +409,23 @@ pub fn ini_retirer(actuel: Option<&[u8]>, p: &IniPosee) -> IniRetrait {
             let mut r = Vec::with_capacity(o.len());
             r.extend_from_slice(&o[..d]);
             r.extend_from_slice(&o[s..]);
-            let corps_vide = r.len() <= if r.starts_with(BOM) { 3 } else { 0 };
-            if p.cree && corps_vide {
+            let Some(section) = &p.section else {
+                let corps_vide = r.len() <= if r.starts_with(BOM) { 3 } else { 0 };
+                return if p.cree && corps_vide { IniRetrait::Supprimer } else { IniRetrait::Ecrire(r) };
+            };
+            // M3c : la section ajoutée par Frogtend, restée sans ligne : son en-tête et ses lignes vides partent.
+            if p.section_ajoutee {
+                let l2 = lignes(&r);
+                if let Ok(Some((e, fin))) = plage_section(&r, &l2, section) {
+                    if (e + 1..fin).all(|k| vide(&r, &l2[k])) {
+                        let jusqu_a = if fin < l2.len() { l2[fin].0 } else { r.len() };
+                        r.drain(l2[e].0..jusqu_a);
+                    }
+                }
+            }
+            let l3 = lignes(&r);
+            let rien_que_du_vide = l3.iter().all(|x| vide(&r, x) || entete(&r, x).is_some());
+            if p.cree && rien_que_du_vide {
                 IniRetrait::Supprimer
             } else {
                 IniRetrait::Ecrire(r)
@@ -317,6 +446,50 @@ pub fn lire_ini(f: &std::path::Path) -> Resultat<Option<Vec<u8>>> {
         }
         Ok(_) => Ok(Some(std::fs::read(f)?)),
     }
+}
+
+/// M3c : ce que dit l'en-tête PE d'un programme.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Bits {
+    /// PE32+ pour x64 (machine 0x8664, magic 0x20B).
+    Soixante4,
+    /// Un autre programme Windows (32 bits, ARM…).
+    Autre,
+    /// Pas un programme lisible (absent, trop court, pas « MZ »/« PE »).
+    Illisible,
+}
+
+/// M3c (contrat 1.63 lot 3, § G 1) : lit l'en-tête PE d'un programme SANS jamais l'exécuter — « MZ », `e_lfanew` (à
+/// 0x3C), « PE\0\0 », la machine (0x8664) et le magic de l'en-tête optionnel (0x20B). Lecture plafonnée : 64 octets
+/// puis 26 ; `e_lfanew` au-delà de 1 Mo ou du fichier : illisible. Jamais un lien ni un fichier « en ligne seulement ».
+pub fn bits_du_programme(f: &std::path::Path) -> Bits {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(m) = std::fs::symlink_metadata(f) else { return Bits::Illisible };
+    if !m.is_file() || crate::nuage_steam::en_ligne_seulement(&m) {
+        return Bits::Illisible;
+    }
+    let lire = || -> Option<Bits> {
+        let mut h = std::fs::File::open(f).ok()?;
+        let mut dos = [0u8; 64];
+        h.read_exact(&mut dos).ok()?;
+        if &dos[..2] != b"MZ" {
+            return None;
+        }
+        let e = u64::from(u32::from_le_bytes(dos[0x3c..0x40].try_into().ok()?));
+        if !(64..=1024 * 1024).contains(&e) || e + 26 > m.len() {
+            return None;
+        }
+        h.seek(SeekFrom::Start(e)).ok()?;
+        let mut pe = [0u8; 26];
+        h.read_exact(&mut pe).ok()?;
+        if &pe[..4] != b"PE\0\0" {
+            return None;
+        }
+        let machine = u16::from_le_bytes([pe[4], pe[5]]);
+        let magic = u16::from_le_bytes([pe[24], pe[25]]);
+        Some(if machine == 0x8664 && magic == 0x20B { Bits::Soixante4 } else { Bits::Autre })
+    };
+    lire().unwrap_or(Bits::Illisible)
 }
 
 /// Un nom de DLL « proxy » sûr : un nom de fichier seul (jamais un chemin), finissant par `.dll`.
@@ -381,16 +554,24 @@ mod tests {
                 cle: "LooseFileLoader_Enabled".into(),
                 valeur: "true".into(),
                 separateur: "=".into(),
-                creer_si_absent: true
+                creer_si_absent: true,
+                section: None,
+                bom: false,
             }
         );
     }
 
     #[test]
     fn une_forme_pas_encore_vue_est_refusee() {
+        // M3c : une section sûre est lue ; une section dangereuse : illisible.
         let mut a = ini_reelle();
         a["section"] = "General".into();
-        assert!(IniCle::depuis(&a).unwrap_err().to_string().contains("pas encore gérée"));
+        assert_eq!(IniCle::depuis(&a).unwrap().section.as_deref(), Some("General"));
+        for s in ["", "[GENERAL]", "A]B", " GENERAL", "A\nB"] {
+            let mut a = ini_reelle();
+            a["section"] = s.into();
+            assert!(IniCle::depuis(&a).is_err(), "section {s:?}");
+        }
         let mut a = ini_reelle();
         a["encodage"] = "cp1252".into();
         assert!(IniCle::depuis(&a).unwrap_err().to_string().contains("pas encore gérée"));
@@ -414,7 +595,7 @@ mod tests {
     #[test]
     fn fichier_absent_cree_avec_cette_seule_ligne_en_crlf() {
         let c = ini_calculer(None, &ic()).unwrap();
-        assert_eq!(c, IniCalcul { octets: Some(b"LooseFileLoader_Enabled=true\r\n".to_vec()), valeur_avant: None, cree: true });
+        assert_eq!(c, IniCalcul { octets: Some(b"LooseFileLoader_Enabled=true\r\n".to_vec()), valeur_avant: None, cree: true, section_ajoutee: false });
         let mut refuser = ic();
         refuser.creer_si_absent = false;
         assert!(ini_calculer(None, &refuser).is_err());
@@ -439,7 +620,7 @@ mod tests {
         assert_eq!(c.valeur_avant.as_deref(), Some("false"));
         // Déjà la bonne valeur : rien à écrire.
         let deja = b"LooseFileLoader_Enabled=true\n";
-        assert_eq!(ini_calculer(Some(deja), &ic()).unwrap(), IniCalcul { octets: None, valeur_avant: Some("true".into()), cree: false });
+        assert_eq!(ini_calculer(Some(deja), &ic()).unwrap(), IniCalcul { octets: None, valeur_avant: Some("true".into()), ..Default::default() });
         // La clé à la lettre : un espace avant le séparateur, une autre casse, une clé plus longue : ce n'est pas elle.
         let autres = b"LooseFileLoader_Enabled =false\nlooseFileLoader_Enabled=false\nLooseFileLoader_EnabledX=false\n";
         let c = ini_calculer(Some(autres), &ic()).unwrap();
@@ -458,6 +639,7 @@ mod tests {
             valeur_avant: avant.map(String::from),
             valeur_posee: "true".into(),
             cree,
+            ..Default::default()
         }
     }
 
@@ -507,6 +689,210 @@ mod tests {
         // Posée par Frogtend (un manifeste la liste) : ce n'est pas un autre chargeur.
         verifier_dll_proxy(d.path(), &noms, &["DINPUT8.dll".into()]).unwrap();
         assert!(verifier_dll_proxy(d.path(), &["../x.dll".into()], &[]).is_err());
+    }
+
+    /// M3c : la clé `PresetPath` du plan RÉEL « Sharp and Colorful » (section GENERAL, utf-8-bom).
+    fn preset_path() -> IniCle {
+        let p: Value = serde_json::from_str(include_str!("../fixtures/nexus163/plan-skyrimse-102004-447467-pret-3b.json")).unwrap();
+        IniCle::depuis(p["actions"].as_array().unwrap().iter().find(|a| a["action"] == "ini_cle").unwrap()).unwrap()
+    }
+
+    /// M3c : les deux clés de l'installation RÉELLE de ReShade (D5a, liste `dxgi`).
+    fn cles_reshade() -> Vec<IniCle> {
+        let r: Value = serde_json::from_str(include_str!("../fixtures/nexus163/registre-d5a-reshade.json")).unwrap();
+        r["outils"][0]["installation"][0]["installations"]["dxgi"].as_array().unwrap().iter().filter(|a| a["action"] == "ini_cle").map(|a| IniCle::depuis(a).unwrap()).collect()
+    }
+
+    /// Pose des clés à la suite, en mémoire (comme une seule pose) ; rend les octets et les notes de chaque clé.
+    fn poser_a_la_suite(avant: Option<&[u8]>, cles: &[IniCle]) -> (Vec<u8>, Vec<IniPosee>) {
+        let mut courant = avant.map(<[u8]>::to_vec);
+        let mut notes: Vec<IniPosee> = Vec::new();
+        for ic in cles {
+            let c = ini_calculer(courant.as_deref(), ic).unwrap();
+            let cree = c.cree || notes.iter().any(|n| n.cree);
+            let section_ajoutee = c.section_ajoutee || notes.iter().any(|n| n.section_ajoutee && n.section == ic.section);
+            notes.push(IniPosee {
+                racine: "jeu".into(),
+                chemin: "ReShade.ini".into(),
+                cle: ic.cle.clone(),
+                separateur: ic.separateur.clone(),
+                valeur_avant: c.valeur_avant.clone(),
+                valeur_posee: ic.valeur.clone(),
+                cree,
+                section: ic.section.clone(),
+                section_ajoutee,
+            });
+            if let Some(o) = c.octets {
+                courant = Some(o);
+            }
+        }
+        (courant.unwrap(), notes)
+    }
+
+    fn retirer_a_la_suite(mut o: Vec<u8>, notes: &[IniPosee]) -> Option<Vec<u8>> {
+        for n in notes {
+            match ini_retirer(Some(&o), n) {
+                IniRetrait::Ecrire(x) => o = x,
+                IniRetrait::Supprimer => return None,
+                autre => panic!("{autre:?}"),
+            }
+        }
+        Some(o)
+    }
+
+    #[test]
+    fn reshade_ini_est_cree_au_format_reel_et_ses_cles_s_ajoutent_dans_leur_section() {
+        let pp = preset_path();
+        assert_eq!((pp.section.as_deref(), pp.bom, pp.separateur.as_str()), (Some("GENERAL"), true, "="));
+        let mut cles = cles_reshade();
+        cles.push(pp);
+        let (o, notes) = poser_a_la_suite(None, &cles);
+        assert_eq!(
+            o,
+            b"\xef\xbb\xbf[GENERAL]\r\nEffectSearchPaths=.\\reshade-shaders\\Shaders\\**\r\nTextureSearchPaths=.\\reshade-shaders\\Textures\\**\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\n\r\n\r\n"
+        );
+        assert!(notes.iter().all(|n| n.cree && n.section_ajoutee));
+        // Retirées à la suite : le fichier créé ne garde rien, il est retiré.
+        assert_eq!(retirer_a_la_suite(o, &notes), None);
+        // `refuser` : un fichier absent n'est jamais créé.
+        let mut r = preset_path();
+        r.creer_si_absent = false;
+        assert!(ini_calculer(None, &r).is_err());
+    }
+
+    #[test]
+    fn une_cle_de_section_n_est_cherchee_que_dans_sa_section() {
+        let pp = preset_path();
+        // La même clé dans une AUTRE section (et hors section) : pas la nôtre ; ajoutée dans GENERAL, après sa dernière
+        // ligne non vide.
+        let o: &[u8] = b"PresetPath=hors\r\n[INPUT]\r\nPresetPath=input\r\n\r\n[GENERAL]\r\nA=1\r\n\r\n[OVERLAY]\r\nB=2\r\n";
+        let c = ini_calculer(Some(o), &pp).unwrap();
+        assert_eq!(c.valeur_avant, None);
+        assert_eq!(
+            c.octets.unwrap(),
+            b"PresetPath=hors\r\n[INPUT]\r\nPresetPath=input\r\n\r\n[GENERAL]\r\nA=1\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\n\r\n[OVERLAY]\r\nB=2\r\n"
+        );
+        // Présente dans sa section : remplacée là, le reste intact ; la valeur d'avant notée.
+        let o: &[u8] = b"\xef\xbb\xbf[GENERAL]\r\nPresetPath=.\\ancien.ini\r\n[INPUT]\r\nPresetPath=x\r\n";
+        let c = ini_calculer(Some(o), &pp).unwrap();
+        assert_eq!(c.valeur_avant.as_deref(), Some(".\\ancien.ini"));
+        assert_eq!(c.octets.unwrap(), b"\xef\xbb\xbf[GENERAL]\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\n[INPUT]\r\nPresetPath=x\r\n");
+        // Une section vide (en-tête seul, en fin sans fin de ligne) : la clé va juste après l'en-tête.
+        let c = ini_calculer(Some(b"[GENERAL]"), &pp).unwrap();
+        assert_eq!(c.octets.unwrap(), b"[GENERAL]\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\n");
+        // Deux fois la section, ou deux fois la clé dans la section : rien n'est touché.
+        assert!(ini_calculer(Some(b"[GENERAL]\r\nA=1\r\n[GENERAL]\r\nB=2\r\n"), &pp).is_err());
+        assert!(ini_calculer(Some(b"[GENERAL]\r\nPresetPath=a\r\nPresetPath=b\r\n"), &pp).is_err());
+        // Un en-tête comparé à la lettre ; blancs autour tolérés.
+        let c = ini_calculer(Some(b"  [GENERAL]  \nA=1\n"), &pp).unwrap();
+        assert_eq!(c.octets.unwrap(), b"  [GENERAL]  \nA=1\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\n");
+    }
+
+    #[test]
+    fn une_section_absente_est_ajoutee_a_la_fin_et_le_bom_est_garde_tel_quel() {
+        let mut cles = cles_reshade();
+        cles.push(preset_path());
+        for avant in [&b"\xef\xbb\xbf[INPUT]\r\nKeyOverlay=36,0,0,0\r\n\r\n"[..], b"[INPUT]\nKeyOverlay=36\n", b"[INPUT]\r\nKeyOverlay=36", b"", b"\xef\xbb\xbf"] {
+            let (o, notes) = poser_a_la_suite(Some(avant), &cles);
+            // Le BOM : celui du fichier (jamais ajouté ni retiré).
+            assert_eq!(o.starts_with(b"\xef\xbb\xbf"), avant.starts_with(b"\xef\xbb\xbf"), "{avant:?}");
+            assert!(String::from_utf8_lossy(&o).contains("[GENERAL]"));
+            assert!(notes.iter().all(|n| !n.cree && n.section_ajoutee));
+            // Retirées à la suite : la section ajoutée part avec son en-tête, le fichier redevient celui d'avant (une fin
+            // de ligne ajoutée à un fichier qui n'en avait pas reste).
+            let apres = retirer_a_la_suite(o, &notes).unwrap();
+            if avant.ends_with(b"\n") || avant.is_empty() || avant == b"\xef\xbb\xbf" {
+                assert_eq!(apres, avant, "{avant:?}");
+            } else {
+                assert_eq!(apres, [avant, b"\r\n"].concat());
+            }
+        }
+        // Une section ajoutée à un fichier en LF : ses lignes en LF.
+        let (o, _) = poser_a_la_suite(Some(b"[INPUT]\nK=1\n"), &[preset_path()]);
+        assert_eq!(o, b"[INPUT]\nK=1\n[GENERAL]\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\n\n");
+    }
+
+    #[test]
+    fn le_retrait_d_une_cle_de_section_respecte_les_regles_du_lot_1() {
+        let pp = preset_path();
+        let note = |avant: Option<&str>| IniPosee {
+            racine: "jeu".into(),
+            chemin: "ReShade.ini".into(),
+            cle: "PresetPath".into(),
+            separateur: "=".into(),
+            valeur_avant: avant.map(String::from),
+            valeur_posee: pp.valeur.clone(),
+            section: Some("GENERAL".into()),
+            ..Default::default()
+        };
+        let o = b"[GENERAL]\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\nA=1\r\n";
+        // La valeur d'avant remise seulement si c'est encore la nôtre.
+        assert_eq!(ini_retirer(Some(o), &note(Some(".\\ancien.ini"))), IniRetrait::Ecrire(b"[GENERAL]\r\nPresetPath=.\\ancien.ini\r\nA=1\r\n".to_vec()));
+        assert_eq!(ini_retirer(Some(b"[GENERAL]\r\nPresetPath=.\\autre.ini\r\n"), &note(None)), IniRetrait::Changee);
+        // Dans une autre section seulement, ou section disparue : la ligne a disparu, rien n'est touché.
+        assert_eq!(ini_retirer(Some(b"[INPUT]\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\n"), &note(None)), IniRetrait::Disparue);
+        assert_eq!(ini_retirer(Some(b"[GENERAL]\r\nA=1\r\n"), &note(None)), IniRetrait::Disparue);
+        // Une section en double : rien n'est touché.
+        assert_eq!(ini_retirer(Some(b"[GENERAL]\r\n[GENERAL]\r\n"), &note(None)), IniRetrait::Changee);
+        // Une section qui n'est pas « ajoutée par Frogtend » garde son en-tête même vide.
+        assert_eq!(ini_retirer(Some(b"[GENERAL]\r\nPresetPath=.\\Sharp and Colorful ReShade for Azurite Weathers II.ini\r\n"), &note(None)), IniRetrait::Ecrire(b"[GENERAL]\r\n".to_vec()));
+        // Créé par Frogtend mais ReShade y a écrit d'autres réglages : seulement nos lignes partent.
+        let mut cles = cles_reshade();
+        cles.push(preset_path());
+        let (o, notes) = poser_a_la_suite(None, &cles);
+        let mut avec = o.clone();
+        avec.extend_from_slice(b"[INPUT]\r\nKeyOverlay=36,0,0,0\r\n\r\n");
+        assert_eq!(retirer_a_la_suite(avec, &notes).unwrap(), b"\xef\xbb\xbf[INPUT]\r\nKeyOverlay=36,0,0,0\r\n\r\n");
+    }
+
+    #[test]
+    fn l_en_tete_pe_dit_64_bits_sans_jamais_executer() {
+        let d = tempfile::tempdir().unwrap();
+        let pe = |machine: u16, magic: u16, e_lfanew: u32| {
+            let mut v = vec![0u8; 0x200];
+            v[..2].copy_from_slice(b"MZ");
+            v[0x3c..0x40].copy_from_slice(&e_lfanew.to_le_bytes());
+            let e = e_lfanew as usize;
+            if e + 26 <= v.len() {
+                v[e..e + 4].copy_from_slice(b"PE\0\0");
+                v[e + 4..e + 6].copy_from_slice(&machine.to_le_bytes());
+                v[e + 24..e + 26].copy_from_slice(&magic.to_le_bytes());
+            }
+            v
+        };
+        let f = d.path().join("jeu.exe");
+        for (octets, attendu) in [
+            (pe(0x8664, 0x20b, 0x80), Bits::Soixante4),
+            (pe(0x8664, 0x20b, 0x100), Bits::Soixante4),
+            (pe(0x014c, 0x10b, 0x80), Bits::Autre),
+            (pe(0x8664, 0x10b, 0x80), Bits::Autre),
+            (pe(0xaa64, 0x20b, 0x80), Bits::Autre),
+            (pe(0x8664, 0x20b, 0x1f0), Bits::Illisible),
+            (pe(0x8664, 0x20b, 0x10), Bits::Illisible),
+            (pe(0x8664, 0x20b, 0x7fff_ffff), Bits::Illisible),
+            (b"MZ".to_vec(), Bits::Illisible),
+            (b"ZM\0\0".repeat(64), Bits::Illisible),
+        ] {
+            std::fs::write(&f, &octets).unwrap();
+            assert_eq!(bits_du_programme(&f), attendu, "{:?}", &octets[..8.min(octets.len())]);
+        }
+        // Un « PE » abîmé, un dossier, un fichier absent : illisible.
+        let mut abime = pe(0x8664, 0x20b, 0x80);
+        abime[0x81] = b'X';
+        std::fs::write(&f, abime).unwrap();
+        assert_eq!(bits_du_programme(&f), Bits::Illisible);
+        assert_eq!(bits_du_programme(d.path()), Bits::Illisible);
+        assert_eq!(bits_du_programme(&d.path().join("absent.exe")), Bits::Illisible);
+    }
+
+    #[test]
+    fn les_cles_des_paquets_d_effets_sont_sures() {
+        for c in ["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx", "reshade_fx_pd80", "reshade_fx_gshadeshaders"] {
+            assert!(cle_outil_sure(c), "{c}");
+        }
+        for c in ["reshade_fx:sweetfx", "reshade_fx_Sweet", "reshade_fx_a-b", "reshade_fx_a b", "reshade_fx_../x"] {
+            assert!(!cle_outil_sure(c), "{c}");
+        }
     }
 
     #[test]

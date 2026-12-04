@@ -1,0 +1,343 @@
+[
+ {
+  "cle": "reshade_shaders",
+  "nom": "Effets standards de ReShade",
+  "role": "Les effets de base dont les presets ReShade ont besoin.",
+  "portee": "jeu",
+  "version": "",
+  "revision": "0726711922a9",
+  "fichier": {
+   "nom_d_origine": "slim.zip",
+   "taille_octets": 56723,
+   "sha256": "0726711922a9a22267721618b47e18229929a74aa1039762ed5fd43e43193939"
+  },
+  "source": {
+   "sorte": "officiel",
+   "url_affichee": "https://github.com/crosire/reshade-shaders/tree/slim"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 133300,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "reshade-shaders-slim/Shaders/",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/"
+     },
+     {
+      "depuis": "reshade-shaders-slim/Textures/",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Textures/"
+     }
+    ],
+    "ignorer": [
+     "reshade-shaders-slim/README.md",
+     "reshade-shaders-slim/REFERENCE.md"
+    ]
+   }
+  ],
+  "requiert": [],
+  "commandes": []
+ },
+ {
+  "cle": "reshade_fx_sweetfx",
+  "nom": "SweetFX by CeeJay.dk",
+  "role": "The original SweetFX shader collection (LumaSharpen, SMAA, ...)",
+  "portee": "jeu",
+  "version": "",
+  "revision": "001fc959d7ce",
+  "fichier": {
+   "nom_d_origine": "master.zip",
+   "taille_octets": 121252,
+   "sha256": "001fc959d7ce13adf5ce981aaad81b40dbf4616f531d41013053d16c8c88d74c"
+  },
+  "source": {
+   "sorte": "officiel",
+   "url_affichee": "https://github.com/CeeJayDK/SweetFX"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 313245,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/ASCII.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/ASCII.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Border.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Border.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Cartoon.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Cartoon.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/CAS.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/CAS.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/ChromaticAberration.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/ChromaticAberration.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/ColorMatrix.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/ColorMatrix.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Compare.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Compare.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/CRT.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/CRT.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Curves.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Curves.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/DPX.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/DPX.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/FakeHDR.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/FakeHDR.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/FilmGrain.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/FilmGrain.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/FXAA.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/FXAA.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/FXAA.fxh",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/FXAA.fxh"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Layer.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Layer.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Levels.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Levels.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/LiftGammaGain.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/LiftGammaGain.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/LumaSharpen.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/LumaSharpen.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Monochrome.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Monochrome.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Nostalgia.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Nostalgia.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Sepia.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Sepia.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/SMAA.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/SMAA.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/SMAA.fxh",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/SMAA.fxh"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Splitscreen.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Splitscreen.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Technicolor.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Technicolor.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Technicolor2.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Technicolor2.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Tonemap.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Tonemap.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Vibrance.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Vibrance.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Shaders/SweetFX/Vignette.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/SweetFX/Vignette.fx"
+     },
+     {
+      "depuis": "SweetFX-master/Textures/",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Textures/"
+     }
+    ],
+    "ignorer": [
+     "SweetFX-master/LICENSE",
+     "SweetFX-master/README.md",
+     "SweetFX-master/Shaders/SweetFX/Template.fx"
+    ]
+   }
+  ],
+  "requiert": [
+   "reshade_shaders"
+  ],
+  "commandes": []
+ },
+ {
+  "cle": "reshade_fx_astrayfx",
+  "nom": "AstrayFX by BlueSkyDefender",
+  "role": "Effects that strayed away from the Depth3D repository",
+  "portee": "jeu",
+  "version": "",
+  "revision": "80fee8698073",
+  "fichier": {
+   "nom_d_origine": "master.zip",
+   "taille_octets": 353771,
+   "sha256": "80fee86980737115bed7616e20448e0c4d6332c603bdf9e6f487677ba59de61a"
+  },
+  "source": {
+   "sorte": "officiel",
+   "url_affichee": "https://github.com/BlueSkyDefender/AstrayFX"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 312830,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "AstrayFX-master/Shaders/BloomingHDR.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/BloomingHDR.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Clarity.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Clarity.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Depth_Cues.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Depth_Cues.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/DLAA_Plus.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/DLAA_Plus.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Flair.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Flair.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/GloomAO.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/GloomAO.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/NFAA.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/NFAA.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/RadiantGI.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/RadiantGI.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Smart_Sharp.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Smart_Sharp.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Temporal_AA.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Temporal_AA.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Shaders/Trails.fx",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Shaders/AstrayFX/Trails.fx"
+     },
+     {
+      "depuis": "AstrayFX-master/Textures/",
+      "vers_racine": "jeu",
+      "vers": "reshade-shaders/Textures/AstrayFX/"
+     }
+    ],
+    "ignorer": [
+     "AstrayFX-master/.github/",
+     "AstrayFX-master/Shaders/OneShot/",
+     "AstrayFX-master/README.md",
+     "AstrayFX-master/_config.yml"
+    ]
+   }
+  ],
+  "requiert": [
+   "reshade_shaders"
+  ],
+  "commandes": []
+ }
+]

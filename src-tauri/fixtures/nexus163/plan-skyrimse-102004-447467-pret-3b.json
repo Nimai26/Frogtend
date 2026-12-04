@@ -1,0 +1,91 @@
+{
+ "ok": true,
+ "jeu": "skyrimspecialedition",
+ "mod_id": 102004,
+ "file_id": 447467,
+ "etat": "pret",
+ "etat_savoir": "verifie",
+ "revision_savoir": "2026-12-04.5",
+ "revision_plan": "de455d2d",
+ "archive_sha256": "b9173f93c53facc454bf6aefff347fecb316c3b8594cdf43e53fe258a4b8bf79",
+ "taille_decompressee": 1356,
+ "actions": [
+  {
+   "action": "installer_prerequis",
+   "cle": "nexus:42731",
+   "mod_id": 42731,
+   "file_id": null
+  },
+  {
+   "action": "installer_prerequis",
+   "cle": "nexus:86492",
+   "mod_id": 86492,
+   "file_id": null
+  },
+  {
+   "action": "installer_prerequis",
+   "cle": "nexus:43158",
+   "mod_id": 43158,
+   "file_id": null
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade"
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade_shaders"
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade_fx_sweetfx"
+  },
+  {
+   "action": "installer_outil",
+   "cle": "reshade_fx_astrayfx"
+  },
+  {
+   "action": "poser_mod",
+   "regles": [
+    {
+     "depuis": "Sharp and Colorful ReShade for Azurite Weathers II.ini",
+     "vers_racine": "jeu",
+     "vers": "Sharp and Colorful ReShade for Azurite Weathers II.ini"
+    }
+   ],
+   "ignorer": []
+  },
+  {
+   "action": "ini_cle",
+   "racine": "jeu",
+   "chemin": "ReShade.ini",
+   "section": "GENERAL",
+   "cle": "PresetPath",
+   "separateur": "=",
+   "encodage": "utf-8-bom",
+   "si_absent": "creer",
+   "valeur": ".\\Sharp and Colorful ReShade for Azurite Weathers II.ini"
+  }
+ ],
+ "fomod": null,
+ "fichiers": 1,
+ "fichiers_couverts": 1,
+ "preset_reshade": {
+  "presets": [
+   "Sharp and Colorful ReShade for Azurite Weathers II.ini"
+  ]
+ },
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "dll_deposee",
+   "texte": "ReShade ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+  },
+  {
+   "quand": "lancement",
+   "sorte": "anti_triche",
+   "texte": "Dans un jeu en ligne, l'anti-triche peut refuser ReShade : à réserver aux jeux en solo."
+  }
+ ],
+ "a_la_main": []
+}

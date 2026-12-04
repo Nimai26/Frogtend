@@ -1338,6 +1338,10 @@ pub struct PlanNexus {
     /// seul exemple réel, VIDE ; gardés bruts, lus par [`gestes_a_la_main`] (seul `geste_court` en chaîne est accepté).
     #[serde(default)]
     pub a_la_main: Vec<Value>,
+    /// M3c (contrat 1.63 lot 3) : `{presets: [..]}` quand le mod est un PRESET ReShade (gardé brut ; seule sa présence
+    /// compte : un autre preset déjà choisi se dit en français simple).
+    #[serde(default)]
+    pub preset_reshade: Option<Value>,
 }
 
 /// Ce que rend la route du plan.
@@ -1352,7 +1356,9 @@ pub enum ReponsePlan {
     /// surtout : lu dès ce plan pour entrer dans le premier accord) ; absent = liste vide. Gardés bruts.
     /// M3b (lot 2 : « plan a_obtenir : avertissements (attendus) et a_la_main ») : les gestes à la main portés par un plan
     /// arrêté, lus dès ce plan pour entrer dans le premier accord ; absent = liste vide. Gardés bruts.
-    Arret { etat: String, motif: Option<String>, texte: Option<String>, avertissements: Vec<Value>, a_la_main: Vec<Value> },
+    /// M3c (contrat 1.63 lot 3, D5d) : `effets_absents` d'un preset refusé (les effets que personne ne fournit), lus un à
+    /// un (chaînes courtes seulement) ; absent = liste vide.
+    Arret { etat: String, motif: Option<String>, texte: Option<String>, avertissements: Vec<Value>, a_la_main: Vec<Value>, effets_absents: Vec<String> },
     /// 400 `choix_invalide` : le `detail` de Firehouse, à montrer.
     ChoixInvalide(String),
     /// 409 `plan_change` (exemple réel du 04/12) : le `detail` de Firehouse et le NOUVEAU plan (porté à plat dans
@@ -1369,11 +1375,41 @@ impl ReponsePlan {
         match self {
             ReponsePlan::Pret(p) => Ok(p),
             ReponsePlan::AChoisir(_) => Err(Erreur::Refus("Ce mod demande des choix avant d'être posé.".into())),
-            ReponsePlan::Arret { etat, motif, texte, .. } => Err(Erreur::Refus(texte_arret(&etat, motif.as_deref(), texte.as_deref()))),
+            ReponsePlan::Arret { etat, motif, texte, effets_absents, .. } => Err(Erreur::Refus(message_arret(&etat, motif.as_deref(), texte.as_deref(), &effets_absents))),
             ReponsePlan::ChoixInvalide(d) => Err(Erreur::Refus(format!("Ces choix ne vont pas ensemble : {d}."))),
             ReponsePlan::PlanChange { .. } => Err(Erreur::Conflit(PLAN_CHANGE.into())),
         }
     }
+}
+
+/// M3c : ce qu'on dit d'un plan arrêté — un preset dont des effets manquent (`effets_absents`, D5d) : leur liste, en
+/// français simple ; sinon [`texte_arret`].
+pub fn message_arret(etat: &str, motif: Option<&str>, texte: Option<&str>, effets_absents: &[String]) -> String {
+    if effets_absents.is_empty() {
+        return texte_arret(etat, motif, texte);
+    }
+    let plus = effets_absents.len().saturating_sub(EFFETS_DITS_MAX);
+    let mut l = effets_absents.iter().take(EFFETS_DITS_MAX).cloned().collect::<Vec<_>>().join(", ");
+    if plus > 0 {
+        l.push_str(&format!(" et {plus} autre(s)"));
+    }
+    format!("Ce preset a besoin d'effets d'image que Firehouse ne fournit pas encore : {l}. Rien n'est téléchargé.")
+}
+
+/// Au plus ce nombre d'effets manquants cités par leur nom.
+pub const EFFETS_DITS_MAX: usize = 20;
+
+/// M3c : `effets_absents` d'un plan, lus un à un : des noms courts sur une ligne (un autre : écarté), sans doublon.
+pub fn effets_absents_lus(v: &Value) -> Vec<String> {
+    let mut r: Vec<String> = Vec::new();
+    for e in v["effets_absents"].as_array().into_iter().flatten() {
+        let Some(t) = e.as_str().map(str::trim) else { continue };
+        if t.is_empty() || t.chars().count() > 120 || t.chars().any(char::is_control) || r.iter().any(|x| x == t) {
+            continue;
+        }
+        r.push(t.to_string());
+    }
+    r
 }
 
 /// Ce qu'on dit d'un plan arrêté (`motif`/`texte` de Firehouse quand il y en a).
@@ -1946,6 +1982,7 @@ pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resulta
             texte: v["texte"].as_str().map(String::from),
             avertissements: v["avertissements"].as_array().cloned().unwrap_or_default(),
             a_la_main: v["a_la_main"].as_array().cloned().unwrap_or_default(),
+            effets_absents: effets_absents_lus(v),
         }),
     }
 }
@@ -2011,7 +2048,7 @@ pub struct AvertissementFh {
 }
 
 /// Les sortes d'avertissement connues (contrat 1.63, choix validés par Frogtend le 04/12).
-pub const SORTES_AVERTISSEMENT: [&str; 7] = ["antivirus", "administrateur", "verification_steam", "place", "registre", "dll_deposee", "exe_patche"];
+pub const SORTES_AVERTISSEMENT: [&str; 8] = ["antivirus", "administrateur", "verification_steam", "place", "registre", "dll_deposee", "exe_patche", "anti_triche"];
 
 /// Un outil du registre (`GET /nexus/outils`, exemple réel D1). `installation` et `commandes` restent brutes (actions
 /// analysées par [`analyser_actions`] ; commandes : lot suivant).
@@ -2047,6 +2084,10 @@ pub struct OutilNexus {
     pub installation: Vec<Value>,
     #[serde(default, deserialize_with = "nul_par_defaut")]
     pub commandes: Vec<Value>,
+    /// M3c (contrat 1.63 lot 3b, § H) : les clés des outils dont celui-ci a besoin (un paquet d'effets requiert
+    /// `reshade_shaders`) ; absent ou `null` = aucun.
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub requiert: Vec<String>,
 }
 
 impl OutilNexus {
@@ -2063,6 +2104,7 @@ impl OutilNexus {
             && self.fichier.sha256.len() == 64
             && self.fichier.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             && self.fichier.taille_octets > 0
+            && self.requiert.iter().all(|r| crate::mods_outils::cle_outil_sure(r) && *r != self.cle)
     }
 }
 
@@ -3249,6 +3291,27 @@ pub(crate) mod exemples_163 {
     pub const PLAN_RE4_D3_BIS: &str = include_str!("../fixtures/nexus163/plan-re4-3169-17791-pret-d3bis.json");
     /// Le plan `a_obtenir` 5138/19410 complet (avertissements attendus, `a_la_main` vide).
     pub const PLAN_A_OBTENIR_5138: &str = include_str!("../fixtures/nexus163/plan-re4-5138-19410-a-obtenir.json");
+    // M3c : les lots 3 et 3b (Firehouse 4.47.0 et 4.48.0, 04/12) — EXEMPLES « 🎨 1.63 lot 3 » et « lot 3b », tels quels.
+    /// D5c : le savoir de Skyrim SE (révision 2026-12-04.5 : `exe`, `api_graphique: "dxgi"`).
+    pub const SAVOIR_SKYRIM_D5C: &str = include_str!("../fixtures/nexus163/savoir-skyrimse-2026-12-04.5-d5c.json");
+    /// D5d : « Sharp and Colorful » REFUSÉ (effets absents).
+    pub const PLAN_SHARP_REFUSE_D5D: &str = include_str!("../fixtures/nexus163/plan-skyrimse-102004-447467-refuse-d5d.json");
+    /// D5e : « Ubermut » REFUSÉ (ancien format, avant le lot 3b).
+    pub const PLAN_UBERMUT_REFUSE_D5E: &str = include_str!("../fixtures/nexus163/plan-skyrimse-36860-143850-refuse-d5e.json");
+    /// Lot 3b : l'extrait réel du registre (un TABLEAU : reshade_shaders, reshade_fx_sweetfx, reshade_fx_astrayfx).
+    pub const REGISTRE_3B_EXTRAIT: &str = include_str!("../fixtures/nexus163/registre-3b-extrait.json");
+    /// Lot 3b : « Sharp and Colorful » PRÊT (3 prérequis Nexus, reshade, effets standards, sweetfx, astrayfx).
+    pub const PLAN_SHARP_PRET_3B: &str = include_str!("../fixtures/nexus163/plan-skyrimse-102004-447467-pret-3b.json");
+    /// Lot 3b : « Ubermut » PRÊT (ancien format résolu par ses propres effets ; copies des effets standards ignorées).
+    pub const PLAN_UBERMUT_PRET_3B: &str = include_str!("../fixtures/nexus163/plan-skyrimse-36860-143850-pret-3b.json");
+
+    /// Le registre des lots 3 et 3b : l'entrée réelle `reshade` de D5a (4.47.0) et l'extrait réel du lot 3b.
+    pub fn registre_reshade() -> super::RegistreOutils {
+        let mut l: Vec<serde_json::Value> = serde_json::from_str(REGISTRE_3B_EXTRAIT).unwrap();
+        let d5a: serde_json::Value = serde_json::from_str(REGISTRE_D5A).unwrap();
+        l.insert(0, d5a["outils"][0].clone());
+        serde_json::from_value(serde_json::json!({ "outils": l })).unwrap()
+    }
 }
 
 #[cfg(test)]
@@ -3363,7 +3426,7 @@ mod tests_162 {
         assert_eq!(texte_arret("refuse", None, Some(" ")), "Firehouse refuse de poser ce mod.");
         // Un arrêt garde motif et texte seulement s'ils sont des chaînes.
         let a = lire_plan(&json!({"ok": true, "etat": "a_la_main", "texte": "Lance l'installeur.", "motif": {"x": 1}}), "xcom2", 78, 2256).unwrap();
-        assert_eq!(a, ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![], a_la_main: vec![] });
+        assert_eq!(a, ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![], a_la_main: vec![], effets_absents: vec![] });
         assert!(matches!(a.pret(), Err(Erreur::Refus(m)) if m.contains("à la main") && m.contains("installeur")));
         for etat in ["a_obtenir", "refuse", "inconnu", "nouveau_jamais_vu"] {
             assert!(matches!(lire_plan(&json!({"ok": true, "etat": etat}), "xcom2", 78, 2256).unwrap(), ReponsePlan::Arret { .. }), "{etat}");
@@ -4000,6 +4063,44 @@ mod tests_163 {
 
     fn horloge() -> u64 {
         1_795_618_800
+    }
+
+    #[test]
+    fn un_preset_refuse_d5d_dit_ses_effets_absents_et_d5e_son_motif() {
+        let v: Value = serde_json::from_str(PLAN_SHARP_REFUSE_D5D).unwrap();
+        let r = lire_plan(&v, "skyrimspecialedition", 102004, 447467).unwrap();
+        let ReponsePlan::Arret { etat, effets_absents, .. } = r.clone() else { panic!("{r:?}") };
+        assert_eq!((etat.as_str(), effets_absents.clone()), ("refuse", vec!["CAS.fx".to_string(), "Clarity.fx".into(), "Curves.fx".into(), "Tonemap.fx".into()]));
+        let e = r.pret().unwrap_err().to_string();
+        assert_eq!(e, "Ce preset a besoin d'effets d'image que Firehouse ne fournit pas encore : CAS.fx, Clarity.fx, Curves.fx, Tonemap.fx. Rien n'est téléchargé.");
+        // D5e (ancien format, avant le lot 3b) : pas d'effets absents, le motif de Firehouse.
+        let v: Value = serde_json::from_str(PLAN_UBERMUT_REFUSE_D5E).unwrap();
+        let ReponsePlan::Arret { etat, motif, texte, effets_absents, .. } = lire_plan(&v, "skyrimspecialedition", 36860, 143850).unwrap() else { panic!() };
+        assert!(effets_absents.is_empty());
+        let m = message_arret(&etat, motif.as_deref(), texte.as_deref(), &effets_absents);
+        assert!(m.starts_with("Firehouse refuse de poser ce mod. preset d'un ancien format"), "{m}");
+        // Lus un à un : chaînes courtes sur une ligne, sans doublon ; au-delà de 20, le nombre des autres.
+        let l = effets_absents_lus(&serde_json::json!({"effets_absents": ["A.fx", 3, "A.fx", "", "B\n.fx", "x".repeat(200), " C.fx "]}));
+        assert_eq!(l, ["A.fx", "C.fx"]);
+        let beaucoup: Vec<String> = (0..23).map(|i| format!("E{i}.fx")).collect();
+        assert!(message_arret("refuse", None, None, &beaucoup).contains("E19.fx et 3 autre(s)."));
+    }
+
+    #[test]
+    fn requiert_se_lit_et_une_cle_douteuse_rend_l_outil_douteux() {
+        let r = exemples_163::registre_reshade();
+        assert_eq!(r.outil("reshade_fx_astrayfx").unwrap().requiert, ["reshade_shaders"]);
+        let mut o = r.outil("reshade_fx_sweetfx").unwrap().clone();
+        for douteux in [vec!["reshade_fx_sweetfx".to_string()], vec!["Reshade".into()], vec!["a:b".into()]] {
+            o.requiert = douteux.clone();
+            assert!(!o.sain(), "{douteux:?}");
+        }
+        // `requiert: null` : aucun.
+        let mut v: Vec<Value> = serde_json::from_str(REGISTRE_3B_EXTRAIT).unwrap();
+        v[1]["requiert"] = Value::Null;
+        let reg: RegistreOutils = serde_json::from_value(serde_json::json!({"outils": v})).unwrap();
+        assert!(reg.outil("reshade_fx_sweetfx").unwrap().requiert.is_empty());
+        assert!(SORTES_AVERTISSEMENT.contains(&"anti_triche"));
     }
 
     fn sha_de(o: &[u8]) -> String {

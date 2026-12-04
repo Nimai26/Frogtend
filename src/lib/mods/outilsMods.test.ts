@@ -47,7 +47,7 @@ const SKIP: ModInstalle = manifeste({ cle: 'bbbb', mod_nom: 'Skip Intro Movies',
 
 describe('les avertissements', () => {
   it('le texte de Firehouse SEUL quand il y en a un ; sinon la phrase courte de sa sorte ; inconnue : neutre', () => {
-    expect(Object.keys(PHRASES_AVERTISSEMENT).sort()).toEqual(['administrateur', 'antivirus', 'dll_deposee', 'exe_patche', 'place', 'registre', 'verification_steam']);
+    expect(Object.keys(PHRASES_AVERTISSEMENT).sort()).toEqual(['administrateur', 'anti_triche', 'antivirus', 'dll_deposee', 'exe_patche', 'place', 'registre', 'verification_steam']);
     const d3 = planD3.avertissements[0];
     expect(phraseAvertissement(d3)).toBe(d3.texte);
     expect(phraseAvertissement({ sorte: 'registre', quand: '', texte: '' })).toBe('⚙ Il écrit un réglage de Windows.');

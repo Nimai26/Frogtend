@@ -278,7 +278,7 @@ export interface ModInstalle {
   /** M2c : ce que retirer un mod peut faire aux parties (noté à la pose : lisible hors ligne). */
   sauvegardes?: string | null;
   /** M3a (contrat 1.63) : ce manifeste est celui d'un OUTIL posé par Frogtend (REFramework…), pas d'un mod. */
-  outil?: { cle: string; nom: string; version: string; revision: string; portee?: string } | null;
+  outil?: { cle: string; nom: string; version: string; revision: string; portee?: string; /** M3c : les outils dont il a besoin. */ requiert?: string[] } | null;
   /** M3a : les outils (clés du registre) que ce mod exige. */
   outils_requis?: string[];
   /** M3a : les gestes à faire à la main (le mod est « posé, à activer »). */
@@ -505,6 +505,8 @@ export interface PlanPretModPc {
   a_la_main?: string[];
   /** M3a : le nombre de réglages d'outil écrits (`ini_cle`). */
   reglages?: number;
+  /** M3c (contrat 1.63 lot 3) : le mod est un PRESET ReShade (Frogtend le choisit lui-même ; un seul à la fois). */
+  preset?: boolean;
 }
 
 /** M2c : le plan d'un fichier de mod, tel que le cœur le rend. */

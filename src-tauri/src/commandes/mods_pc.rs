@@ -726,6 +726,8 @@ pub enum PlanVu {
         a_la_main: Vec<String>,
         /// M3a : le nombre de réglages d'outil écrits (`ini_cle`).
         reglages: usize,
+        /// M3c (contrat 1.63 lot 3) : le mod est un PRESET ReShade (`preset_reshade`) : Frogtend le choisit lui-même.
+        preset: bool,
     },
     /// Des choix à faire (installateur du mod) : `fomod` complet, à cocher, puis redemander avec TOUS les choix.
     AChoisir { fomod: nr::Fomod },
@@ -800,16 +802,18 @@ pub fn vu_du_plan(r: nr::ReponsePlan) -> PlanVu {
                 avertissements: nr::avertissements_lus(&p.avertissements),
                 a_la_main,
                 reglages,
+                preset: p.preset_reshade.as_ref().is_some_and(|x| !x.is_null()),
             }
         }
         nr::ReponsePlan::AChoisir(p) => match p.fomod {
             Some(f) if !f.etapes.is_empty() && f.etapes.iter().all(|e| !e.choix.is_empty()) => PlanVu::AChoisir { fomod: f },
             _ => PlanVu::Arret { message: "Le plan de pose de ce mod est illisible : rien n'est installé.".into(), cause: "illisible".into() },
         },
-        nr::ReponsePlan::Arret { etat, motif, texte, .. } => {
+        nr::ReponsePlan::Arret { etat, motif, texte, effets_absents, .. } => {
             // La cause dite à l'écran : un état connu du contrat, sinon « autre » (jamais une chaîne reçue telle quelle).
             let cause = if CAUSES_ARRET.contains(&etat.as_str()) { etat.clone() } else { "autre".into() };
-            PlanVu::Arret { message: nr::texte_arret(&etat, motif.as_deref(), texte.as_deref()), cause }
+            // M3c : un preset dont des effets manquent (D5d) : leur liste, en français simple.
+            PlanVu::Arret { message: nr::message_arret(&etat, motif.as_deref(), texte.as_deref(), &effets_absents), cause }
         }
         nr::ReponsePlan::ChoixInvalide(d) => PlanVu::ChoixInvalide { detail: d },
         nr::ReponsePlan::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(vu_du_plan(*nouveau)) },
@@ -859,8 +863,48 @@ pub async fn mods_pc_plan(
     }
     // M3a : les outils exigés, décrits d'après le registre du profil (un outil inconnu : arrêt, rien n'est téléchargé).
     let vu = plan_complete(&s, &relais, vu_du_plan(r), garde_mods(&j).as_deref(), outils_pc(&app).ok().map(|o| o.garde).as_deref()).await;
+    // M3c : un outil posé SELON le jeu (ReShade : sa façon d'afficher les images, 64 bits) qui ne peut pas l'être est dit
+    // dès le plan, avant l'accord et tout téléchargement (la pose le revérifie).
+    let vu = if outils_selon_le_jeu(&vu, None).is_empty() {
+        vu
+    } else {
+        match (racines_du_jeu(&j), registre_outils(&s, &relais).await.ok()) {
+            (Some(racines), Some(registre)) if !outils_selon_le_jeu(&vu, Some(&registre)).is_empty() => match lire_savoir(&relais, &domaine, None).await {
+                Ok((savoir, _)) => {
+                    let r2 = racines.clone();
+                    tauri::async_runtime::spawn_blocking(move || arret_si_outil_impossible(vu, &registre, &savoir, &r2)).await.map_err(|_| Erreur::Disque("La lecture du programme du jeu s'est arrêtée brutalement.".into()))?
+                }
+                Err(_) => vu,
+            },
+            _ => vu,
+        }
+    };
     noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : plan {}", journal_plan(&vu)));
     Ok(vu)
+}
+
+/// M3c : les outils d'un plan prêt, à poser ou à mettre à jour, dont l'installation dépend du jeu
+/// (`installation_selon`) d'après le registre (`None` : tous ceux à poser, pour savoir s'il faut lire le registre).
+pub fn outils_selon_le_jeu(vu: &PlanVu, registre: Option<&nr::RegistreOutils>) -> Vec<String> {
+    let PlanVu::Pret { outils, .. } = vu else { return Vec::new() };
+    outils
+        .iter()
+        .filter(|o| o.etat != "deja_pose")
+        .filter(|o| registre.is_none_or(|r| r.outil(&o.cle).is_some_and(|x| x.installation.first().is_some_and(|a| a["action"] == "installation_selon"))))
+        .map(|o| o.cle.clone())
+        .collect()
+}
+
+/// M3c : un plan prêt dont un outil ne peut pas être posé dans CE jeu (API graphique inconnue, jeu 32 bits ou programme
+/// illisible) devient un ARRÊT, avec la raison en français simple : rien n'est téléchargé. Lit l'en-tête du programme.
+pub fn arret_si_outil_impossible(vu: PlanVu, registre: &nr::RegistreOutils, savoir: &nr::SavoirNexus, racines: &crate::mods::Racines) -> PlanVu {
+    for c in outils_selon_le_jeu(&vu, Some(registre)) {
+        let Some(o) = registre.outil(&c) else { continue };
+        if let Err(e) = crate::mods::installation_de_l_outil(o, savoir, racines) {
+            return PlanVu::Arret { message: e.to_string(), cause: "refuse".into() };
+        }
+    }
+    vu
 }
 
 /// Ce que le journal dit d'un plan : son état et sa révision (jamais un texte).
@@ -1070,7 +1114,7 @@ pub async fn outils_pour_la_pose(
 /// inconnu du registre, ou de portée `pc` (pas encore géré) : ARRÊT, rien n'est téléchargé.
 pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde: Option<&std::path::Path>, garde_pc: Option<&std::path::Path>) -> PlanVu {
     match vu {
-        PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils_cles, avertissements, a_la_main, reglages, .. } => {
+        PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils_cles, avertissements, a_la_main, reglages, preset, .. } => {
             let mut outils = Vec::new();
             if !outils_cles.is_empty() {
                 let Some(r) = registre else {
@@ -1092,7 +1136,7 @@ pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde
                     }
                 }
             }
-            PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages }
+            PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages, preset }
         }
         PlanVu::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(completer_outils(*nouveau, registre, garde, garde_pc)) },
         autre => autre,
@@ -1589,10 +1633,10 @@ mod tests {
     #[test]
     fn un_plan_pret_se_lit_avec_ses_prerequis_et_sa_signature() {
         match vu_du_plan(plan_de(ex::PLAN_PREREQUIS)) {
-            PlanVu::Pret { revision_plan, prerequis, compatibilite, signature, taille_decompressee, outils, outils_cles, avertissements, a_la_main, reglages } => {
+            PlanVu::Pret { revision_plan, prerequis, compatibilite, signature, taille_decompressee, outils, outils_cles, avertissements, a_la_main, reglages, preset } => {
                 assert_eq!(revision_plan, "7d73287e");
-                // M3a : un plan 1.62 n'a ni outil, ni avertissement, ni geste à la main, ni réglage.
-                assert!(outils.is_empty() && outils_cles.is_empty() && avertissements.is_empty() && a_la_main.is_empty() && reglages == 0);
+                // M3a : un plan 1.62 n'a ni outil, ni avertissement, ni geste à la main, ni réglage (ni preset : M3c).
+                assert!(outils.is_empty() && outils_cles.is_empty() && avertissements.is_empty() && a_la_main.is_empty() && reglages == 0 && !preset);
                 assert_eq!(prerequis, vec![PrerequisPlan { mod_id: 2380, file_id: None }]);
                 assert_eq!(compatibilite.and_then(|c| c.compatible), Some(true));
                 assert_eq!((signature.len(), taille_decompressee), (16, Some(3_587_470)));
@@ -2357,7 +2401,7 @@ mod tests {
 
     #[test]
     fn les_avertissements_du_plan_se_lisent_des_a_obtenir() {
-        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})], a_la_main: vec![] };
+        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})], a_la_main: vec![], effets_absents: vec![] };
         assert_eq!(avertissements_du_plan(&a)[0].sorte, "antivirus");
         assert_eq!(avertissements_du_plan(&plan_d3())[0].sorte, "dll_deposee");
         assert!(avertissements_du_plan(&nr::ReponsePlan::ChoixInvalide("x".into())).is_empty());
@@ -2434,5 +2478,67 @@ mod tests_m3b {
         let o: nr::SavoirNexus = serde_json::from_value(o).unwrap();
         assert!(crate::mods::verifier_gestionnaire(&o, false).unwrap_err().to_string().contains("OpenKH"));
         assert!(crate::mods::verifier_gestionnaire(&o, true).is_ok(), "un plan fait d'outils seulement");
+    }
+
+    // --- M3c : un preset ReShade (contrat 1.63 lots 3 et 3b), sur les exemples RÉELS.
+
+    fn plan_texte(t: &str, jeu: &str, mod_id: u64, file_id: u64) -> nr::ReponsePlan {
+        nr::lire_plan(&serde_json::from_str(t).unwrap(), jeu, mod_id, file_id).unwrap()
+    }
+
+    #[test]
+    fn un_preset_pret_se_lit_et_un_preset_refuse_dit_ses_effets_absents() {
+        use crate::nexus_relais::exemples_163 as ex3;
+        let vu = vu_du_plan(plan_texte(ex3::PLAN_SHARP_PRET_3B, "skyrimspecialedition", 102004, 447467));
+        let PlanVu::Pret { prerequis, outils_cles, reglages, preset, avertissements, .. } = &vu else { panic!("{vu:?}") };
+        assert_eq!(prerequis.iter().map(|p| p.mod_id).collect::<Vec<_>>(), [42731, 86492, 43158]);
+        assert_eq!(outils_cles, &["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx"]);
+        assert_eq!((*reglages, *preset), (1, true));
+        assert_eq!(avertissements.iter().map(|a| a.sorte.as_str()).collect::<Vec<_>>(), ["dll_deposee", "anti_triche"]);
+        // Les outils décrits d'après le registre réel : tous à poser, avec leur taille et leur place.
+        let vu = completer_outils(vu, Some(&ex3::registre_reshade()), None, None);
+        let PlanVu::Pret { outils, .. } = &vu else { panic!("{vu:?}") };
+        assert_eq!(outils.iter().map(|o| (o.cle.as_str(), o.etat.as_str())).collect::<Vec<_>>(), [("reshade", "a_poser"), ("reshade_shaders", "a_poser"), ("reshade_fx_sweetfx", "a_poser"), ("reshade_fx_astrayfx", "a_poser")]);
+        assert_eq!((outils[0].taille, outils[0].place), (3_914_528, 9_169_976));
+        assert_eq!(outils_selon_le_jeu(&vu, Some(&ex3::registre_reshade())), ["reshade"]);
+        // D5d : arrêt AVANT tout téléchargement, avec la liste des effets manquants.
+        match vu_du_plan(plan_texte(ex3::PLAN_SHARP_REFUSE_D5D, "skyrimspecialedition", 102004, 447467)) {
+            PlanVu::Arret { message, cause } => {
+                assert_eq!(cause, "refuse");
+                assert!(message.contains("CAS.fx, Clarity.fx, Curves.fx, Tonemap.fx") && message.contains("Rien n'est téléchargé"), "{message}");
+            }
+            autre => panic!("{autre:?}"),
+        }
+    }
+
+    #[test]
+    fn un_jeu_32_bits_arrete_le_plan_avant_tout_telechargement() {
+        use crate::nexus_relais::exemples_163 as ex3;
+        let d = tempfile::tempdir().unwrap();
+        let jeu = d.path().join("Skyrim Special Edition");
+        std::fs::create_dir_all(&jeu).unwrap();
+        let racines = crate::mods::Racines::seulement_jeu(&jeu);
+        let registre = ex3::registre_reshade();
+        let savoir: nr::SavoirNexus = serde_json::from_str(ex3::SAVOIR_SKYRIM_D5C).unwrap();
+        let vu = || completer_outils(vu_du_plan(plan_texte(ex3::PLAN_SHARP_PRET_3B, "skyrimspecialedition", 102004, 447467)), Some(&registre), None, None);
+        let mut pe = vec![0u8; 0x200];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        pe[0x84..0x86].copy_from_slice(&0x014cu16.to_le_bytes());
+        pe[0x98..0x9a].copy_from_slice(&0x10bu16.to_le_bytes());
+        std::fs::write(jeu.join("SkyrimSE.exe"), &pe).unwrap();
+        match arret_si_outil_impossible(vu(), &registre, &savoir, &racines) {
+            PlanVu::Arret { message, cause } => assert_eq!((message.starts_with("ReShade n'est proposé que pour les jeux 64 bits"), cause.as_str()), (true, "refuse"), "{message}"),
+            autre => panic!("{autre:?}"),
+        }
+        // 64 bits : le plan reste prêt.
+        pe[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        pe[0x98..0x9a].copy_from_slice(&0x20bu16.to_le_bytes());
+        std::fs::write(jeu.join("SkyrimSE.exe"), &pe).unwrap();
+        assert!(matches!(arret_si_outil_impossible(vu(), &registre, &savoir, &racines), PlanVu::Pret { .. }));
+        // Un plan sans outil posé selon le jeu : rien n'est lu.
+        let ordinaire = nr::ReponsePlan::Pret(serde_json::from_str(crate::nexus_relais::exemples_162::PLAN_PREREQUIS).unwrap());
+        assert!(outils_selon_le_jeu(&vu_du_plan(ordinaire), None).is_empty());
     }
 }

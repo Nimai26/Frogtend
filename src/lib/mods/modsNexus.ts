@@ -262,6 +262,8 @@ export const PHRASES_AVERTISSEMENT: Record<string, string> = {
   registre: '⚙ Il écrit un réglage de Windows.',
   dll_deposee: '🧩 Un fichier est ajouté au dossier du jeu pour charger les mods.',
   exe_patche: '🛠 Le programme du jeu est modifié (l’original est gardé de côté).',
+  // M3c (contrat 1.63 lot 3) : la sorte ajoutée à la liste commune.
+  anti_triche: '🎮 Dans un jeu en ligne, l’anti-triche peut le refuser : à réserver aux jeux en solo.',
 };
 
 /** La phrase d'un avertissement : le texte de Firehouse SEUL quand il y en a un ; sinon la phrase courte de sa sorte
@@ -289,6 +291,8 @@ function texteNet(t: string | undefined): string {
  * une mise à jour du jeu… ») ; sans texte : la sorte. */
 export function ideeAvertissement(a: AvertissementModPc): string {
   if (a.sorte === 'antivirus' || a.sorte === 'dll_deposee') return 'antivirus';
+  // M3c : l'anti-triche (celui de l'outil et celui du plan) est UNE idée, quel que soit son texte.
+  if (a.sorte === 'anti_triche') return 'anti_triche';
   const t = texteNet(a.texte);
   if (t) return `${a.sorte || 'texte'}:${t}`;
   return a.sorte && PHRASES_AVERTISSEMENT[a.sorte] ? a.sorte : 'texte:';
@@ -342,7 +346,7 @@ export function accordOutil(o: OutilModPc): string {
  * `null` : rien de nouveau, pas de question. Une mise à jour d'outil se demande à part (`texteMiseAJourOutil`). */
 export function texteAccordOutils(
   nom: string,
-  plan: Pick<PlanPretModPc, 'outils' | 'avertissements' | 'a_la_main' | 'reglages'>,
+  plan: Pick<PlanPretModPc, 'outils' | 'avertissements' | 'a_la_main' | 'reglages' | 'preset'>,
   annonces: Set<string>,
   canape: boolean,
   dejaDites: Set<string> = new Set(),
@@ -365,11 +369,16 @@ export function texteAccordOutils(
   }
   const av = avertissementsOutils(nouveaux, avPlan, dejaDites);
   if (av.length) l.push(av.join('\n'));
-  if ((plan.reglages ?? 0) > 0 && (plan.outils ?? []).length) l.push('⚙ Frogtend active lui-même le réglage de l’outil qui permet au mod de marcher ; il le remet comme avant au retrait.');
+  // M3c : un preset : Frogtend le choisit lui-même (un seul à la fois par jeu).
+  if (plan.preset) l.push(LIGNE_PRESET);
+  else if ((plan.reglages ?? 0) > 0 && (plan.outils ?? []).length) l.push('⚙ Frogtend active lui-même le réglage de l’outil qui permet au mod de marcher ; il le remet comme avant au retrait.');
   l.push(...texteGestes(gestes, canape));
   l.push('Rien n’est encore téléchargé sur ton PC.');
   return l.join('\n\n');
 }
+
+/** M3c : ce que Frogtend fait d'un preset, dit avant le oui. */
+export const LIGNE_PRESET = '🎨 Frogtend choisit lui-même ce preset pour le jeu et remet le réglage d’avant au retrait. Un seul preset à la fois : pour en changer, retire d’abord celui-ci.';
 
 /** Le texte de la proposition de mise à jour d'un outil déjà posé (jamais imposée : « Garder » laisse l'actuel). */
 export function texteMiseAJourOutil(o: OutilModPc): string {
@@ -385,8 +394,10 @@ export function detailOutil(utilisePar: number): string {
   return `🧰 Outil · utilisé par ${utilisePar} mod${utilisePar > 1 ? 's' : ''}`;
 }
 
-/** Pourquoi le retrait d'un outil est grisé : des mods posés l'exigent encore. */
-export function motifOutilUtilise(utilisePar: number): string {
+/** Pourquoi le retrait d'un outil est grisé : des mods posés l'exigent encore. M3c : ou d'autres outils posés le
+ * requièrent (`parOutils`, ex. les effets standards requis par un paquet d'effets). */
+export function motifOutilUtilise(utilisePar: number, parOutils = 0): string {
+  if (utilisePar <= 0 && parOutils > 0) return `Cet outil sert encore à ${parOutils > 1 ? `${parOutils} autres outils` : 'un autre outil'} de ce jeu : retire-${parOutils > 1 ? 'les' : 'le'} d’abord.`;
   return `Cet outil sert encore à ${utilisePar} mod${utilisePar > 1 ? 's' : ''} de ce jeu : retire-${utilisePar > 1 ? 'les' : 'le'} d’abord.`;
 }
 
