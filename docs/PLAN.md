@@ -1162,6 +1162,11 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **M3c LIVRÉ en 0.247.0 (04/12) — lots 3/3b du 1.63 (ReShade)** : installation_selon (api du savoir), jeu 64 bits lu dans
+  l'en-tête PE, ini_cle avec section et utf-8-bom (format réel de ReShade.ini), paquets reshade_fx_* et `requiert`, un
+  seul PresetPath par jeu (refusé dès le plan), un seul oui (outils_attendus toléré), retrait groupé, réglages de la
+  personne respectés à la mise à jour. Revues contrat, lancement, interface : 0 bloquant, importants corrigés.
+  Prochain : 1.64 PACKS (accord du 04/12, exemples réels attendus).
 - **M3b LIVRÉ en 0.246.0 (04/12) — lot 2 du 1.63** : dossier des outils réglé (bureau et canapé, figé tant qu'un outil
   y est), Fluffy de portée pc (Data/ : seuls ses fichiers ; config.cfg, GameInfo.bin, Games/ jamais), deposer_archive
   (intacte, nom d'origine, jamais d'écrasement), gestionnaire fluffy (voie vérifiée avant l'accord), gestes à la main,

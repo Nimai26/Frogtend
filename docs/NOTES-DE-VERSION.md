@@ -1,5 +1,15 @@
 # Notes de version de Frogtend
 
+## 0.247.0 — 🎨 Les presets ReShade
+
+- Un preset ReShade (Skyrim SE…) s'installe d'un seul accord : Frogtend pose ReShade, ses effets standards et les
+  paquets d'effets dont le preset a besoin, puis choisit le preset tout seul. L'accord dit tout : taille, place, et
+  l'avertissement « jeu en ligne : l'anti-triche peut refuser ReShade ».
+- Seulement pour les jeux 64 bits. Un seul preset à la fois par jeu (le dire avant de télécharger quoi que ce soit).
+- Retirer un preset : une seule question, « Retirer aussi ReShade et ses effets d'image ? » ; le jeu redevient comme
+  avant, au fichier près.
+- Tes réglages de ReShade sont respectés lors d'une mise à jour de ReShade.
+
 ## 0.246.3 — 🛠 Correctif : la recherche des mods
 
 - Quand Nexus ne répond pas à une recherche, seule cette recherche attend 5 minutes : la liste sans recherche et les

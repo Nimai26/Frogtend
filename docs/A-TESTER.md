@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎨 Presets ReShade (0.247.0, lot M3c)
+- [ ] 1. Skyrim SE ▸ 🧩 Mods ▸ 📚 Tous les mods ▸ « Sharp and Colorful » ▸ Installer : UN accord qui annonce ReShade,
+      les effets d'image (une ligne), un seul avertissement antivirus et un seul anti-triche, la ligne du preset.
+- [ ] 2. Oui : tout se pose, prérequis compris ; « Mes mods » montre le preset et l'onglet Outils les outils.
+- [ ] 3. Lance Skyrim : menu de ReShade (touche Début), le preset est choisi.
+- [ ] 4. « Ubermut » ▸ Installer : refusé tout de suite (« un autre preset est déjà choisi »), rien téléchargé.
+- [ ] 5. Retire « Sharp and Colorful » : UNE question « Retirer aussi ReShade et ses effets d'image ? » ▸ Tout retirer.
+- [ ] 6. Dossier du jeu : plus de dxgi.dll, ReShade.ini ni reshade-shaders.
+
 ## 🧰 Fluffy Mod Manager (0.246.0, lot M3b) — à faire quand un admin aura confié un jeu à Fluffy
 - [ ] 1. ⚙ Réglages ▸ Emplacements : le bloc « 🧰 Outils de mods pour tout le PC » montre le dossier proposé.
 - [ ] 2. RE4 2023 confié à Fluffy (dans Firehouse) ▸ « Skip Intro Movies » ▸ Installer : UN seul oui (Fluffy, ses
