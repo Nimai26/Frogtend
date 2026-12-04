@@ -303,3 +303,13 @@ codable sans supposer. Rien ne sera codé avant les formes ci-dessous ET un exem
 - Packs (décision de Seb transmise par Firehouse) : « personnels, partage au choix » ; chacun garde ses packs et peut
   cocher « partager avec la famille » ; un pack partagé qui contient un mod adulte n'est visible que des admins. Forme
   détaillée dans l'amendement des packs.
+
+## Relecture du lot 1 (04/12) — 4 points de Frogtend ACCEPTÉS (livrés avec le lot 2)
+1. `outil` entre dans la clé d'idempotence des retours.
+2. `outil` (cle ou null) accepté dans CHAQUE retour (absent = null) ; RETRAIT d'un outil = `retrait_ok` / `retrait_echec`
+   + `outil: cle` (pas de nouvel événement) ; un `pose_ok` réel avec `outil: null` sera relevé à la livraison.
+3. Un seul oui : (a) un avertissement d'un outil déjà annoncé et accepté ne redemande pas d'accord ; (b) un plan
+   `a_obtenir` portera aussi `avertissements` (attendus, calculés sur l'aperçu ; sinon liste vide), toujours présent.
+4. Textes servis sans nom technique en clair (au besoin entre parenthèses) ; reprises telles quelles : « REFramework
+   ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil. » et « Frogtend installe
+   et règle lui-même l'outil dont ces mods ont besoin. »
