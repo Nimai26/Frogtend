@@ -3567,3 +3567,11 @@ Les packs d'essai ont été supprimés à la fin, et ces suppressions sont elles
  "id": "3"
 }
 ```
+
+### 1.64 — complément réel (04/12, message de Firehouse) : supprimer le pack conseillé → 403
+Skyrim SE a désormais son pack conseillé (18 recommandés). `POST /nexus/skyrimspecialedition/pack/conseille/supprimer` → 403 :
+```json
+{"ok":false,"code":"pas_l_auteur","detail":"un pack de Firehouse ne se modifie pas : copie-le dans tes packs"}
+```
+Écart de Firehouse reconnu : dans le plan d'un pack, l'élément `a_obtenir` porte ses outils sous `outils` ; à partir de
+4.50.1, il portera AUSSI `outils_attendus` (toujours présent, [] si inconnu).
