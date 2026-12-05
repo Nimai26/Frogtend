@@ -1162,6 +1162,14 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Décision de Seb (05/12) — la bibliothèque PC remonte à Firehouse, AUTOMATIQUEMENT et sans question** : « Firehouse
+  peut avoir accès à la liste des jeux de tous les users qui utilisent Frogtend, puisque c'est ainsi qu'il peut aider au
+  modding ; chaque jeu ajouté par un user part automatiquement en analyse silencieuse à Firehouse pour qu'il puisse
+  préparer ce qu'il faut. » Donc PAS d'accord par personne (exception voulue à la règle « accord de l'utilisateur ») :
+  jeux possédés ET installés, toutes boutiques, avec version_exe quand l'exe est connu. Jamais : dossiers, temps de
+  jeu, noms de comptes. Usage Firehouse : liste FLiNG « à récupérer », veille des trainers, préparer les Mods PC.
+  Forme proposée à Firehouse le 05/12 (PUT /pc/bibliotheque, remplacement complet par jeton + PC) : besoin 73, à coder
+  seulement sur la forme SERVIE.
 - **M5a LIVRÉ en 0.249.0 (05/12) — trainers (1.63 lot 4a)** : section Trainer, accord unique, lancement après la fenêtre
   du jeu (runas avec handle pour un admin, refusé au canapé), une seule fenêtre avant de jouer (avec / sans trainer),
   « aucune sauvegarde » retenu par jeu, fermeture avec le jeu et à la sortie de Frogtend, retours lancement_ok/plante

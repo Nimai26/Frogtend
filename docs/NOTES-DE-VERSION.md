@@ -1,5 +1,10 @@
 # Notes de version de Frogtend
 
+## 0.249.1 — ⬇ Installer un jeu Epic pour de vrai
+
+- « ⬇ Installer (Epic Games) » lance maintenant l'installation du jeu dans Epic (sa licence, puis son dossier), au
+  lieu d'ouvrir seulement la boutique d'Epic.
+
 ## 0.249.0 — 🎯 Les trainers FLiNG
 
 - Page Mods d'un jeu PC : une section « 🎯 Trainer », avec le trainer retenu pour ta version, ce qu'on sait de lui

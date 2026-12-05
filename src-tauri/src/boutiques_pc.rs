@@ -863,6 +863,28 @@ pub fn espaces_lus_epic(octets: &[u8]) -> Option<std::collections::HashSet<Strin
     )
 }
 
+/// L'adresse qui fait INSTALLER un jeu Epic par l'Epic Games Launcher : la forme à trois identifiants
+/// `apps/<namespace>%3A<catalogItemId>%3A<appName>?action=install` (celle du raccourci de jeu d'Epic, avec
+/// `action=install` ; Tako Launcher PR #107). Essayée chez Seb le 05/12 sur Skyrim SE : Epic ouvre son installation
+/// (licence, puis dossier), alors que la forme courte `apps/<appName>` n'ouvre que sa boutique. Les identifiants sont lus
+/// dans le catalogue du lanceur (`catcache.bin`), l'entrée dont une version porte cet `appId`. `None` : catalogue
+/// illisible, jeu absent, ou identifiant douteux.
+pub fn adresse_installation_epic(octets: &[u8], app: &str) -> Option<String> {
+    if !cle_sure(app) {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&base64(octets)?).ok()?;
+    let e = v.as_array()?.iter().find(|e| e["releaseInfo"].as_array().is_some_and(|r| r.iter().any(|r| r["appId"].as_str() == Some(app))))?;
+    let ns = e["namespace"].as_str().filter(|n| cle_sure(n))?;
+    let item = e["id"].as_str().filter(|i| cle_sure(i))?;
+    Some(format!("com.epicgames.launcher://apps/{ns}%3A{item}%3A{app}?action=install"))
+}
+
+/// `adresse_installation_epic` sur le catalogue de ce PC (lecture seule, taille plafonnée).
+pub fn adresse_installation_epic_du_pc(app: &str) -> Option<String> {
+    adresse_installation_epic(&lire_plafonne(&catalogue_epic()?, PLAFOND_CACHE)?, app)
+}
+
 /// `espaces_lus_epic` sur le catalogue de ce PC (lecture seule, taille plafonnée).
 pub fn espaces_possedes_epic(fichier: Option<&Path>) -> Option<std::collections::HashSet<String>> {
     espaces_lus_epic(&lire_plafonne(fichier?, PLAFOND_CACHE)?)
@@ -1692,6 +1714,20 @@ mod tests {
         assert!(base64(b"SG==SG").is_none(), "des signes après la fin");
     }
 
+    #[test]
+    fn installation_epic_a_trois_identifiants() {
+        let l = serde_json::json!([
+            {"id": "758ef611", "namespace": "c8738a4d", "title": "Skyrim", "releaseInfo": [{"appId": "ac82db50", "platform": ["Windows"]}]},
+            {"id": "x/y", "namespace": "ns", "title": "Douteux", "releaseInfo": [{"appId": "Douteux"}]}
+        ]);
+        let o = en_base64(&serde_json::to_vec(&l).unwrap());
+        assert_eq!(adresse_installation_epic(&o, "ac82db50").as_deref(), Some("com.epicgames.launcher://apps/c8738a4d%3A758ef611%3Aac82db50?action=install"));
+        assert!(adresse_installation_epic(&o, "Absent").is_none(), "jeu absent du catalogue");
+        assert!(adresse_installation_epic(&o, "Douteux").is_none(), "identifiant d'article douteux");
+        assert!(adresse_installation_epic(&o, "a&b").is_none(), "appId douteux");
+        assert!(adresse_installation_epic(b"pas du base64 !", "ac82db50").is_none());
+    }
+
     /// Un catalogue Epic inventé, de la forme relevée le 18/11 chez Seb (`catcache.bin` : une liste JSON en base64).
     fn catalogue_epic_invente() -> Vec<u8> {
         let entree = |id: &str, titre: &str, cats: &[&str], main: &str, app: &str, plat: &[&str], images: &[(&str, &str)]| {
@@ -1720,8 +1756,11 @@ mod tests {
             entree("11", "Douteux", &["games", "applications"], "", "a/../b", &["Windows"], &[]),
             entree("12", "Ark Map Pack", &["games", "addons"], "", "ArkMap", &["Windows"], &[]),
         ]);
-        // Comme Epic : du base64 SANS retour à la ligne.
-        let t = serde_json::to_vec(&l).unwrap();
+        en_base64(&serde_json::to_vec(&l).unwrap())
+    }
+
+    /// Comme Epic : du base64 SANS retour à la ligne.
+    fn en_base64(t: &[u8]) -> Vec<u8> {
         const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut s = vec![];
         for c in t.chunks(3) {

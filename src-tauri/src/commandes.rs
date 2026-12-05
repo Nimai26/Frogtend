@@ -6837,6 +6837,8 @@ fn adresse_carte_selon(boutique: &str, cle_carte: &str, action: crate::boutiques
         return Err(Erreur::Refus(message_lanceur_absent(boutique)));
     }
     let url = match (boutique, action) {
+        // Installer : la forme à trois identifiants lue dans le catalogue d'Epic (la courte n'ouvre que la boutique).
+        ("epic", Action::Installer) => crate::boutiques_pc::adresse_installation_epic_du_pc(cle).or_else(|| adresse(boutique, cle, action, None)),
         ("epic", Action::Jouer) => crate::boutiques::installes_epic_du_pc().and_then(|l| l.into_iter().find(|j| j.app == cle)).map(|j| crate::boutiques::adresse_epic(&j)),
         ("xboxone", Action::Jouer) => crate::boutiques_pc::application_xbox(cle).and_then(|a| adresse(boutique, cle, action, Some(&a))),
         ("gog", Action::Installer) if !crate::boutiques_pc::galaxy_present() => return Err(Erreur::Refus(message_lanceur_absent("gog"))),

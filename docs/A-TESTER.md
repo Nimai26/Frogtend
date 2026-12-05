@@ -6,6 +6,10 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⬇ Installer un jeu Epic (0.249.1)
+- [ ] 1. Skyrim SE ▸ « ⬇ Installer (Epic Games) » : Epic ouvre l'installation de Skyrim (licence, puis dossier), pas
+      seulement sa boutique.
+
 ## 🎯 Trainers FLiNG (0.249.0, lot M5a) — au bureau, Cyberpunk 2077
 - [ ] 1. 🧩 Mods ▸ « 🎯 Trainer » : « Sa plage de versions couvre ta version (v2.0-v2.5) », les touches.
 - [ ] 2. « ⬇ Installer le trainer » : un seul accord (taille, antivirus, administrateur) ; il va dans le dossier des
