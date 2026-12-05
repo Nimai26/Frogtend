@@ -885,6 +885,29 @@ pub fn adresse_installation_epic_du_pc(app: &str) -> Option<String> {
     adresse_installation_epic(&lire_plafonne(&catalogue_epic()?, PLAFOND_CACHE)?, app)
 }
 
+/// Les identifiants Epic (AppName → (namespace, id de l'entrée)) lus dans le catalogue du lanceur, comme
+/// `adresse_installation_epic` (l'entrée dont une version porte cet `appId`), pour la bibliothèque PC (contrat 1.65 :
+/// `epic_namespace`, `epic_item`). Seulement des identifiants sûrs ; la première entrée d'un AppName gagne. `None` :
+/// catalogue illisible.
+pub fn identifiants_catalogue_epic(octets: &[u8]) -> Option<BTreeMap<String, (String, String)>> {
+    let v: serde_json::Value = serde_json::from_slice(&base64(octets)?).ok()?;
+    let mut ids = BTreeMap::new();
+    for e in v.as_array()? {
+        let (Some(ns), Some(item)) = (e["namespace"].as_str().filter(|n| cle_sure(n)), e["id"].as_str().filter(|i| cle_sure(i))) else { continue };
+        for r in e["releaseInfo"].as_array().into_iter().flatten() {
+            if let Some(app) = r["appId"].as_str().filter(|a| cle_sure(a)) {
+                ids.entry(app.to_string()).or_insert_with(|| (ns.to_string(), item.to_string()));
+            }
+        }
+    }
+    Some(ids)
+}
+
+/// `identifiants_catalogue_epic` sur le catalogue de ce PC (lecture seule, taille plafonnée).
+pub fn identifiants_catalogue_epic_du_pc() -> Option<BTreeMap<String, (String, String)>> {
+    identifiants_catalogue_epic(&lire_plafonne(&catalogue_epic()?, PLAFOND_CACHE)?)
+}
+
 /// `espaces_lus_epic` sur le catalogue de ce PC (lecture seule, taille plafonnée).
 pub fn espaces_possedes_epic(fichier: Option<&Path>) -> Option<std::collections::HashSet<String>> {
     espaces_lus_epic(&lire_plafonne(fichier?, PLAFOND_CACHE)?)
@@ -1084,6 +1107,19 @@ pub fn possedes_ubisoft(cache: Option<&Path>) -> Option<Vec<JeuBoutique>> {
         .1;
     let possedes = lire_possession_ubisoft(&lire_plafonne(&compte, 4 * 1024 * 1024)?)?;
     lire_configurations_ubisoft(&config, &possedes)
+}
+
+/// Contrat 1.65 : le cache des jeux possédés de cette boutique est-il sur ce PC (lisible ou non) ? Epic : son
+/// `catcache.bin` ; Ubisoft : son cache avec au moins un fichier `ownership` (un compte s'y est connecté). Absent : la
+/// boutique n'a simplement pas de possédés lus ici ; présent mais illisible : la liste serait fausse.
+pub fn cache_possedes_present(b: &str) -> bool {
+    match b {
+        "epic" => catalogue_epic().is_some(),
+        "uplay" => cache_ubisoft(valeurs(Racine::Machine, CLE_UBISOFT).as_ref())
+            .and_then(|c| std::fs::read_dir(c.join("ownership")).ok())
+            .is_some_and(|mut l| l.any(|e| e.ok().is_some_and(|e| e.path().is_file()))),
+        _ => false,
+    }
 }
 
 /// Lit les jeux possédés des boutiques demandées (seulement celles de `BOUTIQUES_POSSEDES`).
@@ -1318,7 +1354,7 @@ mod tests {
     #[test]
     fn epic_absent_rend_none_et_ses_jeux_gardent_l_appname() {
         assert!(lire_epic(None).is_none());
-        let e = crate::boutiques::JeuEpic { app: "Fortnite".into(), namespace: "fn".into(), item: "it".into(), nom: "Fortnite".into(), dossier: PathBuf::from(r"D:\F") };
+        let e = crate::boutiques::JeuEpic { app: "Fortnite".into(), namespace: "fn".into(), item: "it".into(), nom: "Fortnite".into(), dossier: PathBuf::from(r"D:\F"), exe: String::new() };
         let l = lire_epic(Some(vec![e])).unwrap();
         assert_eq!(l[0].id, "epic_Fortnite", "la clé de GOG Galaxy : epic_<AppName>");
     }
@@ -1728,6 +1764,20 @@ mod tests {
         assert!(adresse_installation_epic(b"pas du base64 !", "ac82db50").is_none());
     }
 
+    /// Contrat 1.65 : namespace et id d'entrée lus comme pour l'adresse d'installation ; jamais un identifiant douteux.
+    #[test]
+    fn identifiants_epic_du_catalogue() {
+        let l = serde_json::json!([
+            {"id": "758ef611", "namespace": "c8738a4d", "title": "Skyrim", "releaseInfo": [{"appId": "ac82db50", "platform": ["Windows"]}]},
+            {"id": "x/y", "namespace": "ns", "title": "Douteux", "releaseInfo": [{"appId": "Douteux"}]},
+            {"id": "autre", "namespace": "n2", "title": "Doublon", "releaseInfo": [{"appId": "ac82db50"}, {"appId": "a&b"}]}
+        ]);
+        let ids = identifiants_catalogue_epic(&en_base64(&serde_json::to_vec(&l).unwrap())).unwrap();
+        assert_eq!(ids.len(), 1, "{ids:?}");
+        assert_eq!(ids["ac82db50"], ("c8738a4d".to_string(), "758ef611".to_string()), "la première entrée gagne");
+        assert!(identifiants_catalogue_epic(b"pas du base64 !").is_none());
+    }
+
     /// Un catalogue Epic inventé, de la forme relevée le 18/11 chez Seb (`catcache.bin` : une liste JSON en base64).
     fn catalogue_epic_invente() -> Vec<u8> {
         let entree = |id: &str, titre: &str, cats: &[&str], main: &str, app: &str, plat: &[&str], images: &[(&str, &str)]| {
@@ -1973,6 +2023,7 @@ mod tests {
             item: "e6eb".into(),
             nom: "TerraScape".into(),
             dossier: PathBuf::from(r"D:\Jeux\TerraScape"),
+            exe: String::new(),
         }]));
         let possedes = lire_catalogue_epic(&catalogue_epic_invente());
         let l = fusion_possedes(installe.clone(), possedes.clone()).unwrap();

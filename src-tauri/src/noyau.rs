@@ -2320,7 +2320,7 @@ mod tests {
             releases: vec![],
             titre_douteux: false,
         };
-        let installes = crate::boutiques_pc::lire_epic(Some(vec![crate::boutiques::JeuEpic { app: "6ef1".into(), namespace: "n".into(), item: "i".into(), nom: "TerraScape".into(), dossier: PathBuf::from(r"D:\J") }]));
+        let installes = crate::boutiques_pc::lire_epic(Some(vec![crate::boutiques::JeuEpic { app: "6ef1".into(), namespace: "n".into(), item: "i".into(), nom: "TerraScape".into(), dossier: PathBuf::from(r"D:\J"), exe: String::new() }]));
         let possedes = Some(vec![jeu("6ef1", "TerraScape", false), jeu("Catnip", "Borderlands 3", false)]);
         let cartes = crate::boutiques_pc::fusion_possedes(installes, possedes).unwrap();
         let nouveaux = n.ranger_installes(&s, "epic", &cartes).unwrap();

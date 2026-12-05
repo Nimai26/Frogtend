@@ -242,6 +242,13 @@ impl Client {
         Self::construire(adresse, Some(jeton.into()))
     }
 
+    /// L'empreinte (sha256, hexadécimal) du jeton de ce client, pour reconnaître « le même jeton » sans le garder
+    /// (contrat 1.65 : un jeton refusé n'est plus essayé, un NOUVEAU jeton l'est). Jamais journalisée. `None` : sans jeton.
+    pub fn empreinte_jeton(&self) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        self.jeton.as_ref().map(|j| Sha256::digest(j.as_bytes()).iter().map(|o| format!("{o:02x}")).collect())
+    }
+
     /// Un client sans jeton, pour les routes publiques.
     pub fn public(adresse: &str) -> Resultat<Self> {
         Self::construire(adresse, None)

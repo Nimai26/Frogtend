@@ -38,6 +38,9 @@ export function messageLanceur(j: JeuResume): string | null {
 export async function boutiquesAuDemarrage() {
   if (!etat.profil.boutiquesPc.auto) {
     await api.steamJeux().catch(() => {});
+    // Contrat 1.65 (Seb 05/12) : la bibliothèque PC part quand même, en silence (avec l'import automatique, c'est la
+    // relecture du cœur qui l'envoie). Les possédés y partent toujours (Seb 05/12) : leur accord ne règle que l'affichage.
+    void api.bibliothequePcEnvoyer().catch(() => {});
     suivreTelechargements();
     return;
   }

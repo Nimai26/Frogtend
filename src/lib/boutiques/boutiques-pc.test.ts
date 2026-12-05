@@ -16,7 +16,8 @@ const retirer = vi.fn(async () => 3);
 const choisir = vi.fn(async (..._a: unknown[]): Promise<unknown> => 'oui');
 const toast = vi.fn();
 
-vi.mock('$lib/api', () => ({ api: { boutiquesRelirePc: (p?: boolean) => relire(p), boutiquesRetirerPossedes: () => retirer(), steamJeux: async () => [] } }));
+const envoyerBibliotheque = vi.fn(async (): Promise<null> => null);
+vi.mock('$lib/api', () => ({ api: { boutiquesRelirePc: (p?: boolean) => relire(p), boutiquesRetirerPossedes: () => retirer(), steamJeux: async () => [], bibliothequePcEnvoyer: () => envoyerBibliotheque() } }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({ choisir: (...a: unknown[]) => choisir(...a), toast: (...a: unknown[]) => toast(...a) }));
 vi.mock('$lib/dialogues/messages', () => ({ motifDuRefus: () => 'refus' }));
 vi.mock('$lib/etat.svelte', () => ({
@@ -75,5 +76,29 @@ describe('les jeux possédés des comptes', () => {
     await boutiquesAuDemarrage();
     expect(choisir).not.toHaveBeenCalled();
     expect(profil.boutiquesPc.possedes).toBe('');
+  });
+});
+
+describe('la bibliothèque PC (contrat 1.65)', () => {
+  beforeEach(() => {
+    for (const f of [relire, envoyerBibliotheque, choisir, toast]) f.mockClear();
+  });
+
+  it('sans import automatique : envoyée quand même, en silence (possédés toujours compris, côté cœur)', async () => {
+    profil.boutiquesPc.auto = false;
+    profil.boutiquesPc.possedes = 'oui';
+    envoyerBibliotheque.mockRejectedValueOnce(new Error('hors ligne'));
+    await boutiquesAuDemarrage();
+    expect(envoyerBibliotheque).toHaveBeenCalledTimes(1);
+    expect(relire).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    profil.boutiquesPc.auto = true;
+  });
+
+  it('avec l’import automatique : c’est la relecture du cœur qui l’envoie (pas d’appel en plus)', async () => {
+    profil.boutiquesPc.possedes = 'non';
+    await boutiquesAuDemarrage();
+    expect(relire).toHaveBeenCalledTimes(1);
+    expect(envoyerBibliotheque).not.toHaveBeenCalled();
   });
 });

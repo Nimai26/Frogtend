@@ -1162,6 +1162,11 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Bibliothèque PC LIVRÉE en 0.251.0 (05/12) — contrat 1.65** : envoi silencieux à la fin de chaque relecture complète
+  des boutiques (et à l'ouverture d'un profil sans import automatique) ; empreinte, ≤ 1 tentative/h ; boutique
+  illisible → rien ne part ; une chute (source à 0, possédés disparus, liste vide) doit se confirmer 10 min plus tard ;
+  versions gardées par jeu ; 401 bloqué par (profil, empreinte du jeton). Revue contrat : 1 bloquant (liste partielle
+  en remplacement complet) corrigé. Pas encore de vrai envoi vérifié.
 - **Suivi des installations Epic/Steam LIVRÉ en 0.250.0 (05/12)** (Seb : « avoir le suivi de l'installation dans
   Frogtend » ; « le plus directement possible ») : Epic = fiche `Manifests\Pending\<x>.item` + taille du dossier /
   InstallSize (estimation, ≤ 99 %), fin = la fiche passe dans `Manifests\` sous le même nom (relevé réel Skyrim SE,
@@ -1177,6 +1182,8 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   jeu, noms de comptes. Usage Firehouse : liste FLiNG « à récupérer », veille des trainers, préparer les Mods PC.
   Forme proposée à Firehouse le 05/12 (PUT /pc/bibliotheque, remplacement complet par jeton + PC) : besoin 73, à coder
   seulement sur la forme SERVIE.
+  **Précisé par Seb (05/12)** : les jeux POSSÉDÉS Epic et Ubisoft partent « dans tous les cas », même si le profil
+  n'a pas accepté les possédés : cet accord ne règle plus que l'AFFICHAGE dans la ludothèque.
 - **M5a LIVRÉ en 0.249.0 (05/12) — trainers (1.63 lot 4a)** : section Trainer, accord unique, lancement après la fenêtre
   du jeu (runas avec handle pour un admin, refusé au canapé), une seule fenêtre avant de jouer (avec / sans trainer),
   « aucune sauvegarde » retenu par jeu, fermeture avec le jeu et à la sortie de Frogtend, retours lancement_ok/plante

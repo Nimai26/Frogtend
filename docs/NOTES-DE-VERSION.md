@@ -1,5 +1,13 @@
 # Notes de version de Frogtend
 
+## 0.251.0 — 🎮 Firehouse connaît tes jeux PC
+
+- Frogtend envoie en silence à Firehouse la liste des jeux PC du profil (Steam, Epic, GOG, Ubisoft, Amazon, Xbox,
+  Battle.net ; possédés et installés, avec la version du jeu quand elle est connue). Firehouse s'en sert pour préparer
+  les trainers et les mods de tes jeux. Jamais envoyés : dossiers, temps de jeu, comptes, images.
+- Seulement quand la liste a changé, au plus une fois par heure. Si un lanceur ne se lit pas un instant, rien ne part
+  (la liste de Firehouse n'est jamais vidée par erreur).
+
 ## 0.250.0 — ⬇ Suivre une installation Epic ou Steam dans Frogtend
 
 - Après « ⬇ Installer (Epic Games) » ou « (Steam) », Frogtend suit l'installation : « ⏳ … s'ouvre : valide

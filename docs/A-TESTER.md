@@ -6,6 +6,10 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎮 Bibliothèque PC envoyée à Firehouse (0.251.0)
+- [ ] 1. Ouvre Frogtend (ton profil) : rien ne s'affiche. Dans Firehouse ▸ Mods PC (écran admin), tes jeux PC
+      apparaissent (Steam, Epic, GOG…), installés et possédés.
+
 ## ⬇ Suivre une installation Epic ou Steam (0.250.0)
 - [ ] 1. Un petit jeu Epic non installé ▸ « ⬇ Installer (Epic Games) » : tout de suite « ⏳ Epic Games s'ouvre :
       valide l'installation dans sa fenêtre » et le bouton « Voir dans Epic Games ».

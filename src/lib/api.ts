@@ -2027,6 +2027,9 @@ export const api = {
   /** Import automatique (lot A) : relit les jeux installés de toutes les boutiques de ce PC et les range. */
   /** `possedes` : le profil a accepté ses jeux possédés (lot B) ; sinon seuls les jeux installés sont rangés. */
   boutiquesRelirePc: (possedes = false) => appeler<ReleveBoutiques>('boutiques_relire_pc', { possedes }),
+  /** Contrat 1.65 : la bibliothèque PC d'un profil SANS import automatique, envoyée en tâche de fond (rien d'affiché ;
+   * les possédés partent toujours, décision de Seb du 05/12). */
+  bibliothequePcEnvoyer: () => appeler<null>('bibliotheque_pc_envoyer'),
   /** Le profil refuse ses jeux possédés : leurs cartes jamais installées ni jouées sont retirées (rend leur nombre). */
   boutiquesRetirerPossedes: () => appeler<number>('boutiques_retirer_possedes'),
   /** L'état des boutiques de ce PC (lecture seule). */

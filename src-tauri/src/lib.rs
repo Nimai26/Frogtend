@@ -9,6 +9,7 @@ pub mod images_par_seconde;
 pub mod captures;
 pub mod boutiques;
 pub mod boutiques_pc;
+pub mod bibliotheque_pc;
 pub mod cheatengine;
 pub mod choix_emulateur;
 pub mod clavier;
@@ -914,6 +915,7 @@ pub fn run() {
             commandes::gog_installation_annuler,
             commandes::boutique_steam_ouvrir,
             commandes::boutiques_relire_pc,
+            commandes::bibliotheque_pc_envoyer,
             commandes::boutiques_retirer_possedes,
             commandes::boutiques_etat_pc,
             commandes::boutique_ouvrir,

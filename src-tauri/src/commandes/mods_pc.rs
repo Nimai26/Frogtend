@@ -189,6 +189,18 @@ pub(crate) fn retenir_version(dossier_profil: &std::path::Path, id: i64, domaine
     VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).insert((dossier_profil.to_path_buf(), id), (domaine.to_string(), v));
 }
 
+/// Contrat 1.65 (bibliothèque PC) : les versions de programme DÉJÀ lues pour les jeux de CE profil (id du jeu →
+/// version), sans rien relire ; vide tant que les Mods PC n'ont rien lu depuis le démarrage.
+pub(crate) fn versions_retenues(dossier_profil: &std::path::Path) -> std::collections::BTreeMap<i64, String> {
+    VERSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|((d, _), _)| d == dossier_profil)
+        .filter_map(|((_, id), (_, v))| v.as_ref().map(|v| (*id, v.clone())))
+        .collect()
+}
+
 fn version_retenue(dossier_profil: &std::path::Path, id: i64, domaine: &str) -> Option<Option<String>> {
     VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&(dossier_profil.to_path_buf(), id)).filter(|(d, _)| d == domaine).map(|(_, v)| v.clone())
 }
@@ -1736,6 +1748,17 @@ mod tests {
 
     fn relais<'a>(c: &'a crate::firehouse::Client, g: &'a std::sync::Mutex<nr::Garde>) -> nr::Relais<'a> {
         nr::Relais::avec(c, g, || 1_795_618_800)
+    }
+
+    /// Contrat 1.65 : seulement les versions CONNUES de CE profil (jamais celles d'un autre profil).
+    #[test]
+    fn versions_retenues_du_seul_profil() {
+        let (a, b) = (std::path::PathBuf::from("profil-test-165-a"), std::path::PathBuf::from("profil-test-165-b"));
+        retenir_version(&a, -11, "cyberpunk2077", Some("2.5".into()));
+        retenir_version(&a, -12, "eldenring", None);
+        retenir_version(&b, -13, "skyrim", Some("1.6".into()));
+        let v = versions_retenues(&a);
+        assert_eq!(v.into_iter().collect::<Vec<_>>(), vec![(-11, "2.5".to_string())]);
     }
 
     fn plan_de(t: &str) -> nr::ReponsePlan {

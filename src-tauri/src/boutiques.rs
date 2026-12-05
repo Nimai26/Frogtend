@@ -1503,6 +1503,9 @@ pub struct JeuEpic {
     pub item: String,
     pub nom: String,
     pub dossier: PathBuf,
+    /// `LaunchExecutable` du manifeste, TEL QUEL (relatif au dossier du jeu) : le programme principal, dont la version
+    /// part dans la bibliothèque PC (contrat 1.65) après vérification du chemin (`bibliotheque_pc::programme_sur`).
+    pub exe: String,
 }
 
 /// Un identifiant Epic sûr (lettres, chiffres, quelques signes ; jamais un séparateur de chemin ou d'adresse).
@@ -1534,6 +1537,7 @@ pub fn lire_manifeste_epic_avec(texte: &str, repli: &std::collections::BTreeMap<
         item: v["CatalogItemId"].as_str().filter(|a| id_epic_sur(a))?.to_string(),
         nom: v["DisplayName"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or(app).to_string(),
         dossier,
+        exe: v["LaunchExecutable"].as_str().unwrap_or("").to_string(),
     })
 }
 

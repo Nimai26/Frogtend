@@ -6677,43 +6677,47 @@ static RELECTURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// `possedes` : le profil a ACCEPTÉ que les jeux possédés des comptes ouverts sur ce PC entrent chez lui (✅ Seb 18/11 :
 /// demandé une fois par profil) ; sinon seuls les jeux installés sont rangés (les possédés sont seulement comptés).
 pub(crate) async fn relire_pc(noyau: &Noyau, seulement: &[&str], possedes: bool) -> Resultat<ReleveBoutiques> {
+    relire_pc_et_cartes(noyau, seulement, possedes).await.map(|(r, _, _, _)| r)
+}
+
+/// Les cartes de chaque boutique pour la bibliothèque PC (contrat 1.65), boutique par boutique.
+type CartesBoutiques = Vec<(&'static str, Vec<crate::boutiques::JeuBoutique>)>;
+
+/// `relire_pc`, qui rend aussi la session de la relecture et les cartes de chaque boutique (bibliothèque PC).
+async fn relire_pc_et_cartes(noyau: &Noyau, seulement: &[&str], possedes: bool) -> Resultat<(ReleveBoutiques, std::sync::Arc<crate::noyau::Session>, CartesBoutiques, Vec<crate::bibliotheque_pc::LectureSource>)> {
     let _un_seul = RELECTURE.lock().await;
     // La session AU DÉBUT : un profil changé pendant la lecture ne reçoit rien (ses cartes, ni la liste Steam d'un autre).
     let s = noyau.session().await?;
     let travail = noyau.dossier.join("travail").join("boutiques-pc");
     let boutiques: Vec<&'static str> = crate::boutiques_pc::BOUTIQUES_PC.iter().copied().filter(|b| seulement.contains(b)).collect();
-    let lecture = tauri::async_runtime::spawn_blocking(move || lire_pc_complet(&boutiques, &travail))
+    let (lecture, presents) = tauri::async_runtime::spawn_blocking(move || (lire_pc_complet(&boutiques, &travail), caches_possedes_presents(&boutiques)))
         .await
         .map_err(|_| Erreur::Disque("La lecture des boutiques de ce PC s'est arrêtée brutalement.".into()))?;
     let accepte = possedes;
     let mut r = ReleveBoutiques::default();
+    let mut envoi: CartesBoutiques = vec![];
+    let mut lectures = vec![];
+    let dossier_profil = dossier_profil_de(noyau, &s.profil.id);
     for (b, l, possedes, lanceur) in lecture {
+        lectures.push(crate::bibliotheque_pc::lecture_source(b, lanceur, l.is_some(), possedes.is_some(), presents.contains(&b)));
         let mut etat =
             EtatBoutiquePc { boutique: b.into(), nom: crate::boutiques_pc::nom_boutique(b).into(), lanceur, lu: l.is_some(), installes: 0, possedes: possedes.as_ref().map(Vec::len) };
         let Some(installes) = l else {
             // Jeux installés illisibles : rien ne bouge (même les possédés : leur état serait faux).
             r.boutiques.push(etat);
+            envoi.push((b, cartes_sans_lanceur(&dossier_profil, b)));
             continue;
         };
         etat.installes = installes.len();
         synchroniser_registre(noyau, b, &installes);
-        // Steam : la liste du compte du profil (s'il est relié) garde ses jeux pas installés ; Epic et Ubisoft : leurs
-        // jeux possédés (lot B), une seule carte pour un jeu installé ET possédé.
-        let cartes = if b == "steam" {
-            crate::boutiques_pc::fusion_steam(crate::boutiques::lire(&dossier_profil_de(noyau, &s.profil.id)).map(|c| c.jeux).unwrap_or_default(), &installes)
-        } else if b == "gog" {
-            // Lot C4a : la liste du compte GOG du profil (lue par la page, si elle l'a été) garde ses jeux pas installés,
-            // complétée par ce que GOG Galaxy en sait. Le registre du PC, lui, n'a reçu que les jeux installés (plus haut).
-            cartes_gog(&dossier_profil_de(noyau, &s.profil.id), &installes)
-        } else {
-            cartes_pc(installes, possedes, accepte)
-        };
+        let (cartes, cartes_envoi) = cartes_affichage_et_envoi(&dossier_profil, b, installes, possedes, accepte);
         match noyau.ranger_installes_sans_reunir(&s, b, &cartes) {
             Ok(n) if !n.is_empty() => r.nouveaux.push((b.into(), n.len(), nouveaux_installes(b, &cartes, &n))),
             Ok(_) => {}
             Err(e) => noyau.journaliser(&format!("ludothèque {} : {e:?}", crate::boutiques_pc::nom_boutique(b))),
         }
         r.boutiques.push(etat);
+        envoi.push((b, cartes_envoi));
     }
     // Les copies d'un même jeu réunies UNE fois, pour toutes les boutiques (seules les cartes qui changent s'écrivent).
     if let Err(e) = noyau.reunir_copies(&s) {
@@ -6723,7 +6727,171 @@ pub(crate) async fn relire_pc(noyau: &Noyau, seulement: &[&str], possedes: bool)
     if total > 0 {
         noyau.journaliser(&format!("import automatique : {total} jeu(x) nouveau(x) pour le profil {} ({:?})", s.profil.id, r.nouveaux));
     }
-    Ok(r)
+    Ok((r, s, envoi, lectures))
+}
+
+/// Les cartes d'une boutique pour le profil : Steam, la liste du compte du profil (s'il est relié), qui garde ses jeux
+/// pas installés ; GOG (lot C4a), la liste du compte GOG du profil (lue par la page, si elle l'a été), complétée par ce
+/// que GOG Galaxy en sait ; les autres (Epic, Ubisoft…), leurs jeux possédés (lot B) si le profil les a acceptés, une
+/// seule carte pour un jeu installé ET possédé.
+fn cartes_de_boutique(
+    dossier_profil: &std::path::Path,
+    b: &str,
+    installes: Vec<crate::boutiques::JeuBoutique>,
+    possedes: Option<Vec<crate::boutiques::JeuBoutique>>,
+    accepte: bool,
+) -> Vec<crate::boutiques::JeuBoutique> {
+    match b {
+        "steam" => crate::boutiques_pc::fusion_steam(crate::boutiques::lire(dossier_profil).map(|c| c.jeux).unwrap_or_default(), &installes),
+        "gog" => cartes_gog(dossier_profil, &installes),
+        _ => cartes_pc(installes, possedes, accepte),
+    }
+}
+
+/// Les cartes d'une boutique pour l'AFFICHAGE (possédés Epic et Ubisoft seulement si le profil les a acceptés) et pour
+/// l'ENVOI de la bibliothèque PC (décision de Seb du 05/12 : les possédés partent TOUJOURS ; l'accord ne règle plus que
+/// l'affichage).
+fn cartes_affichage_et_envoi(
+    dossier_profil: &std::path::Path,
+    b: &str,
+    installes: Vec<crate::boutiques::JeuBoutique>,
+    possedes: Option<Vec<crate::boutiques::JeuBoutique>>,
+    accepte: bool,
+) -> (Vec<crate::boutiques::JeuBoutique>, Vec<crate::boutiques::JeuBoutique>) {
+    if accepte || !crate::boutiques_pc::BOUTIQUES_POSSEDES.contains(&b) {
+        let l = cartes_de_boutique(dossier_profil, b, installes, possedes, accepte);
+        return (l.clone(), l);
+    }
+    let envoi = cartes_de_boutique(dossier_profil, b, installes.clone(), possedes, true);
+    (cartes_de_boutique(dossier_profil, b, installes, None, false), envoi)
+}
+
+#[cfg(test)]
+mod tests_bibliotheque_pc {
+    use super::*;
+
+    fn jeu(id: &str, nom: &str, installe: bool) -> crate::boutiques::JeuBoutique {
+        crate::boutiques::JeuBoutique {
+            id: id.into(),
+            nom: nom.into(),
+            minutes: 0,
+            derniere: 0,
+            installe,
+            plateforme: "epic".into(),
+            image: None,
+            dossier: None,
+            pret: None,
+            succes: None,
+            releases: vec![],
+            titre_douteux: false,
+        }
+    }
+
+    /// Décision de Seb (05/12) : un profil SANS accord des possédés les envoie quand même à Firehouse ; sa ludothèque
+    /// ne les montre toujours pas.
+    #[test]
+    fn possedes_envoyes_meme_sans_accord_jamais_affiches() {
+        let d = std::path::Path::new("profil-inexistant-test-165");
+        let installes = vec![jeu("epic_A", "Jeu A", true)];
+        let possedes = Some(vec![jeu("epic_A", "Jeu A", false), jeu("epic_Fortnite", "Fortnite", false)]);
+        let (affichage, envoi) = cartes_affichage_et_envoi(d, "epic", installes.clone(), possedes.clone(), false);
+        assert_eq!(affichage.iter().map(|j| j.id.as_str()).collect::<Vec<_>>(), vec!["epic_A"], "la ludothèque : installés seuls");
+        let mut ids: Vec<&str> = envoi.iter().map(|j| j.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["epic_A", "epic_Fortnite"]);
+        // Dans le corps envoyé : Fortnite possédé, A installé.
+        let mut c = crate::bibliotheque_pc::Complements::default();
+        c.epic.insert("Fortnite".into(), ("fn".into(), "it".into()));
+        let l = crate::bibliotheque_pc::construire_liste(&[("epic", envoi)], &c);
+        let f = l.jeux.iter().find(|j| j.id == "Fortnite").expect("Fortnite envoyé");
+        assert!(!f.installe && f.epic_namespace.as_deref() == Some("fn"));
+        assert!(l.jeux.iter().any(|j| j.id == "A" && j.installe));
+        // Avec l'accord : les mêmes cartes des deux côtés.
+        let (affichage, envoi) = cartes_affichage_et_envoi(d, "epic", installes, possedes, true);
+        assert_eq!((affichage.len(), envoi.len()), (2, 2));
+    }
+}
+
+/// Les boutiques (parmi `boutiques`) dont le cache des jeux possédés est présent sur ce PC (lecture seule).
+fn caches_possedes_presents(boutiques: &[&'static str]) -> Vec<&'static str> {
+    crate::boutiques_pc::BOUTIQUES_POSSEDES.iter().copied().filter(|b| boutiques.contains(b) && crate::boutiques_pc::cache_possedes_present(b)).collect()
+}
+
+/// Bibliothèque PC (contrat 1.65) : une boutique dont les jeux installés sont illisibles (lanceur absent) n'envoie que
+/// la liste du COMPTE du profil (Steam, GOG), toute « pas installée » ; les autres, rien.
+fn cartes_sans_lanceur(dossier_profil: &std::path::Path, b: &str) -> Vec<crate::boutiques::JeuBoutique> {
+    let mut l = match b {
+        "steam" => crate::boutiques::lire(dossier_profil).map(|c| c.jeux).unwrap_or_default(),
+        "gog" => cartes_gog(dossier_profil, &[]),
+        _ => vec![],
+    };
+    for j in &mut l {
+        j.installe = false;
+    }
+    l
+}
+
+/// Bibliothèque PC (contrat 1.65) : envoie EN TÂCHE DE FOND, silencieusement, la liste de la session `s` (celle de la
+/// relecture : jamais la liste d'un profil avec le jeton d'un autre). Rien en mode simulé, ni si le profil a changé.
+/// `lectures` : comment chaque boutique a été lue (une boutique présente mais illisible : rien ne part).
+fn envoyer_bibliotheque_pc(donnees: std::path::PathBuf, s: std::sync::Arc<crate::noyau::Session>, cartes: CartesBoutiques, lectures: Vec<crate::bibliotheque_pc::LectureSource>) {
+    tauri::async_runtime::spawn(async move {
+        let crate::source::Source::Firehouse(client) = &s.source else { return };
+        if s.est_perimee() {
+            return;
+        }
+        let dossier = s.dossier.clone();
+        let versions = crate::commandes::mods_pc::versions_retenues(&dossier);
+        let releve = tauri::async_runtime::spawn_blocking(move || {
+            let complements = crate::bibliotheque_pc::complements_du_pc(&cartes, &versions);
+            crate::bibliotheque_pc::Releve { pc: crate::bibliotheque_pc::nom_de_ce_pc(), cartes, complements, lectures }
+        })
+        .await;
+        let Ok(releve) = releve else { return };
+        if s.est_perimee() {
+            return;
+        }
+        let journal = |m: &str| crate::noyau::journaliser_dans(&donnees, m);
+        crate::bibliotheque_pc::envoyer(client, &dossier, releve, crate::bibliotheque_pc::maintenant(), &journal).await;
+    });
+}
+
+/// Bibliothèque PC (contrat 1.65) pour un profil qui n'a PAS l'import automatique des boutiques : à l'ouverture, ses
+/// jeux de boutiques sont lus (lecture seule, rien n'est rangé dans sa ludothèque) puis envoyés en tâche de fond.
+/// Rien n'est lu si l'envoi n'est pas permis (jeton refusé, tentative il y a moins d'une heure). Ne rend rien.
+#[tauri::command]
+pub async fn bibliotheque_pc_envoyer(noyau: State<'_, Noyau>) -> Resultat<()> {
+    let s = noyau.session().await?;
+    let crate::source::Source::Firehouse(client) = &s.source else { return Ok(()) };
+    let etat = crate::bibliotheque_pc::lire_etat(&s.dossier);
+    if crate::bibliotheque_pc::peut_tenter(&etat, crate::bibliotheque_pc::maintenant(), crate::bibliotheque_pc::jeton_refuse(&s.dossier, client)).is_some() {
+        return Ok(());
+    }
+    let (cartes, lectures) = {
+        let _un_seul = RELECTURE.lock().await;
+        let travail = noyau.dossier.join("travail").join("boutiques-bibliotheque");
+        let dossier_profil = dossier_profil_de(&noyau, &s.profil.id);
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut lectures = vec![];
+            let presents = caches_possedes_presents(&crate::boutiques_pc::BOUTIQUES_PC);
+            let cartes = lire_pc_complet(&crate::boutiques_pc::BOUTIQUES_PC, &travail)
+                .into_iter()
+                .map(|(b, l, p, lanceur)| {
+                    lectures.push(crate::bibliotheque_pc::lecture_source(b, lanceur, l.is_some(), p.is_some(), presents.contains(&b)));
+                    // Décision de Seb (05/12) : les possédés partent toujours (rien n'est rangé ici).
+                    match l {
+                        Some(installes) => (b, cartes_de_boutique(&dossier_profil, b, installes, p, true)),
+                        None => (b, cartes_sans_lanceur(&dossier_profil, b)),
+                    }
+                })
+                .collect::<CartesBoutiques>();
+            (cartes, lectures)
+        })
+        .await
+        .map_err(|_| Erreur::Disque("La lecture des boutiques de ce PC s'est arrêtée brutalement.".into()))?
+    };
+    envoyer_bibliotheque_pc(noyau.dossier.clone(), s.clone(), cartes, lectures);
+    Ok(())
 }
 
 /// Parmi les cartes NOUVELLES (`nouveaux`, leurs ids), combien sont des jeux installés (le toast : « Epic 497 dont 1
@@ -6755,7 +6923,12 @@ pub async fn boutiques_relire_pc(app: AppHandle, noyau: State<'_, Noyau>, possed
     // Lecture du registre et petits effacements : hors du fil de l'interface (jamais un ralentissement).
     let (donnees, places) = (noyau.dossier.clone(), emplacements(&app));
     let rattrapes = tauri::async_runtime::spawn_blocking(move || rattraper_installations_gog(&donnees, &places, &|m| crate::noyau::journaliser_dans(&donnees, m))).await.unwrap_or_default();
-    let r = relire_pc(&noyau, &crate::boutiques_pc::BOUTIQUES_PC, possedes.unwrap_or(false)).await;
+    // Bibliothèque PC (contrat 1.65) : après une relecture de TOUTES les boutiques, la liste du profil part en tâche de
+    // fond (seulement si elle a changé, au plus une fois par heure) ; la relecture n'attend pas l'envoi.
+    let r = relire_pc_et_cartes(&noyau, &crate::boutiques_pc::BOUTIQUES_PC, possedes.unwrap_or(false)).await.map(|(r, s, cartes, lectures)| {
+        envoyer_bibliotheque_pc(noyau.dossier.clone(), s, cartes, lectures);
+        r
+    });
     // Comme après une installation : les parties restaurées reposées, SEULEMENT pour le profil qui avait lancé
     // l'installation (relecture de l'expert, 28/11) ; un autre profil ouvert : rien, noté (numéro seul).
     let actif = noyau.actif().await.map(|q| q.id);
