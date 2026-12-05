@@ -37,6 +37,20 @@ pub fn parametres(arguments: &[String]) -> String {
     arguments.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(" ")
 }
 
+/// Windows refuse de lancer sans élévation un programme qui l'exige (ERROR_ELEVATION_REQUIRED).
+pub const CODE_ELEVATION_REQUISE: i32 = 740;
+
+/// L'erreur d'un lancement normal refusé par Windows : 740 → le trainer demande en fait les droits administrateur
+/// (Firehouse l'a décrit sans) ; un autre code : dit par son numéro, jamais un chemin.
+pub fn erreur_de_lancement(code: Option<i32>) -> Erreur {
+    match code {
+        Some(CODE_ELEVATION_REQUISE) => Erreur::Refus(
+            "Ce trainer demande en fait les droits administrateur : Frogtend ne l'a pas lancé. Préviens un admin de Firehouse pour qu'il corrige sa description.".into(),
+        ),
+        c => Erreur::Disque(format!("Windows n'a pas pu lancer le trainer (code {}).", c.unwrap_or(0))),
+    }
+}
+
 impl PcTrainer for PcWindows {
     fn signature_valide(&self, exe: &Path) -> bool {
         crate::lancement::outil_sans_fenetre("powershell")
@@ -67,7 +81,7 @@ impl PcTrainer for PcWindows {
             .current_dir(dossier)
             .args(arguments)
             .spawn()
-            .map_err(|e| Erreur::Disque(format!("Windows n'a pas pu lancer le trainer (code {}).", e.raw_os_error().unwrap_or(0))))?;
+            .map_err(|e| erreur_de_lancement(e.raw_os_error()))?;
         Ok(Box::new(ProcessusEnfant(enfant)))
     }
 
@@ -202,6 +216,14 @@ mod tests {
     use super::*;
 
     /// Seule fonction pure du module (rien n'est lancé) : les arguments du plan, chacun entre guillemets.
+    #[test]
+    fn un_trainer_qui_exige_l_administrateur_se_dit_clairement() {
+        let e = erreur_de_lancement(Some(740)).to_string();
+        assert!(e.contains("demande en fait les droits administrateur"), "{e}");
+        assert!(erreur_de_lancement(Some(2)).to_string().contains("code 2"));
+        assert!(erreur_de_lancement(None).to_string().contains("code 0"));
+    }
+
     #[test]
     fn les_arguments_sont_entre_guillemets() {
         assert_eq!(parametres(&[]), "");

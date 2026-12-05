@@ -398,6 +398,8 @@ export interface TrainerVu {
   probleme_pc: string | null;
   avec_le_jeu: boolean;
   refuse_au_canape: boolean;
+  /** ✅ Seb 05/12 : « aucune sauvegarde à mettre à l'abri » — la réponse « jouer quand même » retenue pour ce jeu. */
+  sans_sauvegarde: boolean;
 }
 
 /** M5a : ce qu'il faut dire AVANT un lancement avec le trainer (les questions maison). */
@@ -2067,10 +2069,13 @@ export const api = {
   /** M5a : un trainer de ce jeu est-il installé sur ce PC ? (lu sur le PC : le bouton 🎯 de la fiche) */
   trainerInstalle: (id: number) => appeler<boolean>('trainer_installe', { id }),
   trainerReglage: (id: number, oui: boolean) => appeler<void>('trainer_reglage', { id, oui }),
+  /** M5a (✅ Seb 05/12) : retient (ou oublie) « jouer quand même sans sauvegarde à mettre à l'abri » pour ce jeu. */
+  trainerSansSauvegarde: (id: number, oui: boolean) => appeler<void>('trainer_sans_sauvegarde', { id, oui }),
   /** M5a : installe le trainer retenu à la révision acceptée (progression `mod-progres`). */
   trainerInstaller: (id: number, cle: string, revision: string, suivi: number, profil: string | null = null) =>
     appeler<void>('trainer_installer', { id, cle, revision, suivi, profil }),
-  /** M5a : l'abri des parties d'avant ; `false` : aucune sauvegarde trouvée (la personne répond). */
+  /** M5a : l'abri des parties d'avant ; `false` : aucune sauvegarde trouvée et pas de réponse retenue (la personne
+   * répond) ; « Frogtend ne sait pas où » : erreur `abri_impossible` (cause `inconnu`). */
   trainerAbriAvant: (id: number) => appeler<boolean>('trainer_abri_avant', { id }),
   /** M5a : prépare un lancement avec le trainer (plan relu, vérifié sur le PC) ; rend ce qu'il faut dire avant. */
   trainerPreparer: (id: number) => appeler<PreparationTrainer>('trainer_preparer', { id }),

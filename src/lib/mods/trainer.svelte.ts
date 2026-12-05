@@ -5,13 +5,13 @@
 // trouvée ; question maison avant CHAQUE lancement d'un trainer administrateur). Le cœur revérifie tout ; jamais une
 // boîte native.
 import { api, type TrainerVu } from '$lib/api';
-import { confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
+import { choisir, confirmer, fermerToast, informer, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { etat } from '$lib/etat.svelte';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
 import { auCanape } from '$lib/taodbox/canape';
 import { avecProgres } from './progres.svelte';
-import { libelleInstaller, messageEvenement, nomTrainer, QUESTION_ADMIN, QUESTION_SANS_SAUVEGARDE, REFUS_CANAPE, texteAccordTrainer, texteAvantLancement } from './trainer';
+import { libelleInstaller, messageEvenement, nomTrainer, texteAccordTrainer, texteFenetreTrainer, titreRefus } from './trainer';
 
 /** La section « 🎯 Trainer » d'un jeu. */
 export class TrainerJeu {
@@ -93,6 +93,21 @@ export class TrainerJeu {
     }
   }
 
+  /** ✅ Seb 05/12 : oublie (ou retient) la réponse « jouer quand même sans sauvegarde à mettre à l'abri » de ce jeu. */
+  async basculerSansSauvegarde() {
+    const v = this.vu;
+    if (!v || this.occupe) return;
+    this.occupe = true;
+    try {
+      await api.trainerSansSauvegarde(this.id, !v.sans_sauvegarde);
+      this.vu = { ...v, sans_sauvegarde: !v.sans_sauvegarde };
+    } catch (e) {
+      toast(`Réglage pas changé : ${motifDuRefus(e)}`, 'erreur');
+    } finally {
+      this.occupe = false;
+    }
+  }
+
   /** « Lancer le trainer avec le jeu » : oui ↔ non (bureau et canapé). */
   async basculerAvecLeJeu() {
     const v = this.vu;
@@ -109,38 +124,55 @@ export class TrainerJeu {
   }
 }
 
-/** Ce que rend la préparation d'un lancement avec le trainer. */
-export type PreparationLancement = { admin: boolean } | 'annule' | 'refuse';
+/** Ce que rend la préparation d'un lancement avec le trainer : avec (et si Windows demandera l'autorisation), `sans`
+ * (la personne joue sans le trainer), ou `annule` (rien ne se lance). */
+export type PreparationLancement = { admin: boolean } | 'sans' | 'annule';
 
-/** Avant un lancement « avec le trainer » : le lancement préparé par le cœur (refus dit dans une fenêtre maison), les
- * avertissements de lancement (hors ligne seulement…), l'abri des parties (aucune sauvegarde trouvée : « Lancer quand
- * même ? »), puis, pour un trainer administrateur, la question maison (avant CHAQUE lancement). */
-export async function preparerTrainer(id: number, titre: string): Promise<PreparationLancement> {
+/** Avant un lancement « avec le trainer » (dans `jouer`, AVANT l'attente d'une boutique) :
+ * 1. le lancement préparé par le cœur (« 🎯 Préparation du trainer… ») ; un refus : UNE fenêtre (par le réglage « avec
+ *    le jeu » : « ▶ Jouer sans le trainer » / « Annuler » ; par le bouton 🎯 : le motif) ;
+ * 2. l'abri des parties (« 🛟 Tes parties d'abord… »), sans question s'il réussit ; un échec : la fenêtre maison
+ *    habituelle ;
+ * 3. UNE fenêtre « 🎯 Jouer avec le trainer ? » : avertissements, « aucune sauvegarde » s'il y a lieu, l'autorisation
+ *    de Windows d'un trainer administrateur (à CHAQUE lancement, ✅ Seb 04/12), le clavier au canapé, les touches —
+ *    « 🎯 Jouer avec le trainer » / « ▶ Jouer sans le trainer » / « Annuler ». Avec, sans sauvegarde : la réponse est
+ *    retenue pour ce jeu (✅ Seb 05/12). */
+export async function preparerTrainer(id: number, titre: string, parReglage = false): Promise<PreparationLancement> {
   let p;
+  const t = toastProgres('🎯 Préparation du trainer…');
   try {
     p = await api.trainerPreparer(id);
   } catch (e) {
+    fermerToast(t);
     const m = motifDuRefus(e);
-    await informer('🎯 Pas de trainer pour cette partie', m);
-    return 'refuse';
+    if (parReglage) return (await confirmer(titreRefus(m), { message: m, libelleValider: '▶ Jouer sans le trainer' })) ? 'sans' : 'annule';
+    await informer(titreRefus(m), m);
+    return 'annule';
   }
-  // Au canapé, un trainer administrateur est refusé AVANT tout (le cœur le refuse aussi).
-  if (p.admin && auCanape()) {
-    await informer('🎯 À lancer depuis le bureau', REFUS_CANAPE);
-    return 'refuse';
-  }
-  const avant = texteAvantLancement(p);
-  if (avant && !(await confirmer(`🎯 « ${titre} » avec le trainer`, { message: avant, libelleValider: '🎯 Continuer' }))) return 'annule';
-  // L'abri des parties d'abord (déclencheur « avant_trainer ») ; un échec : la fenêtre maison habituelle.
-  const abri = await avecAbriAvant(id, 'avant_trainer', async () => {
-    if (await api.trainerAbriAvant(id)) return true;
-    const oui = await confirmer('🛟 Aucune sauvegarde trouvée', { message: QUESTION_SANS_SAUVEGARDE, libelleValider: '🎯 Lancer quand même' });
-    if (!oui) return false;
-    await api.partiesContinuerSansAbri(id, 'avant_trainer');
-    return true;
-  });
+  fermerToast(t);
+  // L'abri des parties d'abord (déclencheur « avant_trainer ») : sans question s'il réussit.
+  let aucune = false;
+  const abri = await avecAbriAvant(
+    id,
+    'avant_trainer',
+    async () => {
+      aucune = !(await api.trainerAbriAvant(id));
+      return true;
+    },
+    { jeuPc: true },
+  );
   if (!abri) return 'annule';
-  if (p.admin && !(await confirmer('🛡 Droits administrateur', { message: QUESTION_ADMIN, libelleValider: 'Continuer' }))) return 'annule';
+  const c = await choisir<'avec' | 'sans'>(
+    `🎯 « ${titre} » : jouer avec le trainer ?`,
+    [
+      { valeur: 'avec', libelle: '🎯 Jouer avec le trainer', premier: true },
+      { valeur: 'sans', libelle: '▶ Jouer sans le trainer' },
+    ],
+    texteFenetreTrainer(p, { aucuneSauvegarde: aucune, canape: auCanape() }),
+  );
+  if (c === null) return 'annule';
+  if (c === 'sans') return 'sans';
+  if (aucune) await api.trainerSansSauvegarde(id, true).catch(() => {});
   return { admin: p.admin };
 }
 

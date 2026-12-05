@@ -45,6 +45,8 @@ pub struct TrainerVu {
     pub avec_le_jeu: bool,
     /// Au canapé, un trainer administrateur est refusé (dit AVANT).
     pub refuse_au_canape: bool,
+    /// ✅ Seb 05/12 : « aucune sauvegarde à mettre à l'abri » — la réponse « lancer quand même » retenue pour ce jeu.
+    pub sans_sauvegarde: bool,
 }
 
 /// L'écran d'un trainer retenu : la liste de Firehouse, son plan lu (ou son refus), l'outil du registre, l'état sur le PC.
@@ -70,7 +72,7 @@ pub fn construire_vu(
         return TrainerVu { etat: "refuse", message: Some("Firehouse décrit ce trainer d'une façon que Frogtend ne sait pas vérifier : rien n'est installé ni lancé.".into()), ..base };
     };
     if t.jeu != domaine {
-        return TrainerVu { etat: "refuse", message: Some("Ce trainer est fait pour un autre jeu : rien n'est installé ni lancé.".into()), ..base };
+        return TrainerVu { etat: "refuse", message: Some(tr::AUTRE_JEU.into()), ..base };
     }
     let verdict = liste.lus().into_iter().find(|x| x.cle == cle).map(|x| x.verdict).unwrap_or_else(|| plan.verdict.clone());
     let page = o.source.url_affichee.clone().filter(|u| u.starts_with("https://") && u.len() <= 300 && !u.chars().any(char::is_control));
@@ -173,7 +175,8 @@ pub async fn trainer_etat(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> R
         _ => None,
     };
     let probleme = if lu.plan.is_ok() { probleme_sur_le_pc(&app, &lu, posee).await } else { None };
-    let vu = construire_vu(&domaine, &lu.liste, lu.plan, lu.outil.as_ref(), op.as_ref().map(|o| o.garde.as_path()), probleme, avec);
+    let mut vu = construire_vu(&domaine, &lu.liste, lu.plan, lu.outil.as_ref(), op.as_ref().map(|o| o.garde.as_path()), probleme, avec);
+    vu.sans_sauvegarde = tr::sans_sauvegarde_retenu(&s.dossier, id);
     noyau.journaliser(&format!("trainer du jeu {id} ({domaine}) : {}{}", vu.etat, vu.outil.as_ref().map(|o| format!(", {} {}", o.cle, o.etat)).unwrap_or_default()));
     Ok(vu)
 }
@@ -232,6 +235,9 @@ pub async fn trainer_installer(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
     }
     lu.plan.as_ref().map_err(|m| Erreur::Refus(m.clone()))?;
     let o = lu.outil.clone().filter(|o| o.trainer_sain().is_some()).ok_or_else(|| Erreur::Refus("Firehouse décrit ce trainer d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into()))?;
+    if o.trainer.as_ref().is_some_and(|t| t.jeu != domaine) {
+        return Err(Erreur::Refus(tr::AUTRE_JEU.into()));
+    }
     if o.revision != revision {
         return Err(Erreur::Conflit(format!("« {} » a changé chez Firehouse depuis ton accord : relis ce qui sera installé et redis oui.", o.nom.trim())));
     }
@@ -328,13 +334,19 @@ pub async fn trainer_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64) 
     let cle = lu.liste.choix_lu().ok_or_else(|| Erreur::Refus("Firehouse ne propose aucun trainer pour ce jeu.".into()))?;
     let plan = lu.plan.clone().map_err(Erreur::Refus)?;
     let o = lu.outil.clone().filter(|o| o.trainer_sain().is_some()).ok_or_else(|| Erreur::Refus("Firehouse décrit ce trainer d'une façon que Frogtend ne sait pas vérifier : rien n'est lancé.".into()))?;
+    if o.trainer.as_ref().is_some_and(|t| t.jeu != domaine) {
+        return Err(Erreur::Refus(tr::AUTRE_JEU.into()));
+    }
     if (plan.admin || o.trainer.as_ref().is_some_and(|t| t.admin)) && taodbox_actif(&app) {
         return Err(Erreur::Refus(tr::REFUS_CANAPE.into()));
     }
     let op = outils_pc(&app)?;
-    let pose = crate::mods::outil_pose(&op.garde, &cle).filter(|m| m.etat == "installe");
-    if pose.is_none() {
+    let Some(pose) = crate::mods::outil_pose(&op.garde, &cle).filter(|m| m.etat == "installe") else {
         return Err(Erreur::Refus("Le trainer n'est pas encore installé : installe-le d'abord depuis la page 🧩 Mods du jeu.".into()));
+    };
+    // Le trainer posé doit être celui que Firehouse sert aujourd'hui (le plan le décrit) : sinon, le mettre à jour.
+    if pose.outil.as_ref().map(|x| x.revision.as_str()) != Some(o.revision.as_str()) {
+        return Err(Erreur::Refus(tr::A_METTRE_A_JOUR.into()));
     }
     let dossier = op.dossier_de(&cle)?;
     let programme = {
@@ -357,7 +369,7 @@ pub async fn trainer_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64) 
     let mut plan = plan;
     plan.admin = vue.admin;
     plan.touches = vue.touches.clone();
-    tr::retenir(&s.dossier, id, tr::Prepare { plan, programme, dossier, domaine: domaine.clone(), version_exe: lu.version.clone() });
+    tr::retenir(&s.dossier, id, tr::Prepare { plan, programme, dossier, domaine: domaine.clone(), version_exe: lu.version.clone(), signe: t.signe });
     noyau.journaliser(&format!("trainer {cle} du jeu {id} ({domaine}) : lancement préparé (admin {}, hors ligne {})", vue.admin, vue.hors_ligne));
     Ok(vue)
 }
@@ -368,21 +380,31 @@ pub(crate) struct TrainerDeLaPartie {
     pub session: std::sync::Arc<crate::noyau::Session>,
 }
 
-/// Dans `jeu_jouer`, AVANT de lancer le jeu : le lancement préparé (un quart d'heure au plus), revérifié — au canapé un
-/// trainer administrateur refusé ; un administrateur sans le oui de la personne à la question maison : refusé ; son
-/// programme toujours dans son dossier ; les parties à l'abri (aucune sauvegarde : refusé, la personne doit répondre).
+/// Dans `jeu_jouer`, APRÈS les refus qui ne coûtent rien (pack en cours, jeu déjà occupé) et AVANT de lancer le jeu : le
+/// lancement préparé (un quart d'heure au plus ; LU, pas pris : un lancement qui échoue avant le jeu ne le perd pas),
+/// revérifié — au canapé un trainer administrateur refusé ; un administrateur sans le oui de la personne : refusé ; son
+/// programme toujours dans son dossier, sa signature revérifiée s'il est annoncé signé ; les parties à l'abri (le jeu
+/// est déjà tenu par ce lancement ; aucune sauvegarde sans réponse retenue : refusé, la personne doit répondre).
 pub(crate) async fn avant_la_partie(app: &AppHandle, noyau: &Noyau, id: i64, admin_accepte: bool) -> Resultat<TrainerDeLaPartie> {
     let s = noyau.session().await?;
-    let p = tr::prendre(&s.dossier, id).ok_or_else(|| Erreur::Refus("Le lancement avec le trainer n'est plus préparé : relance « 🎯 Jouer avec le trainer ».".into()))?;
+    let p = tr::lire(&s.dossier, id).ok_or_else(|| Erreur::Refus("Le lancement avec le trainer n'est plus préparé : relance « 🎯 Jouer avec le trainer ».".into()))?;
     if p.plan.admin && taodbox_actif(app) {
         return Err(Erreur::Refus(tr::REFUS_CANAPE.into()));
     }
     if p.plan.admin && !admin_accepte {
         return Err(Erreur::Refus("Ce trainer demande les droits administrateur : réponds d'abord à la question de Frogtend.".into()));
     }
-    let (d, c) = (p.dossier.clone(), p.plan.chemin.clone());
-    tauri::async_runtime::spawn_blocking(move || tr::programme_dans(&d, &c)).await.map_err(|_| Erreur::Disque("La vérification du trainer s'est arrêtée brutalement.".into()))??;
-    if !abri_avant_trainer(noyau, id, false, true, crate::nuage_steam::dossiers_windows).await? {
+    let (d, c, signe, pc) = (p.dossier.clone(), p.plan.chemin.clone(), p.signe, pc_windows(app));
+    tauri::async_runtime::spawn_blocking(move || -> Resultat<()> {
+        let programme = tr::programme_dans(&d, &c)?;
+        if signe && !tr::PcTrainer::signature_valide(&pc, &programme) {
+            return Err(Erreur::Refus("La signature de ce trainer n'est pas valable : Frogtend ne le lance pas.".into()));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| Erreur::Disque("La vérification du trainer s'est arrêtée brutalement.".into()))??;
+    if !abri_avant_trainer(noyau, id, true, true, crate::nuage_steam::dossiers_windows).await? {
         return Err(Erreur::Refus(format!("{} Relance « 🎯 Jouer avec le trainer » pour répondre.", tr::QUESTION_SANS_SAUVEGARDE)));
     }
     noyau.journaliser(&format!("trainer {} du jeu {id} : parties à l'abri, lancement avec le jeu", p.plan.cle));
@@ -395,8 +417,23 @@ fn dire(app: &AppHandle, id: i64, etat: &str, message: Option<&str>) {
     let _ = app.emit("trainer", serde_json::json!({ "jeu": id, "etat": etat, "message": message }));
 }
 
+/// Le jeu est parti avec le trainer : son lancement préparé est consommé (le suivant se prépare de nouveau).
+pub(crate) fn parti(t: &TrainerDeLaPartie, id: i64) {
+    tr::consommer(&t.session.dossier, id);
+}
+
+/// Le message d'un lancement impossible : celui du lancement normal (sans chemin), sinon une phrase générale.
+fn message_impossible(c: &str) -> String {
+    if c.starts_with("code ") || c.trim().is_empty() || c.chars().count() > 300 {
+        "Windows n'a pas pu lancer le trainer : le jeu continue sans lui.".into()
+    } else {
+        format!("{} Le jeu continue sans lui.", c.trim())
+    }
+}
+
 /// Dans `jeu_jouer`, la partie lancée (numéro `numero`, processus `pid`) : le trainer est lancé EN FOND après la fenêtre
-/// visible du jeu puis son délai, la partie revérifiée, le premier plan rendu au jeu. Le jeu, lui, n'est jamais élevé.
+/// visible du jeu puis son délai, la partie revérifiée (jamais une partie déjà finie), le premier plan rendu au jeu (sauf
+/// menu en jeu ouvert ou jeu figé), puis surveillé jusqu'à la fin de la partie. Le jeu, lui, n'est jamais élevé.
 pub(crate) fn lancer_en_fond(app: &AppHandle, numero: u64, pid: u32, id: i64, t: &TrainerDeLaPartie) {
     let p = &t.prepare;
     let l = tr::ALancer {
@@ -415,10 +452,14 @@ pub(crate) fn lancer_en_fond(app: &AppHandle, numero: u64, pid: u32, id: i64, t:
     let (app, pc) = (app.clone(), pc_windows(app));
     std::thread::spawn(move || {
         let menu = app.state::<crate::menu_jeu::MenuJeu>();
-        let en_cours = || menu.en_cours(numero);
+        let en_cours = || menu.en_cours(numero) && !tr::partie_finie(numero);
         let visible = || crate::plein_ecran::fenetre_visible(&crate::lancement::processus_de_la_partie(pid));
         let premier = || {
             std::thread::sleep(std::time::Duration::from_millis(500));
+            // Jamais par-dessus le menu en jeu ouvert, ni un jeu figé (la personne y revient elle-même).
+            if menu.ouvert.load(std::sync::atomic::Ordering::SeqCst) || crate::figer::est_fige() {
+                return;
+            }
             if !crate::menu_jeu::reprendre(&crate::lancement::processus_de_la_partie(pid)) {
                 app.state::<Noyau>().journaliser(&format!("trainer du jeu {id} : le premier plan n'a pas pu être rendu au jeu"));
             }
@@ -430,14 +471,24 @@ pub(crate) fn lancer_en_fond(app: &AppHandle, numero: u64, pid: u32, id: i64, t:
             tr::Issue::Lance => {
                 noyau.journaliser(&format!("trainer {} du jeu {id} lancé ({})", l.cle, if l.admin { "élevé" } else { "normal" }));
                 dire(&app, id, "lance", None);
+                // La surveillance : l'instant où il se ferme de lui-même (pour le retour de la partie).
+                while tr::surveiller(numero) {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            }
+            tr::Issue::LancePuisFerme { reste_ouvert } => {
+                noyau.journaliser(&format!("trainer {} du jeu {id} lancé puis fermé (la partie venait de finir){}", l.cle, if *reste_ouvert { ", resté ouvert" } else { "" }));
+                if *reste_ouvert {
+                    dire(&app, id, "reste_ouvert", Some(tr::RESTE_OUVERT));
+                }
             }
             tr::Issue::Refuse => {
                 noyau.journaliser(&format!("trainer {} du jeu {id} : autorisation refusée (1223), le jeu continue sans", l.cle));
                 dire(&app, id, "refuse", Some(tr::AUTORISATION_REFUSEE));
             }
             tr::Issue::Impossible(c) => {
-                noyau.journaliser(&format!("trainer {} du jeu {id} : pas lancé ({c})", l.cle));
-                dire(&app, id, "impossible", Some("Windows n'a pas pu lancer le trainer : le jeu continue sans lui."));
+                noyau.journaliser(&format!("trainer {} du jeu {id} : pas lancé", l.cle));
+                dire(&app, id, "impossible", Some(&message_impossible(c)));
             }
             tr::Issue::FenetreJamaisVue => {
                 noyau.journaliser(&format!("trainer {} du jeu {id} : fenêtre du jeu pas vue en 180 s, pas lancé", l.cle));
@@ -448,29 +499,33 @@ pub(crate) fn lancer_en_fond(app: &AppHandle, numero: u64, pid: u32, id: i64, t:
     });
 }
 
-/// À la fin de la partie `numero` (normale ou plantage) : le trainer fermé (5 s), resté ouvert → dit ; le retour
-/// `lancement_ok` / `lancement_plante` noté d'après la durée (jamais si le trainer n'a pas été lancé).
-pub(crate) async fn apres_la_partie(app: &AppHandle, numero: u64, id: i64, secondes: Option<u64>, session: &std::sync::Arc<crate::noyau::Session>) {
+/// À la fin de la partie `numero` (normale ou plantage) : la partie notée finie, le trainer fermé (5 s), resté ouvert →
+/// dit ; le retour `lancement_ok` / `lancement_plante` noté d'après la vie du TRAINER (jamais s'il n'a pas été lancé).
+pub(crate) async fn apres_la_partie(app: &AppHandle, numero: u64, id: i64, session: &std::sync::Arc<crate::noyau::Session>) {
     let fin = tauri::async_runtime::spawn_blocking(move || tr::fermer(numero, tr::ATTENTE_FERMETURE)).await.unwrap_or(tr::FinTrainer::PasLance);
     let noyau = app.state::<Noyau>();
-    let l = match fin {
-        tr::FinTrainer::PasLance => return,
-        tr::FinTrainer::Ferme(l) => {
-            noyau.journaliser(&format!("trainer {} du jeu {id} fermé avec la partie", l.cle));
-            l
-        }
-        tr::FinTrainer::ResteOuvert(l) => {
-            noyau.journaliser(&format!("trainer {} du jeu {id} resté ouvert après la partie", l.cle));
-            dire(app, id, "reste_ouvert", Some(tr::RESTE_OUVERT));
-            l
-        }
-    };
-    let Some(secondes) = secondes else { return };
-    if let Some(r) = tr::retour_de_partie(&l, secondes, crate::mods_outils::iso_utc(nr::maintenant_unix())) {
-        noyau.journaliser(&format!("trainer {} du jeu {id} : retour {} ({secondes} s)", l.cle, r.evenement));
+    let tr::FinTrainer::Fin { lancement: l, a_tourne, vivait_a_la_fin, reste_ouvert } = &fin else { return };
+    if *reste_ouvert {
+        noyau.journaliser(&format!("trainer {} du jeu {id} resté ouvert après la partie", l.cle));
+        dire(app, id, "reste_ouvert", Some(tr::RESTE_OUVERT));
+    } else {
+        noyau.journaliser(&format!("trainer {} du jeu {id} fermé avec la partie ({} s, {})", l.cle, a_tourne.as_secs(), if *vivait_a_la_fin { "ouvert jusqu'à la fin" } else { "fermé avant" }));
+    }
+    if let Some(r) = tr::retour_de_partie(&fin, crate::mods_outils::iso_utc(nr::maintenant_unix())) {
+        noyau.journaliser(&format!("trainer {} du jeu {id} : retour {}", l.cle, r.evenement));
         let _ = crate::retours_pose::ajouter(&session.dossier, r);
         super::mods_pc::envoyer_retours_en_fond(app, session);
     }
+}
+
+/// 🛟 ✅ Seb 05/12 : retient (ou oublie) pour ce jeu la réponse « lancer quand même » quand aucune sauvegarde n'est à
+/// mettre à l'abri (bureau et canapé ; jamais pour un abri impossible).
+#[tauri::command]
+pub async fn trainer_sans_sauvegarde(noyau: State<'_, Noyau>, id: i64, oui: bool) -> Resultat<()> {
+    let s = noyau.session().await?;
+    tr::regler_sans_sauvegarde(&s.dossier, id, oui)?;
+    noyau.journaliser(&format!("trainer du jeu {id} : sans sauvegarde à l'abri, réponse retenue {}", if oui { "oui" } else { "non" }));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -484,6 +539,13 @@ mod tests {
 
     fn plan(f: &str, cle: &str) -> Result<tr::PlanLu, String> {
         tr::lire_plan(&serde_json::from_str(f).unwrap(), cle).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn un_lancement_impossible_se_dit_sans_code_brut_ni_chemin() {
+        assert_eq!(message_impossible("code 0x80070005"), "Windows n'a pas pu lancer le trainer : le jeu continue sans lui.");
+        let e = crate::trainers_windows::erreur_de_lancement(Some(740)).to_string();
+        assert!(message_impossible(&e).contains("demande en fait les droits administrateur") && message_impossible(&e).ends_with("Le jeu continue sans lui."));
     }
 
     #[test]

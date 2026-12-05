@@ -624,6 +624,13 @@ export async function jouer(id: number, emulateur?: string, version?: string, ca
   // Un seul lancement à la fois (un jeu de boutique peut mettre plusieurs minutes à démarrer).
   if (partie.lancement !== null) return;
   partie.lancement = id;
+  // M5a : avec le trainer (le bouton 🎯, ou le réglage « lancer le trainer avec le jeu » d'un jeu PC) : préparé, parties
+  // à l'abri et UNE fenêtre de questions AVANT tout le reste (avant l'attente d'une boutique).
+  const avecTrainer = await trainerAvantDeJouer(id, emulateur, trainer).catch((): null => null);
+  if (avecTrainer === 'annule') {
+    partie.lancement = null;
+    return;
+  }
   // Un jeu de boutique : sa boutique le prépare (mise à jour…), on le dit tout de suite.
   const b = tele.jeux[id]?.installation?.boutique;
   // Le nom tiré de la boutique (lot A : Ubisoft, Amazon, Xbox… aussi), jamais écrit en dur.
@@ -634,7 +641,7 @@ export async function jouer(id: number, emulateur?: string, version?: string, ca
   // Attente des boutiques (30/11) : la fenêtre « ⏳ Steam prépare… » s'ouvre sur l'événement du cœur.
   const finAttente = b ? commencerAttenteBoutique(id, tele.jeux[id]?.titre ?? 'le jeu', nomBoutique, auCanape, attente) : null;
   try {
-    await jouerSansAttente(id, emulateur, version, carte, trainer);
+    await jouerSansAttente(id, emulateur, version, carte, avecTrainer);
   } finally {
     if (attente !== null) fermerToast(attente);
     finAttente?.();
@@ -642,7 +649,17 @@ export async function jouer(id: number, emulateur?: string, version?: string, ca
   }
 }
 
-async function jouerSansAttente(id: number, emulateur?: string, version?: string, carte?: number, trainer?: boolean) {
+/** M5a : le trainer d'un lancement : `trainer` (le bouton 🎯), sinon le réglage « lancer le trainer avec le jeu » d'un
+ * jeu PC installé. Rend la préparation (`{admin}`), `null` (sans trainer) ou `annule`. */
+async function trainerAvantDeJouer(id: number, emulateur: string | undefined, trainer: boolean | undefined): Promise<{ admin: boolean } | null | 'annule'> {
+  const j = tele.jeux[id];
+  const parReglage = trainer === undefined && j?.plateforme === 'Windows' && !!j?.installation && emulateur === undefined;
+  if (!trainer && !(parReglage && (await api.trainerAvecLeJeu(id).catch(() => false)))) return null;
+  const p = await preparerTrainer(id, j?.titre ?? 'Le jeu', !trainer);
+  return p === 'sans' ? null : p;
+}
+
+async function jouerSansAttente(id: number, emulateur?: string, version?: string, carte?: number, avecTrainer: { admin: boolean } | null = null) {
   const j = tele.jeux[id];
   // Sa console se prépare encore (installation de l'émulateur après le oui) : on l'attend, puis on lance — jamais une
   // 2e préparation en même temps (essai de Seb, 28/10).
@@ -663,19 +680,6 @@ async function jouerSansAttente(id: number, emulateur?: string, version?: string
   // Un jeu rangé dans une archive avec une image disque (un .zip PS3…) : l'émulateur ne le lirait pas (essai de Seb,
   // 03/11 : RPCS3 « Invalid file or folder » sur le .zip de MGS4). Décompressé d'abord, après un oui.
   if (version === undefined && !(await decompresserAvantDeJouer(id, j?.titre ?? 'Le jeu'))) return;
-  // M5a : avec le trainer (le bouton 🎯, ou le réglage « lancer le trainer avec le jeu » d'un jeu PC) : préparé, parties
-  // à l'abri et questions posées AVANT le lancement. Par le réglage, un trainer qui ne peut pas partir laisse jouer sans.
-  let avecTrainer: { admin: boolean } | null = null;
-  const parReglage = trainer === undefined && j?.plateforme === 'Windows' && !!j?.installation && emulateur === undefined;
-  if (trainer || (parReglage && (await api.trainerAvecLeJeu(id).catch(() => false)))) {
-    const p = await preparerTrainer(id, j?.titre ?? 'Le jeu');
-    if (p === 'annule') return;
-    if (p === 'refuse') {
-      if (trainer) return;
-      const sans = await confirmer('🎯 Le trainer ne part pas', { message: 'Lancer le jeu sans le trainer ?', libelleValider: '▶ Jouer sans le trainer' });
-      if (!sans) return;
-    } else avecTrainer = p;
-  }
   let compilationDite = false;
   for (let essai = 0; essai < 2; essai++) {
     // Un jeu PS3 qui va compiler (1re partie, ou RPCS3 mis à jour) : le dire AVANT (✅ Seb 30/10 : « ne quitte pas ») —

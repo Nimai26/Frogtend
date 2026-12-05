@@ -9,7 +9,7 @@
 //!
 //! Événements : pose_ok, pose_echec, retrait_ok, retrait_echec, outil_pose_ok, outil_pose_echec ; M5a (contrat 1.63
 //! lot 4a, § J bis) : `lancement_ok` / `lancement_plante`, seulement pour un TRAINER (`outil` = `trainer_<n>`, avec
-//! `version_exe`) — ce qui le rend « confirmé » chez Firehouse.
+//! `version_exe` exigée) — ce qui le rend « confirmé » chez Firehouse.
 
 use crate::erreurs::{Erreur, Resultat};
 use crate::nexus_relais::{EnvoiRetours, Relais, Retour, LOT_RETOURS};
@@ -76,7 +76,7 @@ pub fn valable(r: &Retour) -> bool {
     };
     // M5a : `lancement_ok` / `lancement_plante` : un trainer seulement, avec la version de son programme du jeu.
     let lancement = EVENEMENTS_LANCEMENT.contains(&r.evenement.as_str());
-    let lancement_ok = !lancement || (r.outil.as_deref().is_some_and(crate::mods_outils::cle_trainer_sure) && r.code.is_none());
+    let lancement_ok = !lancement || (r.outil.as_deref().is_some_and(crate::mods_outils::cle_trainer_sure) && r.code.is_none() && r.version_exe.as_deref().is_some_and(|v| !v.trim().is_empty()));
     crate::nexus_relais::domaine_valable(&r.jeu)
         && EVENEMENTS.contains(&r.evenement.as_str())
         && lancement_ok
@@ -270,6 +270,8 @@ mod tests {
         assert!(valable(&Retour { evenement: "lancement_plante".into(), ..t.clone() }));
         assert!(!valable(&Retour { outil: Some("reframework".into()), ..t.clone() }));
         assert!(!valable(&Retour { code: Some("inconnu".into()), ..t.clone() }));
+        assert!(!valable(&Retour { version_exe: None, ..t.clone() }), "la version du jeu est exigée");
+        assert!(!valable(&Retour { version_exe: Some(" ".into()), ..t.clone() }));
         assert!(!valable(&Retour { evenement: "lancement_douteux".into(), ..t }));
         assert!(!valable(&retour("pose_ok", "hier")));
     }

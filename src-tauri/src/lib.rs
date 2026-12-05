@@ -718,6 +718,7 @@ pub fn run() {
             commandes::trainers_pc::trainer_reglage,
             commandes::trainers_pc::trainer_avec_le_jeu,
             commandes::trainers_pc::trainer_installe,
+            commandes::trainers_pc::trainer_sans_sauvegarde,
             commandes::trainers_pc::trainer_installer,
             commandes::trainers_pc::trainer_abri_avant,
             commandes::trainers_pc::trainer_preparer,
@@ -949,6 +950,8 @@ pub fn run() {
             // Frogtend se ferme pendant que le menu fige un jeu : le jeu repart d'abord (jamais un jeu laissé figé).
             if let tauri::RunEvent::Exit = evenement {
                 commandes::degeler_la_partie(app);
+                // M5a : un trainer lancé par Frogtend ne reste jamais ouvert derrière lui (fermé par son handle).
+                trainers::fermer_tout();
             }
         });
 }

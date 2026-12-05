@@ -2848,9 +2848,6 @@ pub async fn jeu_jouer(
     // Et tant que ce lancement se prépare (jusqu'au retour, la partie est alors celle du menu en jeu), aucun émulateur
     // ne s'ouvre seul.
     let _lancement = noyau.commencer_lancement()?;
-    // M5a (contrat 1.63 lot 4a) : « avec le trainer » — le lancement préparé (`trainer_preparer`) revérifié, la question
-    // de l'administrateur répondue, les parties à l'abri, AVANT de rien lancer ; le jeu, lui, se lance normalement.
-    let trainer_partie = if trainer.unwrap_or(false) { Some(trainers_pc::avant_la_partie(&app, &noyau, id, trainer_admin.unwrap_or(false)).await?) } else { None };
     // M4a : une pose de pack oubliée (plus aucun geste depuis longtemps) rend le jeu ; une pose EN COURS : refusé, dit.
     packs_pc::refuser_si_pack_en_cours(&noyau, id)?;
     // Mods Switch : jamais de partie pendant qu'un mod de CE jeu arrive (tous profils confondus) — la pose lirait un
@@ -2871,6 +2868,10 @@ pub async fn jeu_jouer(
     // M2c ; `deja_suivi` est lu AVANT, il consulte `est_occupe`). La garde rend le jeu sur chaque échec d'ici au
     // lancement.
     let occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Ce jeu est déjà en train de se lancer ou de tourner.".into()))?;
+    // M5a (contrat 1.63 lot 4a) : « avec le trainer » — APRÈS les refus qui ne coûtent rien, le lancement préparé
+    // (`trainer_preparer`) revérifié, la question de l'administrateur répondue, les parties à l'abri (le jeu déjà tenu par
+    // ce lancement), AVANT de rien lancer ; le jeu, lui, se lance normalement. Un échec rend le jeu (la garde).
+    let trainer_partie = if trainer.unwrap_or(false) { Some(trainers_pc::avant_la_partie(&app, &noyau, id, trainer_admin.unwrap_or(false)).await?) } else { None };
     let (plateforme, titre) = jeu.map(|j| (j.plateforme, j.titre)).unwrap_or_default();
     // Pour l'index des captures (la galerie montre le titre même si le jeu quitte le PC).
     let (titre_captures, plateforme_captures) = (titre.clone(), plateforme.clone());
@@ -3267,6 +3268,10 @@ pub async fn jeu_jouer(
             return Err(e);
         }
     };
+    // M5a : le jeu est parti : le lancement préparé du trainer est consommé.
+    if let Some(t) = &trainer_partie {
+        trainers_pc::parti(t, id);
+    }
     // MAME sans le script de pause (lanceur choisi, ROM non zip, script de la personne…) : le menu ne promet rien.
     if id_emulateur.as_deref() == Some("mame") && !noyau.pause_mame.load(std::sync::atomic::Ordering::SeqCst) {
         id_emulateur = None;
@@ -3554,7 +3559,7 @@ pub async fn jeu_jouer(
         let fin = noyau.suivre_partie(id, pid, dossiers).await;
         // M5a : le trainer fermé avec la partie (normale ou plantage), et son retour d'après la durée.
         if let Some(s) = &session_trainer {
-            trainers_pc::apres_la_partie(&app2, numero, id, fin.as_ref().ok().map(|f| f.secondes), s).await;
+            trainers_pc::apres_la_partie(&app2, numero, id, s).await;
         }
         // Un dernier passage : une capture prise juste avant de quitter.
         if let Some(v) = veilleur_captures {
@@ -11198,6 +11203,12 @@ pub(crate) async fn abri_avant_a_part(
     if a_accord(&SANS_ABRI, noyau, &profil, id, op) {
         return Ok(());
     }
+    // M5a : avant le trainer, « aucune sauvegarde » n'est pas un abri fait (la personne y répond ensuite) : rien n'est
+    // retenu ; un abri fait l'est par `abri_avant_trainer` lui-même.
+    if op == crate::abri_parties::DECLENCHEUR_AVANT_TRAINER {
+        abri_avant_trainer(noyau, id, false, false, windows).await?;
+        return Ok(());
+    }
     abri_avant_avec(noyau, id, op, false, windows).await?;
     noter_accord(&ABRI_DEJA_FAIT, noyau, &profil, id, op);
     Ok(())
@@ -11383,7 +11394,8 @@ fn issue_abri_avant(b: &BilanAbriAuto, declencheur: &str) -> Resultat<()> {
 /// `avant_trainer`). `Ok(true)` : fait, rien de neuf, ou déjà réglé à l'instant (abri fait depuis la fenêtre d'échec,
 /// ou « continuer sans abri » / « lancer quand même » choisi par la personne) ; `Ok(false)` : AUCUNE sauvegarde trouvée
 /// (aucun emplacement, ou Frogtend ne sait pas où ce jeu les range) — la personne doit dire si elle lance quand même ;
-/// sinon `AbriImpossible` (opération `avant_trainer`), comme avant une autre opération. Un abri fait (ou rien de neuf)
+/// « ne sait pas où » : `AbriImpossible` cause `inconnu` ; sinon `AbriImpossible` (opération `avant_trainer`), comme avant
+/// une autre opération. La réponse « aucune sauvegarde » retenue pour ce jeu (✅ Seb 05/12) rend `true`. Un abri fait (ou rien de neuf)
 /// est retenu une minute pour le lancement qui suit. `consommer` : le lancement lui-même prend l'accord (une fois) ;
 /// l'abri fait À PART par l'interface le laisse au lancement.
 pub(crate) async fn abri_avant_trainer(
@@ -11395,7 +11407,8 @@ pub(crate) async fn abri_avant_trainer(
 ) -> Resultat<bool> {
     let declencheur = crate::abri_parties::DECLENCHEUR_AVANT_TRAINER;
     let s = noyau.session().await?;
-    let (profil, dp) = (s.profil.id.clone(), dossier_profil_de(noyau, &s.profil.id));
+    // Le dossier de la SESSION : celui des réglages des trainers (`trainers::Reglages`).
+    let (profil, dp, dossier_session) = (s.profil.id.clone(), dossier_profil_de(noyau, &s.profil.id), s.dossier.clone());
     drop(s);
     let accord = |l: &std::sync::Mutex<Vec<Accord>>| if consommer { consommer_accord(l, noyau, &profil, id, declencheur) } else { a_accord(l, noyau, &profil, id, declencheur) };
     if accord(&SANS_ABRI) {
@@ -11411,8 +11424,10 @@ pub(crate) async fn abri_avant_trainer(
         Err(e) => return Err(abri_impossible(declencheur, "echec", format!("Frogtend n'a pas pu mettre tes parties à l'abri : {}", motif_sans_chemin(&e)), None)),
     };
     garder_etat(&dp, &b);
-    if matches!(b.etat, EtatAbriAuto::Aucun | EtatAbriAuto::Inconnu) {
-        return Ok(false);
+    // ✅ Seb 05/12 : « aucune sauvegarde à mettre à l'abri » — la réponse retenue pour ce jeu vaut (plus de question) ;
+    // « Frogtend ne sait pas où » reste un abri impossible (jamais retenu : la fenêtre maison habituelle).
+    if b.etat == EtatAbriAuto::Aucun {
+        return Ok(crate::trainers::sans_sauvegarde_retenu(&dossier_session, id));
     }
     issue_abri_avant(&b, declencheur)?;
     noter_accord(&ABRI_DEJA_FAIT, noyau, &profil, id, declencheur);
@@ -17276,20 +17291,31 @@ pub(crate) mod tests_abri_auto {
             Err(Erreur::AbriImpossible { operation, .. }) => assert_eq!(operation, "avant_trainer"),
             autre => panic!("{autre:?}"),
         }
-        // Aucune sauvegarde connue pour ce PC : `false`, rien n'est copié.
+        // Aucune sauvegarde connue pour ce PC : `false`, rien n'est copié ; l'abri fait à part ne retient rien.
         let dp = n.dossier.join("profils").join(&profil);
         let quand = crate::noyau::maintenant();
         ep::modifier(&dp, |c| ep::retirer_si(c, |i| i != 110)).unwrap();
         ep::modifier(&dp, |c| ep::appliquer(c, 110, None, &json!({"sauvegardes": []}), &ep::references_de_secours(), &quand)).unwrap();
         assert!(!super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
-        // Rien de connu (jamais demandé) : pareil, la personne est interrogée.
+        super::abri_avant_a_part(&n, 110, ap::DECLENCHEUR_AVANT_TRAINER, sans_windows).await.unwrap();
+        assert!(!super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap(), "toujours la question");
+        // ✅ Seb 05/12 : la réponse « lancer quand même » retenue pour ce jeu (réglage de la session) : plus de question.
+        let ds = n.session().await.unwrap().dossier.clone();
+        crate::trainers::regler_sans_sauvegarde(&ds, 110, true).unwrap();
+        assert!(super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
+        crate::trainers::regler_sans_sauvegarde(&ds, 110, false).unwrap();
+        // Rien de connu (jamais demandé) : un abri impossible « inconnu » (jamais retenu), la fenêtre maison habituelle.
         ep::modifier(&dp, |c| ep::retirer_si(c, |i| i != 110)).unwrap();
-        assert!(!super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
-        // « Lancer quand même » : vu par l'abri fait à part (sans le prendre), puis pris une seule fois par le lancement.
+        crate::trainers::regler_sans_sauvegarde(&ds, 110, true).unwrap();
+        match super::abri_avant_trainer(&n, 110, false, true, sans_windows).await {
+            Err(Erreur::AbriImpossible { cause, operation, .. }) => assert_eq!((cause.as_str(), operation.as_str()), ("inconnu", "avant_trainer")),
+            autre => panic!("{autre:?}"),
+        }
+        // « Continuer sans abri » : vu par l'abri fait à part (sans le prendre), puis pris une seule fois par le lancement.
         super::accorder_sans_abri(&n, 110, ap::DECLENCHEUR_AVANT_TRAINER).await.unwrap();
         assert!(super::abri_avant_trainer(&n, 110, false, false, sans_windows).await.unwrap());
         assert!(super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
-        assert!(!super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.unwrap());
+        assert!(super::abri_avant_trainer(&n, 110, false, true, sans_windows).await.is_err());
         assert_eq!(abris_finis(&abris).len(), 1);
     }
 

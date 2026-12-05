@@ -708,6 +708,7 @@ async fn archives_outils_seuls(
     relais: &nr::Relais<'_>,
     garde: &std::path::Path,
     outils_pc: Option<&crate::mods::OutilsPc>,
+    domaine: &str,
     cles: &[String],
     acceptes: &[String],
     maj: &[String],
@@ -721,6 +722,10 @@ async fn archives_outils_seuls(
     let (mut fournis, mut archives) = (Vec::new(), Vec::new());
     for c in cles {
         let o = registre.outil(c).ok_or_else(|| Erreur::Refus("Ce pack demande un outil que Firehouse ne décrit pas (ou plus) : il n'est pas installé.".into()))?;
+        // M5a : un trainer d'un pack est celui de CE jeu (jamais celui d'un autre).
+        if o.trainer.as_ref().is_some_and(|t| t.jeu != domaine) {
+            return Err(Erreur::Refus(crate::trainers::AUTRE_JEU.into()));
+        }
         // M5a : un outil pour tout le PC (un trainer `trainer_<n>`) : son état dans la garde des outils du PC.
         let g = crate::mods::garde_de_l_outil(o, garde, outils_pc)?;
         if crate::mods::besoin_outil(g, o, maj.contains(c))? == crate::mods::BesoinOutil::Rien {
@@ -770,7 +775,7 @@ pub async fn mods_pc_pack_outils_telecharger(
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
     let op = outils_pc(&app).ok();
-    let r = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &cles, &outils_acceptes.unwrap_or_default(), &outils_maj.unwrap_or_default(), &arret, &progres).await;
+    let r = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &domaine, &cles, &outils_acceptes.unwrap_or_default(), &outils_maj.unwrap_or_default(), &arret, &progres).await;
     noyau.journaliser(&format!("pack de {domaine}, jeu {id} : archives de {} outil(s) seul(s) {}", cles.len(), if r.is_ok() { "reçues et vérifiées" } else { "pas reçues" }));
     r.map(|_| ())
 }
@@ -809,7 +814,18 @@ pub async fn mods_pc_pack_outils(
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
     let op = outils_pc(&app).ok();
-    let (fournis, archives) = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &cles, &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await?;
+    let (fournis, archives) = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &domaine, &cles, &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await?;
+    // M5a : un trainer du pack vérifié sur CE PC (bits du jeu, .NET) avant de rien poser.
+    let trainers: Vec<nr::TrainerOutil> = fournis.iter().filter(|f| f.archive.is_some()).filter_map(|f| f.outil.trainer_sain().cloned()).collect();
+    if !trainers.is_empty() {
+        let (sv, r2, pc) = (savoir.clone(), racines.clone(), crate::trainers_windows::PcWindows::default());
+        tauri::async_runtime::spawn_blocking(move || -> Resultat<()> {
+            let exe = crate::mods::programme_du_jeu(&sv, &r2);
+            trainers.iter().try_for_each(|t| crate::trainers::verifier_sur_le_pc(t, exe.as_deref(), None, &pc))
+        })
+        .await
+        .map_err(|_| Erreur::Disque("La vérification du trainer s'est arrêtée brutalement.".into()))??;
+    }
     // Juste avant d'écrire : le pack tient toujours le jeu (revérifié), le jeu toujours libre, sa boutique inchangée, la
     // session celle de l'accord.
     pack_exige(&noyau, &s, id, Some(true))?;

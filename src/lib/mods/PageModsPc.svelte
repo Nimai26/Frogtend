@@ -270,7 +270,7 @@
       </div>
     </div>
     <!-- M5a : le trainer FLiNG du jeu (contrat 1.63 lot 4a), au bureau comme au canapé. -->
-    {#if ms.possibles}<BlocTrainer {jeu} {profil} {canape} />{/if}
+    {#if ms.possibles}<BlocTrainer {jeu} {profil} {canape} versTous={() => void changerMode('tous')} />{/if}
     <!-- Le lecteur d'écran n'annonce que l'ÉTAPE puis la fin, jamais le pourcentage qui bouge. -->
     <span class="annonce" aria-live="polite">{ms.annonce}</span>
   </section>

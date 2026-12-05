@@ -5,10 +5,11 @@
   // (oui/non), et « 🎯 Jouer avec le trainer ». Jamais un chemin ni un nom de fichier technique ; aucune couleur en dur.
   import { untrack } from 'svelte';
   import { jouer, lancementImpossible } from '$lib/ludotheque/jeu.svelte';
-  import { libelleInstaller, lignesTouches, nomTrainer, resumeTrainer, SANS_TOUCHES } from './trainer';
+  import { CLAVIER_AU_CANAPE, libelleInstaller, lignesTouches, nomTrainer, REFUS_CANAPE, resumeTrainer, SANS_JEU_NEXUS, SANS_TOUCHES } from './trainer';
   import { TrainerJeu } from './trainer.svelte';
 
-  let { jeu, profil, canape = false }: { jeu: number; profil: string | null; canape?: boolean } = $props();
+  /** `versTous` : passer à « 📚 Tous les mods » (le jeu de Nexus s'y choisit). */
+  let { jeu, profil, canape = false, versTous }: { jeu: number; profil: string | null; canape?: boolean; versTous?: () => void } = $props();
 
   const t = new TrainerJeu();
   // Un autre jeu ou un autre profil : tout est relu (jamais le trainer d'un autre profil).
@@ -19,6 +20,7 @@
   });
 
   // Une partie finie : relu (le trainer a pu être confirmé, ou retiré).
+  // Grisé comme « ▶ Jouer » : une partie, un lancement ou un émulateur ouvert seul (`lancementImpossible`).
   const partieEnCours = $derived(lancementImpossible());
   let avant = false;
   $effect(() => {
@@ -32,7 +34,13 @@
   const touches = $derived(v ? lignesTouches(v.touches) : []);
 </script>
 
-{#if v && v.etat !== 'sans_jeu_nexus' && v.etat !== 'aucun'}
+{#if v?.etat === 'sans_jeu_nexus'}
+  <!-- Le jeu de Nexus pas encore connu : dit, avec le chemin pour le choisir (jamais une section cachée en silence). -->
+  <div class="actions trainer-ligne">
+    <p class="muted">{SANS_JEU_NEXUS}</p>
+    {#if versTous}<button class="btn petit" data-action="trainer-tous-les-mods" onclick={versTous}>📚 Tous les mods</button>{/if}
+  </div>
+{:else if v && v.etat !== 'aucun'}
   <section class="trainer" aria-label="Trainer">
     <p class="resume">🎯 {v.etat === 'pret' ? nomTrainer(v) : 'Trainer'}</p>
     {#if v.etat === 'refuse'}
@@ -40,32 +48,47 @@
     {:else}
       {#each resumeTrainer(v) as l (l)}<p class="muted">{l}</p>{/each}
       {#if v.probleme_pc}<p class="bord err">⚠ {v.probleme_pc}</p>{/if}
-      {#if canape && v.refuse_au_canape}<p class="bord alerte">🖥 Ce trainer demande une autorisation de Windows qu’on ne donne pas à la manette : lance-le depuis le bureau.</p>{/if}
+      {#if canape && v.refuse_au_canape}<p class="bord alerte">🖥 {REFUS_CANAPE}</p>{/if}
+      {#if canape}<p class="muted">{CLAVIER_AU_CANAPE}</p>{/if}
       <div class="touches">
         <p class="muted">🎮 Ses touches :</p>
         {#if touches.length}
+          <!-- Chaque ligne se sélectionne à la manette (lisible, rien à déclencher). -->
           <ul>
-            {#each touches as l (l)}<li>{l}</li>{/each}
+            {#each touches as l (l)}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+              <li tabindex="0">{l}</li>
+            {/each}
           </ul>
         {:else}
-          <p class="muted">{SANS_TOUCHES}</p>
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <p class="muted" tabindex="0">{SANS_TOUCHES}</p>
         {/if}
       </div>
       <div class="actions">
         {#if v.outil?.etat !== 'deja_pose'}
-          <button class="btn petit" data-cle="trainer-installer" onclick={() => t.installer()} disabled={t.occupe || !!v.probleme_pc || partieEnCours}>{libelleInstaller(v)}</button>
+          <button class="btn petit" data-action="trainer-installer" onclick={() => t.installer()} disabled={t.occupe || !!v.probleme_pc || partieEnCours}>{libelleInstaller(v)}</button>
         {/if}
         {#if pose}
           <button
             class="btn petit"
-            data-cle="trainer-jouer"
+            data-action="trainer-jouer"
             onclick={() => jouer(jeu, undefined, undefined, undefined, true)}
             disabled={t.occupe || partieEnCours || !!v.probleme_pc || (canape && v.refuse_au_canape)}>🎯 Jouer avec le trainer</button
           >
-          <button class="btn petit" aria-pressed={v.avec_le_jeu} data-cle="trainer-avec" onclick={() => t.basculerAvecLeJeu()} disabled={t.occupe}
-            >{v.avec_le_jeu ? '☑' : '☐'} Lancer le trainer avec le jeu</button
+          <button
+            class="btn petit"
+            aria-pressed={v.avec_le_jeu}
+            data-action="trainer-avec-le-jeu"
+            onclick={() => t.basculerAvecLeJeu()}
+            disabled={t.occupe || (canape && v.refuse_au_canape)}>{v.avec_le_jeu ? '☑' : '☐'} Lancer le trainer avec le jeu</button
           >
-          <button class="btn petit danger" data-cle="trainer-retirer" onclick={() => t.retirer()} disabled={t.occupe || partieEnCours}>🗑 Retirer le trainer</button>
+          {#if v.sans_sauvegarde}
+            <button class="btn petit" data-action="trainer-sans-sauvegarde" onclick={() => t.basculerSansSauvegarde()} disabled={t.occupe}
+              >🛟 Me redemander pour les sauvegardes</button
+            >
+          {/if}
+          <button class="btn petit danger" data-action="trainer-retirer" onclick={() => t.retirer()} disabled={t.occupe || partieEnCours}>🗑 Retirer le trainer</button>
         {/if}
       </div>
     {/if}
@@ -86,6 +109,9 @@
     display: flex;
     gap: calc(6 * var(--u));
     flex-wrap: wrap;
+  }
+  .trainer-ligne {
+    align-items: center;
   }
   .touches ul {
     margin: 0;

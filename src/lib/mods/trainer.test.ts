@@ -14,6 +14,7 @@ const f = vi.hoisted(() => ({
   abri: vi.fn(async (..._a: unknown[]): Promise<boolean> => true),
   sansAbri: vi.fn(async (..._a: unknown[]) => {}),
   confirmer: vi.fn(async (..._a: unknown[]) => true),
+  choisir: vi.fn(async (..._a: unknown[]): Promise<string | null> => 'avec'),
   informer: vi.fn(async (..._a: unknown[]) => {}),
   toast: vi.fn(),
   canape: false,
@@ -34,6 +35,9 @@ vi.mock('$lib/api', () => ({
       f.journal.push(`sans abri ${a[1]}`);
       return f.sansAbri(...a);
     },
+    trainerSansSauvegarde: async (_id: number, oui: boolean) => {
+      if (oui) f.journal.push('retenu sans sauvegarde');
+    },
   },
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({
@@ -45,12 +49,21 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
     f.journal.push(`dit ${titre}`);
     return f.informer(titre, m);
   },
+  choisir: (titre: string, ...a: unknown[]) => {
+    f.journal.push(`fenetre ${titre}`);
+    return f.choisir(titre, ...a);
+  },
   toast: (...a: unknown[]) => f.toast(...a),
+  toastProgres: (m: string) => {
+    f.journal.push(`toast ${m}`);
+    return 1;
+  },
+  fermerToast: () => {},
 }));
 // L'abri d'avant (fenêtre maison en cas d'échec) : ici, il lance l'opération telle quelle.
 vi.mock('$lib/parties/abriAvant', () => ({
-  avecAbriAvant: async (_id: number, op: string, faire: () => Promise<unknown>) => {
-    f.journal.push(`abri avant ${op}`);
+  avecAbriAvant: async (_id: number, op: string, faire: () => Promise<unknown>, o: { jeuPc?: boolean } = {}) => {
+    f.journal.push(`abri avant ${op}${o.jeuPc ? ' jeuPc' : ''}`);
     return faire();
   },
 }));
@@ -58,7 +71,7 @@ vi.mock('$lib/taodbox/canape', () => ({ auCanape: () => f.canape }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'p1' } } }));
 vi.mock('./progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, t: (s: number) => Promise<unknown>) => t(1) }));
 
-const { lignesTouches, resumeTrainer, texteAccordTrainer, texteAvantLancement, libelleInstaller, messageEvenement, nomTrainer, QUESTION_ADMIN, QUESTION_SANS_SAUVEGARDE } = await import('./trainer');
+const { lignesTouches, resumeTrainer, texteAccordTrainer, texteFenetreTrainer, libelleInstaller, ligneHorsLigne, messageEvenement, nomTrainer, CLAVIER_AU_CANAPE, LIGNE_ADMIN, LIGNE_SANS_SAUVEGARDE, SANS_TOUCHES } = await import('./trainer');
 const { preparerTrainer } = await import('./trainer.svelte');
 
 type Entree = (typeof registre)[number];
@@ -102,6 +115,7 @@ function cyberpunk(etat: OutilModPc['etat'] = 'a_poser'): TrainerVu {
     probleme_pc: null,
     avec_le_jeu: false,
     refuse_au_canape: true,
+    sans_sauvegarde: false,
   };
 }
 
@@ -143,6 +157,8 @@ describe('ce que dit la section 🎯 Trainer', () => {
     const r = resumeTrainer(elden());
     expect(r[0]).toContain('🟡 Pas encore essayé avec ta version du jeu');
     expect(r.some((l) => l.includes('Hors ligne seulement') && l.includes('Easy Anti-Cheat'))).toBe(true);
+    // ✅ Seb 05/12 : la réponse « jouer quand même sans sauvegarde » retenue se voit (et se change dans la page).
+    expect(resumeTrainer({ ...elden(), sans_sauvegarde: true }).some((l) => l.includes('réponse « jouer quand même » est retenue'))).toBe(true);
   });
 
   it('les touches : « touche → effet », les lignes vides écartées', () => {
@@ -186,62 +202,86 @@ describe('avant un lancement avec le trainer', () => {
     f.abri.mockResolvedValue(true);
     f.confirmer.mockReset();
     f.confirmer.mockResolvedValue(true);
+    f.choisir.mockReset();
+    f.choisir.mockResolvedValue('avec');
   });
 
-  it('administrateur : abri des parties AVANT, puis la question maison, puis le lancement', async () => {
+  it('l’abri d’abord, sans question s’il réussit, puis UNE fenêtre qui porte l’autorisation de Windows', async () => {
     f.preparer.mockResolvedValue(preparation());
     expect(await preparerTrainer(1, 'Cyberpunk 2077')).toEqual({ admin: true });
-    expect(f.journal).toEqual(['preparer', 'abri avant avant_trainer', 'abri', 'question 🛡 Droits administrateur']);
-    expect(f.confirmer.mock.calls.at(-1)?.[1]).toEqual({ message: QUESTION_ADMIN, libelleValider: 'Continuer' });
+    expect(f.journal).toEqual(['toast 🎯 Préparation du trainer…', 'preparer', 'abri avant avant_trainer jeuPc', 'abri', 'fenetre 🎯 « Cyberpunk 2077 » : jouer avec le trainer ?']);
+    const [, options, message] = f.choisir.mock.calls[0] as [string, { valeur: string; libelle: string }[], string];
+    expect(options.map((o) => o.libelle)).toEqual(['🎯 Jouer avec le trainer', '▶ Jouer sans le trainer']);
+    expect(message).toContain(LIGNE_ADMIN);
+    expect(message).not.toContain(LIGNE_SANS_SAUVEGARDE);
+    expect(message).toContain(SANS_TOUCHES);
+    expect(f.journal).not.toContain('retenu sans sauvegarde');
   });
 
-  it('un « non » à la question de l’administrateur : rien ne se lance', async () => {
+  it('« Jouer sans le trainer » et « Annuler »', async () => {
     f.preparer.mockResolvedValue(preparation());
-    f.confirmer.mockResolvedValue(false);
-    expect(await preparerTrainer(1, 'Cyberpunk 2077')).toBe('annule');
+    f.choisir.mockResolvedValue('sans');
+    expect(await preparerTrainer(1, 'X')).toBe('sans');
+    f.choisir.mockResolvedValue(null);
+    expect(await preparerTrainer(1, 'X')).toBe('annule');
   });
 
-  it('aucune sauvegarde trouvée : « Lancer quand même avec le trainer ? », puis continuer sans abri sur oui', async () => {
+  it('aucune sauvegarde trouvée : dit dans la même fenêtre ; « Jouer avec le trainer » retient la réponse pour ce jeu', async () => {
     f.preparer.mockResolvedValue(preparation({ admin: false }));
     f.abri.mockResolvedValue(false);
     expect(await preparerTrainer(1, 'X')).toEqual({ admin: false });
-    expect(f.confirmer.mock.calls[0][1]).toEqual({ message: QUESTION_SANS_SAUVEGARDE, libelleValider: '🎯 Lancer quand même' });
-    expect(f.journal).toContain('sans abri avant_trainer');
-    // Non : rien ne se lance, aucun « sans abri ».
+    const message = f.choisir.mock.calls[0][2] as string;
+    expect(message).toContain('Frogtend n’a trouvé aucune sauvegarde');
+    expect(message).not.toContain(LIGNE_ADMIN);
+    expect(f.journal).toContain('retenu sans sauvegarde');
+    // Sans le trainer : rien n'est retenu.
     f.journal = [];
-    f.confirmer.mockResolvedValue(false);
-    expect(await preparerTrainer(1, 'X')).toBe('annule');
-    expect(f.journal).not.toContain('sans abri avant_trainer');
+    f.choisir.mockResolvedValue('sans');
+    expect(await preparerTrainer(1, 'X')).toBe('sans');
+    expect(f.journal).not.toContain('retenu sans sauvegarde');
   });
 
-  it('au canapé, un trainer administrateur est refusé AVANT (ni abri, ni question)', async () => {
-    f.canape = true;
-    f.preparer.mockResolvedValue(preparation());
-    expect(await preparerTrainer(1, 'X')).toBe('refuse');
-    expect(f.journal).toEqual(['preparer', 'dit 🎯 À lancer depuis le bureau']);
-  });
-
-  it('un refus du cœur (anti-triche sans exception, pas installé…) est dit dans une fenêtre maison', async () => {
+  it('un refus par le bouton 🎯 est dit ; par le réglage « avec le jeu », UNE fenêtre propose de jouer sans', async () => {
     f.preparer.mockRejectedValue({ sorte: 'refus', motif: 'Ce jeu a un anti-triche (Easy Anti-Cheat) : le trainer n’est pas permis.' });
-    expect(await preparerTrainer(1, 'X')).toBe('refuse');
-    expect(f.journal).toEqual(['preparer', 'dit 🎯 Pas de trainer pour cette partie']);
+    expect(await preparerTrainer(1, 'X')).toBe('annule');
+    expect(f.journal).toContain('dit 🎯 Le trainer ne part pas');
+    f.journal = [];
+    expect(await preparerTrainer(1, 'X', true)).toBe('sans');
+    expect(f.journal).toEqual(['toast 🎯 Préparation du trainer…', 'preparer', 'question 🎯 Le trainer ne part pas']);
+    expect(f.confirmer.mock.calls[0][1]).toEqual({ message: 'Ce jeu a un anti-triche (Easy Anti-Cheat) : le trainer n’est pas permis.', libelleValider: '▶ Jouer sans le trainer' });
+    f.confirmer.mockResolvedValue(false);
+    expect(await preparerTrainer(1, 'X', true)).toBe('annule');
   });
 
-  it('Elden Ring avec l’exception : « Hors ligne seulement » montré avant de lancer', async () => {
+  it('au canapé, un trainer administrateur (refusé par le cœur) : « À lancer depuis le bureau », et le clavier dit', async () => {
+    f.preparer.mockRejectedValue({ sorte: 'refus', motif: 'Ce trainer demande une autorisation de Windows qu’on ne donne pas à la manette : lance-le depuis le bureau.' });
+    expect(await preparerTrainer(1, 'X', true)).toBe('sans');
+    expect(f.journal).toContain('question 🎯 À lancer depuis le bureau');
+    // Un trainer sans administrateur au canapé : le clavier est dit avant.
+    f.canape = true;
+    f.preparer.mockResolvedValue(preparation({ admin: false }));
+    await preparerTrainer(1, 'X');
+    expect(f.choisir.mock.calls.at(-1)?.[2]).toContain(CLAVIER_AU_CANAPE);
+  });
+
+  it('Elden Ring avec l’exception : « Hors ligne seulement » et la version, dans la fenêtre', () => {
     const av = planElden.avertissements.filter((a) => a.quand === 'lancement') as AvertissementModPc[];
     const p = preparation({ cle: 'trainer_2', hors_ligne: true, anti_triche: ['Easy Anti-Cheat'], avertissements: av });
-    const t = texteAvantLancement(p)!;
+    const t = texteFenetreTrainer(p, { aucuneSauvegarde: false, canape: false });
     expect(t).toContain('Hors ligne seulement : ce jeu a un anti-triche (Easy Anti-Cheat).');
     expect(t).toContain('Pas encore essayé avec ta version');
-    expect(t).not.toContain('droits d’administrateur');
-    f.preparer.mockResolvedValue(p);
-    expect(await preparerTrainer(1, 'Elden Ring')).toEqual({ admin: true });
-    expect(f.journal[1]).toBe('question 🎯 « Elden Ring » avec le trainer');
+    expect(t).not.toContain('droits d\'administrateur : Windows posera');
+    expect(t).toContain(LIGNE_ADMIN);
+    // Cyberpunk sans exception : l'anti-triche général n'est pas redit avant chaque lancement ; les touches oui.
+    const c = texteFenetreTrainer(preparation({ touches: [{ touche: 'F1', effet_fr: 'Santé infinie' }] }), { aucuneSauvegarde: false, canape: false });
+    expect(c).not.toContain('Jamais en ligne');
+    expect(c).toContain('F1 → Santé infinie');
   });
 
-  it('Cyberpunk sans exception : l’anti-triche général n’est pas redit avant chaque lancement', () => {
-    expect(texteAvantLancement(preparation())).toBeNull();
-    expect(texteAvantLancement(preparation({ touches: [{ touche: 'F1', effet_fr: 'Santé infinie' }] }))).toContain('F1 → Santé infinie');
+  it('« hors ligne seulement » se dit en mots qui expliquent quoi faire', () => {
+    const l = ligneHorsLigne(['Easy Anti-Cheat']);
+    expect(l).toContain('coupe Internet');
+    expect(l).toContain('sans son anti-triche');
   });
 });
 

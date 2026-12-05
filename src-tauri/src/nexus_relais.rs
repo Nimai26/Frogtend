@@ -1520,7 +1520,7 @@ impl OutilACote {
         let arguments: Vec<String> = match a.get("arguments") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(l)) if l.len() <= 16 => {
-                l.iter().map(|x| x.as_str().filter(|s| !s.is_empty() && s.len() <= 200 && !s.contains(['\r', '\n', '\0', '"'])).map(String::from).ok_or_else(illisible)).collect::<Resultat<_>>()?
+                l.iter().map(|x| x.as_str().filter(|s| !s.is_empty() && s.len() <= 200 && !s.contains(['\r', '\n', '\0', '"', '\\'])).map(String::from).ok_or_else(illisible)).collect::<Resultat<_>>()?
             }
             _ => return Err(illisible()),
         };
@@ -4939,6 +4939,8 @@ mod tests_trainers {
         assert!(changer(&|v| v["quand"] = json!("avant_jeu")).is_err());
         assert!(changer(&|v| v["fermer_avec_le_jeu"] = json!(false)).is_err());
         assert!(changer(&|v| v["arguments"] = json!(["a\"b"])).is_err());
+        // Une barre oblique inverse (elle neutraliserait le guillemet posé autour de l'argument) : refusée.
+        assert!(changer(&|v| v["arguments"] = json!(["fin\\"])).is_err());
         assert!(changer(&|v| v["arguments"] = json!([1])).is_err());
         assert!(changer(&|v| v["admin"] = json!("oui")).is_err());
         assert!(changer(&|v| v["delai_s"] = json!(-1)).is_err());

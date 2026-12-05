@@ -6,10 +6,15 @@
 import { taille, type AvertissementModPc, type PreparationTrainer, type ToucheTrainer, type TrainerVu } from '$lib/api';
 import { ideeAvertissement, phraseAvertissement } from './modsNexus';
 
-/** La question maison posée AVANT chaque lancement d'un trainer administrateur (✅ Seb 04/12). */
-export const QUESTION_ADMIN = 'Ce trainer demande les droits administrateur : Windows va te demander une autorisation. Continuer ?';
-/** Aucune sauvegarde trouvée à mettre à l'abri (✅ Seb 04/12). */
-export const QUESTION_SANS_SAUVEGARDE = 'Je n’ai trouvé aucune sauvegarde à mettre à l’abri pour ce jeu. Lancer quand même avec le trainer ?';
+/** Aucune sauvegarde trouvée à mettre à l'abri (✅ Seb 04/12) : dit dans la fenêtre unique d'avant le lancement ; la
+ * réponse « Jouer avec le trainer » est RETENUE pour ce jeu (✅ Seb 05/12). */
+export const LIGNE_SANS_SAUVEGARDE = '🛟 Frogtend n’a trouvé aucune sauvegarde à mettre à l’abri pour ce jeu : ta partie n’aura pas de copie avant le trainer. Ta réponse sera retenue pour ce jeu (tu peux la changer dans sa page 🧩 Mods).';
+/** Un trainer administrateur : l'autorisation de Windows, dite à CHAQUE lancement (✅ Seb 04/12). */
+export const LIGNE_ADMIN = '🛡 Ce trainer demande les droits administrateur : Windows va te demander une autorisation. Réponds Oui pour qu’il démarre.';
+/** Au canapé : les options d'un trainer se pressent au clavier. */
+export const CLAVIER_AU_CANAPE = '⌨ Ses options s’activent au clavier : garde un clavier près de toi.';
+/** Le message de la section quand le jeu de Nexus n'est pas encore connu. */
+export const SANS_JEU_NEXUS = '🎯 Trainer : choisis d’abord le jeu dans 📚 Tous les mods.';
 /** Au canapé, un trainer administrateur est refusé, dit AVANT. */
 export const REFUS_CANAPE = 'Ce trainer demande une autorisation de Windows qu’on ne donne pas à la manette : lance-le depuis le bureau.';
 /** Le rappel des touches, quand Firehouse n'en sert aucune (exemples réels du 04/12). */
@@ -36,8 +41,15 @@ export function resumeTrainer(v: TrainerVu): string[] {
   else if (o?.etat === 'mise_a_jour') l.push(`🧰 Une nouvelle version existe${o.version_posee ? ` ; tu as « ${o.version_posee} »` : ''}.`);
   else if (o) l.push(`🧰 Pas encore installé (${taille(o.taille)} à télécharger).`);
   if (v.admin) l.push('🛡 Il demande les droits administrateur : Frogtend te le redemandera avant chaque lancement, puis Windows.');
-  if (v.hors_ligne) l.push(`📴 Hors ligne seulement : ce jeu a un anti-triche${v.anti_triche.length ? ` (${v.anti_triche.join(', ')})` : ''}. Joue sans connexion, anti-triche coupé.`);
+  if (v.hors_ligne) l.push(ligneHorsLigne(v.anti_triche));
+  if (v.sans_sauvegarde) l.push('🛟 Aucune sauvegarde à mettre à l’abri pour ce jeu : ta réponse « jouer quand même » est retenue.');
   return l;
+}
+
+/** « Hors ligne seulement », dit simplement : ce qu'il faut faire, et pourquoi. */
+export function ligneHorsLigne(antiTriche: string[]): string {
+  const nom = antiTriche.length ? ` (${antiTriche.join(', ')})` : '';
+  return `📴 Hors ligne seulement : ce jeu a un anti-triche${nom}. Avant de jouer avec le trainer, coupe Internet (ou choisis le mode hors ligne du jeu) et lance le jeu sans son anti-triche : en ligne, ton compte pourrait être banni.`;
 }
 
 /** La sorte `version` d'un avertissement (« pas encore essayé avec ta version »), ou le verdict qui la remplace. */
@@ -91,13 +103,24 @@ export function libelleInstaller(v: Pick<TrainerVu, 'outil'>): string {
   return v.outil?.etat === 'mise_a_jour' ? '⬆ Mettre à jour le trainer' : '⬇ Installer le trainer';
 }
 
-/** Ce qu'on dit AVANT un lancement avec le trainer (hors ligne seulement, version…) ; `null` : rien de plus que la
- * question de l'administrateur. L'avertissement `administrateur` est porté par la question elle-même. */
-export function texteAvantLancement(p: PreparationTrainer): string | null {
-  const l = p.avertissements.filter((a) => a.sorte !== 'administrateur' && (p.hors_ligne || a.sorte !== 'anti_triche')).map((a) => `⚠ ${phraseAvertissement(a)}`);
+/** Le message de la fenêtre UNIQUE d'avant un lancement avec le trainer (« 🎯 Jouer avec le trainer ? ») : les
+ * avertissements de lancement (hors ligne seulement d'abord), « aucune sauvegarde » s'il y a lieu, l'autorisation de
+ * Windows d'un trainer administrateur (à CHAQUE lancement), le clavier au canapé, puis les touches. L'avertissement
+ * `administrateur` servi est porté par la ligne de l'autorisation. */
+export function texteFenetreTrainer(p: PreparationTrainer, o: { aucuneSauvegarde: boolean; canape: boolean }): string {
+  const av = p.avertissements.filter((a) => a.sorte !== 'administrateur' && (p.hors_ligne || a.sorte !== 'anti_triche'));
+  const l: string[] = av.map((a) => `⚠ ${phraseAvertissement(a)}`);
+  if (o.aucuneSauvegarde) l.push(LIGNE_SANS_SAUVEGARDE);
+  if (p.admin) l.push(LIGNE_ADMIN);
+  if (o.canape) l.push(CLAVIER_AU_CANAPE);
   const touches = lignesTouches(p.touches);
-  if (touches.length) l.push(['🎮 Ses touches (aussi dans le menu en jeu, page 🎯 Trainer) :', ...touches].join('\n'));
-  return l.length ? l.join('\n\n') : null;
+  l.push(touches.length ? ['🎮 Ses touches (aussi dans le menu en jeu, page 🎯 Trainer) :', ...touches].join('\n') : `🎮 ${SANS_TOUCHES}`);
+  return l.join('\n\n');
+}
+
+/** Le titre d'un refus de lancement avec le trainer (au canapé, un trainer administrateur : « à lancer depuis le bureau »). */
+export function titreRefus(motif: string): string {
+  return /depuis le bureau/.test(motif) ? '🎯 À lancer depuis le bureau' : '🎯 Le trainer ne part pas';
 }
 
 /** Le message d'un événement « trainer » du cœur (lancé, refusé par Windows, impossible, resté ouvert). */

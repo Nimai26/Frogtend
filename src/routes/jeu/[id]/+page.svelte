@@ -337,7 +337,7 @@
           <button class="btn primary" onclick={() => jouer(surPc.id)} disabled={lancementImpossible() || libellePreparation(surPc.plateforme) !== null} title={attenteEmulateurSeul() ?? undefined}>{libellePreparation(surPc.plateforme) ?? (partie.lancement === surPc.id ? 'Lancement…' : '▶ Jouer')}</button>
           {#if trainerIci && idPcTrainer === surPc.id}
             <!-- M5a : le jeu, puis son trainer (questions maison d'abord : parties à l'abri, administrateur). -->
-            <button class="btn" onclick={() => jouer(surPc.id, undefined, undefined, undefined, true)} disabled={lancementImpossible()}>🎯 Jouer avec le trainer</button>
+            <button class="btn" onclick={() => jouer(surPc.id, undefined, undefined, undefined, true)} disabled={lancementImpossible() || libellePreparation(surPc.plateforme) !== null}>🎯 Jouer avec le trainer</button>
           {/if}
           {#if emulateursDuJeu(surPc.plateforme).liste.length > 1 || (surPc.installation.versions?.length ?? 0) > 1}
             <button class="btn" onclick={() => jouerAvec(surPc.id)} disabled={lancementImpossible() || libellePreparation(surPc.plateforme) !== null}>▶ Jouer avec…</button>

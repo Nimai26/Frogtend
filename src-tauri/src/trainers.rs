@@ -25,7 +25,7 @@ pub const REFUS_CANAPE: &str = "Ce trainer demande une autorisation de Windows q
 /// La question maison posée AVANT chaque lancement d'un trainer administrateur (✅ Seb 04/12).
 pub const QUESTION_ADMIN: &str = "Ce trainer demande les droits administrateur : Windows va te demander une autorisation. Continuer ?";
 /// Aucune sauvegarde trouvée à mettre à l'abri (✅ Seb 04/12).
-pub const QUESTION_SANS_SAUVEGARDE: &str = "Je n'ai trouvé aucune sauvegarde à mettre à l'abri pour ce jeu. Lancer quand même avec le trainer ?";
+pub const QUESTION_SANS_SAUVEGARDE: &str = "Frogtend n'a trouvé aucune sauvegarde à mettre à l'abri pour ce jeu. Lancer quand même avec le trainer ?";
 /// La personne a répondu Non à Windows (code 1223) : le jeu continue sans le trainer.
 pub const AUTORISATION_REFUSEE: &str = "Autorisation refusée : le jeu continue sans le trainer.";
 /// Le trainer a survécu à sa fermeture en fin de partie.
@@ -162,12 +162,24 @@ pub trait ProcessusTrainer: Send {
     fn terminer(&mut self, attente: Duration) -> bool;
 }
 
+/// Firehouse ne dit pas (encore) quel est le programme du jeu (`savoir.exe`), ou il n'est pas sur ce PC.
+pub const PROGRAMME_INCONNU: &str =
+    "Frogtend ne sait pas encore quel est le programme de ce jeu (Firehouse ne l'a pas dit, ou il n'est pas là où il devrait être) : il ne peut pas vérifier que ce trainer va avec lui. Rien n'est installé ni lancé.";
+
+/// Le trainer est fait pour un AUTRE jeu que celui-ci.
+pub const AUTRE_JEU: &str = "Ce trainer est fait pour un autre jeu : rien n'est installé ni lancé.";
+
+/// Le trainer posé n'est pas à la révision servie par Firehouse.
+pub const A_METTRE_A_JOUR: &str = "Une nouvelle version de ce trainer existe : mets à jour le trainer depuis la page 🧩 Mods du jeu, puis relance.";
+
 /// Vérifie que ce trainer va avec CE jeu sur CE PC : ses bits contre l'en-tête PE du programme du jeu (illisible :
 /// refus), .NET Framework présent s'il en a besoin (jamais installé par Frogtend), et sa signature Authenticode valide
 /// s'il est annoncé signé (`programme` : le trainer déjà posé ; `None` : vérifiée au lancement).
 pub fn verifier_sur_le_pc(t: &TrainerOutil, exe_jeu: Option<&Path>, programme: Option<&Path>, pc: &dyn PcTrainer) -> Resultat<()> {
-    let bits = exe_jeu.and_then(crate::mods_outils::bits_exacts);
-    match bits {
+    let Some(exe_jeu) = exe_jeu else {
+        return Err(Erreur::Refus(PROGRAMME_INCONNU.into()));
+    };
+    match crate::mods_outils::bits_exacts(exe_jeu) {
         None => {
             return Err(Erreur::Refus(
                 "Frogtend n'a pas pu lire le programme du jeu pour vérifier qu'il va avec ce trainer (32 ou 64 bits) : rien n'est installé ni lancé.".into(),
@@ -211,21 +223,6 @@ pub fn programme_dans(dossier_outil: &Path, chemin: &str) -> Resultat<PathBuf> {
         return Err(refus());
     }
     Ok(p)
-}
-
-/// Le retour d'une partie avec le trainer, d'après sa durée seule (§ J bis) : plus de 120 s → `lancement_ok` ; moins de
-/// 60 s → `lancement_plante` ; entre les deux, rien. Jamais de retour si le trainer n'a pas été lancé.
-pub fn evenement_retour(secondes: u64, lance: bool) -> Option<&'static str> {
-    if !lance {
-        return None;
-    }
-    if secondes > OK_AU_DELA_S {
-        Some("lancement_ok")
-    } else if secondes < PLANTE_SOUS_S {
-        Some("lancement_plante")
-    } else {
-        None
-    }
 }
 
 /// Le temps qui s'écoule pendant l'attente (le vrai dort ; celui des tests avance seul).
@@ -275,6 +272,9 @@ pub enum Issue {
     Lance,
     /// La partie a fini (ou en est devenue une autre) avant le lancement : rien n'est lancé.
     PartieFinie,
+    /// Le trainer s'est lancé alors que la partie venait de finir (l'invite de Windows attendait pendant que le jeu se
+    /// fermait) : il a été fermé aussitôt ; `reste_ouvert` : il a survécu (« ferme-le »).
+    LancePuisFerme { reste_ouvert: bool },
     FenetreJamaisVue,
     /// Non à l'invite de Windows (1223).
     Refuse,
@@ -286,17 +286,45 @@ struct EnCours {
     numero: u64,
     processus: Box<dyn ProcessusTrainer>,
     lancement: ALancer,
+    /// Quand il a été lancé, et (vu par la surveillance) quand il s'est fermé de lui-même.
+    lance_a: std::time::Instant,
+    mort_a: Option<std::time::Instant>,
 }
 
-static EN_COURS: Mutex<Option<EnCours>> = Mutex::new(None);
+/// L'état des trainers : celui en cours, et les numéros des parties déjà FINIES (`fermer` les note sous le même verrou :
+/// un trainer qui s'inscrit pour une partie finie est fermé aussitôt, jamais laissé ouvert).
+struct Etat {
+    en_cours: Option<EnCours>,
+    finies: std::collections::VecDeque<u64>,
+}
+
+static ETAT: Mutex<Etat> = Mutex::new(Etat { en_cours: None, finies: std::collections::VecDeque::new() });
+
+fn etat() -> std::sync::MutexGuard<'static, Etat> {
+    ETAT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Au plus ce nombre de numéros de parties finies retenus.
+const FINIES_MAX: usize = 64;
+
+/// La partie `numero` a-t-elle déjà été déclarée finie (sa fin de partie est passée) ?
+pub fn partie_finie(numero: u64) -> bool {
+    etat().finies.contains(&numero)
+}
+
+/// Ferme un trainer qu'on vient de retirer de l'état : `true` s'il est fermé.
+fn fermer_processus(p: &mut Box<dyn ProcessusTrainer>, attente: Duration) -> bool {
+    !p.vivant() || p.terminer(attente)
+}
 
 /// Attend la fenêtre visible du jeu, PUIS `delai_s` (le tout plafonné à 180 s), revérifie que c'est la même partie,
 /// lance le trainer (normal, ou élevé si `admin`), le retient pour la fin de la partie, et rend le premier plan au jeu.
-/// Une partie finie entre-temps : rien n'est lancé (un trainer lancé quand même est aussitôt fermé).
+/// Une partie finie entre-temps (même PENDANT l'invite de Windows) : le trainer lancé quand même est fermé aussitôt.
 pub fn lancer_quand_pret(l: &ALancer, partie: &VuePartie, pc: &dyn PcTrainer, h: &dyn Horloge) -> Issue {
+    let en_cours = || (partie.en_cours)() && !partie_finie(l.numero);
     // 1. La fenêtre du jeu (serré au début, espacé ensuite, comme l'écran de lancement).
     loop {
-        if !(partie.en_cours)() {
+        if !en_cours() {
             return Issue::PartieFinie;
         }
         if (partie.fenetre_visible)() {
@@ -310,13 +338,13 @@ pub fn lancer_quand_pret(l: &ALancer, partie: &VuePartie, pc: &dyn PcTrainer, h:
     // 2. Le délai du plan, dans ce qui reste des 180 s, la partie revérifiée chaque seconde.
     let fin = (h.ecoule() + Duration::from_secs(l.delai_s)).min(ATTENTE_MAX);
     while h.ecoule() < fin {
-        if !(partie.en_cours)() {
+        if !en_cours() {
             return Issue::PartieFinie;
         }
         h.dormir((fin - h.ecoule()).min(Duration::from_secs(1)));
     }
     // 3. Toujours la même partie, juste avant de lancer.
-    if !(partie.en_cours)() {
+    if !en_cours() {
         return Issue::PartieFinie;
     }
     let p = if l.admin {
@@ -331,27 +359,59 @@ pub fn lancer_quand_pret(l: &ALancer, partie: &VuePartie, pc: &dyn PcTrainer, h:
             Err(e) => return Issue::Impossible(e.to_string()),
         }
     };
+    // 4. Inscrit SOUS le verrou de la fin de partie : une partie déjà finie (l'invite a attendu pendant que le jeu se
+    // fermait) → jamais inscrit, fermé tout de suite.
+    let mut a_fermer: Vec<Box<dyn ProcessusTrainer>> = Vec::new();
+    let mut le_mien: Option<Box<dyn ProcessusTrainer>> = None;
     {
-        let mut g = EN_COURS.lock().unwrap_or_else(|e| e.into_inner());
-        // Un trainer d'une partie précédente encore retenu : fermé d'abord (jamais deux).
-        if let Some(mut ancien) = g.take() {
-            ancien.processus.terminer(ATTENTE_FERMETURE);
+        let mut g = etat();
+        // Un trainer d'une partie précédente encore retenu : fermé (jamais deux).
+        if let Some(ancien) = g.en_cours.take() {
+            a_fermer.push(ancien.processus);
         }
-        *g = Some(EnCours { numero: l.numero, processus: p, lancement: l.clone() });
+        if g.finies.contains(&l.numero) {
+            le_mien = Some(p);
+        } else {
+            g.en_cours = Some(EnCours { numero: l.numero, processus: p, lancement: l.clone(), lance_a: std::time::Instant::now(), mort_a: None });
+        }
     }
-    // La partie a fini pendant le lancement : le trainer est fermé aussitôt (la fin de partie le dira).
-    if !(partie.en_cours)() {
-        return Issue::PartieFinie;
+    for mut a in a_fermer {
+        fermer_processus(&mut a, ATTENTE_FERMETURE);
     }
-    // 4. Le premier plan rendu au jeu (le trainer vient de le prendre).
+    // La partie a fini pendant le lancement (vue par la partie elle-même) : le nôtre ressort de l'état, s'il y est encore
+    // (sinon la fin de partie s'en est déjà chargée).
+    if le_mien.is_none() && !en_cours() {
+        let mut g = etat();
+        if g.en_cours.as_ref().is_some_and(|e| e.numero == l.numero) {
+            le_mien = g.en_cours.take().map(|e| e.processus);
+        } else {
+            return Issue::PartieFinie;
+        }
+    }
+    if let Some(mut p) = le_mien {
+        let ferme = fermer_processus(&mut p, ATTENTE_FERMETURE);
+        return Issue::LancePuisFerme { reste_ouvert: !ferme };
+    }
+    // 5. Le premier plan rendu au jeu (le trainer vient de le prendre).
     (partie.premier_plan)();
     Issue::Lance
 }
 
+/// La surveillance du trainer de la partie `numero` (appelée régulièrement) : note l'instant où il s'est fermé de
+/// lui-même. Rend `false` quand il n'y a plus rien à surveiller (fermé, ou plus le trainer de cette partie).
+pub fn surveiller(numero: u64) -> bool {
+    let mut g = etat();
+    let Some(e) = g.en_cours.as_mut().filter(|e| e.numero == numero) else { return false };
+    if e.mort_a.is_none() && !e.processus.vivant() {
+        e.mort_a = Some(std::time::Instant::now());
+    }
+    e.mort_a.is_none()
+}
+
 /// Les touches du trainer de la partie `numero`, seulement s'il tourne encore (la page « 🎯 Trainer » du menu en jeu).
 pub fn touches_si_tourne(numero: u64) -> Option<Vec<ToucheTrainer>> {
-    let mut g = EN_COURS.lock().unwrap_or_else(|e| e.into_inner());
-    let e = g.as_mut().filter(|e| e.numero == numero)?;
+    let mut g = etat();
+    let e = g.en_cours.as_mut().filter(|e| e.numero == numero)?;
     e.processus.vivant().then(|| e.lancement.touches.clone())
 }
 
@@ -360,33 +420,62 @@ pub fn touches_si_tourne(numero: u64) -> Option<Vec<ToucheTrainer>> {
 pub enum FinTrainer {
     /// Aucun trainer lancé pour cette partie.
     PasLance,
-    /// Fermé (ou déjà fermé par la personne) ; `lancement` : de quoi noter le retour.
-    Ferme(ALancer),
-    /// Toujours ouvert après 5 s : « ferme-le » (jamais de seconde invite, jamais par son nom).
-    ResteOuvert(ALancer),
+    /// Le trainer de la partie : combien de temps il a tourné (jusqu'à sa fermeture par la personne, ou jusqu'à la fin
+    /// de la partie), s'il vivait encore à la fin, et s'il a survécu à sa fermeture (« ferme-le »).
+    Fin { lancement: ALancer, a_tourne: Duration, vivait_a_la_fin: bool, reste_ouvert: bool },
 }
 
-/// À la fin de la partie `numero` (normale ou plantage) : le trainer est fermé par son handle, attente 5 s.
+/// À la fin de la partie `numero` (normale ou plantage) : la partie est notée FINIE (sous le verrou : un trainer qui
+/// s'inscrirait après sera fermé aussitôt), puis son trainer est fermé par son handle, attente `attente`.
 pub fn fermer(numero: u64, attente: Duration) -> FinTrainer {
     let pris = {
-        let mut g = EN_COURS.lock().unwrap_or_else(|e| e.into_inner());
-        if g.as_ref().is_some_and(|e| e.numero == numero) {
-            g.take()
+        let mut g = etat();
+        if !g.finies.contains(&numero) {
+            g.finies.push_back(numero);
+            while g.finies.len() > FINIES_MAX {
+                g.finies.pop_front();
+            }
+        }
+        if g.en_cours.as_ref().is_some_and(|e| e.numero == numero) {
+            g.en_cours.take()
         } else {
             None
         }
     };
     let Some(mut e) = pris else { return FinTrainer::PasLance };
-    if !e.processus.vivant() || e.processus.terminer(attente) {
-        FinTrainer::Ferme(e.lancement)
-    } else {
-        FinTrainer::ResteOuvert(e.lancement)
+    let vivait = e.mort_a.is_none() && e.processus.vivant();
+    let fin = e.mort_a.unwrap_or_else(std::time::Instant::now);
+    let a_tourne = fin.saturating_duration_since(e.lance_a);
+    let ferme = !vivait || e.processus.terminer(attente);
+    FinTrainer::Fin { lancement: e.lancement, a_tourne, vivait_a_la_fin: vivait, reste_ouvert: !ferme }
+}
+
+/// Frogtend se ferme : le trainer en cours est fermé (par son handle), sans rien noter.
+pub fn fermer_tout() {
+    let pris = etat().en_cours.take();
+    if let Some(mut e) = pris {
+        fermer_processus(&mut e.processus, ATTENTE_FERMETURE);
     }
 }
 
-/// Le retour de pose d'une partie avec le trainer (`outil` = sa clé, `version_exe`), ou `None`.
-pub fn retour_de_partie(l: &ALancer, secondes: u64, le: String) -> Option<nr::Retour> {
-    let evenement = evenement_retour(secondes, true)?;
+/// Le retour d'une partie avec le trainer (§ J bis, corrigé par la relecture) : `lancement_ok` seulement si le TRAINER
+/// a tourné plus de 120 s ET vivait encore à la fin ; `lancement_plante` s'il s'est fermé de lui-même avant 60 s ;
+/// rien sinon. Jamais de retour si le trainer n'a pas été lancé.
+pub fn evenement_retour(a_tourne_s: u64, vivait_a_la_fin: bool) -> Option<&'static str> {
+    if vivait_a_la_fin && a_tourne_s > OK_AU_DELA_S {
+        Some("lancement_ok")
+    } else if !vivait_a_la_fin && a_tourne_s < PLANTE_SOUS_S {
+        Some("lancement_plante")
+    } else {
+        None
+    }
+}
+
+/// Le retour de pose d'une partie avec le trainer (`outil` = sa clé, `version_exe` exigée), ou `None`.
+pub fn retour_de_partie(fin: &FinTrainer, le: String) -> Option<nr::Retour> {
+    let FinTrainer::Fin { lancement: l, a_tourne, vivait_a_la_fin, .. } = fin else { return None };
+    let evenement = evenement_retour(a_tourne.as_secs(), *vivait_a_la_fin)?;
+    let version_exe = l.version_exe.clone().filter(|v| !v.trim().is_empty())?;
     Some(nr::Retour {
         jeu: l.domaine.clone(),
         mod_id: None,
@@ -394,7 +483,7 @@ pub fn retour_de_partie(l: &ALancer, secondes: u64, le: String) -> Option<nr::Re
         outil: Some(l.cle.clone()),
         revision_plan: None,
         revision_savoir: None,
-        version_exe: l.version_exe.clone(),
+        version_exe: Some(version_exe),
         evenement: evenement.into(),
         code: None,
         le,
@@ -410,6 +499,10 @@ pub fn retour_de_partie(l: &ALancer, secondes: u64, le: String) -> Option<nr::Re
 pub struct Reglages {
     #[serde(default)]
     pub avec_le_jeu: std::collections::BTreeMap<String, bool>,
+    /// ✅ Seb (05/12) : « aucune sauvegarde à mettre à l'abri » — la réponse « lancer quand même » RETENUE pour ce jeu
+    /// (plus redemandée ; des sauvegardes trouvées un jour sont mises à l'abri normalement).
+    #[serde(default)]
+    pub sans_sauvegarde: std::collections::BTreeMap<String, bool>,
 }
 
 fn fichier_reglages(dossier_profil: &Path) -> PathBuf {
@@ -431,6 +524,22 @@ fn lire_reglages(dossier_profil: &Path) -> Reglages {
         .unwrap_or_default()
 }
 
+/// La réponse « lancer quand même sans sauvegarde à mettre à l'abri » est-elle retenue pour ce jeu ?
+pub fn sans_sauvegarde_retenu(dossier_profil: &Path, id: i64) -> bool {
+    lire_reglages(dossier_profil).sans_sauvegarde.get(&id.to_string()).copied().unwrap_or(false)
+}
+
+/// Retient (ou oublie) la réponse « lancer quand même sans sauvegarde » pour ce jeu.
+pub fn regler_sans_sauvegarde(dossier_profil: &Path, id: i64, oui: bool) -> Resultat<()> {
+    let mut r = lire_reglages(dossier_profil);
+    if oui {
+        r.sans_sauvegarde.insert(id.to_string(), true);
+    } else {
+        r.sans_sauvegarde.remove(&id.to_string());
+    }
+    ecrire_reglages(dossier_profil, &r)
+}
+
 /// Change le réglage de ce jeu (écriture atomique ; « non » retire la ligne).
 pub fn regler_avec_le_jeu(dossier_profil: &Path, id: i64, oui: bool) -> Resultat<()> {
     let mut r = lire_reglages(dossier_profil);
@@ -439,12 +548,16 @@ pub fn regler_avec_le_jeu(dossier_profil: &Path, id: i64, oui: bool) -> Resultat
     } else {
         r.avec_le_jeu.remove(&id.to_string());
     }
+    ecrire_reglages(dossier_profil, &r)
+}
+
+fn ecrire_reglages(dossier_profil: &Path, r: &Reglages) -> Resultat<()> {
     let f = fichier_reglages(dossier_profil);
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d)?;
     }
     let tmp = f.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&r).map_err(|e| Erreur::Disque(e.to_string()))?)?;
+    std::fs::write(&tmp, serde_json::to_vec_pretty(r).map_err(|e| Erreur::Disque(e.to_string()))?)?;
     std::fs::rename(&tmp, &f)?;
     Ok(())
 }
@@ -462,6 +575,8 @@ pub struct Prepare {
     pub dossier: PathBuf,
     pub domaine: String,
     pub version_exe: Option<String>,
+    /// Annoncé signé par Firehouse : sa signature est revérifiée juste avant la partie.
+    pub signe: bool,
 }
 
 /// Valable aussi longtemps (les questions de l'interface et l'abri des parties tiennent dedans).
@@ -477,12 +592,16 @@ pub fn retenir(dossier_profil: &Path, id: i64, p: Prepare) {
     l.push(((dossier_profil.to_path_buf(), id), std::time::Instant::now(), p));
 }
 
-/// Prend (une fois) le lancement préparé de ce profil pour ce jeu, s'il est encore valable.
-pub fn prendre(dossier_profil: &Path, id: i64) -> Option<Prepare> {
-    let mut l = PREPARES.lock().unwrap_or_else(|e| e.into_inner());
-    let i = l.iter().position(|(k, _, _)| k.0 == dossier_profil && k.1 == id)?;
-    let (_, quand, p) = l.remove(i);
-    (quand.elapsed() < PREPARE_VALABLE).then_some(p)
+/// Le lancement préparé de ce profil pour ce jeu, s'il est encore valable (SANS le prendre : un lancement qui échoue
+/// avant de démarrer le jeu ne le perd pas).
+pub fn lire(dossier_profil: &Path, id: i64) -> Option<Prepare> {
+    let l = PREPARES.lock().unwrap_or_else(|e| e.into_inner());
+    l.iter().find(|(k, quand, _)| k.0 == dossier_profil && k.1 == id && quand.elapsed() < PREPARE_VALABLE).map(|(_, _, p)| p.clone())
+}
+
+/// Le jeu est parti avec le trainer : le lancement préparé est consommé (le suivant se prépare de nouveau).
+pub fn consommer(dossier_profil: &Path, id: i64) {
+    PREPARES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _, _)| !(k.0 == dossier_profil && k.1 == id));
 }
 
 /// Oublie les lancements préparés d'un profil (il se ferme).
@@ -565,6 +684,8 @@ mod tests {
         eleves: AtomicUsize,
         vivant: Arc<AtomicBool>,
         survit: bool,
+        /// La fin de la partie passe PENDANT l'invite de Windows (le numéro de cette partie).
+        fin_pendant: Option<u64>,
     }
 
     struct FauxProcessus {
@@ -601,6 +722,9 @@ mod tests {
         }
         fn lancer_eleve(&self, _exe: &Path, _dossier: &Path, _arguments: &[String]) -> LancementEleve {
             self.eleves.fetch_add(1, Ordering::SeqCst);
+            if let Some(n) = self.fin_pendant {
+                assert_eq!(fermer(n, ATTENTE_FERMETURE), FinTrainer::PasLance);
+            }
             if self.refuse {
                 return LancementEleve::Refuse;
             }
@@ -646,7 +770,9 @@ mod tests {
         let t = trainer();
         assert!(verifier_sur_le_pc(&t, Some(&jeu64), None, &pc).is_ok());
         assert!(verifier_sur_le_pc(&t, Some(&jeu32), None, &pc).unwrap_err().to_string().contains("64 bits, et ton jeu est en 32 bits"));
-        assert!(verifier_sur_le_pc(&t, None, None, &pc).unwrap_err().to_string().contains("pas pu lire le programme du jeu"));
+        assert_eq!(verifier_sur_le_pc(&t, None, None, &pc).unwrap_err().to_string(), PROGRAMME_INCONNU, "inconnu du savoir : dit autrement");
+        std::fs::write(d.path().join("abime.exe"), b"pas un programme").unwrap();
+        assert!(verifier_sur_le_pc(&t, Some(&d.path().join("abime.exe")), None, &pc).unwrap_err().to_string().contains("pas pu lire le programme du jeu"));
         assert!(verifier_sur_le_pc(&t, Some(&d.path().join("absent.exe")), None, &pc).is_err());
         let net = TrainerOutil { dotnet: true, ..t.clone() };
         let sans_net = FauxPc { dotnet: false, ..Default::default() };
@@ -676,19 +802,28 @@ mod tests {
     }
 
     #[test]
-    fn les_retours_suivent_la_duree_seule() {
+    fn les_retours_suivent_la_vie_du_trainer() {
+        // Le trainer a tourné plus de 120 s ET vivait à la fin : confirmé.
         assert_eq!(evenement_retour(121, true), Some("lancement_ok"));
-        assert_eq!(evenement_retour(59, true), Some("lancement_plante"));
-        assert_eq!(evenement_retour(90, true), None, "rien entre les deux");
-        assert_eq!(evenement_retour(60, true), None);
         assert_eq!(evenement_retour(120, true), None);
-        assert_eq!(evenement_retour(3000, false), None, "jamais sans trainer lancé");
-        assert_eq!(evenement_retour(5, false), None);
-        let l = a_lancer(9, true);
-        let r = retour_de_partie(&l, 600, "2026-12-04T10:00:00+00:00".into()).unwrap();
+        assert_eq!(evenement_retour(3000, false), None, "fermé de lui-même après longtemps : rien");
+        // Fermé de lui-même avant 60 s : planté.
+        assert_eq!(evenement_retour(59, false), Some("lancement_plante"));
+        assert_eq!(evenement_retour(59, true), None, "encore vivant à la fin d'une partie courte : rien");
+        assert_eq!(evenement_retour(90, false), None, "rien entre les deux");
+        let fin = |s: u64, vivait: bool, version: Option<&str>| FinTrainer::Fin {
+            lancement: ALancer { version_exe: version.map(String::from), ..a_lancer(9, true) },
+            a_tourne: Duration::from_secs(s),
+            vivait_a_la_fin: vivait,
+            reste_ouvert: false,
+        };
+        let r = retour_de_partie(&fin(600, true, Some("2.5")), "2026-12-04T10:00:00+00:00".into()).unwrap();
         assert_eq!((r.jeu.as_str(), r.outil.as_deref(), r.version_exe.as_deref(), r.evenement.as_str()), ("cyberpunk2077", Some("trainer_1"), Some("2.5"), "lancement_ok"));
         assert_eq!((r.mod_id, r.file_id, r.code), (None, None, None));
-        assert!(retour_de_partie(&l, 90, String::new()).is_none());
+        assert_eq!(retour_de_partie(&fin(10, false, Some("2.5")), String::new()).unwrap().evenement, "lancement_plante");
+        assert!(retour_de_partie(&fin(90, true, Some("2.5")), String::new()).is_none());
+        assert!(retour_de_partie(&fin(600, true, None), String::new()).is_none(), "sans version du jeu : jamais");
+        assert!(retour_de_partie(&FinTrainer::PasLance, String::new()).is_none(), "jamais sans trainer lancé");
     }
 
     fn a_lancer(numero: u64, admin: bool) -> ALancer {
@@ -720,7 +855,6 @@ mod tests {
         let oui = || true;
         let pc = FauxPc::default();
         let partie = VuePartie { en_cours: &oui, fenetre_visible: &visible, premier_plan: &pp };
-        // Une horloge partagée par les fermetures : on passe par un pointeur vers la même.
         let issue = lancer_quand_pret(&a_lancer(101, true), &partie, &pc, &h);
         assert_eq!(issue, Issue::Lance);
         assert!(h.ecoule() >= Duration::from_secs(27) && h.ecoule() < Duration::from_secs(29), "fenêtre (7 s) PUIS délai (20 s) : {:?}", h.ecoule());
@@ -728,7 +862,9 @@ mod tests {
         assert_eq!(premier.load(Ordering::SeqCst), 1, "premier plan rendu au jeu");
         assert_eq!(touches_si_tourne(101).unwrap()[0].touche, "F1");
         assert_eq!(touches_si_tourne(100), None, "une autre partie");
-        assert!(matches!(fermer(101, ATTENTE_FERMETURE), FinTrainer::Ferme(l) if l.cle == "trainer_1"));
+        assert!(surveiller(101), "il tourne encore");
+        assert!(matches!(fermer(101, ATTENTE_FERMETURE), FinTrainer::Fin { lancement, vivait_a_la_fin: true, reste_ouvert: false, .. } if lancement.cle == "trainer_1"));
+        assert!(!pc.vivant.load(Ordering::SeqCst), "fermé avec la partie");
         assert_eq!(touches_si_tourne(101), None, "fermé : plus de page");
         assert_eq!(fermer(101, ATTENTE_FERMETURE), FinTrainer::PasLance);
     }
@@ -745,7 +881,7 @@ mod tests {
         assert_eq!(lancer_quand_pret(&a_lancer(102, false), &partie, &pc, &h), Issue::Lance);
         assert!(h.ecoule() <= ATTENTE_MAX + Duration::from_secs(1), "{:?}", h.ecoule());
         assert_eq!((pc.normaux.load(Ordering::SeqCst), pc.eleves.load(Ordering::SeqCst)), (1, 0), "non admin : jamais élevé");
-        assert!(matches!(fermer(102, ATTENTE_FERMETURE), FinTrainer::Ferme(_)));
+        assert!(matches!(fermer(102, ATTENTE_FERMETURE), FinTrainer::Fin { .. }));
         // Jamais de fenêtre : rien n'est lancé.
         let h2 = FausseHorloge::default();
         let jamais = || false;
@@ -769,6 +905,41 @@ mod tests {
         assert_eq!(lancer_quand_pret(&a_lancer(104, true), &partie, &pc, &h), Issue::PartieFinie);
         assert_eq!(pc.eleves.load(Ordering::SeqCst), 0);
         assert_eq!(fermer(104, ATTENTE_FERMETURE), FinTrainer::PasLance, "jamais de retour sans trainer lancé");
+        // Une partie déjà notée finie (sa fin est passée) : rien n'est lancé, même si la vue dit « en cours ».
+        let oui = || true;
+        let partie = VuePartie { en_cours: &oui, fenetre_visible: &visible, premier_plan: &rien };
+        assert_eq!(lancer_quand_pret(&a_lancer(104, true), &partie, &pc, &FausseHorloge::default()), Issue::PartieFinie);
+        assert_eq!(pc.eleves.load(Ordering::SeqCst), 0);
+    }
+
+    /// BLOQUANT de la relecture : l'invite de Windows attend pendant que le jeu se ferme ; la fin de partie passe
+    /// PENDANT `lancer_eleve` — le trainer lancé ensuite est fermé aussitôt, jamais laissé ouvert.
+    #[test]
+    fn un_trainer_lance_pendant_la_fin_de_la_partie_est_ferme_aussitot() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        let oui = || true;
+        let rien = || {};
+        let partie = VuePartie { en_cours: &oui, fenetre_visible: &oui, premier_plan: &rien };
+        let pc = FauxPc { fin_pendant: Some(110), ..Default::default() };
+        assert_eq!(lancer_quand_pret(&a_lancer(110, true), &partie, &pc, &FausseHorloge::default()), Issue::LancePuisFerme { reste_ouvert: false });
+        assert!(!pc.vivant.load(Ordering::SeqCst), "fermé");
+        assert_eq!(touches_si_tourne(110), None);
+        assert_eq!(fermer(110, ATTENTE_FERMETURE), FinTrainer::PasLance, "aucun retour");
+        // Un trainer qui survit : dit « resté ouvert ».
+        let pc = FauxPc { fin_pendant: Some(111), survit: true, ..Default::default() };
+        assert_eq!(lancer_quand_pret(&a_lancer(111, true), &partie, &pc, &FausseHorloge::default()), Issue::LancePuisFerme { reste_ouvert: true });
+        assert_eq!(pc.eleves.load(Ordering::SeqCst), 1, "jamais de seconde invite");
+        // La partie vue finie juste après l'inscription (sans que sa fin soit encore passée) : fermé aussi.
+        let pc = FauxPc::default();
+        let appels = AtomicUsize::new(0);
+        // Vraie aux deux premières questions (fenêtre, puis juste avant de lancer), fausse ensuite.
+        let jusqu_au_lancement = || appels.fetch_add(1, Ordering::SeqCst) < 2;
+        let partie = VuePartie { en_cours: &jusqu_au_lancement, fenetre_visible: &oui, premier_plan: &rien };
+        let mut l = a_lancer(112, false);
+        l.delai_s = 0;
+        assert_eq!(lancer_quand_pret(&l, &partie, &pc, &FausseHorloge::default()), Issue::LancePuisFerme { reste_ouvert: false });
+        assert!(!pc.vivant.load(Ordering::SeqCst));
+        assert_eq!(fermer(112, ATTENTE_FERMETURE), FinTrainer::PasLance);
     }
 
     #[test]
@@ -789,7 +960,7 @@ mod tests {
     }
 
     #[test]
-    fn un_trainer_qui_survit_est_dit_reste_ouvert() {
+    fn un_trainer_qui_survit_est_dit_reste_ouvert_et_frogtend_ferme_le_sien() {
         let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
         let h = FausseHorloge::default();
         let oui = || true;
@@ -797,14 +968,23 @@ mod tests {
         let pc = FauxPc { survit: true, ..Default::default() };
         let partie = VuePartie { en_cours: &oui, fenetre_visible: &oui, premier_plan: &rien };
         assert_eq!(lancer_quand_pret(&a_lancer(106, true), &partie, &pc, &h), Issue::Lance);
-        assert!(matches!(fermer(106, ATTENTE_FERMETURE), FinTrainer::ResteOuvert(_)));
+        assert!(matches!(fermer(106, ATTENTE_FERMETURE), FinTrainer::Fin { reste_ouvert: true, .. }));
         assert_eq!(pc.eleves.load(Ordering::SeqCst), 1, "jamais de seconde invite pour le fermer");
-        // Fermé par la personne avant la fin : « fermé », retour noté.
+        // Fermé par la personne avant la fin : vu par la surveillance, « ne vivait plus à la fin ».
         let pc2 = FauxPc::default();
         assert_eq!(lancer_quand_pret(&a_lancer(107, false), &partie, &pc2, &h), Issue::Lance);
         pc2.vivant.store(false, Ordering::SeqCst);
+        assert!(!surveiller(107), "plus rien à surveiller");
         assert_eq!(touches_si_tourne(107), None, "plus de page « 🎯 Trainer » une fois fermé");
-        assert!(matches!(fermer(107, ATTENTE_FERMETURE), FinTrainer::Ferme(_)));
+        let f = fermer(107, ATTENTE_FERMETURE);
+        assert!(matches!(&f, FinTrainer::Fin { vivait_a_la_fin: false, reste_ouvert: false, .. }));
+        assert_eq!(retour_de_partie(&f, "2026-12-04T10:00:00+00:00".into()).unwrap().evenement, "lancement_plante");
+        // Frogtend qui se ferme : le trainer en cours est fermé.
+        let pc3 = FauxPc::default();
+        assert_eq!(lancer_quand_pret(&a_lancer(108, false), &partie, &pc3, &h), Issue::Lance);
+        fermer_tout();
+        assert!(!pc3.vivant.load(Ordering::SeqCst));
+        assert_eq!(fermer(108, ATTENTE_FERMETURE), FinTrainer::PasLance);
     }
 
     #[test]
@@ -813,28 +993,36 @@ mod tests {
         assert!(!avec_le_jeu(d.path(), 12));
         regler_avec_le_jeu(d.path(), 12, true).unwrap();
         assert!(avec_le_jeu(d.path(), 12) && !avec_le_jeu(d.path(), 13));
+        // ✅ Seb 05/12 : « lancer quand même sans sauvegarde » retenu par jeu, à côté.
+        assert!(!sans_sauvegarde_retenu(d.path(), 12));
+        regler_sans_sauvegarde(d.path(), 12, true).unwrap();
+        assert!(sans_sauvegarde_retenu(d.path(), 12) && avec_le_jeu(d.path(), 12) && !sans_sauvegarde_retenu(d.path(), 13));
         regler_avec_le_jeu(d.path(), 12, false).unwrap();
-        assert!(!avec_le_jeu(d.path(), 12));
+        assert!(!avec_le_jeu(d.path(), 12) && sans_sauvegarde_retenu(d.path(), 12));
+        regler_sans_sauvegarde(d.path(), 12, false).unwrap();
+        assert!(!sans_sauvegarde_retenu(d.path(), 12));
         std::fs::write(d.path().join("trainers").join("reglages.json"), b"abime").unwrap();
         assert!(!avec_le_jeu(d.path(), 12), "illisible : non");
     }
 
     #[test]
-    fn un_lancement_prepare_se_prend_une_fois_par_profil() {
+    fn un_lancement_prepare_se_lit_sans_se_perdre_puis_se_consomme() {
         let a = Path::new("C:/profils/a-test-trainers");
         let b = Path::new("C:/profils/b-test-trainers");
-        let p = Prepare { plan: PlanLu { cle: "trainer_1".into(), ..Default::default() }, programme: PathBuf::new(), dossier: PathBuf::new(), domaine: "x".into(), version_exe: None };
+        let p = Prepare { plan: PlanLu { cle: "trainer_1".into(), ..Default::default() }, programme: PathBuf::new(), dossier: PathBuf::new(), domaine: "x".into(), version_exe: None, signe: false };
         retenir(a, 1, p.clone());
-        assert!(prendre(b, 1).is_none(), "jamais celui d'un autre profil");
-        assert_eq!(prendre(a, 1), Some(p.clone()));
-        assert!(prendre(a, 1).is_none(), "une seule fois");
+        assert!(lire(b, 1).is_none(), "jamais celui d'un autre profil");
+        assert_eq!(lire(a, 1), Some(p.clone()));
+        assert_eq!(lire(a, 1), Some(p.clone()), "un lancement raté ne le perd pas");
+        consommer(a, 1);
+        assert!(lire(a, 1).is_none(), "parti : consommé");
         retenir(a, 1, p);
         oublier(a);
-        assert!(prendre(a, 1).is_none());
+        assert!(lire(a, 1).is_none());
     }
 
-    /// « runas » (l'élévation par Windows) et ShellExecute n'apparaissent QUE dans le module dédié (et dans l'installeur
-    /// hors ligne de GOG, lot C4c-2) — hors commentaires et tests.
+    /// « runas » (l'élévation par Windows) et ShellExecute n'apparaissent QUE dans le module dédié (et dans les deux
+    /// installeurs qui élevaient déjà avant ce lot) — hors commentaires et tests, la casse ignorée.
     #[test]
     fn runas_n_apparait_que_dans_le_module_dedie() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -851,12 +1039,14 @@ mod tests {
             }
         }
         assert!(fichiers.len() > 50);
-        let permis = ["trainers_windows.rs", "gog_installeur.rs"];
+        // Les SEULS endroits qui demandent l'élévation à Windows : les trainers (module dédié), l'installeur hors ligne de
+        // GOG (lot C4c-2) et l'installeur d'un repack (`installation.rs`, `Start-Process -Verb RunAs`, antérieur au lot).
+        let permis = ["trainers_windows.rs", "gog_installeur.rs", "installation.rs"];
+        let code_de = |source: &str| -> String { source.split("#[cfg(test)]").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n").to_lowercase() };
         for f in fichiers {
             let nom = f.file_name().unwrap().to_string_lossy().to_string();
-            let source = std::fs::read_to_string(&f).unwrap();
-            let code: String = source.split("#[cfg(test)]").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-            for interdit in ["\"runas\"", "ShellExecuteExW"] {
+            let code = code_de(&std::fs::read_to_string(&f).unwrap());
+            for interdit in ["runas", "shellexecute"] {
                 if code.contains(interdit) {
                     assert!(permis.contains(&nom.as_str()), "« {interdit} » dans {nom}");
                 }
@@ -867,8 +1057,8 @@ mod tests {
         assert!(dedie.contains("SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI") && dedie.contains("TerminateProcess"));
         // Le reste du lot ne lance jamais par un shell ni ne ferme par un nom.
         for (nom, source) in [("trainers.rs", include_str!("trainers.rs")), ("commandes/trainers_pc.rs", include_str!("commandes/trainers_pc.rs"))] {
-            let code: String = source.split("#[cfg(test)]").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-            for interdit in ["\"runas\"", "ShellExecute", "powershell", "\"cmd\"", "taskkill", "/C "] {
+            let code = code_de(source);
+            for interdit in ["runas", "shellexecute", "powershell", "\"cmd\"", "taskkill", "/c "] {
                 assert!(!code.contains(interdit), "« {interdit} » dans {nom}");
             }
         }

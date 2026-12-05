@@ -723,13 +723,16 @@
     <!-- M5a : le pense-bête des touches du trainer (touche → effet), jamais une superposition sur le jeu. -->
     <header>
       <h1>🎯 Trainer</h1>
-      <p class="muted">Ses touches s’appuient dans le jeu, au clavier. Reprends le jeu, puis appuie sur la touche de l’option voulue.</p>
+      <p class="muted">Ses touches se pressent dans le jeu, au clavier. Reprends le jeu, puis presse la touche de l’option voulue.</p>
     </header>
     <div class="liste" bind:this={liste}>
+      <!-- Chaque ligne se sélectionne à la manette (lisible une à une, rien à déclencher). -->
       {#each lignesTouches(menu.trainer) as l (l)}
-        <p class="touche-trainer">{l}</p>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <p class="touche-trainer" tabindex="0">{l}</p>
       {:else}
-        <p class="muted">{SANS_TOUCHES}</p>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <p class="muted" tabindex="0">{SANS_TOUCHES}</p>
       {/each}
       <button class="btn" onclick={() => revenir(() => (trainer = false), '[data-ecran="trainer"]')}>← Retour</button>
     </div>
