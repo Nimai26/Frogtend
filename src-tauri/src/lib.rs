@@ -83,6 +83,7 @@ pub mod pack_mame;
 pub mod ereader;
 pub mod patchs_ps3;
 pub mod plein_ecran;
+pub mod installations_boutiques;
 pub mod profils;
 pub mod references;
 pub mod restauration;
@@ -498,6 +499,7 @@ pub fn run() {
             });
             app.manage(menu_jeu::MenuJeu::default());
             app.manage(nexus::Nexus::default());
+            app.manage(installations_boutiques::Suivi::default());
             app.manage(envois_switch::Travail::default());
             app.manage(mods_switch::Travail::default());
             // La boîte aux lettres des liens nxm:// : l'interface est prévenue quand il en arrive (elle les relève
@@ -915,6 +917,11 @@ pub fn run() {
             commandes::boutiques_retirer_possedes,
             commandes::boutiques_etat_pc,
             commandes::boutique_ouvrir,
+            commandes::installations_boutiques_suivre,
+            commandes::installations_boutiques_chercher,
+            commandes::installations_boutiques_actif,
+            commandes::installations_boutiques_oublier,
+            commandes::installations_boutiques_etat,
             commandes::triche_installer,
             commandes::jeu_taille_installation,
             commandes::jeu_copie_avant_mod,

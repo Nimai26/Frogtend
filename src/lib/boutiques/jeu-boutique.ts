@@ -3,6 +3,7 @@
 import { adresseJaquette, api, type JeuResume } from '$lib/api';
 import { confirmerInstallationGog } from './installation-gog';
 import { installerGog } from './installer-gog.svelte';
+import { installationDe, suivreInstallation, voirDansLeLanceur } from './installations-boutiques.svelte';
 
 /** Les boutiques proposées dans le filtre de la ludothèque. */
 export const BOUTIQUES: { valeur: string; libelle: string }[] = [
@@ -63,14 +64,25 @@ export async function ouvrirJeuDeBoutique(j: JeuResume, o: { auCanape?: boolean 
   const m = moyenDOuverture(j);
   if (!m) return false;
   const action = j.installe ? 'jouer' : 'installer';
-  if (m.par === 'steam') await api.steamOuvrir(m.appid, action);
-  else if (m.par === 'galaxy') await api.galaxyOuvrir(m.cle);
+  // Seb 05/12 : une installation Epic ou Steam déjà suivie : le lanceur est ramené, JAMAIS une 2e installation.
+  const enCours = action === 'installer' ? installationDe(j) : null;
+  if (enCours) {
+    // Finie, la carte devient jouable dans un instant (relecture en cours) : rien à ouvrir.
+    if (!enCours.finie) await voirDansLeLanceur(enCours);
+    return false;
+  }
+  if (m.par === 'steam') {
+    await api.steamOuvrir(m.appid, action);
+    if (action === 'installer') await suivreInstallation('steam', m.appid, j.titre);
+  } else if (m.par === 'galaxy') await api.galaxyOuvrir(m.cle);
   // Lot C4c-2 : un jeu GOG s'installe SANS GOG Galaxy (Galaxy reste un dernier secours, proposé par installerGog).
   else if (m.boutique === 'gog' && action === 'installer') return installerGog({ cle: m.cle, titre: j.titre }, o);
   else {
     // Lot C4b : un jeu d'un autre compte GOG que celui ouvert dans Galaxy : averti avant (jamais interdit).
     if (m.boutique === 'gog' && action === 'installer' && !(await confirmerInstallationGog(m.cle))) return false;
     await api.boutiqueOuvrir(m.boutique, m.cle, action);
+    // Seb 05/12 : Epic installe ; Frogtend suit la progression jusqu'à « ▶ Jouer ».
+    if (action === 'installer' && m.boutique === 'epic' && j.source === 'epic') await suivreInstallation('epic', m.cle, j.titre);
   }
   return false;
 }

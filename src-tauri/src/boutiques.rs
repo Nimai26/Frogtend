@@ -770,8 +770,14 @@ pub(crate) fn cle_chemin(p: &Path) -> String {
 /// Les bibliothèques Steam de ce PC (`libraryfolders.vdf`, lignes `"path" "D:\\SteamLibrary"`), chacune une fois.
 pub fn bibliotheques_steam(dossier_steam: &Path) -> Vec<PathBuf> {
     let mut l = vec![dossier_steam.to_path_buf()];
-    // Lu en octets : un vdf qui ne serait pas tout à fait de l'UTF-8 ne fait pas perdre toutes les bibliothèques.
-    let vdf = std::fs::read(dossier_steam.join("steamapps").join("libraryfolders.vdf")).map(|o| String::from_utf8_lossy(&o).into_owned()).unwrap_or_default();
+    // Lu en octets : un vdf qui ne serait pas tout à fait de l'UTF-8 ne fait pas perdre toutes les bibliothèques. Plafonné
+    // à 1 Mo (un vdf réel en fait quelques Ko) : au-delà, seul le dossier de Steam est gardé.
+    let f = dossier_steam.join("steamapps").join("libraryfolders.vdf");
+    let vdf = if std::fs::metadata(&f).is_ok_and(|m| m.len() <= 1024 * 1024) {
+        std::fs::read(&f).map(|o| String::from_utf8_lossy(&o).into_owned()).unwrap_or_default()
+    } else {
+        String::new()
+    };
     for ligne in vdf.lines() {
         let morceaux: Vec<&str> = ligne.split('"').collect();
         if morceaux.len() >= 4 && morceaux[1].eq_ignore_ascii_case("path") {

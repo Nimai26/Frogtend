@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⬇ Suivre une installation Epic ou Steam (0.250.0)
+- [ ] 1. Un petit jeu Epic non installé ▸ « ⬇ Installer (Epic Games) » : tout de suite « ⏳ Epic Games s'ouvre :
+      valide l'installation dans sa fenêtre » et le bouton « Voir dans Epic Games ».
+- [ ] 2. Après avoir validé dans Epic : une barre « environ N % » qui avance (fiche, carte de la grille).
+- [ ] 3. Pause dans Epic : au bout d'une minute « ⏸ L'installation ne bouge plus… ». Reprise : la barre repart.
+- [ ] 4. Fin : « ✅ « Titre » est installé : ▶ Jouer. » et le bouton ▶ Jouer, sans repasser par « Installer ».
+- [ ] 5. Même chose avec un petit jeu Steam (vrai pourcentage).
+- [ ] 6. Taodbox : la pastille de la carte suit l'installation ; A pendant l'installation ramène le lanceur.
+
 ## ⬇ Installer un jeu Epic (0.249.1)
 - [ ] 1. Skyrim SE ▸ « ⬇ Installer (Epic Games) » : Epic ouvre l'installation de Skyrim (licence, puis dossier), pas
       seulement sa boutique.

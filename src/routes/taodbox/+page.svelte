@@ -26,6 +26,7 @@
   import { lireSteam, ouvrirDansSteam, steam } from '$lib/boutiques/steam.svelte';
   import { gog } from '$lib/boutiques/gog.svelte';
   import { arreterInstallationGog, enInstallationGog, installerGog, installGog, sortiePermise } from '$lib/boutiques/installer-gog.svelte';
+  import { installBoutiques, installationCarte, messageVoirCanape, pastilleInstallation, suivreInstallation, voirDansLeLanceur } from '$lib/boutiques/installations-boutiques.svelte';
   import { galaxy, lireGalaxy, ouvrirDansGalaxy } from '$lib/boutiques/galaxy.svelte';
   import { adresseImageParUrl, adresseFondDuJeu, adresseLogoDuJeu } from '$lib/api';
   import { apresRepos, assezGrandPourUnFond, idDuFocus } from '$lib/taodbox/fond';
@@ -76,9 +77,10 @@
   // Lot C2 : après chaque import Steam terminé (à l'ouverture de Frogtend, par exemple), les cartes « à installer »
   // sont relues (le premier passage est celui de onMount) ; lot C4a : de même après chaque lecture des jeux GOG.
   // Lot C4c-2 : de même après chaque installation GOG réussie (partie du bureau ou du canapé), et les jeux du PC.
-  let importsVus = steam.imports + gog.imports + installGog.finies;
+  // Seb 05/12 : de même après chaque installation Epic ou Steam suivie qui se termine.
+  let importsVus = steam.imports + gog.imports + installGog.finies + installBoutiques.finies;
   $effect(() => {
-    const n = steam.imports + gog.imports + installGog.finies;
+    const n = steam.imports + gog.imports + installGog.finies + installBoutiques.finies;
     if (n === importsVus) return;
     importsVus = n;
     untrack(() => void rechargerJeuxDuPc().then(lireAInstaller, lireAInstaller));
@@ -235,10 +237,19 @@
   }
 
   /** A sur une carte « à installer » : la fenêtre d'installation de la boutique s'ouvre (le même moyen qu'au bureau).
-   * Le jeu devient jouable à la relecture suivante des boutiques (ouverture du profil). */
+   * Epic et Steam (Seb 05/12) : l'installation est suivie (pourcentage sur la pastille) et la carte devient jouable dès
+   * qu'elle se termine ; les autres boutiques, à la relecture suivante des boutiques (ouverture du profil). */
   async function installerParLaBoutique(c: CarteAInstallerTaodbox) {
     // Lot C4c-2 : A sur la carte d'un jeu GOG en cours d'installation : proposer de l'arrêter (téléchargement seulement).
     if (c.boutique === 'gog' && enInstallationGog(c.cle)) return arreterInstallationGog();
+    // Seb 05/12 : A sur une carte Epic ou Steam en cours d'installation : le lanceur est ramené, jamais une 2e installation.
+    // Finie (relecture en cours) : la carte devient jouable dans un instant, rien à ouvrir.
+    const enCours = installationCarte(c);
+    if (enCours?.finie) return;
+    if (enCours) {
+      toast(messageVoirCanape(enCours.boutique), 'neutre');
+      return voirDansLeLanceur(enCours);
+    }
     if (refuserSiImpossible()) return;
     // Lot C4c-2 : un jeu GOG s'installe SANS GOG Galaxy (prévenu avant : il faudra un clavier ou la souris pour
     // répondre Oui à Windows) ; installé, il devient jouable aussitôt.
@@ -250,6 +261,7 @@
     toast(messageInstallationCanape(c.boutique), 'neutre');
     try {
       await api.boutiqueOuvrir(c.boutique, c.cle, 'installer');
+      await suivreInstallation(c.boutique, c.cle, c.nom);
     } catch (e) {
       toast(motifDuRefus(e), 'erreur');
     }
@@ -473,12 +485,15 @@
       {/each}
       <!-- Lot B : les jeux à installer, APRÈS les jeux jouables ; A ouvre l'installation, jamais une partie. -->
       {#each aInstaller as c (c.cle)}
+        <!-- Seb 05/12 : l'installation Epic ou Steam suivie de cette carte (un seul calcul par carte). -->
+        {@const ic = installationCarte(c)}
         <button class="carte a-installer" data-id={c.id} onclick={() => installerParLaBoutique(c)} disabled={partie.enJeu !== null} title={c.nom}>
           <span class="image-steam">
             <!-- La jaquette RÉDUITE par le cœur (400 px, gardée réduite), Steam compris (d'après son appid) : jamais l'original de la boutique. -->
             {#if imageCarteAInstaller(c)}<img src={imageCarteAInstaller(c)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).hidden = true)} />{/if}
             <span class="coin"><IconesBoutiques grand origines={[c.boutique]} /></span>
-            <span class="pastille-installer">{enInstallationGog(c.cle) && c.boutique === 'gog' ? '⬇ Installation…' : '⬇ À installer'}</span>
+            <!-- Seb 05/12 : une installation Epic ou Steam suivie montre son pourcentage (A = voir dans le lanceur). -->
+            <span class="pastille-installer">{enInstallationGog(c.cle) && c.boutique === 'gog' ? '⬇ Installation…' : ic ? pastilleInstallation(ic) : '⬇ À installer'}</span>
           </span>
           <span class="titre">{c.nom}</span>
         </button>

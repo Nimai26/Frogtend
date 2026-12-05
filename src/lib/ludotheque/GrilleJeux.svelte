@@ -5,6 +5,7 @@
   import { estJeuDeBoutique } from '$lib/boutiques/jeu-boutique';
   // Lot C4c-2 : le double-clic passe par le même chemin que le bouton (erreur dite, listes relues après une installation).
   import { ouvrirParLaBoutique } from '$lib/boutiques/boutiques-pc.svelte';
+  import { installationDe, pastilleInstallation } from '$lib/boutiques/installations-boutiques.svelte';
   import type { JeuResume } from '$lib/api';
   import { etat } from '$lib/etat.svelte';
   import Jaquette from './Jaquette.svelte';
@@ -105,6 +106,8 @@
       data-densite={etat.profil.apparence.densite}
     >
       {#each ludo.jeux as j, i (j.id)}
+        <!-- Seb 05/12 : l'installation Epic ou Steam suivie de cette carte (un seul calcul par carte). -->
+        {@const ib = estJeuDeBoutique(j) ? installationDe(j) : null}
         <li>
           <button
             class="carte"
@@ -129,6 +132,13 @@
               <span class="progres" title="{pourcent(t.recus, t.total)} %">
                 <span class="bar"><span style="width: {pourcent(t.recus, t.total)}%"></span></span>
                 <span class="muted">{libelleEtat(t.etat, pourcent(t.recus, t.total))}</span>
+              </span>
+            {:else if ib}
+              <!-- Seb 05/12 : Epic ou Steam installe ce jeu ; même mini-barre que le téléchargement Firehouse. -->
+              {@const pastille = pastilleInstallation(ib)}
+              <span class="progres" title={pastille}>
+                <span class="bar"><span style="width: {ib.pourcent}%"></span></span>
+                <span class="muted">{pastille}</span>
               </span>
             {:else if ludo.espace === 'catalogue' && jeuSurPc(j.id)}
               <span class="tag ok badge">{(jeuSurPc(j.id)?.id ?? 0) < 0 ? '✅ Déjà sur ce PC' : '✅ Dans ta ludothèque'}</span>

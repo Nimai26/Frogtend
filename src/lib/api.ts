@@ -1452,6 +1452,30 @@ export interface OubliGog {
 }
 
 /** Une boutique telle que ce PC la voit (import automatique, lot A). */
+/** Une installation faite par Epic ou Steam, suivie par Frogtend (Seb, 05/12). */
+export interface InstallationBoutique {
+  boutique: 'epic' | 'steam';
+  /** La clé sans préfixe (AppName Epic, appid Steam). */
+  cle: string;
+  titre: string;
+  fait: number;
+  total: number;
+  /** Plafonné à 99 tant que ce n'est pas fini. */
+  pourcent: number;
+  /** Epic : taille du dossier / taille finale (une estimation). Steam : ses compteurs. */
+  estimation: boolean;
+  /** Aucune croissance depuis une minute. */
+  arret: boolean;
+  /** Cliquée, mais le lanceur n'a encore rien commencé de visible (sa fenêtre attend la personne). */
+  attente: boolean;
+}
+
+/** L'événement `installations-boutiques` : les installations montrées, et celles qui viennent de finir. */
+export interface EtatInstallationsBoutiques {
+  en_cours: InstallationBoutique[];
+  finies: { boutique: string; cle: string; titre: string }[];
+}
+
 export interface EtatBoutiquePc {
   boutique: string;
   nom: string;
@@ -2008,7 +2032,17 @@ export const api = {
   /** L'état des boutiques de ce PC (lecture seule). */
   boutiquesEtatPc: () => appeler<EtatBoutiquePc[]>('boutiques_etat_pc'),
   /** Jouer à un jeu de boutique ou l'installer, par SON lanceur (clé de la carte). */
-  boutiqueOuvrir: (boutique: string, cle: string, action: 'jouer' | 'installer') => appeler<void>('boutique_ouvrir', { boutique, cle, action }),
+  boutiqueOuvrir: (boutique: string, cle: string, action: 'jouer' | 'installer' | 'voir') => appeler<void>('boutique_ouvrir', { boutique, cle, action }),
+  /** Suivre l'installation qu'Epic ou Steam va faire après « ⬇ Installer » (Seb, 05/12). */
+  installationsBoutiquesSuivre: (boutique: string, cle: string, titre: string) => appeler<void>('installations_boutiques_suivre', { boutique, cle, titre }),
+  /** À l'ouverture du profil : une installation Epic ou Steam déjà en cours (et qui grossit) est suivie. */
+  installationsBoutiquesChercher: () => appeler<void>('installations_boutiques_chercher'),
+  /** Fenêtre cachée ou partie en cours : le suivi ne relit plus rien (faux), puis reprend (vrai). */
+  installationsBoutiquesActif: (actif: boolean) => appeler<void>('installations_boutiques_actif', { actif }),
+  /** Changement de profil : plus rien n'est suivi. */
+  installationsBoutiquesOublier: () => appeler<void>('installations_boutiques_oublier'),
+  /** Les installations montrées en ce moment. */
+  installationsBoutiquesEtat: () => appeler<InstallationBoutique[]>('installations_boutiques_etat'),
   /** `accepte` : la personne a dit oui à l'avertissement de `cheatengineRisque` (jeu en ligne ou inconnu). */
   cheatengineLancer: (programme: string, table?: string, brancher = false, accepte = false) =>
     appeler<void>('cheatengine_lancer', { programme, table: table ?? null, brancher, accepte }),

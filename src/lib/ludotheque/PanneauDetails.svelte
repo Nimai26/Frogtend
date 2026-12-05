@@ -18,6 +18,7 @@
   import { abrisAuto, chargerLigneGardee } from '$lib/parties/abriAuto.svelte';
   import { messageLanceur, ouvrirParLaBoutique } from '$lib/boutiques/boutiques-pc.svelte';
   import { arreterInstallationGog, enInstallationGog, installGog } from '$lib/boutiques/installer-gog.svelte';
+  import { installationDe, libellesInstallation, nomLanceur, voirDansLeLanceur } from '$lib/boutiques/installations-boutiques.svelte';
   import { nomPlateforme } from '$lib/boutiques/galaxy.svelte';
   import BlocSucces from '$lib/succes/BlocSucces.svelte';
   import RappelTriches from './RappelTriches.svelte';
@@ -41,6 +42,8 @@
   /** Un jeu de boutique désinstallé hors de Frogtend (lot A) : sa ligne du PC peut rester (temps de jeu gardé), mais
    * il se réinstalle par sa boutique, jamais « Jouer ». */
   const boutiquePasInstalle = $derived(!!j && estJeuDeBoutique(j) && j.installe === false);
+  /** Seb 05/12 : l'installation de ce jeu par Epic ou Steam, suivie (sa progression) ; `null` : rien en cours. */
+  const installBoutique = $derived(j && estJeuDeBoutique(j) ? installationDe(j) : null);
   let ajout = $state(false);
 
   /** Lot C4c-1 : ce jeu GOG installé se lance directement (le cœur a lu sa tâche, sans rien rendre d'autre) : la fiche
@@ -125,6 +128,18 @@
           {#if installGog.phase === 'telechargement'}
             <button class="btn danger" onclick={arreterInstallationGog}>⏹ Arrêter l’installation</button>
           {/if}
+        {:else if installBoutique}
+          <!-- Seb 05/12 : Epic ou Steam installe le jeu ; Frogtend suit (lecture seule de leurs fichiers). Le bouton
+               ramène le lanceur, il ne relance JAMAIS l'installation ; pas de Pause ni d'Annuler (c'est le lanceur). -->
+          {@const l = libellesInstallation(installBoutique)}
+          <div class="progression cx-block">
+            <p class="etat">{l.etat}</p>
+            {#if l.barre}<div class="bar"><span style="width: {installBoutique.pourcent}%"></span></div>{/if}
+            {#if l.detail}<p class="muted">{l.detail}</p>{/if}
+          </div>
+          {#if !installBoutique.finie}
+            <button class="btn grand" onclick={() => installBoutique && voirDansLeLanceur(installBoutique)}>Voir dans {nomLanceur(installBoutique.boutique)}</button>
+          {/if}
         {:else}
           <button class="btn primary grand" onclick={() => j && ouvrirParLaBoutique(j)}>
             {j.installe ? '▶ Jouer' : '⬇ Installer'} <span class="muted">({libelleOuverture(j)})</span>
@@ -197,7 +212,7 @@
       {#if estJeuDeBoutique(j)}
         <!-- Un jeu réuni (A6c) : toutes ses boutiques, et le temps de jeu en somme avec le détail (Seb, 21/10). -->
         <dt>{j.copies?.length ? 'Boutiques' : 'Boutique'}</dt><dd><IconesBoutiques origines={originesCarte(j)} /></dd>
-        <dt>Sur ce PC</dt><dd>{j.installe ? `✅ installé${j.copies?.length ? ` (${j.copies.filter((c) => c.installe).map((c) => nomPlateforme(c.boutique)).join(', ')})` : ''}` : 'pas installé'}</dd>
+        <dt>Sur ce PC</dt><dd>{j.installe ? `✅ installé${j.copies?.length ? ` (${j.copies.filter((c) => c.installe).map((c) => nomPlateforme(c.boutique)).join(', ')})` : ''}` : installBoutique?.finie ? '✅ installé' : installBoutique ? `installation en cours (${nomLanceur(installBoutique.boutique)})` : 'pas installé'}</dd>
         {#if j.minutes}<dt>Temps de jeu</dt><dd>{duree(j.minutes * 60)}{j.copies && j.copies.filter((c) => c.minutes).length > 1 ? ` (${j.copies.filter((c) => c.minutes).map((c) => `${nomPlateforme(c.boutique)} ${duree(c.minutes * 60)}`).join(', ')})` : ''}</dd>{/if}
       {:else if !surPc?.d_un_autre && j.source !== 'local' && !(surPc && surPc.id < 0)}
         <dt>Origine</dt><dd><IconesBoutiques origines={originesCarte(j)} /></dd>

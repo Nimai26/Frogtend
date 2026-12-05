@@ -260,3 +260,4 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - (04/12) vignette.localhost sert une vignette déjà gardée par ce profil sans revérifier que le mod est encore dans ses listes (même compte). Risque faible (dossier du profil, oublié au changement de compte) ; à revoir si un mod peut devenir caché pour un même compte.
 - (04/12) Fluffy : le retirer au canapé ailleurs que depuis la page des mods d'un jeu (aujourd'hui, après un « Garder », seulement au bureau).
 - (04/12) Demander à Firehouse une sorte d'avertissement dédiée `avant_mise_a_jour` (geste à faire avant une mise à jour du jeu), pour ne plus dépendre du texte.
+- (05/12) Test intermittent `figer::tests::apres_un_arret_brutal_la_note_relance_le_jeu` (figer.rs:433, « resté figé ») : rouge une fois SOUS FORTE CHARGE (cargo test en même temps que vitest), vert seul 5/5 et vert en suite complète. Piste : délai de 300 ms trop court quand les fils sont suspendus. À analyser.

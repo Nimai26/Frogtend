@@ -3923,3 +3923,78 @@ seulement » est POSÉE (« Seb 04/12 : jouable hors ligne »), puisque c'est l'
  ]
 }
 ```
+
+## 🎮 1.65 — BIBLIOTHÈQUE PC : texte servi (05/12/2026, Firehouse 4.54.0, recopié de /api/jeux/v1/docs)
+
+> Réponse 200 réelle du test de route de Firehouse (Cyberpunk + Elden Ring) ; aucun envoi sur la vraie base.
+
+> # Contrat 1.65 — 🎮 La bibliothèque PC de chaque profil (besoin 73 de Frogtend)
+>
+> > Servi le 05/12/2026 (Firehouse 4.54.0). Décision de Seb, transmise par Frogtend puis confirmée par formulaire chez
+> > Firehouse : « Firehouse peut avoir accès à la liste des jeux de tous les users qui utilisent Frogtend, puisque c'est
+> > ainsi qu'il peut aider au modding ». Aucune question à la personne, pas de route DELETE.
+>
+> ## 1. La route
+>
+> `PUT /api/jeux/v1/pc/bibliotheque` (jeton habituel de l'API jeux, tout grade).
+>
+> Corps :
+>
+> ```json
+> {"pc": "Bureau",
+>  "jeux": [
+>    {"source": "steam", "id": "1091500", "titre": "Cyberpunk 2077", "installe": true, "version_exe": "2.5"},
+>    {"source": "steam", "id": "1245620", "titre": "ELDEN RING", "installe": false, "version_exe": ""},
+>    {"source": "epic", "id": "Fortnite", "titre": "Fortnite", "installe": false, "version_exe": "",
+>     "epic_namespace": "fn", "epic_item": "4fe75bbc5a674f4f9b356b5c90567da5"}
+>  ]}
+> ```
+>
+> - `pc` (obligatoire) : le nom court du PC, 1 à 60 caractères parmi lettres, chiffres, espace, `_ . -`.
+> - `jeux` (obligatoire) : 5000 entrées au plus.
+>   - `source` : liste FERMÉE `steam`, `epic`, `gog`, `uplay`, `amazon`, `xboxone`, `battlenet` (casse indifférente).
+>   - `id` : l'identifiant de la boutique (appid Steam, AppName Epic, numéro GOG, numéro Ubisoft, `amzn1.adg.product…`,
+>     famille de paquet Xbox, code Battle.net), 200 caractères au plus.
+>   - `titre` : 300 caractères au plus.
+>   - `installe` : `true` seulement si installé sur CE PC (toute autre valeur = possédé, non installé).
+>   - `version_exe` : la « Version du produit » de l'exe principal quand il est connu, `""` sinon.
+>   - `epic_namespace`, `epic_item` : Epic seulement (ignorés pour les autres sources).
+> - Une entrée sans `source` connue, sans `id` ou sans `titre`, ou qui n'est pas un objet, est **ignorée** (comptée) ; un
+>   doublon (même `source` + `id`) : la dernière entrée gagne, l'autre est comptée ignorée.
+> - Jamais envoyés (et rien n'est prévu pour les recevoir) : dossiers, temps de jeu, dernière partie, comptes, images.
+>
+> ## 2. Ce que fait Firehouse
+>
+> - **Remplacement complet** de la liste de CE profil (le jeton) sur CE `pc` : un jeu absent du nouvel envoi disparaît de
+>   ce PC. Les autres PC du même profil ne bougent pas ; l'union des PC est faite par Firehouse.
+> - La date de **première apparition** de chaque jeu pour le profil est gardée d'un envoi à l'autre (un jeu « ajouté »).
+> - Les données d'un profil ne sont **jamais montrées à un autre profil** ; seul un admin voit l'union, dans l'écran
+>   Mods PC.
+> - Réponse 200 :
+>
+> ```json
+> {"ok": true, "recus": 2, "ignores": 0, "nouveaux": 2}
+> ```
+>
+>   `recus` = entrées gardées, `ignores` = inutilisables + doublons, `nouveaux` = jeux jamais vus jusque-là pour ce
+>   profil (tous PC confondus). Un envoi identique au précédent rend `nouveaux: 0` et ne change rien (idempotent).
+>
+> ## 3. Erreurs
+>
+> Forme habituelle `{ok: false, code, detail}` :
+>
+> - 400 `corps_invalide` : le corps n'est pas un objet, `jeux` n'est pas une liste, `pc` manque ou porte un caractère non
+>   permis, ou plus de 5000 jeux ;
+> - 401 / 403 : jeton absent ou refusé, comme partout.
+>
+> ## 4. Rythme (proposé par Frogtend, tenu tel quel)
+>
+> Au démarrage et après une relecture des boutiques, seulement si l'empreinte locale de la liste a changé ; au plus une
+> fois par heure ; hors ligne, rien n'est mis en file.
+>
+> ## 5. Ce qui en sortira (côté Firehouse, sans changer ce contrat)
+>
+> - La liste des trainers FLiNG « à récupérer » pour les jeux possédés (Seb dépose le fichier, comme au lot 4a).
+> - La veille : un trainer FLiNG plus récent pour un jeu possédé est signalé à un admin.
+> - L'analyse des jeux pour les mods (savoir + recommandations), au fil de l'eau, sous le plafond réglé par Seb
+>   (20 $/mois, échantillon de 3 d'abord) — servie ensuite par les routes 1.62 habituelles.

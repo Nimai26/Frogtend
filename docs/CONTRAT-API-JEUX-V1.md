@@ -905,6 +905,16 @@ If-None-Match. JETON ADMIN seulement (sinon 404 neutre), lecture seule. Selon Fi
 plus à jour que ses messages. Côté Frogtend (agent) : pas encore lu, car il faut un jeton admin ; la façon de
 l'utiliser sans l'afficher ni l'écrire est à convenir avec Seb.
 
+### 1.65 (SERVI en Firehouse 4.54.0, 05/12) — la bibliothèque PC de chaque profil (besoin 73)
+
+- `PUT /api/jeux/v1/pc/bibliotheque` {pc (1-60 car. : lettres, chiffres, espace, _ . -), jeux (≤ 5000) : [{source
+  (steam|epic|gog|uplay|amazon|xboxone|battlenet), id (≤ 200), titre (≤ 300), installe (true seul = installé sur CE PC),
+  version_exe ("" si inconnue), epic_namespace?, epic_item?}]} → 200 {ok, recus, ignores, nouveaux}. Remplacement
+  COMPLET par jeton + pc ; idempotent (envoi identique : nouveaux 0). 400 `corps_invalide`. Pas de DELETE, pas
+  d'accord par personne (Seb). Jamais : dossiers, temps de jeu, dernière partie, comptes, images.
+- Rythme : au démarrage et après une relecture des boutiques, seulement si l'empreinte locale a changé, au plus 1×/h ;
+  hors ligne rien en file. Texte complet : EXEMPLES § 1.65 (recopie de /docs).
+
 ### 1.63 (LOT 1 SERVI en Firehouse 4.44.0, 04/12 06:46) — outils de mods, retour de pose, packs
 - **Texte** : docs/PROJET-CONTRAT-1.63-RECU.md (projet reçu, réponse de Frogtend, amendement 1 accepté) ; exemples
   réels du lot 1 dans EXEMPLES « 🧰 1.63 lot 1 ». Lot 1 = registre `GET /nexus/outils` (ETag + 304),

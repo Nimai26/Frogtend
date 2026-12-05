@@ -23,6 +23,7 @@
   import { auDemarrage } from '$lib/sauvegarde.svelte';
   import { gratuitsAuDemarrage } from '$lib/boutiques/gratuits.svelte';
   import { boutiquesAuDemarrage } from '$lib/boutiques/boutiques-pc.svelte';
+  import { arreterSuiviInstallations, demarrerSuiviInstallations, reglerPartieInstallations } from '$lib/boutiques/installations-boutiques.svelte';
   import { steamAuDemarrage } from '$lib/boutiques/steam.svelte';
   import { gogAuDemarrage } from '$lib/boutiques/gog.svelte';
   import { emulateursAuDemarrage } from '$lib/emulateurs/majs.svelte';
@@ -101,6 +102,24 @@
     } else {
       arreterSuivi();
     }
+  });
+
+  // Seb 05/12 : les installations faites par Epic ou Steam, suivies pour le profil ouvert (une installation déjà en
+  // cours et qui grossit est retrouvée à l'ouverture) ; tout est oublié au changement de profil. Ne dépend que du
+  // NUMÉRO du profil (jamais d'un objet : un objet recalculé relancerait l'effet).
+  $effect(() => {
+    if (estMenuJeu) return;
+    const profil = etat.profilOuvert?.id ?? null;
+    untrack(() => {
+      arreterSuiviInstallations();
+      if (profil) void demarrerSuiviInstallations();
+    });
+  });
+  // Pendant une partie, le suivi ne relit rien (relecture immédiate à la fin).
+  $effect(() => {
+    if (estMenuJeu) return;
+    const enJeu = partie.enJeu !== null;
+    untrack(() => reglerPartieInstallations(enJeu));
   });
 
   // Nexus (lot 0.82.0) : un lien « Mod Manager Download » arrivé est traité quand un profil est ouvert, hors partie et

@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.250.0 — ⬇ Suivre une installation Epic ou Steam dans Frogtend
+
+- Après « ⬇ Installer (Epic Games) » ou « (Steam) », Frogtend suit l'installation : « ⏳ … s'ouvre : valide
+  l'installation dans sa fenêtre », puis une barre (« environ 42 % » pour Epic, une estimation ; le vrai pourcentage
+  pour Steam), sur la fiche, sur la carte de la grille et dans Taodbox.
+- Pendant l'installation, le bouton devient « Voir dans Epic Games / Steam » : il ramène le lanceur, il ne relance
+  jamais l'installation.
+- « ⏸ L'installation ne bouge plus depuis une minute » si elle est en pause dans le lanceur.
+- À la fin : « ✅ « Titre » est installé : ▶ Jouer. », et le jeu passe en ▶ Jouer tout seul.
+- Une installation lancée avant d'ouvrir Frogtend est retrouvée dès qu'elle avance.
+
 ## 0.249.1 — ⬇ Installer un jeu Epic pour de vrai
 
 - « ⬇ Installer (Epic Games) » lance maintenant l'installation du jeu dans Epic (sa licence, puis son dossier), au

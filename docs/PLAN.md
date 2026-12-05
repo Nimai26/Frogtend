@@ -1162,6 +1162,13 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Suivi des installations Epic/Steam LIVRÉ en 0.250.0 (05/12)** (Seb : « avoir le suivi de l'installation dans
+  Frogtend » ; « le plus directement possible ») : Epic = fiche `Manifests\Pending\<x>.item` + taille du dossier /
+  InstallSize (estimation, ≤ 99 %), fin = la fiche passe dans `Manifests\` sous le même nom (relevé réel Skyrim SE,
+  05/12) ; Steam = BytesDownloaded/BytesToDownload de l'appmanifest, fin = StateFlags 4 + dossier présent. Lancement :
+  déjà le plus direct par voie officielle (Epic `apps/<ns>%3A<item>%3A<app>?action=install`, Steam
+  `steam://install/<appid>` : un clic de confirmation dans le lanceur) ; aller plus loin (SteamCMD avec identifiants,
+  fichiers internes de Steam) déconseillé à Seb le 05/12. Rythme réel des compteurs Steam : à voir au premier essai.
 - **Décision de Seb (05/12) — la bibliothèque PC remonte à Firehouse, AUTOMATIQUEMENT et sans question** : « Firehouse
   peut avoir accès à la liste des jeux de tous les users qui utilisent Frogtend, puisque c'est ainsi qu'il peut aider au
   modding ; chaque jeu ajouté par un user part automatiquement en analyse silencieuse à Firehouse pour qu'il puisse

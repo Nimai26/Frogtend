@@ -6895,9 +6895,27 @@ pub async fn boutique_gog_avertissement_installation(noyau: State<'_, Noyau>, cl
     Ok(jeu_gog_hors_galaxy_relu(&dossier_profil_de(&noyau, &p.id), noyau.dossier.join("travail").join("galaxy-installer"), &cle).await)
 }
 
-/// Jouer à un jeu de boutique ou l'installer, par SON lanceur (Epic, Ubisoft, Amazon, Xbox, GOG Galaxy…).
+/// « Voir dans Epic Games / Steam » pendant une installation suivie : l'adresse FIXE qui ramène le lanceur, jamais une
+/// qui relance l'installation ; le lanceur vérifié d'abord (pour les tests : jamais le PC de Seb).
+pub(crate) fn adresse_voir_selon(boutique: &str, lanceur_present: impl Fn(&str) -> bool) -> Resultat<String> {
+    let url = crate::installations_boutiques::adresse_voir(boutique).ok_or_else(|| Erreur::Refus("Action inconnue.".into()))?;
+    if !lanceur_present(boutique) {
+        return Err(Erreur::Refus(crate::boutiques_pc::message_lanceur_absent(boutique)));
+    }
+    Ok(url.to_string())
+}
+
+/// Jouer à un jeu de boutique ou l'installer, par SON lanceur (Epic, Ubisoft, Amazon, Xbox, GOG Galaxy…). « voir »
+/// (Epic, Steam) : ramène le lanceur pendant une installation suivie, sans rien relancer.
 #[tauri::command]
 pub async fn boutique_ouvrir(boutique: String, cle: String, action: String) -> Resultat<()> {
+    if action == "voir" {
+        let b = boutique.clone();
+        let url = tauri::async_runtime::spawn_blocking(move || adresse_voir_selon(&b, crate::boutiques_pc::lanceur_present))
+            .await
+            .map_err(|_| Erreur::Disque("La lecture du lanceur s'est arrêtée brutalement.".into()))??;
+        return tauri_plugin_opener::open_url(&url, None::<&str>).map_err(|_| Erreur::Disque(format!("{} ne s'ouvre pas.", crate::boutiques_pc::nom_boutique(&boutique))));
+    }
     let action = match action.as_str() {
         "jouer" => crate::boutiques_pc::Action::Jouer,
         "installer" => crate::boutiques_pc::Action::Installer,
@@ -6908,6 +6926,76 @@ pub async fn boutique_ouvrir(boutique: String, cle: String, action: String) -> R
         .await
         .map_err(|_| Erreur::Disque("La lecture du lanceur s'est arrêtée brutalement.".into()))??;
     tauri_plugin_opener::open_url(&url, None::<&str>).map_err(|_| Erreur::Disque(format!("{} ne s'ouvre pas.", crate::boutiques_pc::nom_boutique(&boutique))))
+}
+
+// ───────────── Suivi des installations Epic et Steam (Seb, 05/12) ─────────────
+
+/// L'envoi de l'événement `installations-boutiques` (l'état complet à chaque relecture).
+fn emettre_installations(app: AppHandle) -> impl Fn(&crate::installations_boutiques::EtatInstallations) + Send + 'static {
+    move |etat| {
+        let _ = app.emit("installations-boutiques", etat);
+    }
+}
+
+/// Après « ⬇ Installer » (Epic, Steam) : suivre l'installation que le lanceur va faire. Sans rien de commencé au bout de
+/// 2 minutes, le suivi s'arrête sans bruit.
+#[tauri::command]
+pub fn installations_boutiques_suivre(app: AppHandle, suivi: State<'_, crate::installations_boutiques::Suivi>, boutique: String, cle: String, titre: String) -> Resultat<()> {
+    let e = crate::installations_boutiques::entree(&boutique, &cle, &titre, true).ok_or_else(|| Erreur::Refus("Cette installation ne se suit pas.".into()))?;
+    suivi.ajouter(vec![e], None, emettre_installations(app));
+    Ok(())
+}
+
+/// À l'ouverture d'un profil : les cartes Epic et Steam PAS installées de la ludothèque deviennent des candidates ;
+/// seules celles dont le lanceur a une installation EN COURS qui grossit seront montrées (une fiche ancienne qui ne
+/// bouge pas est oubliée).
+#[tauri::command]
+pub async fn installations_boutiques_chercher(app: AppHandle, noyau: State<'_, Noyau>, suivi: State<'_, crate::installations_boutiques::Suivi>) -> Resultat<()> {
+    // La génération AVANT les lectures : un changement de profil pendant ce temps (oubli) fait ignorer ces candidates.
+    let generation = suivi.generation();
+    profil_ouvert(&noyau).await?;
+    let mut candidates = vec![];
+    for b in crate::installations_boutiques::BOUTIQUES_SUIVIES {
+        let mut decalage = 0;
+        loop {
+            let filtre = crate::ludotheque::Filtre { ludotheque: true, boutique: Some(b.into()), installe: Some(false), limite: Some(1000), decalage: Some(decalage), ..Default::default() };
+            let page = noyau.lister(&filtre).await?;
+            let n = page.jeux.len() as u32;
+            for j in page.jeux {
+                if j.id < 0 && j.source.as_deref() == Some(b) && j.boutique.as_deref() == Some(b) && j.installe == Some(false) {
+                    if let Some(e) = j.cle_boutique.as_deref().and_then(|c| crate::installations_boutiques::entree(b, c, &j.titre, false)) {
+                        candidates.push(e);
+                    }
+                }
+            }
+            decalage += n;
+            if n < 1000 || decalage >= 20_000 {
+                break;
+            }
+        }
+    }
+    if !candidates.is_empty() {
+        suivi.ajouter(candidates, Some(generation), emettre_installations(app));
+    }
+    Ok(())
+}
+
+/// Fenêtre cachée ou partie en cours : le suivi ne relit plus rien ; au retour, il relit tout de suite.
+#[tauri::command]
+pub fn installations_boutiques_actif(suivi: State<'_, crate::installations_boutiques::Suivi>, actif: bool) {
+    suivi.regler_actif(actif);
+}
+
+/// Changement ou fermeture de profil : plus rien n'est suivi.
+#[tauri::command]
+pub fn installations_boutiques_oublier(suivi: State<'_, crate::installations_boutiques::Suivi>) {
+    suivi.oublier();
+}
+
+/// Les installations montrées en ce moment (relues par l'interface à son démarrage).
+#[tauri::command]
+pub fn installations_boutiques_etat(suivi: State<'_, crate::installations_boutiques::Suivi>) -> Vec<crate::installations_boutiques::InstallationBoutique> {
+    suivi.etat()
 }
 
 // ───────────── Lot C4c-2 : installer un jeu GOG SANS GOG Galaxy (installeur hors ligne officiel) ─────────────
@@ -15733,6 +15821,17 @@ mod tests {
         assert!(super::adresse_carte_selon("uplay", "uplay_4/6", Action::Jouer, la).is_err(), "clé douteuse : rien n'est ouvert");
         let e = super::adresse_carte_selon("battlenet", "battlenet_wow", Action::Jouer, la).unwrap_err().to_string();
         assert!(e.contains("Battle.net"), "pas de lancement deviné : {e}");
+    }
+
+    #[test]
+    fn voir_dans_le_lanceur_rend_une_adresse_fixe_et_dit_le_lanceur_absent() {
+        let la = |_: &str| true;
+        let absent = |_: &str| false;
+        assert_eq!(super::adresse_voir_selon("epic", la).unwrap(), "com.epicgames.launcher://store/library");
+        assert_eq!(super::adresse_voir_selon("steam", la).unwrap(), "steam://open/downloads");
+        let e = super::adresse_voir_selon("epic", absent).unwrap_err().to_string();
+        assert!(e.contains("absent de ce PC"), "{e}");
+        assert!(super::adresse_voir_selon("gog", la).is_err(), "pas d'adresse « voir » pour une autre boutique");
     }
 
     #[test]
