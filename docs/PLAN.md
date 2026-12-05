@@ -1162,6 +1162,11 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **M5a LIVRÉ en 0.249.0 (05/12) — trainers (1.63 lot 4a)** : section Trainer, accord unique, lancement après la fenêtre
+  du jeu (runas avec handle pour un admin, refusé au canapé), une seule fenêtre avant de jouer (avec / sans trainer),
+  « aucune sauvegarde » retenu par jeu, fermeture avec le jeu et à la sortie de Frogtend, retours lancement_ok/plante
+  sur la vie du trainer (> 120 s et vivant à la fin / mort avant 60 s), page OSD. Revues : 1 bloquant (trainer resté
+  ouvert en fin de partie) corrigé, importants corrigés. Essai réel indispensable (UAC, TerminateProcess sur élevé).
 - **M4a LIVRÉ en 0.248.0 (04/12) — packs 1.64** : liste par profil, garder ma sélection (choix FOMOD notés au
   manifeste), installer d'un seul accord (copie et mises à jour d'outils dans l'accord, éléments sautés avec leur vraie
   raison dans le bilan), archives téléchargées avant d'occuper le jeu, une occupation et un abri pour tout le pack

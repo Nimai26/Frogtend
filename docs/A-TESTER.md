@@ -6,6 +6,17 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎯 Trainers FLiNG (0.249.0, lot M5a) — au bureau, Cyberpunk 2077
+- [ ] 1. 🧩 Mods ▸ « 🎯 Trainer » : « Sa plage de versions couvre ta version (v2.0-v2.5) », les touches.
+- [ ] 2. « ⬇ Installer le trainer » : un seul accord (taille, antivirus, administrateur) ; il va dans le dossier des
+      outils.
+- [ ] 3. « 🎯 Jouer avec le trainer » : abri des parties, puis UNE fenêtre ; « Jouer avec le trainer ».
+- [ ] 4. Le jeu démarre ; ~20 s après sa fenêtre, Windows demande l'autorisation : Oui. Le jeu revient-il au premier
+      plan ?
+- [ ] 5. Menu en jeu ▸ page « 🎯 Trainer » ; essaie une touche (F1…) dans le jeu.
+- [ ] 6. Quitte le jeu : le trainer se ferme seul (sinon Frogtend dit « Le trainer est resté ouvert »).
+- [ ] 7. Refais en répondant Non à Windows : le jeu continue sans trainer, et c'est dit.
+
 ## 📦 Packs de mods (0.248.0, lot M4a)
 - [ ] 1. Skyrim SE ▸ 🧩 Mods ▸ « 📦 Packs » : la liste (⭐ Conseillé par Firehouse, 18 mods).
 - [ ] 2. « 📋 Voir ce qu'il contient », puis « 📋 Copier dans mes packs ».

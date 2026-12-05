@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.249.0 — 🎯 Les trainers FLiNG
+
+- Page Mods d'un jeu PC : une section « 🎯 Trainer », avec le trainer retenu pour ta version, ce qu'on sait de lui
+  (confirmé, prévu pour ta version, pas encore essayé…) et ses touches en français. « Installer le trainer » : un seul
+  accord.
+- « 🎯 Jouer avec le trainer » (fiche du jeu, page Mods) ou le réglage « Lancer le trainer avec le jeu » : tes parties
+  sont mises à l'abri, puis UNE fenêtre dit tout (avertissements, autorisation de Windows, touches) : « Jouer avec le
+  trainer » / « Jouer sans le trainer » / « Annuler ».
+- Le trainer démarre une fois le jeu affiché, rend la main au jeu, et se ferme avec lui (Frogtend te le dit s'il n'y
+  arrive pas).
+- Menu en jeu : une page « 🎯 Trainer » rappelle les touches.
+- Un trainer qui demande les droits administrateur se lance depuis le bureau, pas au canapé. Sur un jeu à
+  anti-triche, seulement si un admin l'a permis, et hors ligne.
+
 ## 0.248.0 — 📦 Les packs de mods
 
 - Dans la page Mods d'un jeu PC, un nouveau bouton « 📦 Packs » : les packs « ⭐ Conseillé par Firehouse », les tiens,
