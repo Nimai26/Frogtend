@@ -1170,7 +1170,8 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
 - **Décisions de Seb (04/12) sur les TRAINERS (lot 4a du 1.63)** : (1) un trainer administrateur est proposé, Frogtend
   demande avant chaque lancement (puis UAC) ; (2) un admin peut poser une exception anti-triche « hors ligne
   seulement » pour un jeu jouable hors ligne ; (3) avant une partie avec trainer, si AUCUNE sauvegarde n'est trouvée à
-  mettre à l'abri : DEMANDER (« Lancer quand même avec le trainer ? »). Trainer admin refusé au canapé (UAC).
+  mettre à l'abri : DEMANDER (« Lancer quand même avec le trainer ? »), et RETENIR la réponse PAR JEU (Seb 05/12 ;
+  modifiable dans les réglages du jeu ; un abri impossible n'est jamais retenu). Trainer admin refusé au canapé (UAC).
 - **M3c LIVRÉ en 0.247.0 (04/12) — lots 3/3b du 1.63 (ReShade)** : installation_selon (api du savoir), jeu 64 bits lu dans
   l'en-tête PE, ini_cle avec section et utf-8-bom (format réel de ReShade.ini), paquets reshade_fx_* et `requiert`, un
   seul PresetPath par jeu (refusé dès le plan), un seul oui (outils_attendus toléré), retrait groupé, réglages de la
