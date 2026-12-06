@@ -43,21 +43,32 @@ function vortex(x: Partial<EtatVortex> = {}): EtatVortex {
 }
 
 describe('les boutiques acceptées pour les mods', () => {
-  it('hors boutique, Steam et GOG (comme le cœur) ; une autre boutique jamais avant que le cœur l’accepte', () => {
+  it('hors boutique, Steam, GOG et Epic (comme le cœur) ; une autre boutique jamais avant que le cœur l’accepte', () => {
     expect(boutiqueAccepteLesMods(null)).toBe(true);
     expect(boutiqueAccepteLesMods(undefined)).toBe(true);
     expect(boutiqueAccepteLesMods('steam')).toBe(true);
     expect(boutiqueAccepteLesMods('gog')).toBe(true);
-    for (const b of ['epic', 'amazon', 'xbox', 'ea', 'ubisoft']) expect(boutiqueAccepteLesMods(b)).toBe(false);
+    expect(boutiqueAccepteLesMods('epic')).toBe(true);
+    for (const b of ['amazon', 'xbox', 'ea', 'ubisoft']) expect(boutiqueAccepteLesMods(b)).toBe(false);
   });
 
   it('le miroir du cœur : `jeu_pour_un_mod` et `garde_mods` acceptent les mêmes boutiques', async () => {
     const { readFileSync } = await import('node:fs');
     const coeur = readFileSync('src-tauri/src/commandes.rs', 'utf8');
-    const garde = coeur.slice(coeur.indexOf('fn garde_mods('), coeur.indexOf('fn buildid_steam('));
-    expect(garde).toContain('b.source == "steam" || b.source == "gog"');
-    const pour = coeur.slice(coeur.indexOf('async fn jeu_pour_un_mod('), coeur.indexOf('fn gog_inchange('));
+    // Le corps d'une fonction du cœur : de sa signature à la fin de son bloc (`}` en début de ligne), quel que soit
+    // l'ordre des fonctions dans le fichier.
+    const corps = (signature: string) => {
+      const debut = coeur.indexOf(signature);
+      expect(debut, signature).toBeGreaterThanOrEqual(0);
+      const fin = coeur.indexOf('\n}\n', debut);
+      expect(fin, signature).toBeGreaterThan(debut);
+      return coeur.slice(debut, fin);
+    };
+    const garde = corps('fn garde_mods(');
+    expect(garde).toContain('b.source == "steam" || b.source == "gog" || b.source == "epic"');
+    const pour = corps('async fn jeu_pour_un_mod_avec(');
     expect(pour).toContain('b.source == "gog"');
+    expect(pour).toContain('b.source == "epic"');
     expect(pour).toContain('b.source != "steam"');
   });
 });

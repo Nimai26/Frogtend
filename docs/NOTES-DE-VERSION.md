@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.252.0 — 🧩 Les mods dans les jeux Epic
+
+- La page Mods, les packs et les presets ReShade marchent aussi pour les jeux Epic Games (avant : Steam et GOG
+  seulement). Avant d'écrire dans le jeu, Frogtend vérifie qu'Epic ne le prépare pas (installation, mise à jour,
+  vérification) et que le jeu est fermé ; le lanceur Epic peut rester ouvert.
+- Si Epic met le jeu à jour pendant que tu choisis, rien n'est fait : réessaie. Après le retrait d'un mod, Frogtend
+  explique comment faire vérifier le jeu par Epic si besoin.
+- Plus sûr pour tous les jeux de boutique : la vérification se fait juste avant d'écrire, même si tu as mis du temps
+  à répondre à une question.
+- Skyrim SE d'Epic : les mods qui ajoutent un plugin (.esp) attendent que Firehouse connaisse les dossiers propres à
+  la version Epic (demande envoyée).
+
 ## 0.251.1 — ⬇ La barre d'une installation Steam avance enfin
 
 - Steam ne dit pas sa progression pendant un téléchargement : Frogtend restait à 0 % puis annonçait à tort « ⏸ ne

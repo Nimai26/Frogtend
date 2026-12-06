@@ -10,9 +10,9 @@ import { detailOutil, motifOutilUtilise, nomOutilAffiche } from './modsNexus';
 import { detailMod, modsEnPlace, nb, neDemarrePlus, trier } from './vortex';
 
 /** Les boutiques dont le cœur accepte de poser des mods dans les jeux (`jeu_pour_un_mod` et `garde_mods` de
- * `commandes.rs` : Steam, lot B3 ; GOG, lot M1). Une autre boutique (Epic, Amazon, Xbox…) ne s'ouvre ici que le jour
- * où le cœur l'accepte — jamais avant. */
-export const BOUTIQUES_MODS: readonly string[] = ['steam', 'gog'];
+ * `commandes.rs` : Steam, lot B3 ; GOG, lot M1 ; Epic, 06/12). Une autre boutique (Amazon, Xbox…) ne s'ouvre ici que le
+ * jour où le cœur l'accepte — jamais avant. */
+export const BOUTIQUES_MODS: readonly string[] = ['steam', 'gog', 'epic'];
 
 /** Un jeu de cette boutique (`null` : hors boutique) peut-il recevoir des mods de Frogtend ? */
 export function boutiqueAccepteLesMods(source: string | null | undefined): boolean {

@@ -12174,6 +12174,9 @@ struct PourMod {
     steam: Option<Option<String>>,
     /// Un jeu GOG (lot M1) : relu juste avant d'écrire (`gog_pret_a_ecrire`).
     gog: bool,
+    /// Un jeu Epic : sa version installée à cet instant (`AppVersionString` de son manifeste). Un champ à part, jamais
+    /// `steam` : `steam` déclenche le nuage de Steam, le refus du « programme » d'un jeu Steam et `steam_inchange`.
+    epic: Option<Option<String>>,
 }
 
 /// Le dossier de Frogtend pour un jeu de boutique : dans ses données, JAMAIS chez la boutique ni par un lien.
@@ -12231,8 +12234,8 @@ fn refus_gog(jeu_lance: bool, galaxy: bool) -> Resultat<()> {
 const MOTIF_GALAXY: &str = "Ferme GOG Galaxy d'abord : il pourrait écrire dans le jeu pendant ce temps.";
 
 /// Le dossier d'un jeu du PC prêt à recevoir un mod : installé, pas en cours d'utilisation, sans anti-triche détecté ;
-/// un jeu de boutique : Steam (lot B3), prêt (ni mise à jour ni partie en cours chez Steam), ou GOG (lot M1), le jeu
-/// et GOG Galaxy fermés.
+/// un jeu de boutique : Steam (lot B3), prêt (ni mise à jour ni partie en cours chez Steam), GOG (lot M1), le jeu
+/// et GOG Galaxy fermés, ou Epic (rien en attente chez Epic, le jeu fermé ; le lanceur peut rester ouvert).
 async fn jeu_pour_un_mod(noyau: &Noyau, id: i64) -> Resultat<PourMod> {
     jeu_pour_un_mod_avec(noyau, id, false).await
 }
@@ -12256,20 +12259,161 @@ async fn jeu_pour_un_mod_avec(noyau: &Noyau, id: i64, occupe_par_le_pack: bool) 
     }
     let Some(b) = &i.boutique else {
         let garde = crate::mods::dossier_mods(&dossier);
-        return Ok(PourMod { j, dossier, garde, steam: None, gog: false });
+        return Ok(PourMod { j, dossier, garde, steam: None, gog: false, epic: None });
     };
     if b.source == "gog" {
         gog_pret_a_ecrire(&b.cle, &dossier)?;
         let garde = garde_hors_de_la_boutique(&j, &dossier)?;
-        return Ok(PourMod { j, dossier, garde, steam: None, gog: true });
+        return Ok(PourMod { j, dossier, garde, steam: None, gog: true, epic: None });
+    }
+    if b.source == "epic" {
+        let version = epic_pret_a_ecrire(&b.cle, &dossier)?;
+        let garde = garde_hors_de_la_boutique(&j, &dossier)?;
+        return Ok(PourMod { j, dossier, garde, steam: None, gog: false, epic: Some(version) });
     }
     if b.source != "steam" {
-        return Err(Erreur::Refus("Frogtend sait poser des mods dans les jeux Steam et GOG seulement, pour l'instant.".into()));
+        return Err(Erreur::Refus("Frogtend sait poser des mods dans les jeux Steam, GOG et Epic seulement, pour l'instant.".into()));
     }
     let buildid = steam_pret_a_ecrire(&b.cle, &dossier)?;
     // Les données de Frogtend pour ce jeu, JAMAIS chez Steam ni par un lien.
     let garde = garde_hors_de_la_boutique(&j, &dossier)?;
-    Ok(PourMod { j, dossier, garde, steam: Some(buildid), gog: false })
+    Ok(PourMod { j, dossier, garde, steam: Some(buildid), gog: false, epic: None })
+}
+
+/// Ce qu'un manifeste Epic dit d'un jeu à l'instant de la lecture (`epic_etat_dans`).
+#[derive(Debug, Clone, PartialEq)]
+enum EtatEpic {
+    /// Aucun manifeste de ce jeu ne désigne ce dossier.
+    Absent,
+    /// Installation pas finie, à revérifier, ou une opération d'Epic en attente (`Manifests\Pending`).
+    EnPreparation,
+    /// Prêt : sa version installée (`AppVersionString`, `None` : inconnue).
+    Pret(Option<String>),
+}
+
+/// Plafond de lecture d'un manifeste Epic (comme `boutiques::installes_epic`).
+const PLAFOND_MANIFESTE_EPIC: u64 = 4 * 1024 * 1024;
+
+/// Les manifestes `.item` d'un dossier d'Epic, lus BRUTS (JSON, lus comme `boutiques::installes_epic` : texte UTF-8
+/// toléré), un fichier trop gros ou illisible laissé de côté.
+fn manifestes_epic_bruts(dossier: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_dir(dossier)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("item")) && e.metadata().is_ok_and(|m| m.is_file() && m.len() <= PLAFOND_MANIFESTE_EPIC))
+        .filter_map(|e| std::fs::read(e.path()).ok())
+        .filter_map(|o| serde_json::from_str::<serde_json::Value>(&String::from_utf8_lossy(&o)).ok())
+        .collect()
+}
+
+/// Le dossier qu'une fiche d'Epic désigne (`InstallLocation`), s'il se lit.
+fn dossier_fiche_epic(v: &serde_json::Value) -> Option<std::path::PathBuf> {
+    v["InstallLocation"].as_str().map(str::trim).filter(|d| !d.is_empty()).map(std::path::PathBuf::from)
+}
+
+/// La partie pure : ce que disent les manifestes (`items`) et les opérations en attente (`pending`) du jeu `app` posé
+/// dans `dossier`. Seul le manifeste lui-même compte pour le dossier (jamais le repli de `LauncherInstalled.dat` : s'il
+/// ne désigne plus ce dossier, Epic pourrait réinstaller ailleurs). Plusieurs manifestes de ce jeu pour ce dossier :
+/// tous doivent être prêts et dire la MÊME version (sinon, dans le doute, on attend). Les `Pending` sont lus bruts
+/// (jamais le filtre de `lire_pending_epic`) : une opération en attente pour ce jeu DANS CE DOSSIER (installation, mise
+/// à jour, réparation) suffit à attendre ; une fiche sans dossier lisible compte aussi (prudence) ; une fiche pour un
+/// autre dossier (installation abandonnée ailleurs) ne bloque pas ce jeu.
+fn epic_etat(items: &[serde_json::Value], pending: &[serde_json::Value], app: &str, dossier: &std::path::Path) -> EtatEpic {
+    let a_lui = |v: &&serde_json::Value| v["AppName"].as_str() == Some(app);
+    let ici = |v: &&serde_json::Value| dossier_fiche_epic(v).is_some_and(|d| crate::garde::meme(&d, dossier));
+    let miens: Vec<&serde_json::Value> = items.iter().filter(a_lui).filter(ici).collect();
+    if miens.is_empty() {
+        return EtatEpic::Absent;
+    }
+    // Exigés FAUX, explicitement (un champ absent n'est jamais pris pour « prêt »).
+    let pret = |m: &&serde_json::Value| m["bIsIncompleteInstall"].as_bool() == Some(false) && m["bNeedsValidation"].as_bool() == Some(false);
+    let en_attente = pending.iter().filter(a_lui).any(|p| dossier_fiche_epic(p).is_none_or(|d| crate::garde::meme(&d, dossier)));
+    let version = |m: &&serde_json::Value| m["AppVersionString"].as_str().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+    let v0 = version(&miens[0]);
+    if !miens.iter().all(pret) || en_attente || miens.iter().any(|m| version(m) != v0) {
+        return EtatEpic::EnPreparation;
+    }
+    EtatEpic::Pret(v0)
+}
+
+/// `epic_etat`, lu dans le dossier des données d'Epic `donnees` (`<donnees>\Manifests\*.item` et
+/// `<donnees>\Manifests\Pending\*.item`), en LECTURE SEULE.
+fn epic_etat_dans(donnees: &std::path::Path, app: &str, dossier: &std::path::Path) -> EtatEpic {
+    let manifestes = donnees.join("Manifests");
+    epic_etat(&manifestes_epic_bruts(&manifestes), &manifestes_epic_bruts(&manifestes.join("Pending")), app, dossier)
+}
+
+/// Le refus (ou la version) qui découle de l'état d'un jeu Epic et d'une partie en cours.
+fn refus_epic(etat: EtatEpic, jeu_lance: bool) -> Resultat<Option<String>> {
+    match etat {
+        EtatEpic::Absent => Err(Erreur::Refus("Epic ne voit plus ce jeu à cet endroit : ouvre Epic Games, puis réessaie.".into())),
+        EtatEpic::EnPreparation => Err(Erreur::Refus(
+            "Epic Games prépare ce jeu (mise à jour, vérification…) : attends qu'il ait fini. Dans Epic Games, ouvre ta Bibliothèque : si une installation ou une mise à jour de ce jeu y attend, termine-la (ou annule-la), puis réessaie."
+                .into(),
+        )),
+        EtatEpic::Pret(_) if jeu_lance => Err(Erreur::Refus("Le jeu est en cours : quitte-le d'abord.".into())),
+        EtatEpic::Pret(v) => Ok(v),
+    }
+}
+
+/// Un jeu Epic relu chez Epic À L'INSTANT (jamais l'état gardé par l'interface) avant d'écrire dans son dossier : son
+/// manifeste le désigne à cet endroit, installé en entier, rien à revérifier, aucune opération d'Epic en attente pour
+/// lui, et le jeu ne tourne pas. Rend sa version installée (`AppVersionString`).
+///
+/// Décision (pour Seb, public novice) : le lanceur Epic N'A PAS à être fermé, contrairement à GOG Galaxy. Frogtend lance
+/// les jeux Epic PAR le lanceur, qui reste donc ouvert ; exiger sa fermeture ferait refuser presque toujours, sans que
+/// la personne comprenne pourquoi. La protection : aucune opération en attente (`Pending`) et la version revérifiée
+/// juste avant chaque écriture (`epic_inchange`) — une mise à jour d'Epic entre-temps fait tout refuser.
+fn epic_pret_a_ecrire(app: &str, dossier: &std::path::Path) -> Resultat<Option<String>> {
+    let etat = match crate::boutiques::dossier_donnees_epic() {
+        Some(d) if crate::boutiques::id_epic_sur(app) => epic_etat_dans(&d, app, dossier),
+        _ => EtatEpic::Absent,
+    };
+    // Le jeu lancé n'est cherché que pour un jeu prêt (rien d'autre à dire sinon).
+    let lance = matches!(etat, EtatEpic::Pret(_)) && !crate::lancement::processus_du_dossier(dossier).is_empty();
+    refus_epic(etat, lance)
+}
+
+/// La version d'un jeu Epic relue juste avant d'écrire, comparée à celle de la vérification.
+fn refus_epic_change(actuelle: Option<String>, vu: &Option<String>) -> Resultat<()> {
+    if actuelle != *vu {
+        return Err(Erreur::Refus("Epic Games vient de mettre le jeu à jour : rien n'est fait. Réessaie maintenant.".into()));
+    }
+    Ok(())
+}
+
+/// Juste avant de poser ou de retirer un mod dans un jeu Epic (le téléchargement a pu durer) : toujours prêt, et
+/// toujours la MÊME version qu'à la vérification (sinon Epic vient de le mettre à jour : on recommence).
+fn epic_inchange(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path, vu: &Option<String>) -> Resultat<()> {
+    let Some(b) = j.installation.as_ref().and_then(|i| i.boutique.as_ref()).filter(|b| b.source == "epic") else { return Ok(()) };
+    refus_epic_change(epic_pret_a_ecrire(&b.cle, dossier)?, vu)
+}
+
+/// Juste avant d'écrire dans un jeu de boutique (l'abri des parties ou un téléchargement a pu durer) : Steam, GOG et
+/// Epic relus À L'INSTANT, chacun selon sa règle. Un seul appel partout où un mod s'écrit ou se retire.
+fn boutique_inchangee(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path, steam: &Option<Option<String>>, epic: &Option<Option<String>>) -> Resultat<()> {
+    boutique_inchangee_avec(steam, epic, |vu| steam_inchange(j, dossier, vu), || gog_inchange(j, dossier), |vu| epic_inchange(j, dossier, vu))
+}
+
+/// La règle de `boutique_inchangee`, les relectures injectées (testable sans boutique sur le PC) : Steam seulement
+/// pour un jeu Steam (`steam` : la version vue), GOG toujours (il ne fait rien hors d'un jeu GOG), Epic seulement pour
+/// un jeu Epic (`epic` : la version vue).
+fn boutique_inchangee_avec(
+    steam: &Option<Option<String>>,
+    epic: &Option<Option<String>>,
+    relire_steam: impl FnOnce(&Option<String>) -> Resultat<()>,
+    relire_gog: impl FnOnce() -> Resultat<()>,
+    relire_epic: impl FnOnce(&Option<String>) -> Resultat<()>,
+) -> Resultat<()> {
+    if let Some(vu) = steam {
+        relire_steam(vu)?;
+    }
+    relire_gog()?;
+    if let Some(vu) = epic {
+        relire_epic(vu)?;
+    }
+    Ok(())
 }
 
 /// Juste avant d'écrire dans un jeu GOG (l'abri des parties a pu durer) : toujours prêt.
@@ -12509,11 +12653,12 @@ fn dossier_du_programme(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path) ->
     }
 }
 
-/// Un mod installé, et si Steam a mis le jeu à jour depuis sa pose (le mod a pu être défait).
+/// Un mod installé, et si sa boutique a mis le jeu à jour depuis sa pose (le mod a pu être défait).
 #[derive(Serialize)]
 pub struct ModInstalleVu {
     #[serde(flatten)]
     m: crate::mods::Manifeste,
+    /// La BOUTIQUE (Steam ou Epic, malgré le nom gardé pour l'interface) a mis le jeu à jour depuis la pose.
     steam_mis_a_jour: bool,
     /// M3b : un outil installé pour tout le PC (Fluffy) exigé par un mod de ce jeu : le nombre de mods encore confiés à
     /// lui, tous jeux confondus (`None` : pas un outil du PC).
@@ -12528,7 +12673,7 @@ pub struct ModInstalleVu {
 fn garde_mods(j: &crate::jeux_pc::JeuPc) -> Option<std::path::PathBuf> {
     let i = j.installation.as_ref()?;
     match &i.boutique {
-        Some(b) if b.source == "steam" || b.source == "gog" => Some(std::path::Path::new(&j.dossier).join("mods")),
+        Some(b) if b.source == "steam" || b.source == "gog" || b.source == "epic" => Some(std::path::Path::new(&j.dossier).join("mods")),
         Some(_) => None,
         None => Some(crate::mods::dossier_mods(std::path::Path::new(&i.dossier))),
     }
@@ -12540,6 +12685,43 @@ fn buildid_steam(j: &crate::jeux_pc::JeuPc) -> Option<String> {
     crate::boutiques::installes_steam_dossiers(&crate::boutiques::dossier_steam()?).remove(&b.cle)?.buildid
 }
 
+/// La version installée d'un jeu Epic, relue dans son manifeste (`None` : inconnue, pas prêt ou pas un jeu Epic).
+fn version_epic(j: &crate::jeux_pc::JeuPc) -> Option<String> {
+    let i = j.installation.as_ref()?;
+    let b = i.boutique.as_ref().filter(|b| b.source == "epic" && crate::boutiques::id_epic_sur(&b.cle))?;
+    match epic_etat_dans(&crate::boutiques::dossier_donnees_epic()?, &b.cle, std::path::Path::new(&i.dossier)) {
+        EtatEpic::Pret(v) => v,
+        _ => None,
+    }
+}
+
+/// La boutique a-t-elle mis le jeu à jour depuis la pose d'un mod ? Seulement quand les deux versions sont connues et
+/// diffèrent (jamais une alerte sur une inconnue) : `buildid` de Steam, ou `AppVersionString` d'Epic.
+fn mis_a_jour_par_la_boutique(m: &crate::mods::Manifeste, steam: &Option<String>, epic: &Option<String>) -> bool {
+    let differe = |pose: &Option<String>, actuel: &Option<String>| matches!((pose, actuel), (Some(a), Some(b)) if a != b);
+    differe(&m.steam_buildid, steam) || differe(&m.version_epic, epic)
+}
+
+/// Une mise à jour d'outil abandonnée peut-elle être remise maintenant (elle écrit dans le jeu) ? Un jeu de boutique :
+/// seulement si sa boutique le dit prêt à l'instant (Steam, GOG ou Epic, chacun selon sa règle, jeu fermé compris) ;
+/// hors boutique : le jeu ni lancé ni occupé.
+fn reprise_permise(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path, occupe: bool) -> bool {
+    let b = j.installation.as_ref().and_then(|i| i.boutique.as_ref());
+    let prete = || match b {
+        Some(b) if b.source == "steam" => steam_pret_a_ecrire(&b.cle, dossier).is_ok(),
+        Some(b) if b.source == "gog" => gog_pret_a_ecrire(&b.cle, dossier).is_ok(),
+        Some(b) if b.source == "epic" => epic_pret_a_ecrire(&b.cle, dossier).is_ok(),
+        _ => false,
+    };
+    reprise_permise_avec(b.is_some(), occupe, prete, || crate::lancement::processus_du_dossier(dossier).is_empty())
+}
+
+/// La règle de `reprise_permise`, sans lecture du PC : jamais pendant une occupation ; un jeu de boutique d'après sa
+/// boutique (`boutique_prete`), un autre jeu s'il est fermé (`jeu_ferme`).
+fn reprise_permise_avec(boutique: bool, occupe: bool, boutique_prete: impl FnOnce() -> bool, jeu_ferme: impl FnOnce() -> bool) -> bool {
+    !occupe && if boutique { boutique_prete() } else { jeu_ferme() }
+}
+
 /// Les mods installés dans un jeu du PC (manifestes du dossier de garde).
 #[tauri::command]
 pub async fn mods_installes(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> Resultat<Vec<ModInstalleVu>> {
@@ -12547,15 +12729,19 @@ pub async fn mods_installes(app: AppHandle, noyau: State<'_, Noyau>, id: i64) ->
     let Some(garde) = garde_mods(&j) else { return Ok(Vec::new()) };
     let op = outils_pc(&app).ok();
     let dossier = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none()).map(|i| std::path::PathBuf::from(&i.dossier)).filter(|d| d.is_dir());
+    let occupe = noyau.utilise(id);
     let (l, echecs) = tauri::async_runtime::spawn_blocking(move || {
-        // M3a : une mise à jour d'outil abandonnée par une coupure est remise d'abord (échecs au journal).
-        let echecs = dossier.map(|d| crate::mods::reprendre_mises_a_jour_abandonnees(&crate::mods::Racines::du_systeme(&d), &garde)).unwrap_or_default();
-        let actuel = buildid_steam(&j);
+        // M3a : une mise à jour d'outil abandonnée par une coupure est remise d'abord (échecs au journal) — seulement si
+        // le jeu peut être écrit À L'INSTANT (sinon elle attend : le retrait la fait aussi, après ses vérifications).
+        let echecs = dossier
+            .filter(|d| reprise_permise(&j, d, occupe))
+            .map(|d| crate::mods::reprendre_mises_a_jour_abandonnees(&crate::mods::Racines::du_systeme(&d), &garde))
+            .unwrap_or_default();
+        let (actuel, actuel_epic) = (buildid_steam(&j), version_epic(&j));
         let mut l: Vec<ModInstalleVu> = crate::mods::installes_dans(&garde)
             .into_iter()
             .map(|m| ModInstalleVu {
-                // Seulement quand les deux versions sont connues et diffèrent (jamais une alerte sur une inconnue).
-                steam_mis_a_jour: matches!((&m.steam_buildid, &actuel), (Some(a), Some(b)) if a != b),
+                steam_mis_a_jour: mis_a_jour_par_la_boutique(&m, &actuel, &actuel_epic),
                 indice_actif: m.archive_deposee.as_ref().is_some_and(crate::mods::indice_encore_active),
                 utilise_par_pc: None,
                 m,
@@ -12599,9 +12785,9 @@ pub async fn mod_installer(
     suivi: u32,
     risque_accepte: Option<bool>,
 ) -> Resultat<crate::mods::Bilan> {
-    let PourMod { j, dossier, garde, steam, gog } = jeu_pour_un_mod(&noyau, id).await?;
-    // Un jeu de boutique (Steam, GOG) : le risque d'un jeu en ligne, comme pour Cheat Engine.
-    if steam.is_some() || gog {
+    let PourMod { j, dossier, garde, steam, gog, epic } = jeu_pour_un_mod(&noyau, id).await?;
+    // Un jeu de boutique (Steam, GOG, Epic) : le risque d'un jeu en ligne, comme pour Cheat Engine.
+    if steam.is_some() || gog || epic.is_some() {
         risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
     }
     let criteres = criteres_jeu_importe(&noyau, id).await?;
@@ -12639,11 +12825,6 @@ pub async fn mod_installer(
         None => crate::sauvegarde::empreinte(&archive)?,
     };
     let (d, g, a, f2, nom) = (dossier.clone(), garde.clone(), archive.clone(), f.clone(), mod_nom.clone());
-    if let Some(vu) = &steam {
-        steam_inchange(&j, &dossier, vu)?;
-    }
-    gog_inchange(&j, &dossier)?;
-    let buildid = steam.flatten();
     let app2 = app.clone();
     let sans_racine = match choisir_racine(&archive, &mod_nom, move |q| {
         let _ = app2.emit("mod-racine", q);
@@ -12656,7 +12837,13 @@ pub async fn mod_installer(
             return Err(e);
         }
     };
-    let r = tauri::async_runtime::spawn_blocking(move || crate::mods::installer_dans(&d, &g, buildid, &a, &f2, &nom, &sha, &sous, sans_racine, &quand, &suivi))
+    // Juste avant d'écrire, APRÈS la réponse de la personne (la question a pu attendre 10 min) : la boutique relue.
+    if let Err(e) = boutique_inchangee(&j, &dossier, &steam, &epic) {
+        let _ = std::fs::remove_file(&archive);
+        return Err(e);
+    }
+    let (buildid, v_epic) = (steam.flatten(), epic.flatten());
+    let r = tauri::async_runtime::spawn_blocking(move || crate::mods::installer_dans(&d, &g, buildid, v_epic, &a, &f2, &nom, &sha, &sous, sans_racine, &quand, &suivi))
         .await
         .map_err(|_| Erreur::Disque("L'installation du mod s'est arrêtée brutalement.".into()))?;
     let _ = std::fs::remove_file(&archive);
@@ -12670,10 +12857,10 @@ pub async fn mod_installer(
 }
 
 /// Désinstalle un mod : rend les fichiers GARDÉS parce que la personne les avait modifiés (copiés à l'abri), et ceux
-/// laissés à Steam (remplacés par une mise à jour depuis la pose).
+/// laissés à la boutique (Steam ou Epic : remplacés par une mise à jour depuis la pose).
 #[tauri::command]
 pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, cle: String, desactive_confirme: Option<bool>) -> Resultat<crate::mods::Retrait> {
-    let PourMod { j, dossier, garde, steam, .. } = jeu_pour_un_mod(&noyau, id).await?;
+    let PourMod { j, dossier, garde, steam, epic, .. } = jeu_pour_un_mod(&noyau, id).await?;
     // M2c : un retrait à la fois par (profil, jeu), comme une pose ; le profil ne change pas pendant ce temps.
     let s = noyau.session().await?;
     let _travail = mods_pc::TravailPc::prendre(&s.dossier, id)?;
@@ -12689,15 +12876,12 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
     // M3a : l'abri a pu durer : le jeu est toujours libre (revérifié APRÈS l'abri).
     mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
-    // Steam a mis le jeu à jour depuis la pose : un fichier qui n'est plus celui du mod est le sien.
-    let apres_maj = match (&steam, crate::mods::installes_dans(&garde).into_iter().find(|m| m.cle == cle).and_then(|m| m.steam_buildid)) {
-        (Some(Some(actuel)), Some(pose)) => *actuel != pose,
-        _ => false,
-    };
-    if let Some(vu) = &steam {
-        steam_inchange(&j, &dossier, vu)?;
-    }
-    gog_inchange(&j, &dossier)?;
+    // La boutique (Steam ou Epic) a mis le jeu à jour depuis la pose : un fichier qui n'est plus celui du mod est le sien.
+    let apres_maj = crate::mods::installes_dans(&garde)
+        .into_iter()
+        .find(|m| m.cle == cle)
+        .is_some_and(|m| mis_a_jour_par_la_boutique(&m, &steam.clone().flatten(), &epic.clone().flatten()));
+    boutique_inchangee(&j, &dossier, &steam, &epic)?;
     // M3a : le manifeste d'avant le retrait (le retour de pose d'un mod ou d'un outil posé d'après Firehouse).
     let avant = crate::mods::installes_dans(&garde).into_iter().find(|m| m.cle == cle);
     let (d, g, c) = (dossier.clone(), garde.clone(), cle.clone());
@@ -12715,7 +12899,7 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     }
     if let Ok(x) = &r {
         noyau.journaliser(&format!(
-            "mod {cle} retiré, jeu {id} ({} fichier(s) gardé(s), modifiés par la personne ; {} laissé(s) à Steam ; {} ligne(s) d'activation déjà absente(s) ; {} réglage(s) d'outil laissé(s))",
+            "mod {cle} retiré, jeu {id} ({} fichier(s) gardé(s), modifiés par la personne ; {} laissé(s) à la boutique ; {} ligne(s) d'activation déjà absente(s) ; {} réglage(s) d'outil laissé(s))",
             x.gardes.len(),
             x.laisses_a_la_boutique.len(),
             x.lignes_absentes.len(),
@@ -13497,10 +13681,10 @@ pub enum BilanVortex {
     RetraitMod(crate::mods_vortex::BilanRetraitMod),
 }
 
-/// Le chemin commun : jeu prêt à écrire (Steam ou GOG au repos, rien en cours), occupé, parties à l'abri (déclencheur
+/// Le chemin commun : jeu prêt à écrire (Steam, GOG ou Epic au repos, rien en cours), occupé, parties à l'abri (déclencheur
 /// `avant_mod`), relu juste avant d'écrire, puis l'opération (progression `mod-progres`), puis le journal.
 async fn operer_vortex(app: &AppHandle, noyau: &Noyau, id: i64, suivi: u32, op: OperationVortex) -> Resultat<BilanVortex> {
-    let PourMod { j, dossier, garde, steam, .. } = jeu_pour_un_mod(noyau, id).await?;
+    let PourMod { j, dossier, garde, steam, epic, .. } = jeu_pour_un_mod(noyau, id).await?;
     refus_vortex(crate::lancement::vortex_ouvert())?;
     // Vérifié et marqué d'un seul tenant (contre-relecture M2c) : jamais deux opérations sur le même jeu.
     let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
@@ -13510,10 +13694,7 @@ async fn operer_vortex(app: &AppHandle, noyau: &Noyau, id: i64, suivi: u32, op: 
         noyau.journaliser(&journal_vortex(id, &r));
         return r;
     }
-    if let Some(vu) = &steam {
-        steam_inchange(&j, &dossier, vu)?;
-    }
-    gog_inchange(&j, &dossier)?;
+    boutique_inchangee(&j, &dossier, &steam, &epic)?;
     refus_vortex(crate::lancement::vortex_ouvert())?;
     let suivi = suivi_mod(app, suivi);
     let quand = crate::noyau::maintenant();
@@ -13739,11 +13920,11 @@ pub async fn nexus_installer(app: AppHandle, noyau: State<'_, Noyau>, n: u32, pr
     if crate::nexus::expire(&r.lien, secondes_maintenant()) {
         return Err(Erreur::Refus("Ce lien de Nexus a expiré : reclique « Mod Manager Download » sur la page du mod.".into()));
     }
-    let PourMod { j, dossier, garde, steam, gog } = jeu_pour_un_mod(&noyau, id).await?;
+    let PourMod { j, dossier, garde, steam, gog, epic } = jeu_pour_un_mod(&noyau, id).await?;
     // Occupé aussitôt (aucune attente depuis la vérification) : ni une partie ni un second clic ne passent pendant les
     // appels à Nexus. Vérifié et marqué d'un seul tenant (contre-relecture M2c).
     let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
-    if steam.is_some() || gog {
+    if steam.is_some() || gog || epic.is_some() {
         risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
     }
     refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
@@ -13799,19 +13980,17 @@ pub async fn nexus_installer(app: AppHandle, noyau: State<'_, Noyau>, n: u32, pr
     };
     let quand = crate::noyau::maintenant();
     let (d, g, a, f2, nom) = (dossier.clone(), garde.clone(), archive.clone(), f.clone(), mod_nom.clone());
-    if let Some(vu) = &steam {
-        steam_inchange(&j, &dossier, vu)?;
-    }
-    gog_inchange(&j, &dossier)?;
-    let buildid = steam.flatten();
     let app2 = app.clone();
     // L'archive est retirée par `_ramasse` quoi qu'il arrive (aussi si la personne annule).
     let sans_racine = choisir_racine(&archive, &mod_nom, move |q| {
         let _ = app2.emit("mod-racine", q);
     })
     .await?;
+    // Juste avant d'écrire, APRÈS la réponse de la personne (la question a pu attendre 10 min) : la boutique relue.
+    boutique_inchangee(&j, &dossier, &steam, &epic)?;
+    let (buildid, v_epic) = (steam.flatten(), epic.flatten());
     let res = tauri::async_runtime::spawn_blocking(move || {
-        crate::mods::installer_dans(&d, &g, buildid, &a, &f2, &nom, &crate::sauvegarde::empreinte(&a)?, &sous, sans_racine, &quand, &suivi)
+        crate::mods::installer_dans(&d, &g, buildid, v_epic, &a, &f2, &nom, &crate::sauvegarde::empreinte(&a)?, &sous, sans_racine, &quand, &suivi)
     })
         .await
         .map_err(|_| Erreur::Disque("L'installation du mod s'est arrêtée brutalement.".into()))?;
@@ -17760,6 +17939,21 @@ pub(crate) mod tests_abri_auto {
         assert_eq!(fiche.declencheur, ap::DECLENCHEUR_AVANT_MOD);
     }
 
+    /// Un jeu Epic (installé par le lanceur Epic, sans manifeste d'installation de Frogtend) : avant un mod, ses parties
+    /// rangées hors du jeu sont mises à l'abri comme pour GOG, et son dossier jamais copié.
+    #[tokio::test]
+    async fn avant_un_mod_epic_les_parties_sont_a_l_abri() {
+        let (_d, n, _profil, _sav, abris) = pc().await;
+        let mut i = n.registre().jeu(110).unwrap().unwrap().installation.unwrap();
+        i.boutique = Some(crate::jeux_pc::LancementBoutique { source: "epic".into(), cle: "ac82db5035584c7f8a2c548d98c86b2c".into() });
+        n.registre().changer_installation(110, Some(&i)).unwrap();
+        // Un jeu Epic : `PourMod::steam` vaut None (Epic est passé à part, dans `PourMod::epic`).
+        super::abriter_tout_avant_mod(&n, 110, false).await.unwrap();
+        let l = abris_finis(&abris);
+        assert_eq!(l.len(), 1, "un seul abri : les parties, pas le dossier du jeu");
+        assert_eq!(ap::lire_fiche(&abris.join("110").join(&l[0])).unwrap().declencheur, ap::DECLENCHEUR_AVANT_MOD);
+    }
+
     /// Lot M1 : écrire dans un jeu GOG — le jeu lancé d'abord, puis GOG Galaxy ouvert ; le verrou du bloc le dit.
     #[test]
     fn un_jeu_gog_n_est_touche_ni_jeu_lance_ni_galaxy_ouvert() {
@@ -18720,5 +18914,218 @@ mod tests_signalement_moteur {
         post.assert_hits(1);
         post_901.assert_hits(0);
         b.journal_propre();
+    }
+}
+
+/// Les mods dans un jeu Epic (3e boutique) : lecture BRUTE des manifestes d'Epic, refus et versions — fichiers
+/// temporaires seulement, jamais les vrais dossiers d'Epic du PC.
+#[cfg(test)]
+mod tests_mods_epic {
+    use super::EtatEpic;
+    use std::path::Path;
+
+    const APP: &str = "ac82db5035584c7f8a2c548d98c86b2c";
+
+    fn item(app: &str, dossier: &Path, incomplet: bool, a_valider: bool, version: &str) -> String {
+        serde_json::json!({
+            "FormatVersion": 0, "bIsIncompleteInstall": incomplet, "bNeedsValidation": a_valider, "AppName": app,
+            "DisplayName": "The Elder Scrolls V: Skyrim Special Edition", "InstallLocation": dossier.to_string_lossy(),
+            "LaunchExecutable": "SkyrimSE.exe", "AppVersionString": version, "AppCategories": ["public", "games", "applications"]
+        })
+        .to_string()
+    }
+
+    /// Un dossier des données d'Epic de test : `<d>\Manifests` et `<d>\Manifests\Pending`, et le dossier du jeu.
+    fn donnees() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let donnees = d.path().join("Data");
+        std::fs::create_dir_all(donnees.join("Manifests").join("Pending")).unwrap();
+        let jeu = d.path().join("Games").join("SkyrimSE");
+        std::fs::create_dir_all(&jeu).unwrap();
+        (d, donnees, jeu)
+    }
+
+    #[test]
+    fn un_manifeste_epic_dit_pret_incomplet_a_valider_ou_ailleurs() {
+        let (_d, donnees, jeu) = donnees();
+        let m = donnees.join("Manifests").join("A.item");
+        let etat = || super::epic_etat_dans(&donnees, APP, &jeu);
+        assert_eq!(etat(), EtatEpic::Absent, "aucun manifeste");
+        std::fs::write(&m, item(APP, &jeu, false, false, "1.7.104.0")).unwrap();
+        assert_eq!(etat(), EtatEpic::Pret(Some("1.7.104.0".into())));
+        // Le même dossier, écrit autrement (casse, séparateur final) : toujours lui.
+        std::fs::write(&m, item(APP, Path::new(&format!("{}\\", jeu.to_string_lossy().to_uppercase())), false, false, "1.7.104.0")).unwrap();
+        assert_eq!(etat(), EtatEpic::Pret(Some("1.7.104.0".into())));
+        std::fs::write(&m, item(APP, &jeu, true, false, "1.7.104.0")).unwrap();
+        assert_eq!(etat(), EtatEpic::EnPreparation, "installation pas finie");
+        std::fs::write(&m, item(APP, &jeu, false, true, "1.7.104.0")).unwrap();
+        assert_eq!(etat(), EtatEpic::EnPreparation, "à revérifier");
+        std::fs::write(&m, item(APP, &jeu.with_file_name("Ailleurs"), false, false, "1.7.104.0")).unwrap();
+        assert_eq!(etat(), EtatEpic::Absent, "le manifeste désigne un autre dossier");
+        std::fs::write(&m, item("UnAutreJeu", &jeu, false, false, "1.7.104.0")).unwrap();
+        assert_eq!(etat(), EtatEpic::Absent, "un autre jeu dans ce dossier");
+        // Un champ absent n'est jamais pris pour « prêt ».
+        let mut v: serde_json::Value = serde_json::from_str(&item(APP, &jeu, false, false, "1.0")).unwrap();
+        v.as_object_mut().unwrap().remove("bNeedsValidation");
+        std::fs::write(&m, v.to_string()).unwrap();
+        assert_eq!(etat(), EtatEpic::EnPreparation);
+        // Une version vide : inconnue.
+        std::fs::write(&m, item(APP, &jeu, false, false, "  ")).unwrap();
+        assert_eq!(etat(), EtatEpic::Pret(None));
+    }
+
+    #[test]
+    fn une_operation_epic_en_attente_pour_ce_jeu_fait_attendre_pas_celle_d_un_autre() {
+        let (_d, donnees, jeu) = donnees();
+        std::fs::write(donnees.join("Manifests").join("A.item"), item(APP, &jeu, false, false, "1.7.104.0")).unwrap();
+        let pending = donnees.join("Manifests").join("Pending");
+        std::fs::write(pending.join("F.item"), item("Fortnite", Path::new(r"D:\Jeux\Fortnite"), true, false, "42")).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::Pret(Some("1.7.104.0".into())), "le Pending d'un autre jeu est ignoré");
+        // Une fiche de ce jeu pour un AUTRE dossier (installation abandonnée ailleurs) ne bloque pas ce jeu.
+        std::fs::write(pending.join("S.item"), item(APP, Path::new(r"Z:\Autre"), true, false, "1.8")).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::Pret(Some("1.7.104.0".into())));
+        // Lu BRUT : même une fiche « complète » (que `lire_pending_epic` écarterait) pour CE dossier compte.
+        std::fs::write(pending.join("S.item"), item(APP, &jeu, false, false, "1.8")).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::EnPreparation);
+        // Une fiche sans dossier lisible compte aussi (prudence).
+        let mut v: serde_json::Value = serde_json::from_str(&item(APP, &jeu, true, false, "1.8")).unwrap();
+        v.as_object_mut().unwrap().remove("InstallLocation");
+        std::fs::write(pending.join("S.item"), v.to_string()).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::EnPreparation);
+    }
+
+    #[test]
+    fn plusieurs_manifestes_du_meme_jeu_ici_doivent_tous_etre_prets_et_d_accord() {
+        let (_d, donnees, jeu) = donnees();
+        let m = donnees.join("Manifests");
+        std::fs::write(m.join("A.item"), item(APP, &jeu, false, false, "1.0")).unwrap();
+        std::fs::write(m.join("B.item"), item(APP, &jeu, false, false, "1.0")).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::Pret(Some("1.0".into())));
+        std::fs::write(m.join("B.item"), item(APP, &jeu, false, false, "1.1")).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::EnPreparation, "deux versions : dans le doute, on attend");
+        std::fs::write(m.join("B.item"), item(APP, &jeu, true, false, "1.0")).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::EnPreparation, "l'un n'est pas prêt");
+        // Un manifeste du même jeu pour un autre dossier n'entre pas en compte.
+        std::fs::write(m.join("B.item"), item(APP, &jeu.with_file_name("Ailleurs"), true, false, "9")).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::Pret(Some("1.0".into())));
+        // Lu comme `installes_epic` : un octet non UTF-8 dans le texte ne rend pas le manifeste illisible.
+        let mut o = item(APP, &jeu, false, false, "1.0").replace("Skyrim Special Edition", "Skyrim XX").into_bytes();
+        let i = o.windows(2).position(|w| w == b"XX").unwrap();
+        o[i] = 0xE9;
+        std::fs::remove_file(m.join("B.item")).unwrap();
+        std::fs::write(m.join("A.item"), o).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::Pret(Some("1.0".into())));
+    }
+
+    #[test]
+    fn juste_avant_d_ecrire_chaque_boutique_est_relue_selon_sa_regle() {
+        use super::{boutique_inchangee_avec as relire, refus_epic_change};
+        let v = |x: &str| Some(x.to_string());
+        let jamais = |_: &Option<String>| -> super::Resultat<()> { panic!("pas cette boutique : jamais relue") };
+        let gog = || Ok(());
+        // Steam inchangé / changé (la règle de `steam_inchange`, simulée).
+        let steam_actuel = |actuel: Option<String>| move |vu: &Option<String>| if actuel == *vu { Ok(()) } else { Err(super::Erreur::Refus("Steam vient de mettre le jeu à jour".into())) };
+        assert!(relire(&Some(v("100")), &None, steam_actuel(v("100")), gog, jamais).is_ok());
+        assert!(relire(&Some(v("100")), &None, steam_actuel(v("101")), gog, jamais).unwrap_err().to_string().contains("Steam vient"));
+        // Epic inchangé / changé : la vraie comparaison d'Epic.
+        let epic_actuel = |actuelle: Option<String>| move |vu: &Option<String>| refus_epic_change(actuelle, vu);
+        assert!(relire(&None, &Some(v("1.0")), jamais, gog, epic_actuel(v("1.0"))).is_ok());
+        assert!(relire(&None, &Some(v("1.0")), jamais, gog, epic_actuel(v("1.1"))).unwrap_err().to_string().contains("Epic Games vient de mettre le jeu à jour"));
+        // Ni Steam ni Epic : seul GOG est relu (il ne fait rien hors d'un jeu GOG), et son refus passe.
+        assert!(relire(&None, &None, jamais, gog, jamais).is_ok());
+        assert!(relire(&None, &None, jamais, || Err(super::Erreur::Refus("GOG".into())), jamais).is_err());
+    }
+
+    #[test]
+    fn une_mise_a_jour_d_outil_abandonnee_n_est_remise_que_si_le_jeu_peut_etre_ecrit() {
+        use super::reprise_permise_avec as permise;
+        let jamais = || -> bool { panic!("pas demandé") };
+        assert!(permise(true, false, || true, jamais), "boutique prête");
+        assert!(!permise(true, false, || false, jamais), "boutique pas prête : la reprise attend");
+        assert!(permise(false, false, jamais, || true), "hors boutique, jeu fermé");
+        assert!(!permise(false, false, jamais, || false), "hors boutique, jeu lancé");
+        assert!(!permise(true, true, jamais, jamais) && !permise(false, true, jamais, jamais), "jeu occupé : jamais");
+    }
+
+    #[test]
+    fn un_manifeste_epic_trop_gros_ou_illisible_est_laisse_de_cote() {
+        let (_d, donnees, jeu) = donnees();
+        let m = donnees.join("Manifests");
+        let gros = format!("{}{}", item(APP, &jeu, false, false, "1.7.104.0"), " ".repeat(super::PLAFOND_MANIFESTE_EPIC as usize));
+        std::fs::write(m.join("Gros.item"), gros).unwrap();
+        std::fs::write(m.join("Casse.item"), "{ pas du json").unwrap();
+        std::fs::write(m.join("A.json"), item(APP, &jeu, false, false, "1.0")).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::Absent, "trop gros, illisible ou pas un .item : rien");
+        // Un Pending trop gros n'est pas lu non plus.
+        std::fs::write(m.join("A.item"), item(APP, &jeu, false, false, "1.0")).unwrap();
+        std::fs::write(m.join("Pending").join("Gros.item"), format!("{}{}", item(APP, &jeu, true, false, "2"), " ".repeat(super::PLAFOND_MANIFESTE_EPIC as usize))).unwrap();
+        assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::Pret(Some("1.0".into())));
+    }
+
+    #[test]
+    fn les_refus_d_un_jeu_epic_disent_quoi_faire() {
+        let texte = |r: super::Resultat<Option<String>>| r.unwrap_err().to_string();
+        assert!(texte(super::refus_epic(EtatEpic::Absent, false)).contains("Epic ne voit plus ce jeu à cet endroit"));
+        let prepa = texte(super::refus_epic(EtatEpic::EnPreparation, false));
+        assert!(prepa.contains("attends qu'il ait fini") && prepa.contains("ouvre ta Bibliothèque") && prepa.contains("termine-la (ou annule-la), puis réessaie"));
+        assert!(texte(super::refus_epic(EtatEpic::Pret(Some("1".into())), true)).contains("quitte-le"));
+        assert_eq!(super::refus_epic(EtatEpic::Pret(Some("1".into())), false).unwrap().as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn une_version_epic_qui_change_avant_d_ecrire_fait_tout_refuser() {
+        assert!(super::refus_epic_change(Some("1.7.104.0".into()), &Some("1.7.104.0".into())).is_ok());
+        assert!(super::refus_epic_change(None, &None).is_ok());
+        for (actuelle, vu) in [(Some("1.7.105.0"), Some("1.7.104.0")), (None, Some("1")), (Some("1"), None)] {
+            let e = super::refus_epic_change(actuelle.map(String::from), &vu.map(String::from)).unwrap_err().to_string();
+            assert!(e.contains("Epic Games vient de mettre le jeu à jour"), "{e}");
+        }
+    }
+
+    #[test]
+    fn un_mod_pose_dans_un_jeu_epic_mis_a_jour_le_dit_comme_steam() {
+        let m = |steam: Option<&str>, epic: Option<&str>| crate::mods::Manifeste { steam_buildid: steam.map(String::from), version_epic: epic.map(String::from), ..Default::default() };
+        let v = |x: &str| Some(x.to_string());
+        assert!(super::mis_a_jour_par_la_boutique(&m(None, Some("1.0")), &None, &v("1.1")));
+        assert!(!super::mis_a_jour_par_la_boutique(&m(None, Some("1.0")), &None, &v("1.0")));
+        assert!(!super::mis_a_jour_par_la_boutique(&m(None, Some("1.0")), &None, &None), "une inconnue : jamais d'alerte");
+        assert!(!super::mis_a_jour_par_la_boutique(&m(None, None), &None, &v("1.1")), "un ancien manifeste sans version Epic");
+        // Steam garde sa règle.
+        assert!(super::mis_a_jour_par_la_boutique(&m(Some("100"), None), &v("101"), &None));
+        assert!(!super::mis_a_jour_par_la_boutique(&m(Some("100"), None), &v("100"), &None));
+    }
+
+    #[test]
+    fn les_mods_d_un_jeu_epic_sont_gardes_dans_les_donnees_de_frogtend() {
+        let mut j = crate::jeux_pc::JeuPc {
+            id: 3,
+            version: 1,
+            titre: "Skyrim".into(),
+            plateforme: "Windows".into(),
+            dossier: r"C:\Donnees\jeux\3".into(),
+            etat: crate::jeux_pc::Etat::Telecharge,
+            total: 0,
+            fichiers: vec![],
+            message: None,
+            ajoute_le: "1".into(),
+            ajoute_par: "seb".into(),
+            installation: Some(crate::jeux_pc::Installation {
+                dossier: r"D:\Epic\SkyrimSE".into(),
+                methode: crate::installation::Methode::Aucune,
+                lanceur: None,
+                fichier_du_jeu: None,
+                installe_le: String::new(),
+                versions: vec![],
+                boutique: Some(crate::jeux_pc::LancementBoutique { source: "epic".into(), cle: APP.into() }),
+                extraits: vec![],
+            }),
+            temps_jeu: 0,
+            derniere_partie: None,
+        };
+        assert_eq!(super::garde_mods(&j), Some(Path::new(r"C:\Donnees\jeux\3").join("mods")), "jamais chez Epic");
+        j.installation.as_mut().unwrap().boutique = Some(crate::jeux_pc::LancementBoutique { source: "amazon".into(), cle: "x".into() });
+        assert_eq!(super::garde_mods(&j), None, "une boutique pas encore acceptée");
+        // Pas un jeu Epic : aucune version Epic relue (jamais les vrais dossiers d'Epic du PC).
+        assert_eq!(super::version_epic(&j), None);
     }
 }

@@ -1566,6 +1566,10 @@ export function modsPcPossibles(id: number): boolean {
   return !!j?.installation && jeuPcSansEmulateur(id) && boutiqueAccepteLesMods(j.installation.boutique?.source);
 }
 
+/** Après le retrait d'un mod dans un jeu Epic mis à jour depuis : le geste de vérification d'Epic, dit simplement. */
+export const TEXTE_VERIFIER_EPIC =
+  'Epic Games a mis le jeu à jour depuis ce mod : certains fichiers remis peuvent dater d’avant. Si le jeu ne démarre plus, Epic Games peut vérifier ses fichiers : dans Epic Games, Bibliothèque ▸ « … » sur le jeu ▸ Gérer ▸ Vérifier.';
+
 /** 🗑 Retire un mod posé par Frogtend (après confirmation ; parties à l'abri avant). `true` : retiré. */
 export async function retirerModPose(id: number, m: ModInstalle): Promise<boolean> {
   const j = tele.jeux[id];
@@ -1577,6 +1581,7 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
     return retirerOutilPc({ cle: m.outil.cle, nom: m.mod_nom, utilise_par: m.utilise_par_pc ?? 0, ailleurs: false, interrompu: m.etat !== 'installe' });
   // Un jeu Steam (lot B3) : après une mise à jour de Steam, il peut revérifier ses fichiers.
   const appidSteam = j.installation?.boutique?.source === 'steam' ? j.installation.boutique.cle : null;
+  const jeuEpic = j.installation?.boutique?.source === 'epic';
   const message = m.steam_mis_a_jour
     ? 'La boutique a mis le jeu à jour depuis ce mod : les fichiers qu’elle a déjà changés restent tels quels ; les autres fichiers d’origine sont remis, et elle pourra ensuite tout revérifier.'
     : 'Les fichiers d’origine du jeu sont remis en place. Un fichier du mod que tu as modifié est gardé (et copié de côté).';
@@ -1616,6 +1621,8 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
       else if (await confirmer('🛠 Faire vérifier le jeu par Steam ?', { message: texte, libelleValider: 'Ouvrir la vérification dans Steam' }))
         await api.steamOuvrir(appidSteam, 'verifier').catch((e) => toast(`Steam ne s’ouvre pas : ${motifDuRefus(e)}`, 'erreur'));
     }
+    // Un jeu Epic : Epic n'a pas d'adresse « vérifier » connue — le geste est seulement dit (jamais inventé).
+    if (jeuEpic && (m.steam_mis_a_jour || r.laisses_a_la_boutique.length)) await informer('🛠 Si le jeu ne démarre plus', TEXTE_VERIFIER_EPIC);
     return true;
   } catch (e) {
     toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');

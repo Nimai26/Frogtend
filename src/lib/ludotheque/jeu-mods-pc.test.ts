@@ -1,5 +1,5 @@
 // 🧩 M2a : les mods d'un jeu PC depuis « ⚙ Gérer le jeu » — l'entrée « 🧩 Mods » ouvre la PAGE des mods (bureau et
-// canapé) pour n'importe quel jeu PC hors boutique, Steam ou GOG (les gardes du cœur), jamais pour une autre boutique ;
+// canapé) pour n'importe quel jeu PC hors boutique, Steam, GOG ou Epic (les gardes du cœur), jamais pour une autre boutique ;
 // et les deux actions que la page reprend de l'ancienne liste : retirer un mod posé, installer un mod proposé (le
 // risque d'un jeu en ligne demandé pour TOUT jeu de boutique, GOG compris ; « à côté du programme » jamais pour lui).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -81,12 +81,13 @@ beforeEach(() => {
     3: jeu(3, { source: 'gog', cle: '1423049311' }),
     4: jeu(4, { source: 'epic', cle: 'abc' }),
     5: jeu(5, null, { installation: null, etat: 'telecharge' }),
+    6: jeu(6, { source: 'amazon', cle: 'x' }),
   };
 });
 
 describe('les jeux PC qui peuvent recevoir des mods', () => {
-  it('hors boutique, Steam et GOG ; pas une autre boutique ; pas un jeu pas installé ; pas un jeu inconnu', () => {
-    expect([1, 2, 3, 4, 5, 99].map(modsPcPossibles)).toEqual([true, true, true, false, false, false]);
+  it('hors boutique, Steam, GOG et Epic ; pas une autre boutique ; pas un jeu pas installé ; pas un jeu inconnu', () => {
+    expect([1, 2, 3, 4, 6, 5, 99].map(modsPcPossibles)).toEqual([true, true, true, true, false, false, false]);
   });
 
   it('« ⚙ Gérer le jeu » d’un jeu GOG : « 🧩 Mods » ouvre la page des mods du jeu (bureau, puis canapé)', async () => {
@@ -103,7 +104,7 @@ describe('les jeux PC qui peuvent recevoir des mods', () => {
   });
 
   it('un jeu d’une boutique que le cœur n’accepte pas encore : pas d’entrée « 🧩 Mods »', async () => {
-    await gererJeu(4);
+    await gererJeu(6);
     const options = f.choisir.mock.calls[0][1] as { valeur: string }[];
     expect(options.some((o) => o.valeur === 'mods')).toBe(false);
   });
@@ -165,6 +166,24 @@ describe('retirer un mod posé', () => {
     f.desinstaller.mockImplementationOnce(async () => ({ gardes: [], laisses_a_la_boutique: [], archive_changee: true }) as never);
     await retirerModPose(3, confie);
     expect(f.toast.mock.calls.some((c) => String(c[0]).includes('gardée telle quelle'))).toBe(true);
+  });
+});
+
+describe('retirer un mod d’un jeu Epic', () => {
+  it('après une mise à jour d’Epic : le geste « Vérifier » d’Epic est seulement dit (aucune adresse, aucun Steam)', async () => {
+    expect(await retirerModPose(4, { ...pose, steam_mis_a_jour: true })).toBe(true);
+    const [titre, texte] = f.informer.mock.calls[0];
+    expect(titre).toBe('🛠 Si le jeu ne démarre plus');
+    expect(String(texte)).toContain('Gérer ▸ Vérifier');
+    // Un fichier laissé à la boutique suffit aussi.
+    f.informer.mockClear();
+    f.desinstaller.mockImplementationOnce(async () => ({ gardes: [], laisses_a_la_boutique: ['data.pak'] }) as never);
+    await retirerModPose(4, pose);
+    expect(f.informer).toHaveBeenCalledTimes(1);
+    // Ni mise à jour ni fichier laissé : rien à dire.
+    f.informer.mockClear();
+    await retirerModPose(4, pose);
+    expect(f.informer).not.toHaveBeenCalled();
   });
 });
 

@@ -1162,6 +1162,15 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Mods dans les jeux EPIC LIVRÉS en 0.252.0 (06/12)** (Seb, Skyrim SE Epic : « je ne vois rien concernant mod ni
+  pack ») : Epic devient la 3e boutique acceptée (Steam B3, GOG M1). Prêt à écrire = manifeste Epic au même dossier,
+  ni `bIsIncompleteInstall` ni `bNeedsValidation`, aucune fiche `Pending` pour cet AppName, jeu fermé ; version
+  `AppVersionString` notée au manifeste du mod et revérifiée juste avant chaque écriture. Choix : le lanceur Epic N'A
+  PAS à être fermé (les jeux Epic se lancent par lui ; public novice). Le savoir de Firehouse ne distingue pas la
+  boutique (plugins.txt de Skyrim Epic dans `Skyrim Special Edition EPIC`, relevé réel) → besoin 74, reçu par
+  Firehouse (projet 1.66) ; rien d'inventé côté client. Revue de l'expert : 0 bloquant, 3 importants corrigés
+  (revérification APRÈS la question « où poser », aussi pour Steam/GOG ; reprise d'un outil abandonné seulement si le
+  jeu est prêt ; fiche Pending comptée seulement pour ce dossier, message avec une issue) + 4 mineurs.
 - **Progression Steam corrigée en 0.251.1 (06/12)** (Seb : « on reste à 0 % alors que Steam indique 11 % ») : Steam
   n'écrit PAS `BytesDownloaded` dans l'acf pendant le téléchargement (relevé réel LEGO Star Wars, 39 Go) et préalloue
   tout. Estimation = morceaux reçus (`steamapps\downloading\state_<appid>_<dépôt>.patch`, en-tête MO42 + 24 o par

@@ -484,6 +484,10 @@ pub struct Manifeste {
     /// version ensuite = Steam a mis le jeu à jour, et le mod a pu être défait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steam_buildid: Option<String>,
+    /// Un jeu Epic : sa version (`AppVersionString` de son manifeste Epic) quand le mod a été posé. Une autre version
+    /// ensuite = Epic a mis le jeu à jour, et le mod a pu être défait (comme `steam_buildid`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_epic: Option<String>,
     /// M2c-prépa : les dossiers créés hors du dossier du jeu (`Documents\My Games`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dossiers_hors_jeu: Vec<DossierPose>,
@@ -1120,16 +1124,17 @@ pub fn installer(jeu: &Path, archive: &Path, f: &FichierMod, mod_nom: &str, sha2
 /// (fichiers).
 #[allow(clippy::too_many_arguments)]
 pub fn installer_avec(jeu: &Path, archive: &Path, f: &FichierMod, mod_nom: &str, sha256_archive: &str, sous: &str, sans_racine: bool, quand: &str, progres: &(dyn Fn(&'static str, u64, u64) + Sync)) -> Resultat<Bilan> {
-    installer_dans(jeu, &dossier_mods(jeu), None, archive, f, mod_nom, sha256_archive, sous, sans_racine, quand, progres)
+    installer_dans(jeu, &dossier_mods(jeu), None, None, archive, f, mod_nom, sha256_archive, sous, sans_racine, quand, progres)
 }
 
 /// `installer_avec`, en gardant manifeste, travail et originaux dans `garde` (un jeu de boutique : hors de son dossier
-/// chez la boutique) ; `steam_buildid` : la version du jeu Steam à cet instant.
+/// chez la boutique) ; `steam_buildid` : la version du jeu Steam à cet instant ; `version_epic` : celle d'un jeu Epic.
 #[allow(clippy::too_many_arguments)]
 pub fn installer_dans(
     jeu: &Path,
     garde: &Path,
     steam_buildid: Option<String>,
+    version_epic: Option<String>,
     archive: &Path,
     f: &FichierMod,
     mod_nom: &str,
@@ -1167,6 +1172,7 @@ pub fn installer_dans(
         pose_le: quand.into(),
         etat: "en_cours".into(),
         steam_buildid,
+        version_epic,
         ..Default::default()
     };
     poser(&Racines::seulement_jeu(jeu), garde, archive, cibles, m, None, &[], &[], progres)
@@ -2024,6 +2030,8 @@ pub struct InfosPose {
     pub sha256_archive: String,
     pub quand: String,
     pub steam_buildid: Option<String>,
+    /// La version du jeu Epic à cet instant (`Manifeste::version_epic`).
+    pub version_epic: Option<String>,
     pub revision_savoir: Option<String>,
     pub revision_plan: Option<String>,
     pub version_jeu: Option<String>,
@@ -2428,6 +2436,7 @@ pub fn installer_regles_controlees(
         pose_le: infos.quand.clone(),
         etat: "en_cours".into(),
         steam_buildid: infos.steam_buildid.clone(),
+        version_epic: infos.version_epic.clone(),
         revision_savoir: infos.revision_savoir.clone(),
         revision_plan: infos.revision_plan.clone(),
         version_jeu: infos.version_jeu.clone(),
@@ -2526,6 +2535,8 @@ pub struct DemandeNexus {
     pub sha256_archive: String,
     pub quand: String,
     pub steam_buildid: Option<String>,
+    /// La version du jeu Epic à cet instant (`Manifeste::version_epic`).
+    pub version_epic: Option<String>,
     /// La version du jeu notée à la pose.
     pub version_jeu: Option<String>,
     /// La personne a accepté l'avertissement d'une compatibilité `false` de certitude moyenne.
@@ -3569,6 +3580,7 @@ fn poser_outil(
         sha256_archive: o.fichier.sha256.to_ascii_lowercase(),
         quand: d.quand.clone(),
         steam_buildid: d.steam_buildid.clone(),
+        version_epic: d.version_epic.clone(),
         version_jeu: d.version_jeu.clone(),
         // Le jeu de Nexus (pour le retour de pose d'un retrait) ; jamais de `mod_id` : un outil n'est pas un mod posé.
         domaine: Some(d.domaine.clone()),
@@ -4147,6 +4159,7 @@ fn installer_plan_nexus_interne(
         sha256_archive: sha.clone(),
         quand: d.quand.clone(),
         steam_buildid: d.steam_buildid.clone(),
+        version_epic: d.version_epic.clone(),
         revision_savoir: savoir.revision.clone(),
         revision_plan: plan.revision_plan.clone(),
         version_jeu: d.version_jeu.clone(),
@@ -4173,6 +4186,7 @@ fn installer_plan_nexus_interne(
                 sha256_archive: infos.sha256_archive.clone(),
                 pose_le: infos.quand.clone(),
                 steam_buildid: infos.steam_buildid.clone(),
+                version_epic: infos.version_epic.clone(),
                 revision_savoir: infos.revision_savoir.clone(),
                 revision_plan: infos.revision_plan.clone(),
                 version_jeu: infos.version_jeu.clone(),
@@ -4626,6 +4640,27 @@ mod tests {
     }
 
     #[test]
+    fn un_jeu_epic_note_sa_version_et_un_ancien_manifeste_se_lit_toujours() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, garde) = (d.path().join("Epic Games/Games/SkyrimSE"), d.path().join("donnees/jeux/7/mods"));
+        std::fs::create_dir_all(&jeu).unwrap();
+        let a = d.path().join("mod.zip");
+        zip_de(&a, &[("Fix.asi", b"asi")]);
+        let f = FichierMod::depuis(&fusion()).unwrap();
+        installer_dans(&jeu, &garde, None, Some("1.7.104.0".into()), &a, &f, "Fusion Fix", "abc", "", false, "1", &|_, _, _| {}).unwrap();
+        let m = &installes_dans(&garde)[0];
+        assert_eq!((m.version_epic.as_deref(), m.steam_buildid.as_deref()), (Some("1.7.104.0"), None));
+        let ecrit = std::fs::read_to_string(garde.join(format!("{}.json", f.cle()))).unwrap();
+        assert!(ecrit.contains("\"version_epic\"") && !ecrit.contains("steam_buildid"), "un champ vide n'est pas écrit");
+        // Un manifeste écrit avant (sans `version_epic`) reste lisible, sans version Epic.
+        let mut v: serde_json::Value = serde_json::from_str(&ecrit).unwrap();
+        v.as_object_mut().unwrap().remove("version_epic");
+        let ancien: Manifeste = serde_json::from_value(v).unwrap();
+        assert_eq!(ancien.version_epic, None);
+        assert_eq!(ancien.cle, f.cle());
+    }
+
+    #[test]
     fn un_jeu_steam_garde_tout_hors_de_son_dossier_et_se_retire_proprement_apres_une_maj() {
         // Lot B3 : le jeu chez « Steam », la garde dans les données de Frogtend (un autre dossier, ici à côté).
         let d = tempfile::tempdir().unwrap();
@@ -4636,7 +4671,7 @@ mod tests {
         let a = d.path().join("mod.zip");
         zip_de(&a, &[("dsound.dll", b"du mod"), ("data.pak", b"pak du mod"), ("Fix.asi", b"asi")]);
         let f = FichierMod::depuis(&fusion()).unwrap();
-        let b = installer_dans(&jeu, &garde, Some("100".into()), &a, &f, "Fusion Fix", "abc", "", false, "1", &|_, _, _| {}).unwrap();
+        let b = installer_dans(&jeu, &garde, Some("100".into()), None, &a, &f, "Fusion Fix", "abc", "", false, "1", &|_, _, _| {}).unwrap();
         assert_eq!((b.ajoutes, b.remplaces), (1, 2));
         assert!(!jeu.join("Frogtend").exists(), "rien d'autre que le mod chez Steam");
         assert_eq!(std::fs::read(garde.join(f.cle()).join("remplaces").join("dsound.dll")).unwrap(), b"original");

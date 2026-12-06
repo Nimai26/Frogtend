@@ -6,6 +6,13 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 Les mods dans les jeux Epic (0.252.0)
+- [ ] 1. Skyrim SE (Epic) ▸ ⚙ Gérer le jeu ▸ Triches et Cheat Engine : le bouton « 🧩 Voir, installer ou retirer les
+      mods » est là (avant : « ne sait pas encore poser de mods dans les jeux de cette boutique »).
+- [ ] 2. Page Mods ▸ « 📦 Packs » : la liste s'affiche.
+- [ ] 3. Un preset ReShade (« Sharp and Colorful ») : l'accord, puis l'installation ; en jeu, l'image change.
+- [ ] 4. Un mod qui ajoute un .esp : refusé proprement (en attente de Firehouse, besoin 74), jamais posé ailleurs.
+
 ## ⬇ La barre d'une installation Steam (0.251.1)
 - [x] 1. Un jeu Steam non installé ▸ « ⬇ Installer (Steam) », valide dans Steam : la barre « environ N % » avance au
       même rythme que celle de Steam (à quelques % près), jamais « ⏸ ne bouge plus » pendant qu'il télécharge.

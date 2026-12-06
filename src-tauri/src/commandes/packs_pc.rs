@@ -668,8 +668,8 @@ pub async fn mods_pc_pack_debut(app: AppHandle, noyau: State<'_, Noyau>, id: i64
     if pack_tenu(&noyau, &s.profil.id, id) {
         return Err(Erreur::Refus("Un pack est déjà en cours d'installation dans ce jeu : attends la fin.".into()));
     }
-    let PourMod { j, dossier, steam, gog, .. } = jeu_pour_un_mod(&noyau, id).await?;
-    if steam.is_some() || gog {
+    let PourMod { j, dossier, steam, gog, epic, .. } = jeu_pour_un_mod(&noyau, id).await?;
+    if steam.is_some() || gog || epic.is_some() {
         risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
     }
     refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
@@ -801,7 +801,7 @@ pub async fn mods_pc_pack_outils(
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
     pack_exige(&noyau, &s, id, Some(true))?;
-    let PourMod { j, dossier, garde, steam, .. } = jeu_pour_un_mod_avec(&noyau, id, true).await?;
+    let PourMod { j, dossier, garde, steam, epic, .. } = jeu_pour_un_mod_avec(&noyau, id, true).await?;
     let _travail = super::mods_pc::TravailPc::prendre(&s.dossier, id)?;
     super::mods_pc::refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
@@ -830,10 +830,7 @@ pub async fn mods_pc_pack_outils(
     // session celle de l'accord.
     pack_exige(&noyau, &s, id, Some(true))?;
     super::mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
-    if let Some(v) = &steam {
-        steam_inchange(&j, &dossier, v)?;
-    }
-    gog_inchange(&j, &dossier)?;
+    boutique_inchangee(&j, &dossier, &steam, &epic)?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
     }
@@ -841,6 +838,7 @@ pub async fn mods_pc_pack_outils(
         domaine: domaine.clone(),
         quand: crate::noyau::maintenant(),
         steam_buildid: steam.clone().flatten(),
+        version_epic: epic.clone().flatten(),
         version_jeu: vu.version_exe.clone(),
         outils: fournis,
         outils_maj: maj,

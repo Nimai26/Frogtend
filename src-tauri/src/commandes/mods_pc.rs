@@ -1362,10 +1362,10 @@ pub async fn mods_pc_poser(
     // M4a : la pose d'un élément de PACK — le jeu est déjà occupé par le pack (`mods_pc_pack_debut`) et ses parties déjà
     // à l'abri : ni une seconde occupation, ni un second abri. Sans pack tenu par ce profil : refusé.
     let dans_un_pack = super::packs_pc::pack_exige(&noyau, &s, id, pack)?;
-    let PourMod { j, dossier, garde, steam, gog } = jeu_pour_un_mod_avec(&noyau, id, dans_un_pack).await?;
+    let PourMod { j, dossier, garde, steam, gog, epic } = jeu_pour_un_mod_avec(&noyau, id, dans_un_pack).await?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
     refuser_si_pose_manuelle(&s, id, &domaine)?;
-    if steam.is_some() || gog {
+    if steam.is_some() || gog || epic.is_some() {
         risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
     }
     refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
@@ -1450,10 +1450,7 @@ pub async fn mods_pc_poser(
         if s.est_perimee() {
             return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
         }
-        if let Some(vu) = &steam {
-            steam_inchange(&j, &dossier, vu)?;
-        }
-        gog_inchange(&j, &dossier)?;
+        boutique_inchangee(&j, &dossier, &steam, &epic)?;
         let demande = crate::mods::DemandeNexus {
             domaine: domaine.clone(),
             mod_id,
@@ -1463,6 +1460,7 @@ pub async fn mods_pc_poser(
             sha256_archive: archive.sha256.clone(),
             quand: crate::noyau::maintenant(),
             steam_buildid: steam.clone().flatten(),
+            version_epic: epic.clone().flatten(),
             version_jeu: vu.version_exe.clone(),
             avertissement_accepte: avertissement_accepte.unwrap_or(false),
             prerequis_poses: crate::mods::mods_nexus_poses(&garde, &domaine),
