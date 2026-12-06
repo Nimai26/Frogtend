@@ -11235,6 +11235,7 @@ pub(crate) async fn abriter_auto_avec(
     let (id, profil, declencheur) = (d.id, d.profil.as_str(), d.declencheur);
     let rattraper = declencheur == ap::DECLENCHEUR_RATTRAPAGE;
     let bilan = |etat| BilanAbriAuto::nouveau(id, profil, declencheur, etat);
+    suivi_etape("préparation");
     let p = match pour_abri_auto_lu(noyau, profil, &d.dossier_profil, id, windows.clone(), rattraper, rattrapage.cache.as_deref()).await {
         Ok(Pour::Connu(p)) => p,
         Ok(Pour::Aucun) => return Ok(bilan(EtatAbriAuto::Aucun)),
@@ -11250,6 +11251,7 @@ pub(crate) async fn abriter_auto_avec(
     if !d.deja_occupe && noyau.est_occupe(id) {
         return Err(Erreur::Refus("Ce jeu est occupé (partie ou installation en cours) : réessaie après.".into()));
     }
+    suivi_etape("relevé des programmes");
     let tourne = |d: &std::path::Path| match &rattrapage.processus {
         Some(i) => i.tourne_dans(d),
         None => !crate::lancement::processus_du_dossier(d).is_empty(),
@@ -11266,6 +11268,7 @@ pub(crate) async fn abriter_auto_avec(
     let PourAbriAuto { lieux_non_resolus, contexte, sources, sel, .. } = p;
     let w = windows.clone();
     let (s2, src2) = (sel.clone(), sources.clone());
+    suivi_etape("relevé des parties");
     let (lieux, releve, neuf) = tauri::async_runtime::spawn_blocking(move || {
         let lieux = lieux_resolus(&lieux_non_resolus, contexte, w());
         let r = ap::relever(&lieux);
@@ -11311,15 +11314,27 @@ pub(crate) async fn abriter_auto_avec(
         noyau.journaliser(&format!("jeu {id} : {} fichier(s) de parties seulement dans le nuage : rien de copié ({declencheur})", releve.en_ligne));
         return Ok(avec_releve(EtatAbriAuto::EnLigne));
     }
+    // Incident du 06/12 (relecture) : le jeu est pris D'UN SEUL TENANT juste avant la copie — un abri resté bloqué plus
+    // haut, puis débloqué pendant une opération (« Continuer sans abri »), renonce au lieu de copier pendant elle.
+    let _occupe = if d.deja_occupe {
+        None
+    } else {
+        match noyau.occuper_si_pas_occupe(id) {
+            Some(o) => Some(o),
+            None => return Err(Erreur::Refus("Ce jeu est occupé (partie ou installation en cours) : réessaie après.".into())),
+        }
+    };
     let Some(_en_cours) = AbriEnCours::prendre(noyau, id) else {
         return Err(Erreur::Refus("Une mise à l'abri de ce jeu est déjà en cours : attends qu'elle finisse.".into()));
     };
-    let _occupe = (!d.deja_occupe).then(|| noyau.occuper(id));
+    suivi_copie();
+    let pouls = pouls_du_suivi();
     let mut essai = 0;
     loop {
         rattrapage.sha_fait.store(true, std::sync::atomic::Ordering::Relaxed);
-        let (l, s) = (lieux.clone(), sel.clone());
-        let mut plan = tauri::async_runtime::spawn_blocking(move || ap::planifier(&l, &Default::default(), &s))
+        let (l, s, pl) = (lieux.clone(), sel.clone(), pouls.clone());
+        suivi_etape("lecture des parties");
+        let mut plan = tauri::async_runtime::spawn_blocking(move || ap::avec_pouls(pl, || ap::planifier(&l, &Default::default(), &s)))
             .await
             .map_err(|_| Erreur::Disque("La lecture des parties s'est arrêtée brutalement.".into()))?;
         let fait = |plan: &ap::PlanAbri, etat| BilanAbriAuto {
@@ -11367,9 +11382,10 @@ pub(crate) async fn abriter_auto_avec(
         annoncer(&fait(&plan, EtatAbriAuto::EnCours));
         plan.boutique = boutique_du_jeu(noyau, id);
         plan.a_confirmer = rattraper && rattrapage.a_confirmer;
-        let (a, q, pr, dc) = (abris.clone(), crate::noyau::maintenant(), profil.to_string(), declencheur);
+        let (a, q, pr, dc, pl) = (abris.clone(), crate::noyau::maintenant(), profil.to_string(), declencheur, pouls.clone());
+        suivi_etape("copie");
         let (r, plan) = tauri::async_runtime::spawn_blocking(move || {
-            let r = ap::abriter_par(&mut plan, &a, id, &q, &pr, dc, None);
+            let r = ap::avec_pouls(pl, || ap::abriter_par(&mut plan, &a, id, &q, &pr, dc, None));
             (r, plan)
         })
         .await
@@ -11447,9 +11463,187 @@ fn a_accord(l: &std::sync::Mutex<Vec<Accord>>, noyau: &Noyau, profil: &str, id: 
 /// d'abord… », puis l'opération et sa propre progression). Réussi : l'opération qui suit (même profil, même jeu, dans la
 /// minute) ne le refait pas. Un « continuer sans abri » choisi est laissé à l'opération (c'est elle qui le consomme).
 /// Échec : `Erreur::AbriImpossible`, comme dans l'opération.
+///
+/// Incident du 06/12 (Seb) : « 🛟 Tes parties d'abord… » est resté affiché plus de 5 minutes, la commande ne rendant
+/// jamais la main. L'abri tourne donc dans SA PROPRE tâche (`lancer_ou_rejoindre_abri`), suivie pas à pas (`SuiviAbri` :
+/// étape, pouls à chaque fichier lu ou copié) et attendue tant qu'elle AVANCE (`attendre_abri_suivi`) : une copie lente
+/// qui progresse n'est jamais un échec ; `DELAI_INACTIVITE_ABRI` sans aucun progrès, la fenêtre maison remplace
+/// l'attente, même si l'étape bloquée tient un fil que rien ne peut interrompre. L'abri n'est jamais coupé (une copie à
+/// moitié faite ne vaut rien) : un nouvel appel pour le même jeu et la même opération (« 🔁 Réessayer », « ⏳ Attendre
+/// encore ») REJOINT celui qui tourne au lieu d'en lancer un second.
 #[tauri::command]
-pub async fn parties_abri_avant(noyau: State<'_, Noyau>, id: i64, operation: String) -> Resultat<()> {
-    abri_avant_a_part(&noyau, id, &operation, crate::nuage_steam::dossiers_windows).await
+pub async fn parties_abri_avant(app: AppHandle, id: i64, operation: String) -> Resultat<()> {
+    let noyau = app.state::<Noyau>();
+    let suivi = lancer_ou_rejoindre_abri(&noyau.dossier, id, &operation, |suivi| {
+        let (a, op) = (app.clone(), operation.clone());
+        // La tâche continue seule si la commande rend la main avant elle (son `JoinHandle` est simplement lâché).
+        drop(tauri::async_runtime::spawn(async move {
+            let noyau = a.state::<Noyau>();
+            executer_abri_a_part(&noyau, id, &op, crate::nuage_steam::dossiers_windows, suivi).await;
+        }));
+    });
+    attendre_abri_suivi(&noyau, id, &operation, DELAI_INACTIVITE_ABRI, &suivi).await
+}
+
+/// Sans AUCUN progrès (étape franchie, fichier lu ou copié) pendant ce temps, « 🛟 Tes parties d'abord… » laisse la place
+/// à la fenêtre maison (incident du 06/12). Un fichier de parties se lit et se copie en quelques secondes, même gros.
+pub(crate) const DELAI_INACTIVITE_ABRI: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Le suivi d'un abri fait à part (incident du 06/12) : son étape, son dernier progrès, s'il copie déjà (le jeu est à
+/// lui : `AbriEnCours`), si la commande a rendu la main avant lui, et son résultat.
+pub(crate) struct SuiviAbri {
+    debut: std::time::Instant,
+    etat: std::sync::Mutex<(&'static str, std::time::Instant)>,
+    copie: std::sync::atomic::AtomicBool,
+    depasse: std::sync::atomic::AtomicBool,
+    fin: tokio::sync::watch::Sender<Option<Resultat<()>>>,
+}
+
+impl SuiviAbri {
+    pub(crate) fn nouveau() -> std::sync::Arc<Self> {
+        let maintenant = std::time::Instant::now();
+        std::sync::Arc::new(SuiviAbri {
+            debut: maintenant,
+            etat: std::sync::Mutex::new(("départ", maintenant)),
+            copie: Default::default(),
+            depasse: Default::default(),
+            fin: tokio::sync::watch::channel(None).0,
+        })
+    }
+    fn etat(&self) -> std::sync::MutexGuard<'_, (&'static str, std::time::Instant)> {
+        self.etat.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Une nouvelle étape (c'est un progrès).
+    pub(crate) fn etape(&self, e: &'static str) {
+        *self.etat() = (e, std::time::Instant::now());
+    }
+    /// Un progrès dans l'étape en cours (un fichier lu ou copié).
+    pub(crate) fn battre(&self) {
+        self.etat().1 = std::time::Instant::now();
+    }
+    fn etape_lue(&self) -> &'static str {
+        self.etat().0
+    }
+    fn inactif_depuis(&self) -> std::time::Duration {
+        self.etat().1.elapsed()
+    }
+    pub(crate) fn marquer_copie(&self) {
+        self.copie.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn copie(&self) -> bool {
+        self.copie.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn depasse(&self) -> bool {
+        self.depasse.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+tokio::task_local! {
+    /// Le suivi de l'abri fait à part en cours dans CETTE tâche (aucun : un abri sans fenêtre qui l'attend).
+    static SUIVI_ABRI: std::sync::Arc<SuiviAbri>;
+}
+
+fn suivi_etape(e: &'static str) {
+    let _ = SUIVI_ABRI.try_with(|s| s.etape(e));
+}
+
+fn suivi_copie() {
+    let _ = SUIVI_ABRI.try_with(|s| s.marquer_copie());
+}
+
+/// Le pouls à donner au fil qui lit et copie (`abri_parties::avec_pouls`), pour l'abri suivi de cette tâche.
+fn pouls_du_suivi() -> Option<crate::abri_parties::Pouls> {
+    SUIVI_ABRI.try_with(|s| s.clone()).ok().map(|s| std::sync::Arc::new(move || s.battre()) as crate::abri_parties::Pouls)
+}
+
+/// Un abri fini APRÈS que sa fenêtre a rendu la main ne dispense jamais l'opération suivante (relecture du 06/12).
+fn abri_rendu_a_temps() -> bool {
+    SUIVI_ABRI.try_with(|s| !s.depasse()).unwrap_or(true)
+}
+
+/// Les abris faits à part qui tournent : (dossier des données, jeu, opération) → leur suivi.
+type AbrisAPart = std::collections::HashMap<(std::path::PathBuf, i64, String), std::sync::Arc<SuiviAbri>>;
+static ABRIS_A_PART: std::sync::LazyLock<std::sync::Mutex<AbrisAPart>> = std::sync::LazyLock::new(Default::default);
+
+/// Rejoint l'abri fait à part qui tourne déjà pour ce jeu et cette opération (la commande qui l'attendait a rendu la
+/// main), ou en lance un (`lancer` reçoit son suivi et démarre la tâche, qui appelle `executer_abri_a_part`).
+pub(crate) fn lancer_ou_rejoindre_abri(dossier: &std::path::Path, id: i64, operation: &str, lancer: impl FnOnce(std::sync::Arc<SuiviAbri>)) -> std::sync::Arc<SuiviAbri> {
+    let mut l = ABRIS_A_PART.lock().unwrap_or_else(|e| e.into_inner());
+    let cle = (dossier.to_path_buf(), id, operation.to_string());
+    if let Some(s) = l.get(&cle) {
+        // Quelqu'un l'attend de nouveau : fini à temps, il comptera comme fait (l'opération qui suit ne le refait pas).
+        s.depasse.store(false, std::sync::atomic::Ordering::SeqCst);
+        return s.clone();
+    }
+    let s = SuiviAbri::nouveau();
+    l.insert(cle, s.clone());
+    drop(l);
+    lancer(s.clone());
+    s
+}
+
+/// Le corps de la tâche d'un abri fait à part : l'abri, suivi ; sa fin tardive (après que la fenêtre a rendu la main)
+/// est notée au journal — durée, issue, dernière étape, jamais un chemin ; puis le résultat est donné à qui l'attend.
+pub(crate) async fn executer_abri_a_part(
+    noyau: &Noyau,
+    id: i64,
+    operation: &str,
+    windows: impl Fn() -> Vec<(&'static str, std::path::PathBuf)> + Send + Sync + Clone + 'static,
+    suivi: std::sync::Arc<SuiviAbri>,
+) {
+    let r = SUIVI_ABRI.scope(suivi.clone(), abri_avant_a_part(noyau, id, operation, windows)).await;
+    if suivi.depasse() {
+        noyau.journaliser(&format!(
+            "jeu {id} : abri d'avant l'opération ({operation}) fini après son délai ({} s, {}, dernière étape : {})",
+            suivi.debut.elapsed().as_secs(),
+            match &r {
+                Ok(()) => "réussi".to_string(),
+                Err(e) => format!("échec : {}", motif_sans_chemin(e)),
+            },
+            suivi.etape_lue()
+        ));
+    }
+    suivi.fin.send_replace(Some(r));
+    let mut l = ABRIS_A_PART.lock().unwrap_or_else(|e| e.into_inner());
+    let cle = (noyau.dossier.clone(), id, operation.to_string());
+    if l.get(&cle).is_some_and(|s| std::sync::Arc::ptr_eq(s, &suivi)) {
+        l.remove(&cle);
+    }
+}
+
+/// Attend l'abri suivi par `suivi` TANT QU'IL AVANCE : `delai` sans aucun progrès, la commande rend la main (journal :
+/// étape atteinte, copie commencée ou non). Déjà en train de copier : cause `en_cours` (« ⏳ Attendre encore ») ; sinon
+/// cause `echec` (Réessayer, Continuer sans abri, Annuler). L'abri, lui, continue.
+pub(crate) async fn attendre_abri_suivi(noyau: &Noyau, id: i64, operation: &str, delai: std::time::Duration, suivi: &SuiviAbri) -> Resultat<()> {
+    let mut rx = suivi.fin.subscribe();
+    loop {
+        if let Some(r) = rx.borrow_and_update().clone() {
+            return r;
+        }
+        let reste = delai.saturating_sub(suivi.inactif_depuis());
+        if reste.is_zero() {
+            break;
+        }
+        // Réveillé à la fin, ou pour relire le dernier progrès (au plus toutes les secondes).
+        let _ = tokio::time::timeout(reste.min(std::time::Duration::from_secs(1)), rx.changed()).await;
+    }
+    suivi.depasse.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Fini entre-temps : son résultat, pas un délai.
+    if let Some(r) = rx.borrow().clone() {
+        return r;
+    }
+    let (etape, copie, inactif) = (suivi.etape_lue(), suivi.copie(), suivi.inactif_depuis().as_secs());
+    noyau.journaliser(&format!(
+        "jeu {id} : abri d'avant l'opération ({operation}) sans progrès depuis {inactif} s ({} s en tout, étape : {etape}, copie commencée : {}) : la personne choisit",
+        suivi.debut.elapsed().as_secs(),
+        if copie { "oui" } else { "non" }
+    ));
+    let duree = if delai.as_secs() >= 60 { format!("{} minutes", delai.as_secs() / 60) } else { format!("{} secondes", delai.as_secs()) };
+    Err(if copie {
+        abri_impossible(operation, "en_cours", format!("La copie de tes parties continue, mais elle n'a pas avancé depuis {duree}. Tu peux attendre encore, ou annuler."), None)
+    } else {
+        abri_impossible(operation, "echec", format!("Frogtend n'a pas pu mettre tes parties à l'abri : il est resté bloqué {duree} sans avancer."), None)
+    })
 }
 
 pub(crate) async fn abri_avant_a_part(
@@ -11473,7 +11667,9 @@ pub(crate) async fn abri_avant_a_part(
         return Ok(());
     }
     abri_avant_avec(noyau, id, op, false, windows).await?;
-    noter_accord(&ABRI_DEJA_FAIT, noyau, &profil, id, op);
+    if abri_rendu_a_temps() {
+        noter_accord(&ABRI_DEJA_FAIT, noyau, &profil, id, op);
+    }
     Ok(())
 }
 
@@ -11693,7 +11889,9 @@ pub(crate) async fn abri_avant_trainer(
         return Ok(crate::trainers::sans_sauvegarde_retenu(&dossier_session, id));
     }
     issue_abri_avant(&b, declencheur)?;
-    noter_accord(&ABRI_DEJA_FAIT, noyau, &profil, id, declencheur);
+    if abri_rendu_a_temps() {
+        noter_accord(&ABRI_DEJA_FAIT, noyau, &profil, id, declencheur);
+    }
     Ok(true)
 }
 
@@ -17811,6 +18009,179 @@ pub(crate) mod tests_abri_auto {
         super::abri_avant_a_part(&n, 110, op, sans_windows).await.unwrap();
         super::abri_avant_avec(&n, 110, op, true, sans_windows).await.unwrap();
         assert!(super::abri_avant_avec(&n, 110, op, true, sans_windows).await.is_err(), "consommé par l'opération");
+    }
+
+    /// Incident du 06/12 : lance l'abri fait à part du jeu 110 comme la commande `parties_abri_avant` (sa propre tâche,
+    /// suivie), avec `windows` comme lecture des dossiers de Windows.
+    fn lancer_abri_suivi(
+        n: &Arc<Noyau>,
+        op: &'static str,
+        windows: impl Fn() -> Vec<(&'static str, PathBuf)> + Send + Sync + Clone + 'static,
+    ) -> Arc<super::SuiviAbri> {
+        let n2 = n.clone();
+        super::lancer_ou_rejoindre_abri(&n.dossier, 110, op, move |suivi| {
+            drop(tokio::spawn(async move { super::executer_abri_a_part(&n2, 110, op, windows, suivi).await }));
+        })
+    }
+
+    /// Une lecture des dossiers de Windows qui bloque son fil tant que `bloque` est levé, à partir de son `a_partir_de`-ième
+    /// appel (1 : dès le premier) ; `appels` compte les appels.
+    fn windows_bloquant(bloque: Arc<std::sync::atomic::AtomicBool>, appels: Arc<std::sync::atomic::AtomicUsize>, a_partir_de: usize) -> impl Fn() -> Vec<(&'static str, PathBuf)> + Send + Sync + Clone + 'static {
+        move || {
+            let k = appels.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            while k >= a_partir_de && bloque.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Vec::new()
+        }
+    }
+
+    /// Attend la fin de l'abri suivi (son résultat).
+    async fn fin_de(suivi: &super::SuiviAbri) -> crate::erreurs::Resultat<()> {
+        let mut rx = suivi.fin.subscribe();
+        let r = tokio::time::timeout(Duration::from_secs(20), rx.wait_for(|r| r.is_some())).await.expect("l'abri finit").unwrap().clone().unwrap();
+        r
+    }
+
+    fn journal_de(n: &Noyau) -> String {
+        std::fs::read_to_string(n.dossier.join("journal.txt")).unwrap_or_default()
+    }
+
+    /// Incident du 06/12 : « 🛟 Tes parties d'abord… » restait affiché sans fin quand une étape de l'abri ne rendait plus
+    /// la main (ici, la lecture des dossiers de Windows bloque son fil). Avant, la commande attendait l'abri lui-même.
+    /// Maintenant : sans aucun progrès pendant le délai, la fenêtre maison (cause `echec`) arrive, le journal dit l'étape
+    /// atteinte ; l'abri n'est pas coupé, il finit seul une fois débloqué, sa fin tardive est journalisée (I3) et il ne
+    /// dispense JAMAIS l'opération suivante (pas d'`ABRI_DEJA_FAIT`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tes_parties_d_abord_ne_reste_jamais_affiche_sans_fin() {
+        let (d, n, profil, _sav, abris) = pc().await;
+        let n = Arc::new(n);
+        let op = ap::DECLENCHEUR_AVANT_MOD;
+        let bloque = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let suivi = lancer_abri_suivi(&n, op, windows_bloquant(bloque.clone(), Default::default(), 1));
+        let debut = std::time::Instant::now();
+        let r = tokio::time::timeout(Duration::from_secs(10), super::attendre_abri_suivi(&n, 110, op, Duration::from_millis(300), &suivi)).await.expect("l'attente est bornée");
+        assert!(debut.elapsed() < Duration::from_secs(3), "{:?}", debut.elapsed());
+        match &r {
+            Err(Erreur::AbriImpossible { cause, operation, motif, .. }) => {
+                assert_eq!((cause.as_str(), operation.as_str()), ("echec", op));
+                assert!(motif.contains("bloqué"), "{motif}");
+                sans_chemin_ni_titre(motif, d.path());
+            }
+            autre => panic!("{autre:?}"),
+        }
+        let j = journal_de(&n);
+        assert!(j.contains("jeu 110 : abri d'avant l'opération (avant_mod) sans progrès depuis") && j.contains("copie commencée : non"), "{j}");
+        // L'abri, lui, est toujours bloqué une seconde plus tard (ce que la commande d'avant attendait sans fin).
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(suivi.fin.borrow().is_none());
+        assert!(abris_finis(&abris).is_empty());
+        // Débloqué : il finit seul, et sa fin tardive est dite.
+        bloque.store(false, std::sync::atomic::Ordering::SeqCst);
+        fin_de(&suivi).await.unwrap();
+        assert_eq!(abris_finis(&abris).len(), 1);
+        let j = journal_de(&n);
+        assert!(j.contains("jeu 110 : abri d'avant l'opération (avant_mod) fini après son délai") && j.contains("réussi, dernière étape : copie"), "{j}");
+        assert!(!super::a_accord(&super::ABRI_DEJA_FAIT, &n, &profil, 110, op), "fini en retard : l'opération suivante refait l'abri");
+    }
+
+    /// Relecture du 06/12 (I1) : une copie LENTE qui avance (le pouls bat) n'est jamais prise pour un échec, même bien
+    /// au-delà du délai ; « Réessayer » ou « Attendre encore » REJOINT l'abri qui tourne (jamais un second). Fini à
+    /// temps : l'opération suivante ne le refait pas.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn une_copie_lente_qui_avance_n_est_jamais_un_echec() {
+        let (_d, n, profil, _sav, abris) = pc().await;
+        let n = Arc::new(n);
+        let op = ap::DECLENCHEUR_AVANT_MOD;
+        let bloque = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let suivi = lancer_abri_suivi(&n, op, windows_bloquant(bloque.clone(), Default::default(), 1));
+        // Le travail avance (comme un fichier lu ou copié toutes les 100 ms) pendant 1,5 s, puis se débloque.
+        let (s2, b2) = (suivi.clone(), bloque.clone());
+        let pouls = std::thread::spawn(move || {
+            let debut = std::time::Instant::now();
+            while debut.elapsed() < Duration::from_millis(1500) {
+                s2.battre();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            b2.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+        // Rejoint, jamais relancé.
+        let rejoint = super::lancer_ou_rejoindre_abri(&n.dossier, 110, op, |_| panic!("un second abri lancé"));
+        assert!(Arc::ptr_eq(&rejoint, &suivi));
+        let r = tokio::time::timeout(Duration::from_secs(20), super::attendre_abri_suivi(&n, 110, op, Duration::from_millis(300), &suivi)).await.unwrap();
+        pouls.join().unwrap();
+        assert_eq!(r, Ok(()));
+        assert_eq!(abris_finis(&abris).len(), 1);
+        assert!(super::a_accord(&super::ABRI_DEJA_FAIT, &n, &profil, 110, op), "fini à temps : l'opération ne le refait pas");
+        assert!(!journal_de(&n).contains("sans progrès"));
+    }
+
+    /// Relecture du 06/12 (I1) : déjà en train de copier (le jeu est à l'abri en cours) quand le délai passe sans progrès :
+    /// cause `en_cours` (« ⏳ Attendre encore »), jamais un faux « échec ».
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn une_copie_commencee_sans_progres_se_dit_en_cours() {
+        let (_d, n, _profil, _sav, _abris) = pc().await;
+        let n = Arc::new(n);
+        let op = ap::DECLENCHEUR_AVANT_MOD;
+        let bloque = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let suivi = lancer_abri_suivi(&n, op, windows_bloquant(bloque.clone(), Default::default(), 1));
+        suivi.marquer_copie();
+        match super::attendre_abri_suivi(&n, 110, op, Duration::from_millis(300), &suivi).await {
+            Err(Erreur::AbriImpossible { cause, motif, .. }) => {
+                assert_eq!(cause, "en_cours");
+                assert!(motif.contains("continue"), "{motif}");
+            }
+            autre => panic!("{autre:?}"),
+        }
+        assert!(journal_de(&n).contains("copie commencée : oui"));
+        bloque.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = fin_de(&suivi).await;
+    }
+
+    /// Relecture du 06/12 (I2) : un abri resté bloqué APRÈS ses vérifications (jeu libre) mais AVANT la copie, puis
+    /// débloqué pendant l'opération choisie « sans abri » (le jeu est alors occupé par elle) : il renonce — rien copié
+    /// pendant l'opération, pas d'`ABRI_DEJA_FAIT` —, et sa fin est dite au journal.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn un_abri_debloque_pendant_l_operation_renonce_sans_copier() {
+        let (_d, n, profil, _sav, abris) = pc().await;
+        let n = Arc::new(n);
+        let op = ap::DECLENCHEUR_AVANT_MOD;
+        let bloque = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let appels: Arc<std::sync::atomic::AtomicUsize> = Default::default();
+        // Le premier appel (la reconnaissance du moteur) passe ; le second (le relevé des parties, APRÈS les
+        // vérifications « occupé ? » et « le jeu tourne ? ») bloque.
+        let suivi = lancer_abri_suivi(&n, op, windows_bloquant(bloque.clone(), appels.clone(), 2));
+        let r = super::attendre_abri_suivi(&n, 110, op, Duration::from_millis(300), &suivi).await;
+        assert!(matches!(&r, Err(Erreur::AbriImpossible { cause, .. }) if cause == "echec"), "{r:?}");
+        assert!(appels.load(std::sync::atomic::Ordering::SeqCst) >= 2, "bloqué au relevé des parties");
+        assert!(journal_de(&n).contains("étape : relevé des parties"), "{}", journal_de(&n));
+        // « Continuer sans abri » : l'opération tient le jeu ; l'ancien abri se débloque pendant elle.
+        let operation = n.occuper(110);
+        bloque.store(false, std::sync::atomic::Ordering::SeqCst);
+        let fin = fin_de(&suivi).await;
+        drop(operation);
+        assert!(matches!(&fin, Err(Erreur::AbriImpossible { motif, .. }) if motif.contains("occupé")), "{fin:?}");
+        assert!(abris_finis(&abris).is_empty(), "rien copié pendant l'opération");
+        assert!(!super::a_accord(&super::ABRI_DEJA_FAIT, &n, &profil, 110, op));
+        let j = journal_de(&n);
+        assert!(j.contains("fini après son délai") && j.contains("échec"), "{j}");
+    }
+
+    /// Relecture du 06/12 (m3) : une tâche lancée par `tauri::async_runtime::spawn` continue après l'abandon de sa
+    /// poignée — l'abri fait à part n'est jamais coupé quand la commande rend la main.
+    #[test]
+    fn une_tache_lancee_continue_apres_l_abandon_de_sa_poignee() {
+        let fait = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let f = fait.clone();
+        drop(tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            f.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+        let debut = std::time::Instant::now();
+        while !fait.load(std::sync::atomic::Ordering::SeqCst) && debut.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(fait.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// I3 : un accord « continuer sans abri » vaut pour son profil, une minute, et part au changement de profil.

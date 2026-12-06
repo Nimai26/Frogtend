@@ -45,7 +45,7 @@ const ecoute = vi.fn(async (_n: string, f: (e: { payload: { jeu: number; faits: 
 });
 vi.mock('@tauri-apps/api/event', () => ({ listen: (n: string, f: (e: { payload: { jeu: number; faits: number; total: number } }) => void) => ecoute(n, f) }));
 
-import { avecAbriAvant } from './abriAvant';
+import { ATTENTE_ABRI_MAX_MS, avecAbriAvant } from './abriAvant';
 import { abrisAuto, remettreAZeroAbrisAuto } from '$lib/parties/abriAuto.svelte';
 
 const IMPOSSIBLE = { sorte: 'abri_impossible', motif: '9 fichiers de tes parties sont seulement dans ton nuage OneDrive (180 Mo).', cause: 'onedrive', operation: 'avant_retrait', fichiers_en_ligne: 9, octets_en_ligne: 180, octets: 0 };
@@ -121,6 +121,21 @@ describe('🛟 Tes parties d’abord', () => {
     expect(o.libelleValider).toBe('Continuer sans abri');
     expect(sansAbri).toHaveBeenCalledWith(900, 'avant_retrait');
     expect(toastProgres).toHaveBeenCalledTimes(1);
+    // Relecture du 06/12 (m2) : après « Continuer sans abri », l'abri à part n'est plus rappelé.
+    expect(abriAvant).toHaveBeenCalledTimes(1);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('relecture du 06/12 : la copie continue (cause « en_cours ») — « ⏳ Attendre encore » seul, puis la même attente et l’opération', async () => {
+    abriAvant.mockImplementationOnce(async () => {
+      throw { ...structuredClone(IMPOSSIBLE), cause: 'en_cours', motif: 'La copie de tes parties continue, mais elle n’a pas avancé depuis 2 minutes.' };
+    });
+    choix = ['attendre'];
+    const f = operation(0);
+    expect(await avecAbriAvant(900, 'avant_mod', f, { jeuPc: true })).toBe('fait');
+    const [, options] = choisir.mock.calls[0] as [string, { valeur: string }[]];
+    expect(options.map((o) => o.valeur)).toEqual(['attendre']);
+    expect(abriAvant).toHaveBeenCalledTimes(2);
     expect(f).toHaveBeenCalledTimes(1);
   });
 
@@ -156,5 +171,28 @@ describe('🛟 Tes parties d’abord', () => {
     });
     await expect(avecAbriAvant(900, 'avant_mod', f)).rejects.toEqual({ sorte: 'refus', motif: 'Installe d’abord le jeu.' });
     expect(choisir).not.toHaveBeenCalled();
+  });
+
+  it('incident du 06/12 : un abri qui ne répond jamais ne laisse pas « Tes parties d’abord… » sans fin — la fenêtre maison arrive', async () => {
+    vi.useFakeTimers();
+    try {
+      abriAvant.mockImplementationOnce(() => new Promise<void>(() => {}));
+      const f = operation(0);
+      const r = avecAbriAvant(900, 'avant_mod', f, { jeuPc: true });
+      await vi.advanceTimersByTimeAsync(ATTENTE_ABRI_MAX_MS - 1000);
+      expect(fermerToast).not.toHaveBeenCalled();
+      expect(choisir).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      // « Annuler » (aucun choix) : rien n'est fait.
+      expect(await r).toBeUndefined();
+      expect(fermerToast).toHaveBeenCalledWith(7);
+      expect(choisir).toHaveBeenCalledTimes(1);
+      const [, options, message] = choisir.mock.calls[0] as [string, { valeur: string }[], string];
+      expect(options.map((o) => o.valeur)).toEqual(['reessayer', 'sans_abri']);
+      expect(message).toContain(`ne répond plus depuis ${ATTENTE_ABRI_MAX_MS / 60000} minutes`);
+      expect(f).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

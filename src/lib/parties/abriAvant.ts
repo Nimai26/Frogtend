@@ -16,6 +16,38 @@ export function estAbriImpossible(e: unknown): e is ErreurCoeur & { sorte: 'abri
   return estErreurCoeur(e) && e.sorte === 'abri_impossible';
 }
 
+/** Incident du 06/12 : « 🛟 Tes parties d'abord… » n'attend jamais plus longtemps. Le cœur rend déjà la main après
+ * 2 minutes SANS PROGRÈS (une copie lente qui avance continue) ; ceci ne couvre qu'une réponse qui n'arriverait jamais
+ * jusqu'à l'interface. Au-delà : la fenêtre maison ; « 🔁 Réessayer » rejoint l'abri qui tourne (jamais un second). */
+export const ATTENTE_ABRI_MAX_MS = 15 * 60 * 1000;
+
+/** L'abri à part, attendu au plus `ATTENTE_ABRI_MAX_MS` : au-delà, un « abri impossible » (cause `echec`), comme si le
+ * cœur l'avait dit — la personne choisit (Réessayer, Continuer sans abri, Annuler). */
+function abriAPartBorne(id: number, operation: OperationAbri): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const minuteur = setTimeout(
+      () =>
+        reject({
+          sorte: 'abri_impossible',
+          motif: `Frogtend n’a pas pu mettre tes parties à l’abri : il ne répond plus depuis ${Math.round(ATTENTE_ABRI_MAX_MS / 60000)} minutes.`,
+          cause: 'echec',
+          operation,
+        } satisfies ErreurCoeur),
+      ATTENTE_ABRI_MAX_MS,
+    );
+    api.partiesAbriAvant(id, operation).then(
+      (v) => {
+        clearTimeout(minuteur);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(minuteur);
+        reject(e);
+      },
+    );
+  });
+}
+
 /** Les opérations dont l'abri peut échouer (`abri_parties::DECLENCHEURS`). */
 export type OperationAbri = 'avant_retrait' | 'avant_reinstallation' | 'avant_mise_a_jour' | 'avant_mod' | 'avant_trainer';
 
@@ -34,14 +66,15 @@ export async function avecAbriAvant<T>(
   for (;;) {
     let e: ErreurCoeur;
     try {
-      if (o.jeuPc) {
-        const t = sansAbri ? null : toastProgres(o.attente ?? '🛟 Tes parties d’abord…');
+      // Après « Continuer sans abri » : aucun abri à part (l'opération consomme l'accord elle-même).
+      if (o.jeuPc && !sansAbri) {
+        const t = toastProgres(o.attente ?? '🛟 Tes parties d’abord…');
         try {
-          await api.partiesAbriAvant(id, operation);
+          await abriAPartBorne(id, operation);
         } finally {
-          if (t !== null) fermerToast(t);
+          fermerToast(t);
         }
-        if (!sansAbri) signalerAbri(id);
+        signalerAbri(id);
       }
       return await faire();
     } catch (x) {
@@ -57,7 +90,8 @@ export async function avecAbriAvant<T>(
       if (oui) break;
     }
     if (c === null) return undefined;
-    if (c === 'reessayer') continue;
+    // « ⏳ Attendre encore » (la copie continue) : la même attente, qui rejoint l'abri en cours.
+    if (c === 'reessayer' || c === 'attendre') continue;
     if (c === 'sans_abri') {
       await api.partiesContinuerSansAbri(id, operation);
       sansAbri = true;

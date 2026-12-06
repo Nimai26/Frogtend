@@ -84,7 +84,14 @@ pub struct Client {
     http: reqwest::Client,
     /// Pour les gros fichiers : pas de délai TOTAL (150 Go prennent des heures), seulement un délai de lecture.
     http_flux: reqwest::Client,
+    /// Le délai TOTAL d'un échange de `brute` (incident du 06/12) : le canal des flux n'a qu'un délai de lecture, qu'un
+    /// serveur qui renverrait un octet de temps en temps ferait durer sans fin. `DELAI_TOTAL_BRUTE` ; réduit dans les tests.
+    total_brute: Duration,
 }
+
+/// Le délai total d'un échange de [`Client::brute`] (un morceau d'envoi vise ~20 s, un document quelques Ko) : au-delà,
+/// `Erreur::Reseau(DELAI_DEPASSE)`, jamais une attente sans fin.
+pub const DELAI_TOTAL_BRUTE: Duration = Duration::from_secs(10 * 60);
 
 /// Une réponse brute.
 #[derive(Debug)]
@@ -255,17 +262,18 @@ impl Client {
     }
 
     fn construire(adresse: &str, jeton: Option<String>) -> Resultat<Self> {
-        Self::construire_avec_delais(adresse, jeton, Duration::from_secs(60), Duration::from_secs(90))
+        Self::construire_avec_delais(adresse, jeton, Duration::from_secs(60), Duration::from_secs(90), DELAI_TOTAL_BRUTE)
     }
 
     /// Un client aux délais RÉDUITS, pour les tests seulement : `total` remplace les 60 s du canal ordinaire, `lecture`
-    /// les 90 s sans octet du canal des flux (et de `brute`). Les délais réels ne s'attendent pas dans un test.
+    /// les 90 s sans octet du canal des flux (et de `brute`) ; le délai total de `brute` devient le triple du plus long
+    /// des deux. Les délais réels ne s'attendent pas dans un test.
     #[cfg(test)]
     pub fn avec_delais(adresse: &str, jeton: &str, total: Duration, lecture: Duration) -> Resultat<Self> {
-        Self::construire_avec_delais(adresse, Some(jeton.into()), total, lecture)
+        Self::construire_avec_delais(adresse, Some(jeton.into()), total, lecture, total.max(lecture) * 3)
     }
 
-    fn construire_avec_delais(adresse: &str, jeton: Option<String>, total: Duration, lecture: Duration) -> Resultat<Self> {
+    fn construire_avec_delais(adresse: &str, jeton: Option<String>, total: Duration, lecture: Duration, total_brute: Duration) -> Resultat<Self> {
         let base = verifier_adresse(adresse)?;
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
@@ -282,7 +290,7 @@ impl Client {
             .user_agent(concat!("Frogtend/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| Erreur::Reseau("Impossible de préparer la connexion.".into()))?;
-        Ok(Client { base, jeton, http, http_flux })
+        Ok(Client { base, jeton, http, http_flux, total_brute })
     }
 
     fn url(&self, route: &str) -> String {
@@ -458,7 +466,8 @@ impl Client {
         corps: Option<Vec<u8>>,
         entetes: &[(&str, String)],
     ) -> Resultat<Brute> {
-        let mut req = self.http_flux.request(methode, self.url(route));
+        // Un délai TOTAL (de la connexion à la fin du corps) en plus du délai de lecture du canal : jamais sans fin.
+        let mut req = self.http_flux.request(methode, self.url(route)).timeout(self.total_brute);
         for (n, v) in entetes {
             req = req.header(*n, v);
         }
@@ -998,6 +1007,37 @@ connection: close
         let e = c.poster_long("/serveurs/x/arreter", &serde_json::json!({}), Duration::from_millis(300)).await.unwrap_err();
         assert_eq!(e, Erreur::Reseau(DELAI_DEPASSE.into()));
         m.assert_hits(3);
+    }
+
+    /// Incident du 06/12 : un serveur qui accepte la connexion, répond ses en-têtes puis envoie un octet de temps en temps
+    /// (jamais 90 s sans rien : le délai de lecture du canal des flux ne coupe jamais) ne retient plus `brute` sans fin —
+    /// son délai TOTAL coupe (`DELAI_DEPASSE`). Avant : l'échange durait tant que le serveur le voulait.
+    #[tokio::test]
+    async fn brute_a_un_delai_total_meme_face_a_un_serveur_qui_ne_finit_jamais() {
+        use std::io::Write;
+        let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let adresse = format!("http://{}", ecoute.local_addr().unwrap());
+        let fini = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let f = fini.clone();
+        let serveur = std::thread::spawn(move || {
+            let (mut c, _) = ecoute.accept().unwrap();
+            let mut tampon = [0u8; 4096];
+            let _ = std::io::Read::read(&mut c, &mut tampon);
+            let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n");
+            // Un octet toutes les 50 ms, jusqu'à ce que le client raccroche (ou la fin du test).
+            while !f.load(std::sync::atomic::Ordering::SeqCst) && c.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        // Délai de lecture 300 ms (jamais atteint : un octet toutes les 50 ms) ; délai total de `brute` : 900 ms.
+        let c = Client::avec_delais(&adresse, "j", Duration::from_millis(300), Duration::from_millis(300)).unwrap();
+        let debut = std::time::Instant::now();
+        let r = tokio::time::timeout(Duration::from_secs(10), c.brute(reqwest::Method::GET, "/x", None, &[])).await;
+        fini.store(true, std::sync::atomic::Ordering::SeqCst);
+        let r = r.expect("brute attend sans fin un serveur qui ne finit jamais");
+        assert!(matches!(&r, Err(Erreur::Reseau(t)) if t == DELAI_DEPASSE), "{r:?}");
+        assert!(debut.elapsed() < Duration::from_secs(5), "coupé par son délai total ({:?})", debut.elapsed());
+        serveur.join().unwrap();
     }
 
     /// SV3 : `poster_long` garde le contrôle de la version du contrat (une autre version majeure → `Erreur::Version`) et

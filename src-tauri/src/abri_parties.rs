@@ -547,7 +547,9 @@ fn planifier_jusqua(lieux: &[Emplacement], deja: &BTreeSet<String>, sel: &str, m
         }
         let mut ecrit_le: Option<std::time::SystemTime> = None;
         for (p, r, m) in sur_le_pc {
-            match crate::nuage_steam::sha1(&p) {
+            let lu = crate::nuage_steam::sha1(&p);
+            battre();
+            match lu {
                 Ok(sha) => {
                     if let Ok(t) = m.modified() {
                         ecrit_le = Some(ecrit_le.map_or(t, |x| x.max(t)));
@@ -590,6 +592,31 @@ fn planifier_jusqua(lieux: &[Emplacement], deja: &BTreeSet<String>, sel: &str, m
     plan
 }
 
+/// Le « pouls » d'un abri (incident du 06/12) : appelé à chaque fichier lu (SHA1) ou copié, sur le fil qui fait le
+/// travail. L'attente de « 🛟 Tes parties d'abord… » se compte sur l'INACTIVITÉ : une copie lente qui avance n'est jamais
+/// prise pour un abri bloqué.
+pub type Pouls = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+thread_local! {
+    static POULS: std::cell::RefCell<Option<Pouls>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Fait `f` sur ce fil avec `pouls` (rien : sans pouls), puis le retire.
+pub fn avec_pouls<R>(pouls: Option<Pouls>, f: impl FnOnce() -> R) -> R {
+    let avant = POULS.with(|p| std::mem::replace(&mut *p.borrow_mut(), pouls));
+    let r = f();
+    POULS.with(|p| *p.borrow_mut() = avant);
+    r
+}
+
+/// Un battement du pouls de ce fil (aucun : rien).
+pub(crate) fn battre() {
+    let p = POULS.with(|p| p.borrow().clone());
+    if let Some(p) = p {
+        p();
+    }
+}
+
 /// Copie les fichiers d'un emplacement dans le dossier provisoire, chacun vérifié par son SHA1 (recopié une fois s'il a
 /// changé).
 fn copier_emplacement(e: &PlanEmplacement, tmp: &Path) -> std::result::Result<(), Echec> {
@@ -601,6 +628,7 @@ fn copier_emplacement(e: &PlanEmplacement, tmp: &Path) -> std::result::Result<()
         let mut bon = false;
         for _ in 0..2 {
             std::fs::copy(&f.source, &cible).map_err(|_| Echec::Copie)?;
+            battre();
             if crate::nuage_steam::sha1(&cible).map_err(|_| Echec::Copie)? == f.sha {
                 bon = true;
                 break;
@@ -2018,6 +2046,29 @@ mod tests_s3 {
         assert_eq!(lire_fiche(&fin2).unwrap().declencheur, DECLENCHEUR_MAIN);
         let ancienne: FicheAbri = serde_json::from_str(r#"{"version_fiche":1,"sorte":"emplacements","profil":"p1"}"#).unwrap();
         assert_eq!(ancienne.declencheur, DECLENCHEUR_MAIN);
+    }
+    /// Incident du 06/12 : la lecture (SHA1) et la copie battent le pouls à chaque fichier — une copie lente qui avance
+    /// se voit ; sans pouls, rien ne change.
+    #[test]
+    fn la_lecture_et_la_copie_battent_le_pouls_a_chaque_fichier() {
+        let d = tempfile::tempdir().unwrap();
+        let saves = d.path().join("Saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        for n in ["a.sav", "b.sav", "c.sav"] {
+            std::fs::write(saves.join(n), n.as_bytes()).unwrap();
+        }
+        let battements = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let b = battements.clone();
+        let pouls: Pouls = Arc::new(move || {
+            b.fetch_add(1, Ordering::SeqCst);
+        });
+        let mut plan = avec_pouls(Some(pouls.clone()), || planifier(&[lieu(&saves)], &Default::default(), "0123456789abcdef0123456789abcdef"));
+        assert_eq!(battements.load(Ordering::SeqCst), 3, "un par fichier lu");
+        avec_pouls(Some(pouls), || abriter_par(&mut plan, &d.path().join("Abris"), 900, "1790000000", "p1", DECLENCHEUR_AVANT_MOD, None)).unwrap();
+        assert_eq!(battements.load(Ordering::SeqCst), 6, "un par fichier copié");
+        // Le pouls est retiré après : plus rien ne bat.
+        planifier(&[lieu(&saves)], &Default::default(), "0123456789abcdef0123456789abcdef");
+        assert_eq!(battements.load(Ordering::SeqCst), 6);
     }
 }
 

@@ -6,6 +6,11 @@
 // focus revient à la ligne (ou à la suivante), jamais en haut de la page. Valable pour N'IMPORTE QUEL jeu PC.
 // M2b (03/12) : une quatrième lecture, les anciennes archives de mods reconnues sur Nexus (gardées pour le profil,
 // lisibles hors ligne), et « 🔎 Reconnaître mes anciens mods » (accord chiffré, lecture seule).
+// 06/12 (Seb : « la description du mod manque ») : un mod de Nexus posé avant que sa fiche française soit notée au
+// manifeste (ou dont la fiche notée n'est pas pour tous) a sa fiche lue chez Firehouse APRÈS la liste (jamais
+// bloquante), une fois par mod et par profil pour la session ; toutes appliquées d'un coup à la fin (la liste ne bouge
+// pas sous la main) ; hors ligne, rien (sans erreur), et la boucle s'arrête à la première erreur. Le manifeste n'est
+// jamais réécrit pour elle.
 import { api, type EtatVortex, type ModInstalle, type ReconnaissanceAnciens } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { SourceMods, VueMods } from '$lib/contenus/sourceMods';
@@ -30,9 +35,35 @@ import {
   ONGLETS_PC,
   pourquoiVidePc,
   repondAuFiltrePc,
+  cleFiche,
+  ficheCourte,
+  fichesAManquer,
+  type FicheCourte,
+  type FichesLues,
   type ModPcVu,
 } from './modsPc';
 import { motifVerrou, trier } from './vortex';
+
+/** Les fiches françaises déjà lues chez Firehouse, par profil puis par mod (`null` : Firehouse n'en a pas), pour la
+ * session : jamais redemandées à chaque relecture, jamais montrées à un autre profil. */
+const fichesDeLaSession = new Map<string, Map<string, FicheCourte | null>>();
+/** Une lecture qui a échoué (hors ligne) : l'heure, pour ne la retenter qu'après un moment. */
+const echecsFiches = new Map<string, number>();
+/** Le délai avant de retenter une fiche qui n'a pas pu être lue (Firehouse injoignable). */
+export const REESSAI_FICHE_MS = 5 * 60 * 1000;
+
+/** Oublie les fiches gardées pour la session (les tests). */
+export function oublierFichesDeLaSession() {
+  fichesDeLaSession.clear();
+  echecsFiches.clear();
+}
+
+/** Deux listes de fiches identiques (mêmes clés, mêmes fiches) : rien à changer à l'écran. */
+function memesFiches(a: FichesLues, b: FichesLues): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of b) if (!a.has(k) || a.get(k) !== v) return false;
+  return true;
+}
 
 export class ModsPcJeu implements SourceMods<ModPcVu> {
   id = $state(0);
@@ -54,12 +85,14 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
   enLecture = $state(false);
   /** Ce que le lecteur d'écran entend : l'étape, puis la fin (jamais le pourcentage). */
   annonce = $state('');
+  /** Les fiches françaises lues chez Firehouse pour les mods posés sans fiche notée (pour ce profil). */
+  fiches = $state<FichesLues>(new Map());
 
   private lecture = 0;
   private ordre: string[] = [];
   private vue: VueMods = { ordreVisible: () => this.mods.map((m) => m.cle), lieuDuFocus: () => ({ conteneur: null, secours: null }) };
 
-  mods = $derived(modsPcVus(this.poses, this.possibles ? this.proposes : [], this.vortex, this.anciens));
+  mods = $derived(modsPcVus(this.poses, this.possibles ? this.proposes : [], this.vortex, this.anciens, this.fiches));
   readonly onglets = ONGLETS_PC;
   readonly filtres = FILTRES_PC;
 
@@ -139,6 +172,7 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     this.proposes = null;
     this.vortex = null;
     this.anciens = null;
+    this.fiches = new Map();
     this.erreurPoses = null;
     this.action = null;
     this.annonce = '';
@@ -183,6 +217,69 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     if (vortex) this.vortex = vortex.e;
     if (anciens) this.anciens = anciens.r;
     this.charge = true;
+    // La liste est montrée : les fiches qui manquent arrivent ensuite, sans la retenir.
+    void this.lireFiches(g);
+  }
+
+  /** Les fiches françaises des mods de Nexus posés sans fiche notée pour tous : celles déjà lues pendant la session
+   * tout de suite, les autres demandées à Firehouse une à une (jamais toutes d'un coup), puis montrées TOUTES ENSEMBLE à
+   * la fin. La première erreur (hors ligne, délai) arrête la boucle sans rien dire ; les restantes seront retentées
+   * après `REESSAI_FICHE_MS`. Une fiche pas encore écrite est retentée de même ; seule une fiche inconnue de Firehouse
+   * (`null`) est gardée comme « aucune ». Un autre profil, un autre jeu ou la page quittée : rien n'est rangé. */
+  private async lireFiches(g: number) {
+    const profil = etat.profilOuvert?.id ?? '';
+    const id = this.id;
+    let connues = fichesDeLaSession.get(profil);
+    if (!connues) fichesDeLaSession.set(profil, (connues = new Map()));
+    const lesConnues = connues;
+    const memeLecture = () => this.vivante(g) && (etat.profilOuvert?.id ?? '') === profil;
+    const appliquer = () => {
+      if (!memeLecture()) return;
+      const m = new Map<string, FicheCourte | null>();
+      // Les mods posés À CET INSTANT (une relecture a pu en changer la liste pendant une demande).
+      for (const n of fichesAManquer(this.poses)) {
+        const k = cleFiche(n.domaine, n.modId);
+        if (lesConnues.has(k)) m.set(k, lesConnues.get(k) ?? null);
+      }
+      // Rien de changé : rien n'est réaffecté (ni la liste ni l'index de recherche ne sont recalculés).
+      if (!memesFiches(this.fiches, m)) this.fiches = m;
+    };
+    appliquer();
+    const marque = (k: string) => `${profil}|${k}`;
+    const maintenant = Date.now();
+    const aLire = fichesAManquer(this.poses).filter((n) => {
+      const k = cleFiche(n.domaine, n.modId);
+      const e = echecsFiches.get(marque(k));
+      return !lesConnues.has(k) && (e === undefined || maintenant - e >= REESSAI_FICHE_MS);
+    });
+    if (!aLire.length) return;
+    // Notées avant les demandes : une relecture pendant qu'elles sont en route ne les redemande pas.
+    for (const n of aLire) echecsFiches.set(marque(cleFiche(n.domaine, n.modId)), maintenant);
+    for (const n of aLire) {
+      if (!memeLecture()) return;
+      const k = cleFiche(n.domaine, n.modId);
+      let f;
+      try {
+        f = await api.modsPcFiche(id, n.domaine, n.modId, profil || null);
+      } catch {
+        // Hors ligne, délai, profil changé : on s'arrête là, sans rien dire (les restantes : retentées plus tard).
+        break;
+      }
+      // Reçue pour un profil qui n'est plus ouvert (ou la page quittée) : jamais rangée.
+      if (!memeLecture()) return;
+      const c = ficheCourte(f);
+      if (f === null || c) {
+        lesConnues.set(k, c);
+        echecsFiches.delete(marque(k));
+      }
+      // Sinon (fiche pas encore écrite) : la marque reste, retentée après le délai.
+    }
+    appliquer();
+  }
+
+  /** La page est quittée : les lectures en route s'arrêtent (rien n'est plus demandé ni montré). */
+  fermer() {
+    this.lecture++;
   }
 
   /** Relit tout (après une action). */

@@ -266,6 +266,8 @@ export interface ModInstalle {
   cle: string;
   mod_nom: string;
   fichier: string;
+  /** D'où vient le mod (`nexus/<jeu>/<numéro>` pour un mod de Nexus). Jamais montré. */
+  depot?: string;
   pose_le: string;
   etat: string;
   fichiers: { chemin: string; sorte: string }[];
@@ -290,6 +292,10 @@ export interface ModInstalle {
   /** M3b : le nom de l'archive figure encore dans un fichier de Fluffy : un INDICE (« Fluffy semble encore l'avoir
    * activé »), jamais une preuve. */
   indice_actif?: boolean;
+  /** La fiche française du mod de Nexus notée à la pose (« Ce qu'il fait », « Ce que ça change en jouant »), du texte
+   * simple et court, seulement de public `tous` (le manifeste est commun à tous les profils du PC). Absente (posé avant
+   * la 0.253.0, fiche réservée) : la fiche est lue chez Firehouse pour le profil ouvert, à l'affichage. */
+  fiche_fr?: Pick<FicheModPc, 'description' | 'ce_que_ca_change' | 'public'> | null;
 }
 
 /** M3b (contrat 1.63 lot 2) : l'archive d'un mod déposée chez un outil (Fluffy). Jamais montrée telle quelle. */
@@ -1259,8 +1265,8 @@ export interface ErreurCoeur {
   /** Pour `cartouche_absente` : la fiche de la cartouche e-Reader qui lit la carte. */
   cartouche?: number;
   /** Pour `abri_impossible` : `onedrive`, `trop_gros`, `inconnu` (Frogtend ne sait pas encore où sont les parties) ou
-   * `echec`. */
-  cause?: 'onedrive' | 'trop_gros' | 'inconnu' | 'echec';
+   * `echec` ; `en_cours` (incident du 06/12) : la copie continue, « ⏳ Attendre encore ». */
+  cause?: 'onedrive' | 'trop_gros' | 'inconnu' | 'echec' | 'en_cours';
   /** Pour `abri_impossible` : l'opération arrêtée (`avant_retrait`, `avant_reinstallation`, `avant_mise_a_jour`,
    * `avant_mod`). */
   operation?: string;
@@ -2153,7 +2159,8 @@ export const api = {
   modsPcListe: (id: number, domaine: string, liste: string, offset: number, count: number, q: string | null = null, tri: string | null = null) =>
     appeler<ListeModsPc>('mods_pc_liste', { id, domaine, liste, offset, count, q, tri }),
   /** M2c : la fiche française d'un mod (`null` : inconnu). */
-  modsPcFiche: (id: number, domaine: string, modId: number) => appeler<FicheModPc | null>('mods_pc_fiche', { id, domaine, modId }),
+  /** `profil` : celui pour qui elle est lue (refusée si le profil ouvert a changé). */
+  modsPcFiche: (id: number, domaine: string, modId: number, profil: string | null = null) => appeler<FicheModPc | null>('mods_pc_fiche', { id, domaine, modId, profil }),
   /** M2c : l'accord chiffré d'un mod (rien n'est téléchargé) ; `fileId` : le fichier imposé par un plan (sinon le
    * principal le plus récent) ; `profil` : celui de l'accord (un autre profil ouvert entre-temps : refusé). */
   modsPcPreparer: (id: number, domaine: string, modId: number, fileId: number | null = null, profil: string | null = null) =>

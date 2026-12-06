@@ -40,6 +40,7 @@ const f = vi.hoisted(() => ({
   arreter: vi.fn(async (..._a: unknown[]) => true),
   dossiersProposes: vi.fn(async () => [] as string[]),
   reglerPc: vi.fn(async (..._a: unknown[]) => {}),
+  modsPcFiche: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -58,6 +59,7 @@ vi.mock('$lib/api', () => ({
     modsAnciensReconnaitre: (...a: unknown[]) => f.anciensReconnaitre(...a),
     modsAnciensArreter: (...a: unknown[]) => f.arreter(...a),
     modsAnciensDossiersProposes: () => f.dossiersProposes(),
+    modsPcFiche: (...a: unknown[]) => f.modsPcFiche(...a),
   },
 }));
 vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: () => f.choisirDossier() }));
@@ -89,6 +91,8 @@ vi.mock('$app/state', () => ({
 
 import PageModsPc from './PageModsPc.svelte';
 import { partieSimulee } from './essaisPartie.svelte';
+import { oublierFichesDeLaSession, REESSAI_FICHE_MS } from './modsPc.svelte';
+import { etat } from '$lib/etat.svelte';
 import { appliquer } from '$lib/taodbox/manette.svelte';
 
 const retour = vi.spyOn(history, 'back').mockImplementation(() => {});
@@ -149,6 +153,9 @@ beforeEach(() => {
   simu.anciens = null;
   f.anciensLire.mockImplementation(async () => structuredClone(simu.anciens));
   f.choisir.mockImplementation(async () => null);
+  f.modsPcFiche.mockImplementation(async () => null);
+  oublierFichesDeLaSession();
+  (etat.profilOuvert as { id: string }).id = 'seb';
   retour.mockClear();
   document.documentElement.removeAttribute('data-taodbox');
 });
@@ -734,5 +741,158 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     appliquer('valider');
     await attendre();
     expect(f.anciensReconnaitre).toHaveBeenCalledWith(12, 'cyberpunk2077', null, 'Cyberpunk 2077', 42);
+  });
+});
+
+describe('la fiche française d’un mod posé (06/12, Seb : « la description du mod manque »)', () => {
+  // La fiche RÉELLE servie par Firehouse (fixtures/nexus162/fiche-cyberpunk-4198-pret.json), réduite à ses textes.
+  const ficheReelle = {
+    etat: 'pret',
+    description: 'C’est un outil technique qui sert de « brique de base » à beaucoup d’autres mods.',
+    ce_que_ca_change: 'Rien de visible directement en jouant.',
+    relecture: 'a_confirmer',
+  };
+  // Cyber Engine Tweaks chez Seb : posé avant que la fiche soit notée au manifeste.
+  const cet = () => pose('Cyber Engine Tweaks', { domaine: 'cyberpunk2077', mod_id: 107, file_id: 168615 });
+  const panneau = () => screen.getByRole('complementary', { name: 'Fiche du mod' });
+
+  it('posé sans fiche notée : la liste d’abord, puis la fiche lue chez Firehouse sur la ligne et dans le panneau', async () => {
+    simu.poses = [cet()];
+    let rendre: (x: unknown) => void = () => {};
+    f.modsPcFiche.mockImplementation(() => new Promise((r) => (rendre = r)));
+    await ouvrir();
+    // La liste est là sans attendre la fiche.
+    expect(nomsAffiches()).toContain('Cyber Engine Tweaks');
+    expect(within(ligneDe('Cyber Engine Tweaks')).getByText('✅ Posé par Frogtend')).toBeTruthy();
+    // Demandée pour le profil ouvert (le cœur la refuse s'il a changé).
+    expect(f.modsPcFiche).toHaveBeenCalledWith(12, 'cyberpunk2077', 107, 'seb');
+    rendre(structuredClone(ficheReelle));
+    await attendre();
+    expect(within(ligneDe('Cyber Engine Tweaks')).getByText(ficheReelle.description)).toBeTruthy();
+    const p = panneau();
+    expect(p.textContent).toContain(`Ce qu’il fait : ${ficheReelle.description}`);
+    expect(p.textContent).toContain(`Ce que ça change en jouant : ${ficheReelle.ce_que_ca_change}`);
+    expect(p.textContent).toContain('✅ Posé par Frogtend');
+    expect(p.textContent).toContain('Frogtend a gardé de côté les fichiers du jeu qu’il remplace');
+    expect(p.textContent).not.toContain('en anglais');
+  });
+
+  it('une seule demande pour deux relectures (après une action, puis en revenant sur la page)', async () => {
+    simu.poses = [cet()];
+    f.modsPcFiche.mockImplementation(async () => structuredClone(ficheReelle));
+    await ouvrir();
+    await fireEvent.click(within(ligneDe('Cyber Engine Tweaks')).getByRole('button', { name: /^🗑 Retirer/ }));
+    await attendre();
+    expect(f.modsInstalles).toHaveBeenCalledTimes(2);
+    cleanup();
+    await ouvrir();
+    expect(f.modsInstalles).toHaveBeenCalledTimes(3);
+    expect(f.modsPcFiche).toHaveBeenCalledTimes(1);
+    expect(panneau().textContent).toContain(`Ce qu’il fait : ${ficheReelle.description}`);
+  });
+
+  it('la fiche notée à la pose : montrée sans rien demander à Firehouse (hors ligne aussi)', async () => {
+    simu.poses = [pose('Cyber Engine Tweaks', { domaine: 'cyberpunk2077', mod_id: 107, fiche_fr: { description: 'Noté à la pose.', ce_que_ca_change: null, public: 'tous' } })];
+    simu.proposes = null;
+    await ouvrir();
+    expect(f.modsPcFiche).not.toHaveBeenCalled();
+    expect(panneau().textContent).toContain('Ce qu’il fait : Noté à la pose.');
+    expect(panneau().textContent).not.toContain('Ce que ça change');
+  });
+
+  it('hors ligne : rien de plus, sans erreur visible ; la ligne et le panneau restent', async () => {
+    simu.poses = [cet()];
+    simu.proposes = null;
+    f.modsPcFiche.mockImplementation(async () => Promise.reject({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' }));
+    await ouvrir();
+    expect(f.modsPcFiche).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain('Firehouse ne répond pas.');
+    expect(f.toast).not.toHaveBeenCalled();
+    expect(panneau().textContent).toContain('✅ Posé par Frogtend');
+    expect(panneau().textContent).not.toContain('Ce qu’il fait');
+    // Une relecture tout de suite ne la redemande pas (retentée plus tard seulement).
+    cleanup();
+    await ouvrir();
+    expect(f.modsPcFiche).toHaveBeenCalledTimes(1);
+  });
+
+  it('une fiche notée qui n’est pas pour tous : jamais montrée d’office, relue pour ce profil (inconnue : rien)', async () => {
+    simu.poses = [pose('Mod réservé', { domaine: 'cyberpunk2077', mod_id: 999, fiche_fr: { description: 'Texte réservé.', ce_que_ca_change: null, public: 'adulte' } })];
+    f.modsPcFiche.mockImplementation(async () => null);
+    await ouvrir();
+    expect(f.modsPcFiche).toHaveBeenCalledWith(12, 'cyberpunk2077', 999, 'seb');
+    expect(document.body.textContent).not.toContain('Texte réservé.');
+  });
+
+  it('les fiches arrivent toutes ensemble : la liste ne bouge pas à chaque fiche reçue', async () => {
+    simu.poses = [cet(), pose('Autre', { domaine: 'cyberpunk2077', mod_id: 4198 })];
+    const attentes: ((x: unknown) => void)[] = [];
+    f.modsPcFiche.mockImplementation(() => new Promise((r) => attentes.push(r)));
+    await ouvrir();
+    attentes[0](structuredClone(ficheReelle));
+    await attendre();
+    expect(within(ligneDe('Cyber Engine Tweaks')).queryByText(ficheReelle.description)).toBeNull();
+    attentes[1]({ ...structuredClone(ficheReelle), description: 'Le second.' });
+    await attendre();
+    expect(within(ligneDe('Cyber Engine Tweaks')).getByText(ficheReelle.description)).toBeTruthy();
+    expect(within(ligneDe('Autre')).getByText('Le second.')).toBeTruthy();
+  });
+
+  it('la première erreur réseau arrête les lectures (les autres : plus tard)', async () => {
+    simu.poses = [cet(), pose('Autre', { domaine: 'cyberpunk2077', mod_id: 4198 })];
+    f.modsPcFiche.mockImplementation(async () => Promise.reject({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' }));
+    await ouvrir();
+    expect(f.modsPcFiche).toHaveBeenCalledTimes(1);
+    cleanup();
+    await ouvrir();
+    expect(f.modsPcFiche).toHaveBeenCalledTimes(1);
+  });
+
+  it('la page quittée pendant les lectures : la boucle s’arrête, rien de plus n’est demandé', async () => {
+    simu.poses = [cet(), pose('Autre', { domaine: 'cyberpunk2077', mod_id: 4198 })];
+    let rendre: (x: unknown) => void = () => {};
+    f.modsPcFiche.mockImplementation(() => new Promise((r) => (rendre = r)));
+    await ouvrir();
+    expect(f.modsPcFiche).toHaveBeenCalledTimes(1);
+    cleanup();
+    rendre(structuredClone(ficheReelle));
+    await attendre();
+    expect(f.modsPcFiche).toHaveBeenCalledTimes(1);
+  });
+
+  it('le profil change pendant une lecture : la fiche reçue n’est rangée pour personne', async () => {
+    simu.poses = [cet()];
+    let rendre: (x: unknown) => void = () => {};
+    f.modsPcFiche.mockImplementation(() => new Promise((r) => (rendre = r)));
+    await ouvrir();
+    (etat.profilOuvert as { id: string }).id = 'lea';
+    rendre(structuredClone(ficheReelle));
+    await attendre();
+    expect(panneau().textContent).not.toContain('Ce qu’il fait');
+    cleanup();
+    // De retour sous Seb (plus tard) : elle n'a pas été gardée, elle est redemandée pour lui.
+    // (la marque « en route » n'est retentée qu'après le délai : le temps passe)
+    const plusTard = Date.now() + REESSAI_FICHE_MS + 1;
+    const horloge = vi.spyOn(Date, 'now').mockReturnValue(plusTard);
+    (etat.profilOuvert as { id: string }).id = 'seb';
+    f.modsPcFiche.mockImplementation(async () => structuredClone(ficheReelle));
+    await ouvrir();
+    expect(f.modsPcFiche).toHaveBeenCalledTimes(2);
+    expect(f.modsPcFiche).toHaveBeenLastCalledWith(12, 'cyberpunk2077', 107, 'seb');
+    expect(panneau().textContent).toContain(`Ce qu’il fait : ${ficheReelle.description}`);
+    horloge.mockRestore();
+  });
+
+  it('au canapé : la ligne dépliée montre la même fiche', async () => {
+    simu.poses = [cet()];
+    f.modsPcFiche.mockImplementation(async () => structuredClone(ficheReelle));
+    await ouvrir(true);
+    const nom = ligneDe('Cyber Engine Tweaks').querySelector<HTMLElement>('[data-sorte="nom"]')!;
+    nom.focus();
+    appliquer('valider');
+    await attendre();
+    const t = document.getElementById(nom.getAttribute('aria-controls')!)?.textContent ?? '';
+    expect(t).toContain(`Ce qu’il fait : ${ficheReelle.description}`);
+    expect(t).toContain(`Ce que ça change en jouant : ${ficheReelle.ce_que_ca_change}`);
   });
 });

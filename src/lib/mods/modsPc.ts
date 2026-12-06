@@ -3,7 +3,7 @@
 // origines, une seule liste : les mods POSÉS par Frogtend (lus sur le disque, à retirer), ceux que Firehouse PROPOSE
 // (contrat 1.19 : d'un clic, ou par leur page), et les anciens mods de Vortex rangés par le lot M1 (« 🧩 Dans le jeu »
 // = remis, « 📦 Rangés » = à part dans le dossier du jeu). Fonctions pures ; jamais un chemin ni un mot technique.
-import { taille, type ArchiveAncienne, type EtatVortex, type ModInstalle, type ModVortex, type ReconnaissanceAnciens } from '$lib/api';
+import { taille, type ArchiveAncienne, type EtatVortex, type FicheModPc, type ModInstalle, type ModVortex, type ReconnaissanceAnciens } from '$lib/api';
 import { comptesAnciens, detailArchive, indexRanges, lienArchive, nomArchive, type LienArchive } from './anciens';
 import { fichierInstallable, pageNexus, raisonSansClic, type ModJeu } from './mods';
 import { detailOutil, motifOutilUtilise, nomOutilAffiche } from './modsNexus';
@@ -41,6 +41,104 @@ export interface ModPcVu {
   utilisePar?: number;
   /** M3c : les noms (tels qu'on les dit) des outils posés qui le requièrent. */
   requisPar?: string[];
+  /** Un mod de Nexus posé par Frogtend : sa fiche française (notée à la pose, sinon lue chez Firehouse), montrée comme
+   * dans « Tous les mods ». Absente : pas (encore) de fiche — la description anglaise de Firehouse, s'il y en a une. */
+  fiche?: FicheCourte | null;
+}
+
+/** Ce qu'on montre d'une fiche française : ses deux textes. */
+export type FicheCourte = Pick<FicheModPc, 'description' | 'ce_que_ca_change'>;
+
+/** Les fiches françaises lues chez Firehouse pour les mods posés sans fiche notée, par [`cleFiche`] (`null` : Firehouse
+ * n'a pas de fiche pour ce mod). */
+export type FichesLues = ReadonlyMap<string, FicheCourte | null>;
+
+/** Le plafond de chaque texte d'une fiche (en caractères) : le même que celui du cœur (`PLAFOND_FICHE_COURTE`). */
+export const PLAFOND_FICHE = 1500;
+
+/** Un texte de fiche rendu sûr : la même règle que `texte_de_fiche` du cœur — balises retirées (un `<` suivi d'une
+ * lettre, de `/` ou de `!`, jusqu'au `>` ; « FPS < 30 » reste), caractères de contrôle remplacés, espaces resserrés
+ * DANS chaque ligne (une seule ligne vide de suite), coupé à `plafond` caractères (« … ») ; vide → `null`. */
+export function texteDeFiche(t: string | null | undefined, plafond = PLAFOND_FICHE): string | null {
+  if (!t) return null;
+  let sans = '';
+  let dansBalise = false;
+  const cs = [...t];
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i];
+    if (dansBalise) {
+      if (c === '>') {
+        dansBalise = false;
+        sans += ' ';
+      }
+      continue;
+    }
+    if (c === '<' && /^[A-Za-z/!]$/.test(cs[i + 1] ?? '')) dansBalise = true;
+    else if (c === '\n') sans += '\n';
+    else if (/[\u0000-\u001f\u007f-\u009f]/.test(c)) sans += ' ';
+    else sans += c;
+  }
+  const lignes: string[] = [];
+  for (const l of sans.split('\n')) {
+    const net = l.split(/\s+/).filter(Boolean).join(' ');
+    if (net || (lignes.length && lignes[lignes.length - 1])) lignes.push(net);
+  }
+  while (lignes.length && !lignes[lignes.length - 1]) lignes.pop();
+  const net = lignes.join('\n');
+  if (!net) return null;
+  const n = [...net];
+  return n.length <= plafond ? net : `${n.slice(0, Math.max(0, plafond - 1)).join('').trimEnd()}…`;
+}
+
+/** Une fiche reçue de Firehouse, réduite à ce qu'on montre (le même traitement que la fiche notée à la pose) ; `null` :
+ * rien à montrer (fiche pas encore écrite). */
+export function ficheCourte(f: FicheModPc | null | undefined): FicheCourte | null {
+  if (!f || (f.etat && f.etat !== 'pret')) return null;
+  const c = { description: texteDeFiche(f.description), ce_que_ca_change: texteDeFiche(f.ce_que_ca_change) };
+  return c.description || c.ce_que_ca_change ? c : null;
+}
+
+/** La fiche notée au manifeste, si elle peut être montrée d'office à n'importe quel profil (public `tous`) ; sinon
+ * `null` (elle est alors relue chez Firehouse pour le profil ouvert). */
+export function ficheNotee(m: ModInstalle): FicheCourte | null {
+  return m.fiche_fr && m.fiche_fr.public === 'tous' ? m.fiche_fr : null;
+}
+
+/** La clé d'une fiche de mod de Nexus : son jeu de Nexus et son numéro. */
+export function cleFiche(domaine: string, modId: number): string {
+  return `${domaine}/${modId}`;
+}
+
+/** Le mod de Nexus d'un mod posé (son jeu de Nexus, son numéro), `null` s'il ne vient pas de Nexus. Un mod posé par un
+ * lien de Nexus (« Mod Manager Download ») ne les note que dans son dépôt, `nexus/<jeu>/<numéro>`. */
+export function modNexusDuPose(m: ModInstalle): { domaine: string; modId: number } | null {
+  if (m.outil) return null;
+  if (m.domaine && typeof m.mod_id === 'number') return { domaine: m.domaine, modId: m.mod_id };
+  const d = /^nexus\/([a-z0-9]{1,60})\/(\d{1,12})$/.exec(m.depot ?? '');
+  return d ? { domaine: d[1], modId: Number(d[2]) } : null;
+}
+
+/** Les mods de Nexus posés sans fiche française notée pour tous (posés avant la 0.253.0, ou fiche réservée) : à lire
+ * chez Firehouse pour le profil ouvert, une fois chacun. */
+export function fichesAManquer(poses: ModInstalle[]): { domaine: string; modId: number }[] {
+  const vus = new Set<string>();
+  const l: { domaine: string; modId: number }[] = [];
+  for (const m of poses) {
+    if (ficheNotee(m)) continue;
+    const n = modNexusDuPose(m);
+    if (!n || vus.has(cleFiche(n.domaine, n.modId))) continue;
+    vus.add(cleFiche(n.domaine, n.modId));
+    l.push(n);
+  }
+  return l;
+}
+
+/** La fiche française d'un mod posé : celle notée à la pose, sinon celle lue chez Firehouse (`null` : aucune). */
+export function ficheDuPose(m: ModInstalle, fiches: FichesLues | null): ModPcVu['fiche'] {
+  const notee = ficheNotee(m);
+  if (notee) return notee;
+  const n = modNexusDuPose(m);
+  return (n && fiches?.get(cleFiche(n.domaine, n.modId))) || null;
 }
 
 /** M3b : un outil installé pour tout le PC (Fluffy Mod Manager), pas dans le dossier du jeu. */
@@ -94,7 +192,7 @@ export function empreinte(t: string): string {
  * un ancien mod de Vortex remis puis rangé (sa source) garde la même — sa ligne reste affichée, gardée, et le focus y
  * revient. Un mod proposé deux fois sous le même nom : une seule ligne ; deux autres lignes qui se croiseraient
  * prennent une clé à part (jamais une ligne perdue). Les anciennes archives (M2b) viennent en dernier. */
-export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vortex: EtatVortex | null, anciens: ReconnaissanceAnciens | null = null): ModPcVu[] {
+export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vortex: EtatVortex | null, anciens: ReconnaissanceAnciens | null = null, fiches: FichesLues | null = null): ModPcVu[] {
   const vues = new Set<string>();
   /** La clé voulue, ou l'autre si elle est déjà prise (`null` : la ligne est en double, laissée de côté). */
   const cle = (voulue: string, autre: string | null) => {
@@ -119,7 +217,11 @@ export function modsPcVus(poses: ModInstalle[], proposes: ModJeu[] | null, vorte
         return c ? { cle: c, nom: nomOutilAffiche(m.outil.cle, m.mod_nom), description: '', sorte: 'outil' as const, pose: m, utilisePar, requisPar } : null;
       }
       const c = cle(`fr-${empreinte(m.mod_nom)}`, `fr-${empreinte(`cle:${m.cle}`)}`);
-      return c ? { cle: c, nom: m.mod_nom, description: decrits.get(m.mod_nom) ?? '', sorte: 'pose' as const, pose: m } : null;
+      // La fiche française du mod (comme dans « Tous les mods ») ; sans fiche seulement, la description anglaise du mod
+      // proposé (jamais l'anglais quand une fiche existe).
+      const fiche = ficheDuPose(m, fiches);
+      const description = fiche ? fiche.description?.trim() || fiche.ce_que_ca_change?.trim() || '' : (decrits.get(m.mod_nom) ?? '');
+      return c ? { cle: c, nom: m.mod_nom, description, sorte: 'pose' as const, pose: m, fiche } : null;
     }),
     ...trier(vortex?.remis ?? []).map((m) => {
       const c = cle(`vx-${empreinte(m.source)}`, `vx-${empreinte(`remis:${m.source}`)}`);

@@ -540,6 +540,87 @@ pub struct Manifeste {
     /// pack ». Absent : pas d'installateur à choix, ou mod posé avant la 0.248.0 (ses choix ne sont pas connus).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choix: Option<Vec<String>>,
+    /// La fiche française du mod de Nexus (contrat 1.62, `GET /nexus/{jeu}/mod/{id}/fiche`) telle que Firehouse la
+    /// servait à la pose, en court : « Ce qu'il fait », « Ce que ça change en jouant » (montrée dans « Mes mods »).
+    /// Absente : mod posé avant la 0.253.0, fiche pas encore écrite, ou fiche qui n'est pas pour TOUS les publics
+    /// (l'interface la relit alors chez Firehouse pour le profil ouvert, sans jamais réécrire ce manifeste). Le manifeste
+    /// est commun à tous les profils du PC : seule une fiche de public `tous` y est notée (jamais celle d'un mod réservé,
+    /// reçue avec le jeton d'un admin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fiche_fr: Option<FicheCourte>,
+}
+
+/// Le plafond de chaque texte de [`FicheCourte`] (en caractères) : une fiche de Firehouse tient bien en dessous.
+pub const PLAFOND_FICHE_COURTE: usize = 1500;
+
+/// La fiche française d'un mod posé, en court (gardée dans son manifeste) : du texte simple seulement, jamais de HTML,
+/// chaque texte plafonné à [`PLAFOND_FICHE_COURTE`] caractères. Les mêmes noms que la fiche de Firehouse : l'interface
+/// la montre comme dans « Tous les mods ».
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FicheCourte {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ce_que_ca_change: Option<String>,
+    /// Le public de la fiche servie par Firehouse (toujours `tous` ici : une autre fiche n'est jamais notée).
+    /// L'interface ne montre d'office qu'une fiche notée `tous`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<String>,
+}
+
+/// Un texte de fiche rendu sûr à garder : balises retirées (un `<` suivi d'une lettre, de `/` ou de `!`, jusqu'au `>` ;
+/// « FPS < 30 » reste), caractères de contrôle remplacés, espaces resserrés DANS chaque ligne (les sauts de ligne
+/// restent, jamais plus d'une ligne vide de suite), coupé à `plafond` caractères (« … » s'il est coupé) ; vide → `None`.
+/// La même règle que `texteDeFiche` côté interface (`modsPc.ts`).
+pub fn texte_de_fiche(t: &str, plafond: usize) -> Option<String> {
+    let mut sans = String::with_capacity(t.len());
+    let mut dans_balise = false;
+    let mut cs = t.chars().peekable();
+    while let Some(c) = cs.next() {
+        match c {
+            '>' if dans_balise => {
+                dans_balise = false;
+                sans.push(' ');
+            }
+            _ if dans_balise => {}
+            '<' if cs.peek().is_some_and(|n| n.is_ascii_alphabetic() || *n == '/' || *n == '!') => dans_balise = true,
+            '\n' => sans.push('\n'),
+            c if c.is_control() => sans.push(' '),
+            c => sans.push(c),
+        }
+    }
+    let mut lignes: Vec<String> = Vec::new();
+    for l in sans.split('\n') {
+        let l = l.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !l.is_empty() || lignes.last().is_some_and(|d| !d.is_empty()) {
+            lignes.push(l);
+        }
+    }
+    while lignes.last().is_some_and(|d| d.is_empty()) {
+        lignes.pop();
+    }
+    let net = lignes.join("\n");
+    if net.is_empty() {
+        return None;
+    }
+    if net.chars().count() <= plafond {
+        return Some(net);
+    }
+    let coupe: String = net.chars().take(plafond.saturating_sub(1)).collect();
+    Some(format!("{}…", coupe.trim_end()))
+}
+
+impl FicheCourte {
+    /// La fiche servie par Firehouse, en court, à noter au manifeste (`None` : rien à noter — fiche pas encore écrite,
+    /// ou public autre que `tous`, public absent compris : le manifeste est lu par tous les profils du PC).
+    pub fn de(f: &crate::nexus_relais::FicheNexus) -> Option<FicheCourte> {
+        if f.public.as_deref() != Some("tous") {
+            return None;
+        }
+        let t = |x: &Option<String>| x.as_deref().and_then(|x| texte_de_fiche(x, PLAFOND_FICHE_COURTE));
+        let c = FicheCourte { description: t(&f.description), ce_que_ca_change: t(&f.ce_que_ca_change), public: Some("tous".into()) };
+        (c.description.is_some() || c.ce_que_ca_change.is_some()).then_some(c)
+    }
 }
 
 /// M3b (contrat 1.63 lot 2) : l'archive d'un mod déposée INTACTE chez un outil (Fluffy). Frogtend ne retire QUE ce
@@ -2052,6 +2133,8 @@ pub struct InfosPose {
     pub ini_herite: Vec<crate::mods_outils::IniPosee>,
     /// M4a : les choix FOMOD faits à la pose (notés au manifeste).
     pub choix: Option<Vec<String>>,
+    /// La fiche française du mod, en court (notée au manifeste).
+    pub fiche_fr: Option<FicheCourte>,
 }
 
 /// La clé du manifeste d'un fichier de mod de Nexus (domaine, mod, fichier) : 16 hexadécimaux, stable.
@@ -2449,6 +2532,7 @@ pub fn installer_regles_controlees(
         a_activer: infos.a_activer.clone(),
         dossier_outil: infos.dossier_outil.clone(),
         choix: infos.choix.clone(),
+        fiche_fr: infos.fiche_fr.clone(),
         ..Default::default()
     };
     poser(racines, garde, archive, cibles, m, activation, &infos.ini, &infos.ini_herite, progres)
@@ -2559,6 +2643,8 @@ pub struct DemandeNexus {
     pub nom_archive: Option<String>,
     /// M4a : les choix FOMOD de cette pose (notés au manifeste, repris par « Garder ma sélection comme pack »).
     pub choix: Option<Vec<String>>,
+    /// La fiche française du mod lue chez Firehouse juste avant la pose, en court (notée au manifeste).
+    pub fiche_fr: Option<FicheCourte>,
 }
 
 /// M3a : un outil du registre, et son archive (téléchargée et vérifiée) quand il est à poser.
@@ -4174,6 +4260,7 @@ fn installer_plan_nexus_interne(
         dossier_outil: None,
         ini_herite: Vec::new(),
         choix: d.choix.clone().filter(|c| !c.is_empty()),
+        fiche_fr: d.fiche_fr.clone(),
     };
     let r = match (&depot, regles, d.outils_pc.as_ref()) {
         (Some(p), _, Some(op)) => {
@@ -4197,6 +4284,7 @@ fn installer_plan_nexus_interne(
                 outils_requis: infos.outils_requis.clone(),
                 a_activer: infos.a_activer.clone(),
                 choix: infos.choix.clone(),
+                fiche_fr: infos.fiche_fr.clone(),
                 ..Default::default()
             };
             progres("pose", 0, 1);
@@ -5605,10 +5693,13 @@ mod tests {
         // M4a : les choix FOMOD de la pose (ceux du plan réel prêt) sont notés au manifeste.
         let choix: Vec<String> = plan.fomod.as_ref().unwrap().etapes.iter().flat_map(|e| e.choix.iter().filter(|c| c.choisi == Some(true)).map(|c| c.id.clone())).collect();
         assert!(!choix.is_empty());
-        let dm = DemandeNexus { choix: Some(choix.clone()), ..demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET) };
+        // La fiche française du mod, en court, est notée au manifeste (montrée dans « Mes mods », même hors ligne).
+        let fiche = FicheCourte { description: Some("Des habitants plus vivants.".into()), ce_que_ca_change: None, public: Some("tous".into()) };
+        let dm = DemandeNexus { choix: Some(choix.clone()), fiche_fr: Some(fiche.clone()), ..demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET) };
         let b = installer_plan_nexus(&racines, &garde, &a, &savoir, &plan, &dm, &|_, _, _| {}).unwrap();
         assert_eq!(b.remplaces, 1);
         assert_eq!(installes_dans(&garde)[0].choix.as_ref(), Some(&choix));
+        assert_eq!(installes_dans(&garde)[0].fiche_fr.as_ref(), Some(&fiche));
         let cle = installes_dans(&garde)[0].cle.clone();
         let active = std::fs::read(&plugins).unwrap();
         // L'original gardé disparaît.
@@ -6701,9 +6792,12 @@ mod tests {
         let a = d.path().join("3169-17791.zip");
         archive_skip_intro(&a);
         let mut suivi = SuiviPose::default();
-        let dm = demande_fluffy(&a, &op, vec![OutilFourni { outil: outil.clone(), archive: Some(ar.clone()) }]);
+        let fiche = FicheCourte { description: Some("Passe les vidéos du début.".into()), ce_que_ca_change: Some("Le jeu démarre plus vite.".into()), public: Some("tous".into()) };
+        let dm = DemandeNexus { fiche_fr: Some(fiche.clone()), ..demande_fluffy(&a, &op, vec![OutilFourni { outil: outil.clone(), archive: Some(ar.clone()) }]) };
         let b = installer_plan_nexus_complet(&racines, &garde, &a, &savoir_fluffy(), &plan_fluffy(), &dm, &mut suivi, &|_, _, _| {}).unwrap();
         assert_eq!(b, Bilan { ajoutes: 1, remplaces: 0, identiques: 0 });
+        // Un mod confié à Fluffy garde aussi sa fiche française au manifeste.
+        assert_eq!(installes_dans(&garde).iter().find(|m| m.outil.is_none()).and_then(|m| m.fiche_fr.clone()), Some(fiche));
         assert_eq!(suivi, SuiviPose { outils_poses: vec!["fluffy".into()], ..Default::default() });
         // Le jeu : RIEN n'y est posé (seulement le manifeste du mod dans la garde de Frogtend).
         assert_eq!(sans_frogtend(&jeu), avant_jeu);
@@ -7872,5 +7966,51 @@ mod tests {
         assert!(serde_json::to_value(&ancien).unwrap().get("choix").is_none());
         let avec = Manifeste { choix: Some(vec!["c81dad3db".into()]), ..ancien };
         assert_eq!(serde_json::to_value(&avec).unwrap()["choix"], serde_json::json!(["c81dad3db"]));
+    }
+
+    #[test]
+    fn la_fiche_francaise_courte_se_lit_et_s_ecrit_sans_casser_les_anciens_manifestes() {
+        // Un manifeste d'avant (sans `fiche_fr`, comme Cyber Engine Tweaks chez Seb) se lit ; rien n'est écrit pour lui.
+        let ancien: Manifeste = serde_json::from_value(serde_json::json!({"cle": "a", "mod_nom": "Cyber Engine Tweaks", "fichier": "f", "depot": "d", "tag": "t", "sha256_archive": "s", "pose_le": "p", "etat": "installe", "fichiers": [], "dossiers": [], "domaine": "cyberpunk2077", "mod_id": 107, "file_id": 168615})).unwrap();
+        assert_eq!(ancien.fiche_fr, None);
+        assert!(serde_json::to_value(&ancien).unwrap().get("fiche_fr").is_none());
+        // La fiche RÉELLE servie par Firehouse (contrat 1.62) : ses deux textes, tels quels.
+        let f: crate::nexus_relais::FicheNexus = serde_json::from_str(crate::nexus_relais::exemples_162::FICHE_PRETE).unwrap();
+        let c = FicheCourte::de(&f).unwrap();
+        assert_eq!(c.description.as_deref(), f.description.as_deref());
+        assert_eq!(c.ce_que_ca_change.as_deref(), f.ce_que_ca_change.as_deref());
+        assert_eq!(c.public.as_deref(), Some("tous"));
+        let avec = Manifeste { fiche_fr: Some(c.clone()), ..ancien };
+        let relu: Manifeste = serde_json::from_value(serde_json::to_value(&avec).unwrap()).unwrap();
+        assert_eq!(relu.fiche_fr, Some(c));
+        // Une fiche pas encore écrite : rien à noter.
+        let a: crate::nexus_relais::FicheNexus = serde_json::from_str(crate::nexus_relais::exemples_162::FICHE_A_ECRIRE).unwrap();
+        assert_eq!(FicheCourte::de(&a), None);
+        // Seulement ce que la fiche dit (un texte vide n'est pas noté).
+        let tous = || crate::nexus_relais::FicheNexus { description: Some("  ".into()), ce_que_ca_change: Some("Plus de vie.".into()), public: Some("tous".into()), ..Default::default() };
+        assert_eq!(FicheCourte::de(&tous()), Some(FicheCourte { description: None, ce_que_ca_change: Some("Plus de vie.".into()), public: Some("tous".into()) }));
+        // Le manifeste est lu par TOUS les profils du PC : une fiche réservée (reçue avec le jeton d'un admin), ou sans
+        // public dit, n'est jamais notée.
+        for p in [Some("adulte"), Some("ado"), Some("Tous"), None] {
+            let f = crate::nexus_relais::FicheNexus { public: p.map(String::from), ..tous() };
+            assert_eq!(FicheCourte::de(&f), None, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn un_texte_de_fiche_n_a_jamais_de_html_et_reste_court() {
+        assert_eq!(texte_de_fiche("<p>Un <b>bon</b> mod</p>\n<script>x</script>", 100).as_deref(), Some("Un bon mod\nx"));
+        assert_eq!(texte_de_fiche("a\u{0}\tb   c", 100).as_deref(), Some("a b c"));
+        // Un « < » qui n'ouvre pas de balise reste (« FPS < 30 », « a<3 »).
+        assert_eq!(texte_de_fiche("Si les FPS < 30, baisse les ombres ; a<3 et 2 <= 4.", 100).as_deref(), Some("Si les FPS < 30, baisse les ombres ; a<3 et 2 <= 4."));
+        assert_eq!(texte_de_fiche("x <!-- note --> y", 100).as_deref(), Some("x y"));
+        // Les sauts de ligne restent (espaces resserrés dans chaque ligne, une seule ligne vide de suite).
+        assert_eq!(texte_de_fiche("  Un  \r\n\n\n\n deux\ttrois \n\n", 100).as_deref(), Some("Un\n\ndeux trois"));
+        assert_eq!(texte_de_fiche(" <br/> ", 100), None);
+        let long = "é".repeat(PLAFOND_FICHE_COURTE * 3);
+        let t = texte_de_fiche(&long, PLAFOND_FICHE_COURTE).unwrap();
+        assert_eq!(t.chars().count(), PLAFOND_FICHE_COURTE);
+        assert!(t.ends_with('…'));
+        assert_eq!(texte_de_fiche("court", 5).as_deref(), Some("court"));
     }
 }

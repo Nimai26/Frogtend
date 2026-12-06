@@ -7,6 +7,12 @@ import {
   blocVortexEnTete,
   boutiqueAccepteLesMods,
   boutiqueDuLien,
+  cleFiche,
+  ficheCourte,
+  ficheDuPose,
+  fichesAManquer,
+  PLAFOND_FICHE,
+  texteDeFiche,
   ligneGardeDeCote,
   commandePc,
   dansOngletPc,
@@ -14,6 +20,7 @@ import {
   empreinte,
   indexRecherchePc,
   libelleCommandePc,
+  modNexusDuPose,
   modsPcVus,
   pourquoiVidePc,
   repondAuFiltrePc,
@@ -41,6 +48,65 @@ function vortex(x: Partial<EtatVortex> = {}): EtatVortex {
     ...x,
   };
 }
+
+describe('la fiche française d’un mod posé (06/12 : « la description du mod manque »)', () => {
+  // Cyber Engine Tweaks, posé chez Seb avant que la fiche soit notée au manifeste.
+  const cet = pose({ cle: 'cet', mod_nom: 'Cyber Engine Tweaks', domaine: 'cyberpunk2077', mod_id: 107, file_id: 168615 });
+  const fiche = { description: 'Un outil qui permet à d’autres mods de fonctionner.', ce_que_ca_change: 'Rien de visible seul.', public: 'tous' };
+
+  it('le mod de Nexus d’un mod posé : noté en clair, sinon lu dans son dépôt ; ni un outil ni un autre dépôt', () => {
+    expect(modNexusDuPose(cet)).toEqual({ domaine: 'cyberpunk2077', modId: 107 });
+    expect(modNexusDuPose(pose({ depot: 'nexus/witcher3/1021' }))).toEqual({ domaine: 'witcher3', modId: 1021 });
+    expect(modNexusDuPose(pose({ depot: 'a/b' }))).toBeNull();
+    expect(modNexusDuPose(pose({ depot: 'nexus/../1' }))).toBeNull();
+    expect(modNexusDuPose(pose({ ...cet, outil: { cle: 'reframework', nom: 'REFramework', version: '1', revision: 'r' } }))).toBeNull();
+  });
+
+  it('à lire chez Firehouse : seulement les mods de Nexus posés sans fiche notée, une fois chacun', () => {
+    const note = pose({ cle: 'n', mod_nom: 'Noté', domaine: 'cyberpunk2077', mod_id: 4198, fiche_fr: fiche });
+    expect(fichesAManquer([cet, note, pose(), pose({ ...cet, cle: 'cet-2' })])).toEqual([{ domaine: 'cyberpunk2077', modId: 107 }]);
+    // Une fiche notée qui n'est pas pour TOUS (ou sans public) : jamais montrée d'office, relue pour le profil ouvert.
+    for (const p of ['adulte', undefined]) {
+      const reserve = pose({ ...note, fiche_fr: { ...fiche, public: p } });
+      expect(fichesAManquer([reserve])).toEqual([{ domaine: 'cyberpunk2077', modId: 4198 }]);
+      expect(ficheDuPose(reserve, null)).toBeNull();
+      expect(modsPcVus([reserve], null, null)[0].description).toBe('');
+    }
+  });
+
+  it('la fiche notée à la pose d’abord, sinon celle lue chez Firehouse : la ligne dit ce qu’il fait, en français', () => {
+    expect(ficheDuPose(pose({ ...cet, fiche_fr: fiche }), null)).toEqual(fiche);
+    const lues = new Map([[cleFiche('cyberpunk2077', 107), fiche]]);
+    const [l] = modsPcVus([cet], null, null, null, lues);
+    expect(l.fiche).toEqual(fiche);
+    expect(l.description).toBe(fiche.description);
+    // Pas encore lue (ou Firehouse n'en a pas) : rien d'inventé.
+    const [sans] = modsPcVus([cet], null, null, null, new Map([[cleFiche('cyberpunk2077', 107), null]]));
+    expect([sans.fiche, sans.description]).toEqual([null, '']);
+    // La recherche porte aussi sur ce qu'il fait.
+    expect(indexRecherchePc([l])[0].libelle).toContain('autres mods');
+    // Une fiche sans « ce qu'il fait » : la ligne dit ce que ça change — jamais l'anglais du mod proposé.
+    const seule = new Map([[cleFiche('cyberpunk2077', 107), { description: null, ce_que_ca_change: 'Plus de vie.' }]]);
+    const prop = { nom: 'Cyber Engine Tweaks', description: 'In English.', fichiers: [] };
+    expect(modsPcVus([cet], [prop], null, null, seule)[0].description).toBe('Plus de vie.');
+    expect(modsPcVus([cet], [prop], null, null, null)[0].description).toBe('In English.');
+  });
+
+  it('le texte d’une fiche : jamais de HTML, un « < » isolé reste, les sauts de ligne aussi, coupé au plafond', () => {
+    expect(texteDeFiche('<p>Un <b>bon</b> mod</p>\n<script>x</script>')).toBe('Un bon mod\nx');
+    expect(texteDeFiche('Si les FPS < 30, baisse les ombres ; a<3 et 2 <= 4.')).toBe('Si les FPS < 30, baisse les ombres ; a<3 et 2 <= 4.');
+    expect(texteDeFiche('x <!-- note --> y')).toBe('x y');
+    expect(texteDeFiche('  Un  \r\n\n\n\n deux\ttrois \n\n')).toBe('Un\n\ndeux trois');
+    expect(texteDeFiche(' <br/> ')).toBeNull();
+    const t = texteDeFiche('é'.repeat(PLAFOND_FICHE * 3))!;
+    expect([...t]).toHaveLength(PLAFOND_FICHE);
+    expect(t.endsWith('…')).toBe(true);
+    // La fiche reçue de Firehouse reçoit le même traitement ; pas encore écrite : rien.
+    expect(ficheCourte({ etat: 'pret', description: '<i>Bien</i>', ce_que_ca_change: '' })).toEqual({ description: 'Bien', ce_que_ca_change: null });
+    expect(ficheCourte({ etat: 'a_ecrire' })).toBeNull();
+    expect(ficheCourte(null)).toBeNull();
+  });
+});
 
 describe('les boutiques acceptées pour les mods', () => {
   it('hors boutique, Steam, GOG et Epic (comme le cœur) ; une autre boutique jamais avant que le cœur l’accepte', () => {

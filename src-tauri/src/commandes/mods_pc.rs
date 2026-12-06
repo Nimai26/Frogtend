@@ -269,12 +269,14 @@ pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, li
     Ok(l)
 }
 
-/// 🧩 La fiche française d'un mod (`None` : inconnu).
+/// 🧩 La fiche française d'un mod (`None` : inconnu). `profil` : celui pour qui l'interface la demande (refusé si le
+/// profil ouvert n'est plus celui-là : jamais une fiche rangée sous un autre profil).
 #[tauri::command]
-pub async fn mods_pc_fiche(noyau: State<'_, Noyau>, id: i64, domaine: String, mod_id: u64) -> Resultat<Option<nr::FicheNexus>> {
+pub async fn mods_pc_fiche(noyau: State<'_, Noyau>, id: i64, domaine: String, mod_id: u64, profil: Option<String>) -> Resultat<Option<nr::FicheNexus>> {
     verifier_domaine_pc(&domaine)?;
     noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
+    profil_attendu(&s, &profil)?;
     let f = nr::Relais::nouveau(client_relais(&s)?).fiche(&domaine, mod_id).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
@@ -638,6 +640,14 @@ pub async fn preparer_outils(
         outils_connus: false,
         place_mod: None,
     })
+}
+
+/// Le profil ouvert est celui pour qui l'interface lit (`None` : pas d'attente) — une simple lecture, sans accord.
+pub(crate) fn profil_attendu(s: &crate::noyau::Session, attendu: &Option<String>) -> Resultat<()> {
+    match attendu {
+        Some(p) if *p != s.profil.id => Err(Erreur::Perimee("Le profil a changé.".into())),
+        _ => Ok(()),
+    }
 }
 
 /// Le parcours a été accordé sous le profil `attendu` : une session d'un autre profil n'y touche jamais (ni jeton, ni
@@ -1413,14 +1423,11 @@ pub async fn mods_pc_poser(
         noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outil du PC ouvert)"));
         return Err(e);
     }
-    let noms_prerequis = relais
-        .fiche(&domaine, mod_id)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|f| f.prerequis)
-        .map(|p| p.nexus.into_iter().map(|x| (x.mod_id, x.nom)).collect())
-        .unwrap_or_default();
+    // La fiche française du mod, lue une fois : les noms des prérequis, et son court résumé noté au manifeste (montré
+    // dans « Mes mods », même hors ligne). Une fiche illisible ou absente n'empêche jamais la pose.
+    let fiche = relais.fiche(&domaine, mod_id).await.ok().flatten();
+    let fiche_fr = fiche.as_ref().and_then(crate::mods::FicheCourte::de);
+    let noms_prerequis = fiche.and_then(|f| f.prerequis).map(|p| p.nexus.into_iter().map(|x| (x.mod_id, x.nom)).collect()).unwrap_or_default();
     // À partir d'ici, tout échec est un retour de pose (`pose_echec` avec son code).
     let mut suivi_pose = crate::mods::SuiviPose::default();
     // Le code d'un refus noté ICI (occupation, jeu ouvert, abri), avant la pose elle-même.
@@ -1472,6 +1479,7 @@ pub async fn mods_pc_poser(
             nom_archive: archive.nom_d_origine.clone(),
             // M4a : les choix FOMOD de cette pose, notés au manifeste (« Garder ma sélection comme pack »).
             choix: choix.clone(),
+            fiche_fr: fiche_fr.clone(),
         };
         let (g, a, sv, pl) = (garde.clone(), archive.chemin.clone(), savoir.clone(), plan.clone());
         let p2 = progres.clone();
@@ -1864,6 +1872,10 @@ mod tests {
         assert!(meme_profil(&s, &None).is_ok());
         assert!(meme_profil(&s, &Some("seb".into())).is_ok());
         assert!(matches!(meme_profil(&s, &Some("lea".into())), Err(Erreur::Perimee(_))));
+        // Une fiche lue pour un profil : refusée si le profil ouvert n'est plus celui-là (jamais rangée sous un autre).
+        assert!(profil_attendu(&s, &None).is_ok());
+        assert!(profil_attendu(&s, &Some("seb".into())).is_ok());
+        assert!(matches!(profil_attendu(&s, &Some("lea".into())), Err(Erreur::Perimee(_))));
     }
 
     /// Changer de profil pendant une pose ou un retrait de mod : refusé (le travail se fait au nom du profil ouvert).

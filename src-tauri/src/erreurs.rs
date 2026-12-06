@@ -7,7 +7,7 @@ use serde::Serialize;
 
 /// Vers l'interface : TOUJOURS `{sorte, motif}` (et `nouveau` pour une fiche réunie) — écrit à la main pour qu'une
 /// erreur qui porte une donnée ne change pas cette forme.
-#[derive(Debug, thiserror::Error, PartialEq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq)]
 pub enum Erreur {
     /// 401 : le jeton est révoqué ou expiré. On le dit, on ne réessaie pas en boucle.
     #[error("{0}")]

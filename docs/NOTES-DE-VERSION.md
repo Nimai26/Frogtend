@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.253.0 — 📖 La fiche des mods posés, et « Tes parties d'abord » qui ne bloque plus
+
+- « 🧩 Mes mods » : un mod posé depuis Nexus montre sa fiche en français (« Ce qu'il fait », « Ce que ça change en
+  jouant »), comme dans « Tous les mods ». Notée à la pose ; pour un mod posé avant, relue chez Firehouse. Une fiche
+  réservée (adulte, ado) n'est jamais montrée à un autre profil sans que Firehouse le permette.
+- « 🛟 Tes parties d'abord… » ne peut plus rester affiché sans fin (06/12 : bloqué pendant un redémarrage de
+  Firehouse). Une copie lente qui avance n'est jamais un échec ; si plus rien n'avance pendant 2 minutes, Frogtend le
+  dit : « Réessayer », « Continuer sans abri », ou « ⏳ Attendre encore » si la copie a déjà commencé.
+- Corrigé dans le cœur : deux opérations pouvaient s'attendre l'une l'autre sans fin (ordre des verrous) ; une copie de
+  parties restée bloquée ne peut plus reprendre pendant un retrait de mod.
+
 ## 0.252.1 — 🧩 « Mes mods » à jour après une installation
 
 - Un mod installé depuis « 📚 Tous les mods » apparaît tout de suite en revenant sur « 🧩 Mes mods » (avec le filtre

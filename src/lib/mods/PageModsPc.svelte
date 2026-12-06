@@ -58,7 +58,11 @@
   pk.apres = () => ms.relire();
   const idMotifPk = 'mods-pk-motif';
   // On quitte la page : plus aucune relecture des verdicts.
-  $effect(() => () => nx.fermer());
+  $effect(() => () => {
+    nx.fermer();
+    // « Mes mods » : les fiches en cours de lecture s'arrêtent aussi.
+    ms.fermer();
+  });
   let boutonVerifier = $state<HTMLButtonElement | null>(null);
   let boutonArreter = $state<HTMLButtonElement | null>(null);
   // La lecture commence : « ⏹ Arrêter » prend la sélection (à la manette comme au clavier).
@@ -198,7 +202,12 @@
   <!-- Le détail d'un mod : jamais un chemin, une clé ni un nom de fichier technique. -->
   {#if ou === 'detail'}<h2>{x.nom}</h2>{/if}
   {#if ou === 'detail'}<p>{detailPc(x)}</p>{/if}
-  {#if x.description}<p class="description">Ce qu’il fait (en anglais) : {x.description}</p>{/if}
+  {#if x.fiche}
+    <!-- Un mod de Nexus posé : sa fiche française, comme dans « Tous les mods » (notée à la pose, sinon lue chez Firehouse). -->
+    {#each blocsFiche(x.fiche) as b (b.titre)}
+      <p class="description"><strong>{b.titre} :</strong> {b.texte}</p>
+    {/each}
+  {:else if x.description}<p class="description">Ce qu’il fait (en anglais) : {x.description}</p>{/if}
   {#if x.sorte === 'remis'}<p class="muted">Posé autrefois par Vortex, remis dans le jeu par Frogtend. « 🧹 Ranger » le remet à part, dans le dossier du jeu : rien n’est effacé.</p>{/if}
   {#if x.sorte === 'range'}<p class="muted">Posé autrefois par Vortex, rangé à part dans le dossier du jeu (rien n’est effacé). « ↩ Remettre » le remet dans le jeu.</p>{/if}
   {#if x.sorte === 'archive' && x.archive}<p class="muted">Ancienne archive de {taille(x.archive.taille)}, laissée par un ancien gestionnaire de mods. Frogtend ne fait que la lire : rien n’est téléchargé, rien n’est écrit dans le jeu.</p>{/if}

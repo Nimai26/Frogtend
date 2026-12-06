@@ -420,9 +420,12 @@ export function texteOperation(op: string | null | undefined): string {
 /** Ce qu'on peut faire quand l'abri d'AVANT une opération a échoué (Seb, 23/11), dans cet ordre : Réessayer ;
  * Télécharger depuis OneDrive (quand c'est la cause, taille annoncée) ou les copier quand même (plus de 2 Go) ;
  * Continuer sans abri. « Annuler » est toujours là (la fenêtre de choix l'ajoute). */
-export type ChoixAbriImpossible = 'reessayer' | 'onedrive' | 'quand_meme' | 'sans_abri';
+export type ChoixAbriImpossible = 'reessayer' | 'onedrive' | 'quand_meme' | 'sans_abri' | 'attendre';
 
 export function optionsAbriImpossible(e: ErreurCoeur): { valeur: ChoixAbriImpossible; libelle: string; detail?: string }[] {
+  // Incident du 06/12 : la copie de ses parties continue (lente, ou bloquée un moment) — attendre encore, ou annuler ;
+  // jamais « continuer sans abri » pendant qu'elle tient le jeu (l'opération serait refusée).
+  if (e.cause === 'en_cours') return [{ valeur: 'attendre', libelle: '⏳ Attendre encore', detail: 'la copie de tes parties continue' }];
   const l: { valeur: ChoixAbriImpossible; libelle: string; detail?: string }[] = [];
   // L'option qui règle la cause d'abord (elle reçoit le focus), puis « Réessayer ».
   if (e.cause === 'onedrive' && (e.fichiers_en_ligne ?? 0) > 0)

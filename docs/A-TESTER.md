@@ -6,6 +6,13 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📖 Fiche des mods posés et « Tes parties d'abord » (0.253.0)
+- [ ] 1. Cyberpunk ▸ 🧩 Mods ▸ Mes mods : Cyber Engine Tweaks et RED4ext montrent « Ce qu'il fait » (la liste
+      s'affiche d'abord, les fiches arrivent ensemble quelques secondes après).
+- [ ] 2. Joue 1 minute à Cyberpunk, quitte, puis retire tout de suite un mod : « 🛟 Tes parties d'abord… » se termine
+      (quelques secondes), puis le retrait. S'il bloque : attendre 2 minutes, la fenêtre doit s'ouvrir ; noter ce
+      qu'elle propose et envoyer la fin du journal.
+
 ## 🧩 « Mes mods » relu (0.252.1)
 - [ ] 1. Installe un mod depuis « 📚 Tous les mods », puis clique « 🧩 Mes mods » : il est là, et le filtre
       « ✅ Posés par Frogtend » aussi, sans rouvrir la page.

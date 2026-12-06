@@ -683,6 +683,20 @@ impl Noyau {
         Some(Occupe(self, id))
     }
 
+    /// Marque le jeu « occupé » SEULEMENT s'il ne l'est pas (partie, pose, installation), sous le même verrou que la
+    /// vérification ; un téléchargement de ce jeu en cours ne compte pas (il ne touche pas aux parties). Pour l'abri des
+    /// parties (incident du 06/12) : un abri resté bloqué puis débloqué pendant une opération choisie « sans abri » ne
+    /// copie jamais pendant elle. `None` : déjà occupé.
+    pub(crate) fn occuper_si_pas_occupe(&self, id: i64) -> Option<Occupe<'_>> {
+        let mut o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+        if o.contains_key(&id) {
+            return None;
+        }
+        o.insert(id, 1);
+        drop(o);
+        Some(Occupe(self, id))
+    }
+
     pub(crate) fn occuper(&self, id: i64) -> Occupe<'_> {
         self.marquer_occupe(id);
         Occupe(self, id)
@@ -873,6 +887,15 @@ impl Noyau {
     pub(crate) fn seul_le_pack(&self, id: i64) -> bool {
         let o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
         o.get(&id) == Some(&1) && self.en_cours.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(i, _)| *i) != Some(id)
+    }
+
+    /// Les jeux que `utilise` dirait occupés (occupés, ou celui qui se télécharge), relevés d'un coup — à prendre AVANT le
+    /// verrou du registre, jamais sous lui (ordre des verrous : `occupes`, puis `en_cours`, puis le registre).
+    pub(crate) fn ids_utilises(&self) -> std::collections::BTreeSet<i64> {
+        let o = self.occupes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut l: std::collections::BTreeSet<i64> = o.keys().copied().collect();
+        l.extend(self.en_cours.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(i, _)| *i));
+        l
     }
 
     pub(crate) fn utilise(&self, id: i64) -> bool {
@@ -1260,6 +1283,11 @@ impl Noyau {
                 Some((crate::ludotheque::id_boutique(source, &cle), (j, cle, d)))
             })
             .collect();
+        // Les jeux occupés (partie, pose, téléchargement) relevés AVANT de prendre le registre : jamais le verrou des jeux
+        // occupés pris pendant qu'on tient celui du registre — la file et l'ajout d'une version les prennent dans l'autre
+        // ordre (`occupes` puis registre, locale.rs) ; les deux à la fois s'attendraient sans fin (incident du 06/12 :
+        // tout ce qui lit le registre, l'abri des parties d'abord, serait resté bloqué).
+        let utilises = self.ids_utilises();
         let registre = self.registre();
         let mut retires = 0;
         for j in registre.tous()? {
@@ -1270,7 +1298,7 @@ impl Noyau {
                 // absent) : « inconnu », pas « disparu » — rien ne bouge.
                 let dossier = j.installation.as_ref().map(|i| i.dossier.clone()).unwrap_or_default();
                 let dossier_present = Path::new(&dossier).is_dir();
-                if installes_pc.contains(&appid) || dossier_present || !disque_present(Path::new(&dossier)) || self.utilise(j.id) {
+                if installes_pc.contains(&appid) || dossier_present || !disque_present(Path::new(&dossier)) || utilises.contains(&j.id) {
                     continue;
                 }
                 if j.temps_jeu == 0 {
@@ -1285,7 +1313,7 @@ impl Noyau {
         }
         let mut ajoutes = 0;
         for (id, (b, cle, dossier)) in installes {
-            if self.inscrire_installe(&registre, source, id, &b.nom, cle, dossier)? {
+            if self.inscrire_installe(&registre, &utilises, source, id, &b.nom, cle, dossier)? {
                 ajoutes += 1;
             }
         }
@@ -1294,8 +1322,10 @@ impl Noyau {
 
     /// Une ligne au registre du PC pour UN jeu installé d'une boutique (`cle` : sa clé dans la boutique, `dossier` : son
     /// dossier, déjà vérifié) : ajoutée si elle manque, son installation mise à jour si elle a changé (jamais pendant une
-    /// partie). Rend vrai si la ligne a été AJOUTÉE. Ne touche à aucune autre ligne.
-    fn inscrire_installe(&self, registre: &crate::jeux_pc::Registre, source: &str, id: i64, nom: &str, cle: String, dossier: String) -> Resultat<bool> {
+    /// partie). Rend vrai si la ligne a été AJOUTÉE. Ne touche à aucune autre ligne. `utilises` : les jeux occupés, relevés
+    /// AVANT de prendre le registre (`ids_utilises`).
+    #[allow(clippy::too_many_arguments)]
+    fn inscrire_installe(&self, registre: &crate::jeux_pc::Registre, utilises: &std::collections::BTreeSet<i64>, source: &str, id: i64, nom: &str, cle: String, dossier: String) -> Resultat<bool> {
         let installation = crate::jeux_pc::Installation {
             dossier,
             methode: crate::installation::Methode::Aucune,
@@ -1309,7 +1339,7 @@ impl Noyau {
         match registre.jeu(id)? {
             Some(j) if j.installation.as_ref().is_some_and(|i| meme_installation(i, &installation)) => Ok(false),
             // Jamais pendant une partie (le registre du jeu en cours ne bouge pas).
-            Some(_) if self.utilise(id) => Ok(false),
+            Some(_) if utilises.contains(&id) => Ok(false),
             Some(_) => {
                 registre.changer_installation(id, Some(&installation))?;
                 Ok(false)
@@ -1349,12 +1379,14 @@ impl Noyau {
         let id = crate::ludotheque::id_boutique("steam", &jeu.id);
         let dossier = jeu.dossier.clone().filter(|d| jeu.installe && Path::new(d).is_dir()).ok_or_else(|| Erreur::Refus("Ce jeu Steam n'est pas installé sur ce PC.".into()))?;
         {
+            // Relevés avant le registre (jamais `occupes` pris sous le registre : voir `synchroniser_boutique`).
+            let utilises = self.ids_utilises();
             let registre = self.registre();
             // Revérifié juste avant d'écrire au registre (un profil a pu changer pendant la lecture du manifeste).
             if s.est_perimee() {
                 return Err(perimee());
             }
-            self.inscrire_installe(&registre, "steam", id, &jeu.nom, jeu.id.clone(), dossier)?;
+            self.inscrire_installe(&registre, &utilises, "steam", id, &jeu.nom, jeu.id.clone(), dossier)?;
         }
         let mut c = s.verrou_vivant()?;
         if c.contient(id)? {
@@ -2111,6 +2143,53 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let n = Noyau::nouveau(d.path(), Box::new(CoffreMemoire::default())).unwrap();
         (d, n)
+    }
+
+    /// Incident du 06/12 (verrous) : la synchronisation d'une boutique ne prend JAMAIS le verrou des jeux occupés en
+    /// tenant celui du registre. La file des téléchargements et l'ajout d'une version les prennent dans l'autre ordre
+    /// (`occupes`, puis le registre : locale.rs) ; les deux à la fois s'attendaient sans fin, et tout ce qui lit le
+    /// registre ensuite (l'abri « 🛟 Tes parties d'abord… » commence par lui) restait bloqué. Ici, un autre fil tient
+    /// `occupes` (comme la file) pendant la synchronisation : le registre doit rester libre pour lui.
+    #[test]
+    fn la_synchronisation_d_une_boutique_ne_garde_jamais_le_registre_en_attendant_les_jeux_occupes() {
+        let (d, n) = noyau();
+        let steam = d.path().join("steamapps").join("common").join("Parti");
+        std::fs::create_dir_all(&steam).unwrap();
+        let jeu = crate::boutiques::JeuBoutique {
+            id: "700".into(),
+            nom: "Jeu 700".into(),
+            minutes: 0,
+            derniere: 0,
+            installe: true,
+            plateforme: String::new(),
+            image: None,
+            dossier: Some(steam.to_string_lossy().into_owned()),
+            pret: Some(true),
+            succes: None,
+            releases: vec![],
+            titre_douteux: false,
+        };
+        let pc: std::collections::BTreeSet<String> = ["700".to_string()].into();
+        assert_eq!(n.synchroniser_steam(&[jeu], &pc).unwrap(), (1, 0));
+        // Désinstallé hors de Frogtend (dossier parti, disque présent) : la synchronisation doit savoir s'il est occupé.
+        std::fs::remove_dir_all(&steam).unwrap();
+        let n = std::sync::Arc::new(n);
+        let occupes = n.occupes.lock().unwrap();
+        let n2 = n.clone();
+        let fil = std::thread::spawn(move || n2.synchroniser_steam(&[], &std::collections::BTreeSet::new()));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // Le fil qui tient `occupes` veut maintenant le registre (comme la file) : il doit l'obtenir.
+        let libre = (0..30).any(|_| {
+            let ok = n.registre.try_lock().is_ok();
+            if !ok {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            ok
+        });
+        drop(occupes);
+        let r = fil.join().unwrap();
+        assert!(libre, "inter-blocage : la synchronisation tenait le registre en attendant les jeux occupés");
+        assert_eq!(r.unwrap(), (0, 1), "la ligne part (jeu libre, dossier disparu, sans temps de jeu)");
     }
 
     /// M4a : la pose d'un pack n'est tolérée que si elle est la SEULE occupation du jeu.
