@@ -137,7 +137,7 @@
               <!-- Seb 05/12 : Epic ou Steam installe ce jeu ; même mini-barre que le téléchargement Firehouse. -->
               {@const pastille = pastilleInstallation(ib)}
               <span class="progres" title={pastille}>
-                <span class="bar"><span style="width: {ib.pourcent}%"></span></span>
+                {#if !ib.sans_pourcentage}<span class="bar"><span style="width: {ib.pourcent}%"></span></span>{/if}
                 <span class="muted">{pastille}</span>
               </span>
             {:else if ludo.espace === 'catalogue' && jeuSurPc(j.id)}

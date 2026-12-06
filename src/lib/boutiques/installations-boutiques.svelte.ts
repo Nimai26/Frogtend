@@ -50,7 +50,7 @@ function suiviDeCle(k: string | null): SuiviCarte | null {
   const titre = installBoutiques.finissant[k];
   if (titre !== undefined) {
     const [boutique, cle] = k.split(':') as [BoutiqueSuivie, string];
-    return { boutique, cle, titre, fait: 0, total: 0, pourcent: 100, estimation: false, arret: false, attente: false, finie: true };
+    return { boutique, cle, titre, fait: 0, total: 0, pourcent: 100, estimation: false, arret: false, sans_pourcentage: false, attente: false, finie: true };
   }
   return installBoutiques.liste[k] ?? null;
 }
@@ -76,8 +76,10 @@ export function nomLanceur(b: string): string {
 export function libellesInstallation(i: SuiviCarte): { etat: string; detail: string; barre: boolean } {
   if (i.finie) return { etat: '✅ Installé, mise à jour…', detail: '', barre: false };
   if (i.attente) return { etat: `⏳ ${nomLanceur(i.boutique)} s’ouvre : valide l’installation dans sa fenêtre`, detail: '', barre: false };
-  if (i.arret) return { etat: '⏸ L’installation ne bouge plus depuis une minute', detail: `Elle est peut-être en pause dans ${nomLanceur(i.boutique)}.`, barre: true };
+  if (i.arret) return { etat: '⏸ L’installation ne bouge plus depuis une minute', detail: `Elle est peut-être en pause dans ${nomLanceur(i.boutique)}.`, barre: !i.sans_pourcentage };
   const qui = i.boutique === 'epic' ? 'Epic' : 'Steam';
+  // Steam travaille (ses fichiers bougent) mais son total est introuvable : jamais un pourcentage inventé (06/12).
+  if (i.sans_pourcentage) return { etat: `⬇ ${qui} télécharge le jeu…`, detail: i.total > 0 ? `${taille(i.total)} à télécharger` : '', barre: false };
   const quantite = i.total > 0 ? `${taille(i.fait)} sur ${taille(i.total)}` : taille(i.fait);
   return i.estimation
     ? { etat: `⬇ ${qui} installe le jeu : environ ${i.pourcent} %`, detail: `${quantite} (estimation)`, barre: true }
@@ -88,7 +90,8 @@ export function libellesInstallation(i: SuiviCarte): { etat: string; detail: str
 export function pastilleInstallation(i: SuiviCarte): string {
   if (i.finie) return '✅ Installé';
   if (i.attente) return '⏳ À valider';
-  return i.arret ? '⏸ En pause ?' : `⬇ ${i.estimation ? '~' : ''}${i.pourcent} %`;
+  if (i.arret) return '⏸ En pause ?';
+  return i.sans_pourcentage ? '⬇ Téléchargement…' : `⬇ ${i.estimation ? '~' : ''}${i.pourcent} %`;
 }
 
 /** Au canapé, A sur une carte en cours d'installation : le lanceur revient au premier plan (pur). */
@@ -126,7 +129,7 @@ export async function suivreInstallation(boutique: string, cle: string, titre: s
   const k = cleSuivi(boutique, cle);
   if (!k) return;
   if (!installBoutiques.liste[k]) {
-    installBoutiques.liste[k] = { boutique: boutique as BoutiqueSuivie, cle: k.slice(boutique.length + 1), titre, fait: 0, total: 0, pourcent: 0, estimation: boutique === 'epic', arret: false, attente: true };
+    installBoutiques.liste[k] = { boutique: boutique as BoutiqueSuivie, cle: k.slice(boutique.length + 1), titre, fait: 0, total: 0, pourcent: 0, estimation: boutique === 'epic', arret: false, sans_pourcentage: false, attente: true };
   }
   try {
     await api.installationsBoutiquesSuivre(boutique, cle, titre);

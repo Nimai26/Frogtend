@@ -1162,6 +1162,13 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Progression Steam corrigée en 0.251.1 (06/12)** (Seb : « on reste à 0 % alors que Steam indique 11 % ») : Steam
+  n'écrit PAS `BytesDownloaded` dans l'acf pendant le téléchargement (relevé réel LEGO Star Wars, 39 Go) et préalloue
+  tout. Estimation = morceaux reçus (`steamapps\downloading\state_<appid>_<dépôt>.patch`, en-tête MO42 + 24 o par
+  morceau, format NON documenté) / total des morceaux (`logs\content_log.txt`, « Downloading N chunks for depot D »
+  après le dernier « AppID X update started » ; dépôts annoncés un par un). Format inconnu → « Steam télécharge… »
+  sans pourcentage, jamais « à l'arrêt » tant qu'un .patch bouge. Vérifié sur le vrai téléchargement (compte régulier
+  jusqu'au total) ; pas encore vu dans l'application.
 - **Bibliothèque PC LIVRÉE en 0.251.0 (05/12) — contrat 1.65** : envoi silencieux à la fin de chaque relecture complète
   des boutiques (et à l'ouverture d'un profil sans import automatique) ; empreinte, ≤ 1 tentative/h ; boutique
   illisible → rien ne part ; une chute (source à 0, possédés disparus, liste vide) doit se confirmer 10 min plus tard ;

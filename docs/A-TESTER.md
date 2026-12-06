@@ -6,6 +6,12 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⬇ La barre d'une installation Steam (0.251.1)
+- [ ] 1. Un jeu Steam non installé ▸ « ⬇ Installer (Steam) », valide dans Steam : la barre « environ N % » avance au
+      même rythme que celle de Steam (à quelques % près), jamais « ⏸ ne bouge plus » pendant qu'il télécharge.
+- [ ] 2. Pause dans Steam : au bout d'une minute « ⏸ L'installation ne bouge plus… ». Reprise : la barre repart.
+- [ ] 3. Fin : ▶ Jouer quelques secondes après Steam (plus de délai d'une minute).
+
 ## 🎮 Bibliothèque PC envoyée à Firehouse (0.251.0)
 - [ ] 1. Ouvre Frogtend (ton profil) : rien ne s'affiche. Dans Firehouse ▸ Mods PC (écran admin), tes jeux PC
       apparaissent (Steam, Epic, GOG…), installés et possédés.

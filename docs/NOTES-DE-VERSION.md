@@ -1,5 +1,13 @@
 # Notes de version de Frogtend
 
+## 0.251.1 — ⬇ La barre d'une installation Steam avance enfin
+
+- Steam ne dit pas sa progression pendant un téléchargement : Frogtend restait à 0 % puis annonçait à tort « ⏸ ne
+  bouge plus ». Il lit maintenant l'avancement dans les fichiers de travail de Steam (« environ N % », une
+  estimation), et le bouton passe en ▶ Jouer quelques secondes après la fin, sans attendre une minute.
+- Si Steam change un jour ces fichiers, Frogtend dit « ⬇ Steam télécharge le jeu… » sans pourcentage, jamais un faux
+  « à l'arrêt ».
+
 ## 0.251.0 — 🎮 Firehouse connaît tes jeux PC
 
 - Frogtend envoie en silence à Firehouse la liste des jeux PC du profil (Steam, Epic, GOG, Ubisoft, Amazon, Xbox,

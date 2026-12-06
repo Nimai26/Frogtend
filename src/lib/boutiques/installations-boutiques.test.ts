@@ -51,6 +51,7 @@ const epic = (o: Partial<InstallationBoutique> = {}): InstallationBoutique => ({
   pourcent: 42,
   estimation: true,
   arret: false,
+  sans_pourcentage: false,
   attente: false,
   ...o,
 });
@@ -98,6 +99,14 @@ describe('libellés', () => {
   it('Steam : un vrai pourcentage', () => {
     expect(m.libellesInstallation(steam())).toEqual({ etat: '⬇ Steam installe le jeu : 42 %', detail: '12,6 Go sur 30 Go', barre: true });
     expect(m.pastilleInstallation(steam())).toBe('⬇ 42 %');
+  });
+  it('Steam sans total de morceaux : il télécharge, sans pourcentage ni barre', () => {
+    const s = steam({ sans_pourcentage: true, pourcent: 0, fait: 0, estimation: false });
+    expect(m.libellesInstallation(s)).toEqual({ etat: '⬇ Steam télécharge le jeu…', detail: '30 Go à télécharger', barre: false });
+    expect(m.libellesInstallation({ ...s, total: 0 }).detail).toBe('');
+    expect(m.pastilleInstallation(s)).toBe('⬇ Téléchargement…');
+    expect(m.libellesInstallation({ ...s, arret: true })).toEqual({ etat: '⏸ L’installation ne bouge plus depuis une minute', detail: 'Elle est peut-être en pause dans Steam.', barre: false });
+    expect(m.pastilleInstallation({ ...s, arret: true })).toBe('⏸ En pause ?');
   });
   it('à l’arrêt depuis une minute : peut-être en pause dans le lanceur', () => {
     expect(m.libellesInstallation(epic({ arret: true }))).toEqual({ etat: '⏸ L’installation ne bouge plus depuis une minute', detail: 'Elle est peut-être en pause dans Epic Games.', barre: true });

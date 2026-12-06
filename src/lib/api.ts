@@ -1462,10 +1462,12 @@ export interface InstallationBoutique {
   total: number;
   /** Plafonné à 99 tant que ce n'est pas fini. */
   pourcent: number;
-  /** Epic : taille du dossier / taille finale (une estimation). Steam : ses compteurs. */
+  /** Epic : taille du dossier / taille finale. Steam : morceaux reçus / leur total (estimation), ou son acf. */
   estimation: boolean;
   /** Aucune croissance depuis une minute. */
   arret: boolean;
+  /** Le lanceur travaille, mais aucun pourcentage n'est sûr (Steam sans total de morceaux) : pas de barre. */
+  sans_pourcentage: boolean;
   /** Cliquée, mais le lanceur n'a encore rien commencé de visible (sa fenêtre attend la personne). */
   attente: boolean;
 }

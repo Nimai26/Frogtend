@@ -49,7 +49,7 @@ describe('« ⬇ Installer » un jeu Epic ou Steam', () => {
   });
 
   it('une carte déjà en cours d’installation : « voir » dans le lanceur, jamais une 2e installation', async () => {
-    appliquer({ en_cours: [{ boutique: 'epic', cle: 'Flour', titre: 'Skyrim', fait: 1, total: 2, pourcent: 50, estimation: true, arret: false, attente: false }], finies: [] });
+    appliquer({ en_cours: [{ boutique: 'epic', cle: 'Flour', titre: 'Skyrim', fait: 1, total: 2, pourcent: 50, estimation: true, arret: false, sans_pourcentage: false, attente: false }], finies: [] });
     await ouvrirParLaBoutique(carte({}));
     expect(api.boutiqueOuvrir).toHaveBeenCalledTimes(1);
     expect(api.boutiqueOuvrir).toHaveBeenCalledWith('epic', 'Flour', 'voir');

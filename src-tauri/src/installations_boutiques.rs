@@ -11,15 +11,33 @@
 //!   true`. Le dossier grossit (d'abord dans `.egstore\bps`). À la fin, le manifeste complet apparaît dans `Manifests`.
 //!   Des fiches Pending ANCIENNES et abandonnées existent : jamais de suivi montré tant que le dossier n'a pas grossi.
 //!   La progression est une ESTIMATION (taille du dossier / taille finale), plafonnée à 99 %.
-//! - Steam : `<bibliothèque>\steamapps\appmanifest_<appid>.acf` (`StateFlags`, `BytesToDownload`, `BytesDownloaded`) :
-//!   un vrai pourcentage ; fini quand le jeu est prêt (`StateFlags` 4) et les deux compteurs égaux.
+//! - Steam : `<bibliothèque>\steamapps\appmanifest_<appid>.acf` (`StateFlags`, `BytesToDownload`, `BytesDownloaded`) ;
+//!   fini quand le jeu est prêt (`StateFlags` 4), les deux compteurs égaux et son dossier présent.
+//!   ⚠️ Relevé réel du 06/12 (39 Go à 800 Mb/s) : Steam N'ÉCRIT PAS `BytesDownloaded` pendant le téléchargement. L'acf
+//!   n'a pas bougé de 19:15:22 à 19:21:30 (compteur à 0), puis est passé d'un coup à `StateFlags` 4 et
+//!   `BytesDownloaded` = `BytesToDownload`. La taille des dossiers ne sert à rien non plus : Steam préalloue tout
+//!   (`steamapps\downloading\<appid>\`, 39 Go dès la première seconde). Ce qui bouge vraiment (format NON documenté par
+//!   Valve, relevé chez Seb) :
+//!   - `<bibliothèque>\steamapps\downloading\state_<appid>_<dépôt>.patch`, réécrit en continu, un par dépôt :
+//!     4 octets magiques `MO42`, 4 octets à 0, 8 octets (identifiant du manifeste), 8 octets (en-tête), puis une entrée
+//!     de 24 octets par MORCEAU reçu (SHA-1 de 20 octets + `04 01 00 00`). Morceaux reçus = (taille − 24) / 24 ; un
+//!     dépôt sans rien à télécharger fait 24 octets. Ces fichiers disparaissent à la fin (d'un dépôt, ou de tout).
+//!   - le journal `<dossier de Steam>\logs\content_log.txt` donne le TOTAL de morceaux : après la DERNIÈRE ligne
+//!     « AppID <appid> update started : … », une ligne « Downloading <N> chunks for depot <dépôt> (…) » par dépôt (sans
+//!     l'appid ; les dépôts sont téléchargés l'un après l'autre et chacun n'est annoncé qu'à son début ; un dépôt à 0
+//!     morceau n'y figure pas). Fin : « AppID <appid> finished update ».
+//!   D'où une ESTIMATION : `BytesToDownload` × morceaux reçus / total des morceaux (jamais plus de 99 %), gardée au
+//!   plus haut (un dépôt fini perd son fichier) et jamais sous l'acf (qui reste juste s'il est écrit, après une pause
+//!   par exemple). Sans total (journal tourné, ligne absente, format changé par Valve) : pas de pourcentage inventé,
+//!   mais un SIGNE D'ACTIVITÉ (un fichier `.patch` qui change) qui empêche de dire l'installation « à l'arrêt ».
+//!   Le journal n'est jamais lu en entier : seulement sa fin, et seulement tant que le total manque.
 
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Les boutiques dont l'installation se suit.
 pub const BOUTIQUES_SUIVIES: [&str; 2] = ["epic", "steam"];
@@ -28,6 +46,17 @@ pub const BOUTIQUES_SUIVIES: [&str; 2] = ["epic", "steam"];
 const PLAFOND_ITEM: u64 = 4 * 1024 * 1024;
 /// Le plafond de lecture d'un `appmanifest_<appid>.acf` : 1 Mo, comme `boutiques::installes_steam_dossiers`.
 const PLAFOND_ACF: u64 = 1024 * 1024;
+/// Ce qui est lu, au plus, de la FIN du journal de contenu de Steam (`logs\content_log.txt`, 1,5 Mo chez Seb, qui
+/// grossit) quand le total des morceaux manque.
+pub const FIN_JOURNAL: u64 = 512 * 1024;
+/// Le plafond d'un fichier `state_<appid>_<dépôt>.patch` de Steam : 64 Mo (2,8 millions de morceaux, bien plus qu'un
+/// jeu de 150 Go) ; au-delà, il ne compte que comme signe d'activité.
+const PLAFOND_PATCH: u64 = 64 * 1024 * 1024;
+/// L'en-tête d'un `.patch` de Steam (relevé du 06/12) : `MO42`, puis 20 octets ; ensuite une entrée de 24 octets par
+/// morceau reçu.
+const MAGIQUE_PATCH: &[u8; 4] = b"MO42";
+const ENTETE_PATCH: u64 = 24;
+const ENTREE_PATCH: u64 = 24;
 
 /// Sans croissance depuis ce temps : « ⏸ L'installation ne bouge plus depuis une minute ».
 pub const ARRET_APRES: u64 = 60;
@@ -204,6 +233,205 @@ pub fn acfs_steam(bibliotheques: &[PathBuf], appids: &BTreeSet<String>) -> BTree
     l
 }
 
+/// Lit la FIN d'un fichier texte (au plus `plafond` octets), sans sa première ligne si elle est coupée ; rend aussi la
+/// taille du fichier. Lecture seule (un fichier que Steam tient ouvert en écriture se lit quand même).
+pub fn lire_fin(chemin: &Path, plafond: u64) -> Option<(String, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(chemin).ok()?;
+    let m = f.metadata().ok()?;
+    if !m.is_file() {
+        return None;
+    }
+    let taille = m.len();
+    let debut = taille.saturating_sub(plafond);
+    f.seek(SeekFrom::Start(debut)).ok()?;
+    let mut o = Vec::new();
+    f.by_ref().take(plafond).read_to_end(&mut o).ok()?;
+    let mut texte = String::from_utf8_lossy(&o).into_owned();
+    if debut > 0 {
+        // La première ligne lue est (sans doute) coupée : jamais lue à moitié.
+        match texte.find('\n') {
+            Some(i) => {
+                texte.drain(..=i);
+            }
+            None => texte.clear(),
+        }
+    }
+    Some((texte, taille))
+}
+
+/// Le total des morceaux par dépôt de la DERNIÈRE mise à jour de `appid` dans le texte du journal de contenu de Steam
+/// (pur, testé) : les lignes « Downloading <N> chunks for depot <dépôt> » qui suivent la dernière « AppID <appid> update
+/// started », jusqu'au début de la mise à jour d'une AUTRE application (ses dépôts ne sont plus les nôtres). `None` :
+/// aucune mise à jour de `appid` dans ce texte. Une table vide : la mise à jour a commencé, aucun dépôt annoncé.
+pub fn totaux_journal(texte: &str, appid: &str) -> Option<BTreeMap<String, u64>> {
+    let debut = format!("AppID {appid} update started");
+    let mut totaux: Option<BTreeMap<String, u64>> = None;
+    let mut collecte = false;
+    for l in texte.lines() {
+        // Ce qui suit l'horodatage « [AAAA-MM-JJ hh:mm:ss] ».
+        let c = l.split_once("] ").map_or(l, |(_, c)| c).trim();
+        if c.starts_with(&debut) {
+            totaux = Some(BTreeMap::new());
+            collecte = true;
+        } else if c.starts_with("AppID ") && c.contains(" update started") {
+            collecte = false;
+        } else if let (true, Some(t), Some(r)) = (collecte, totaux.as_mut(), c.strip_prefix("Downloading ")) {
+            let p: Vec<&str> = r.split_whitespace().collect();
+            if p.len() >= 4 && p[1] == "chunks" && p[2] == "for" && p[3] == "depot" {
+                if let (Ok(n), Some(d)) = (p[0].parse::<u64>(), p.get(4).filter(|d| !d.is_empty() && d.len() <= 12 && d.bytes().all(|b| b.is_ascii_digit()))) {
+                    t.insert(d.to_string(), n);
+                }
+            }
+        }
+    }
+    totaux
+}
+
+/// Les morceaux reçus d'après l'en-tête (4 premiers octets) et la taille d'un `.patch` de Steam (pur, testé). `None` :
+/// format inconnu (en-tête qui n'est pas `MO42`, taille sous l'en-tête, pas un multiple d'une entrée, trop gros) : ce
+/// fichier ne compte alors que comme signe d'activité.
+pub fn morceaux_patch(entete: &[u8], taille: u64) -> Option<u64> {
+    let sur = entete == MAGIQUE_PATCH && taille >= ENTETE_PATCH && taille <= PLAFOND_PATCH && (taille - ENTETE_PATCH) % ENTREE_PATCH == 0;
+    sur.then(|| (taille - ENTETE_PATCH) / ENTREE_PATCH)
+}
+
+/// Un fichier `state_<appid>_<dépôt>.patch` d'un téléchargement Steam en cours.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatchSteam {
+    pub chemin: PathBuf,
+    pub depot: String,
+    pub taille: u64,
+    pub modifie: Option<SystemTime>,
+    /// Les morceaux reçus ; `None` : format inconnu (signe d'activité seulement).
+    pub morceaux: Option<u64>,
+}
+
+/// Les fichiers `.patch` de `appid` dans `steamapps\downloading` de chaque bibliothèque. La taille et la date viennent
+/// des MÉTADONNÉES ; seuls les 4 premiers octets d'un fichier de taille plausible sont lus. Lecture seule.
+pub fn patches_steam(bibliotheques: &[PathBuf], appid: &str) -> Vec<PatchSteam> {
+    use std::io::Read;
+    let prefixe = format!("state_{appid}_");
+    let mut l = Vec::new();
+    for b in bibliotheques {
+        let Ok(entrees) = std::fs::read_dir(b.join("steamapps").join("downloading")) else { continue };
+        for e in entrees.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let Some(depot) = n.strip_prefix(&prefixe).and_then(|x| x.strip_suffix(".patch")) else { continue };
+            if depot.is_empty() || depot.len() > 12 || !depot.bytes().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(m) = e.metadata() else { continue };
+            if !m.is_file() {
+                continue;
+            }
+            let taille = m.len();
+            let plausible = taille >= ENTETE_PATCH && taille <= PLAFOND_PATCH && (taille - ENTETE_PATCH) % ENTREE_PATCH == 0;
+            let mut entete = [0u8; 4];
+            let lu = plausible && std::fs::File::open(e.path()).and_then(|mut f| f.read_exact(&mut entete)).is_ok();
+            l.push(PatchSteam {
+                chemin: e.path(),
+                depot: depot.to_string(),
+                taille,
+                modifie: m.modified().ok(),
+                morceaux: if lu { morceaux_patch(&entete, taille) } else { None },
+            });
+        }
+    }
+    l
+}
+
+/// Le total des morceaux doit être (re)cherché dans le journal : jamais trouvé, ou un dépôt qui reçoit des morceaux est
+/// inconnu (annoncé après la dernière lecture), ou en a reçu plus que son total (une nouvelle mise à jour).
+fn total_a_chercher(patches: &[PatchSteam], totaux: Option<&BTreeMap<String, u64>>) -> bool {
+    let Some(t) = totaux else { return true };
+    patches.iter().any(|p| p.morceaux.is_some_and(|n| n > 0 && t.get(&p.depot).is_none_or(|total| n > *total)))
+}
+
+/// L'estimation des octets reçus (pur, testé) : `a_telecharger` × morceaux reçus / total des morceaux de la mise à jour,
+/// jamais plus que `a_telecharger`. `None` (pas de pourcentage inventé) : rien à télécharger, aucun fichier `.patch`, un
+/// fichier au format inconnu, un dépôt qui reçoit sans total connu ou au-delà de son total, total nul.
+pub fn estimer_steam(a_telecharger: u64, patches: &[PatchSteam], totaux: &BTreeMap<String, u64>) -> Option<u64> {
+    if a_telecharger == 0 || patches.is_empty() {
+        return None;
+    }
+    let mut recus = 0u64;
+    for p in patches {
+        let n = p.morceaux?;
+        if n > 0 {
+            if n > *totaux.get(&p.depot)? {
+                return None;
+            }
+            recus = recus.saturating_add(n);
+        }
+    }
+    let total: u64 = totaux.values().fold(0u64, |s, n| s.saturating_add(*n));
+    if total == 0 {
+        return None;
+    }
+    Some(((a_telecharger as u128 * recus as u128 / total as u128) as u64).min(a_telecharger))
+}
+
+/// Ce que le suivi garde d'une relecture à l'autre pour un téléchargement Steam.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MemoSteam {
+    /// Le total des morceaux par dépôt, trouvé dans le journal (jamais relu tant qu'il suffit).
+    pub totaux: Option<BTreeMap<String, u64>>,
+    /// La taille du journal à sa dernière lecture : il n'est relu que s'il a changé depuis.
+    pub journal_lu: Option<u64>,
+    /// Les fichiers `.patch` vus à la dernière relecture (chemin → taille, date) ; `None` : jamais relus.
+    pub signature: Option<BTreeMap<PathBuf, (u64, Option<SystemTime>)>>,
+    /// La meilleure estimation déjà faite : (`BytesToDownload` d'alors, octets).
+    pub estimation: Option<(u64, u64)>,
+}
+
+/// Les mémos des téléchargements Steam suivis, par appid.
+pub type MemoireSteam = BTreeMap<String, MemoSteam>;
+
+/// La mesure d'un téléchargement Steam pas fini (testé) : l'acf, sinon l'estimation par les fichiers `.patch` et le
+/// journal (`journal` : `content_log.txt`), au plus haut des deux ; et le signe d'activité.
+pub fn mesure_steam(a: &AcfSteam, patches: &[PatchSteam], journal: Option<&Path>, memo: &mut MemoSteam) -> Mesure {
+    let signature: BTreeMap<PathBuf, (u64, Option<SystemTime>)> = patches.iter().map(|p| (p.chemin.clone(), (p.taille, p.modifie))).collect();
+    let active = memo.signature.as_ref().is_some_and(|s| *s != signature);
+    memo.signature = Some(signature);
+    if let (true, Some(j)) = (total_a_chercher(patches, memo.totaux.as_ref()), journal) {
+        let taille = std::fs::metadata(j).ok().filter(|m| m.is_file()).map(|m| m.len());
+        if taille.is_some() && taille != memo.journal_lu {
+            memo.journal_lu = taille;
+            if let Some(t) = lire_fin(j, FIN_JOURNAL).and_then(|(texte, _)| totaux_journal(&texte, &a.appid)) {
+                // Un NOUVEAU dépôt annoncé (Steam les annonce un par un, à leur début) agrandit le total : l'estimation
+                // gardée n'est plus juste (elle resterait collée à 99 % pendant tout le dépôt suivant), elle repart
+                // du calcul (06/12).
+                if memo.totaux.as_ref() != Some(&t) {
+                    memo.estimation = None;
+                }
+                memo.totaux = Some(t);
+            }
+        }
+    }
+    if memo.estimation.is_some_and(|(total, _)| total != a.a_telecharger) {
+        memo.estimation = None;
+    }
+    let estimee = memo.totaux.as_ref().and_then(|t| estimer_steam(a.a_telecharger, patches, t)).max(memo.estimation.map(|(_, f)| f));
+    if let Some(f) = estimee {
+        memo.estimation = Some((a.a_telecharger, f));
+    }
+    let (fait, estimation) = match estimee {
+        Some(f) if f >= a.telecharge => (f, true),
+        _ => (a.telecharge, false),
+    };
+    Mesure {
+        titre: a.nom.clone().unwrap_or_default(),
+        fait: Some(fait),
+        total: a.a_telecharger,
+        estimation,
+        active,
+        // L'acf est à 0 (jamais écrit pendant le téléchargement), des fichiers `.patch` sont là, et aucune estimation :
+        // pas de « 0 % » trompeur.
+        sans_pourcentage: !estimation && a.telecharge == 0 && !patches.is_empty(),
+    }
+}
+
 /// La taille d'un dossier, tout compris (sous-dossiers, `.egstore`), par ses MÉTADONNÉES : aucun fichier n'est ouvert,
 /// aucun lien ni jonction n'est suivi. `None` : dossier absent, ou parcours plus long que `limite` (abandonné).
 pub fn taille_dossier(dossier: &Path, limite: Duration) -> Option<u64> {
@@ -251,8 +479,13 @@ pub struct Mesure {
     /// jamais oubliée pour autant, la dernière mesure est gardée.
     pub fait: Option<u64>,
     pub total: u64,
-    /// Epic : taille du dossier / taille finale (une estimation) ; Steam : ses compteurs (un vrai pourcentage).
+    /// Epic : taille du dossier / taille finale ; Steam : les morceaux reçus / leur total (`mesure_steam`). Faux : un
+    /// vrai compteur (l'acf de Steam).
     pub estimation: bool,
+    /// Un signe d'activité a été vu à cette relecture (Steam : un fichier `.patch` a changé) : jamais « à l'arrêt ».
+    pub active: bool,
+    /// Aucun pourcentage sûr (Steam sans total de morceaux) : « ⬇ Steam télécharge le jeu… », sans pourcentage.
+    pub sans_pourcentage: bool,
 }
 
 /// Une installation suivie (état interne du suivi).
@@ -280,6 +513,8 @@ pub struct Entree {
     /// La dernière mesure a été abandonnée (fiche présente, dossier trop long à parcourir) : jamais « à l'arrêt » sur
     /// cette seule raison.
     pub inconnue: bool,
+    /// La dernière mesure n'a pas de pourcentage sûr (Steam sans total de morceaux).
+    pub sans_pourcentage: bool,
 }
 
 impl Entree {
@@ -298,6 +533,7 @@ impl Entree {
             absente_depuis: None,
             relue_le: maintenant,
             inconnue: false,
+            sans_pourcentage: false,
         }
     }
 
@@ -355,6 +591,12 @@ pub fn avancer(e: &mut Entree, mesure: Option<&Mesure>, finie: bool, maintenant:
         }
         e.derniere = Some(fait);
     }
+    e.sans_pourcentage = m.sans_pourcentage;
+    // Un signe d'activité (Steam écrit ses fichiers `.patch`) vaut une croissance, même sans pourcentage.
+    if m.active {
+        e.confirme = true;
+        e.change_le = maintenant;
+    }
     // Steam après un clic : ses compteurs sont un vrai suivi, montré tout de suite (0 % compris). Epic, et tout ce qui
     // est trouvé au démarrage : seulement après une croissance (une fiche ancienne et abandonnée ne grossit pas).
     if e.boutique == "steam" && e.demande.is_some() && e.derniere.is_some() {
@@ -385,6 +627,8 @@ pub struct InstallationBoutique {
     pub estimation: bool,
     /// Aucune croissance depuis une minute.
     pub arret: bool,
+    /// Le lanceur travaille, mais aucun pourcentage n'est sûr (Steam sans total) : « ⬇ Steam télécharge le jeu… ».
+    pub sans_pourcentage: bool,
     /// Cliquée, mais le lanceur n'a encore rien commencé de visible (sa fenêtre d'installation attend la personne) :
     /// pas de pourcentage, et un 2e clic ramène le lanceur, jamais une 2e installation.
     pub attente: bool,
@@ -397,15 +641,17 @@ pub fn vue(e: &Entree, maintenant: u64) -> Option<InstallationBoutique> {
         return None;
     }
     let fait = if e.confirme { e.derniere.unwrap_or(0) } else { 0 };
+    let sans_pourcentage = e.confirme && e.sans_pourcentage;
     Some(InstallationBoutique {
         boutique: e.boutique.clone(),
         cle: e.cle.clone(),
         titre: e.titre.clone(),
         fait,
         total: if e.confirme { e.total } else { 0 },
-        pourcent: if e.confirme { pourcentage(fait, e.total) } else { 0 },
+        pourcent: if e.confirme && !sans_pourcentage { pourcentage(fait, e.total) } else { 0 },
         estimation: e.estimation,
         arret: e.a_l_arret(maintenant),
+        sans_pourcentage,
         attente: !e.confirme,
     })
 }
@@ -434,24 +680,28 @@ pub struct Sources {
     pub repli_epic: BTreeMap<String, String>,
     /// Les bibliothèques Steam.
     pub bibliotheques_steam: Vec<PathBuf>,
+    /// Le journal de contenu de Steam (`<dossier de Steam>\logs\content_log.txt`) : le total des morceaux.
+    pub journal_steam: Option<PathBuf>,
 }
 
 impl Sources {
     /// Les dossiers des lanceurs de CE PC (registre).
     pub fn du_pc() -> Sources {
         let donnees = crate::boutiques::dossier_donnees_epic();
+        let steam = crate::boutiques::dossier_steam();
         Sources {
             manifestes_epic: donnees.as_ref().map(|d| d.join("Manifests")),
             repli_epic: donnees.as_deref().map(crate::boutiques::repli_epic).unwrap_or_default(),
-            bibliotheques_steam: crate::boutiques::dossier_steam().map(|s| crate::boutiques::bibliotheques_steam(&s)).unwrap_or_default(),
+            bibliotheques_steam: steam.as_deref().map(crate::boutiques::bibliotheques_steam).unwrap_or_default(),
+            journal_steam: steam.map(|s| s.join("logs").join("content_log.txt")),
         }
     }
 }
 
 /// Une relecture : les mesures et les installations finies des clés `cles` (« epic:<AppName> », « steam:<appid> »),
 /// et si un parcours de dossier a été lent. Seuls les dossiers des installations EN COURS qui correspondent à une clé
-/// sont parcourus.
-pub fn relire(sources: &Sources, cles: &BTreeSet<String>) -> (BTreeMap<String, Mesure>, BTreeSet<String>, bool) {
+/// sont parcourus. `memoire` : ce que le suivi garde des téléchargements Steam (total des morceaux, fichiers `.patch`).
+pub fn relire(sources: &Sources, cles: &BTreeSet<String>, memoire: &mut MemoireSteam) -> (BTreeMap<String, Mesure>, BTreeSet<String>, bool) {
     let mut mesures = BTreeMap::new();
     let mut finies = BTreeSet::new();
     let mut lent = false;
@@ -464,7 +714,7 @@ pub fn relire(sources: &Sources, cles: &BTreeSet<String>) -> (BTreeMap<String, M
             let fait = taille_dossier(&p.dossier, PARCOURS_MAX);
             lent |= debut.elapsed() > PARCOURS_LENT;
             // Un parcours abandonné n'est PAS une fiche absente : la mesure est inconnue, l'installation reste suivie.
-            mesures.insert(format!("epic:{app}"), Mesure { titre: p.nom.clone(), fait, total: p.taille_finale, estimation: true });
+            mesures.insert(format!("epic:{app}"), Mesure { titre: p.nom.clone(), fait, total: p.taille_finale, estimation: true, active: false, sans_pourcentage: false });
         }
         // Le manifeste COMPLET (jeu installé, dossier présent) : fini. (Des fichiers de quelques Ko, lus seulement
         // quand une installation Epic est suivie.)
@@ -479,7 +729,10 @@ pub fn relire(sources: &Sources, cles: &BTreeSet<String>) -> (BTreeMap<String, M
         if a.fini() {
             finies.insert(cle);
         } else if a.a_telecharger > 0 || !crate::boutiques::steam_installe(a.etat) {
-            mesures.insert(cle, Mesure { titre: a.nom.clone().unwrap_or_default(), fait: Some(a.telecharge), total: a.a_telecharger, estimation: false });
+            // Steam n'écrit pas `BytesDownloaded` pendant le téléchargement (06/12) : ses fichiers `.patch` et son journal.
+            let patches = patches_steam(&sources.bibliotheques_steam, &appid);
+            let memo = memoire.entry(appid.clone()).or_default();
+            mesures.insert(cle, mesure_steam(&a, &patches, sources.journal_steam.as_deref(), memo));
         }
     }
     (mesures, finies, lent)
@@ -619,6 +872,8 @@ impl Suivi {
         let mut rythme = RYTHME;
         // Les dossiers des lanceurs (registre, libraryfolders.vdf) : relus au plus une fois par minute.
         let mut sources: Option<(Instant, Sources)> = None;
+        // Le total des morceaux et les fichiers `.patch` des téléchargements Steam suivis.
+        let mut memoire = MemoireSteam::new();
         loop {
             // Attendre le rythme (ou un réveil), et tant que Frogtend est inactif.
             let (cles, generation) = {
@@ -641,15 +896,18 @@ impl Suivi {
             if sources.as_ref().is_none_or(|(le, _)| le.elapsed() >= SOURCES_VALABLES) {
                 sources = Some((Instant::now(), Sources::du_pc()));
             }
-            let (mesures, finies, lent) = relire(&sources.as_ref().expect("lues juste avant").1, &cles);
+            let (mesures, finies, lent) = relire(&sources.as_ref().expect("lues juste avant").1, &cles, &mut memoire);
             rythme = if lent { RYTHME_LENT } else { RYTHME };
             // Le tour ET l'envoi sous le verrou : un oubli (changement de profil) ne peut pas passer entre les deux, et
             // un état d'avant l'oubli n'est jamais envoyé.
             let i = &mut *self.verrou();
             if i.generation != generation {
+                memoire.clear();
                 continue;
             }
             let etat = tour(&mut i.entrees, &cles, &mesures, &finies, maintenant());
+            // Un téléchargement Steam qui n'est plus suivi (fini, oublié) : son mémo aussi.
+            memoire.retain(|appid, _| i.entrees.contains_key(&format!("steam:{appid}")));
             i.dernier = etat.clone();
             emettre(&etat);
         }
@@ -799,7 +1057,7 @@ mod tests {
     }
 
     fn mesure(fait: u64) -> Mesure {
-        Mesure { titre: "Skyrim".into(), fait: Some(fait), total: 1000, estimation: true }
+        Mesure { titre: "Skyrim".into(), fait: Some(fait), total: 1000, estimation: true, active: false, sans_pourcentage: false }
     }
 
     #[test]
@@ -821,7 +1079,7 @@ mod tests {
         let mut e = Entree::nouvelle("steam", "620", "Portal 2", Some(100), 100);
         avancer(&mut e, None, false, 102);
         assert!(vue(&e, 102).unwrap().attente, "pas encore d'acf : en attente");
-        let m = Mesure { titre: "Portal 2".into(), fait: Some(0), total: 500, estimation: false };
+        let m = Mesure { titre: "Portal 2".into(), fait: Some(0), total: 500, estimation: false, active: false, sans_pourcentage: false };
         assert_eq!(avancer(&mut e, Some(&m), false, 105), Issue::Suivie);
         let v = vue(&e, 105).expect("montrée");
         assert_eq!((v.pourcent, v.estimation, v.attente), (0, false, false));
@@ -864,7 +1122,7 @@ mod tests {
         let mut e = Entree::nouvelle("epic", "Flour", "", Some(100), 100);
         avancer(&mut e, Some(&mesure(400)), false, 100);
         avancer(&mut e, Some(&mesure(500)), false, 105);
-        let inconnue = Mesure { titre: "Skyrim".into(), fait: None, total: 1000, estimation: true };
+        let inconnue = Mesure { titre: "Skyrim".into(), fait: None, total: 1000, estimation: true, active: false, sans_pourcentage: false };
         for t in [110, 200, 400, 1000] {
             assert_eq!(avancer(&mut e, Some(&inconnue), false, t), Issue::Suivie, "fiche présente, dossier trop long à parcourir : gardée ({t})");
         }
@@ -965,12 +1223,12 @@ mod tests {
         std::fs::write(b.join("steamapps/appmanifest_500.acf"), acf("500", 1026, 1000, 1)).unwrap();
         let sans_dossier = bibliotheque(&d, "SansDossier", false);
         std::fs::write(sans_dossier.join("steamapps/appmanifest_300.acf"), acf("300", 4, 1000, 1000)).unwrap();
-        let sources = Sources { manifestes_epic: Some(manifestes.clone()), repli_epic: Default::default(), bibliotheques_steam: vec![b.clone(), sans_dossier] };
+        let sources = Sources { manifestes_epic: Some(manifestes.clone()), repli_epic: Default::default(), bibliotheques_steam: vec![b.clone(), sans_dossier], journal_steam: None };
         let cles: BTreeSet<String> = ["epic:Flour", "epic:Terra", "epic:Vide", "steam:620", "steam:400", "steam:300"].iter().map(|s| s.to_string()).collect();
-        let (mesures, finies, _) = relire(&sources, &cles);
-        assert_eq!(mesures.get("epic:Flour"), Some(&Mesure { titre: "Skyrim Special Edition".into(), fait: Some(250), total: 1000, estimation: true }));
+        let (mesures, finies, _) = relire(&sources, &cles, &mut MemoireSteam::new());
+        assert_eq!(mesures.get("epic:Flour"), Some(&Mesure { titre: "Skyrim Special Edition".into(), fait: Some(250), total: 1000, estimation: true, active: false, sans_pourcentage: false }));
         assert_eq!(mesures.get("epic:Vide").map(|m| m.fait), Some(None));
-        assert_eq!(mesures.get("steam:620"), Some(&Mesure { titre: "Portal 2".into(), fait: Some(420), total: 1000, estimation: false }));
+        assert_eq!(mesures.get("steam:620"), Some(&Mesure { titre: "Portal 2".into(), fait: Some(420), total: 1000, estimation: false, active: false, sans_pourcentage: false }));
         assert!(!mesures.contains_key("epic:Fortnite") && !mesures.contains_key("steam:500"), "seulement les clés suivies");
         assert_eq!(finies, ["epic:Terra".to_string(), "steam:400".to_string()].into(), "un acf « fini » sans dossier du jeu n'est jamais une fin");
         // Lecture seule : rien n'a changé chez Epic ni chez Steam.
@@ -978,7 +1236,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(b.join("steamapps/appmanifest_620.acf")).unwrap(), acf("620", 1026, 1000, 420));
         // Un manifeste trop gros n'est pas lu.
         std::fs::write(b.join("steamapps/appmanifest_620.acf"), format!("{}{}", acf("620", 1026, 1000, 420), " ".repeat(PLAFOND_ACF as usize))).unwrap();
-        let (mesures, _, _) = relire(&sources, &cles);
+        let (mesures, _, _) = relire(&sources, &cles, &mut MemoireSteam::new());
         assert!(!mesures.contains_key("steam:620"));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1035,5 +1293,303 @@ mod tests {
         s.ajouter(vec![entree("steam", "620", "Portal 2", false).unwrap()], Some(s.generation()), |_| {});
         assert_eq!(s.verrou().entrees.len(), 1);
         s.oublier();
+    }
+
+    // ---- Steam : fichiers `.patch` et journal de contenu (relevé réel du 06/12) ----
+
+    /// Un fichier `.patch` de Steam avec `n` morceaux reçus (en-tête du relevé réel d'un dépôt actif).
+    fn patch(n: usize) -> Vec<u8> {
+        let mut o = vec![0x4d, 0x4f, 0x34, 0x32, 0, 0, 0, 0, 0x4f, 0x32, 0x5f, 0x68, 0x77, 0x3c, 0xd5, 0x39, 0xff, 0x02, 0x15, 0x7b, 0x09, 0, 0, 0];
+        for _ in 0..n {
+            o.extend_from_slice(&[0xc0, 0x71, 0xf4, 0x0e, 0xa7, 0xf5, 0x34, 0xda, 0xa4, 0xbd, 0xed, 0x2b, 0x07, 0x55, 0xb7, 0xa2, 0xcd, 0x72, 0xda, 0xe5, 0x04, 0x01, 0x00, 0x00]);
+        }
+        o
+    }
+
+    /// Un extrait du journal : une ANCIENNE mise à jour du même jeu, la dernière (lignes réelles du 06/12), puis celle
+    /// d'une autre application.
+    const JOURNAL: &str = "[2026-12-01 10:00:00] AppID 920210 update started : download 0/10, store 0/0, reuse 0/0, delta 0/0, stage 0/10 \n\
+[2026-12-01 10:00:00] Downloading 999 chunks for depot 920211 (1)\n\
+[2026-12-06 19:15:21] AppID 920210 update started : download 0/39109239728, store 0/0, reuse 0/0, delta 0/0, stage 0/40804920035 \n\
+[2026-12-06 19:15:21] AppID 920210 state changed : Update Required,Update Queued,Update Optional,Update Running,Update Started,\n\
+[2026-12-06 19:15:21] Downloading 40195 chunks for depot 920211 (4167303513751106127)\n\
+[2026-12-06 19:16:29] Current download rate: 845.845 Mbps\n\
+[2026-12-06 19:21:26] Downloading 1 chunks for depot 1353940 (5153048567318158062)\n\
+[2026-12-06 19:21:27] Downloading 16 chunks for depot 1353942 (8313614714027119494)\n\
+[2026-12-06 19:30:00] AppID 620 update started : download 0/5, store 0/0, reuse 0/0, delta 0/0, stage 0/5 \n\
+[2026-12-06 19:30:00] Downloading 77 chunks for depot 621 (1)\n";
+
+    #[test]
+    fn le_journal_donne_les_totaux_de_la_derniere_mise_a_jour() {
+        let t = totaux_journal(JOURNAL, "920210").expect("mise à jour trouvée");
+        let attendu: BTreeMap<String, u64> = [("920211".to_string(), 40195), ("1353940".to_string(), 1), ("1353942".to_string(), 16)].into();
+        assert_eq!(t, attendu, "la dernière mise à jour seulement, plusieurs dépôts, jamais ceux d'une autre application");
+        assert_eq!(totaux_journal(JOURNAL, "620"), Some([("621".to_string(), 77)].into()));
+        assert_eq!(totaux_journal(JOURNAL, "92021"), None, "un appid préfixe d'un autre n'est pas lui");
+        assert_eq!(totaux_journal("[2026-12-06 19:15:21] Current download rate: 1 Mbps\n", "920210"), None);
+        assert_eq!(totaux_journal("[2026-12-06 19:15:21] AppID 920210 update started : download 0/1\n", "920210"), Some(BTreeMap::new()), "commencée, aucun dépôt annoncé");
+        assert_eq!(
+            totaux_journal("[x] AppID 920210 update started\r\n[x] Downloading 12 chunks for depot 920211 (4)\r\n", "920210"),
+            Some([("920211".to_string(), 12)].into()),
+            "fins de ligne CRLF"
+        );
+    }
+
+    #[test]
+    fn seule_la_fin_du_journal_est_lue() {
+        let d = dossier("fin-journal");
+        let f = d.join("content_log.txt");
+        std::fs::write(&f, "ligne un\nligne deux\nligne trois\n").unwrap();
+        assert_eq!(lire_fin(&f, 1024), Some(("ligne un\nligne deux\nligne trois\n".to_string(), 32)), "petit fichier : en entier");
+        assert_eq!(lire_fin(&f, 14), Some(("ligne trois\n".to_string(), 32)), "la ligne coupée au début n'est jamais lue");
+        assert_eq!(lire_fin(&f, 5), Some((String::new(), 32)));
+        assert_eq!(lire_fin(&d.join("absent.txt"), 1024), None);
+        assert_eq!(lire_fin(&d, 1024), None, "un dossier n'est pas un journal");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn un_patch_steam_se_compte_par_sa_taille_et_son_entete() {
+        assert_eq!(morceaux_patch(b"MO42", 24), Some(0), "un dépôt sans rien à télécharger : 24 octets (relevé réel)");
+        assert_eq!(morceaux_patch(b"MO42", 24 + 24 * 40039), Some(40039));
+        assert_eq!(morceaux_patch(b"MO43", 48), None, "en-tête inconnu : format changé par Valve");
+        assert_eq!(morceaux_patch(b"MO42", 50), None, "taille qui n'est pas un multiple d'une entrée");
+        assert_eq!(morceaux_patch(b"MO42", 10), None, "plus petit que l'en-tête");
+        assert_eq!(morceaux_patch(b"MO42", PLAFOND_PATCH + 24), None, "trop gros");
+        assert_eq!(morceaux_patch(b"MO", 48), None);
+    }
+
+    #[test]
+    fn les_patchs_steam_d_un_jeu_se_lisent_en_lecture_seule() {
+        let d = dossier("patchs");
+        let b = bibliotheque(&d, "Steam", false);
+        let dl = b.join("steamapps/downloading");
+        std::fs::create_dir_all(dl.join("920210")).unwrap();
+        std::fs::write(dl.join("state_920210_920211.patch"), patch(3)).unwrap();
+        std::fs::write(dl.join("state_920210_1353940.patch"), patch(0)).unwrap();
+        let mut mauvais = patch(2);
+        mauvais[3] = b'3';
+        std::fs::write(dl.join("state_920210_1353941.patch"), &mauvais).unwrap();
+        let mut bancal = patch(1);
+        bancal.push(0);
+        std::fs::write(dl.join("state_920210_1353942.patch"), &bancal).unwrap();
+        std::fs::write(dl.join("state_620_621.patch"), patch(5)).unwrap();
+        std::fs::write(dl.join("state_920210_abc.patch"), patch(5)).unwrap();
+        std::fs::write(dl.join("state_9202100_1.patch"), patch(5)).unwrap();
+        let mut l = patches_steam(&[b.clone(), d.join("absente")], "920210");
+        l.sort_by(|a, b| a.depot.cmp(&b.depot));
+        let vus: Vec<(&str, Option<u64>)> = l.iter().map(|p| (p.depot.as_str(), p.morceaux)).collect();
+        assert_eq!(vus, vec![("1353940", Some(0)), ("1353941", None), ("1353942", None), ("920211", Some(3))], "en-tête invalide, taille bancale : signe d'activité seulement");
+        assert_eq!(l[3].taille, 24 + 3 * 24);
+        assert!(l[3].modifie.is_some());
+        assert_eq!(std::fs::read(dl.join("state_920210_920211.patch")).unwrap(), patch(3), "lecture seule");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn p(depot: &str, morceaux: Option<u64>) -> PatchSteam {
+        PatchSteam { chemin: PathBuf::from(format!("state_1_{depot}.patch")), depot: depot.into(), taille: 24 + 24 * morceaux.unwrap_or(0), modifie: None, morceaux }
+    }
+
+    #[test]
+    fn l_estimation_steam_suit_les_morceaux_recus() {
+        let totaux: BTreeMap<String, u64> = [("920211".to_string(), 40195)].into();
+        // Relevé réel : 20 482 morceaux sur 40 195 à 19:18:25, 39 109 239 728 octets à télécharger.
+        let f = estimer_steam(39_109_239_728, &[p("920211", Some(20482)), p("1353940", Some(0))], &totaux).expect("estimée");
+        assert_eq!(pourcentage(f, 39_109_239_728), 50);
+        assert_eq!(estimer_steam(1000, &[p("920211", Some(40195))], &totaux).map(|f| pourcentage(f, 1000)), Some(99), "jamais 100 % avant la fin");
+        assert_eq!(estimer_steam(1000, &[p("920211", Some(10)), p("9", None)], &totaux), None, "un fichier au format inconnu : pas de pourcentage");
+        assert_eq!(estimer_steam(1000, &[p("777", Some(10))], &totaux), None, "un dépôt sans total : pas de pourcentage");
+        assert_eq!(estimer_steam(1000, &[p("920211", Some(50_000))], &totaux), None, "plus que le total : pas de pourcentage");
+        assert_eq!(estimer_steam(1000, &[], &totaux), None, "aucun fichier");
+        assert_eq!(estimer_steam(0, &[p("920211", Some(10))], &totaux), None, "rien à télécharger");
+        assert_eq!(estimer_steam(1000, &[p("920211", Some(0))], &BTreeMap::new()), None, "total nul");
+        assert_eq!(estimer_steam(u64::MAX, &[p("920211", Some(40195))], &totaux), Some(u64::MAX), "pas de débordement");
+    }
+
+    fn acf_steam(a_telecharger: u64, telecharge: u64) -> AcfSteam {
+        AcfSteam { appid: "920210".into(), nom: Some("LEGO Star Wars".into()), etat: 1026, a_telecharger, telecharge, installdir: "LEGO".into(), dossier_present: false }
+    }
+
+    #[test]
+    fn la_mesure_steam_estime_avec_le_journal_et_ne_le_relit_pas() {
+        let d = dossier("mesure-steam");
+        let b = bibliotheque(&d, "Steam", false);
+        let dl = b.join("steamapps/downloading");
+        std::fs::create_dir_all(&dl).unwrap();
+        let journal = d.join("content_log.txt");
+        std::fs::write(&journal, JOURNAL).unwrap();
+        // Total : 40 195 + 1 + 16 = 40 212 morceaux.
+        std::fs::write(dl.join("state_920210_920211.patch"), patch(20106)).unwrap();
+        let mut memo = MemoSteam::default();
+        let a = acf_steam(40_212_000, 0);
+        let m = mesure_steam(&a, &patches_steam(std::slice::from_ref(&b), "920210"), Some(&journal), &mut memo);
+        assert_eq!((m.fait, m.total, m.estimation, m.sans_pourcentage, m.active), (Some(20_106_000), 40_212_000, true, false, false));
+        assert_eq!(m.titre, "LEGO Star Wars");
+        // Le journal est remplacé par n'importe quoi : il n'est plus relu (le total suffit).
+        std::fs::write(&journal, "rien").unwrap();
+        std::fs::write(dl.join("state_920210_920211.patch"), patch(30000)).unwrap();
+        let m = mesure_steam(&a, &patches_steam(std::slice::from_ref(&b), "920210"), Some(&journal), &mut memo);
+        assert_eq!((m.fait, m.estimation, m.active), (Some(30_000_000), true, true));
+        // Le dépôt fini perd son fichier : l'estimation est gardée au plus haut (jamais un recul).
+        std::fs::remove_file(dl.join("state_920210_920211.patch")).unwrap();
+        std::fs::write(dl.join("state_920210_1353940.patch"), patch(0)).unwrap();
+        let m = mesure_steam(&a, &patches_steam(std::slice::from_ref(&b), "920210"), Some(&journal), &mut memo);
+        assert_eq!((m.fait, m.estimation, m.sans_pourcentage), (Some(30_000_000), true, false));
+        // Lecture seule : rien n'a changé chez Steam.
+        assert_eq!(std::fs::read_to_string(&journal).unwrap(), "rien");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn la_mesure_steam_garde_le_plus_haut_de_l_acf_et_de_l_estimation() {
+        let totaux: BTreeMap<String, u64> = [("920211".to_string(), 100)].into();
+        let mut memo = MemoSteam { totaux: Some(totaux), ..Default::default() };
+        // L'acf est écrit (après une pause) et dit plus que l'estimation : l'acf, un vrai compteur.
+        let m = mesure_steam(&acf_steam(1000, 600), &[p("920211", Some(40))], None, &mut memo);
+        assert_eq!((m.fait, m.estimation), (Some(600), false));
+        // L'estimation dépasse l'acf : l'estimation.
+        let m = mesure_steam(&acf_steam(1000, 600), &[p("920211", Some(70))], None, &mut memo);
+        assert_eq!((m.fait, m.estimation), (Some(700), true));
+        // Un autre total d'octets (nouvelle mise à jour) : l'ancienne estimation ne compte plus.
+        let m = mesure_steam(&acf_steam(5000, 0), &[p("920211", Some(10))], None, &mut memo);
+        assert_eq!((m.fait, m.estimation), (Some(500), true));
+    }
+
+    #[test]
+    fn sans_total_steam_ne_donne_qu_un_signe_d_activite() {
+        let d = dossier("activite");
+        let b = bibliotheque(&d, "Steam", false);
+        let dl = b.join("steamapps/downloading");
+        std::fs::create_dir_all(&dl).unwrap();
+        let journal = d.join("content_log.txt");
+        let ligne = "[2026-12-06 19:16:29] Current download rate: 845.845 Mbps\n";
+        std::fs::write(&journal, ligne).unwrap();
+        std::fs::write(dl.join("state_920210_920211.patch"), patch(10)).unwrap();
+        let a = acf_steam(1000, 0);
+        let mut memo = MemoSteam::default();
+        let m = mesure_steam(&a, &patches_steam(std::slice::from_ref(&b), "920210"), Some(&journal), &mut memo);
+        assert_eq!((m.fait, m.estimation, m.sans_pourcentage, m.active), (Some(0), false, true, false), "pas de pourcentage inventé ; première lecture : pas encore d'activité");
+        assert_eq!(memo.journal_lu, Some(ligne.len() as u64));
+        std::fs::write(dl.join("state_920210_920211.patch"), patch(11)).unwrap();
+        let m = mesure_steam(&a, &patches_steam(std::slice::from_ref(&b), "920210"), Some(&journal), &mut memo);
+        assert!(m.active && m.sans_pourcentage, "le fichier a bougé : Steam travaille");
+        let m = mesure_steam(&a, &patches_steam(std::slice::from_ref(&b), "920210"), Some(&journal), &mut memo);
+        assert!(!m.active, "rien n'a bougé");
+        // Un format inconnu (Valve a changé) : signe d'activité quand même.
+        std::fs::write(dl.join("state_920210_920211.patch"), [b'X'; 53]).unwrap();
+        let m = mesure_steam(&a, &patches_steam(std::slice::from_ref(&b), "920210"), Some(&journal), &mut memo);
+        assert!(m.active && m.sans_pourcentage);
+        // Aucun fichier `.patch` (Steam en file d'attente) : le 0 % de l'acf, comme avant.
+        std::fs::remove_file(dl.join("state_920210_920211.patch")).unwrap();
+        let m = mesure_steam(&a, &[], Some(&journal), &mut memo);
+        assert!(!m.sans_pourcentage);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn un_total_qui_manque_est_recherche_seulement_si_le_journal_a_change() {
+        let d = dossier("recherche");
+        let journal = d.join("content_log.txt");
+        std::fs::write(&journal, "[x] AppID 920210 update started\n").unwrap();
+        let mut memo = MemoSteam::default();
+        let patches = [p("920211", Some(5))];
+        let m = mesure_steam(&acf_steam(1000, 0), &patches, Some(&journal), &mut memo);
+        assert!(m.sans_pourcentage, "commencée, dépôt pas encore annoncé");
+        // Le dépôt est annoncé : le journal a grossi, il est relu.
+        std::fs::write(&journal, "[x] AppID 920210 update started\n[x] Downloading 10 chunks for depot 920211 (1)\n").unwrap();
+        let m = mesure_steam(&acf_steam(1000, 0), &patches, Some(&journal), &mut memo);
+        assert_eq!((m.fait, m.estimation), (Some(500), true));
+        // Un nouveau dépôt reçoit sans total, journal de même taille : jamais relu (pas de lecture à chaque tour).
+        let taille = std::fs::metadata(&journal).unwrap().len();
+        std::fs::write(&journal, "x".repeat(taille as usize)).unwrap();
+        let m = mesure_steam(&acf_steam(1000, 0), &[p("920211", Some(5)), p("1353940", Some(1))], Some(&journal), &mut memo);
+        assert_eq!(memo.totaux, Some([("920211".to_string(), 10)].into()), "le total gardé n'est pas remplacé");
+        assert_eq!((m.fait, m.estimation), (Some(500), true), "l'estimation déjà faite reste (au plus haut)");
+        assert!(total_a_chercher(&[p("1353940", Some(1))], memo.totaux.as_ref()));
+        assert!(!total_a_chercher(&[p("920211", Some(10)), p("1353940", Some(0))], memo.totaux.as_ref()));
+        assert!(total_a_chercher(&[p("920211", Some(11))], memo.totaux.as_ref()), "plus que le total : nouvelle mise à jour");
+        assert!(total_a_chercher(&[], None), "jamais trouvé");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn un_nouveau_depot_annonce_fait_repartir_l_estimation_du_calcul() {
+        let d = dossier("nouveau-depot");
+        let journal = d.join("content_log.txt");
+        let un = "[x] AppID 920210 update started\n[x] Downloading 100 chunks for depot 920211 (1)\n";
+        std::fs::write(&journal, un).unwrap();
+        let mut memo = MemoSteam::default();
+        // Le 1er dépôt est presque fini : 99 % du total connu.
+        let m = mesure_steam(&acf_steam(2000, 0), &[p("920211", Some(99))], Some(&journal), &mut memo);
+        assert_eq!(m.fait, Some(1980));
+        // Le 2e dépôt (aussi gros) est annoncé et commence : l'estimation redescend à la moitié, jamais collée à 99 %.
+        std::fs::write(&journal, format!("{un}[x] Downloading 100 chunks for depot 920212 (2)\n")).unwrap();
+        let m = mesure_steam(&acf_steam(2000, 0), &[p("920211", Some(100)), p("920212", Some(2))], Some(&journal), &mut memo);
+        assert_eq!((m.fait, m.estimation), (Some(1020), true));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn mesure_steam_brute(fait: u64, active: bool, sans_pourcentage: bool) -> Mesure {
+        Mesure { titre: "LEGO".into(), fait: Some(fait), total: 1000, estimation: !sans_pourcentage, active, sans_pourcentage }
+    }
+
+    #[test]
+    fn un_patch_qui_bouge_empeche_l_arret_et_un_patch_immobile_le_laisse_venir() {
+        let mut e = Entree::nouvelle("steam", "920210", "LEGO", Some(100), 100);
+        avancer(&mut e, Some(&mesure_steam_brute(0, false, true)), false, 100);
+        let v = vue(&e, 100).expect("montrée");
+        assert_eq!((v.sans_pourcentage, v.pourcent, v.attente, v.arret), (true, 0, false, false), "« ⬇ Steam télécharge le jeu… » sans pourcentage");
+        for t in (105..=300).step_by(5) {
+            avancer(&mut e, Some(&mesure_steam_brute(0, true, true)), false, t);
+        }
+        assert!(!vue(&e, 300).unwrap().arret, "acf immobile à 0, mais le patch bouge : jamais « à l'arrêt »");
+        avancer(&mut e, Some(&mesure_steam_brute(0, false, true)), false, 330);
+        assert!(!vue(&e, 330).unwrap().arret);
+        avancer(&mut e, Some(&mesure_steam_brute(0, false, true)), false, 360);
+        assert!(vue(&e, 360).unwrap().arret, "le patch ne bouge plus depuis une minute : à l'arrêt");
+        // Une estimation arrive : le pourcentage revient.
+        avancer(&mut e, Some(&mesure_steam_brute(420, true, false)), false, 365);
+        let v = vue(&e, 365).unwrap();
+        assert_eq!((v.sans_pourcentage, v.pourcent, v.estimation, v.arret), (false, 42, true, false));
+    }
+
+    #[test]
+    fn un_telechargement_steam_trouve_au_demarrage_est_confirme_par_son_activite() {
+        let mut e = Entree::nouvelle("steam", "920210", "", None, 100);
+        assert_eq!(avancer(&mut e, Some(&mesure_steam_brute(0, false, true)), false, 100), Issue::Suivie);
+        assert!(vue(&e, 100).is_none(), "pas encore vu travailler");
+        avancer(&mut e, Some(&mesure_steam_brute(0, true, true)), false, 105);
+        assert!(vue(&e, 105).is_some_and(|v| v.sans_pourcentage));
+        // Une fiche ancienne dont rien ne bouge : oubliée comme avant.
+        let mut e = Entree::nouvelle("steam", "920210", "", None, 100);
+        avancer(&mut e, Some(&mesure_steam_brute(0, false, true)), false, 100);
+        assert_eq!(avancer(&mut e, Some(&mesure_steam_brute(0, false, true)), false, 100 + DELAI_CONFIRMATION), Issue::Oubliee);
+    }
+
+    #[test]
+    fn la_relecture_estime_steam_avec_ses_fichiers_patch_et_son_journal() {
+        let d = dossier("relire-steam");
+        let b = bibliotheque(&d, "Steam", true);
+        // L'acf réel pendant le téléchargement : BytesDownloaded à 0.
+        let texte = acf("920210", 1026, 40_212_000, 0);
+        std::fs::write(b.join("steamapps/appmanifest_920210.acf"), &texte).unwrap();
+        std::fs::create_dir_all(b.join("steamapps/downloading")).unwrap();
+        std::fs::write(b.join("steamapps/downloading/state_920210_920211.patch"), patch(20106)).unwrap();
+        let journal = d.join("content_log.txt");
+        std::fs::write(&journal, JOURNAL).unwrap();
+        let sources = Sources { bibliotheques_steam: vec![b.clone()], journal_steam: Some(journal.clone()), ..Default::default() };
+        let cles: BTreeSet<String> = ["steam:920210".to_string()].into();
+        let mut memoire = MemoireSteam::new();
+        let (mesures, finies, _) = relire(&sources, &cles, &mut memoire);
+        assert!(finies.is_empty());
+        let m = &mesures["steam:920210"];
+        assert_eq!((m.fait, m.total, m.estimation, m.sans_pourcentage), (Some(20_106_000), 40_212_000, true, false));
+        assert!(memoire["920210"].totaux.is_some(), "le total est gardé");
+        // Sans journal : signe d'activité seulement.
+        let sources = Sources { journal_steam: None, ..sources };
+        let (mesures, _, _) = relire(&sources, &cles, &mut MemoireSteam::new());
+        assert!(mesures["steam:920210"].sans_pourcentage);
+        assert_eq!(std::fs::read_to_string(b.join("steamapps/appmanifest_920210.acf")).unwrap(), texte, "lecture seule");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
