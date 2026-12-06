@@ -6,6 +6,10 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 « Mes mods » relu (0.252.1)
+- [ ] 1. Installe un mod depuis « 📚 Tous les mods », puis clique « 🧩 Mes mods » : il est là, et le filtre
+      « ✅ Posés par Frogtend » aussi, sans rouvrir la page.
+
 ## 🧩 Les mods dans les jeux Epic (0.252.0)
 - [x] 1. Skyrim SE (Epic) ▸ ⚙ Gérer le jeu ▸ Triches et Cheat Engine : le bouton « 🧩 Voir, installer ou retirer les
       mods » est là (avant : « ne sait pas encore poser de mods dans les jeux de cette boutique »).

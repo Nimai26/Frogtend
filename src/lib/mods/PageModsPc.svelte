@@ -100,6 +100,9 @@
       // La liste remonte avec un champ de recherche vide : la recherche d'avant est oubliée (jamais ses résultats seuls).
       nx.rechercher('');
     }
+    // Retour sur « Mes mods » : relue (un mod posé depuis « Tous les mods », un pack, un retrait… — Seb 06/12 : Cyber
+    // Engine Tweaks posé, absent de « Mes mods »).
+    if (m === 'mes') void ms.relire();
     mode = m;
     await tick();
     selectionner(document.querySelector<HTMLElement>(`[data-mode="${m}"]`));

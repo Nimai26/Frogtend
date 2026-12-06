@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.252.1 — 🧩 « Mes mods » à jour après une installation
+
+- Un mod installé depuis « 📚 Tous les mods » apparaît tout de suite en revenant sur « 🧩 Mes mods » (avec le filtre
+  « ✅ Posés par Frogtend »). Avant, il fallait rouvrir la page.
+- Trainer : le texte des touches est juste (on voit le trainer par Alt+Tab ; chez FLiNG, surtout le pavé numérique,
+  seul ou avec Ctrl ou Alt), au lieu de « souvent F1, F2… ».
+
 ## 0.252.0 — 🧩 Les mods dans les jeux Epic
 
 - La page Mods, les packs et les presets ReShade marchent aussi pour les jeux Epic Games (avant : Steam et GOG

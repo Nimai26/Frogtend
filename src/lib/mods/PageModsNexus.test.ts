@@ -161,6 +161,16 @@ describe('« Tous les mods » au bureau', () => {
     expect(document.activeElement?.textContent).toBe('🧩 Mes mods');
   });
 
+  it('un mod posé depuis « Tous les mods » apparaît en revenant sur « Mes mods » (relue ; Seb 06/12, Cyber Engine Tweaks)', async () => {
+    await ouvrir();
+    // La pose s'est faite pendant qu'on était sur « Tous les mods » : le disque a changé.
+    simu.poses = [{ cle: 'cet-cle', mod_nom: 'Cyber Engine Tweaks', fichier: 'cet.zip', pose_le: '1', etat: 'installe', fichiers: [] }];
+    await fireEvent.click(screen.getByRole('button', { name: '🧩 Mes mods' }));
+    await attendre();
+    expect([...document.querySelectorAll('li[data-cle] [data-sorte="nom"]')].map((n) => n.textContent?.trim())).toContain('Cyber Engine Tweaks');
+    simu.poses = [];
+  });
+
   it('l’onglet « Tous » (déjà lu : pas redemandé) dit les verdicts, jamais vert pendant la vérification', async () => {
     await ouvrir();
     await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
