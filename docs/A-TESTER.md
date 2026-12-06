@@ -116,9 +116,9 @@
       leur verdict, sans que la liste bouge. (Tant que la version de ton exe n'est pas reliée à « 2.50 » dans
       Firehouse, tout peut rester « ❔ Compatibilité inconnue ».)
 - [x] 3. (validé par Seb le 06/12 : onglet Tous, « archive » → 2 342, tri « Les plus récents » relu sans vider) Rechercher « archive », changer de tri : la liste est relue. (Seb 04/12 : recherche à 0 = défaut Firehouse corrigé en 4.47.2 ; tris qui vidaient la liste = défaut Frogtend corrigé en 0.246.2 → à refaire)
-- [ ] 4. Installer « Cyber Engine Tweaks » : lire l'accord (taille, mention de l'IA, parties), puis « préparation chez
+- [x] 4. (validé par Seb le 06/12 : question du risque, accord, 19 fichiers posés, vu dans Mes mods) Installer « Cyber Engine Tweaks » : lire l'accord (taille, mention de l'IA, parties), puis « préparation chez
       Firehouse », puis la pose ; le voir dans « Mes mods ».
-- [ ] 5. Installer « ArchiveXL » : RED4ext annoncé dans le même accord et posé AVANT.
+- [x] 5. (validé par Seb le 06/12 : RED4ext ajouté d'office dans l'accord, 3 mods posés) Installer « ArchiveXL » : RED4ext annoncé dans le même accord et posé AVANT.
 - [ ] 6. Skyrim SE ▸ « Immersive Citizens » : la fenêtre des options ; essayer deux options du groupe « une au plus »
       (refusé, dit dans la fenêtre), puis valider ; le mod est allumé dans le jeu.
 - [ ] 7. Retirer un mod posé : le texte sur les parties est dit ; le jeu revient comme avant.
