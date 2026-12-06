@@ -7,10 +7,11 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## ⬇ La barre d'une installation Steam (0.251.1)
-- [ ] 1. Un jeu Steam non installé ▸ « ⬇ Installer (Steam) », valide dans Steam : la barre « environ N % » avance au
+- [x] 1. Un jeu Steam non installé ▸ « ⬇ Installer (Steam) », valide dans Steam : la barre « environ N % » avance au
       même rythme que celle de Steam (à quelques % près), jamais « ⏸ ne bouge plus » pendant qu'il télécharge.
 - [ ] 2. Pause dans Steam : au bout d'une minute « ⏸ L'installation ne bouge plus… ». Reprise : la barre repart.
-- [ ] 3. Fin : ▶ Jouer quelques secondes après Steam (plus de délai d'une minute).
+- [x] 3. Fin : ▶ Jouer quelques secondes après Steam (plus de délai d'une minute).
+      ✅ 06/12 : Dead Rising 4 (48 Go) — 3 % comme Steam, ~92 %, puis ▶ Jouer.
 
 ## 🎮 Bibliothèque PC envoyée à Firehouse (0.251.0)
 - [ ] 1. Ouvre Frogtend (ton profil) : rien ne s'affiche. Dans Firehouse ▸ Mods PC (écran admin), tes jeux PC
@@ -22,7 +23,7 @@
 - [ ] 2. Après avoir validé dans Epic : une barre « environ N % » qui avance (fiche, carte de la grille).
 - [ ] 3. Pause dans Epic : au bout d'une minute « ⏸ L'installation ne bouge plus… ». Reprise : la barre repart.
 - [ ] 4. Fin : « ✅ « Titre » est installé : ▶ Jouer. » et le bouton ▶ Jouer, sans repasser par « Installer ».
-- [ ] 5. Même chose avec un petit jeu Steam (vrai pourcentage).
+- [x] 5. Même chose avec un petit jeu Steam (vrai pourcentage).
 - [ ] 6. Taodbox : la pastille de la carte suit l'installation ; A pendant l'installation ramène le lanceur.
 
 ## ⬇ Installer un jeu Epic (0.249.1)
