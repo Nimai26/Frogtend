@@ -18,7 +18,7 @@ export const SANS_JEU_NEXUS = '🎯 Trainer : choisis d’abord le jeu dans 📚
 /** Au canapé, un trainer administrateur est refusé, dit AVANT. */
 export const REFUS_CANAPE = 'Ce trainer demande une autorisation de Windows qu’on ne donne pas à la manette : lance-le depuis le bureau.';
 /** Le rappel des touches, quand Firehouse n'en sert aucune (exemples réels du 04/12). */
-export const SANS_TOUCHES = 'Les touches du trainer s’affichent dans sa propre fenêtre (souvent F1, F2…) ; Firehouse ne les a pas encore traduites.';
+export const SANS_TOUCHES = 'Les touches du trainer s’affichent dans sa propre fenêtre (Alt+Tab pour la voir ; chez FLiNG, surtout le pavé numérique, seul ou avec Ctrl ou Alt) ; Firehouse ne les a pas encore traduites.';
 
 /** Le nom montré d'un trainer (« Trainer FLiNG (46 options) ») : celui de Firehouse, sinon un nom simple. */
 export function nomTrainer(v: Pick<TrainerVu, 'outil' | 'options'>): string {

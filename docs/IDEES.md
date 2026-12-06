@@ -1,5 +1,14 @@
 # Idées notées (à ne pas démarrer avant la fin du lot en cours)
 
+- **Piloter le trainer depuis le menu en jeu** (Seb, 06/12 : « pouvoir gérer les trainers depuis notre ui in game »,
+  en craignant un modèle par trainer). À ANALYSER : pas besoin d'un modèle par trainer — Frogtend n'a pas à comprendre
+  le trainer, seulement à appuyer SES touches à la place de la personne. Les trainers FLiNG ont tous le même principe
+  (une option = une touche ou une combinaison, surtout le pavé numérique avec Ctrl/Alt) et Firehouse sert déjà la
+  liste des touches (affichée en lecture dans la page 🎯 Trainer du menu en jeu, quand elle est traduite). Idée : chaque
+  option devient un bouton du menu en jeu (manette comprise) qui envoie la touche au jeu (SendInput), puis rend la main.
+  À vérifier AVANT : qu'un trainer lancé en administrateur reçoit bien une touche simulée par Frogtend non élevé (UIPI),
+  que la touche part quand le jeu a le premier plan (le menu doit s'effacer d'abord), et le format exact des touches
+  dans le contrat (combinaisons, touches « basculer » vs « maintenir »). Premier essai : Cyberpunk + FLiNG.
 - **Taodbox : refaire toute l'interface pour la version définitive** (Seb, 19/11 : « c'est un prototype l'ui de
   Taodbox, il faudra complètement la revoir en version définitive pour la rendre plus belle »). En attendant (0.212.1),
   seule la taille est corrigée : jaquettes d'après l'écran, réglage « Taille de Taodbox ».

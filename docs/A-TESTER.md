@@ -38,14 +38,15 @@
       seulement sa boutique.
 
 ## 🎯 Trainers FLiNG (0.249.0, lot M5a) — au bureau, Cyberpunk 2077
-- [ ] 1. 🧩 Mods ▸ « 🎯 Trainer » : « Sa plage de versions couvre ta version (v2.0-v2.5) », les touches.
-- [ ] 2. « ⬇ Installer le trainer » : un seul accord (taille, antivirus, administrateur) ; il va dans le dossier des
+- [x] 1. 🧩 Mods ▸ « 🎯 Trainer » : « Sa plage de versions couvre ta version (v2.0-v2.5) », les touches.
+- [x] 2. « ⬇ Installer le trainer » : un seul accord (taille, antivirus, administrateur) ; il va dans le dossier des
       outils.
-- [ ] 3. « 🎯 Jouer avec le trainer » : abri des parties, puis UNE fenêtre ; « Jouer avec le trainer ».
-- [ ] 4. Le jeu démarre ; ~20 s après sa fenêtre, Windows demande l'autorisation : Oui. Le jeu revient-il au premier
+- [x] 3. « 🎯 Jouer avec le trainer » : abri des parties, puis UNE fenêtre ; « Jouer avec le trainer ».
+- [x] 4. Le jeu démarre ; ~20 s après sa fenêtre, Windows demande l'autorisation : Oui. Le jeu revient-il au premier
       plan ?
-- [ ] 5. Menu en jeu ▸ page « 🎯 Trainer » ; essaie une touche (F1…) dans le jeu.
-- [ ] 6. Quitte le jeu : le trainer se ferme seul (sinon Frogtend dit « Le trainer est resté ouvert »).
+- [ ] 5. Menu en jeu ▸ page « 🎯 Trainer » ; essaie une touche du trainer (FLiNG : pavé numérique, Ctrl/Alt + pavé).
+      ✅ 06/12 (Seb, 0.252.0) : 1-4 et 6 OK (jeu resté devant ; trainer fermé avec la partie, 178 s). Pas de F1 : FLiNG = pavé.
+- [x] 6. Quitte le jeu : le trainer se ferme seul (sinon Frogtend dit « Le trainer est resté ouvert »).
 - [ ] 7. Refais en répondant Non à Windows : le jeu continue sans trainer, et c'est dit.
 
 ## 📦 Packs de mods (0.248.0, lot M4a)
