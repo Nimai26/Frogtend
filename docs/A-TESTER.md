@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🧩 Les mods dans les jeux Epic (0.252.0)
-- [ ] 1. Skyrim SE (Epic) ▸ ⚙ Gérer le jeu ▸ Triches et Cheat Engine : le bouton « 🧩 Voir, installer ou retirer les
+- [x] 1. Skyrim SE (Epic) ▸ ⚙ Gérer le jeu ▸ Triches et Cheat Engine : le bouton « 🧩 Voir, installer ou retirer les
       mods » est là (avant : « ne sait pas encore poser de mods dans les jeux de cette boutique »).
 - [ ] 2. Page Mods ▸ « 📦 Packs » : la liste s'affiche.
 - [ ] 3. Un preset ReShade (« Sharp and Colorful ») : l'accord, puis l'installation ; en jeu, l'image change.
