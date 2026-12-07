@@ -1162,6 +1162,12 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **SKSE64 et Skyrim Epic (07/12)** : SKSE64 n'existe pas pour la version Epic (site officiel) → besoin 76 en pause
+  (Seb) ; les mods SKSE sont refusés sur Skyrim Epic par Firehouse (4.60.5), phrase montrée telle quelle.
+- **Avenant 1.67 `anti_triche` (projet reçu le 07/12, docs/PROJET-CONTRAT-1.67-RECU.md)** : réponses de Frogtend —
+  forme acceptée ; `aucun` (lue ou déduite) → plus de question « Risque de bannissement » sur les mods du jeu ;
+  `present` → la phrase de Firehouse en tête de la page Mods (bureau et canapé) + une ligne dans chaque accord, sans
+  fenêtre de plus ; clé absente/illisible/hors liste → `inconnu` (comportement actuel). Codé seulement sur relevés réels.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
