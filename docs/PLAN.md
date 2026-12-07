@@ -1176,6 +1176,10 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   7.7.0.10621 (`CheatEngine-7.7-frogtend.zip`, 41 773 161 o) ; il CONTIENT `dbk64.cepack`/`dbk32.cepack` (paquets, pas
   de .sys installé) ; DBK chargé seulement si les options noyau/DBVM sont activées (non vérifié sur le paquet : à
   regarder dans les réglages de CE au premier lancement avec Seb).
+  **✅ Seb (07/12) pour l'étape 1** : abri des parties copiées PENDANT la partie juste avant le branchement (seulement
+  si la partie est la seule occupation du jeu et que rien n'a été écrit depuis 60 s) ; jeu remis au premier plan
+  PARTOUT, comme le trainer (au bureau : Alt+Tab pour voir Cheat Engine). Relevé du 07/12 : les exe de Cheat Engine 7.7
+  (Program Files) sont `asInvoker` (le 7.5 de LaunchBox était `requireAdministrator`) → aucune élévation touchée.
 - **Décisions de Seb du 07/12 (formulaire Firehouse)** : OUI à SKSE64 comme outil du registre 1.63 (installé d'office
   après accord, besoin 76) ; OUI à un avenant `anti_triche` dans le savoir de tous les jeux (Cyberpunk 2077 = « aucun »,
   plus de question « Risque de bannissement » sur chaque mod). Projet d'avenant attendu de Firehouse ; aucune déduction
