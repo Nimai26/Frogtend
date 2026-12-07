@@ -7,7 +7,10 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🐉 Mods de Skyrim Special Edition Epic (0.254.0)
-- [ ] 1. Skyrim Special Edition (Epic) ▸ 🧩 Mods : la page dit le jeu Nexus « Skyrim Special Edition » (ou te le fait
+> ⏸ 07/12 : étapes 1 (jeu reconnu seul, 146 463 mods) et affichage du pack (18 éléments) VUS par Seb. NE PAS
+> installer le pack ni SKSE64 : Firehouse poserait le build STEAM de SKSE64 (Nexus n'a pas de build Epic) ; correction
+> annoncée par Firehouse (éléments SKSE refusés/écartés sur Epic), puis outil SKSE64 Epic (besoin 76).
+- [x] 1. Skyrim Special Edition (Epic) ▸ 🧩 Mods : la page dit le jeu Nexus « Skyrim Special Edition » (ou te le fait
       choisir) — plus de « Firehouse n'a pas encore préparé les mods de ce jeu ».
 - [ ] 2. Onglet Packs : les packs de Skyrim s'affichent ; l'accord d'un pack dit « Tes parties d'abord » et, si besoin,
       l'avertissement SKSE64.
