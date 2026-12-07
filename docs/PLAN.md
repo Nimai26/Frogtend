@@ -1162,6 +1162,10 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Décisions de Seb du 07/12 (formulaire Firehouse)** : OUI à SKSE64 comme outil du registre 1.63 (installé d'office
+  après accord, besoin 76) ; OUI à un avenant `anti_triche` dans le savoir de tous les jeux (Cyberpunk 2077 = « aucun »,
+  plus de question « Risque de bannissement » sur chaque mod). Projet d'avenant attendu de Firehouse ; aucune déduction
+  d'un champ absent d'ici là.
 - **Contrat 1.66 côté Frogtend (0.254.0, 07/12)** : jeux Epic reconnus par `epic_app` (+ namespace, item, titre) ;
   `?boutique=` envoyé au savoir et aux plans (mod, pack) pour toute boutique de la liste fermée, jamais aux trainers ;
   réponse d'une autre boutique refusée, réponse SANS boutique acceptée seulement pour steam/gog (défaut d'avant 1.66),
