@@ -1170,6 +1170,12 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend la pose, premier plan rendu au jeu, fermeture avec le jeu par handle, fichier de lancement qui expire,
   élévation (740) dite ; (2) tables servies (après la réponse de Firehouse au besoin 77) : poser / ouvrir ; (3) menu
   en jeu à la manette. À dire à Seb avant tout essai : pilote noyau DBK dans Cheat Engine, scripts Lua d'une table.
+  **✅ Seb (07/12, formulaire Firehouse)** : ORDRE = besoin 76 (SKSE64) et avenant `anti_triche` d'abord, PUIS les
+  tables ; un COMPTE FearLess pour Firehouse (coffre, création validée par Seb), les tables viendront par Firehouse.
+  Projet de contrat 77 à recevoir (penchant de Firehouse : `/jeu/{id}/triche` par media_id). Cheat Engine servi :
+  7.7.0.10621 (`CheatEngine-7.7-frogtend.zip`, 41 773 161 o) ; il CONTIENT `dbk64.cepack`/`dbk32.cepack` (paquets, pas
+  de .sys installé) ; DBK chargé seulement si les options noyau/DBVM sont activées (non vérifié sur le paquet : à
+  regarder dans les réglages de CE au premier lancement avec Seb).
 - **Décisions de Seb du 07/12 (formulaire Firehouse)** : OUI à SKSE64 comme outil du registre 1.63 (installé d'office
   après accord, besoin 76) ; OUI à un avenant `anti_triche` dans le savoir de tous les jeux (Cyberpunk 2077 = « aucun »,
   plus de question « Risque de bannissement » sur chaque mod). Projet d'avenant attendu de Firehouse ; aucune déduction
