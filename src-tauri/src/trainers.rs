@@ -207,22 +207,32 @@ pub fn verifier_sur_le_pc(t: &TrainerOutil, exe_jeu: Option<&Path>, programme: O
 /// aucun lien sur le chemin, un vrai fichier, et (résolu par Windows) toujours sous le dossier de l'outil.
 pub fn programme_dans(dossier_outil: &Path, chemin: &str) -> Resultat<PathBuf> {
     let refus = || Erreur::Refus("Le programme du trainer n'est pas là où Frogtend l'a posé : il n'est pas lancé. Réinstalle le trainer.".into());
-    if !nr::programme_relatif_sur(chemin) || !dossier_outil.is_absolute() {
+    if !nr::programme_relatif_sur(chemin) {
         return Err(refus());
     }
-    let p = dossier_outil.join(chemin);
-    if crate::garde::lien_entre(dossier_outil, &p) || crate::garde::est_un_lien(dossier_outil) {
-        return Err(refus());
+    fichier_strictement_dans(dossier_outil, chemin).ok_or_else(refus)
+}
+
+/// Un fichier (chemin relatif DÉJÀ jugé sûr par l'appelant) STRICTEMENT dans `dossier` : dossier absolu, aucun lien sur
+/// le chemin (ni le dossier lui-même), un vrai fichier, jamais « en ligne seulement », et (résolu par Windows) toujours
+/// sous `dossier`. Aussi pour les tables de Cheat Engine (`cheatengine::table_dans`).
+pub fn fichier_strictement_dans(dossier: &Path, chemin: &str) -> Option<PathBuf> {
+    if !dossier.is_absolute() {
+        return None;
     }
-    let m = std::fs::symlink_metadata(&p).map_err(|_| refus())?;
+    let p = dossier.join(chemin);
+    if crate::garde::lien_entre(dossier, &p) || crate::garde::est_un_lien(dossier) {
+        return None;
+    }
+    let m = std::fs::symlink_metadata(&p).ok()?;
     if !m.is_file() || crate::nuage_steam::en_ligne_seulement(&m) {
-        return Err(refus());
+        return None;
     }
-    let (Ok(d), Ok(f)) = (std::fs::canonicalize(dossier_outil), std::fs::canonicalize(&p)) else { return Err(refus()) };
+    let (Ok(d), Ok(f)) = (std::fs::canonicalize(dossier), std::fs::canonicalize(&p)) else { return None };
     if !f.starts_with(&d) || f == d {
-        return Err(refus());
+        return None;
     }
-    Ok(p)
+    Some(p)
 }
 
 /// Le temps qui s'écoule pendant l'attente (le vrai dort ; celui des tests avance seul).

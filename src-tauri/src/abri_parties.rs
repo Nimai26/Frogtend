@@ -68,8 +68,12 @@ pub const DECLENCHEUR_RATTRAPAGE: &str = "rattrapage";
 /// M5a (contrat 1.63 lot 4a, § J bis : déclencheur libre côté Frogtend) : les parties mises à l'abri AVANT une partie
 /// avec un trainer (il modifie la mémoire du jeu : une partie peut s'abîmer).
 pub const DECLENCHEUR_AVANT_TRAINER: &str = "avant_trainer";
+/// Lot « tables Cheat Engine » (07/12) : les parties mises à l'abri AVANT de brancher Cheat Engine sur le jeu (il
+/// modifie sa mémoire). Le jeu TOURNE déjà : seul déclencheur dont l'abri se fait pendant la partie (fichiers calmes
+/// depuis 60 s, copie revérifiée), comme la copie des parties avant une triche d'émulateur.
+pub const DECLENCHEUR_AVANT_CHEATENGINE: &str = "avant_cheatengine";
 /// La liste fermée des déclencheurs.
-pub const DECLENCHEURS: [&str; 10] = [
+pub const DECLENCHEURS: [&str; 11] = [
     DECLENCHEUR_MAIN,
     DECLENCHEUR_APRES_PARTIE,
     DECLENCHEUR_AVANT_RETRAIT,
@@ -80,6 +84,7 @@ pub const DECLENCHEURS: [&str; 10] = [
     DECLENCHEUR_RESTAUREE,
     DECLENCHEUR_RATTRAPAGE,
     DECLENCHEUR_AVANT_TRAINER,
+    DECLENCHEUR_AVANT_CHEATENGINE,
 ];
 
 /// Un déclencheur de la liste fermée.

@@ -1970,6 +1970,12 @@ impl Noyau {
         self.occupes.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id)
     }
 
+    /// Combien d'occupations tiennent ce jeu (une partie en cours en compte UNE ; une restauration, une pose de mod…
+    /// en ajoutent). Pour l'abri d'avant Cheat Engine : la partie doit être la seule.
+    pub(crate) fn occupations(&self, id: i64) -> usize {
+        self.occupes.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map_or(0, |n| *n as usize)
+    }
+
     /// Une partie commence à se lancer (`jeu_jouer`, de son début à son retour : la préparation peut être longue) :
     /// refusé si un émulateur est ouvert seul ; tant que la garde vit, aucun émulateur ne s'ouvre seul. La vérification
     /// et la marque se font sous le MÊME verrou que `marquer_emulateur_seul` : jamais les deux à la fois.

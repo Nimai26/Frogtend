@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 Cheat Engine plus sûr (0.255.0) — à faire ENSEMBLE, une étape à la fois
+- [ ] 0. Avant tout : ouvrir Cheat Engine (Firehouse 7.7) seul, et vérifier dans ses réglages que les options « mode
+      noyau » / DBVM sont DÉSACTIVÉES (le pilote DBK ne doit pas se charger).
+- [ ] 1. Un jeu solo Steam ou GOG (pas en ligne) : lancer, menu en jeu ▸ 🧰 Cheat Engine : « 🛟 Tes parties
+      d'abord… » se termine, Cheat Engine s'ouvre DERRIÈRE le jeu, branché sur lui (Alt+Tab : le jeu est choisi).
+- [ ] 2. Quitter le jeu : Cheat Engine se ferme seul (ou propose d'enregistrer) ; sinon la fenêtre « Fermer Cheat
+      Engine » apparaît et le ferme.
+- [ ] 3. Au canapé : pendant « Tes parties d'abord… », B et Xbox ne ferment pas le menu.
+
 ## 🐉 Mods de Skyrim Special Edition Epic (0.254.0)
 > ⏸ 07/12 : étapes 1 (jeu reconnu seul, 146 463 mods) et affichage du pack (18 éléments) VUS par Seb. NE PAS
 > installer le pack ni SKSE64 : Firehouse poserait le build STEAM de SKSE64 (Nexus n'a pas de build Epic) ; correction

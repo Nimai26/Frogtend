@@ -805,6 +805,10 @@ pub fn run() {
             commandes::jeu_triches,
             commandes::cheatengine_lancer,
             commandes::cheatengine_risque,
+            commandes::cheatengine_abri_avant,
+            commandes::cheatengine_sans_sauvegarde,
+            commandes::cheatengine_sans_sauvegarde_lu,
+            commandes::cheatengine_fermer,
             commandes::nuage_steam_apercu,
             commandes::parties_emplacements,
             commandes::parties_ouvrir_dossier,
@@ -961,6 +965,12 @@ pub fn run() {
                 commandes::degeler_la_partie(app);
                 // M5a : un trainer lancé par Frogtend ne reste jamais ouvert derrière lui (fermé par son handle).
                 trainers::fermer_tout();
+                // De même les Cheat Engine lancés par Frogtend (celui de la partie et ceux restés ouverts) : priés de
+                // se fermer, puis leur job terminé — SEULEMENT ici, à la sortie de Frogtend (jamais en fin de partie).
+                // Leurs réglages vont dans le profil, un rangement à la fois et jamais tant qu'un Cheat Engine vit.
+                for (dossier, profil) in cheatengine::fermer_tout(cheatengine::ATTENTE_FERMETURE) {
+                    let _ = cheatengine::ranger_si_ferme(cheatengine::CLE, &dossier, &profil);
+                }
             }
         });
 }

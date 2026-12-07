@@ -242,6 +242,9 @@ export function texteDeclencheur(d: string | null | undefined): { repere: string
     // M5a : avant une partie avec un trainer (il modifie la mémoire du jeu).
     case 'avant_trainer':
       return { repere: '🎯', texte: 'avant une partie avec le trainer' };
+    // Lot « tables Cheat Engine » : avant de brancher Cheat Engine sur le jeu (il modifie sa mémoire).
+    case 'avant_cheatengine':
+      return { repere: '🧰', texte: 'avant de brancher Cheat Engine' };
     // Lot S5 : la partie de ce PC, avant d'être remplacée par celle de Firehouse ; puis la partie reprise.
     case 'avant_restauration':
       return { repere: '🛠', texte: 'avant de reprendre la partie de Firehouse' };
@@ -412,6 +415,8 @@ export function texteOperation(op: string | null | undefined): string {
       return 'le changement de mod';
     case 'avant_trainer':
       return 'la partie avec le trainer';
+    case 'avant_cheatengine':
+      return 'le branchement de Cheat Engine';
     default:
       return 'l’opération';
   }

@@ -3561,6 +3561,8 @@ pub async fn jeu_jouer(
         if let Some(s) = &session_trainer {
             trainers_pc::apres_la_partie(&app2, numero, id, s).await;
         }
+        // Le Cheat Engine branché sur cette partie, fermé avec elle (par son handle ; resté ouvert : dit).
+        cheatengine_apres_la_partie(&app2, numero, id).await;
         // Un dernier passage : une capture prise juste avant de quitter.
         if let Some(v) = veilleur_captures {
             let fini = captures_finies.clone();
@@ -10000,6 +10002,15 @@ pub fn boutique_steam_ouvrir(app: AppHandle, appid: String, action: String) -> R
 
 /// Lance Cheat Engine pour le profil ouvert (accord de Seb pour le registre, 02/10) : ses réglages du profil sont remis
 /// avant, et rangés dans le dossier du profil quand il se ferme (tous ses processus, lanceur compris).
+///
+/// Branché sur la partie en cours (`brancher`), lot « tables Cheat Engine » (07/12) : les parties du jeu à l'abri
+/// d'abord (`abri_avant_cheatengine`, fait à part par l'interface puis repris ici ; aucune sauvegarde sans réponse
+/// retenue : refusé) ; la `table` (un NOM, relatif) seulement depuis le dossier des tables du jeu
+/// (`dossier_tables_du_jeu`) ; Cheat Engine lancé dans un job Windows, retenu pour la partie et FERMÉ avec elle par son
+/// handle (`cheatengine_apres_la_partie`) ; le premier plan rendu au jeu après le branchement.
+///
+/// Rend `"branche"` (le script s'est branché : fichier de lancement lu à temps), `"pas_branche"` (ouvert, mais lu trop
+/// tard ou jamais : rien n'est dit « branché »), ou `"ouvert"` (lancé sans jeu).
 #[tauri::command]
 pub async fn cheatengine_lancer(
     app: AppHandle,
@@ -10008,25 +10019,39 @@ pub async fn cheatengine_lancer(
     table: Option<String>,
     brancher: Option<bool>,
     accepte: Option<bool>,
-) -> Resultat<()> {
+) -> Resultat<&'static str> {
     let p = std::path::PathBuf::from(&programme);
     let nom = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
     if !p.is_file() || !nom.starts_with("cheatengine") && !nom.starts_with("cheat engine") {
         return Err(Erreur::Refus("Ce n'est pas le programme de Cheat Engine.".into()));
     }
     exiger_programme_de_confiance(&app, &noyau, &p)?;
+    let table = table.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     // Brancher sur un jeu PC (Seb, 21/10) : jamais avec un anti-triche connu ; un jeu en ligne ou inconnu, seulement
     // après le oui de la personne (l'interface a montré `cheatengine_risque`).
     // UN seul relevé de la partie, pour la vérification ET le branchement (revérifié juste avant de brancher).
+    let menu = app.state::<crate::menu_jeu::MenuJeu>();
     let branchee = match brancher.unwrap_or(false) {
-        true => Some(
-            app.state::<crate::menu_jeu::MenuJeu>()
-                .partie()
-                .ok_or_else(|| Erreur::Refus("Lance d'abord le jeu : Cheat Engine se branchera dessus.".into()))?,
-        ),
+        true => {
+            // Le numéro AVANT la partie : une partie relancée entre-temps aura un autre numéro (`en_cours` le voit).
+            let numero = menu.numero.load(std::sync::atomic::Ordering::SeqCst);
+            let partie = menu.partie().ok_or_else(|| Erreur::Refus("Lance d'abord le jeu : Cheat Engine se branchera dessus.".into()))?;
+            Some((numero, partie))
+        }
         false => None,
     };
-    if let Some(partie) = &branchee {
+    // Une table ne se charge que sur un jeu lancé (son dossier de tables est celui du jeu).
+    if table.is_some() && branchee.is_none() {
+        return Err(Erreur::Refus("Une table de Cheat Engine se charge sur le jeu en cours : lance d'abord le jeu.".into()));
+    }
+    if let Some((numero, partie)) = &branchee {
+        if crate::cheatengine::ouvert_sur(*numero) {
+            return Err(Erreur::Refus(crate::cheatengine::DEJA_OUVERT.into()));
+        }
+        // Un Cheat Engine resté ouvert après une partie précédente : jamais deux (il n'est jamais lâché vivant).
+        if crate::cheatengine::ouvert_ailleurs(*numero) {
+            return Err(Erreur::Refus(crate::cheatengine::ENCORE_OUVERT.into()));
+        }
         if partie.dossier_jeu.is_some() {
             let r = risque_cheatengine(&noyau, partie.jeu).await?;
             if let Some(a) = r.anti_triche {
@@ -10037,42 +10062,207 @@ pub async fn cheatengine_lancer(
             }
         }
     }
+    // La table, strictement dans le dossier des tables du jeu (jamais une autre table du disque).
+    let table = match (&table, &branchee) {
+        (Some(t), Some((_, partie))) => {
+            let j = noyau.jeu_visible(partie.jeu).await?;
+            let dossier_tables = dossier_tables_du_jeu(&j).ok_or_else(|| Erreur::Refus("Frogtend ne range pas de tables de Cheat Engine pour ce jeu : elle n'est pas chargée.".into()))?;
+            let t = t.clone();
+            Some(
+                tauri::async_runtime::spawn_blocking(move || crate::cheatengine::table_dans(&dossier_tables, &t))
+                    .await
+                    .map_err(|_| Erreur::Disque("La vérification de la table s'est arrêtée brutalement.".into()))??,
+            )
+        }
+        _ => None,
+    };
+    // Les parties du jeu à l'abri AVANT de brancher (sacrées) : l'abri fait à part par l'interface est repris ici. La
+    // preuve « partie de ce jeu » : la partie relevée plus haut est celle-ci.
+    if let Some((_, partie)) = &branchee {
+        if !abri_avant_cheatengine(&noyau, partie.jeu, true, true, crate::nuage_steam::dossiers_windows).await? {
+            return Err(Erreur::Refus(crate::cheatengine::SANS_REPONSE.into()));
+        }
+    }
     let dossier = p.parent().map(std::path::PathBuf::from).unwrap_or_default();
     let profil = noyau.actif().await.ok_or_else(|| Erreur::Profil("Aucun profil n'est ouvert.".into()))?.nom;
     let (d, pr) = (dossier.clone(), profil.clone());
     tauri::async_runtime::spawn_blocking(move || crate::cheatengine::preparer(crate::cheatengine::CLE, &d, &pr))
         .await
         .map_err(|_| Erreur::Disque("La préparation s'est arrêtée brutalement.".into()))??;
-    let table = table.filter(|t| t.to_lowercase().ends_with(".ct") && std::path::Path::new(t).is_file());
-    let mut c = std::process::Command::new(&p);
-    c.current_dir(&dossier);
-    if let Some(partie) = branchee {
+    let (pid, issue) = if let Some((numero, partie)) = branchee {
         // « Lancer avec Cheat Engine » : notre script autorun se branche seul sur le jeu en cours et charge la table.
-        let jeu = partie.jeu;
-        let pid = tauri::async_runtime::spawn_blocking(move || {
+        let (jeu, pid_partie) = (partie.jeu, partie.pid);
+        let pid_jeu = tauri::async_runtime::spawn_blocking(move || {
             crate::menu_jeu::processus_du_jeu(partie.pid, partie.dossier_jeu.as_deref().map(std::path::Path::new))
         })
         .await
         .map_err(|_| Erreur::Disque("La recherche du jeu s'est arrêtée brutalement.".into()))?;
         // La partie vérifiée est-elle toujours celle en cours ? (Un autre jeu lancé entre-temps n'a pas été vérifié.)
-        if app.state::<crate::menu_jeu::MenuJeu>().partie().map(|p| p.jeu) != Some(jeu) {
+        if !menu.en_cours(numero) || menu.partie().map(|p| p.jeu) != Some(jeu) {
             return Err(Erreur::Refus("La partie a changé pendant la vérification : réessaie.".into()));
         }
-        crate::cheatengine::preparer_branchement(&dossier, pid, table.as_deref().map(std::path::Path::new))?;
-    } else if let Some(t) = table {
-        c.arg(t);
-    }
-    let pid = c.spawn().map_err(|e| Erreur::Disque(format!("Cheat Engine ne démarre pas ({e}).")))?.id();
+        crate::cheatengine::preparer_branchement(&dossier, pid_jeu, table.as_deref(), secondes_maintenant())?;
+        // L'horloge du branchement part juste APRÈS l'écriture du fichier (jamais plus tôt que lui).
+        let ecrit_a = std::time::Instant::now();
+        let (p2, d2) = (p.clone(), dossier.clone());
+        let lance = tauri::async_runtime::spawn_blocking(move || crate::cheatengine::lancer_dans_un_job(&p2, &d2))
+            .await
+            .map_err(|_| Erreur::Disque("Le lancement de Cheat Engine s'est arrêté brutalement.".into()))
+            .and_then(|r| r);
+        let processus = match lance {
+            Ok(x) => x,
+            Err(e) => {
+                // Jamais un fichier de lancement laissé derrière un échec (un Cheat Engine ouvert à la main plus tard
+                // se brancherait sur ce vieux numéro).
+                crate::cheatengine::oublier_branchement(&dossier);
+                return Err(e);
+            }
+        };
+        let pid = processus.pid();
+        let (d3, pr3) = (dossier.clone(), profil.clone());
+        let inscription = tauri::async_runtime::spawn_blocking(move || crate::cheatengine::inscrire(numero, processus, d3, pr3, crate::cheatengine::ATTENTE_FERMETURE))
+            .await
+            .unwrap_or(crate::cheatengine::Inscription::PartieFinie { reste_ouvert: true });
+        if let crate::cheatengine::Inscription::PartieFinie { reste_ouvert } = inscription {
+            crate::cheatengine::oublier_branchement(&dossier);
+            noyau.journaliser(&format!("Cheat Engine du jeu {jeu} : la partie a fini pendant son lancement{}", if reste_ouvert { ", resté ouvert" } else { ", refermé" }));
+            if reste_ouvert {
+                let _ = app.emit("cheatengine", serde_json::json!({ "jeu": jeu, "etat": "reste_ouvert", "message": crate::cheatengine::RESTE_OUVERT }));
+            }
+            return Err(Erreur::Refus("La partie a fini pendant le lancement : Cheat Engine ne s'est pas branché.".into()));
+        }
+        // Revue du 07/12 (L5) : « branché » seulement si le script a lu le fichier à temps.
+        premier_plan_apres_cheatengine(&app, numero, jeu, pid_partie, dossier.clone());
+        let fichier = dossier.join(crate::cheatengine::FICHIER_LANCEMENT);
+        let app2 = app.clone();
+        let branchement = tauri::async_runtime::spawn_blocking(move || {
+            let menu = app2.state::<crate::menu_jeu::MenuJeu>();
+            let present = || fichier.exists();
+            let vivant = || crate::cheatengine::ouvert_sur(numero);
+            let en_cours = || menu.en_cours(numero);
+            let v = crate::cheatengine::VueBranchement { fichier_present: &present, ce_vivant: &vivant, en_cours: &en_cours };
+            crate::cheatengine::attendre_branchement(&v, &crate::trainers::HorlogeReelle(ecrit_a))
+        })
+        .await
+        .unwrap_or(crate::cheatengine::Branchement::PasBranche);
+        let issue = match branchement {
+            crate::cheatengine::Branchement::Branche => {
+                noyau.journaliser(&format!("Cheat Engine branché sur le jeu {jeu} (partie {numero}){}", if table.is_some() { ", avec une table" } else { "" }));
+                "branche"
+            }
+            crate::cheatengine::Branchement::PasBranche => {
+                // Le script le refuserait désormais (périmé) ; retiré quand même : jamais lu plus tard.
+                crate::cheatengine::oublier_branchement(&dossier);
+                noyau.journaliser(&format!("Cheat Engine du jeu {jeu} : ouvert sans être branché (fichier de lancement pas lu à temps)"));
+                "pas_branche"
+            }
+            crate::cheatengine::Branchement::PartieFinie => {
+                crate::cheatengine::oublier_branchement(&dossier);
+                return Err(Erreur::Refus("La partie a fini pendant le lancement : Cheat Engine ne s'est pas branché.".into()));
+            }
+        };
+        (pid, issue)
+    } else {
+        (std::process::Command::new(&p).current_dir(&dossier).spawn().map_err(|e| crate::cheatengine::erreur_de_lancement(e.raw_os_error()))?.id(), "ouvert")
+    };
     noyau.journaliser(&format!("Cheat Engine lancé pour {profil}"));
-    // À sa fermeture (Cheat Engine peut relancer sa version 64 bits : on suit tout ce qui vient de son dossier).
+    // À sa fermeture (Cheat Engine peut relancer sa version 64 bits : on suit tout ce qui vient de son dossier), ses
+    // réglages vont dans le profil — seulement quand plus rien de Cheat Engine ne vit, un rangement à la fois.
     tauri::async_runtime::spawn_blocking(move || {
         let mut s = crate::lancement::Suivi::nouveau(pid, vec![dossier.clone()]);
         while s.en_cours() {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
-        let _ = crate::cheatengine::ranger(crate::cheatengine::CLE, &dossier, &profil);
+        let _ = crate::cheatengine::ranger_si_ferme(crate::cheatengine::CLE, &dossier, &profil);
     });
+    Ok(issue)
+}
+
+/// Le dossier des tables de Cheat Engine d'un jeu, à côté de ses mods (même garde que `garde_mods`) : `<jeu>/Frogtend/
+/// tables` pour un jeu installé par Frogtend, le dossier de Frogtend pour ce jeu pour un jeu Steam, GOG ou Epic ;
+/// `None` pour un jeu d'une autre boutique ou pas installé (aucune table acceptée).
+fn dossier_tables_du_jeu(j: &crate::jeux_pc::JeuPc) -> Option<std::path::PathBuf> {
+    let i = j.installation.as_ref()?;
+    let garde = match &i.boutique {
+        Some(b) if b.source == "steam" || b.source == "gog" || b.source == "epic" => std::path::PathBuf::from(&j.dossier),
+        Some(_) => return None,
+        None => std::path::Path::new(&i.dossier).join("Frogtend"),
+    };
+    Some(crate::cheatengine::dossier_tables(&garde))
+}
+
+/// Après le branchement : le premier plan rendu au jeu (Cheat Engine vient de le prendre) — au bureau comme au canapé
+/// (✅ Seb 07/12, comme le trainer) — sauf menu en jeu ouvert ou jeu figé, et jamais pour une partie finie.
+fn premier_plan_apres_cheatengine(app: &AppHandle, numero: u64, jeu: i64, pid_partie: u32, dossier_ce: std::path::PathBuf) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let menu = app.state::<crate::menu_jeu::MenuJeu>();
+        let fenetre = || crate::plein_ecran::fenetre_visible(&crate::lancement::processus_du_dossier(&dossier_ce));
+        let en_cours = || menu.en_cours(numero);
+        let menu_ou_fige = || menu.ouvert.load(std::sync::atomic::Ordering::SeqCst) || crate::figer::est_fige();
+        let rendre = || crate::menu_jeu::reprendre(&crate::lancement::processus_de_la_partie(pid_partie));
+        let v = crate::cheatengine::VuePremierPlan { fenetre_ce: &fenetre, en_cours: &en_cours, menu_ou_fige: &menu_ou_fige, rendre: &rendre };
+        let issue = crate::cheatengine::rendre_premier_plan(&v, &crate::trainers::HorlogeReelle(std::time::Instant::now()));
+        if issue == crate::cheatengine::PremierPlan::PasRendu {
+            app.state::<Noyau>().journaliser(&format!("Cheat Engine du jeu {jeu} : le premier plan n'a pas pu être rendu au jeu"));
+        }
+    });
+}
+
+/// À la fin de la partie `numero` (normale ou plantage) : le Cheat Engine branché par Frogtend sur elle est prié de se
+/// fermer (WM_CLOSE, par son job — jamais par son nom), 5 s au plus. Encore là (il demande peut-être d'enregistrer la
+/// table) : il n'est PAS tué ; l'interface le dit, avec « Fermer Cheat Engine » (`cheatengine_fermer`). Ses réglages
+/// sont rangés dans le profil par le suivi de `cheatengine_lancer`, qui voit ses processus partir.
+pub(crate) async fn cheatengine_apres_la_partie(app: &AppHandle, numero: u64, id: i64) {
+    let fin = tauri::async_runtime::spawn_blocking(move || crate::cheatengine::fermer(numero, crate::cheatengine::ATTENTE_FERMETURE))
+        .await
+        .unwrap_or(crate::cheatengine::FinCheatEngine::PasLance);
+    let noyau = app.state::<Noyau>();
+    match fin {
+        crate::cheatengine::FinCheatEngine::PasLance => {}
+        crate::cheatengine::FinCheatEngine::Ferme => noyau.journaliser(&format!("Cheat Engine du jeu {id} fermé avec la partie")),
+        crate::cheatengine::FinCheatEngine::ResteOuvert => {
+            noyau.journaliser(&format!("Cheat Engine du jeu {id} resté ouvert après la partie (pas fermé de force)"));
+            let _ = app.emit("cheatengine", serde_json::json!({ "jeu": id, "etat": "reste_ouvert", "message": crate::cheatengine::RESTE_OUVERT }));
+        }
+    }
+}
+
+/// 🧰 « Fermer Cheat Engine » (le choix de la personne après « resté ouvert ») : les Cheat Engine lancés par Frogtend et
+/// restés ouverts sont fermés de force, par leur job (jamais par leur nom). Rend vrai s'il n'en reste aucun.
+#[tauri::command]
+pub async fn cheatengine_fermer(noyau: State<'_, Noyau>) -> Resultat<bool> {
+    let tous = tauri::async_runtime::spawn_blocking(|| crate::cheatengine::fermer_restes(crate::cheatengine::ATTENTE_FERMETURE))
+        .await
+        .map_err(|_| Erreur::Disque("La fermeture de Cheat Engine s'est arrêtée brutalement.".into()))?;
+    noyau.journaliser(&format!("Cheat Engine resté ouvert : fermé à la demande de la personne ({})", if tous { "fermé" } else { "toujours ouvert" }));
+    Ok(tous)
+}
+
+/// 🛟 L'abri des parties AVANT de brancher Cheat Engine : `true` (fait, rien de neuf, jeu d'émulateur, ou déjà réglé),
+/// `false` (AUCUNE sauvegarde trouvée : l'interface demande « Brancher Cheat Engine quand même ? ») ; un échec :
+/// `abri_impossible` (la fenêtre maison habituelle, opération `avant_cheatengine`). La preuve « la partie en cours est
+/// celle de ce jeu » est relevée ICI, côté cœur (`partie_de`) : sans elle, jamais de copie pendant que le jeu tourne.
+#[tauri::command]
+pub async fn cheatengine_abri_avant(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> Resultat<bool> {
+    abri_avant_cheatengine(&noyau, id, false, partie_de(&app, id), crate::nuage_steam::dossiers_windows).await
+}
+
+/// 🛟 Retient (ou oublie) pour ce jeu la réponse « brancher Cheat Engine quand même » quand aucune sauvegarde n'est à
+/// mettre à l'abri (comme pour le trainer, ✅ Seb 05/12).
+#[tauri::command]
+pub async fn cheatengine_sans_sauvegarde(noyau: State<'_, Noyau>, id: i64, oui: bool) -> Resultat<()> {
+    let s = noyau.session().await?;
+    crate::cheatengine::regler_sans_sauvegarde(&s.dossier, id, oui)?;
+    noyau.journaliser(&format!("Cheat Engine du jeu {id} : sans sauvegarde à l'abri, réponse retenue {}", if oui { "oui" } else { "non" }));
     Ok(())
+}
+
+/// 🛟 La réponse « brancher quand même sans sauvegarde » est-elle retenue pour ce jeu (pour pouvoir la défaire) ?
+#[tauri::command]
+pub async fn cheatengine_sans_sauvegarde_lu(noyau: State<'_, Noyau>, id: i64) -> Resultat<bool> {
+    let s = noyau.session().await?;
+    Ok(crate::cheatengine::sans_sauvegarde_retenu(&s.dossier, id))
 }
 
 /// Ce que Frogtend sait d'un jeu IMPORTÉ (sans fiche chez Firehouse) pour chercher ses codes et mods (contrat 1.19,
@@ -11227,7 +11417,14 @@ pub(crate) struct DemandeAbriAuto {
     pub declencheur: &'static str,
     /// L'appelant tient déjà `occuper(id)` (retrait, installation, mod) : `noyau.utilise` ne vaut pas refus.
     pub deja_occupe: bool,
+    /// Lot « tables Cheat Engine » (revue du 07/12) : la PREUVE, relevée par l'appelant dans `MenuJeu::partie()`, que la
+    /// partie en cours est celle de CE jeu. Avec le déclencheur `avant_cheatengine` seulement, l'abri se fait alors
+    /// pendant la partie — si la partie est la SEULE occupation du jeu (jamais pendant une restauration, une pose…).
+    pub partie_en_cours: bool,
 }
+
+/// Revue du 07/12 (L6) : l'abri d'avant Cheat Engine, jeu lancé, échoue parce que le jeu vient d'écrire ses parties.
+pub(crate) const MOTIF_ECRIT_PENDANT_LA_PARTIE: &str = "le jeu a enregistré ta partie il y a moins d'une minute, et Frogtend ne copie jamais une partie en train de s'écrire. Si le jeu enregistre sans cesse (sauvegarde automatique très fréquente), mets-le en pause une minute (ou va dans un menu du jeu), puis réessaie ; sinon, continue sans abri.";
 
 /// Un abri automatique : `Err` seulement quand le jeu n'est pas libre (occupé, un programme de son dossier tourne, un
 /// abri de ce jeu déjà en cours) ; tout le reste est dans le compte rendu. `annoncer` reçoit `EnCours` juste avant la
@@ -11286,9 +11483,17 @@ pub(crate) async fn abriter_auto_avec(
     if ABRIS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).contains(&(noyau.dossier.clone(), id)) {
         return Err(Erreur::Refus("Une mise à l'abri de ce jeu est déjà en cours : attends qu'elle finisse.".into()));
     }
+    // Avant de brancher Cheat Engine, le jeu TOURNE (et sa partie le tient) : l'abri se fait quand même (✅ Seb 07/12),
+    // protégé par la règle « aucun fichier écrit depuis 60 s » et la copie revérifiée (plus bas) — comme les parties
+    // d'un émulateur copiées avant une triche. Seulement pour ce déclencheur, avec la preuve que la partie en cours est
+    // celle de ce jeu, et quand elle est la SEULE occupation du jeu.
+    let pendant_la_partie = d.partie_en_cours && declencheur == ap::DECLENCHEUR_AVANT_CHEATENGINE;
+    if pendant_la_partie && noyau.occupations(id) > 1 {
+        return Err(Erreur::Refus("Ce jeu est occupé par autre chose que la partie (une restauration, un mod, une installation…) : réessaie après.".into()));
+    }
     // Les occupations seules (partie, pose de mod, installation) : un téléchargement d'une version ajoutée ne touche
     // pas aux parties et ne retarde jamais leur abri.
-    if !d.deja_occupe && noyau.est_occupe(id) {
+    if !d.deja_occupe && !pendant_la_partie && noyau.est_occupe(id) {
         return Err(Erreur::Refus("Ce jeu est occupé (partie ou installation en cours) : réessaie après.".into()));
     }
     suivi_etape("relevé des programmes");
@@ -11298,7 +11503,7 @@ pub(crate) async fn abriter_auto_avec(
     };
     // Lot S7 : un jeu de boutique que Frogtend n'a pas installé se relève dans le dossier que la boutique connaît ; sans
     // dossier connu, seule la règle « aucun fichier écrit depuis 60 s » (plus bas) empêche une copie pendant le jeu.
-    if p.dossier_jeu.iter().chain(rattrapage.dossier_boutique.iter()).any(|d| d.is_dir() && tourne(d)) {
+    if !pendant_la_partie && p.dossier_jeu.iter().chain(rattrapage.dossier_boutique.iter()).any(|d| d.is_dir() && tourne(d)) {
         return Err(Erreur::Refus("Le jeu est en cours : quitte-le d'abord, pour que ses parties ne changent pas pendant la copie.".into()));
     }
     let abris = match noyau.dossier_abris() {
@@ -11358,6 +11563,9 @@ pub(crate) async fn abriter_auto_avec(
     // haut, puis débloqué pendant une opération (« Continuer sans abri »), renonce au lieu de copier pendant elle.
     let _occupe = if d.deja_occupe {
         None
+    } else if pendant_la_partie {
+        // Pris s'il est libre ; tenu par la partie en cours : l'abri se fait quand même (voir plus haut).
+        noyau.occuper_si_pas_occupe(id)
     } else {
         match noyau.occuper_si_pas_occupe(id) {
             Some(o) => Some(o),
@@ -11405,7 +11613,9 @@ pub(crate) async fn abriter_auto_avec(
         // Après une partie, le calme est déjà vérifié (deux relevés identiques) : une date d'écriture dans le futur
         // (horloge changée) ne bloque jamais l'abri (M7). Avant une opération : jamais pendant que le jeu écrit.
         if declencheur != ap::DECLENCHEUR_APRES_PARTIE && plan.ecrit_recemment(std::time::SystemTime::now(), ECRITURE_RECENTE) {
-            return Ok(BilanAbriAuto { motif: Some("Le jeu semble encore écrire ses parties : réessaie dans une minute.".into()), ..fait(&plan, EtatAbriAuto::Echec) });
+            // Pendant la partie (Cheat Engine), dire POURQUOI : un jeu qui enregistre sans cesse ne laisse jamais une minute.
+            let motif = if pendant_la_partie { MOTIF_ECRIT_PENDANT_LA_PARTIE } else { "Le jeu semble encore écrire ses parties : réessaie dans une minute." };
+            return Ok(BilanAbriAuto { motif: Some(motif.into()), ..fait(&plan, EtatAbriAuto::Echec) });
         }
         if plan.octets() > crate::nuage_steam::GROS {
             return Ok(fait(&plan, EtatAbriAuto::TropGros));
@@ -11517,9 +11727,11 @@ pub async fn parties_abri_avant(app: AppHandle, id: i64, operation: String) -> R
     let suivi = lancer_ou_rejoindre_abri(&noyau.dossier, id, &operation, |suivi| {
         let (a, op) = (app.clone(), operation.clone());
         // La tâche continue seule si la commande rend la main avant elle (son `JoinHandle` est simplement lâché).
+        // La preuve « la partie en cours est celle de ce jeu » (abri d'avant Cheat Engine seulement), relevée ici.
+        let partie_en_cours = partie_de(&app, id);
         drop(tauri::async_runtime::spawn(async move {
             let noyau = a.state::<Noyau>();
-            executer_abri_a_part(&noyau, id, &op, crate::nuage_steam::dossiers_windows, suivi).await;
+            executer_abri_a_part(&noyau, id, &op, crate::nuage_steam::dossiers_windows, suivi, partie_en_cours).await;
         }));
     });
     attendre_abri_suivi(&noyau, id, &operation, DELAI_INACTIVITE_ABRI, &suivi).await
@@ -11630,8 +11842,9 @@ pub(crate) async fn executer_abri_a_part(
     operation: &str,
     windows: impl Fn() -> Vec<(&'static str, std::path::PathBuf)> + Send + Sync + Clone + 'static,
     suivi: std::sync::Arc<SuiviAbri>,
+    partie_en_cours: bool,
 ) {
-    let r = SUIVI_ABRI.scope(suivi.clone(), abri_avant_a_part(noyau, id, operation, windows)).await;
+    let r = SUIVI_ABRI.scope(suivi.clone(), abri_avant_a_part_avec(noyau, id, operation, windows, partie_en_cours)).await;
     if suivi.depasse() {
         noyau.journaliser(&format!(
             "jeu {id} : abri d'avant l'opération ({operation}) fini après son délai ({} s, {}, dernière étape : {})",
@@ -11686,11 +11899,24 @@ pub(crate) async fn attendre_abri_suivi(noyau: &Noyau, id: i64, operation: &str,
     })
 }
 
+#[cfg(test)]
 pub(crate) async fn abri_avant_a_part(
     noyau: &Noyau,
     id: i64,
     operation: &str,
     windows: impl Fn() -> Vec<(&'static str, std::path::PathBuf)> + Send + Sync + Clone + 'static,
+) -> Resultat<()> {
+    abri_avant_a_part_avec(noyau, id, operation, windows, false).await
+}
+
+/// `partie_en_cours` : la preuve que la partie en cours est celle de ce jeu (voir `DemandeAbriAuto`), relevée par la
+/// commande ; elle ne sert qu'avant de brancher Cheat Engine.
+pub(crate) async fn abri_avant_a_part_avec(
+    noyau: &Noyau,
+    id: i64,
+    operation: &str,
+    windows: impl Fn() -> Vec<(&'static str, std::path::PathBuf)> + Send + Sync + Clone + 'static,
+    partie_en_cours: bool,
 ) -> Resultat<()> {
     // Lot S5 : « avant_restauration » n'est pas une opération que l'interface annonce (l'abri est fait par la reprise).
     let Some(op) = crate::abri_parties::DECLENCHEURS.iter().copied().find(|d| *d == operation && d.starts_with("avant_") && *d != crate::abri_parties::DECLENCHEUR_AVANT_RESTAURATION) else {
@@ -11704,6 +11930,11 @@ pub(crate) async fn abri_avant_a_part(
     // retenu ; un abri fait l'est par `abri_avant_trainer` lui-même.
     if op == crate::abri_parties::DECLENCHEUR_AVANT_TRAINER {
         abri_avant_trainer(noyau, id, false, false, windows).await?;
+        return Ok(());
+    }
+    // De même avant de brancher Cheat Engine (le branchement prend l'accord lui-même).
+    if op == crate::abri_parties::DECLENCHEUR_AVANT_CHEATENGINE {
+        abri_avant_cheatengine(noyau, id, false, partie_en_cours, windows).await?;
         return Ok(());
     }
     abri_avant_avec(noyau, id, op, false, windows).await?;
@@ -11830,7 +12061,7 @@ pub(crate) async fn abri_avant_avec(
         noyau.journaliser(&format!("jeu {id} : {declencheur} après un abri fait à l'instant depuis la fenêtre d'échec"));
         return Ok(());
     }
-    let d = DemandeAbriAuto { id, profil, dossier_profil: dp.clone(), declencheur, deja_occupe };
+    let d = DemandeAbriAuto { id, profil, dossier_profil: dp.clone(), declencheur, deja_occupe, partie_en_cours: false };
     let b = match abriter_auto(noyau, &d, windows, &|_| {}).await {
         Ok(b) => b,
         Err(e) => return Err(abri_impossible(declencheur, "echec", format!("Frogtend n'a pas pu mettre tes parties à l'abri : {}", motif_sans_chemin(&e)), None)),
@@ -11904,7 +12135,47 @@ pub(crate) async fn abri_avant_trainer(
     consommer: bool,
     windows: impl Fn() -> Vec<(&'static str, std::path::PathBuf)> + Send + Sync + Clone + 'static,
 ) -> Resultat<bool> {
-    let declencheur = crate::abri_parties::DECLENCHEUR_AVANT_TRAINER;
+    abri_avant_outil(noyau, id, crate::abri_parties::DECLENCHEUR_AVANT_TRAINER, deja_occupe, false, consommer, crate::trainers::sans_sauvegarde_retenu, windows).await
+}
+
+/// Lot « tables Cheat Engine » (07/12) : l'abri des parties AVANT de brancher Cheat Engine sur le jeu (déclencheur
+/// `avant_cheatengine`), le même parcours que pour le trainer (`abri_avant_trainer`) : `Ok(false)` = aucune sauvegarde
+/// trouvée, la personne dit si elle branche quand même (réponse retenue par jeu, `cheatengine::sans_sauvegarde_retenu`).
+/// Le jeu tourne déjà : l'abri se fait pendant la partie (voir `abriter_auto_avec`). Un jeu d'émulateur (ses parties
+/// sont chez l'émulateur) : rien à faire, `Ok(true)`.
+/// `partie_en_cours` : la preuve (relevée par l'appelant dans `MenuJeu::partie()`) que la partie en cours est celle de
+/// ce jeu — sans elle, les règles habituelles (jamais pendant que le jeu tourne).
+pub(crate) async fn abri_avant_cheatengine(
+    noyau: &Noyau,
+    id: i64,
+    consommer: bool,
+    partie_en_cours: bool,
+    windows: impl Fn() -> Vec<(&'static str, std::path::PathBuf)> + Send + Sync + Clone + 'static,
+) -> Resultat<bool> {
+    if noyau.registre().jeu(id)?.is_some_and(|j| j.plateforme != "Windows") {
+        return Ok(true);
+    }
+    abri_avant_outil(noyau, id, crate::abri_parties::DECLENCHEUR_AVANT_CHEATENGINE, false, partie_en_cours, consommer, crate::cheatengine::sans_sauvegarde_retenu, windows).await
+}
+
+/// La preuve pour `abri_avant_cheatengine` : la partie en cours (menu en jeu) est-elle celle du jeu `id` ?
+pub(crate) fn partie_de(app: &AppHandle, id: i64) -> bool {
+    app.state::<crate::menu_jeu::MenuJeu>().partie().is_some_and(|p| p.jeu == id)
+}
+
+/// Le parcours commun d'un abri d'avant un OUTIL qui touche à la mémoire du jeu (trainer, Cheat Engine) : voir
+/// `abri_avant_trainer`. `sans_sauvegarde_retenu` : la réponse « quand même » retenue pour ce jeu par cet outil.
+#[allow(clippy::too_many_arguments)]
+async fn abri_avant_outil(
+    noyau: &Noyau,
+    id: i64,
+    declencheur: &'static str,
+    deja_occupe: bool,
+    partie_en_cours: bool,
+    consommer: bool,
+    sans_sauvegarde_retenu: fn(&std::path::Path, i64) -> bool,
+    windows: impl Fn() -> Vec<(&'static str, std::path::PathBuf)> + Send + Sync + Clone + 'static,
+) -> Resultat<bool> {
     let s = noyau.session().await?;
     // Le dossier de la SESSION : celui des réglages des trainers (`trainers::Reglages`).
     let (profil, dp, dossier_session) = (s.profil.id.clone(), dossier_profil_de(noyau, &s.profil.id), s.dossier.clone());
@@ -11917,7 +12188,7 @@ pub(crate) async fn abri_avant_trainer(
     if accord(&ABRI_DEJA_FAIT) {
         return Ok(true);
     }
-    let d = DemandeAbriAuto { id, profil: profil.clone(), dossier_profil: dp.clone(), declencheur, deja_occupe };
+    let d = DemandeAbriAuto { id, profil: profil.clone(), dossier_profil: dp.clone(), declencheur, deja_occupe, partie_en_cours };
     let b = match abriter_auto(noyau, &d, windows, &|_| {}).await {
         Ok(b) => b,
         Err(e) => return Err(abri_impossible(declencheur, "echec", format!("Frogtend n'a pas pu mettre tes parties à l'abri : {}", motif_sans_chemin(&e)), None)),
@@ -11926,7 +12197,7 @@ pub(crate) async fn abri_avant_trainer(
     // ✅ Seb 05/12 : « aucune sauvegarde à mettre à l'abri » — la réponse retenue pour ce jeu vaut (plus de question) ;
     // « Frogtend ne sait pas où » reste un abri impossible (jamais retenu : la fenêtre maison habituelle).
     if b.etat == EtatAbriAuto::Aucun {
-        return Ok(crate::trainers::sans_sauvegarde_retenu(&dossier_session, id));
+        return Ok(sans_sauvegarde_retenu(&dossier_session, id));
     }
     issue_abri_avant(&b, declencheur)?;
     if abri_rendu_a_temps() {
@@ -12012,7 +12283,7 @@ pub(crate) async fn abri_apres_partie_avec(
             return signaler(BilanAbriAuto::nouveau(id, profil, declencheur, EtatAbriAuto::AttenteDepassee));
         }
     }
-    let d = DemandeAbriAuto { id, profil: profil.to_string(), dossier_profil: dp.clone(), declencheur, deja_occupe: false };
+    let d = DemandeAbriAuto { id, profil: profil.to_string(), dossier_profil: dp.clone(), declencheur, deja_occupe: false, partie_en_cours: false };
     let b = match abriter_auto(noyau, &d, windows, emettre).await {
         Ok(b) => b,
         // Repris entre-temps (▶ Jouer…) : l'abri attendra la fin de cette partie-là.
@@ -12238,7 +12509,7 @@ pub(crate) async fn rattraper_avec(
             dossier_boutique: dossier_de_boutique(noyau, &cache, id, &steam),
             ..Default::default()
         };
-        let d = DemandeAbriAuto { id, profil: profil.to_string(), dossier_profil: dp.clone(), declencheur: ap::DECLENCHEUR_RATTRAPAGE, deja_occupe: false };
+        let d = DemandeAbriAuto { id, profil: profil.to_string(), dossier_profil: dp.clone(), declencheur: ap::DECLENCHEUR_RATTRAPAGE, deja_occupe: false, partie_en_cours: false };
         match abriter_auto_avec(noyau, &d, windows.clone(), emettre, &options).await {
             Ok(r) => {
                 let sha = options.sha_fait.load(Ordering::Relaxed);
@@ -18286,6 +18557,115 @@ pub(crate) mod tests_abri_auto {
         assert_eq!(abris_finis(&abris).len(), 1);
     }
 
+    /// Lot « tables Cheat Engine » (07/12) : avant de brancher Cheat Engine, l'abri se fait (déclencheur
+    /// `avant_cheatengine`) MÊME pendant la partie (le jeu est tenu par elle), et vaut pour le branchement qui suit ; un
+    /// jeu qui vient d'écrire : abri impossible ; aucune sauvegarde → `false`, avec SA réponse retenue (jamais celle du
+    /// trainer) ; un jeu d'émulateur : rien à faire.
+    #[tokio::test]
+    async fn avant_cheat_engine_l_abri_se_fait_meme_pendant_la_partie() {
+        let (_d, n, profil, sav, abris) = pc().await;
+        // La partie en cours tient le jeu.
+        n.marquer_occupe(110);
+        // Revue 07/12 (L2) : SANS la preuve « la partie en cours est celle de ce jeu », jamais de copie pendant qu'il
+        // tourne.
+        assert!(matches!(super::abri_avant_cheatengine(&n, 110, true, false, sans_windows).await, Err(Erreur::AbriImpossible { .. })));
+        assert!(abris_finis(&abris).is_empty());
+        // La partie n'est pas la seule occupation (une restauration de ses parties en cours, par exemple) : refusé,
+        // même avec la preuve.
+        n.marquer_occupe(110);
+        match super::abri_avant_cheatengine(&n, 110, true, true, sans_windows).await {
+            Err(Erreur::AbriImpossible { motif, operation, .. }) => {
+                assert_eq!(operation, "avant_cheatengine");
+                assert!(motif.contains("occupé par autre chose que la partie"), "{motif}");
+            }
+            autre => panic!("{autre:?}"),
+        }
+        assert!(abris_finis(&abris).is_empty());
+        n.liberer(110);
+        assert!(super::abri_avant_cheatengine(&n, 110, true, true, sans_windows).await.unwrap());
+        let l = abris_finis(&abris);
+        assert_eq!(l.len(), 1);
+        assert_eq!(ap::lire_fiche(&abris.join("110").join(&l[0])).unwrap().declencheur, ap::DECLENCHEUR_AVANT_CHEATENGINE);
+        // Le branchement qui suit (dans la minute) ne refait pas l'abri.
+        assert!(super::abri_avant_cheatengine(&n, 110, true, true, sans_windows).await.unwrap());
+        assert_eq!(abris_finis(&abris).len(), 1);
+        // Une autre opération, elle, reste refusée pendant la partie.
+        assert!(matches!(super::abri_avant_avec(&n, 110, ap::DECLENCHEUR_AVANT_MOD, false, sans_windows).await, Err(Erreur::AbriImpossible { .. })));
+        // Fait à part par l'interface (« 🛟 Tes parties d'abord… ») puis repris par le branchement : une seule copie.
+        std::fs::write(&sav, b"partie suivante").unwrap();
+        vieillir(&sav);
+        super::abri_avant_a_part_avec(&n, 110, ap::DECLENCHEUR_AVANT_CHEATENGINE, sans_windows, true).await.unwrap();
+        assert_eq!(abris_finis(&abris).len(), 2);
+        assert!(super::abri_avant_cheatengine(&n, 110, true, true, sans_windows).await.unwrap());
+        assert_eq!(abris_finis(&abris).len(), 2);
+        // Le jeu vient d'écrire ses parties : jamais copiées à ce moment-là, la fenêtre maison habituelle.
+        std::fs::write(&sav, b"toute neuve").unwrap();
+        match super::abri_avant_cheatengine(&n, 110, true, true, sans_windows).await {
+            Err(Erreur::AbriImpossible { operation, motif, .. }) => {
+                assert_eq!(operation, "avant_cheatengine");
+                // Revue 07/12 (L6) : pourquoi, et quoi faire si le jeu enregistre sans cesse.
+                assert!(motif.contains("moins d'une minute") && motif.contains("pause"), "{motif}");
+            }
+            autre => panic!("{autre:?}"),
+        }
+        assert_eq!(abris_finis(&abris).len(), 2);
+        n.liberer(110);
+        // Aucune sauvegarde connue pour ce PC : `false` ; la réponse retenue du TRAINER ne vaut pas ici.
+        let dp = n.dossier.join("profils").join(&profil);
+        let quand = crate::noyau::maintenant();
+        ep::modifier(&dp, |c| ep::retirer_si(c, |i| i != 110)).unwrap();
+        ep::modifier(&dp, |c| ep::appliquer(c, 110, None, &json!({"sauvegardes": []}), &ep::references_de_secours(), &quand)).unwrap();
+        let ds = n.session().await.unwrap().dossier.clone();
+        crate::trainers::regler_sans_sauvegarde(&ds, 110, true).unwrap();
+        assert!(!super::abri_avant_cheatengine(&n, 110, true, false, sans_windows).await.unwrap());
+        crate::cheatengine::regler_sans_sauvegarde(&ds, 110, true).unwrap();
+        assert!(super::abri_avant_cheatengine(&n, 110, true, false, sans_windows).await.unwrap());
+        // Un jeu d'émulateur : ses parties sont chez l'émulateur, rien à faire ici.
+        let mut j = n.registre().jeu(110).unwrap().unwrap();
+        j.id = 111;
+        j.plateforme = "Super Nintendo Entertainment System".into();
+        n.registre().ajouter(&j).unwrap();
+        assert!(super::abri_avant_cheatengine(&n, 111, true, false, sans_windows).await.unwrap());
+        assert_eq!(abris_finis(&abris).len(), 2);
+    }
+
+    /// Les tables de Cheat Engine d'un jeu : à côté de ses mods (dans le jeu, ou dans la garde d'un jeu de boutique).
+    #[test]
+    fn le_dossier_des_tables_suit_celui_des_mods() {
+        let installation = |boutique: Option<&str>| crate::jeux_pc::Installation {
+            dossier: "D:/Jeux/Dune".into(),
+            methode: crate::installation::Methode::Aucune,
+            lanceur: None,
+            fichier_du_jeu: None,
+            installe_le: "1".into(),
+            versions: vec![],
+            boutique: boutique.map(|s| crate::jeux_pc::LancementBoutique { source: s.into(), cle: "1".into() }),
+            extraits: vec![],
+        };
+        let jeu = |i: Option<crate::jeux_pc::Installation>| crate::jeux_pc::JeuPc {
+            id: 1,
+            version: 0,
+            titre: "Dune".into(),
+            plateforme: "Windows".into(),
+            dossier: "C:/Frogtend/jeux/1".into(),
+            etat: crate::jeux_pc::Etat::Telecharge,
+            total: 0,
+            fichiers: vec![],
+            message: None,
+            ajoute_le: "1".into(),
+            ajoute_par: "seb".into(),
+            installation: i,
+            temps_jeu: 0,
+            derniere_partie: None,
+        };
+        assert_eq!(super::dossier_tables_du_jeu(&jeu(Some(installation(None)))), Some(PathBuf::from("D:/Jeux/Dune").join("Frogtend").join("tables")));
+        let steam = jeu(Some(installation(Some("steam"))));
+        assert_eq!(super::dossier_tables_du_jeu(&steam), Some(PathBuf::from("C:/Frogtend/jeux/1").join("tables")));
+        assert_eq!(super::garde_mods(&steam).unwrap().parent(), super::dossier_tables_du_jeu(&steam).unwrap().parent(), "même garde que les mods");
+        assert_eq!(super::dossier_tables_du_jeu(&jeu(Some(installation(Some("xboxone"))))), None);
+        assert_eq!(super::dossier_tables_du_jeu(&jeu(None)), None);
+    }
+
     /// Corrections de la relecture (lot S3) — I2 : un endroit trop grand pour un dossier de parties.
     #[tokio::test]
     async fn un_endroit_illisible_ou_trop_grand_n_est_jamais_pris_pour_aucune_partie() {
@@ -18336,7 +18716,7 @@ pub(crate) mod tests_abri_auto {
     ) -> Arc<super::SuiviAbri> {
         let n2 = n.clone();
         super::lancer_ou_rejoindre_abri(&n.dossier, 110, op, move |suivi| {
-            drop(tokio::spawn(async move { super::executer_abri_a_part(&n2, 110, op, windows, suivi).await }));
+            drop(tokio::spawn(async move { super::executer_abri_a_part(&n2, 110, op, windows, suivi, false).await }));
         })
     }
 
@@ -18594,7 +18974,7 @@ pub(crate) mod tests_abri_auto {
         let (_d, n, profil, _sav, abris) = pc().await;
         let occupe = abris.join("110").join(crate::noyau::maintenant());
         std::fs::create_dir_all(&occupe).unwrap();
-        let d = super::DemandeAbriAuto { id: 110, profil: profil.clone(), dossier_profil: n.dossier.join("profils").join(&profil), declencheur: ap::DECLENCHEUR_AVANT_RETRAIT, deja_occupe: false };
+        let d = super::DemandeAbriAuto { id: 110, profil: profil.clone(), dossier_profil: n.dossier.join("profils").join(&profil), declencheur: ap::DECLENCHEUR_AVANT_RETRAIT, deja_occupe: false, partie_en_cours: false };
         let b = super::abriter_auto(&n, &d, sans_windows, &|_| {}).await.unwrap();
         assert_eq!(b.etat, EtatAbriAuto::Fait);
         assert!(std::fs::read_dir(&occupe).unwrap().next().is_none(), "le dossier déjà là n'est jamais touché");
@@ -18894,7 +19274,7 @@ pub(crate) mod tests_abri_auto {
         let (_d, n, profil, _sav, abris) = pc().await;
         let leo = n.creer_profil("Léo", None, None).unwrap().id;
         // Un abri de Léo, avec exactement ces parties.
-        let d = super::DemandeAbriAuto { id: 110, profil: leo.clone(), dossier_profil: n.dossier.join("profils").join(&leo), declencheur: ap::DECLENCHEUR_MAIN, deja_occupe: false };
+        let d = super::DemandeAbriAuto { id: 110, profil: leo.clone(), dossier_profil: n.dossier.join("profils").join(&leo), declencheur: ap::DECLENCHEUR_MAIN, deja_occupe: false, partie_en_cours: false };
         // (le cache des emplacements est celui de Seb : l'abri de Léo se fait par la même voie, avec le cache de Seb.)
         std::fs::create_dir_all(n.dossier.join("profils").join(&leo)).unwrap();
         std::fs::copy(ep::fichier(&n.dossier.join("profils").join(&profil)), ep::fichier(&n.dossier.join("profils").join(&leo))).unwrap();
@@ -19077,7 +19457,7 @@ mod tests_moteurs {
         // Une partie jouée ensuite, cache encore frais (aucune demande à Firehouse) : l'abri automatique relit le moteur
         // sur le disque et met la nouvelle partie à l'abri.
         ecrire(&jeu, "Save03.rvdata2", b"partie 3");
-        let demande = super::DemandeAbriAuto { id: 900, profil: p.clone(), dossier_profil: dp.clone(), declencheur: ap::DECLENCHEUR_APRES_PARTIE, deja_occupe: false };
+        let demande = super::DemandeAbriAuto { id: 900, profil: p.clone(), dossier_profil: dp.clone(), declencheur: ap::DECLENCHEUR_APRES_PARTIE, deja_occupe: false, partie_en_cours: false };
         let b = super::abriter_auto(&n, &demande, Vec::new, &|_| {}).await.unwrap();
         assert_eq!((b.etat, b.fichiers), (super::EtatAbriAuto::Fait, 1), "{:?}", b.motif);
         let journal = std::fs::read_to_string(n.dossier.join("journal.txt")).unwrap();
@@ -19177,7 +19557,7 @@ mod tests_moteurs {
         rien_pour_le_mineur("retirer_si");
         assert!(!std::fs::read_to_string(ep::fichier(&dp)).unwrap().contains("Studio Secret"), "plus aucune trace du chemin");
         // 4. L'abri automatique après une partie : rien, aucun abri au nom du mineur.
-        let demande = super::DemandeAbriAuto { id: 900, profil: mineur.clone(), dossier_profil: dp.clone(), declencheur: ap::DECLENCHEUR_APRES_PARTIE, deja_occupe: false };
+        let demande = super::DemandeAbriAuto { id: 900, profil: mineur.clone(), dossier_profil: dp.clone(), declencheur: ap::DECLENCHEUR_APRES_PARTIE, deja_occupe: false, partie_en_cours: false };
         let b = super::abriter_auto(&n, &demande, windows.clone(), &|_| {}).await.unwrap();
         assert!(matches!(b.etat, super::EtatAbriAuto::Inconnu | super::EtatAbriAuto::Aucun), "{:?}", b.etat);
         assert_eq!(nb_abris(), abris_avant, "aucun abri");

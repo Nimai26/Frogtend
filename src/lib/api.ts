@@ -1121,6 +1121,9 @@ export interface BilanAbriAuto {
   motif: string | null;
 }
 
+/** Ce que rend `cheatengine_lancer` : branché à temps, ouvert mais PAS branché, ou ouvert sans jeu. */
+export type IssueCheatEngine = 'branche' | 'pas_branche' | 'ouvert';
+
 /** Le risque de brancher Cheat Engine sur un jeu (`cheatengine_risque`). */
 export interface RisqueTriche {
   anti_triche: string | null;
@@ -2074,9 +2077,20 @@ export const api = {
   installationsBoutiquesOublier: () => appeler<void>('installations_boutiques_oublier'),
   /** Les installations montrées en ce moment. */
   installationsBoutiquesEtat: () => appeler<InstallationBoutique[]>('installations_boutiques_etat'),
-  /** `accepte` : la personne a dit oui à l'avertissement de `cheatengineRisque` (jeu en ligne ou inconnu). */
+  /** `accepte` : la personne a dit oui à l'avertissement de `cheatengineRisque` (jeu en ligne ou inconnu). `table` : le
+   * NOM d'une table du dossier des tables du jeu (jamais un chemin ailleurs), seulement avec `brancher`. Branché, le
+   * cœur revérifie l'abri des parties (`cheatengineAbriAvant` d'abord) et ferme Cheat Engine avec la partie.
+   * Rend `branche` (le script s'est branché à temps), `pas_branche` (ouvert mais PAS branché) ou `ouvert` (sans jeu). */
   cheatengineLancer: (programme: string, table?: string, brancher = false, accepte = false) =>
-    appeler<void>('cheatengine_lancer', { programme, table: table ?? null, brancher, accepte }),
+    appeler<IssueCheatEngine>('cheatengine_lancer', { programme, table: table ?? null, brancher, accepte }),
+  /** 🛟 Les parties à l'abri AVANT de brancher Cheat Engine : `false` = aucune sauvegarde trouvée (question maison). */
+  cheatengineAbriAvant: (id: number) => appeler<boolean>('cheatengine_abri_avant', { id }),
+  /** Retient (`oui`) ou oublie pour ce jeu la réponse « brancher quand même » sans sauvegarde à mettre à l'abri. */
+  cheatengineSansSauvegarde: (id: number, oui: boolean) => appeler<void>('cheatengine_sans_sauvegarde', { id, oui }),
+  /** La réponse « brancher quand même sans sauvegarde » est-elle retenue pour ce jeu ? */
+  cheatengineSansSauvegardeLu: (id: number) => appeler<boolean>('cheatengine_sans_sauvegarde_lu', { id }),
+  /** 🧰 Ferme les Cheat Engine lancés par Frogtend et restés ouverts (par leur job) : `true` s'il n'en reste aucun. */
+  cheatengineFermer: () => appeler<boolean>('cheatengine_fermer'),
   /** Les parties d'un jeu Steam que Steam garde pour son nuage (lot B2) : ce qui serait mis à l'abri. */
   nuageSteamApercu: (id: number) => appeler<ApercuNuage>('nuage_steam_apercu', { id }),
   /** Les met à l'abri (`accepte` : la personne a confirmé une très grosse copie). */

@@ -19,7 +19,7 @@ import { detailPatch, nomDuPatch, remarqueDuPatch, titreDuJeu } from '$lib/emula
 import { adresseWeb, avertissements, fichierInstallable, pageNexus, raisonSansClic, type ModJeu } from '$lib/mods/mods';
 import { ouvrirSurNexus } from '$lib/mods/nexus.svelte';
 import { avecProgres } from '$lib/mods/progres.svelte';
-import { accordModSteam } from '$lib/mods/cheatengine';
+import { accordModSteam, surEvenementCheatEngine } from '$lib/mods/cheatengine';
 import { groupeDe, libelleCopie } from '$lib/boutiques/copies';
 import { nomPlateforme } from '$lib/boutiques/galaxy.svelte';
 import { messageLancementBoutique, messageSecoursGalaxy, nomBoutique as nomDeBoutique } from '$lib/boutiques/jeu-boutique';
@@ -137,6 +137,9 @@ export async function suivreParties() {
   });
   // M5a : le trainer de la partie (lancé, autorisation refusée par Windows, resté ouvert…) : le dire.
   await listen<{ jeu: number; etat: string; message: string | null }>('trainer', (e) => direEvenementTrainer(e.payload));
+  // Le Cheat Engine branché par Frogtend est resté ouvert après la partie (jamais tué) : une fenêtre maison pour le
+  // fermer (souris ou manette).
+  await listen<{ jeu: number; etat: string; message: string | null }>('cheatengine', (e) => void surEvenementCheatEngine(e.payload));
   // L'effet d'image n'a pas pu être appliqué (le jeu s'est lancé sans) : le dire.
   await listen<{ jeu: number; message: string }>('effet-image', (e) => {
     const titre = tele.jeux[e.payload.jeu]?.titre ?? 'le jeu';

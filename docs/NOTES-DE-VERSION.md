@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.255.0 — 🧰 Cheat Engine plus sûr
+
+- Avant de brancher Cheat Engine sur un jeu, tes parties sont mises à l'abri (même pendant la partie, seulement si le
+  jeu n'a rien écrit depuis une minute ; sinon Frogtend dit pourquoi et te laisse choisir). S'il n'y a aucune
+  sauvegarde connue, Frogtend te demande, et ta réponse se défait par « 🛟 Me redemander pour les sauvegardes ».
+- Cheat Engine se ferme avec le jeu, poliment (il peut te proposer d'enregistrer ta table). S'il reste ouvert, une
+  fenêtre propose « 🧰 Fermer Cheat Engine », aussi à la manette.
+- Le jeu revient au premier plan après le branchement (Alt+Tab pour voir Cheat Engine au bureau).
+- Un seul branchement à la fois ; au canapé, B et le bouton Xbox n'interrompent plus « Tes parties d'abord… ».
+- Préparé pour les tables de Firehouse : seules les tables posées par Frogtend avec le jeu seront ouvertes.
+
 ## 0.254.1 — 🐉 Accord des packs Epic sans fausse alerte
 
 - L'accord d'un pack ou d'un mod de Skyrim Epic ne dit plus « ce pack a besoin de SKSE64… il ne marchera pas » :

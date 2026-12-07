@@ -55,6 +55,8 @@ describe('🛟 Les déclencheurs d’un abri', () => {
     expect(texteDeclencheur('avant_mod')).toEqual({ repere: '🛠', texte: 'avant un changement de mod' });
     // Lot S7 : une partie jouée hors de Frogtend, rattrapée à l'ouverture du profil.
     expect(texteDeclencheur('rattrapage')).toEqual({ repere: '🛟', texte: 'rattrapé' });
+    // Lot « tables Cheat Engine » : avant de brancher Cheat Engine.
+    expect(texteDeclencheur('avant_cheatengine')).toEqual({ repere: '🧰', texte: 'avant de brancher Cheat Engine' });
     expect(texteDeclencheur(undefined).texte).toBe('mis à l’abri à la main');
     expect(texteDeclencheur('').texte).toBe('mis à l’abri à la main');
     // Un déclencheur d'une version plus récente : jamais « à la main ».
@@ -174,6 +176,7 @@ describe('🛟 Avant une opération : l’abri a échoué', () => {
     expect(texteOperation('avant_reinstallation')).toBe('la réinstallation');
     expect(texteOperation('avant_mise_a_jour')).toBe('la mise à jour');
     expect(texteOperation('avant_mod')).toBe('le changement de mod');
+    expect(texteOperation('avant_cheatengine')).toBe('le branchement de Cheat Engine');
     expect(messageSansAbri(erreur({ operation: 'avant_mod' }))).toContain('avant le changement de mod');
   });
 });

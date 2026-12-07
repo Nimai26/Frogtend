@@ -15,7 +15,7 @@
   import { goto } from '$app/navigation';
   import { adressePageModsPc, retenirRetourMods } from '$lib/contenus/pageMods';
   import { jeuPcSansEmulateur, modsPcPossibles, partie } from '$lib/ludotheque/jeu.svelte';
-  import { accordCheatEngine } from '$lib/mods/cheatengine';
+  import { brancherCheatEngine, messageBranchement, redemanderSansSauvegarde } from '$lib/mods/cheatengine';
 
   const id = $derived(Number(page.url.searchParams.get('jeu')));
   const jeu = $derived(tele.jeux[id]);
@@ -47,23 +47,49 @@
     chercherCheatEngine();
   });
 
+  /** Un lancement de Cheat Engine en route (risque, « 🛟 Tes parties d'abord… ») : ses boutons sont grisés, un second
+   * clic ne relance rien (revue 07/12, U1). */
+  let occupe = $state(false);
+
   async function lancerCheatEngine(brancher = false) {
-    if (!cheatEngine) {
-      const e = await installerParFirehouse('cheatengine', 'Cheat Engine', true);
-      if (!e) return;
-      cheatEngine = e.programme;
-    }
-    let accepte = false;
-    if (brancher) {
-      const a = await accordCheatEngine(id);
-      if (a === null) return;
-      accepte = a;
-    }
+    if (occupe) return;
+    occupe = true;
     try {
-      await api.cheatengineLancer(cheatEngine, undefined, brancher, accepte);
-      toast(brancher ? '🧰 Cheat Engine démarre et se branche sur le jeu.' : '🧰 Cheat Engine démarre, avec tes réglages à toi. Ils seront rangés dans ton profil à sa fermeture.');
+      if (!cheatEngine) {
+        const e = await installerParFirehouse('cheatengine', 'Cheat Engine', true);
+        if (!e) return;
+        cheatEngine = e.programme;
+      }
+      if (brancher) {
+        // Le risque, puis les parties du jeu à l'abri AVANT de brancher (sacrées), comme pour le trainer.
+        await brancherCheatEngine(id, jeu?.plateforme === 'Windows', cheatEngine, false);
+        sansSauvegarde = await api.cheatengineSansSauvegardeLu(id).catch(() => false);
+        return;
+      }
+      const issue = await api.cheatengineLancer(cheatEngine, undefined, false, false);
+      const m = messageBranchement(issue, false);
+      toast(m.texte, m.type);
     } catch (e) {
       toast(`Impossible de lancer Cheat Engine : ${motifDuRefus(e)}`, 'erreur');
+    } finally {
+      occupe = false;
+    }
+  }
+
+  /** 🛟 La réponse « brancher quand même sans sauvegarde » retenue pour ce jeu : elle se défait ici (U4). */
+  let sansSauvegarde = $state(false);
+  $effect(() => {
+    const n = id;
+    sansSauvegarde = false;
+    api.cheatengineSansSauvegardeLu(n).then((r) => (sansSauvegarde = r)).catch(() => {});
+  });
+  async function redemander() {
+    if (occupe) return;
+    occupe = true;
+    try {
+      if (await redemanderSansSauvegarde(id)) sansSauvegarde = false;
+    } finally {
+      occupe = false;
     }
   }
 
@@ -126,9 +152,12 @@
   {:else if !t.codes.length && !t.cheat_engine.length && !t.mods.length && !t.page_mods}
     <p class="muted">Firehouse ne connaît encore ni codes ni mods pour ce jeu.</p>
     {#if t.note}<p class="muted">ℹ {t.note}</p>{/if}
-    <button class="btn petit" onclick={() => lancerCheatEngine()}>{cheatEngine ? '🧰 Lancer Cheat Engine' : '⬇ Installer Cheat Engine'}</button>
+    <button class="btn petit" onclick={() => lancerCheatEngine()} disabled={occupe}>{cheatEngine ? '🧰 Lancer Cheat Engine' : '⬇ Installer Cheat Engine'}</button>
     {#if cheatEngine && partie.enJeu === id}
-      <button class="btn petit primary" onclick={() => lancerCheatEngine(true)}>🧰 Brancher Cheat Engine sur le jeu</button>
+      <button class="btn petit primary" onclick={() => lancerCheatEngine(true)} disabled={occupe}>🧰 Brancher Cheat Engine sur le jeu</button>
+    {/if}
+    {#if sansSauvegarde}
+      <button class="btn petit" data-action="cheatengine-sans-sauvegarde" onclick={redemander} disabled={occupe}>🛟 Me redemander pour les sauvegardes</button>
     {/if}
   {:else}
     {#if t.note}<p class="muted">ℹ {t.note}</p>{/if}
@@ -165,9 +194,12 @@
           {#if t.en_ligne.source === 'pcgamingwiki'}<span class="muted">(source : PCGamingWiki)</span>{/if}
         </p>
       {/if}
-      <button class="btn petit" onclick={() => lancerCheatEngine()}>{cheatEngine ? '🧰 Lancer Cheat Engine' : '⬇ Installer Cheat Engine'}</button>
+      <button class="btn petit" onclick={() => lancerCheatEngine()} disabled={occupe}>{cheatEngine ? '🧰 Lancer Cheat Engine' : '⬇ Installer Cheat Engine'}</button>
       {#if cheatEngine && partie.enJeu === id}
-        <button class="btn petit primary" onclick={() => lancerCheatEngine(true)}>🧰 Brancher Cheat Engine sur le jeu</button>
+        <button class="btn petit primary" onclick={() => lancerCheatEngine(true)} disabled={occupe}>🧰 Brancher Cheat Engine sur le jeu</button>
+      {/if}
+      {#if sansSauvegarde}
+        <button class="btn petit" data-action="cheatengine-sans-sauvegarde" onclick={redemander} disabled={occupe}>🛟 Me redemander pour les sauvegardes</button>
       {/if}
     </section>
 

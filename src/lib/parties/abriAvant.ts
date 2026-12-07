@@ -49,7 +49,7 @@ function abriAPartBorne(id: number, operation: OperationAbri): Promise<void> {
 }
 
 /** Les opérations dont l'abri peut échouer (`abri_parties::DECLENCHEURS`). */
-export type OperationAbri = 'avant_retrait' | 'avant_reinstallation' | 'avant_mise_a_jour' | 'avant_mod' | 'avant_trainer';
+export type OperationAbri = 'avant_retrait' | 'avant_reinstallation' | 'avant_mise_a_jour' | 'avant_mod' | 'avant_trainer' | 'avant_cheatengine';
 
 /** Lance `faire` (une opération qui commence par mettre les parties à l'abri). `operation` : son abri ; `jeuPc` : un jeu
  * PC (« Windows ») — son abri est d'abord fait à part, avec le message `attente`. Si l'abri échoue, la personne

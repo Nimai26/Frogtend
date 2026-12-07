@@ -15,7 +15,7 @@
   import { arreterDocument, suiviDocument } from '$lib/ludotheque/documentsProgres.svelte';
   import { annulerDessus, choisir, confirmer, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
-  import { accordCheatEngine } from '$lib/mods/cheatengine';
+  import { brancherCheatEngine as brancherSurLeJeu, brancherEnCours } from '$lib/mods/cheatengine';
   import { lignesTouches, SANS_TOUCHES } from '$lib/mods/trainer';
   import ListeSucces from '$lib/succes/ListeSucces.svelte';
   import SchemaManette from '$lib/manette/SchemaManette.svelte';
@@ -26,7 +26,7 @@
   import type { InfosBoutons } from '$lib/manette/boutons';
   import type { ListeSucces as ListeSuccesDuJeu } from '$lib/succes/liste';
   import { appliquerManette, arreterManette, demarrerManette, fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
-  import { poserModeCanape } from '$lib/taodbox/canape';
+  import { auCanape, poserModeCanape } from '$lib/taodbox/canape';
   import type { Commande } from '$lib/taodbox/navigation';
 
   let menu = $state<EtatMenuJeu | null>(null);
@@ -153,7 +153,8 @@
       // Le bouton Xbox, menu ouvert : retour au jeu, jamais quand une question attend sa réponse.
       listen<Commande | 'reprendre'>('menu-manette', (e) => {
         if (e.payload !== 'reprendre') appliquerManette(e.payload);
-        else if (!fenetreOuverte()) reprendre();
+        // Pas pendant un branchement de Cheat Engine (« 🛟 Tes parties d'abord… ») : le menu garde la main.
+        else if (!fenetreOuverte() && !brancherEnCours()) reprendre();
       }),
       // Un jeu PC figé par le cœur (option du jeu) : il est vraiment en pause.
       listen<boolean>('menu-jeu-pause', (e) => {
@@ -423,15 +424,17 @@
     }
   }
 
+  /** Un branchement de Cheat Engine en route : le bouton est grisé, B et le bouton Xbox ne referment pas le menu. */
+  let branchement = $state(false);
+
   async function brancherCheatEngine() {
-    if (!cheatEngine || !menu) return;
-    const accepte = await accordCheatEngine(menu.jeu);
-    if (accepte === null) return;
+    if (!cheatEngine || !menu || branchement) return;
+    // Le risque, puis les parties du jeu à l'abri AVANT de brancher (fenêtres maison, à la manette), comme le trainer.
+    branchement = true;
     try {
-      await api.cheatengineLancer(cheatEngine, undefined, true, accepte);
-      toast('🧰 Cheat Engine se branche sur le jeu.');
-    } catch (e) {
-      toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+      await brancherSurLeJeu(menu.jeu, menu.plateforme === 'Windows', cheatEngine, auCanape());
+    } finally {
+      branchement = false;
     }
   }
 
@@ -553,6 +556,11 @@
   function touche(e: KeyboardEvent) {
     if (fenetreOuverte()) return; // une fenêtre de confirmation a la main (Échap/B la ferme, sans reprendre le jeu)
     if (e.key !== 'Escape') return;
+    // Un branchement de Cheat Engine en route (« 🛟 Tes parties d'abord… ») : B ne referme rien (revue 07/12, U1).
+    if (branchement || brancherEnCours()) {
+      e.preventDefault();
+      return;
+    }
     e.preventDefault();
     if (lecture) revenir(() => (lecture = null));
     else if (succes) revenir(() => (succes = null), '[data-ecran="succes"]');
@@ -841,7 +849,7 @@
       {#if menu.trainer}
         <button class="btn" data-ecran="trainer" onclick={() => revenir(() => (trainer = true))}>🎯 Trainer</button>
       {/if}
-      {#if cheatEngine}<button class="btn" onclick={brancherCheatEngine}>🧰 Cheat Engine</button>{/if}
+      {#if cheatEngine}<button class="btn" onclick={brancherCheatEngine} disabled={branchement}>🧰 Cheat Engine</button>{/if}
       {#if a('reset')}
         <!-- BigPEmu : sa fenêtre de triches revient à chaque rechargement du jeu (ReadMe : « any time a software image is loaded »). -->
         <button
