@@ -9,6 +9,7 @@ import { tick } from 'svelte';
 import lecture1 from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-tous-lecture1.json';
 import recommandes from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-recommandes-4415.json';
 import savoirAvert from '../../../src-tauri/fixtures/nexus162/savoir-cyberpunk-4415-avertissement-re.json';
+import eldenringPresent from '../../../src-tauri/fixtures/nexus167/savoir-fictif-eldenring-present.json';
 import kh2 from '../../../src-tauri/fixtures/nexus162/demande-post-kh2-pret-sans-pose.json';
 import re2Post from '../../../src-tauri/fixtures/nexus162/demande-post-re2-en-preparation.json';
 import re2Attente from '../../../src-tauri/fixtures/nexus162/demande-get-re2-en-attente.json';
@@ -507,6 +508,21 @@ describe('M2d : avertissement de pose et demandes à Firehouse', () => {
     simu.savoir = { etat: 'valide', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: null } satisfies SavoirModsPc;
     await ouvrir();
     expect(screen.queryByText(/REFramework/)).toBeNull();
+  });
+
+  it('contrat 1.67 : la phrase d’un jeu à anti-triche, en permanence en tête (bureau et canapé) ; « aucun » : rien', async () => {
+    const savoir = eldenringPresent as unknown as { anti_triche: { texte: string } };
+    const phrase = savoir.anti_triche.texte;
+    simu.savoir = { etat: 'a_confirmer', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: null, anti_triche_texte: phrase } satisfies SavoirModsPc;
+    await ouvrir();
+    expect(screen.getByText(phrase)).toBeTruthy();
+    cleanup();
+    await ouvrir(true);
+    expect(screen.getByText(phrase)).toBeTruthy();
+    cleanup();
+    simu.savoir = { etat: 'verifie', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: null, anti_triche_texte: null } satisfies SavoirModsPc;
+    await ouvrir();
+    expect(screen.queryByText(/anti-triche/)).toBeNull();
   });
 
   it('un savoir « verifie » : on installe, sans la mention « préparé par l’IA »', async () => {

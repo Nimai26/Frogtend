@@ -331,6 +331,9 @@ pub struct SavoirVu {
     /// Contrat 1.66 (U2) : le nom court des chargeurs que Frogtend ne sait pas installer (« SKSE64 »), dits dans
     /// l'accord de pose ; jamais leur note brute.
     pub chargeurs_hors_frogtend: Vec<String>,
+    /// Contrat 1.67 : la phrase de Firehouse quand le jeu a un anti-triche (`present`), montrée en permanence en tête de
+    /// la page Mods du jeu ; `None` : aucun, inconnu, clé absente ou savoir non servi.
+    pub anti_triche_texte: Option<String>,
 }
 
 impl SavoirVu {
@@ -376,6 +379,7 @@ pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option
         boutique_inconnue: boutique.is_some() && !s.utilisable() && s.motif_inconnu().is_some(),
         trop_ancien: boutique.is_some() && !s.utilisable() && s.motif.as_deref() == Some(nr::MOTIF_TROP_ANCIEN) && s.boutique.as_deref() == boutique,
         chargeurs_hors_frogtend: s.chargeurs_hors_frogtend(),
+        anti_triche_texte: s.anti_triche_servi().filter(|a| a.etat == nr::EtatAntiTriche::Present).and_then(|a| a.texte.clone()),
         ..Default::default()
     };
     if !s.utilisable() {
@@ -397,6 +401,27 @@ pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option
         }
     }
     Ok((s, vu))
+}
+
+/// Contrat 1.67 : l'anti-triche du savoir `domaine` (de la boutique `boutique`, comme le reste du savoir), seulement
+/// s'il est SERVI (`Ok(None)` sinon). Une erreur de lecture (hors ligne, jeton refusé, garde, réponse illisible) est
+/// RENDUE : l'écran la traite comme « rien de su » (sauf 401), la pose la remonte telle quelle.
+pub(crate) async fn anti_triche_lu(relais: &nr::Relais<'_>, domaine: &str, boutique: Option<&str>) -> Resultat<Option<nr::AntiTriche>> {
+    Ok(relais.savoir(domaine, boutique).await?.anti_triche_servi().cloned())
+}
+
+/// Contrat 1.67 : l'anti-triche du jeu `id` d'après le savoir du jeu de Nexus RETENU pour ce profil (`Ok(None)` : aucun
+/// jeu retenu, ou mode simulé). Jamais gardé : relu à chaque fois, dans la session (le jeton) du profil actif.
+pub(crate) async fn anti_triche_du_jeu(noyau: &Noyau, id: i64) -> Resultat<Option<nr::AntiTriche>> {
+    let s = noyau.session().await?;
+    let Some(g) = lire_jeu_nexus(&s.dossier, id) else { return Ok(None) };
+    let j = noyau.jeu_visible(id).await?;
+    let Ok(client) = client_relais(&s) else { return Ok(None) };
+    let a = anti_triche_lu(&nr::Relais::nouveau(client), &g.domaine, boutique_nexus(&j).as_deref()).await;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    a
 }
 
 /// La version du programme lue pour (profil, jeu, domaine) : la liste de TOUS les mods et le plan la reprennent sans
@@ -1621,13 +1646,15 @@ pub async fn mods_pc_poser(
     let PourMod { j, dossier, garde, steam, gog, epic } = jeu_pour_un_mod_avec(&noyau, id, dans_un_pack).await?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
     refuser_si_pose_manuelle(&s, id, &domaine)?;
-    if steam.is_some() || gog || epic.is_some() {
-        risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
-    }
-    refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
+    // Contrat 1.67 : le savoir du DOMAINE POSÉ, lu UNE fois (une erreur de lecture remonte telle quelle), décide aussi
+    // du risque.
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = crate::mods::Racines::du_systeme(&dossier);
     let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone()), boutique_nexus(&j).as_deref()).await?;
+    if steam.is_some() || gog || epic.is_some() {
+        risque_mod_avec_savoir(&noyau, id, savoir.anti_triche_servi(), risque_accepte.unwrap_or(false)).await?;
+    }
+    refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
     if !vu.utilisable() {
         return Err(Erreur::Refus(vu.motif_sans_pose()));
     }
@@ -2255,6 +2282,67 @@ mod tests {
         let c2 = crate::firehouse::Client::nouveau(&s2.base_url(), "j").unwrap();
         let (_, vu) = lire_savoir(&relais(&c2, &g), "skyrimspecialedition", None, None).await.unwrap();
         assert!(!vu.utilisable() && vu.refus.is_some());
+    }
+
+    /// Contrat 1.67 : l'anti-triche lu dans le savoir servi (de la boutique du jeu) ; non servi, ancien Firehouse ou
+    /// erreur : rien (le risque d'avant). La phrase d'un « présent » va à l'écran (`anti_triche_texte`).
+    #[tokio::test]
+    async fn l_anti_triche_se_lit_dans_le_savoir_servi() {
+        use crate::nexus_relais::exemples_166::SAVOIR_SKYRIM_SANS_BOUTIQUE;
+        use crate::nexus_relais::exemples_167::*;
+        use crate::nexus_relais::EtatAntiTriche;
+        let s = MockServer::start();
+        let route = |jeu: &str, corps: &'static str| {
+            let chemin = format!("/api/jeux/v1/nexus/{jeu}/savoir");
+            s.mock(move |w, t| {
+                w.method(GET).path(chemin);
+                t.status(200).header("content-type", "application/json").body(corps);
+            })
+        };
+        route("cyberpunk2077", SAVOIR_CYBERPUNK_AUCUN);
+        route("xcom2", SAVOIR_XCOM2_INCONNU);
+        route("eldenring", SAVOIR_ELDENRING_NON_SERVI);
+        let epic = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/savoir").query_param("boutique", "epic");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_SKYRIM_EPIC_AUCUN);
+        });
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/fallout4/savoir");
+            t.status(500);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = relais(&c, &g);
+        let etat = |a: Resultat<Option<nr::AntiTriche>>| a.unwrap().map(|a| a.etat);
+        assert_eq!(etat(anti_triche_lu(&r, "cyberpunk2077", None).await), Some(EtatAntiTriche::Aucun));
+        assert_eq!(etat(anti_triche_lu(&r, "skyrimspecialedition", Some("epic")).await), Some(EtatAntiTriche::Aucun));
+        epic.assert();
+        assert_eq!(etat(anti_triche_lu(&r, "xcom2", None).await), Some(EtatAntiTriche::Inconnu));
+        assert_eq!(etat(anti_triche_lu(&r, "eldenring", None).await), None, "savoir non servi : rien");
+        // Une erreur est RENDUE (l'écran en fait « rien de su », la pose la remonte telle quelle).
+        assert!(matches!(anti_triche_lu(&r, "fallout4", None).await, Err(Erreur::Serveur(_))));
+        // Le jeu (fictif) à anti-triche : sa phrase va en tête de la page Mods ; « aucun » : rien à dire.
+        let s2 = MockServer::start();
+        let mut v: serde_json::Value = serde_json::from_str(SAVOIR_ELDENRING_PRESENT).unwrap();
+        v["jeu"] = serde_json::json!("residentevil42023");
+        s2.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/residentevil42023/savoir");
+            t.status(200).json_body(v.clone());
+        });
+        s2.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/savoir");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_CYBERPUNK_AUCUN);
+        });
+        s2.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/savoir");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_SKYRIM_SANS_BOUTIQUE);
+        });
+        let c2 = crate::firehouse::Client::nouveau(&s2.base_url(), "j").unwrap();
+        assert_eq!(etat(anti_triche_lu(&relais(&c2, &g), "skyrimspecialedition", None).await), None, "Firehouse d'avant 1.67 : rien");
+        let (_, vu) = lire_savoir(&relais(&c2, &g), "residentevil42023", None, None).await.unwrap();
+        assert_eq!(vu.anti_triche_texte.as_deref(), Some("Ce jeu a un anti-triche (Easy Anti-Cheat) : les mods sont à réserver au jeu hors ligne."));
+        let (_, vu) = lire_savoir(&relais(&c2, &g), "cyberpunk2077", None, None).await.unwrap();
+        assert_eq!(vu.anti_triche_texte, None);
     }
 
     /// Contrat 1.66 : le savoir de la BOUTIQUE du jeu — Epic : suivi, avec la note de son chargeur ; GOG : inconnu, son

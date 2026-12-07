@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.256.0 — 🛡 Plus de « Risque de bannissement » à chaque mod de Cyberpunk
+
+- Firehouse dit maintenant si un jeu a un anti-triche (contrat 1.67, d'après PCGamingWiki). Pour un jeu sans
+  anti-triche ni jeu en ligne (Cyberpunk 2077, Skyrim SE, Resident Evil 2 et 4), la question « ⚠ Risque de
+  bannissement » ne se pose plus avant un mod ou un pack.
+- Un jeu dont on ne sait rien (XCOM 2, jeu en ligne) garde la question ; un anti-triche trouvé dans le dossier du jeu
+  refuse toujours le mod. Un jeu à anti-triche affiche la phrase de Firehouse en tête de sa page Mods.
+- Si Firehouse ne répond pas au moment d'installer, Frogtend dit la vraie raison (connexion, limite d'appels…) au lieu
+  de demander une confirmation impossible.
+- Cheat Engine et les trainers : rien ne change.
+
 ## 0.255.0 — 🧰 Cheat Engine plus sûr
 
 - Avant de brancher Cheat Engine sur un jeu, tes parties sont mises à l'abri (même pendant la partie, seulement si le

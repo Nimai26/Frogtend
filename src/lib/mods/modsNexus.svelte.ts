@@ -193,6 +193,10 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   get avertissementPose(): string | null {
     return this.savoir?.avertissement_pose?.trim() || null;
   }
+  /** Contrat 1.67 : la phrase de Firehouse d'un jeu à anti-triche, en permanence en tête des mods (`null` : rien). */
+  get antiTricheTexte(): string | null {
+    return this.savoir?.anti_triche_texte?.trim() || null;
+  }
   /** Le savoir ne permet pas de poser (inconnu, ou refusé par Frogtend), ou Firehouse a dit que Frogtend ne pose pas seul
    * les mods de ce jeu (son motif, TEL QUEL) : le motif, dit en tête. */
   get motifSansPose(): string | null {

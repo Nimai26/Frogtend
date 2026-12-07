@@ -296,7 +296,7 @@ async function installerPackAccepte(
   }
   // 6. La pose : UNE occupation du jeu et UN abri des parties pour tout le pack (la personne choisit si l'abri échoue).
   const j = tele.jeux[id];
-  const debut = await avecAbriAvant(id, 'avant_mod', () => api.modsPcPackDebut(id, profil, risque).then(() => true), { jeuPc: aDesEmplacements(j?.plateforme) });
+  const debut = await avecAbriAvant(id, 'avant_mod', () => api.modsPcPackDebut(id, profil, risque, domaine).then(() => true), { jeuPc: aDesEmplacements(j?.plateforme) });
   if (debut === undefined) return null;
   p.packTenu = true;
   try {

@@ -905,6 +905,39 @@ If-None-Match. JETON ADMIN seulement (sinon 404 neutre), lecture seule. Selon Fi
 plus à jour que ses messages. Côté Frogtend (agent) : pas encore lu, car il faut un jeton admin ; la façon de
 l'utiliser sans l'afficher ni l'écrire est à convenir avec Seb.
 
+### 1.67 (FIGÉ le 07/12, SERVI en Firehouse 4.61.0) — 🛡 l'anti-triche dans le savoir des mods PC
+
+- Texte : docs/PROJET-CONTRAT-1.67-RECU.md ; relevés réels : EXEMPLES § 1.67 ; fixtures `src-tauri/fixtures/nexus167/`.
+  Règle commune : un client 1.66 qui ignore la clé ne voit aucun changement.
+- `GET /nexus/{jeu}/savoir[?boutique=]` : clé `anti_triche` `{etat, liste, source, certitude, texte, lu_le}`, présente
+  dès que le savoir est SERVI (`valide`, `verifie`, `a_confirmer`), jamais `null` ; absente d'un savoir `inconnu`. Le
+  premier service d'un jeu jamais lu peut dire `inconnu`. Identique quelle que soit `?boutique=`. Hors de la `revision`.
+  - `etat` (fermé) : `present` | `aucun` | `inconnu` ; `liste` : les noms (`[]` sauf `present`) ; `source` (fermé) :
+    `pcgamingwiki` | `admin` ; `certitude` (fermé) : `lue` | `deduite` ; `texte` : GARANTI non vide si `present`,
+    `null` sinon ; `lu_le` : ISO 8601 UTC ou `null` (décision d'admin).
+- Lecture côté Frogtend (`nexus_relais::AntiTriche::lire`, tolérante) : tout ce qui sort des listes fermées (ou un
+  `aucun` qui nomme un anti-triche, une `liste` qui n'est pas une liste) = `inconnu`, jamais une erreur ; `texte` sans
+  caractère de contrôle, 300 caractères au plus, gardé pour `present` seulement ; `liste` : 10 noms nettoyés au plus
+  (60 caractères). Seul un savoir SERVI compte (`SavoirNexus::anti_triche_servi`).
+- Ce que Frogtend en fait (MODS et PACKS PC seulement ; Cheat Engine et trainers inchangés) — `commandes::risque_mod_de`,
+  utilisée par la commande `mods_risque` (écran) ET par la revérification à la pose (`risque_mod_steam`) :
+  1. anti-triche trouvé dans le dossier du jeu (`figer::anti_triche`) ou nommé par `/triche` : refus, comme avant (la
+     détection locale prime toujours) ; dossier d'un jeu de boutique trop grand pour être inspecté : le refus que la
+     pose dirait (`verdict_anti_triche`) est dit AVANT par l'écran, tel quel (champ `refus`), jamais une question puis
+     un échec ;
+  2. `aucun` : plus de question « Risque de bannissement », pose libre — sauf si `/triche` dit le jeu en ligne
+     (sources contradictoires : la question reste) ;
+  3. `present` : refus « Pas de mod pour ce jeu » avec la phrase `texte` ; la phrase est aussi montrée en permanence en
+     tête de la page Mods du jeu (`SavoirVu.anti_triche_texte`, bureau et canapé) ;
+  4. `inconnu`, clé absente, savoir non servi, illisible, hors ligne : comportement d'avant (question si en ligne/inconnu).
+  `aucun` ne libère pas non plus quand `/triche` n'a pas pu être lu (la règle d'avant reste).
+  Quel savoir : à l'écran (`mods_risque`) et pour `mod_installer` / `nexus_installer`, celui du jeu de Nexus RETENU pour
+  le profil ; pour `mods_pc_poser` et `mods_pc_pack_debut` (paramètre `domaine`), celui du DOMAINE POSÉ, lu une seule
+  fois. Toujours avec la boutique du jeu ; jamais gardé en cache. Une erreur de lecture : à l'écran, la règle d'avant
+  (sauf un jeton refusé, dit) ; à la pose, l'erreur telle quelle (jamais « confirme d'abord le risque »).
+  `liste` et `texte` sont aussi débarrassés des caractères de format invisibles (U+200B-200F, U+202A-202E, U+2066-2069,
+  U+FEFF).
+
 ### 1.66 (FIGÉ le 06/12, SERVI en Firehouse 4.59.0) — les jeux et le savoir des mods selon la BOUTIQUE (besoins 74, 75)
 
 - Texte : docs/PROJET-CONTRAT-1.66-RECU.md ; formes servies : EXEMPLES § 1.66 ; fixtures `src-tauri/fixtures/nexus166/`.

@@ -10358,6 +10358,12 @@ pub struct RisqueTriche {
     pub en_ligne: Option<String>,
     /// On ne sait pas (dossier trop grand pour être regardé, ou Firehouse ne sait rien d'un jeu de boutique).
     pub inconnu: bool,
+    /// Contrat 1.67 (MODS seulement, jamais pour Cheat Engine) : la phrase de Firehouse d'un jeu à anti-triche
+    /// (`present`), ajoutée au refus.
+    pub anti_triche_texte: Option<String>,
+    /// Contrat 1.67 (MODS seulement) : un refus du cœur à dire TEL QUEL avant tout (le dossier d'un jeu de boutique trop
+    /// grand pour être inspecté : la pose le refuserait de toute façon, avec ce même message).
+    pub refus: Option<String>,
 }
 
 /// Le risque d'après le dossier du jeu (`local`) et le bloc `en_ligne` de Firehouse (`null` = inconnu, jamais « sans »).
@@ -10372,7 +10378,7 @@ fn risque_de(local: crate::figer::Verification, en_ligne: &Value, boutique: bool
     }
     // Firehouse SAIT quelque chose dès qu'il a répondu sur l'anti-triche, même « aucun » (`"false"`, liste vide).
     let firehouse_sait = !noms.is_empty() || !en_ligne["anticheat"].is_null() || en_ligne["anticheats"].is_array();
-    let mut r = RisqueTriche { anti_triche: (!noms.is_empty()).then(|| noms.join(", ")), en_ligne: texte(&en_ligne["online"]), inconnu: false };
+    let mut r = RisqueTriche { anti_triche: (!noms.is_empty()).then(|| noms.join(", ")), en_ligne: texte(&en_ligne["online"]), inconnu: false, anti_triche_texte: None, refus: None };
     match local {
         crate::figer::Verification::AntiTriche(a) => r.anti_triche = Some(a.to_string()),
         crate::figer::Verification::Inconnu => r.inconnu = true,
@@ -10384,24 +10390,151 @@ fn risque_de(local: crate::figer::Verification, en_ligne: &Value, boutique: bool
     r
 }
 
+/// Contrat 1.67 : le risque d'un MOD ou d'un PACK PC (jamais Cheat Engine ni un trainer) d'après celui de Cheat Engine
+/// (`r` : dossier du jeu + bloc `en_ligne` de Firehouse) et l'anti-triche du savoir du jeu (`savoir`, servi seulement) :
+/// 1. un anti-triche déjà connu (trouvé dans le dossier du jeu, ou nommé par Firehouse) : refus, comme avant — la
+///    détection locale prime toujours, même sur un savoir « aucun » ;
+/// 2. `refus_local` : le refus que la pose dirait de toute façon d'après le dossier du jeu ([`verdict_anti_triche`] :
+///    dossier d'un jeu de boutique trop grand pour être inspecté) — dit AVANT, tel quel, jamais une question puis un échec ;
+/// 3. `aucun` : aucune question, la pose est libre — sauf si `/triche` dit le jeu EN LIGNE (sources contradictoires :
+///    la question d'avant reste, côté sûr) ou si `/triche` n'a pas pu être lu (`triche_lue` faux : on ne sait pas ce
+///    qu'il aurait dit, la règle d'avant reste) ;
+/// 4. `present` : refus, avec les noms et la phrase de Firehouse ;
+/// 5. `inconnu`, clé absente, savoir non servi ou illisible, hors ligne (`None`) : le risque d'avant, inchangé.
+pub(crate) fn risque_mod_de(r: RisqueTriche, refus_local: Option<String>, triche_lue: bool, savoir: Option<&crate::nexus_relais::AntiTriche>) -> RisqueTriche {
+    use crate::nexus_relais::EtatAntiTriche;
+    if r.anti_triche.is_some() {
+        return r;
+    }
+    if let Some(m) = refus_local {
+        return RisqueTriche { refus: Some(m), ..r };
+    }
+    match savoir {
+        Some(a) if a.etat == EtatAntiTriche::Aucun && (r.en_ligne.is_some() || !triche_lue) => r,
+        Some(a) if a.etat == EtatAntiTriche::Aucun => RisqueTriche::default(),
+        Some(a) if a.etat == EtatAntiTriche::Present => RisqueTriche {
+            anti_triche: Some(if a.liste.is_empty() { "un anti-triche".to_string() } else { a.liste.join(", ") }),
+            anti_triche_texte: a.texte.clone(),
+            ..r
+        },
+        _ => r,
+    }
+}
+
+/// Le refus d'un mod d'après son risque ([`risque_mod_de`]) : un anti-triche = refus (avec la phrase de Firehouse s'il
+/// y en a une) ; un jeu en ligne ou inconnu = refus tant que la personne n'a pas dit oui (`accepte`).
+pub(crate) fn refus_mod(r: &RisqueTriche, accepte: bool) -> Resultat<()> {
+    if let Some(m) = &r.refus {
+        return Err(Erreur::Refus(m.clone()));
+    }
+    if let Some(a) = &r.anti_triche {
+        let phrase = r.anti_triche_texte.as_deref().map(|t| format!(" {t}")).unwrap_or_default();
+        return Err(Erreur::Refus(format!("Ce jeu est protégé par {a} : Frogtend n'y installe pas de mod (ton compte pourrait être banni).{phrase}")));
+    }
+    if (r.en_ligne.is_some() || r.inconnu) && !accepte {
+        return Err(Erreur::Refus("Ce jeu a peut-être du jeu en ligne : confirme d'abord que tu acceptes le risque.".into()));
+    }
+    Ok(())
+}
+
+/// Contrat 1.67 : ce que le dossier du jeu et `/triche` ont dit du risque d'un mod, AVANT de lire le savoir.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AvantSavoir {
+    pub r: RisqueTriche,
+    /// Le refus que la pose dirait d'après le dossier ([`verdict_anti_triche`], dossier trop grand d'un jeu de boutique).
+    pub refus_local: Option<String>,
+    /// `/triche` a répondu (faux : hors ligne, Firehouse en panne…).
+    pub triche_lue: bool,
+}
+
+impl AvantSavoir {
+    /// Déjà décidé sans le savoir : un anti-triche connu, ou le refus du dossier (le savoir n'est alors pas lu).
+    pub fn decide(&self) -> Option<RisqueTriche> {
+        if self.r.anti_triche.is_some() || self.refus_local.is_some() {
+            return Some(risque_mod_de(self.r.clone(), self.refus_local.clone(), self.triche_lue, None));
+        }
+        None
+    }
+
+    pub fn avec(self, savoir: Option<&crate::nexus_relais::AntiTriche>) -> RisqueTriche {
+        risque_mod_de(self.r, self.refus_local, self.triche_lue, savoir)
+    }
+}
+
+/// À l'ÉCRAN : le savoir illisible (hors ligne, garde, réponse illisible…) = la règle d'avant ; seul un jeton refusé
+/// (401) remonte, pour être dit par la voie habituelle.
+pub(crate) fn risque_a_l_ecran(a: AvantSavoir, savoir: Resultat<Option<crate::nexus_relais::AntiTriche>>) -> Resultat<RisqueTriche> {
+    if let Some(r) = a.decide() {
+        return Ok(r);
+    }
+    let s = match savoir {
+        Ok(s) => s,
+        Err(e @ Erreur::JetonRefuse(_)) => return Err(e),
+        Err(_) => None,
+    };
+    Ok(a.avec(s.as_ref()))
+}
+
+/// À la POSE : une erreur de lecture du savoir remonte TELLE QUELLE (jeton refusé, garde ou quota, réseau, profil
+/// changé) — jamais « confirme d'abord le risque », qu'aucune fenêtre ne permettrait de confirmer.
+pub(crate) fn risque_a_la_pose(a: AvantSavoir, savoir: Resultat<Option<crate::nexus_relais::AntiTriche>>) -> Resultat<RisqueTriche> {
+    if let Some(r) = a.decide() {
+        return Ok(r);
+    }
+    Ok(a.avec(savoir?.as_ref()))
+}
+
+/// Le dossier du jeu et `/triche`, pour le risque d'un mod ou d'un pack PC.
+async fn avant_savoir(noyau: &Noyau, id: i64) -> Resultat<AvantSavoir> {
+    let (r, local, triche_lue) = risque_et_dossier(noyau, id).await?;
+    // Le même verdict que `refuser_anti_triche` à la pose (même dossier, même « jeu de boutique »), sans le relire.
+    let refus_local = match local {
+        Some((v @ crate::figer::Verification::Inconnu, boutique)) => verdict_anti_triche(v, boutique).err().map(|e| e.to_string()),
+        _ => None,
+    };
+    Ok(AvantSavoir { r, refus_local, triche_lue })
+}
+
+/// Le risque d'installer un mod ou un pack PC dans ce jeu, à montrer AVANT (refus, avertissement, ou rien : contrat
+/// 1.67, un jeu sans anti-triche selon Firehouse ne pose plus de question) — d'après le savoir du jeu de Nexus RETENU
+/// pour ce profil. Le cœur le revérifie à la pose.
+#[tauri::command]
+pub async fn mods_risque(noyau: State<'_, Noyau>, id: i64) -> Resultat<RisqueTriche> {
+    let a = avant_savoir(&noyau, id).await?;
+    if let Some(r) = a.decide() {
+        return Ok(r);
+    }
+    let savoir = mods_pc::anti_triche_du_jeu(&noyau, id).await;
+    risque_a_l_ecran(a, savoir)
+}
+
 /// Le risque de brancher Cheat Engine sur ce jeu (un jeu PC ; un jeu d'émulateur ne risque rien).
 async fn risque_cheatengine(noyau: &Noyau, id: i64) -> Resultat<RisqueTriche> {
+    Ok(risque_et_dossier(noyau, id).await?.0)
+}
+
+/// Le risque de Cheat Engine, et ce qu'a dit le dossier du jeu (`None` : pas un jeu PC installé) avec « jeu de
+/// boutique » — pour les mods (contrat 1.67), qui disent avant la pose le refus que la pose dirait — et si `/triche` a
+/// répondu.
+async fn risque_et_dossier(noyau: &Noyau, id: i64) -> Resultat<(RisqueTriche, Option<(crate::figer::Verification, bool)>, bool)> {
     let j = noyau.jeu_visible(id).await?;
-    let Some(i) = j.installation.clone().filter(|i| i.fichier_du_jeu.is_none()) else { return Ok(RisqueTriche::default()) };
+    let Some(i) = j.installation.clone().filter(|i| i.fichier_du_jeu.is_none()) else { return Ok((RisqueTriche::default(), None, true)) };
     let boutique = i.boutique.is_some();
     let dossier = std::path::PathBuf::from(&i.dossier);
     let local = tauri::async_runtime::spawn_blocking(move || crate::figer::anti_triche(&dossier))
         .await
         .map_err(|_| Erreur::Disque("La recherche d'un anti-triche s'est arrêtée brutalement.".into()))?;
     // Hors ligne ou Firehouse en panne : on ne sait pas ce qu'il dit (jamais « sans anti-triche »).
-    let en_ligne = match criteres_jeu_importe(noyau, id).await {
+    let lu = match criteres_jeu_importe(noyau, id).await {
         Ok(c) => match noyau.session().await {
-            Ok(s) => triches_avec(&s.source, &c).await.map(|v| v["en_ligne"].clone()).unwrap_or(Value::Null),
-            Err(_) => Value::Null,
+            Ok(s) => triches_avec(&s.source, &c).await.ok().map(|v| v["en_ligne"].clone()),
+            Err(_) => None,
         },
-        Err(_) => Value::Null,
+        Err(_) => None,
     };
-    Ok(risque_de(local, &en_ligne, boutique))
+    let triche_lue = lu.is_some();
+    let en_ligne = lu.unwrap_or(Value::Null);
+    Ok((risque_de(local.clone(), &en_ligne, boutique), Some((local, boutique)), triche_lue))
 }
 
 /// Le risque de brancher Cheat Engine sur ce jeu, à montrer AVANT (refus ou avertissement).
@@ -13027,15 +13160,23 @@ async fn abriter_tout_avant_mod(noyau: &Noyau, id: i64, steam: bool) -> Resultat
 
 /// Un jeu Steam (avis de Firehouse, contrat 1.19 `en_ligne`) : un anti-triche connu = jamais de mod ; un jeu en ligne
 /// ou inconnu = seulement après le oui de la personne (même règle que Cheat Engine, Seb 21/10).
+/// Contrat 1.67 : la MÊME règle que l'écran (`mods_risque`) — un savoir « aucun » ne demande plus d'accord, un savoir
+/// « présent » refuse avec la phrase de Firehouse.
+/// Le savoir lu est celui du jeu de Nexus RETENU (comme l'écran) ; une erreur de lecture remonte telle quelle.
 async fn risque_mod_steam(noyau: &Noyau, id: i64, accepte: bool) -> Resultat<()> {
-    let r = risque_cheatengine(noyau, id).await?;
-    if let Some(a) = r.anti_triche {
-        return Err(Erreur::Refus(format!("Ce jeu est protégé par {a} : Frogtend n'y installe pas de mod (ton compte pourrait être banni).")));
+    let a = avant_savoir(noyau, id).await?;
+    if let Some(r) = a.decide() {
+        return refus_mod(&r, accepte);
     }
-    if (r.en_ligne.is_some() || r.inconnu) && !accepte {
-        return Err(Erreur::Refus("Ce jeu a peut-être du jeu en ligne : confirme d'abord que tu acceptes le risque.".into()));
-    }
-    Ok(())
+    let savoir = mods_pc::anti_triche_du_jeu(noyau, id).await;
+    refus_mod(&risque_a_la_pose(a, savoir)?, accepte)
+}
+
+/// Comme [`risque_mod_steam`], avec l'anti-triche du savoir DÉJÀ LU par la pose (celui du domaine posé, I2) : aucune
+/// seconde lecture.
+async fn risque_mod_avec_savoir(noyau: &Noyau, id: i64, savoir: Option<&crate::nexus_relais::AntiTriche>, accepte: bool) -> Resultat<()> {
+    let a = avant_savoir(noyau, id).await?;
+    refus_mod(&risque_a_la_pose(a, Ok(savoir.cloned()))?, accepte)
 }
 
 /// Où en est l'installation d'un mod (lot 0.82.3) : l'interface en tire la progression, le débit et le temps restant.
@@ -16904,6 +17045,104 @@ mod tests {
         // « Aucun anti-triche » dit par Firehouse : il sait, le jeu n'est pas « inconnu ».
         let r = super::risque_de(Verification::Aucun, &json!({"online": null, "anticheat": "false"}), true);
         assert_eq!((r.anti_triche, r.inconnu), (None, false));
+    }
+
+    /// Contrat 1.67 : l'anti-triche du savoir (relevés réels du 07/12) décide pour les MODS, jamais pour Cheat Engine.
+    #[test]
+    fn le_risque_d_un_mod_suit_l_anti_triche_du_savoir() {
+        use crate::figer::Verification;
+        use crate::nexus_relais::exemples_167::*;
+        use crate::nexus_relais::SavoirNexus;
+        use serde_json::json;
+        let anti = |s: &str| serde_json::from_str::<SavoirNexus>(s).unwrap().anti_triche_servi().cloned();
+        let (cyberpunk, xcom2, present) = (anti(SAVOIR_CYBERPUNK_AUCUN), anti(SAVOIR_XCOM2_INCONNU), anti(SAVOIR_ELDENRING_PRESENT));
+        // Cyberpunk, jeu de boutique dont /triche ne dit rien : la question d'avant (CE et mod sans savoir)…
+        let sans_rien = super::risque_de(Verification::Aucun, &json!({"online": null, "anticheat": null}), true);
+        assert!(sans_rien.inconnu);
+        // … plus aucune question pour un mod quand le savoir dit « aucun » ; dossier trop grand : pareil.
+        assert_eq!(super::risque_mod_de(sans_rien.clone(), None, true, cyberpunk.as_ref()), super::RisqueTriche::default());
+        assert!(super::refus_mod(&super::risque_mod_de(sans_rien.clone(), None, true, cyberpunk.as_ref()), false).is_ok());
+        // (b) Dossier trop grand pour être inspecté : l'écran dit AVANT le refus que la pose dirait (même message, même
+        // après un oui), quel que soit le savoir ; un jeu de Firehouse (pas de boutique) : la pose ne refuse pas, « aucun »
+        // laisse libre.
+        let verdict = |boutique: bool| super::verdict_anti_triche(Verification::Inconnu, boutique).err().map(|e| e.to_string());
+        let pose = verdict(true).expect("la pose refuse un jeu de boutique trop grand");
+        for s in [cyberpunk.as_ref(), xcom2.as_ref(), None] {
+            let r = super::risque_mod_de(super::risque_de(Verification::Inconnu, &serde_json::Value::Null, true), verdict(true), true, s);
+            assert_eq!(r.refus.as_deref(), Some(pose.as_str()));
+            let Err(crate::erreurs::Erreur::Refus(m)) = super::refus_mod(&r, true) else { panic!("refus attendu") };
+            assert_eq!(m, pose);
+        }
+        let firehouse = super::risque_de(Verification::Inconnu, &serde_json::Value::Null, false);
+        assert_eq!(verdict(false), None);
+        assert_eq!(super::risque_mod_de(firehouse, verdict(false), true, cyberpunk.as_ref()), super::RisqueTriche::default());
+        // (a) Un jeu EN LIGNE selon /triche mais « aucun » dans le savoir : sources contradictoires, la question reste.
+        let en_ligne = super::risque_de(Verification::Aucun, &json!({"online": "true", "anticheat": null}), false);
+        let r = super::risque_mod_de(en_ligne.clone(), None, true, cyberpunk.as_ref());
+        assert_eq!(r, en_ligne);
+        assert!(super::refus_mod(&r, false).is_err() && super::refus_mod(&r, true).is_ok());
+        // Inconnu, clé absente (Firehouse d'avant 1.67), hors ligne : comme avant (la question reste).
+        for s in [xcom2.as_ref(), None] {
+            let r = super::risque_mod_de(sans_rien.clone(), None, true, s);
+            assert_eq!(r, sans_rien);
+            assert!(super::refus_mod(&r, false).is_err() && super::refus_mod(&r, true).is_ok());
+        }
+        assert_eq!(super::risque_mod_de(super::RisqueTriche::default(), None, true, None), super::RisqueTriche::default());
+        // Présent : refus, même après un oui, avec les noms et la phrase de Firehouse.
+        let r = super::risque_mod_de(super::RisqueTriche::default(), None, true, present.as_ref());
+        assert_eq!(r.anti_triche.as_deref(), Some("Easy Anti-Cheat"));
+        let Err(crate::erreurs::Erreur::Refus(m)) = super::refus_mod(&r, true) else { panic!("refus attendu") };
+        assert_eq!(m, "Ce jeu est protégé par Easy Anti-Cheat : Frogtend n'y installe pas de mod (ton compte pourrait être banni). Ce jeu a un anti-triche (Easy Anti-Cheat) : les mods sont à réserver au jeu hors ligne.");
+        // Le dossier du jeu prime toujours, même sur un savoir « aucun » ; un anti-triche nommé par /triche aussi.
+        let local = super::risque_de(Verification::AntiTriche("BattlEye"), &serde_json::Value::Null, true);
+        let r = super::risque_mod_de(local, None, true, cyberpunk.as_ref());
+        assert_eq!((r.anti_triche.as_deref(), r.anti_triche_texte.as_deref()), (Some("BattlEye"), None));
+        assert!(super::refus_mod(&r, true).is_err());
+        let nomme = super::risque_de(Verification::Aucun, &json!({"online": "true", "anticheat": "BattlEye"}), true);
+        assert_eq!(super::risque_mod_de(nomme, None, true, cyberpunk.as_ref()).anti_triche.as_deref(), Some("BattlEye"));
+        // Un « présent » sans noms ni phrase : refusé quand même, avec nos mots.
+        let nu = crate::nexus_relais::AntiTriche::lire(&json!({"etat": "present", "liste": [], "source": "admin", "certitude": "lue", "texte": null}));
+        let Err(crate::erreurs::Erreur::Refus(m)) = super::refus_mod(&super::risque_mod_de(super::RisqueTriche::default(), None, true, Some(&nu)), true) else { panic!() };
+        assert!(m.starts_with("Ce jeu est protégé par un anti-triche : ") && m.ends_with("banni)."), "{m}");
+        // Cheat Engine : INCHANGÉ — son risque ne lit jamais le savoir (`risque_cheatengine` = `risque_de` seul).
+        assert!(sans_rien.inconnu && sans_rien.anti_triche_texte.is_none());
+        // m2 : /triche injoignable + « aucun » : pas libéré, la règle d'avant (question) ; « présent » refuse toujours.
+        let r = super::risque_mod_de(sans_rien.clone(), None, false, cyberpunk.as_ref());
+        assert_eq!(r, sans_rien);
+        assert!(super::refus_mod(&r, false).is_err() && super::refus_mod(&r, true).is_ok());
+        assert!(super::refus_mod(&super::risque_mod_de(sans_rien.clone(), None, false, present.as_ref()), true).is_err());
+    }
+
+    /// Contrat 1.67, I1 : une erreur de lecture du savoir — à l'ÉCRAN, la règle d'avant (sauf 401, qui remonte) ; à la
+    /// POSE, l'erreur TELLE QUELLE (jamais « confirme d'abord le risque »). Un risque déjà décidé n'attend pas le savoir.
+    #[test]
+    fn une_erreur_du_savoir_se_dit_telle_quelle_a_la_pose() {
+        use crate::erreurs::Erreur;
+        use crate::nexus_relais::exemples_167::SAVOIR_CYBERPUNK_AUCUN;
+        let avant = || super::AvantSavoir { r: super::RisqueTriche { inconnu: true, ..Default::default() }, refus_local: None, triche_lue: true };
+        let erreurs = [
+            Erreur::JetonRefuse("Ton appareil n'est plus reconnu par Firehouse.".into()),
+            Erreur::Refus("Nexus Mods a atteint sa limite de demandes pour aujourd'hui.".into()),
+            Erreur::Reseau("Firehouse ne répond pas.".into()),
+            Erreur::Perimee("Le profil a changé.".into()),
+        ];
+        for e in erreurs.clone() {
+            assert_eq!(super::risque_a_la_pose(avant(), Err(e.clone())), Err(e.clone()), "pose : {e:?}");
+        }
+        // Écran : 401 remonte ; le reste = la question d'avant.
+        assert_eq!(super::risque_a_l_ecran(avant(), Err(erreurs[0].clone())), Err(erreurs[0].clone()));
+        for e in erreurs[1..].iter().cloned() {
+            assert_eq!(super::risque_a_l_ecran(avant(), Err(e)).unwrap(), avant().r);
+        }
+        // Lu sans erreur : la même décision des deux côtés (Cyberpunk « aucun » : libre).
+        let aucun = serde_json::from_str::<crate::nexus_relais::SavoirNexus>(SAVOIR_CYBERPUNK_AUCUN).unwrap().anti_triche_servi().cloned();
+        assert_eq!(super::risque_a_la_pose(avant(), Ok(aucun.clone())).unwrap(), super::RisqueTriche::default());
+        assert_eq!(super::risque_a_l_ecran(avant(), Ok(aucun)).unwrap(), super::RisqueTriche::default());
+        // Déjà décidé (anti-triche du dossier, refus du dossier) : l'erreur du savoir ne compte pas, le refus reste.
+        let local = super::AvantSavoir { r: super::RisqueTriche { anti_triche: Some("BattlEye".into()), ..Default::default() }, refus_local: None, triche_lue: true };
+        assert_eq!(super::risque_a_la_pose(local, Err(erreurs[2].clone())).unwrap().anti_triche.as_deref(), Some("BattlEye"));
+        let trop_grand = super::AvantSavoir { r: avant().r, refus_local: Some("trop de fichiers".into()), triche_lue: true };
+        assert_eq!(super::risque_a_la_pose(trop_grand, Err(erreurs[2].clone())).unwrap().refus.as_deref(), Some("trop de fichiers"));
     }
 
     #[test]

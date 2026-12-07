@@ -404,6 +404,10 @@
 
 {#snippet etatNx()}
   <section class="etat" aria-label="Où en sont les mods de Nexus Mods">
+    {#if nx.antiTricheTexte}
+      <!-- Contrat 1.67 : le jeu a un anti-triche (Firehouse) : sa phrase, en permanence en tête (bureau et canapé). -->
+      <p class="bord alerte"><span aria-hidden="true">🛡 </span>{nx.antiTricheTexte}</p>
+    {/if}
     {#if nx.avertissementPose}
       <!-- M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, en tête (bureau et canapé). -->
       <p class="bord alerte"><span aria-hidden="true">⚠ </span>{nx.avertissementPose}</p>

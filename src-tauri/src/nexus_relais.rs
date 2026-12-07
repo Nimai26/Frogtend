@@ -1189,6 +1189,86 @@ pub struct SavoirNexus {
     /// gog »), dit tel quel à l'écran.
     #[serde(default)]
     pub motif: Option<String>,
+    /// Contrat 1.67 : l'anti-triche du jeu (`aucun`, `present`, `inconnu`), lu de façon TOLÉRANTE ([`AntiTriche::lire`]) :
+    /// absent (Firehouse d'avant 1.67) = `None` ; une forme hors des listes fermées = `inconnu`, jamais une erreur.
+    #[serde(default, deserialize_with = "lire_anti_triche", skip_serializing_if = "Option::is_none")]
+    pub anti_triche: Option<AntiTriche>,
+}
+
+/// Contrat 1.67 : l'état de l'anti-triche d'un jeu (liste fermée ; tout le reste = `Inconnu`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EtatAntiTriche {
+    /// Aucun anti-triche (Firehouse : tranché par un admin, ou déduit de PCGamingWiki sans jeu en ligne).
+    Aucun,
+    /// Au moins un anti-triche connu.
+    Present,
+    /// On ne sait pas (ou une réponse que Frogtend ne comprend pas).
+    #[default]
+    Inconnu,
+}
+
+/// Contrat 1.67 : la clé `anti_triche` du savoir, NETTOYÉE (noms et phrase sans caractère de contrôle, bornés).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AntiTriche {
+    pub etat: EtatAntiTriche,
+    /// Les noms (« Easy Anti-Cheat ») : 10 au plus, 60 caractères chacun ; vide sauf pour `present`.
+    pub liste: Vec<String>,
+    /// `pcgamingwiki` ou `admin` (`None` : forme hors liste, l'état est alors `inconnu`).
+    pub source: Option<String>,
+    /// `lue` ou `deduite`.
+    pub certitude: Option<String>,
+    /// La phrase de Firehouse pour une personne novice, seulement pour `present` (300 caractères au plus).
+    pub texte: Option<String>,
+}
+
+/// Le plafond de la phrase `texte` (contrat 1.67), en caractères.
+pub const TEXTE_ANTI_TRICHE_MAX: usize = 300;
+
+impl AntiTriche {
+    /// Lit la clé reçue sans jamais échouer : un `etat`, une `source` ou une `certitude` hors des listes fermées, une
+    /// `liste` qui n'en est pas une, ou un `aucun` qui nomme un anti-triche (contradictoire) = `inconnu`. `texte` n'est
+    /// gardé que pour `present`.
+    pub fn lire(v: &Value) -> AntiTriche {
+        let inconnu = AntiTriche::default();
+        let propre = |t: &str, max: usize| -> Option<String> {
+            let t: String = t.chars().filter(|c| !c.is_control() && !format_invisible(*c)).collect::<String>().trim().chars().take(max).collect::<String>().trim().to_string();
+            (!t.is_empty()).then_some(t)
+        };
+        let etat = match v["etat"].as_str() {
+            Some("aucun") => EtatAntiTriche::Aucun,
+            Some("present") => EtatAntiTriche::Present,
+            _ => return inconnu,
+        };
+        let source = v["source"].as_str().filter(|s| matches!(*s, "pcgamingwiki" | "admin"));
+        let certitude = v["certitude"].as_str().filter(|c| matches!(*c, "lue" | "deduite"));
+        let (Some(source), Some(certitude)) = (source, certitude) else { return inconnu };
+        let Some(brute) = v["liste"].as_array() else { return inconnu };
+        let mut liste: Vec<String> = Vec::new();
+        for n in brute.iter().filter_map(Value::as_str).filter_map(|n| propre(n, 60)) {
+            if liste.len() < 10 && !liste.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
+                liste.push(n);
+            }
+        }
+        if etat == EtatAntiTriche::Aucun && !liste.is_empty() {
+            return inconnu;
+        }
+        let texte = if etat == EtatAntiTriche::Present { v["texte"].as_str().and_then(|t| propre(t, TEXTE_ANTI_TRICHE_MAX)) } else { None };
+        AntiTriche { etat, liste, source: Some(source.into()), certitude: Some(certitude.into()), texte }
+    }
+}
+
+/// Les caractères de format Unicode qui ne se voient pas mais changent l'affichage : sens d'écriture (U+202A à U+202E,
+/// U+2066 à U+2069), largeur nulle et marques (U+200B à U+200F), U+FEFF.
+fn format_invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// `anti_triche` du savoir : absent ou `null` = `None` (Firehouse d'avant 1.67) ; toute autre forme est lue par
+/// [`AntiTriche::lire`] (jamais une erreur : le savoir reste lisible).
+fn lire_anti_triche<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<AntiTriche>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok((!v.is_null()).then(|| AntiTriche::lire(&v)))
 }
 
 /// Les états d'un savoir que Frogtend suit (même forme) : `valide` (relu par un admin), `verifie` (vérifié
@@ -1200,6 +1280,12 @@ impl SavoirNexus {
     /// Un savoir utilisable : `valide`, `verifie` ou `a_confirmer` (même forme).
     pub fn utilisable(&self) -> bool {
         ETATS_SAVOIR_UTILISABLES.contains(&self.etat.as_str())
+    }
+
+    /// Contrat 1.67 : l'anti-triche dit par un savoir SERVI (`valide`, `verifie`, `a_confirmer`) ; un savoir `inconnu`
+    /// ou un état hors liste ne dit rien (`None`), même s'il portait la clé.
+    pub fn anti_triche_servi(&self) -> Option<&AntiTriche> {
+        self.anti_triche.as_ref().filter(|_| self.utilisable())
     }
 
     /// L'avertissement de pose, sans les blancs autour (vide : `None`).
@@ -5224,6 +5310,96 @@ pub(crate) mod exemples_166 {
     pub const CORRESPONDANCE_409: &str = include_str!("../fixtures/nexus166/correspondances-409.json");
     /// L'AppName Epic de Skyrim SE (relevé réel chez Seb, amorce de Firehouse).
     pub const APP_SKYRIM: &str = "ac82db5035584c7f8a2c548d98c86b2c";
+}
+
+/// Contrat 1.67 (figé le 07/12, Firehouse 4.61.0) : la clé `anti_triche` du savoir, relevée chez Firehouse et ajoutée
+/// aux savoirs réels déjà gardés (`fixtures/nexus167/`). Eldenring « présent » est un savoir FICTIF (le vrai n'est pas
+/// encore servi) portant la valeur rangée par Firehouse.
+#[cfg(test)]
+pub(crate) mod exemples_167 {
+    pub const SAVOIR_CYBERPUNK_AUCUN: &str = include_str!("../fixtures/nexus167/savoir-cyberpunk-aucun.json");
+    pub const SAVOIR_SKYRIM_SANS_BOUTIQUE_AUCUN: &str = include_str!("../fixtures/nexus167/savoir-skyrimse-sans-boutique-aucun.json");
+    pub const SAVOIR_SKYRIM_EPIC_AUCUN: &str = include_str!("../fixtures/nexus167/savoir-skyrimse-epic-aucun.json");
+    pub const SAVOIR_RE4_AUCUN: &str = include_str!("../fixtures/nexus167/savoir-re4-aucun.json");
+    pub const SAVOIR_XCOM2_INCONNU: &str = include_str!("../fixtures/nexus167/savoir-xcom2-inconnu.json");
+    pub const SAVOIR_ELDENRING_PRESENT: &str = include_str!("../fixtures/nexus167/savoir-fictif-eldenring-present.json");
+    pub const SAVOIR_ELDENRING_NON_SERVI: &str = include_str!("../fixtures/nexus167/savoir-eldenring-non-servi.json");
+}
+
+#[cfg(test)]
+mod tests_167 {
+    use super::exemples_167::*;
+    use super::*;
+
+    fn lu(s: &str) -> SavoirNexus {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn les_releves_reels_se_lisent() {
+        for s in [SAVOIR_CYBERPUNK_AUCUN, SAVOIR_SKYRIM_SANS_BOUTIQUE_AUCUN, SAVOIR_SKYRIM_EPIC_AUCUN, SAVOIR_RE4_AUCUN] {
+            let a = lu(s).anti_triche_servi().cloned().unwrap();
+            assert_eq!((a.etat, a.liste.len(), a.texte, a.source.as_deref(), a.certitude.as_deref()), (EtatAntiTriche::Aucun, 0, None, Some("pcgamingwiki"), Some("deduite")));
+        }
+        assert_eq!(lu(SAVOIR_CYBERPUNK_AUCUN).etat, "verifie");
+        assert_eq!(lu(SAVOIR_XCOM2_INCONNU).anti_triche_servi().map(|a| a.etat), Some(EtatAntiTriche::Inconnu));
+        let p = lu(SAVOIR_ELDENRING_PRESENT).anti_triche_servi().cloned().unwrap();
+        assert_eq!((p.etat, p.liste, p.certitude.as_deref()), (EtatAntiTriche::Present, vec!["Easy Anti-Cheat".to_string()], Some("lue")));
+        assert_eq!(p.texte.as_deref(), Some("Ce jeu a un anti-triche (Easy Anti-Cheat) : les mods sont à réserver au jeu hors ligne."));
+        // Pas servi : pas de clé ; un Firehouse d'avant 1.67 : pas de clé non plus.
+        assert!(lu(SAVOIR_ELDENRING_NON_SERVI).anti_triche.is_none());
+        assert!(lu(exemples_166::SAVOIR_SKYRIM_SANS_BOUTIQUE).anti_triche.is_none());
+    }
+
+    #[test]
+    fn la_cle_d_un_savoir_non_servi_ne_compte_pas() {
+        let mut v: Value = serde_json::from_str(SAVOIR_ELDENRING_NON_SERVI).unwrap();
+        v["anti_triche"] = json!({"etat": "aucun", "liste": [], "source": "admin", "certitude": "lue", "texte": null, "lu_le": null});
+        let s: SavoirNexus = serde_json::from_value(v).unwrap();
+        assert!(s.anti_triche.is_some() && s.anti_triche_servi().is_none());
+    }
+
+    #[test]
+    fn la_cle_se_lit_de_facon_tolerante() {
+        let etat = |v: Value| AntiTriche::lire(&v).etat;
+        let base = json!({"etat": "aucun", "liste": [], "source": "admin", "certitude": "lue", "texte": null, "lu_le": null});
+        assert_eq!(etat(base.clone()), EtatAntiTriche::Aucun);
+        for (cle, valeur) in [("etat", json!("absent")), ("etat", json!(null)), ("source", json!("ia")), ("certitude", json!("probable")), ("liste", json!("x")), ("liste", json!(["BattlEye"]))] {
+            let mut v = base.clone();
+            v[cle] = valeur.clone();
+            assert_eq!(etat(v), EtatAntiTriche::Inconnu, "{cle} = {valeur}");
+        }
+        assert_eq!(etat(json!("aucun")), EtatAntiTriche::Inconnu);
+        assert_eq!(etat(json!([])), EtatAntiTriche::Inconnu);
+        // Un savoir dont la clé est illisible reste lisible (jamais une erreur).
+        let mut v: Value = serde_json::from_str(SAVOIR_CYBERPUNK_AUCUN).unwrap();
+        v["anti_triche"] = json!(12);
+        let s: SavoirNexus = serde_json::from_value(v).unwrap();
+        assert_eq!(s.anti_triche_servi().map(|a| a.etat), Some(EtatAntiTriche::Inconnu));
+    }
+
+    #[test]
+    fn noms_et_phrase_sont_nettoyes_et_bornes() {
+        let mut noms: Vec<Value> = (0..15).map(|i| json!(format!("Anti {i}"))).collect();
+        noms.push(json!("anti 0"));
+        noms.push(json!(" \u{7}  "));
+        noms.push(json!(42));
+        noms.insert(0, json!(format!("Easy\u{0}Anti-Cheat{}", "x".repeat(100))));
+        let a = AntiTriche::lire(&json!({"etat": "present", "liste": noms, "source": "pcgamingwiki", "certitude": "lue", "texte": format!("Ligne\n{}", "é".repeat(400))}));
+        assert_eq!(a.liste.len(), 10);
+        assert!(a.liste[0].starts_with("EasyAnti-Cheat") && a.liste[0].chars().count() == 60);
+        let t = a.texte.unwrap();
+        assert!(t.starts_with("Ligneé") && t.chars().count() == TEXTE_ANTI_TRICHE_MAX && !t.chars().any(char::is_control));
+        // `texte` n'est gardé que pour `present` ; un `present` à la phrase vide reste `present` (sans phrase).
+        let aucun = AntiTriche::lire(&json!({"etat": "aucun", "liste": [], "source": "pcgamingwiki", "certitude": "deduite", "texte": "Rien"}));
+        assert_eq!((aucun.etat, aucun.texte), (EtatAntiTriche::Aucun, None));
+        // m1 : les caractères de format invisibles (sens d'écriture, largeur nulle, U+FEFF) sont retirés aussi.
+        let bidi = AntiTriche::lire(&json!({"etat": "present", "liste": ["\u{202E}Battl\u{200B}Eye\u{2066}", "\u{FEFF}\u{200F}"], "source": "admin", "certitude": "lue", "texte": "\u{202A}Ce jeu\u{200D} a un\u{2069} anti-triche.\u{FEFF}"}));
+        assert_eq!(bidi.liste, ["BattlEye"]);
+        assert_eq!(bidi.texte.as_deref(), Some("Ce jeu a un anti-triche."));
+        let vide = AntiTriche::lire(&json!({"etat": "present", "liste": ["BattlEye"], "source": "admin", "certitude": "lue", "texte": "  "}));
+        assert_eq!((vide.etat, vide.texte), (EtatAntiTriche::Present, None));
+    }
 }
 
 #[cfg(test)]

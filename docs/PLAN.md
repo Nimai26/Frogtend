@@ -1164,6 +1164,12 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
 - **SKSE64 et Skyrim Epic (07/12)** : SKSE64 n'existe pas pour la version Epic (site officiel) → besoin 76 en pause
   (Seb) ; les mods SKSE sont refusés sur Skyrim Epic par Firehouse (4.60.5), phrase montrée telle quelle.
+- **1.67 côté Frogtend (0.256.0, 07/12)** : règle des mods et packs PC (Cheat Engine et trainers inchangés) —
+  anti-triche local ou nommé par /triche → refus ; dossier trop grand refusé à la pose → refus dit dès l'écran ;
+  savoir `aucun` (domaine POSÉ, boutique du jeu) et /triche lu et pas « en ligne » → plus de question ; `present` →
+  refus B3 + phrase de Firehouse (bandeau page Mods) ; sinon la règle d'avant. À la pose, une erreur de Firehouse se dit
+  telle quelle. **Question ouverte à Seb** : permettre un jour les mods « hors ligne seulement » dans un jeu à
+  anti-triche (Elden Ring) ? Refus gardé en attendant.
 - **Avenant 1.67 `anti_triche` (projet reçu le 07/12, docs/PROJET-CONTRAT-1.67-RECU.md)** : réponses de Frogtend —
   forme acceptée ; `aucun` (lue ou déduite) → plus de question « Risque de bannissement » sur les mods du jeu ;
   `present` → la phrase de Firehouse en tête de la page Mods (bureau et canapé) + une ligne dans chaque accord, sans

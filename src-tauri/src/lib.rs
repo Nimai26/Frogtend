@@ -805,6 +805,7 @@ pub fn run() {
             commandes::jeu_triches,
             commandes::cheatengine_lancer,
             commandes::cheatengine_risque,
+            commandes::mods_risque,
             commandes::cheatengine_abri_avant,
             commandes::cheatengine_sans_sauvegarde,
             commandes::cheatengine_sans_sauvegarde_lu,

@@ -6,6 +6,11 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🛡 Anti-triche dans les mods (0.256.0)
+- [ ] 1. Cyberpunk ▸ 🧩 Mods ▸ Tous les mods ▸ ⬇ Installer un petit mod : AUCUNE question « Risque de bannissement »
+      (l'accord du mod s'ouvre directement). Tu peux annuler à l'accord.
+- [ ] 2. XCOM 2 ▸ 🧩 Mods ▸ un mod : la question « Risque de bannissement » est toujours là (jeu en ligne). Annuler.
+
 ## 🧰 Cheat Engine plus sûr (0.255.0) — à faire ENSEMBLE, une étape à la fois
 - [ ] 0. Avant tout : ouvrir Cheat Engine (Firehouse 7.7) seul, et vérifier dans ses réglages que les options « mode
       noyau » / DBVM sont DÉSACTIVÉES (le pilote DBK ne doit pas se charger).

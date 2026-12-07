@@ -667,7 +667,10 @@ fn rendre_le_pack(noyau: &Noyau, profil: &str, id: i64) -> bool {
 /// parties mises à l'abri UNE fois, puis tenu jusqu'à `mods_pc_pack_fin`. Un abri impossible : l'erreur
 /// `abri_impossible` (la personne choisit), rien n'est tenu.
 #[tauri::command]
-pub async fn mods_pc_pack_debut(app: AppHandle, noyau: State<'_, Noyau>, id: i64, profil: Option<String>, risque_accepte: Option<bool>) -> Resultat<()> {
+pub async fn mods_pc_pack_debut(app: AppHandle, noyau: State<'_, Noyau>, id: i64, profil: Option<String>, risque_accepte: Option<bool>, domaine: Option<String>) -> Resultat<()> {
+    if let Some(d) = &domaine {
+        verifier_domaine_pc(d)?;
+    }
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
     if pack_tenu(&noyau, &s.profil.id, id) {
@@ -675,7 +678,16 @@ pub async fn mods_pc_pack_debut(app: AppHandle, noyau: State<'_, Noyau>, id: i64
     }
     let PourMod { j, dossier, steam, gog, epic, .. } = jeu_pour_un_mod(&noyau, id).await?;
     if steam.is_some() || gog || epic.is_some() {
-        risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
+        match &domaine {
+            // Contrat 1.67 : le savoir du DOMAINE du pack (une erreur de lecture remonte telle quelle). Ses erreurs se
+            // voient déjà AVANT les téléchargements : `mods_pc_pack_plan` lit ce même savoir.
+            Some(d) => {
+                let relais = nr::Relais::nouveau(client_relais(&s)?);
+                let (savoir, _) = lire_savoir(&relais, d, None, boutique_nexus(&j).as_deref()).await?;
+                risque_mod_avec_savoir(&noyau, id, savoir.anti_triche_servi(), risque_accepte.unwrap_or(false)).await?;
+            }
+            None => risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?,
+        }
     }
     refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
     let occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;

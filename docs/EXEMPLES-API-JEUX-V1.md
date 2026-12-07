@@ -4094,3 +4094,22 @@ En cours : `{"ok":true,"etat":"en_cours","pack_id":…,"pack_revision":…,"bout
 Plan de mod : `GET …/skyrimspecialedition/mod/30379/fichier/795992/plan?boutique=epic` →
 `{"ok":true,"jeu":"skyrimspecialedition","mod_id":30379,"file_id":795992,"boutique":"epic","etat":"refuse","motif":"(même texte)","avertissements":[],"a_la_main":[]}`.
 Le motif d'un élément refusé est rédigé pour un novice (boutiques en toutes lettres) : Frogtend peut le montrer tel quel.
+
+## 🛡 1.67 — L'ANTI-TRICHE DANS LE SAVOIR (07/12/2026, Firehouse 4.61.0, relevés réels)
+
+Texte : docs/PROJET-CONTRAT-1.67-RECU.md. Seuls les relevés LITTÉRAUX sont ici (les fixtures `nexus167/` disent
+dans leur clé `_note` ce qui est réel et ce qui est reconstruit).
+
+- `cyberpunk2077/savoir` → `etat: "verifie"`, révision 2026-12-04.7 :
+  ```json
+  "anti_triche":{"etat":"aucun","liste":[],"source":"pcgamingwiki","certitude":"deduite","texte":null,"lu_le":"2026-12-07T21:16:32Z"}
+  ```
+- `skyrimspecialedition/savoir` (sans boutique, `verifie`) ET `?boutique=epic` (`a_confirmer`) : la MÊME clé
+  `aucun` / `deduite` (la clé ne dépend pas de la boutique).
+- `residentevil42023`, `residentevil22019` : `aucun` / `deduite`. `xcom2` : `inconnu`.
+- `eldenring/savoir` → `{"etat":"inconnu"}` (pas servi, donc pas de clé). Valeur rangée par Firehouse pour plus tard :
+  ```json
+  {"etat":"present","liste":["Easy Anti-Cheat"],"source":"pcgamingwiki","certitude":"lue","texte":"Ce jeu a un anti-triche (Easy Anti-Cheat) : les mods sont à réserver au jeu hors ligne.","lu_le":"2026-12-07T21:16:32Z"}
+  ```
+- Précisions figées : `texte` GARANTI non vide si `present`, `null` sinon ; la clé n'existe que dans un savoir servi
+  (`valide`, `verifie`, `a_confirmer`) ; le premier service d'un jeu jamais lu peut dire `inconnu`.

@@ -207,6 +207,8 @@ afterEach(() => vi.clearAllMocks());
 describe('installer un pack', () => {
   it('le pack réel de Skyrim : UN accord, les choix gardés dans le pack, un abri, outils d’abord, puis les mods dans l’ordre', async () => {
     const b = await installerPack(12, 'skyrimspecialedition', '1');
+    // Contrat 1.67 : le cœur revérifie le risque d'après le savoir du DOMAINE du pack.
+    expect(f.debut.mock.calls[0][3]).toBe('skyrimspecialedition');
     // Un seul oui (l'accord unique, avec ses boutons) : aucune autre question, une seule fenêtre à la fin (le bilan).
     expect(f.choisir).toHaveBeenCalledTimes(1);
     expect(f.confirmer).not.toHaveBeenCalled();

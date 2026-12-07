@@ -454,6 +454,9 @@ export interface SavoirModsPc {
   trop_ancien?: boolean;
   /** Contrat 1.66 : le nom court des chargeurs que Frogtend ne sait pas installer (« SKSE64 »). */
   chargeurs_hors_frogtend?: string[];
+  /** Contrat 1.67 : la phrase de Firehouse quand le jeu a un anti-triche, montrée en permanence en tête de la page Mods
+   * (`null` : aucun, inconnu ou pas dit). */
+  anti_triche_texte?: string | null;
 }
 
 /** M2d : une demande de préparation des mods d'un jeu à Firehouse (contrat 1.62, « à la demande »). */
@@ -1129,6 +1132,10 @@ export interface RisqueTriche {
   anti_triche: string | null;
   en_ligne: string | null;
   inconnu: boolean;
+  /** Contrat 1.67 (mods seulement) : la phrase de Firehouse d'un jeu à anti-triche, ajoutée au refus. */
+  anti_triche_texte?: string | null;
+  /** Contrat 1.67 (mods seulement) : un refus du cœur, dit tel quel AVANT la pose (celle-ci le dirait de toute façon). */
+  refus?: string | null;
 }
 
 export interface EmplacementPropose {
@@ -2125,6 +2132,9 @@ export const api = {
   partiesAbris: (id: number) => appeler<AbriVu[]>('parties_abris', { id }),
   /** Le risque de brancher Cheat Engine sur ce jeu (Seb, 21/10 : anti-triche = refus ; en ligne ou inconnu = avertir). */
   cheatengineRisque: (id: number) => appeler<RisqueTriche>('cheatengine_risque', { id }),
+  /** Contrat 1.67 : le risque d'un MOD ou d'un PACK PC (le savoir « aucun » : rien à demander ; « présent » : refus avec
+   * la phrase de Firehouse ; sinon comme Cheat Engine). Le cœur revérifie à la pose. */
+  modsRisque: (id: number) => appeler<RisqueTriche>('mods_risque', { id }),
   jeuTriches: (id: number) => appeler<TrichesJeu>('jeu_triches', { id }),
   /** Les mods installés dans un jeu du PC (contrat 1.19, lot 0.81.0). */
   modsInstalles: (id: number) => appeler<ModInstalle[]>('mods_installes', { id }),
@@ -2285,7 +2295,9 @@ export const api = {
   /** M4a : le plan d'un pack pour ce PC (l'accord unique ; rien n'est préparé ni téléchargé). */
   modsPcPackPlan: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<PlanPackPc>('mods_pc_pack_plan', { id, domaine, packId, profil }),
   /** M4a : le début de la pose d'un pack — le jeu occupé et ses parties à l'abri UNE fois pour tout le pack. */
-  modsPcPackDebut: (id: number, profil: string | null, risqueAccepte: boolean) => appeler<void>('mods_pc_pack_debut', { id, profil, risqueAccepte }),
+  /** Contrat 1.67 : `domaine` (celui du pack) : le cœur revérifie le risque d'après CE savoir. */
+  modsPcPackDebut: (id: number, profil: string | null, risqueAccepte: boolean, domaine: string) =>
+    appeler<void>('mods_pc_pack_debut', { id, profil, risqueAccepte, domaine }),
   /** M4a : la fin de la pose d'un pack (le jeu est rendu). */
   modsPcPackFin: (id: number, profil: string | null = null) => appeler<boolean>('mods_pc_pack_fin', { id, profil }),
   /** M4a : télécharge les archives des outils seuls d'un pack AVANT le début de sa pose (rien n'est écrit dans le jeu). */

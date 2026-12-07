@@ -1,0 +1,128 @@
+// Contrat 1.67 (07/12) : avant un mod ou un pack PC, l'écran suit le risque rendu par le CŒUR (`mods_risque`), qui a
+// déjà lu l'anti-triche du savoir du jeu : « aucun » (Cyberpunk 2077) = plus de question ; « présent » = refus avec la
+// phrase de Firehouse ; « inconnu » ou rien = la question d'avant. Cheat Engine reste sur `cheatengine_risque`, inchangé.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RisqueTriche } from '$lib/api';
+import eldenring from '../../../src-tauri/fixtures/nexus167/savoir-fictif-eldenring-present.json';
+
+const PHRASE = (eldenring as unknown as { anti_triche: { texte: string } }).anti_triche.texte;
+
+const f = vi.hoisted(() => ({
+  journal: [] as string[],
+  mods: null as RisqueTriche | null,
+  erreur: null as unknown,
+  toasts: [] as string[],
+  ce: { anti_triche: null, en_ligne: null, inconnu: true } as RisqueTriche,
+  messages: [] as string[],
+  oui: true,
+}));
+
+vi.mock('$lib/api', () => ({
+  estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
+  api: {
+    modsRisque: async () => {
+      f.journal.push('mods_risque');
+      if (f.erreur) throw f.erreur;
+      if (!f.mods) throw new Error('hors ligne');
+      return f.mods;
+    },
+    cheatengineRisque: async () => {
+      f.journal.push('cheatengine_risque');
+      return f.ce;
+    },
+  },
+}));
+vi.mock('$lib/dialogues/fenetres.svelte', () => ({
+  confirmer: async (titre: string, o: { message?: string }) => {
+    f.journal.push(`question ${titre}`);
+    f.messages.push(o.message ?? '');
+    return f.oui;
+  },
+  informer: async (titre: string, message: string) => {
+    f.journal.push(`dit ${titre}`);
+    f.messages.push(message);
+  },
+  toast: (m: string) => {
+    f.toasts.push(m);
+    return 1;
+  },
+}));
+vi.mock('$lib/parties/abriAvant', () => ({ avecAbriAvant: async () => undefined }));
+
+import { accordCheatEngine, accordModSteam, decisionModSteam } from './cheatengine';
+
+beforeEach(() => {
+  f.journal = [];
+  f.messages = [];
+  f.oui = true;
+  f.mods = null;
+  f.erreur = null;
+  f.toasts = [];
+  f.ce = { anti_triche: null, en_ligne: null, inconnu: true };
+});
+
+describe('Contrat 1.67 : l’anti-triche du savoir avant un mod PC', () => {
+  it('Cyberpunk 2077 (« aucun ») : aucune question, la pose est libre', async () => {
+    f.mods = { anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null };
+    expect(await accordModSteam(12)).toBe(false);
+    expect(f.journal).toEqual(['mods_risque']);
+  });
+
+  it('XCOM 2 (« inconnu ») ou Firehouse d’avant 1.67 : la question d’avant', async () => {
+    f.mods = { anti_triche: null, en_ligne: null, inconnu: true, anti_triche_texte: null };
+    expect(await accordModSteam(12)).toBe(true);
+    expect(f.journal).toEqual(['mods_risque', 'question ⚠ Risque de bannissement']);
+    // Sans le cœur (erreur) : inconnu, la question aussi ; un non = rien.
+    f.journal = [];
+    f.mods = null;
+    f.oui = false;
+    expect(await accordModSteam(12)).toBeNull();
+    expect(f.journal).toEqual(['mods_risque', 'question ⚠ Risque de bannissement']);
+  });
+
+  it('un jeton refusé (401) : dit, aucune question, rien ne s’installe ; une autre erreur : la question d’avant', async () => {
+    f.erreur = { sorte: 'jeton_refuse', motif: 'Firehouse ne reconnaît plus cet appareil.' };
+    expect(await accordModSteam(12)).toBeNull();
+    expect(f.journal).toEqual(['mods_risque']);
+    expect(f.toasts).toEqual(['Firehouse ne reconnaît plus cet appareil.']);
+    f.journal = [];
+    f.erreur = { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    expect(await accordModSteam(12)).toBe(true);
+    expect(f.journal).toEqual(['mods_risque', 'question ⚠ Risque de bannissement']);
+  });
+
+  it('« présent » : refus, avec la phrase de Firehouse', async () => {
+    f.mods = { anti_triche: 'Easy Anti-Cheat', en_ligne: null, inconnu: false, anti_triche_texte: PHRASE };
+    expect(await accordModSteam(12)).toBeNull();
+    expect(f.journal).toEqual(['mods_risque', 'dit 🧩 Pas de mod pour ce jeu']);
+    expect(f.messages[0]).toContain('(Easy Anti-Cheat)');
+    expect(f.messages[0].endsWith(PHRASE)).toBe(true);
+  });
+
+  it('un anti-triche trouvé dans le dossier du jeu (le cœur le fait primer) : refus, sans phrase de Firehouse', () => {
+    const d = decisionModSteam({ anti_triche: 'BattlEye', en_ligne: null, inconnu: false, anti_triche_texte: null });
+    expect(d.sorte).toBe('refus');
+    expect(d.sorte === 'refus' && d.message.endsWith('Frogtend n’en installera pas.')).toBe(true);
+  });
+
+  it('un dossier trop grand pour être inspecté : le refus de la pose, dit AVANT, tel quel (aucune question)', async () => {
+    const refus = 'Ce jeu a trop de fichiers pour vérifier qu’aucun anti-triche ne le protège : dans le doute, Frogtend n’y installe pas de mod.';
+    f.mods = { anti_triche: null, en_ligne: null, inconnu: true, anti_triche_texte: null, refus };
+    expect(await accordModSteam(12)).toBeNull();
+    expect(f.journal).toEqual(['mods_risque', 'dit 🧩 Pas de mod pour ce jeu']);
+    expect(f.messages).toEqual([refus]);
+  });
+
+  it('un jeu en ligne selon Firehouse malgré « aucun » (le cœur garde la question) : la question', async () => {
+    f.mods = { anti_triche: null, en_ligne: 'true', inconnu: false, anti_triche_texte: null };
+    expect(await accordModSteam(12)).toBe(true);
+    expect(f.journal).toEqual(['mods_risque', 'question ⚠ Risque de bannissement']);
+    expect(f.messages[0]).toContain('se joue aussi en ligne');
+  });
+
+  it('Cheat Engine : inchangé — sa question reste sur un jeu « aucun » s’il est inconnu pour lui', async () => {
+    f.mods = { anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null };
+    expect(await accordCheatEngine(12)).toBe(true);
+    expect(f.journal).toEqual(['cheatengine_risque', 'question ⚠ Risque de bannissement']);
+  });
+});

@@ -1,6 +1,6 @@
 // Brancher Cheat Engine sur un jeu (Seb, 21/10) : jamais avec un anti-triche connu ; un jeu en ligne, ou un jeu de
 // boutique dont on ne sait rien, seulement après un avertissement et le oui de la personne. Le cœur revérifie.
-import { api, type IssueCheatEngine, type RisqueTriche } from '$lib/api';
+import { api, estErreurCoeur, type IssueCheatEngine, type RisqueTriche } from '$lib/api';
 import { confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
@@ -31,14 +31,19 @@ export function decisionCheatEngine(r: RisqueTriche): DecisionCheatEngine {
   return { sorte: 'libre' };
 }
 
-/** Le même risque pour un MOD dans un jeu Steam (lot B3 : même règle que Cheat Engine). */
+/** Le même risque pour un MOD dans un jeu Steam (lot B3 : même règle que Cheat Engine). Contrat 1.67 : le cœur
+ * (`mods_risque`) a déjà tenu compte du savoir du jeu ; un refus dit en plus la phrase de Firehouse quand il y en a une. */
 export function decisionModSteam(r: RisqueTriche): DecisionCheatEngine {
-  if (r.anti_triche)
+  // Le refus que la pose dirait de toute façon (dossier trop grand pour être inspecté) : dit tel quel, AVANT.
+  if (r.refus?.trim()) return { sorte: 'refus', titre: '🧩 Pas de mod pour ce jeu', message: r.refus.trim() };
+  if (r.anti_triche) {
+    const phrase = r.anti_triche_texte?.trim();
     return {
       sorte: 'refus',
       titre: '🧩 Pas de mod pour ce jeu',
-      message: `Ce jeu est protégé par un anti-triche (${r.anti_triche}). Un mod peut faire bloquer ton compte pour de bon : Frogtend n’en installera pas.`,
+      message: `Ce jeu est protégé par un anti-triche (${r.anti_triche}). Un mod peut faire bloquer ton compte pour de bon : Frogtend n’en installera pas.${phrase ? ` ${phrase}` : ''}`,
     };
+  }
   if (r.en_ligne || r.inconnu)
     return {
       sorte: 'avertir',
@@ -48,9 +53,19 @@ export function decisionModSteam(r: RisqueTriche): DecisionCheatEngine {
   return { sorte: 'libre' };
 }
 
-/** Avant un mod dans un jeu Steam : `null` = on n'installe pas ; sinon l'accord à passer au cœur. */
+/** Avant un mod dans un jeu Steam : `null` = on n'installe pas ; sinon l'accord à passer au cœur. Le risque illisible :
+ * « inconnu » (la question d'avant) ; un jeton refusé (401) : dit, et rien ne s'installe. */
 export async function accordModSteam(id: number): Promise<boolean | null> {
-  const r = await api.cheatengineRisque(id).catch(() => ({ anti_triche: null, en_ligne: null, inconnu: true }));
+  let r: RisqueTriche;
+  try {
+    r = await api.modsRisque(id);
+  } catch (e) {
+    if (estErreurCoeur(e) && e.sorte === 'jeton_refuse') {
+      toast(motifDuRefus(e), 'erreur');
+      return null;
+    }
+    r = { anti_triche: null, en_ligne: null, inconnu: true };
+  }
   const d = decisionModSteam(r);
   if (d.sorte === 'refus') {
     await informer(d.titre, d.message);
