@@ -4071,3 +4071,26 @@ Erreurs : 409 `deja_etablie`, 400 `corps_invalide`, 404 `introuvable`.
 - Refus de `POST /nexus/correspondances` : corps toujours `{ok:false, code, detail}` — 400 `corps_invalide` (corps non
   objet, boutique hors liste, id/epic_namespace/epic_item hors 1 à 200 caractères `[A-Za-z0-9_.:-]`), 404
   `introuvable` (« jeu inconnu de Nexus »), 409 `deja_etablie` (« ce jeu est déjà relié à <domaine> », SEUL code 409).
+
+### 1.66 — plan de pack et plan de mod Epic, corps réels (Firehouse 4.60.4, 07/12)
+
+Trou corrigé côté Firehouse en 4.60.4 : le plan de PACK ne renvoyait pas `boutique` à la racine (Frogtend refusait
+alors à juste titre : « Firehouse est trop ancien pour la boutique de ce jeu »).
+
+```json
+{"ok":true,"etat":"pret","jeu":"skyrimspecialedition","pack_id":"conseille","pack_revision":"a37f75144f59",
+ "version_jeu_reconnue":null,"outils":[],"taille_totale_octets":1407351042,"place_disque_octets":1407351042,
+ "duree_estimee_min":{"min":3,"max":14},"avertissements":[],"a_la_main":[],"prerequis_dans_le_pack":[],
+ "installable":true,"boutique":"epic","elements":["…17 : 9 refuse (SKSE64, Address Library, PapyrusUtil, JContainers, Engine Fixes, UIExtensions, XPMSSE, SkyUI, RaceMenu), 8 a_obtenir (USSEP, BodySlide, FNIS, SMIM, A Quality World Map, Alternate Start, Ordinator, ELFX)"]}
+```
+En cours : `{"ok":true,"etat":"en_cours","pack_id":…,"pack_revision":…,"boutique":"epic"}`.
+
+Élément refusé :
+```json
+{"index":0,"sorte":"mod","mod_id":30379,"nom":"Skyrim Script Extender (SKSE64)","prerequis":[],"file_id_retenu":795992,
+ "revision_plan":null,"avertissements":[],"a_la_main":[],"etat":"refuse",
+ "motif":"Ce mod a besoin du chargeur de scripts du jeu (SKSE64), qui existe en une version par boutique : celle pour la version Epic Games du jeu n'est pas encore fournie par Firehouse. Il attendra."}
+```
+Plan de mod : `GET …/skyrimspecialedition/mod/30379/fichier/795992/plan?boutique=epic` →
+`{"ok":true,"jeu":"skyrimspecialedition","mod_id":30379,"file_id":795992,"boutique":"epic","etat":"refuse","motif":"(même texte)","avertissements":[],"a_la_main":[]}`.
+Le motif d'un élément refusé est rédigé pour un novice (boutiques en toutes lettres) : Frogtend peut le montrer tel quel.
