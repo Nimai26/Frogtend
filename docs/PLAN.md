@@ -1162,6 +1162,14 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
+  Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
+  `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
+  liens et Firehouse sert `cheat_engine: []` partout → **besoin 77** envoyé (07/12). Étapes : (1) **Cheat Engine sûr**
+  sans attendre Firehouse : abri des parties avant de le brancher, table acceptée seulement depuis le dossier où
+  Frogtend la pose, premier plan rendu au jeu, fermeture avec le jeu par handle, fichier de lancement qui expire,
+  élévation (740) dite ; (2) tables servies (après la réponse de Firehouse au besoin 77) : poser / ouvrir ; (3) menu
+  en jeu à la manette. À dire à Seb avant tout essai : pilote noyau DBK dans Cheat Engine, scripts Lua d'une table.
 - **Décisions de Seb du 07/12 (formulaire Firehouse)** : OUI à SKSE64 comme outil du registre 1.63 (installé d'office
   après accord, besoin 76) ; OUI à un avenant `anti_triche` dans le savoir de tous les jeux (Cyberpunk 2077 = « aucun »,
   plus de question « Risque de bannissement » sur chaque mod). Projet d'avenant attendu de Firehouse ; aucune déduction
