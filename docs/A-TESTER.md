@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🐉 Mods de Skyrim Special Edition Epic (0.254.0)
+- [ ] 1. Skyrim Special Edition (Epic) ▸ 🧩 Mods : la page dit le jeu Nexus « Skyrim Special Edition » (ou te le fait
+      choisir) — plus de « Firehouse n'a pas encore préparé les mods de ce jeu ».
+- [ ] 2. Onglet Packs : les packs de Skyrim s'affichent ; l'accord d'un pack dit « Tes parties d'abord » et, si besoin,
+      l'avertissement SKSE64.
+- [ ] 3. Pose du preset ReShade « Sharp and Colorful » : il est posé, le jeu se lance avec, tes parties Epic sont
+      dans l'abri.
+- [ ] 4. Cyberpunk (GOG) ▸ 🧩 Mods : tout marche comme avant (Mes mods, Tous les mods, trainer).
+
 ## 📖 Fiche des mods posés et « Tes parties d'abord » (0.253.0)
 - [ ] 1. Cyberpunk ▸ 🧩 Mods ▸ Mes mods : Cyber Engine Tweaks et RED4ext montrent « Ce qu'il fait » (la liste
       s'affiche d'abord, les fiches arrivent ensemble quelques secondes après).

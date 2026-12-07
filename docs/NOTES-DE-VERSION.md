@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.254.0 — 🐉 Les mods de Skyrim Special Edition version Epic
+
+- Les jeux Epic sont reconnus par Nexus Mods grâce à leur identifiant Epic (contrat 1.66 de Firehouse). Quand Firehouse
+  hésite entre plusieurs jeux, c'est toi qui choisis, et ton choix lui est proposé pour toute la famille.
+- Frogtend dit à Firehouse de quelle boutique vient ton jeu : un Skyrim Epic reçoit les dossiers de la version Epic
+  (« Skyrim Special Edition EPIC »), jamais ceux de Steam. Si Firehouse ne connaît pas encore cette version, il le dit
+  et rien n'est installé.
+- Tes parties : le dossier de sauvegardes donné par Firehouse (ex. Documents\My Games\…\Saves) est mis à l'abri avant
+  chaque pose ou retrait de mod, en plus des emplacements déjà connus.
+- « Plugins.txt » garde son nom exact quand Frogtend y active un mod.
+- Quand un mod a besoin d'un outil que Frogtend ne sait pas encore installer (SKSE64 pour Skyrim), c'est dit avant
+  l'accord.
+
 ## 0.253.0 — 📖 La fiche des mods posés, et « Tes parties d'abord » qui ne bloque plus
 
 - « 🧩 Mes mods » : un mod posé depuis Nexus montre sa fiche en français (« Ce qu'il fait », « Ce que ça change en

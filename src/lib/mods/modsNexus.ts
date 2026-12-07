@@ -14,7 +14,9 @@ import {
   type OutilModPc,
   type PlanPretModPc,
   type PreparationModPc,
+  type SavoirModsPc,
 } from '$lib/api';
+import { nomBoutique } from '$lib/boutiques/jeu-boutique';
 import type { ChoixListe } from '$lib/contenus/sourceMods';
 
 /** Les onglets du serveur, dans l'ordre de l'écran (LB / RB au canapé). */
@@ -179,6 +181,58 @@ function tailleDite(n: number | null | undefined): string {
   return typeof n === 'number' && n > 0 ? taille(n) : 'taille inconnue';
 }
 
+/** Contrat 1.66 : ce qui est dit sous un jeu de Nexus proposé (« pas sûr », et « d'après le nom du jeu » quand
+ * Firehouse ne l'a trouvé que par le titre) ; une certitude haute : rien. */
+export function detailCandidat(c: { certitude: string; par?: string | null }): string | undefined {
+  if (c.certitude !== 'moyenne') return undefined;
+  const parTitre = c.par === 'titre' || c.par === 'titre_reduit';
+  return parTitre ? 'Firehouse n’en est pas sûr : il l’a trouvé seulement d’après le nom du jeu.' : 'Firehouse n’en est pas sûr.';
+}
+
+/** U4 : le nom d'un jeu de Nexus proposé ; sans nom : un libellé neutre (jamais le domaine brut). */
+export function libelleCandidat(c: { nom?: string | null }): string {
+  return c.nom?.trim() || 'Un jeu de Nexus Mods (sans nom)';
+}
+
+/** Contrat 1.66 : ce qu'est devenu le choix de la personne (jeu Epic) chez Firehouse ; `null` : rien n'a été dit à
+ * Firehouse. Un échec est une ligne qui RESTE à l'écran (`dure`), près de « Changer de jeu Nexus ». */
+export function texteCorrespondance(
+  j: { correspondance?: string | null; correspondance_motif?: string | null } | null | undefined,
+): { texte: string; type: 'ok' | 'alerte'; dure: boolean } | null {
+  if (!j) return null;
+  if (j.correspondance === 'etablie' || j.correspondance === 'proposee') return { texte: 'Firehouse a retenu ton choix.', type: 'ok', dure: false };
+  const m = j.correspondance_motif?.trim();
+  return m ? { texte: `Ton choix est gardé sur ce PC, mais Firehouse ne l’a pas reçu : ${m}`, type: 'alerte', dure: true } : null;
+}
+
+/** U1 : NOTRE phrase pour un savoir inconnu dans la boutique du jeu (jamais le motif brut de Firehouse) ; `null` : un
+ * autre cas. `boutiques` : celles dont Firehouse connaît le savoir (la parenthèse ; vide : omise). */
+export function phraseSavoirBoutique(s: SavoirModsPc | null | undefined): string | null {
+  const b = s?.boutique;
+  if (!s || !b) return null;
+  if (s.trop_ancien) return 'Firehouse est trop ancien pour la boutique de ce jeu.';
+  if (!s.boutique_inconnue) return null;
+  const autres = (s.boutiques ?? []).filter((x) => x !== b).map((x) => nomBoutique(x)).filter((x) => x !== 'sa boutique');
+  const parenthese =
+    autres.length === 0
+      ? ''
+      : autres.length === 1
+        ? ` (il le sait pour celle de ${autres[0]})`
+        : ` (il le sait pour celles de ${autres.slice(0, -1).join(', de ')} et de ${autres[autres.length - 1]})`;
+  return `Firehouse ne sait pas encore poser les mods de la version ${nomBoutique(b)} de ce jeu${parenthese}.`;
+}
+
+/** U2 : les chargeurs (« SKSE64 ») que Frogtend ne sait pas encore installer, dits avant le oui : une ligne chacun,
+ * sans lien ni « build ». Au bureau, d'où il vient (son site officiel, sans adresse) ; au canapé, rien à faire au clavier
+ * n'est demandé. `sujet` : « Ce mod » ou « Ce pack ». */
+export function lignesChargeurs(noms: string[] | null | undefined, canape = false, sujet = 'Ce mod'): string[] {
+  const fin = canape ? '' : ' Cet outil s’installe à la main, depuis son site officiel.';
+  return (noms ?? [])
+    .map((n) => n.trim())
+    .filter((n) => n.length > 0)
+    .map((n) => `⚠ ${sujet} a besoin de ${n}, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.${fin}`);
+}
+
 /** M3b : les gestes à faire à la main après la pose, dits AVANT le oui (au canapé : à la souris, sur l'écran du PC). */
 export function texteGestes(gestes: string[], canape: boolean): string[] {
   if (!gestes.length) return [];
@@ -234,6 +288,7 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   if (p.preset) l.push(LIGNE_PRESET);
   // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
   if (p.avertissement_pose?.trim()) l.push(`⚠ ${p.avertissement_pose.trim()}`);
+  l.push(...lignesChargeurs(p.chargeurs_hors_frogtend, canape));
   l.push(...texteGestes(p.a_la_main ?? [], canape));
   if (p.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
   if (p.sauvegardes?.trim()) l.push(`💾 Tes parties : ${p.sauvegardes.trim()}`);

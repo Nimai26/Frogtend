@@ -435,10 +435,31 @@ pub fn ecrire_si_inchange(f: &Path, o: &[u8], sha256_avant: Option<&str>) -> Res
     ecrire(f, o)
 }
 
+/// Le chemin du fichier tel qu'il existe dans son dossier (même nom sans tenir compte des majuscules, comme Windows) ;
+/// absent, ou plusieurs candidats : `f` tel quel.
+pub fn nom_reel(f: &Path) -> std::path::PathBuf {
+    let (Some(dossier), Some(nom)) = (f.parent(), f.file_name().map(|n| n.to_string_lossy().to_lowercase())) else { return f.to_path_buf() };
+    let memes: Vec<std::path::PathBuf> = std::fs::read_dir(dossier)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().to_lowercase() == nom)
+        .map(|e| e.path())
+        .collect();
+    match memes.as_slice() {
+        [un] => un.clone(),
+        _ => f.to_path_buf(),
+    }
+}
+
 /// Écrit sous un nom provisoire puis renomme (jamais un fichier à moitié écrit). Refusé : un fichier à plusieurs liens
 /// (lien dur : l'écrire changerait aussi l'autre) ou en lecture seule (son attribut ne survivrait pas au renommage).
 /// Les autres attributs (caché, système) ne sont PAS reportés sur le nouveau fichier.
 pub fn ecrire(f: &Path, o: &[u8]) -> Resultat<()> {
+    // Contrat 1.66 (relevé réel : `Plugins.txt` chez Skyrim SE Epic, le savoir dit `plugins.txt`) : le fichier garde
+    // son NOM RÉEL, majuscules comprises — jamais renommé par l'écriture.
+    let reel = nom_reel(f);
+    let f = reel.as_path();
     if crate::mods_vortex::liens(f).is_some_and(|n| n >= 2) {
         return Err(Erreur::Refus("Le fichier d'activation des mods est partagé avec un autre dossier (lien dur) : Frogtend n'y touche pas.".into()));
     }
@@ -574,6 +595,26 @@ mod tests {
         for faux in [json!({"format": "xml"}), json!({"format": "liste_texte", "encodage": "utf-16"}), json!({"format": "ini_liste", "section": "a]b", "cle": "k"}), json!({}), json!(3)] {
             assert!(matches!(Format::depuis(&faux), Err(Erreur::Refus(_))), "{faux}");
         }
+    }
+
+    /// Contrat 1.66 (relevé réel : `AppData\Local\Skyrim Special Edition EPIC\Plugins.txt`, le savoir dit `plugins.txt`) :
+    /// l'activation écrit dans le fichier existant et lui garde son NOM RÉEL, majuscule comprise.
+    #[test]
+    fn le_fichier_d_activation_garde_son_nom_reel() {
+        let d = tempfile::tempdir().unwrap();
+        let reel = d.path().join("Plugins.txt");
+        std::fs::write(&reel, b"# This file is used by the game to keep track of your downloaded content.\n# Please do not modify this file.\n").unwrap();
+        let fmt = Format::ListeTexte { prefixe_actif: "*".into(), encodage: Encodage::Utf8 };
+        let p = appliquer(&d.path().join("plugins.txt"), &d.path().join("copie.txt"), "appdata_jeu", "plugins.txt", &fmt, &["MonMod.esp"]).unwrap().unwrap();
+        assert!(p.ajoutee);
+        let noms: Vec<String> = std::fs::read_dir(d.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.to_lowercase() == "plugins.txt").collect();
+        assert_eq!(noms, ["Plugins.txt"], "jamais renommé en minuscules");
+        let texte = std::fs::read_to_string(&reel).unwrap();
+        assert!(texte.ends_with("*MonMod.esp\n") && texte.starts_with("# This file"), "{texte:?}");
+        assert!(!std::fs::read_dir(d.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("frogtend-tmp")));
+        // Absent : le nom demandé, tel quel.
+        assert_eq!(nom_reel(&d.path().join("loadorder.txt")), d.path().join("loadorder.txt"));
+        assert_eq!(nom_reel(&d.path().join("PLUGINS.TXT")), reel);
     }
 
     #[test]

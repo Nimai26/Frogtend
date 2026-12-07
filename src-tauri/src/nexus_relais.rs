@@ -93,6 +93,20 @@ pub struct JeuNexus {
     /// `haute` ou `moyenne` (chaîne ouverte : une autre valeur ne vaut jamais « haute »).
     #[serde(default)]
     pub certitude: String,
+    /// Contrat 1.66 : comment Firehouse l'a trouvé — `titre`, `titre_reduit`, `correspondance`, `fiche`, `cle` (chaîne
+    /// ouverte ; absent toléré : un Firehouse d'avant 1.66).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub par: Option<String>,
+    /// Contrat 1.66 : la boutique du critère (`epic`, `gog`, `steam`), quand le critère la dit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boutique: Option<String>,
+}
+
+impl JeuNexus {
+    /// Trouvé seulement par le TITRE (`titre`, `titre_reduit`) : la personne doit le savoir avant de choisir.
+    pub fn par_le_titre(&self) -> bool {
+        matches!(self.par.as_deref(), Some("titre" | "titre_reduit"))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -180,6 +194,9 @@ pub enum Critere {
     GogId(String),
     SteamAppid(String),
     Titre(String),
+    /// Contrat 1.66 : un jeu Epic, UNE seule question (`epic_app` + `epic_namespace` + `epic_item` + `titre`, les absents
+    /// omis) ; sans correspondance établie, Firehouse cherche lui-même par le titre (candidats « moyenne »).
+    Epic { app: String, namespace: Option<String>, item: Option<String>, titre: Option<String> },
 }
 
 impl Critere {
@@ -190,8 +207,46 @@ impl Critere {
             Critere::GogId(g) => format!("gog_id={}", e(g.trim())),
             Critere::SteamAppid(s) => format!("steam_appid={}", e(s.trim())),
             Critere::Titre(t) => format!("titre={}", e(t.trim())),
+            Critere::Epic { app, namespace, item, titre } => {
+                let mut p = vec![format!("epic_app={}", e(app.trim()))];
+                for (nom, v) in [("epic_namespace", namespace), ("epic_item", item), ("titre", titre)] {
+                    if let Some(v) = v.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                        p.push(format!("{nom}={}", e(v)));
+                    }
+                }
+                p.join("&")
+            }
         }
     }
+}
+
+/// Contrat 1.66 : la liste FERMÉE des boutiques (`?boutique=` du savoir et des plans, `POST /nexus/correspondances`).
+pub fn boutique_du_contrat(b: &str) -> bool {
+    crate::boutiques_pc::BOUTIQUES_PC.contains(&b)
+}
+
+/// Contrat 1.66 (C1) : une boutique demandée que la réponse ne reprend PAS vient d'un Firehouse plus ancien que 1.66 (il
+/// ignore `?boutique=`). Sa réponse de 1.65 ne vaut que pour Steam et GOG (le savoir d'avant était celui de ces
+/// versions) ; pour toute autre boutique, le savoir est tenu pour inconnu.
+pub fn reponse_sans_boutique_acceptee(demandee: &str) -> bool {
+    matches!(demandee, "steam" | "gog")
+}
+
+/// Contrat 1.66 (C1) : le motif d'un savoir ou d'un plan tenu pour inconnu parce que Firehouse ignore la boutique.
+pub const MOTIF_TROP_ANCIEN: &str = "Firehouse est trop ancien pour la boutique de ce jeu";
+
+/// Contrat 1.66 (U1) : NOTRE phrase pour un savoir `inconnu` dans la boutique du jeu — jamais le motif brut de
+/// Firehouse (il ne va qu'au journal). `connues` : les boutiques dont le savoir est établi (`boutiques` de la réponse ;
+/// vide : la parenthèse est omise).
+pub fn phrase_savoir_boutique(boutique: &str, connues: &[String]) -> String {
+    let nom = crate::boutiques_pc::nom_boutique(boutique);
+    let autres: Vec<&str> = connues.iter().map(String::as_str).filter(|b| *b != boutique && boutique_du_contrat(b)).map(crate::boutiques_pc::nom_boutique).collect();
+    let parenthese = match autres.as_slice() {
+        [] => String::new(),
+        [une] => format!(" (il le sait pour celle de {une})"),
+        [debut @ .., derniere] => format!(" (il le sait pour celles de {} et de {derniere})", debut.join(", de ")),
+    };
+    format!("Firehouse ne sait pas encore poser les mods de la version {nom} de ce jeu{parenthese}.")
 }
 
 /// Le seul jeu de certitude HAUTE (contrat : Frogtend ne choisit jamais seul sans elle). Deux jeux « haute » de
@@ -500,6 +555,12 @@ impl<'a> Relais<'a> {
 
     fn garde(&self) -> std::sync::MutexGuard<'_, Garde> {
         self.garde.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// C5 : la garde commune (quota 429, 504 récent) permet-elle d'envoyer une question qui n'est pas « de lecture » ?
+    /// Rien ne part. L'erreur est celle que l'envoi aurait rendue sur place.
+    pub fn garde_permet(&self) -> Resultat<()> {
+        self.garde().verifier_question((self.horloge)(), None)
     }
 
     /// Une question au relais : refusée sur place si la garde le dit ; sinon envoyée UNE fois, jamais rejouée ici.
@@ -1114,6 +1175,20 @@ pub struct SavoirNexus {
     /// M3a (contrat 1.63) : l'API graphique du jeu (pour ReShade, lot suivant). Tolérée, gardée brute, jamais utilisée.
     #[serde(default)]
     pub api_graphique: Option<Value>,
+    /// Contrat 1.66 : la boutique de ce savoir (présente quand `?boutique=` est donné ; revérifiée par `Relais::savoir`).
+    #[serde(default)]
+    pub boutique: Option<String>,
+    /// Contrat 1.66 : les boutiques pour lesquelles ce savoir est établi (information ; jamais utilisée pour choisir).
+    #[serde(default)]
+    pub boutiques: Vec<String>,
+    /// Contrat 1.66 : où sont les sauvegardes, `{racine, chemin}` ou `null` (inconnu). Gardé brut : revérifié par
+    /// `mods::chemin_parties_du_savoir` (une forme illisible = inconnu, jamais devinée).
+    #[serde(default)]
+    pub parties: Option<Value>,
+    /// Contrat 1.66 : pourquoi un savoir est `inconnu` pour cette boutique (« savoir établi pour steam — pas encore pour
+    /// gog »), dit tel quel à l'écran.
+    #[serde(default)]
+    pub motif: Option<String>,
 }
 
 /// Les états d'un savoir que Frogtend suit (même forme) : `valide` (relu par un admin), `verifie` (vérifié
@@ -1130,6 +1205,27 @@ impl SavoirNexus {
     /// L'avertissement de pose, sans les blancs autour (vide : `None`).
     pub fn avertissement(&self) -> Option<String> {
         self.avertissement_pose.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(String::from)
+    }
+
+    /// Contrat 1.66 : le motif d'un savoir `inconnu` (sans les blancs ; vide : `None`), coupé à 300 caractères.
+    pub fn motif_inconnu(&self) -> Option<String> {
+        let m = self.motif.as_deref().map(str::trim).filter(|t| !t.is_empty())?;
+        Some(m.chars().filter(|c| !c.is_control()).take(300).collect())
+    }
+
+    /// Contrat 1.66 (U2) : le NOM COURT des chargeurs que Frogtend ne sait pas installer (hors Nexus : `mod_id` nul) et
+    /// dont Firehouse dit une note (« SKSE64 (build Epic Games Store) » → « SKSE64 ») : dits dans l'accord de pose. La
+    /// note brute (un site, un « build ») n'est jamais montrée.
+    pub fn chargeurs_hors_frogtend(&self) -> Vec<String> {
+        let mut r: Vec<String> = Vec::new();
+        for c in self.chargeurs.iter().filter(|c| c.mod_id.is_none() && c.note.as_deref().is_some_and(|n| !n.trim().is_empty())) {
+            let nom: String = c.nom.split('(').next().unwrap_or("").chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string();
+            if !nom.is_empty() && !r.contains(&nom) {
+                r.push(nom);
+            }
+        }
+        r.truncate(5);
+        r
     }
 }
 
@@ -1443,8 +1539,29 @@ pub fn effets_absents_lus(v: &Value) -> Vec<String> {
     r
 }
 
+/// Contrat 1.66 (C7) : l'état interne d'un plan `inconnu` pour la BOUTIQUE du jeu (ou d'un Firehouse trop ancien pour
+/// elle) : son `texte` est notre phrase, dite seule (jamais « ne connaît pas encore ce jeu »).
+pub const ETAT_BOUTIQUE_INCONNUE: &str = "boutique_inconnue";
+
+/// C7 : un arrêt `boutique_inconnue` qui dit `phrase` (rien d'autre n'est lu de la réponse).
+pub fn arret_boutique(phrase: String) -> ReponsePlan {
+    ReponsePlan::Arret {
+        etat: ETAT_BOUTIQUE_INCONNUE.into(),
+        motif: None,
+        texte: Some(phrase),
+        avertissements: Vec::new(),
+        a_la_main: Vec::new(),
+        effets_absents: Vec::new(),
+        outils_attendus: None,
+        preset: false,
+    }
+}
+
 /// Ce qu'on dit d'un plan arrêté (`motif`/`texte` de Firehouse quand il y en a).
 pub fn texte_arret(etat: &str, motif: Option<&str>, texte: Option<&str>) -> String {
+    if etat == ETAT_BOUTIQUE_INCONNUE {
+        return texte.map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Firehouse ne sait pas encore poser ce mod pour la version de ce jeu installée ici.").to_string();
+    }
     let debut = match etat {
         "a_la_main" => "Ce mod s'installe à la main : Frogtend ne le pose pas.",
         "refuse" => "Firehouse refuse de poser ce mod.",
@@ -1656,11 +1773,19 @@ fn revision_valable(r: &str) -> bool {
 /// La version du jeu envoyée au relais (au moins une des deux pour `liste=tous`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VersionJeu {
+    /// Contrat 1.66 : la boutique du jeu installé (liste fermée), envoyée avec le PLAN d'un mod ou d'un pack (jamais avec
+    /// les listes : `parametres` ne la met pas) ; `None` : le plan de 1.65.
+    pub boutique: Option<String>,
     pub affichee: Option<String>,
     pub exe: Option<String>,
 }
 
 impl VersionJeu {
+    /// Contrat 1.66 : `boutique=…` pour un plan (une boutique hors de la liste fermée n'est jamais envoyée).
+    pub(crate) fn parametre_boutique(&self) -> Option<String> {
+        self.boutique.as_deref().filter(|b| boutique_du_contrat(b)).map(|b| format!("boutique={b}"))
+    }
+
     pub(crate) fn parametres(&self) -> Vec<String> {
         let mut p = Vec::new();
         if let Some(v) = self.affichee.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
@@ -1677,12 +1802,34 @@ impl VersionJeu {
 pub const COUNT_MAX: u64 = 50;
 
 impl<'a> Relais<'a> {
-    /// `GET /nexus/{jeu}/savoir`.
-    pub async fn savoir(&self, domaine: &str) -> Resultat<SavoirNexus> {
+    /// `GET /nexus/{jeu}/savoir[?boutique=…]`. Contrat 1.66 : `boutique` (liste fermée, sinon refusé sur place) demande le
+    /// savoir de CETTE boutique ; absente, la réponse de 1.65. Une réponse pour une autre boutique : illisible.
+    pub async fn savoir(&self, domaine: &str, boutique: Option<&str>) -> Resultat<SavoirNexus> {
         verifier_domaine(domaine)?;
-        let s: SavoirNexus = lire(&self.appeler(reqwest::Method::GET, &format!("/{domaine}/savoir"), None).await?)?;
+        let route = match boutique {
+            Some(b) if !boutique_du_contrat(b) => return Err(Erreur::Refus("Cette boutique n'est pas connue de Firehouse.".into())),
+            Some(b) => format!("/{domaine}/savoir?boutique={b}"),
+            None => format!("/{domaine}/savoir"),
+        };
+        let s: SavoirNexus = lire(&self.appeler(reqwest::Method::GET, &route, None).await?)?;
         if s.jeu.as_deref().is_some_and(|j| j != domaine) {
             return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+        }
+        match (boutique, s.boutique.as_deref()) {
+            (Some(demandee), Some(recue)) if demandee != recue => {
+                return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+            }
+            // C1 : un Firehouse d'avant 1.66 (boutique ignorée) : sa réponse ne vaut que pour Steam et GOG.
+            (Some(demandee), None) if !reponse_sans_boutique_acceptee(demandee) => {
+                return Ok(SavoirNexus {
+                    jeu: Some(domaine.to_string()),
+                    etat: "inconnu".into(),
+                    boutique: Some(demandee.to_string()),
+                    motif: Some(MOTIF_TROP_ANCIEN.into()),
+                    ..Default::default()
+                });
+            }
+            _ => {}
         }
         Ok(s)
     }
@@ -1855,9 +2002,16 @@ impl<'a> Relais<'a> {
             p.push(format!("revision_plan={r}"));
         }
         p.extend(version.parametres());
+        p.extend(version.parametre_boutique());
         let route = format!("/{domaine}/mod/{mod_id}/fichier/{file_id}/plan{}", if p.is_empty() { String::new() } else { format!("?{}", p.join("&")) });
         let (statut, o, ra) = self.appeler_brut_sauf(reqwest::Method::GET, &route, None, &[400, 409]).await?;
         let v: Value = serde_json::from_slice(&o).unwrap_or(Value::Null);
+        // Contrat 1.66 : un plan calculé pour une AUTRE boutique que celle demandée n'est jamais suivi.
+        if let (Some(demandee), Some(recue)) = (version.boutique.as_deref(), v.get("boutique").and_then(Value::as_str)) {
+            if demandee != recue {
+                return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+            }
+        }
         match (statut, v["code"].as_str()) {
             (400, Some("choix_invalide")) => {
                 let d = v["detail"].as_str().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("choix impossible");
@@ -1879,7 +2033,19 @@ impl<'a> Relais<'a> {
             }
             _ => {}
         }
-        lire_plan(&v, domaine, mod_id, file_id)
+        let mut r = lire_plan(&v, domaine, mod_id, file_id)?;
+        if let Some(b) = version.boutique.as_deref() {
+            let recue = v.get("boutique").and_then(Value::as_str).is_some();
+            // C1 : un Firehouse d'avant 1.66 (boutique ignorée) : son plan ne vaut que pour Steam et GOG.
+            if !recue && !reponse_sans_boutique_acceptee(b) {
+                return Ok(arret_boutique(format!("{MOTIF_TROP_ANCIEN} : rien n'est installé.")));
+            }
+            // C7 + U1 : `inconnu` pour CETTE boutique : notre phrase (le motif brut de Firehouse n'est pas montré).
+            if recue && matches!(&r, ReponsePlan::Arret { etat, .. } if etat == "inconnu") {
+                r = arret_boutique(format!("Firehouse ne sait pas encore poser ce mod pour la version {} de ce jeu : rien n'est installé.", crate::boutiques_pc::nom_boutique(b)));
+            }
+        }
+        Ok(r)
     }
 
     /// M2d : `POST /nexus/demandes` (amendement « à la demande » + § 4 quater, exemples RÉELS du 04/12) : demande à
@@ -1920,6 +2086,53 @@ impl<'a> Relais<'a> {
         };
         lire_demande(&o, Some(demande_id))
     }
+
+    /// Contrat 1.66 : `POST /nexus/correspondances` — dit à Firehouse le jeu de Nexus que la personne a CHOISI pour un
+    /// jeu de boutique (jamais envoyé seul : seulement après son choix parmi des candidats « moyenne »). Rend `proposee`
+    /// ou `etablie` (un jeton admin établit d'emblée). Envoyé UNE fois : jamais rejoué ici. 404 : Nexus ne connaît pas ce
+    /// jeu ; 409 `deja_etablie` : ce jeu est déjà relié à un autre ; 400 : traduit comme partout.
+    pub async fn correspondance(&self, c: &CorpsCorrespondance) -> Resultat<String> {
+        if !boutique_du_contrat(&c.boutique) || !crate::boutiques::id_epic_sur(&c.id) {
+            return Err(Erreur::Refus("Ce jeu de boutique n'a pas un identifiant valable.".into()));
+        }
+        verifier_domaine(&c.domaine)?;
+        let corps = serde_json::to_value(c).map_err(|_| Erreur::Disque("Demande impossible à préparer.".into()))?;
+        let (statut, o, _) = self.appeler_brut_sauf(reqwest::Method::POST, "/correspondances", Some(&corps), &[400, 404, 409]).await?;
+        let v: Value = serde_json::from_slice(&o).unwrap_or(Value::Null);
+        match statut {
+            404 => Err(Erreur::Introuvable(CORRESPONDANCE_INCONNUE.into())),
+            // C5 : le `code` du 409 est lu : `deja_etablie` a sa phrase ; un autre, une phrase neutre.
+            409 => Err(Erreur::Conflit(if v["code"].as_str() == Some("deja_etablie") { CORRESPONDANCE_DEJA_ETABLIE } else { CORRESPONDANCE_CONFLIT }.into())),
+            // C5 : 400 : notre phrase (la garde n'a rien à retenir d'un corps refusé).
+            400 => Err(Erreur::Refus(CORRESPONDANCE_INCOMPRISE.into())),
+            _ => match v["etat"].as_str() {
+                Some(e @ ("proposee" | "etablie")) => Ok(e.to_string()),
+                _ => Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into())),
+            },
+        }
+    }
+}
+
+/// Contrat 1.66 : 404 au `POST /nexus/correspondances`.
+pub const CORRESPONDANCE_INCONNUE: &str = "Nexus Mods ne connaît pas ce jeu : ton choix n'a pas pu être dit à Firehouse.";
+/// Contrat 1.66 : 409 `deja_etablie` au `POST /nexus/correspondances`.
+pub const CORRESPONDANCE_DEJA_ETABLIE: &str = "Ce jeu est déjà relié à un autre jeu de Nexus Mods dans Firehouse ; un admin peut le changer dans Firehouse.";
+/// C5 : un autre 409 au `POST /nexus/correspondances` (code inconnu ou absent).
+pub const CORRESPONDANCE_CONFLIT: &str = "Firehouse n'a pas pu retenir ce choix pour l'instant.";
+/// C5 : 400 au `POST /nexus/correspondances`.
+pub const CORRESPONDANCE_INCOMPRISE: &str = "Firehouse n'a pas compris ce choix.";
+
+/// Contrat 1.66 : le corps de `POST /nexus/correspondances` (`epic_namespace`, `epic_item` facultatifs : absents, ils ne
+/// partent pas).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct CorpsCorrespondance {
+    pub boutique: String,
+    pub id: String,
+    pub domaine: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epic_namespace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epic_item: Option<String>,
 }
 
 /// 404 neutre au `POST /nexus/demandes`.
@@ -2833,7 +3046,7 @@ mod tests {
 
     #[test]
     fn seul_un_jeu_de_certitude_haute_est_choisi() {
-        let j = |d: &str, c: &str| JeuNexus { domaine: d.into(), nom: d.into(), game_id: None, certitude: c.into() };
+        let j = |d: &str, c: &str| JeuNexus { domaine: d.into(), nom: d.into(), game_id: None, certitude: c.into(), par: None, boutique: None };
         assert_eq!(choisir_jeu(&[j("cyberpunk2077", "haute")]).map(|x| x.domaine.as_str()), Some("cyberpunk2077"));
         assert_eq!(choisir_jeu(&[j("xcom2", "moyenne"), j("xcom2wotc", "haute")]).map(|x| x.domaine.as_str()), Some("xcom2wotc"));
         // Seulement « moyenne », deux « haute » différents, un domaine pas valable : on ne choisit pas.
@@ -3814,10 +4027,10 @@ mod tests_162 {
         let c = Client::nouveau(&s.base_url(), "j").unwrap();
         let g = Mutex::new(Garde::default());
         let r = Relais::avec(&c, &g, horloge);
-        assert_eq!(r.savoir("xcom2").await.unwrap().revision.as_deref(), Some("2026-12-04.1"));
+        assert_eq!(r.savoir("xcom2", None).await.unwrap().revision.as_deref(), Some("2026-12-04.1"));
         // Le savoir d'un autre jeu : refusé.
-        assert!(r.savoir("xcom").await.is_err());
-        let v = VersionJeu { affichee: Some("2.50".into()), exe: None };
+        assert!(r.savoir("xcom", None).await.is_err());
+        let v = VersionJeu { boutique: None, affichee: Some("2.50".into()), exe: None };
         let l = r.mods_tous("cyberpunk2077", 0, 999, &v, Some("cyber engine"), Some("maj")).await.unwrap();
         assert_eq!(l.mods.len(), 3);
         assert!(l.mods.iter().all(|m| m.image.is_none()), "les images du CDN de Nexus ne sont jamais gardées");
@@ -3983,7 +4196,7 @@ mod tests_162 {
         let c = Client::nouveau(&s.base_url(), "j").unwrap();
         let g = Mutex::new(Garde::default());
         let r = Relais::avec(&c, &g, horloge_mobile);
-        let ver = VersionJeu { affichee: Some("2.50".into()), exe: None };
+        let ver = VersionJeu { boutique: None, affichee: Some("2.50".into()), exe: None };
         r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await.unwrap();
         HEURE.store(T0 + 29, std::sync::atomic::Ordering::SeqCst);
         assert!(matches!(r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await, Err(Erreur::Refus(m)) if m == RELECTURE_TROP_TOT));
@@ -4026,7 +4239,7 @@ mod tests_162 {
         let c = Client::nouveau(&s.base_url(), "j").unwrap();
         let g = Mutex::new(Garde::default());
         let r = Relais::avec(&c, &g, horloge_504);
-        let ver = VersionJeu { affichee: Some("2.50".into()), exe: None };
+        let ver = VersionJeu { boutique: None, affichee: Some("2.50".into()), exe: None };
         let e = r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.unwrap_err();
         assert!(matches!(&e, Erreur::Serveur(t) if t.contains("dans 5 min")), "{e:?}");
         rech.assert_hits(1);
@@ -4092,13 +4305,13 @@ mod tests_162 {
         assert!(r.fiche("xcom2", 78).await.is_err());
         assert!(r.fiche("xcom2", 78).await.is_err());
         fiche.assert_hits(1);
-        r.savoir("xcom2").await.unwrap();
+        r.savoir("xcom2", None).await.unwrap();
         savoir.assert_hits(1);
         // `obtenir` : la garde commune, comme avant.
         let e = r.obtenir("xcom2", 78, 2256, None).await.unwrap_err();
         assert!(matches!(&e, Erreur::Serveur(t) if t.contains("dans 5 min")), "{e:?}");
         assert_eq!(g.lock().unwrap().dernier_504, Some(T0));
-        assert!(r.savoir("xcom2").await.is_err());
+        assert!(r.savoir("xcom2", None).await.is_err());
         assert!(r.obtenir("xcom2", 78, 2256, None).await.is_err());
         savoir.assert_hits(1);
         obtenir.assert_hits(1);
@@ -4166,7 +4379,7 @@ mod tests_162 {
             autre => panic!("{autre:?}"),
         }
         assert!(matches!(rep.pret(), Err(Erreur::Conflit(m)) if m == PLAN_CHANGE));
-        let v = VersionJeu { affichee: Some("2.50".into()), exe: Some("3.0.88.46235".into()) };
+        let v = VersionJeu { boutique: None, affichee: Some("2.50".into()), exe: Some("3.0.88.46235".into()) };
         assert!(matches!(r.plan("cyberpunk2077", 107, 168615, None, &[], None, &v).await.unwrap(), ReponsePlan::Pret(_)));
         // Un 400 d'un autre code : l'erreur habituelle.
         assert!(matches!(r.plan("xcom2", 1, 1, None, &[], None, &v0).await, Err(Erreur::Refus(_))));
@@ -4979,10 +5192,10 @@ mod tests_trainers {
         let c = Client::nouveau(&s.base_url(), "j").unwrap();
         let g = Mutex::new(Garde::default());
         let r = Relais::avec(&c, &g, horloge);
-        let v = VersionJeu { affichee: None, exe: Some("2.5".into()) };
+        let v = VersionJeu { boutique: None, affichee: None, exe: Some("2.5".into()) };
         assert_eq!(r.trainers("cyberpunk2077", &v).await.unwrap().choix_lu().as_deref(), Some("trainer_1"));
         assert_eq!(r.plan_trainer("cyberpunk2077", "trainer_1", &v).await.unwrap().etat, "pret");
-        let sans = VersionJeu { affichee: None, exe: None };
+        let sans = VersionJeu { boutique: None, affichee: None, exe: None };
         assert_eq!(r.plan_trainer("eldenring", "trainer_2", &sans).await.unwrap().etat, "refuse");
         assert!(r.trainers("inconnu", &sans).await.unwrap().lus().is_empty(), "404 : aucune liste");
         assert!(matches!(r.trainers("eldenring", &sans).await, Err(Erreur::Serveur(_))), "réponse d'un autre jeu");
@@ -4993,5 +5206,273 @@ mod tests_trainers {
         refuse.assert();
         absent.assert();
         autre.assert();
+    }
+}
+
+/// Contrat 1.66 (figé le 06/12, Firehouse 4.59.0) : les formes servies relevées par Firehouse, dans `fixtures/nexus166/`.
+#[cfg(test)]
+pub(crate) mod exemples_166 {
+    pub const JEUX_EPIC_APP: &str = include_str!("../fixtures/nexus166/jeux-epic-app.json");
+    pub const JEUX_TITRE_REDUIT: &str = include_str!("../fixtures/nexus166/jeux-titre-reduit.json");
+    pub const SAVOIR_SKYRIM_EPIC: &str = include_str!("../fixtures/nexus166/savoir-skyrimse-epic.json");
+    pub const SAVOIR_SKYRIM_SANS_BOUTIQUE: &str = include_str!("../fixtures/nexus166/savoir-skyrimse-sans-boutique.json");
+    pub const SAVOIR_GOG_INCONNU: &str = include_str!("../fixtures/nexus166/savoir-gog-inconnu.json");
+    pub const PLAN_BOUTIQUE_INCONNU: &str = include_str!("../fixtures/nexus166/plan-boutique-inconnu.json");
+    pub const PACK_PLAN_INCONNU: &str = include_str!("../fixtures/nexus166/pack-plan-inconnu.json");
+    pub const CORRESPONDANCE_PROPOSEE: &str = include_str!("../fixtures/nexus166/correspondances-proposee.json");
+    pub const CORRESPONDANCE_ETABLIE: &str = include_str!("../fixtures/nexus166/correspondances-etablie.json");
+    pub const CORRESPONDANCE_409: &str = include_str!("../fixtures/nexus166/correspondances-409.json");
+    /// L'AppName Epic de Skyrim SE (relevé réel chez Seb, amorce de Firehouse).
+    pub const APP_SKYRIM: &str = "ac82db5035584c7f8a2c548d98c86b2c";
+}
+
+#[cfg(test)]
+mod tests_166 {
+    use super::exemples_166::*;
+    use super::*;
+    use httpmock::prelude::*;
+
+    fn horloge() -> u64 {
+        1_795_618_800
+    }
+
+    #[test]
+    fn le_critere_epic_part_en_une_seule_question_encodee() {
+        let c = Critere::Epic { app: APP_SKYRIM.into(), namespace: Some("ac82db50".into()), item: Some("item1".into()), titre: Some("The Elder Scrolls V: Skyrim Special Edition".into()) };
+        let q = c.requete();
+        assert!(q.starts_with(&format!("epic_app={APP_SKYRIM}&epic_namespace=ac82db50&epic_item=item1&titre=")), "{q}");
+        assert!(!q.contains(' ') && !q.contains(": "), "titre encodé : {q}");
+        // Les absents ne partent pas.
+        let seul = Critere::Epic { app: APP_SKYRIM.into(), namespace: None, item: Some(" ".into()), titre: None };
+        assert_eq!(seul.requete(), format!("epic_app={APP_SKYRIM}"));
+        assert!(boutique_du_contrat("epic") && boutique_du_contrat("battlenet") && !boutique_du_contrat("origin") && !boutique_du_contrat("EPIC"));
+    }
+
+    #[test]
+    fn les_jeux_1_66_disent_par_et_boutique() {
+        let l: ReponseJeux = serde_json::from_str(JEUX_EPIC_APP).unwrap();
+        assert_eq!((l.jeux[0].par.as_deref(), l.jeux[0].boutique.as_deref()), (Some("correspondance"), Some("epic")));
+        assert_eq!(choisir_jeu(&l.jeux).map(|j| j.domaine.as_str()), Some("skyrimspecialedition"));
+        assert!(!l.jeux[0].par_le_titre());
+        let t: ReponseJeux = serde_json::from_str(JEUX_TITRE_REDUIT).unwrap();
+        assert!(choisir_jeu(&t.jeux).is_none(), "une certitude moyenne ne choisit jamais");
+        assert!(t.jeux.iter().all(JeuNexus::par_le_titre));
+        assert_eq!(t.jeux.iter().map(|j| (j.domaine.as_str(), j.game_id)).collect::<Vec<_>>(), [("skyrimspecialedition", Some(1704)), ("skyrim", Some(110))]);
+        // Une réponse d'avant 1.66 (sans `par`) se lit toujours.
+        let ancien: JeuNexus = serde_json::from_value(json!({"domaine": "xcom2", "certitude": "haute"})).unwrap();
+        assert_eq!((ancien.par, ancien.boutique), (None, None));
+    }
+
+    #[test]
+    fn le_savoir_epic_se_lit_et_se_suit() {
+        let s: SavoirNexus = serde_json::from_str(SAVOIR_SKYRIM_EPIC).unwrap();
+        assert_eq!((s.boutique.as_deref(), s.etat.as_str(), s.version_jeu_visee.as_deref(), s.revision.as_deref()), (Some("epic"), "a_confirmer", Some("1.7"), Some("2026-12-06.1:epic")));
+        assert_eq!(s.boutiques, ["steam"], "servi tel quel (sic)");
+        assert!(s.utilisable());
+        crate::mods::verifier_savoir(&s).expect("le savoir Epic est suivi par Frogtend");
+        assert_eq!(crate::mods::chemin_parties_du_savoir(&s).as_deref(), Some(r"%USERPROFILE%\Documents\My Games\Skyrim Special Edition EPIC\Saves"));
+        // U2 : le nom court du chargeur hors Nexus, jamais sa note (un site, un « build »).
+        assert_eq!(s.chargeurs_hors_frogtend(), ["SKSE64"]);
+        let mut avec_id = s.clone();
+        avec_id.chargeurs[0].mod_id = Some(30379);
+        assert!(avec_id.chargeurs_hors_frogtend().is_empty(), "un chargeur de Nexus n'est pas « hors Frogtend »");
+        // Sans boutique : la réponse de 1.65, `parties` null = inconnu (jamais deviné).
+        let sans: SavoirNexus = serde_json::from_str(SAVOIR_SKYRIM_SANS_BOUTIQUE).unwrap();
+        assert_eq!((sans.boutique.clone(), sans.version_jeu_visee.as_deref(), sans.parties.clone()), (None, Some("1.6"), None));
+        assert_eq!(crate::mods::chemin_parties_du_savoir(&sans), None);
+        // Des `parties` illisibles (racine inconnue, chemin qui remonte, pas un objet) : inconnu.
+        for faux in [json!({"racine": "nulle_part", "chemin": "Saves"}), json!({"racine": "mes_jeux", "chemin": "../x"}), json!("Saves"), json!({"racine": "mes_jeux"})] {
+            let mut x = s.clone();
+            x.parties = Some(faux.clone());
+            assert_eq!(crate::mods::chemin_parties_du_savoir(&x), None, "{faux}");
+        }
+        // Le dossier du jeu et AppData\Local ont aussi leur jeton.
+        let mut x = s.clone();
+        x.parties = Some(json!({"racine": "jeu", "chemin": "Saves/Profil"}));
+        assert_eq!(crate::mods::chemin_parties_du_savoir(&x).as_deref(), Some(r"<dossier du jeu>\Saves\Profil"));
+        // L2 : sous le dossier du jeu, jamais un seul niveau, ni une racine de pose (Data) ou un dossier sous elle.
+        for faux in [json!({"racine": "jeu", "chemin": "Saves"}), json!({"racine": "data", "chemin": "Saves"}), json!({"racine": "jeu", "chemin": "Data/Saves"}), json!({"racine": "jeu", "chemin": "data/x/y"}), json!({"racine": "jeu", "chemin": "Data"})] {
+            x.parties = Some(faux.clone());
+            assert_eq!(crate::mods::chemin_parties_du_savoir(&x), None, "{faux}");
+        }
+        x.parties = Some(json!({"racine": "appdata_jeu", "chemin": "Saves"}));
+        assert_eq!(crate::mods::chemin_parties_du_savoir(&x).as_deref(), Some(r"%LOCALAPPDATA%\Skyrim Special Edition EPIC\Saves"));
+        // GOG : inconnu, avec son motif (jamais le savoir d'une autre boutique).
+        let g: SavoirNexus = serde_json::from_str(SAVOIR_GOG_INCONNU).unwrap();
+        assert!(!g.utilisable());
+        assert_eq!(g.motif_inconnu().as_deref(), Some("savoir établi pour steam — pas encore pour gog"));
+    }
+
+    #[tokio::test]
+    async fn le_savoir_et_le_plan_partent_avec_la_boutique() {
+        let s = MockServer::start();
+        let epic = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/savoir").query_param("boutique", "epic");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_SKYRIM_EPIC);
+        });
+        let gog = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/savoir").query_param("boutique", "gog");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_GOG_INCONNU);
+        });
+        // Une réponse pour une AUTRE boutique que celle demandée.
+        let steam = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/savoir").query_param("boutique", "steam");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_SKYRIM_EPIC);
+        });
+        let plan_gog = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/mod/173/fichier/292849/plan").query_param("boutique", "gog").query_param("version_exe", "1.6.1170.0");
+            t.status(200).header("content-type", "application/json").body(PLAN_BOUTIQUE_INCONNU);
+        });
+        let plan_autre = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/mod/173/fichier/292849/plan").query_param("boutique", "epic");
+            t.status(200).header("content-type", "application/json").body(PLAN_BOUTIQUE_INCONNU);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let lu = r.savoir("skyrimspecialedition", Some("epic")).await.unwrap();
+        assert_eq!((lu.boutique.as_deref(), lu.version_jeu_visee.as_deref()), (Some("epic"), Some("1.7")));
+        let inconnu = r.savoir("skyrimspecialedition", Some("gog")).await.unwrap();
+        assert_eq!((inconnu.etat.as_str(), inconnu.motif_inconnu().is_some()), ("inconnu", true));
+        assert!(matches!(r.savoir("skyrimspecialedition", Some("steam")).await, Err(Erreur::Serveur(_))), "réponse pour une autre boutique : illisible");
+        // Hors de la liste fermée : refusé sur place, rien ne part.
+        assert!(matches!(r.savoir("skyrimspecialedition", Some("origin")).await, Err(Erreur::Refus(_))));
+        epic.assert_hits(1);
+        gog.assert_hits(1);
+        steam.assert_hits(1);
+        // Le plan : `boutique=` à côté de la version ; `inconnu` est un arrêt (jamais un plan d'une autre boutique).
+        let v = VersionJeu { boutique: Some("gog".into()), affichee: None, exe: Some("1.6.1170.0".into()) };
+        match r.plan("skyrimspecialedition", 173, 292849, None, &[], None, &v).await.unwrap() {
+            // C7 + U1 : un arrêt « boutique », avec NOTRE phrase (le motif brut n'est pas gardé).
+            ReponsePlan::Arret { etat, motif, texte, .. } => {
+                assert_eq!((etat.as_str(), motif.as_deref()), (ETAT_BOUTIQUE_INCONNUE, None));
+                let dit = message_arret(&etat, None, texte.as_deref(), &[]);
+                assert_eq!(dit, "Firehouse ne sait pas encore poser ce mod pour la version GOG de ce jeu : rien n'est installé.");
+                assert!(!dit.contains("ne connaît pas encore ce jeu"));
+            }
+            autre => panic!("{autre:?}"),
+        }
+        plan_gog.assert_hits(1);
+        let v2 = VersionJeu { boutique: Some("epic".into()), affichee: None, exe: None };
+        assert!(matches!(r.plan("skyrimspecialedition", 173, 292849, None, &[], None, &v2).await, Err(Erreur::Serveur(_))), "plan d'une autre boutique");
+        plan_autre.assert_hits(1);
+        // Une boutique hors liste n'est jamais envoyée.
+        assert_eq!(VersionJeu { boutique: Some("origin".into()), ..Default::default() }.parametre_boutique(), None);
+        assert_eq!(v.parametres(), ["version_exe=1.6.1170.0"], "jamais dans les listes de mods");
+    }
+
+    #[tokio::test]
+    async fn le_choix_de_la_personne_est_dit_une_fois() {
+        let s = MockServer::start();
+        let corps = |d: &str| json!({"boutique": "epic", "id": APP_SKYRIM, "domaine": d, "epic_namespace": "ns", "epic_item": "it"});
+        let proposee = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances").json_body(corps("skyrimspecialedition"));
+            t.status(200).header("content-type", "application/json").body(CORRESPONDANCE_PROPOSEE);
+        });
+        let etablie = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances").json_body(json!({"boutique": "epic", "id": APP_SKYRIM, "domaine": "skyrim"}));
+            t.status(200).header("content-type", "application/json").body(CORRESPONDANCE_ETABLIE);
+        });
+        let deja = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances").json_body(corps("fallout4"));
+            t.status(409).header("content-type", "application/json").body(CORRESPONDANCE_409);
+        });
+        let inconnu = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances").json_body(corps("zzz"));
+            t.status(404).json_body(json!({"ok": false, "code": "introuvable"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let avec = |d: &str| CorpsCorrespondance { boutique: "epic".into(), id: APP_SKYRIM.into(), domaine: d.into(), epic_namespace: Some("ns".into()), epic_item: Some("it".into()) };
+        assert_eq!(r.correspondance(&avec("skyrimspecialedition")).await.unwrap(), "proposee");
+        let sans_ids = CorpsCorrespondance { boutique: "epic".into(), id: APP_SKYRIM.into(), domaine: "skyrim".into(), ..Default::default() };
+        assert_eq!(r.correspondance(&sans_ids).await.unwrap(), "etablie", "les identifiants absents ne partent pas");
+        assert!(matches!(r.correspondance(&avec("fallout4")).await, Err(Erreur::Conflit(m)) if m == CORRESPONDANCE_DEJA_ETABLIE));
+        assert!(matches!(r.correspondance(&avec("zzz")).await, Err(Erreur::Introuvable(m)) if m == CORRESPONDANCE_INCONNUE));
+        // Un identifiant douteux, une boutique hors liste : rien ne part.
+        assert!(r.correspondance(&CorpsCorrespondance { id: "a/b".into(), ..avec("skyrim") }).await.is_err());
+        assert!(r.correspondance(&CorpsCorrespondance { boutique: "origin".into(), ..avec("skyrim") }).await.is_err());
+        proposee.assert_hits(1);
+        etablie.assert_hits(1);
+        deja.assert_hits(1);
+        inconnu.assert_hits(1);
+    }
+
+    /// C5 : un 409 d'un AUTRE code a une phrase neutre ; un 400, « Firehouse n'a pas compris ce choix » ; la garde
+    /// (quota) se consulte sans rien envoyer.
+    #[tokio::test]
+    async fn les_refus_d_un_choix_sont_lus_par_leur_code() {
+        let s = MockServer::start();
+        let autre_409 = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances").json_body_partial(r#"{"domaine": "fallout4"}"#);
+            t.status(409).json_body(json!({"ok": false, "code": "autre_chose", "detail": "texte brut de Firehouse"}));
+        });
+        let incompris = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances").json_body_partial(r#"{"domaine": "skyrim"}"#);
+            t.status(400).json_body(json!({"ok": false, "code": "domaine_invalide", "detail": "texte brut"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let avec = |d: &str| CorpsCorrespondance { boutique: "epic".into(), id: APP_SKYRIM.into(), domaine: d.into(), ..Default::default() };
+        assert!(matches!(r.correspondance(&avec("fallout4")).await, Err(Erreur::Conflit(m)) if m == CORRESPONDANCE_CONFLIT));
+        assert!(matches!(r.correspondance(&avec("skyrim")).await, Err(Erreur::Refus(m)) if m == "Firehouse n'a pas compris ce choix."));
+        autre_409.assert_hits(1);
+        incompris.assert_hits(1);
+        assert!(r.garde_permet().is_ok());
+        g.lock().unwrap().quota = Some(Quota429 { jusqua: horloge() + 600, code: "nexus_quota".into(), reprise: None });
+        assert!(r.garde_permet().is_err(), "quota atteint : refusé sur place");
+    }
+
+    /// C1 : un Firehouse d'avant 1.66 ignore `?boutique=` (réponse SANS `boutique`) : savoir et plan valent pour Steam et
+    /// GOG ; pour une autre boutique, ils sont tenus pour inconnus (« trop ancien »).
+    #[tokio::test]
+    async fn un_firehouse_trop_ancien_ne_vaut_que_pour_steam_et_gog() {
+        let s = MockServer::start();
+        let savoir = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/savoir");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_SKYRIM_SANS_BOUTIQUE);
+        });
+        let plan = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/mod/173/fichier/292849/plan");
+            t.status(200).json_body(json!({"ok": true, "etat": "a_obtenir", "jeu": "skyrimspecialedition", "mod_id": 173, "file_id": 292849}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let epic = r.savoir("skyrimspecialedition", Some("epic")).await.unwrap();
+        assert_eq!((epic.etat.as_str(), epic.boutique.as_deref(), epic.motif.as_deref()), ("inconnu", Some("epic"), Some(MOTIF_TROP_ANCIEN)));
+        assert!(!epic.utilisable() && epic.racines.is_empty(), "rien du savoir d'une autre boutique n'est gardé");
+        for b in ["steam", "gog"] {
+            assert!(r.savoir("skyrimspecialedition", Some(b)).await.unwrap().utilisable(), "{b} : la réponse de 1.65 vaut");
+        }
+        assert!(r.savoir("skyrimspecialedition", None).await.unwrap().utilisable());
+        savoir.assert_hits(4);
+        let v = |b: &str| VersionJeu { boutique: Some(b.into()), ..Default::default() };
+        match r.plan("skyrimspecialedition", 173, 292849, None, &[], None, &v("uplay")).await.unwrap() {
+            ReponsePlan::Arret { etat, texte, .. } => {
+                assert_eq!(etat, ETAT_BOUTIQUE_INCONNUE);
+                assert_eq!(texte_arret(&etat, None, texte.as_deref()), "Firehouse est trop ancien pour la boutique de ce jeu : rien n'est installé.");
+            }
+            autre => panic!("{autre:?}"),
+        }
+        assert!(matches!(r.plan("skyrimspecialedition", 173, 292849, None, &[], None, &v("steam")).await.unwrap(), ReponsePlan::Arret { etat, .. } if etat == "a_obtenir"));
+        plan.assert_hits(2);
+    }
+
+    /// U1 : notre phrase pour un savoir inconnu dans la boutique du jeu (jamais le motif brut).
+    #[test]
+    fn la_phrase_d_une_boutique_pas_encore_connue() {
+        assert_eq!(phrase_savoir_boutique("gog", &["steam".into()]), "Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu (il le sait pour celle de Steam).");
+        assert_eq!(phrase_savoir_boutique("gog", &[]), "Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu.");
+        assert_eq!(
+            phrase_savoir_boutique("uplay", &["steam".into(), "gog".into(), "uplay".into(), "nimporte".into()]),
+            "Firehouse ne sait pas encore poser les mods de la version Ubisoft Connect de ce jeu (il le sait pour celles de Steam et de GOG)."
+        );
+        assert_eq!(
+            phrase_savoir_boutique("epic", &["steam".into(), "gog".into(), "xboxone".into()]),
+            "Firehouse ne sait pas encore poser les mods de la version Epic Games de ce jeu (il le sait pour celles de Steam, de GOG et de Xbox)."
+        );
     }
 }

@@ -5,10 +5,17 @@ import relue from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-tous-relu
 import recommandes from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-recommandes-4415.json';
 import fiche from '../../../src-tauri/fixtures/nexus162/fiche-cyberpunk-4198-pret-image-4415.json';
 import type { ModInstalle, ModPcNexus, PreparationModPc } from '$lib/api';
+import savoirEpic from '../../../src-tauri/fixtures/nexus166/savoir-skyrimse-epic.json';
+import jeuxTitreReduit from '../../../src-tauri/fixtures/nexus166/jeux-titre-reduit.json';
 import {
   ajouterPage,
   bilanPose,
   blocsFiche,
+  detailCandidat,
+  libelleCandidat,
+  lignesChargeurs,
+  phraseSavoirBoutique,
+  texteCorrespondance,
   incompatibleCertain,
   libelleCompat,
   libelleTousLesMods,
@@ -156,6 +163,53 @@ describe('accord et comptes rendus', () => {
     const simple = texteAccordNexus('CET', { ...prep, prerequis: [], a_confirmer: false, sauvegardes: null }, 'g');
     expect(simple).not.toContain('🤖');
     expect(simple).not.toContain('En tout');
+    expect(simple).not.toContain('Frogtend ne sait pas encore installer');
+  });
+
+  it('contrat 1.66 (U2) : le chargeur que Frogtend ne sait pas installer (SKSE64) est dit avant le oui, sans lien ni « build »', () => {
+    const nom = savoirEpic.chargeurs[0].nom.split('(')[0].trim();
+    const t = texteAccordNexus('SkyUI', { ...prep, chargeurs_hors_frogtend: [nom] }, 'g');
+    expect(t).toContain('⚠ Ce mod a besoin de SKSE64, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.');
+    expect(t).not.toMatch(/build|silverlock|http/i);
+    // Au canapé : la même phrase, sans rien à faire sur un site.
+    const canape = texteAccordNexus('SkyUI', { ...prep, chargeurs_hors_frogtend: [nom] }, 'g', true);
+    expect(canape).toContain('⚠ Ce mod a besoin de SKSE64, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.');
+    expect(canape).not.toMatch(/site|build|silverlock|http/i);
+    expect(lignesChargeurs(['SKSE64'], true, 'Ce pack')).toEqual(['⚠ Ce pack a besoin de SKSE64, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.']);
+    expect(lignesChargeurs([' ', ''])).toEqual([]);
+    expect(lignesChargeurs(undefined)).toEqual([]);
+  });
+
+  it('contrat 1.66 (U1) : notre phrase pour la boutique du jeu, jamais le motif brut', () => {
+    const base = { etat: 'inconnu', refus: null, version_exe: null, sauvegardes: null };
+    expect(phraseSavoirBoutique({ ...base, boutique: 'gog', boutique_inconnue: true, boutiques: ['steam'] })).toBe(
+      'Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu (il le sait pour celle de Steam).',
+    );
+    expect(phraseSavoirBoutique({ ...base, boutique: 'epic', boutique_inconnue: true, boutiques: ['steam', 'gog', 'xboxone'] })).toBe(
+      'Firehouse ne sait pas encore poser les mods de la version Epic Games de ce jeu (il le sait pour celles de Steam, de GOG et de Xbox).',
+    );
+    expect(phraseSavoirBoutique({ ...base, boutique: 'gog', boutique_inconnue: true })).toBe('Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu.');
+    expect(phraseSavoirBoutique({ ...base, boutique: 'uplay', boutique_inconnue: true, trop_ancien: true })).toBe('Firehouse est trop ancien pour la boutique de ce jeu.');
+    expect(phraseSavoirBoutique({ ...base, boutique: 'gog' })).toBeNull();
+    expect(phraseSavoirBoutique(base)).toBeNull();
+  });
+
+  it('contrat 1.66 : un candidat trouvé par le titre le dit, et le choix dit à Firehouse se résume en une ligne', () => {
+    const [a] = jeuxTitreReduit.jeux;
+    expect(detailCandidat(a)).toBe('Firehouse n’en est pas sûr : il l’a trouvé seulement d’après le nom du jeu.');
+    expect(detailCandidat({ certitude: 'moyenne', par: 'fiche' })).toBe('Firehouse n’en est pas sûr.');
+    expect(detailCandidat({ certitude: 'moyenne' })).toBe('Firehouse n’en est pas sûr.');
+    expect(detailCandidat({ certitude: 'haute', par: 'titre' })).toBeUndefined();
+    expect(libelleCandidat({ nom: ' Skyrim ' })).toBe('Skyrim');
+    expect(libelleCandidat({ nom: '' })).toBe('Un jeu de Nexus Mods (sans nom)');
+    expect(texteCorrespondance({ correspondance: 'proposee' })).toEqual({ texte: 'Firehouse a retenu ton choix.', type: 'ok', dure: false });
+    expect(texteCorrespondance({ correspondance: 'etablie' })?.texte).toBe('Firehouse a retenu ton choix.');
+    const echec = texteCorrespondance({ correspondance: null, correspondance_motif: 'Ce jeu est déjà relié à un autre jeu de Nexus Mods dans Firehouse.' });
+    expect(echec?.type).toBe('alerte');
+    expect(echec?.dure).toBe(true);
+    expect(echec?.texte).toContain('gardé sur ce PC');
+    expect(texteCorrespondance({})).toBeNull();
+    expect(texteCorrespondance(null)).toBeNull();
   });
 
   it('l’avertissement, le bilan et les lignes absentes, en français simple', () => {

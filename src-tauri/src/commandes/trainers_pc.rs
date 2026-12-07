@@ -113,14 +113,15 @@ struct Lu {
 async fn lire_tout(s: &std::sync::Arc<crate::noyau::Session>, j: &crate::jeux_pc::JeuPc, domaine: &str) -> Resultat<Lu> {
     let relais = nr::Relais::nouveau(client_relais(s)?);
     let racines = super::mods_pc::racines_du_jeu(j);
-    let (savoir, vu) = super::mods_pc::lire_savoir(&relais, domaine, racines.clone()).await?;
+    // C2 : les trainers lisent le savoir SANS boutique, comme avant 1.66 (leur outil ne dépend pas de la boutique).
+    let (savoir, vu) = super::mods_pc::lire_savoir(&relais, domaine, racines.clone(), None).await?;
     super::mods_pc::retenir_version(&s.dossier, j.id, domaine, vu.version_exe.clone());
     let version = vu.version_exe.clone();
     let programme_jeu = match racines {
         Some(r) => tauri::async_runtime::spawn_blocking(move || crate::mods::programme_du_jeu(&savoir, &r)).await.ok().flatten(),
         None => None,
     };
-    let v = nr::VersionJeu { affichee: None, exe: version.clone() };
+    let v = nr::VersionJeu { boutique: None, affichee: None, exe: version.clone() };
     let liste = relais.trainers(domaine, &v).await?;
     let (mut plan, mut outil) = (Err(String::new()), None);
     if let Some(cle) = liste.choix_lu() {

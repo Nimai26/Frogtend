@@ -38,11 +38,14 @@ pub fn lire_jeu_nexus(dossier_profil: &std::path::Path, id: i64) -> Option<JeuNe
 }
 
 /// Un jeu de Nexus proposé à la personne (Firehouse n'en est pas sûr).
-#[derive(Serialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct CandidatPc {
     pub domaine: String,
     pub nom: String,
     pub certitude: String,
+    /// Contrat 1.66 : comment Firehouse l'a trouvé (`titre`, `titre_reduit`… ; `None` : pas dit).
+    #[serde(default)]
+    pub par: Option<String>,
 }
 
 /// Le jeu de Nexus d'un jeu : `pret` (domaine connu), `a_choisir` (plusieurs possibles : la personne choisit),
@@ -53,12 +56,122 @@ pub struct JeuNexusVu {
     pub domaine: Option<String>,
     pub nom: Option<String>,
     pub candidats: Vec<CandidatPc>,
+    /// Contrat 1.66 : le choix de la personne (un jeu Epic, parmi des candidats « moyenne ») dit à Firehouse :
+    /// `proposee` ou `etablie` ; `None` : rien n'a été dit (ou l'envoi a échoué : `correspondance_motif`).
+    pub correspondance: Option<String>,
+    /// Contrat 1.66 : pourquoi le choix n'a pas pu être dit à Firehouse (le choix reste retenu sur ce PC).
+    pub correspondance_motif: Option<String>,
 }
 
 impl JeuNexusVu {
     fn pret(g: JeuNexusGarde) -> Self {
-        JeuNexusVu { etat: "pret", domaine: Some(g.domaine), nom: g.nom.filter(|n| !n.trim().is_empty()), candidats: Vec::new() }
+        JeuNexusVu { etat: "pret", domaine: Some(g.domaine), nom: g.nom.filter(|n| !n.trim().is_empty()), ..Default::default() }
     }
+}
+
+/// Contrat 1.66 : la boutique d'un jeu installé, telle que le contrat la nomme (liste fermée) ; `None` : un jeu de
+/// Firehouse, importé, ou d'une boutique hors de la liste (alors les réponses de 1.65, inchangées).
+pub(crate) fn boutique_nexus(j: &crate::jeux_pc::JeuPc) -> Option<String> {
+    let b = j.installation.as_ref()?.boutique.as_ref()?.source.trim().to_ascii_lowercase();
+    nr::boutique_du_contrat(&b).then_some(b)
+}
+
+/// Contrat 1.66 : les candidats « moyenne » proposés à la personne pour ce jeu (le dernier `a_choisir`), gardés dans le
+/// dossier du profil : seul un domaine qui en fait partie est dit à Firehouse après son choix.
+fn fichier_candidats(dossier_profil: &std::path::Path, id: i64) -> std::path::PathBuf {
+    dossier_profil.join(DOSSIER_JEUX_NEXUS).join(format!("{id}-candidats.json"))
+}
+
+fn candidats_proposes(dossier_profil: &std::path::Path, id: i64) -> Vec<CandidatPc> {
+    lire_borne(&fichier_candidats(dossier_profil, id), PLAFOND_PETIT_FICHIER).and_then(|o| serde_json::from_slice(&o).ok()).unwrap_or_default()
+}
+
+/// L1 : le plafond de lecture des petits fichiers 1.66 du profil (candidats, parties du savoir) : au-delà, rien n'est lu.
+pub(crate) const PLAFOND_PETIT_FICHIER: u64 = 64 * 1024;
+
+/// L1 : un fichier lu seulement s'il ne dépasse pas `plafond` octets (`None` : absent, illisible ou trop gros).
+fn lire_borne(f: &std::path::Path, plafond: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut o = Vec::new();
+    std::fs::File::open(f).ok()?.take(plafond + 1).read_to_end(&mut o).ok()?;
+    (o.len() as u64 <= plafond).then_some(o)
+}
+
+/// Contrat 1.66 : le choix de la personne, à dire à Firehouse ? Seulement pour un jeu EPIC, et seulement si le domaine
+/// choisi était l'un des candidats de certitude « moyenne » proposés (jamais une certitude haute, jamais un domaine venu
+/// d'ailleurs). Rend le corps à envoyer.
+pub fn correspondance_a_dire(j: &crate::jeux_pc::JeuPc, domaine: &str, proposes: &[CandidatPc], ids_epic: Option<(String, String)>) -> Option<nr::CorpsCorrespondance> {
+    let b = j.installation.as_ref()?.boutique.as_ref()?;
+    // C6 : la clé sans ses blancs, comme partout ailleurs.
+    if !b.source.trim().eq_ignore_ascii_case("epic") || !crate::boutiques::id_epic_sur(b.cle.trim()) {
+        return None;
+    }
+    proposes.iter().find(|c| c.domaine == domaine && c.certitude.trim().eq_ignore_ascii_case("moyenne"))?;
+    let (epic_namespace, epic_item) = ids_epic.map_or((None, None), |(n, i)| (Some(n), Some(i)));
+    Some(nr::CorpsCorrespondance { boutique: "epic".into(), id: b.cle.trim().to_string(), domaine: domaine.to_string(), epic_namespace, epic_item })
+}
+
+/// Contrat 1.66 : la réponse du choix dit à Firehouse, gardée dans le dossier du profil seulement (aucun cache commun).
+fn fichier_correspondance(dossier_profil: &std::path::Path, id: i64) -> std::path::PathBuf {
+    dossier_profil.join(DOSSIER_JEUX_NEXUS).join(format!("{id}-correspondance.json"))
+}
+
+/// Contrat 1.66 : le dossier des parties que dit le savoir de ce jeu (chemin à jetons), gardé pour ce profil.
+fn fichier_parties_savoir(dossier_profil: &std::path::Path, id: i64) -> std::path::PathBuf {
+    dossier_profil.join(DOSSIER_JEUX_NEXUS).join(format!("{id}-parties.json"))
+}
+
+/// Contrat 1.66 : retient (pour ce profil) le dossier des parties que dit le savoir lu ; un savoir qui n'en dit plus
+/// rien remplace l'ancien par `null` (seulement s'il y en avait un). Lu par l'abri AVANT une pose ou un retrait de mod
+/// (marche hors ligne). Un échec d'écriture ne bloque rien, mais il est journalisé (L4 : le jeu seul, jamais un chemin).
+///
+/// L5 : le chemin est écrit sur la racine `jeu` du savoir (`installation.dossier`) ; l'abri, lui, résout `<dossier du
+/// jeu>` sur `dossier_des_parties` : [`aligner_sur_dossier_des_parties`] fait le pont à la lecture.
+pub(crate) fn retenir_parties_du_savoir(noyau: &Noyau, s: &crate::noyau::Session, id: i64, savoir: &nr::SavoirNexus) {
+    let f = fichier_parties_savoir(&s.dossier, id);
+    let ecrit = match crate::mods::chemin_parties_du_savoir(savoir) {
+        Some(c) => s.garder_fichier(&f, &serde_json::to_vec(&serde_json::json!({ "chemin": c })).unwrap_or_default()).is_ok(),
+        None if f.exists() => s.garder_fichier(&f, b"null").is_ok(),
+        None => true,
+    };
+    if !ecrit {
+        noyau.journaliser(&format!("jeu {id} : dossier des parties du savoir non retenu"));
+    }
+}
+
+/// L5 : `<dossier du jeu>` du savoir vaut `installation.dossier` (la racine `jeu` des mods) ; l'abri le résout sur
+/// `dossier_des_parties`, qui peut être un sous-dossier « enveloppe » de l'installation. Le même endroit, réécrit pour
+/// l'abri : le morceau d'enveloppe retiré du début du chemin (casse près). Un chemin qui n'est pas sous l'enveloppe, ou
+/// un dossier des parties hors de l'installation : `None` (jamais deviné). Les autres jetons passent tels quels.
+pub(crate) fn aligner_sur_dossier_des_parties(chemin: &str, installation: &std::path::Path, dossier_parties: &std::path::Path) -> Option<String> {
+    const JEU: &str = "<dossier du jeu>\\";
+    let Some(reste) = chemin.strip_prefix(JEU) else { return Some(chemin.to_string()) };
+    let enveloppe = dossier_parties.strip_prefix(installation).ok()?;
+    let mut morceaux: Vec<&str> = reste.split('\\').collect();
+    for e in enveloppe.components() {
+        let e = e.as_os_str().to_str()?;
+        if morceaux.len() < 2 || !morceaux[0].eq_ignore_ascii_case(e) {
+            return None;
+        }
+        morceaux.remove(0);
+    }
+    Some(format!("{JEU}{}", morceaux.join("\\")))
+}
+
+/// Contrat 1.66 : l'emplacement de parties que le savoir a dit pour ce jeu et ce profil (`None` : rien de retenu). L1 : le
+/// fichier est relu avec un plafond, et le chemin revérifié (la seule forme que [`retenir_parties_du_savoir`] écrit).
+pub(crate) fn parties_du_savoir_retenues(dossier_profil: &std::path::Path, id: i64) -> Option<crate::emplacements_parties::EmplacementPartie> {
+    let o = lire_borne(&fichier_parties_savoir(dossier_profil, id), PLAFOND_PETIT_FICHIER)?;
+    let v: serde_json::Value = serde_json::from_slice(&o).ok()?;
+    let chemin = v["chemin"].as_str().filter(|c| crate::mods::chemin_parties_sur(c))?;
+    Some(crate::emplacements_parties::EmplacementPartie {
+        chemin: chemin.to_string(),
+        nature: "dossier".into(),
+        os: "Windows".into(),
+        origine: "firehouse".into(),
+        source: Some("savoir".into()),
+        ..Default::default()
+    })
 }
 
 /// Le jeu de Nexus d'un jeu, dans l'ordre : celui retenu pour ce profil (sauf `changer`), celui de la dernière
@@ -86,7 +199,7 @@ pub async fn trouver_jeu_nexus(
         }
         (None, l) if l.is_empty() => Ok((JeuNexusVu { etat: "inconnu", ..Default::default() }, None)),
         (None, l) => Ok((
-            JeuNexusVu { etat: "a_choisir", candidats: l.into_iter().map(|c| CandidatPc { domaine: c.domaine, nom: c.nom, certitude: c.certitude }).collect(), ..Default::default() },
+            JeuNexusVu { etat: "a_choisir", candidats: l.into_iter().map(|c| CandidatPc { domaine: c.domaine, nom: c.nom, certitude: c.certitude, par: c.par }).collect(), ..Default::default() },
             None,
         )),
     }
@@ -95,7 +208,27 @@ pub async fn trouver_jeu_nexus(
 /// 🧩 Le jeu de Nexus Mods d'un jeu du PC, pour le profil ouvert. `domaine` : celui choisi par la personne parmi ceux
 /// proposés (retenu pour ce profil) ; `changer` : redemandé à Firehouse.
 #[tauri::command]
-pub async fn mods_pc_jeu_nexus(noyau: State<'_, Noyau>, id: i64, domaine: Option<String>, nom: Option<String>, changer: Option<bool>) -> Resultat<JeuNexusVu> {
+pub async fn mods_pc_jeu_nexus(noyau: State<'_, Noyau>, id: i64, domaine: Option<String>, nom: Option<String>, changer: Option<bool>, dire_a_firehouse: Option<bool>) -> Resultat<JeuNexusVu> {
+    jeu_nexus_pour(&noyau, id, domaine, nom, changer, dire_a_firehouse.unwrap_or(false)).await
+}
+
+/// Le cœur de [`mods_pc_jeu_nexus`] (testé sans l'application). C4 : `dire_a_firehouse` — le domaine vient du CHOIX de la
+/// personne parmi les candidats proposés (seul cas où il peut être dit à Firehouse) ; jamais pour un domaine proposé par
+/// une demande ni retenu autrement.
+pub(crate) async fn jeu_nexus_pour(noyau: &Noyau, id: i64, domaine: Option<String>, nom: Option<String>, changer: Option<bool>, dire_a_firehouse: bool) -> Resultat<JeuNexusVu> {
+    jeu_nexus_pour_avec(noyau, id, domaine, nom, changer, dire_a_firehouse, &nr::GARDE).await
+}
+
+/// Comme [`jeu_nexus_pour`], avec la garde du relais donnée (tests : une garde à part, jamais la garde commune).
+pub(crate) async fn jeu_nexus_pour_avec(
+    noyau: &Noyau,
+    id: i64,
+    domaine: Option<String>,
+    nom: Option<String>,
+    changer: Option<bool>,
+    dire_a_firehouse: bool,
+    garde: &std::sync::Mutex<nr::Garde>,
+) -> Resultat<JeuNexusVu> {
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     let fichier = fichier_jeu_nexus(&s.dossier, id);
@@ -105,17 +238,62 @@ pub async fn mods_pc_jeu_nexus(noyau: State<'_, Noyau>, id: i64, domaine: Option
         }
         let g = JeuNexusGarde { domaine: d, nom: nom.map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && n.len() <= 200) };
         s.garder_fichier(&fichier, &serde_json::to_vec(&g).map_err(|_| Erreur::Disque("Le choix n'a pas pu être gardé.".into()))?)?;
-        return Ok(JeuNexusVu::pret(g));
+        let mut vu = JeuNexusVu::pret(g.clone());
+        // Contrat 1.66 : un jeu Epic dont le jeu de Nexus a été CHOISI par la personne parmi des candidats « moyenne » :
+        // son choix est dit à Firehouse, UNE fois (jamais rejoué ; un échec ne défait pas le choix gardé ici).
+        let proposes = if dire_a_firehouse { candidats_proposes(&s.dossier, id) } else { Vec::new() };
+        if let Some(mut corps) = correspondance_a_dire(&j, &g.domaine, &proposes, None) {
+            let relais = nr::Relais::avec(client_relais(&s)?, garde, nr::maintenant_unix);
+            // C5 : la garde (quota, 504 récent) refuse sur place : rien ne part, les candidats restent (un nouveau choix
+            // pourra être dit plus tard).
+            if let Err(e) = relais.garde_permet() {
+                noyau.journaliser(&format!("jeu {id} : choix du jeu de Nexus {} non dit à Firehouse (garde)", g.domaine));
+                vu.correspondance_motif = Some(e.to_string());
+                return Ok(vu);
+            }
+            // L'espace et l'article Epic, lus sur ce PC seulement quand il y a quelque chose à dire.
+            if let Some((n, i)) = super::ids_epic_du_pc(&corps.id).await {
+                (corps.epic_namespace, corps.epic_item) = (Some(n), Some(i));
+            }
+            let r = relais.correspondance(&corps).await;
+            // Ces candidats ont servi : un nouveau clic ne renvoie rien (il faudra un nouveau « à choisir »).
+            let _ = s.garder_fichier(&fichier_candidats(&s.dossier, id), b"[]");
+            match r {
+                Ok(etat) => {
+                    if s.est_perimee() {
+                        return Err(Erreur::Perimee("Le profil a changé.".into()));
+                    }
+                    noyau.journaliser(&format!("jeu {id} : choix du jeu de Nexus {} dit à Firehouse ({etat})", g.domaine));
+                    let _ = s.garder_fichier(&fichier_correspondance(&s.dossier, id), &serde_json::to_vec(&serde_json::json!({ "domaine": g.domaine, "etat": etat })).unwrap_or_default());
+                    vu.correspondance = Some(etat);
+                }
+                // C3 : un jeton révoqué ne laisse pas l'écran sur « à choisir » : le choix est gardé ici (`pret`), la
+                // phrase du jeton révoqué est dite à côté.
+                Err(e @ Erreur::Perimee(_)) => return Err(e),
+                Err(e) => {
+                    noyau.journaliser(&format!("jeu {id} : choix du jeu de Nexus {} non dit à Firehouse", g.domaine));
+                    vu.correspondance_motif = Some(e.to_string());
+                }
+            }
+        }
+        return Ok(vu);
     }
     let retenu = lire_jeu_nexus(&s.dossier, id);
     let anciens = crate::mods_anciens::lire_cache(&s.dossier, id).map(|a| JeuNexusGarde { domaine: a.domaine, nom: a.nom_jeu });
-    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let relais = nr::Relais::avec(client_relais(&s)?, garde, nr::maintenant_unix);
     let (vu, a_retenir) = trouver_jeu_nexus(&relais, &j, retenu, anciens, changer.unwrap_or(false)).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     if let Some(g) = a_retenir {
         s.garder_fichier(&fichier, &serde_json::to_vec(&g).map_err(|_| Erreur::Disque("Le choix n'a pas pu être gardé.".into()))?)?;
+    }
+    // Contrat 1.66 : les candidats proposés, gardés pour ce profil (seul un choix parmi eux est dit à Firehouse).
+    let fc = fichier_candidats(&s.dossier, id);
+    if vu.etat == "a_choisir" {
+        let _ = s.garder_fichier(&fc, &serde_json::to_vec(&vu.candidats).unwrap_or_default());
+    } else if fc.exists() {
+        let _ = s.garder_fichier(&fc, b"[]");
     }
     Ok(vu)
 }
@@ -141,23 +319,63 @@ pub struct SavoirVu {
     /// M3b (contrat 1.63 § 6) : qui pose les mods de ce jeu — `frogtend` (absent ou `null`) ou `fluffy` (Frogtend les
     /// dépose chez Fluffy Mod Manager, la personne les y active) ; un autre : `refus`.
     pub gestionnaire: String,
+    /// Contrat 1.66 : la boutique demandée (celle du jeu installé ; `None` : la réponse de 1.65).
+    pub boutique: Option<String>,
+    /// Contrat 1.66 : les boutiques dont Firehouse connaît déjà le savoir (`boutiques` de la réponse, liste fermée).
+    pub boutiques: Vec<String>,
+    /// Contrat 1.66 (U1) : le savoir est `inconnu` pour la BOUTIQUE de ce jeu (Firehouse a dit un motif) : l'écran le dit
+    /// avec NOTRE phrase ([`nr::phrase_savoir_boutique`]) ; le motif brut de Firehouse n'est jamais envoyé à l'écran.
+    pub boutique_inconnue: bool,
+    /// Contrat 1.66 (C1) : Firehouse est trop ancien pour la boutique de ce jeu (il ignore `?boutique=`).
+    pub trop_ancien: bool,
+    /// Contrat 1.66 (U2) : le nom court des chargeurs que Frogtend ne sait pas installer (« SKSE64 »), dits dans
+    /// l'accord de pose ; jamais leur note brute.
+    pub chargeurs_hors_frogtend: Vec<String>,
 }
 
 impl SavoirVu {
     pub fn utilisable(&self) -> bool {
         nr::ETATS_SAVOIR_UTILISABLES.contains(&self.etat.as_str()) && self.refus.is_none()
     }
+
+    /// Pourquoi rien ne se pose : le refus de Frogtend, sinon « Firehouse ne sait pas encore… » (pour la version de la
+    /// boutique de ce jeu, contrat 1.66 : notre phrase, jamais le motif brut).
+    pub fn motif_sans_pose(&self) -> String {
+        if let Some(r) = &self.refus {
+            return r.clone();
+        }
+        match self.phrase_boutique() {
+            Some(p) => format!("{p} Rien n'est installé."),
+            None => "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.".into(),
+        }
+    }
+
+    /// Contrat 1.66 : la phrase d'un savoir inconnu POUR LA BOUTIQUE de ce jeu (Firehouse trop ancien, ou savoir pas
+    /// encore établi pour elle) ; `None` : un autre cas.
+    pub fn phrase_boutique(&self) -> Option<String> {
+        let b = self.boutique.as_deref()?;
+        if self.trop_ancien {
+            return Some(format!("{}.", nr::MOTIF_TROP_ANCIEN));
+        }
+        self.boutique_inconnue.then(|| nr::phrase_savoir_boutique(b, &self.boutiques))
+    }
 }
 
 /// Le savoir lu et revérifié, et la version du programme du jeu lue sur le disque (`racines` : `None` = jeu pas
-/// installé ici, aucune version).
-pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option<crate::mods::Racines>) -> Resultat<(nr::SavoirNexus, SavoirVu)> {
-    let s = relais.savoir(domaine).await?;
+/// installé ici, aucune version). Contrat 1.66 : `boutique` (celle du jeu installé, [`boutique_nexus`]) demande le savoir
+/// de CETTE boutique ; `None` : la réponse de 1.65 (un jeu sans boutique, comme avant).
+pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option<crate::mods::Racines>, boutique: Option<&str>) -> Resultat<(nr::SavoirNexus, SavoirVu)> {
+    let s = relais.savoir(domaine, boutique).await?;
     let mut vu = SavoirVu {
         etat: s.etat.clone(),
         sauvegardes: s.sauvegardes.clone().filter(|t| !t.trim().is_empty()),
         avertissement_pose: s.avertissement(),
         gestionnaire: if matches!(crate::mods::gestionnaire_du_savoir(&s), Ok(crate::mods::Gestionnaire::Fluffy)) { "fluffy".into() } else { "frogtend".into() },
+        boutique: boutique.map(String::from),
+        boutiques: s.boutiques.iter().filter(|b| nr::boutique_du_contrat(b)).take(8).cloned().collect(),
+        boutique_inconnue: boutique.is_some() && !s.utilisable() && s.motif_inconnu().is_some(),
+        trop_ancien: boutique.is_some() && !s.utilisable() && s.motif.as_deref() == Some(nr::MOTIF_TROP_ANCIEN) && s.boutique.as_deref() == boutique,
+        chargeurs_hors_frogtend: s.chargeurs_hors_frogtend(),
         ..Default::default()
     };
     if !s.utilisable() {
@@ -217,7 +435,7 @@ pub(crate) async fn version_du_jeu(s: &crate::noyau::Session, relais: &nr::Relai
     if let Some(v) = version_retenue(&s.dossier, j.id, domaine) {
         return Ok(v);
     }
-    let (_, vu) = lire_savoir(relais, domaine, racines_du_jeu(j)).await?;
+    let (_, vu) = lire_savoir(relais, domaine, racines_du_jeu(j), boutique_nexus(j).as_deref()).await?;
     retenir_version(&s.dossier, j.id, domaine, vu.version_exe.clone());
     Ok(vu.version_exe)
 }
@@ -229,6 +447,15 @@ pub(crate) fn verifier_domaine_pc(domaine: &str) -> Resultat<()> {
     Ok(())
 }
 
+/// C2 : pourquoi la liste de TOUS les mods n'est pas disponible : la boutique du jeu pas encore connue de Firehouse (notre
+/// phrase), sinon la version du jeu illisible ([`SANS_VERSION`]).
+pub fn sans_version_pour(vu: &SavoirVu) -> String {
+    match vu.phrase_boutique() {
+        Some(p) => format!("{p} La liste de tous les mods compatibles n'est donc pas disponible ; les recommandés et les essentiels restent là."),
+        None => SANS_VERSION.into(),
+    }
+}
+
 /// 🧩 Ce que Firehouse sait des mods de ce jeu (savoir revérifié) et la version de son programme.
 #[tauri::command]
 pub async fn mods_pc_savoir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, domaine: String) -> Resultat<SavoirVu> {
@@ -236,11 +463,18 @@ pub async fn mods_pc_savoir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, do
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let (_, vu) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
+    let (savoir_lu, vu) = lire_savoir(&relais, &domaine, racines_du_jeu(&j), boutique_nexus(&j).as_deref()).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     retenir_version(&s.dossier, id, &domaine, vu.version_exe.clone());
+    // U1 : le motif brut de Firehouse n'est ni montré ni journalisé (le journal ne dit que des identifiants) : le jeu, le
+    // domaine et la boutique seulement.
+    if vu.boutique_inconnue {
+        noyau.journaliser(&format!("jeu {id} : savoir {domaine} inconnu pour la boutique {}{}", vu.boutique.as_deref().unwrap_or("?"), if vu.trop_ancien { " (Firehouse trop ancien)" } else { "" }));
+    }
+    // Contrat 1.66 : le dossier des parties dit par le savoir, retenu pour l'abri avant une pose ou un retrait.
+    retenir_parties_du_savoir(&noyau, &s, id, &savoir_lu);
     // M3a : les retours de pose restés dans la file (hors ligne) repartent, en fond.
     envoyer_retours_en_fond(&app, &s);
     Ok(vu)
@@ -257,8 +491,17 @@ pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, li
     let s = noyau.session().await?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let l = if liste == "tous" {
-        let v = version_du_jeu(&s, &relais, &j, &domaine).await?.ok_or_else(|| Erreur::Refus(SANS_VERSION.into()))?;
-        relais.mods_tous(&domaine, offset, count, &nr::VersionJeu { affichee: None, exe: Some(v) }, q.as_deref(), tri.as_deref()).await?
+        let v = match version_du_jeu(&s, &relais, &j, &domaine).await? {
+            Some(v) => v,
+            // C2 : sans version parce que le savoir est inconnu pour la boutique de ce jeu : on dit CELA, pas « version
+            // illisible » (le savoir est relu seulement dans ce cas, pour la phrase).
+            None if boutique_nexus(&j).is_some() => {
+                let (_, vu) = lire_savoir(&relais, &domaine, None, boutique_nexus(&j).as_deref()).await?;
+                return Err(Erreur::Refus(sans_version_pour(&vu)));
+            }
+            None => return Err(Erreur::Refus(SANS_VERSION.into())),
+        };
+        relais.mods_tous(&domaine, offset, count, &nr::VersionJeu { boutique: None, affichee: None, exe: Some(v) }, q.as_deref(), tri.as_deref()).await?
     } else {
         relais.mods_liste(&domaine, &liste, offset, count, q.as_deref(), tri.as_deref()).await?
     };
@@ -367,6 +610,8 @@ pub struct Preparation {
     pub version_exe: Option<String>,
     /// M2d (4.42.3) : l'avertissement de pose du savoir, montré tel quel dans l'accord.
     pub avertissement_pose: Option<String>,
+    /// Contrat 1.66 : les notes des chargeurs du savoir (ex. « prendre le build marqué Epic Games Store »), dites sobrement.
+    pub chargeurs_hors_frogtend: Vec<String>,
     /// M3a (contrat 1.63) : les prérequis de la fiche qui sont des OUTILS du registre (portée `jeu`), ajoutés d'office
     /// (le plan dira s'ils sont vraiment exigés) ; ils ne sont plus dans `prerequis`.
     pub outils: Vec<OutilVu>,
@@ -585,7 +830,7 @@ pub async fn preparer_outils(
 ) -> Resultat<Preparation> {
     if !savoir.utilisable() {
         return Err(Erreur::Refus(
-            savoir.refus.clone().unwrap_or_else(|| "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.".into()),
+            savoir.motif_sans_pose(),
         ));
     }
     let fichiers = relais.fichiers(domaine, mod_id).await?.ok_or_else(|| Erreur::Introuvable("Ce mod n'est plus sur Nexus Mods.".into()))?;
@@ -632,6 +877,7 @@ pub async fn preparer_outils(
         sauvegardes: savoir.sauvegardes.clone(),
         version_exe: savoir.version_exe.clone(),
         avertissement_pose: savoir.avertissement_pose.clone(),
+        chargeurs_hors_frogtend: savoir.chargeurs_hors_frogtend.clone(),
         outils,
         avertissements: Vec::new(),
         a_la_main: Vec::new(),
@@ -670,7 +916,7 @@ pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     // M2d : Firehouse a dit que Frogtend ne pose pas seul les mods de ce jeu (`pose_automatique: false`) : refusé.
     refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
+    let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j), boutique_nexus(&j).as_deref()).await?;
     retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
     let garde = garde_mods(&j);
     // M3b : jamais deux poseurs — le gestionnaire a changé alors que des mods sont posés par l'autre voie : refusé AVANT
@@ -687,7 +933,7 @@ pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     let mut p = preparer_outils(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref(), garde_pc.as_deref()).await?;
     // M3a : les avertissements du plan, dès son état `a_obtenir` (une lecture du plan, rien n'est préparé chez
     // Firehouse) ; un échec n'empêche rien (ils seront dits plus tard, avant tout téléchargement sur le PC).
-    let version = nr::VersionJeu { affichee: None, exe: savoir.version_exe.clone() };
+    let version = nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: savoir.version_exe.clone() };
     if let Some(r) = garder_401(relais.plan(&domaine, mod_id, p.fichier.file_id, None, &[], None, &version).await)? {
         p.avertissements = avertissements_du_plan(&r);
         // M3b : les gestes à la main aussi (plan `a_obtenir` compris) : dits AVANT le oui, dans ce premier accord.
@@ -954,7 +1200,7 @@ pub async fn mods_pc_plan(
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let version = version_du_jeu(&s, &relais, &j, &domaine).await?;
     let choix = choix_nets(choix);
-    let r = relais.plan(&domaine, mod_id, file_id, choix.as_deref(), &ids_recus, revision_plan.as_deref(), &nr::VersionJeu { affichee: None, exe: version }).await?;
+    let r = relais.plan(&domaine, mod_id, file_id, choix.as_deref(), &ids_recus, revision_plan.as_deref(), &nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: version }).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
@@ -973,7 +1219,7 @@ pub async fn mods_pc_plan(
     } else {
         let registre = garder_401(registre_outils(&s, &relais).await)?;
         match (racines_du_jeu(&j), registre) {
-            (Some(racines), Some(registre)) if !outils_selon_le_jeu(&vu, Some(&registre)).is_empty() => match garder_401(lire_savoir(&relais, &domaine, None).await)? {
+            (Some(racines), Some(registre)) if !outils_selon_le_jeu(&vu, Some(&registre)).is_empty() => match garder_401(lire_savoir(&relais, &domaine, None, boutique_nexus(&j).as_deref()).await)? {
                 Some((savoir, _)) => {
                     let r2 = racines.clone();
                     tauri::async_runtime::spawn_blocking(move || arret_si_outil_impossible(vu, &registre, &savoir, &r2)).await.map_err(|_| Erreur::Disque("La lecture du programme du jeu s'est arrêtée brutalement.".into()))?
@@ -1139,7 +1385,7 @@ pub async fn mods_pc_telecharger(
     let _travail = TravailPc::prendre(&s.dossier, id)?;
     refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let version = nr::VersionJeu { affichee: None, exe: version_du_jeu(&s, &relais, &j, &domaine).await? };
+    let version = nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: version_du_jeu(&s, &relais, &j, &domaine).await? };
     let choix = choix_nets(choix);
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
@@ -1381,12 +1627,13 @@ pub async fn mods_pc_poser(
     refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = crate::mods::Racines::du_systeme(&dossier);
-    let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone())).await?;
+    let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone()), boutique_nexus(&j).as_deref()).await?;
     if !vu.utilisable() {
-        return Err(Erreur::Refus(vu.refus.unwrap_or_else(|| "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.".into())));
+        return Err(Erreur::Refus(vu.motif_sans_pose()));
     }
     retenir_version(&s.dossier, id, &domaine, vu.version_exe.clone());
-    let version = nr::VersionJeu { affichee: None, exe: vu.version_exe.clone() };
+    retenir_parties_du_savoir(&noyau, &s, id, &savoir);
+    let version = nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: vu.version_exe.clone() };
     let choix = choix_nets(choix);
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
@@ -1991,11 +2238,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("bin/x64")).unwrap();
         std::fs::write(d.path().join("bin/x64/Cyberpunk2077.exe"), b"MZ pas une vraie ressource").unwrap();
-        let (savoir, vu) = lire_savoir(&r, "cyberpunk2077", Some(crate::mods::Racines::seulement_jeu(d.path()))).await.unwrap();
+        let (savoir, vu) = lire_savoir(&r, "cyberpunk2077", Some(crate::mods::Racines::seulement_jeu(d.path())), None).await.unwrap();
         assert_eq!((vu.etat.as_str(), vu.refus.as_deref(), vu.version_exe.as_deref()), ("a_confirmer", None, None));
         assert!(vu.utilisable() && vu.sauvegardes.as_deref().is_some_and(|t| t.contains("sauvegardes")));
         assert!(savoir.utilisable());
-        let (_, vu) = lire_savoir(&r, "xcom2", None).await.unwrap();
+        let (_, vu) = lire_savoir(&r, "xcom2", None, None).await.unwrap();
         assert!(!vu.utilisable() && vu.etat == "inconnu");
         // Un format d'activation inconnu : refusé, dit.
         let s2 = MockServer::start();
@@ -2006,8 +2253,131 @@ mod tests {
             t.status(200).json_body(v.clone());
         });
         let c2 = crate::firehouse::Client::nouveau(&s2.base_url(), "j").unwrap();
-        let (_, vu) = lire_savoir(&relais(&c2, &g), "skyrimspecialedition", None).await.unwrap();
+        let (_, vu) = lire_savoir(&relais(&c2, &g), "skyrimspecialedition", None, None).await.unwrap();
         assert!(!vu.utilisable() && vu.refus.is_some());
+    }
+
+    /// Contrat 1.66 : le savoir de la BOUTIQUE du jeu — Epic : suivi, avec la note de son chargeur ; GOG : inconnu, son
+    /// motif dit tel quel (jamais les chemins de Steam à sa place).
+    #[tokio::test]
+    async fn le_savoir_selon_la_boutique_dit_son_motif_et_son_chargeur() {
+        use crate::nexus_relais::exemples_166::{SAVOIR_GOG_INCONNU, SAVOIR_SKYRIM_EPIC};
+        let s = MockServer::start();
+        let epic = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/savoir").query_param("boutique", "epic");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_SKYRIM_EPIC);
+        });
+        let gog = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/savoir").query_param("boutique", "gog");
+            t.status(200).header("content-type", "application/json").body(SAVOIR_GOG_INCONNU);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = relais(&c, &g);
+        let (_, vu) = lire_savoir(&r, "skyrimspecialedition", None, Some("epic")).await.unwrap();
+        assert!(vu.utilisable(), "{vu:?}");
+        assert_eq!((vu.etat.as_str(), vu.boutique.as_deref(), vu.boutique_inconnue), ("a_confirmer", Some("epic"), false));
+        // U2 : le nom court du chargeur, jamais sa note.
+        assert_eq!(vu.chargeurs_hors_frogtend, ["SKSE64"]);
+        let (_, vu) = lire_savoir(&r, "skyrimspecialedition", None, Some("gog")).await.unwrap();
+        assert!(!vu.utilisable());
+        assert!(vu.boutique_inconnue && !vu.trop_ancien);
+        // U1 : notre phrase ; le motif brut de Firehouse n'est jamais envoyé à l'écran.
+        assert_eq!(vu.motif_sans_pose(), "Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu. Rien n'est installé.");
+        assert!(!serde_json::to_string(&vu).unwrap().contains("savoir établi"), "{vu:?}");
+        // C2 : « Tous les mods » dit la boutique, pas « version illisible ».
+        assert!(sans_version_pour(&vu).starts_with("Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu. La liste de tous les mods"));
+        assert_eq!(sans_version_pour(&SavoirVu::default()), SANS_VERSION);
+        let connue = SavoirVu { boutiques: vec!["steam".into()], ..vu.clone() };
+        assert_eq!(connue.motif_sans_pose(), "Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu (il le sait pour celle de Steam). Rien n'est installé.");
+        let ancien = SavoirVu { trop_ancien: true, ..vu.clone() };
+        assert_eq!(ancien.motif_sans_pose(), "Firehouse est trop ancien pour la boutique de ce jeu. Rien n'est installé.");
+        assert_eq!(SavoirVu { etat: "inconnu".into(), ..Default::default() }.motif_sans_pose(), "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.");
+        assert_eq!(SavoirVu { etat: "valide".into(), refus: Some("R".into()), boutique_inconnue: true, ..Default::default() }.motif_sans_pose(), "R");
+        epic.assert_hits(1);
+        gog.assert_hits(1);
+    }
+
+    /// Contrat 1.66 : la boutique d'un jeu (liste fermée) ; le choix à dire à Firehouse seulement pour un jeu Epic et un
+    /// domaine pris parmi les candidats « moyenne ».
+    #[test]
+    fn la_boutique_et_le_choix_a_dire() {
+        use crate::nexus_relais::exemples_166::APP_SKYRIM;
+        let jeu = |source: &str, cle: &str| {
+            let mut j = jeu(-9, "Skyrim Special Edition");
+            j.installation = Some(serde_json::from_value(serde_json::json!({"dossier": "", "methode": {"sorte": "aucune"}, "lanceur": null, "installe_le": "1", "boutique": {"source": source, "cle": cle}})).unwrap());
+            j
+        };
+        assert_eq!(boutique_nexus(&jeu("epic", APP_SKYRIM)).as_deref(), Some("epic"));
+        assert_eq!(boutique_nexus(&jeu("galaxy", "1")), None, "hors de la liste fermée : la réponse de 1.65");
+        let mut sans = jeu("gog", "1");
+        sans.installation.as_mut().unwrap().boutique = None;
+        assert_eq!(boutique_nexus(&sans), None);
+        let c = |d: &str, cert: &str| CandidatPc { domaine: d.into(), nom: d.into(), certitude: cert.into(), par: Some("titre_reduit".into()) };
+        let proposes = [c("skyrimspecialedition", "moyenne"), c("skyrim", "haute")];
+        let corps = correspondance_a_dire(&jeu("epic", APP_SKYRIM), "skyrimspecialedition", &proposes, Some(("ns".into(), "it".into()))).unwrap();
+        assert_eq!((corps.boutique.as_str(), corps.id.as_str(), corps.epic_namespace.as_deref(), corps.epic_item.as_deref()), ("epic", APP_SKYRIM, Some("ns"), Some("it")));
+        assert!(correspondance_a_dire(&jeu("epic", APP_SKYRIM), "skyrim", &proposes, None).is_none(), "une certitude haute : jamais");
+        assert!(correspondance_a_dire(&jeu("epic", APP_SKYRIM), "fallout4", &proposes, None).is_none(), "pas un candidat proposé");
+        assert!(correspondance_a_dire(&jeu("gog", "1423049311"), "skyrimspecialedition", &proposes, None).is_none(), "seulement un jeu Epic");
+        assert!(correspondance_a_dire(&jeu("epic", "a/b"), "skyrimspecialedition", &proposes, None).is_none());
+        // C6 : la clé sans ses blancs (et la boutique sans sa casse).
+        let corps = correspondance_a_dire(&jeu(" Epic ", &format!(" {APP_SKYRIM} ")), "skyrimspecialedition", &proposes, None).unwrap();
+        assert_eq!(corps.id, APP_SKYRIM);
+    }
+
+    /// L1 : les petits fichiers 1.66 du profil sont relus avec un plafond, et le chemin des parties revérifié.
+    #[test]
+    fn les_fichiers_du_profil_sont_relus_avec_prudence() {
+        let d = tempfile::tempdir().unwrap();
+        let f = fichier_parties_savoir(d.path(), 7);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let ecrire = |c: &str| std::fs::write(&f, serde_json::to_vec(&serde_json::json!({ "chemin": c })).unwrap()).unwrap();
+        for bon in [r"%USERPROFILE%\Documents\My Games\Skyrim\Saves", r"%LOCALAPPDATA%\Jeu", r"<dossier du jeu>\Saves\Profil"] {
+            ecrire(bon);
+            assert_eq!(parties_du_savoir_retenues(d.path(), 7).map(|e| e.chemin).as_deref(), Some(bon));
+        }
+        for faux in [
+            r"C:\Windows",
+            r"%APPDATA%\Jeu",
+            r"%USERPROFILE%\Documents\My Games",
+            r"%USERPROFILE%\Documents\My Games\",
+            r"%LOCALAPPDATA%\..\Roaming",
+            r"%LOCALAPPDATA%\Jeu\%TEMP%",
+            r"%LOCALAPPDATA%\<identifiant Steam>",
+            r"<dossier du jeu>\Saves",
+            r"<dossier du jeu>\..\Autre\Saves",
+            r"%LOCALAPPDATA%\Jeu/../x",
+            r"%LOCALAPPDATA%\C:x",
+        ] {
+            ecrire(faux);
+            assert!(parties_du_savoir_retenues(d.path(), 7).is_none(), "{faux}");
+        }
+        // Trop gros : rien n'est lu (ni les parties, ni les candidats).
+        std::fs::write(&f, vec![b' '; (PLAFOND_PETIT_FICHIER + 1) as usize]).unwrap();
+        assert!(parties_du_savoir_retenues(d.path(), 7).is_none());
+        let c = fichier_candidats(d.path(), 7);
+        let un = serde_json::json!([{"domaine": "skyrim", "nom": "Skyrim", "certitude": "moyenne"}]);
+        std::fs::write(&c, serde_json::to_vec(&un).unwrap()).unwrap();
+        assert_eq!(candidats_proposes(d.path(), 7).len(), 1);
+        let mut gros = serde_json::to_vec(&un).unwrap();
+        gros.extend(vec![b' '; PLAFOND_PETIT_FICHIER as usize]);
+        std::fs::write(&c, gros).unwrap();
+        assert!(candidats_proposes(d.path(), 7).is_empty());
+    }
+
+    /// L5 : `<dossier du jeu>` du savoir (racine `jeu` = l'installation) réécrit sur le dossier des parties de l'abri.
+    #[test]
+    fn le_dossier_du_jeu_du_savoir_suit_le_dossier_des_parties() {
+        let i = std::path::Path::new(r"D:\Jeux\X");
+        let a = |c: &str, p: &str| aligner_sur_dossier_des_parties(c, i, std::path::Path::new(p));
+        assert_eq!(a(r"<dossier du jeu>\Saves\P", r"D:\Jeux\X").as_deref(), Some(r"<dossier du jeu>\Saves\P"));
+        assert_eq!(a(r"<dossier du jeu>\Jeu\Saves\P", r"D:\Jeux\X\Jeu").as_deref(), Some(r"<dossier du jeu>\Saves\P"));
+        assert_eq!(a(r"<dossier du jeu>\jeu\Saves", r"D:\Jeux\X\Jeu").as_deref(), Some(r"<dossier du jeu>\Saves"), "casse près");
+        assert_eq!(a(r"<dossier du jeu>\Saves\P", r"D:\Jeux\X\bin"), None, "hors de l'enveloppe : jamais deviné");
+        assert_eq!(a(r"<dossier du jeu>\Jeu", r"D:\Jeux\X\Jeu"), None, "le dossier des parties lui-même : jamais");
+        assert_eq!(a(r"<dossier du jeu>\Saves\P", r"E:\Ailleurs"), None);
+        assert_eq!(a(r"%LOCALAPPDATA%\Jeu", r"E:\Ailleurs").as_deref(), Some(r"%LOCALAPPDATA%\Jeu"), "les autres jetons passent");
     }
 
     /// L'accord d'ArchiveXL (fiche réelle) : son fichier principal, et RED4ext ajouté d'office (son fichier principal) —
@@ -2039,6 +2409,7 @@ mod tests {
             sauvegardes: Some("Attention aux parties.".into()),
             version_exe: Some("3.0.76.64179".into()),
             avertissement_pose: Some(crate::nexus_relais::exemples_m2d::AVERTISSEMENT_RE.into()),
+            chargeurs_hors_frogtend: vec!["SKSE64 (build Epic Games Store) : prendre le build marqué Epic Games Store".into()],
             ..Default::default()
         };
         let p = preparer_avec(&r, "cyberpunk2077", 4198, None, &savoir, &[]).await.unwrap();
@@ -2048,6 +2419,7 @@ mod tests {
         assert_eq!(p.prerequis[0].fichier.as_ref().map(|f| (f.file_id, f.taille)), Some((176919, Some(2_000))));
         assert!(p.a_confirmer && p.sauvegardes.is_some() && p.version_exe.is_some());
         assert_eq!(p.avertissement_pose.as_deref(), Some(crate::nexus_relais::exemples_m2d::AVERTISSEMENT_RE), "tel quel dans l'accord");
+        assert_eq!(p.chargeurs_hors_frogtend, savoir.chargeurs_hors_frogtend, "contrat 1.66 : la note du chargeur dans l'accord");
         red4ext.assert_hits(1);
         // RED4ext déjà posé : rien à demander pour lui.
         let p = preparer_avec(&r, "cyberpunk2077", 4198, None, &savoir, &[2380]).await.unwrap();
@@ -2114,7 +2486,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let travail = d.path().join("telechargements");
         let arret = std::sync::atomic::AtomicBool::new(false);
-        let v = nr::VersionJeu { affichee: None, exe: Some("3.0".into()) };
+        let v = nr::VersionJeu { boutique: None, affichee: None, exe: Some("3.0".into()) };
         let (a, p) = archive_puis_plan(&r, &src, "cyberpunk2077", 107, 168615, None, &[], "8df12a08", &v, &travail, &arret, &|_, _, _| {}).await.unwrap().unwrap();
         assert_eq!(std::fs::read(&a.chemin).unwrap(), octets, "les octets reçus, comptés");
         assert_eq!(p.revision_plan.as_deref(), Some("8df12a08"));
@@ -2667,6 +3039,7 @@ mod tests_m3b {
             sauvegardes: None,
             version_exe: None,
             avertissement_pose: None,
+            chargeurs_hors_frogtend: Vec::new(),
             outils: vec![],
             avertissements: vec![],
             a_la_main: vec![],

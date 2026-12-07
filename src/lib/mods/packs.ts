@@ -6,7 +6,7 @@
 // dire oui que quand ça coûte. Rien ici n'est propre à un jeu.
 import { taille, type ElementPlanPackPc, type PackModsPc, type PlanPackPc } from '$lib/api';
 import type { ChoixListe } from '$lib/contenus/sourceMods';
-import { avertissementsOutils, LIGNE_GARDE_FLUFFY, lignesOutils, texteGestes } from './modsNexus';
+import { avertissementsOutils, LIGNE_GARDE_FLUFFY, lignesChargeurs, lignesOutils, texteGestes } from './modsNexus';
 
 /** Les onglets de la liste des packs (LB / RB au canapé). */
 export const ONGLETS_PACKS: ChoixListe[] = [
@@ -178,6 +178,7 @@ export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false)
   if (v) l.push(v);
   l.push(ligneTotaux(plan));
   if (plan.avertissement_pose?.trim()) l.push(`⚠ ${plan.avertissement_pose.trim()}`);
+  l.push(...lignesChargeurs(plan.chargeurs_hors_frogtend, canape, 'Ce pack'));
   if (plan.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
   if (plan.sauvegardes?.trim()) l.push(`💾 Tes parties : ${plan.sauvegardes.trim()}`);
   l.push(plan.gestionnaire === 'fluffy' ? LIGNE_GARDE_FLUFFY : garde);

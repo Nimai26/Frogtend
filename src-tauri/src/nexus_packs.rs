@@ -369,6 +369,15 @@ pub fn lire_element_plan(v: &Value, position: usize) -> ElementPlan {
     e
 }
 
+/// Contrat 1.66 (C7, U1) : notre phrase pour un plan de pack `inconnu` dans la boutique du jeu (`boutique` reçue ;
+/// absente ou hors de la liste : « sa boutique »). Le motif brut de Firehouse n'est jamais montré.
+pub fn pack_sans_plan(boutique: Option<&str>) -> String {
+    format!(
+        "Firehouse ne sait pas encore poser ce pack pour la version {} de ce jeu : rien n'est installé.",
+        crate::boutiques_pc::nom_boutique(boutique.unwrap_or(""))
+    )
+}
+
 /// Le plan d'un pack servi (pour CE pack).
 pub fn lire_plan_pack(v: &Value, pack_id: &str) -> Resultat<PlanPack> {
     let servi = match &v["pack_id"] {
@@ -378,6 +387,11 @@ pub fn lire_plan_pack(v: &Value, pack_id: &str) -> Resultat<PlanPack> {
     };
     if servi.is_some_and(|p| p != pack_id) {
         return Err(Erreur::Serveur("Firehouse a répondu pour un autre pack.".into()));
+    }
+    // Contrat 1.66 : `{ok, etat: "inconnu", motif}` sans plan (boutique pas encore connue pour ce jeu) — un arrêt propre,
+    // avec le motif de Firehouse, jamais « illisible ».
+    if v["etat"].as_str() == Some("inconnu") {
+        return Err(Erreur::Refus(pack_sans_plan(v["boutique"].as_str())));
     }
     let pack_revision = v["pack_revision"].as_str().filter(|r| revision_valable(r)).ok_or_else(|| Erreur::Serveur(ILLISIBLE.into()))?.to_string();
     let l = v["elements"].as_array().ok_or_else(|| Erreur::Serveur(ILLISIBLE.into()))?;
@@ -597,7 +611,9 @@ impl nr::Relais<'_> {
     /// vu à chaque tour.
     pub async fn pack_plan(&self, domaine: &str, id: &str, version: &nr::VersionJeu, arret: &(dyn Fn() -> bool + Send + Sync)) -> Resultat<PlanPack> {
         verifier(domaine, Some(id))?;
-        let p = version.parametres();
+        let mut p = version.parametres();
+        // Contrat 1.66 : le plan calculé sur le savoir de la boutique du jeu installé.
+        p.extend(version.parametre_boutique());
         let route = if p.is_empty() { format!("/{domaine}/pack/{id}/plan") } else { format!("/{domaine}/pack/{id}/plan?{}", p.join("&")) };
         let mut attendu = 0u64;
         loop {
@@ -606,6 +622,15 @@ impl nr::Relais<'_> {
             }
             let (statut, v, ra) = self.appel_pack(reqwest::Method::GET, &route, None, &[], false).await?;
             if statut != 202 {
+                // Contrat 1.66 : jamais un plan calculé pour une autre boutique que celle demandée.
+                match (version.boutique.as_deref(), v.get("boutique").and_then(Value::as_str)) {
+                    (Some(demandee), Some(recue)) if demandee != recue => return Err(Erreur::Serveur(ILLISIBLE.into())),
+                    // C1 : un Firehouse d'avant 1.66 (boutique ignorée) : son plan ne vaut que pour Steam et GOG.
+                    (Some(demandee), None) if !nr::reponse_sans_boutique_acceptee(demandee) => {
+                        return Err(Erreur::Refus(format!("{} : rien n'est installé.", nr::MOTIF_TROP_ANCIEN)));
+                    }
+                    _ => {}
+                }
                 return lire_plan_pack(&v, id);
             }
             let pause = ra.unwrap_or(nr::OBTENIR_ATTENTE_DEFAUT_S).clamp(nr::OBTENIR_ATTENTE_MIN_S, nr::OBTENIR_ATTENTE_MAX_S);
@@ -908,7 +933,7 @@ mod tests {
         let c = Client::nouveau(&s.base_url(), "j").unwrap();
         let g = Mutex::new(nr::Garde::default());
         let r = nr::Relais::avec(&c, &g, horloge).avec_seconde(std::time::Duration::from_millis(1));
-        let version = nr::VersionJeu { affichee: None, exe: Some("1.6.1170.0".into()) };
+        let version = nr::VersionJeu { boutique: None, affichee: None, exe: Some("1.6.1170.0".into()) };
         let jamais = || false;
         // Tant que le calcul dure : relu au rythme de Retry-After, jusqu'au plafond (5 min « relues » en 1 ms chacune).
         let e = r.pack_plan("skyrimspecialedition", "1", &version, &jamais).await.unwrap_err();
@@ -936,6 +961,63 @@ mod tests {
         let p = r.pack_plan("skyrimspecialedition", "1", &version, &jamais).await.unwrap();
         assert_eq!(p.elements.len(), 5);
         pret.assert();
+    }
+
+    /// Contrat 1.66 : `boutique=` part avec le plan du pack ; une boutique `inconnu` pour ce jeu rend un arrêt propre
+    /// avec le motif de Firehouse (jamais « illisible ») ; un plan pour une autre boutique n'est jamais suivi.
+    #[tokio::test]
+    async fn le_plan_d_un_pack_selon_la_boutique() {
+        use crate::nexus_relais::exemples_166::PACK_PLAN_INCONNU;
+        let s = MockServer::start();
+        let route = "/api/jeux/v1/nexus/skyrimspecialedition/pack/1/plan";
+        let gog = s.mock(|w, t| {
+            w.method(GET).path(route).query_param("boutique", "gog").query_param("version_exe", "1.6.1170.0");
+            t.status(200).header("content-type", "application/json").body(PACK_PLAN_INCONNU);
+        });
+        let epic = s.mock(|w, t| {
+            w.method(GET).path(route).query_param("boutique", "epic");
+            t.status(200).header("content-type", "application/json").body(PACK_PLAN_INCONNU);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, horloge).avec_seconde(std::time::Duration::from_millis(1));
+        let jamais = || false;
+        let v = nr::VersionJeu { boutique: Some("gog".into()), affichee: None, exe: Some("1.6.1170.0".into()) };
+        let e = r.pack_plan("skyrimspecialedition", "1", &v, &jamais).await.unwrap_err();
+        // U1 + C7 : notre phrase, avec le nom de la boutique ; jamais le motif brut de Firehouse.
+        assert!(matches!(&e, Erreur::Refus(m) if m == "Firehouse ne sait pas encore poser ce pack pour la version GOG de ce jeu : rien n'est installé."), "{e:?}");
+        gog.assert_hits(1);
+        let v2 = nr::VersionJeu { boutique: Some("epic".into()), ..Default::default() };
+        assert!(matches!(r.pack_plan("skyrimspecialedition", "1", &v2, &jamais).await, Err(Erreur::Serveur(m)) if m == ILLISIBLE), "plan d'une autre boutique");
+        epic.assert_hits(1);
+        // Lu directement : sans motif, une phrase propre quand même.
+        let e = lire_plan_pack(&json!({"ok": true, "etat": "inconnu"}), "1").unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.starts_with("Firehouse ne sait pas encore poser ce pack")), "{e:?}");
+    }
+
+    /// C1 : un Firehouse d'avant 1.66 ignore `?boutique=` (réponse SANS `boutique`) : son plan vaut pour Steam et GOG,
+    /// jamais pour une autre boutique (arrêt propre, rien ne se pose).
+    #[tokio::test]
+    async fn un_firehouse_trop_ancien_ne_vaut_que_pour_steam_et_gog() {
+        let s = MockServer::start();
+        let route = "/api/jeux/v1/nexus/skyrimspecialedition/pack/1/plan";
+        let plan = s.mock(|w, t| {
+            w.method(GET).path(route);
+            t.status(200).header("content-type", "application/json").body(PLAN_1);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, horloge).avec_seconde(std::time::Duration::from_millis(1));
+        let jamais = || false;
+        let epic = nr::VersionJeu { boutique: Some("epic".into()), ..Default::default() };
+        let e = r.pack_plan("skyrimspecialedition", "1", &epic, &jamais).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m == "Firehouse est trop ancien pour la boutique de ce jeu : rien n'est installé."), "{e:?}");
+        for b in ["steam", "gog"] {
+            let v = nr::VersionJeu { boutique: Some(b.into()), ..Default::default() };
+            assert!(r.pack_plan("skyrimspecialedition", "1", &v, &jamais).await.is_ok(), "{b} : la réponse de 1.65 vaut");
+        }
+        assert!(r.pack_plan("skyrimspecialedition", "1", &nr::VersionJeu::default(), &jamais).await.is_ok(), "sans boutique : comme avant");
+        plan.assert_hits(4);
     }
 
     #[tokio::test]

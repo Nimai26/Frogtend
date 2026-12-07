@@ -145,6 +145,15 @@ describe('l’accord unique d’un pack (plan réel de Skyrim SE)', () => {
     expect(t.endsWith('Rien n’est encore téléchargé sur ton PC.')).toBe(true);
     // Le même accord au canapé : pas de jargon de clavier, rien de plus.
     expect(texteAccordPack(planVu(), 'g', true)).not.toContain('clic droit');
+    expect(t).not.toContain('Frogtend ne sait pas encore installer');
+  });
+
+  it('contrat 1.66 (U2) : le chargeur que Frogtend ne sait pas installer est dit dans l’accord du pack (au canapé : sans site)', () => {
+    const t = texteAccordPack(planVu({ chargeurs_hors_frogtend: ['SKSE64'] }), 'g');
+    expect(t).toContain('⚠ Ce pack a besoin de SKSE64, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.');
+    const canape = texteAccordPack(planVu({ chargeurs_hors_frogtend: ['SKSE64'] }), 'g', true);
+    expect(canape).toContain('⚠ Ce pack a besoin de SKSE64');
+    expect(canape).not.toMatch(/site officiel|build|http/i);
   });
 
   it('déjà là, version différente, ajoutés d’office, prérequis sans fichier, pack d’un autre, gestes à la main', () => {

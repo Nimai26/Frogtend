@@ -444,6 +444,8 @@
       <!-- 0.246.3 : une recherche ou un tri en échec : le motif, au-dessus de la liste d'avant (gardée, jamais vidée). -->
       {#if nx.messageErreurTous}<p class="bord err" role="status">{nx.messageErreurTous}</p>{/if}
       <p class="muted">Frogtend garde de côté tout ce qu’un mod remplace et peut tout retirer.</p>
+      <!-- U3 (contrat 1.66) : le choix gardé ici que Firehouse n'a pas reçu : une ligne qui reste. -->
+      {#if nx.correspondanceEchec}<p class="bord alerte" role="status">{nx.correspondanceEchec}</p>{/if}
       <div class="actions"><button class="btn petit" onclick={() => nx.choisirJeu(true)} disabled={nx.bloque}>🔁 Changer de jeu Nexus</button></div>
     {/if}
   </section>

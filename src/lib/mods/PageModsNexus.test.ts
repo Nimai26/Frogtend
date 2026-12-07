@@ -353,8 +353,53 @@ describe('« Tous les mods » au bureau', () => {
     expect(screen.getByText('Choisis d’abord le jeu sur Nexus Mods (ci-dessus).')).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: '🔎 Choisir le jeu sur Nexus Mods' }));
     await attendre();
-    expect(f.jeuNexus).toHaveBeenLastCalledWith(12, 'xcom2', 'XCOM 2');
+    // C4 : le choix d'un candidat, seul cas dit à Firehouse.
+    expect(f.jeuNexus).toHaveBeenLastCalledWith(12, 'xcom2', 'XCOM 2', false, true);
     expect(f.liste.mock.calls.at(-2)?.slice(1, 3)).toEqual(['xcom2', 'recommandes']);
+  });
+
+  it('contrat 1.66 : un candidat trouvé par le titre le dit, et le choix dit à Firehouse est annoncé en une ligne', async () => {
+    simu.jeu = { etat: 'a_choisir', domaine: null, nom: null, candidats: [{ domaine: 'skyrimspecialedition', nom: 'Skyrim Special Edition', certitude: 'moyenne', par: 'titre_reduit' }] };
+    f.choisir.mockImplementation(async (_t: unknown, options: unknown) => (options as { valeur: unknown }[])[0].valeur);
+    f.jeuNexus
+      .mockImplementationOnce(async () => structuredClone(simu.jeu))
+      .mockImplementationOnce(async () => ({ etat: 'pret', domaine: 'skyrimspecialedition', nom: 'Skyrim Special Edition', candidats: [], correspondance: 'proposee', correspondance_motif: null }));
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Choisir le jeu sur Nexus Mods' }));
+    await attendre();
+    const options = f.choisir.mock.calls.at(-1)?.[1] as { detail?: string }[];
+    expect(options[0].detail).toBe('Firehouse n’en est pas sûr : il l’a trouvé seulement d’après le nom du jeu.');
+    expect(f.toast).toHaveBeenCalledWith('Firehouse a retenu ton choix.', 'ok');
+    expect(screen.queryByText(/Firehouse ne l’a pas reçu/)).toBeNull();
+  });
+
+  it('contrat 1.66 (U3, U4) : un choix que Firehouse n’a pas reçu reste dit près de « Changer de jeu Nexus » ; un candidat sans nom a un libellé neutre', async () => {
+    simu.jeu = { etat: 'a_choisir', domaine: null, nom: null, candidats: [{ domaine: 'skyrimspecialedition', nom: '', certitude: 'moyenne', par: 'titre_reduit' }] };
+    f.choisir.mockImplementation(async (_t: unknown, options: unknown) => (options as { valeur: unknown }[])[0].valeur);
+    f.jeuNexus
+      .mockImplementationOnce(async () => structuredClone(simu.jeu))
+      .mockImplementationOnce(async () => ({ etat: 'pret', domaine: 'skyrimspecialedition', nom: null, candidats: [], correspondance: null, correspondance_motif: 'Ton accès à Firehouse a été révoqué.' }));
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('button', { name: '🔎 Choisir le jeu sur Nexus Mods' }));
+    await attendre();
+    const options = f.choisir.mock.calls.at(-1)?.[1] as { libelle: string }[];
+    expect(options[0].libelle).toBe('Un jeu de Nexus Mods (sans nom)');
+    const ligne = screen.getByText('Ton choix est gardé sur ce PC, mais Firehouse ne l’a pas reçu : Ton accès à Firehouse a été révoqué.');
+    expect(ligne.getAttribute('role')).toBe('status');
+    expect(screen.getByRole('button', { name: '🔁 Changer de jeu Nexus' })).toBeTruthy();
+    expect(f.toast).not.toHaveBeenCalledWith(expect.stringContaining('ne l’a pas reçu'), expect.anything());
+  });
+
+  it('contrat 1.66 (U1, C2) : un savoir inconnu pour la boutique du jeu le dit avec notre phrase, jamais le motif brut', async () => {
+    simu.savoir = { etat: 'inconnu', refus: null, version_exe: null, sauvegardes: null, avertissement_pose: null, boutique: 'gog', boutiques: ['steam'], boutique_inconnue: true } satisfies SavoirModsPc;
+    await ouvrir();
+    expect(screen.getAllByText(/Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu \(il le sait pour celle de Steam\)\. Tu peux parcourir ses mods, pas les installer\./).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/savoir établi/)).toBeNull();
+    // « Tous » : la boutique, pas « version illisible ».
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(screen.getByText(/La liste de tous les mods compatibles n’est donc pas disponible/)).toBeTruthy();
+    expect(screen.queryByText(/pas pu lire la version de ton jeu/)).toBeNull();
   });
 });
 

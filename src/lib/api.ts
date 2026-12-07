@@ -424,7 +424,12 @@ export interface JeuNexusPc {
   etat: 'pret' | 'a_choisir' | 'inconnu';
   domaine: string | null;
   nom: string | null;
-  candidats: { domaine: string; nom: string; certitude: string }[];
+  /** Contrat 1.66 : `par` dit comment Firehouse l'a trouvé (`titre`, `titre_reduit` : seulement par le titre). */
+  candidats: { domaine: string; nom: string; certitude: string; par?: string | null }[];
+  /** Contrat 1.66 : le choix de la personne (jeu Epic) dit à Firehouse — `proposee` ou `etablie`. */
+  correspondance?: 'proposee' | 'etablie' | null;
+  /** Contrat 1.66 : pourquoi ce choix n'a pas pu être dit à Firehouse (il reste retenu sur ce PC). */
+  correspondance_motif?: string | null;
 }
 
 /** M2c : ce que Firehouse sait des mods d'un jeu (`valide`, `verifie` : comme valide ; `a_confirmer` : préparé par
@@ -438,6 +443,17 @@ export interface SavoirModsPc {
   sauvegardes: string | null;
   /** M2d : la phrase de Firehouse à montrer TELLE QUELLE en tête des mods et avant la pose (`null` : rien). */
   avertissement_pose?: string | null;
+  /** Contrat 1.66 : la boutique demandée (celle du jeu installé). */
+  boutique?: string | null;
+  /** Contrat 1.66 : les boutiques dont Firehouse connaît déjà le savoir (liste fermée). */
+  boutiques?: string[];
+  /** Contrat 1.66 : le savoir est inconnu pour la BOUTIQUE de ce jeu (l'écran le dit avec sa propre phrase ; le motif
+   * brut de Firehouse n'est jamais envoyé). */
+  boutique_inconnue?: boolean;
+  /** Contrat 1.66 : Firehouse est trop ancien pour la boutique de ce jeu. */
+  trop_ancien?: boolean;
+  /** Contrat 1.66 : le nom court des chargeurs que Frogtend ne sait pas installer (« SKSE64 »). */
+  chargeurs_hors_frogtend?: string[];
 }
 
 /** M2d : une demande de préparation des mods d'un jeu à Firehouse (contrat 1.62, « à la demande »). */
@@ -524,6 +540,8 @@ export interface PreparationModPc {
   version_exe: string | null;
   /** M2d : l'avertissement de pose du savoir, montré tel quel dans l'accord. */
   avertissement_pose?: string | null;
+  /** Contrat 1.66 : le nom court des chargeurs que Frogtend ne sait pas installer, dits dans l'accord. */
+  chargeurs_hors_frogtend?: string[];
   /** M3a : les prérequis de la fiche qui sont des OUTILS du registre, ajoutés d'office. */
   outils?: OutilModPc[];
   /** M3a : les avertissements du plan, lus dès son état « a_obtenir » (dits dans ce premier accord). */
@@ -673,6 +691,8 @@ export interface PlanPackPc {
   a_confirmer: boolean;
   sauvegardes: string | null;
   avertissement_pose: string | null;
+  /** Contrat 1.66 : le nom court des chargeurs que Frogtend ne sait pas installer, dits dans l'accord. */
+  chargeurs_hors_frogtend?: string[];
 }
 
 /** Lot M1 : un mod posé par Vortex — `source` (son dossier dans le dépôt de Vortex) est la clé, jamais montrée. */
@@ -2150,9 +2170,10 @@ export const api = {
   modsAnciensArreter: (id: number) => appeler<boolean>('mods_anciens_arreter', { id }),
   /** M2b : les dossiers d'anciens téléchargements que Frogtend trouve seul (au canapé : choix à la manette). */
   modsAnciensDossiersProposes: () => appeler<string[]>('mods_anciens_dossiers_proposes'),
-  /** M2c : le jeu de Nexus Mods d'un jeu du PC (pour ce profil) ; `domaine` : choisi par la personne. */
-  modsPcJeuNexus: (id: number, domaine: string | null = null, nom: string | null = null, changer = false) =>
-    appeler<JeuNexusPc>('mods_pc_jeu_nexus', { id, domaine, nom, changer }),
+  /** M2c : le jeu de Nexus Mods d'un jeu du PC (pour ce profil) ; `domaine` : choisi par la personne. Contrat 1.66 :
+   * `direAFirehouse` seulement quand `domaine` est le CHOIX d'un candidat proposé (jamais un domaine venu d'ailleurs). */
+  modsPcJeuNexus: (id: number, domaine: string | null = null, nom: string | null = null, changer = false, direAFirehouse = false) =>
+    appeler<JeuNexusPc>('mods_pc_jeu_nexus', { id, domaine, nom, changer, direAFirehouse }),
   /** M2c : ce que Firehouse sait des mods de ce jeu, et la version de son programme. */
   modsPcSavoir: (id: number, domaine: string) => appeler<SavoirModsPc>('mods_pc_savoir', { id, domaine }),
   /** M2c : une page d'une liste de mods (`recommandes`, `essentiels`, `tous`). */

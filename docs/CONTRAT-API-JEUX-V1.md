@@ -905,6 +905,45 @@ If-None-Match. JETON ADMIN seulement (sinon 404 neutre), lecture seule. Selon Fi
 plus à jour que ses messages. Côté Frogtend (agent) : pas encore lu, car il faut un jeton admin ; la façon de
 l'utiliser sans l'afficher ni l'écrire est à convenir avec Seb.
 
+### 1.66 (FIGÉ le 06/12, SERVI en Firehouse 4.59.0) — les jeux et le savoir des mods selon la BOUTIQUE (besoins 74, 75)
+
+- Texte : docs/PROJET-CONTRAT-1.66-RECU.md ; formes servies : EXEMPLES § 1.66 ; fixtures `src-tauri/fixtures/nexus166/`.
+  Règle commune : sans le nouveau paramètre, toutes les réponses restent celles de 1.65.
+- `GET /nexus/jeux?epic_app=<AppName>[&epic_namespace&epic_item&titre]` : une seule question pour un jeu Epic (Frogtend
+  envoie les quatre quand il les connaît ; absents omis). Correspondance établie → `haute`, `par: "correspondance"`,
+  `boutique: "epic"` ; sinon Firehouse cherche par le titre (donné, sinon celui de la bibliothèque 1.65) → candidats
+  `moyenne` seulement. Titre tolérant (article, partie après « : », chiffres romains retirés) → `par: "titre_reduit"`,
+  jamais `haute`. `par` toujours présent : `titre` | `titre_reduit` | `correspondance` | `fiche` | `cle`.
+- `GET /nexus/{jeu}/savoir?boutique=…` (liste fermée steam, epic, gog, uplay, amazon, xboxone, battlenet ; autre = 400
+  `corps_invalide`) : `boutique` dans la réponse, `boutiques` (établi pour…), `parties` `{racine, chemin}` ou `null`,
+  différences de la boutique (racines, version visée, exe, chargeurs, activation, parties) ; non établi → `{ok, jeu,
+  boutique, etat: "inconnu", motif}`, jamais le savoir d'une autre boutique. Frogtend envoie la boutique du jeu installé
+  (`installation.boutique.source`, liste fermée), rien pour un jeu sans boutique ; une réponse pour une autre boutique
+  est refusée (illisible).
+- `…/mod/{id}/fichier/{fid}/plan?boutique=…` et `…/pack/{id}/plan?boutique=…` : même paramètre ; `inconnu` → `{ok, etat:
+  "inconnu", motif}` sans plan (Frogtend : arrêt propre avec le motif, jamais « illisible »).
+- `POST /nexus/correspondances {boutique: "epic", id: <AppName>, domaine, epic_namespace?, epic_item?}` → `{ok, etat:
+  "proposee" | "etablie"}` (idempotent ; `etablie` d'emblée avec un jeton admin) ; 400 `corps_invalide`, 404
+  `introuvable`, 409 `deja_etablie`. Frogtend ne l'envoie QU'APRÈS le choix de la personne parmi des candidats
+  `moyenne` d'un jeu Epic, une fois ; un échec ne défait pas le choix (dit en une ligne).
+- Côté Frogtend aussi : le dossier `parties` du savoir est mis à l'abri avant une pose ou un retrait de mod ou de pack
+  (en plus des emplacements connus) ; le fichier d'activation garde son nom réel (`Plugins.txt`) ; un chargeur hors
+  Nexus (`mod_id` nul) qui porte une `note` est dit dans l'accord de pose par son NOM COURT seulement (« ⚠ Ce mod a
+  besoin de SKSE64, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas. » ; au canapé,
+  sans renvoi vers un site) — la note brute (site, « build ») n'est jamais montrée (besoin 76 : SKSE64 au registre des
+  outils).
+- Côté Frogtend, corrections du 07/12 : un savoir ou un plan `inconnu` pour la boutique se dit avec la phrase de
+  Frogtend (« Firehouse ne sait pas encore poser les mods de la version GOG de ce jeu (il le sait pour celle de
+  Steam). », noms tirés de `boutique`/`boutiques`) ; le `motif` brut de Firehouse ne va ni à l'écran ni au journal (le
+  journal ne dit que jeu, domaine, boutique). Une boutique demandée que la réponse ne reprend PAS (Firehouse d'avant
+  1.66, qui ignore `?boutique=`) : la réponse vaut pour `steam` et `gog` seulement ; pour une autre, savoir et plan sont
+  tenus pour `inconnu` (« Firehouse est trop ancien pour la boutique de ce jeu »). Les trainers lisent le savoir sans
+  boutique, comme avant. `POST /nexus/correspondances` : seulement après le choix d'un candidat (jamais pour un jeu
+  proposé par une demande) ; refusé sur place par la garde (quota) : rien ne part et les candidats restent ; 409 :
+  `code` lu (`deja_etablie` a sa phrase, un autre une phrase neutre) ; 400 : « Firehouse n'a pas compris ce choix. » ;
+  401 : le choix reste gardé, l'écran passe à « prêt » et dit le jeton révoqué dans une ligne qui reste. `parties` de
+  base `jeu` : jamais un seul niveau sous le dossier du jeu, ni une racine de pose (`Data`…) ou un dossier sous elle.
+
 ### 1.65 (SERVI en Firehouse 4.54.0, 05/12) — la bibliothèque PC de chaque profil (besoin 73)
 
 - `PUT /api/jeux/v1/pc/bibliotheque` {pc (1-60 car. : lettres, chiffres, espace, _ . -), jeux (≤ 5000) : [{source

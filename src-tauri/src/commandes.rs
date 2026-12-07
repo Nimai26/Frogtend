@@ -11152,19 +11152,47 @@ async fn pour_abri_auto_lu(
         }
         entree = ep::lire(dossier_profil)?.jeu(id).cloned();
     }
-    let Some(entree) = entree else { return Ok(Pour::Inconnu) };
-    if entree.emplacements.is_empty() {
-        return Ok(if entree.firehouse == ep::EtatFirehouse::Inconnu { Pour::Inconnu } else { Pour::Aucun });
-    }
+    // Contrat 1.66 : le dossier des parties que le SAVOIR des mods de ce jeu a dit (ex. Skyrim SE Epic : `Documents\My
+    // Games\Skyrim Special Edition EPIC\Saves`, que les emplacements connus peuvent ignorer) s'ajoute aux autres —
+    // jamais un abri vide sans le dire parce que seule la version Steam était connue.
     let installation = j.as_ref().and_then(|j| j.installation.as_ref());
-    let boutique = installation.and_then(|i| i.boutique.as_ref()).map(|b| ep::BoutiqueJeu { source: b.source.clone(), cle: b.cle.clone() }).or(entree.boutique.clone());
+    // L5 : `<dossier du jeu>` du savoir est la racine `jeu` des mods (`installation.dossier`) ; réécrit pour l'abri, qui le
+    // résout sur `dossier_des_parties` (une enveloppe près). Écrit autrement ou sans installation : écarté, jamais deviné.
+    let retenu = crate::commandes::mods_pc::parties_du_savoir_retenues(dossier_profil, id);
+    let a_retenu = retenu.is_some();
+    let du_savoir = retenu.and_then(|mut x| {
+        if x.chemin.starts_with("<dossier du jeu>") {
+            let i = installation?;
+            x.chemin = crate::commandes::mods_pc::aligner_sur_dossier_des_parties(&x.chemin, std::path::Path::new(&i.dossier), &i.dossier_des_parties())?;
+        }
+        Some(x)
+    });
+    if a_retenu && du_savoir.is_none() {
+        noyau.journaliser(&format!("jeu {id} : dossier des parties du savoir écarté (hors du dossier des parties du jeu)"));
+    }
+    let (mut lieux, boutique_cache) = match &entree {
+        Some(e) => (e.emplacements.clone(), e.boutique.clone()),
+        None => (Vec::new(), None),
+    };
+    if let Some(x) = du_savoir {
+        if !lieux.iter().any(|y| y.chemin.eq_ignore_ascii_case(&x.chemin)) {
+            lieux.push(x);
+        }
+    }
+    if lieux.is_empty() {
+        return Ok(match &entree {
+            Some(e) if e.firehouse != ep::EtatFirehouse::Inconnu => Pour::Aucun,
+            _ => Pour::Inconnu,
+        });
+    }
+    let boutique = installation.and_then(|i| i.boutique.as_ref()).map(|b| ep::BoutiqueJeu { source: b.source.clone(), cle: b.cle.clone() }).or(boutique_cache);
     let dossier_jeu = installation.map(|i| std::path::PathBuf::from(&i.dossier));
     // Lot S6 : `<dossier du jeu>` des parties = le dossier de l'exécutable ; les processus, dans toute l'installation.
     let contexte = Box::new(contexte_des_parties(dossier_profil, boutique.as_ref(), installation.map(|i| i.dossier_des_parties()), dossier_jeu.clone()));
     // Lot S5 : relu chez Firehouse d'abord s'il manque ; jamais un sel neuf hors du 404 du contrat (un autre profil
     // que celui de la session, ou un dossier de profil inattendu : aucun sel, ses endroits à identifiant attendent).
     let sel = if !cache_seul && dossier_profil == dossier_profil_de(noyau, profil) { noyau.sel_pour_abri(profil).await? } else { crate::abri_parties::sel_local(dossier_profil).unwrap_or_default() };
-    Ok(Pour::Connu(PourAbriAuto { lieux_non_resolus: entree.emplacements, contexte, sources: noyau.sources_abri(id)?, dossier_jeu, sel }))
+    Ok(Pour::Connu(PourAbriAuto { lieux_non_resolus: lieux, contexte, sources: noyau.sources_abri(id)?, dossier_jeu, sel }))
 }
 
 /// Les emplacements résolus sur ce PC (`windows` : les dossiers de Windows).
@@ -11174,7 +11202,19 @@ fn lieux_resolus(
     windows: Vec<(&'static str, std::path::PathBuf)>,
 ) -> Vec<crate::nuage_steam::Emplacement> {
     let ctx = contexte(windows);
-    lieux.iter().flat_map(|x| crate::nuage_steam::candidats(&x.chemin, Some(&x.nature), &ctx).0).collect()
+    // L3 : un même endroit dit deux fois (ex. le savoir des mods ET les emplacements connus, écrits autrement) n'est
+    // copié qu'une fois : comparé RÉSOLU (séparateurs, « \ » final, casse près), avec son filtre.
+    let mut vus = std::collections::HashSet::new();
+    lieux
+        .iter()
+        .flat_map(|x| crate::nuage_steam::candidats(&x.chemin, Some(&x.nature), &ctx).0)
+        .filter(|e| vus.insert((cle_endroit(&e.dossier), e.filtre.as_deref().map(str::to_lowercase))))
+        .collect()
+}
+
+/// L3 : la clé d'un dossier résolu, pour reconnaître le même endroit écrit autrement (« / » ou « \ », « \ » final, casse).
+fn cle_endroit(d: &std::path::Path) -> String {
+    d.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
 /// Ce que demande un abri automatique.
@@ -13465,7 +13505,12 @@ fn quota_restant(etat: &crate::nexus_relais::EtatRelais) -> crate::mods_anciens:
 async fn jeu_nexus_de(relais: &crate::nexus_relais::Relais<'_>, j: &JeuPc) -> Resultat<(Option<crate::nexus_relais::JeuNexus>, Vec<crate::nexus_relais::JeuNexus>)> {
     use crate::nexus_relais::{choisir_jeu, domaine_valable};
     let mut candidats: Vec<crate::nexus_relais::JeuNexus> = Vec::new();
-    for c in criteres_nexus(j) {
+    // Contrat 1.66 : un jeu Epic part avec son espace et son article Epic (manifeste, sinon catalogue de ce PC).
+    let ids = match j.installation.as_ref().and_then(|i| i.boutique.as_ref()).filter(|b| b.source == "epic") {
+        Some(b) => ids_epic_du_pc(&b.cle).await,
+        None => None,
+    };
+    for c in criteres_nexus(j, ids) {
         // 400 ou 404 pour CE critère : le suivant. Un quota (429), la garde, un 413… remontent avec leur motif.
         let Some(l) = relais.jeux_si_valable(&c).await? else { continue };
         if let Some(x) = choisir_jeu(&l) {
@@ -13480,22 +13525,49 @@ async fn jeu_nexus_de(relais: &crate::nexus_relais::Relais<'_>, j: &JeuPc) -> Re
     Ok((None, candidats))
 }
 
-/// Les critères pour `/nexus/jeux`, dans l'ordre.
-fn criteres_nexus(j: &JeuPc) -> Vec<crate::nexus_relais::Critere> {
+/// Les critères pour `/nexus/jeux`, dans l'ordre. Contrat 1.66 : un jeu Epic (AppName sûr) part en UNE question
+/// `epic_app` (+ `epic_namespace`/`epic_item` s'ils sont connus, `ids_epic`, + le titre) : Firehouse cherche lui-même
+/// par le titre si la correspondance n'est pas établie — aucune question « titre » de plus.
+fn criteres_nexus(j: &JeuPc, ids_epic: Option<(String, String)>) -> Vec<crate::nexus_relais::Critere> {
     use crate::nexus_relais::Critere;
     let mut criteres = Vec::new();
     if j.id > 0 {
         criteres.push(Critere::MediaId(j.id));
     }
+    let titre = Some(j.titre.trim().to_string()).filter(|t| !t.is_empty());
     match j.installation.as_ref().and_then(|i| i.boutique.as_ref()) {
         Some(b) if b.source == "gog" => criteres.push(Critere::GogId(b.cle.clone())),
         Some(b) if b.source == "steam" => criteres.push(Critere::SteamAppid(b.cle.clone())),
+        Some(b) if b.source == "epic" && crate::boutiques::id_epic_sur(b.cle.trim()) => {
+            let (namespace, item) = ids_epic.map_or((None, None), |(n, i)| (Some(n), Some(i)));
+            criteres.push(Critere::Epic { app: b.cle.trim().to_string(), namespace, item, titre });
+            return criteres;
+        }
         _ => {}
     }
-    if !j.titre.trim().is_empty() {
-        criteres.push(Critere::Titre(j.titre.trim().to_string()));
+    if let Some(t) = titre {
+        criteres.push(Critere::Titre(t));
     }
     criteres
+}
+
+/// Contrat 1.66 : l'espace et l'article Epic (`CatalogNamespace`, `CatalogItemId`) d'un AppName, lus sur CE PC
+/// (manifeste du jeu installé, sinon le catalogue du lanceur), en lecture seule ; `None` : inconnus (ils ne partent pas).
+/// Jamais dans un test (le vrai lanceur Epic n'est pas lu).
+pub(crate) async fn ids_epic_du_pc(app: &str) -> Option<(String, String)> {
+    if cfg!(test) || !crate::boutiques::id_epic_sur(app) {
+        return None;
+    }
+    let app = app.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(e) = crate::boutiques::installes_epic_du_pc().unwrap_or_default().into_iter().find(|e| e.app == app) {
+            return Some((e.namespace, e.item));
+        }
+        crate::boutiques_pc::identifiants_catalogue_epic_du_pc().and_then(|m| m.get(&app).cloned())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Une reconnaissance à la fois par (profil, jeu) — bureau et Taodbox compris — et son drapeau d'arrêt.
@@ -13778,12 +13850,56 @@ mod tests_mods_anciens {
     #[test]
     fn les_criteres_ne_donnent_jamais_un_numero_negatif() {
         use crate::nexus_relais::Critere;
-        assert_eq!(criteres_nexus(&jeu(110, "Dune", None)), vec![Critere::MediaId(110), Critere::Titre("Dune".into())]);
+        assert_eq!(criteres_nexus(&jeu(110, "Dune", None), None), vec![Critere::MediaId(110), Critere::Titre("Dune".into())]);
         assert_eq!(
-            criteres_nexus(&jeu(-42, "XCOM 2", Some(("steam", "268500")))),
+            criteres_nexus(&jeu(-42, "XCOM 2", Some(("steam", "268500"))), None),
             vec![Critere::SteamAppid("268500".into()), Critere::Titre("XCOM 2".into())]
         );
-        assert_eq!(criteres_nexus(&jeu(-7, "Cyberpunk 2077", Some(("gog", "1423049311")))), vec![Critere::GogId("1423049311".into()), Critere::Titre("Cyberpunk 2077".into())]);
+        assert_eq!(criteres_nexus(&jeu(-7, "Cyberpunk 2077", Some(("gog", "1423049311"))), None), vec![Critere::GogId("1423049311".into()), Critere::Titre("Cyberpunk 2077".into())]);
+    }
+
+    /// Contrat 1.66 : un jeu Epic part en UNE question `epic_app` (+ espace, article et titre), jamais suivie d'une
+    /// question « titre » (Firehouse s'en charge) ; un AppName douteux retombe sur le titre seul.
+    #[test]
+    fn un_jeu_epic_part_par_son_appname() {
+        use crate::nexus_relais::exemples_166::APP_SKYRIM;
+        use crate::nexus_relais::Critere;
+        let titre = "The Elder Scrolls V: Skyrim Special Edition";
+        assert_eq!(
+            criteres_nexus(&jeu(-9, titre, Some(("epic", APP_SKYRIM))), Some(("ns".into(), "it".into()))),
+            vec![Critere::Epic { app: APP_SKYRIM.into(), namespace: Some("ns".into()), item: Some("it".into()), titre: Some(titre.into()) }]
+        );
+        assert_eq!(criteres_nexus(&jeu(-9, titre, Some(("epic", APP_SKYRIM))), None), vec![Critere::Epic { app: APP_SKYRIM.into(), namespace: None, item: None, titre: Some(titre.into()) }]);
+        assert_eq!(criteres_nexus(&jeu(-9, titre, Some(("epic", "a/b"))), None), vec![Critere::Titre(titre.into())]);
+    }
+
+    /// Contrat 1.66 : Skyrim SE Epic, correspondance établie → certitude haute, choisi ; pas établie → les candidats
+    /// « moyenne » du titre réduit (avec `par`), jamais un choix.
+    #[tokio::test]
+    async fn un_jeu_epic_est_reconnu_par_la_correspondance_ou_propose_par_le_titre() {
+        use crate::nexus_relais::exemples_166::{APP_SKYRIM, JEUX_EPIC_APP, JEUX_TITRE_REDUIT};
+        use httpmock::prelude::*;
+        let titre = "The Elder Scrolls V: Skyrim Special Edition";
+        let s = MockServer::start();
+        let epic = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("epic_app", APP_SKYRIM).query_param("titre", titre);
+            t.status(200).header("content-type", "application/json").body(JEUX_EPIC_APP);
+        });
+        let par_titre = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param_exists("titre").query_param("epic_app", "AutreJeu");
+            t.status(200).header("content-type", "application/json").body(JEUX_TITRE_REDUIT);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(crate::nexus_relais::Garde::default());
+        let r = crate::nexus_relais::Relais::avec(&c, &g, || 1);
+        let (choisi, _) = jeu_nexus_de(&r, &jeu(-9, titre, Some(("epic", APP_SKYRIM)))).await.unwrap();
+        let choisi = choisi.unwrap();
+        assert_eq!((choisi.domaine.as_str(), choisi.par.as_deref()), ("skyrimspecialedition", Some("correspondance")));
+        epic.assert_hits(1);
+        let (choisi, candidats) = jeu_nexus_de(&r, &jeu(-10, titre, Some(("epic", "AutreJeu")))).await.unwrap();
+        assert!(choisi.is_none());
+        assert_eq!(candidats.iter().map(|c| (c.domaine.as_str(), c.par.as_deref())).collect::<Vec<_>>(), [("skyrimspecialedition", Some("titre_reduit")), ("skyrim", Some("titre_reduit"))]);
+        par_titre.assert_hits(1);
     }
 
     /// Un critère refusé (400) ou inconnu (404) laisse la place au suivant ; seule une certitude haute choisit.
@@ -17420,6 +17536,206 @@ mod tests_parties {
         triche.assert_hits(1);
         let l = crate::abri_parties::lister(&[abris.join("900")], &p, None);
         assert_eq!((l.len(), l[0].declencheur.as_str(), l[0].fichiers), (1, "avant_retrait", 1));
+    }
+
+    /// Contrat 1.66 (parties sacrées) : Skyrim SE Epic range ses parties dans `Documents\My Games\Skyrim Special Edition
+    /// EPIC\Saves`, que les emplacements connus ignorent (seule la version Steam y est). Le dossier des parties dit par
+    /// le SAVOIR des mods, retenu pour ce profil, est mis à l'abri avant une pose — sinon l'abri serait vide sans le dire.
+    #[tokio::test]
+    async fn avant_un_mod_les_parties_dites_par_le_savoir_sont_mises_a_l_abri() {
+        let (s, _) = serveur();
+        let triche = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/jeu/900/triche");
+            t.status(200).json_body(json!({"ok": true, "sauvegardes": []}));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(&d.path().join("app"), Box::new(CoffreMemoire::default())).unwrap();
+        // « Documents » de ce PC simulé (jamais les vrais Documents de Seb).
+        let docs = d.path().join("Documents");
+        let saves = docs.join("My Games").join("Skyrim Special Edition EPIC").join("Saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let sav = saves.join("Save1_Dovahkiin.ess");
+        std::fs::write(&sav, b"partie sacree").unwrap();
+        std::fs::OpenOptions::new().write(true).open(&sav).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        let w = docs.clone();
+        let windows = move || vec![("Documents", w.clone())];
+        let p = ouvrir(&n, &s, "Seb").await;
+        let abris = d.path().join("Abris");
+        n.regler_abris(Some(abris.clone()));
+        // Sans le savoir : aucun emplacement connu pour ce jeu, rien de copié (le trou que 1.66 bouche).
+        super::abri_avant_avec(&n, 900, crate::abri_parties::DECLENCHEUR_AVANT_MOD, false, windows.clone()).await.unwrap();
+        triche.assert_hits(1);
+        assert!(crate::abri_parties::lister(&[abris.join("900")], &p, None).is_empty());
+        // Le savoir Epic lu pour ce profil : son dossier des parties est retenu, puis mis à l'abri.
+        let savoir: crate::nexus_relais::SavoirNexus = serde_json::from_str(crate::nexus_relais::exemples_166::SAVOIR_SKYRIM_EPIC).unwrap();
+        let session = n.session().await.unwrap();
+        super::mods_pc::retenir_parties_du_savoir(&n, &session, 900, &savoir);
+        drop(session);
+        super::abri_avant_avec(&n, 900, crate::abri_parties::DECLENCHEUR_AVANT_MOD, false, windows.clone()).await.unwrap();
+        let l = crate::abri_parties::lister(&[abris.join("900")], &p, None);
+        assert_eq!((l.len(), l[0].declencheur.as_str(), l[0].fichiers), (1, "avant_mod", 1));
+        let cle = crate::abri_parties::cle_chemin(r"%USERPROFILE%\Documents\My Games\Skyrim Special Edition EPIC\Saves", "dossier");
+        let copie = std::fs::read_dir(abris.join("900")).unwrap().flatten().map(|e| e.path().join("emplacements").join(&cle).join("Save1_Dovahkiin.ess")).find(|f| f.is_file()).expect("la partie est à l'abri");
+        assert_eq!(std::fs::read(copie).unwrap(), b"partie sacree");
+        assert!(sav.is_file(), "l'original n'est jamais touché");
+        // Un savoir qui ne dit plus rien des parties : l'emplacement retenu est oublié (jamais un chemin périmé).
+        let session = n.session().await.unwrap();
+        let mut sans = savoir.clone();
+        sans.parties = None;
+        super::mods_pc::retenir_parties_du_savoir(&n, &session, 900, &sans);
+        assert!(super::mods_pc::parties_du_savoir_retenues(&n.dossier.join("profils").join(&p), 900).is_none());
+        // Rien dans le journal qui ressemble à un chemin.
+        let journal = std::fs::read_to_string(n.dossier.join("journal.txt")).unwrap_or_default();
+        assert!(!journal.contains("My Games") && !journal.contains("Documents"), "{journal}");
+    }
+
+    /// L3 : le même endroit dit deux fois, écrit autrement (casse, « / » au lieu de « \ »), n'est résolu (donc copié)
+    /// qu'une fois ; deux endroits différents restent deux.
+    #[test]
+    fn un_meme_endroit_dit_deux_fois_n_est_garde_qu_une_fois() {
+        let d = tempfile::tempdir().unwrap();
+        let docs = d.path().join("Documents");
+        std::fs::create_dir_all(docs.join("My Games").join("Skyrim").join("Saves")).unwrap();
+        std::fs::create_dir_all(docs.join("My Games").join("Autre")).unwrap();
+        let lieu = |c: &str| ep::EmplacementPartie { chemin: c.into(), nature: "dossier".into(), os: "Windows".into(), ..Default::default() };
+        let lieux = [
+            lieu(r"%USERPROFILE%\Documents\My Games\Skyrim\Saves"),
+            lieu(r"%USERPROFILE%\Documents\My Games\skyrim\SAVES"),
+            lieu(r"%USERPROFILE%\Documents\My Games\Autre"),
+        ];
+        let contexte = Box::new(|windows: Vec<(&'static str, std::path::PathBuf)>| crate::nuage_steam::Contexte {
+            jeu: None,
+            installation: None,
+            steam: None,
+            compte: None,
+            windows,
+            boutique: None,
+        });
+        let r = super::lieux_resolus(&lieux, contexte, vec![("Documents", docs.clone())]);
+        assert_eq!(r.len(), 2, "{:?}", r.iter().map(|e| e.dossier.clone()).collect::<Vec<_>>());
+        assert_eq!(super::cle_endroit(std::path::Path::new(r"C:/A\b\")), super::cle_endroit(std::path::Path::new(r"c:\a\B")));
+    }
+
+    /// Contrat 1.66 : le choix de la personne pour un jeu Epic (parmi des candidats « moyenne ») est dit à Firehouse UNE
+    /// fois ; la réponse n'est gardée que dans le dossier du profil ; un choix hors des candidats, ou un jeu d'une autre
+    /// boutique, n'envoie rien ; un échec (409) est dit sans défaire le choix.
+    #[tokio::test]
+    async fn le_choix_d_un_jeu_epic_est_dit_a_firehouse_une_fois() {
+        use crate::nexus_relais::exemples_166::{APP_SKYRIM, CORRESPONDANCE_409, CORRESPONDANCE_PROPOSEE, JEUX_TITRE_REDUIT};
+        let (s, _) = serveur();
+        let titre = "The Elder Scrolls V: Skyrim Special Edition";
+        let jeux = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("epic_app", APP_SKYRIM);
+            t.status(200).header("content-type", "application/json").body(JEUX_TITRE_REDUIT);
+        });
+        let proposee = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances").json_body(json!({"boutique": "epic", "id": APP_SKYRIM, "domaine": "skyrimspecialedition"}));
+            t.status(200).header("content-type", "application/json").body(CORRESPONDANCE_PROPOSEE);
+        });
+        let mut deja = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances").json_body(json!({"boutique": "epic", "id": APP_SKYRIM, "domaine": "skyrim"}));
+            t.status(409).header("content-type", "application/json").body(CORRESPONDANCE_409);
+        });
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(&d.path().join("app"), Box::new(CoffreMemoire::default())).unwrap();
+        let p = ouvrir(&n, &s, "Seb").await;
+        let id = crate::ludotheque::id_boutique("epic", APP_SKYRIM);
+        let carte = crate::ludotheque::JeuResume { id, titre: titre.into(), plateforme: "Windows".into(), source: Some("epic".into()), boutique: Some("epic".into()), cle_boutique: Some(APP_SKYRIM.into()), installe: Some(true), ..Default::default() };
+        n.session().await.unwrap().verrou_vivant().unwrap().remplacer_boutique("epic", &[carte]).unwrap();
+        let dossier = d.path().join("Epic").join("SkyrimSE");
+        std::fs::create_dir_all(&dossier).unwrap();
+        let installation = crate::jeux_pc::Installation {
+            dossier: dossier.to_string_lossy().into(),
+            methode: crate::installation::Methode::Aucune,
+            lanceur: None,
+            fichier_du_jeu: None,
+            installe_le: String::new(),
+            versions: vec![],
+            boutique: Some(crate::jeux_pc::LancementBoutique { source: "epic".into(), cle: APP_SKYRIM.into() }),
+            extraits: vec![],
+        };
+        n.registre()
+            .ajouter(&crate::jeux_pc::JeuPc {
+                id,
+                version: crate::import_local::VERSION_IMPORTEE,
+                titre: titre.into(),
+                plateforme: "Windows".into(),
+                dossier: d.path().join("app").join("boutiques").to_string_lossy().into(),
+                etat: crate::jeux_pc::Etat::Telecharge,
+                total: 0,
+                fichiers: vec![],
+                message: None,
+                ajoute_le: "1".into(),
+                ajoute_par: "epic".into(),
+                installation: None,
+                temps_jeu: 0,
+                derniere_partie: None,
+            })
+            .unwrap();
+        n.registre().changer_installation(id, Some(&installation)).unwrap();
+        let dp = n.dossier.join("profils").join(&p);
+        // Une garde à part (jamais la garde commune des autres tests).
+        let garde = std::sync::Mutex::new(crate::nexus_relais::Garde::default());
+        let jeu = |domaine: Option<&str>, nom: Option<&str>, changer: bool, dire: bool| {
+            super::mods_pc::jeu_nexus_pour_avec(&n, id, domaine.map(String::from), nom.map(String::from), changer.then_some(true), dire, &garde)
+        };
+        let candidats = || std::fs::read(dp.join("mods-pc").join(format!("{id}-candidats.json"))).map(|o| serde_json::from_slice::<Vec<serde_json::Value>>(&o).unwrap().len()).unwrap_or(0);
+        // Un choix sans candidats proposés : gardé, rien n'est dit à Firehouse.
+        let vu = jeu(Some("skyrimspecialedition"), None, false, true).await.unwrap();
+        assert_eq!((vu.etat, vu.correspondance.as_deref()), ("pret", None));
+        proposee.assert_hits(0);
+        // « Changer » : Firehouse propose deux candidats « moyenne », trouvés par le titre.
+        let vu = jeu(None, None, true, false).await.unwrap();
+        assert_eq!(vu.etat, "a_choisir");
+        assert!(vu.candidats.iter().all(|c| c.par.as_deref() == Some("titre_reduit")));
+        jeux.assert_hits(1);
+        assert_eq!(candidats(), 2);
+        // C4 : un domaine qui ne vient PAS du choix d'un candidat (ex. « Utiliser » le jeu proposé par une demande) : gardé,
+        // jamais dit à Firehouse, les candidats restent.
+        let vu = jeu(Some("skyrimspecialedition"), None, false, false).await.unwrap();
+        assert_eq!((vu.etat, vu.correspondance.as_deref(), vu.correspondance_motif.as_deref()), ("pret", None, None));
+        proposee.assert_hits(0);
+        assert_eq!(candidats(), 2);
+        // C5 : la garde refuse (quota) : rien ne part, le motif est dit, les candidats restent pour un prochain choix.
+        garde.lock().unwrap().quota = Some(crate::nexus_relais::Quota429 { jusqua: crate::nexus_relais::maintenant_unix() + 600, code: "nexus_quota".into(), reprise: None });
+        let vu = jeu(Some("skyrimspecialedition"), None, false, true).await.unwrap();
+        assert_eq!(vu.etat, "pret");
+        assert!(vu.correspondance.is_none() && vu.correspondance_motif.is_some(), "{vu:?}");
+        proposee.assert_hits(0);
+        assert_eq!(candidats(), 2, "la garde a refusé avant l'envoi : les candidats ne sont pas effacés");
+        garde.lock().unwrap().quota = None;
+        // La personne choisit l'un d'eux : dit à Firehouse une fois, réponse gardée chez CE profil.
+        let vu = jeu(Some("skyrimspecialedition"), Some("Skyrim Special Edition"), false, true).await.unwrap();
+        assert_eq!((vu.etat, vu.correspondance.as_deref(), vu.correspondance_motif.as_deref()), ("pret", Some("proposee"), None));
+        proposee.assert_hits(1);
+        assert_eq!(candidats(), 0);
+        let garde_fichier: serde_json::Value = serde_json::from_slice(&std::fs::read(dp.join("mods-pc").join(format!("{id}-correspondance.json"))).unwrap()).unwrap();
+        assert_eq!(garde_fichier, json!({"domaine": "skyrimspecialedition", "etat": "proposee"}));
+        // Le même clic encore : les candidats ont servi, rien n'est renvoyé.
+        jeu(Some("skyrimspecialedition"), None, false, true).await.unwrap();
+        proposee.assert_hits(1);
+        // Un 409 : dit, le choix reste gardé, aucune nouvelle tentative.
+        jeu(None, None, true, false).await.unwrap();
+        let vu = jeu(Some("skyrim"), None, false, true).await.unwrap();
+        assert_eq!((vu.etat, vu.domaine.as_deref(), vu.correspondance.as_deref()), ("pret", Some("skyrim"), None));
+        assert_eq!(vu.correspondance_motif.as_deref(), Some(crate::nexus_relais::CORRESPONDANCE_DEJA_ETABLIE));
+        deja.assert_hits(1);
+        assert_eq!(super::mods_pc::lire_jeu_nexus(&dp, id).map(|g| g.domaine).as_deref(), Some("skyrim"));
+        jeu(Some("skyrim"), None, false, true).await.unwrap();
+        deja.assert_hits(1);
+        // C3 : un jeton révoqué (401) au moment de dire le choix : l'écran passe quand même à « prêt » (choix gardé ici),
+        // avec la phrase du jeton révoqué à côté — jamais une erreur qui laisse « à choisir ».
+        deja.delete();
+        let revoque = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/nexus/correspondances");
+            t.status(401).json_body(json!({"ok": false}));
+        });
+        jeu(None, None, true, false).await.unwrap();
+        let vu = jeu(Some("skyrim"), None, false, true).await.unwrap();
+        assert_eq!((vu.etat, vu.domaine.as_deref(), vu.correspondance.as_deref()), ("pret", Some("skyrim"), None));
+        let attendu = crate::firehouse::erreur_du_statut(401, b"").to_string();
+        assert_eq!(vu.correspondance_motif.as_deref(), Some(attendu.as_str()));
+        revoque.assert_hits(1);
     }
 
     #[test]

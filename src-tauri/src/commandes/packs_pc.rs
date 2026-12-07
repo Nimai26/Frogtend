@@ -10,7 +10,7 @@
 //! Le journal ne dit que des identifiants et des nombres (jeu, pack, révisions, comptes) : jamais un nom de pack ni un
 //! pseudo.
 
-use super::mods_pc::{garder_401, lire_savoir, meme_profil, racines_du_jeu, registre_outils, retenir_version, verifier_domaine_pc, FichierVu, OutilVu};
+use super::mods_pc::{boutique_nexus, garder_401, lire_savoir, meme_profil, racines_du_jeu, registre_outils, retenir_version, verifier_domaine_pc, FichierVu, OutilVu};
 use super::*;
 use crate::nexus_packs as np;
 use crate::nexus_relais as nr;
@@ -183,7 +183,7 @@ pub async fn mods_pc_pack_garder_selection(noyau: State<'_, Noyau>, id: i64, dom
     let choix_inconnus = np::choix_inconnus(&manifestes, &domaine);
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     // La version pour laquelle le pack est composé : celle du programme du jeu, lue sur le disque (inconnue : aucune).
-    let (_, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j)).await?;
+    let (_, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j), boutique_nexus(&j).as_deref()).await?;
     let version = np::VersionPack { affichee: None, exe: savoir.version_exe.clone() };
     let p = relais.pack_creer(&domaine, &nom, &partage, Some(&version), &elements).await?;
     if s.est_perimee() {
@@ -407,6 +407,8 @@ pub struct PlanPackVu {
     pub a_confirmer: bool,
     pub sauvegardes: Option<String>,
     pub avertissement_pose: Option<String>,
+    /// Contrat 1.66 : les notes des chargeurs du savoir (ex. « prendre le build marqué Epic Games Store »), dites sobrement.
+    pub chargeurs_hors_frogtend: Vec<String>,
 }
 
 /// Saute (`refuse`, avec `motif`) les éléments qui exigent l'outil `cle` (outils du plan prêt, attendus, ou l'outil lui-même).
@@ -459,12 +461,14 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
     super::mods_pc::refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = racines_du_jeu(&j);
-    let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines.clone()).await?;
+    let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines.clone(), boutique_nexus(&j).as_deref()).await?;
     if !savoir.utilisable() {
-        return Err(Erreur::Refus(savoir.refus.clone().unwrap_or_else(|| "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.".into())));
+        return Err(Erreur::Refus(savoir.motif_sans_pose()));
     }
     retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
-    let version = nr::VersionJeu { affichee: None, exe: savoir.version_exe.clone() };
+    // Contrat 1.66 : le dossier des parties dit par le savoir, pour l'abri au début du pack (`mods_pc_pack_debut`).
+    super::mods_pc::retenir_parties_du_savoir(&noyau, &s, id, &savoir_brut);
+    let version = nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: savoir.version_exe.clone() };
     let perimee = || s.est_perimee();
     let (pack, plan) = pack_et_plan(&relais, &domaine, &pack_id, &version, &perimee).await.map_err(|e| {
         if matches!(e, Erreur::Introuvable(_)) && !s.est_perimee() {
@@ -564,6 +568,7 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
         a_confirmer: savoir.etat == "a_confirmer",
         sauvegardes: savoir.sauvegardes.clone(),
         avertissement_pose: savoir.avertissement_pose.clone(),
+        chargeurs_hors_frogtend: savoir.chargeurs_hors_frogtend.clone(),
     })
 }
 
@@ -806,9 +811,9 @@ pub async fn mods_pc_pack_outils(
     super::mods_pc::refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = crate::mods::Racines::du_systeme(&dossier);
-    let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone())).await?;
+    let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone()), boutique_nexus(&j).as_deref()).await?;
     if !vu.utilisable() {
-        return Err(Erreur::Refus(vu.refus.unwrap_or_else(|| "Firehouse ne sait pas encore poser les mods de ce jeu : rien n'est installé.".into())));
+        return Err(Erreur::Refus(vu.motif_sans_pose()));
     }
     let maj = outils_maj.unwrap_or_default();
     let arret = std::sync::atomic::AtomicBool::new(false);

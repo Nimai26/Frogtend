@@ -33,7 +33,10 @@ import { installerModNexus } from './installNexus';
 import {
   ajouterPage,
   demandeSuivie,
+  detailCandidat,
   domaineProposeParDemande,
+  libelleCandidat,
+  phraseSavoirBoutique,
   incompatibleCertain,
   lignesNexus,
   majVerdicts,
@@ -48,6 +51,7 @@ import {
   RELECTURE_VERDICTS_MS,
   texteAccordDemande,
   texteDemande,
+  texteCorrespondance,
   texteDomainePropose,
   TRIS_NEXUS,
   VERIFICATION_EN_ATTENTE,
@@ -98,6 +102,9 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   demandeEnCours = $state(false);
   /** M2d : le suivi de la demande s'est arrêté (jeton refusé) : le motif. */
   erreurDemande = $state<string | null>(null);
+  /** U3 (contrat 1.66) : le choix du jeu de Nexus est gardé ici mais Firehouse ne l'a pas reçu : la ligne, qui RESTE à
+   * l'écran près de « Changer de jeu Nexus » (jusqu'au prochain choix ou à la fermeture). */
+  correspondanceEchec = $state<string | null>(null);
   private minuterieDemande: ReturnType<typeof setTimeout> | null = null;
   charge = $state(false);
   onglet = $state('recommandes');
@@ -194,8 +201,13 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const s = this.savoir;
     if (!s) return null;
     if (s.refus) return `⚠ ${s.refus}`;
-    if (s.etat !== 'valide' && s.etat !== 'verifie' && s.etat !== 'a_confirmer')
-      return 'Firehouse ne sait pas encore poser les mods de ce jeu : tu peux les parcourir, pas les installer.';
+    if (s.etat !== 'valide' && s.etat !== 'verifie' && s.etat !== 'a_confirmer') {
+      // Contrat 1.66 (U1) : la version de la boutique de ce jeu pas encore connue : NOTRE phrase (jamais le motif brut).
+      const b = phraseSavoirBoutique(s);
+      return b
+        ? `${b} Tu peux parcourir ses mods, pas les installer.`
+        : 'Firehouse ne sait pas encore poser les mods de ce jeu : tu peux les parcourir, pas les installer.';
+    }
     return null;
   }
   get bloque() {
@@ -245,7 +257,14 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     if (this.enChargement) return 'Chargement…';
     if (o === 'tous' && this.verificationEnAttente) return VERIFICATION_EN_ATTENTE;
     if (this.jeu?.etat === 'a_choisir') return 'Choisis d’abord le jeu sur Nexus Mods (ci-dessus).';
-    const sansVersion = o === 'tous' && this.savoir && !this.savoir.version_exe ? SANS_VERSION : null;
+    // C2 : sans version parce que la boutique de ce jeu n'est pas encore connue de Firehouse : on dit CELA.
+    const b = phraseSavoirBoutique(this.savoir);
+    const sansVersion =
+      o === 'tous' && this.savoir && !this.savoir.version_exe
+        ? b
+          ? `${b} La liste de tous les mods compatibles n’est donc pas disponible ; les recommandés et les essentiels restent là.`
+          : SANS_VERSION
+        : null;
     return pourquoiVideNexus(o, r || this.q, this.parOnglet[o]?.erreur ?? null, sansVersion);
   }
   grise(m: ModNexusVu) {
@@ -285,6 +304,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.demande = null;
     this.demandeEnCours = false;
     this.erreurDemande = null;
+    this.correspondanceEchec = null;
     this.onglet = 'recommandes';
     this.tri = 'endorsements';
     this.q = '';
@@ -611,11 +631,18 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       if (j?.etat === 'a_choisir') {
         const c = await choisir(
           '🔎 Quel jeu sur Nexus Mods ?',
-          j.candidats.map((x) => ({ valeur: x, libelle: x.nom || x.domaine, detail: x.certitude === 'moyenne' ? 'Firehouse n’en est pas sûr' : undefined })),
+          j.candidats.map((x) => ({ valeur: x, libelle: libelleCandidat(x), detail: detailCandidat(x) })),
           'Firehouse n’est pas sûr du jeu de Nexus Mods qui correspond à celui-ci : choisis-le (ou annule).',
         );
         if (!c || id !== this.id) return;
-        j = await api.modsPcJeuNexus(id, c.domaine, c.nom);
+        // C4 : seul ce choix parmi les candidats proposés peut être dit à Firehouse.
+        j = await api.modsPcJeuNexus(id, c.domaine, c.nom, false, true);
+        if (id !== this.id) return;
+        // Contrat 1.66 : ce qu'est devenu ce choix chez Firehouse (jeu Epic) : un succès en passant, un échec qui reste
+        // (U3) près de « Changer de jeu Nexus ».
+        const dit = texteCorrespondance(j);
+        this.correspondanceEchec = dit?.dure ? dit.texte : null;
+        if (dit && !dit.dure) toast(dit.texte, dit.type);
       }
       if (!j || id !== this.id) return;
       this.fermer();

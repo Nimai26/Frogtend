@@ -2245,6 +2245,58 @@ fn lieu_du_savoir(racines: &[RacineSavoir], v: &Value) -> Option<(String, String
     (!complet.is_empty() && profondeur_sure(&r.base, &complet)).then_some((r.base, complet))
 }
 
+/// Contrat 1.66 : le dossier des PARTIES que dit le savoir (`parties: {racine, chemin}`), écrit avec les jetons des
+/// emplacements de parties (contrat 1.25 : `%USERPROFILE%\Documents\My Games\…`, `%LOCALAPPDATA%\…`, `<dossier du
+/// jeu>\…`), pour l'abri avant une pose ou un retrait. `None` : `parties` absent, `null` ou illisible (jamais deviné).
+pub fn chemin_parties_du_savoir(s: &crate::nexus_relais::SavoirNexus) -> Option<String> {
+    let v = s.parties.as_ref().filter(|v| v.is_object())?;
+    verifier_racines(&s.racines).ok()?;
+    let (base, rel) = lieu_du_savoir(&s.racines, v)?;
+    let debut = match base.as_str() {
+        RACINE_JEU => "<dossier du jeu>",
+        RACINE_MY_GAMES => r"%USERPROFILE%\Documents\My Games",
+        RACINE_APPDATA_LOCAL => "%LOCALAPPDATA%",
+        _ => return None,
+    };
+    // Un jeton ou un « % » dans le chemin relatif serait résolu à son tour : jamais.
+    if rel.contains(['<', '>', '%', '\\']) {
+        return None;
+    }
+    // L2 : sous le dossier du jeu, jamais une racine où se posent les mods (Data…) ni un dossier sous elle, et au moins
+    // deux niveaux (jamais un dossier de premier niveau du jeu, qui pourrait être tout le jeu ou presque).
+    if base == RACINE_JEU {
+        let bas = rel.to_lowercase();
+        let dans_une_racine = s
+            .racines
+            .iter()
+            .filter(|r| r.base == RACINE_JEU)
+            .map(|r| r.chemin.trim_matches('/').to_lowercase())
+            .any(|r| !r.is_empty() && (bas == r || bas.starts_with(&format!("{r}/"))));
+        if dans_une_racine || rel.split('/').filter(|x| !x.is_empty()).count() < 2 {
+            return None;
+        }
+    }
+    let c = format!(r"{debut}\{}", rel.replace('/', r"\"));
+    chemin_parties_sur(&c).then_some(c)
+}
+
+/// L1 : un chemin de parties retenu (relu depuis le dossier du profil) est-il de la seule forme que
+/// [`chemin_parties_du_savoir`] écrit ? Un des trois débuts à jetons, puis au moins un sous-dossier ; aucun autre jeton
+/// (`%`, `<`, `>`), aucun « .. », aucun « : », aucun « / », aucun morceau vide ; deux niveaux sous le dossier du jeu.
+pub fn chemin_parties_sur(c: &str) -> bool {
+    const DEBUTS: [(&str, usize); 3] = [(r"<dossier du jeu>\", 2), (r"%USERPROFILE%\Documents\My Games\", 1), (r"%LOCALAPPDATA%\", 1)];
+    if c.len() > 400 || c.chars().any(char::is_control) {
+        return false;
+    }
+    DEBUTS.iter().any(|(debut, min)| {
+        let Some(reste) = c.strip_prefix(debut) else { return false };
+        let morceaux: Vec<&str> = reste.split('\\').collect();
+        !reste.contains(['%', '<', '>', ':', '/'])
+            && morceaux.len() >= *min
+            && morceaux.iter().all(|m| !m.trim().is_empty() && *m != "." && *m != "..")
+    })
+}
+
 /// Le plan de pose (pur) : chaque fichier de l'archive → sa racine de base et son chemin. Un fichier couvert par
 /// `ignorer` n'est pas posé ; un fichier couvert par AUCUNE règle fait refuser le mod entier. La règle la plus précise
 /// gagne (fichier exact, puis le préfixe le plus long). M2c : `vers` vide refusé (jamais servi par Firehouse), une

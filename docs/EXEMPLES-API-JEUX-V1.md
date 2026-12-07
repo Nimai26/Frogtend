@@ -3998,3 +3998,76 @@ seulement » est POSÉE (« Seb 04/12 : jouable hors ligne »), puisque c'est l'
 > - La veille : un trainer FLiNG plus récent pour un jeu possédé est signalé à un admin.
 > - L'analyse des jeux pour les mods (savoir + recommandations), au fil de l'eau, sous le plafond réglé par Seb
 >   (20 $/mois, échantillon de 3 d'abord) — servie ensuite par les routes 1.62 habituelles.
+
+## 🏪 1.66 — LES JEUX ET LE SAVOIR SELON LA BOUTIQUE (06/12/2026, formes servies relevées par Firehouse 4.59.0)
+
+Texte : `docs/PROJET-CONTRAT-1.66-RECU.md` (figé le 06/12). Fixtures : `src-tauri/fixtures/nexus166/` (le savoir Epic y
+est bâti sur le savoir réel de Skyrim SE `2026-12-04.5`, avec les différences relevées par Firehouse).
+
+### `GET /nexus/jeux` par AppName Epic (correspondance établie)
+
+```json
+GET /api/jeux/v1/nexus/jeux?epic_app=ac82db5035584c7f8a2c548d98c86b2c&epic_namespace=…&epic_item=…&titre=…
+{"jeux":[{"domaine":"skyrimspecialedition","nom":"Skyrim Special Edition","game_id":1704,"certitude":"haute","par":"correspondance","boutique":"epic"}]}
+```
+
+Sans correspondance établie : repli sur le titre (donné, sinon celui de la bibliothèque du profil), candidats toujours
+`moyenne`.
+
+### `GET /nexus/jeux` par un titre de boutique (titre réduit)
+
+```json
+GET /api/jeux/v1/nexus/jeux?titre=The%20Elder%20Scrolls%20V%3A%20Skyrim%20Special%20Edition
+{"jeux":[{"domaine":"skyrimspecialedition","nom":"Skyrim Special Edition","game_id":1704,"certitude":"moyenne","par":"titre_reduit"},
+         {"domaine":"skyrim","nom":"Skyrim","game_id":110,"certitude":"moyenne","par":"titre_reduit"}]}
+```
+
+`par` toujours présent : `titre` | `titre_reduit` | `correspondance` | `fiche` | `cle`.
+
+### `GET /nexus/skyrimspecialedition/savoir?boutique=epic`
+
+`etat: "a_confirmer"`, `boutique: "epic"`, `revision: "2026-12-06.1:epic"`, `version_jeu_visee: "1.7"`,
+`exe: {racine: "jeu", chemin: "SkyrimSE.exe"}`, racines `data` = jeu/`Data`, `appdata_jeu` = appdata_local/`Skyrim
+Special Edition EPIC`, `mes_jeux` = documents_my_games/`Skyrim Special Edition EPIC` ; activation `appdata_jeu` /
+`plugins.txt` (`liste_texte`, préfixe `*`, `utf-8`, `.esp`/`.esm`/`.esl`) ; `parties: {"racine": "mes_jeux", "chemin":
+"Saves"}` ; `chargeurs: [{"nom": "SKSE64 (build Epic Games Store)", "mod_id": null, "note": "hors Nexus
+(skse.silverlock.org) : prendre le build marqué Epic Games Store, pas celui de Steam"}]` ; `boutiques: ["steam"]` (servi
+tel quel). Le reste du savoir commun (reconnaissance, ne_jamais_ecraser, famille, gestionnaire…) inchangé.
+
+Sans paramètre, ou `?boutique=steam` : `etat: "verifie"`, `version_jeu_visee: "1.6"`, `parties: null`.
+
+### `GET /nexus/skyrimspecialedition/savoir?boutique=gog`
+
+```json
+{"ok":true,"jeu":"skyrimspecialedition","boutique":"gog","etat":"inconnu","motif":"savoir établi pour steam — pas encore pour gog"}
+```
+
+Boutique hors de la liste (steam, epic, gog, uplay, amazon, xboxone, battlenet) → 400 `corps_invalide`.
+
+### `POST /nexus/correspondances`
+
+```json
+POST /api/jeux/v1/nexus/correspondances
+{"boutique":"epic","id":"ac82db5035584c7f8a2c548d98c86b2c","domaine":"skyrimspecialedition"}
+→ {"ok":true,"etat":"proposee"}        (« etablie » avec un jeton admin ; idempotent)
+```
+
+Erreurs : 409 `deja_etablie`, 400 `corps_invalide`, 404 `introuvable`.
+
+### Plans d'un mod et d'un pack
+
+`…/mod/{id}/fichier/{fid}/plan?boutique=epic` et `…/pack/{id}/plan?boutique=epic` : `boutique` présent dans chaque
+état ; boutique inconnue pour ce jeu → `{"ok":true,"etat":"inconnu","motif":…}` sans plan.
+
+### 1.66 — relevés réels confirmés par Firehouse (07/12)
+
+- `cyberpunk2077/savoir?boutique=gog` → `etat: "verifie"`, `boutique: "gog"`, `boutiques: ["steam","gog"]`,
+  révision 2026-12-04.7 (pas de régression pour un jeu GOG).
+- `xcom2/savoir?boutique=steam` → `etat: "a_confirmer"`, `boutique: "steam"`, `boutiques: ["steam","gog"]`.
+- `boutique` revient TOUJOURS en écho, même quand l'état est `inconnu`.
+- Tableau du 07/12 : cyberpunk2077, residentevil22019, residentevil42023 = verifie (sans/steam/gog), inconnu (epic) ;
+  xcom2 = a_confirmer (sans/steam/gog), inconnu (epic) ; skyrimspecialedition = verifie (sans/steam), inconnu (gog),
+  a_confirmer (epic) ; eldenring = inconnu partout (échec de vérification depuis le 04/12).
+- Refus de `POST /nexus/correspondances` : corps toujours `{ok:false, code, detail}` — 400 `corps_invalide` (corps non
+  objet, boutique hors liste, id/epic_namespace/epic_item hors 1 à 200 caractères `[A-Za-z0-9_.:-]`), 404
+  `introuvable` (« jeu inconnu de Nexus »), 409 `deja_etablie` (« ce jeu est déjà relié à <domaine> », SEUL code 409).

@@ -1162,6 +1162,14 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Frogtend G1 (M2d ci-dessous), G2 retour de pose (proposition envoyée le 04/12 : POST /nexus/retours, événements
   fermés pose/retrait/lancement_ok/lancement_plante, codes fermés, aucun chemin ni texte libre), G3 interface des
   packs (sur la forme F3 seulement), G4 essais réels avec Seb.
+- **Contrat 1.66 côté Frogtend (0.254.0, 07/12)** : jeux Epic reconnus par `epic_app` (+ namespace, item, titre) ;
+  `?boutique=` envoyé au savoir et aux plans (mod, pack) pour toute boutique de la liste fermée, jamais aux trainers ;
+  réponse d'une autre boutique refusée, réponse SANS boutique acceptée seulement pour steam/gog (défaut d'avant 1.66),
+  sinon « Firehouse trop ancien ». POST /nexus/correspondances seulement au choix d'un candidat « moyenne » d'un jeu
+  Epic, une fois, échec dit sans défaire le choix. `parties` du savoir ajouté à TOUS les abris automatiques du jeu pour
+  le profil (choix validé : plus protecteur), chemin revérifié à chaque relecture. Le motif brut de Firehouse ne va
+  jamais à l'écran (phrase à nous). SKSE64 : Frogtend ne sait pas l'installer → avertissement clair, besoin 76
+  (outil du registre 1.63). Revues contrat / lancement / UI : 0 bloquant, tous les importants corrigés.
 - **Mods dans les jeux EPIC LIVRÉS en 0.252.0 (06/12)** (Seb, Skyrim SE Epic : « je ne vois rien concernant mod ni
   pack ») : Epic devient la 3e boutique acceptée (Steam B3, GOG M1). Prêt à écrire = manifeste Epic au même dossier,
   ni `bIsIncompleteInstall` ni `bNeedsValidation`, aucune fiche `Pending` pour cet AppName, jeu fermé ; version
