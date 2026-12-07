@@ -12,9 +12,12 @@
 > annoncée par Firehouse (éléments SKSE refusés/écartés sur Epic), puis outil SKSE64 Epic (besoin 76).
 - [x] 1. Skyrim Special Edition (Epic) ▸ 🧩 Mods : la page dit le jeu Nexus « Skyrim Special Edition » (ou te le fait
       choisir) — plus de « Firehouse n'a pas encore préparé les mods de ce jeu ».
-- [ ] 2. Onglet Packs : les packs de Skyrim s'affichent ; l'accord d'un pack dit « Tes parties d'abord » et, si besoin,
+> ✅ 07/12 (Firehouse 4.60.4) : accord du pack Epic VU par Seb — 17 éléments, 9 « Il attendra » (SKSE64 et ce qui en
+> dépend), 8 posables (1,3 Go). Pose NON faite : Seb ne veut pas modifier son Skyrim (07/12). Fausse alerte SKSE
+> retirée en 0.254.1.
+- [x] 2. Onglet Packs : les packs de Skyrim s'affichent ; l'accord d'un pack dit « Tes parties d'abord » et, si besoin,
       l'avertissement SKSE64.
-- [ ] 3. Pose du preset ReShade « Sharp and Colorful » : il est posé, le jeu se lance avec, tes parties Epic sont
+- [ ] 3. (plus tard, si Seb le veut) Pose du preset ReShade « Sharp and Colorful » : il est posé, le jeu se lance avec, tes parties Epic sont
       dans l'abri.
 - [ ] 4. Cyberpunk (GOG) ▸ 🧩 Mods : tout marche comme avant (Mes mods, Tous les mods, trainer).
 

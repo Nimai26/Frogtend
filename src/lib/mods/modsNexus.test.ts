@@ -13,7 +13,6 @@ import {
   blocsFiche,
   detailCandidat,
   libelleCandidat,
-  lignesChargeurs,
   phraseSavoirBoutique,
   texteCorrespondance,
   incompatibleCertain,
@@ -166,18 +165,13 @@ describe('accord et comptes rendus', () => {
     expect(simple).not.toContain('Frogtend ne sait pas encore installer');
   });
 
-  it('contrat 1.66 (U2) : le chargeur que Frogtend ne sait pas installer (SKSE64) est dit avant le oui, sans lien ni « build »', () => {
+  it('contrat 1.66 : aucun avertissement générique de chargeur dans l’accord d’un mod posable (Firehouse refuse les mods qui en dépendent)', () => {
     const nom = savoirEpic.chargeurs[0].nom.split('(')[0].trim();
-    const t = texteAccordNexus('SkyUI', { ...prep, chargeurs_hors_frogtend: [nom] }, 'g');
-    expect(t).toContain('⚠ Ce mod a besoin de SKSE64, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.');
-    expect(t).not.toMatch(/build|silverlock|http/i);
-    // Au canapé : la même phrase, sans rien à faire sur un site.
-    const canape = texteAccordNexus('SkyUI', { ...prep, chargeurs_hors_frogtend: [nom] }, 'g', true);
-    expect(canape).toContain('⚠ Ce mod a besoin de SKSE64, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.');
-    expect(canape).not.toMatch(/site|build|silverlock|http/i);
-    expect(lignesChargeurs(['SKSE64'], true, 'Ce pack')).toEqual(['⚠ Ce pack a besoin de SKSE64, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.']);
-    expect(lignesChargeurs([' ', ''])).toEqual([]);
-    expect(lignesChargeurs(undefined)).toEqual([]);
+    for (const canape of [false, true]) {
+      const t = texteAccordNexus('USSEP', { ...prep, chargeurs_hors_frogtend: [nom] }, 'g', canape);
+      expect(t).not.toContain('Frogtend ne sait pas encore installer');
+      expect(t).not.toContain('il ne marchera pas');
+    }
   });
 
   it('contrat 1.66 (U1) : notre phrase pour la boutique du jeu, jamais le motif brut', () => {

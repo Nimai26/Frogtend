@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.254.1 — 🐉 Accord des packs Epic sans fausse alerte
+
+- L'accord d'un pack ou d'un mod de Skyrim Epic ne dit plus « ce pack a besoin de SKSE64… il ne marchera pas » :
+  Firehouse refuse maintenant un par un les mods qui ont besoin de SKSE64 (« Il attendra »), et ceux qui restent
+  marchent sans lui (essai de Seb, 07/12).
+
 ## 0.254.0 — 🐉 Les mods de Skyrim Special Edition version Epic
 
 - Les jeux Epic sont reconnus par Nexus Mods grâce à leur identifiant Epic (contrat 1.66 de Firehouse). Quand Firehouse

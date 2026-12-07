@@ -222,17 +222,6 @@ export function phraseSavoirBoutique(s: SavoirModsPc | null | undefined): string
   return `Firehouse ne sait pas encore poser les mods de la version ${nomBoutique(b)} de ce jeu${parenthese}.`;
 }
 
-/** U2 : les chargeurs (« SKSE64 ») que Frogtend ne sait pas encore installer, dits avant le oui : une ligne chacun,
- * sans lien ni « build ». Au bureau, d'où il vient (son site officiel, sans adresse) ; au canapé, rien à faire au clavier
- * n'est demandé. `sujet` : « Ce mod » ou « Ce pack ». */
-export function lignesChargeurs(noms: string[] | null | undefined, canape = false, sujet = 'Ce mod'): string[] {
-  const fin = canape ? '' : ' Cet outil s’installe à la main, depuis son site officiel.';
-  return (noms ?? [])
-    .map((n) => n.trim())
-    .filter((n) => n.length > 0)
-    .map((n) => `⚠ ${sujet} a besoin de ${n}, un outil que Frogtend ne sait pas encore installer : sans lui, il ne marchera pas.${fin}`);
-}
-
 /** M3b : les gestes à faire à la main après la pose, dits AVANT le oui (au canapé : à la souris, sur l'écran du PC). */
 export function texteGestes(gestes: string[], canape: boolean): string[] {
   if (!gestes.length) return [];
@@ -288,7 +277,8 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   if (p.preset) l.push(LIGNE_PRESET);
   // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
   if (p.avertissement_pose?.trim()) l.push(`⚠ ${p.avertissement_pose.trim()}`);
-  l.push(...lignesChargeurs(p.chargeurs_hors_frogtend, canape));
+  // Contrat 1.66 (Firehouse 4.60.3) : un mod qui a besoin d'un chargeur non servi (SKSE64 Epic) est REFUSÉ par son
+  // plan, avec son motif ; un mod posable n'en a pas besoin : aucun avertissement générique ici (essai de Seb, 07/12).
   l.push(...texteGestes(p.a_la_main ?? [], canape));
   if (p.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
   if (p.sauvegardes?.trim()) l.push(`💾 Tes parties : ${p.sauvegardes.trim()}`);
