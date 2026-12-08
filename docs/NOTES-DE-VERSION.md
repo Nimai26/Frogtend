@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.257.1 — 🧰 Cheat Engine sans questions en anglais
+
+- Les deux questions de Cheat Engine à son premier lancement (le tutoriel, et CEShare, qui interroge le site de Cheat
+  Engine avec le nom du jeu) ne s'affichent plus : Frogtend répond « non » aux deux, une fois pour chaque profil
+  (décision de Seb). Tu peux toujours activer CEShare dans les réglages de Cheat Engine : ton choix est gardé.
+
 ## 0.257.0 — 🧰 Cheat Engine proposé d'office
 
 - Au démarrage, Frogtend propose dans UNE seule fenêtre les outils utiles pour tes jeux (aujourd'hui Cheat Engine),

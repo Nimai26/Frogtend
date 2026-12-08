@@ -14,6 +14,7 @@
 - [x] 2. Relancer Cheat Engine (🎯 Triches et mods ▸ 🧰 Lancer Cheat Engine) : PLUS de message « FontSizeAllForms.lua ».
       → ✅ 08/12 : plus d'erreur. MAIS deux questions anglaises de Cheat Engine au 1er lancement : « Enable the use of
       CEShare table lookups? » (Seb : Yes) et « try out the tutorial? » (Seb : No) → à pré-répondre par Frogtend.
+- [ ] 2 bis. (0.257.1) Fermer Cheat Engine, mettre à jour Frogtend, relancer Cheat Engine : AUCUNE question en anglais.
 - [ ] 3. Au canapé : réglages d'un jeu PC ▸ « 🧰 Installer les outils » : la fenêtre, focus sur « Plus tard ».
 
 ## 🛡 Anti-triche dans les mods (0.256.0 et 0.256.1)

@@ -648,7 +648,42 @@ pub fn preparer(cle: &str, dossier_ce: &Path, profil: &str) -> Resultat<()> {
     if du_profil.is_file() {
         importer(&du_profil)?;
     }
+    // Un confort : un échec n'empêche jamais de lancer Cheat Engine (au pire, ses deux questions anglaises).
+    poser_reponses_premier_lancement(cle, dossier_ce, profil);
     Ok(())
+}
+
+/// Le témoin (dans le dossier du profil) : les réponses de premier lancement sont déjà posées pour ce profil.
+const TEMOIN_REPONSES: &str = "reponses-premier-lancement-1";
+
+/// Seb, 08/12 : les deux questions anglaises du premier lancement de Cheat Engine ne s'affichent jamais — « Do you want
+/// to try out the tutorial? » (valeur `First Time User` = 0) et « Enable the use of CEShare table lookups? » (`ceshare` ▸
+/// `enabled` = "0", lu par autorun\ceshare.lua : la question n'est posée que si la valeur manque ; CEShare interroge le
+/// site de Cheat Engine avec le jeu attaché). Ce sont les valeurs que Cheat Engine écrit lui-même après ses questions.
+/// - « non » pour TOUT LE MONDE (décision de Seb, même pour un profil qui avait dit oui) : posé d'office une fois par
+///   profil (témoin écrit seulement quand les deux valeurs sont posées) ;
+/// - ensuite, seulement une valeur MANQUANTE est reposée (un lancement raté avant le rangement l'a perdue) : un choix fait
+///   plus tard dans les réglages de Cheat Engine est respecté.
+/// Un échec de reg.exe est ignoré : l'essai recommence au lancement suivant.
+fn poser_reponses_premier_lancement(cle: &str, dossier_ce: &Path, profil: &str) {
+    let temoin = crate::emulateurs_profils::dossier_du_profil(dossier_ce, profil).join(TEMOIN_REPONSES);
+    let deja = temoin.is_file();
+    let ceshare = format!(r"{cle}\ceshare");
+    let presente = |c: &str, v: &str| reg(&["query", c, "/v", v]).is_ok_and(|o| o.status.success());
+    let mut toutes = true;
+    for (c, v, t, d) in [(cle, "First Time User", "REG_DWORD", "0"), (ceshare.as_str(), "enabled", "REG_SZ", "0")] {
+        if deja && presente(c, v) {
+            continue;
+        }
+        toutes &= reg(&["add", c, "/v", v, "/t", t, "/d", d, "/f"]).is_ok_and(|o| o.status.success());
+    }
+    if !deja && toutes {
+        if let Some(p) = temoin.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let _ = std::fs::write(&temoin, "Frogtend a répondu « non » au tutoriel et à CEShare pour ce profil (Seb, 08/12).
+");
+    }
 }
 
 /// À la fermeture de Cheat Engine : ses réglages vont dans le dossier du profil, puis la clé quitte le registre.
@@ -1015,7 +1050,8 @@ mod tests {
         // Une clé d'avant Frogtend : gardée à part, puis retirée.
         ajouter("Origine", "seb");
         preparer(&cle, d.path(), "Seb").unwrap();
-        assert!(!cle_existe(&cle));
+        assert!(!lire("Origine").contains("seb"), "la clé d'avant est retirée (seules les réponses de premier lancement restent)");
+        assert!(lire("First Time User").contains("0x0"));
         assert!(d.path().join(".frogtend-sauvegardes/registre-avant-frogtend.reg").is_file());
 
         // Seb règle Cheat Engine ; à la fermeture, ses réglages vont dans son profil.
@@ -1024,12 +1060,27 @@ mod tests {
         assert!(!cle_existe(&cle));
         assert!(fichier_du_profil(d.path(), "Seb").is_file());
 
-        // Léa : pas de réglages à elle → clé vide ; ceux de Seb ne la suivent pas.
+        // Léa : pas de réglages à elle → seulement les réponses de premier lancement ; ceux de Seb ne la suivent pas.
         preparer(&cle, d.path(), "Léa").unwrap();
-        assert!(!cle_existe(&cle));
+        assert!(!lire("Theme").contains("sombre"));
+        assert!(lire("First Time User").contains("0x0"));
+        let ceshare = format!(r"{cle}\ceshare");
+        let enabled = || String::from_utf8_lossy(&reg(&["query", &ceshare, "/v", "enabled"]).unwrap().stdout).to_string();
+        assert!(enabled().contains("REG_SZ    0"), "{}", enabled());
+        ranger(&cle, d.path(), "Léa").unwrap();
         // Seb revient : ses réglages reviennent.
         preparer(&cle, d.path(), "Seb").unwrap();
         assert!(lire("Theme").contains("sombre"));
+        // Les réponses ne sont posées qu'UNE fois par profil : un choix fait ensuite est respecté.
+        assert!(reg(&["add", &ceshare, "/v", "enabled", "/t", "REG_SZ", "/d", "1", "/f"]).unwrap().status.success());
+        ranger(&cle, d.path(), "Seb").unwrap();
+        preparer(&cle, d.path(), "Seb").unwrap();
+        assert!(enabled().contains("REG_SZ    1"), "{}", enabled());
+        // Une valeur perdue (lancement raté avant le rangement) est reposée, même avec le témoin.
+        assert!(reg(&["delete", &ceshare, "/v", "enabled", "/f"]).unwrap().status.success());
+        ranger(&cle, d.path(), "Seb").unwrap();
+        preparer(&cle, d.path(), "Seb").unwrap();
+        assert!(enabled().contains("REG_SZ    0"), "{}", enabled());
         ranger(&cle, d.path(), "Seb").unwrap();
         assert!(!cle_existe(&cle));
 

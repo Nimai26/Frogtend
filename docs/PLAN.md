@@ -1195,6 +1195,8 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   7.7.0.10621 corrigé le 08/12, FontSizeAllForms.lua sans U+00A0 et ses trois « > » remis, 41 956 164 o, sha256 fcd8c009…, 53 .lua passés par
   luac5.4 -p) doit être proposé en mise à jour —
   noter le sha256 du paquet à l'installation ; aujourd'hui seule la version compte, donc rien n'est proposé.
+- **Cheat Engine, premier lancement (Seb, 08/12)** : « non » au tutoriel et à CEShare pour tout le monde, posé une
+  fois par profil (`First Time User`=0, `ceshare\enabled`="0"), choix ultérieurs respectés. Livré en 0.257.1.
 - **Contrat 1.68 tables CE FIGÉ (08/12)** : ouverture par l'autorun de Frogtend (PID, `processus` = vérification),
   rangement `<cle>-r<revision>-<nom_fichier>`, sha256 + taille vérifiés, entrée `valeur` figée à sa valeur actuelle,
   retours mesurés depuis l'accusé de l'autorun (120 s / 60 s). **À demander à Seb en codant** : (1) la question Lua
