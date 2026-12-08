@@ -1186,6 +1186,11 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   forme acceptée ; `aucun` (lue ou déduite) → plus de question « Risque de bannissement » sur les mods du jeu ;
   `present` → la phrase de Firehouse en tête de la page Mods (bureau et canapé) + une ligne dans chaque accord, sans
   fenêtre de plus ; clé absente/illisible/hors liste → `inconnu` (comportement actuel). Codé seulement sur relevés réels.
+- **✅ Outils installés d'office (Seb, 08/12)** : Cheat Engine (et chaque outil GLOBAL prévu) est proposé au 1er
+  lancement de Frogtend — et après une mise à jour si un outil manque — dans UNE seule fenêtre d'accord (liste, tailles,
+  un oui = tout s'installe, aucune autre question). Dossier par défaut sans question : `…\Frogtend\Outils` à côté des
+  émulateurs (disque des jeux ; chez Seb E:\Frogtend\Outils, déjà réglé), modifiable dans les réglages. Jamais dans le
+  dossier du programme. À faire dans le lot Cheat Engine, avant les tables.
 - **Contrat 1.68 tables CE FIGÉ (08/12)** : ouverture par l'autorun de Frogtend (PID, `processus` = vérification),
   rangement `<cle>-r<revision>-<nom_fichier>`, sha256 + taille vérifiés, entrée `valeur` figée à sa valeur actuelle,
   retours mesurés depuis l'accusé de l'autorun (120 s / 60 s). **À demander à Seb en codant** : (1) la question Lua
