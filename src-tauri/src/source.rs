@@ -1684,6 +1684,37 @@ mod tests {
         }
     }
 
+    /// Contrat 1.68 (accord de Seb, 08/12) : relevé RÉEL en lecture seule de la première table Cheat Engine servie
+    /// (Kingdom Come: Deliverance, `ce_1`) : la recherche et le fichier .CT copiés dans `FROGTEND_SORTIE`, taille et
+    /// sha256 comparés à ceux annoncés. Rien n'est installé ni envoyé ; le jeton n'est jamais affiché.
+    /// `FROGTEND_PROFIL_ESSAI=<id> FROGTEND_SORTIE=<dossier> cargo test essai_tables_1_68 -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn essai_tables_1_68() {
+        use crate::coffre::Coffre as _;
+        let profil = std::env::var("FROGTEND_PROFIL_ESSAI").expect("FROGTEND_PROFIL_ESSAI");
+        let sortie = std::path::PathBuf::from(std::env::var("FROGTEND_SORTIE").unwrap());
+        let jeton = crate::coffre::CoffreWindows.lire(&profil).unwrap().expect("pas de jeton");
+        let c = crate::firehouse::Client::nouveau("https://jeux.hikari-no-sekai.fr", &jeton).unwrap();
+        let route = "/triche/recherche?titre=Kingdom%20Come%3A%20Deliverance&plateforme=Windows";
+        let Ok(crate::firehouse::Reponse::Corps { octets, .. }) = c.obtenir(route, None).await else { panic!("recherche illisible") };
+        std::fs::write(sortie.join("triche-kcd.json"), &octets).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&octets).unwrap();
+        let tables = v["cheat_engine"].as_array().cloned().unwrap_or_default();
+        println!("== recherche : {} octets, {} table(s)", octets.len(), tables.len());
+        for t in tables {
+            let cle = t["cle"].as_str().unwrap_or("").to_string();
+            println!("== {cle} r{} {} : {} octets annoncés, {} entrées", t["revision"], t["nom_fichier"], t["taille"], t["entrees"].as_array().map_or(0, |e| e.len()));
+            if !cle.starts_with("ce_") || !cle[3..].chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let f = sortie.join(format!("{cle}.CT"));
+            let n = Source::Firehouse(crate::firehouse::Client::nouveau("https://jeux.hikari-no-sekai.fr", &jeton).unwrap()).telecharger_route(&format!("/triche/tables/{cle}/fichier"), &f, &|_, _| {}).await.unwrap();
+            let sha = crate::sauvegarde::empreinte(&f).unwrap();
+            println!("   reçu {n} octets ; sha256 {} ({})", if Some(sha.as_str()) == t["sha256"].as_str() { "conforme" } else { "DIFFÉRENT" }, sha);
+        }
+    }
+
     /// Lot S4 (accord de Seb, 23/11) : relevé RÉEL en lecture seule de `/moi ▸ sauvegarde` et de `GET /sauvegarde`
     /// (quota, place utilisée). Deux demandes espacées de 3 s ; rien d'écrit chez Firehouse ; le jeton n'est jamais
     /// affiché. Seules les clés de `/moi` hors `sauvegarde` sont montrées (pas leurs valeurs).
