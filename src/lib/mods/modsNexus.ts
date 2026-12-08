@@ -238,8 +238,10 @@ export const LIGNE_GARDE_FLUFFY =
 /** Le texte de l'accord chiffré d'un mod, AVANT tout téléchargement : ce qui sera téléchargé (le mod et ses prérequis
  * ajoutés d'office), le savoir préparé par l'IA, ce que le mod peut faire aux parties, et ce que Frogtend garde de côté
  * (`garde` : la ligne selon la boutique du jeu). M3b : les gestes à la main (lus dès le plan « a_obtenir ») y sont dits,
- * au canapé « à la souris, sur l'écran du PC » ; un jeu confié à Fluffy dit qu'il ne touche pas au jeu. */
-export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string, canape = false): string {
+ * au canapé « à la souris, sur l'écran du PC » ; un jeu confié à Fluffy dit qu'il ne touche pas au jeu. `antiTriche` :
+ * la phrase d'un jeu à anti-triche (Seb, 08/12), en UNE ligne — l'avertissement « anti_triche » des outils n'est alors
+ * pas redit. */
+export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string, canape = false, antiTriche: string | null = null): string {
   const ajoutes = p.prerequis.filter((x) => !x.deja_pose);
   const deja = p.prerequis.filter((x) => x.deja_pose);
   // M3a : les outils (REFramework…) reconnus parmi les prérequis de la fiche : ajoutés d'office, comptés dans le total.
@@ -255,7 +257,8 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   // M3c : les paquets d'effets d'un preset regroupés en UNE ligne française.
   l.push(...lignesOutils(tous));
   // Les avertissements des outils à poser et ceux du plan (lus dès son état « a_obtenir »), chaque idée une fois.
-  const av = avertissementsOutils(outils, p.avertissements ?? []);
+  const ligneAnti = ligneAntiTriche(antiTriche);
+  const av = avertissementsOutils(outils, p.avertissements ?? [], new Set(ligneAnti ? ['anti_triche'] : []));
   if (av.length) l.push(av.join('\n'));
   if (outils.length) l.push(`⏱ ${dureeOutils(outils)}`);
   if (ajoutes.length) {
@@ -277,6 +280,7 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   if (p.preset) l.push(LIGNE_PRESET);
   // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
   if (p.avertissement_pose?.trim()) l.push(`⚠ ${p.avertissement_pose.trim()}`);
+  if (ligneAnti) l.push(ligneAnti);
   // Contrat 1.66 (Firehouse 4.60.3) : un mod qui a besoin d'un chargeur non servi (SKSE64 Epic) est REFUSÉ par son
   // plan, avec son motif ; un mod posable n'en a pas besoin : aucun avertissement générique ici (essai de Seb, 07/12).
   l.push(...texteGestes(p.a_la_main ?? [], canape));
@@ -315,8 +319,15 @@ export const PHRASES_AVERTISSEMENT: Record<string, string> = {
   dll_deposee: '🧩 Un fichier est ajouté au dossier du jeu pour charger les mods.',
   exe_patche: '🛠 Le programme du jeu est modifié (l’original est gardé de côté).',
   // M3c (contrat 1.63 lot 3) : la sorte ajoutée à la liste commune.
-  anti_triche: '🎮 Dans un jeu en ligne, l’anti-triche peut le refuser : à réserver aux jeux en solo.',
+  anti_triche: '🎮 Dans un jeu en ligne, l’anti-triche peut le refuser : à réserver au jeu hors ligne.',
 };
+
+/** La phrase d'un jeu à anti-triche (fabriquée par le cœur, `anti_triche_texte`) telle que l'accord de pose la dit
+ * (Seb, 08/12 ; `''` : aucune). */
+export function ligneAntiTriche(phrase: string | null | undefined): string {
+  const t = phrase?.trim();
+  return t ? `🛡 ${t}` : '';
+}
 
 /** La phrase d'un avertissement : le texte de Firehouse SEUL quand il y en a un ; sinon la phrase courte de sa sorte
  * (inconnue : une phrase neutre). */

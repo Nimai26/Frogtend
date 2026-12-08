@@ -371,6 +371,8 @@ export interface OutilModPc {
   avertissements: AvertissementModPc[];
   etat: 'a_poser' | 'deja_pose' | 'mise_a_jour';
   version_posee: string | null;
+  /** Un trainer (Seb, 08/12 : refusé dans un jeu à anti-triche ; l'accord d'un pack le dit). */
+  trainer?: boolean;
 }
 
 /** M5a (contrat 1.63 lot 4a) : une touche d'un trainer et son effet, en français. */
@@ -932,10 +934,23 @@ export type InstallationFirehouse =
   | { sorte: 'installe'; emulateur: EmulateurInstalle }
   | { sorte: 'a_choisir'; dossier: string; version: string; candidats: string[] };
 
+/** Une entrée de `cheat_engine[]` : la forme du contrat 13 (un lien) ou celle du 1.68 (une table servie). Rien n'est
+ * supposé : chaque champ peut manquer. */
+export interface TableCeServie {
+  titre?: string;
+  nom?: string;
+  version_jeu?: string;
+  source?: string | { sorte?: string; url_affichee?: string | null; auteur?: string | null } | null;
+  page?: string;
+  fichier?: string | null;
+  cible?: { plage?: { texte?: string | null } | null } | null;
+}
+
 /** Les triches et mods d'un jeu (contrat 13). */
 export interface TrichesJeu {
   codes: { cle: string; emulateur: string; format: string; titre: string; nb_codes?: number; source?: string; correspondance?: string; confiance?: number; nom_fichier?: string }[];
-  cheat_engine: { titre: string; version_jeu?: string; source?: string; page?: string; fichier?: string | null }[];
+  /** Contrat 13 (lien) OU 1.68 (table servie : `nom`, `source` objet, `cible.plage`) — lu par `src/lib/mods/tableCe.ts`. */
+  cheat_engine: TableCeServie[];
   /** Contrat 1.19 : fichiers, refus, liens cités (`src/lib/mods/mods.ts`). */
   mods: (ModJeu & { auteur?: string; version?: string; source?: string; maj_le?: string })[];
   maj_le: string | null;
@@ -1132,7 +1147,9 @@ export interface RisqueTriche {
   anti_triche: string | null;
   en_ligne: string | null;
   inconnu: boolean;
-  /** Contrat 1.67 (mods seulement) : la phrase de Firehouse d'un jeu à anti-triche, ajoutée au refus. */
+  /** Contrat 1.67 (mods seulement) : la phrase d'un jeu à anti-triche (celle de Firehouse, sinon celle du cœur),
+   * toujours remplie quand `anti_triche` est connu — dite dans l'accord de pose et en tête de la page Mods (Seb, 08/12 :
+   * les mods y sont permis, plus refusés). */
   anti_triche_texte?: string | null;
   /** Contrat 1.67 (mods seulement) : un refus du cœur, dit tel quel AVANT la pose (celle-ci le dirait de toute façon). */
   refus?: string | null;
@@ -2132,9 +2149,11 @@ export const api = {
   partiesAbris: (id: number) => appeler<AbriVu[]>('parties_abris', { id }),
   /** Le risque de brancher Cheat Engine sur ce jeu (Seb, 21/10 : anti-triche = refus ; en ligne ou inconnu = avertir). */
   cheatengineRisque: (id: number) => appeler<RisqueTriche>('cheatengine_risque', { id }),
-  /** Contrat 1.67 : le risque d'un MOD ou d'un PACK PC (le savoir « aucun » : rien à demander ; « présent » : refus avec
-   * la phrase de Firehouse ; sinon comme Cheat Engine). Le cœur revérifie à la pose. */
-  modsRisque: (id: number) => appeler<RisqueTriche>('mods_risque', { id }),
+  /** Contrat 1.67 : le risque d'un MOD ou d'un PACK PC (le savoir « aucun » : rien à demander ; un anti-triche connu :
+   * permis avec l'accord, sa phrase dans `anti_triche_texte` — Seb, 08/12 ; sinon comme Cheat Engine). Le cœur
+   * revérifie à la pose. `domaine` : le domaine de Nexus qui sera POSÉ (son savoir, celui que la pose lira) ; sans lui,
+   * le jeu de Nexus retenu. */
+  modsRisque: (id: number, domaine: string | null = null) => appeler<RisqueTriche>('mods_risque', { id, domaine }),
   jeuTriches: (id: number) => appeler<TrichesJeu>('jeu_triches', { id }),
   /** Les mods installés dans un jeu du PC (contrat 1.19, lot 0.81.0). */
   modsInstalles: (id: number) => appeler<ModInstalle[]>('mods_installes', { id }),
@@ -2304,8 +2323,9 @@ export const api = {
   modsPcPackOutilsTelecharger: (id: number, domaine: string, cles: string[], outilsAcceptes: string[], outilsMaj: string[], suivi: number, profil: string | null = null) =>
     appeler<void>('mods_pc_pack_outils_telecharger', { id, domaine, cles, outilsAcceptes, outilsMaj, suivi, profil }),
   /** M4a : pose les outils seuls d'un pack (pendant sa pose) ; rend les clés posées. */
+  /** Rend les clés posées, et les outils REFUSÉS avec leur motif (un trainer dans un jeu à anti-triche, Seb 08/12). */
   modsPcPackOutils: (id: number, domaine: string, cles: string[], outilsAcceptes: string[], outilsMaj: string[], suivi: number, profil: string | null = null) =>
-    appeler<string[]>('mods_pc_pack_outils', { id, domaine, cles, outilsAcceptes, outilsMaj, suivi, profil }),
+    appeler<{ poses: string[]; refuses: { cle: string; motif: string }[] }>('mods_pc_pack_outils', { id, domaine, cles, outilsAcceptes, outilsMaj, suivi, profil }),
   tricheInstaller: (id: number, cle: string, programme: string, ligne: string) =>
     appeler<string>('triche_installer', { id, cle, programme, ligne }),
   jeuTailleInstallation: (id: number) => appeler<number>('jeu_taille_installation', { id }),

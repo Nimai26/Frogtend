@@ -937,6 +937,14 @@ l'utiliser sans l'afficher ni l'écrire est à convenir avec Seb.
   (sauf un jeton refusé, dit) ; à la pose, l'erreur telle quelle (jamais « confirme d'abord le risque »).
   `liste` et `texte` sont aussi débarrassés des caractères de format invisibles (U+200B-200F, U+202A-202E, U+2066-2069,
   U+FEFF).
+- **0.256.1 (08/12, décision de Seb « Confirmé A »)** : les points 1 et 3 ci-dessus ne REFUSENT plus. Un anti-triche
+  connu (savoir `present`, dossier du jeu ou `/triche`) permet le mod ou le pack, pour TOUT jeu PC (boutique ou
+  Firehouse), avec l'accord de pose obligatoire : une seule ligne « 🛡 <phrase> » dans l'accord (phrase `texte` de
+  Firehouse, sinon `commandes::phrase_anti_triche` : « Ce jeu a un anti-triche (X) : les mods sont à réserver au jeu
+  hors ligne. »), et le bandeau en tête des 3 onglets de la page Mods (source `mods_risque`). Restent des refus : le
+  dossier de boutique trop grand, Cheat Engine, les trainers. Hors boutique : aucune question en ligne/inconnu ; une
+  erreur de lecture du savoir à la pose vaut « savoir absent » (seul un 401 remonte). Firehouse 4.61.1 n'émet plus
+  `refus: "anti_triche"` sur les mods de `/triche`.
 
 ### 1.66 (FIGÉ le 06/12, SERVI en Firehouse 4.59.0) — les jeux et le savoir des mods selon la BOUTIQUE (besoins 74, 75)
 

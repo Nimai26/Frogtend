@@ -12,7 +12,7 @@ const f = vi.hoisted(() => ({
   informer: vi.fn(async (..._a: unknown[]) => {}),
   toast: vi.fn(),
   goto: vi.fn(async (..._a: unknown[]) => {}),
-  accord: vi.fn(async (..._a: unknown[]): Promise<boolean | null> => false),
+  accord: vi.fn(async (..._a: unknown[]): Promise<{ accepte: boolean; ligne: string | null } | null> => ({ accepte: false, ligne: null })),
   copie: vi.fn(async (..._a: unknown[]) => true),
   abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => faire()),
   desinstaller: vi.fn(async (..._a: unknown[]) => ({ gardes: [], laisses_a_la_boutique: [] })),
@@ -73,7 +73,7 @@ beforeEach(() => {
   for (const x of Object.values(f)) if (typeof x === 'function') x.mockClear();
   f.canape = false;
   f.confirmer.mockImplementation(async () => true);
-  f.accord.mockImplementation(async () => false);
+  f.accord.mockImplementation(async () => ({ accepte: false, ligne: null }));
   f.choisir.mockImplementation(async () => null);
   tele.jeux = {
     1: jeu(1, null),
@@ -189,9 +189,9 @@ describe('retirer un mod d’un jeu Epic', () => {
 
 describe('installer un mod proposé', () => {
   it('un jeu GOG : le risque d’un jeu en ligne est demandé d’abord, puis passé au cœur', async () => {
-    f.accord.mockImplementation(async () => true);
+    f.accord.mockImplementation(async () => ({ accepte: true, ligne: null }));
     expect(await installerModPropose(3, propose())).toBe(true);
-    expect(f.accord).toHaveBeenCalledWith(3);
+    expect(f.accord).toHaveBeenCalledWith(3, true);
     expect(f.installer).toHaveBeenCalledWith(3, 'Widescreen Fix', 'x.zip', false, 7, true);
     // Le message ne parle pas de Steam pour un jeu GOG.
     const message = (f.confirmer.mock.calls.at(-1)![1] as { message: string }).message;
@@ -199,17 +199,35 @@ describe('installer un mod proposé', () => {
     expect(message).toMatch(/sa boutique/);
   });
 
-  it('un refus (anti-triche) : rien n’est installé', async () => {
+  it('un mod « à confirmer » au canapé : « au bureau seulement » AVANT le risque (rien n’est lu ni demandé)', async () => {
+    f.canape = true;
+    expect(await installerModPropose(3, propose({ fichiers: [{ ...fichier, a_confirmer: true }] }))).toBe(false);
+    expect(f.accord).not.toHaveBeenCalled();
+    expect(f.choisir).not.toHaveBeenCalled();
+    expect(f.installer).not.toHaveBeenCalled();
+  });
+
+  it('un refus (dossier trop grand) : rien n’est installé', async () => {
     f.accord.mockImplementation(async () => null);
     expect(await installerModPropose(2, propose())).toBe(false);
     expect(f.installer).not.toHaveBeenCalled();
   });
 
-  it('un jeu hors boutique : pas de question de risque ; « à côté du programme » proposé pour un mod à confirmer', async () => {
+  it('un anti-triche connu (Seb, 08/12), jeu hors boutique : permis, UNE ligne dans l’accord, l’accord passé au cœur', async () => {
+    const phrase = 'Ce jeu a un anti-triche (Easy Anti-Cheat) : les mods sont à réserver au jeu hors ligne.';
+    f.accord.mockImplementation(async () => ({ accepte: true, ligne: phrase }));
+    expect(await installerModPropose(1, propose())).toBe(true);
+    expect(f.accord).toHaveBeenCalledWith(1, false);
+    const message = (f.confirmer.mock.calls.at(-1)![1] as { message: string }).message;
+    expect(message.split('\n\n').filter((l) => l.includes('anti-triche'))).toEqual([`🛡 ${phrase}`]);
+    expect(f.installer).toHaveBeenCalledWith(1, 'Widescreen Fix', 'x.zip', false, 7, true);
+  });
+
+  it('un jeu hors boutique : le risque lu sans question de boutique ; « à côté du programme » proposé pour un mod à confirmer', async () => {
     f.choisir.mockImplementation(async () => 'programme');
     const m = propose({ fichiers: [{ ...fichier, a_confirmer: true }] });
     expect(await installerModPropose(1, m)).toBe(true);
-    expect(f.accord).not.toHaveBeenCalled();
+    expect(f.accord).toHaveBeenCalledWith(1, false);
     expect((f.choisir.mock.calls[0][1] as { valeur: string }[]).map((o) => o.valeur)).toEqual(['page', 'racine', 'programme']);
     expect(f.installer).toHaveBeenCalledWith(1, 'Widescreen Fix', 'x.zip', true, 7, false);
   });

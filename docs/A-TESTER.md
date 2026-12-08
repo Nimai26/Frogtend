@@ -6,10 +6,13 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
-## 🛡 Anti-triche dans les mods (0.256.0)
+## 🛡 Anti-triche dans les mods (0.256.0 et 0.256.1)
 - [ ] 1. Cyberpunk ▸ 🧩 Mods ▸ Tous les mods ▸ ⬇ Installer un petit mod : AUCUNE question « Risque de bannissement »
       (l'accord du mod s'ouvre directement). Tu peux annuler à l'accord.
 - [ ] 2. XCOM 2 ▸ 🧩 Mods ▸ un mod : la question « Risque de bannissement » est toujours là (jeu en ligne). Annuler.
+- [ ] 3. (0.256.1) Un jeu à anti-triche (Elden Ring, s'il est installé) ▸ 🧩 Mods : la phrase 🛡 « Ce jeu a un
+      anti-triche… hors ligne » en tête des onglets ; ⬇ Installer un mod : PAS de refus, l'accord s'ouvre avec la ligne 🛡.
+      Annuler. Même chose au canapé (Taodbox) à la manette.
 
 ## 🧰 Cheat Engine plus sûr (0.255.0) — à faire ENSEMBLE, une étape à la fois
 - [ ] 0. Avant tout : ouvrir Cheat Engine (Firehouse 7.7) seul, et vérifier dans ses réglages que les options « mode

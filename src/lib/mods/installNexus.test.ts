@@ -17,7 +17,7 @@ const f = vi.hoisted(() => ({
   informer: vi.fn(async (..._a: unknown[]) => {}),
   toast: vi.fn(),
   fomod: vi.fn(),
-  accordSteam: vi.fn(async (..._a: unknown[]): Promise<boolean | null> => false),
+  accordSteam: vi.fn(async (..._a: unknown[]): Promise<{ accepte: boolean; ligne: string | null } | null> => ({ accepte: false, ligne: null })),
   copie: vi.fn(async (..._a: unknown[]) => true),
   abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => {
     f.ordre.push('abri');
@@ -99,7 +99,7 @@ beforeEach(() => {
   f.poser.mockImplementation(async () => pose);
   f.telecharger.mockImplementation(async () => ({ etat: 'pret' }));
   f.installes.mockImplementation(async () => []);
-  f.accordSteam.mockImplementation(async () => false);
+  f.accordSteam.mockImplementation(async () => ({ accepte: false, ligne: null }));
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -306,10 +306,23 @@ describe('installer un mod servi par Firehouse', () => {
     f.accordSteam.mockResolvedValueOnce(null);
     expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(false);
     expect(f.preparer).not.toHaveBeenCalled();
-    f.accordSteam.mockResolvedValueOnce(true);
+    f.accordSteam.mockResolvedValueOnce({ accepte: true, ligne: null });
     f.preparer.mockResolvedValue(prep(107, 1));
     f.plan.mockResolvedValue(pret('r'));
     expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(true);
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ risqueAccepte: true });
+  });
+
+  it('un anti-triche connu (Seb, 08/12), même hors boutique : permis, UNE ligne dans l’accord (l’avertissement « anti_triche » des outils n’est pas redit)', async () => {
+    const phrase = 'Ce jeu a un anti-triche (Easy Anti-Cheat) : les mods sont à réserver au jeu hors ligne.';
+    f.accordSteam.mockResolvedValueOnce({ accepte: true, ligne: phrase });
+    f.preparer.mockResolvedValue({ ...prep(107, 1), avertissements: [{ sorte: 'anti_triche', quand: 'pose', texte: '' }] });
+    f.plan.mockResolvedValue(pret('r'));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(true);
+    // Le savoir du domaine qui sera posé : l'écran dit ce que la pose dira.
+    expect(f.accordSteam).toHaveBeenCalledWith(12, false, 'cyberpunk2077');
+    const accord = (f.confirmer.mock.calls[0][1] as { message: string }).message;
+    expect(accord.split('\n').filter((l) => l.includes('anti-triche'))).toEqual([`🛡 ${phrase}`]);
     expect(f.poser.mock.calls[0][2]).toMatchObject({ risqueAccepte: true });
   });
 

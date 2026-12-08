@@ -413,11 +413,23 @@ pub(crate) async fn anti_triche_lu(relais: &nr::Relais<'_>, domaine: &str, bouti
 /// Contrat 1.67 : l'anti-triche du jeu `id` d'après le savoir du jeu de Nexus RETENU pour ce profil (`Ok(None)` : aucun
 /// jeu retenu, ou mode simulé). Jamais gardé : relu à chaque fois, dans la session (le jeton) du profil actif.
 pub(crate) async fn anti_triche_du_jeu(noyau: &Noyau, id: i64) -> Resultat<Option<nr::AntiTriche>> {
+    anti_triche_du_domaine(noyau, id, None).await
+}
+
+/// Comme [`anti_triche_du_jeu`], mais d'après le savoir du domaine `domaine` quand il est donné (celui qui sera POSÉ :
+/// l'écran dit alors ce que la pose dira, Seb 08/12).
+pub(crate) async fn anti_triche_du_domaine(noyau: &Noyau, id: i64, domaine: Option<&str>) -> Resultat<Option<nr::AntiTriche>> {
     let s = noyau.session().await?;
-    let Some(g) = lire_jeu_nexus(&s.dossier, id) else { return Ok(None) };
+    let domaine = match domaine {
+        Some(d) => d.to_string(),
+        None => match lire_jeu_nexus(&s.dossier, id) {
+            Some(g) => g.domaine,
+            None => return Ok(None),
+        },
+    };
     let j = noyau.jeu_visible(id).await?;
     let Ok(client) = client_relais(&s) else { return Ok(None) };
-    let a = anti_triche_lu(&nr::Relais::nouveau(client), &g.domaine, boutique_nexus(&j).as_deref()).await;
+    let a = anti_triche_lu(&nr::Relais::nouveau(client), &domaine, boutique_nexus(&j).as_deref()).await;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
@@ -723,6 +735,8 @@ pub struct OutilVu {
     pub etat: String,
     /// La version déjà posée (une mise à jour).
     pub version_posee: Option<String>,
+    /// Un trainer (m2, Seb 08/12 : refusé dans un jeu à anti-triche ; l'accord d'un pack le dit).
+    pub trainer: bool,
 }
 
 impl OutilVu {
@@ -748,6 +762,7 @@ impl OutilVu {
             avertissements: nr::avertissements_lus(&o.avertissements),
             etat: etat.into(),
             version_posee,
+            trainer: o.trainer.is_some(),
         }
     }
 
@@ -1419,7 +1434,15 @@ pub async fn mods_pc_telecharger(
         Ok(Ok((_, plan))) => {
             let (acceptes, maj) = (outils_acceptes.unwrap_or_default(), outils_maj.unwrap_or_default());
             let op = outils_pc(&app).ok();
-            outils_pour_la_pose(&s, &relais, &plan, &garde, op.as_ref(), &acceptes, &maj, &arret, &progres).await.map(|_| Ok(()))
+            // m1 : un trainer exigé par le plan dans un jeu à anti-triche est refusé dès ici (au mieux), sans être
+            // téléchargé ; la pose (`mods_pc_poser`) refait le calcul et le refuse de toute façon.
+            let cles = cles_d_outils_du_plan(&plan);
+            let trainer_refuse = if !cles.is_empty() && super::packs_pc::demande_un_trainer(&s, &relais, &cles).await {
+                super::trainer_refuse_au_mieux(&noyau, &relais, id, &domaine, boutique_nexus(&j).as_deref()).await
+            } else {
+                None
+            };
+            outils_pour_la_pose(&s, &relais, &plan, &garde, op.as_ref(), &acceptes, &maj, &arret, &progres, trainer_refuse.as_deref()).await.map(|_| Ok(()))
         }
         Ok(Err(plan)) => Ok(Err(plan)),
         Err(e) => Err(e),
@@ -1441,6 +1464,19 @@ pub async fn mods_pc_telecharger(
     }
 }
 
+/// Les clés des outils que le plan installe (sans doublon ; un plan illisible : aucune, `analyser_actions` le refuse).
+fn cles_d_outils_du_plan(plan: &nr::PlanNexus) -> Vec<String> {
+    let mut cles: Vec<String> = Vec::new();
+    for a in nr::analyser_actions(&plan.actions).unwrap_or_default() {
+        if let nr::ActionPlan::InstallerOutil(c) = a {
+            if !cles.contains(&c) {
+                cles.push(c);
+            }
+        }
+    }
+    cles
+}
+
 /// M3a : les outils exigés par un plan prêt (`installer_outil`), d'après le registre du profil : chacun dans le registre
 /// (sinon refus), de portée `jeu`, et — s'il faut le poser ou le mettre à jour — accepté par la personne à CETTE
 /// révision (`cle@revision` ; une autre : relire et redire oui), puis son archive téléchargée et vérifiée. Rend les
@@ -1457,15 +1493,10 @@ pub async fn outils_pour_la_pose(
     maj: &[String],
     arret: &std::sync::atomic::AtomicBool,
     progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
+    trainer_refuse: Option<&str>,
 ) -> Resultat<(Vec<crate::mods::OutilFourni>, Vec<nr::ArchiveObtenue>)> {
-    let mut cles: Vec<String> = Vec::new();
-    for a in nr::analyser_actions(&plan.actions)? {
-        if let nr::ActionPlan::InstallerOutil(c) = a {
-            if !cles.contains(&c) {
-                cles.push(c);
-            }
-        }
-    }
+    nr::analyser_actions(&plan.actions)?;
+    let cles = cles_d_outils_du_plan(plan);
     if cles.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -1473,6 +1504,11 @@ pub async fn outils_pour_la_pose(
     let (mut fournis, mut archives) = (Vec::new(), Vec::new());
     for c in &cles {
         let o = registre.outil(c).ok_or_else(|| Erreur::Refus("Ce mod demande un outil que Firehouse ne décrit pas (ou plus) : rien n'est installé.".into()))?;
+        // Seb, 08/12 : un trainer dans un jeu à anti-triche reste refusé (`trainer_refuse` : son message), avant tout
+        // téléchargement.
+        if let (Some(m), Some(_)) = (trainer_refuse, o.trainer.as_ref()) {
+            return Err(Erreur::Refus(m.to_string()));
+        }
         let g = crate::mods::garde_de_l_outil(o, garde, outils_pc)?;
         let besoin = crate::mods::besoin_outil(g, o, maj.contains(c))?;
         if besoin == crate::mods::BesoinOutil::Rien {
@@ -1643,7 +1679,7 @@ pub async fn mods_pc_poser(
     // M4a : la pose d'un élément de PACK — le jeu est déjà occupé par le pack (`mods_pc_pack_debut`) et ses parties déjà
     // à l'abri : ni une seconde occupation, ni un second abri. Sans pack tenu par ce profil : refusé.
     let dans_un_pack = super::packs_pc::pack_exige(&noyau, &s, id, pack)?;
-    let PourMod { j, dossier, garde, steam, gog, epic } = jeu_pour_un_mod_avec(&noyau, id, dans_un_pack).await?;
+    let PourMod { j, dossier, garde, steam, epic, .. } = jeu_pour_un_mod_avec(&noyau, id, dans_un_pack).await?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
     refuser_si_pose_manuelle(&s, id, &domaine)?;
     // Contrat 1.67 : le savoir du DOMAINE POSÉ, lu UNE fois (une erreur de lecture remonte telle quelle), décide aussi
@@ -1651,10 +1687,27 @@ pub async fn mods_pc_poser(
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = crate::mods::Racines::du_systeme(&dossier);
     let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone()), boutique_nexus(&j).as_deref()).await?;
-    if steam.is_some() || gog || epic.is_some() {
-        risque_mod_avec_savoir(&noyau, id, savoir.anti_triche_servi(), risque_accepte.unwrap_or(false)).await?;
-    }
-    refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
+    // Tout jeu PC (Seb, 08/12) : anti-triche connu = accord exigé ; jeu de boutique en ligne ou inconnu = accord aussi.
+    // Un élément de pack reprend le risque calculé UNE fois par `mods_pc_pack_debut` (même domaine ; le jeu est tenu
+    // par le pack depuis) : ni le dossier du jeu ni `/triche` ne sont relus pour chaque élément.
+    let accepte = risque_accepte.unwrap_or(false);
+    // B1 : le risque gardé ne vaut que s'il connaît déjà un anti-triche, ou si le savoir relu ne dit pas `present`.
+    let du_pack = if dans_un_pack {
+        super::reprendre_risque_du_pack(super::packs_pc::risque_du_pack(&noyau, &s.profil.id, id, &domaine), savoir.anti_triche_servi())
+    } else {
+        None
+    };
+    let risque = match du_pack {
+        Some(rp) => {
+            refus_mod(&rp.r, rp.boutique, accepte)?;
+            rp.r
+        }
+        None => {
+            let (r, _) = risque_mod_avec_savoir(&noyau, id, Ok(savoir.anti_triche_servi().cloned()), accepte).await?;
+            refuser_dossier_douteux(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
+            r
+        }
+    };
     if !vu.utilisable() {
         return Err(Erreur::Refus(vu.motif_sans_pose()));
     }
@@ -1682,7 +1735,9 @@ pub async fn mods_pc_poser(
     let maj = outils_maj.unwrap_or_default();
     // M3b : le dossier des outils de mods réglé (sinon proposé) et la garde des outils du PC.
     let op = outils_pc(&app).ok();
-    let (outils, archives_outils) = match outils_pour_la_pose(&s, &relais, &plan, &garde, op.as_ref(), &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await {
+    // Un trainer exigé par le plan, dans un jeu à anti-triche : refusé (Seb, 08/12), dit tel quel, rien n'est posé.
+    let trainer_refuse = refus_trainer(&risque);
+    let (outils, archives_outils) = match outils_pour_la_pose(&s, &relais, &plan, &garde, op.as_ref(), &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres, trainer_refuse.as_deref()).await {
         Ok(x) => x,
         Err(e) => {
             noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outils pas prêts)"));

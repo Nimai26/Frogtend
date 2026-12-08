@@ -1,6 +1,7 @@
 // 🧩 M2c (04/12) : installer un mod de N'IMPORTE QUEL jeu PC servi par Firehouse (contrat 1.62), de l'accord à la
 // pose. Le parcours (le cœur revérifie chaque étape) :
-//  1. le risque d'un jeu de boutique en ligne (anti-triche : refus) ;
+//  1. le risque (tout jeu PC) : anti-triche connu = une ligne dans l'accord (Seb, 08/12) ; jeu de boutique en ligne ou
+//     inconnu = la question d'avant ;
 //  2. l'accord chiffré UNIQUE (le mod, ses prérequis ajoutés d'office, le savoir préparé par l'IA, les parties) ;
 //  3. la copie du jeu proposée (hors boutique) ;
 //  4. TOUT est préparé avant de rien poser : pour le mod et chacun de ses prérequis (récursivement), préparation chez
@@ -53,7 +54,7 @@ export interface Parcours {
   domaine: string;
   /** Le profil de l'accord : chaque appel au cœur le redit (un autre profil : refusé). */
   profil: string | null;
-  /** Le risque d'un jeu en ligne accepté (jeu de boutique). */
+  /** Le risque accepté (anti-triche connu dit dans l'accord, ou jeu de boutique en ligne ou inconnu). */
   risque: boolean;
   /** Les prérequis annoncés dans un accord, avec le fichier annoncé (pas de nouvel accord pour eux). */
   annonces: Map<number, number | null>;
@@ -488,16 +489,15 @@ export async function installerModNexus(
   const profil = etat.profilOuvert?.id ?? null;
   const posesIci: string[] = [];
   try {
-    // Un jeu de boutique : le risque d'un jeu en ligne D'ABORD (un anti-triche connu : refus, sans rien préparer).
-    let risque = false;
-    if (boutique) {
-      const a = await accordModSteam(id);
-      if (a === null) return false;
-      risque = a;
-    }
+    // Tout jeu PC : le risque D'ABORD (un refus, sans rien préparer). Un anti-triche connu (Seb, 08/12) : permis, sa
+    // ligne dite dans l'accord ; un jeu de boutique en ligne ou inconnu : la question d'avant.
+    // Le savoir du domaine qui sera posé : l'écran dit ce que la pose dira.
+    const a = await accordModSteam(id, !!boutique, domaine);
+    if (a === null) return false;
+    const risque = a.accepte;
     const prep = await api.modsPcPreparer(id, domaine, mod.mod_id, null, profil);
     const douteux = mod.compatibilite && !mod.compatibilite.en_cours && mod.compatibilite.compatible === false ? `⚠ ${texteAvertissementCompat(mod.nom, mod.compatibilite)}` : '';
-    const message = [texteAccordNexus(mod.nom, prep, ligneGardeDeCote(boutique), auCanape()), douteux].filter(Boolean).join('\n\n');
+    const message = [texteAccordNexus(mod.nom, prep, ligneGardeDeCote(boutique), auCanape(), a.ligne), douteux].filter(Boolean).join('\n\n');
     if (!(await confirmer(`🧩 Installer « ${mod.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) return false;
     if (!(await proposerCopieAvantMod(id))) return false;
     const installes = await api.modsInstalles(id).catch(() => []);

@@ -51,15 +51,35 @@ pub fn verdict_en_mots(v: &str) -> &'static str {
     }
 }
 
+/// Le refus d'un trainer dans un jeu à anti-triche (les noms connus ; aucun : sans parenthèses). Le même message pour
+/// le trainer seul et pour un trainer fourni par un pack ou par le plan d'un mod (Seb, 08/12 : les trainers restent
+/// refusés, même quand les mods sont permis).
+pub fn message_anti_triche<S: AsRef<str>>(noms: &[S]) -> String {
+    format!("Ce jeu a un anti-triche{} : le trainer n'est pas permis. Un admin de Firehouse peut l'autoriser si le jeu se joue hors ligne. Rien n'est installé ni lancé.", entre_parentheses(noms))
+}
+
+/// La variante pour un trainer fourni par un PACK ou par le plan d'un MOD : ce chemin n'honore pas l'exception d'un
+/// admin (seul le trainer seul la lit), donc jamais « un admin peut l'autoriser » ; le reste du pack continue.
+pub fn message_anti_triche_fourni<S: AsRef<str>>(noms: &[S]) -> String {
+    format!("Ce jeu a un anti-triche{} : le trainer n'est pas permis, il n'est pas installé.", entre_parentheses(noms))
+}
+
+/// ` (BattlEye, Easy Anti-Cheat)` d'après les noms non vides ; aucun : rien.
+fn entre_parentheses<S: AsRef<str>>(noms: &[S]) -> String {
+    let noms: Vec<&str> = noms.iter().map(|n| n.as_ref().trim()).filter(|n| !n.is_empty()).collect();
+    if noms.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", noms.join(", "))
+    }
+}
+
 /// Le refus d'un plan de trainer (`etat: refuse`), en français simple : l'anti-triche nommé (exemple réel Elden Ring),
 /// sinon le motif de Firehouse.
 pub fn message_refus(plan: &PlanTrainer) -> String {
     let at = plan.anti_triche_lus();
     if !at.is_empty() {
-        return format!(
-            "Ce jeu a un anti-triche ({}) : le trainer n'est pas permis. Un admin de Firehouse peut l'autoriser si le jeu se joue hors ligne. Rien n'est installé ni lancé.",
-            at.join(", ")
-        );
+        return message_anti_triche(&at);
     }
     let motif = plan.motif.as_deref().map(str::trim).filter(|m| !m.is_empty() && m.chars().count() <= 300 && !m.contains(['\r', '\n']));
     match motif {

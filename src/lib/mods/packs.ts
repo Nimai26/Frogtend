@@ -6,7 +6,7 @@
 // dire oui que quand ça coûte. Rien ici n'est propre à un jeu.
 import { taille, type ElementPlanPackPc, type PackModsPc, type PlanPackPc } from '$lib/api';
 import type { ChoixListe } from '$lib/contenus/sourceMods';
-import { avertissementsOutils, LIGNE_GARDE_FLUFFY, lignesOutils, texteGestes } from './modsNexus';
+import { avertissementsOutils, LIGNE_GARDE_FLUFFY, ligneAntiTriche, lignesOutils, texteGestes } from './modsNexus';
 
 /** Les onglets de la liste des packs (LB / RB au canapé). */
 export const ONGLETS_PACKS: ChoixListe[] = [
@@ -137,9 +137,14 @@ export function ligneTotaux(plan: Pick<PlanPackPc, 'taille_totale_octets' | 'pla
 /** Dit dans l'accord quand un outil déjà posé a une nouvelle version (une seule décision : la case de l'accord). */
 export const LIGNE_MAJ_OUTILS = '🧰 Par défaut, Frogtend garde les outils déjà posés. Coche « Mettre aussi à jour les outils déjà posés » pour prendre leur nouvelle version.';
 
+/** L'accord d'un pack dans un jeu à anti-triche, quand le pack fournit un trainer. */
+export const LIGNE_TRAINER_REFUSE = 'Le trainer de ce pack ne sera pas installé : ce jeu a un anti-triche.';
+
 /** Le texte de l'accord UNIQUE d'un pack, AVANT tout téléchargement. `garde` : ce que Frogtend garde de côté (selon la
- * boutique du jeu). Au canapé, les gestes à la main se font à la souris, sur l'écran du PC. */
-export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false): string {
+ * boutique du jeu). Au canapé, les gestes à la main se font à la souris, sur l'écran du PC. `antiTriche` : la phrase
+ * d'un jeu à anti-triche (Seb, 08/12), en UNE ligne — l'avertissement « anti_triche » des outils n'est alors pas redit. */
+export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false, antiTriche: string | null = null): string {
+  const ligneAnti = ligneAntiTriche(antiTriche);
   const l: string[] = [];
   const els = plan.elements;
   const prets = els.filter((e) => aInstaller(e) && e.etat === 'pret' && e.sorte === 'mod');
@@ -171,13 +176,19 @@ export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false)
   // Une nouvelle version d'un outil déjà posé : gardé tel quel, sauf si la personne coche la case de l'accord.
   if (plan.outils.some((o) => o.etat === 'mise_a_jour')) l.push(LIGNE_MAJ_OUTILS);
   // Les avertissements des outils à poser et ceux du pack, chaque idée une fois.
-  const av = avertissementsOutils(plan.outils.filter((o) => o.etat === 'a_poser'), plan.avertissements);
+  const av = avertissementsOutils(plan.outils.filter((o) => o.etat === 'a_poser'), plan.avertissements, new Set(ligneAnti ? ['anti_triche'] : []));
   if (av.length) l.push(av.join('\n'));
   l.push(...texteGestes(plan.a_la_main, canape));
   const v = ligneVersion(plan);
   if (v) l.push(v);
   l.push(ligneTotaux(plan));
   if (plan.avertissement_pose?.trim()) l.push(`⚠ ${plan.avertissement_pose.trim()}`);
+  if (ligneAnti) {
+    l.push(ligneAnti);
+    // Seb, 08/12 : les mods sont permis dans un jeu à anti-triche, pas les trainers — celui du pack sera refusé à la
+    // pose (dit ici, avant le oui). La taille annoncée reste celle de Firehouse (sa composition n'est pas détaillée).
+    if (plan.outils.some((o) => o.trainer && o.etat !== 'deja_pose')) l.push(LIGNE_TRAINER_REFUSE);
+  }
   // Contrat 1.66 (Firehouse 4.60.3) : les éléments qui ont besoin d'un chargeur non servi sont REFUSÉS un par un,
   // avec leur motif ; « ce pack a besoin de SKSE64 » était faux pour les éléments posables (essai de Seb, 07/12).
   if (plan.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');

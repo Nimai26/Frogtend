@@ -193,7 +193,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   get avertissementPose(): string | null {
     return this.savoir?.avertissement_pose?.trim() || null;
   }
-  /** Contrat 1.67 : la phrase de Firehouse d'un jeu à anti-triche, en permanence en tête des mods (`null` : rien). */
+  /** Contrat 1.67 : la phrase de Firehouse d'un jeu à anti-triche (`null` : rien) — le repli du bandeau de la page
+   * Mods quand le cœur (`mods_risque`) n'en a pas dit. */
   get antiTricheTexte(): string | null {
     return this.savoir?.anti_triche_texte?.trim() || null;
   }

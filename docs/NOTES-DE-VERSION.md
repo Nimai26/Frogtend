@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.256.1 — 🛡 Des mods aussi dans les jeux à anti-triche, hors ligne
+
+- Décision de Seb : dans un jeu qui a un anti-triche (Elden Ring par exemple), Frogtend installe maintenant les mods
+  et les packs au lieu de les refuser. La fenêtre d'accord le rappelle sur une ligne : « Ce jeu a un anti-triche :
+  les mods sont à réserver au jeu hors ligne. » La même phrase est en tête de la page Mods, dans les trois onglets.
+- Vaut aussi pour les jeux installés depuis Firehouse, pas seulement Steam, GOG ou Epic.
+- Joue ces jeux-là hors ligne tant qu'un mod est posé : en ligne, ton compte pourrait être banni.
+- Cheat Engine et les trainers : rien ne change (toujours refusés sur ces jeux). Un trainer fourni dans un pack est
+  refusé et dit, les mods du pack s'installent quand même.
+- Préparé pour les tables Cheat Engine de Firehouse (4.62.0) : 🎯 Triches et mods affiche leur nom, la version visée
+  et leur origine (FearLess Revolution, Firehouse) avec « 🌐 Voir ».
+
 ## 0.256.0 — 🛡 Plus de « Risque de bannissement » à chaque mod de Cyberpunk
 
 - Firehouse dit maintenant si un jeu a un anti-triche (contrat 1.67, d'après PCGamingWiki). Pour un jeu sans

@@ -9,6 +9,7 @@ import { avecProgres } from './progres.svelte';
 import { accordModSteam } from './cheatengine';
 import { proposerCopieAvantMod } from './copieAvantMod';
 import { boutiqueDuLien, ligneGardeDeCote } from './modsPc';
+import { ligneAntiTriche } from './modsNexus';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
 import { aDesEmplacements } from '$lib/parties/parties';
 import { tele } from '$lib/ludotheque/telechargements.svelte';
@@ -184,19 +185,17 @@ async function traiterUnLien(l: LienNexus): Promise<void> {
   }
   // Nexus ne dit pas où poser le mod : la page le dit (en cas de doute, la lire d'abord).
   const page = `https://www.nexusmods.com/${l.domaine}/mods/${l.mod_id}?tab=description`;
-  // Un jeu de boutique (Steam, lot B4 ; GOG, M2a) : Frogtend ne connaît pas son programme (la boutique le lance) — la
-  // racine seulement ; le risque d'un jeu en ligne demandé D'ABORD (un refus n'a pas à faire choisir l'emplacement
-  // pour rien ; le cœur l'exige pour toute boutique).
+  // Le risque D'ABORD, pour tout jeu PC (un refus n'a pas à faire choisir l'emplacement pour rien ; le cœur le
+  // revérifie) : un anti-triche connu (Seb, 08/12) est permis, sa ligne dite dans l'accord ; un jeu de boutique en ligne
+  // ou inconnu, la question d'avant. Un jeu de boutique (Steam, lot B4 ; GOG, M2a) : Frogtend ne connaît pas son
+  // programme (la boutique le lance) — la racine seulement.
   const boutique = boutiqueDuLien(infos);
-  let risque = false;
-  if (boutique) {
-    const a = await accordModSteam(infos.jeu_id);
-    if (a === null) {
-      await oublier();
-      return;
-    }
-    risque = a;
+  const a = await accordModSteam(infos.jeu_id, !!boutique);
+  if (a === null) {
+    await oublier();
+    return;
   }
+  const risque = a.accepte;
   let programme = false;
   for (;;) {
     const o = await choisir<'racine' | 'programme' | 'page'>(
@@ -223,8 +222,11 @@ async function traiterUnLien(l: LienNexus): Promise<void> {
   const message = [
     `Fichier : ${infos.fichier}, environ ${taille(infos.taille_ko * 1024)}, téléchargé depuis Nexus Mods avec ton compte.`,
     'Frogtend vérifie auprès de Nexus que c’est bien le bon fichier avant de l’installer.',
+    ligneAntiTriche(a.ligne),
     ligneGardeDeCote(boutique),
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   if (!(await confirmer(`🧩 Installer « ${infos.mod_nom} » dans « ${infos.titre} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) {
     await oublier();
     return;

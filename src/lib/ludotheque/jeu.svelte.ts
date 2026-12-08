@@ -40,7 +40,7 @@ import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
 import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
 import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
 import { boutiqueAccepteLesMods, ligneGardeDeCote } from '$lib/mods/modsPc';
-import { outilsARetirerEnsemble, questionRetraitConfie, questionRetraitOutils, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
+import { ligneAntiTriche, outilsARetirerEnsemble, questionRetraitConfie, questionRetraitOutils, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
 import { outilPcRetirable, retirerOutilPc } from '$lib/mods/outilsPc';
 import { nomAffiche } from './ludotheque.svelte';
 import { EFFETS_IMAGE, libelleEffet } from './effetsImage';
@@ -1748,19 +1748,19 @@ export async function installerModPropose(id: number, m: ModJeu): Promise<boolea
     }
     return false;
   }
-  // Un mod « à confirmer » : la page dit où le poser ; au canapé, à faire depuis l'écran du PC. Lire les consignes
-  // ramène à la même question.
-  // Un jeu de boutique : le risque d'un jeu en ligne (anti-triche connu : refus) D'ABORD — un refus n'a pas à faire
-  // choisir l'emplacement pour rien.
-  let risque = false;
-  if (boutique) {
-    const a = await accordModSteam(id);
-    if (a === null) return false;
-    risque = a;
+  // Un mod « à confirmer » : la page dit où le poser ; au canapé, à faire depuis l'écran du PC — dit AVANT le risque
+  // (rien à lire pour un mod qui ne se posera pas d'ici). Lire les consignes ramène à la même question.
+  if (f.a_confirmer && auCanape()) {
+    await seulementAuBureau(`Installer « ${m.nom} » (la page dit où le poser)`);
+    return false;
   }
+  // Tout jeu PC : le risque D'ABORD — un refus n'a pas à faire choisir l'emplacement pour rien. Un anti-triche connu
+  // (Seb, 08/12) : permis, sa ligne dite dans l'accord ; un jeu de boutique en ligne ou inconnu : la question d'avant.
+  const a = await accordModSteam(id, !!boutique);
+  if (a === null) return false;
+  const risque = a.accepte;
   let programme = false;
   while (f.a_confirmer) {
-    if (await seulementAuBureau(`Installer « ${m.nom} » (la page dit où le poser)`)) return false;
     const o = await choisir<'racine' | 'programme' | 'page'>(
       `🧩 Où poser « ${m.nom} » ?`,
       [
@@ -1783,6 +1783,7 @@ export async function installerModPropose(id: number, m: ModJeu): Promise<boolea
     m.description ? `Ce qu’il fait (en anglais) : ${m.description}` : '',
     `Taille : ${taille(f.taille)}, téléchargé depuis la page de l’auteur (GitHub).`,
     ...avertissements(f),
+    ligneAntiTriche(a.ligne),
     ligneGardeDeCote(boutique),
   ]
     .filter(Boolean)

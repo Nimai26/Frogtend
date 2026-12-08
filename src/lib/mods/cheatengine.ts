@@ -1,5 +1,7 @@
 // Brancher Cheat Engine sur un jeu (Seb, 21/10) : jamais avec un anti-triche connu ; un jeu en ligne, ou un jeu de
 // boutique dont on ne sait rien, seulement après un avertissement et le oui de la personne. Le cœur revérifie.
+// Les MODS (Seb, 08/12) : un anti-triche connu ne les refuse plus — une ligne dans l'accord de pose (voir
+// `decisionModSteam`).
 import { api, estErreurCoeur, type IssueCheatEngine, type RisqueTriche } from '$lib/api';
 import { confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
@@ -31,20 +33,37 @@ export function decisionCheatEngine(r: RisqueTriche): DecisionCheatEngine {
   return { sorte: 'libre' };
 }
 
-/** Le même risque pour un MOD dans un jeu Steam (lot B3 : même règle que Cheat Engine). Contrat 1.67 : le cœur
- * (`mods_risque`) a déjà tenu compte du savoir du jeu ; un refus dit en plus la phrase de Firehouse quand il y en a une. */
-export function decisionModSteam(r: RisqueTriche): DecisionCheatEngine {
-  // Le refus que la pose dirait de toute façon (dossier trop grand pour être inspecté) : dit tel quel, AVANT.
+/** Ce qu'on dit à la personne avant un MOD ou un PACK PC (propre aux mods : Cheat Engine garde sa décision). */
+export type DecisionMod =
+  | { sorte: 'libre' }
+  | { sorte: 'refus'; titre: string; message: string }
+  | { sorte: 'avertir'; titre: string; message: string }
+  /** Seb, 08/12 : un anti-triche connu — permis, sans fenêtre de plus : `ligne` est dite dans l'accord de pose. */
+  | { sorte: 'anti_triche'; ligne: string };
+
+/** Le nom de secours du cœur pour un anti-triche sans nom (`ANTI_TRICHE_SANS_NOM`) : jamais dit entre parenthèses. */
+const SANS_NOM = 'un anti-triche';
+
+/** La phrase d'un jeu à anti-triche : celle du cœur ; seulement s'il n'en a pas dit, le même texte que lui. */
+function phraseAntiTriche(r: RisqueTriche): string {
+  const t = r.anti_triche_texte?.trim();
+  if (t) return t;
+  const noms = r.anti_triche?.trim();
+  return noms && noms !== SANS_NOM
+    ? `Ce jeu a un anti-triche (${noms}) : les mods sont à réserver au jeu hors ligne.`
+    : 'Ce jeu a un anti-triche : les mods sont à réserver au jeu hors ligne.';
+}
+
+/** Le risque d'un MOD dans un jeu PC (lot B3 ; contrat 1.67 : le cœur, `mods_risque`, a déjà tenu compte du savoir du
+ * jeu). `boutique` : un jeu de boutique — seul à poser la question d'un jeu en ligne ou inconnu.
+ * - le refus du cœur (dossier d'un jeu de boutique trop grand pour être inspecté) : dit tel quel, AVANT ;
+ * - un anti-triche connu (Seb, 08/12) : permis, la phrase du cœur (`anti_triche_texte`) dans l'accord de pose — une
+ *   seule ligne, même si le jeu se joue aussi en ligne ;
+ * - un jeu de boutique en ligne ou inconnu : « Risque de bannissement », comme avant ; hors boutique, rien. */
+export function decisionModSteam(r: RisqueTriche, boutique: boolean): DecisionMod {
   if (r.refus?.trim()) return { sorte: 'refus', titre: '🧩 Pas de mod pour ce jeu', message: r.refus.trim() };
-  if (r.anti_triche) {
-    const phrase = r.anti_triche_texte?.trim();
-    return {
-      sorte: 'refus',
-      titre: '🧩 Pas de mod pour ce jeu',
-      message: `Ce jeu est protégé par un anti-triche (${r.anti_triche}). Un mod peut faire bloquer ton compte pour de bon : Frogtend n’en installera pas.${phrase ? ` ${phrase}` : ''}`,
-    };
-  }
-  if (r.en_ligne || r.inconnu)
+  if (r.anti_triche) return { sorte: 'anti_triche', ligne: phraseAntiTriche(r) };
+  if (boutique && (r.en_ligne || r.inconnu))
     return {
       sorte: 'avertir',
       titre: '⚠ Risque de bannissement',
@@ -53,26 +72,37 @@ export function decisionModSteam(r: RisqueTriche): DecisionCheatEngine {
   return { sorte: 'libre' };
 }
 
-/** Avant un mod dans un jeu Steam : `null` = on n'installe pas ; sinon l'accord à passer au cœur. Le risque illisible :
- * « inconnu » (la question d'avant) ; un jeton refusé (401) : dit, et rien ne s'installe. */
-export async function accordModSteam(id: number): Promise<boolean | null> {
+/** Ce que l'accord d'un mod passe au cœur (`accepte`) et la ligne anti-triche à dire dans l'accord de pose (`ligne`,
+ * `null` : aucune). */
+export interface AccordMod {
+  accepte: boolean;
+  ligne: string | null;
+}
+
+/** Avant un mod dans un jeu PC (de boutique ou non) : `null` = on n'installe pas ; sinon l'accord à passer au cœur et
+ * la ligne anti-triche de l'accord de pose. Le risque illisible : pour un jeu de boutique, « inconnu » (la question
+ * d'avant) ; hors boutique, libre et sans ligne (le cœur revérifie à la pose). Un jeton refusé (401) : dit, et rien ne
+ * s'installe. Un anti-triche : `accepte` vaut le oui donné dans l'accord de pose, qui porte la ligne. `domaine` : le
+ * domaine de Nexus qui sera posé (« Tous les mods », packs) — l'écran lit alors le même savoir que la pose. */
+export async function accordModSteam(id: number, boutique: boolean, domaine: string | null = null): Promise<AccordMod | null> {
   let r: RisqueTriche;
   try {
-    r = await api.modsRisque(id);
+    r = await api.modsRisque(id, domaine);
   } catch (e) {
     if (estErreurCoeur(e) && e.sorte === 'jeton_refuse') {
       toast(motifDuRefus(e), 'erreur');
       return null;
     }
-    r = { anti_triche: null, en_ligne: null, inconnu: true };
+    r = { anti_triche: null, en_ligne: null, inconnu: boutique };
   }
-  const d = decisionModSteam(r);
+  const d = decisionModSteam(r, boutique);
   if (d.sorte === 'refus') {
     await informer(d.titre, d.message);
     return null;
   }
-  if (d.sorte === 'avertir') return (await confirmer(d.titre, { message: d.message, libelleValider: 'Continuer quand même', danger: true })) ? true : null;
-  return false;
+  if (d.sorte === 'anti_triche') return { accepte: true, ligne: d.ligne };
+  if (d.sorte === 'avertir') return (await confirmer(d.titre, { message: d.message, libelleValider: 'Continuer quand même', danger: true })) ? { accepte: true, ligne: null } : null;
+  return { accepte: false, ligne: null };
 }
 
 /** Avant de brancher Cheat Engine sur le jeu `id` : `null` = on ne lance pas ; sinon l'accord à passer au cœur. Si le

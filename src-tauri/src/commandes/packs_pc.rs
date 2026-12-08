@@ -582,7 +582,29 @@ pub const PACK_DUREE_MAX: std::time::Duration = std::time::Duration::from_secs(3
 
 /// Les poses de pack en cours : (dossier des données, profil, jeu, dernier geste). Le jeu y est OCCUPÉ (`garder`), rendu
 /// par `mods_pc_pack_fin`, un changement de profil, ou au-delà de `PACK_DUREE_MAX` sans geste.
-static PACKS_EN_POSE: std::sync::Mutex<Vec<(std::path::PathBuf, String, i64, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+static PACKS_EN_POSE: std::sync::Mutex<Vec<(std::path::PathBuf, String, i64, std::time::Instant, RisquePack)>> = std::sync::Mutex::new(Vec::new());
+
+/// Le risque d'un pack, calculé UNE fois par `mods_pc_pack_debut` (dossier du jeu, `/triche`, savoir du domaine du
+/// pack, accord vérifié) et gardé avec sa pose : ses éléments (`pack = true`) le reprennent sans réinspecter le dossier
+/// du jeu, tenu par le pack d'un bout à l'autre (aucune partie, aucune autre pose n'y écrit pendant ce temps).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RisquePack {
+    /// Le domaine dont le savoir a été lu (`None` : aucun — les éléments recalculent alors leur risque).
+    pub domaine: Option<String>,
+    pub r: super::RisqueTriche,
+    pub boutique: bool,
+}
+
+/// Le risque gardé par la pose du pack de CE profil sur ce jeu, s'il a été calculé avec le savoir de `domaine`.
+pub(crate) fn risque_du_pack(noyau: &Noyau, profil: &str, id: i64, domaine: &str) -> Option<RisquePack> {
+    PACKS_EN_POSE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|p| p.0 == noyau.dossier && p.1 == profil && p.2 == id)
+        .map(|p| p.4.clone())
+        .filter(|r| r.domaine.as_deref() == Some(domaine))
+}
 
 pub const PACK_PLUS_EN_COURS: &str = "La pose de ce pack n'est plus en cours (Frogtend a rendu le jeu) : relance l'installation du pack.";
 /// Un lancement (ou une autre opération) pendant la pose d'un pack.
@@ -643,9 +665,9 @@ pub fn pack_exige(noyau: &Noyau, s: &crate::noyau::Session, id: i64, pack: Optio
 }
 
 /// Tient le jeu pour la pose d'un pack de ce profil (après l'abri) : le jeu est déjà occupé par `occuper_si_libre`.
-fn tenir_pour_le_pack(noyau: &Noyau, profil: &str, id: i64, occupe: crate::noyau::Occupe<'_>) {
+fn tenir_pour_le_pack(noyau: &Noyau, profil: &str, id: i64, occupe: crate::noyau::Occupe<'_>, risque: RisquePack) {
     occupe.garder();
-    PACKS_EN_POSE.lock().unwrap_or_else(|e| e.into_inner()).push((noyau.dossier.clone(), profil.to_string(), id, std::time::Instant::now()));
+    PACKS_EN_POSE.lock().unwrap_or_else(|e| e.into_inner()).push((noyau.dossier.clone(), profil.to_string(), id, std::time::Instant::now(), risque));
 }
 
 /// Rend le jeu tenu par la pose d'un pack de CE profil ; `false` : aucune ne le tenait.
@@ -676,20 +698,33 @@ pub async fn mods_pc_pack_debut(app: AppHandle, noyau: State<'_, Noyau>, id: i64
     if pack_tenu(&noyau, &s.profil.id, id) {
         return Err(Erreur::Refus("Un pack est déjà en cours d'installation dans ce jeu : attends la fin.".into()));
     }
-    let PourMod { j, dossier, steam, gog, epic, .. } = jeu_pour_un_mod(&noyau, id).await?;
-    if steam.is_some() || gog || epic.is_some() {
-        match &domaine {
-            // Contrat 1.67 : le savoir du DOMAINE du pack (une erreur de lecture remonte telle quelle). Ses erreurs se
-            // voient déjà AVANT les téléchargements : `mods_pc_pack_plan` lit ce même savoir.
-            Some(d) => {
+    let PourMod { j, dossier, steam, .. } = jeu_pour_un_mod(&noyau, id).await?;
+    // Tout jeu PC (Seb, 08/12) : anti-triche connu = accord exigé ; jeu de boutique en ligne ou inconnu = accord aussi.
+    let (r, boutique, lu) = match &domaine {
+        // Contrat 1.67 : le savoir du DOMAINE du pack. Une erreur de lecture remonte telle quelle pour un jeu de
+        // boutique (ses erreurs se voient déjà AVANT les téléchargements : `mods_pc_pack_plan` lit ce même savoir) ;
+        // hors boutique, elle ne bloque jamais (sauf 401) : `risque_a_la_pose_selon`.
+        Some(d) => {
+            let savoir = async {
                 let relais = nr::Relais::nouveau(client_relais(&s)?);
                 let (savoir, _) = lire_savoir(&relais, d, None, boutique_nexus(&j).as_deref()).await?;
-                risque_mod_avec_savoir(&noyau, id, savoir.anti_triche_servi(), risque_accepte.unwrap_or(false)).await?;
+                Ok::<_, crate::erreurs::Erreur>(savoir.anti_triche_servi().cloned())
             }
-            None => risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?,
+            .await;
+            // B1 : réellement lu ? Sinon (erreur avalée hors boutique), le risque n'est pas gardé pour les éléments.
+            let lu = savoir.is_ok();
+            let (r, boutique) = risque_mod_avec_savoir(&noyau, id, savoir, risque_accepte.unwrap_or(false)).await?;
+            (r, boutique, lu)
         }
-    }
-    refuser_anti_triche(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
+        None => {
+            let (r, boutique) = risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
+            (r, boutique, false)
+        }
+    };
+    refuser_dossier_douteux(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
+    // Calculé UNE fois pour tout le pack : ses éléments le reprennent (`risque_du_pack`), seulement si le savoir du
+    // domaine a été réellement lu (B1).
+    let risque = super::risque_pack_a_garder(domaine.clone(), lu, r, boutique);
     let occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
     super::mods_pc::jeu_libre_maintenant(&app, &dossier, id).await?;
     abriter_tout_avant_mod(&noyau, id, steam.is_some()).await?;
@@ -698,7 +733,7 @@ pub async fn mods_pc_pack_debut(app: AppHandle, noyau: State<'_, Noyau>, id: i64
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé depuis ton accord : rien n'est installé.".into()));
     }
-    tenir_pour_le_pack(&noyau, &s.profil.id, id, occupe);
+    tenir_pour_le_pack(&noyau, &s.profil.id, id, occupe, risque);
     noyau.journaliser(&format!("jeu {id} : pose d'un pack commencée (une occupation, un abri)"));
     Ok(())
 }
@@ -731,13 +766,16 @@ async fn archives_outils_seuls(
     maj: &[String],
     arret: &std::sync::atomic::AtomicBool,
     progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
-) -> Resultat<(Vec<crate::mods::OutilFourni>, Vec<nr::ArchiveObtenue>)> {
+    trainer_refuse: Option<&str>,
+) -> Resultat<(Vec<crate::mods::OutilFourni>, Vec<nr::ArchiveObtenue>, Vec<OutilRefuse>)> {
     if cles.is_empty() || cles.len() > np::ELEMENTS_MAX || cles.iter().any(|c| !crate::mods_outils::cle_outil_sure(c)) {
         return Err(Erreur::Refus("Ces outils ne sont pas valables.".into()));
     }
     let registre = registre_outils(s, relais).await?;
+    // Seb, 08/12 : un trainer dans un jeu à anti-triche est refusé (ni téléchargé, ni posé), et dit ; le reste continue.
+    let (cles, refuses) = cles_sans_trainers(&registre, cles, trainer_refuse);
     let (mut fournis, mut archives) = (Vec::new(), Vec::new());
-    for c in cles {
+    for c in &cles {
         let o = registre.outil(c).ok_or_else(|| Erreur::Refus("Ce pack demande un outil que Firehouse ne décrit pas (ou plus) : il n'est pas installé.".into()))?;
         // M5a : un trainer d'un pack est celui de CE jeu (jamais celui d'un autre).
         if o.trainer.as_ref().is_some_and(|t| t.jeu != domaine) {
@@ -764,7 +802,44 @@ async fn archives_outils_seuls(
         fournis.push(crate::mods::OutilFourni { outil: o.clone(), archive: Some(a.chemin.clone()) });
         archives.push(a);
     }
-    Ok((fournis, archives))
+    Ok((fournis, archives, refuses))
+}
+
+/// Un outil seul d'un pack que Frogtend refuse de poser, et pourquoi (dit dans le bilan du pack, jamais tu).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct OutilRefuse {
+    pub cle: String,
+    pub motif: String,
+}
+
+/// Ce que rend la pose des outils seuls d'un pack : les clés posées, et les outils refusés avec leur motif.
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+pub struct OutilsPackPoses {
+    pub poses: Vec<String>,
+    pub refuses: Vec<OutilRefuse>,
+}
+
+/// Les clés d'outils à poser, sans les TRAINERS quand `trainer_refuse` est donné (le message des trainers d'un jeu à
+/// anti-triche) : ceux-là sont rendus à part, avec ce motif. Une clé inconnue du registre reste (la pose la refuse).
+pub(crate) fn cles_sans_trainers(registre: &nr::RegistreOutils, cles: &[String], trainer_refuse: Option<&str>) -> (Vec<String>, Vec<OutilRefuse>) {
+    let Some(m) = trainer_refuse else { return (cles.to_vec(), Vec::new()) };
+    let (mut gardees, mut refuses) = (Vec::new(), Vec::new());
+    for c in cles {
+        if registre.outil(c).is_some_and(|o| o.trainer.is_some()) {
+            refuses.push(OutilRefuse { cle: c.clone(), motif: m.to_string() });
+        } else {
+            gardees.push(c.clone());
+        }
+    }
+    (gardees, refuses)
+}
+
+/// m1 : l'une de ces clés est-elle un trainer (registre des outils, au mieux : une erreur dit « non ») ?
+pub(crate) async fn demande_un_trainer(s: &crate::noyau::Session, relais: &nr::Relais<'_>, cles: &[String]) -> bool {
+    match registre_outils(s, relais).await {
+        Ok(registre) => cles.iter().any(|c| registre.outil(c).is_some_and(|o| o.trainer.is_some())),
+        Err(_) => false,
+    }
 }
 
 /// 🧰 Télécharge les archives des OUTILS SEULS d'un pack, AVANT le début de sa pose (le jeu n'est pas occupé : rien n'est
@@ -785,22 +860,30 @@ pub async fn mods_pc_pack_outils_telecharger(
     verifier_domaine_pc(&domaine)?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
-    let PourMod { garde, .. } = jeu_pour_un_mod(&noyau, id).await?;
+    let PourMod { j, garde, .. } = jeu_pour_un_mod(&noyau, id).await?;
     let _travail = super::mods_pc::TravailPc::prendre(&s.dossier, id)?;
     super::mods_pc::refuser_si_pose_manuelle(&s, id, &domaine)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
     let op = outils_pc(&app).ok();
-    let r = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &domaine, &cles, &outils_acceptes.unwrap_or_default(), &outils_maj.unwrap_or_default(), &arret, &progres).await;
+    // m1 : avant le début du pack, le risque n'est pas encore gardé ; s'il demande un trainer, son refus (jeu à
+    // anti-triche) est calculé ici, au mieux, pour ne même pas le télécharger. Une erreur : téléchargé, mais sa pose
+    // reste refusée par `mods_pc_pack_outils` (dit dans le bilan).
+    let trainer_refuse = if demande_un_trainer(&s, &relais, &cles).await {
+        trainer_refuse_au_mieux(&noyau, &relais, id, &domaine, boutique_nexus(&j).as_deref()).await
+    } else {
+        None
+    };
+    let r = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &domaine, &cles, &outils_acceptes.unwrap_or_default(), &outils_maj.unwrap_or_default(), &arret, &progres, trainer_refuse.as_deref()).await;
     noyau.journaliser(&format!("pack de {domaine}, jeu {id} : archives de {} outil(s) seul(s) {}", cles.len(), if r.is_ok() { "reçues et vérifiées" } else { "pas reçues" }));
     r.map(|_| ())
 }
 
 /// 🧰 Pose les OUTILS SEULS d'un pack (`{sorte: "outil"}`), pendant la pose du pack (le jeu tenu par lui) : leurs archives
 /// (déjà téléchargées par `mods_pc_pack_outils_telecharger` : reprises telles quelles) revérifiées contre l'accord, puis
-/// posées (tout échec défait ce qui vient d'être posé). Rend les clés posées. Les retours de pose de chaque outil sont
-/// notés comme ceux d'un mod.
+/// posées (tout échec défait ce qui vient d'être posé). Rend les clés posées, et les outils refusés avec leur motif (un
+/// trainer dans un jeu à anti-triche, Seb 08/12). Les retours de pose de chaque outil sont notés comme ceux d'un mod.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn mods_pc_pack_outils(
@@ -813,7 +896,7 @@ pub async fn mods_pc_pack_outils(
     outils_maj: Option<Vec<String>>,
     suivi: u32,
     profil: Option<String>,
-) -> Resultat<Vec<String>> {
+) -> Resultat<OutilsPackPoses> {
     verifier_domaine_pc(&domaine)?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
@@ -831,7 +914,22 @@ pub async fn mods_pc_pack_outils(
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
     let op = outils_pc(&app).ok();
-    let (fournis, archives) = archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &domaine, &cles, &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres).await?;
+    // Seb, 08/12 : un trainer du pack dans un jeu à anti-triche est refusé (les mods et les autres outils continuent).
+    // Le risque est celui calculé au début du pack (même domaine) ; sinon il est calculé ici, sans accord à vérifier.
+    // B1 : le risque gardé ne vaut que s'il connaît déjà un anti-triche, ou si le savoir relu ne dit pas `present`.
+    let risque = match super::reprendre_risque_du_pack(risque_du_pack(&noyau, &s.profil.id, id, &domaine), savoir.anti_triche_servi()) {
+        Some(rp) => rp.r,
+        None => risque_mod_lu(&noyau, id, Ok(savoir.anti_triche_servi().cloned())).await?.0,
+    };
+    let trainer_refuse = refus_trainer(&risque);
+    let (fournis, archives, refuses) =
+        archives_outils_seuls(&s, &relais, &garde, op.as_ref(), &domaine, &cles, &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres, trainer_refuse.as_deref()).await?;
+    for o in &refuses {
+        noyau.journaliser(&format!("pack de {domaine}, jeu {id} : outil {} refusé (trainer dans un jeu à anti-triche)", o.cle));
+    }
+    if fournis.is_empty() {
+        return Ok(OutilsPackPoses { poses: Vec::new(), refuses });
+    }
     // M5a : un trainer du pack vérifié sur CE PC (bits du jeu, .NET) avant de rien poser.
     let trainers: Vec<nr::TrainerOutil> = fournis.iter().filter(|f| f.archive.is_some()).filter_map(|f| f.outil.trainer_sain().cloned()).collect();
     if !trainers.is_empty() {
@@ -885,7 +983,7 @@ pub async fn mods_pc_pack_outils(
     if !suivi_pose.echecs_defaite.is_empty() {
         noyau.journaliser(&format!("pack de {domaine}, jeu {id} : défaite incomplète ({})", suivi_pose.echecs_defaite.join(", ")));
     }
-    r.map(|_| suivi_pose.outils_poses)
+    r.map(|_| OutilsPackPoses { poses: suivi_pose.outils_poses, refuses })
 }
 
 /// Les retours de pose des outils posés seuls (`outil_pose_ok` / `outil_pose_echec`, comme ceux d'un plan), puis envoyés
@@ -1034,8 +1132,44 @@ mod tests {
         assert_eq!(plan2.hits(), 1);
     }
 
+    /// B1 : un début de pack dont le savoir n'a pas été lu (erreur avalée hors boutique) ne garde aucun domaine : ses
+    /// éléments ne reprennent rien et recalculent avec le savoir qu'ils relisent.
+    #[test]
+    fn un_debut_de_pack_sans_savoir_lu_n_est_pas_repris() {
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(d.path(), Box::new(crate::coffre::CoffreMemoire::default())).unwrap();
+        let libre = super::super::RisqueTriche::default();
+        tenir_pour_le_pack(&n, "seb", 71, n.occuper_si_libre(71).unwrap(), super::super::risque_pack_a_garder(Some("eldenring".into()), false, libre.clone(), false));
+        assert!(risque_du_pack(&n, "seb", 71, "eldenring").is_none(), "pas lu : recalculé par l'élément");
+        tenir_pour_le_pack(&n, "seb", 72, n.occuper_si_libre(72).unwrap(), super::super::risque_pack_a_garder(Some("eldenring".into()), true, libre, false));
+        assert!(risque_du_pack(&n, "seb", 72, "eldenring").is_some(), "lu : repris");
+        assert!(rendre_le_pack(&n, "seb", 71) && rendre_le_pack(&n, "seb", 72));
+    }
+
     fn v_(s: &str) -> Value {
         v(s)
+    }
+
+    /// Seb, 08/12 (relecture) : le risque d'un pack est calculé UNE fois au début et gardé avec sa pose ; ses éléments
+    /// le reprennent — seulement ce profil, ce jeu, ce domaine, et tant que la pose tient le jeu.
+    #[test]
+    fn le_risque_d_un_pack_est_garde_avec_sa_pose() {
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(d.path(), Box::new(crate::coffre::CoffreMemoire::default())).unwrap();
+        let r = super::super::RisqueTriche { anti_triche: Some("BattlEye".into()), anti_triche_texte: Some("La phrase.".into()), ..Default::default() };
+        tenir_pour_le_pack(&n, "seb", 41, n.occuper_si_libre(41).unwrap(), RisquePack { domaine: Some("eldenring".into()), r: r.clone(), boutique: false });
+        let garde = risque_du_pack(&n, "seb", 41, "eldenring").expect("repris par les éléments");
+        assert_eq!((garde.r, garde.boutique), (r.clone(), false));
+        // Un élément d'un autre domaine, un autre profil, un autre jeu : recalculé (rien de repris).
+        assert!(risque_du_pack(&n, "seb", 41, "skyrimspecialedition").is_none());
+        assert!(risque_du_pack(&n, "flip", 41, "eldenring").is_none());
+        assert!(risque_du_pack(&n, "seb", 42, "eldenring").is_none());
+        // Un début sans domaine (risque lu sans le savoir du pack) : jamais repris.
+        tenir_pour_le_pack(&n, "seb", 43, n.occuper_si_libre(43).unwrap(), RisquePack { domaine: None, r, boutique: true });
+        assert!(risque_du_pack(&n, "seb", 43, "eldenring").is_none());
+        // Le pack fini : plus rien de gardé.
+        assert!(rendre_le_pack(&n, "seb", 41) && rendre_le_pack(&n, "seb", 43));
+        assert!(risque_du_pack(&n, "seb", 41, "eldenring").is_none());
     }
 
     #[test]
@@ -1043,7 +1177,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let n = Noyau::nouveau(d.path(), Box::new(crate::coffre::CoffreMemoire::default())).unwrap();
         let o = n.occuper_si_libre(31).unwrap();
-        tenir_pour_le_pack(&n, "seb", 31, o);
+        tenir_pour_le_pack(&n, "seb", 31, o, RisquePack::default());
         assert!(n.utilise(31) && n.seul_le_pack(31));
         // Le lancement du jeu est refusé, avec le message dit.
         assert!(matches!(refuser_si_pack_en_cours(&n, 31), Err(Erreur::Refus(m)) if m == POSE_D_UN_PACK_EN_COURS));
@@ -1059,12 +1193,12 @@ mod tests {
         assert!(rendre_le_pack(&n, "seb", 31));
         assert!(!n.utilise(31) && refuser_si_pack_en_cours(&n, 31).is_ok());
         // Une pose oubliée (plus aucun geste depuis le délai) rend le jeu au lancement suivant.
-        tenir_pour_le_pack(&n, "seb", 33, n.occuper_si_libre(33).unwrap());
+        tenir_pour_le_pack(&n, "seb", 33, n.occuper_si_libre(33).unwrap(), RisquePack::default());
         PACKS_EN_POSE.lock().unwrap().iter_mut().filter(|p| p.2 == 33).for_each(|p| p.3 = std::time::Instant::now() - PACK_DUREE_MAX - std::time::Duration::from_secs(1));
         assert!(refuser_si_pack_en_cours(&n, 33).is_ok());
         assert!(!n.utilise(33));
         // Un changement de profil rend tout.
-        tenir_pour_le_pack(&n, "seb", 34, n.occuper_si_libre(34).unwrap());
+        tenir_pour_le_pack(&n, "seb", 34, n.occuper_si_libre(34).unwrap(), RisquePack::default());
         liberer_les_packs(&n);
         assert!(!n.utilise(34) && !pack_tenu(&n, "seb", 34));
     }
@@ -1083,6 +1217,7 @@ mod tests {
             avertissements: Vec::new(),
             etat: etat.into(),
             version_posee: None,
+            trainer: false,
         }
     }
 

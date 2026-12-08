@@ -3,12 +3,41 @@ import gta from '../../../src-tauri/fixtures/simule/triche-steam-gta5.json';
 import xcom from '../../../src-tauri/fixtures/simule/triche-steam-xcom2.json';
 import { decisionCheatEngine, decisionModSteam } from './cheatengine';
 
-describe('Un mod dans un jeu Steam (lot B3, même règle)', () => {
-  it('refuse un anti-triche, avertit un jeu en ligne ou inconnu, laisse un jeu sans risque', () => {
-    expect(decisionModSteam({ anti_triche: gta.en_ligne.anticheat, en_ligne: 'true', inconnu: false }).sorte).toBe('refus');
-    expect(decisionModSteam({ anti_triche: null, en_ligne: xcom.en_ligne.online, inconnu: false }).sorte).toBe('avertir');
-    expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: true }).sorte).toBe('avertir');
-    expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: false }).sorte).toBe('libre');
+describe('Un mod dans un jeu PC (lot B3 ; Seb, 08/12)', () => {
+  it('un anti-triche : permis avec sa ligne (une seule, même en ligne) ; jeu de boutique en ligne ou inconnu : avertir ; sans risque : libre', () => {
+    const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
+    expect(decisionModSteam({ anti_triche: gta.en_ligne.anticheat, en_ligne: 'true', inconnu: false, anti_triche_texte: phrase }, true)).toEqual({ sorte: 'anti_triche', ligne: phrase });
+    expect(decisionModSteam({ anti_triche: null, en_ligne: xcom.en_ligne.online, inconnu: false }, true).sorte).toBe('avertir');
+    expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: true }, true).sorte).toBe('avertir');
+    expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: false }, true).sorte).toBe('libre');
+  });
+  it('un anti-triche sans phrase du cœur : jamais une ligne vide — la phrase avec les noms, sans parenthèses sans nom', () => {
+    expect(decisionModSteam({ anti_triche: 'BattlEye', en_ligne: null, inconnu: false, anti_triche_texte: null }, true)).toEqual({
+      sorte: 'anti_triche',
+      ligne: 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.',
+    });
+    expect(decisionModSteam({ anti_triche: 'un anti-triche', en_ligne: null, inconnu: false, anti_triche_texte: '  ' }, false)).toEqual({
+      sorte: 'anti_triche',
+      ligne: 'Ce jeu a un anti-triche : les mods sont à réserver au jeu hors ligne.',
+    });
+  });
+  it('la phrase de repli est MOT POUR MOT celle du cœur (`phrase_anti_triche`, src-tauri/src/commandes.rs)', () => {
+    // Recopiées du cœur : si l'une change, ce test le dit.
+    const coeur = (noms: string | null) =>
+      noms ? `Ce jeu a un anti-triche (${noms}) : les mods sont à réserver au jeu hors ligne.` : 'Ce jeu a un anti-triche : les mods sont à réserver au jeu hors ligne.';
+    const repli = (anti_triche: string) => {
+      const d = decisionModSteam({ anti_triche, en_ligne: null, inconnu: false, anti_triche_texte: null }, false);
+      return d.sorte === 'anti_triche' ? d.ligne : null;
+    };
+    expect(repli('BattlEye')).toBe(coeur('BattlEye'));
+    expect(repli('BattlEye')).toBe('Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.');
+    expect(repli('un anti-triche')).toBe(coeur(null));
+    expect(repli('un anti-triche')).toBe('Ce jeu a un anti-triche : les mods sont à réserver au jeu hors ligne.');
+  });
+  it('hors boutique : en ligne ou inconnu ne posent aucune question ; un anti-triche, sa ligne', () => {
+    expect(decisionModSteam({ anti_triche: null, en_ligne: xcom.en_ligne.online, inconnu: false }, false).sorte).toBe('libre');
+    expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: true }, false).sorte).toBe('libre');
+    expect(decisionModSteam({ anti_triche: 'Easy Anti-Cheat', en_ligne: null, inconnu: false, anti_triche_texte: 'La phrase.' }, false)).toEqual({ sorte: 'anti_triche', ligne: 'La phrase.' });
   });
 });
 

@@ -16,7 +16,7 @@ const f = vi.hoisted(() => ({
   plan: vi.fn(),
   telecharger: vi.fn(async (..._a: unknown[]) => ({ etat: 'pret' })),
   poser: vi.fn(),
-  outils: vi.fn(async (..._a: unknown[]) => ['reshade']),
+  outils: vi.fn(async (..._a: unknown[]): Promise<{ poses: string[]; refuses: { cle: string; motif: string }[] }> => ({ poses: ['reshade'], refuses: [] })),
   debut: vi.fn(async (..._a: unknown[]) => {}),
   fin: vi.fn(async (..._a: unknown[]) => true),
   installes: vi.fn(async (..._a: unknown[]) => [] as unknown[]),
@@ -31,7 +31,7 @@ const f = vi.hoisted(() => ({
     f.journal.push('abri');
     return faire();
   }),
-  accordSteam: vi.fn(async (..._a: unknown[]): Promise<boolean | null> => false),
+  accordSteam: vi.fn(async (..._a: unknown[]): Promise<{ accepte: boolean; ligne: string | null } | null> => ({ accepte: false, ligne: null })),
   copie: vi.fn(async (..._a: unknown[]) => true),
 }));
 const simu = vi.hoisted(() => ({ jeux: {} as Record<number, unknown> }));
@@ -188,6 +188,7 @@ beforeEach(() => {
   simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Skyrim', boutique: null } } };
   f.journal = [];
   f.packPlan.mockImplementation(async () => planVu());
+  f.outils.mockImplementation(async () => ({ poses: ['reshade'], refuses: [] }));
   f.noterChoix.mockImplementation(async () => ({ etat: 'fait', pack: { ...pack1.pack, revision: 'a1b2c3d4e5f6' } }));
   f.plan.mockImplementation(async (_i: number, _d: string, modId: number, _f: number, choix: string[] | null) => {
     if (modId === 173) return choix ? pret('27bd615c') : AU_CHOIX;
@@ -205,6 +206,16 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks());
 
 describe('installer un pack', () => {
+  it('un anti-triche connu (Seb, 08/12), même hors boutique : permis, UNE ligne dans l’accord unique, l’accord passé au cœur', async () => {
+    const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
+    f.accordSteam.mockImplementationOnce(async () => ({ accepte: true, ligne: phrase }));
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(f.accordSteam).toHaveBeenCalledWith(12, false, 'skyrimspecialedition');
+    expect(f.choisir).toHaveBeenCalledTimes(1);
+    expect(String(f.choisir.mock.calls[0][2]).split('\n\n').filter((l) => l.includes('anti-triche'))).toEqual([`🛡 ${phrase}`]);
+    expect(f.debut.mock.calls[0][2]).toBe(true);
+  });
+
   it('le pack réel de Skyrim : UN accord, les choix gardés dans le pack, un abri, outils d’abord, puis les mods dans l’ordre', async () => {
     const b = await installerPack(12, 'skyrimspecialedition', '1');
     // Contrat 1.67 : le cœur revérifie le risque d'après le savoir du DOMAINE du pack.
@@ -331,6 +342,17 @@ describe('installer un pack', () => {
     expect(f.journal.at(-1)).toBe('fin');
     expect(b?.sautes.map((s) => s.nom)).toContain('Immersive Citizens - AI Overhaul');
     expect(b?.poses).toContain('SkyUI');
+  });
+
+  it('un trainer du pack refusé par le cœur (jeu à anti-triche, Seb 08/12) : dit dans le bilan, les mods continuent', async () => {
+    const motif = 'Ce jeu a un anti-triche (BattlEye) : le trainer n’est pas permis. Rien n’est installé ni lancé.';
+    f.outils.mockImplementation(async () => ({ poses: [], refuses: [{ cle: 'reshade', motif }] }));
+    const b = await installerPack(12, 'skyrimspecialedition', '1');
+    expect(b?.sautes).toContainEqual({ nom: 'ReShade', motif });
+    expect(b?.poses).not.toContain('ReShade');
+    expect(b?.deja).not.toContain('ReShade');
+    expect(f.journal).toContain('poser 102004');
+    expect(f.fin).toHaveBeenCalledTimes(1);
   });
 
   it('les outils seuls en échec sont dits, les mods continuent ; une erreur imprévue rend quand même le jeu', async () => {

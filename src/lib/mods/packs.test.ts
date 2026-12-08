@@ -148,6 +148,22 @@ describe('l’accord unique d’un pack (plan réel de Skyrim SE)', () => {
     expect(t).not.toContain('Frogtend ne sait pas encore installer');
   });
 
+  it('Seb, 08/12 : jeu à anti-triche — le trainer fourni par le pack est dit refusé avant le oui (pas sans anti-triche, pas s’il est déjà là)', () => {
+    const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
+    const ligne = 'Le trainer de ce pack ne sera pas installé : ce jeu a un anti-triche.';
+    const avecTrainer = (etat: OutilModPc['etat']) => planVu({ outils: [outil('reshade', 'a_poser'), outil('trainer_1', etat, { trainer: true })] });
+    for (const canape of [false, true]) {
+      const t = texteAccordPack(avecTrainer('a_poser'), 'g', canape, phrase);
+      expect(t).toContain(`🛡 ${phrase}`);
+      expect(t.match(new RegExp(ligne, 'g'))?.length).toBe(1);
+      expect(texteAccordPack(avecTrainer('mise_a_jour'), 'g', canape, phrase)).toContain(ligne);
+      expect(texteAccordPack(avecTrainer('deja_pose'), 'g', canape, phrase)).not.toContain(ligne);
+      // Sans anti-triche : rien de dit (le trainer est posé) ; sans trainer : rien non plus.
+      expect(texteAccordPack(avecTrainer('a_poser'), 'g', canape)).not.toContain(ligne);
+      expect(texteAccordPack(planVu(), 'g', canape, phrase)).not.toContain(ligne);
+    }
+  });
+
   it('contrat 1.66 : pas de « ce pack a besoin de SKSE64 » (les éléments qui en dépendent sont refusés un par un, avec leur motif)', () => {
     for (const canape of [false, true]) {
       const t = texteAccordPack(planVu({ chargeurs_hors_frogtend: ['SKSE64'] }), 'g', canape);

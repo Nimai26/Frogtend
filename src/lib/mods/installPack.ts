@@ -1,6 +1,7 @@
 // 📦 M4a (04/12) : « Installer ce pack » (contrat 1.64). Seb : « je dis je veux ce pack et hop, c'est prêt », et ne dire
 // oui que quand ça coûte. Le parcours (le cœur revérifie chaque étape) :
-//  1. le risque d'un jeu de boutique en ligne (anti-triche : refus) ;
+//  1. le risque (tout jeu PC) : anti-triche connu = une ligne dans l'accord unique (Seb, 08/12) ; jeu de boutique en
+//     ligne ou inconnu = la question d'avant ;
 //  2. le plan du pack (calculé par Firehouse pour la version de ce PC, de la MÊME révision que le pack) → UN accord qui
 //     dit tout : prêts, à préparer, à choisir une fois, déjà là, sautés avec leur motif, ajoutés d'office, outils (ceux
 //     déjà posés sont GARDÉS ; une seule case « mettre aussi à jour les outils »), avertissements réunis, gestes à la
@@ -51,12 +52,12 @@ interface Accord {
 
 /** L'accord unique : trois boutons (copier puis tout installer / tout installer sans copie / annuler — un jeu de
  * boutique ou une copie déjà décidée : « tout installer » seul), et la case des mises à jour d'outils s'il y en a.
- * `null` : annulé. */
-async function demanderAccord(id: number, plan: PlanPackPc, boutique: string | null): Promise<Accord | null> {
+ * `antiTriche` : la phrase d'un jeu à anti-triche, dite dans l'accord (`null` : aucune). `null` : annulé. */
+async function demanderAccord(id: number, plan: PlanPackPc, boutique: string | null, antiTriche: string | null): Promise<Accord | null> {
   const copie = await copieAProposer(id);
   const misesAJour = plan.outils.some((o) => o.etat === 'mise_a_jour');
   let majOutils = false;
-  const message = texteAccordPack(plan, ligneGardeDeCote(boutique), auCanape());
+  const message = texteAccordPack(plan, ligneGardeDeCote(boutique), auCanape(), antiTriche);
   const options: { valeur: 'copier' | 'sans_copie' | 'tout'; libelle: string; detail?: string; premier?: boolean }[] =
     copie === false
       ? [{ valeur: 'tout', libelle: '⬇ Tout installer', premier: true }]
@@ -76,13 +77,12 @@ export async function installerPack(id: number, domaine: string, packId: string)
   const boutique = j.installation?.boutique?.source ?? null;
   const profil = etat.profilOuvert?.id ?? null;
   try {
-    // 1. Un jeu de boutique : le risque d'un jeu en ligne D'ABORD (un anti-triche connu : refus, rien n'est lu).
-    let risque = false;
-    if (boutique) {
-      const a = await accordModSteam(id);
-      if (a === null) return null;
-      risque = a;
-    }
+    // 1. Tout jeu PC : le risque D'ABORD (un refus : rien n'est lu). Un anti-triche connu (Seb, 08/12) : permis, sa
+    // ligne dite dans l'accord unique ; un jeu de boutique en ligne ou inconnu : la question d'avant.
+    // Le savoir du domaine du pack : l'écran dit ce que la pose dira.
+    const a = await accordModSteam(id, !!boutique, domaine);
+    if (a === null) return null;
+    const risque = a.accepte;
     // 2. Le plan du pack (Firehouse peut mettre un moment à le calculer).
     const attente = toastProgres('📦 Firehouse prépare le plan du pack…');
     let plan: PlanPackPc;
@@ -95,7 +95,7 @@ export async function installerPack(id: number, domaine: string, packId: string)
       await informer(`📦 ${plan.pack.nom}`, texteRienAInstaller(plan));
       return null;
     }
-    const accord = await demanderAccord(id, plan, boutique);
+    const accord = await demanderAccord(id, plan, boutique, a.ligne);
     if (!accord) return null;
     // La copie du jeu, décidée dans l'accord (aucune question de plus).
     if (!(await proposerCopieAvantMod(id, accord.copie ?? undefined))) return null;
@@ -302,13 +302,20 @@ async function installerPackAccepte(
   try {
     if (outilsAFaire.length) {
       try {
-        const poses = await avecProgres(
+        const r = await avecProgres(
           'Installation des outils du pack (ne ferme pas Frogtend)',
           false,
           (suivi) => api.modsPcPackOutils(id, domaine, outilsAFaire.map((o) => o.cle), outilsAFaire.map(accordOutil), maj, suivi, profil),
           { etape: 'pose', total: 0 },
         );
-        for (const o of outilsAFaire) (poses.includes(o.cle) ? bilan.poses : bilan.deja).push(nomOutilAffiche(o.cle, o.nom));
+        // Seb, 08/12 : un trainer dans un jeu à anti-triche est refusé par le cœur — dit dans le bilan, jamais tu.
+        const refuses = new Map(r.refuses.map((x) => [x.cle, x.motif]));
+        for (const o of outilsAFaire) {
+          const nom = nomOutilAffiche(o.cle, o.nom);
+          const motif = refuses.get(o.cle);
+          if (motif) sauter(nom, motif);
+          else (r.poses.includes(o.cle) ? bilan.poses : bilan.deja).push(nom);
+        }
       } catch (x) {
         if (jetonRefuse(x)) throw x;
         // Les outils d'abord ; un échec est dit, les mods continuent (chacun pose aussi les outils qu'il exige).

@@ -37,6 +37,8 @@ const f = vi.hoisted(() => ({
   demande: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
   demander: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
   confirmer: vi.fn(async (..._a: unknown[]) => true),
+  // Le risque du cœur (`mods_risque`) : en erreur d'office (le bandeau se replie alors sur la phrase du savoir).
+  risque: vi.fn(async (..._a: unknown[]): Promise<unknown> => { throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' }; }),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -53,6 +55,7 @@ vi.mock('$lib/api', () => ({
     modsPcListe: (...a: unknown[]) => f.liste(...a),
     modsPcDemande: (...a: unknown[]) => f.demande(...a),
     modsPcDemander: (...a: unknown[]) => f.demander(...a),
+    modsRisque: (...a: unknown[]) => f.risque(...a),
   },
 }));
 vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: async () => null }));
@@ -126,6 +129,7 @@ beforeEach(() => {
   f.demande.mockImplementation(async () => null);
   f.demander.mockImplementation(async () => null);
   f.confirmer.mockImplementation(async () => true);
+  f.risque.mockImplementation(async (..._a: unknown[]): Promise<unknown> => { throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' }; });
   f.liste.mockImplementation(async (_id: number, _d: string, liste: string) =>
     liste === 'tous' ? copie({ ...lecture1, total: 24713 }) : liste === 'recommandes' ? copie(recommandes) : page([]),
   );
@@ -510,7 +514,22 @@ describe('M2d : avertissement de pose et demandes à Firehouse', () => {
     expect(screen.queryByText(/REFramework/)).toBeNull();
   });
 
-  it('contrat 1.67 : la phrase d’un jeu à anti-triche, en permanence en tête (bureau et canapé) ; « aucun » : rien', async () => {
+  it('Seb, 08/12 : la phrase du CŒUR en tête de « Tous les mods » (bureau et canapé) ; le cœur « aucun » : pas de bandeau, même si le savoir dit présent', async () => {
+    const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
+    f.risque.mockImplementation(async () => ({ anti_triche: 'BattlEye', en_ligne: null, inconnu: false, anti_triche_texte: phrase }));
+    for (const canape of [false, true]) {
+      await ouvrir(canape);
+      expect(screen.getByText(phrase)).toBeTruthy();
+      cleanup();
+    }
+    // Le cœur a répondu « aucun » : le savoir de la liste ne le remplace pas.
+    f.risque.mockImplementation(async () => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null }));
+    simu.savoir = { etat: 'a_confirmer', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: null, anti_triche_texte: 'Phrase du savoir.' } satisfies SavoirModsPc;
+    await ouvrir();
+    expect(screen.queryByText('Phrase du savoir.')).toBeNull();
+  });
+
+  it('contrat 1.67 : le cœur EN ERREUR — repli sur la phrase du savoir, en permanence en tête (bureau et canapé) ; « aucun » : rien', async () => {
     const savoir = eldenringPresent as unknown as { anti_triche: { texte: string } };
     const phrase = savoir.anti_triche.texte;
     simu.savoir = { etat: 'a_confirmer', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: null, anti_triche_texte: phrase } satisfies SavoirModsPc;

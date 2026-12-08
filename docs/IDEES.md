@@ -275,3 +275,8 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - (06/12) Firehouse : la question « Risque de bannissement » revient sur chaque mod de Cyberpunk (anti-triche inconnu) — le signaler à FIREHOUSE.
 - (07/12) Parties du savoir avec la racine `<dossier du jeu>` : un chemin hors du dossier des parties (ex. dossier des parties = sous-dossier bind) est écarté de l'abri (journal seulement). Pas une régression (rien avant 1.66), mais à revoir : garder ce chemin résolu sur le dossier d'installation.
 - (07/12) Savoir quel mod a vraiment besoin du chargeur (SKSE64) : aujourd'hui l'avertissement s'affiche pour tout mod du jeu ; à demander à Firehouse (dépendances du mod).
+
+- **Trainer seul et anti-triche vu dans le dossier (08/12, revue 0.256.1)** : un trainer SEUL ne consulte que le plan
+  de Firehouse (exception « hors ligne seulement » d'un admin possible), jamais la détection locale ni le savoir
+  `present` ; un trainer fourni par un PACK est refusé dès que l'anti-triche est connu, sans exception. À aligner avec
+  Seb (le trainer seul vérifie aussi le dossier, ou le pack honore l'exception de l'admin).

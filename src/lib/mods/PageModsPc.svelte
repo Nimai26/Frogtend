@@ -17,6 +17,7 @@
   // M5a (04/12, contrat 1.63 lot 4a) : la section « 🎯 Trainer » (BlocTrainer), dans « Mes mods ».
   import { page } from '$app/state';
   import { adresseVignetteMod, taille } from '$lib/api';
+  import { BandeauAntiTriche } from './bandeauAntiTriche.svelte';
   import { motifIncomplet, resumeAnciens } from './anciens';
   import type { ModPcVu } from './modsPc';
   import ListeMods from '$lib/contenus/ListeMods.svelte';
@@ -75,10 +76,17 @@
   // Un autre jeu, un autre profil, ou le jeu qui devient (ou cesse d'être) modifiable — la liste des jeux du PC arrivée,
   // un émulateur choisi : tout est relu (la liste commune remet sa vue à zéro de son côté).
   const possibles = $derived(modsPcPossibles(jeu));
+
+  /** Seb, 08/12 : la phrase d'un jeu à anti-triche, fabriquée par le cœur (`mods_risque`), en tête des trois onglets ;
+   * repli sur la phrase du savoir de « Tous les mods » (contrat 1.67) seulement quand le cœur n'a pas répondu. */
+  const bandeau = new BandeauAntiTriche();
+  const antiTriche = $derived(bandeau.texte(nx.antiTricheTexte));
+
   $effect(() => {
     const [j, p, ok] = [jeu, profil, possibles];
     void p;
     untrack(() => {
+      bandeau.lire(j, ok);
       ms.ouvrir(j, titre, ok);
       // Un autre jeu ou un autre profil : « Tous les mods » repart de zéro (jamais la liste d'un autre profil).
       nx.fermer();
@@ -223,8 +231,17 @@
   {/if}
 {/snippet}
 
+{#snippet bandeauAntiTriche()}
+  {#if antiTriche}
+    <!-- Seb, 08/12 : le jeu a un anti-triche — la phrase, en tête des trois onglets (bureau et canapé ; jamais à
+         focaliser : un simple paragraphe). -->
+    <p class="bord alerte"><span aria-hidden="true">🛡 </span>{antiTriche}</p>
+  {/if}
+{/snippet}
+
 {#snippet etatPc()}
   <section class="etat" aria-label="Où en sont les mods">
+    {@render bandeauAntiTriche()}
     <p class="resume">🧩 <span aria-live="polite">{resumeModsPc(modsSeulement(ms.poses).length, ms.vortex, ms.anciens)}</span></p>
     {#if !ms.possibles}
       <!-- Tant que la liste des jeux de ce PC n'est pas lue, rien n'est affirmé. -->
@@ -404,10 +421,7 @@
 
 {#snippet etatNx()}
   <section class="etat" aria-label="Où en sont les mods de Nexus Mods">
-    {#if nx.antiTricheTexte}
-      <!-- Contrat 1.67 : le jeu a un anti-triche (Firehouse) : sa phrase, en permanence en tête (bureau et canapé). -->
-      <p class="bord alerte"><span aria-hidden="true">🛡 </span>{nx.antiTricheTexte}</p>
-    {/if}
+    {@render bandeauAntiTriche()}
     {#if nx.avertissementPose}
       <!-- M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, en tête (bureau et canapé). -->
       <p class="bord alerte"><span aria-hidden="true">⚠ </span>{nx.avertissementPose}</p>
@@ -546,6 +560,7 @@
 
 {#snippet etatPk()}
   <section class="etat" aria-label="Les packs de mods de ce jeu">
+    {@render bandeauAntiTriche()}
     <p class="resume">📦 Les packs de mods de ce jeu : choisis-en un, Frogtend installe tout ce qu’il faut.</p>
     {#if pk.horsLigne}<p class="bord alerte" id={idMotifPk}>{PACKS_HORS_LIGNE}</p>{/if}
     {#if pk.erreur && pk.packs.length}<p class="bord err">⚠ {pk.erreur}</p>{/if}

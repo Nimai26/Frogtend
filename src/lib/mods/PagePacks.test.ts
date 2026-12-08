@@ -24,6 +24,7 @@ const f = vi.hoisted(() => ({
   demander: vi.fn(async (..._a: unknown[]): Promise<string | null> => 'Mon pack'),
   informer: vi.fn(async (..._a: unknown[]) => {}),
   toast: vi.fn(),
+  risque: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null })),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -42,6 +43,7 @@ vi.mock('$lib/api', () => ({
     modsPcPackModifier: (...a: unknown[]) => f.modifier(...a),
     modsPcPackSupprimer: (...a: unknown[]) => f.supprimer(...a),
     modsPcPackGarderSelection: (...a: unknown[]) => f.garder(...a),
+    modsRisque: (...a: unknown[]) => f.risque(...a),
   },
 }));
 vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: async () => null }));
@@ -116,6 +118,17 @@ afterEach(() => {
 });
 
 describe('« 📦 Packs » au bureau', () => {
+  it('Seb, 08/12 : un jeu à anti-triche — la phrase du cœur en tête de l’onglet Packs, au bureau comme au canapé', async () => {
+    const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
+    f.risque.mockImplementation(async () => ({ anti_triche: 'BattlEye', en_ligne: null, inconnu: false, anti_triche_texte: phrase }));
+    for (const canape of [false, true]) {
+      await ouvrir(canape);
+      expect(screen.getByLabelText('Les packs de mods de ce jeu').textContent).toContain(phrase);
+      cleanup();
+    }
+    f.risque.mockImplementation(async () => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null }));
+  });
+
   it('⭐ Firehouse, puis les miens, puis la famille, avec l’auteur et le nombre d’éléments ; les onglets', async () => {
     await ouvrir();
     expect(screen.getByRole('button', { name: '📦 Packs' }).getAttribute('aria-pressed')).toBe('true');

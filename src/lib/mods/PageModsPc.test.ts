@@ -41,6 +41,7 @@ const f = vi.hoisted(() => ({
   dossiersProposes: vi.fn(async () => [] as string[]),
   reglerPc: vi.fn(async (..._a: unknown[]) => {}),
   modsPcFiche: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
+  modsRisque: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null })),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -60,6 +61,7 @@ vi.mock('$lib/api', () => ({
     modsAnciensArreter: (...a: unknown[]) => f.arreter(...a),
     modsAnciensDossiersProposes: () => f.dossiersProposes(),
     modsPcFiche: (...a: unknown[]) => f.modsPcFiche(...a),
+    modsRisque: (...a: unknown[]) => f.modsRisque(...a),
   },
 }));
 vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: () => f.choisirDossier() }));
@@ -162,6 +164,43 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   document.documentElement.removeAttribute('data-taodbox');
+});
+
+describe('le bandeau d’un jeu à anti-triche (Seb, 08/12)', () => {
+  const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
+  const risque = (t: string | null) => ({ anti_triche: t ? 'BattlEye' : null, en_ligne: null, inconnu: false, anti_triche_texte: t });
+
+  it('la phrase du cœur, en tête de « Mes mods », au bureau comme au canapé (jamais un élément à focaliser)', async () => {
+    f.modsRisque.mockImplementation(async () => risque(phrase));
+    for (const canape of [false, true]) {
+      await ouvrir(canape);
+      const p = screen.getByText(phrase);
+      expect(p.closest('[tabindex]')).toBeNull();
+      expect(f.modsRisque).toHaveBeenCalledWith(12);
+      cleanup();
+    }
+    f.modsRisque.mockImplementation(async () => risque(null));
+  });
+
+  it('aucun anti-triche, ou le cœur en erreur : pas de bandeau, la liste quand même', async () => {
+    f.modsRisque.mockImplementationOnce(async () => risque(null));
+    await ouvrir();
+    expect(screen.queryByText(/anti-triche/)).toBeNull();
+    cleanup();
+    f.modsRisque.mockImplementationOnce(async () => {
+      throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    });
+    await ouvrir();
+    expect(screen.queryByText(/anti-triche/)).toBeNull();
+    expect(lignes().length).toBeGreaterThan(0);
+  });
+
+  it('un jeu où les mods ne sont pas possibles : le risque n’est pas lu', async () => {
+    simu.possibles = false;
+    f.modsRisque.mockClear();
+    await ouvrir();
+    expect(f.modsRisque).not.toHaveBeenCalled();
+  });
 });
 
 describe('la page des mods d’un jeu PC, au bureau', () => {

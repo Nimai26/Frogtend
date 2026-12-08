@@ -4,6 +4,7 @@
   // dans le dossier du profil de l'émulateur, sur demande ; les mods et tables Cheat Engine s'ouvrent dans le
   // navigateur, avec une copie du jeu PROPOSÉE avant de modder.
   import { proposerCopieAvantMod } from '$lib/mods/copieAvantMod';
+  import { tableCeAffichee } from '$lib/mods/tableCe';
   import { page } from '$app/state';
   import { api, taille, type TrichesJeu } from '$lib/api';
   import { pourLeJeu } from '$lib/emulateurs/choix';
@@ -207,10 +208,10 @@
       <section class="cx-block">
         <h2>Tables Cheat Engine</h2>
         <ul>
-          {#each t.cheat_engine as ce, i (i)}
+          {#each t.cheat_engine.map(tableCeAffichee) as ce, i (i)}
             <li>
-              <span><strong>{ce.titre}</strong> <span class="muted">{ce.version_jeu ?? ''} · {ce.source ?? ''}</span></span>
-              <button class="btn petit" onclick={() => ouvrirPage(ce.page)} disabled={!ce.page}>🌐 Voir</button>
+              <span><strong>{ce.titre}</strong> <span class="muted">{[ce.version, ce.origine].filter(Boolean).join(' · ')}</span></span>
+              <button class="btn petit" onclick={() => ouvrirPage(ce.page ?? undefined)} disabled={!ce.page}>🌐 Voir</button>
             </li>
           {/each}
         </ul>
