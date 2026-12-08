@@ -1182,6 +1182,12 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   forme acceptée ; `aucun` (lue ou déduite) → plus de question « Risque de bannissement » sur les mods du jeu ;
   `present` → la phrase de Firehouse en tête de la page Mods (bureau et canapé) + une ligne dans chaque accord, sans
   fenêtre de plus ; clé absente/illisible/hors liste → `inconnu` (comportement actuel). Codé seulement sur relevés réels.
+- **Contrat 1.68 tables CE FIGÉ (08/12)** : ouverture par l'autorun de Frogtend (PID, `processus` = vérification),
+  rangement `<cle>-r<revision>-<nom_fichier>`, sha256 + taille vérifiés, entrée `valeur` figée à sa valeur actuelle,
+  retours mesurés depuis l'accusé de l'autorun (120 s / 60 s). **À demander à Seb en codant** : (1) la question Lua
+  de Cheat Engine (anglaise) gardée, ou remplacée par une question de Frogtend en français (chargement par flux) ;
+  (2) Cheat Engine reste refusé sur un jeu à anti-triche : une table servie avec l'exception d'un admin ne s'ouvre
+  pas, sauf décision contraire ; (3) où ranger la table d'un jeu émulé (jamais à côté d'une ROM importée).
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des

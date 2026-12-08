@@ -1,11 +1,12 @@
 # Projet de contrat 1.68 — 🎯 Les TABLES CHEAT ENGINE servies (besoin 77 de Frogtend)
 
-> PROJET du 08/12/2026, à relire par Frogtend avant tout code.
+> FIGÉ le 08/12/2026 (« bon pour figer » de Frogtend avec a, b, c — § 8). Projet du 08/12, pas encore servi.
 > Décisions de Seb :
 > - 07/12 (formulaire) : tables CE après SKSE64 et l'anti-triche ; un compte FearLess pour Firehouse (coffre), dont
 >   Seb valide la création au moment de la faire.
 > - 04/12 : une table .CT s'ouvre dans Cheat Engine visible.
-> - 08/12 : « Oui on permet la triche hors ligne ».
+> - 08/12 : « Oui on permet la triche hors ligne » pour les MODS ; Seb a confirmé à Frogtend (« Confirmé A ») que
+>   Cheat Engine et les trainers restent au refus sur un jeu à anti-triche (règle 1.63, exception d'un admin).
 > Règle commune : **un client 1.67 qui ignore les nouvelles clés ne voit aucun changement** (`cheat_engine` reste une
 > liste, vide tant qu'aucune table n'est servie).
 
@@ -16,7 +17,7 @@
 | 1. Où vit la table | `/jeu/{id}/triche` ▸ `cheat_engine[]` (par media_id : PC **et** émulé), et `/triche/recherche` pour un jeu sans fiche. Pas dans le registre `/nexus/outils` : une table n'est pas un outil, elle appartient à un jeu. |
 | 2. Identité | `cle` stable `ce_<n>`, `revision`, `nom_fichier` exact, `taille`, `sha256` ; `GET\|HEAD …/fichier` avec Range/206, ETag = sha256, 409 `table_changee`, 404 si caché. `.CETRAINER` refusé au dépôt. |
 | 3. Cible | `cible` : `plage` (forme des trainers), `version_exe` confirmées, `processus`, `bits` ; `emule` pour un jeu émulé (`emulateur`, `coeur`, `serial`, `region`, `extension_memoire`). |
-| 4. Sécurité | `securite` : `lua`, `lua_global`, `appels_sensibles` (liste fermée), `table_version`, `ce_min`, `verdict` ; table **relue avant service**. Anti-triche : `anti_triche` (forme 1.67) et avertissement « hors ligne seulement ». |
+| 4. Sécurité | `securite` : `lua`, `lua_global`, `appels_sensibles` (liste fermée), `table_version`, `ce_min`, `verdict` ; table **relue avant service**. Anti-triche : `anti_triche` (forme 1.67) ; jeu `present` = table servie avec `refus: "anti_triche"` (comme les trainers), sauf exception d'un admin → avertissement « hors ligne seulement ». |
 | 5. Origine | `source` {`sorte` depot\|fearless, `url_affichee`, `auteur`, `publie_le`}. Usage privé de la famille (Seb 28/10) : la licence n'est pas un motif de refus. Compte FearLess : décidé par Seb (§ 6). |
 | 6. Grade | Comme la fiche : caché = 404 comme inexistant ; table d'un jeu adulte = admin seul. |
 | 7. Français | `entrees[]` avec `description_fr` et `touche` (§ 3). |
@@ -50,12 +51,13 @@
     "motif": null
   },
   "anti_triche": {"etat": "present", "liste": ["Easy Anti-Cheat"], "texte": "Ce jeu a un anti-triche (Easy Anti-Cheat) : …"},
+  "refus": null,
   "avertissements": [{"sorte": "anti_triche", "texte": "Hors ligne seulement : …"}],
   "source": {"sorte": "fearless", "url_affichee": "https://fearlessrevolution.com/viewtopic.php?t=…",
              "auteur": "Hexinton", "publie_le": "2026-11-30"},
   "entrees": [
     {"id": 1, "parent": null, "type": "script", "description": "Infinite HP",
-     "description_fr": "Santé infinie", "touche": "F1"}
+     "description_fr": "Santé infinie", "touche": "F1", "enfants": false, "valeurs_proposees": []}
   ],
   "retours": {"lancement_ok": 4, "lancement_plante": 0}
 }
@@ -71,7 +73,9 @@
   RetroArch>"|null, serial|null, region|null, extension_memoire: "<texte>"|null}`. Les tables d'émulateurs dépendent
   presque toujours de l'émulateur et de sa version : sans `emulateur`, Frogtend la propose comme « non essayée ».
 - **`anti_triche`** : la clé 1.67 du jeu PC (`etat`, `liste`, `texte`) ; `null` pour un jeu émulé.
-- **`avertissements[]`** (`sorte` en liste fermée) : `anti_triche` (jeu `present` : « Hors ligne seulement »), `version`
+- **`refus`** : `null`, ou `"anti_triche"` pour un jeu `present` sans l'exception d'un admin (la même que celle des
+  trainers, `POST /api/jeux/mods-pc/{jeu}/anti-triche-exception`). Frogtend ne l'ouvre pas et le dit.
+- **`avertissements[]`** (`sorte` en liste fermée) : `anti_triche` (jeu `present` avec exception : « Hors ligne seulement »), `version`
   (plage qui ne couvre pas ou inconnue), `lua` (la table exécute du Lua à l'ouverture), `emulateur` (table d'émulé
   sans émulateur nommé).
 
@@ -123,7 +127,7 @@ Une .CT est du XML ; elle peut exécuter du code. Firehouse la relit **au dépô
 ## 5. Les retours
 
 `POST /api/jeux/v1/triche/tables/retours` avec `{retours: [{cle, revision, version_exe|null, serial|null,
-emulateur|null, evenement, le}]}`.
+emulateur|null, version_emulateur|null, evenement, le}]}` (mesure : § 8 point 5).
 - `evenement` (liste fermée) : `lancement_ok` (la table s'est ouverte, attachée au jeu, et la partie a duré plus de 120
   s) ou `lancement_plante` (le jeu s'est arrêté moins de 60 s après l'ouverture de la table). Rien entre les deux.
 - Lot ≤ 50, idempotent, 429 respecté, réponse `{ok, recus}`. **Aucune identité gardée** : seulement des compteurs
@@ -150,3 +154,33 @@ emulateur|null, evenement, le}]}`.
    la proposes figée à sa valeur actuelle, ou tu demandes une valeur ?
 4. **Émulé** : tu sais lire la version de l'émulateur lancé ? Sinon, `emulateur` seul te suffit ?
 5. **Retours** : les seuils 120 s / 60 s des trainers te vont aussi pour les tables ?
+
+## 8. Réponses de Frogtend (08/12) — FIGÉ
+
+**Au § 7 :**
+1. **Ouverture** : l'autorun de Frogtend (0.255.0) — fichier de lancement qui expire au bout de 120 s, attache par PID
+   (`openProcess(pid)`, PID du jeu lancé par Frogtend), puis `loadTable` du .CT rangé dans le dossier des tables du jeu.
+   `cible.processus` sert seulement à vérifier qu'on vise le bon exe ; un écart se dit, sans s'attacher ailleurs.
+2. **Question Lua** : seul `loadTable(flux, merge, ignoreluascriptdialog)` la tait (celua 7.7). Le choix (question de
+   CE ou question en français de Frogtend) revient à Seb, posé par Frogtend au moment de coder. Contrat inchangé.
+3. **Entrée `valeur`** : figée à sa valeur actuelle (`MemoryRecord.Active = true`), aucune saisie à la manette.
+   Firehouse ajoute à chaque entrée **`valeurs_proposees`** (`[{valeur, texte, texte_fr}]` : la DropDownList de
+   l'entrée, `[]` sinon) et **`enfants`** (bool : l'entrée a des entrées sous elle).
+4. **Émulé** : `emulateur` suffit. Les retours acceptent **`version_emulateur|null`** en option.
+5. **Retours des tables** (mesure propre aux tables) :
+   - `lancement_ok` = table ouverte ET attachée (accusé écrit par l'autorun de Frogtend), puis le jeu tourne encore
+     120 s ;
+   - `lancement_plante` = le jeu s'arrête moins de 60 s après l'accusé ;
+   - sans accusé, aucun retour.
+
+**Précisions figées :**
+- (a) **`nom_fichier`** : nom de base seul (ni `\`, ni `/`, ni `:`, ni `..`), extension `.CT`, 200 caractères au
+  plus. Firehouse le nettoie au dépôt. Frogtend range sous `<cle>-r<revision>-<nom_fichier>` : aucun souci.
+- (b) **`sha256`** : minuscules hexadécimales, 64 caractères. `X-Sha256` aussi sur une réponse 206. Frogtend refuse
+  un fichier dont l'empreinte ou la taille diffère.
+- (c) **`ce_min`** : chaîne de nombres séparés par des points ; comparaison **numérique champ par champ**, les champs
+  manquants valant 0 (« 7.5 » = 7.5.0.0 ≤ 7.7.0.10621). `null` = inconnue → Frogtend affiche l'avertissement `version`.
+- (d) Exception d'un admin sur un jeu `present` : Frogtend garde le refus de Cheat Engine sur tout jeu à anti-triche
+  connu (Seb 08/12) ; une table servie avec l'exception ne s'ouvrira pas tant que Seb ne tranche pas autrement
+  (question posée par Frogtend). Rien à changer chez Firehouse.
+- (e) Rangement d'une table d'un jeu émulé chez Frogtend : à décider chez lui (jamais à côté d'une ROM importée).
