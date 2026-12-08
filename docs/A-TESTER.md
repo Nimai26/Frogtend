@@ -21,6 +21,9 @@
 ## 🧰 Cheat Engine plus sûr (0.255.0) — à faire ENSEMBLE, une étape à la fois
 - [ ] 0. Avant tout : ouvrir Cheat Engine (Firehouse 7.7) seul, et vérifier dans ses réglages que les options « mode
       noyau » / DBVM sont DÉSACTIVÉES (le pilote DBK ne doit pas se charger).
+      → 08/12 : installé par ⬇ Installer Cheat Engine (E:\Frogtend\Outils\Cheat Engine) ; Extra : les 3 routines noyau
+      et le Process Watcher DÉCOCHÉS ✅ ; erreur FontSizeAllForms.lua (U+00A0 dans le paquet de Firehouse, signalée) ;
+      Debugger Options (DBVM / débogueur noyau) à voir.
 - [ ] 1. Un jeu solo Steam ou GOG (pas en ligne) : lancer, menu en jeu ▸ 🧰 Cheat Engine : « 🛟 Tes parties
       d'abord… » se termine, Cheat Engine s'ouvre DERRIÈRE le jeu, branché sur lui (Alt+Tab : le jeu est choisi).
 - [ ] 2. Quitter le jeu : Cheat Engine se ferme seul (ou propose d'enregistrer) ; sinon la fenêtre « Fermer Cheat

@@ -1191,6 +1191,9 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   un oui = tout s'installe, aucune autre question). Dossier par défaut sans question : `…\Frogtend\Outils` à côté des
   émulateurs (disque des jeux ; chez Seb E:\Frogtend\Outils, déjà réglé), modifiable dans les réglages. Jamais dans le
   dossier du programme. À faire dans le lot Cheat Engine, avant les tables.
+  Dans le même travail : un paquet d'outil REPUBLIÉ à version égale (sha256 servi ≠ celui de l'installation : ex. CE
+  7.7.0.10621 corrigé le 08/12, FontSizeAllForms.lua sans U+00A0, 41 955 990 o) doit être proposé en mise à jour —
+  noter le sha256 du paquet à l'installation ; aujourd'hui seule la version compte, donc rien n'est proposé.
 - **Contrat 1.68 tables CE FIGÉ (08/12)** : ouverture par l'autorun de Frogtend (PID, `processus` = vérification),
   rangement `<cle>-r<revision>-<nom_fichier>`, sha256 + taille vérifiés, entrée `valeur` figée à sa valeur actuelle,
   retours mesurés depuis l'accusé de l'autorun (120 s / 60 s). **À demander à Seb en codant** : (1) la question Lua
