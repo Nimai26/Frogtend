@@ -12,7 +12,7 @@
 - [ ] 2. XCOM 2 ▸ 🧩 Mods ▸ un mod : la question « Risque de bannissement » est toujours là (jeu en ligne). Annuler.
       → ❌ 08/12 (0.256.1) : refus « trop de fichiers pour vérifier… » (≈ 86 000 entrées dans XCOM 2, plafond de
       l'inspection 50 000) — refus présent depuis la 0.86.0, pas une régression ; Seb : « A » → 0.256.2.
-- [ ] 2 bis. (0.256.2) XCOM 2 ▸ 🧩 Mods ▸ ⬇ Installer un mod : la question « ⚠ Risque de bannissement » (pas de
+- [x] 2 bis. (✅ Seb, 08/12 : la question, « Ce jeu se joue aussi en ligne ») (0.256.2) XCOM 2 ▸ 🧩 Mods ▸ ⬇ Installer un mod : la question « ⚠ Risque de bannissement » (pas de
       refus) ; Annuler.
 - [ ] 3. (0.256.1) Un jeu à anti-triche (Elden Ring, s'il est installé) ▸ 🧩 Mods : la phrase 🛡 « Ce jeu a un
       anti-triche… hors ligne » en tête des onglets ; ⬇ Installer un mod : PAS de refus, l'accord s'ouvre avec la ligne 🛡.
