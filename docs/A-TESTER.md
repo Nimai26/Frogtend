@@ -7,7 +7,8 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🧰 Outils proposés d'office (0.257.0)
-- [ ] 1. Après la mise à jour, au démarrage (au bureau) : la fenêtre « 🧰 Des outils utiles pour tes jeux » propose
+- [x] 1. (✅ Seb 08/12 : fenêtre vue, « ⬆ Tout mettre à jour (40 Mo) » ; vérifié sur le disque : FontSizeAllForms.lua
+      sans U+00A0, empreinte fcd8c009… notée, aucun témoin d'inachevé) Après la mise à jour, au démarrage (au bureau) : la fenêtre « 🧰 Des outils utiles pour tes jeux » propose
       Cheat Engine (version vérifiée par Firehouse qui remplace la tienne, ≈ 40 Mo). ⬇ Tout installer : un seul message
       de progression, aucune autre question.
 - [ ] 2. Relancer Cheat Engine (🎯 Triches et mods ▸ 🧰 Lancer Cheat Engine) : PLUS de message « FontSizeAllForms.lua ».
