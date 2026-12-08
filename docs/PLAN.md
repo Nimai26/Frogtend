@@ -1172,8 +1172,12 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   anti-triche (Elden Ring) ? Refus gardé en attendant.
   **Réponse relayée par FIREHOUSE (08/12)** : « Oui on permet la triche hors ligne. » → pour `present`, les mods ne
   sont plus refusés : permis, avec la phrase `texte` en tête de la page Mods et sur une ligne dans chaque accord de
-  pose ; trainers inchangés (1.63) ; anti-triche local ou nommé par /triche : à préciser. Confirmation directe de Seb
-  demandée avant de coder (décision qui lève un refus de sécurité).
+  pose ; trainers inchangés (1.63). **✅ Confirmé par Seb directement (08/12, « Confirmé A »)** : la même règle quelle
+  que soit la source de l'anti-triche (savoir `present`, dossier du jeu, /triche), pour TOUT jeu PC (boutique ou
+  Firehouse) : mod et pack permis, accord de pose obligatoire avec la ligne anti-triche, aucune fenêtre de plus (même
+  si le jeu se joue en ligne) ; bandeau en tête des 3 onglets de la page Mods (bureau et canapé). Inchangés : Cheat
+  Engine et trainers (refus), dossier de boutique trop grand pour être inspecté (refus), refus d'un mod par Firehouse
+  dans /triche (dit tel quel). Livré en 0.256.1.
 - **Avenant 1.67 `anti_triche` (projet reçu le 07/12, docs/PROJET-CONTRAT-1.67-RECU.md)** : réponses de Frogtend —
   forme acceptée ; `aucun` (lue ou déduite) → plus de question « Risque de bannissement » sur les mods du jeu ;
   `present` → la phrase de Firehouse en tête de la page Mods (bureau et canapé) + une ligne dans chaque accord, sans
