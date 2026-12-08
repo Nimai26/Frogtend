@@ -1170,6 +1170,10 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   refus B3 + phrase de Firehouse (bandeau page Mods) ; sinon la règle d'avant. À la pose, une erreur de Firehouse se dit
   telle quelle. **Question ouverte à Seb** : permettre un jour les mods « hors ligne seulement » dans un jeu à
   anti-triche (Elden Ring) ? Refus gardé en attendant.
+  **Réponse relayée par FIREHOUSE (08/12)** : « Oui on permet la triche hors ligne. » → pour `present`, les mods ne
+  sont plus refusés : permis, avec la phrase `texte` en tête de la page Mods et sur une ligne dans chaque accord de
+  pose ; trainers inchangés (1.63) ; anti-triche local ou nommé par /triche : à préciser. Confirmation directe de Seb
+  demandée avant de coder (décision qui lève un refus de sécurité).
 - **Avenant 1.67 `anti_triche` (projet reçu le 07/12, docs/PROJET-CONTRAT-1.67-RECU.md)** : réponses de Frogtend —
   forme acceptée ; `aucun` (lue ou déduite) → plus de question « Risque de bannissement » sur les mods du jeu ;
   `present` → la phrase de Firehouse en tête de la page Mods (bureau et canapé) + une ligne dans chaque accord, sans
