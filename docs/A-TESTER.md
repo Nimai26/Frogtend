@@ -11,7 +11,9 @@
       sans U+00A0, empreinte fcd8c009… notée, aucun témoin d'inachevé) Après la mise à jour, au démarrage (au bureau) : la fenêtre « 🧰 Des outils utiles pour tes jeux » propose
       Cheat Engine (version vérifiée par Firehouse qui remplace la tienne, ≈ 40 Mo). ⬇ Tout installer : un seul message
       de progression, aucune autre question.
-- [ ] 2. Relancer Cheat Engine (🎯 Triches et mods ▸ 🧰 Lancer Cheat Engine) : PLUS de message « FontSizeAllForms.lua ».
+- [x] 2. Relancer Cheat Engine (🎯 Triches et mods ▸ 🧰 Lancer Cheat Engine) : PLUS de message « FontSizeAllForms.lua ».
+      → ✅ 08/12 : plus d'erreur. MAIS deux questions anglaises de Cheat Engine au 1er lancement : « Enable the use of
+      CEShare table lookups? » (Seb : Yes) et « try out the tutorial? » (Seb : No) → à pré-répondre par Frogtend.
 - [ ] 3. Au canapé : réglages d'un jeu PC ▸ « 🧰 Installer les outils » : la fenêtre, focus sur « Plus tard ».
 
 ## 🛡 Anti-triche dans les mods (0.256.0 et 0.256.1)
