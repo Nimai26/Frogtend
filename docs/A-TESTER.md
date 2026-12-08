@@ -6,6 +6,13 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 Outils proposés d'office (0.257.0)
+- [ ] 1. Après la mise à jour, au démarrage (au bureau) : la fenêtre « 🧰 Des outils utiles pour tes jeux » propose
+      Cheat Engine (version vérifiée par Firehouse qui remplace la tienne, ≈ 40 Mo). ⬇ Tout installer : un seul message
+      de progression, aucune autre question.
+- [ ] 2. Relancer Cheat Engine (🎯 Triches et mods ▸ 🧰 Lancer Cheat Engine) : PLUS de message « FontSizeAllForms.lua ».
+- [ ] 3. Au canapé : réglages d'un jeu PC ▸ « 🧰 Installer les outils » : la fenêtre, focus sur « Plus tard ».
+
 ## 🛡 Anti-triche dans les mods (0.256.0 et 0.256.1)
 - [x] 1. (✅ Seb, 08/12, 0.256.1 : ArchiveXL, accord direct) Cyberpunk ▸ 🧩 Mods ▸ Tous les mods ▸ ⬇ Installer un petit mod : AUCUNE question « Risque de bannissement »
       (l'accord du mod s'ouvre directement). Tu peux annuler à l'accord.

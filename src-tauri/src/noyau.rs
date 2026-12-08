@@ -2262,6 +2262,15 @@ mod tests {
         assert_eq!(n.dossier_abris().unwrap(), d.path().join("Abris"));
     }
 
+    #[test]
+    fn un_dossier_d_abris_deja_regle_sous_le_programme_n_est_pas_bloque() {
+        // Revue du 08/12 : le refus du dossier du programme vaut au CHOIX d'un dossier, jamais à l'usage d'un réglage.
+        let (_d, n) = noyau();
+        let sous = std::env::current_exe().unwrap().parent().unwrap().join("Abris de parties");
+        n.regler_abris(Some(sous.clone()));
+        assert_eq!(n.dossier_abris().unwrap(), sous);
+    }
+
     /// Import automatique (lot A) : les jeux installés entrent seuls ; un jeu désinstallé hors de Frogtend RESTE (« pas
     /// installé ») ; un jeu que GOG Galaxy montre déjà n'a pas de deuxième carte ; seules les cartes NOUVELLES comptent.
     #[tokio::test]

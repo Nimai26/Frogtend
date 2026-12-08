@@ -102,7 +102,7 @@ pub async fn dossier_deplacer_contenu(app: AppHandle, noyau: State<'_, Noyau>, s
         }
         _ => return Err(Erreur::Refus("Seuls les abris de parties et les captures se déplacent ainsi.".into())),
     }
-    if let Some(m) = refus_dossier(&nouveau, &sorte) {
+    if let Some(m) = refus_dossier_choisi(&nouveau, &sorte) {
         return Err(Erreur::Refus(m));
     }
     if let Some(m) = refus_dossier(&ancien, &sorte) {
@@ -272,7 +272,7 @@ pub async fn abris_regler(app: AppHandle, noyau: State<'_, Noyau>, dossier: Stri
     // Durcissement (étape 6) : seulement le dossier des abris RÉGLÉ dans `pc.json` (l'interface l'y enregistre juste
     // avant), jamais un autre dossier créé et rempli d'abris.
     if !dossier.trim().is_empty() {
-        if let Some(m) = refus_dossier(&d, "abris") {
+        if let Some(m) = refus_dossier_choisi(&d, "abris") {
             return Err(Erreur::Refus(m));
         }
         let regle = dossier_abris_regle(&app);
@@ -790,7 +790,7 @@ pub fn game_bar_bouton_regler(noyau: State<'_, Noyau>, actif: bool) -> Resultat<
 /// `sorte` : `emulateurs`, `outils` ou `abris` pour les autres dossiers de Frogtend (même règle), sinon les jeux.
 #[tauri::command]
 pub fn dossier_jeux_refus(chemin: String, sorte: Option<String>) -> Option<String> {
-    refus_dossier(std::path::Path::new(chemin.trim()), sorte.as_deref().unwrap_or("jeux"))
+    refus_dossier_choisi(std::path::Path::new(chemin.trim()), sorte.as_deref().unwrap_or("jeux"))
 }
 
 pub(crate) fn refus_dossier_jeux(p: &std::path::Path) -> Option<String> {
@@ -799,10 +799,28 @@ pub(crate) fn refus_dossier_jeux(p: &std::path::Path) -> Option<String> {
 
 /// La règle des dossiers de Frogtend (jeux, émulateurs, outils, abris) : jamais la racine d'un disque, Windows,
 /// Program Files ni un dossier de base de l'utilisateur. Le cœur la revérifie à l'usage (l'interface peut se tromper).
-pub(crate) fn refus_dossier(p: &std::path::Path, sorte: &str) -> Option<String> {
-    if !crate::garde::dossier_systeme(p) {
-        return None;
+/// La règle des dossiers au moment où un dossier est CHOISI (jeux, émulateurs, outils, abris, captures, dossier d'une
+/// installation neuve) : `refus_dossier`, et en plus jamais dans le dossier du programme Frogtend (Seb, 08/12 : une
+/// mise à jour ou une désinstallation de Frogtend le remplace). À l'USAGE, un réglage déjà enregistré n'est pas refusé
+/// pour cette raison (il continue de marcher).
+pub(crate) fn refus_dossier_choisi(p: &std::path::Path, sorte: &str) -> Option<String> {
+    if crate::garde::sous_le_programme(p) {
+        let quoi = match sorte {
+            "emulateurs" => "des émulateurs",
+            "outils" => "des outils",
+            "abris" => "des abris de parties",
+            "captures" => "des captures d'écran",
+            _ => "des jeux",
+        };
+        return Some(format!(
+            "« {} » est dans le dossier du programme Frogtend : une mise à jour de Frogtend pourrait l'effacer. Choisis un dossier ailleurs pour ranger {quoi}, par exemple sur le disque de tes jeux.",
+            p.display()
+        ));
     }
+    refus_dossier(p, sorte)
+}
+
+pub(crate) fn refus_dossier(p: &std::path::Path, sorte: &str) -> Option<String> {
     let (quoi, sous_dossier) = match sorte {
         "emulateurs" => ("des émulateurs", "Emulateurs"),
         "outils" => ("des outils", "Outils"),
@@ -810,6 +828,9 @@ pub(crate) fn refus_dossier(p: &std::path::Path, sorte: &str) -> Option<String> 
         "captures" => ("des captures d'écran", "Captures"),
         _ => ("des jeux", "Jeux"),
     };
+    if !crate::garde::dossier_systeme(p) {
+        return None;
+    }
     if !p.is_absolute() {
         return Some(format!("« {} » n'est pas un chemin complet : donne-le en entier, par exemple « D:\\{sous_dossier} ».", p.display()));
     }
@@ -5794,13 +5815,22 @@ pub async fn jeu_desinstaller_reste(noyau: State<'_, Noyau>, dossier: String) ->
     noyau.desinstaller_reste(&dossier).await
 }
 
+/// L'empreinte accordée (`accordee`, celle montrée dans la fenêtre d'accord) n'est plus celle que Firehouse sert :
+/// le message à dire ; `None` : même paquet, ou aucune empreinte accordée (installation sans accord chiffré).
+fn paquet_change_depuis_l_accord(accordee: Option<&str>, servi: &Value, nom: &str) -> Option<String> {
+    let a = accordee.map(str::trim).filter(|a| !a.is_empty())?;
+    let s = servi["sha256"].as_str().map(str::trim).unwrap_or("");
+    (!s.eq_ignore_ascii_case(a)).then(|| format!("Firehouse vient de changer {nom} : redemande l'installation."))
+}
+
 /// Ce que devient l'installation d'un émulateur décrit par Firehouse.
 #[derive(Serialize)]
 #[serde(tag = "sorte", rename_all = "snake_case")]
 pub enum InstallationFirehouse {
     Installe { emulateur: crate::emulateurs::EmulateurInstalle },
     /// Plusieurs programmes dans le paquet : la personne choisit (puis `emulateur_adopter`).
-    AChoisir { dossier: String, version: String, candidats: Vec<String> },
+    /// `sha256` : l'empreinte vérifiée du paquet, à rendre à `emulateur_adopter` (notée avec l'installation).
+    AChoisir { dossier: String, version: String, candidats: Vec<String>, sha256: Option<String> },
 }
 
 /// Installe un émulateur que Frogtend ne connaît pas en dur, d'après Firehouse (`/emulateurs/{id}/paquet`, contrat
@@ -5813,6 +5843,7 @@ pub async fn emulateur_installer_firehouse(
     id: String,
     nom: String,
     dossier: String,
+    sha256: Option<String>,
 ) -> Resultat<InstallationFirehouse> {
     let (base, cible) = match deja_installe(&noyau, &id) {
         // Une mise à jour à sa place (voir `emulateur_installer`).
@@ -5831,6 +5862,10 @@ pub async fn emulateur_installer_firehouse(
         std::fs::create_dir_all(&base).map_err(|e| Erreur::Disque(format!("Dossier impossible à créer : {} ({e}).", base.display())))?;
     }
     let p = noyau.session().await?.source.paquet_emulateur(&id).await?;
+    // Le paquet relu ici doit être celui de l'accord (revue du 08/12) : republié entre-temps, rien n'est téléchargé.
+    if let Some(m) = paquet_change_depuis_l_accord(sha256.as_deref(), &p, &nom) {
+        return Err(Erreur::Conflit(m));
+    }
     let url = p["url"].as_str().unwrap_or("").to_string();
     let version = p["version"].as_str().unwrap_or("").to_string();
     let paquet = base.join(".telechargements").join(format!("{}.paquet", crate::jeux_pc::nom_de_dossier(&id)));
@@ -5856,11 +5891,15 @@ pub async fn emulateur_installer_firehouse(
             return Err(Erreur::Conflit(format!("Le paquet de {nom} n'a pas la taille annoncée ({recue} octets au lieu de {annoncee}) : rien n'est installé.")));
         }
     }
+    // L'empreinte servie, VÉRIFIÉE sur le paquet reçu, est notée avec l'installation (Seb, 08/12) : un paquet republié
+    // à version égale se reconnaît ensuite à son empreinte (jamais une empreinte non vérifiée).
+    let mut empreinte_verifiee: Option<String> = None;
     if let Some(attendue) = p["sha256"].as_str().filter(|s| !s.is_empty()) {
         if crate::sauvegarde::empreinte(&paquet)?.to_lowercase() != attendue.to_lowercase() {
             let _ = std::fs::remove_file(&paquet);
             return Err(Erreur::Conflit(format!("Le paquet de {nom} est arrivé abîmé (empreinte différente) : rien n'est installé.")));
         }
+        empreinte_verifiee = Some(attendue.to_lowercase());
     }
     let programme = p["programme"].as_str().map(String::from);
     let mut portable = (p["portable"]["type"].as_str().map(String::from), p["portable"]["nom"].as_str().map(String::from));
@@ -5910,12 +5949,13 @@ pub async fn emulateur_installer_firehouse(
                 programme,
                 par_frogtend: true,
                 installe_le: crate::noyau::maintenant(),
+                sha256: empreinte_verifiee,
             };
             registre_emulateurs(&noyau).retenir(e.clone())?;
             Ok(InstallationFirehouse::Installe { emulateur: e })
         }
         crate::emulateurs::ProgrammeTrouve::AChoisir { candidats } => {
-            Ok(InstallationFirehouse::AChoisir { dossier: cible.to_string_lossy().into(), version, candidats })
+            Ok(InstallationFirehouse::AChoisir { dossier: cible.to_string_lossy().into(), version, candidats, sha256: empreinte_verifiee })
         }
     }
 }
@@ -10000,6 +10040,26 @@ pub fn boutique_steam_ouvrir(app: AppHandle, appid: String, action: String) -> R
     app.opener().open_url(url, None::<&str>).map_err(|_| Erreur::Disque("Steam ne s'ouvre pas : est-il installé ?".into()))
 }
 
+/// Le refus de lancer Cheat Engine pendant qu'il s'installe ou se met à jour.
+const CHEATENGINE_EN_INSTALLATION: &str = "Cheat Engine est en cours d'installation ou de mise à jour : attends qu'elle se termine, puis recommence.";
+
+/// Le programme de Cheat Engine (par son nom), présent, et PAS pendant son installation ou sa mise à jour (proposée au
+/// démarrage, Seb 08/12) : ses fichiers seraient en train d'être remplacés.
+fn cheatengine_lancable(p: &std::path::Path) -> Resultat<()> {
+    let nom = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    if !p.is_file() || !nom.starts_with("cheatengine") && !nom.starts_with("cheat engine") {
+        return Err(Erreur::Refus("Ce n'est pas le programme de Cheat Engine.".into()));
+    }
+    if en_installation(p) {
+        return Err(Erreur::Refus(CHEATENGINE_EN_INSTALLATION.into()));
+    }
+    // Une recopie interrompue (témoin resté) : ses fichiers peuvent être mêlés, ancienne et nouvelle version.
+    if p.parent().is_some_and(crate::emulateurs::installation_inachevee) {
+        return Err(Erreur::Refus("L'installation de Cheat Engine n'est pas finie : réinstalle-le depuis ⚙ Options ▸ 📁 Emplacements.".into()));
+    }
+    Ok(())
+}
+
 /// Lance Cheat Engine pour le profil ouvert (accord de Seb pour le registre, 02/10) : ses réglages du profil sont remis
 /// avant, et rangés dans le dossier du profil quand il se ferme (tous ses processus, lanceur compris).
 ///
@@ -10021,10 +10081,7 @@ pub async fn cheatengine_lancer(
     accepte: Option<bool>,
 ) -> Resultat<&'static str> {
     let p = std::path::PathBuf::from(&programme);
-    let nom = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
-    if !p.is_file() || !nom.starts_with("cheatengine") && !nom.starts_with("cheat engine") {
-        return Err(Erreur::Refus("Ce n'est pas le programme de Cheat Engine.".into()));
-    }
+    cheatengine_lancable(&p)?;
     exiger_programme_de_confiance(&app, &noyau, &p)?;
     let table = table.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     // Brancher sur un jeu PC (Seb, 21/10) : jamais avec un anti-triche connu ; un jeu en ligne ou inconnu, seulement
@@ -13865,7 +13922,7 @@ pub async fn mods_outils_pc(app: AppHandle) -> Resultat<OutilsPcVu> {
 #[tauri::command]
 pub fn mods_outils_pc_refus(app: AppHandle, chemin: String) -> Option<String> {
     let d = std::path::PathBuf::from(chemin.trim());
-    if let Some(r) = refus_dossier(&d, "outils") {
+    if let Some(r) = refus_dossier_choisi(&d, "outils") {
         return Some(r);
     }
     // M3b : jamais un autre dossier tant qu'un outil est installé dans l'actuel (il ne suivrait pas, et ne se retirerait
@@ -15637,7 +15694,9 @@ fn exiger_dossier_de_base(app: &AppHandle, dossier: &std::path::Path) -> Resulta
     // Même réglé, jamais la racine d'un disque, Windows ou Documents (réglage gardé tel quel, seulement refusé ici).
     let reglages = app.store("pc.json").ok().and_then(|s| s.get("reglages")).unwrap_or(Value::Null);
     let outils = reglages["dossierOutils"].as_str().is_some_and(|o| !o.trim().is_empty() && crate::garde::meme(dossier, std::path::Path::new(o.trim())));
-    if let Some(m) = refus_dossier(dossier, if outils { "outils" } else { "emulateurs" }) {
+    // Appelé seulement pour une installation NEUVE ou un déplacement (le dossier qui les recevra est choisi maintenant) :
+    // jamais dans le dossier du programme Frogtend non plus. Une mise à jour se fait à sa place, sans ce contrôle.
+    if let Some(m) = refus_dossier_choisi(dossier, if outils { "outils" } else { "emulateurs" }) {
         return Err(Erreur::Refus(format!("{m} (⚙ Options ▸ 📁 Emplacements)")));
     }
     if crate::garde::dossier_de_base_admis(&reglages, dossier) {
@@ -15721,6 +15780,51 @@ pub async fn emulateur_derniere_version(noyau: State<'_, Noyau>, id: String) -> 
         }
     }
     crate::emulateurs::derniere_version(f).await
+}
+
+/// Le paquet d'un OUTIL global (Cheat Engine…) tel que Firehouse le sert, lu AVANT l'accord (Seb, 08/12) : sa version,
+/// sa taille et son empreinte, pour l'annoncer et savoir s'il a été republié.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct PaquetOutil {
+    pub version: String,
+    pub taille: u64,
+    /// En minuscules ; `None` si Firehouse n'en donne pas.
+    pub sha256: Option<String>,
+    /// Le NOM du programme dans le paquet (`cheatengine-x86_64.exe`), s'il est donné.
+    pub programme: Option<String>,
+    /// Servi par Firehouse lui-même (une route de l'API), pas par un site officiel.
+    pub par_firehouse: bool,
+    /// L'outil déjà installé a une recopie interrompue (témoin `.frogtend-installation-inachevee`) : à refaire.
+    pub inacheve: bool,
+}
+
+/// Lit la réponse de `/emulateurs/{id}/paquet` : `None` si la version manque ou si la taille est inconnue (un outil
+/// dont on ne peut pas annoncer la taille n'est jamais proposé).
+fn lire_paquet_outil(p: &Value) -> Option<PaquetOutil> {
+    let version = p["version"].as_str().map(str::trim).filter(|v| !v.is_empty())?.to_string();
+    let taille = p["taille"].as_u64().filter(|t| *t > 0)?;
+    let sha256 = p["sha256"].as_str().map(str::trim).filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())).map(str::to_lowercase);
+    let programme = p["programme"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let par_firehouse = p["url"].as_str().is_some_and(|u| u.starts_with(crate::firehouse::PREFIXE));
+    Some(PaquetOutil { version, taille, sha256, programme, par_firehouse, inacheve: false })
+}
+
+/// Le paquet d'un outil global servi par Firehouse, ou `None` — hors ligne, mode simulé, aucun profil ouvert, jeton
+/// refusé (401/403), pas de paquet déposé (404), réponse incomplète : rien n'est proposé, rien n'est dit.
+#[tauri::command]
+pub async fn outil_paquet(noyau: State<'_, Noyau>, id: String) -> Resultat<Option<PaquetOutil>> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-') {
+        return Ok(None);
+    }
+    let Ok(s) = noyau.session().await else { return Ok(None) };
+    let Ok(p) = s.source.paquet_emulateur(&id).await else { return Ok(None) };
+    let mut paquet = lire_paquet_outil(&p);
+    // Une recopie interrompue de l'outil installé : il est reproposé quoi qu'il arrive (revue du 08/12).
+    if let (Some(pq), Some(e)) = (paquet.as_mut(), registre_emulateurs(&noyau).un(&id)) {
+        let racine = racine_installation(&e.nom, std::path::Path::new(&e.programme)).unwrap_or_else(|| std::path::PathBuf::from(&e.dossier));
+        pq.inacheve = e.par_frogtend && crate::emulateurs::installation_inachevee(&racine);
+    }
+    Ok(paquet)
 }
 
 /// Le RetroArch que Firehouse héberge (contrat 1.34, `heberge: true`) : `None` s'il ne l'héberge pas, s'il est
@@ -15826,6 +15930,7 @@ pub async fn emulateur_installer(
         programme: programme.to_string_lossy().into(),
         par_frogtend: true,
         installe_le: crate::noyau::maintenant(),
+        sha256: None,
     };
     registre_emulateurs(&noyau).retenir(e.clone())?;
     Ok(e)
@@ -15899,6 +16004,7 @@ pub fn emulateur_adopter(
     programme: String,
     nom: Option<String>,
     version: Option<String>,
+    sha256: Option<String>,
 ) -> Resultat<crate::emulateurs::EmulateurInstalle> {
     // Un émulateur connu de Frogtend, ou décrit par Firehouse (son nom est alors donné).
     let nom = match crate::emulateurs::fiche(&id) {
@@ -15923,6 +16029,8 @@ pub fn emulateur_adopter(
     if !admis {
         return Err(Erreur::Refus("Choisis le programme de l'émulateur avec l'explorateur : Frogtend n'adopte pas un chemin qu'il n'a pas vu choisir.".into()));
     }
+    let ancien = registre_emulateurs(&noyau).un(&id);
+    let sha256 = empreinte_adoptee(sha256.as_deref(), version.as_deref(), ancien.as_ref(), &p);
     let e = crate::emulateurs::EmulateurInstalle {
         id,
         nom,
@@ -15931,9 +16039,31 @@ pub fn emulateur_adopter(
         dossier: p.parent().unwrap_or(&p).to_string_lossy().into(),
         programme,
         installe_le: crate::noyau::maintenant(),
+        sha256,
     };
     registre_emulateurs(&noyau).retenir(e.clone())?;
     Ok(e)
+}
+
+/// L'empreinte notée avec un programme adopté : celle du paquet que Frogtend vient d'installer (rendue par
+/// `emulateur_installer_firehouse`, « plusieurs programmes »), sinon celle déjà notée pour CE programme et CETTE version
+/// (une adoption refaite ne l'oublie pas). Un programme adopté sans version (installé à la main) n'en a jamais : son
+/// paquet n'est pas connu. Seule une empreinte sha256 bien formée est gardée.
+fn empreinte_adoptee(
+    donnee: Option<&str>,
+    version: Option<&str>,
+    ancien: Option<&crate::emulateurs::EmulateurInstalle>,
+    programme: &std::path::Path,
+) -> Option<String> {
+    let version = version?;
+    let forme = |s: &str| (s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())).then(|| s.to_lowercase());
+    if let Some(d) = donnee.map(str::trim).filter(|d| !d.is_empty()) {
+        return forme(d);
+    }
+    let a = ancien?;
+    (a.par_frogtend && a.version.as_deref() == Some(version) && crate::garde::meme(std::path::Path::new(&a.programme), programme))
+        .then(|| a.sha256.as_deref().and_then(forme))
+        .flatten()
 }
 
 #[derive(Serialize)]
@@ -16396,6 +16526,118 @@ mod tests_en_installation {
         assert!(!super::en_installation(&d.path().join("Eglantine 2").join("eglantine.exe")), "seulement CE dossier");
         drop(o);
         assert!(!super::en_installation(&programme), "libéré à la fin, même après une erreur");
+    }
+
+    #[test]
+    fn cheat_engine_ne_se_lance_jamais_pendant_son_installation() {
+        let d = tempfile::tempdir().unwrap();
+        let cible = d.path().join("Cheat Engine");
+        std::fs::create_dir_all(&cible).unwrap();
+        let programme = cible.join("cheatengine-x86_64.exe");
+        std::fs::write(&programme, b"MZ").unwrap();
+        assert!(super::cheatengine_lancable(&programme).is_ok());
+        let o = super::occuper_installation(d.path(), &cible, "Cheat Engine").unwrap();
+        let e = super::cheatengine_lancable(&programme).unwrap_err().to_string();
+        assert!(e.contains("en cours d'installation"), "{e}");
+        drop(o);
+        assert!(super::cheatengine_lancable(&programme).is_ok(), "de nouveau lançable après l'installation");
+        // Un autre programme n'est jamais pris pour Cheat Engine.
+        let autre = cible.join("jeu.exe");
+        std::fs::write(&autre, b"MZ").unwrap();
+        assert!(super::cheatengine_lancable(&autre).is_err());
+        // Une recopie interrompue (témoin resté) : refusé, avec quoi faire.
+        std::fs::write(cible.join(crate::emulateurs::TEMOIN_INACHEVEE), b"").unwrap();
+        let e = super::cheatengine_lancable(&programme).unwrap_err().to_string();
+        assert!(e.contains("n'est pas finie") && e.contains("Emplacements"), "{e}");
+    }
+
+    #[test]
+    fn un_paquet_republie_apres_l_accord_n_est_pas_installe() {
+        use serde_json::json;
+        let a = "a".repeat(64);
+        let servi = json!({ "sha256": a.to_uppercase() });
+        assert_eq!(super::paquet_change_depuis_l_accord(Some(&a), &servi, "Cheat Engine"), None);
+        let m = super::paquet_change_depuis_l_accord(Some(&a), &json!({ "sha256": "b".repeat(64) }), "Cheat Engine").unwrap();
+        assert_eq!(m, "Firehouse vient de changer Cheat Engine : redemande l'installation.");
+        // Une empreinte accordée, mais plus aucune servie : changé aussi.
+        assert!(super::paquet_change_depuis_l_accord(Some(&a), &json!({}), "X").is_some());
+        // Aucune empreinte accordée (installation d'un émulateur, sans fenêtre chiffrée) : pas de contrôle.
+        assert_eq!(super::paquet_change_depuis_l_accord(None, &json!({ "sha256": "c" }), "X"), None);
+    }
+
+    fn installe(version: Option<&str>, programme: &str, sha256: Option<&str>) -> crate::emulateurs::EmulateurInstalle {
+        crate::emulateurs::EmulateurInstalle {
+            id: "cheatengine".into(),
+            nom: "Cheat Engine".into(),
+            version: version.map(String::from),
+            dossier: r"E:\Frogtend\Outils\Cheat Engine".into(),
+            programme: programme.into(),
+            par_frogtend: version.is_some(),
+            installe_le: "1".into(),
+            sha256: sha256.map(String::from),
+        }
+    }
+
+    #[test]
+    fn une_adoption_note_l_empreinte_donnee_ou_garde_celle_du_meme_programme() {
+        let sha = "FCD8C009".repeat(8);
+        let bas = sha.to_lowercase();
+        let prog = std::path::Path::new(r"E:\Frogtend\Outils\Cheat Engine\cheatengine-x86_64.exe");
+        // L'empreinte rendue par l'installation (plusieurs programmes) : notée, en minuscules.
+        assert_eq!(super::empreinte_adoptee(Some(&sha), Some("7.7"), None, prog), Some(bas.clone()));
+        // Mal formée : jamais notée.
+        assert_eq!(super::empreinte_adoptee(Some("abc"), Some("7.7"), None, prog), None);
+        // Sans version (installé à la main) : aucun paquet connu.
+        assert_eq!(super::empreinte_adoptee(Some(&sha), None, None, prog), None);
+        // Une adoption refaite du MÊME programme, MÊME version : l'empreinte notée est gardée.
+        let ancien = installe(Some("7.7"), r"e:\frogtend\outils\cheat engine\CHEATENGINE-X86_64.EXE", Some(&bas));
+        assert_eq!(super::empreinte_adoptee(None, Some("7.7"), Some(&ancien), prog), Some(bas.clone()));
+        // Une autre version ou un autre programme : oubliée (ce n'est plus le même paquet).
+        assert_eq!(super::empreinte_adoptee(None, Some("7.8"), Some(&ancien), prog), None);
+        assert_eq!(super::empreinte_adoptee(None, Some("7.7"), Some(&ancien), std::path::Path::new(r"D:\CE\cheatengine-x86_64.exe")), None);
+    }
+
+    #[test]
+    fn le_registre_d_avant_sans_empreinte_se_relit_et_l_empreinte_se_garde() {
+        // Un registre écrit par une version d'avant : pas de champ `sha256`.
+        let ancien = r#"[{"id":"cheatengine","nom":"Cheat Engine","version":"7.7.0.10621","dossier":"E:\\O\\Cheat Engine","programme":"E:\\O\\Cheat Engine\\cheatengine-x86_64.exe","par_frogtend":true,"installe_le":"1"}]"#;
+        let l: Vec<crate::emulateurs::EmulateurInstalle> = serde_json::from_str(ancien).unwrap();
+        assert_eq!(l[0].sha256, None);
+        let d = tempfile::tempdir().unwrap();
+        let r = crate::emulateurs::Registre::nouveau(&d.path().join("emulateurs.json"));
+        let sha = "a".repeat(64);
+        r.retenir(installe(Some("7.7"), r"E:\O\Cheat Engine\cheatengine-x86_64.exe", Some(&sha))).unwrap();
+        assert_eq!(r.un("cheatengine").unwrap().sha256.as_deref(), Some(sha.as_str()));
+        // Un déplacement (`..e.clone()`) la garde.
+        let e = r.un("cheatengine").unwrap();
+        let deplace = crate::emulateurs::EmulateurInstalle { dossier: r"F:\Outils\Cheat Engine".into(), ..e.clone() };
+        r.retenir(deplace).unwrap();
+        assert_eq!(r.un("cheatengine").unwrap().sha256.as_deref(), Some(sha.as_str()));
+    }
+
+    #[test]
+    fn le_paquet_d_un_outil_n_est_propose_qu_avec_sa_taille_et_sa_version() {
+        use serde_json::json;
+        // La forme servie par Firehouse pour Cheat Engine (précision du 08/12).
+        let sha = "FCD8C009".repeat(8);
+        let p = super::lire_paquet_outil(&json!({
+            "version": "7.7.0.10621", "taille": 41956164u64, "sha256": sha, "nom_fichier": "CheatEngine77.zip",
+            "url": format!("{}/emulateurs/cheatengine/fichier", crate::firehouse::PREFIXE), "programme": "cheatengine-x86_64.exe"
+        }))
+        .unwrap();
+        assert_eq!(p.version, "7.7.0.10621");
+        assert_eq!(p.taille, 41956164);
+        assert_eq!(p.sha256.as_deref(), Some(sha.to_lowercase().as_str()));
+        assert_eq!(p.programme.as_deref(), Some("cheatengine-x86_64.exe"));
+        assert!(p.par_firehouse);
+        // Taille inconnue ou nulle, version absente : jamais proposé.
+        assert!(super::lire_paquet_outil(&json!({"version": "7.7", "url": "https://x"})).is_none());
+        assert!(super::lire_paquet_outil(&json!({"version": "7.7", "taille": 0})).is_none());
+        assert!(super::lire_paquet_outil(&json!({"taille": 10})).is_none());
+        // Une source officielle (https) : pas « par Firehouse » ; une empreinte mal formée : ignorée.
+        let o = super::lire_paquet_outil(&json!({"version": "1", "taille": 10, "url": "https://exemple.org/a.zip", "sha256": "zz"})).unwrap();
+        assert!(!o.par_firehouse);
+        assert_eq!(o.sha256, None);
     }
 }
 
@@ -17015,6 +17257,30 @@ mod tests {
             let r = super::refus_dossier_jeux(std::path::Path::new(&w)).unwrap();
             assert!(!r.to_lowercase().contains(&std::path::Path::new(&w).join("Jeux").to_string_lossy().to_lowercase()), "{r}");
         }
+    }
+
+    #[test]
+    fn jamais_un_dossier_dans_celui_du_programme_frogtend() {
+        // Seb, 08/12 : le dossier des outils (ni aucun autre) n'est jamais sous celui du programme.
+        let programme = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        for sorte in ["outils", "emulateurs", "jeux", "abris", "captures"] {
+            let r = super::refus_dossier_choisi(&programme.join("Outils"), sorte).unwrap();
+            assert!(r.contains("dossier du programme Frogtend"), "{r}");
+            assert!(super::refus_dossier_choisi(&programme, sorte).is_some(), "le dossier du programme lui-même");
+            assert!(super::dossier_jeux_refus(programme.join("X").to_string_lossy().into(), Some(sorte.into())).is_some());
+        }
+        // Un dossier VOISIN (même début de nom) reste admis : comparaison par composant.
+        let voisin = std::path::PathBuf::from(format!("{} 2", programme.display())).join("Outils");
+        assert!(super::refus_dossier_choisi(&voisin, "outils").is_none_or(|m| !m.contains("dossier du programme")));
+    }
+
+    #[test]
+    fn un_reglage_deja_enregistre_sous_le_programme_marche_encore_a_l_usage() {
+        // Revue du 08/12 : seul le CHOIX d'un dossier est refusé ; un abri (ou des captures) déjà réglé là n'est pas bloqué.
+        let programme = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        assert!(super::refus_dossier(&programme.join("Abris de parties"), "abris").is_none());
+        assert!(super::refus_dossier(&programme.join("Captures"), "captures").is_none());
+        assert!(super::refus_dossier_choisi(&programme.join("Abris de parties"), "abris").is_some());
     }
 
     #[test]

@@ -221,12 +221,28 @@ export interface EmulateurInstalle {
   programme: string;
   par_frogtend: boolean;
   installe_le: string;
+  /** L'empreinte (sha256, minuscules) du paquet servi par Firehouse, vérifiée et notée à l'installation (Seb, 08/12) ;
+   * absente : inconnue (installé avant, à la main, ou sans empreinte servie). */
+  sha256?: string | null;
 }
 
 export interface Paquet {
   version: string;
   url: string;
   taille: number | null;
+}
+
+/** Le paquet d'un outil global (Cheat Engine…) servi par Firehouse, lu avant l'accord (`outil_paquet`). */
+export interface PaquetOutil {
+  version: string;
+  taille: number;
+  sha256: string | null;
+  /** Le NOM du programme dans le paquet (`cheatengine-x86_64.exe`). */
+  programme: string | null;
+  /** Servi par Firehouse lui-même (et non par un site officiel). */
+  par_firehouse: boolean;
+  /** L'outil déjà installé a une recopie interrompue : à refaire, quoi qu'il arrive. */
+  inacheve?: boolean;
 }
 
 export interface EtatRetroArch {
@@ -932,7 +948,7 @@ export interface BilanBios {
 /** Ce que devient l'installation d'un émulateur décrit par Firehouse. */
 export type InstallationFirehouse =
   | { sorte: 'installe'; emulateur: EmulateurInstalle }
-  | { sorte: 'a_choisir'; dossier: string; version: string; candidats: string[] };
+  | { sorte: 'a_choisir'; dossier: string; version: string; candidats: string[]; sha256?: string | null };
 
 /** Une entrée de `cheat_engine[]` : la forme du contrat 13 (un lien) ou celle du 1.68 (une table servie). Rien n'est
  * supposé : chaque champ peut manquer. */
@@ -2029,10 +2045,15 @@ export const api = {
     appeler<{ id: string; nom: string; ligne: string; installable: boolean } | null>('emulateur_fiche', { nom }),
   emulateurDerniereVersion: (id: string) => appeler<Paquet>('emulateur_derniere_version', { id }),
   emulateurInstaller: (id: string, dossier: string) => appeler<EmulateurInstalle>('emulateur_installer', { id, dossier }),
-  emulateurAdopter: (id: string, programme: string, nom?: string, version?: string) =>
-    appeler<EmulateurInstalle>('emulateur_adopter', { id, programme, nom: nom ?? null, version: version ?? null }),
-  emulateurInstallerFirehouse: (id: string, nom: string, dossier: string) =>
-    appeler<InstallationFirehouse>('emulateur_installer_firehouse', { id, nom, dossier }),
+  /** `sha256` : l'empreinte vérifiée rendue par `emulateurInstallerFirehouse` (« plusieurs programmes »), notée avec. */
+  emulateurAdopter: (id: string, programme: string, nom?: string, version?: string, sha256?: string | null) =>
+    appeler<EmulateurInstalle>('emulateur_adopter', { id, programme, nom: nom ?? null, version: version ?? null, sha256: sha256 ?? null }),
+  /** `sha256` : l'empreinte montrée dans l'accord ; le cœur refuse si Firehouse sert autre chose entre-temps. */
+  emulateurInstallerFirehouse: (id: string, nom: string, dossier: string, sha256?: string | null) =>
+    appeler<InstallationFirehouse>('emulateur_installer_firehouse', { id, nom, dossier, sha256: sha256 ?? null }),
+  /** Le paquet d'un outil global servi par Firehouse (version, taille, empreinte) ; `null` : hors ligne, mode simulé,
+   * jeton refusé, rien de déposé ou taille inconnue — rien à proposer. */
+  outilPaquet: (id: string) => appeler<PaquetOutil | null>('outil_paquet', { id }),
   /** `possedes` : le profil a accepté les jeux de ses comptes (lot B) ; un jeu offert déjà dans le compte Epic du
    * lanceur est alors « obtenu » sans clic. */
   gratuitsListe: (possedes = false) => appeler<JeuOffert[]>('gratuits_liste', { possedes }),

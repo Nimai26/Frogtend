@@ -356,7 +356,9 @@
           <button class="btn" data-premier onclick={() => d.fermer('plus_tard')}>Décider plus tard</button>
         {:else}
           {#if !(d.sorte === 'choisir' && d.sansAnnuler)}
-            <button class="btn" data-premier={d.sorte === 'confirmer' && d.danger ? '' : undefined} onclick={annulerDessus}>Annuler</button>
+            <button class="btn" data-premier={d.sorte === 'confirmer' && (d.danger || d.focusAnnuler) ? '' : undefined} onclick={annulerDessus}>
+              {d.sorte === 'confirmer' && d.libelleAnnuler ? d.libelleAnnuler : 'Annuler'}
+            </button>
           {/if}
           {#if d.sorte === 'confirmer'}
             <button class="btn {d.danger ? 'danger' : 'primary'}" data-valider onclick={() => d.fermer(true)}>

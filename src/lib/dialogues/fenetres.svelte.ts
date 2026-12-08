@@ -19,7 +19,16 @@ interface Base {
 }
 
 export type Dialogue =
-  | (Base & { sorte: 'confirmer'; libelleValider: string; danger: boolean; fermer: (r: boolean) => void })
+  | (Base & {
+      sorte: 'confirmer';
+      libelleValider: string;
+      danger: boolean;
+      /** Le bouton qui refuse (« Plus tard ») ; absent : « Annuler ». */
+      libelleAnnuler?: string;
+      /** Le focus va d'office sur le refus (au canapé : un A appuyé par habitude ne vaut jamais un oui). */
+      focusAnnuler?: boolean;
+      fermer: (r: boolean) => void;
+    })
   | (Base & {
       sorte: 'demander';
       valeur: string;
@@ -178,7 +187,7 @@ function ouvrir<R>(fabrique: (id: number, fermer: (r: R) => void) => Dialogue): 
 /** Avant une action irréversible. Rend `true` si la personne confirme. */
 export function confirmer(
   titre: string,
-  options: { message?: string; libelleValider?: string; danger?: boolean } = {},
+  options: { message?: string; libelleValider?: string; danger?: boolean; libelleAnnuler?: string; focusAnnuler?: boolean } = {},
 ): Promise<boolean> {
   const danger = options.danger ?? false;
   return ouvrir<boolean>((id, fermer) => ({
@@ -188,6 +197,8 @@ export function confirmer(
     message: options.message,
     danger,
     libelleValider: options.libelleValider ?? (danger ? 'Supprimer' : 'Confirmer'),
+    libelleAnnuler: options.libelleAnnuler,
+    focusAnnuler: options.focusAnnuler,
     fermer,
   }));
 }

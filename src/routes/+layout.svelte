@@ -27,6 +27,8 @@
   import { steamAuDemarrage } from '$lib/boutiques/steam.svelte';
   import { gogAuDemarrage } from '$lib/boutiques/gog.svelte';
   import { emulateursAuDemarrage } from '$lib/emulateurs/majs.svelte';
+  import { outilsAuDemarrage } from '$lib/emulateurs/outils.svelte';
+  import { attendreQuestions, enFile } from '$lib/demarrage';
   import { ecouterQuestionsRacine } from '$lib/mods/racine';
   import { ecouterAbrisAuto } from '$lib/parties/abriAuto.svelte';
   import { ecouterRattrapage } from '$lib/parties/rattrapage.svelte';
@@ -57,8 +59,9 @@
     void ecouterAbrisAuto(() => etat.profilOuvert?.id, (jeu) => tele.jeux[jeu]?.titre ?? 'ce jeu');
     // Lancé en Taodbox (`--taodbox`, par exemple depuis Sunshine) : directement le mode canapé.
     if (isTauri() && (await api.taodboxLance().catch(() => false))) await goto('/taodbox');
-    // Vérification discrète : on ne propose que s'il y a une nouvelle version, jamais d'installation sans accord.
-    verifierMiseAJour(true);
+    // Vérification discrète : on ne propose que s'il y a une nouvelle version, jamais d'installation sans accord. La
+    // première étape de la file des fenêtres du démarrage (les outils et les émulateurs l'attendent).
+    void enFile(() => verifierMiseAJour(true));
   });
 
   // Taodbox : plein écran, échelle ×2, la manette pilote tout (y compris le choix du profil et les fenêtres maison).
@@ -78,9 +81,14 @@
     if (etat.profilOuvert) {
       suivreTelechargements();
       suivreParties();
-      untrack(() => auDemarrage());
-      // Une seule fois par PC, la question du bouton Xbox (Game Bar de Windows) — sans attendre une sauvegarde.
-      untrack(() => void proposerCouperGameBar().catch(() => {}));
+      // Dans la file des fenêtres (Seb, 08/12), après la mise à jour de Frogtend et l'une après l'autre : la sauvegarde à
+      // restaurer, puis (une seule fois par PC) la question du bouton Xbox (Game Bar de Windows), puis les OUTILS, puis
+      // les mises à jour des émulateurs (une fois par jour, Seb 08/11) — jamais deux fenêtres à la fois.
+      untrack(() => {
+        void enFile(() => attendreQuestions([() => auDemarrage(), () => proposerCouperGameBar()]));
+        void enFile(() => outilsAuDemarrage());
+        void enFile(() => emulateursAuDemarrage());
+      });
       // Les jeux INSTALLÉS des boutiques de ce PC entrent seuls dans la ludothèque (lot A, Seb 18/11), en tâche de
       // fond : jamais attendu par l'ouverture du profil.
       untrack(() => void boutiquesAuDemarrage());
@@ -97,8 +105,6 @@
           .then(() => gogAuDemarrage(profil))
           .catch(() => {});
       });
-      // Les émulateurs installés par Frogtend qui ont une nouvelle version : proposés, une fois par jour (Seb, 08/11).
-      untrack(() => void emulateursAuDemarrage().catch(() => {}));
     } else {
       arreterSuivi();
     }

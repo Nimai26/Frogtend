@@ -300,6 +300,11 @@ pub struct EmulateurInstalle {
     /// Vrai si Frogtend l'a installé (et peut donc le mettre à jour).
     pub par_frogtend: bool,
     pub installe_le: String,
+    /// L'empreinte sha256 (minuscules) du paquet SERVI par Firehouse et vérifiée à l'installation (Seb, 08/12) : un
+    /// paquet republié à version égale (empreinte servie différente) se propose alors en mise à jour. `None` : inconnue
+    /// (installé avant, à la main, ou par une source sans empreinte) ; absente des anciens registres.
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 fn client() -> Resultat<reqwest::Client> {
@@ -622,6 +627,17 @@ fn deposer_archive(nom: &str, paquet: &Path, dossier: &Path, remplacer: Option<&
         },
         None => Vec::new(),
     };
+    // Le témoin d'une recopie en cours (revue du 08/12) : si elle s'interrompt (erreur, coupure, Frogtend fermé), il
+    // reste, et l'installation se sait inachevée (Cheat Engine refuse de se lancer, Frogtend la repropose). Effacé au
+    // succès, ou quand l'ancienne version est remise entière.
+    let temoin = dossier.join(TEMOIN_INACHEVEE);
+    if let Err(e) = std::fs::write(&temoin, b"Recopie en cours par Frogtend.\n") {
+        if remplacer.is_some() {
+            remettre(&deplaces);
+        }
+        let _ = std::fs::remove_dir_all(&provisoire);
+        return Err(e.into());
+    }
     let mut copies: Vec<PathBuf> = Vec::new();
     let copie = (|| -> Resultat<()> {
         for r in &nouveaux {
@@ -652,12 +668,23 @@ fn deposer_archive(nom: &str, paquet: &Path, dossier: &Path, remplacer: Option<&
                 let _ = std::fs::remove_file(c);
             }
             remettre(&deplaces);
+            // L'ancienne version est remise entière : rien d'inachevé.
+            let _ = std::fs::remove_file(&temoin);
         }
         let _ = std::fs::remove_dir_all(&provisoire);
         return Err(e);
     }
+    std::fs::remove_file(&temoin)?;
     std::fs::remove_dir_all(&provisoire)?;
     Ok(())
+}
+
+/// Le témoin d'une recopie inachevée, posé dans le dossier de l'émulateur ou de l'outil pendant la copie.
+pub const TEMOIN_INACHEVEE: &str = ".frogtend-installation-inachevee";
+
+/// L'installation dans ce dossier a-t-elle été interrompue (témoin resté) ?
+pub fn installation_inachevee(dossier: &Path) -> bool {
+    dossier.join(TEMOIN_INACHEVEE).is_file()
 }
 
 /// Les dossiers des modules de Qt posés avec le programme (les paquets d'Eden, d'Eglantine et de Lichii, relevés le
@@ -797,6 +824,7 @@ pub fn detecter() -> Vec<EmulateurInstalle> {
                     programme: p.to_string_lossy().into(),
                     par_frogtend: false,
                     installe_le: String::new(),
+                    sha256: None,
                 });
                 break;
             }
@@ -1445,6 +1473,61 @@ mod tests {
     }
 
     #[test]
+    fn la_mise_a_jour_de_cheat_engine_garde_les_reglages_des_profils_et_le_script_de_frogtend() {
+        // Le paquet servi par Firehouse (08/12) : tout dans « Cheat Engine/ », `programme` = le NOM de l'exe.
+        let d = tempfile::tempdir().unwrap();
+        let dossier = d.path().join("Cheat Engine");
+        for (r, c) in [
+            ("cheatengine-x86_64.exe", "ancienne"),
+            ("autorun/frogtend.lua", "LE SCRIPT DE FROGTEND"),
+            ("Profils/Seb/cheatengine.reg", "LES RÉGLAGES DE SEB"),
+        ] {
+            let p = dossier.join(r);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, c).unwrap();
+        }
+        let paquet = d.path().join("cheatengine.paquet");
+        zip_de(
+            &paquet,
+            &[
+                ("Cheat Engine/cheatengine-x86_64.exe", b"corrigee"),
+                ("Cheat Engine/autorun/FontSizeAllForms.lua", b"-- corrige"),
+            ],
+        );
+        let r = installer_paquet_decrit("Cheat Engine", &paquet, &dossier, Some("cheatengine-x86_64.exe"), None, None).unwrap();
+        assert_eq!(r, ProgrammeTrouve::Trouve { programme: dossier.join("cheatengine-x86_64.exe").to_string_lossy().into() });
+        let lire = |r: &str| std::fs::read_to_string(dossier.join(r)).unwrap();
+        assert_eq!(lire("cheatengine-x86_64.exe"), "corrigee");
+        assert_eq!(lire("autorun/FontSizeAllForms.lua"), "-- corrige");
+        assert_eq!(lire("autorun/frogtend.lua"), "LE SCRIPT DE FROGTEND", "le script de Frogtend survit à la recopie");
+        assert_eq!(lire("Profils/Seb/cheatengine.reg"), "LES RÉGLAGES DE SEB", "les réglages des profils survivent");
+        assert!(!installation_inachevee(&dossier), "le témoin est effacé au succès");
+    }
+
+    #[test]
+    fn une_recopie_interrompue_laisse_son_temoin() {
+        let d = tempfile::tempdir().unwrap();
+        let dossier = d.path().join("Cheat Engine");
+        std::fs::create_dir_all(&dossier).unwrap();
+        let bloque = dossier.join("bloque.dll");
+        std::fs::write(&bloque, b"ancien").unwrap();
+        // Un fichier en lecture seule : sa copie échoue au milieu de la recopie.
+        let mut perms = std::fs::metadata(&bloque).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&bloque, perms.clone()).unwrap();
+        let paquet = d.path().join("ce.paquet");
+        zip_de(&paquet, &[("Cheat Engine/cheatengine-x86_64.exe", b"neuf"), ("Cheat Engine/bloque.dll", b"neuf")]);
+        assert!(installer_paquet_decrit("Cheat Engine", &paquet, &dossier, Some("cheatengine-x86_64.exe"), None, None).is_err());
+        assert!(installation_inachevee(&dossier), "le témoin reste : l'installation se sait inachevée");
+        // Réparée (fichier de nouveau modifiable), la réinstallation efface le témoin.
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        std::fs::set_permissions(&bloque, perms).unwrap();
+        installer_paquet_decrit("Cheat Engine", &paquet, &dossier, Some("cheatengine-x86_64.exe"), None, None).unwrap();
+        assert!(!installation_inachevee(&dossier));
+    }
+
+    #[test]
     fn une_mise_a_jour_qui_remplace_met_l_ancienne_version_a_l_abri_et_ne_touche_jamais_user() {
         // Eglantine MSVC (daily) → MinGW PGO (contrat 1.40) : d'autres DLL.
         let d = tempfile::tempdir().unwrap();
@@ -1764,6 +1847,7 @@ mod tests {
             programme: "E:\\Emulateurs\\PCSX2\\pcsx2-qt.exe".into(),
             par_frogtend: true,
             installe_le: "1".into(),
+            sha256: None,
         };
         r.retenir(e("v2.8.1")).unwrap();
         r.retenir(e("v2.8.2")).unwrap();

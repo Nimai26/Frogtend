@@ -122,6 +122,12 @@ pub fn dossier_systeme(p: &Path) -> bool {
     systeme.iter().any(|s| meme(p, s))
 }
 
+/// Un dossier dans le dossier du PROGRAMME Frogtend (celui de son exécutable) ou ce dossier lui-même : jamais un dossier
+/// de jeux, d'émulateurs ou d'outils (Seb, 08/12) — une mise à jour ou une désinstallation de Frogtend le remplace.
+pub fn sous_le_programme(p: &Path) -> bool {
+    std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).is_some_and(|d| sous(p, &d))
+}
+
 /// Ce qui est réglé sur ce PC, relu par le cœur dans `pc.json` (clé `reglages`).
 #[derive(Debug, Default, Clone)]
 pub struct Reglages {

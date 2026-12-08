@@ -8,6 +8,7 @@
   import { page } from '$app/state';
   import { api, taille, type TrichesJeu } from '$lib/api';
   import { pourLeJeu } from '$lib/emulateurs/choix';
+  import { proposerOutils } from '$lib/emulateurs/outils.svelte';
   import { installerParFirehouse } from '$lib/emulateurs/assistant.svelte';
   import { confirmer, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
@@ -57,9 +58,18 @@
     occupe = true;
     try {
       if (!cheatEngine) {
-        const e = await installerParFirehouse('cheatengine', 'Cheat Engine', true);
-        if (!e) return;
-        cheatEngine = e.programme;
+        // La même fenêtre que celle du démarrage (Seb, 08/12) : les outils, leur taille, leur dossier, un oui. Si Firehouse
+        // ne décrit pas le paquet (taille absente…), l'ancienne installation reste possible d'ici (dossier demandé).
+        const decrit = await Promise.resolve()
+          .then(() => api.outilPaquet('cheatengine'))
+          .catch(() => null);
+        if (decrit) {
+          await proposerOutils();
+          await chercherCheatEngine();
+        } else {
+          cheatEngine = (await installerParFirehouse('cheatengine', 'Cheat Engine', true))?.programme ?? null;
+        }
+        if (!cheatEngine) return;
       }
       if (brancher) {
         // Le risque, puis les parties du jeu à l'abri AVANT de brancher (sacrées), comme pour le trainer.

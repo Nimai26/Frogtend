@@ -47,6 +47,23 @@ describe('Confirmer', () => {
     expect(await reponse).toBe(true);
   });
 
+  it('nomme le refus « Plus tard » et peut lui donner le focus d’office (au canapé, A ne vaut pas un oui)', async () => {
+    render(Dialogues);
+    const reponse = confirmer('🧰 Des outils utiles pour tes jeux', { libelleValider: '⬇ Tout installer (40 Mo)', libelleAnnuler: 'Plus tard', focusAnnuler: true });
+    await tick();
+    expect(screen.queryByRole('button', { name: 'Annuler' })).toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe('Plus tard');
+    await fireEvent.click(screen.getByRole('button', { name: 'Plus tard' }));
+    expect(await reponse).toBe(false);
+  });
+
+  it('garde le focus sur la validation quand le refus est seulement renommé', async () => {
+    render(Dialogues);
+    void confirmer('🧰 Des outils', { libelleValider: 'Oui', libelleAnnuler: 'Plus tard' });
+    await tick();
+    expect(document.activeElement?.textContent?.trim()).toBe('Oui');
+  });
+
   it('annule par un clic sur le voile', async () => {
     render(Dialogues);
     const reponse = confirmer('Continuer ?');

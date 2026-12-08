@@ -11,6 +11,8 @@
   import { etat, reglerPc } from '$lib/etat.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { choisirDossierAnciensMods } from './choixDossier';
+  import { estOutilGlobal } from '$lib/emulateurs/outils';
+  import { boutonOutils, installerLesOutils as proposerLesOutils } from '$lib/emulateurs/outils.svelte';
   import { choisirDossierOutilsMods, detailOutilPc, LECTURE_IMPOSSIBLE, motifDossierFige, outilPcRetirable, retirerOutilPc, revenirAuDossierPropose } from '$lib/mods/outilsPc';
 
   /** M3b : le dossier des outils de mods (réglé, sinon proposé) et les outils installés pour tout le PC (Fluffy). */
@@ -39,14 +41,18 @@
   let plateformes = $state<Plateforme[]>([]);
   /** Les émulateurs et outils installés par Frogtend (pour « 📦 Les y déplacer »). */
   let installes = $state<EmulateurInstalle[]>([]);
-  /** Les outils (le reste est un émulateur). */
-  const OUTILS = ['cheatengine'];
+  /** 🧰 Installer les outils (Cheat Engine…) : la fenêtre du démarrage, à la demande (un second clic pendant ce temps ne
+   * fait rien) ; la liste est relue après. */
+  async function installerLesOutils() {
+    if ((await proposerLesOutils()) === null) return;
+    installes = await api.emulateursInstalles().catch(() => installes);
+  }
   /** Ceux restés en dehors du dossier réglé (le réglage a changé, ou ils ont été installés avant). */
   function horsDuDossier(cle: string): EmulateurInstalle[] {
     const d = cle === 'dossierEmulateurs' ? etat.pc.dossierEmulateurs : cle === 'dossierOutils' ? etat.pc.dossierOutils : '';
     if (!d) return [];
     const outil = cle === 'dossierOutils';
-    return installes.filter((x) => x.par_frogtend && OUTILS.includes(x.id) === outil && !dans(x.dossier, d));
+    return installes.filter((x) => x.par_frogtend && estOutilGlobal(x.id) === outil && !dans(x.dossier, d));
   }
 
   async function mesurer(chemins: string[]) {
@@ -218,7 +224,7 @@
     const quoi = cle === 'dossierEmulateurs' ? 'émulateurs' : 'outils';
     const tous = await api.emulateursInstalles().catch(() => []);
     const outil = cle === 'dossierOutils';
-    const ici = tous.filter((e) => e.par_frogtend && OUTILS.includes(e.id) === outil && dans(e.dossier, ancien));
+    const ici = tous.filter((e) => e.par_frogtend && estOutilGlobal(e.id) === outil && dans(e.dossier, ancien));
     const tailles = await Promise.all(ici.map((e) => api.dossierContenu('tout', e.dossier).catch(() => null)));
     const total = tailles.reduce((s, t) => s + (t?.octets ?? 0), 0);
     const memeDisque = ancien.slice(0, 2).toLowerCase() === c.slice(0, 2).toLowerCase();
@@ -387,6 +393,7 @@
         <dd>
           <span class="chemin">{etat.pc[a.cle] || (a.cle === 'dossierCaptures' ? 'pas choisi : chaque émulateur garde ses captures' : 'pas encore choisi (demandé quand il le faut)')}</span>
           <button class="btn petit" onclick={() => choisirAutre(a.cle)}>📂 Choisir</button>
+          {#if a.cle === 'dossierOutils'}<button class="btn petit" aria-disabled={boutonOutils.occupe} onclick={installerLesOutils}>🧰 Installer les outils</button>{/if}
           <span class="muted">{a.aide}</span>
           {#if (a.cle === 'dossierEmulateurs' || a.cle === 'dossierOutils') && horsDuDossier(a.cle).length}
             {@const hors = horsDuDossier(a.cle)}

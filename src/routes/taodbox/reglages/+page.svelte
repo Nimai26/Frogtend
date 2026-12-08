@@ -13,6 +13,7 @@
   import { fenetreOuverte, selectionner } from '$lib/taodbox/manette.svelte';
   import { api, type OutilsPcEtat } from '$lib/api';
   import { choisirDossierOutilsModsAuCanape, LECTURE_IMPOSSIBLE } from '$lib/mods/outilsPc';
+  import { installerLesOutils as installerLesOutilsUneFois } from '$lib/emulateurs/outils.svelte';
 
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
   const titre = $derived(page.url.searchParams.get('titre') ?? tele.jeux[jeu]?.titre ?? '');
@@ -48,6 +49,17 @@
     enregistrement = true;
     try {
       if (await choisirDossierOutilsModsAuCanape(outilsPc)) await lireOutilsPc();
+    } finally {
+      enregistrement = false;
+    }
+  }
+  /** 🧰 Les outils pour tout le PC (Cheat Engine…), Seb 08/12 : la fenêtre du démarrage, ouverte à la demande au canapé
+   * (jamais d'office), le focus d'office sur « Plus tard ». */
+  async function installerLesOutils() {
+    if (enregistrement) return;
+    enregistrement = true;
+    try {
+      await installerLesOutilsUneFois();
     } finally {
       enregistrement = false;
     }
@@ -160,6 +172,10 @@
       <div class="auto">
         <span id="outils-pc-libelle">🧰 Dossier des outils de mods (pour tout le PC) : <span class="chemin">{outilsPcEchec ? `⚠ ${LECTURE_IMPOSSIBLE}` : (outilsPc?.dossier ?? '…')}</span></span>
         <button class="btn" aria-describedby="outils-pc-libelle" aria-disabled={enregistrement} onclick={choisirOutilsPc}>{outilsPcEchec ? '🔄 Réessayer' : '📁 Changer'}</button>
+      </div>
+      <div class="auto">
+        <span id="outils-globaux-libelle">🧰 Outils pour tes jeux PC (Cheat Engine…)</span>
+        <button class="btn" aria-describedby="outils-globaux-libelle" aria-disabled={enregistrement} onclick={installerLesOutils}>🧰 Installer les outils</button>
       </div>
     {/if}
     <BlocContenus id={jeu} {titre} {plateforme} deplie bind:vide />

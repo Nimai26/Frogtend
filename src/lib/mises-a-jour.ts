@@ -3,7 +3,13 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { confirmer, fermerToast, toast } from './dialogues/fenetres.svelte';
 import { installationEmulateur } from './emulateurs/assistant.svelte';
+import { lotOutils } from './emulateurs/outils.svelte';
 import { motifDuRefus } from './dialogues/messages';
+import { auCanape } from './taodbox/canape';
+import { lancementImpossible } from './ludotheque/jeu.svelte';
+
+/** L'attente d'une installation en cours avant de mettre Frogtend à jour : 1 200 pas de 500 ms (10 min). */
+const ATTENTE_MAX_PAS = 1200;
 
 export type ResultatVerification = 'a-jour' | 'installee' | 'refusee' | 'indisponible' | 'erreur';
 
@@ -20,6 +26,8 @@ export async function verifierMiseAJour(silencieux = false): Promise<ResultatVer
       if (!silencieux) toast('✅ Frogtend est à jour.');
       return 'a-jour';
     }
+    // Rien d'office au canapé ni pendant une partie (revue du 08/12) : la question reviendra au prochain démarrage.
+    if (silencieux && (auCanape() || lancementImpossible())) return 'refusee';
 
     const oui = await confirmer(`⬆ Frogtend ${maj.version} est disponible`, {
       message:
@@ -29,11 +37,19 @@ export async function verifierMiseAJour(silencieux = false): Promise<ResultatVer
       libelleValider: '⬇ Mettre à jour',
     });
     if (!oui) return 'refusee';
-    // Un émulateur en pleine mise à jour (proposée au démarrage) : Frogtend ne redémarre qu'après elle.
-    if (installationEmulateur.id !== null) {
-      const attente = toast('⏳ Frogtend se mettra à jour après celle de l’émulateur en cours.', 'neutre', { jusquaFermeture: true });
-      while (installationEmulateur.id !== null) await new Promise((r) => setTimeout(r, 500));
+    // Un émulateur en pleine mise à jour (proposée au démarrage), ou un lot d'outils (Cheat Engine…) : Frogtend ne
+    // redémarre qu'après eux.
+    const occupe = () => installationEmulateur.id !== null || lotOutils.enCours;
+    if (occupe()) {
+      const attente = toast('⏳ Frogtend se mettra à jour après l’installation en cours.', 'neutre', { jusquaFermeture: true });
+      // 10 min au plus : ensuite la mise à jour de Frogtend est remise (jamais un redémarrage au milieu d'une
+      // installation).
+      for (let i = 0; occupe() && i < ATTENTE_MAX_PAS; i++) await new Promise((r) => setTimeout(r, 500));
       fermerToast(attente);
+      if (occupe()) {
+        toast('⏳ La mise à jour de Frogtend attendra la fin de l’installation : elle te sera reproposée au prochain démarrage (ou ⚙ Options ▸ À propos).', 'neutre');
+        return 'refusee';
+      }
     }
 
     let recu = 0;

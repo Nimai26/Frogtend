@@ -32,6 +32,9 @@ export interface ReglagesPc {
   majEmulateursDerniere: number;
   /** Où Frogtend installe Cheat Engine et les autres outils (règle « pas de pieuvre ») ; vide : demandé la 1re fois. */
   dossierOutils: string;
+  /** « Plus tard » répondu à la fenêtre des outils (Seb, 08/12) : la version de Frogtend d'alors et les empreintes des
+   * paquets proposés (par outil). Reproposé seulement après une nouvelle version de Frogtend, s'il y a du nouveau. */
+  outilsPlusTard: { version: string; empreintes: Record<string, string> };
   /** Où Frogtend copie les parties avant de retirer un jeu (abris) ; vide : demandé quand il le faut. */
   dossierAbris: string;
   /** Où Frogtend range les captures d'écran de TOUS les jeux (`<dossier>\<Système>\<jeu>\<date>.png`, ✅ Seb 04/11) ;
@@ -199,6 +202,7 @@ export const DEFAUTS_PC: ReglagesPc = {
   questionGameBar: false,
   majEmulateursDerniere: 0,
   dossierOutils: '',
+  outilsPlusTard: { version: '', empreintes: {} },
   dossierAbris: '',
   dossierCaptures: '',
   dossierAnciensMods: '',

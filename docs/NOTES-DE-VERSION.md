@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.257.0 — 🧰 Cheat Engine proposé d'office
+
+- Au démarrage, Frogtend propose dans UNE seule fenêtre les outils utiles pour tes jeux (aujourd'hui Cheat Engine),
+  avec leur taille. Un oui et tout s'installe, sans autre question, dans le dossier des outils (réglé tout seul à côté
+  des émulateurs, modifiable dans ⚙ Options ▸ 📁 Emplacements). « Plus tard » : la fenêtre revient à la prochaine
+  version de Frogtend s'il manque encore un outil.
+- Un outil corrigé par Firehouse (même numéro de version) est maintenant proposé en mise à jour : ton Cheat Engine
+  recevra ainsi la version sans le message d'erreur « FontSizeAllForms.lua » au démarrage.
+- Au canapé, rien ne s'ouvre d'office : « 🧰 Installer les outils » dans les réglages d'un jeu PC, à la manette.
+- Les fenêtres du démarrage (mise à jour de Frogtend, sauvegarde à restaurer, Game Bar, outils, émulateurs) passent
+  l'une après l'autre, jamais deux à la fois.
+
 ## 0.256.2 — 🧩 Des mods pour les très gros jeux (XCOM 2)
 
 - Décision de Seb : un jeu Steam, GOG ou Epic trop gros pour que Frogtend vérifie tout son dossier (XCOM 2 et ses

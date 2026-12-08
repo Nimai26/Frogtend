@@ -9,7 +9,7 @@ import { avecConseil, biosAAnnoncer, biosADireOuPoser, biosPour, biosRetroArch, 
 import { isTauri } from '@tauri-apps/api/core';
 import { proposerRemplacements } from '$lib/sauvegarde.svelte';
 import { api, taille, type BilanBios, type BiosConseil, type EmulateurInstalle, type EmulateurRecommande } from '$lib/api';
-import { choisir, confirmer, demander, fermerToast, informer, majProgres, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
+import { choisir, confirmer, demander, fermerToast, informer, majProgres, pile, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { etat, reglerPc } from '$lib/etat.svelte';
 import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
@@ -22,10 +22,16 @@ export const installationEmulateur = $state<{ id: string | null; recus: number; 
 });
 
 /** Suit le téléchargement d'un émulateur (événement « emulateur » du cœur) : `installationEmulateur` et un message avec
- * sa barre, jusqu'à la fin (Seb 08/11 : « pas de suivi de l'avancement »). Rend de quoi l'arrêter. */
-async function suivreInstallation(id: string, titre: string, total: number | null): Promise<() => void> {
+ * sa barre, jusqu'à la fin (Seb 08/11 : « pas de suivi de l'avancement »). Rend de quoi l'arrêter.
+ * `messageDuLot` : le message d'un lot (les outils du démarrage) — repris avec ce titre, et laissé ouvert à la fin
+ * (le lot le ferme) : un seul message pour tout le lot. */
+export async function suivreInstallation(id: string, titre: string, total: number | null, messageDuLot?: number): Promise<() => void> {
   Object.assign(installationEmulateur, { id, recus: 0, total });
-  const message = toastProgres(titre);
+  const message = messageDuLot ?? toastProgres(titre);
+  if (messageDuLot !== undefined) {
+    const dejaOuvert = pile.toasts.find((t) => t.id === messageDuLot);
+    if (dejaOuvert) dejaOuvert.message = titre;
+  }
   const montrer = (recus: number, t: number | null) => {
     const pourcent = t ? Math.min(100, Math.floor((recus / t) * 100)) : 0;
     majProgres(message, {
@@ -49,7 +55,7 @@ async function suivreInstallation(id: string, titre: string, total: number | nul
   }
   return () => {
     arreter();
-    fermerToast(message);
+    if (messageDuLot === undefined) fermerToast(message);
     installationEmulateur.id = null;
   };
 }
@@ -315,12 +321,28 @@ export async function installerParFirehouse(
 ): Promise<EmulateurInstalle | null> {
   const dossier = outil ? await dossierOutils() : await dossierEmulateurs();
   if (!dossier) return null;
-  // La taille et la version annoncées avant l'accord (un émulateur du catalogue résolu par Firehouse : Eglantine).
-  const p = PAR_FIREHOUSE.includes(id) ? await api.emulateurDerniereVersion(id).catch(() => null) : null;
+  // La taille et la version annoncées avant l'accord (un émulateur du catalogue résolu par Firehouse : Eglantine ; un
+  // outil : le paquet que Firehouse sert, Cheat Engine).
+  const p: { version: string; taille: number | null; parFirehouse: boolean } | null = outil
+    ? await Promise.resolve()
+        .then(() => api.outilPaquet(id))
+        .then((o) => (o ? { version: o.version, taille: o.taille, parFirehouse: o.par_firehouse } : null))
+        .catch(() => null)
+    : PAR_FIREHOUSE.includes(id)
+      ? await api
+          .emulateurDerniereVersion(id)
+          .then((x) => ({ version: x.version, taille: x.taille, parFirehouse: x.url.startsWith('/api/jeux/v1') }))
+          .catch(() => null)
+      : null;
   const maj = !!options.miseAJour;
+  // Dire la vérité sur la provenance : servi par Firehouse lui-même (Cheat Engine, Ryubing), ou depuis la source
+  // officielle que Firehouse indique.
+  const provenance = p?.parFirehouse
+    ? `Firehouse fournit ${nom} lui-même ; Frogtend le télécharge et vérifie qu’il est intact avant de l’installer.`
+    : `Firehouse donne sa source officielle et sa dernière version ; Frogtend la télécharge et vérifie ${p?.taille ? 'qu’elle a bien la taille annoncée' : 'qu’elle est intacte quand Firehouse le permet'}.`;
   const oui = options.sansQuestion || await confirmer(`${maj ? '⬆ Mettre à jour' : '⬇ Installer'} ${nom}${p?.version ? ` ${p.version}` : ''} ?`, {
     message: [
-      `Firehouse donne sa source officielle et sa dernière version ; Frogtend la télécharge et vérifie ${p?.taille ? 'qu’elle a bien la taille annoncée' : 'qu’elle est intacte quand Firehouse le permet'}.${p?.taille ? ` Taille : ${taille(p.taille)}.` : ''}`,
+      `${provenance}${p?.taille ? ` Taille : ${taille(p.taille)}.` : ''}`,
       maj ? `Dossier : le sien (${nom})` : `Dossier : ${dossier}\\${nom} (ou le sien, s’il est déjà installé)`,
       maj && FAMILLE_EDEN.includes(id)
         ? 'La nouvelle version remplace l’ancienne ; tes parties, tes clés, ton firmware et tes réglages (son dossier « user ») ne sont jamais touchés, et l’ancienne version est gardée à l’abri à côté.'
@@ -344,7 +366,7 @@ export async function installerParFirehouse(
       'Le paquet en contient plusieurs.',
     );
     if (!choix) return null;
-    const e = await api.emulateurAdopter(id, `${r.dossier}\\${choix.replace(/\//g, '\\')}`, nom, r.version);
+    const e = await api.emulateurAdopter(id, `${r.dossier}\\${choix.replace(/\//g, '\\')}`, nom, r.version, r.sha256);
     toast(`✅ ${nom} installé.`);
     return e;
   } catch (e) {
@@ -364,6 +386,34 @@ export async function installerParFirehouse(
       toast(`Impossible d’installer ${nom} : ${motif}`, 'erreur');
     }
     return null;
+  } finally {
+    arreter();
+  }
+}
+
+/** L'issue d'une installation SILENCIEUSE : jamais de fenêtre ni de message d'erreur — l'appelant dit tout à la fin. */
+export type IssueSilencieuse = { ok: true; emulateur: EmulateurInstalle } | { ok: false; motif: string };
+
+/** Installe (ou met à jour, à sa place) un outil servi par Firehouse, l'accord étant déjà donné pour tout un lot :
+ * aucune question (un paquet à plusieurs programmes est un échec, dit à la fin), aucun message d'erreur, seulement
+ * l'avancement dans le message du lot. Le cœur refuse de remplacer un outil ouvert (« … est ouvert ») : jamais tué. */
+export async function installerOutilSilencieux(
+  id: string,
+  nom: string,
+  dossier: string,
+  titre: string,
+  total: number | null,
+  messageDuLot?: number,
+  sha256Accorde?: string | null,
+): Promise<IssueSilencieuse> {
+  const arreter = await suivreInstallation(id, titre, total, messageDuLot);
+  try {
+    // L'empreinte de l'accord : le cœur refuse si Firehouse a republié l'outil entre-temps.
+    const r = await api.emulateurInstallerFirehouse(id, nom, dossier, sha256Accorde);
+    if (r.sorte === 'installe') return { ok: true, emulateur: r.emulateur };
+    return { ok: false, motif: 'Frogtend ne reconnaît pas son programme dans ce qui a été téléchargé (Firehouse devra le préciser) ; rien ne sera lancé' };
+  } catch (e) {
+    return { ok: false, motif: motifDuRefus(e) };
   } finally {
     arreter();
   }

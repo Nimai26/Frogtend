@@ -802,6 +802,7 @@ pub fn run() {
             commandes::taodbox_lance,
             commandes::taodbox_precharger,
             commandes::emulateur_installer_firehouse,
+            commandes::outil_paquet,
             commandes::jeu_triches,
             commandes::cheatengine_lancer,
             commandes::cheatengine_risque,
