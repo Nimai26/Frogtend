@@ -721,7 +721,6 @@ pub async fn mods_pc_pack_debut(app: AppHandle, noyau: State<'_, Noyau>, id: i64
             (r, boutique, false)
         }
     };
-    refuser_dossier_douteux(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
     // Calculé UNE fois pour tout le pack : ses éléments le reprennent (`risque_du_pack`), seulement si le savoir du
     // domaine a été réellement lu (B1).
     let risque = super::risque_pack_a_garder(domaine.clone(), lu, r, boutique);

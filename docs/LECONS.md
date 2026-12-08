@@ -432,3 +432,8 @@ action acceptée qui ne fait rien le DIT (journal + fenêtre) ; et chaque émula
   d'abord les jonctions avec `rmdir` (qui n'enlève que le lien), vérifier qu'il n'en reste aucune, ET SEULEMENT ENSUITE
   supprimer la copie — ou mieux, ne pas relier par jonction : faire `pnpm install --offline` dans la copie.
 
+
+- **Tests minutés : des marges larges (08/12).** `une_copie_lente_qui_avance_n_est_jamais_un_echec` rougissait sous la
+  charge de la suite complète (pouls 100 ms pour un délai de 300 ms : un fil endormi plus de 300 ms). Un test qui
+  mesure le temps garde au moins un facteur 10 entre le rythme et le délai ; « vert relancé seul » n'est pas une
+  analyse.

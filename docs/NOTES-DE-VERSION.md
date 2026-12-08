@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.256.2 — 🧩 Des mods pour les très gros jeux (XCOM 2)
+
+- Décision de Seb : un jeu Steam, GOG ou Epic trop gros pour que Frogtend vérifie tout son dossier (XCOM 2 et ses
+  86 000 fichiers) n'est plus refusé. Frogtend pose la question « ⚠ Risque de bannissement » et installe le mod si tu
+  dis oui (y compris le trainer qu'un pack fournirait). Si Firehouse sait que le jeu n'a pas d'anti-triche, aucune
+  question.
+
 ## 0.256.1 — 🛡 Des mods aussi dans les jeux à anti-triche, hors ligne
 
 - Décision de Seb : dans un jeu qui a un anti-triche (Elden Ring par exemple), Frogtend installe maintenant les mods

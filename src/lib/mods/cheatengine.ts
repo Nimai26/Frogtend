@@ -56,7 +56,7 @@ function phraseAntiTriche(r: RisqueTriche): string {
 
 /** Le risque d'un MOD dans un jeu PC (lot B3 ; contrat 1.67 : le cœur, `mods_risque`, a déjà tenu compte du savoir du
  * jeu). `boutique` : un jeu de boutique — seul à poser la question d'un jeu en ligne ou inconnu.
- * - le refus du cœur (dossier d'un jeu de boutique trop grand pour être inspecté) : dit tel quel, AVANT ;
+ * - un refus du cœur (aucun aujourd'hui : un dossier trop grand pose la question, Seb 08/12) : dit tel quel, AVANT ;
  * - un anti-triche connu (Seb, 08/12) : permis, la phrase du cœur (`anti_triche_texte`) dans l'accord de pose — une
  *   seule ligne, même si le jeu se joue aussi en ligne ;
  * - un jeu de boutique en ligne ou inconnu : « Risque de bannissement », comme avant ; hors boutique, rien. */

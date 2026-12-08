@@ -1704,7 +1704,6 @@ pub async fn mods_pc_poser(
         }
         None => {
             let (r, _) = risque_mod_avec_savoir(&noyau, id, Ok(savoir.anti_triche_servi().cloned()), accepte).await?;
-            refuser_dossier_douteux(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
             r
         }
     };

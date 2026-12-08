@@ -10362,8 +10362,8 @@ pub struct RisqueTriche {
     /// quand `anti_triche` est connu (Seb, 08/12) — celle de Firehouse quand il la sert, sinon la nôtre
     /// ([`phrase_anti_triche`]). Dite dans l'accord de pose et en tête de la page Mods.
     pub anti_triche_texte: Option<String>,
-    /// Contrat 1.67 (MODS seulement) : un refus du cœur à dire TEL QUEL avant tout (le dossier d'un jeu de boutique trop
-    /// grand pour être inspecté : la pose le refuserait de toute façon, avec ce même message).
+    /// Contrat 1.67 (MODS seulement) : un refus du cœur à dire TEL QUEL avant tout. Aucun aujourd'hui (Seb, 08/12 « A » :
+    /// un dossier de boutique trop grand pour être inspecté pose la question au lieu de refuser) ; gardé pour un refus futur.
     pub refus: Option<String>,
 }
 
@@ -10444,8 +10444,8 @@ fn texte_de_firehouse(savoir: Option<&crate::nexus_relais::AntiTriche>) -> Optio
 /// 1. un anti-triche déjà connu (trouvé dans le dossier du jeu, ou nommé par `/triche`) : permis avec l'accord de la
 ///    personne (Seb, 08/12), avec la phrase anti-triche (celle de Firehouse si le savoir dit `present`) — la
 ///    détection locale prime toujours, même sur un savoir « aucun » ;
-/// 2. `refus_local` : le refus que la pose dirait de toute façon d'après le dossier du jeu ([`verdict_dossier_douteux`] :
-///    dossier d'un jeu de boutique trop grand pour être inspecté) — dit AVANT, tel quel, jamais une question puis un échec ;
+/// 2. `refus_local` : un refus du dossier, dit AVANT et tel quel — aucun aujourd'hui (Seb, 08/12 « A » : un dossier de
+///    boutique trop grand pour être inspecté est « inconnu », donc la question) ; gardé pour un refus futur ;
 /// 3. `aucun` : aucune question, la pose est libre — sauf si `/triche` dit le jeu EN LIGNE (sources contradictoires :
 ///    la question d'avant reste, côté sûr) ou si `/triche` n'a pas pu être lu (`triche_lue` faux : on ne sait pas ce
 ///    qu'il aurait dit, la règle d'avant reste) ;
@@ -10479,7 +10479,7 @@ pub(crate) fn risque_mod_de(r: RisqueTriche, refus_local: Option<String>, triche
 pub(crate) const RELANCER_POUR_ACCEPTER: &str = "Relance l'installation pour l'accepter.";
 
 /// Ce que la pose d'un mod exige d'après son risque ([`risque_mod_de`]) — pour TOUT jeu PC (Seb, 08/12) :
-/// - `refus` (dossier d'un jeu de boutique trop grand) : refusé, même après un oui ;
+/// - `refus` (aucun aujourd'hui, gardé pour un refus futur) : refusé, même après un oui ;
 /// - un anti-triche connu : permis seulement après le oui de la personne (`accepte`, donné dans l'accord de pose qui
 ///   porte la phrase anti-triche), jeu de boutique ou non. Sans ce oui, c'est que l'écran ne le savait pas (le savoir
 ///   du domaine posé a pu changer) : aucune fenêtre ne permet alors de confirmer, on dit de relancer l'installation ;
@@ -10502,7 +10502,7 @@ pub(crate) fn refus_mod(r: &RisqueTriche, boutique: bool, accepte: bool) -> Resu
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AvantSavoir {
     pub r: RisqueTriche,
-    /// Le refus que la pose dirait d'après le dossier ([`verdict_dossier_douteux`], dossier trop grand d'un jeu de boutique).
+    /// Un refus du dossier dit avant la pose (aucun depuis le 08/12 : un dossier de boutique trop grand pose la question).
     pub refus_local: Option<String>,
     /// `/triche` a répondu (faux : hors ligne, Firehouse en panne…).
     pub triche_lue: bool,
@@ -10551,13 +10551,10 @@ pub(crate) fn risque_a_la_pose(a: AvantSavoir, savoir: Resultat<Option<crate::ne
 /// Le dossier du jeu et `/triche`, pour le risque d'un mod ou d'un pack PC.
 async fn avant_savoir(noyau: &Noyau, id: i64) -> Resultat<AvantSavoir> {
     let (r, local, triche_lue) = risque_et_dossier(noyau, id).await?;
-    // Le même verdict que `refuser_dossier_douteux` à la pose (même dossier, même « jeu de boutique »), sans le relire.
+    // Seb, 08/12 (« A ») : un dossier de boutique trop grand pour être inspecté n'est plus un refus. `risque_de` le
+    // note « inconnu » : la question « Risque de bannissement » se pose, sauf si le savoir de Firehouse dit « aucun ».
     let boutique = local.as_ref().is_some_and(|(_, b)| *b);
-    let refus_local = match local {
-        Some((v @ crate::figer::Verification::Inconnu, boutique)) => verdict_dossier_douteux(v, boutique).err().map(|e| e.to_string()),
-        _ => None,
-    };
-    Ok(AvantSavoir { r, refus_local, triche_lue, boutique })
+    Ok(AvantSavoir { r, refus_local: None, triche_lue, boutique })
 }
 
 /// Le risque d'installer un mod ou un pack PC dans ce jeu, à montrer AVANT (refus, avertissement, ligne anti-triche
@@ -10585,8 +10582,7 @@ async fn risque_cheatengine(noyau: &Noyau, id: i64) -> Resultat<RisqueTriche> {
 }
 
 /// Le risque de Cheat Engine, et ce qu'a dit le dossier du jeu (`None` : pas un jeu PC installé) avec « jeu de
-/// boutique » — pour les mods (contrat 1.67), qui disent avant la pose le refus que la pose dirait — et si `/triche` a
-/// répondu.
+/// boutique » — pour les mods (contrat 1.67) — et si `/triche` a répondu.
 async fn risque_et_dossier(noyau: &Noyau, id: i64) -> Resultat<(RisqueTriche, Option<(crate::figer::Verification, bool)>, bool)> {
     let j = noyau.jeu_visible(id).await?;
     let Some(i) = j.installation.clone().filter(|i| i.fichier_du_jeu.is_none()) else { return Ok((RisqueTriche::default(), None, true)) };
@@ -13379,28 +13375,6 @@ fn suivi_mod(app: &AppHandle, suivi: u32) -> impl Fn(&'static str, u64, u64) + S
     }
 }
 
-/// Le dossier du jeu revérifié à la pose : refuse seulement un jeu de boutique trop grand pour être inspecté. Un
-/// anti-triche trouvé ne refuse plus (Seb, 08/12) : il exige l'accord, vérifié par [`risque_mod_steam`].
-async fn refuser_dossier_douteux(dossier: &std::path::Path, boutique: bool) -> Resultat<()> {
-    let d = dossier.to_path_buf();
-    let verification = tauri::async_runtime::spawn_blocking(move || crate::figer::anti_triche(&d))
-        .await
-        .map_err(|_| Erreur::Disque("La vérification anti-triche s'est arrêtée brutalement : rien n'est installé.".into()))?;
-    verdict_dossier_douteux(verification, boutique)
-}
-
-/// Un anti-triche trouvé : permis ici (Seb, 08/12 : l'accord de pose, qui porte la phrase anti-triche, est exigé par
-/// [`refus_mod`]). Trop de fichiers pour tout regarder : refus pour un jeu de BOUTIQUE (souvent en ligne, comme pour
-/// figer le jeu) ; un jeu de Firehouse garde le comportement d'avant (ses gros repacks).
-fn verdict_dossier_douteux(v: crate::figer::Verification, boutique: bool) -> Resultat<()> {
-    match v {
-        crate::figer::Verification::Inconnu if boutique => Err(Erreur::Refus(
-            "Ce jeu a trop de fichiers pour vérifier qu'aucun anti-triche ne le protège : dans le doute, Frogtend n'y installe pas de mod.".into(),
-        )),
-        _ => Ok(()),
-    }
-}
-
 /// Le dossier du programme du jeu, relatif au dossier du jeu (séparateur `/`).
 fn dossier_du_programme(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path) -> Resultat<String> {
     let lanceur = j.installation.as_ref().and_then(|i| i.lanceur.as_ref()).map(|l| std::path::PathBuf::from(&l.dossier));
@@ -13561,7 +13535,6 @@ pub async fn mod_installer(
         .and_then(|l| l.iter().find(|x| x["nom"].as_str() == Some(fichier.as_str())))
         .and_then(crate::mods::FichierMod::depuis)
         .ok_or_else(|| Erreur::Refus("Frogtend ne sait pas installer ce fichier d'un clic : suis la page du mod.".into()))?;
-    refuser_dossier_douteux(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
     // Où poser : le dossier du mod (`cible.dossier`) ; ou, pour un mod « à confirmer », le dossier du programme.
     if programme && steam.is_some() {
         return Err(Erreur::Refus("Frogtend ne connaît pas le programme d'un jeu Steam : choisis la racine du jeu.".into()));
@@ -14759,7 +14732,6 @@ pub async fn nexus_installer(app: AppHandle, noyau: State<'_, Noyau>, n: u32, pr
     let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
     // Tout jeu PC (Seb, 08/12) : anti-triche connu = accord exigé ; jeu de boutique en ligne ou inconnu = accord aussi.
     risque_mod_steam(&noyau, id, risque_accepte.unwrap_or(false)).await?;
-    refuser_dossier_douteux(&dossier, j.installation.as_ref().is_some_and(|i| i.boutique.is_some())).await?;
     if programme && steam.is_some() {
         return Err(Erreur::Refus("Frogtend ne connaît pas le programme d'un jeu Steam : choisis la racine du jeu.".into()));
     }
@@ -17168,20 +17140,18 @@ mod tests {
         // … plus aucune question pour un mod quand le savoir dit « aucun » ; dossier trop grand : pareil.
         assert_eq!(super::risque_mod_de(sans_rien.clone(), None, true, cyberpunk.as_ref()), super::RisqueTriche::default());
         assert!(super::refus_mod(&super::risque_mod_de(sans_rien.clone(), None, true, cyberpunk.as_ref()), true, false).is_ok());
-        // (b) Dossier trop grand pour être inspecté : l'écran dit AVANT le refus que la pose dirait (même message, même
-        // après un oui), quel que soit le savoir ; un jeu de Firehouse (pas de boutique) : la pose ne refuse pas, « aucun »
-        // laisse libre.
-        let verdict = |boutique: bool| super::verdict_dossier_douteux(Verification::Inconnu, boutique).err().map(|e| e.to_string());
-        let pose = verdict(true).expect("la pose refuse un jeu de boutique trop grand");
-        for s in [cyberpunk.as_ref(), xcom2.as_ref(), None] {
-            let r = super::risque_mod_de(super::risque_de(Verification::Inconnu, &serde_json::Value::Null, true), verdict(true), true, s);
-            assert_eq!(r.refus.as_deref(), Some(pose.as_str()));
-            let Err(crate::erreurs::Erreur::Refus(m)) = super::refus_mod(&r, true, true) else { panic!("refus attendu") };
-            assert_eq!(m, pose);
+        // (b) Dossier trop grand pour être inspecté (Seb, 08/12 « A ») : plus de refus. Jeu de boutique : la question
+        // (« inconnu »), sauf si le savoir dit « aucun » ; un jeu de Firehouse : libre, sans question.
+        let trop_grand = super::risque_de(Verification::Inconnu, &serde_json::Value::Null, true);
+        for s in [xcom2.as_ref(), None] {
+            let r = super::risque_mod_de(trop_grand.clone(), None, true, s);
+            assert!(r.refus.is_none() && r.inconnu && r.anti_triche.is_none());
+            assert!(super::refus_mod(&r, true, false).is_err(), "boutique : la question d'abord");
+            assert!(super::refus_mod(&r, true, true).is_ok(), "après le oui : posé");
         }
+        assert_eq!(super::risque_mod_de(trop_grand, None, true, cyberpunk.as_ref()), super::RisqueTriche::default());
         let firehouse = super::risque_de(Verification::Inconnu, &serde_json::Value::Null, false);
-        assert_eq!(verdict(false), None);
-        assert_eq!(super::risque_mod_de(firehouse, verdict(false), true, cyberpunk.as_ref()), super::RisqueTriche::default());
+        assert!(super::refus_mod(&super::risque_mod_de(firehouse, None, true, None), false, false).is_ok());
         // (a) Un jeu de boutique EN LIGNE selon /triche mais « aucun » dans le savoir : sources contradictoires, la
         // question reste ; hors boutique (Seb, 08/12), aucune question nouvelle.
         let en_ligne = super::risque_de(Verification::Aucun, &json!({"online": "true", "anticheat": null}), true);
@@ -17230,7 +17200,7 @@ mod tests {
         assert_eq!(r.anti_triche_texte.as_deref(), Some("Ce jeu a un anti-triche (Easy Anti-Cheat) : les mods sont à réserver au jeu hors ligne."));
         assert!(super::refus_mod(&r, false, true).is_ok() && super::refus_mod(&r, false, false).is_err());
         // Hors boutique, SANS anti-triche mais dossier trop grand (inconnu) : aucun accord exigé, comme avant.
-        let gros_repack = super::risque_mod_de(super::risque_de(Verification::Inconnu, &serde_json::Value::Null, false), verdict(false), true, None);
+        let gros_repack = super::risque_mod_de(super::risque_de(Verification::Inconnu, &serde_json::Value::Null, false), None, true, None);
         assert!(gros_repack.inconnu && gros_repack.anti_triche_texte.is_none());
         assert!(super::refus_mod(&gros_repack, false, false).is_ok());
         // Un « présent » sans noms ni phrase : nos mots, sans parenthèses.
@@ -17294,8 +17264,8 @@ mod tests {
             (Some("BattlEye"), Some("Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne."))
         );
         assert_eq!(super::risque_a_l_ecran(local, Err(erreurs[0].clone())).unwrap(), r, "écran : la même phrase, sans attendre le savoir");
-        let trop_grand = super::AvantSavoir { r: avant().r, refus_local: Some("trop de fichiers".into()), triche_lue: true, boutique: true };
-        assert_eq!(super::risque_a_la_pose(trop_grand, Err(erreurs[2].clone())).unwrap().refus.as_deref(), Some("trop de fichiers"));
+        let trop_grand = super::AvantSavoir { r: avant().r, refus_local: Some("un refus local".into()), triche_lue: true, boutique: true };
+        assert_eq!(super::risque_a_la_pose(trop_grand, Err(erreurs[2].clone())).unwrap().refus.as_deref(), Some("un refus local"));
     }
 
     /// Seb, 08/12 (relecture) : l'écran n'a rien vu (libre, donc aucun oui) mais le savoir du DOMAINE POSÉ dit
@@ -17420,17 +17390,6 @@ mod tests {
         assert!(super::reprendre_risque_du_pack(Some(libre.clone()), None).is_some());
         assert!(super::reprendre_risque_du_pack(Some(connu.clone()), Some(&present)).is_some(), "anti-triche déjà connu : repris");
         assert!(super::reprendre_risque_du_pack(None, Some(&present)).is_none());
-    }
-
-    #[test]
-    fn le_dossier_ne_refuse_un_mod_que_dans_le_doute_pour_un_jeu_de_boutique() {
-        use crate::figer::Verification;
-        // Seb, 08/12 : un anti-triche trouvé ne refuse plus ici (l'accord est exigé par `refus_mod`).
-        assert!(super::verdict_dossier_douteux(Verification::AntiTriche("BattlEye"), false).is_ok());
-        assert!(super::verdict_dossier_douteux(Verification::AntiTriche("BattlEye"), true).is_ok());
-        assert!(super::verdict_dossier_douteux(Verification::Inconnu, true).is_err(), "boutique : dans le doute, rien");
-        assert!(super::verdict_dossier_douteux(Verification::Inconnu, false).is_ok(), "un gros repack de Firehouse : comme avant");
-        assert!(super::verdict_dossier_douteux(Verification::Aucun, true).is_ok());
     }
 
     #[tokio::test]
@@ -19309,20 +19268,22 @@ pub(crate) mod tests_abri_auto {
         let op = ap::DECLENCHEUR_AVANT_MOD;
         let bloque = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let suivi = lancer_abri_suivi(&n, op, windows_bloquant(bloque.clone(), Default::default(), 1));
-        // Le travail avance (comme un fichier lu ou copié toutes les 100 ms) pendant 1,5 s, puis se débloque.
+        // Le travail avance (comme un fichier lu ou copié toutes les 50 ms) pendant 3 s — trois fois le délai sans
+        // progrès (1 s) —, puis se débloque. Marges larges : la suite complète charge la machine (rouge du 08/12 avec
+        // un pouls de 100 ms pour un délai de 300 ms, un fil endormi plus de 300 ms sous la charge).
         let (s2, b2) = (suivi.clone(), bloque.clone());
         let pouls = std::thread::spawn(move || {
             let debut = std::time::Instant::now();
-            while debut.elapsed() < Duration::from_millis(1500) {
+            while debut.elapsed() < Duration::from_millis(3000) {
                 s2.battre();
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(50));
             }
             b2.store(false, std::sync::atomic::Ordering::SeqCst);
         });
         // Rejoint, jamais relancé.
         let rejoint = super::lancer_ou_rejoindre_abri(&n.dossier, 110, op, |_| panic!("un second abri lancé"));
         assert!(Arc::ptr_eq(&rejoint, &suivi));
-        let r = tokio::time::timeout(Duration::from_secs(20), super::attendre_abri_suivi(&n, 110, op, Duration::from_millis(300), &suivi)).await.unwrap();
+        let r = tokio::time::timeout(Duration::from_secs(20), super::attendre_abri_suivi(&n, 110, op, Duration::from_millis(1000), &suivi)).await.unwrap();
         pouls.join().unwrap();
         assert_eq!(r, Ok(()));
         assert_eq!(abris_finis(&abris).len(), 1);

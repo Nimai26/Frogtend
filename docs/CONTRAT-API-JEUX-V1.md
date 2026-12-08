@@ -945,6 +945,8 @@ l'utiliser sans l'afficher ni l'écrire est à convenir avec Seb.
   dossier de boutique trop grand, Cheat Engine, les trainers. Hors boutique : aucune question en ligne/inconnu ; une
   erreur de lecture du savoir à la pose vaut « savoir absent » (seul un 401 remonte). Firehouse 4.61.1 n'émet plus
   `refus: "anti_triche"` sur les mods de `/triche`.
+- **0.256.2 (08/12, Seb « A »)** : le dossier de boutique trop grand n'est plus un refus (champ `refus` plus rempli) :
+  risque `inconnu`, donc la question avant la pose, sauf savoir `aucun`.
 
 ### 1.66 (FIGÉ le 06/12, SERVI en Firehouse 4.59.0) — les jeux et le savoir des mods selon la BOUTIQUE (besoins 74, 75)
 

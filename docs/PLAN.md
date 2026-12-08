@@ -1178,6 +1178,10 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   si le jeu se joue en ligne) ; bandeau en tête des 3 onglets de la page Mods (bureau et canapé). Inchangés : Cheat
   Engine et trainers (refus), dossier de boutique trop grand pour être inspecté (refus), refus d'un mod par Firehouse
   dans /triche (dit tel quel). Livré en 0.256.1.
+  **Seb, 08/12 (« A », après l'essai XCOM 2)** : un dossier de boutique trop grand pour être inspecté (plafond 50 000
+  entrées ; XCOM 2 ≈ 86 000) n'est plus un refus : question « Risque de bannissement » (risque inconnu), sauf savoir
+  `aucun`. Livré en 0.256.2. Un trainer fourni par un pack ou un plan s'y pose aussi après le oui (comme un trainer
+  seul, que seul le plan de Firehouse peut refuser). Figer garde le refus du doute (Cheat Engine pose déjà la question).
 - **Avenant 1.67 `anti_triche` (projet reçu le 07/12, docs/PROJET-CONTRAT-1.67-RECU.md)** : réponses de Frogtend —
   forme acceptée ; `aucun` (lue ou déduite) → plus de question « Risque de bannissement » sur les mods du jeu ;
   `present` → la phrase de Firehouse en tête de la page Mods (bureau et canapé) + une ligne dans chaque accord, sans

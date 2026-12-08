@@ -51,7 +51,7 @@ const ENTREES_MAX: usize = 50_000;
 pub enum Verification {
     Aucun,
     AntiTriche(&'static str),
-    /// Trop de fichiers pour tout regarder : on ne sait pas, donc on refuse.
+    /// Trop de fichiers pour tout regarder : on ne sait pas (figer : refus ; mods et Cheat Engine : la question).
     Inconnu,
 }
 
