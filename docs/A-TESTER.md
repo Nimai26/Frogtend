@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🛡 Anti-triche dans les mods (0.256.0 et 0.256.1)
-- [ ] 1. Cyberpunk ▸ 🧩 Mods ▸ Tous les mods ▸ ⬇ Installer un petit mod : AUCUNE question « Risque de bannissement »
+- [x] 1. (✅ Seb, 08/12, 0.256.1 : ArchiveXL, accord direct) Cyberpunk ▸ 🧩 Mods ▸ Tous les mods ▸ ⬇ Installer un petit mod : AUCUNE question « Risque de bannissement »
       (l'accord du mod s'ouvre directement). Tu peux annuler à l'accord.
 - [ ] 2. XCOM 2 ▸ 🧩 Mods ▸ un mod : la question « Risque de bannissement » est toujours là (jeu en ligne). Annuler.
 - [ ] 3. (0.256.1) Un jeu à anti-triche (Elden Ring, s'il est installé) ▸ 🧩 Mods : la phrase 🛡 « Ce jeu a un
