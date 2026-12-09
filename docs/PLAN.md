@@ -1203,6 +1203,12 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   de Cheat Engine (anglaise) gardée, ou remplacée par une question de Frogtend en français (chargement par flux) ;
   (2) Cheat Engine reste refusé sur un jeu à anti-triche : une table servie avec l'exception d'un admin ne s'ouvre
   pas, sauf décision contraire ; (3) où ranger la table d'un jeu émulé (jamais à côté d'une ROM importée).
+  **✅ Seb (09/12)** : (1) **question en FRANÇAIS** par Frogtend avant d'ouvrir une table à script (« Cette table
+  contient un script… »), puis Frogtend répond à Cheat Engine : plus de question anglaise ; (2) Cheat Engine sur un
+  jeu à anti-triche connu : **plus de refus, la question « Risque de bannissement » comme pour les mods** (tables ET
+  Cheat Engine seul) ; trainers inchangés (toujours refusés). (3) reste ouvert (jeux émulés : plus tard).
+  Relevé du 09/12 : Cheat Engine sur Cyberpunk 2077 a posé « Frogtend ne sait pas si ce jeu se joue en ligne » alors
+  que le savoir dit `aucun` (décision du 07/12) : à vérifier en codant (le parcours Cheat Engine lit-il le savoir ?).
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
