@@ -45,7 +45,7 @@
       suivi) → corrigé en 0.257.2, à refaire.
       Un jeu solo Steam, GOG ou Epic (pas en ligne) : lancer, menu en jeu ▸ 🧰 Cheat Engine : « 🛟 Tes parties
       d'abord… » se termine, Cheat Engine s'ouvre DERRIÈRE le jeu, branché sur lui (Alt+Tab : le jeu est choisi).
-- [ ] 2. Quitter le jeu : Cheat Engine se ferme seul (ou propose d'enregistrer) ; sinon la fenêtre « Fermer Cheat
+- [x] 2. (✅ Seb, 09/12, Cyberpunk : Cheat Engine fermé après un petit délai, « pas gênant ») Quitter le jeu : Cheat Engine se ferme seul (ou propose d'enregistrer) ; sinon la fenêtre « Fermer Cheat
       Engine » apparaît et le ferme.
 - [ ] 3. Au canapé : pendant « Tes parties d'abord… », B et Xbox ne ferment pas le menu.
 
