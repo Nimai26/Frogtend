@@ -1209,6 +1209,18 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   Cheat Engine seul) ; trainers inchangés (toujours refusés). (3) reste ouvert (jeux émulés : plus tard).
   Relevé du 09/12 : Cheat Engine sur Cyberpunk 2077 a posé « Frogtend ne sait pas si ce jeu se joue en ligne » alors
   que le savoir dit `aucun` (décision du 07/12) : à vérifier en codant (le parcours Cheat Engine lit-il le savoir ?).
+  **Plan du lot (09/12, après les trois experts)** — étape 1 = 0.258.0 : (a) risque Cheat Engine calculé comme celui des
+  mods (savoir 1.67 lu ; Cyberpunk `aucun` → plus de question), refus → question « ⚠ Risque de bannissement » (jeux de
+  boutique pour « en ligne/inconnu », comme aujourd'hui pour tous), phrase propre à Cheat Engine ; (b) types 1.68 complets
+  ; poser une table (accord + taille, `/triche/tables/{cle}/fichier` avec reprise, taille + sha256, rangée
+  `<cle>-r<revision>-<nom_fichier>` dans le dossier des tables du jeu, nouvelle révision proposée, l'ancienne jamais
+  effacée sans preuve) ; (c) ouvrir : relecture du sha256 juste avant, question EN FRANÇAIS si `securite.lua` ou
+  `lua_global` (avec `appels_sensibles` en mots simples), puis l'autorun charge par flux `loadTable(flux, false, true)` —
+  ✅ relu dans les sources de Cheat Engine (OpenSave.pas `LoadXML(doc, merge, isTrainer)`) : `true` EXÉCUTE le script sans
+  question, et une erreur Lua FERME Cheat Engine (`Application.Terminate`) → « non » = table pas ouverte ; (d) `refus`
+  servi montré tel quel (besoin 80). Au bureau et au canapé (même page /triches). Étape 2 = 0.259.0 : canal nommé
+  Frogtend ↔ Cheat Engine (nom aléatoire par partie, secret, PID vérifié, commandes fermées `liste`/`activer`) et menu en
+  jeu à la manette, un écran par niveau (4 niveaux dans KCD), parent mis en route d'abord.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
