@@ -35,7 +35,12 @@
       → 08/12 : installé par ⬇ Installer Cheat Engine (E:\Frogtend\Outils\Cheat Engine) ; Extra : les 3 routines noyau
       et le Process Watcher DÉCOCHÉS ✅ ; erreur FontSizeAllForms.lua (U+00A0 dans le paquet de Firehouse, signalée) ;
       Debugger Options : « Windows debugger » choisi, débogueur noyau grisé (exige DBVM) ✅.
-- [ ] 1. → ❌ 09/12 (0.257.1, Cyberpunk 2077) : question « Risque de bannissement » (attendue : jeu non renseigné),
+- [x] 1. ✅ 09/12 (0.257.2, Cyberpunk 2077 GOG) : abri passé (aucun nouvel abri sur le disque : rien de neuf depuis le
+      06/12), Cheat Engine branché sur « 00002EAC-Cyberpunk2077.exe » = PID 11948, le jeu. Avant : refus « enregistré il
+      y a moins d'une minute » (EnabledMods.json et HDRUserSettings.json réécrits au démarrage du jeu) — attendu ; MAIS
+      le bouton « Réessayer — si le jeu est ouvert, quitte-le d'abord » a fait quitter le jeu à Seb (donc réécriture) :
+      phrase à corriger pour l'abri d'avant Cheat Engine (le jeu reste ouvert).
+      → ❌ 09/12 (0.257.1, Cyberpunk 2077) : question « Risque de bannissement » (attendue : jeu non renseigné),
       puis « Ce jeu est occupé par autre chose que la partie » : une partie comptait DEUX occupations (lancement +
       suivi) → corrigé en 0.257.2, à refaire.
       Un jeu solo Steam, GOG ou Epic (pas en ligne) : lancer, menu en jeu ▸ 🧰 Cheat Engine : « 🛟 Tes parties
