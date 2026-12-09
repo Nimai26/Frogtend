@@ -6,6 +6,35 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 Tables Cheat Engine de Firehouse (0.258.0) — à faire ENSEMBLE, une étape à la fois
+Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « Kingdom Come: Deliverance — table »
+(90 Ko, sans script).
+- [ ] 1. Au bureau, jeu FERMÉ : fiche de Kingdom Come ▸ 🎯 Triches et mods ▸ section « Tables Cheat Engine » : la table,
+      « jeu v1.9.6 · Firehouse », et le bouton « ⬇ Poser (90 Ko) ». Pas de bouton « Ouvrir » (le jeu n'est pas lancé).
+- [ ] 2. « ⬇ Poser (90 Ko) » : une fenêtre dit la taille et attend ton accord. « Annuler » : rien ne se passe.
+- [ ] 3. Recommencer et « ⬇ Poser » : « ✅ Table posée », la ligne dit « ✅ Posée avec le jeu » et le focus reste sur la
+      ligne de la table.
+- [ ] 4. Lancer Kingdom Come, revenir dans 🎯 Triches et mods (Alt+Tab vers Frogtend) : « 🧰 Ouvrir dans Cheat
+      Engine ». Comme le jeu est sur Epic, la question « ⚠ Risque de bannissement » peut venir (Frogtend ne sait pas
+      s'il se joue en ligne) : accepter. Puis « 🛟 Tes parties d'abord… », et Cheat Engine s'ouvre DERRIÈRE le jeu,
+      branché dessus, la table chargée (Alt+Tab : la liste « base Pointer », « god mode »…). AUCUNE question en anglais.
+- [ ] 5. Quitter le jeu : Cheat Engine se ferme avec lui (ou propose d'enregistrer la table : répondre « Non »).
+- [ ] 6. Au bureau, À LA MANETTE (sans souris) : dans 🎯 Triches et mods, aller sur « ⬇ Poser » / « 🧰 Ouvrir dans
+      Cheat Engine » avec la croix, A : les fenêtres de Frogtend se répondent à la manette. B revient à la fiche, le
+      focus sur « 🎯 Triches et mods ».
+- [ ] 6 bis. AU CANAPÉ (Taodbox), jeu fermé : Kingdom Come ▸ Y (⚙ Gérer le jeu) ▸ « 🧰 Triches et Cheat Engine » : la
+      page s'ouvre en plein écran, le focus sur le premier bouton utile, une ligne dit qu'ici on POSE les tables (les
+      ouvrir pendant la partie viendra par le menu en jeu). Pas de bouton « 🌐 Voir » ni « 🧰 Lancer Cheat Engine ».
+      Si la table est déjà posée : « ✅ Posée avec le jeu ». B : retour à la grille.
+- [ ] 6 ter. (quand un autre jeu PC installé a une table servie pas encore posée) Au canapé, sur ce jeu : « ⬇ Poser » :
+      la fenêtre de Frogtend à la manette (A sur ⬇ Poser), puis « ✅ Posée avec le jeu ». Pendant la pose, B ne ferme
+      pas la page.
+- [ ] 7. Cyberpunk 2077 : menu en jeu ▸ 🧰 Cheat Engine : PLUS de question « Risque de bannissement » (Firehouse dit
+      « aucun anti-triche »).
+- [ ] 8. (si un jeu à anti-triche est installé, Elden Ring par exemple) 🎯 Triches et mods ▸ 🧰 Brancher Cheat Engine
+      pendant une partie : plus de refus, la question « ⚠ Risque de bannissement » avec « la triche est à réserver au
+      jeu hors ligne » ; Annuler. Un trainer y reste refusé.
+
 ## 🧰 Outils proposés d'office (0.257.0)
 - [x] 1. (✅ Seb 08/12 : fenêtre vue, « ⬆ Tout mettre à jour (40 Mo) » ; vérifié sur le disque : FontSizeAllForms.lua
       sans U+00A0, empreinte fcd8c009… notée, aucun témoin d'inachevé) Après la mise à jour, au démarrage (au bureau) : la fenêtre « 🧰 Des outils utiles pour tes jeux » propose

@@ -83,10 +83,14 @@ describe('Brancher Cheat Engine : les parties à l’abri d’abord', () => {
     expect(f.journal).toEqual(['risque', 'abri avant avant_cheatengine jeuPc', 'abri']);
   });
 
-  it('un anti-triche : refusé AVANT l’abri, rien ne se lance', async () => {
+  it('un anti-triche (Seb, 09/12) : la question « Risque de bannissement » AVANT l’abri ; non : rien ne se lance', async () => {
     f.risque = { anti_triche: 'BattlEye', en_ligne: 'true', inconnu: false };
+    expect(await preparerBranchement(110, true)).toBe(true);
+    expect(f.journal).toEqual(['risque', 'question ⚠ Risque de bannissement', 'abri avant avant_cheatengine jeuPc', 'abri']);
+    f.journal = [];
+    f.confirmer.mockResolvedValueOnce(false);
     expect(await preparerBranchement(110, true)).toBeNull();
-    expect(f.journal).toEqual(['risque', 'dit 🧰 Cheat Engine n’est pas permis pour ce jeu']);
+    expect(f.journal).toEqual(['risque', 'question ⚠ Risque de bannissement']);
   });
 
   it('un jeu en ligne : l’avertissement, puis l’abri ; l’accord est passé au cœur', async () => {

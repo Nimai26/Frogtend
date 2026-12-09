@@ -1,11 +1,16 @@
-// Brancher Cheat Engine sur un jeu (Seb, 21/10) : jamais avec un anti-triche connu ; un jeu en ligne, ou un jeu de
-// boutique dont on ne sait rien, seulement après un avertissement et le oui de la personne. Le cœur revérifie.
+// Brancher Cheat Engine sur un jeu : un anti-triche connu (Seb, 09/12 : plus un refus), un jeu en ligne ou un jeu dont
+// on ne sait rien (Seb, 21/10), seulement après la question « ⚠ Risque de bannissement » et le oui de la personne. Le
+// risque se calcule comme celui des mods (savoir 1.67 lu : Cyberpunk « aucun » = plus de question). Le cœur revérifie.
+// Les TRAINERS ne changent pas (toujours refusés sur un jeu à anti-triche).
 // Les MODS (Seb, 08/12) : un anti-triche connu ne les refuse plus — une ligne dans l'accord de pose (voir
 // `decisionModSteam`).
-import { api, estErreurCoeur, type IssueCheatEngine, type RisqueTriche } from '$lib/api';
+// Les TABLES servies par Firehouse (contrat 1.68, 09/12) : `poserTable` (accord avec la taille), `ouvrirTable`
+// (question en français pour une table à script, puis le même branchement).
+import { api, estErreurCoeur, taille, type IssueCheatEngine, type RisqueTriche, type TablePoseeCe } from '$lib/api';
 import { confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
+import { CE_TROP_ANCIEN, ceTropAncienPour, questionScript, SCRIPT_INCONNU, TABLE_ABIMEE, tableCeAffichee, texteRefusTable, type TableServieComplete } from './tableCe';
 
 /** Aucune sauvegarde trouvée à mettre à l'abri (le texte du cœur, `cheatengine::QUESTION_SANS_SAUVEGARDE`). */
 export const QUESTION_SANS_SAUVEGARDE =
@@ -16,13 +21,16 @@ export type DecisionCheatEngine =
   | { sorte: 'refus'; titre: string; message: string }
   | { sorte: 'avertir'; titre: string; message: string };
 
-/** Ce qu'on dit à la personne d'après le risque rendu par le cœur. */
+/** Ce qu'on dit à la personne d'après le risque rendu par le cœur (Seb, 09/12 : un anti-triche connu pose la question
+ * « ⚠ Risque de bannissement », comme pour les mods, avec la phrase propre à Cheat Engine). Un refus du cœur (aucun
+ * aujourd'hui) : dit tel quel. */
 export function decisionCheatEngine(r: RisqueTriche): DecisionCheatEngine {
+  if (r.refus?.trim()) return { sorte: 'refus', titre: '🧰 Pas de Cheat Engine pour ce jeu', message: r.refus.trim() };
   if (r.anti_triche)
     return {
-      sorte: 'refus',
-      titre: '🧰 Cheat Engine n’est pas permis pour ce jeu',
-      message: `Ce jeu est protégé par un anti-triche (${r.anti_triche}). S’il voit Cheat Engine, ton compte peut être bloqué pour de bon. Frogtend ne le lancera donc pas sur ce jeu.`,
+      sorte: 'avertir',
+      titre: '⚠ Risque de bannissement',
+      message: `${phraseAntiTriche(r, 'triche')} Si l’anti-triche voit Cheat Engine, ton compte peut être bloqué pour de bon. Si tu continues, joue seul.`,
     };
   if (r.en_ligne || r.inconnu)
     return {
@@ -44,14 +52,14 @@ export type DecisionMod =
 /** Le nom de secours du cœur pour un anti-triche sans nom (`ANTI_TRICHE_SANS_NOM`) : jamais dit entre parenthèses. */
 const SANS_NOM = 'un anti-triche';
 
-/** La phrase d'un jeu à anti-triche : celle du cœur ; seulement s'il n'en a pas dit, le même texte que lui. */
-function phraseAntiTriche(r: RisqueTriche): string {
+/** La phrase d'un jeu à anti-triche : celle du cœur ; seulement s'il n'en a pas dit, le même texte que lui
+ * (`phrase_anti_triche_pour` : « les mods sont… » pour un mod, « la triche est… » pour Cheat Engine). */
+function phraseAntiTriche(r: RisqueTriche, sujet: 'mods' | 'triche' = 'mods'): string {
   const t = r.anti_triche_texte?.trim();
   if (t) return t;
   const noms = r.anti_triche?.trim();
-  return noms && noms !== SANS_NOM
-    ? `Ce jeu a un anti-triche (${noms}) : les mods sont à réserver au jeu hors ligne.`
-    : 'Ce jeu a un anti-triche : les mods sont à réserver au jeu hors ligne.';
+  const suite = sujet === 'mods' ? 'les mods sont à réserver au jeu hors ligne.' : 'la triche est à réserver au jeu hors ligne.';
+  return noms && noms !== SANS_NOM ? `Ce jeu a un anti-triche (${noms}) : ${suite}` : `Ce jeu a un anti-triche : ${suite}`;
 }
 
 /** Le risque d'un MOD dans un jeu PC (lot B3 ; contrat 1.67 : le cœur, `mods_risque`, a déjà tenu compte du savoir du
@@ -106,7 +114,8 @@ export async function accordModSteam(id: number, boutique: boolean, domaine: str
 }
 
 /** Avant de brancher Cheat Engine sur le jeu `id` : `null` = on ne lance pas ; sinon l'accord à passer au cœur. Si le
- * risque n'a pas pu être lu, c'est « inconnu » : l'avertissement est posé (le cœur revérifie un anti-triche). */
+ * risque n'a pas pu être lu, c'est « inconnu » : l'avertissement est posé (le cœur revérifie). Un anti-triche connu :
+ * la même question (Seb, 09/12). */
 export async function accordCheatEngine(id: number): Promise<boolean | null> {
   let r: RisqueTriche;
   try {
@@ -127,7 +136,7 @@ export async function accordCheatEngine(id: number): Promise<boolean | null> {
 
 /** Avant de brancher Cheat Engine sur le jeu `id` (bureau et canapé : le même parcours que le trainer, à la manette
  * comme à la souris — que des fenêtres maison) :
- * 1. le risque (`accordCheatEngine` : anti-triche = refus ; en ligne ou inconnu = avertissement) ;
+ * 1. le risque (`accordCheatEngine` : anti-triche, en ligne ou inconnu = « ⚠ Risque de bannissement ») ;
  * 2. les parties à l'abri (« 🛟 Tes parties d'abord… », déclencheur `avant_cheatengine`), sans question si elles le
  *    sont ; un échec : la fenêtre maison habituelle (Réessayer, Continuer sans abri, Annuler) ;
  * 3. aucune sauvegarde trouvée : « Brancher Cheat Engine quand même ? » (focus sur Annuler ; la réponse est retenue
@@ -195,16 +204,24 @@ export function brancherEnCours(): boolean {
   return branchementEnCours;
 }
 
+/** Une table POSÉE à ouvrir avec Cheat Engine : son nom posé, et le oui à la question de son script. */
+export interface TableAOuvrir {
+  nom: string;
+  scriptAccepte: boolean;
+}
+
 /** 🧰 Brancher Cheat Engine (`programme`) sur la partie en cours du jeu `id`, UNE fois à la fois : le parcours
- * `preparerBranchement`, puis le lancement, puis le message (`messageBranchement`). Rend l'issue, ou `null` (rien de
- * lancé, refus dit, ou un branchement déjà en route). */
-export async function brancherCheatEngine(id: number, jeuPc: boolean, programme: string, canape: boolean): Promise<IssueCheatEngine | null> {
+ * `preparerBranchement`, puis le lancement (avec la `table` posée, s'il y en a une), puis le message
+ * (`messageBranchement`). Rend l'issue, ou `null` (rien de lancé, refus dit, ou un branchement déjà en route). */
+export async function brancherCheatEngine(id: number, jeuPc: boolean, programme: string, canape: boolean, table?: TableAOuvrir): Promise<IssueCheatEngine | null> {
   if (branchementEnCours) return null;
   branchementEnCours = true;
   try {
     const accepte = await preparerBranchement(id, jeuPc);
     if (accepte === null) return null;
-    const issue = await api.cheatengineLancer(programme, undefined, true, accepte);
+    const issue = table
+      ? await api.cheatengineLancer(programme, table.nom, true, accepte, table.scriptAccepte)
+      : await api.cheatengineLancer(programme, undefined, true, accepte);
     const m = messageBranchement(issue, canape);
     toast(m.texte, m.type);
     return issue;
@@ -251,4 +268,83 @@ export async function redemanderSansSauvegarde(id: number): Promise<boolean> {
     toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
     return false;
   }
+}
+
+/** ⬇ Poser une table servie (contrat 1.68) pour le jeu `id` : l'accord d'abord, avec sa taille (jamais de téléchargement
+ * sans lui), puis le cœur la relit chez Firehouse, la télécharge et vérifie taille et empreinte. Une version plus
+ * récente se pose À CÔTÉ de l'ancienne (jamais effacée) ; une table abîmée se repose (l'abîmée est mise de côté). Rend la table posée, ou `null` (non, refus ou échec : dit). */
+export async function poserTable(id: number, t: TableServieComplete, nouvelleRevision = false): Promise<TablePoseeCe | null> {
+  const titre = tableCeAffichee(t).titre;
+  const oui = await confirmer(nouvelleRevision ? '⬆ Poser la version plus récente ?' : '⬇ Poser cette table ?', {
+    message: [
+      `« ${titre} » (${taille(t.taille)}) sera téléchargée depuis Firehouse et rangée avec le jeu. Le jeu lui-même n’est pas modifié.`,
+      nouvelleRevision ? 'L’ancienne version de la table reste à côté : rien n’est effacé.' : '',
+      'Elle s’ouvre ensuite dans Cheat Engine pendant une partie de ce jeu.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    libelleValider: nouvelleRevision ? '⬆ Poser la version plus récente' : '⬇ Poser',
+  });
+  if (!oui) return null;
+  try {
+    const p = await api.cheatengineTablePoser(id, t.cle, t.revision);
+    toast(`✅ Table posée : « ${titre} ».`);
+    return p;
+  } catch (e) {
+    toast(`La table n’est pas posée : ${motifDuRefus(e)}`, 'erreur');
+    return null;
+  }
+}
+
+/** 🧰 Ouvrir une table POSÉE (`posee` : la version servie, ou une plus ancienne gardée, ou une table que Firehouse ne
+ * sert plus — y compris hors ligne) dans Cheat Engine, branché sur la partie en cours du jeu `id` (fenêtres maison
+ * seulement) :
+ * - un refus servi, une table abîmée sur le disque : dits, rien ne s'ouvre ;
+ * - un Cheat Engine trop ancien : dit, avec « 🧰 Mettre à jour les outils » (la fenêtre des outils du démarrage) ;
+ * - une table à script (notée à la pose, OU dite par Firehouse) : LA question en français (focus sur Annuler) — non :
+ *   rien ne s'ouvre ; oui : Cheat Engine charge la table sans SA question anglaise ;
+ * - puis le branchement habituel (risque, parties à l'abri). Le cœur relit la table juste avant de la donner.
+ * `servie` : la table servie de même clé (sa relecture et son refus), `null` si Firehouse ne l'a pas dite. */
+export async function ouvrirTable(
+  id: number,
+  jeuPc: boolean,
+  programme: string,
+  posee: TablePoseeCe,
+  servie: TableServieComplete | null,
+  versionCe: string | null,
+  canape: boolean,
+): Promise<IssueCheatEngine | null> {
+  const refus = typeof servie?.refus === 'string' && servie.refus.trim() ? texteRefusTable(servie.refus) : null;
+  if (refus) {
+    await informer('🧰 Cette table ne s’ouvre pas', refus);
+    return null;
+  }
+  if (!posee.intacte) {
+    await informer('🧰 Cette table ne s’ouvre pas', TABLE_ABIMEE);
+    return null;
+  }
+  // La version demandée : celle de la version servie si c'est la même, sinon celle notée à la pose.
+  const memeVersion = servie && servie.revision === posee.revision ? servie : null;
+  const ceMin = memeVersion?.securite?.ce_min ?? posee.ce_min;
+  if (ceTropAncienPour(ceMin, versionCe)) {
+    const maj = await confirmer('🧰 Cheat Engine est trop ancien', { message: CE_TROP_ANCIEN, libelleValider: '🧰 Mettre à jour les outils' });
+    if (maj) {
+      const { proposerOutils } = await import('$lib/emulateurs/outils.svelte');
+      await proposerOutils();
+    }
+    return null;
+  }
+  let scriptAccepte = false;
+  const servieScript = memeVersion ? questionScript(memeVersion.securite) : null;
+  const question = servieScript ?? (posee.script ? SCRIPT_INCONNU : null);
+  if (question) {
+    scriptAccepte = await confirmer('🧰 Une table avec un script', {
+      message: `${question}\n\nL’ouvrir dans Cheat Engine ?`,
+      libelleValider: '🧰 Ouvrir la table',
+      danger: true,
+      focusAnnuler: true,
+    });
+    if (!scriptAccepte) return null;
+  }
+  return brancherCheatEngine(id, jeuPc, programme, canape, { nom: posee.nom, scriptAccepte });
 }

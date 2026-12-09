@@ -137,15 +137,18 @@ describe('Contrat 1.67 : l’anti-triche du savoir avant un mod PC', () => {
     expect(f.messages[0]).toContain('se joue aussi en ligne');
   });
 
-  it('Cheat Engine : inchangé — sa question reste sur un jeu « aucun » s’il est inconnu pour lui', async () => {
+  it('Cheat Engine : l’écran suit SON risque (`cheatengine_risque`, qui lit lui-même le savoir) — inconnu pour lui : la question', async () => {
     f.mods = { anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null };
     expect(await accordCheatEngine(12)).toBe(true);
     expect(f.journal).toEqual(['cheatengine_risque', 'question ⚠ Risque de bannissement']);
   });
 
-  it('Cheat Engine : un anti-triche reste un refus', async () => {
-    f.ce = { anti_triche: 'BattlEye', en_ligne: null, inconnu: false };
+  it('Cheat Engine : un anti-triche n’est plus un refus (Seb, 09/12) — la question, avec sa phrase ; non : rien', async () => {
+    f.ce = { anti_triche: 'BattlEye', en_ligne: null, inconnu: false, anti_triche_texte: 'Ce jeu a un anti-triche (BattlEye) : la triche est à réserver au jeu hors ligne.' };
+    expect(await accordCheatEngine(12)).toBe(true);
+    expect(f.journal).toEqual(['cheatengine_risque', 'question ⚠ Risque de bannissement']);
+    expect(f.messages[0]).toContain('Ce jeu a un anti-triche (BattlEye) : la triche est à réserver au jeu hors ligne.');
+    f.oui = false;
     expect(await accordCheatEngine(12)).toBeNull();
-    expect(f.journal).toEqual(['cheatengine_risque', 'dit 🧰 Cheat Engine n’est pas permis pour ce jeu']);
   });
 });

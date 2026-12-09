@@ -950,16 +950,96 @@ export type InstallationFirehouse =
   | { sorte: 'installe'; emulateur: EmulateurInstalle }
   | { sorte: 'a_choisir'; dossier: string; version: string; candidats: string[]; sha256?: string | null };
 
-/** Une entrée de `cheat_engine[]` : la forme du contrat 13 (un lien) ou celle du 1.68 (une table servie). Rien n'est
- * supposé : chaque champ peut manquer. */
+/** Contrat 1.68 : la cible d'une table servie (`cible`) ; `null` partout = inconnue. */
+export interface CibleTableCe {
+  plage?: { texte?: string | null; min?: string | null; max?: string | null; ouverte?: boolean | null } | null;
+  /** Les versions du jeu où un « lancement_ok » a été reçu (vide au départ). */
+  version_exe?: string[] | null;
+  processus?: string | null;
+  bits?: number | null;
+  /** Un jeu émulé seulement, sinon `null`. */
+  emule?: { emulateur: string | null; coeur: string | null; serial: string | null; region: string | null; extension_memoire: string | null } | null;
+}
+
+/** Contrat 1.68 : la relecture de la table par Firehouse (`securite`). */
+export interface SecuriteTableCe {
+  table_version: number | null;
+  /** La version de Cheat Engine qui l'écrit (« 7.5 ») ; `null` : inconnue (avertissement `version`). */
+  ce_min: string | null;
+  /** Du script quelque part dans la table. */
+  lua: boolean | null;
+  /** Un script de table, exécuté à l'ouverture. */
+  lua_global: boolean | null;
+  /** Liste fermée : `executer_programme`, `fichiers`, `reseau`, `charger_code`, `dll`. */
+  appels_sensibles: string[] | null;
+  /** `sure` | `relue_admin` (`refusee` n'est jamais servie). */
+  verdict: string | null;
+  motif: string | null;
+}
+
+/** Contrat 1.68 : une entrée de la table, à plat. */
+export interface EntreeTableCe {
+  id: number;
+  parent: number | null;
+  /** `script` | `valeur` | `groupe`. */
+  type: string;
+  description: string;
+  description_fr: string | null;
+  touche: string | null;
+  enfants: boolean;
+  valeurs_proposees: { valeur: string; texte: string | null; texte_fr: string | null }[];
+}
+
+/** Contrat 1.68 : d'où vient la table. */
+export interface SourceTableCe {
+  sorte?: string;
+  url_affichee?: string | null;
+  auteur?: string | null;
+  publie_le?: string | null;
+}
+
+/** Une entrée de `cheat_engine[]` : la forme du contrat 13 (un lien) ou celle du 1.68 (une table servie, relevé réel du
+ * 08/12 : `src-tauri/fixtures/tables168/`). Rien n'est supposé : chaque champ peut manquer (`estTableServie`). */
 export interface TableCeServie {
+  // Contrat 13 (un lien).
   titre?: string;
-  nom?: string;
   version_jeu?: string;
-  source?: string | { sorte?: string; url_affichee?: string | null; auteur?: string | null } | null;
   page?: string;
   fichier?: string | null;
-  cible?: { plage?: { texte?: string | null } | null } | null;
+  // Contrat 1.68 (une table servie).
+  cle?: string;
+  revision?: number;
+  nom?: string;
+  nom_fichier?: string;
+  taille?: number;
+  sha256?: string;
+  url?: string;
+  cible?: CibleTableCe | null;
+  securite?: SecuriteTableCe | null;
+  /** La clé 1.67 du jeu PC ; `null` pour un jeu émulé. */
+  anti_triche?: { etat: string; liste: string[]; texte: string | null } | null;
+  /** `null`, ou un motif (`anti_triche`) : ni posée ni ouverte. */
+  refus?: string | null;
+  /** `sorte` en liste fermée : `anti_triche`, `version`, `lua`, `emulateur`. */
+  avertissements?: { sorte: string; texte: string }[];
+  source?: string | SourceTableCe | null;
+  entrees?: EntreeTableCe[];
+  retours?: { lancement_ok: number; lancement_plante: number } | null;
+}
+
+/** Une table posée par Frogtend dans le dossier des tables du jeu (`cheatengine_tables_posees`). */
+export interface TablePoseeCe {
+  cle: string;
+  revision: number;
+  /** Le nom du fichier posé (`<cle>-r<revision>-<nom_fichier>`). */
+  nom: string;
+  taille: number;
+  /** La table peut lancer un script (noté à la pose : Firehouse, OU un script trouvé dans le fichier). */
+  script: boolean;
+  /** La version de Cheat Engine demandée, notée à la pose (`null` : inconnue). */
+  ce_min: string | null;
+  /** La taille puis l'empreinte du fichier sont encore celles notées à la pose. */
+  intacte: boolean;
 }
 
 /** Les triches et mods d'un jeu (contrat 13). */
@@ -1163,9 +1243,9 @@ export interface RisqueTriche {
   anti_triche: string | null;
   en_ligne: string | null;
   inconnu: boolean;
-  /** Contrat 1.67 (mods seulement) : la phrase d'un jeu à anti-triche (celle de Firehouse, sinon celle du cœur),
-   * toujours remplie quand `anti_triche` est connu — dite dans l'accord de pose et en tête de la page Mods (Seb, 08/12 :
-   * les mods y sont permis, plus refusés). */
+  /** Contrat 1.67 : la phrase d'un jeu à anti-triche, toujours remplie quand `anti_triche` est connu. Mods : celle de
+   * Firehouse, sinon celle du cœur — dite dans l'accord de pose et en tête de la page Mods (Seb, 08/12). Cheat Engine
+   * (Seb, 09/12) : toujours la sienne (« la triche est à réserver au jeu hors ligne »), dite dans la question. */
   anti_triche_texte?: string | null;
   /** Contrat 1.67 (mods seulement) : un refus du cœur, dit tel quel AVANT la pose (celle-ci le dirait de toute façon). */
   refus?: string | null;
@@ -2122,12 +2202,18 @@ export const api = {
   installationsBoutiquesOublier: () => appeler<void>('installations_boutiques_oublier'),
   /** Les installations montrées en ce moment. */
   installationsBoutiquesEtat: () => appeler<InstallationBoutique[]>('installations_boutiques_etat'),
-  /** `accepte` : la personne a dit oui à l'avertissement de `cheatengineRisque` (jeu en ligne ou inconnu). `table` : le
-   * NOM d'une table du dossier des tables du jeu (jamais un chemin ailleurs), seulement avec `brancher`. Branché, le
-   * cœur revérifie l'abri des parties (`cheatengineAbriAvant` d'abord) et ferme Cheat Engine avec la partie.
-   * Rend `branche` (le script s'est branché à temps), `pas_branche` (ouvert mais PAS branché) ou `ouvert` (sans jeu). */
-  cheatengineLancer: (programme: string, table?: string, brancher = false, accepte = false) =>
-    appeler<IssueCheatEngine>('cheatengine_lancer', { programme, table: table ?? null, brancher, accepte }),
+  /** `accepte` : la personne a dit oui à l'avertissement de `cheatengineRisque` (anti-triche, jeu en ligne ou inconnu).
+   * `table` : le NOM d'une table POSÉE par Frogtend dans le dossier des tables du jeu (jamais un chemin ailleurs),
+   * seulement avec `brancher` ; `scriptAccepte` : oui à la question d'une table à script. Branché, le cœur revérifie
+   * l'abri des parties (`cheatengineAbriAvant` d'abord), relit la table (taille, empreinte) et ferme Cheat Engine avec
+   * la partie. Rend `branche` (le script s'est branché à temps), `pas_branche` (ouvert mais PAS branché) ou `ouvert`. */
+  cheatengineLancer: (programme: string, table?: string, brancher = false, accepte = false, scriptAccepte = false) =>
+    appeler<IssueCheatEngine>('cheatengine_lancer', { programme, table: table ?? null, brancher, accepte, scriptAccepte }),
+  /** 🧰 Les tables posées par Frogtend pour ce jeu (toutes révisions ; lecture du disque seulement). */
+  cheatengineTablesPosees: (id: number) => appeler<TablePoseeCe[]>('cheatengine_tables_posees', { id }),
+  /** ⬇ Pose la table `cle` (révision `revision`, vue et acceptée avec sa taille) : relue chez Firehouse, téléchargée,
+   * taille et empreinte vérifiées. */
+  cheatengineTablePoser: (id: number, cle: string, revision: number) => appeler<TablePoseeCe>('cheatengine_table_poser', { id, cle, revision }),
   /** 🛟 Les parties à l'abri AVANT de brancher Cheat Engine : `false` = aucune sauvegarde trouvée (question maison). */
   cheatengineAbriAvant: (id: number) => appeler<boolean>('cheatengine_abri_avant', { id }),
   /** Retient (`oui`) ou oublie pour ce jeu la réponse « brancher quand même » sans sauvegarde à mettre à l'abri. */
@@ -2168,7 +2254,8 @@ export const api = {
   partiesConfirmer: (id: number, oui: boolean, profil: string) => appeler<number>('parties_confirmer', { id, oui, profil }),
   /** Les abris de parties d'un jeu PC, pour le profil ouvert. */
   partiesAbris: (id: number) => appeler<AbriVu[]>('parties_abris', { id }),
-  /** Le risque de brancher Cheat Engine sur ce jeu (Seb, 21/10 : anti-triche = refus ; en ligne ou inconnu = avertir). */
+  /** Le risque de brancher Cheat Engine sur ce jeu (Seb, 09/12 : comme un mod, savoir 1.67 lu ; anti-triche, en ligne
+   * ou inconnu = « ⚠ Risque de bannissement », la phrase d'un anti-triche dans `anti_triche_texte`). */
   cheatengineRisque: (id: number) => appeler<RisqueTriche>('cheatengine_risque', { id }),
   /** Contrat 1.67 : le risque d'un MOD ou d'un PACK PC (le savoir « aucun » : rien à demander ; un anti-triche connu :
    * permis avec l'accord, sa phrase dans `anti_triche_texte` — Seb, 08/12 ; sinon comme Cheat Engine). Le cœur

@@ -10069,6 +10069,11 @@ fn cheatengine_lancable(p: &std::path::Path) -> Resultat<()> {
 /// (`dossier_tables_du_jeu`) ; Cheat Engine lancé dans un job Windows, retenu pour la partie et FERMÉ avec elle par son
 /// handle (`cheatengine_apres_la_partie`) ; le premier plan rendu au jeu après le branchement.
 ///
+/// Tables de Firehouse (contrat 1.68, 09/12) : seulement une table POSÉE par Frogtend (notée dans le dossier des
+/// tables), dont la taille et l'empreinte sont relues juste avant d'écrire le fichier de lancement ; une table à script
+/// exige `script_accepte` (la question en français de l'interface) ; une table trop récente pour le Cheat Engine
+/// installé (`ce_min`) est refusée.
+///
 /// Rend `"branche"` (le script s'est branché : fichier de lancement lu à temps), `"pas_branche"` (ouvert, mais lu trop
 /// tard ou jamais : rien n'est dit « branché »), ou `"ouvert"` (lancé sans jeu).
 #[tauri::command]
@@ -10079,12 +10084,13 @@ pub async fn cheatengine_lancer(
     table: Option<String>,
     brancher: Option<bool>,
     accepte: Option<bool>,
+    script_accepte: Option<bool>,
 ) -> Resultat<&'static str> {
     let p = std::path::PathBuf::from(&programme);
     cheatengine_lancable(&p)?;
     exiger_programme_de_confiance(&app, &noyau, &p)?;
     let table = table.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    // Brancher sur un jeu PC (Seb, 21/10) : jamais avec un anti-triche connu ; un jeu en ligne ou inconnu, seulement
+    // Brancher sur un jeu PC : un anti-triche connu (Seb, 09/12), un jeu en ligne ou inconnu (Seb, 21/10), seulement
     // après le oui de la personne (l'interface a montré `cheatengine_risque`).
     // UN seul relevé de la partie, pour la vérification ET le branchement (revérifié juste avant de brancher).
     let menu = app.state::<crate::menu_jeu::MenuJeu>();
@@ -10110,26 +10116,42 @@ pub async fn cheatengine_lancer(
             return Err(Erreur::Refus(crate::cheatengine::ENCORE_OUVERT.into()));
         }
         if partie.dossier_jeu.is_some() {
-            let r = risque_cheatengine(&noyau, partie.jeu).await?;
-            if let Some(a) = r.anti_triche {
-                return Err(Erreur::Refus(format!("Ce jeu est protégé par {a} : Frogtend n'y branche pas Cheat Engine (ton compte pourrait être banni).")));
-            }
-            if (r.en_ligne.is_some() || r.inconnu) && !accepte.unwrap_or(false) {
-                return Err(Erreur::Refus("Ce jeu a peut-être du jeu en ligne : confirme d'abord que tu acceptes le risque.".into()));
-            }
+            // Seb, 09/12 : un anti-triche connu n'est plus un refus — la question « ⚠ Risque de bannissement » (posée par
+            // l'interface), comme un jeu en ligne ou inconnu. Sans question montrée (`accepte` faux), un savoir illisible
+            // remonte tel quel (comme à la pose d'un mod) : jamais « confirme d'abord » qu'aucune fenêtre ne permettrait.
+            let accepte = accepte.unwrap_or(false);
+            let r = risque_cheatengine_selon(&noyau, partie.jeu, !accepte).await?;
+            refus_cheatengine(&r, accepte)?;
         }
     }
-    // La table, strictement dans le dossier des tables du jeu (jamais une autre table du disque).
+    // La table, strictement dans le dossier des tables du jeu (jamais une autre table du disque), posée par Frogtend
+    // (notée) : son script accepté par la personne, et un Cheat Engine assez récent.
     let table = match (&table, &branchee) {
         (Some(t), Some((_, partie))) => {
             let j = noyau.jeu_visible(partie.jeu).await?;
             let dossier_tables = dossier_tables_du_jeu(&j).ok_or_else(|| Erreur::Refus("Frogtend ne range pas de tables de Cheat Engine pour ce jeu : elle n'est pas chargée.".into()))?;
             let t = t.clone();
-            Some(
-                tauri::async_runtime::spawn_blocking(move || crate::cheatengine::table_dans(&dossier_tables, &t))
-                    .await
-                    .map_err(|_| Erreur::Disque("La vérification de la table s'est arrêtée brutalement.".into()))??,
-            )
+            let (chemin, note) = tauri::async_runtime::spawn_blocking(move || -> Resultat<_> {
+                let chemin = crate::cheatengine::table_dans(&dossier_tables, &t)?;
+                Ok((chemin, crate::tables_ce::entree_posee(&dossier_tables, &t)?))
+            })
+            .await
+            .map_err(|_| Erreur::Disque("La vérification de la table s'est arrêtée brutalement.".into()))??;
+            if note.script && !script_accepte.unwrap_or(false) {
+                return Err(Erreur::Refus("Cette table contient un script : relance son ouverture depuis 🎯 Triches et mods pour répondre à la question.".into()));
+            }
+            let version = version_cheatengine(&registre_emulateurs(&noyau).tous(), &p);
+            if let (Some(min), Some(v)) = (note.ce_min.as_deref(), version.as_deref()) {
+                if crate::tables_ce::version_au_moins(v, min) == Some(false) {
+                    return Err(Erreur::Refus(crate::tables_ce::CE_TROP_ANCIEN.into()));
+                }
+            }
+            // Le refus servi relu MAINTENANT, pour le profil ouvert (sans cache) ; Firehouse injoignable : une table
+            // posée et intacte s'ouvre quand même (hors ligne).
+            if let Some(r) = refus_servi(&noyau, partie.jeu, &note.cle).await {
+                return Err(Erreur::Refus(crate::tables_ce::texte_refus(&r)));
+            }
+            Some((chemin, note))
         }
         _ => None,
     };
@@ -10158,7 +10180,14 @@ pub async fn cheatengine_lancer(
         if !menu.en_cours(numero) || menu.partie().map(|p| p.jeu) != Some(jeu) {
             return Err(Erreur::Refus("La partie a changé pendant la vérification : réessaie.".into()));
         }
-        crate::cheatengine::preparer_branchement(&dossier, pid_jeu, table.as_deref(), secondes_maintenant())?;
+        // La table relue (taille + empreinte notées à la pose) JUSTE AVANT d'écrire le fichier de lancement.
+        if let Some((chemin, note)) = table.clone() {
+            tauri::async_runtime::spawn_blocking(move || crate::tables_ce::reverifier(&chemin, &note))
+                .await
+                .map_err(|_| Erreur::Disque("La vérification de la table s'est arrêtée brutalement.".into()))??;
+        }
+        let script = table.as_ref().is_some_and(|(_, n)| n.script) && script_accepte.unwrap_or(false);
+        crate::cheatengine::preparer_branchement(&dossier, pid_jeu, table.as_ref().map(|(c, _)| c.as_path()), script, secondes_maintenant())?;
         // L'horloge du branchement part juste APRÈS l'écriture du fichier (jamais plus tôt que lui).
         let ecrit_a = std::time::Instant::now();
         let (p2, d2) = (p.clone(), dossier.clone());
@@ -10204,7 +10233,8 @@ pub async fn cheatengine_lancer(
         .unwrap_or(crate::cheatengine::Branchement::PasBranche);
         let issue = match branchement {
             crate::cheatengine::Branchement::Branche => {
-                noyau.journaliser(&format!("Cheat Engine branché sur le jeu {jeu} (partie {numero}){}", if table.is_some() { ", avec une table" } else { "" }));
+                let avec = table.as_ref().map(|(_, n)| format!(", table {} r{} transmise", n.cle, n.revision)).unwrap_or_default();
+                noyau.journaliser(&format!("Cheat Engine branché sur le jeu {jeu} (partie {numero}){avec}"));
                 "branche"
             }
             crate::cheatengine::Branchement::PasBranche => {
@@ -10246,6 +10276,53 @@ fn dossier_tables_du_jeu(j: &crate::jeux_pc::JeuPc) -> Option<std::path::PathBuf
         None => std::path::Path::new(&i.dossier).join("Frogtend"),
     };
     Some(crate::cheatengine::dossier_tables(&garde))
+}
+
+/// Le dossier des tables d'un jeu PC (jamais d'un jeu d'émulateur : leurs tables viendront plus tard, et jamais à côté
+/// d'une ROM importée).
+fn dossier_tables_pc(j: &crate::jeux_pc::JeuPc) -> Resultat<std::path::PathBuf> {
+    if j.installation.as_ref().is_some_and(|i| i.fichier_du_jeu.is_some()) {
+        return Err(Erreur::Refus("Les tables des jeux d'émulateur ne se posent pas encore : elles viendront plus tard.".into()));
+    }
+    dossier_tables_du_jeu(j).ok_or_else(|| Erreur::Refus("Installe d'abord le jeu pour y poser une table (Frogtend ne range pas de tables pour ce jeu).".into()))
+}
+
+/// 🧰 Les tables de Cheat Engine posées par Frogtend pour ce jeu (toutes révisions : l'ancienne reste), lues sur le
+/// disque seulement. Un jeu sans dossier de tables : aucune.
+#[tauri::command]
+pub async fn cheatengine_tables_posees(noyau: State<'_, Noyau>, id: i64) -> Resultat<Vec<crate::tables_ce::TablePosee>> {
+    let j = noyau.jeu_visible(id).await?;
+    let Ok(dossier) = dossier_tables_pc(&j) else { return Ok(Vec::new()) };
+    tauri::async_runtime::spawn_blocking(move || crate::tables_ce::tables_posees(&dossier))
+        .await
+        .map_err(|_| Erreur::Disque("La lecture des tables s'est arrêtée brutalement.".into()))?
+}
+
+/// ⬇ Pose la table `cle` (révision `revision`, celle que la personne a vue et acceptée avec sa taille) dans le dossier
+/// des tables du jeu (contrat 1.68). La table est RELUE chez Firehouse (jamais crue sur parole de l'écran) : une autre
+/// révision servie entre-temps, un refus servi, un jeu d'émulateur → rien n'est posé. Voir `tables_ce::poser`.
+#[tauri::command]
+pub async fn cheatengine_table_poser(app: AppHandle, noyau: State<'_, Noyau>, id: i64, cle: String, revision: u64) -> Resultat<crate::tables_ce::TablePosee> {
+    if !crate::tables_ce::cle_sure(&cle) {
+        return Err(Erreur::Refus("Cette table n'est pas décrite comme prévu : elle n'est pas posée.".into()));
+    }
+    let j = noyau.jeu_visible(id).await?;
+    let dossier = dossier_tables_pc(&j)?;
+    let criteres = criteres_jeu_importe(&noyau, id).await?;
+    let s = noyau.session().await?;
+    let reponse = triches_avec(&s.source, &criteres).await?;
+    let t = crate::tables_ce::chercher_table(&reponse, &cle)?;
+    if t.revision != revision {
+        return Err(Erreur::Conflit("Firehouse sert maintenant une autre révision de cette table : recharge la page, puis recommence.".into()));
+    }
+    let app = app.clone();
+    let journal: std::sync::Arc<dyn Fn(&str) + Send + Sync> = std::sync::Arc::new(move |l: &str| app.state::<Noyau>().journaliser(l));
+    let posee = crate::tables_ce::poser(&s.source, &dossier, &t, journal).await;
+    match &posee {
+        Ok(p) => noyau.journaliser(&format!("Table Cheat Engine {} r{} posée pour le jeu {id} ({} octets)", p.cle, p.revision, p.taille)),
+        Err(e) => noyau.journaliser(&format!("Table Cheat Engine {cle} r{revision} pas posée pour le jeu {id} ({})", sorte_erreur(e))),
+    }
+    posee
 }
 
 /// Après le branchement : le premier plan rendu au jeu (Cheat Engine vient de le prendre) — au bureau comme au canapé
@@ -10477,13 +10554,30 @@ pub(crate) fn reprendre_risque_du_pack(garde: Option<packs_pc::RisquePack>, relu
     garde.filter(|rp| rp.r.anti_triche.is_some() || !present)
 }
 
-/// La SEULE fabrique de la phrase d'un jeu à anti-triche pour les mods (Seb, 08/12), quand Firehouse n'en sert pas :
-/// `noms` = les anti-triches connus (« BattlEye, Easy Anti-Cheat ») ; aucun nom : la phrase sans parenthèses.
-pub(crate) fn phrase_anti_triche(noms: Option<&str>) -> String {
+/// De quoi parle la phrase d'un jeu à anti-triche : les MODS (« les mods sont… ») ou Cheat Engine (« la triche est… »).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SujetAntiTriche {
+    Mods,
+    Triche,
+}
+
+/// La SEULE fabrique de la phrase d'un jeu à anti-triche (Seb, 08/12 pour les mods, 09/12 pour Cheat Engine), quand
+/// Firehouse n'en sert pas : `noms` = les anti-triches connus (« BattlEye, Easy Anti-Cheat ») ; aucun nom (ou le nom de
+/// secours) : la phrase sans parenthèses.
+pub(crate) fn phrase_anti_triche_pour(noms: Option<&str>, sujet: SujetAntiTriche) -> String {
+    let suite = match sujet {
+        SujetAntiTriche::Mods => "les mods sont à réserver au jeu hors ligne.",
+        SujetAntiTriche::Triche => "la triche est à réserver au jeu hors ligne.",
+    };
     match noms.map(str::trim).filter(|n| !n.is_empty() && *n != ANTI_TRICHE_SANS_NOM) {
-        Some(n) => format!("Ce jeu a un anti-triche ({n}) : les mods sont à réserver au jeu hors ligne."),
-        None => "Ce jeu a un anti-triche : les mods sont à réserver au jeu hors ligne.".to_string(),
+        Some(n) => format!("Ce jeu a un anti-triche ({n}) : {suite}"),
+        None => format!("Ce jeu a un anti-triche : {suite}"),
     }
+}
+
+/// La phrase d'un jeu à anti-triche pour les MODS.
+pub(crate) fn phrase_anti_triche(noms: Option<&str>) -> String {
+    phrase_anti_triche_pour(noms, SujetAntiTriche::Mods)
 }
 
 /// La phrase de Firehouse (`texte` du savoir `present`) quand elle est servie et non vide.
@@ -10633,9 +10727,114 @@ pub async fn mods_risque(noyau: State<'_, Noyau>, id: i64, domaine: Option<Strin
     risque_a_l_ecran(a, savoir)
 }
 
-/// Le risque de brancher Cheat Engine sur ce jeu (un jeu PC ; un jeu d'émulateur ne risque rien).
+/// Le risque de Cheat Engine d'après celui d'un mod (Seb, 09/12 : « comme les mods ») — le dossier du jeu, `/triche`
+/// ET le savoir 1.67 du jeu (`aucun` : plus de question, Cyberpunk 2077) — avec deux différences :
+/// - la phrase d'un anti-triche est TOUJOURS la nôtre, propre à Cheat Engine (« la triche est à réserver au jeu hors
+///   ligne ») : celle de Firehouse parle des mods ;
+/// - la question « jeu en ligne ou inconnu » vaut pour TOUS les jeux PC, de boutique ou non (`refus_cheatengine`).
+///
+/// Le savoir illisible (hors ligne…) = la règle d'avant ; seul un jeton refusé (401) remonte.
+pub(crate) fn risque_cheatengine_de(a: AvantSavoir, savoir: Resultat<Option<crate::nexus_relais::AntiTriche>>) -> Resultat<RisqueTriche> {
+    let mut r = risque_a_l_ecran(a, savoir)?;
+    if r.anti_triche.is_some() {
+        r.anti_triche_texte = Some(phrase_anti_triche_pour(r.anti_triche.as_deref(), SujetAntiTriche::Triche));
+    }
+    Ok(r)
+}
+
+/// Ce que le branchement de Cheat Engine exige d'après son risque ([`risque_cheatengine_de`]) — Seb, 09/12 : plus de
+/// refus pour un anti-triche connu, la question « ⚠ Risque de bannissement » comme pour les mods :
+/// - `refus` (aucun aujourd'hui) : refusé, même après un oui ;
+/// - un anti-triche connu, un jeu en ligne ou inconnu (TOUS les jeux PC, comme avant) : seulement après le oui de la
+///   personne (`accepte`). Les TRAINERS ne passent pas par ici : ils restent refusés sur un jeu à anti-triche.
+pub(crate) fn refus_cheatengine(r: &RisqueTriche, accepte: bool) -> Resultat<()> {
+    if let Some(m) = &r.refus {
+        return Err(Erreur::Refus(m.clone()));
+    }
+    if accepte {
+        return Ok(());
+    }
+    if r.anti_triche.is_some() {
+        let phrase = r.anti_triche_texte.clone().unwrap_or_else(|| phrase_anti_triche_pour(r.anti_triche.as_deref(), SujetAntiTriche::Triche));
+        return Err(Erreur::Refus(format!("{phrase} Relance « 🧰 Cheat Engine » pour accepter le risque.")));
+    }
+    if r.en_ligne.is_some() || r.inconnu {
+        return Err(Erreur::Refus("Ce jeu a peut-être du jeu en ligne : confirme d'abord que tu acceptes le risque.".into()));
+    }
+    Ok(())
+}
+
+/// Comme [`risque_cheatengine_de`], mais une erreur de lecture du savoir remonte TELLE QUELLE (`risque_a_la_pose` des
+/// mods) : au lancement, quand aucune question n'a été montrée, jamais « confirme d'abord le risque ».
+pub(crate) fn risque_cheatengine_strict(a: AvantSavoir, savoir: Resultat<Option<crate::nexus_relais::AntiTriche>>) -> Resultat<RisqueTriche> {
+    if a.decide().is_none() {
+        savoir.as_ref().map_err(Clone::clone)?;
+    }
+    risque_cheatengine_de(a, savoir)
+}
+
+/// Le risque de brancher Cheat Engine sur ce jeu (un jeu PC ; un jeu d'émulateur ne risque rien) : comme un mod, savoir
+/// du jeu de Nexus retenu compris (contrat 1.67). `strict` : une erreur de lecture du savoir remonte telle quelle.
+async fn risque_cheatengine_selon(noyau: &Noyau, id: i64, strict: bool) -> Resultat<RisqueTriche> {
+    let a = avant_savoir(noyau, id).await?;
+    // Déjà décidé sans le savoir (anti-triche trouvé) : il n'est pas lu.
+    let savoir = if a.decide().is_some() { Ok(None) } else { mods_pc::anti_triche_du_jeu(noyau, id).await };
+    if strict { risque_cheatengine_strict(a, savoir) } else { risque_cheatengine_de(a, savoir) }
+}
+
+/// Le risque à l'ÉCRAN (le savoir illisible = la règle d'avant, la question).
 async fn risque_cheatengine(noyau: &Noyau, id: i64) -> Resultat<RisqueTriche> {
-    Ok(risque_et_dossier(noyau, id).await?.0)
+    risque_cheatengine_selon(noyau, id, false).await
+}
+
+/// Deux chemins de programme désignent-ils le même fichier ? (Windows : sans tenir compte de la casse ni du sens des
+/// barres.)
+fn meme_chemin(a: &str, b: &std::path::Path) -> bool {
+    let n = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    n(a) == n(&b.to_string_lossy())
+}
+
+/// La version du Cheat Engine `programme` d'après les émulateurs et outils de ce PC : celui de ce chemin (normalisé),
+/// sinon l'outil `cheatengine` installé par Frogtend. `None` : inconnue.
+pub(crate) fn version_cheatengine(liste: &[crate::emulateurs::EmulateurInstalle], programme: &std::path::Path) -> Option<String> {
+    liste
+        .iter()
+        .find(|e| meme_chemin(&e.programme, programme))
+        .or_else(|| liste.iter().find(|e| e.id == "cheatengine"))
+        .and_then(|e| e.version.clone())
+}
+
+/// Le refus servi AUJOURD'HUI pour la table `cle` du jeu `id`, relu chez Firehouse pour le profil ouvert (aucun cache).
+/// `None` : pas de refus, table plus servie, ou Firehouse injoignable ou trop lent (au-delà de `DELAI_REFUS_SERVI`,
+/// comme hors ligne : une table posée et intacte s'ouvre).
+async fn refus_servi(noyau: &Noyau, id: i64, cle: &str) -> Option<String> {
+    dans_le_delai(DELAI_REFUS_SERVI, async {
+        let criteres = criteres_jeu_importe(noyau, id).await.ok()?;
+        let s = noyau.session().await.ok()?;
+        let v = triches_avec(&s.source, &criteres).await.ok()?;
+        refus_de_la_table(&v, cle)
+    })
+    .await
+}
+
+/// Le temps laissé à Firehouse pour redire le refus d'une table, à son ouverture.
+const DELAI_REFUS_SERVI: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `f` s'il rend sa réponse dans le délai ; sinon `None` (comme hors ligne).
+async fn dans_le_delai<T>(delai: std::time::Duration, f: impl std::future::Future<Output = Option<T>>) -> Option<T> {
+    tokio::time::timeout(delai, f).await.ok().flatten()
+}
+
+/// Le refus servi (non vide) de la table `cle` dans une réponse de `/triche`.
+pub(crate) fn refus_de_la_table(v: &Value, cle: &str) -> Option<String> {
+    v["cheat_engine"]
+        .as_array()?
+        .iter()
+        .find(|t| t["cle"].as_str() == Some(cle))
+        .and_then(|t| t["refus"].as_str())
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(String::from)
 }
 
 /// Le risque de Cheat Engine, et ce qu'a dit le dossier du jeu (`None` : pas un jeu PC installé) avec « jeu de
@@ -17391,7 +17590,139 @@ mod tests {
         assert_eq!((r.anti_triche, r.inconnu), (None, false));
     }
 
-    /// Contrat 1.67 : l'anti-triche du savoir (relevés réels du 07/12) décide pour les MODS, jamais pour Cheat Engine.
+    /// Seb, 09/12 : Cheat Engine lit le savoir 1.67 comme les mods (Cyberpunk `aucun` : plus de question) ; un
+    /// anti-triche connu n'est plus un refus mais la question « ⚠ Risque de bannissement », avec SA phrase ; la question
+    /// « en ligne / inconnu » reste pour TOUS les jeux PC (de boutique ou non).
+    #[test]
+    fn le_risque_de_cheat_engine_lit_le_savoir_comme_les_mods() {
+        use crate::figer::Verification;
+        use crate::nexus_relais::exemples_167::*;
+        use crate::nexus_relais::SavoirNexus;
+        use serde_json::json;
+        let anti = |s: &str| serde_json::from_str::<SavoirNexus>(s).unwrap().anti_triche_servi().cloned();
+        let (cyberpunk, xcom2, present) = (anti(SAVOIR_CYBERPUNK_AUCUN), anti(SAVOIR_XCOM2_INCONNU), anti(SAVOIR_ELDENRING_PRESENT));
+        let avant = |r: super::RisqueTriche, boutique: bool| super::AvantSavoir { r, refus_local: None, triche_lue: true, boutique };
+        // Cyberpunk 2077 (relevé du 09/12 : la question était posée) : jeu de boutique dont /triche ne sait rien, savoir
+        // « aucun » → plus aucune question.
+        let sans_rien = super::risque_de(Verification::Aucun, &json!({"online": null, "anticheat": null}), true);
+        let r = super::risque_cheatengine_de(avant(sans_rien.clone(), true), Ok(cyberpunk.clone())).unwrap();
+        assert_eq!(r, super::RisqueTriche::default());
+        assert!(super::refus_cheatengine(&r, false).is_ok());
+        // Savoir inconnu, absent, illisible (hors ligne) : la question d'avant.
+        for s in [Ok(xcom2.clone()), Ok(None), Err(crate::erreurs::Erreur::Reseau("hors ligne".into()))] {
+            let r = super::risque_cheatengine_de(avant(sans_rien.clone(), true), s).unwrap();
+            assert!(r.inconnu);
+            assert!(super::refus_cheatengine(&r, false).is_err() && super::refus_cheatengine(&r, true).is_ok());
+        }
+        // Un jeton refusé remonte.
+        assert!(matches!(
+            super::risque_cheatengine_de(avant(sans_rien.clone(), true), Err(crate::erreurs::Erreur::JetonRefuse("x".into()))),
+            Err(crate::erreurs::Erreur::JetonRefuse(_))
+        ));
+        // Hors boutique, un dossier trop grand (inconnu) : pour Cheat Engine, la question reste (pas pour un mod).
+        let gros = super::risque_de(Verification::Inconnu, &serde_json::Value::Null, false);
+        let r = super::risque_cheatengine_de(avant(gros, false), Ok(None)).unwrap();
+        assert!(super::refus_cheatengine(&r, false).is_err() && super::refus_cheatengine(&r, true).is_ok());
+        // En ligne selon /triche malgré un savoir « aucun » : la question reste.
+        let en_ligne = super::risque_de(Verification::Aucun, &json!({"online": "true", "anticheat": null}), true);
+        let r = super::risque_cheatengine_de(avant(en_ligne, true), Ok(cyberpunk.clone())).unwrap();
+        assert!(super::refus_cheatengine(&r, false).is_err());
+        // Anti-triche présent (savoir) : plus un refus, la question — avec la phrase de Cheat Engine, jamais celle des
+        // mods servie par Firehouse.
+        let r = super::risque_cheatengine_de(avant(super::RisqueTriche::default(), true), Ok(present.clone())).unwrap();
+        assert_eq!(r.anti_triche.as_deref(), Some("Easy Anti-Cheat"));
+        assert_eq!(r.anti_triche_texte.as_deref(), Some("Ce jeu a un anti-triche (Easy Anti-Cheat) : la triche est à réserver au jeu hors ligne."));
+        assert!(super::refus_cheatengine(&r, true).is_ok(), "permis après le oui");
+        let Err(crate::erreurs::Erreur::Refus(m)) = super::refus_cheatengine(&r, false) else { panic!("le oui d'abord") };
+        assert_eq!(m, "Ce jeu a un anti-triche (Easy Anti-Cheat) : la triche est à réserver au jeu hors ligne. Relance « 🧰 Cheat Engine » pour accepter le risque.");
+        // Trouvé dans le dossier du jeu (GTA V : BattlEye par /triche) : pareil, même sans savoir.
+        let gta = super::risque_de(Verification::Aucun, &json!({"online": "true", "anticheat": "BattlEye"}), true);
+        let r = super::risque_cheatengine_de(avant(gta, true), Ok(None)).unwrap();
+        assert_eq!(r.anti_triche_texte.as_deref(), Some("Ce jeu a un anti-triche (BattlEye) : la triche est à réserver au jeu hors ligne."));
+        assert!(super::refus_cheatengine(&r, false).is_err() && super::refus_cheatengine(&r, true).is_ok());
+        // Un anti-triche sans nom : jamais de parenthèses vides ni le nom de secours.
+        let nu = crate::nexus_relais::AntiTriche::lire(&json!({"etat": "present", "liste": [], "source": "admin", "certitude": "lue", "texte": "Phrase des mods."}));
+        let r = super::risque_cheatengine_de(avant(super::RisqueTriche::default(), true), Ok(Some(nu))).unwrap();
+        assert_eq!(r.anti_triche_texte.as_deref(), Some("Ce jeu a un anti-triche : la triche est à réserver au jeu hors ligne."));
+        // La fabrique : la même que celle des mods, seul le sujet change (le repli de l'interface la recopie).
+        assert_eq!(super::phrase_anti_triche_pour(None, super::SujetAntiTriche::Triche), "Ce jeu a un anti-triche : la triche est à réserver au jeu hors ligne.");
+        assert_eq!(super::phrase_anti_triche_pour(Some(super::ANTI_TRICHE_SANS_NOM), super::SujetAntiTriche::Triche), super::phrase_anti_triche_pour(None, super::SujetAntiTriche::Triche));
+        assert_eq!(super::phrase_anti_triche_pour(Some("BattlEye"), super::SujetAntiTriche::Mods), super::phrase_anti_triche(Some("BattlEye")));
+        // Un refus (aucun aujourd'hui) reste un refus, même après un oui.
+        let refus = super::RisqueTriche { refus: Some("Non.".into()), ..Default::default() };
+        assert!(super::refus_cheatengine(&refus, true).is_err());
+        // Un jeu sans risque : libre.
+        assert!(super::refus_cheatengine(&super::RisqueTriche::default(), false).is_ok());
+        // Les trainers ne changent pas : un anti-triche connu reste un refus pour eux.
+        assert!(super::refus_trainer(&r).is_some());
+    }
+
+    /// m6 (relecture du 09/12) : au LANCEMENT sans question montrée, un savoir illisible remonte tel quel (jamais
+    /// « confirme d'abord », qu'aucune fenêtre ne permettrait) ; un risque déjà décidé n'attend pas le savoir.
+    #[test]
+    fn au_lancement_un_savoir_illisible_remonte_tel_quel() {
+        use crate::erreurs::Erreur;
+        use crate::figer::Verification;
+        use serde_json::json;
+        let avant = |r: super::RisqueTriche| super::AvantSavoir { r, refus_local: None, triche_lue: true, boutique: true };
+        let sans_rien = super::risque_de(Verification::Aucun, &json!({"online": null, "anticheat": null}), true);
+        let e = super::risque_cheatengine_strict(avant(sans_rien.clone()), Err(Erreur::Reseau("Firehouse ne répond pas.".into()))).unwrap_err();
+        assert_eq!(e, Erreur::Reseau("Firehouse ne répond pas.".into()));
+        // À l'écran, la même erreur donne la question d'avant.
+        assert!(super::risque_cheatengine_de(avant(sans_rien.clone()), Err(Erreur::Reseau("x".into()))).unwrap().inconnu);
+        // Lu : le même résultat que l'écran.
+        assert_eq!(super::risque_cheatengine_strict(avant(sans_rien.clone()), Ok(None)).unwrap(), super::risque_cheatengine_de(avant(sans_rien), Ok(None)).unwrap());
+        // Un anti-triche déjà trouvé : décidé sans le savoir, même illisible.
+        let gta = super::risque_de(Verification::Aucun, &json!({"online": "true", "anticheat": "BattlEye"}), true);
+        assert_eq!(super::risque_cheatengine_strict(avant(gta), Err(Erreur::Reseau("x".into()))).unwrap().anti_triche.as_deref(), Some("BattlEye"));
+    }
+
+    /// Le Cheat Engine de la table : sa version par son chemin (sans tenir compte de la casse ni des barres), sinon par
+    /// l'outil `cheatengine`.
+    #[test]
+    fn la_version_de_cheat_engine_se_trouve_par_son_chemin_ou_son_id() {
+        let e = |id: &str, prog: &str, v: Option<&str>| crate::emulateurs::EmulateurInstalle {
+            id: id.into(),
+            nom: id.into(),
+            version: v.map(String::from),
+            dossier: String::new(),
+            programme: prog.into(),
+            par_frogtend: true,
+            installe_le: String::new(),
+            sha256: None,
+        };
+        let l = vec![e("dolphin", "E:/Emu/Dolphin.exe", Some("5.0")), e("cheatengine", r"E:\Frogtend\Outils\Cheat Engine\cheatengine-x86_64.exe", Some("7.7.0.10621"))];
+        let p = std::path::Path::new("e:/frogtend/outils/cheat engine/CHEATENGINE-x86_64.exe");
+        assert_eq!(super::version_cheatengine(&l, p).as_deref(), Some("7.7.0.10621"));
+        assert_eq!(super::version_cheatengine(&l, std::path::Path::new("C:/Autre/cheatengine.exe")).as_deref(), Some("7.7.0.10621"), "par l'id");
+        assert_eq!(super::version_cheatengine(&l[..1], std::path::Path::new("C:/Autre/cheatengine.exe")), None);
+        assert!(super::meme_chemin("E:/A/b.exe", std::path::Path::new(r"e:\a\B.EXE")));
+        assert!(!super::meme_chemin("E:/A/b.exe", std::path::Path::new(r"e:\a\c.exe")));
+    }
+
+    /// Le refus servi d'une table, relu à l'ouverture (vide ou absent : aucun).
+    #[test]
+    fn le_refus_servi_d_une_table_se_relit_par_sa_cle() {
+        // L3 : Firehouse trop lent = hors ligne (aucun refus) ; une réponse à temps est gardée.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        rt.block_on(async {
+            let d = std::time::Duration::from_millis(50);
+            assert_eq!(super::dans_le_delai(d, std::future::pending::<Option<String>>()).await, None);
+            assert_eq!(super::dans_le_delai(d, async { Some("anti_triche".to_string()) }).await.as_deref(), Some("anti_triche"));
+        });
+        assert_eq!(super::DELAI_REFUS_SERVI, std::time::Duration::from_secs(10));
+        use serde_json::json;
+        let v = json!({"cheat_engine": [{"cle": "ce_1", "refus": "anti_triche"}, {"cle": "ce_2", "refus": null}, {"cle": "ce_3", "refus": "  "}]});
+        assert_eq!(super::refus_de_la_table(&v, "ce_1").as_deref(), Some("anti_triche"));
+        assert_eq!(super::refus_de_la_table(&v, "ce_2"), None);
+        assert_eq!(super::refus_de_la_table(&v, "ce_3"), None);
+        assert_eq!(super::refus_de_la_table(&v, "ce_9"), None);
+        let kcd: serde_json::Value = serde_json::from_str(include_str!("../fixtures/tables168/triche-recherche-kcd.json")).unwrap();
+        assert_eq!(super::refus_de_la_table(&kcd, "ce_1"), None);
+    }
+
+    /// Contrat 1.67 : l'anti-triche du savoir (relevés réels du 07/12) décide pour les MODS (et, depuis le 09/12, pour
+    /// Cheat Engine : `le_risque_de_cheat_engine_lit_le_savoir_comme_les_mods`).
     #[test]
     fn le_risque_d_un_mod_suit_l_anti_triche_du_savoir() {
         use crate::figer::Verification;
@@ -17484,8 +17815,8 @@ mod tests {
         assert_eq!(super::phrase_anti_triche(Some("  ")), super::phrase_anti_triche(None));
         // Le même texte que le repli de l'interface (cheatengine.test.ts le recopie).
         assert_eq!(super::phrase_anti_triche(None), "Ce jeu a un anti-triche : les mods sont à réserver au jeu hors ligne.");
-        // Cheat Engine : INCHANGÉ — son risque ne lit jamais le savoir (`risque_cheatengine` = `risque_de` seul), jamais
-        // de phrase ; un anti-triche y reste un refus (`decisionCheatEngine`).
+        // `risque_de` (dossier + /triche) ne fait jamais de phrase : elle vient de `risque_mod_de` ou de
+        // `risque_cheatengine_de` (Cheat Engine, Seb 09/12 : sa phrase à lui).
         assert!(sans_rien.inconnu && sans_rien.anti_triche_texte.is_none());
         assert!(super::risque_de(Verification::AntiTriche("BattlEye"), &serde_json::Value::Null, true).anti_triche_texte.is_none());
         // m2 : /triche injoignable + « aucun » : pas libéré, la règle d'avant (question) ; « présent » exige l'accord.
@@ -19407,6 +19738,11 @@ pub(crate) mod tests_abri_auto {
         assert_eq!(super::garde_mods(&steam).unwrap().parent(), super::dossier_tables_du_jeu(&steam).unwrap().parent(), "même garde que les mods");
         assert_eq!(super::dossier_tables_du_jeu(&jeu(Some(installation(Some("xboxone"))))), None);
         assert_eq!(super::dossier_tables_du_jeu(&jeu(None)), None);
+        // Contrat 1.68 : une table de Firehouse ne se pose que pour un jeu PC (jamais à côté d'une ROM importée).
+        assert_eq!(super::dossier_tables_pc(&steam).unwrap(), PathBuf::from("C:/Frogtend/jeux/1").join("tables"));
+        let rom = jeu(Some(crate::jeux_pc::Installation { fichier_du_jeu: Some("Dune.cue".into()), ..installation(None) }));
+        assert!(matches!(super::dossier_tables_pc(&rom), Err(crate::erreurs::Erreur::Refus(_))));
+        assert!(matches!(super::dossier_tables_pc(&jeu(None)), Err(crate::erreurs::Erreur::Refus(_))));
     }
 
     /// Corrections de la relecture (lot S3) — I2 : un endroit trop grand pour un dossier de parties.

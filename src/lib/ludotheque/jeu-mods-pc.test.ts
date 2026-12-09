@@ -41,7 +41,8 @@ vi.mock('$lib/api', async (orig) => {
   return { ...vrai, api };
 });
 
-import { gererJeu, installerModPropose, modsPcPossibles, retirerModPose } from './jeu.svelte';
+import { gererJeu, installerModPropose, modsPcPossibles, retirerModPose, tablesCePossibles } from './jeu.svelte';
+import { reprendreRetourTriches } from '$lib/mods/pageTriches';
 import { tele } from './telechargements.svelte';
 import { reprendreRetourMods } from '$lib/contenus/pageMods';
 
@@ -101,6 +102,24 @@ describe('les jeux PC qui peuvent recevoir des mods', () => {
     f.canape = true;
     await gererJeu(1);
     expect(f.goto).toHaveBeenLastCalledWith('/taodbox/mods?jeu=1&titre=Jeu%201&sorte=pc');
+  });
+
+  it('tables Cheat Engine (1.68) : comme les mods, jamais pour un jeu d’émulateur', () => {
+    tele.jeux[7] = jeu(7, null, { installation: { ...jeu(7, null).installation!, fichier_du_jeu: 'X/jeu.iso' } });
+    expect([1, 2, 3, 4, 6, 5, 7, 99].map(tablesCePossibles)).toEqual([true, true, true, true, false, false, false, false]);
+  });
+
+  it('« ⚙ Gérer le jeu » : « 🧰 Triches et Cheat Engine » ouvre sa page au bureau ET au canapé (Seb, 09/12), focus retenu', async () => {
+    f.choisir.mockImplementation(async (_t: unknown, options: unknown) => ((options as { valeur: string }[]).some((o) => o.valeur === 'triches') ? 'triches' : null));
+    await gererJeu(2);
+    expect(f.goto).toHaveBeenLastCalledWith('/triches?jeu=2');
+    expect(reprendreRetourTriches(2)).toBe(true);
+    expect(reprendreRetourTriches(2)).toBe(false);
+    f.canape = true;
+    await gererJeu(1);
+    expect(f.goto).toHaveBeenLastCalledWith('/taodbox/triches?jeu=1');
+    // Au canapé : rien de retenu (pas de fiche où revenir).
+    expect(reprendreRetourTriches(1)).toBe(false);
   });
 
   it('un jeu d’une boutique que le cœur n’accepte pas encore : pas d’entrée « 🧩 Mods »', async () => {

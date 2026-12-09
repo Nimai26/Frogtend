@@ -1224,6 +1224,9 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   **✅ Seb (09/12)** : la page « 🎯 Triches et mods » devient disponible AU CANAPÉ dès l'étape 1 (route sous /taodbox,
   manette, liens navigateur « au bureau seulement ») : poser une table au canapé ; l'ouvrir pendant la partie passe par
   le menu en jeu (étape 2), Taodbox étant derrière le jeu.
+  **À trancher avec Seb** : une table posée que Firehouse ne sert plus (retirée, ou cachée à ce profil) reste ouvrable
+  (fichier vérifié à la pose) ; seul un `refus` servi, relu à chaque ouverture, la bloque. Si Firehouse retire une table
+  parce que son script est jugé dangereux, faut-il bloquer aussi les copies posées ?
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des

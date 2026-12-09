@@ -41,12 +41,31 @@ describe('Un mod dans un jeu PC (lot B3 ; Seb, 08/12)', () => {
   });
 });
 
-describe('Cheat Engine sur un jeu (Seb, 21/10)', () => {
-  it('refuse un jeu avec un anti-triche, sans moyen de passer outre', () => {
-    // Le cœur reprend `en_ligne.anticheat` des relevés réels (GTA V : BattlEye).
-    const d = decisionCheatEngine({ anti_triche: gta.en_ligne.anticheat, en_ligne: gta.en_ligne.online, inconnu: false });
-    expect(d.sorte).toBe('refus');
-    expect(d.sorte === 'refus' && d.message).toContain('BattlEye');
+describe('Cheat Engine sur un jeu (Seb, 21/10 ; 09/12)', () => {
+  it('un anti-triche n’est plus un refus : « ⚠ Risque de bannissement », avec la phrase propre à Cheat Engine', () => {
+    // Le cœur reprend `en_ligne.anticheat` des relevés réels (GTA V : BattlEye) et rend sa phrase.
+    const phrase = 'Ce jeu a un anti-triche (BattlEye) : la triche est à réserver au jeu hors ligne.';
+    const d = decisionCheatEngine({ anti_triche: gta.en_ligne.anticheat, en_ligne: gta.en_ligne.online, inconnu: false, anti_triche_texte: phrase });
+    expect(d.sorte).toBe('avertir');
+    expect(d.sorte === 'avertir' && d.titre).toBe('⚠ Risque de bannissement');
+    expect(d.sorte === 'avertir' && d.message).toBe(
+      `${phrase} Si l’anti-triche voit Cheat Engine, ton compte peut être bloqué pour de bon. Si tu continues, joue seul.`,
+    );
+  });
+  it('sans phrase du cœur : la même que lui (`phrase_anti_triche_pour`, sujet « triche »), jamais de parenthèses vides', () => {
+    const coeur = (noms: string | null) =>
+      noms ? `Ce jeu a un anti-triche (${noms}) : la triche est à réserver au jeu hors ligne.` : 'Ce jeu a un anti-triche : la triche est à réserver au jeu hors ligne.';
+    const msg = (anti_triche: string) => {
+      const d = decisionCheatEngine({ anti_triche, en_ligne: null, inconnu: false, anti_triche_texte: null });
+      return d.sorte === 'avertir' ? d.message : '';
+    };
+    expect(msg('BattlEye').startsWith(coeur('BattlEye'))).toBe(true);
+    expect(msg('un anti-triche').startsWith(coeur(null))).toBe(true);
+    expect(msg('un anti-triche')).not.toContain('()');
+    expect(msg('BattlEye')).not.toContain('mods');
+  });
+  it('un refus du cœur se dit tel quel', () => {
+    expect(decisionCheatEngine({ anti_triche: null, en_ligne: null, inconnu: false, refus: 'Non.' })).toEqual({ sorte: 'refus', titre: '🧰 Pas de Cheat Engine pour ce jeu', message: 'Non.' });
   });
   it('avertit pour un jeu en ligne ou inconnu', () => {
     const d = decisionCheatEngine({ anti_triche: null, en_ligne: xcom.en_ligne.online, inconnu: false });

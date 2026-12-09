@@ -60,7 +60,10 @@ pub const VALIDITE_LANCEMENT_S: u64 = 120;
 
 /// Prépare le branchement automatique : pose (ou met à jour) `autorun\frogtend.lua`, et écrit le fichier qu'il lira
 /// (processus du jeu, date d'expiration en secondes Unix, table éventuelle). `maintenant` : secondes Unix.
-pub fn preparer_branchement(dossier_ce: &Path, pid: u32, table: Option<&Path>, maintenant: u64) -> Resultat<()> {
+/// `script_accepte` : la personne a dit oui à la question en français d'une table à script — alors seulement
+/// `script=1` est écrit, et l'autorun charge la table SANS la question de Cheat Engine ; sinon Cheat Engine garde sa
+/// propre question (le côté sûr).
+pub fn preparer_branchement(dossier_ce: &Path, pid: u32, table: Option<&Path>, script_accepte: bool, maintenant: u64) -> Resultat<()> {
     let autorun = dossier_ce.join("autorun");
     std::fs::create_dir_all(&autorun)?;
     let script = autorun.join("frogtend.lua");
@@ -70,6 +73,9 @@ pub fn preparer_branchement(dossier_ce: &Path, pid: u32, table: Option<&Path>, m
     let mut contenu = format!("pid={pid}\nexpire={}\n", maintenant + VALIDITE_LANCEMENT_S);
     if let Some(t) = table {
         contenu.push_str(&format!("table={}\n", t.to_string_lossy()));
+        if script_accepte {
+            contenu.push_str("script=1\n");
+        }
     }
     std::fs::write(dossier_ce.join(FICHIER_LANCEMENT), contenu)?;
     Ok(())
@@ -703,11 +709,21 @@ mod tests {
     #[test]
     fn le_branchement_pose_le_script_et_le_fichier_du_jeu() {
         let d = tempfile::tempdir().unwrap();
-        preparer_branchement(d.path(), 4242, Some(Path::new("E:\\Tables\\Dune.CT")), 1_800_000_000).unwrap();
+        preparer_branchement(d.path(), 4242, Some(Path::new("E:\\Tables\\Dune.CT")), false, 1_800_000_000).unwrap();
         assert_eq!(std::fs::read_to_string(d.path().join("autorun/frogtend.lua")).unwrap(), SCRIPT_AUTORUN);
         assert_eq!(std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(), "pid=4242\nexpire=1800000120\ntable=E:\\Tables\\Dune.CT\n");
         assert!(SCRIPT_AUTORUN.contains("openProcess(pid)") && SCRIPT_AUTORUN.contains("os.remove(fichier)"));
-        preparer_branchement(d.path(), 7, None, 10).unwrap();
+        // Contrat 1.68 (Seb, 09/12) : la table se charge par FLUX, script exécuté sans la question anglaise de Cheat
+        // Engine (Frogtend a posé la sienne) ; jamais l'ancien chargement par nom de fichier.
+        assert!(SCRIPT_AUTORUN.contains("createMemoryStream()") && SCRIPT_AUTORUN.contains("ms.loadFromFileNoError(tableCT)"));
+        assert!(SCRIPT_AUTORUN.contains("loadTable(ms, false, script == '1')") && SCRIPT_AUTORUN.contains("ms.destroy()"));
+        assert!(!SCRIPT_AUTORUN.contains("loadTable(tableCT") && !SCRIPT_AUTORUN.contains("loadTable(ms, false, true)"));
+        // `script=1` seulement après le oui à la question en français (sinon Cheat Engine garde la sienne).
+        preparer_branchement(d.path(), 4242, Some(Path::new("E:\\Tables\\Dune.CT")), true, 1_800_000_000).unwrap();
+        assert_eq!(std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(), "pid=4242\nexpire=1800000120\ntable=E:\\Tables\\Dune.CT\nscript=1\n");
+        preparer_branchement(d.path(), 7, None, true, 10).unwrap();
+        assert_eq!(std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(), "pid=7\nexpire=130\n", "pas de script sans table");
+        preparer_branchement(d.path(), 7, None, false, 10).unwrap();
         assert_eq!(std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(), "pid=7\nexpire=130\n");
         // Le lancement a échoué : le fichier ne reste pas.
         oublier_branchement(d.path());

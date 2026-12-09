@@ -1,5 +1,31 @@
 # Notes de version de Frogtend
 
+## 0.258.0 — 🧰 Tables Cheat Engine de Firehouse
+
+- Dans 🎯 Triches et mods, une table Cheat Engine servie par Firehouse (une liste de triches toute prête pour le jeu)
+  se pose maintenant avec le jeu : « ⬇ Poser » montre sa taille et attend ton accord. Frogtend vérifie qu'elle est
+  arrivée entière et intacte avant de la garder. Quand Firehouse en sert une version plus récente, « ⬆ Poser la
+  version plus récente » la pose à côté de l'ancienne, qui n'est jamais effacée.
+- Pendant une partie de ce jeu, « 🧰 Ouvrir dans Cheat Engine » branche Cheat Engine sur le jeu et charge la table
+  (après la mise à l'abri de tes parties, comme avant). Frogtend relit la table juste avant de l'ouvrir : si elle a
+  changé sur le disque, elle ne s'ouvre pas, et « ⬇ Poser de nouveau » la remplace (l'ancienne est mise de côté,
+  jamais effacée).
+- Une version plus ancienne déjà posée s'ouvre toujours (« 🧰 Ouvrir la version 1 »), même quand Firehouse ne répond
+  pas.
+- Une table qui contient un script (un petit programme qui se lance avec elle) pose d'abord une question en français,
+  avec ce que Firehouse en a vérifié ; « Annuler » est choisi par défaut. Le script ne se lance que si tu as dit oui ;
+  Frogtend regarde aussi lui-même dans le fichier s'il y a un script. Cheat Engine ne pose plus sa question en anglais.
+- Cheat Engine sur un jeu à anti-triche n'est plus refusé (décision de Seb) : la question « ⚠ Risque de
+  bannissement » s'affiche, comme pour les mods : « Si l'anti-triche voit Cheat Engine, ton compte peut être bloqué
+  pour de bon. Si tu continues, joue seul. » Les trainers, eux, restent refusés sur ces jeux.
+- Cheat Engine lit maintenant ce que Firehouse sait de l'anti-triche du jeu, comme les mods : sur Cyberpunk 2077
+  (« aucun anti-triche »), plus de question « Risque de bannissement ».
+- « ⬇ Installer Cheat Engine » installe seulement : il ne l'ouvre plus tout seul ensuite (« 🧰 Lancer » le fait).
+- Une table que Firehouse refuse de servir est affichée avec son refus, sans bouton pour la poser ni l'ouvrir. Une
+  table trop récente pour ton Cheat Engine le dit, avec un bouton pour mettre à jour les outils.
+- Au canapé (Taodbox), la page 🎯 Triches et mods s'ouvre maintenant à la manette (⚙ Gérer le jeu ▸ 🧰 Triches et
+  Cheat Engine) : on y pose les tables. Les ouvrir pendant la partie passera par le menu en jeu (prochaine étape).
+
 ## 0.257.3 — 🛟 « Réessayer » sans quitter le jeu
 
 - Avant de brancher Cheat Engine, si tes parties n'ont pas pu être mises à l'abri, le bouton « Réessayer » dit

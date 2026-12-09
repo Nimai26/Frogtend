@@ -11,6 +11,7 @@ pub mod boutiques;
 pub mod boutiques_pc;
 pub mod bibliotheque_pc;
 pub mod cheatengine;
+pub mod tables_ce;
 pub mod choix_emulateur;
 pub mod clavier;
 pub mod coffre;
@@ -806,6 +807,8 @@ pub fn run() {
             commandes::jeu_triches,
             commandes::cheatengine_lancer,
             commandes::cheatengine_risque,
+            commandes::cheatengine_tables_posees,
+            commandes::cheatengine_table_poser,
             commandes::mods_risque,
             commandes::cheatengine_abri_avant,
             commandes::cheatengine_sans_sauvegarde,

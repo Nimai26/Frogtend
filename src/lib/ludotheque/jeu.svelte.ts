@@ -40,6 +40,7 @@ import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
 import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
 import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
 import { boutiqueAccepteLesMods, ligneGardeDeCote } from '$lib/mods/modsPc';
+import { adressePageTriches, retenirRetourTriches } from '$lib/mods/pageTriches';
 import { ligneAntiTriche, outilsARetirerEnsemble, questionRetraitConfie, questionRetraitOutils, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
 import { outilPcRetirable, retirerOutilPc } from '$lib/mods/outilsPc';
 import { nomAffiche } from './ludotheque.svelte';
@@ -1809,6 +1810,13 @@ export function jeuPcSansEmulateur(id: number): boolean {
   return !!j?.installation && !j.installation.fichier_du_jeu && !pourLeJeu(etat.pc.emulateurs, etat.pc.emulateursJeux, j.plateforme, id);
 }
 
+/** Contrat 1.68 : peut-on POSER une table Cheat Engine dans ce jeu ? Le miroir de `dossier_tables_du_jeu` du cœur : un
+ * jeu PC installé (pas un jeu d'émulateur), installé par Frogtend ou par Steam, GOG ou Epic. */
+export function tablesCePossibles(id: number): boolean {
+  const j = tele.jeux[id];
+  return !!j?.installation && !j.installation.fichier_du_jeu && jeuPcSansEmulateur(id) && boutiqueAccepteLesMods(j.installation.boutique?.source);
+}
+
 /** Le menu « ⚙ Gérer le jeu » : toutes les actions possibles sur un jeu du PC, au même endroit, bien visibles. */
 /** Lot M1 : ce jeu a-t-il des mods de Vortex à montrer (posés, retirés ou un retrait interrompu) ? Un échec : non. */
 async function modsDeVortex(id: number): Promise<boolean> {
@@ -1908,10 +1916,9 @@ export async function gererJeu(id: number) {
     // Ses mods (contrat 1.19 ; ✅ Seb 19/10), sur leur page (M2a, 03/12), au bureau et au canapé — hors boutique, ou
     // d'une boutique que le cœur accepte (Steam, lot B3 ; GOG, lot M1).
     if (modsPcPossibles(id)) options.push({ valeur: 'mods', libelle: '🧩 Mods', detail: 'voir, installer ou retirer des mods — pour ce jeu' });
-    // Triches et Cheat Engine (lot B, 21/10 : aussi pour un jeu de boutique) — au bureau : la page s'utilise à la
-    // souris ; au canapé, Cheat Engine reste dans le menu en jeu.
-    if (!auCanape())
-      options.push({ valeur: 'triches', libelle: '🧰 Triches et Cheat Engine', detail: 'Cheat Engine, mods conseillés — pour ce jeu' });
+    // Triches et Cheat Engine (lot B, 21/10 : aussi pour un jeu de boutique) — au bureau ET au canapé (Seb, 09/12 :
+    // poser les tables Cheat Engine à la manette ; les ouvrir pendant la partie passe par le menu en jeu).
+    options.push({ valeur: 'triches', libelle: '🧰 Triches et Cheat Engine', detail: 'Cheat Engine, tables, mods conseillés — pour ce jeu' });
     options.push({
       valeur: 'clavier',
       libelle: '🕹 Jouer à la manette (jeu fait pour le clavier)',
@@ -1977,7 +1984,12 @@ export async function gererJeu(id: number) {
     await goto(adressePageModsPc(id, j.titre, auCanape()));
   }
   else if (c === 'modsSwitch') await goto(adressePageMods(id, j.titre, auCanape()));
-  else if (c === 'triches') await goto(`/triches?jeu=${id}`);
+  else if (c === 'triches') {
+    // Au bureau, le focus reviendra sur « 🎯 Triches et mods » de la fiche ; au canapé, il n'y a pas de fiche (retour à
+    // la grille) : rien à retenir, sinon une fiche ouverte plus tard volerait le focus.
+    if (!auCanape()) retenirRetourTriches(id);
+    await goto(adressePageTriches(id, auCanape()));
+  }
   else if (c === 'succes')
     // Au canapé, sous /taodbox : le mode canapé (manette, plein écran) reste actif. Le jeu DU PC : son jeu Steam, ou
     // RetroAchievements pour un jeu d'émulateur (le cœur choisit).
