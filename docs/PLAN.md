@@ -1221,6 +1221,9 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   servi montré tel quel (besoin 80). Au bureau et au canapé (même page /triches). Étape 2 = 0.259.0 : canal nommé
   Frogtend ↔ Cheat Engine (nom aléatoire par partie, secret, PID vérifié, commandes fermées `liste`/`activer`) et menu en
   jeu à la manette, un écran par niveau (4 niveaux dans KCD), parent mis en route d'abord.
+  **✅ Seb (09/12)** : la page « 🎯 Triches et mods » devient disponible AU CANAPÉ dès l'étape 1 (route sous /taodbox,
+  manette, liens navigateur « au bureau seulement ») : poser une table au canapé ; l'ouvrir pendant la partie passe par
+  le menu en jeu (étape 2), Taodbox étant derrière le jeu.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
