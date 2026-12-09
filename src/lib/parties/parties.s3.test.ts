@@ -159,6 +159,10 @@ describe('🛟 Avant une opération : l’abri a échoué', () => {
     const echec = optionsAbriImpossible(erreur({}));
     expect(echec.map((o) => o.valeur)).toEqual(['reessayer', 'sans_abri']);
     expect(echec[0].detail).toBe('si le jeu est ouvert, quitte-le d’abord');
+    // Avant Cheat Engine, le jeu tourne et doit le rester (Seb, 09/12).
+    const ce = optionsAbriImpossible(erreur({ operation: 'avant_cheatengine' }));
+    expect(ce[0].detail).toBe('dans une minute, sans quitter le jeu');
+    expect(ce[0].detail).not.toContain('quitte-le');
     const nuage = optionsAbriImpossible(erreur({ cause: 'onedrive', fichiers_en_ligne: 9, octets_en_ligne: 180 }));
     expect(nuage.map((o) => o.valeur)).toEqual(['onedrive', 'reessayer', 'sans_abri']);
     expect(nuage[0].libelle).toBe('☁ Télécharger depuis OneDrive puis réessayer');

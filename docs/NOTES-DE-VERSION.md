@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.257.3 — 🛟 « Réessayer » sans quitter le jeu
+
+- Avant de brancher Cheat Engine, si tes parties n'ont pas pu être mises à l'abri, le bouton « Réessayer » dit
+  maintenant « dans une minute, sans quitter le jeu » (il disait « quitte-le d'abord », ce qui faisait réécrire ses
+  fichiers au jeu relancé, et revenir au même refus).
+
 ## 0.257.2 — 🛟 Tes parties à l'abri avant Cheat Engine, pendant le jeu
 
 - Correction : dans le menu en jeu, « 🧰 Cheat Engine » refusait de mettre tes parties à l'abri (« Ce jeu est occupé

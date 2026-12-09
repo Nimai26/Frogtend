@@ -436,8 +436,16 @@ export function optionsAbriImpossible(e: ErreurCoeur): { valeur: ChoixAbriImposs
   if (e.cause === 'onedrive' && (e.fichiers_en_ligne ?? 0) > 0)
     l.push({ valeur: 'onedrive', libelle: '☁ Télécharger depuis OneDrive puis réessayer', detail: `${fichiers(e.fichiers_en_ligne ?? 0)} · ${taille(e.octets_en_ligne ?? 0)} à télécharger` });
   if (e.cause === 'trop_gros') l.push({ valeur: 'quand_meme', libelle: '🛟 Les mettre à l’abri quand même', detail: `${taille(e.octets ?? 0)} : la copie peut être longue` });
+  // Avant Cheat Engine, le jeu TOURNE et doit le rester (Seb, 09/12 : « quitte-le d'abord » l'a fait quitter, et le jeu
+  // relancé a réécrit ses fichiers : même refus).
   const detail =
-    e.cause === 'echec' ? 'si le jeu est ouvert, quitte-le d’abord' : e.cause === 'inconnu' ? 'Frogtend redemande à Firehouse où sont tes parties' : undefined;
+    e.cause === 'echec'
+      ? e.operation === 'avant_cheatengine'
+        ? 'dans une minute, sans quitter le jeu'
+        : 'si le jeu est ouvert, quitte-le d’abord'
+      : e.cause === 'inconnu'
+        ? 'Frogtend redemande à Firehouse où sont tes parties'
+        : undefined;
   l.push({ valeur: 'reessayer', libelle: '🔁 Réessayer', detail });
   l.push({ valeur: 'sans_abri', libelle: 'Continuer sans abri', detail: `${texteOperation(e.operation)} sans copier tes parties d’abord` });
   return l;

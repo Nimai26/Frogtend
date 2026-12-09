@@ -48,6 +48,9 @@
 - [x] 2. (✅ Seb, 09/12, Cyberpunk : Cheat Engine fermé après un petit délai, « pas gênant ») Quitter le jeu : Cheat Engine se ferme seul (ou propose d'enregistrer) ; sinon la fenêtre « Fermer Cheat
       Engine » apparaît et le ferme.
 - [x] 3. (✅ Seb, 09/12, Cyberpunk) Au canapé : pendant « Tes parties d'abord… », B et Xbox ne ferment pas le menu.
+- [ ] 4. (0.257.3, à l'occasion) Menu en jeu ▸ 🧰 Cheat Engine dans les 60 s qui suivent le lancement : la fenêtre « Tes
+      parties d'abord » ; le bouton Réessayer dit « dans une minute, sans quitter le jeu ». Attendre une minute, Réessayer :
+      Cheat Engine se branche.
 
 ## 🐉 Mods de Skyrim Special Edition Epic (0.254.0)
 > ⏸ 07/12 : étapes 1 (jeu reconnu seul, 146 463 mods) et affichage du pack (18 éléments) VUS par Seb. NE PAS
