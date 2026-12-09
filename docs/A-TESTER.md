@@ -15,7 +15,7 @@
       → ✅ 08/12 : plus d'erreur. MAIS deux questions anglaises de Cheat Engine au 1er lancement : « Enable the use of
       CEShare table lookups? » (Seb : Yes) et « try out the tutorial? » (Seb : No) → à pré-répondre par Frogtend.
 - [x] 2 bis. (✅ Seb, 09/12 : aucune question) (0.257.1) Fermer Cheat Engine, mettre à jour Frogtend, relancer Cheat Engine : AUCUNE question en anglais.
-- [ ] 3. Au canapé : réglages d'un jeu PC ▸ « 🧰 Installer les outils » : la fenêtre, focus sur « Plus tard ».
+- [x] 3. (✅ Seb, 09/12 : tout étant installé, « ✅ Tes outils sont à jour », OK à la manette ; le cas « Plus tard » reviendra à la prochaine version d'un outil) Au canapé : réglages d'un jeu PC ▸ « 🧰 Installer les outils » : la fenêtre, focus sur « Plus tard ».
 
 ## 🛡 Anti-triche dans les mods (0.256.0 et 0.256.1)
 - [x] 1. (✅ Seb, 08/12, 0.256.1 : ArchiveXL, accord direct) Cyberpunk ▸ 🧩 Mods ▸ Tous les mods ▸ ⬇ Installer un petit mod : AUCUNE question « Risque de bannissement »
