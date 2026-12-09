@@ -35,7 +35,10 @@
       → 08/12 : installé par ⬇ Installer Cheat Engine (E:\Frogtend\Outils\Cheat Engine) ; Extra : les 3 routines noyau
       et le Process Watcher DÉCOCHÉS ✅ ; erreur FontSizeAllForms.lua (U+00A0 dans le paquet de Firehouse, signalée) ;
       Debugger Options : « Windows debugger » choisi, débogueur noyau grisé (exige DBVM) ✅.
-- [ ] 1. Un jeu solo Steam ou GOG (pas en ligne) : lancer, menu en jeu ▸ 🧰 Cheat Engine : « 🛟 Tes parties
+- [ ] 1. → ❌ 09/12 (0.257.1, Cyberpunk 2077) : question « Risque de bannissement » (attendue : jeu non renseigné),
+      puis « Ce jeu est occupé par autre chose que la partie » : une partie comptait DEUX occupations (lancement +
+      suivi) → corrigé en 0.257.2, à refaire.
+      Un jeu solo Steam, GOG ou Epic (pas en ligne) : lancer, menu en jeu ▸ 🧰 Cheat Engine : « 🛟 Tes parties
       d'abord… » se termine, Cheat Engine s'ouvre DERRIÈRE le jeu, branché sur lui (Alt+Tab : le jeu est choisi).
 - [ ] 2. Quitter le jeu : Cheat Engine se ferme seul (ou propose d'enregistrer) ; sinon la fenêtre « Fermer Cheat
       Engine » apparaît et le ferme.

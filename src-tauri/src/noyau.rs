@@ -3883,7 +3883,8 @@ mod tests {
         let s = serveur_reunion(json!([{"nom": "jeu.exe", "taille": 6}]));
         let (d, n) = ouvert(&s).await;
         n.registre().ajouter(&jeu_du_pc(1927, &d.path().join("A"))).unwrap();
-        // Deux gardes sur le même jeu (lancement puis suivi) : la première qui tombe ne libère pas l'autre.
+        // Deux gardes sur le même jeu (celle gardée de `jeu_jouer`, puis celle de `jouer` pendant le lancement) : la
+        // première qui tombe ne libère pas l'autre.
         n.marquer_occupe(1927);
         {
             let _g = n.occuper(1927);

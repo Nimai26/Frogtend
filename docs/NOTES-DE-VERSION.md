@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.257.2 — 🛟 Tes parties à l'abri avant Cheat Engine, pendant le jeu
+
+- Correction : dans le menu en jeu, « 🧰 Cheat Engine » refusait de mettre tes parties à l'abri (« Ce jeu est occupé
+  par autre chose que la partie ») alors que seule ta partie tournait. Frogtend comptait la partie deux fois ; elle ne
+  compte plus qu'une fois, et l'abri se fait avant de brancher Cheat Engine.
+
 ## 0.257.1 — 🧰 Cheat Engine sans questions en anglais
 
 - Les deux questions de Cheat Engine à son premier lancement (le tutoriel, et CEShare, qui interroge le site de Cheat

@@ -437,3 +437,9 @@ action acceptée qui ne fait rien le DIT (journal + fenêtre) ; et chaque émula
   charge de la suite complète (pouls 100 ms pour un délai de 300 ms : un fil endormi plus de 300 ms). Un test qui
   mesure le temps garde au moins un facteur 10 entre le rythme et le délai ; « vert relancé seul » n'est pas une
   analyse.
+- **Un délai d'inactivité ne court qu'au point voulu (09/12).** `un_abri_debloque_pendant_l_operation_renonce_sans_copier`
+  rougissait sous la charge : son délai de 300 ms « sans progrès » tombait AVANT que l'abri n'atteigne le point bloquant
+  testé. Attendre d'abord (borné, 10 s) que le test soit au point voulu, PUIS faire courir le délai court.
+- **Simuler l'état RÉEL, pas l'état supposé (09/12).** Le test de l'abri d'avant Cheat Engine simulait UNE occupation
+  pour la partie ; la vraie partie en portait deux (lancement + suivi) : vert en test, refus chez Seb. Avant d'écrire un
+  état simulé, relever ce que le parcours réel pose (ici : chaque `occuper`/`marquer_occupe` de `jeu_jouer` au suivi).

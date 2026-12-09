@@ -19592,6 +19592,12 @@ pub(crate) mod tests_abri_auto {
         // Le premier appel (la reconnaissance du moteur) passe ; le second (le relevé des parties, APRÈS les
         // vérifications « occupé ? » et « le jeu tourne ? ») bloque.
         let suivi = lancer_abri_suivi(&n, op, windows_bloquant(bloque.clone(), appels.clone(), 2));
+        // Insensible à la charge (09/12 : rouge dans la suite complète, vert seul) : le délai de 300 ms ne court qu'une
+        // fois l'abri arrivé au point bloquant (10 s au plus pour y arriver).
+        let debut = std::time::Instant::now();
+        while appels.load(std::sync::atomic::Ordering::SeqCst) < 2 && debut.elapsed() < Duration::from_secs(10) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let r = super::attendre_abri_suivi(&n, 110, op, Duration::from_millis(300), &suivi).await;
         assert!(matches!(&r, Err(Erreur::AbriImpossible { cause, .. }) if cause == "echec"), "{r:?}");
         assert!(appels.load(std::sync::atomic::Ordering::SeqCst) >= 2, "bloqué au relevé des parties");

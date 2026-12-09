@@ -1886,8 +1886,10 @@ impl Noyau {
 
     /// Suit une partie jusqu'à sa fin : « vivant » toutes les 10 min, « fin » à la sortie, temps de jeu compté.
     pub async fn suivre_partie(&self, id: i64, pid: u32, dossiers: Vec<PathBuf>) -> Resultat<FinDePartie> {
-        // Toute la partie : la fin compte le temps de jeu sous CE numéro (contrat 1.14 : jamais rattaché pendant).
-        let _occupe = self.occuper(id);
+        // Toute la partie : la fin compte le temps de jeu sous CE numéro (contrat 1.14 : jamais rattaché pendant). Le jeu
+        // est tenu par la garde du lancement (`jeu_jouer`, rendue après ce suivi) : AUCUNE occupation en plus ici — une
+        // partie en compte UNE (`occupations`), sinon l'abri d'avant Cheat Engine la prenait pour « autre chose que la
+        // partie » (Seb, 09/12, Cyberpunk 2077).
         let debut = Instant::now();
         let mut dernier_vivant = Instant::now();
         let mut suivi = Suivi::nouveau(pid, dossiers);
@@ -3033,7 +3035,7 @@ mod tests {
 
     #[tokio::test]
     async fn jouer_suit_la_partie_et_compte_le_temps() {
-        let archive = zip(&[("JEU.BAT", b"@echo off\r\nping -n 2 127.0.0.1 >nul\r\n")]);
+        let archive = zip(&[("JEU.BAT", b"@echo off\r\nping -n 4 127.0.0.1 >nul\r\n")]);
         let (_d, n) = noyau_avec(&[("jeu.zip", &archive)], "Jeu — prêt à jouer").await;
         n.installer(110, true).await.unwrap();
         let c = n.candidats_lancement(110).await.unwrap();
@@ -3041,7 +3043,19 @@ mod tests {
         let (pid, dossiers, carte, voie) = n.jouer(110, None, None, None, &|_| {}, &|_, _| {}, false).await.unwrap();
         assert_eq!(voie, None, "pas un jeu GOG : aucune voie GOG");
         assert!(!carte, "en simulé, aucune carte n'est cédée");
-        let fin = n.suivre_partie(110, pid, dossiers).await.unwrap();
+        // La garde du lancement (`jeu_jouer`) tient le jeu ; le suivi n'en ajoute pas (Seb 09/12 : une partie = UNE
+        // occupation, sinon l'abri d'avant Cheat Engine la refusait).
+        n.marquer_occupe(110);
+        let suivi = n.suivre_partie(110, pid, dossiers);
+        tokio::pin!(suivi);
+        let pendant = tokio::select! {
+            _ = &mut suivi => None,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => Some(n.occupations(110)),
+        };
+        assert_eq!(pendant.expect("le suivi dure ~3 s en simulé"), 1, "pendant le suivi, la partie compte UNE occupation");
+        let fin = suivi.await.unwrap();
+        assert_eq!(n.occupations(110), 1, "la garde du lancement est rendue par `jeu_jouer`, pas par le suivi");
+        n.liberer(110);
         assert!(fin.secondes <= 30);
         let j = n.registre().jeu(110).unwrap().unwrap();
         assert!(j.derniere_partie.is_some());
