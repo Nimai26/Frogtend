@@ -1958,7 +1958,7 @@ ni LauncherInstalled.dat, ni catcache.bin), programme dans `%LOCALAPPDATA%\Epic 
 `artifactId` = l'ancien AppName, `launchExecutable`, `parentInstallationId` pour un DLC, `pendingVersion` en cours),
 `download\queue.json` (`operations[]` : `app_id.appName`, `kind: Install`, `state: Active`, `dir`,
 `expected_bytes`), `cache\prod\catalog-cache.json`. Le lien `com.epicgames.launcher://` marche toujours. Frogtend
-doit lire les DEUX formats (les autres PC de la famille gardent peut-être l'ancien lanceur).
+doit lire les DEUX formats (les autres PC de la famille gardent peut-être l'ancien lanceur). ✅ Fait en 0.258.1 (suites dans IDEES).
 
 ## Personnalisation (« beaucoup d'éléments modifiables »)
 

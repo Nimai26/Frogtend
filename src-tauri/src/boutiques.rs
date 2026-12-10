@@ -1439,19 +1439,270 @@ pub fn fiche_galaxy(storage: &Path, travail: &Path, cle: &str) -> Resultat<Optio
     lire().map_err(|e| Erreur::Disque(format!("La base de GOG Galaxy est illisible ({e}).")))
 }
 
-/// Le dossier des données de l'Epic Games Launcher, tel qu'Epic l'écrit dans le registre (`HKLM\SOFTWARE\Epic
-/// Games\EpicGamesLauncher`, valeur `AppDataPath` ; relevé du 18/11 : `C:\ProgramData\Epic\EpicGamesLauncher\Data\`).
-/// Jamais un chemin supposé.
+/// La clé du registre où Epic écrit `AppDataPath` (dans HKCU pour le nouveau lanceur, dans HKLM pour l'ancien).
+const CLE_EPIC: &str = r"SOFTWARE\Epic Games\EpicGamesLauncher";
+
+/// Le fichier des installations du NOUVEAU lanceur Epic (« eglv2 », relevé du 10/12 chez Seb, version 0.133.0) : une
+/// ligne d'en-tête, puis une ligne JSON par installation. Sa présence dans le dossier des données décide du format.
+pub const INSTALLATIONS_EPIC_V2: &str = "installations.jsonl";
+
+/// Le plafond de lecture de `installations.jsonl` (11 Ko chez Seb).
+pub const PLAFOND_INSTALLATIONS_EPIC: u64 = 4 * 1024 * 1024;
+
+/// Le dossier des données de l'Epic Games Launcher, tel qu'Epic l'écrit dans le registre (valeur `AppDataPath` de
+/// `SOFTWARE\Epic Games\EpicGamesLauncher`), lu dans HKCU PUIS dans HKLM. Relevés : ancien lanceur (18/11), HKLM
+/// `C:\ProgramData\Epic\EpicGamesLauncher\Data\` ; nouveau lanceur « eglv2 » (10/12), HKCU
+/// `%LOCALAPPDATA%\com.epicgames.eglv2` (la clé de HKLM a disparu). Le format se choisit par le CONTENU
+/// (`choisir_donnees_epic`), jamais un chemin supposé.
 pub fn dossier_donnees_epic() -> Option<PathBuf> {
-    let v = crate::registre::valeurs(crate::registre::Racine::Machine, r"SOFTWARE\Epic Games\EpicGamesLauncher")?;
-    let p = PathBuf::from(v.get("AppDataPath")?.trim().trim_end_matches(['\\', '/']));
-    (!p.as_os_str().is_empty() && p.is_dir()).then_some(p)
+    let lire = |r: crate::registre::Racine| crate::registre::valeurs(r, CLE_EPIC).and_then(|v| v.get("AppDataPath").cloned());
+    choisir_donnees_epic([lire(crate::registre::Racine::Utilisateur), lire(crate::registre::Racine::Machine)])
 }
 
-/// Le dossier des manifestes de l'Epic Games Launcher (`<AppDataPath>\Manifests`).
+/// Le premier dossier des `candidats` (dans l'ordre : HKCU, puis HKLM) qui porte des données d'Epic reconnues : le
+/// nouveau format (`format_nouveau_epic`) ou l'ancien (`Manifests`, ou `Catalog\catcache.bin`). Un dossier sans l'un
+/// ni l'autre est passé ; un dossier eglv2 reconnu dans HKCU est donc TOUJOURS pris, jamais de repli sur HKLM (ses
+/// anciens manifestes y seraient périmés).
+pub fn choisir_donnees_epic(candidats: impl IntoIterator<Item = Option<String>>) -> Option<PathBuf> {
+    candidats.into_iter().flatten().map(|c| PathBuf::from(c.trim().trim_end_matches(['\\', '/']))).find(|p| {
+        !p.as_os_str().is_empty()
+            && p.is_absolute()
+            && (format_nouveau_epic(p) || p.join("Manifests").is_dir() || p.join("Catalog").join("catcache.bin").is_file())
+    })
+}
+
+/// Les données d'Epic `donnees` sont-elles au NOUVEAU format (eglv2) ? Reconnu par l'un de ses fichiers (relevé du
+/// 10/12) : `installations.jsonl` (ou son `.prev`, pendant une rotation), `cache\prod\catalog-cache.json` ou
+/// `last-version.txt`. Alors elles seules comptent (jamais les manifestes d'un ancien lanceur restés à côté).
+pub fn format_nouveau_epic(donnees: &Path) -> bool {
+    donnees.join(INSTALLATIONS_EPIC_V2).is_file()
+        || donnees.join(format!("{INSTALLATIONS_EPIC_V2}.prev")).is_file()
+        || fichier_catalogue_epic_v2(donnees).is_file()
+        || donnees.join("last-version.txt").is_file()
+}
+
+/// Le dossier des manifestes de l'ANCIEN lanceur Epic (`<AppDataPath>\Manifests`) ; `None` au nouveau format.
 pub fn dossier_manifestes_epic() -> Option<PathBuf> {
-    let d = dossier_donnees_epic()?.join("Manifests");
-    d.is_dir().then_some(d)
+    let donnees = dossier_donnees_epic()?;
+    let d = donnees.join("Manifests");
+    (!format_nouveau_epic(&donnees) && d.is_dir()).then_some(d)
+}
+
+/// Une valeur JSON « vide » : absente, nulle, ou un texte blanc (le nouveau lanceur Epic OMET souvent ses champs).
+pub(crate) fn champ_vide(v: &Value) -> bool {
+    v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty())
+}
+
+/// Lit `installations.jsonl` du nouveau lanceur Epic : la ligne 0 est un en-tête `{version: 1, writtenAt, entries}`,
+/// puis une ligne JSON par installation. `entries` est un MINIMUM (le nombre de lignes écrites au dernier compactage,
+/// au démarrage d'Epic ; les lignes ajoutées ensuite n'y sont pas comptées — relevés : `.prev` `entries: 0` + 11
+/// lignes, fichier `entries: 11` + 25 lignes) : moins de lignes non vides que `entries` = un fichier tronqué → `None`.
+/// C'est un JOURNAL qui
+/// s'allonge (relevé du 10/12, fin de l'installation de Kingdom Come : la ligne `complete: false` de l'installation
+/// est restée, une ligne `complete: true` du MÊME `installationId` a été ajoutée à la fin) : pour un même
+/// `installationId`, la DERNIÈRE ligne l'emporte (rendue à la place de la première) ; une ligne sans `installationId`
+/// reste seule. Lecture STRICTE : un texte qui ne finit pas par un saut de ligne (Epic l'écrit en ce moment), un
+/// en-tête d'une autre version, une ligne non vide qui n'est pas un objet JSON, ou un texte qui n'est pas de l'UTF-8 →
+/// `None` (relu au tour suivant). Jamais le `.prev` (plus ancien).
+pub fn lire_installations_jsonl(octets: &[u8]) -> Option<Vec<Value>> {
+    let texte = std::str::from_utf8(octets).ok()?;
+    let texte = texte.strip_prefix('\u{feff}').unwrap_or(texte);
+    if !texte.ends_with('\n') {
+        return None;
+    }
+    let mut lignes = texte.split('\n').map(|l| l.trim_end_matches('\r')).filter(|l| !l.trim().is_empty());
+    let entete: Value = serde_json::from_str(lignes.next()?).ok()?;
+    if !entete.is_object() || entete["version"].as_u64() != Some(1) {
+        return None;
+    }
+    let minimum = entete["entries"].as_u64().unwrap_or(0);
+    let mut l: Vec<Value> = vec![];
+    let mut place: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut lues = 0u64;
+    for ligne in lignes {
+        lues += 1;
+        let v = serde_json::from_str::<Value>(ligne).ok().filter(Value::is_object)?;
+        match v["installationId"].as_str().filter(|i| !i.trim().is_empty()).map(String::from) {
+            Some(id) => match place.get(&id) {
+                Some(&i) => l[i] = v,
+                None => {
+                    place.insert(id, l.len());
+                    l.push(v);
+                }
+            },
+            None => l.push(v),
+        }
+    }
+    (lues >= minimum).then_some(l)
+}
+
+/// `installations.jsonl` du dossier des données `donnees` (nouveau lanceur), lu en lecture seule et plafonné. Fichier
+/// absent : si son `.prev` manque aussi, aucune installation (Epic n'a encore rien installé : `Some(vec![])`) ; si le
+/// `.prev` est là, Epic est en train de remplacer le fichier → `None` (relu plus tard).
+pub fn installations_epic_v2(donnees: &Path) -> Option<Vec<Value>> {
+    let f = donnees.join(INSTALLATIONS_EPIC_V2);
+    let m = match std::fs::metadata(&f) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let prev = donnees.join(format!("{INSTALLATIONS_EPIC_V2}.prev"));
+            return (!prev.exists() && donnees.is_dir()).then(Vec::new);
+        }
+        Err(_) => return None,
+    };
+    if !m.is_file() || m.len() > PLAFOND_INSTALLATIONS_EPIC {
+        return None;
+    }
+    let o = std::fs::read(&f).ok()?;
+    if o.len() as u64 > PLAFOND_INSTALLATIONS_EPIC {
+        return None;
+    }
+    lire_installations_jsonl(&o)
+}
+
+/// Le cache du catalogue du nouveau lanceur Epic (`<données>\cache\prod\catalog-cache.json`), s'il existe.
+pub fn fichier_catalogue_epic_v2(donnees: &Path) -> PathBuf {
+    donnees.join("cache").join("prod").join("catalog-cache.json")
+}
+
+/// Lit `catalog-cache.json` (relevé du 10/12 : `{schemaVersion: 1, locale, items: {<itemId>: {cachedAt, expiresAt,
+/// item: {…}}}}`, UTF-8 clair) : itemId → l'objet `item` (la même forme qu'un élément de l'ancien `catcache.bin`).
+/// `expiresAt` n'est JAMAIS un filtre (il vaut `cachedAt` + 30 min). `None` : pas un objet `items`, ou un autre
+/// `schemaVersion` que 1.
+pub fn lire_catalog_cache_epic(octets: &[u8]) -> Option<std::collections::BTreeMap<String, Value>> {
+    let v: Value = serde_json::from_slice(octets).ok()?;
+    if !v["schemaVersion"].is_null() && v["schemaVersion"].as_u64() != Some(1) {
+        return None;
+    }
+    Some(v["items"].as_object()?.iter().filter(|(_, e)| e["item"].is_object()).map(|(k, e)| (k.clone(), e["item"].clone())).collect())
+}
+
+/// Le plafond de lecture de `catalog-cache.json` : 64 Mo (1,3 Mo pour 580 articles chez Seb le 10/12 ; du JSON
+/// indenté, bien plus gros par article que l'ancien `catcache.bin`, plafonné à `boutiques_pc::PLAFOND_CACHE`).
+pub const PLAFOND_CATALOGUE_EPIC_V2: u64 = 64 * 1024 * 1024;
+
+/// Le plafond de lecture d'un catalogue Epic, selon son fichier (`catalog-cache.json` ou l'ancien `catcache.bin`).
+pub fn plafond_catalogue_epic(f: &Path) -> u64 {
+    if f.file_name().is_some_and(|n| n.eq_ignore_ascii_case("catalog-cache.json")) {
+        PLAFOND_CATALOGUE_EPIC_V2
+    } else {
+        crate::boutiques_pc::PLAFOND_CACHE
+    }
+}
+
+/// `lire_catalog_cache_epic` sur le dossier des données `donnees` (lecture seule, plafonné).
+pub fn catalogue_epic_v2(donnees: &Path) -> Option<std::collections::BTreeMap<String, Value>> {
+    let f = fichier_catalogue_epic_v2(donnees);
+    let m = std::fs::metadata(&f).ok()?;
+    if !m.is_file() || m.len() > PLAFOND_CATALOGUE_EPIC_V2 {
+        return None;
+    }
+    let o = std::fs::read(&f).ok()?;
+    (o.len() as u64 <= PLAFOND_CATALOGUE_EPIC_V2).then_some(())?;
+    lire_catalog_cache_epic(&o)
+}
+
+/// Le programme `exe` (relatif, avec des « / » ou des « \ ») est-il présent sous `dossier` : sans « .. » ni racine,
+/// sans lien qui sorte du dossier, et un fichier. (Pas `bibliotheque_pc::programme_sur`, qui écarte l'amorce
+/// `EOSBootstrapper.exe` pour la VERSION du jeu : c'est le programme de lancement de TerraScape, un vrai jeu.)
+pub fn programme_epic_present(dossier: &Path, exe: &str) -> bool {
+    let rel = Path::new(exe.trim());
+    if exe.trim().is_empty() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return false;
+    }
+    let p = dossier.join(rel);
+    !crate::garde::lien_entre(dossier, &p) && p.is_file()
+}
+
+/// Un dossier réseau (`\\serveur\…`, `//serveur/…`) : jamais lu pour un jeu Epic installé (comme le suivi,
+/// `installations_boutiques::dossier_parcourable`).
+fn dossier_reseau(d: &str) -> bool {
+    d.starts_with(r"\\") || d.starts_with("//")
+}
+
+/// Un JEU installé, d'après une ligne de `installations.jsonl` (nouveau lanceur) : installé en entier (`complete`
+/// exigé vrai), pas un DLC ni une extension (`parentInstallationId` vide), pas un greffon Fab (`isFab`), pas Unreal
+/// Engine (`namespace` « ue »), des identifiants sûrs, un dossier local présent et son programme (`launchExecutable`)
+/// PRÉSENT (un jeu désinstallé dont le dossier reste n'est plus un jeu installé). Une `pendingVersion` (mise à jour en
+/// attente) ne le fait PAS disparaître : la sûreté d'une écriture (mods) est jugée à part (`commandes::epic_etat_v2`).
+/// Correspondance avec l'ancien manifeste : `artifactId` = AppName, `itemId` = CatalogItemId, `namespace` =
+/// CatalogNamespace, `dir` = InstallLocation. Le nom vient du catalogue (`items[itemId].item.title`), sinon l'AppName ;
+/// un article du catalogue qui n'est pas un jeu (`boutiques_pc::article_est_un_jeu_epic`, le même test que les
+/// possédés) est écarté.
+pub fn jeu_epic_v2(l: &Value, catalogue: Option<&std::collections::BTreeMap<String, Value>>) -> Option<JeuEpic> {
+    if l["complete"].as_bool() != Some(true) || !champ_vide(&l["parentInstallationId"]) || l["isFab"].as_bool() == Some(true) {
+        return None;
+    }
+    let app = l["artifactId"].as_str().filter(|a| id_epic_sur(a))?;
+    let namespace = l["namespace"].as_str().filter(|a| id_epic_sur(a) && *a != "ue")?;
+    let item = l["itemId"].as_str().filter(|a| id_epic_sur(a))?;
+    let exe = l["launchExecutable"].as_str().map(str::trim).filter(|e| !e.is_empty())?;
+    let texte_dossier = l["dir"].as_str().map(str::trim).filter(|d| !d.is_empty() && !dossier_reseau(d))?;
+    let dossier = PathBuf::from(texte_dossier);
+    if !dossier.is_absolute() || !dossier.is_dir() || !programme_epic_present(&dossier, exe) {
+        return None;
+    }
+    let article = catalogue.and_then(|c| c.get(item));
+    if article.is_some_and(|a| !crate::boutiques_pc::article_est_un_jeu_epic(a)) {
+        return None;
+    }
+    let nom = article.and_then(|a| a["title"].as_str()).map(str::trim).filter(|t| !t.is_empty()).unwrap_or(app);
+    Some(JeuEpic { app: app.into(), namespace: namespace.into(), item: item.into(), nom: nom.into(), dossier, exe: exe.into() })
+}
+
+/// Les jeux installés d'après les lignes de `installations.jsonl` (`jeu_epic_v2`), triés par nom, un seul par AppName.
+pub fn installes_epic_v2_de(lignes: &[Value], catalogue: Option<&std::collections::BTreeMap<String, Value>>) -> Vec<JeuEpic> {
+    let mut l: Vec<JeuEpic> = lignes.iter().filter_map(|x| jeu_epic_v2(x, catalogue)).collect();
+    l.sort_by(|a, b| a.nom.to_lowercase().cmp(&b.nom.to_lowercase()).then_with(|| a.app.cmp(&b.app)));
+    let mut vus = std::collections::BTreeSet::new();
+    l.retain(|j| vus.insert(j.app.clone()));
+    l
+}
+
+/// Les jeux installés du nouveau lanceur, dans le dossier des données `donnees`. `None` : `installations.jsonl`
+/// illisible (jamais « zéro jeu » dans ce cas) ; le catalogue, lui, peut manquer (noms : l'AppName).
+pub fn installes_epic_v2(donnees: &Path) -> Option<Vec<JeuEpic>> {
+    let lignes = installations_epic_v2(donnees)?;
+    Some(installes_epic_v2_de(&lignes, catalogue_epic_v2(donnees).as_ref()))
+}
+
+/// La file des opérations du nouveau lanceur Epic (`<données>\download\queue.json`).
+pub fn fichier_file_epic_v2(donnees: &Path) -> PathBuf {
+    donnees.join("download").join("queue.json")
+}
+
+/// Lit `queue.json` (relevés du 10/12 : pendant l'installation de Kingdom Come, `{version: 1, operations: [{op_id,
+/// app_id: {namespaceId, itemId, appName}, kind: "Install", state: "Active", dir, secondary_actions: [{appId: {…}}]
+/// (ses DLC, même dossier), expected_bytes}]}` ; à la fin, `{version: 1, operations: []}`). Les opérations, telles
+/// quelles ; `operations` absent ou nul = aucune. `None` : pas un objet JSON, une autre `version` que 1, ou une
+/// opération qui n'est pas un objet (le fichier s'écrit peut-être : relu au tour suivant).
+pub fn lire_file_epic(octets: &[u8]) -> Option<Vec<Value>> {
+    let v: Value = serde_json::from_slice(octets).ok()?;
+    if !v.is_object() || (!v["version"].is_null() && v["version"].as_u64() != Some(1)) {
+        return None;
+    }
+    match &v["operations"] {
+        Value::Null => Some(vec![]),
+        Value::Array(l) => l.iter().map(|o| o.is_object().then(|| o.clone())).collect(),
+        _ => None,
+    }
+}
+
+/// Les opérations en file du nouveau lanceur (lecture seule, 4 Mo au plus). Fichier absent : aucune opération.
+/// `None` : fichier présent mais illisible ou trop gros.
+pub fn file_epic_v2(donnees: &Path) -> Option<Vec<Value>> {
+    let f = fichier_file_epic_v2(donnees);
+    let Ok(m) = std::fs::metadata(&f) else { return Some(vec![]) };
+    if !m.is_file() || m.len() > PLAFOND_INSTALLATIONS_EPIC {
+        return None;
+    }
+    lire_file_epic(&std::fs::read(&f).ok()?)
+}
+
+/// Les AppName qu'une opération de la file vise : le sien (`app_id.appName`) et ceux de ses actions secondaires (DLC).
+pub fn apps_operation_epic(op: &Value) -> Vec<&str> {
+    let mut l: Vec<&str> = op["app_id"]["appName"].as_str().into_iter().collect();
+    l.extend(op["secondary_actions"].as_array().into_iter().flatten().filter_map(|s| s["appId"]["appName"].as_str()));
+    l
 }
 
 /// `LauncherInstalled.dat`, la liste des installations que tient le lanceur, à côté de ses données
@@ -1484,10 +1735,14 @@ pub fn repli_epic(donnees: &Path) -> std::collections::BTreeMap<String, String> 
         .unwrap_or_default()
 }
 
-/// Les jeux Epic installés sur CE PC, d'après le registre (AppDataPath), ses manifestes et `LauncherInstalled.dat` ;
-/// `None` : le lanceur n'est pas là, ou ses manifestes ne se lisent pas (jamais « zéro jeu » dans ce cas).
+/// Les jeux Epic installés sur CE PC, d'après le registre (AppDataPath) puis, au nouveau format, `installations.jsonl`
+/// et le catalogue ; à l'ancien, ses manifestes et `LauncherInstalled.dat`. `None` : le lanceur n'est pas là, ou ses
+/// données ne se lisent pas (jamais « zéro jeu » dans ce cas).
 pub fn installes_epic_du_pc() -> Option<Vec<JeuEpic>> {
     let donnees = dossier_donnees_epic()?;
+    if format_nouveau_epic(&donnees) {
+        return installes_epic_v2(&donnees);
+    }
     let manifestes = donnees.join("Manifests");
     std::fs::read_dir(&manifestes).ok()?;
     Some(installes_epic(&manifestes, &repli_epic(&donnees)))
@@ -1496,6 +1751,7 @@ pub fn installes_epic_du_pc() -> Option<Vec<JeuEpic>> {
 /// Un jeu installé par l'Epic Games Launcher (son manifeste `.item`, lu en LECTURE SEULE) : (AppName, namespace,
 /// item, nom, dossier). Relevé réel du 21/10 (TerraScape) ; seulement un JEU (`AppCategories` « games »), installé en
 /// entier, avec un programme, qui n'est pas un DLC, et dont le dossier existe — jamais Unreal Engine ni un plugin.
+/// Le nouveau lanceur (eglv2, 10/12) donne les mêmes champs par une ligne de `installations.jsonl` (`jeu_epic_v2`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct JeuEpic {
     pub app: String,
@@ -1503,7 +1759,8 @@ pub struct JeuEpic {
     pub item: String,
     pub nom: String,
     pub dossier: PathBuf,
-    /// `LaunchExecutable` du manifeste, TEL QUEL (relatif au dossier du jeu) : le programme principal, dont la version
+    /// `LaunchExecutable` du manifeste (`launchExecutable` au nouveau format, avec des « / »), TEL QUEL (relatif au
+    /// dossier du jeu) : le programme principal, dont la version
     /// part dans la bibliothèque PC (contrat 1.65) après vérification du chemin (`bibliotheque_pc::programme_sur`).
     pub exe: String,
 }
@@ -2924,6 +3181,285 @@ mod tests {
     }
 
     #[test]
+    fn les_donnees_epic_se_choisissent_hkcu_puis_hklm_et_par_leur_contenu() {
+        let d = tempfile::tempdir().unwrap();
+        let nouveau = d.path().join("com.epicgames.eglv2");
+        let ancien = d.path().join("Epic").join("EpicGamesLauncher").join("Data");
+        let vide = d.path().join("vide");
+        std::fs::create_dir_all(&nouveau).unwrap();
+        std::fs::create_dir_all(ancien.join("Manifests")).unwrap();
+        std::fs::create_dir_all(&vide).unwrap();
+        std::fs::write(nouveau.join(INSTALLATIONS_EPIC_V2), "{\"version\":1}\n").unwrap();
+        let s = |p: &Path| Some(format!("{}\\", p.to_string_lossy()));
+        // HKCU (nouveau lanceur) d'abord.
+        assert_eq!(choisir_donnees_epic([s(&nouveau), s(&ancien)]), Some(nouveau.clone()));
+        assert!(format_nouveau_epic(&nouveau) && !format_nouveau_epic(&ancien));
+        // Pas de HKCU : HKLM (ancien lanceur), toujours lu tant que installations.jsonl manque.
+        assert_eq!(choisir_donnees_epic([None, s(&ancien)]), Some(ancien.clone()));
+        // Un dossier sans l'un ni l'autre, absent ou relatif est passé.
+        assert_eq!(choisir_donnees_epic([s(&vide), s(&ancien)]), Some(ancien.clone()));
+        assert_eq!(choisir_donnees_epic([s(&d.path().join("absent")), Some("relatif".into()), Some("  ".into()), None]), None);
+        // Les deux formats dans le même dossier : le nouveau seul.
+        std::fs::create_dir_all(nouveau.join("Manifests")).unwrap();
+        assert!(format_nouveau_epic(&choisir_donnees_epic([s(&nouveau)]).unwrap()));
+        // Un dossier eglv2 SANS installations.jsonl (aucun jeu encore installé) est reconnu par ses autres fichiers, et
+        // HKCU l'emporte alors : jamais de repli sur les anciens manifestes de HKLM.
+        for (i, f) in ["last-version.txt", "cache/prod/catalog-cache.json", "installations.jsonl.prev"].iter().enumerate() {
+            let v2 = d.path().join(format!("eglv2-{i}"));
+            std::fs::create_dir_all(v2.join(f).parent().unwrap()).unwrap();
+            std::fs::write(v2.join(f), "x").unwrap();
+            assert!(format_nouveau_epic(&v2), "{f}");
+            assert_eq!(choisir_donnees_epic([s(&v2), s(&ancien)]), Some(v2.clone()), "{f}");
+        }
+        // L'ancien lanceur reconnu aussi par son seul catalogue (sans Manifests).
+        let catcache = d.path().join("Data-catalogue");
+        std::fs::create_dir_all(catcache.join("Catalog")).unwrap();
+        std::fs::write(catcache.join("Catalog").join("catcache.bin"), "W10=").unwrap();
+        assert_eq!(choisir_donnees_epic([s(&vide), s(&catcache)]), Some(catcache.clone()));
+        assert!(!format_nouveau_epic(&catcache));
+    }
+
+    #[test]
+    fn installations_jsonl_se_lit_strictement_et_la_derniere_ligne_l_emporte() {
+        let entete = "{\"version\":1,\"writtenAt\":\"2026-12-10T20:34:06Z\",\"entries\":2}\n";
+        let a = r#"{"installationId":"99F3","complete":false,"artifactId":"Eel","pendingVersion":"1.9.8b"}"#;
+        let b = r#"{"installationId":"DE80","complete":true,"artifactId":"Skyrim","version":"1.7.104.0"}"#;
+        let a2 = r#"{"installationId":"99F3","complete":true,"artifactId":"Eel","version":"1.9.8b"}"#;
+        let l = lire_installations_jsonl(format!("{entete}{a}\n{b}\n").as_bytes()).unwrap();
+        assert_eq!(l.len(), 2);
+        // `entries` est un MINIMUM (relevés : `.prev` entries 0 + 11 lignes ; fichier entries 11 + 25 lignes) : plus de
+        // lignes, c'est le journal qui s'allonge ; moins, un fichier tronqué.
+        let avec = |n: u64, corps: &str| lire_installations_jsonl(format!("{{\"version\":1,\"entries\":{n}}}\n{corps}").as_bytes());
+        assert_eq!(avec(0, &format!("{a}\n{b}\n")).unwrap().len(), 2);
+        assert!(avec(3, &format!("{a}\n{b}\n")).is_none(), "moins de lignes que entries : tronqué");
+        assert!(avec(3, &format!("{a}\n\n{b}\n\n")).is_none(), "les lignes vides ne comptent pas");
+        assert_eq!(avec(3, &format!("{a}\n{b}\n{a2}\n")).unwrap().len(), 2, "trois lignes lues, deux installations");
+        assert_eq!(lire_installations_jsonl(format!("{{\"version\":1}}\n{a}\n").as_bytes()).unwrap().len(), 1, "entries absent : aucun minimum");
+        // Le journal : la ligne ajoutée à la fin remplace la première de la même installation, à sa place.
+        let l = lire_installations_jsonl(format!("{entete}{a}\n{b}\n{a2}\n").as_bytes()).unwrap();
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[0]["artifactId"].as_str(), l[0]["complete"].as_bool(), l[0]["version"].as_str()), (Some("Eel"), Some(true), Some("1.9.8b")));
+        assert!(l[0]["pendingVersion"].is_null());
+        // Fins de ligne Windows, lignes vides, marque d'ordre : tolérées.
+        assert_eq!(lire_installations_jsonl(format!("\u{feff}{}\r\n\r\n{a}\r\n{b}\r\n", entete.trim_end()).as_bytes()).unwrap().len(), 2);
+        assert_eq!(lire_installations_jsonl(b"{\"version\":1,\"entries\":0}\n").unwrap(), Vec::<Value>::new(), "aucune installation : une liste vide vraie");
+        // Tout le reste : None (relu au tour suivant).
+        assert!(lire_installations_jsonl(format!("{entete}{a}").as_bytes()).is_none(), "pas de saut de ligne final : en cours d'écriture");
+        assert!(lire_installations_jsonl(format!("{entete}{a}\n{{\"installationId\":\"x\",\"comp\n").as_bytes()).is_none(), "une ligne abîmée");
+        assert!(lire_installations_jsonl(format!("{entete}[1]\n").as_bytes()).is_none(), "une ligne qui n'est pas un objet");
+        assert!(lire_installations_jsonl(format!("{{\"version\":2}}\n{a}\n").as_bytes()).is_none(), "un autre format");
+        assert!(lire_installations_jsonl(format!("{a}\n").as_bytes()).is_none(), "sans en-tête");
+        assert!(lire_installations_jsonl(b"").is_none() && lire_installations_jsonl(b"\n").is_none());
+        assert!(lire_installations_jsonl(&[b'{', 0xff, b'}', b'\n']).is_none(), "pas de l'UTF-8");
+    }
+
+    /// Les lignes RÉELLES du relevé du 10/12 (Venkman, nouveau lanceur), réduites, leur `dir` remplacé par un dossier de
+    /// test (`{D}` : le dossier des jeux de test).
+    const RELEVE_EGLV2: &str = r#"{"installationId":"357A","complete":true,"dir":"{D}/UE_5.7","platform":"Windows","namespace":"ue","itemId":"7299c1cd206b4bb58658a98199b66860","artifactId":"UE_5.7","version":"5.7.4","tags":[""],"launchCommand":"","launchExecutable":"Engine/Binaries/Win64/UnrealEditor.exe"}
+{"installationId":"3A97","complete":false,"dir":"{D}/Fortnite","platform":"Windows","namespace":"fn","itemId":"0b41f0192f7f4f2691684581aedc0778","artifactId":"aa31f9e94e844b299ca757d1d0b97a09","version":"42.10","pendingVersion":"42.10","parentInstallationId":"D6DF","launchExecutable":""}
+{"installationId":"9A45","complete":true,"dir":"{D}/UE_5.7","platform":"Windows","namespace":"ue","itemId":"c5c30696e4e0482f9c0a170873975230","artifactId":"FabPlugin_5.7","version":"5.7.0","parentInstallationId":"357A","isFab":true,"launchExecutable":""}
+{"installationId":"A7A6","complete":true,"dir":"{D}/TerraScape","platform":"Windows","namespace":"bfb80547289b477193ce3b14d83cd292","itemId":"e6ebabecf20740628e42d3894ed872c5","artifactId":"6ef17d9f63c143ea88a4a4bcbcf1e91c","version":"2.2.1.5","tags":[""],"sidecar":{"revision":1,"deploymentId":"300a"},"launchCommand":"","launchExecutable":"EOSBootstrapper.exe"}
+{"installationId":"D6DF","complete":false,"dir":"{D}/Fortnite","platform":"Windows","namespace":"fn","itemId":"4fe75bbc5a674f4f9b356b5c90567da5","artifactId":"Fortnite","version":"42.10","pendingVersion":"42.10","launchExecutable":"FortniteGame/Binaries/Win64/FortniteBootstrapper.exe"}
+{"installationId":"DE80","complete":true,"dir":"{D}/SkyrimSE","platform":"Windows","namespace":"c8738a4d1ead40368eab9688b3c7d737","itemId":"758ef61140a84027b80315f78bf8d223","artifactId":"ac82db5035584c7f8a2c548d98c86b2c","version":"1.7.104.0","tags":[""],"launchCommand":"","launchExecutable":"SkyrimSELauncher.exe"}
+{"installationId":"99F3","complete":false,"dir":"{D}/KingdomComeDeliverance","platform":"Windows","namespace":"ca4058f18b0a4a9e9e2ccc28f7f33000","itemId":"8f328dced20e41d29b6f1fceed8f2164","artifactId":"Eel","tags":[""],"pendingVersion":"1.9.8b","pendingTags":[""],"launchCommand":"","launchExecutable":"bin/Win64MasterMasterEpicPGO/KingdomCome.exe"}
+{"installationId":"448F","complete":false,"dir":"{D}/KingdomComeDeliverance","platform":"Windows","namespace":"ca4058f18b0a4a9e9e2ccc28f7f33000","itemId":"9bdf27679eb848cd912b1dd5a973cc0f","artifactId":"EelSoundPack","tags":[""],"pendingVersion":"1.9.8","parentInstallationId":"99F3","launchExecutable":""}
+"#;
+
+    /// Les deux lignes ajoutées à la FIN de l'installation de Kingdom Come (relevé du 10/12, 21:49).
+    const FIN_KCD: &str = r#"{"installationId":"99F3","complete":true,"dir":"{D}/KingdomComeDeliverance","platform":"Windows","namespace":"ca4058f18b0a4a9e9e2ccc28f7f33000","itemId":"8f328dced20e41d29b6f1fceed8f2164","artifactId":"Eel","version":"1.9.8b","tags":[""],"launchCommand":"","launchExecutable":"bin/Win64MasterMasterEpicPGO/KingdomCome.exe"}
+{"installationId":"448F","complete":true,"dir":"{D}/KingdomComeDeliverance","platform":"Windows","namespace":"ca4058f18b0a4a9e9e2ccc28f7f33000","itemId":"9bdf27679eb848cd912b1dd5a973cc0f","artifactId":"EelSoundPack","version":"1.9.8","tags":[""],"parentInstallationId":"99F3","launchExecutable":""}
+"#;
+
+    /// Le relevé, chaque `{D}` devenu `jeux` (écrit en JSON), précédé de l'en-tête (`entries` : les 8 lignes du relevé
+    /// réduit, comme Epic après son compactage ; les 2 lignes de la fin s'y ajoutent sans le changer).
+    fn releve_eglv2(jeux: &Path, fin: bool) -> String {
+        let d = serde_json::to_string(&jeux.to_string_lossy()).unwrap();
+        let d = &d[1..d.len() - 1];
+        let corps = if fin { format!("{RELEVE_EGLV2}{FIN_KCD}") } else { RELEVE_EGLV2.to_string() };
+        format!("{{\"version\":1,\"writtenAt\":\"2026-12-10T20:34:06Z\",\"entries\":8}}\n{}", corps.replace("{D}", d))
+    }
+
+    /// Les programmes des jeux du relevé, posés sous `jeux` (un jeu sans son programme n'est pas installé).
+    fn poser_programmes(jeux: &Path) {
+        for (d, exe) in [
+            ("UE_5.7", "Engine/Binaries/Win64/UnrealEditor.exe"),
+            ("Fortnite", "FortniteGame/Binaries/Win64/FortniteBootstrapper.exe"),
+            ("TerraScape", "EOSBootstrapper.exe"),
+            ("SkyrimSE", "SkyrimSELauncher.exe"),
+            ("KingdomComeDeliverance", "bin/Win64MasterMasterEpicPGO/KingdomCome.exe"),
+        ] {
+            let f = jeux.join(d).join(exe);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b"MZ").unwrap();
+        }
+    }
+
+    #[test]
+    fn le_nouveau_lanceur_epic_donne_ses_jeux_jamais_unreal_fab_dlc_ni_une_installation_en_cours() {
+        let d = tempfile::tempdir().unwrap();
+        let jeux = d.path().join("Jeux");
+        poser_programmes(&jeux);
+        let lignes = lire_installations_jsonl(releve_eglv2(&jeux, false).as_bytes()).unwrap();
+        let catalogue: std::collections::BTreeMap<String, Value> = [
+            ("758ef61140a84027b80315f78bf8d223", serde_json::json!({"title": "The Elder Scrolls V: Skyrim Special Edition", "categories": [{"path": "games"}, {"path": "applications"}]})),
+            ("8f328dced20e41d29b6f1fceed8f2164", serde_json::json!({"title": "Kingdom Come Deliverance", "categories": [{"path": "public"}, {"path": "games"}]})),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let noms = |l: Vec<JeuEpic>| l.into_iter().map(|j| (j.app, j.nom)).collect::<Vec<_>>();
+        // En cours (KCD : complete:false + pendingVersion) : Skyrim SE et TerraScape seulement (TerraScape absent du
+        // catalogue : son AppName pour nom).
+        assert_eq!(
+            noms(installes_epic_v2_de(&lignes, Some(&catalogue))),
+            [
+                ("6ef17d9f63c143ea88a4a4bcbcf1e91c".to_string(), "6ef17d9f63c143ea88a4a4bcbcf1e91c".to_string()),
+                ("ac82db5035584c7f8a2c548d98c86b2c".to_string(), "The Elder Scrolls V: Skyrim Special Edition".to_string())
+            ]
+        );
+        // La fin : Kingdom Come entre, ses DLC jamais.
+        let lignes = lire_installations_jsonl(releve_eglv2(&jeux, true).as_bytes()).unwrap();
+        let l = installes_epic_v2_de(&lignes, Some(&catalogue));
+        assert_eq!(l.iter().map(|j| j.app.as_str()).collect::<Vec<_>>(), ["6ef17d9f63c143ea88a4a4bcbcf1e91c", "Eel", "ac82db5035584c7f8a2c548d98c86b2c"]);
+        let kcd = l.iter().find(|j| j.app == "Eel").unwrap();
+        assert_eq!((kcd.nom.as_str(), kcd.exe.as_str(), kcd.dossier.clone()), ("Kingdom Come Deliverance", "bin/Win64MasterMasterEpicPGO/KingdomCome.exe", jeux.join("KingdomComeDeliverance")));
+        assert_eq!(
+            adresse_epic(kcd),
+            "com.epicgames.launcher://apps/ca4058f18b0a4a9e9e2ccc28f7f33000%3A8f328dced20e41d29b6f1fceed8f2164%3AEel?action=launch&silent=true"
+        );
+        // Sans catalogue : les mêmes jeux, nommés par leur AppName.
+        assert_eq!(installes_epic_v2_de(&lignes, None).len(), 3);
+        // Un article AU catalogue qui n'est pas un jeu (le test des possédés : « games », aucune catégorie écartée, pas
+        // un DLC, des catégories lues) est écarté.
+        let skyrim = "758ef61140a84027b80315f78bf8d223";
+        for article in [
+            serde_json::json!({"title": "Outil", "categories": [{"path": "applications"}]}),
+            serde_json::json!({"title": "Extension", "categories": [{"path": "games"}, {"path": "addons"}]}),
+            serde_json::json!({"title": "Moteur", "categories": [{"path": "games"}, {"path": "engines/ue5"}]}),
+            serde_json::json!({"title": "Un DLC", "categories": [{"path": "games"}], "mainGameItem": {"id": "autre"}}),
+            serde_json::json!({"title": "Sans catégories"}),
+        ] {
+            let mut c2 = catalogue.clone();
+            c2.insert(skyrim.into(), article.clone());
+            assert_eq!(installes_epic_v2_de(&lignes, Some(&c2)).len(), 2, "{article}");
+        }
+        // Un jeu désinstallé dont le dossier reste (programme absent) : plus installé ; dossier disparu : de même.
+        std::fs::remove_file(jeux.join("TerraScape/EOSBootstrapper.exe")).unwrap();
+        assert_eq!(installes_epic_v2_de(&lignes, None).len(), 2);
+        std::fs::remove_dir_all(jeux.join("SkyrimSE")).unwrap();
+        assert_eq!(installes_epic_v2_de(&lignes, None).len(), 1);
+    }
+
+    #[test]
+    fn une_ligne_du_nouveau_lanceur_epic_exige_chaque_champ() {
+        let d = tempfile::tempdir().unwrap();
+        let base = serde_json::json!({"installationId": "A", "complete": true, "dir": d.path().to_string_lossy(), "namespace": "ns", "itemId": "it",
+            "artifactId": "App", "version": "1.0", "launchExecutable": "bin/x.exe"});
+        assert!(jeu_epic_v2(&base, None).is_none(), "programme absent : pas installé");
+        std::fs::create_dir_all(d.path().join("bin")).unwrap();
+        std::fs::write(d.path().join("bin").join("x.exe"), b"MZ").unwrap();
+        assert!(jeu_epic_v2(&base, None).is_some());
+        let sans = |k: &str| {
+            let mut v = base.clone();
+            v.as_object_mut().unwrap().remove(k);
+            jeu_epic_v2(&v, None)
+        };
+        let avec = |k: &str, x: Value| {
+            let mut v = base.clone();
+            v[k] = x;
+            jeu_epic_v2(&v, None)
+        };
+        // Champs absents : `complete` exigé VRAI, les identifiants, le programme et le dossier exigés.
+        for k in ["complete", "artifactId", "namespace", "itemId", "launchExecutable", "dir"] {
+            assert!(sans(k).is_none(), "{k} absent");
+        }
+        // `version` absente ne gêne pas ; `pendingVersion` / `parentInstallationId` vides = absents.
+        assert!(sans("version").is_some());
+        assert!(avec("pendingVersion", Value::Null).is_some() && avec("pendingVersion", "".into()).is_some());
+        assert!(avec("pendingVersion", "1.1".into()).is_some(), "une mise à jour en attente ne fait pas disparaître le jeu");
+        assert!(avec("launchExecutable", r"bin\x.exe".into()).is_some(), "des « \\ » aussi");
+        assert!(avec("launchExecutable", "../x.exe".into()).is_none() && avec("launchExecutable", "bin/autre.exe".into()).is_none());
+        assert!(avec("dir", r"\\Egon\Jeux\App".into()).is_none() && avec("dir", "//Egon/Jeux/App".into()).is_none(), "un dossier réseau");
+        assert!(avec("parentInstallationId", "B".into()).is_none(), "un DLC");
+        assert!(avec("isFab", true.into()).is_none() && avec("isFab", false.into()).is_some());
+        assert!(avec("namespace", "ue".into()).is_none(), "Unreal Engine");
+        assert!(avec("complete", false.into()).is_none() && avec("complete", "true".into()).is_none());
+        assert!(avec("launchExecutable", "  ".into()).is_none());
+        assert!(avec("artifactId", "a/../b".into()).is_none(), "identifiant douteux");
+        assert!(avec("dir", "relatif".into()).is_none());
+        // Dédoublonnage par AppName.
+        let mut b2 = base.clone();
+        b2["installationId"] = "B".into();
+        assert_eq!(installes_epic_v2_de(&[base.clone(), b2], None).len(), 1);
+    }
+
+    #[test]
+    fn le_nouveau_lanceur_epic_se_lit_sur_le_disque_avec_un_plafond() {
+        let d = tempfile::tempdir().unwrap();
+        let donnees = d.path().join("com.epicgames.eglv2");
+        let jeux = d.path().join("Jeux");
+        std::fs::create_dir_all(donnees.join("cache").join("prod")).unwrap();
+        std::fs::create_dir_all(jeux.join("SkyrimSE")).unwrap();
+        std::fs::write(jeux.join("SkyrimSE").join("SkyrimSELauncher.exe"), b"MZ").unwrap();
+        std::fs::write(donnees.join(INSTALLATIONS_EPIC_V2), releve_eglv2(&jeux, false)).unwrap();
+        let l = installes_epic_v2(&donnees).unwrap();
+        assert_eq!(l.iter().map(|j| j.nom.as_str()).collect::<Vec<_>>(), ["ac82db5035584c7f8a2c548d98c86b2c"], "sans catalogue : l'AppName");
+        std::fs::write(
+            fichier_catalogue_epic_v2(&donnees),
+            serde_json::json!({"schemaVersion": 1, "locale": "fr", "items": {"758ef61140a84027b80315f78bf8d223": {"cachedAt": 1, "expiresAt": 2,
+                "item": {"title": "The Elder Scrolls V: Skyrim Special Edition", "categories": [{"path": "games"}]}}}})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(installes_epic_v2(&donnees).unwrap()[0].nom, "The Elder Scrolls V: Skyrim Special Edition", "expiresAt passé : jamais un filtre");
+        // Un catalogue illisible n'empêche pas la liste (noms : l'AppName).
+        std::fs::write(fichier_catalogue_epic_v2(&donnees), "{ abîmé").unwrap();
+        assert_eq!(installes_epic_v2(&donnees).unwrap().len(), 1);
+        // installations.jsonl trop gros (un texte par ailleurs VALIDE : des blancs puis le saut de ligne final) ou abîmé :
+        // None, jamais « zéro jeu ».
+        let gros = format!("{}{}\n", releve_eglv2(&jeux, false), " ".repeat(PLAFOND_INSTALLATIONS_EPIC as usize));
+        assert_eq!(lire_installations_jsonl(gros.as_bytes()).map(|l| l.len()), Some(8), "lu en mémoire, le texte est valide");
+        std::fs::write(donnees.join(INSTALLATIONS_EPIC_V2), &gros).unwrap();
+        assert!(installes_epic_v2(&donnees).is_none(), "seul le plafond le refuse");
+        std::fs::write(donnees.join(INSTALLATIONS_EPIC_V2), releve_eglv2(&jeux, false).trim_end()).unwrap();
+        assert!(installes_epic_v2(&donnees).is_none());
+        // Absent avec son `.prev` : Epic le remplace (rotation) → None ; absent SANS `.prev` : rien d'installé.
+        std::fs::write(donnees.join(format!("{INSTALLATIONS_EPIC_V2}.prev")), releve_eglv2(&jeux, false)).unwrap();
+        std::fs::remove_file(donnees.join(INSTALLATIONS_EPIC_V2)).unwrap();
+        assert!(installes_epic_v2(&donnees).is_none(), "rotation en cours : relu plus tard");
+        assert!(installations_epic_v2(&donnees).is_none());
+        std::fs::remove_file(donnees.join(format!("{INSTALLATIONS_EPIC_V2}.prev"))).unwrap();
+        assert_eq!(installes_epic_v2(&donnees), Some(vec![]), "aucun jeu encore installé");
+        // Toujours reconnu comme un dossier du nouveau lanceur (par son catalogue).
+        assert!(format_nouveau_epic(&donnees));
+    }
+
+    #[test]
+    fn la_file_du_nouveau_lanceur_epic_se_lit_vide_ou_pleine() {
+        // Les deux formes relevées le 10/12 : pendant l'installation de Kingdom Come, puis à la fin.
+        let pleine = r#"{"version":1,"operations":[{"op_id":5380742637340948754,"app_id":{"namespaceId":"ca40","itemId":"8f32","appName":"Eel"},
+            "kind":"Install","priority":"Normal","volume":"D:\\","state":"Active","install":null,"operation_id":"abaf","dir":"D:\\Jeux\\KCD",
+            "secondary_actions":[{"appId":{"namespaceId":"ca40","itemId":"9bdf","appName":"EelSoundPack"},"tags":null}],"trigger":"user","expected_bytes":72522876624}]}"#;
+        let l = lire_file_epic(pleine.as_bytes()).unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!(apps_operation_epic(&l[0]), ["Eel", "EelSoundPack"]);
+        assert_eq!(lire_file_epic(b"{\n  \"version\": 1,\n  \"operations\": []\n}").unwrap().len(), 0);
+        assert_eq!(lire_file_epic(br#"{"version":1}"#).unwrap().len(), 0, "operations absent : aucune");
+        assert!(lire_file_epic(br#"{"version":2,"operations":[]}"#).is_none());
+        assert!(lire_file_epic(br#"{"version":1,"operations":[1]}"#).is_none());
+        assert!(lire_file_epic(br#"{"version":1,"operations":{}}"#).is_none());
+        assert!(lire_file_epic(b"[]").is_none() && lire_file_epic(b"{\"version\":1,\"oper").is_none());
+        // Sur le disque : absent = aucune opération ; présent et abîmé : None.
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(file_epic_v2(d.path()), Some(vec![]));
+        std::fs::create_dir_all(d.path().join("download")).unwrap();
+        std::fs::write(fichier_file_epic_v2(d.path()), "{").unwrap();
+        assert!(file_epic_v2(d.path()).is_none());
+        std::fs::write(fichier_file_epic_v2(d.path()), pleine).unwrap();
+        assert_eq!(file_epic_v2(d.path()).unwrap().len(), 1);
+    }
+
+    #[test]
     fn un_chemin_se_compare_sous_toutes_ses_formes() {
         assert_eq!(cle_chemin(Path::new("D:/Jeux/Far Cry/")), r"d:\jeux\far cry");
         assert_eq!(cle_chemin(Path::new(r"\\?\D:\Jeux")), r"d:\jeux");
@@ -2950,8 +3486,10 @@ mod tests {
     #[test]
     #[ignore]
     fn essai_jeux_epic() {
+        let donnees = dossier_donnees_epic().expect("données d'Epic");
+        println!("données : {} (format {})", donnees.display(), if format_nouveau_epic(&donnees) { "nouveau, eglv2" } else { "ancien, Manifests" });
         for j in installes_epic_du_pc().expect("Epic") {
-            println!("{} → {} ({})", j.nom, adresse_epic(&j), j.dossier.display());
+            println!("{} [{}] → {} ({}, programme {})", j.nom, j.app, adresse_epic(&j), j.dossier.display(), j.exe);
         }
     }
 

@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.258.1 — 🟦 Le nouveau lanceur Epic
+
+- Epic a remplacé son lanceur le 10/12 : il range ses jeux ailleurs et autrement. Frogtend ne voyait plus rien
+  d'Epic (jeux installés, Jouer, mods, installation suivie, jeux possédés), et n'envoyait plus ta bibliothèque PC à
+  Firehouse. Il lit maintenant le nouveau lanceur, et toujours l'ancien pour les PC qui ne l'ont pas encore.
+- Un jeu installé par Epic apparaît de nouveau prêt à jouer ; une installation lancée depuis Frogtend se suit de
+  nouveau jusqu'à « ▶ Jouer ».
+- Les titres des jeux Epic possédés sont maintenant lus tels quels, avec leurs accents : certains peuvent changer
+  une fois.
+- Si la liste de tes jeux possédés d'une boutique chute d'un coup de plus de moitié, Frogtend attend de la
+  confirmer avant de l'envoyer à Firehouse (comme pour une liste vide).
+
 ## 0.258.0 — 🧰 Tables Cheat Engine de Firehouse
 
 - Dans 🎯 Triches et mods, une table Cheat Engine servie par Firehouse (une liste de triches toute prête pour le jeu)

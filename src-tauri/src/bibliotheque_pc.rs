@@ -241,15 +241,24 @@ pub fn comptes(jeux: &[JeuEnvoye]) -> (BTreeMap<String, usize>, BTreeMap<String,
     (tout, possedes)
 }
 
+/// En dessous de ce nombre de possédés au dernier envoi, une baisse n'est jamais une « chute » (petites listes).
+pub const POSSEDES_MIN_BAISSE: usize = 20;
+
 /// La « chute » de cette liste par rapport au dernier envoi réussi, vide s'il n'y en a pas : une source qui avait des
-/// jeux et n'en a plus, une liste vidée, ou des possédés (pas installés) disparus ou illisibles alors qu'il y en avait.
+/// jeux et n'en a plus, une liste vidée, des possédés (pas installés) disparus ou illisibles alors qu'il y en avait, ou
+/// une BAISSE FORTE des possédés d'une source (moins de la moitié du dernier envoi, qui en avait au moins
+/// `POSSEDES_MIN_BAISSE` : un cache du lanceur à moitié rempli, par exemple au démarrage du nouveau lanceur Epic). Comme
+/// toute chute, elle n'est crue que confirmée 10 minutes plus tard (`chute_confirmee`).
 pub fn signature_chute(prec: &EtatEnvoi, jeux: &[JeuEnvoye], lectures: &[LectureSource]) -> String {
     let (tout, possedes) = comptes(jeux);
     let mut l: Vec<String> = prec.par_source.iter().filter(|(s, n)| **n > 0 && !tout.contains_key(*s)).map(|(s, _)| s.clone()).collect();
-    for (s, _) in prec.possedes_par_source.iter().filter(|(_, n)| **n > 0) {
+    for (s, n) in prec.possedes_par_source.iter().filter(|(_, n)| **n > 0) {
         let illisible = lectures.iter().any(|x| &x.source == s && x.possedes_lus == Some(false));
-        if illisible || !possedes.contains_key(s) {
+        let maintenant = possedes.get(s).copied().unwrap_or(0);
+        if illisible || maintenant == 0 {
             l.push(format!("{s}:possedes"));
+        } else if *n >= POSSEDES_MIN_BAISSE && maintenant * 2 < *n {
+            l.push(format!("{s}:baisse"));
         }
     }
     if jeux.is_empty() && prec.par_source.values().any(|n| *n > 0) {
@@ -735,6 +744,34 @@ mod tests {
         assert_eq!(decider(&e, "y", false, "steam", t + 1000, false), Decision::ChuteAConfirmer);
         assert!(noter_chute(&mut e, "", t + 1000));
         assert_eq!((e.chute.as_str(), e.chute_le), ("", 0));
+    }
+
+    #[test]
+    fn une_baisse_forte_des_possedes_est_une_chute_a_confirmer() {
+        let t = 1_800_000_000;
+        let mut prec = EtatEnvoi { empreinte: "x".into(), envoye_le: t - 7200, ..Default::default() };
+        prec.par_source.insert("epic".into(), 501);
+        prec.possedes_par_source.insert("epic".into(), 500);
+        let rien: Vec<LectureSource> = vec![];
+        let liste = |n: usize| {
+            let mut l = vec![envoye("epic", "installe", true)];
+            l.extend((0..n).map(|i| envoye("epic", &format!("p{i}"), false)));
+            l
+        };
+        assert_eq!(signature_chute(&prec, &liste(250), &rien), "", "la moitié tout juste : pas une chute");
+        assert_eq!(signature_chute(&prec, &liste(249), &rien), "epic:baisse");
+        assert_eq!(signature_chute(&prec, &liste(10), &rien), "epic:baisse");
+        assert_eq!(signature_chute(&prec, &liste(0), &rien), "epic:possedes", "à zéro : la chute d'avant");
+        // Une petite liste (moins de 20 au dernier envoi) : une baisse n'est jamais une chute.
+        prec.possedes_par_source.insert("epic".into(), 19);
+        assert_eq!(signature_chute(&prec, &liste(1), &rien), "");
+        prec.possedes_par_source.insert("epic".into(), POSSEDES_MIN_BAISSE);
+        assert_eq!(signature_chute(&prec, &liste(9), &rien), "epic:baisse");
+        // La même confirmation à 10 minutes que la chute à zéro.
+        let mut e = prec.clone();
+        assert!(noter_chute(&mut e, "epic:baisse", t));
+        assert_eq!(decider(&e, "y", false, "epic:baisse", t + 300, false), Decision::ChuteAConfirmer);
+        assert_eq!(decider(&e, "y", false, "epic:baisse", t + DELAI_CONFIRMATION_CHUTE, false), Decision::Envoyer);
     }
 
     #[test]

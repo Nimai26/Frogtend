@@ -1502,6 +1502,26 @@ impl Noyau {
     }
 }
 
+impl Noyau {
+    /// Les titres des cartes déjà rangées d'une source dans la ludothèque de la session `s` (id de carte → titre non
+    /// vide), pour qu'une lecture au titre douteux ne les remplace pas (`garder_titres_ranges`).
+    pub fn titres_ranges(&self, s: &Session, source: &str) -> Resultat<std::collections::BTreeMap<i64, String>> {
+        let c = s.verrou_vivant()?;
+        Ok(c.jeux_de_source(source)?.into_iter().filter(|j| !j.titre.trim().is_empty()).map(|j| (j.id, j.titre)).collect())
+    }
+}
+
+/// Un jeu lu au titre DOUTEUX (Epic : titre abîmé du catalogue, ou un AppName faute de catalogue) prend le titre de
+/// sa carte déjà rangée, s'il y en a une — la même règle que `fusion_installes`, pour l'envoi de la bibliothèque PC à
+/// Firehouse (jamais un titre égal à la clé quand la ludothèque en connaît un meilleur).
+pub(crate) fn garder_titres_ranges(source: &str, jeux: &mut [crate::boutiques::JeuBoutique], titres: &std::collections::BTreeMap<i64, String>) {
+    for j in jeux.iter_mut().filter(|j| j.titre_douteux) {
+        if let Some(t) = titres.get(&id_carte(source, j)) {
+            j.nom = t.clone();
+        }
+    }
+}
+
 /// Le disque (ou le partage réseau) d'un chemin est-il là ? Absent : on ne sait rien du dossier (débranché).
 pub(crate) fn disque_present(p: &Path) -> bool {
     p.is_absolute() && p.ancestors().last().is_some_and(|r| r.is_dir())
@@ -2801,6 +2821,54 @@ mod tests {
         assert_eq!((l.len(), l[0].image.as_deref(), l[0].installe), (1, Some("https://cdn1.epicgames.com/terrascape.png"), true));
         let neuve = crate::boutiques::JeuBoutique { image: Some("https://cdn1.epicgames.com/nouvelle.png".into()), ..lu };
         assert_eq!(fusion_installes("epic", &[neuve], &avant)[0].image.as_deref(), Some("https://cdn1.epicgames.com/nouvelle.png"));
+    }
+
+    /// Nouveau lanceur Epic sans catalogue (10/12) : le jeu lu porte son AppName pour nom (titre douteux) ; la carte
+    /// déjà rangée garde son titre, à l'affichage (`fusion_installes`) comme à l'envoi (`garder_titres_ranges`).
+    #[test]
+    fn un_jeu_epic_lu_sans_catalogue_garde_le_titre_de_sa_carte() {
+        let app = "ac82db5035584c7f8a2c548d98c86b2c";
+        let dossier = tempfile::tempdir().unwrap();
+        let jeu_epic = crate::boutiques::JeuEpic {
+            app: app.into(),
+            namespace: "c8738a4d".into(),
+            item: "758ef611".into(),
+            nom: app.into(),
+            dossier: dossier.path().to_path_buf(),
+            exe: "SkyrimSELauncher.exe".into(),
+        };
+        let lus = crate::boutiques_pc::lire_epic(Some(vec![jeu_epic])).unwrap();
+        assert!(lus[0].titre_douteux, "nom = AppName : douteux");
+        let avant = vec![JeuResume {
+            id: crate::ludotheque::id_boutique("epic", app),
+            titre: "The Elder Scrolls V: Skyrim Special Edition".into(),
+            source: Some("epic".into()),
+            boutique: Some("epic".into()),
+            cle_boutique: Some(format!("epic_{app}")),
+            installe: Some(true),
+            ..Default::default()
+        }];
+        assert_eq!(fusion_installes("epic", &lus, &avant)[0].nom, "The Elder Scrolls V: Skyrim Special Edition");
+        let titres: std::collections::BTreeMap<i64, String> = avant.iter().map(|j| (j.id, j.titre.clone())).collect();
+        let mut envoi = lus.clone();
+        garder_titres_ranges("epic", &mut envoi, &titres);
+        assert_eq!(envoi[0].nom, "The Elder Scrolls V: Skyrim Special Edition", "jamais la clé envoyée à Firehouse");
+        // Sans carte rangée : rien de mieux à envoyer ; un titre SÛR n'est jamais remplacé.
+        let mut seul = lus.clone();
+        garder_titres_ranges("epic", &mut seul, &Default::default());
+        assert_eq!(seul[0].nom, app);
+        let mut sur = lus.clone();
+        sur[0].titre_douteux = false;
+        sur[0].nom = "Skyrim (titre lu)".into();
+        garder_titres_ranges("epic", &mut sur, &titres);
+        assert_eq!(sur[0].nom, "Skyrim (titre lu)");
+        // Le catalogue des possédés, lui, donne son titre sûr au jeu installé nommé par son AppName.
+        let mut possede = lus[0].clone();
+        possede.installe = false;
+        possede.titre_douteux = false;
+        possede.nom = "The Elder Scrolls V: Skyrim Special Edition".into();
+        let f = crate::boutiques_pc::fusion_possedes(Some(lus), Some(vec![possede])).unwrap();
+        assert_eq!((f.len(), f[0].nom.as_str(), f[0].titre_douteux, f[0].installe), (1, "The Elder Scrolls V: Skyrim Special Edition", false, true));
     }
 
     #[test]

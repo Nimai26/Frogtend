@@ -285,3 +285,13 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   renoncer, et Seb l'a vécue comme « bloquée » (Epic en pleine mise à jour, vérification de ses jeux). Pistes : un
   bouton « Ne plus attendre », dire combien de temps l'attente dure encore, et relancer le suivi si le lanceur
   commence plus tard.
+- **Nouveau lanceur Epic, suites (10/12, revue 0.258.1)** : (1) choisir le dossier et le format d'Epic UNE fois par
+  relecture et le passer aux lectures (installés, catalogue, possédés) ; (2) croiser les possédés avec
+  `cache\prodccount\<compte>\library-cache.json` (seulement `appId` et `owned`), le catalogue n'étant qu'un cache
+  partagé entre comptes — fichier de compte : à valider avec Seb ; (3) relever la forme d'une DÉSINSTALLATION et d'une
+  MISE À JOUR dans `installations.jsonl` / `download\queue.json`, et un eglv2 neuf sans aucun jeu.
+- **Test `figer::tests::un_vrai_programme_se_fige_puis_repart` rouge une fois (10/12, livraison 0.258.1)** : « au moins
+  un fil suspendu » pendant `npm run livrer` (suite complète, machine chargée) ; vert 3 fois sur 3 seul, et à la
+  relance complète. Cause non trouvée (la reprise d'un numéro de processus est déjà écartée par `intouchables`) :
+  hypothèse d'un `CreateToolhelp32Snapshot`/`OpenThread` en échec passager. S'il revient : faire réessayer
+  `suspendre` dans le test, et journaliser la cause côté code.

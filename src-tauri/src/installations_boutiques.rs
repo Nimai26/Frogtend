@@ -6,11 +6,18 @@
 //! est plafonné en taille ; la taille d'un dossier se mesure par ses MÉTADONNÉES (jamais un fichier ouvert).
 //!
 //! Ce que disent les lanceurs (relevés réels chez Seb, 05/12) :
-//! - Epic : pendant une installation, `<données Epic>\Manifests\Pending\<x>.item` (JSON, même forme que les manifestes
-//!   installés) avec `AppName`, `DisplayName`, `InstallSize` (taille finale), `InstallLocation`, `bIsIncompleteInstall:
-//!   true`. Le dossier grossit (d'abord dans `.egstore\bps`). À la fin, le manifeste complet apparaît dans `Manifests`.
-//!   Des fiches Pending ANCIENNES et abandonnées existent : jamais de suivi montré tant que le dossier n'a pas grossi.
-//!   La progression est une ESTIMATION (taille du dossier / taille finale), plafonnée à 99 %.
+//! - Epic, ANCIEN lanceur : pendant une installation, `<données Epic>\Manifests\Pending\<x>.item` (JSON, même forme
+//!   que les manifestes installés) avec `AppName`, `DisplayName`, `InstallSize` (taille finale), `InstallLocation`,
+//!   `bIsIncompleteInstall: true`. Le dossier grossit (d'abord dans `.egstore\bps`). À la fin, le manifeste complet
+//!   apparaît dans `Manifests`. Des fiches Pending ANCIENNES et abandonnées existent : jamais de suivi montré tant que
+//!   le dossier n'a pas grossi. La progression est une ESTIMATION (taille du dossier / taille finale), plafonnée à 99 %.
+//! - Epic, NOUVEAU lanceur (« eglv2 », relevé du 10/12 sur l'installation de Kingdom Come) : `<données>\download\
+//!   queue.json` porte l'opération (`app_id.appName`, `kind: "Install"`, `state: "Active"`, `dir`, `expected_bytes`,
+//!   ses DLC en `secondary_actions` dans le même dossier) ; à la fin elle disparaît (`operations: []`) et
+//!   `installations.jsonl` reçoit une ligne `complete: true` avec sa `version`. `expected_bytes` (72 522 876 624) était
+//!   la taille finale EXACTE du dossier, `.egstore` (4,5 Mo) en moins : la progression est la taille du dossier /
+//!   `expected_bytes`, une ESTIMATION (DLC compris, jamais garantie), plafonnée à 99 %. Une opération sur un jeu déjà
+//!   installé (une `version` connue : mise à jour, réparation) n'a pas de pourcentage (le dossier est déjà plein).
 //! - Steam : `<bibliothèque>\steamapps\appmanifest_<appid>.acf` (`StateFlags`, `BytesToDownload`, `BytesDownloaded`) ;
 //!   fini quand le jeu est prêt (`StateFlags` 4), les deux compteurs égaux et son dossier présent.
 //!   ⚠️ Relevé réel du 06/12 (39 Go à 800 Mb/s) : Steam N'ÉCRIT PAS `BytesDownloaded` pendant le téléchargement. L'acf
@@ -153,6 +160,83 @@ pub fn pendings_epic(pending: &Path) -> BTreeMap<String, PendingEpic> {
         .filter_map(|e| std::fs::read(e.path()).ok().and_then(|o| lire_pending_epic(&String::from_utf8_lossy(&o))))
         .map(|p| (p.app.clone(), p))
         .collect()
+}
+
+/// Une opération de la file du NOUVEAU lanceur Epic (`download\queue.json`), pour le jeu qu'elle vise en premier.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OperationEpic {
+    /// `app_id.itemId` (pour le titre du catalogue), s'il est sûr.
+    pub item: Option<String>,
+    pub dossier: PathBuf,
+    /// `expected_bytes` (0 s'il manque).
+    pub total: u64,
+    /// Une installation en cours (`kind` « Install » et `state` « Active ») : seule elle a un pourcentage. Une autre
+    /// valeur (inconnue à ce jour) reste suivie, sans pourcentage.
+    pub installation: bool,
+}
+
+/// Les opérations de la file, par AppName (`app_id.appName`, sûr ; la première gagne). Une opération sans dossier
+/// mesurable (`dossier_parcourable`) est laissée de côté, comme une fiche Pending de l'ancien lanceur.
+pub fn operations_epic_v2(file: &[Value]) -> BTreeMap<String, OperationEpic> {
+    let mut l = BTreeMap::new();
+    for op in file {
+        let Some(app) = op["app_id"]["appName"].as_str().filter(|a| crate::boutiques::id_epic_sur(a)) else { continue };
+        let Some(dossier) = op["dir"].as_str().map(str::trim).filter(|d| !d.is_empty()).map(PathBuf::from) else { continue };
+        if !dossier_parcourable(&dossier) {
+            continue;
+        }
+        l.entry(app.to_string()).or_insert_with(|| OperationEpic {
+            item: op["app_id"]["itemId"].as_str().filter(|i| crate::boutiques::id_epic_sur(i)).map(String::from),
+            dossier,
+            total: op["expected_bytes"].as_u64().unwrap_or(0),
+            installation: op["kind"].as_str() == Some("Install") && op["state"].as_str() == Some("Active"),
+        });
+    }
+    l
+}
+
+/// La partie pure de la relecture au nouveau format : pour chaque AppName suivi (`epic`), sa mesure s'il a une
+/// opération en file (`file` : `queue.json` ; `mesurer` : la taille de son dossier), et « fini » quand il a QUITTÉ la
+/// file (ni opération à lui, ni action secondaire qui le nomme) ET qu'il est devenu un jeu installé (`lignes` :
+/// `installations.jsonl` ; illisible → rien de fini à ce tour), selon EXACTEMENT le filtre de la liste des jeux
+/// installés (`boutiques::installes_epic_v2_de`, catalogue compris : jamais « installé : Jouer » puis Jouer refusé).
+/// Un jeu déjà installé DANS LE DOSSIER de l'opération (une ligne de ce jeu, ce dossier, `complete: true` : mise à
+/// jour, réparation), une opération qui n'est pas une installation active, ou un total inconnu : pas de pourcentage.
+/// `catalogue` (titres, filtre des jeux) n'est lu que si une opération ou une ligne concerne un jeu suivi.
+pub fn mesures_epic_v2(
+    file: &[Value],
+    lignes: Option<&[Value]>,
+    catalogue: impl FnOnce() -> Option<BTreeMap<String, Value>>,
+    epic: &BTreeSet<&str>,
+    mut mesurer: impl FnMut(&Path) -> Option<u64>,
+) -> (BTreeMap<String, Mesure>, BTreeSet<String>) {
+    let mut mesures = BTreeMap::new();
+    let mut finies = BTreeSet::new();
+    let ops = operations_epic_v2(file);
+    let en_file: BTreeSet<&str> = file.iter().flat_map(crate::boutiques::apps_operation_epic).collect();
+    let suivie_en_ligne = lignes.unwrap_or_default().iter().any(|l| l["artifactId"].as_str().is_some_and(|a| epic.contains(a)));
+    let catalogue = if suivie_en_ligne || ops.keys().any(|a| epic.contains(a.as_str())) { catalogue() } else { None };
+    let deja_installe = |app: &str, dossier: &Path| {
+        lignes.unwrap_or_default().iter().any(|l| {
+            l["artifactId"].as_str() == Some(app)
+                && l["complete"].as_bool() == Some(true)
+                && l["dir"].as_str().map(str::trim).filter(|d| !d.is_empty()).is_some_and(|d| crate::garde::meme(Path::new(d), dossier))
+        })
+    };
+    for (app, op) in ops.iter().filter(|(a, _)| epic.contains(a.as_str())) {
+        let titre = op.item.as_ref().and_then(|i| catalogue.as_ref()?.get(i)).and_then(|a| a["title"].as_str()).map(str::trim).unwrap_or("").to_string();
+        let sans_pourcentage = !op.installation || op.total == 0 || deja_installe(app, &op.dossier);
+        // Un parcours abandonné n'est PAS une opération absente : la mesure est inconnue, l'installation reste suivie.
+        mesures.insert(format!("epic:{app}"), Mesure { titre, fait: mesurer(&op.dossier), total: op.total, estimation: true, active: false, sans_pourcentage });
+    }
+    if let Some(lignes) = lignes {
+        for j in crate::boutiques::installes_epic_v2_de(lignes, catalogue.as_ref()) {
+            if epic.contains(j.app.as_str()) && !en_file.contains(j.app.as_str()) {
+                finies.insert(format!("epic:{}", j.app));
+            }
+        }
+    }
+    (mesures, finies)
 }
 
 /// Ce qu'un `appmanifest_<appid>.acf` dit d'une installation Steam.
@@ -678,6 +762,9 @@ pub struct Sources {
     pub manifestes_epic: Option<PathBuf>,
     /// Le repli `LauncherInstalled.dat` d'Epic (dossier d'un jeu déplacé).
     pub repli_epic: BTreeMap<String, String>,
+    /// Les données du NOUVEAU lanceur Epic (eglv2 : `installations.jsonl`, `download\queue.json`) ; alors
+    /// `manifestes_epic` est vide (un seul format lu).
+    pub donnees_epic_v2: Option<PathBuf>,
     /// Les bibliothèques Steam.
     pub bibliotheques_steam: Vec<PathBuf>,
     /// Le journal de contenu de Steam (`<dossier de Steam>\logs\content_log.txt`) : le total des morceaux.
@@ -688,10 +775,13 @@ impl Sources {
     /// Les dossiers des lanceurs de CE PC (registre).
     pub fn du_pc() -> Sources {
         let donnees = crate::boutiques::dossier_donnees_epic();
+        let nouveau = donnees.as_deref().is_some_and(crate::boutiques::format_nouveau_epic);
+        let ancien = donnees.clone().filter(|_| !nouveau);
         let steam = crate::boutiques::dossier_steam();
         Sources {
-            manifestes_epic: donnees.as_ref().map(|d| d.join("Manifests")),
-            repli_epic: donnees.as_deref().map(crate::boutiques::repli_epic).unwrap_or_default(),
+            manifestes_epic: ancien.as_ref().map(|d| d.join("Manifests")),
+            repli_epic: ancien.as_deref().map(crate::boutiques::repli_epic).unwrap_or_default(),
+            donnees_epic_v2: donnees.filter(|_| nouveau),
             bibliotheques_steam: steam.as_deref().map(crate::boutiques::bibliotheques_steam).unwrap_or_default(),
             journal_steam: steam.map(|s| s.join("logs").join("content_log.txt")),
         }
@@ -722,6 +812,20 @@ pub fn relire(sources: &Sources, cles: &BTreeSet<String>, memoire: &mut MemoireS
             if epic.contains(j.app.as_str()) {
                 finies.insert(format!("epic:{}", j.app));
             }
+        }
+    }
+    if let (false, Some(donnees)) = (epic.is_empty(), &sources.donnees_epic_v2) {
+        // La file illisible (Epic l'écrit à cet instant) : rien n'est conclu à ce tour.
+        if let Some(file) = crate::boutiques::file_epic_v2(donnees) {
+            let lignes = crate::boutiques::installations_epic_v2(donnees);
+            let (m, f) = mesures_epic_v2(&file, lignes.as_deref(), || crate::boutiques::catalogue_epic_v2(donnees), &epic, |d| {
+                let debut = Instant::now();
+                let t = taille_dossier(d, PARCOURS_MAX);
+                lent |= debut.elapsed() > PARCOURS_LENT;
+                t
+            });
+            mesures.extend(m);
+            finies.extend(f);
         }
     }
     for (appid, a) in acfs_steam(&sources.bibliotheques_steam, &steam) {
@@ -1223,7 +1327,8 @@ mod tests {
         std::fs::write(b.join("steamapps/appmanifest_500.acf"), acf("500", 1026, 1000, 1)).unwrap();
         let sans_dossier = bibliotheque(&d, "SansDossier", false);
         std::fs::write(sans_dossier.join("steamapps/appmanifest_300.acf"), acf("300", 4, 1000, 1000)).unwrap();
-        let sources = Sources { manifestes_epic: Some(manifestes.clone()), repli_epic: Default::default(), bibliotheques_steam: vec![b.clone(), sans_dossier], journal_steam: None };
+        let sources =
+            Sources { manifestes_epic: Some(manifestes.clone()), repli_epic: Default::default(), donnees_epic_v2: None, bibliotheques_steam: vec![b.clone(), sans_dossier], journal_steam: None };
         let cles: BTreeSet<String> = ["epic:Flour", "epic:Terra", "epic:Vide", "steam:620", "steam:400", "steam:300"].iter().map(|s| s.to_string()).collect();
         let (mesures, finies, _) = relire(&sources, &cles, &mut MemoireSteam::new());
         assert_eq!(mesures.get("epic:Flour"), Some(&Mesure { titre: "Skyrim Special Edition".into(), fait: Some(250), total: 1000, estimation: true, active: false, sans_pourcentage: false }));
@@ -1238,6 +1343,169 @@ mod tests {
         std::fs::write(b.join("steamapps/appmanifest_620.acf"), format!("{}{}", acf("620", 1026, 1000, 420), " ".repeat(PLAFOND_ACF as usize))).unwrap();
         let (mesures, _, _) = relire(&sources, &cles, &mut MemoireSteam::new());
         assert!(!mesures.contains_key("steam:620"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Une ligne de `installations.jsonl` du nouveau lanceur Epic (forme du relevé du 10/12 ; `version` et
+    /// `pendingVersion` ABSENTS quand ils sont `None`, comme Epic les omet).
+    fn ligne_v2(id: &str, app: &str, dossier: &Path, complete: bool, version: Option<&str>, attente: Option<&str>, parent: Option<&str>, exe: &str) -> String {
+        let mut v = serde_json::json!({"installationId": id, "complete": complete, "dir": dossier.to_string_lossy(), "platform": "Windows",
+            "namespace": "ca4058f18b0a4a9e9e2ccc28f7f33000", "itemId": format!("item{app}"), "artifactId": app, "tags": [""],
+            "sidecar": {"revision": 0}, "launchCommand": "", "launchExecutable": exe, "writtenAt": "2026-12-10T20:37:56Z"});
+        for (k, x) in [("version", version), ("pendingVersion", attente), ("parentInstallationId", parent)] {
+            if let Some(x) = x {
+                v[k] = x.into();
+            }
+        }
+        v.to_string()
+    }
+
+    /// La file du nouveau lanceur avec une opération (forme du relevé du 10/12 : Kingdom Come et un DLC).
+    fn file_v2(app: &str, dossier: &Path, kind: &str, state: &str, octets: u64) -> String {
+        serde_json::json!({"version": 1, "operations": [{"op_id": 5380742637340948754u64,
+            "app_id": {"namespaceId": "ca4058f18b0a4a9e9e2ccc28f7f33000", "itemId": format!("item{app}"), "appName": app},
+            "kind": kind, "priority": "Normal", "volume": "D:\\", "state": state, "install": null, "operation_id": "abaf3873",
+            "dir": dossier.to_string_lossy(), "secondary_actions": [{"appId": {"namespaceId": "ca", "itemId": "i2", "appName": format!("{app}SoundPack")}, "tags": null}],
+            "trigger": "user", "expected_bytes": octets}]})
+        .to_string()
+    }
+
+    #[test]
+    fn le_nouveau_lanceur_epic_se_suit_par_sa_file_et_finit_quand_le_jeu_est_installe() {
+        let d = dossier("eglv2");
+        let jeu = d.join("Jeux").join("KingdomComeDeliverance");
+        std::fs::create_dir_all(jeu.join(".egstore")).unwrap();
+        std::fs::write(jeu.join("data.pak"), vec![0u8; 298]).unwrap();
+        std::fs::create_dir_all(jeu.join("bin/Win64MasterMasterEpicPGO")).unwrap();
+        std::fs::write(jeu.join("bin/Win64MasterMasterEpicPGO/KingdomCome.exe"), b"MZ").unwrap();
+        std::fs::create_dir_all(d.join("donnees/download")).unwrap();
+        std::fs::create_dir_all(d.join("donnees/cache/prod")).unwrap();
+        std::fs::write(
+            d.join("donnees/cache/prod/catalog-cache.json"),
+            serde_json::json!({"schemaVersion": 1, "locale": "fr", "items": {"itemEel": {"cachedAt": 1, "expiresAt": 2, "item": {"title": "Kingdom Come Deliverance", "categories": [{"path": "games"}]}}}}).to_string(),
+        )
+        .unwrap();
+        // `entries` : les 2 lignes écrites au compactage ; les lignes ajoutées à la fin ne le changent pas.
+        let entete = "{\"version\":1,\"writtenAt\":\"2026-12-10T20:34:06Z\",\"entries\":2}\n";
+        let exe = "bin/Win64MasterMasterEpicPGO/KingdomCome.exe";
+        // En cours (relevé réel) : la ligne du jeu SANS version, avec pendingVersion ; son DLC ; l'opération active.
+        let en_cours = format!(
+            "{entete}{}\n{}\n",
+            ligne_v2("99F3", "Eel", &jeu, false, None, Some("1.9.8b"), None, exe),
+            ligne_v2("448F", "EelSoundPack", &jeu, false, None, Some("1.9.8"), Some("99F3"), "")
+        );
+        std::fs::write(d.join("donnees/installations.jsonl"), &en_cours).unwrap();
+        std::fs::write(d.join("donnees/download/queue.json"), file_v2("Eel", &jeu, "Install", "Active", 1000)).unwrap();
+        let sources = Sources { donnees_epic_v2: Some(d.join("donnees")), ..Default::default() };
+        let cles: BTreeSet<String> = ["epic:Eel".to_string()].into();
+        let (mesures, finies, _) = relire(&sources, &cles, &mut MemoireSteam::new());
+        assert_eq!(
+            mesures.get("epic:Eel"),
+            Some(&Mesure { titre: "Kingdom Come Deliverance".into(), fait: Some(300), total: 1000, estimation: true, active: false, sans_pourcentage: false })
+        );
+        assert!(finies.is_empty());
+        // Une autre opération (forme inconnue) : suivie, sans pourcentage.
+        std::fs::write(d.join("donnees/download/queue.json"), file_v2("Eel", &jeu, "Install", "Paused", 1000)).unwrap();
+        assert!(relire(&sources, &cles, &mut MemoireSteam::new()).0["epic:Eel"].sans_pourcentage);
+        // La FIN (relevé réel) : la file vide, et une ligne complete:true AJOUTÉE pour le même installationId.
+        let fin = format!(
+            "{en_cours}{}\n{}\n",
+            ligne_v2("99F3", "Eel", &jeu, true, Some("1.9.8b"), None, None, exe),
+            ligne_v2("448F", "EelSoundPack", &jeu, true, Some("1.9.8"), None, Some("99F3"), "")
+        );
+        std::fs::write(d.join("donnees/installations.jsonl"), &fin).unwrap();
+        // La file encore là : jamais fini (et le jeu avait une version : une mise à jour, sans pourcentage).
+        std::fs::write(d.join("donnees/download/queue.json"), file_v2("Eel", &jeu, "Install", "Active", 1000)).unwrap();
+        let (mesures, finies, _) = relire(&sources, &cles, &mut MemoireSteam::new());
+        assert!(finies.is_empty() && mesures["epic:Eel"].sans_pourcentage, "déjà une version : pas de pourcentage");
+        // Le jeu nommé seulement comme DLC d'une autre opération : pas fini non plus.
+        std::fs::write(d.join("donnees/download/queue.json"), file_v2("Autre", &jeu, "Install", "Active", 1000).replace("AutreSoundPack", "Eel")).unwrap();
+        assert!(relire(&sources, &cles, &mut MemoireSteam::new()).1.is_empty());
+        std::fs::write(d.join("donnees/download/queue.json"), "{\n  \"version\": 1,\n  \"operations\": []\n}").unwrap();
+        let (mesures, finies, _) = relire(&sources, &cles, &mut MemoireSteam::new());
+        assert!(mesures.is_empty());
+        assert_eq!(finies, ["epic:Eel".to_string()].into());
+        // Sans fichier de file du tout : aussi une file vide.
+        std::fs::remove_file(d.join("donnees/download/queue.json")).unwrap();
+        assert_eq!(relire(&sources, &cles, &mut MemoireSteam::new()).1.len(), 1);
+        // Une file illisible (en cours d'écriture) : rien n'est conclu à ce tour.
+        std::fs::write(d.join("donnees/download/queue.json"), "{\"version\":1,\"operations\":[").unwrap();
+        let (mesures, finies, _) = relire(&sources, &cles, &mut MemoireSteam::new());
+        assert!(mesures.is_empty() && finies.is_empty());
+        // installations.jsonl en cours d'écriture (pas de saut de ligne final) : jamais fini à ce tour.
+        std::fs::write(d.join("donnees/download/queue.json"), "{\"version\":1,\"operations\":[]}").unwrap();
+        std::fs::write(d.join("donnees/installations.jsonl"), fin.trim_end()).unwrap();
+        assert!(relire(&sources, &cles, &mut MemoireSteam::new()).1.is_empty());
+        // Lecture seule : rien n'a changé chez Epic.
+        assert_eq!(std::fs::read_to_string(d.join("donnees/installations.jsonl")).unwrap(), fin.trim_end());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// RÉEL, LECTURE SEULE : ce que le suivi lit d'Epic sur ce PC (les sources, puis une relecture pour chaque jeu
+    /// Epic installé et chaque opération en file ; seuls les dossiers des opérations en cours sont parcourus).
+    /// `cargo test --lib essai_suivi_epic_du_pc -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn essai_suivi_epic_du_pc() {
+        let s = Sources::du_pc();
+        println!("ancien format : {:?} ; nouveau format : {:?}", s.manifestes_epic, s.donnees_epic_v2);
+        let mut cles: BTreeSet<String> = crate::boutiques::installes_epic_du_pc().unwrap_or_default().iter().map(|j| format!("epic:{}", j.app)).collect();
+        if let Some(file) = s.donnees_epic_v2.as_deref().and_then(crate::boutiques::file_epic_v2) {
+            println!("file : {} opération(s)", file.len());
+            cles.extend(operations_epic_v2(&file).into_keys().map(|a| format!("epic:{a}")));
+        }
+        let (mesures, finies, lent) = relire(&s, &cles, &mut MemoireSteam::new());
+        println!("clés : {cles:?}\nmesures : {mesures:?}\nfinies : {finies:?}\nparcours lent : {lent}");
+    }
+
+    #[test]
+    fn une_operation_epic_sans_dossier_mesurable_ou_sans_total_n_a_pas_de_pourcentage() {
+        let ops = operations_epic_v2(&[
+            serde_json::json!({"app_id": {"appName": "A", "itemId": "x"}, "kind": "Install", "state": "Active", "dir": "relatif", "expected_bytes": 5}),
+            serde_json::json!({"app_id": {"appName": "a/../b"}, "kind": "Install", "state": "Active", "dir": r"D:\Jeux\B", "expected_bytes": 5}),
+            serde_json::json!({"app_id": {"appName": "C"}, "kind": "Install", "state": "Active", "dir": r"D:\Jeux\C"}),
+            serde_json::json!({"app_id": {"appName": "C"}, "kind": "Uninstall", "state": "Active", "dir": r"D:\Jeux\Autre", "expected_bytes": 9}),
+        ]);
+        assert_eq!(ops.keys().collect::<Vec<_>>(), ["C"], "dossier relatif et AppName douteux écartés");
+        assert_eq!((ops["C"].total, ops["C"].installation, ops["C"].dossier.clone()), (0, true, PathBuf::from(r"D:\Jeux\C")), "la première gagne");
+        let file = [serde_json::json!({"app_id": {"appName": "C"}, "kind": "Install", "state": "Active", "dir": r"D:\Jeux\C"})];
+        let epic: BTreeSet<&str> = ["C"].into();
+        let (m, _) = mesures_epic_v2(&file, None, || None, &epic, |_| Some(1));
+        assert!(m["epic:C"].sans_pourcentage, "total inconnu");
+        assert_eq!(m["epic:C"].titre, "", "sans titre : celui de la carte reste");
+        // Aucune opération suivie : le catalogue n'est jamais lu.
+        let (m, f) = mesures_epic_v2(&file, None, || panic!("jamais lu"), &BTreeSet::new(), |_| panic!("jamais parcouru"));
+        assert!(m.is_empty() && f.is_empty());
+    }
+
+    #[test]
+    fn le_suivi_epic_juge_la_mise_a_jour_dans_le_dossier_de_l_operation_et_finit_comme_la_liste_des_installes() {
+        let d = dossier("eglv2-filtre");
+        let jeu = d.join("Jeux").join("KCD");
+        std::fs::create_dir_all(&jeu).unwrap();
+        std::fs::write(jeu.join("KingdomCome.exe"), b"MZ").unwrap();
+        let ligne = |dir: &Path, complete: bool| {
+            serde_json::json!({"installationId": "A", "complete": complete, "dir": dir.to_string_lossy(), "namespace": "ns", "itemId": "itemEel",
+                "artifactId": "Eel", "version": "1.0", "launchExecutable": "KingdomCome.exe"})
+        };
+        let file = [serde_json::json!({"app_id": {"appName": "Eel", "itemId": "itemEel"}, "kind": "Install", "state": "Active",
+            "dir": jeu.to_string_lossy(), "expected_bytes": 1000})];
+        let epic: BTreeSet<&str> = ["Eel"].into();
+        let mesure = |lignes: &[Value]| mesures_epic_v2(&file, Some(lignes), || None, &epic, |_| Some(1)).0["epic:Eel"].sans_pourcentage;
+        // Installé et complet dans CE dossier : une mise à jour, sans pourcentage.
+        assert!(mesure(&[ligne(&jeu, true)]));
+        // Le même jeu installé AILLEURS, ou ici mais pas complet : une vraie installation, avec pourcentage.
+        assert!(!mesure(&[ligne(&d.join("Ailleurs"), true)]));
+        assert!(!mesure(&[ligne(&jeu, false)]));
+        // La fin suit le filtre de la liste des installés, catalogue compris.
+        let vide: [Value; 0] = [];
+        let fin = |catalogue: Option<BTreeMap<String, Value>>| mesures_epic_v2(&vide, Some(&[ligne(&jeu, true)]), || catalogue, &epic, |_| None).1;
+        assert_eq!(fin(None), ["epic:Eel".to_string()].into());
+        let pas_un_jeu: BTreeMap<String, Value> = [("itemEel".to_string(), serde_json::json!({"title": "Outil", "categories": [{"path": "applications"}]}))].into();
+        assert!(fin(Some(pas_un_jeu)).is_empty(), "un article qui n'est pas un jeu : jamais « installé : Jouer »");
+        // Le programme absent (désinstallé, dossier resté) : pas fini.
+        std::fs::remove_file(jeu.join("KingdomCome.exe")).unwrap();
+        assert!(fin(None).is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

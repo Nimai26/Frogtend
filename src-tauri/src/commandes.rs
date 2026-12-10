@@ -6752,7 +6752,14 @@ async fn relire_pc_et_cartes(noyau: &Noyau, seulement: &[&str], possedes: bool) 
         };
         etat.installes = installes.len();
         synchroniser_registre(noyau, b, &installes);
-        let (cartes, cartes_envoi) = cartes_affichage_et_envoi(&dossier_profil, b, installes, possedes, accepte);
+        let (cartes, mut cartes_envoi) = cartes_affichage_et_envoi(&dossier_profil, b, installes, possedes, accepte);
+        // Un titre douteux (Epic sans catalogue : l'AppName) ne part jamais quand la carte rangée en a un meilleur.
+        if cartes_envoi.iter().any(|j| j.titre_douteux) {
+            match noyau.titres_ranges(&s, b) {
+                Ok(t) => crate::noyau::garder_titres_ranges(b, &mut cartes_envoi, &t),
+                Err(e) => noyau.journaliser(&format!("bibliothèque PC {} : titres rangés illisibles ({e:?})", crate::boutiques_pc::nom_boutique(b))),
+            }
+        }
         match noyau.ranger_installes_sans_reunir(&s, b, &cartes) {
             Ok(n) if !n.is_empty() => r.nouveaux.push((b.into(), n.len(), nouveaux_installes(b, &cartes, &n))),
             Ok(_) => {}
@@ -13302,9 +13309,40 @@ fn epic_etat(items: &[serde_json::Value], pending: &[serde_json::Value], app: &s
     EtatEpic::Pret(v0)
 }
 
-/// `epic_etat`, lu dans le dossier des données d'Epic `donnees` (`<donnees>\Manifests\*.item` et
-/// `<donnees>\Manifests\Pending\*.item`), en LECTURE SEULE.
+/// Le nouveau lanceur Epic (eglv2, relevé du 10/12) : ce que disent `installations.jsonl` (`lignes`, déjà réduites à
+/// la dernière ligne de chaque installation) et `download\queue.json` (`file`) du jeu `app` posé dans `dossier`. Prêt
+/// seulement si TOUTES les lignes de CE DOSSIER (ce jeu et ses DLC) sont complètes (`complete: true`, exigé VRAI : un
+/// champ absent n'est jamais « prêt »), sans `pendingVersion`, les lignes de ce jeu avec la même `version`, ET qu'aucune
+/// opération de la file ne
+/// vise ce jeu (elle-même ou en action secondaire) ni ce dossier (ses DLC s'y installent) ; aucune ligne : absent.
+fn epic_etat_v2(lignes: &[serde_json::Value], file: &[serde_json::Value], app: &str, dossier: &std::path::Path) -> EtatEpic {
+    let ici = |v: &serde_json::Value| v["dir"].as_str().map(str::trim).filter(|d| !d.is_empty()).is_some_and(|d| crate::garde::meme(std::path::Path::new(d), dossier));
+    let miens: Vec<&serde_json::Value> = lignes.iter().filter(|l| l["artifactId"].as_str() == Some(app) && ici(l)).collect();
+    if miens.is_empty() {
+        return EtatEpic::Absent;
+    }
+    let pret = |l: &&serde_json::Value| l["complete"].as_bool() == Some(true) && crate::boutiques::champ_vide(&l["pendingVersion"]);
+    let en_file = file.iter().any(|op| crate::boutiques::apps_operation_epic(op).contains(&app) || ici(op));
+    let version = |l: &&serde_json::Value| l["version"].as_str().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+    let v0 = version(&miens[0]);
+    // Toute installation du MÊME dossier (ses DLC compris) doit être finie, sans rien en attente.
+    let dossier_pret = lignes.iter().filter(|l| ici(l)).all(|l| pret(&l));
+    if !dossier_pret || en_file || miens.iter().any(|m| version(m) != v0) {
+        return EtatEpic::EnPreparation;
+    }
+    EtatEpic::Pret(v0)
+}
+
+/// `epic_etat`, lu dans le dossier des données d'Epic `donnees`, en LECTURE SEULE. Le format se choisit par le contenu :
+/// nouveau lanceur (`installations.jsonl` présent : `epic_etat_v2`, l'un des deux fichiers illisible → on attend), ou
+/// ancien (`<donnees>\Manifests\*.item` et `<donnees>\Manifests\Pending\*.item`).
 fn epic_etat_dans(donnees: &std::path::Path, app: &str, dossier: &std::path::Path) -> EtatEpic {
+    if crate::boutiques::format_nouveau_epic(donnees) {
+        return match (crate::boutiques::installations_epic_v2(donnees), crate::boutiques::file_epic_v2(donnees)) {
+            (Some(lignes), Some(file)) => epic_etat_v2(&lignes, &file, app, dossier),
+            _ => EtatEpic::EnPreparation,
+        };
+    }
     let manifestes = donnees.join("Manifests");
     epic_etat(&manifestes_epic_bruts(&manifestes), &manifestes_epic_bruts(&manifestes.join("Pending")), app, dossier)
 }
@@ -21214,6 +21252,135 @@ mod tests_mods_epic {
         std::fs::write(m.join("A.item"), item(APP, &jeu, false, false, "1.0")).unwrap();
         std::fs::write(m.join("Pending").join("Gros.item"), format!("{}{}", item(APP, &jeu, true, false, "2"), " ".repeat(super::PLAFOND_MANIFESTE_EPIC as usize))).unwrap();
         assert_eq!(super::epic_etat_dans(&donnees, APP, &jeu), EtatEpic::Pret(Some("1.0".into())));
+    }
+
+    /// Une ligne de `installations.jsonl` (nouveau lanceur, forme du relevé du 10/12 ; champs `None` ABSENTS).
+    fn ligne_v2(id: &str, app: &str, dossier: &Path, complete: Option<bool>, version: Option<&str>, attente: Option<&str>) -> String {
+        let mut v = serde_json::json!({"installationId": id, "dir": dossier.to_string_lossy(), "namespace": "c8738a4d1ead40368eab9688b3c7d737",
+            "itemId": "758ef61140a84027b80315f78bf8d223", "artifactId": app, "tags": [""], "launchExecutable": "SkyrimSELauncher.exe"});
+        if let Some(c) = complete {
+            v["complete"] = c.into();
+        }
+        for (k, x) in [("version", version), ("pendingVersion", attente)] {
+            if let Some(x) = x {
+                v[k] = x.into();
+            }
+        }
+        v.to_string()
+    }
+
+    /// Les données d'un nouveau lanceur de test : `installations.jsonl` (en-tête + `lignes`) et, si donnée, la file.
+    fn donnees_v2(lignes: &[String], file: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let donnees = d.path().join("com.epicgames.eglv2");
+        std::fs::create_dir_all(donnees.join("download")).unwrap();
+        let jeu = d.path().join("Games").join("SkyrimSE");
+        std::fs::create_dir_all(&jeu).unwrap();
+        ecrire_v2(&donnees, lignes, file);
+        (d, donnees, jeu)
+    }
+
+    fn ecrire_v2(donnees: &Path, lignes: &[String], file: Option<&str>) {
+        // `entries` : le nombre de lignes (un MINIMUM pour Epic ; moins de lignes = un fichier tronqué).
+        let mut t = format!("{{\"version\":1,\"writtenAt\":\"2026-12-10T20:34:06Z\",\"entries\":{}}}\n", lignes.len());
+        for l in lignes {
+            t.push_str(l);
+            t.push('\n');
+        }
+        std::fs::write(donnees.join("installations.jsonl"), t).unwrap();
+        let q = donnees.join("download").join("queue.json");
+        match file {
+            Some(f) => std::fs::write(q, f).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(q);
+            }
+        }
+    }
+
+    #[test]
+    fn le_nouveau_lanceur_epic_dit_pret_en_attente_ou_absent() {
+        let jeu_de = |d: &tempfile::TempDir| d.path().join("Games").join("SkyrimSE");
+        let (d, donnees, jeu) = donnees_v2(&[], Some("{\"version\":1,\"operations\":[]}"));
+        assert_eq!(jeu, jeu_de(&d));
+        let etat = || super::epic_etat_dans(&donnees, APP, &jeu);
+        assert_eq!(etat(), EtatEpic::Absent, "aucune ligne");
+        let pret = ligne_v2("DE80", APP, &jeu, Some(true), Some("1.7.104.0"), None);
+        ecrire_v2(&donnees, &[pret.clone()], Some("{\"version\":1,\"operations\":[]}"));
+        assert_eq!(etat(), EtatEpic::Pret(Some("1.7.104.0".into())));
+        // Sans fichier de file : aucune opération.
+        ecrire_v2(&donnees, &[pret.clone()], None);
+        assert_eq!(etat(), EtatEpic::Pret(Some("1.7.104.0".into())));
+        // Même un ANCIEN dossier Manifests à côté n'est pas lu : le nouveau format seul.
+        std::fs::create_dir_all(donnees.join("Manifests")).unwrap();
+        std::fs::write(donnees.join("Manifests").join("A.item"), item(APP, &jeu, true, false, "0.1")).unwrap();
+        assert_eq!(etat(), EtatEpic::Pret(Some("1.7.104.0".into())));
+        // Le même dossier écrit autrement : toujours lui ; un autre dossier ou un autre jeu : absent.
+        ecrire_v2(&donnees, &[ligne_v2("DE80", APP, Path::new(&format!("{}\\", jeu.to_string_lossy().to_uppercase())), Some(true), Some("1.0"), None)], None);
+        assert_eq!(etat(), EtatEpic::Pret(Some("1.0".into())));
+        ecrire_v2(&donnees, &[ligne_v2("DE80", APP, &jeu.with_file_name("Ailleurs"), Some(true), Some("1.0"), None)], None);
+        assert_eq!(etat(), EtatEpic::Absent);
+        ecrire_v2(&donnees, &[ligne_v2("DE80", "Autre", &jeu, Some(true), Some("1.0"), None)], None);
+        assert_eq!(etat(), EtatEpic::Absent);
+        // Pas fini, une version en attente, ou `complete` ABSENT : on attend.
+        for l in [
+            ligne_v2("DE80", APP, &jeu, Some(false), Some("1.0"), None),
+            ligne_v2("DE80", APP, &jeu, Some(true), Some("1.0"), Some("1.1")),
+            ligne_v2("DE80", APP, &jeu, None, Some("1.0"), None),
+        ] {
+            ecrire_v2(&donnees, &[l], None);
+            assert_eq!(etat(), EtatEpic::EnPreparation);
+        }
+        // Le JOURNAL : la dernière ligne d'une installation l'emporte (relevé de la fin de Kingdom Come).
+        ecrire_v2(&donnees, &[ligne_v2("DE80", APP, &jeu, Some(false), None, Some("1.0")), ligne_v2("DE80", APP, &jeu, Some(true), Some("1.0"), None)], None);
+        assert_eq!(etat(), EtatEpic::Pret(Some("1.0".into())));
+        // Deux installations de ce jeu ici, versions différentes : dans le doute, on attend.
+        ecrire_v2(&donnees, &[ligne_v2("A", APP, &jeu, Some(true), Some("1.0"), None), ligne_v2("B", APP, &jeu, Some(true), Some("1.1"), None)], None);
+        assert_eq!(etat(), EtatEpic::EnPreparation);
+        drop(d);
+    }
+
+    #[test]
+    fn un_dlc_pas_fini_dans_le_dossier_du_jeu_epic_fait_attendre() {
+        let (_d, donnees, jeu) = donnees_v2(&[], None);
+        let etat = || super::epic_etat_dans(&donnees, APP, &jeu);
+        let jeu_pret = ligne_v2("DE80", APP, &jeu, Some(true), Some("1.0"), None);
+        for (dlc, attendu) in [
+            (ligne_v2("D1", "UnDlc", &jeu, Some(true), Some("1.0"), None), EtatEpic::Pret(Some("1.0".into()))),
+            (ligne_v2("D1", "UnDlc", &jeu, Some(false), None, Some("1.0")), EtatEpic::EnPreparation),
+            (ligne_v2("D1", "UnDlc", &jeu, Some(true), Some("1.0"), Some("1.1")), EtatEpic::EnPreparation),
+            (ligne_v2("D1", "UnDlc", &jeu, None, Some("1.0"), None), EtatEpic::EnPreparation),
+            // Un DLC pas fini d'un AUTRE dossier ne gêne pas ce jeu.
+            (ligne_v2("D1", "UnDlc", &jeu.with_file_name("Ailleurs"), Some(false), None, Some("1.0")), EtatEpic::Pret(Some("1.0".into()))),
+        ] {
+            ecrire_v2(&donnees, &[jeu_pret.clone(), dlc.clone()], None);
+            assert_eq!(etat(), attendu, "{dlc}");
+        }
+    }
+
+    #[test]
+    fn une_operation_du_nouveau_lanceur_epic_sur_ce_jeu_ou_ce_dossier_fait_attendre() {
+        let (_d, donnees, jeu) = donnees_v2(&[], None);
+        let pret = [ligne_v2("DE80", APP, &jeu, Some(true), Some("1.7.104.0"), None)];
+        let etat = || super::epic_etat_dans(&donnees, APP, &jeu);
+        let op = |app: &str, dir: &Path, dlc: &str| {
+            serde_json::json!({"version": 1, "operations": [{"app_id": {"appName": app}, "kind": "Install", "state": "Active", "dir": dir.to_string_lossy(),
+                "secondary_actions": [{"appId": {"appName": dlc}}], "expected_bytes": 5}]})
+            .to_string()
+        };
+        ecrire_v2(&donnees, &pret, Some(&op("Fortnite", Path::new(r"D:\Jeux\Fortnite"), "FortniteDlc")));
+        assert_eq!(etat(), EtatEpic::Pret(Some("1.7.104.0".into())), "l'opération d'un autre jeu, ailleurs");
+        ecrire_v2(&donnees, &pret, Some(&op(APP, Path::new(r"Z:\Autre"), "x")));
+        assert_eq!(etat(), EtatEpic::EnPreparation, "une opération de ce jeu");
+        ecrire_v2(&donnees, &pret, Some(&op("Autre", Path::new(r"Z:\Autre"), APP)));
+        assert_eq!(etat(), EtatEpic::EnPreparation, "ce jeu en action secondaire");
+        ecrire_v2(&donnees, &pret, Some(&op("UnDlc", &jeu, "y")));
+        assert_eq!(etat(), EtatEpic::EnPreparation, "une opération dans ce dossier (un DLC)");
+        // Un fichier illisible (Epic l'écrit) : on attend, jamais « prêt ».
+        ecrire_v2(&donnees, &pret, Some("{\"version\":1,\"operations\":["));
+        assert_eq!(etat(), EtatEpic::EnPreparation);
+        ecrire_v2(&donnees, &pret, None);
+        std::fs::write(donnees.join("installations.jsonl"), format!("{{\"version\":1}}\n{}", pret[0])).unwrap();
+        assert_eq!(etat(), EtatEpic::EnPreparation, "sans saut de ligne final : en cours d'écriture");
     }
 
     #[test]

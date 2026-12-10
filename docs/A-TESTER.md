@@ -6,6 +6,14 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🟦 Nouveau lanceur Epic (0.258.1) — avant les tables, une étape à la fois
+- [ ] 1. Après la mise à jour : la fiche de Kingdom Come montre « ▶ Jouer » (installé), sans rien faire d'autre
+  qu'attendre une minute.
+- [ ] 2. ▶ Jouer sur Kingdom Come : Epic lance le jeu (premier essai réel du lancement par le nouveau lanceur).
+- [ ] 3. Skyrim et TerraScape : toujours « ▶ Jouer » ; les mods de Skyrim se gèrent (🎯 Triches et mods), sans
+  « Epic prépare le jeu ».
+- [ ] 4. Les jeux Epic possédés non installés sont toujours là (dont Warhammer 40,000: Space Marine).
+
 ## 🧰 Tables Cheat Engine de Firehouse (0.258.0) — à faire ENSEMBLE, une étape à la fois
 Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « Kingdom Come: Deliverance — table »
 (90 Ko, sans script).

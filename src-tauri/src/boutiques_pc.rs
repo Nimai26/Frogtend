@@ -4,7 +4,9 @@
 //!
 //! Méthode (étude du 18/11 sur Venkman, en lecture seule, et méthode de Playnite, relue sans recopier son code) :
 //! - Steam : `HKCU\Software\Valve\Steam\SteamPath`, `libraryfolders.vdf`, `appmanifest_<appid>.acf` ;
-//! - Epic : `HKLM\SOFTWARE\Epic Games\EpicGamesLauncher\AppDataPath`, ses `Manifests\*.item`, `LauncherInstalled.dat` ;
+//! - Epic : `SOFTWARE\Epic Games\EpicGamesLauncher\AppDataPath`, lu dans HKCU puis HKLM ; nouveau lanceur « eglv2 »
+//!   (10/12) : `installations.jsonl`, `download\queue.json`, `cache\prod\catalog-cache.json` ; ancien lanceur : ses
+//!   `Manifests\*.item`, `LauncherInstalled.dat`, `Catalog\catcache.bin` (le format est choisi par le contenu) ;
 //! - GOG (sans Galaxy) : `HKLM\SOFTWARE\GOG.com\Games\<id>` (`gameName`, `path`, `exe`…) ;
 //! - Ubisoft Connect : `HKLM\SOFTWARE\Ubisoft\Launcher\Installs\<id>\InstallDir` (avec des « / »), nom pris dans la
 //!   clé de désinstallation `Uplay Install <id>` ;
@@ -170,8 +172,19 @@ pub fn fusion_gog(compte: Vec<JeuBoutique>, installes: &[JeuBoutique], galaxy: &
 // ───────────────────────────── Epic ─────────────────────────────
 
 /// Les jeux Epic installés (`boutiques::installes_epic_du_pc`), mis en forme.
+/// Un jeu dont le nom retombe sur son AppName (catalogue absent ou muet) a un titre DOUTEUX : la carte déjà rangée
+/// garde le sien (`noyau::fusion_installes`), et l'envoi à Firehouse aussi (`noyau::garder_titres_ranges`).
 pub fn lire_epic(installes: Option<Vec<crate::boutiques::JeuEpic>>) -> Option<Vec<JeuBoutique>> {
-    Some(ranger(installes?.iter().map(|e| jeu("epic", &e.app, &e.nom, &e.dossier)).collect()))
+    Some(ranger(
+        installes?
+            .iter()
+            .map(|e| {
+                let mut j = jeu("epic", &e.app, &e.nom, &e.dossier);
+                j.titre_douteux = e.nom.trim() == e.app;
+                j
+            })
+            .collect(),
+    ))
 }
 
 // ───────────────────────────── GOG ─────────────────────────────
@@ -802,16 +815,24 @@ pub fn reparer_titre_epic(t: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Un article du catalogue Epic est-il un JEU (le test commun aux possédés et aux jeux installés du nouveau lanceur) :
+/// des catégories lues, dont `games`, et aucune de `CATEGORIES_PAS_JEU` (extension, bonus, logiciel, moteur, greffon,
+/// test) ; pas un DLC (`mainGameItem` rempli : il dépend d'un autre jeu).
+pub(crate) fn article_est_un_jeu_epic(e: &serde_json::Value) -> bool {
+    let Some(cats) = e["categories"].as_array() else { return false };
+    let cats: Vec<&str> = cats.iter().filter_map(|c| c["path"].as_str()).collect();
+    let pas_jeu = |c: &&str| CATEGORIES_PAS_JEU.iter().any(|x| *c == *x || c.starts_with(&format!("{x}/")));
+    let dlc = e["mainGameItem"]["id"].as_str().is_some_and(|m| !m.trim().is_empty()) || e["mainGameItem"].as_str().is_some_and(|m| !m.trim().is_empty());
+    cats.contains(&"games") && !cats.iter().any(pas_jeu) && !dlc
+}
+
 /// Un jeu du catalogue Epic, s'il en est un : catégorie `games`, pas un DLC (`mainGameItem.id` rempli), pas une
 /// extension ni un outil, une version Windows avec son `appId` (= l'AppName du manifeste : la clé du jeu installé).
-fn jeu_du_catalogue_epic(e: &serde_json::Value) -> Option<JeuBoutique> {
-    let cats: Vec<&str> = e["categories"].as_array()?.iter().filter_map(|c| c["path"].as_str()).collect();
-    let pas_jeu = |c: &&str| CATEGORIES_PAS_JEU.iter().any(|x| *c == *x || c.starts_with(&format!("{x}/")));
-    if !cats.contains(&"games") || cats.iter().any(pas_jeu) {
+/// `abime` : le titre vient de l'ancien `catcache.bin` (ASCII, à réparer) ; le nouveau `catalog-cache.json` est en
+/// UTF-8 clair (jamais réparé, jamais « douteux »).
+fn jeu_du_catalogue_epic(e: &serde_json::Value, abime: bool) -> Option<JeuBoutique> {
+    if !article_est_un_jeu_epic(e) {
         return None;
-    }
-    if e["mainGameItem"]["id"].as_str().is_some_and(|m| !m.trim().is_empty()) || e["mainGameItem"].as_str().is_some_and(|m| !m.trim().is_empty()) {
-        return None; // un DLC (il dépend d'un autre jeu)
     }
     let titre = e["title"].as_str()?.trim();
     if titre.is_empty() || titre_pas_un_jeu(titre) {
@@ -824,40 +845,66 @@ fn jeu_du_catalogue_epic(e: &serde_json::Value) -> Option<JeuBoutique> {
     let image = IMAGES_EPIC.iter().find_map(|t| {
         images?.iter().filter(|i| i["type"].as_str() == Some(t)).find_map(|i| i["url"].as_str().filter(|u| crate::boutiques::image_autorisee(u)).map(String::from))
     });
+    if !abime {
+        let mut j = possede("epic", app, titre, image);
+        j.titre_douteux = false;
+        return Some(j);
+    }
     let repare = reparer_titre_epic(titre);
     let mut j = possede("epic", app, &repare, image);
     j.titre_douteux = repare != titre || repare.contains('?');
     Some(j)
 }
 
-/// Les jeux possédés d'après le contenu de `catcache.bin` (du JSON encodé en base64 : une liste d'objets du catalogue).
-/// `None` : fichier illisible (pas du base64, pas une liste JSON).
-pub fn lire_catalogue_epic(octets: &[u8]) -> Option<Vec<JeuBoutique>> {
-    let json = base64(octets)?;
-    let v: serde_json::Value = serde_json::from_slice(&json).ok()?;
-    Some(ranger(v.as_array()?.iter().filter_map(jeu_du_catalogue_epic).collect()))
+/// Les articles d'un catalogue Epic, quel que soit son format, reconnu par son CONTENU : le nouveau
+/// `catalog-cache.json` (un objet JSON : les `item` de ses `items`, titres en UTF-8 clair) ou l'ancien `catcache.bin`
+/// (du JSON en base64 : une liste d'articles, titres abîmés). Rend aussi `abime` (vrai pour l'ancien). `None` :
+/// illisible.
+pub fn elements_catalogue_epic(octets: &[u8]) -> Option<(Vec<serde_json::Value>, bool)> {
+    if octets.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{') || octets.starts_with("\u{feff}".as_bytes()) {
+        let o = octets.strip_prefix("\u{feff}".as_bytes()).unwrap_or(octets);
+        return Some((crate::boutiques::lire_catalog_cache_epic(o)?.into_values().collect(), false));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&base64(octets)?).ok()?;
+    Some((v.as_array()?.clone(), true))
 }
 
-/// Le cache du catalogue de l'Epic Games Launcher (`<AppDataPath>\Catalog\catcache.bin`), s'il existe.
+/// Les jeux possédés d'après le contenu du catalogue Epic (`elements_catalogue_epic` : `catcache.bin` de l'ancien
+/// lanceur ou `catalog-cache.json` du nouveau). `None` : fichier illisible.
+pub fn lire_catalogue_epic(octets: &[u8]) -> Option<Vec<JeuBoutique>> {
+    let (l, abime) = elements_catalogue_epic(octets)?;
+    Some(ranger(l.iter().filter_map(|e| jeu_du_catalogue_epic(e, abime)).collect()))
+}
+
+/// Le cache du catalogue de l'Epic Games Launcher, s'il existe : au nouveau format (eglv2, 10/12),
+/// `<AppDataPath>\cache\prod\catalog-cache.json` ; à l'ancien, `<AppDataPath>\Catalog\catcache.bin`. Comparaison faite
+/// le 10/12 chez Seb (lecture seule) : 508 jeux y passent le filtre des possédés, dont 503 des 504 cartes Epic déjà
+/// rangées dans sa ludothèque (5 de plus : des jeux récents) — il sert donc aussi aux jeux POSSÉDÉS.
 pub fn catalogue_epic() -> Option<PathBuf> {
-    let f = crate::boutiques::dossier_donnees_epic()?.join("Catalog").join("catcache.bin");
+    let donnees = crate::boutiques::dossier_donnees_epic()?;
+    let f = if crate::boutiques::format_nouveau_epic(&donnees) { crate::boutiques::fichier_catalogue_epic_v2(&donnees) } else { donnees.join("Catalog").join("catcache.bin") };
     f.is_file().then_some(f)
+}
+
+/// Un catalogue Epic lu en entier, plafonné selon son fichier (`boutiques::plafond_catalogue_epic` : 64 Mo pour
+/// `catalog-cache.json`, `PLAFOND_CACHE` pour `catcache.bin`).
+pub fn lire_catalogue_epic_plafonne(f: &Path) -> Option<Vec<u8>> {
+    lire_plafonne(f, crate::boutiques::plafond_catalogue_epic(f))
 }
 
 /// Les jeux Epic possédés (lecture seule, taille plafonnée). `None` : pas de cache, trop gros, ou illisible.
 pub fn possedes_epic(fichier: Option<&Path>) -> Option<Vec<JeuBoutique>> {
-    lire_catalogue_epic(&lire_plafonne(fichier?, PLAFOND_CACHE)?)
+    lire_catalogue_epic(&lire_catalogue_epic_plafonne(fichier?)?)
 }
 
 /// Les espaces de noms des JEUX Epic possédés (mêmes règles que `jeu_du_catalogue_epic` : jamais un DLC, une
 /// extension, un outil) : un jeu offert dont l'espace y figure est déjà dans le compte (Seb 19/11 : Knightica restait
 /// « Obtenir »). `None` : catalogue absent ou illisible (rien n'est alors supposé).
 pub fn espaces_lus_epic(octets: &[u8]) -> Option<std::collections::HashSet<String>> {
-    let v: serde_json::Value = serde_json::from_slice(&base64(octets)?).ok()?;
+    let (l, abime) = elements_catalogue_epic(octets)?;
     Some(
-        v.as_array()?
-            .iter()
-            .filter(|e| jeu_du_catalogue_epic(e).is_some())
+        l.iter()
+            .filter(|e| jeu_du_catalogue_epic(e, abime).is_some())
             .filter_map(|e| e["namespace"].as_str().filter(|n| !n.is_empty()).map(String::from))
             .collect(),
     )
@@ -867,14 +914,14 @@ pub fn espaces_lus_epic(octets: &[u8]) -> Option<std::collections::HashSet<Strin
 /// `apps/<namespace>%3A<catalogItemId>%3A<appName>?action=install` (celle du raccourci de jeu d'Epic, avec
 /// `action=install` ; Tako Launcher PR #107). Essayée chez Seb le 05/12 sur Skyrim SE : Epic ouvre son installation
 /// (licence, puis dossier), alors que la forme courte `apps/<appName>` n'ouvre que sa boutique. Les identifiants sont lus
-/// dans le catalogue du lanceur (`catcache.bin`), l'entrée dont une version porte cet `appId`. `None` : catalogue
-/// illisible, jeu absent, ou identifiant douteux.
+/// dans le catalogue du lanceur (`catcache.bin`, ou `catalog-cache.json` du nouveau lanceur), l'entrée dont une version
+/// porte cet `appId`. `None` : catalogue illisible, jeu absent, ou identifiant douteux.
 pub fn adresse_installation_epic(octets: &[u8], app: &str) -> Option<String> {
     if !cle_sure(app) {
         return None;
     }
-    let v: serde_json::Value = serde_json::from_slice(&base64(octets)?).ok()?;
-    let e = v.as_array()?.iter().find(|e| e["releaseInfo"].as_array().is_some_and(|r| r.iter().any(|r| r["appId"].as_str() == Some(app))))?;
+    let (l, _) = elements_catalogue_epic(octets)?;
+    let e = l.iter().find(|e| e["releaseInfo"].as_array().is_some_and(|r| r.iter().any(|r| r["appId"].as_str() == Some(app))))?;
     let ns = e["namespace"].as_str().filter(|n| cle_sure(n))?;
     let item = e["id"].as_str().filter(|i| cle_sure(i))?;
     Some(format!("com.epicgames.launcher://apps/{ns}%3A{item}%3A{app}?action=install"))
@@ -882,7 +929,7 @@ pub fn adresse_installation_epic(octets: &[u8], app: &str) -> Option<String> {
 
 /// `adresse_installation_epic` sur le catalogue de ce PC (lecture seule, taille plafonnée).
 pub fn adresse_installation_epic_du_pc(app: &str) -> Option<String> {
-    adresse_installation_epic(&lire_plafonne(&catalogue_epic()?, PLAFOND_CACHE)?, app)
+    adresse_installation_epic(&lire_catalogue_epic_plafonne(&catalogue_epic()?)?, app)
 }
 
 /// Les identifiants Epic (AppName → (namespace, id de l'entrée)) lus dans le catalogue du lanceur, comme
@@ -890,9 +937,9 @@ pub fn adresse_installation_epic_du_pc(app: &str) -> Option<String> {
 /// `epic_namespace`, `epic_item`). Seulement des identifiants sûrs ; la première entrée d'un AppName gagne. `None` :
 /// catalogue illisible.
 pub fn identifiants_catalogue_epic(octets: &[u8]) -> Option<BTreeMap<String, (String, String)>> {
-    let v: serde_json::Value = serde_json::from_slice(&base64(octets)?).ok()?;
+    let (l, _) = elements_catalogue_epic(octets)?;
     let mut ids = BTreeMap::new();
-    for e in v.as_array()? {
+    for e in &l {
         let (Some(ns), Some(item)) = (e["namespace"].as_str().filter(|n| cle_sure(n)), e["id"].as_str().filter(|i| cle_sure(i))) else { continue };
         for r in e["releaseInfo"].as_array().into_iter().flatten() {
             if let Some(app) = r["appId"].as_str().filter(|a| cle_sure(a)) {
@@ -905,12 +952,12 @@ pub fn identifiants_catalogue_epic(octets: &[u8]) -> Option<BTreeMap<String, (St
 
 /// `identifiants_catalogue_epic` sur le catalogue de ce PC (lecture seule, taille plafonnée).
 pub fn identifiants_catalogue_epic_du_pc() -> Option<BTreeMap<String, (String, String)>> {
-    identifiants_catalogue_epic(&lire_plafonne(&catalogue_epic()?, PLAFOND_CACHE)?)
+    identifiants_catalogue_epic(&lire_catalogue_epic_plafonne(&catalogue_epic()?)?)
 }
 
 /// `espaces_lus_epic` sur le catalogue de ce PC (lecture seule, taille plafonnée).
 pub fn espaces_possedes_epic(fichier: Option<&Path>) -> Option<std::collections::HashSet<String>> {
-    espaces_lus_epic(&lire_plafonne(fichier?, PLAFOND_CACHE)?)
+    espaces_lus_epic(&lire_catalogue_epic_plafonne(fichier?)?)
 }
 
 // ── Ubisoft : `<cache>\configuration\configurations` et `<cache>\ownership\<compte>` ──
@@ -1110,7 +1157,7 @@ pub fn possedes_ubisoft(cache: Option<&Path>) -> Option<Vec<JeuBoutique>> {
 }
 
 /// Contrat 1.65 : le cache des jeux possédés de cette boutique est-il sur ce PC (lisible ou non) ? Epic : son
-/// `catcache.bin` ; Ubisoft : son cache avec au moins un fichier `ownership` (un compte s'y est connecté). Absent : la
+/// `catcache.bin` (ou `catalog-cache.json` du nouveau lanceur) ; Ubisoft : son cache avec au moins un fichier `ownership` (un compte s'y est connecté). Absent : la
 /// boutique n'a simplement pas de possédés lus ici ; présent mais illisible : la liste serait fausse.
 pub fn cache_possedes_present(b: &str) -> bool {
     match b {
@@ -1148,6 +1195,11 @@ pub fn fusion_possedes(installes: Option<Vec<JeuBoutique>>, possedes: Option<Vec
             Some(j) => {
                 if j.image.is_none() {
                     j.image = p.image;
+                }
+                // Un jeu installé nommé par son AppName prend le titre sûr du catalogue.
+                if j.titre_douteux && !p.titre_douteux && !p.nom.trim().is_empty() {
+                    j.nom = p.nom;
+                    j.titre_douteux = false;
                 }
             }
             None => l.push(p),
@@ -1887,9 +1939,81 @@ mod tests {
         let l = lire_catalogue_epic(&catalogue_epic_invente()).unwrap();
         assert!(l.iter().all(|j| !j.titre_douteux), "aucun titre abîmé dans ce catalogue");
         let entree = |t: &str| serde_json::json!({"title": t, "categories": [{"path": "games"}], "mainGameItem": {"id": ""}, "releaseInfo": [{"appId": "A", "platform": ["Windows"]}]});
-        assert!(jeu_du_catalogue_epic(&entree("PAYDAY?2")).unwrap().titre_douteux, "réparé");
-        assert!(jeu_du_catalogue_epic(&entree("WHAT THE GOLF?")).unwrap().titre_douteux, "un « ? » reste");
-        assert!(!jeu_du_catalogue_epic(&entree("Borderlands 3")).unwrap().titre_douteux);
+        assert!(jeu_du_catalogue_epic(&entree("PAYDAY?2"), true).unwrap().titre_douteux, "réparé");
+        assert!(jeu_du_catalogue_epic(&entree("WHAT THE GOLF?"), true).unwrap().titre_douteux, "un « ? » reste");
+        assert!(!jeu_du_catalogue_epic(&entree("Borderlands 3"), true).unwrap().titre_douteux);
+        // Le nouveau catalogue (eglv2) est en UTF-8 clair : jamais réparé, jamais douteux.
+        let j = jeu_du_catalogue_epic(&entree("WHAT THE GOLF?"), false).unwrap();
+        assert!(!j.titre_douteux && j.nom == "WHAT THE GOLF?");
+        assert_eq!(jeu_du_catalogue_epic(&entree("Dragon Age™ : Inquisition – Édition Jeu de l'année"), false).unwrap().nom, "Dragon Age : Inquisition – Édition Jeu de l'année");
+    }
+
+    /// Le catalogue inventé, à la forme du NOUVEAU lanceur (relevé du 10/12 : `catalog-cache.json`, un objet `items`
+    /// indexé par l'id de l'article, chaque article sous `item`, avec `cachedAt` et `expiresAt` déjà passés).
+    fn catalogue_v2_invente() -> Vec<u8> {
+        let l: serde_json::Value = serde_json::from_slice(&base64(&catalogue_epic_invente()).unwrap()).unwrap();
+        let items: serde_json::Map<String, serde_json::Value> = l
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["id"].as_str().unwrap().to_string(), serde_json::json!({"item": e, "cachedAt": 1, "expiresAt": 2})))
+            .collect();
+        serde_json::to_vec_pretty(&serde_json::json!({"items": items, "schemaVersion": 1, "locale": "fr"})).unwrap()
+    }
+
+    #[test]
+    fn le_catalogue_du_nouveau_lanceur_epic_donne_les_memes_possedes_adresses_et_identifiants() {
+        let o = catalogue_v2_invente();
+        let (l, abime) = elements_catalogue_epic(&o).unwrap();
+        assert_eq!((l.len(), abime), (13, false));
+        // Les mêmes jeux que l'ancien catalogue (expiresAt passé : jamais un filtre).
+        let ids = |l: Vec<JeuBoutique>| l.into_iter().map(|j| (j.id, j.nom, j.image, j.titre_douteux)).collect::<Vec<_>>();
+        assert_eq!(ids(lire_catalogue_epic(&o).unwrap()), ids(lire_catalogue_epic(&catalogue_epic_invente()).unwrap()));
+        assert_eq!(espaces_lus_epic(&o).unwrap(), espaces_lus_epic(&catalogue_epic_invente()).unwrap());
+        assert_eq!(
+            adresse_installation_epic(&o, "6ef17d9f63c143ea88a4a4bcbcf1e91c").as_deref(),
+            Some("com.epicgames.launcher://apps/ns%3Ae6eb%3A6ef17d9f63c143ea88a4a4bcbcf1e91c?action=install")
+        );
+        assert_eq!(identifiants_catalogue_epic(&o).unwrap()["Catnip"], ("ns".to_string(), "1".to_string()));
+        // Un octet de marque d'ordre en tête est toléré ; un objet sans `items`, ou d'un autre schéma : illisible.
+        let mut bom = "\u{feff}".as_bytes().to_vec();
+        bom.extend_from_slice(&o);
+        assert_eq!(lire_catalogue_epic(&bom).unwrap().len(), 3);
+        assert!(lire_catalogue_epic(b"{}").is_none());
+        assert!(lire_catalogue_epic(br#"{"schemaVersion": 2, "items": {}}"#).is_none());
+        assert_eq!(lire_catalogue_epic(br#"{"schemaVersion": 1, "items": {}}"#).unwrap(), vec![], "aucun article : une liste vide vraie");
+        let mut coupe = o.clone();
+        coupe.truncate(o.len() / 2);
+        assert!(lire_catalogue_epic(&coupe).is_none(), "un JSON coupé");
+        // Sur le disque, avec le même plafond que l'ancien.
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("catalog-cache.json");
+        std::fs::write(&f, &o).unwrap();
+        assert_eq!(possedes_epic(Some(&f)).unwrap().len(), 3);
+        assert_eq!(espaces_possedes_epic(Some(&f)).unwrap().len(), 1);
+    }
+
+    /// `catalog-cache.json` a son propre plafond, 64 Mo (du JSON indenté : 1,3 Mo pour 580 articles chez Seb) ;
+    /// `catcache.bin` garde le sien (`PLAFOND_CACHE`).
+    #[test]
+    fn le_catalogue_du_nouveau_lanceur_epic_a_un_plafond_de_64_mo() {
+        assert_eq!(crate::boutiques::plafond_catalogue_epic(Path::new(r"C:\x\cache\prod\catalog-cache.json")), 64 * 1024 * 1024);
+        assert_eq!(crate::boutiques::plafond_catalogue_epic(Path::new(r"C:\x\Catalog\catcache.bin")), PLAFOND_CACHE);
+        let d = tempfile::tempdir().unwrap();
+        // Plus gros que l'ancien plafond, sous le nouveau : lu.
+        let mut o = catalogue_v2_invente();
+        o.extend(vec![b' '; PLAFOND_CACHE as usize + 1]);
+        let f = d.path().join("catalog-cache.json");
+        std::fs::write(&f, &o).unwrap();
+        assert_eq!(possedes_epic(Some(&f)).unwrap().len(), 3);
+        // Le même contenu sous le nom de l'ancien fichier : refusé (son plafond est celui de l'ancien).
+        let ancien = d.path().join("catcache.bin");
+        std::fs::write(&ancien, &o).unwrap();
+        assert!(possedes_epic(Some(&ancien)).is_none());
+        // Au-delà de 64 Mo : jamais lu (fichier creux).
+        std::fs::File::create(&f).unwrap().set_len(crate::boutiques::PLAFOND_CATALOGUE_EPIC_V2 + 1).unwrap();
+        assert!(possedes_epic(Some(&f)).is_none());
+        assert!(crate::boutiques::catalogue_epic_v2(d.path()).is_none(), "pas de cache\\prod ici : rien");
     }
 
     #[test]
