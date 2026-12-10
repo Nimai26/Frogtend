@@ -1949,6 +1949,17 @@ Firehouse, et le dépôt repassera en privé à la fin du développement ; absen
 « Firehouse ». Cette exception
 ne vaut que pour ce logo : la règle « jamais un logo de marque copié » reste pour tout le reste.
 
+**Nouveau lanceur Epic (relevé du 10/12 sur Venkman, à corriger AVANT les essais des tables)** : la mise à jour
+d'Epic du 10/12 (lanceur « eglv2 », version 0.133.0) remplace TOUT ce que Frogtend lisait : plus de
+`HKLM\SOFTWARE\Epic Games\EpicGamesLauncher` (AppDataPath est désormais dans HKCU :
+`%LOCALAPPDATA%\com.epicgames.eglv2`), plus de `C:\ProgramData\Epic\EpicGamesLauncher` (ni Manifests, ni Pending,
+ni LauncherInstalled.dat, ni catcache.bin), programme dans `%LOCALAPPDATA%\Epic Games\Launcher`. Nouvelles sources :
+`installations.jsonl` (une ligne d'en-tête puis une ligne par installation : `complete`, `dir`, `namespace`, `itemId`,
+`artifactId` = l'ancien AppName, `launchExecutable`, `parentInstallationId` pour un DLC, `pendingVersion` en cours),
+`download\queue.json` (`operations[]` : `app_id.appName`, `kind: Install`, `state: Active`, `dir`,
+`expected_bytes`), `cache\prod\catalog-cache.json`. Le lien `com.epicgames.launcher://` marche toujours. Frogtend
+doit lire les DEUX formats (les autres PC de la famille gardent peut-être l'ancien lanceur).
+
 ## Personnalisation (« beaucoup d'éléments modifiables »)
 
 Les couleurs appartiennent aux skins : on ne crée jamais de couleur hors de ceux de Firehouse. Tout le reste se règle
