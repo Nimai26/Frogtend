@@ -280,3 +280,8 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   de Firehouse (exception « hors ligne seulement » d'un admin possible), jamais la détection locale ni le savoir
   `present` ; un trainer fourni par un PACK est refusé dès que l'anti-triche est connu, sans exception. À aligner avec
   Seb (le trainer seul vérifie aussi le dossier, ou le pack honore l'exception de l'admin).
+- **Attente d'une installation Epic/Steam sans issue visible (10/12, Seb)** : après « ⬇ Installer », la fiche reste
+  « ⏳ Epic Games s'ouvre : valide l'installation dans sa fenêtre » jusqu'à 10 min (`DELAI_DEMARRAGE`) sans bouton pour
+  renoncer, et Seb l'a vécue comme « bloquée » (Epic en pleine mise à jour, vérification de ses jeux). Pistes : un
+  bouton « Ne plus attendre », dire combien de temps l'attente dure encore, et relancer le suivi si le lanceur
+  commence plus tard.
