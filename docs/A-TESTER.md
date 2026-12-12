@@ -16,7 +16,7 @@
 - [x] 4. (✅ Seb 12/12 sur Dune : la solution défile ; MAIS le manuel, une archive .7z, a ouvert 7-Zip — voir IDEES) Menu en jeu (bouton Xbox) au bureau ▸ 📖 Manuel et documents ▸ un texte long (astuce, solution) : le stick
       droit le fait défiler. Le jeu derrière ne reçoit rien de Frogtend (la caméra peut quand même tourner si le jeu
       lit la manette lui-même et n'est pas figé).
-- [ ] 5. Une image ou une vidéo ouverte : le stick droit ne fait rien.
+- [x] 5. (✅ Seb 12/12, captures) Une image ou une vidéo ouverte : le stick droit ne fait rien.
 
 ## 🟦 Nouveau lanceur Epic (0.258.1) — avant les tables, une étape à la fois
 - [x] 1. (✅ Seb 10/12) Après la mise à jour : la fiche de Kingdom Come montre « ▶ Jouer » (installé), sans rien faire d'autre

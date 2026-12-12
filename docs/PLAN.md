@@ -1964,6 +1964,13 @@ doit lire les DEUX formats (les autres PC de la famille gardent peut-être l'anc
 fenêtres maison, menu en jeu), le stick DROIT fait défiler la page ou la fenêtre, pour atteindre ce qui n'a pas de
 bouton (le haut d'une page). Petite version à part, AVANT l'étape 2 des tables (menu en jeu). ✅ Fait en 0.259.0.
 
+**Les PDF et archives des documents s'ouvrent DANS Frogtend (✅ Seb 12/12)** : « il faut pouvoir ouvrir les pdf depuis
+Frogtend et, dans des cas comme celui-ci ou deux manuels dispo, laisser choisir ». Une annexe-fichier (manuel,
+solution…) en archive (.7z/.zip…) est décompressée une fois à côté du jeu ; un PDF s'affiche dans un lecteur maison
+pilotable à la manette (menu en jeu, canapé, bureau) ; un .txt se lit comme une annexe texte ; plusieurs documents
+dans l'archive : Frogtend laisse choisir. Jamais un programme externe ouvert depuis le menu en jeu. Lot 0.260.0,
+AVANT l'étape 2 des tables Cheat Engine.
+
 ## Personnalisation (« beaucoup d'éléments modifiables »)
 
 Les couleurs appartiennent aux skins : on ne crée jamais de couleur hors de ceux de Firehouse. Tout le reste se règle
