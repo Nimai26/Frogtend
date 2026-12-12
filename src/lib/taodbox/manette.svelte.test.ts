@@ -1,7 +1,7 @@
 // La manette pilote la page ; un lecteur (le livret) peut PRENDRE LA MAIN, sans jamais passer devant une fenêtre maison.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Commande } from './navigation';
-import { appliquer, appliquerManette, appuiY, arreterManette, conteneurDefilant, defiler, demarrerManette, parcourir, prendreLaMain, taodbox } from './manette.svelte';
+import { appliquer, appliquerManette, appuiY, arreterManette, conteneurDefilant, defiler, demarrerManette, elementHorsDeVue, parcourir, prendreLaMain, taodbox } from './manette.svelte';
 import { auCanape, seulementAuBureau } from './canape';
 import { pile } from '$lib/dialogues/fenetres.svelte';
 
@@ -581,5 +581,25 @@ describe('la manette lue par Frogtend (Taodbox) : le stick droit', () => {
     image();
     image();
     expect(z.scrollTop).toBe(0);
+  });
+});
+
+describe('elementHorsDeVue (lot 0.261.0 : le preneur ◀ ▶ n’agit pas sur un bouton hors de vue)', () => {
+  it('absent, détaché ou entièrement sorti de l’écran : hors de vue ; visible ou sans taille : non', () => {
+    expect(elementHorsDeVue(null)).toBe(true);
+    expect(elementHorsDeVue(document.createElement('button'))).toBe(true);
+    const b = document.createElement('button');
+    document.body.appendChild(b);
+    try {
+      // Sans taille (jsdom) : jamais jugé hors de vue.
+      expect(elementHorsDeVue(b)).toBe(false);
+      const boite = (top: number) => ({ top, bottom: top + 40, left: 10, right: 100, width: 90, height: 40, x: 10, y: top, toJSON: () => ({}) });
+      b.getBoundingClientRect = () => boite(100) as DOMRect;
+      expect(elementHorsDeVue(b)).toBe(false);
+      b.getBoundingClientRect = () => boite(window.innerHeight + 10) as DOMRect;
+      expect(elementHorsDeVue(b)).toBe(true);
+    } finally {
+      b.remove();
+    }
   });
 });

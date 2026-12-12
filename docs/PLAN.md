@@ -1227,6 +1227,10 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   **À trancher avec Seb** : une table posée que Firehouse ne sert plus (retirée, ou cachée à ce profil) reste ouvrable
   (fichier vérifié à la pose) ; seul un `refus` servi, relu à chaque ouverture, la bloque. Si Firehouse retire une table
   parce que son script est jugé dangereux, faut-il bloquer aussi les copies posées ?
+  **✅ Seb (12/12)** : OUI — une table retirée par Firehouse parce que dangereuse est retirée aussi chez Frogtend
+  (plus ouvrable ni pilotable depuis le menu ; le fichier posé est rangé à l'écart, jamais effacé sans preuve, et la
+  personne est prévenue en mots simples). Une table seulement absente (cachée à ce profil, plus servie) n'est pas
+  bloquée. Il faut que Firehouse le DISE pour la clé posée (besoin 83). Petit lot après l'essai de la 0.261.0.
   **Étape 2 — décisions de Seb (12/12, après les trois experts) ; lot 0.261.0** :
   (1) une `valeur` : A la FIGE à son niveau actuel ou la libère, ET ◀ ▶ change le nombre (±1, LB/RB ±100) avant de
   figer → 3e commande fermée du canal `valeur <id> <nombre>`, nombres seulement (type lu dans Cheat Engine) ; (2) hors
@@ -1243,6 +1247,8 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   fonction `Win32_System_Pipes` du paquet `windows` déjà utilisé (rien d'installé sur le PC). Essais : faux serveur
   dans les tests ; avec Seb seulement, la vraie Cheat Engine (createPipe jamais essayé), d'abord sur un jeu sans
   enjeu.
+  ✅ Codé en 0.261.0 (bouton nommé « 🧰 Triches Cheat Engine », et « 🧰 Ouvrir les triches de ce jeu » au lieu de
+  « Ouvrir la table », plus clair pour un novice) — essai avec Seb à faire.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des

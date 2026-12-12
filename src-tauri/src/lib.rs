@@ -11,6 +11,7 @@ pub mod boutiques;
 pub mod boutiques_pc;
 pub mod bibliotheque_pc;
 pub mod cheatengine;
+pub mod canal_ce;
 pub mod tables_ce;
 pub mod choix_emulateur;
 pub mod clavier;
@@ -837,6 +838,9 @@ pub fn run() {
             commandes::cheatengine_sans_sauvegarde,
             commandes::cheatengine_sans_sauvegarde_lu,
             commandes::cheatengine_fermer,
+            commandes::tables_ce_menu::table_ce_etat,
+            commandes::tables_ce_menu::table_ce_activer,
+            commandes::tables_ce_menu::table_ce_valeur, commandes::tables_ce_menu::table_ce_fermer,
             commandes::nuage_steam_apercu,
             commandes::parties_emplacements,
             commandes::parties_ouvrir_dossier,

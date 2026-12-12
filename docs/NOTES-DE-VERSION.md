@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.261.0 — 🧰 Les triches Cheat Engine dans le menu en jeu
+
+- Pendant une partie, le menu en jeu (bouton Xbox) a un nouveau bouton « 🧰 Triches Cheat Engine » : la liste des
+  triches de la table du jeu, en français (les noms traduits par Firehouse), un écran par niveau, tout à la manette.
+- A allume ou éteint une triche. Une triche rangée sous une autre qui est éteinte : Frogtend allume d'abord celle du
+  dessus et le dit.
+- Une valeur (argent, points…) : ◀ ▶ change le nombre de 1, LB/RB de 100 (au bureau : Page préc. / Page suiv.), et A
+  la fige à ce nombre ou la libère.
+- Les triches pas encore ouvertes : « 🧰 Ouvrir les triches de ce jeu » directement dans le menu, avec les mêmes
+  questions qu'au bureau.
+- Sans Internet, les noms français déjà vus restent, pour chaque profil.
+- Changer le jeton d'un profil pendant une partie est refusé : quitte d'abord le jeu.
+
 ## 0.260.0 — 📖 Les manuels PDF s'ouvrent dans Frogtend
 
 - Un manuel ou un document de Firehouse rangé dans une archive (.7z, .zip) ne t'ouvre plus 7-Zip ni aucun autre

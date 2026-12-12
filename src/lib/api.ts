@@ -1235,8 +1235,56 @@ export interface BilanAbriAuto {
   motif: string | null;
 }
 
-/** Ce que rend `cheatengine_lancer` : branché à temps, ouvert mais PAS branché, ou ouvert sans jeu. */
+/** Ce que rend `cheatengine_lancer` : branché (accusé du canal reçu : le jeu ouvert et la table chargée), ouvert mais
+ * PAS branché (fichier de lancement pas lu à temps), ouvert sans accusé du canal (lot 0.261.0), ou ouvert sans jeu. */
 export type IssueCheatEngine = 'branche' | 'pas_branche' | 'ouvert';
+
+/** Lot 0.261.0 : une entrée de la table ouverte, relue dans Cheat Engine (`table_ce_etat`). */
+export interface EntreeCeVue {
+  id: number;
+  parent: number | null;
+  sorte: 'script' | 'valeur' | 'groupe';
+  /** Activée (script) ou figée (valeur), relu dans Cheat Engine. */
+  actif: boolean;
+  /** Une valeur qui se règle à la manette (un nombre, d'après le type lu dans Cheat Engine). */
+  numerique: boolean;
+  valeur: string | null;
+  /** Le nom français noté pour cette version de la table si l'entrée concorde, sinon celui de Cheat Engine. */
+  nom: string;
+  traduit: boolean;
+  /** Le nombre d'entrées juste sous elle. */
+  enfants: number;
+}
+
+/** Lot 0.261.0 : la table ouverte pour la partie en cours, vue par le menu en jeu. */
+export interface TableCeVue {
+  /** `aucune` (aucune table ouverte), `prepare` (Cheat Engine démarre : relire bientôt), `sans_canal` (ses triches ne
+   * se règlent pas d'ici : `message`), `coupe` (le lien s'est coupé, Cheat Engine vit encore : le fermer, puis rouvrir),
+   * `ferme` (Cheat Engine fermé : `message`), `pret`. */
+  etat: 'aucune' | 'prepare' | 'sans_canal' | 'coupe' | 'ferme' | 'pret';
+  message: string | null;
+  /** Au moins une triche montrée porte son nom français (de CETTE version de la table). */
+  noms_fr: boolean;
+  /** Les noms français sont cherchés chez Firehouse : relire dans quelques secondes. */
+  noms_en_recherche: boolean;
+  tronquee: boolean;
+  entrees: EntreeCeVue[];
+}
+
+/** Lot 0.261.0 : ce que devient une activation (état RELU dans Cheat Engine). */
+export interface ActivationCe {
+  actif: boolean;
+  /** Un script encore en route : relire la liste. */
+  en_cours: boolean;
+  /** Les scripts parents allumés d'abord (ID). */
+  allumes: number[];
+  /** L'échec en mots simples, sinon `null`. */
+  echec: string | null;
+  /** La phrase à dire au lieu du message d'échec habituel (un parent qui démarre encore). */
+  conseil: string | null;
+  /** Les AUTRES triches allumées avec ses parents (moActivateChildrenAsWell). */
+  autres: number;
+}
 
 /** Le risque de brancher Cheat Engine sur un jeu (`cheatengine_risque`). */
 export interface RisqueTriche {
@@ -2221,7 +2269,8 @@ export const api = {
    * `table` : le NOM d'une table POSÉE par Frogtend dans le dossier des tables du jeu (jamais un chemin ailleurs),
    * seulement avec `brancher` ; `scriptAccepte` : oui à la question d'une table à script. Branché, le cœur revérifie
    * l'abri des parties (`cheatengineAbriAvant` d'abord), relit la table (taille, empreinte) et ferme Cheat Engine avec
-   * la partie. Rend `branche` (le script s'est branché à temps), `pas_branche` (ouvert mais PAS branché) ou `ouvert`. */
+   * la partie. Rend `branche` (fichier de lancement lu ; l'accusé du canal du menu en jeu suit en arrière-plan),
+   * `pas_branche` (ouvert mais PAS branché) ou `ouvert`. */
   cheatengineLancer: (programme: string, table?: string, brancher = false, accepte = false, scriptAccepte = false) =>
     appeler<IssueCheatEngine>('cheatengine_lancer', { programme, table: table ?? null, brancher, accepte, scriptAccepte }),
   /** 🧰 Les tables posées par Frogtend pour ce jeu (toutes révisions ; lecture du disque seulement). */
@@ -2237,6 +2286,14 @@ export const api = {
   cheatengineSansSauvegardeLu: (id: number) => appeler<boolean>('cheatengine_sans_sauvegarde_lu', { id }),
   /** 🧰 Ferme les Cheat Engine lancés par Frogtend et restés ouverts (par leur job) : `true` s'il n'en reste aucun. */
   cheatengineFermer: () => appeler<boolean>('cheatengine_fermer'),
+  /** 🎯 Lot 0.261.0 : la table ouverte pour la partie en cours, relue dans Cheat Engine par son canal. */
+  tableCeEtat: () => appeler<TableCeVue>('table_ce_etat'),
+  /** ✅ Active (ou coupe) une entrée de la table ouverte ; ses scripts parents coupés s'allument d'abord. */
+  tableCeActiver: (id: number, actif: boolean) => appeler<ActivationCe>('table_ce_activer', { id, actif }),
+  /** ◀ ▶ Règle la valeur (un nombre) d'une entrée de la table ouverte. */
+  tableCeValeur: (id: number, nombre: string) => appeler<{ valeur: string; actif: boolean }>('table_ce_valeur', { id, nombre }),
+  /** 🧰 Le lien coupé, Cheat Engine vivant : le fermer poliment depuis le menu (puis rouvrir les triches). Vrai : fermé. */
+  tableCeFermer: () => appeler<boolean>('table_ce_fermer'),
   /** Les parties d'un jeu Steam que Steam garde pour son nuage (lot B2) : ce qui serait mis à l'abri. */
   nuageSteamApercu: (id: number) => appeler<ApercuNuage>('nuage_steam_apercu', { id }),
   /** Les met à l'abri (`accepte` : la personne a confirmé une très grosse copie). */

@@ -306,6 +306,15 @@ function vueDe(e: Element): Rect {
   return { top: Math.max(r.top, 0), bottom: Math.min(r.bottom, ecran.bottom), left: Math.max(r.left, 0), right: Math.min(r.right, ecran.right) };
 }
 
+/** Un élément absent de la page, ou entièrement sorti de sa vue (le conteneur qui le fait défiler, sinon l'écran) : un
+ * preneur de la croix (◀ ▶ d'une valeur) n'agit pas sur lui. Un élément sans taille ne se juge pas (visible). */
+export function elementHorsDeVue(e: Element | null | undefined): boolean {
+  if (!e || !e.isConnected) return true;
+  const r = e.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return false;
+  return horsDeVue(r, vueDe(e));
+}
+
 /** Ce que le stick droit a fait défiler depuis la dernière sélection (`null` : rien). Seul ce défilement-là peut
  * mettre la sélection « hors de vue » : la molette, un lecteur en `position: fixed` ou les flèches du clavier gardent
  * leur comportement d'avant. */

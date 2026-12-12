@@ -98,6 +98,64 @@ pub struct TableServie {
     /// `null`, ou un code de refus (`anti_triche`…) : ni posée ni ouverte.
     #[serde(default, deserialize_with = "tolerant")]
     pub refus: Option<String>,
+    /// Les entrées de la table (contrat 1.68 § 3), pour leurs noms en français au menu en jeu (lot 0.261.0) : une entrée
+    /// mal formée est ignorée seule, jamais la table.
+    #[serde(default, deserialize_with = "entrees_tolerantes")]
+    pub entrees: Vec<EntreeServie>,
+}
+
+/// Une entrée servie (contrat 1.68 § 3) : seulement ce que le menu en jeu contrôle (id, parent, description) et montre
+/// (`description_fr`). Le reste (type, touche…) se relit dans Cheat Engine lui-même.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntreeServie {
+    pub id: u32,
+    #[serde(default)]
+    pub parent: Option<u32>,
+    /// Une description absente, `null` ou d'une autre forme vaut un texte vide (l'entrée reste, son nom ne concordera
+    /// simplement pas) ; coupée à `TEXTE_MAX` caractères.
+    #[serde(default, deserialize_with = "texte_tolerant")]
+    pub description: String,
+    #[serde(default, deserialize_with = "texte_fr_tolerant")]
+    pub description_fr: Option<String>,
+}
+
+/// Au plus tant d'entrées servies lues (une table plus longue : les suivantes gardent le nom de Cheat Engine).
+pub const ENTREES_SERVIES_MAX: usize = 500;
+/// Au plus tant de caractères par texte servi.
+pub const TEXTE_MAX: usize = 300;
+/// Au plus tant d'octets pour un fichier de noms notés (écrit comme relu).
+pub const NOMS_MAX: usize = 4 * 1024 * 1024;
+
+/// Un texte coupé à `TEXTE_MAX` caractères (jamais au milieu d'un caractère).
+fn couper(t: String) -> String {
+    match t.char_indices().nth(TEXTE_MAX) {
+        Some((i, _)) => t[..i].to_string(),
+        None => t,
+    }
+}
+
+fn texte_tolerant<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(couper(tolerant::<D, String>(d)?.unwrap_or_default()))
+}
+
+fn texte_fr_tolerant<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(tolerant::<D, String>(d)?.map(couper))
+}
+
+fn entrees_tolerantes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<EntreeServie>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(v.as_array().into_iter().flatten().take(ENTREES_SERVIES_MAX).filter_map(|e| serde_json::from_value(e.clone()).ok()).collect())
+}
+
+/// Au moins une entrée porte un nom français non vide (sinon il n'y a rien à noter ni à montrer comme traduit).
+pub fn noms_traduits(entrees: &[EntreeServie]) -> bool {
+    entrees.iter().any(|e| e.description_fr.as_deref().is_some_and(|t| !t.trim().is_empty()))
+}
+
+/// La table servie qui correspond EXACTEMENT à la table ouverte : même clé, même révision, même empreinte (jamais les
+/// textes d'une autre version).
+pub fn servie_identique(servies: Vec<TableServie>, cle: &str, revision: u64, sha256: &str) -> Option<TableServie> {
+    servies.into_iter().find(|x| x.cle == cle && x.revision == revision && x.sha256.eq_ignore_ascii_case(sha256))
 }
 
 impl TableServie {
@@ -504,6 +562,109 @@ pub async fn poser(source: &crate::source::Source, dossier: &Path, t: &TableServ
     .map(|n| posee(&n))
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Les NOMS FRANÇAIS des entrées, notés PAR PROFIL (décision 2 de Seb, 12/12) : dans le dossier de la session du profil
+// (`profils/<id>/tables-ce/`, ou `profils/<id>/simule/tables-ce/` en mode simulé), JAMAIS dans le manifeste commun du
+// jeu (`frogtend-tables.json`, partagé par tous les profils). La clé est (cle, revision, sha256) du fichier posé : les
+// textes d'une révision ne servent jamais pour une autre (à défaut, le menu montre les noms de Cheat Engine).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Le dossier des noms notés, dans le dossier de la session du profil.
+pub const DOSSIER_NOMS: &str = "tables-ce";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct NomsNotes {
+    cle: String,
+    revision: u64,
+    sha256: String,
+    entrees: Vec<EntreeServie>,
+}
+
+/// Le fichier des noms de (cle, revision, sha256) ; `None` : une clé ou une empreinte mal formée (rien n'est lu ni écrit).
+fn fichier_noms(dossier_session: &Path, cle: &str, revision: u64, sha256: &str) -> Option<PathBuf> {
+    let sha = sha256.to_ascii_lowercase();
+    (cle_sure(cle) && sha_sur(&sha) && revision > 0).then(|| dossier_session.join(DOSSIER_NOMS).join(format!("noms-{cle}-r{revision}-{sha}.json")))
+}
+
+/// Un numéro pour les fichiers temporaires de ce processus (deux écritures en même temps n'ont jamais le même).
+static TEMPORAIRE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Note les noms servis de la table `t` pour CE profil (écriture atomique, par un fichier temporaire au nom unique).
+/// `Ok(false)` : rien à noter (aucune entrée traduite — jamais un fichier de noms non traduits gardé pour de bon) ou
+/// trop gros (au-delà de `NOMS_MAX`).
+pub fn noter_noms(dossier_session: &Path, t: &TableServie) -> Resultat<bool> {
+    let Some(f) = fichier_noms(dossier_session, &t.cle, t.revision, &t.sha256) else { return Ok(false) };
+    if !noms_traduits(&t.entrees) {
+        return Ok(false);
+    }
+    let n = NomsNotes { cle: t.cle.clone(), revision: t.revision, sha256: t.sha256.to_ascii_lowercase(), entrees: t.entrees.clone() };
+    let octets = serde_json::to_vec(&n).map_err(|e| Erreur::Disque(e.to_string()))?;
+    if octets.len() > NOMS_MAX {
+        return Ok(false);
+    }
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let k = TEMPORAIRE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nom = f.file_name().and_then(|n| n.to_str()).unwrap_or("noms");
+    let tmp = f.with_file_name(format!("{nom}.{}-{k}.tmp", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, &octets).and_then(|_| std::fs::rename(&tmp, &f)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(true)
+}
+
+/// À la pose d'une nouvelle révision : les noms notés des révisions PLUS ANCIENNES de la même clé, dans CE profil
+/// seulement, sont effacés. Seuls les fichiers dont le nom est exactement celui que Frogtend écrit
+/// (`noms-<cle>-r<révision>-<64 hex>.json`) sont touchés ; rend leur nombre.
+pub fn oublier_noms_anciens(dossier_session: &Path, cle: &str, revision: u64) -> usize {
+    if !cle_sure(cle) {
+        return 0;
+    }
+    let dossier = dossier_session.join(DOSSIER_NOMS);
+    let Ok(lecture) = std::fs::read_dir(&dossier) else { return 0 };
+    let prefixe = format!("noms-{cle}-r");
+    let mut n = 0;
+    for e in lecture.flatten() {
+        let nom = e.file_name().to_string_lossy().into_owned();
+        let Some(reste) = nom.strip_prefix(&prefixe).and_then(|r| r.strip_suffix(".json")) else { continue };
+        let Some((rev, sha)) = reste.split_once('-') else { continue };
+        let ancienne = !rev.is_empty() && rev.bytes().all(|b| b.is_ascii_digit()) && rev.parse::<u64>().is_ok_and(|r| r < revision);
+        if ancienne && sha_sur(sha) && e.file_type().is_ok_and(|t| t.is_file()) && std::fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Pose la table `t` (comme `poser`), puis note ses noms français pour le profil de `dossier_session` et efface ceux
+/// des révisions plus anciennes de la même clé. Un échec des noms n'empêche jamais la pose (il est dit au journal par
+/// sa sorte seulement).
+pub async fn poser_et_noter(source: &crate::source::Source, dossier: &Path, dossier_session: &Path, t: &TableServie, journal: std::sync::Arc<dyn Fn(&str) + Send + Sync>) -> Resultat<TablePosee> {
+    let p = poser(source, dossier, t, journal.clone()).await?;
+    let (d, t2) = (dossier_session.to_path_buf(), t.clone());
+    let noms = tokio::task::spawn_blocking(move || {
+        let r = noter_noms(&d, &t2);
+        oublier_noms_anciens(&d, &t2.cle, t2.revision);
+        r
+    })
+    .await;
+    if let Ok(Err(e)) = noms {
+        let sorte = serde_json::to_value(&e).ok().and_then(|v| v["sorte"].as_str().map(String::from)).unwrap_or_default();
+        journal(&format!("Table Cheat Engine {} r{} : noms français pas notés ({sorte})", t.cle, t.revision));
+    }
+    Ok(p)
+}
+
+/// Les noms notés pour (cle, revision, sha256) dans CE profil — le fichier relu doit porter les trois, sinon rien.
+pub fn noms_notes(dossier_session: &Path, cle: &str, revision: u64, sha256: &str) -> Option<Vec<EntreeServie>> {
+    let f = fichier_noms(dossier_session, cle, revision, sha256)?;
+    std::fs::metadata(&f).ok().filter(|m| m.is_file() && m.len() <= NOMS_MAX as u64)?;
+    let n: NomsNotes = serde_json::from_slice(&std::fs::read(&f).ok()?).ok()?;
+    (n.cle == cle && n.revision == revision && n.sha256.eq_ignore_ascii_case(sha256)).then_some(n.entrees)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -907,5 +1068,162 @@ mod tests {
         suite.assert_hits(1);
         assert_eq!(std::fs::read(dossier.join("ce_1-r1-KingdomCome.CT")).unwrap(), CT);
         assert_eq!(etag_attendu(&kcd()), format!("\"{SHA}\""));
+    }
+
+    /// Lot 0.261.0 : les entrées servies de KCD se lisent (149, au plus 500), une entrée mal formée n'emporte pas la table.
+    #[test]
+    fn les_entrees_servies_se_lisent_une_par_une() {
+        let t = kcd();
+        assert_eq!(t.entrees.len(), 149);
+        let god = t.entrees.iter().find(|e| e.id == 202).unwrap();
+        assert_eq!((god.parent, god.description.as_str(), god.description_fr.as_deref()), (Some(186), "god mode", Some("Invincible")));
+        let mut v: Value = serde_json::from_str(KCD).unwrap();
+        v["cheat_engine"][0]["entrees"] = json!([{"id": "x"}, {"id": 5, "parent": null, "description": "a", "description_fr": 3}, 7]);
+        let t = tables_servies(&v).remove(0);
+        assert_eq!(t.entrees, vec![EntreeServie { id: 5, parent: None, description: "a".into(), description_fr: None }]);
+        v["cheat_engine"][0]["entrees"] = json!("rien");
+        assert!(tables_servies(&v)[0].entrees.is_empty());
+        v["cheat_engine"][0].as_object_mut().unwrap().remove("entrees");
+        assert!(tables_servies(&v)[0].entrees.is_empty());
+    }
+
+    /// Décision 2 de Seb (12/12) : les noms français sont notés PAR PROFIL (dossier de sa session), rattachés à
+    /// (cle, revision, sha256) ; un autre profil ne les lit jamais, une autre révision (ou empreinte) non plus, et le
+    /// manifeste commun du jeu n'est jamais touché.
+    #[test]
+    fn les_noms_francais_sont_notes_par_profil_et_par_revision() {
+        let d = tempfile::tempdir().unwrap();
+        let seb = d.path().join("profils/seb");
+        let lea = d.path().join("profils/lea");
+        let seb_simule = seb.join("simule");
+        let t = kcd();
+        assert!(noter_noms(&seb, &t).unwrap());
+        let lus = noms_notes(&seb, "ce_1", 1, SHA).unwrap();
+        assert_eq!(lus.len(), 149);
+        assert_eq!(noms_notes(&seb, "ce_1", 1, &SHA.to_ascii_uppercase()).map(|l| l.len()), Some(149));
+        // Un autre profil, le mode simulé du même profil : rien.
+        assert!(noms_notes(&lea, "ce_1", 1, SHA).is_none());
+        assert!(noms_notes(&seb_simule, "ce_1", 1, SHA).is_none());
+        // Une autre révision, une autre empreinte, une autre table : jamais ces textes.
+        assert!(noms_notes(&seb, "ce_1", 2, SHA).is_none());
+        assert!(noms_notes(&seb, "ce_1", 1, &"0".repeat(64)).is_none());
+        assert!(noms_notes(&seb, "ce_2", 1, SHA).is_none());
+        // Un fichier renommé à la main pour une autre révision : son contenu le trahit.
+        let vrai = fichier_noms(&seb, "ce_1", 1, SHA).unwrap();
+        let faux = fichier_noms(&seb, "ce_1", 2, SHA).unwrap();
+        std::fs::copy(&vrai, &faux).unwrap();
+        assert!(noms_notes(&seb, "ce_1", 2, SHA).is_none());
+        // Rien hors du dossier du profil, rien dans un manifeste de tables.
+        assert!(vrai.starts_with(seb.join(DOSSIER_NOMS)));
+        assert!(!d.path().join("profils/seb").join(MANIFESTE).exists());
+        // Une clé ou une empreinte mal formée : rien n'est écrit ni lu.
+        assert!(!noter_noms(&seb, &TableServie { cle: "../x".into(), ..kcd() }).unwrap());
+        assert!(!noter_noms(&seb, &TableServie { sha256: "abc".into(), ..kcd() }).unwrap());
+        assert!(!noter_noms(&lea, &TableServie { entrees: vec![], ..kcd() }).unwrap());
+        assert!(!lea.exists());
+        assert!(noms_notes(&seb, "../ce_1", 1, SHA).is_none());
+        // Illisible : rien (jamais une erreur).
+        std::fs::write(&vrai, b"pas du json").unwrap();
+        assert!(noms_notes(&seb, "ce_1", 1, SHA).is_none());
+        // Aucun fichier temporaire laissé derrière.
+        let restes: Vec<_> = std::fs::read_dir(seb.join(DOSSIER_NOMS)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        assert!(restes.is_empty(), "{restes:?}");
+    }
+
+    /// Relecture CONTRAT (I1) : des noms SANS traduction ne sont jamais notés (ils resteraient pour de bon), et une
+    /// traduction corrigée sous la même révision remplace les noms notés.
+    #[test]
+    fn des_noms_sans_traduction_ne_sont_jamais_notes() {
+        let d = tempfile::tempdir().unwrap();
+        let seb = d.path().join("profils/seb");
+        let mut t = kcd();
+        assert!(noms_traduits(&t.entrees));
+        for e in &mut t.entrees {
+            e.description_fr = if e.id % 2 == 0 { None } else { Some("  ".into()) };
+        }
+        assert!(!noms_traduits(&t.entrees));
+        assert!(!noter_noms(&seb, &t).unwrap());
+        assert!(!seb.exists());
+        // Une seule traduction suffit ; corrigée ensuite (même clé, révision, empreinte) : le fichier est réécrit.
+        t.entrees[0].description_fr = Some("Premier".into());
+        assert!(noter_noms(&seb, &t).unwrap());
+        t.entrees[0].description_fr = Some("Premier corrigé".into());
+        assert!(noter_noms(&seb, &t).unwrap());
+        let lus = noms_notes(&seb, "ce_1", 1, SHA).unwrap();
+        assert_eq!(lus[0].description_fr.as_deref(), Some("Premier corrigé"));
+    }
+
+    /// Relecture CONTRAT (M1, M2) : au plus 500 entrées, des textes coupés, une description `null` qui ne fait pas
+    /// tomber l'entrée, et un fichier trop gros jamais écrit.
+    #[test]
+    fn les_entrees_servies_sont_plafonnees_et_tolerantes() {
+        let mut v: Value = serde_json::from_str(KCD).unwrap();
+        let beaucoup: Vec<Value> = (1..=700).map(|i| json!({"id": i, "description": "x", "description_fr": "y"})).collect();
+        v["cheat_engine"][0]["entrees"] = Value::Array(beaucoup);
+        assert_eq!(tables_servies(&v)[0].entrees.len(), ENTREES_SERVIES_MAX);
+        let long = "é".repeat(1000);
+        v["cheat_engine"][0]["entrees"] = json!([{"id": 1, "description": null, "description_fr": long}, {"id": 2, "description": 5}]);
+        let t = tables_servies(&v).remove(0);
+        assert_eq!(t.entrees.len(), 2);
+        assert_eq!(t.entrees[0].description, "");
+        assert_eq!(t.entrees[0].description_fr.as_deref().map(|x| x.chars().count()), Some(TEXTE_MAX));
+        assert_eq!(t.entrees[1].description, "");
+        // Trop gros (au-delà de 4 Mo une fois écrit) : rien.
+        let d = tempfile::tempdir().unwrap();
+        let mut gros = kcd();
+        gros.entrees = (0..15_000).map(|i| EntreeServie { id: i, parent: None, description: "d".repeat(TEXTE_MAX), description_fr: Some("f".repeat(TEXTE_MAX)) }).collect();
+        assert!(!noter_noms(d.path(), &gros).unwrap());
+        assert!(!d.path().join(DOSSIER_NOMS).exists());
+    }
+
+    /// Relecture CONTRAT (M6) et LANCEMENT (M7) : la pose note les noms dans le dossier de la session du profil (jamais
+    /// à côté de la table), et efface ceux des révisions plus anciennes de la même clé — rien d'autre.
+    #[tokio::test]
+    async fn la_pose_note_les_noms_du_profil_et_oublie_les_anciennes_revisions() {
+        use httpmock::prelude::*;
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/triche/tables/ce_1/fichier");
+            t.status(200).header("x-sha256", SHA).header("etag", format!("\"{SHA}\"")).header("x-revision", "1").body(CT);
+        });
+        let d = tempfile::tempdir().unwrap();
+        let tables = d.path().join("Frogtend").join("tables");
+        let session = d.path().join("profils/seb");
+        let noms = session.join(DOSSIER_NOMS);
+        std::fs::create_dir_all(&noms).unwrap();
+        // Des fichiers voisins : une révision 0 (ancienne), une autre clé (ce_10), un nom pas de Frogtend.
+        let sha0 = "a".repeat(64);
+        for f in [format!("noms-ce_1-r0-{sha0}.json"), format!("noms-ce_10-r0-{sha0}.json"), "noms-ce_1-r0-abc.json".into(), "a-moi.txt".into()] {
+            std::fs::write(noms.join(f), b"{}").unwrap();
+        }
+        let mut t = kcd();
+        t.revision = 1;
+        poser_et_noter(&source(&m), &tables, &session, &t, muet()).await.unwrap();
+        assert!(noms.join(format!("noms-ce_1-r1-{SHA}.json")).is_file());
+        assert_eq!(noms_notes(&session, "ce_1", 1, SHA).map(|l| l.len()), Some(149));
+        assert!(!noms.join(format!("noms-ce_1-r0-{sha0}.json")).exists());
+        for garde in [format!("noms-ce_10-r0-{sha0}.json"), "noms-ce_1-r0-abc.json".into(), "a-moi.txt".into()] {
+            assert!(noms.join(&garde).exists(), "{garde}");
+        }
+        assert!(!tables.join(DOSSIER_NOMS).exists());
+        // Une révision plus ancienne que celle posée n'efface pas la plus récente.
+        assert_eq!(oublier_noms_anciens(&session, "ce_1", 1), 0);
+        assert_eq!(oublier_noms_anciens(&session, "../x", 9), 0);
+    }
+
+    /// Relecture CONTRAT (M6) : seule la table servie de même clé, même révision ET même empreinte est retenue.
+    #[test]
+    fn seule_la_table_servie_identique_donne_ses_noms() {
+        let t = kcd();
+        let autre_rev = TableServie { revision: 2, ..kcd() };
+        let autre_sha = TableServie { sha256: "0".repeat(64), ..kcd() };
+        let autre_cle = TableServie { cle: "ce_2".into(), ..kcd() };
+        let l = vec![autre_rev.clone(), autre_sha.clone(), autre_cle.clone()];
+        assert!(servie_identique(l.clone(), "ce_1", 1, SHA).is_none());
+        let mut l2 = l;
+        l2.push(t.clone());
+        assert_eq!(servie_identique(l2.clone(), "ce_1", 1, &SHA.to_ascii_uppercase()), Some(t));
+        assert_eq!(servie_identique(l2, "ce_1", 2, SHA), Some(autre_rev));
+        assert!(servie_identique(vec![], "ce_1", 1, SHA).is_none());
     }
 }

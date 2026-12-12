@@ -63,7 +63,9 @@ pub const VALIDITE_LANCEMENT_S: u64 = 120;
 /// `script_accepte` : la personne a dit oui à la question en français d'une table à script — alors seulement
 /// `script=1` est écrit, et l'autorun charge la table SANS la question de Cheat Engine ; sinon Cheat Engine garde sa
 /// propre question (le côté sûr).
-pub fn preparer_branchement(dossier_ce: &Path, pid: u32, table: Option<&Path>, script_accepte: bool, maintenant: u64) -> Resultat<()> {
+/// `canal` (lot 0.261.0) : le nom et le secret du canal que le script ouvre pour le menu en jeu (`canal_ce`), tirés au
+/// hasard pour CE branchement ; ils ne vivent que dans ce fichier, effacé à la lecture (jamais dans un journal).
+pub fn preparer_branchement(dossier_ce: &Path, pid: u32, table: Option<&Path>, script_accepte: bool, canal: Option<&crate::canal_ce::Canal>, maintenant: u64) -> Resultat<()> {
     let autorun = dossier_ce.join("autorun");
     std::fs::create_dir_all(&autorun)?;
     let script = autorun.join("frogtend.lua");
@@ -76,6 +78,9 @@ pub fn preparer_branchement(dossier_ce: &Path, pid: u32, table: Option<&Path>, s
         if script_accepte {
             contenu.push_str("script=1\n");
         }
+    }
+    if let Some(c) = canal {
+        contenu.push_str(&format!("canal={}\nsecret={}\n", c.nom(), c.secret()));
     }
     std::fs::write(dossier_ce.join(FICHIER_LANCEMENT), contenu)?;
     Ok(())
@@ -194,6 +199,9 @@ use std::time::Duration;
 /// Cheat Engine lancé par Frogtend : par son job (jamais par son nom).
 pub trait ProcessusCe: Send {
     fn pid(&self) -> u32;
+    /// Les processus vivants de son job (le lanceur et la version 64 bits qu'il relance) : le serveur du canal du menu
+    /// en jeu doit en être un (`canal_ce`).
+    fn pids(&self) -> Vec<u32>;
     /// Un de ses processus vit encore.
     fn vivant(&mut self) -> bool;
     /// Demande poliment à ses fenêtres de se fermer (WM_CLOSE, comme la croix) ; rend leur nombre.
@@ -259,6 +267,11 @@ fn fermer_poliment(p: &mut dyn ProcessusCe, attente: Duration) -> bool {
 /// Un Cheat Engine lancé par Frogtend est-il encore ouvert sur la partie `numero` ?
 pub fn ouvert_sur(numero: u64) -> bool {
     etat().en_cours.as_mut().is_some_and(|e| e.numero == numero && e.processus.vivant())
+}
+
+/// Les processus du job du Cheat Engine lancé pour la partie `numero` (vide : aucun).
+pub fn pids_de(numero: u64) -> Vec<u32> {
+    etat().en_cours.as_ref().filter(|e| e.numero == numero).map(|e| e.processus.pids()).unwrap_or_default()
 }
 
 /// Un Cheat Engine lancé par Frogtend vit-il encore pour une AUTRE partie que `numero` (resté ouvert après elle) ?
@@ -339,6 +352,31 @@ pub fn fermer(numero: u64, attente: Duration) -> FinCheatEngine {
         etat().restes.push(e);
         FinCheatEngine::ResteOuvert
     }
+}
+
+/// Lot 0.261.0 (relecture LANCEMENT, I3) : le lien du menu en jeu s'est coupé alors que Cheat Engine vit encore — la
+/// personne le ferme depuis le menu, POLIMENT (WM_CLOSE, `attente` au plus ; jamais tué), pour le rouvrir ensuite sur
+/// la MÊME partie (elle n'est pas notée finie). Encore là : il reste celui de la partie, rien n'est changé.
+pub fn fermer_pour_rouvrir(numero: u64, attente: Duration) -> FinCheatEngine {
+    let pris = {
+        let mut g = etat();
+        if g.en_cours.as_ref().is_some_and(|e| e.numero == numero) {
+            g.en_cours.take()
+        } else {
+            None
+        }
+    };
+    let Some(mut e) = pris else { return FinCheatEngine::PasLance };
+    if fermer_poliment(e.processus.as_mut(), attente) {
+        return FinCheatEngine::Ferme;
+    }
+    let mut g = etat();
+    if g.en_cours.is_none() {
+        g.en_cours = Some(e);
+    } else {
+        g.restes.push(e);
+    }
+    FinCheatEngine::ResteOuvert
 }
 
 /// « Fermer Cheat Engine » (le choix de la personne, après « resté ouvert ») : les Cheat Engine restés ouverts sont
@@ -564,7 +602,7 @@ struct ListePid {
 #[cfg(windows)]
 impl CeDansUnJob {
     /// Les processus vivants du job.
-    fn pids(&self) -> Vec<u32> {
+    fn pids_du_job(&self) -> Vec<u32> {
         use windows::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject};
         let mut l = ListePid { assignes: 0, dans_la_liste: 0, pids: [0; 64] };
         // SAFETY: lecture dans une structure de la taille annoncée, sur le handle du job gardé.
@@ -581,6 +619,9 @@ impl ProcessusCe for CeDansUnJob {
     fn pid(&self) -> u32 {
         self.enfant.id()
     }
+    fn pids(&self) -> Vec<u32> {
+        self.pids_du_job()
+    }
     /// Un processus au moins vit encore dans le job (le lanceur, ou la version 64 bits qu'il a relancée).
     fn vivant(&mut self) -> bool {
         use windows::Win32::System::JobObjects::{JobObjectBasicAccountingInformation, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION};
@@ -595,7 +636,7 @@ impl ProcessusCe for CeDansUnJob {
     }
     fn demander_fermeture(&mut self) -> usize {
         // Les fenêtres des processus DU JOB seulement (jamais celles de Frogtend), comme la croix.
-        crate::menu_jeu::quitter(None, &self.pids()).unwrap_or(0)
+        crate::menu_jeu::quitter(None, &self.pids_du_job()).unwrap_or(0)
     }
     fn terminer(&mut self, attente: Duration) -> bool {
         use windows::Win32::System::JobObjects::TerminateJobObject;
@@ -709,7 +750,7 @@ mod tests {
     #[test]
     fn le_branchement_pose_le_script_et_le_fichier_du_jeu() {
         let d = tempfile::tempdir().unwrap();
-        preparer_branchement(d.path(), 4242, Some(Path::new("E:\\Tables\\Dune.CT")), false, 1_800_000_000).unwrap();
+        preparer_branchement(d.path(), 4242, Some(Path::new("E:\\Tables\\Dune.CT")), false, None, 1_800_000_000).unwrap();
         assert_eq!(std::fs::read_to_string(d.path().join("autorun/frogtend.lua")).unwrap(), SCRIPT_AUTORUN);
         assert_eq!(std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(), "pid=4242\nexpire=1800000120\ntable=E:\\Tables\\Dune.CT\n");
         assert!(SCRIPT_AUTORUN.contains("openProcess(pid)") && SCRIPT_AUTORUN.contains("os.remove(fichier)"));
@@ -719,12 +760,19 @@ mod tests {
         assert!(SCRIPT_AUTORUN.contains("loadTable(ms, false, script == '1')") && SCRIPT_AUTORUN.contains("ms.destroy()"));
         assert!(!SCRIPT_AUTORUN.contains("loadTable(tableCT") && !SCRIPT_AUTORUN.contains("loadTable(ms, false, true)"));
         // `script=1` seulement après le oui à la question en français (sinon Cheat Engine garde la sienne).
-        preparer_branchement(d.path(), 4242, Some(Path::new("E:\\Tables\\Dune.CT")), true, 1_800_000_000).unwrap();
+        preparer_branchement(d.path(), 4242, Some(Path::new("E:\\Tables\\Dune.CT")), true, None, 1_800_000_000).unwrap();
         assert_eq!(std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(), "pid=4242\nexpire=1800000120\ntable=E:\\Tables\\Dune.CT\nscript=1\n");
-        preparer_branchement(d.path(), 7, None, true, 10).unwrap();
+        preparer_branchement(d.path(), 7, None, true, None, 10).unwrap();
         assert_eq!(std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(), "pid=7\nexpire=130\n", "pas de script sans table");
-        preparer_branchement(d.path(), 7, None, false, 10).unwrap();
+        preparer_branchement(d.path(), 7, None, false, None, 10).unwrap();
         assert_eq!(std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(), "pid=7\nexpire=130\n");
+        // Lot 0.261.0 : le nom et le secret du canal, tirés au hasard, passent par ce fichier seulement.
+        let canal = crate::canal_ce::Canal::nouveau();
+        preparer_branchement(d.path(), 7, None, false, Some(&canal), 10).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("frogtend-lancement.txt")).unwrap(),
+            format!("pid=7\nexpire=130\ncanal={}\nsecret={}\n", canal.nom(), canal.secret())
+        );
         // Le lancement a échoué : le fichier ne reste pas.
         oublier_branchement(d.path());
         assert!(!d.path().join(FICHIER_LANCEMENT).exists());
@@ -741,6 +789,67 @@ mod tests {
         let efface = s.find("os.remove(fichier)").unwrap();
         assert!(efface < s.find("os.time()").unwrap(), "effacé avant la décision, même périmé");
         assert!(!s.contains('\r'), "fins de ligne LF");
+    }
+
+    /// Lot 0.261.0 : le canal du menu en jeu, relu dans le script (il ne peut pas tourner ici sans Cheat Engine).
+    #[test]
+    fn le_canal_du_script_ne_s_ouvre_que_sur_un_lancement_valide_et_n_execute_rien_de_recu() {
+        let s = SCRIPT_AUTORUN;
+        // Le serveur n'est lancé QUE dans le bloc du fichier valide (daté, pas périmé), après l'attache et la table.
+        let valide = s.find("if pid and expire and os.time() <= expire then").unwrap();
+        let appel = s.find("servir(canal, secret, chargee, pid)").unwrap();
+        assert!(appel > valide && appel > s.find("openProcess(pid)").unwrap() && appel > s.find("loadTable(ms").unwrap());
+        assert_eq!(s.matches("servir(canal, secret, chargee, pid)").count(), 1, "un seul appel");
+        // L'attache au jeu protégée (une erreur ne casse pas le minuteur de Cheat Engine).
+        assert!(s.contains("if not pcall(function() openProcess(pid) end) then"));
+        assert!(s.contains("canal:match('^frogtend%-ce%-%x+$')") && s.contains("#secret >= 32") && s.contains("secret:match('^%x+$')"));
+        // Un seul exemplaire du tube ; le secret d'abord ; un secret faux ferme le canal (aucune boucle de réessai).
+        assert!(s.contains("createPipe(nomCanal, 4096, 262144, 1)"));
+        let secret = s.find("if lireLigne(tube) ~= ('secret ' .. secret) then").unwrap();
+        assert!(secret < s.find("while true do\n        local ligne = lireLigne(tube)").unwrap());
+        assert_eq!(s.matches("acceptConnection()").count(), 1, "un seul client, jamais réaccepté");
+        // Trois commandes fermées, comparées à des formes fixes ; le texte reçu n'est jamais exécuté.
+        assert!(s.contains("ligne == 'liste'") && s.contains("ligne:match('^activer (%d+) ([01])$')") && s.contains("ligne:match('^valeur (%d+) (%-?%d+%.?%d*)$')"));
+        for interdit in ["loadstring", "load(", "dofile", "loadfile", "require", "os.execute", "io.popen", "shellExecute", "autoAssemble("] {
+            assert!(!s.contains(interdit), "{interdit}");
+        }
+        // La liste des entrées : par le fil principal, relue par ID, protégée.
+        assert_eq!(s.matches("fil.synchronize(").count(), 3);
+        assert!(s.matches("getMemoryRecordByID(id)").count() == 2 && s.contains("getOpenedProcessID()"));
+        assert!(s.matches("pcall(").count() >= 15, "pcall partout");
+        // Activer : l'échec d'activation est écouté (sans nouvel essai), puis Active et AsyncProcessing relus.
+        assert!(s.contains("mr.OnActivationFailure = function(") && s.contains("return false -- jamais de nouvel essai en boucle"));
+        assert!(s.contains("return mr.Active end") && s.contains("return mr.AsyncProcessing end"));
+        // Une valeur : nombres seulement, d'après le type lu dans Cheat Engine, jamais une valeur montrée en hexadécimal.
+        assert!(s.contains("not NOMBRES[vt]") && s.contains("vtDouble = true") && s.contains("n == nil or enHexa(mr) then"));
+        // Relecture LANCEMENT (I1) : activer et régler seulement si le processus ouvert est le jeu, d'un seul bloc dans
+        // le fil principal.
+        assert!(s.contains("if not okP or ouvert ~= pid then
+    return 'err processus'"));
+        assert_eq!(s.matches("fil.synchronize(function() return surLeJeu(pid, function()").count(), 2);
+        // Relecture LANCEMENT (I2) : figée avant, refigée dans tous les cas (après un réglage protégé), puis relue.
+        let regler = &s[s.find("local function regler(").unwrap()..s.find("local function surLeJeu(").unwrap()];
+        let essai = regler.find("if not pcall(function() mr.NumericalValue = n end) then").unwrap();
+        let refige = regler.find("if fige then pcall(function() mr.Active = true end) end").unwrap();
+        assert!(essai < refige && refige < regler.find("local okA, actif = pcall(function() return mr.Active end)").unwrap());
+        assert!(!regler.contains("return 'err") || regler.find("return 'err type'").unwrap() < essai, "aucune sortie entre le défigeage et le refigeage");
+        assert!(!s.contains('\r'));
+    }
+
+    /// `luac -p` (syntaxe Lua). Ignoré par défaut : `luac` n'est pas installé sur ce PC ; lancé exprès
+    /// (`--ignored`), il ÉCHOUE si aucun `luac` n'est trouvé (jamais un succès silencieux).
+    #[test]
+    #[ignore = "luac absent de ce PC : à lancer avec --ignored sur un PC où luac est installé"]
+    fn le_script_autorun_a_une_syntaxe_lua_valide() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("frogtend.lua");
+        std::fs::write(&f, SCRIPT_AUTORUN).unwrap();
+        for outil in ["luac5.4", "luac54", "luac", "luac5.3"] {
+            let Ok(o) = crate::lancement::outil_sans_fenetre(outil).arg("-p").arg(&f).output() else { continue };
+            assert!(o.status.success(), "{outil} : {}", String::from_utf8_lossy(&o.stderr));
+            return;
+        }
+        panic!("aucun luac trouvé : la syntaxe Lua n'est PAS vérifiée");
     }
 
     #[test]
@@ -823,6 +932,9 @@ mod tests {
         fn pid(&self) -> u32 {
             4242
         }
+        fn pids(&self) -> Vec<u32> {
+            if self.vivant.load(std::sync::atomic::Ordering::SeqCst) { vec![4242, 4243] } else { vec![] }
+        }
         fn vivant(&mut self) -> bool {
             self.vivant.load(std::sync::atomic::Ordering::SeqCst)
         }
@@ -895,6 +1007,30 @@ mod tests {
         t.vivant.store(false, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(fermer(n + 2, VITE), FinCheatEngine::Ferme);
         assert_eq!(t.polies(), 0);
+    }
+
+    /// Relecture LANCEMENT (I3) : fermé depuis le menu pour être rouvert, la partie n'est PAS notée finie (un nouveau
+    /// branchement reste possible) ; qui ne se ferme pas reste celui de la partie, jamais tué.
+    #[test]
+    fn fermer_pour_rouvrir_garde_la_partie_et_ne_tue_jamais() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        vider();
+        let n = 9_000_301;
+        let (p, t) = faux(true, false);
+        assert_eq!(inscrire(n, p, PathBuf::from("ce"), "Seb".into(), VITE), Inscription::Inscrit);
+        assert_eq!(fermer_pour_rouvrir(n + 1, VITE), FinCheatEngine::PasLance, "une autre partie");
+        assert_eq!(fermer_pour_rouvrir(n, VITE), FinCheatEngine::Ferme);
+        assert!(!t.vit() && (t.polies(), t.forcees()) == (1, 0) && !ouvert_sur(n));
+        // La partie n'est pas finie : un nouveau Cheat Engine s'y inscrit.
+        let (p, _t2) = faux(true, false);
+        assert_eq!(inscrire(n, p, PathBuf::from("ce"), "Seb".into(), VITE), Inscription::Inscrit);
+        vider();
+        // Il ne se ferme pas : toujours celui de la partie, rien de tué.
+        let (p, t) = faux(false, false);
+        inscrire(n + 2, p, PathBuf::from("ce"), "Seb".into(), VITE);
+        assert_eq!(fermer_pour_rouvrir(n + 2, VITE), FinCheatEngine::ResteOuvert);
+        assert!(t.vit() && t.forcees() == 0 && ouvert_sur(n + 2));
+        vider();
     }
 
     /// Revue du 07/12 (L3) : il ne se ferme pas à la demande polie (« enregistrer la table ? ») : JAMAIS tué en fin de

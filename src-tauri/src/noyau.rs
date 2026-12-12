@@ -491,6 +491,8 @@ impl Noyau {
             crate::mods_anciens::DOSSIER_CACHE,
             crate::serveurs::DOSSIER_IMAGES,
             crate::nexus_relais::DOSSIER_VIGNETTES,
+            // Lot 0.261.0 : les noms français des tables Cheat Engine reçus par l'ancien jeton.
+            crate::tables_ce::DOSSIER_NOMS,
         ];
         for sous in sous_dossiers {
             let d = dossier.join(sous);

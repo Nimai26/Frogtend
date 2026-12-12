@@ -153,9 +153,16 @@ describe('Après le lancement : ce qui est dit (U2, L5)', () => {
       texte: '🧰 Cheat Engine est branché, derrière le jeu (Alt+Tab pour l’ouvrir). Il se fermera avec lui.',
       type: 'neutre',
     });
-    const canape = messageBranchement('branche', true).texte;
-    expect(canape).toContain('branché');
-    expect(canape).not.toMatch(/Alt|Tab|clavier pour/);
+    const canape = messageBranchement('branche', true);
+    expect(canape).toEqual({
+      texte: '🧰 Cheat Engine est branché, derrière le jeu. Il se fermera avec lui. Pour t’en servir, il faut l’écran du PC (souris et clavier).',
+      type: 'neutre',
+    });
+    expect(canape.texte).not.toMatch(/Alt|Tab/);
+    // « Branché » n'est dit QUE pour `branche` (jamais pour un Cheat Engine seulement ouvert ou pas branché).
+    for (const autre of ['pas_branche', 'ouvert'] as const) {
+      for (const c of [false, true]) expect(messageBranchement(autre, c).texte).not.toMatch(/est branché/);
+    }
   });
 
   it('pas branché à temps : jamais « branché », une alerte', () => {

@@ -6,6 +6,18 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 Triches Cheat Engine dans le menu en jeu (0.261.0) — ENSEMBLE, une étape à la fois
+- [ ] 1. Kingdom Come, fiche ▸ 🎯 Triches et mods ▸ ouvrir la table dans Cheat Engine, comme avant : Cheat Engine
+      s'ouvre et se branche AUSSI VITE qu'en 0.260.0, sans message d'alerte (rien ne doit avoir changé ici).
+- [ ] 2. En jeu, bouton Xbox ▸ « 🧰 Triches Cheat Engine » : après au plus quelques secondes de « Cheat Engine se
+      prépare… », la liste des triches s'affiche, en français. (Sinon : le message qui s'affiche, en capture.)
+- [ ] 3. Allumer une triche simple (A) : ✅ ; revenir au jeu et voir son effet ; la rééteindre.
+- [ ] 4. Une triche sous une autre éteinte : les deux s'allument, une ligne le dit.
+- [ ] 5. Une valeur : ◀ ▶ et LB/RB changent le nombre, A la fige ; en jeu, le nombre est bien celui choisi.
+- [ ] 6. B remonte d'un niveau, jusqu'au menu ; la croix ne saute jamais toute seule d'une ligne à l'autre.
+- [ ] 7. Fermer Cheat Engine à la main pendant la partie, puis rouvrir l'écran : il dit que Cheat Engine s'est fermé
+      et propose de rouvrir les triches.
+
 ## 📖 Manuels PDF dans Frogtend (0.260.0) — une étape à la fois
 - [x] 1. (✅ Seb 12/12 : « parfait ») Lance Dune, bouton Xbox ▸ 📖 Manuel et documents ▸ le manuel : la première fois, « Frogtend prépare ce
       document… » peut s'afficher un moment, puis Frogtend te demande LEQUEL ouvrir (deux manuels et un Lisez-Moi).

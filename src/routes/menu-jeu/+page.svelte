@@ -6,7 +6,7 @@
   import { isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { assezGrandPourUnFond } from '$lib/taodbox/fond';
-  import { adresseFondDuJeu, adressePageAnnexe, api, type Annexe, type DocumentJeu, type EtatMenuJeu } from '$lib/api';
+  import { adresseFondDuJeu, adressePageAnnexe, api, type Annexe, type DocumentJeu, type EntreeCeVue, type EtatMenuJeu, type TableCeVue, type TablePoseeCe } from '$lib/api';
   import LecteurLivret from '$lib/ludotheque/LecteurLivret.svelte';
   import LecteurMedia from '$lib/ludotheque/LecteurMedia.svelte';
   import VisionneuseCaptures from '$lib/captures/VisionneuseCaptures.svelte';
@@ -15,7 +15,8 @@
   import { arreterDocument, suiviDocument } from '$lib/ludotheque/documentsProgres.svelte';
   import { annulerDessus, choisir, confirmer, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
-  import { brancherCheatEngine as brancherSurLeJeu, brancherEnCours } from '$lib/mods/cheatengine';
+  import { brancherCheatEngine as brancherSurLeJeu, brancherEnCours, ouvrirTable } from '$lib/mods/cheatengine';
+  import * as tce from '$lib/mods/tableCeMenu';
   import { lignesTouches, SANS_TOUCHES } from '$lib/mods/trainer';
   import ListeSucces from '$lib/succes/ListeSucces.svelte';
   import SchemaManette from '$lib/manette/SchemaManette.svelte';
@@ -25,7 +26,7 @@
   import { emit } from '@tauri-apps/api/event';
   import type { InfosBoutons } from '$lib/manette/boutons';
   import type { ListeSucces as ListeSuccesDuJeu } from '$lib/succes/liste';
-  import { appliquerManette, arreterManette, defiler, demarrerManette, fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
+  import { appliquerManette, arreterManette, defiler, demarrerManette, elementHorsDeVue, fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
   import { auCanape, poserModeCanape } from '$lib/taodbox/canape';
   import type { Commande } from '$lib/taodbox/navigation';
   import { defilementRecu } from '$lib/taodbox/defilementRecu';
@@ -94,6 +95,43 @@
   let liste = $state<HTMLElement | null>(null);
   /** Cheat Engine sur ce PC (fourni par Firehouse) : le menu propose de le brancher sur le jeu. */
   let cheatEngine = $state<string | null>(null);
+  /** Sa version (une table trop récente pour lui ne s'ouvre pas). */
+  let versionCe: string | null = null;
+
+  // L'écran « 🎯 Triches de la table » (lot 0.261.0, décisions de Seb du 12/12) : les triches d'une table Cheat Engine
+  // ouverte, un écran par niveau. Un état À PART des triches de RetroArch (`triches`) : la pile des niveaux (`null` :
+  // écran fermé), remise à zéro au chargement et à la fermeture du menu.
+  let tableCe = $state<tce.PileTableCe | null>(null);
+  /** La table relue dans Cheat Engine (après chaque action, et à chaque entrée dans l'écran). */
+  let vueCe = $state<TableCeVue | null>(null);
+  /** L'entrée dont une commande est en route (⏳) : un second appui ne fait rien, le bouton Xbox ne referme rien. */
+  let ceEnCours = $state<number | null>(null);
+  /** Les échecs de cette visite (⚠ + la raison courte). */
+  let ceEchecs = $state<Record<number, string>>({});
+  /** La ligne « … s'est allumée d'abord, puis … » (décision 3 de Seb). */
+  let ceLigne = $state<string | null>(null);
+  /** « 🧰 Ouvrir les triches de ce jeu » (ou « Fermer Cheat Engine ») en route (le même parcours qu'au bureau). */
+  let ceOuverture = $state(false);
+  /** Les valeurs ◀ ▶ pas encore envoyées (id → nombre), pour l'affichage « 102 … » : la file les envoie. */
+  let ceEnAttente = $state<Record<number, string>>({});
+  /** Une relecture prévue (activation encore en route, Cheat Engine qui se prépare, noms cherchés). */
+  let ceRelecture: ReturnType<typeof setTimeout> | null = null;
+  const fileCe = tce.fileValeurs({
+    envoyer: async (id, nombre, silencieux) => {
+      if (!silencieux) ceEnCours = id;
+      try {
+        return await api.tableCeValeur(id, nombre);
+      } catch (e) {
+        if (!silencieux && visible) toast(tce.messageErreurCe(e, 'Cette valeur n’a pas pu changer.'), 'erreur');
+        return null;
+      } finally {
+        if (!silencieux && ceEnCours === id) ceEnCours = null;
+      }
+    },
+    occupe: () => ceEnCours !== null,
+    changement: (a) => (ceEnAttente = a),
+    apresEnvoi: () => void relireTableCe(),
+  });
 
   /** « Le jeu est figé » reçu du cœur pendant ce chargement : appliqué même si l'état lu est arrivé après. */
   let pauseRecue = false;
@@ -114,7 +152,10 @@
     fondJeu = adresse;
     // À la toute première ouverture, l'événement du cœur peut arriver avant la page : l'état dit aussi le mode.
     if (menu) modeTaodbox(menu.taodbox);
-    cheatEngine = (await api.emulateursInstalles().catch(() => [])).find((e) => e.id === 'cheatengine')?.programme ?? null;
+    const ce = (await api.emulateursInstalles().catch(() => [])).find((e) => e.id === 'cheatengine');
+    cheatEngine = ce?.programme ?? null;
+    versionCe = ce?.version ?? null;
+    viderTableCe();
     documents = null;
     succes = null;
     lecture = null;
@@ -166,8 +207,9 @@
       // Le bouton Xbox, menu ouvert : retour au jeu, jamais quand une question attend sa réponse.
       listen<Commande | 'reprendre'>('menu-manette', (e) => {
         if (e.payload !== 'reprendre') appliquerManette(e.payload);
-        // Pas pendant un branchement de Cheat Engine (« 🛟 Tes parties d'abord… ») : le menu garde la main.
-        else if (!fenetreOuverte() && !brancherEnCours()) reprendre();
+        // Pas pendant un branchement de Cheat Engine (« 🛟 Tes parties d'abord… ») ni une triche de la table en route :
+        // le menu garde la main.
+        else if (!fenetreOuverte() && !brancherEnCours() && ceEnCours === null && !ceOuverture) reprendre();
       }),
       // Le stick droit (le cœur n'envoie que menu ouvert, et seulement quand la vitesse change ; 0 au relâchement).
       listen<number>('menu-defiler', (e) => vitesseRecue(e.payload)),
@@ -193,6 +235,7 @@
         boutons = null;
         effets = false;
         captures = null;
+        viderTableCe();
       }),
     ];
     return () => {
@@ -456,6 +499,255 @@
     }
   }
 
+  // --- 🧰 Triches Cheat Engine (lot 0.261.0) ---
+
+  /** Une relecture plus tard (Cheat Engine qui se prépare, noms cherchés) ; une seule prévue à la fois. */
+  function planifierRelecture(ms: number) {
+    annulerRelecture();
+    ceRelecture = setTimeout(() => {
+      ceRelecture = null;
+      void relireTableCe();
+    }, ms);
+  }
+  function annulerRelecture() {
+    if (ceRelecture) clearTimeout(ceRelecture);
+    ceRelecture = null;
+  }
+  /** Les relectures « Cheat Engine se prépare… » de cette visite (bornées : le cœur dit « manqué » au bout de 30 s). */
+  let cePreparations = 0;
+  /** Les noms français déjà relus une fois après leur recherche (jamais en boucle). */
+  let ceNomsRelus = false;
+
+  /** L'écran se ferme (ou le menu) : la pile est remise à zéro, la main de la croix rendue ; une valeur ◀ ▶ pas encore
+   * envoyée part UNE fois, sans message (jamais perdue en silence, jamais en boucle). */
+  function viderTableCe() {
+    lacherValeurCe();
+    annulerRelecture();
+    void fileCe.fermer();
+    ceEnAttente = {};
+    tableCe = null;
+    vueCe = null;
+    ceEchecs = {};
+    ceLigne = null;
+  }
+
+  /** Entrer dans l'écran : les triches sont relues dans Cheat Engine. */
+  async function voirTableCe() {
+    fileCe.ouvrir();
+    tableCe = tce.pileVide();
+    vueCe = null;
+    ceEchecs = {};
+    ceLigne = null;
+    cePreparations = 0;
+    ceNomsRelus = false;
+    await premierBouton();
+    await relireTableCe('[data-entree], [data-sous]');
+  }
+
+  /** Le premier bouton utile de l'écran (jamais « ← Retour » s'il y a mieux). */
+  const PREMIER_CE = '[data-entree], [data-sous], [data-fermer-ce], [data-ouvrir-table]';
+
+  /** Relit les triches (après chaque action, et à chaque entrée). La sélection d'avant RESTE si son bouton existe encore ;
+   * sinon `cible`, sinon le premier bouton utile. */
+  async function relireTableCe(cible?: string) {
+    annulerRelecture();
+    if (!tableCe) return;
+    let v: TableCeVue;
+    try {
+      v = await api.tableCeEtat();
+    } catch (e) {
+      v = { etat: 'sans_canal', message: tce.messageErreurCe(e, 'Frogtend ne peut pas lire les triches de Cheat Engine pour le moment.'), noms_fr: false, noms_en_recherche: false, tronquee: false, entrees: [] };
+    }
+    if (!tableCe) return; // écran quitté pendant la lecture
+    vueCe = v;
+    let forcer = false;
+    if (v.etat !== 'pret') lacherValeurCe();
+    else {
+      const avant = tableCe.niveaux.length;
+      tce.reparerPile(tableCe, v.entrees);
+      if (tableCe.niveaux.length !== avant) {
+        // Un niveau a disparu : on remonte, la sélection va sur une triche (jamais « ← Retour »).
+        lacherValeurCe();
+        forcer = true;
+        cible = PREMIER_CE;
+      }
+    }
+    if (v.etat === 'prepare' && cePreparations < 40) {
+      cePreparations++;
+      planifierRelecture(1000);
+    } else if (v.noms_en_recherche && !ceNomsRelus) {
+      ceNomsRelus = true;
+      planifierRelecture(6000);
+    }
+    await tick();
+    const actuel = liste?.querySelector<HTMLElement>('[data-choisi]');
+    if (actuel && !forcer) return;
+    selectionner((cible ? liste?.querySelector<HTMLButtonElement>(cible) : null) ?? liste?.querySelector<HTMLButtonElement>(PREMIER_CE) ?? liste?.querySelector<HTMLButtonElement>('button'));
+  }
+
+  /** B : remonter d'un niveau (la sélection revient sur l'entrée qu'on quitte), ou quitter l'écran — jamais « Reprendre ». */
+  function retourTableCe() {
+    if (!tableCe) return;
+    lacherValeurCe();
+    ceLigne = null;
+    const pile = tableCe;
+    if (pile.niveaux.length) {
+      const id = pile.niveaux[pile.niveaux.length - 1];
+      revenir(() => tce.remonter(pile), tce.cibleRetour(vueCe?.entrees ?? [], id));
+    } else revenir(viderTableCe, '[data-ecran="table"]');
+  }
+
+  /** ▸ Les triches sous une entrée : un écran de plus. */
+  function entrerCe(id: number) {
+    if (!tableCe || !vueCe) return;
+    lacherValeurCe();
+    if (tce.entrer(tableCe, vueCe.entrees, id)) {
+      ceLigne = null;
+      void premierBouton('[data-entree], [data-sous]');
+    }
+  }
+
+  /** A : active ou coupe (une valeur : la fige ou la libère). Juste après ◀ ▶, le nouveau nombre part d'abord, puis la
+   * valeur est FIGÉE (décision de Seb : « change le nombre avant de figer »). Un second appui pendant une commande ne
+   * fait rien. */
+  async function basculerCe(e: EntreeCeVue) {
+    if (ceEnCours !== null || !vueCe) return;
+    if (fileCe.attente(e.id) !== undefined) {
+      const r = await fileCe.maintenant();
+      const lu = r[e.id];
+      // Pas envoyée (une commande en route : elle partira) ou échec (déjà dit) : rien de plus.
+      if (!lu || ceEnCours !== null) return;
+      // Déjà figée : elle l'est au nouveau nombre (le cœur la refige), la relecture suit l'envoi.
+      if (lu.actif) return;
+      return activerCe(e, true);
+    }
+    return activerCe(e, !e.actif);
+  }
+
+  async function activerCe(e: EntreeCeVue, actif: boolean) {
+    const entrees = vueCe?.entrees ?? [];
+    const { [e.id]: _ancien, ...autres } = ceEchecs;
+    ceEchecs = autres;
+    ceLigne = null;
+    ceEnCours = e.id;
+    let enRoute = false;
+    try {
+      const r = await api.tableCeActiver(e.id, actif);
+      if (r.echec) {
+        ceEchecs = { ...ceEchecs, [e.id]: r.echec };
+        toast(r.conseil ?? tce.messageEchec(e.nom), r.conseil ? 'neutre' : 'erreur');
+      } else {
+        ceLigne = tce.ligneAllumes(
+          r.allumes.map((id) => entrees.find((x) => x.id === id)?.nom ?? '?'),
+          e.nom,
+          r.autres,
+        );
+        enRoute = r.en_cours;
+      }
+    } catch (err) {
+      toast(tce.messageErreurCe(err), 'erreur');
+    } finally {
+      if (!enRoute) ceEnCours = null;
+    }
+    // Un script asynchrone encore en route : ⏳ gardé (A bloqué), relu toutes les 500 ms, 10 fois au plus.
+    if (enRoute) await suivreActivation(e.id, actif);
+    await relireTableCe();
+  }
+
+  async function suivreActivation(id: number, actif: boolean) {
+    try {
+      for (let i = 0; i < 10 && tableCe; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const v = await api.tableCeEtat().catch(() => null);
+        if (!v || !tableCe || v.etat !== 'pret') return;
+        vueCe = v;
+        const x = v.entrees.find((y) => y.id === id);
+        if (!x || x.actif === actif) return;
+      }
+      const nom = vueCe?.entrees.find((y) => y.id === id)?.nom;
+      if (nom && tableCe) ceLigne = `⏳ « ${nom} » démarre encore : regarde de nouveau dans un instant.`;
+    } finally {
+      if (ceEnCours === id) ceEnCours = null;
+    }
+  }
+
+  // ◀ ▶ sur une valeur (un nombre) : ±1 ; LB / RB (Page préc. / Page suiv. au clavier) : ±100. La croix est prise tant
+  // que la ligne est choisie, et rendue en la quittant (ou l'écran) ; jamais sur un bouton hors de vue ou disparu.
+  let rendreValeurCe: (() => void) | null = null;
+  function prendreValeurCe(e: EntreeCeVue) {
+    lacherValeurCe();
+    // Une valeur qui a aussi des enfants garde la croix pour atteindre son bouton « ▸ ».
+    if (!e.numerique || e.enfants > 0) return;
+    const id = e.id;
+    rendreValeurCe = prendreLaMain((c) => {
+      const pas = c === 'gauche' ? -1 : c === 'droite' ? 1 : c === 'precedent' ? -100 : c === 'suivant' ? 100 : 0;
+      if (!pas) return false;
+      if (elementHorsDeVue(liste?.querySelector(`[data-entree="${id}"]`)) || !vueCe?.entrees.some((x) => x.id === id && x.numerique)) return false;
+      changerValeurCe(id, pas);
+      return true;
+    });
+  }
+  function lacherValeurCe() {
+    rendreValeurCe?.();
+    rendreValeurCe = null;
+  }
+
+  function changerValeurCe(id: number, pas: number) {
+    const e = vueCe?.entrees.find((x) => x.id === id);
+    if (!e?.numerique) return;
+    fileCe.changer(id, e.valeur, pas);
+  }
+
+  /** Page préc. / Page suiv. au clavier sur une valeur : ±100 (comme LB / RB). */
+  function toucheValeurCe(ev: KeyboardEvent, e: EntreeCeVue) {
+    if (!e.numerique || (ev.key !== 'PageUp' && ev.key !== 'PageDown')) return;
+    ev.preventDefault();
+    changerValeurCe(e.id, ev.key === 'PageUp' ? -100 : 100);
+  }
+
+  /** « 🧰 Ouvrir les triches de ce jeu » DANS le menu (décision 4 de Seb) : le même parcours qu'au bureau (`ouvrirTable` :
+   * question du script, risque, parties à l'abri), avec la table posée de ce jeu. */
+  async function ouvrirTableCe() {
+    if (!menu || !cheatEngine || ceOuverture || branchement) return;
+    const jeu = menu.jeu;
+    const jeuPc = menu.plateforme === 'Windows';
+    ceOuverture = true;
+    try {
+      const posees = await api.cheatengineTablesPosees(jeu).catch(() => [] as TablePoseeCe[]);
+      // La liste servie (refus, script) : quelques secondes au plus ; hors ligne, la table posée s'ouvre quand même.
+      const servies = await Promise.race([
+        api.jeuTriches(jeu).then((t) => t.cheat_engine ?? null).catch(() => null),
+        new Promise<null>((r) => setTimeout(() => r(null), 8000)),
+      ]);
+      const choix = tce.tableAOuvrir(posees, servies);
+      if (!choix) {
+        toast(tce.AUCUNE_POSEE, 'neutre');
+        return;
+      }
+      await ouvrirTable(jeu, jeuPc, cheatEngine, choix.posee, choix.servie, versionCe, auCanape());
+    } finally {
+      ceOuverture = false;
+    }
+    cePreparations = 0;
+    ceNomsRelus = false;
+    await relireTableCe(PREMIER_CE);
+  }
+
+  /** 🧰 Le lien coupé, Cheat Engine vivant : le fermer poliment (jamais forcé), puis proposer de rouvrir les triches. */
+  async function fermerCeDepuisMenu() {
+    if (ceOuverture) return;
+    ceOuverture = true;
+    try {
+      const ferme = await api.tableCeFermer();
+      toast(ferme ? '🧰 Cheat Engine est fermé : tu peux rouvrir les triches de ce jeu.' : '🧰 Cheat Engine ne s’est pas fermé : il attend peut-être une réponse sur l’écran du PC.', ferme ? 'neutre' : 'erreur');
+    } catch (e) {
+      toast(tce.messageErreurCe(e, 'Cheat Engine ne s’est pas fermé.'), 'erreur');
+    } finally {
+      ceOuverture = false;
+    }
+    await relireTableCe('[data-ouvrir-table]');
+  }
+
   async function quitter() {
     if (!(await confirmer(`⏹ Quitter « ${menu?.titre} » ?`, { message: 'Pense à sauvegarder ta partie dans le jeu si besoin.', libelleValider: 'Quitter', danger: true })))
       return;
@@ -612,12 +904,15 @@
     if (fenetreOuverte()) return; // une fenêtre de confirmation a la main (Échap/B la ferme, sans reprendre le jeu)
     if (e.key !== 'Escape') return;
     // Un branchement de Cheat Engine en route (« 🛟 Tes parties d'abord… ») : B ne referme rien (revue 07/12, U1).
-    if (branchement || brancherEnCours()) {
+    // Une triche Cheat Engine en route (⏳) ou son ouverture : B attend aussi.
+    if (branchement || brancherEnCours() || ceOuverture || ceEnCours !== null) {
       e.preventDefault();
       return;
     }
     e.preventDefault();
     if (lecture) fermerLecture();
+    // 🎯 Triches de la table : B remonte d'un niveau, jamais jusqu'à « Reprendre » d'un coup.
+    else if (tableCe) retourTableCe();
     else if (succes) revenir(() => (succes = null), '[data-ecran="succes"]');
     else if (documents) revenir(() => (documents = null), '[data-ecran="documents"]');
     else if (options) revenir(() => (options = false), '[data-ecran="options"]');
@@ -799,6 +1094,97 @@
       {/each}
       <button class="btn" onclick={() => revenir(() => (trainer = false), '[data-ecran="trainer"]')}>← Retour</button>
     </div>
+  {:else if tableCe}
+    <!-- 🧰 Triches Cheat Engine (lot 0.261.0) : un écran par niveau ; B remonte d'un niveau. -->
+    {@const pile = tableCe}
+    {@const v = vueCe}
+    {@const toutes = v?.entrees ?? []}
+    {@const lignes = v?.etat === 'pret' ? tce.entreesDuNiveau(toutes, tce.niveauCourant(pile)) : []}
+    {@const fil = tce.filAriane(toutes, pile)}
+    {@const entete = v?.etat === 'pret' ? tce.enteteParent(toutes, tce.niveauCourant(pile)) : null}
+    <header>
+      <h1>🧰 Triches Cheat Engine</h1>
+      {#if fil}<p class="fil-ce">{fil}</p>{/if}
+      {#if v?.etat === 'pret'}
+        {#if menu.en_pause}<p class="muted">⏸ {tce.JEU_EN_PAUSE}</p>{/if}
+        {#if v.noms_en_recherche}<p class="muted" aria-live="polite">⏳ {tce.NOMS_EN_RECHERCHE}</p>
+        {:else if !v.noms_fr}<p class="muted">{tce.NOMS_INDISPONIBLES}</p>{/if}
+        {#if v.tronquee}<p class="muted">Ce jeu a beaucoup de triches : seules les premières sont montrées.</p>{/if}
+        {#if entete}<p class="ligne-info">{entete}</p>{/if}
+      {/if}
+      {#if ceLigne}<p class="ligne-info" aria-live="polite">{ceLigne}</p>{/if}
+    </header>
+    <div class="liste" bind:this={liste}>
+      {#if lignes.length > 8}
+        <button class="btn" onclick={retourTableCe}>← Retour</button>
+      {/if}
+      {#if !v}
+        <p class="muted" aria-live="polite">⏳ Lecture des triches…</p>
+      {:else if v.etat === 'prepare'}
+        <p class="muted" aria-live="polite">⏳ {v.message ?? 'Cheat Engine se prépare…'}</p>
+      {:else if v.etat !== 'pret'}
+        <p class="muted" aria-live="polite">
+          {v.etat === 'aucune' ? tce.AUCUNE_TABLE : v.etat === 'ferme' ? (v.message ?? tce.CE_FERME) : (v.message ?? tce.AUCUNE_TABLE)}
+        </p>
+        {#if v.etat === 'coupe'}
+          <button class="btn" data-fermer-ce aria-busy={ceOuverture} onclick={fermerCeDepuisMenu}>
+            🧰 Fermer Cheat Engine{ceOuverture ? ' (en cours…)' : ''}
+          </button>
+        {:else if cheatEngine && (v.etat === 'aucune' || v.etat === 'ferme')}
+          <button class="btn" data-ouvrir-table aria-busy={ceOuverture} onclick={ouvrirTableCe}>
+            {tce.OUVRIR}{ceOuverture ? ' (en cours…)' : ''}
+          </button>
+        {/if}
+      {:else}
+        {#each lignes as e (e.id)}
+          {@const etat = tce.etatLigne(e, toutes, ceEnCours, ceEchecs)}
+          {@const reglable = e.sorte === 'valeur' && e.numerique && e.enfants === 0}
+          {@const attente = ceEnAttente[e.id]}
+          <div class="ligne-ce" class:reglable>
+            {#if tce.activable(e)}
+              {#if reglable}
+                <!-- La souris : ◀ ▶ cliquables, hors de la navigation à la croix (la croix règle la ligne choisie). -->
+                <span class="fleche-ce" role="button" tabindex="-1" aria-label="Moins 1" onclick={() => changerValeurCe(e.id, -1)} onkeydown={() => {}}>◀</span>
+              {/if}
+              <button
+                class="btn entree-ce"
+                data-entree={e.id}
+                aria-pressed={e.sorte === 'valeur' ? undefined : e.actif}
+                aria-label={e.sorte === 'valeur' ? tce.etiquetteValeur(e, attente) : undefined}
+                aria-busy={ceEnCours === e.id}
+                onclick={() => basculerCe(e)}
+                onfocus={() => prendreValeurCe(e)}
+                onblur={lacherValeurCe}
+                onkeydown={(ev) => toucheValeurCe(ev, e)}
+              >
+                <span aria-hidden="true">{etat.icone}</span>
+                <span class="nom-ce">{e.nom}</span>
+                {#if e.sorte === 'valeur'}<span class="valeur-ce">{reglable ? tce.texteValeur(attente ?? e.valeur, attente !== undefined) : (e.valeur ?? '?')}</span>{/if}
+                <span class="etat-ce">{etat.mot}{etat.detail ? ` · ${etat.detail}` : ''}{e.sorte === 'valeur' && !e.numerique ? ' · se fige seulement' : ''}</span>
+              </button>
+              {#if reglable}
+                <span class="fleche-ce" role="button" tabindex="-1" aria-label="Plus 1" onclick={() => changerValeurCe(e.id, 1)} onkeydown={() => {}}>▶</span>
+              {/if}
+              {#if e.enfants > 0}
+                <button class="btn sous-ce" data-sous={e.id} onclick={() => entrerCe(e.id)}>{tce.libelleEnfants(e.enfants)}</button>
+              {/if}
+            {:else}
+              <button class="btn entree-ce" data-entree={e.id} onclick={() => entrerCe(e.id)}>
+                <span aria-hidden="true">📁</span>
+                <span class="nom-ce">{e.nom}</span>
+                <span class="etat-ce">{tce.libelleEnfants(e.enfants)}</span>
+              </button>
+            {/if}
+          </div>
+        {:else}
+          <p class="muted">Aucune triche à ce niveau.</p>
+        {/each}
+      {/if}
+      <button class="btn" onclick={retourTableCe}>← Retour</button>
+    </div>
+    <p class="aide muted">
+      Activer ou figer : A · Changer un nombre : ◀ ▶ (±1), {auCanape() ? 'LB / RB' : 'Page préc. / Page suiv.'} (±100) · Revenir : B ou Échap
+    </p>
   {:else if succes}
     <header>
       <h1>🏆 Succès</h1>
@@ -905,6 +1291,10 @@
         <button class="btn" data-ecran="trainer" onclick={() => revenir(() => (trainer = true))}>🎯 Trainer</button>
       {/if}
       {#if cheatEngine}<button class="btn" onclick={brancherCheatEngine} disabled={branchement}>🧰 Cheat Engine</button>{/if}
+      {#if cheatEngine && menu.plateforme === 'Windows'}
+        <!-- Lot 0.261.0 : les triches de la table ouverte, une à une, à la manette. -->
+        <button class="btn" data-ecran="table" disabled={branchement} onclick={voirTableCe}>🧰 Triches Cheat Engine</button>
+      {/if}
       {#if a('reset')}
         <!-- BigPEmu : sa fenêtre de triches revient à chaque rechargement du jeu (ReadMe : « any time a software image is loaded »). -->
         <button
@@ -1041,6 +1431,56 @@
     font-size: calc(17 * var(--u));
     justify-content: flex-start;
     text-align: left;
+  }
+  /* 🎯 Triches de la table : une ligne = le bouton de l'entrée, et son bouton « ▸ N triches » s'il a des enfants.
+   * Aucune couleur propre : le texte suit celle du bouton (choisi ou non) ; l'état se lit par une icône et un mot. */
+  .ligne-ce {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: calc(8 * var(--u));
+  }
+  .ligne-ce > .btn:only-child {
+    grid-column: 1 / -1;
+  }
+  .ligne-ce.reglable {
+    grid-template-columns: auto 1fr auto auto;
+    align-items: center;
+  }
+  /* ◀ ▶ pour la souris : petits, sans couleur propre (le texte suit le thème). */
+  .fleche-ce {
+    cursor: pointer;
+    padding: calc(4 * var(--u)) calc(8 * var(--u));
+    font-size: calc(17 * var(--u));
+    user-select: none;
+  }
+  .entree-ce {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: calc(4 * var(--u)) calc(10 * var(--u));
+    min-width: 0;
+  }
+  .nom-ce,
+  .etat-ce,
+  .valeur-ce,
+  .fil-ce,
+  .ligne-info {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .nom-ce {
+    flex: 1 1 calc(160 * var(--u));
+  }
+  .valeur-ce {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .etat-ce {
+    font-size: calc(14 * var(--u));
+  }
+  .fil-ce,
+  .ligne-info {
+    margin: calc(4 * var(--u)) 0 0;
   }
   .lecture {
     flex: 1;

@@ -20,6 +20,8 @@ pub mod mods_pc;
 pub mod packs_pc;
 /// M5a (04/12) : les TRAINERS FLiNG d'un jeu PC (contrat 1.63, lot 4a).
 pub mod trainers_pc;
+/// Lot 0.261.0 : les triches d'une table Cheat Engine ouverte, depuis le menu en jeu (canal `canal_ce`).
+pub mod tables_ce_menu;
 
 const ADRESSE_PAR_DEFAUT: &str = "https://jeux.hikari-no-sekai.fr";
 
@@ -379,6 +381,11 @@ pub async fn profil_ouvrir(
     Ok(p)
 }
 
+/// Pas de changement de jeton pendant une partie (ni pendant un autre changement de profil) : un refus clair.
+pub(crate) fn garde_changer_jeton(noyau: &Noyau, partie_en_cours: bool) -> Resultat<crate::partie::ChangementDeProfil<'_>> {
+    noyau.changer_de_profil(partie_en_cours, "change le jeton")
+}
+
 /// Une partie est-elle suivie en ce moment (le menu en jeu la tient, de son lancement à sa fin) ?
 fn partie_suivie(app: &AppHandle) -> bool {
     app.state::<crate::menu_jeu::MenuJeu>().partie().is_some()
@@ -402,6 +409,9 @@ pub async fn profil_actif(noyau: State<'_, Noyau>) -> Resultat<Option<ProfilVisi
 /// Remplace le jeton du profil ouvert, après l'avoir vérifié auprès de Firehouse (hors mode simulé).
 #[tauri::command]
 pub async fn profil_changer_jeton(app: AppHandle, noyau: State<'_, Noyau>, jeton: String) -> Resultat<Option<Value>> {
+    // Lot 0.261.0 (relecture CONTRAT, I2) : un jeu en cours joue au nom de ce jeton (ses triches, ses noms notés) —
+    // pas de changement de jeton sous lui, comme pas de changement de profil.
+    let _changement = garde_changer_jeton(&noyau, partie_suivie(&app))?;
     let c = connexion(&app);
     let compte = if c.simule { None } else { Some(Noyau::verifier_jeton(&c, &jeton).await?) };
     // Le compte du nouveau jeton (`username#grade`) : un autre que celui du cache vide d'abord ce qui avait été reçu
@@ -10214,7 +10224,9 @@ pub async fn cheatengine_lancer(
         }
     }
     let dossier = p.parent().map(std::path::PathBuf::from).unwrap_or_default();
-    let profil = noyau.actif().await.ok_or_else(|| Erreur::Profil("Aucun profil n'est ouvert.".into()))?.nom;
+    let actif = noyau.actif().await.ok_or_else(|| Erreur::Profil("Aucun profil n'est ouvert.".into()))?;
+    // Lot 0.261.0 : l'id du profil qui branche, retenu avec le canal (les noms ne se cherchent que pour lui).
+    let (profil, profil_id) = (actif.nom, actif.id);
     let (d, pr) = (dossier.clone(), profil.clone());
     tauri::async_runtime::spawn_blocking(move || crate::cheatengine::preparer(crate::cheatengine::CLE, &d, &pr))
         .await
@@ -10238,7 +10250,11 @@ pub async fn cheatengine_lancer(
                 .map_err(|_| Erreur::Disque("La vérification de la table s'est arrêtée brutalement.".into()))??;
         }
         let script = table.as_ref().is_some_and(|(_, n)| n.script) && script_accepte.unwrap_or(false);
-        crate::cheatengine::preparer_branchement(&dossier, pid_jeu, table.as_ref().map(|(c, _)| c.as_path()), script, secondes_maintenant())?;
+        // Lot 0.261.0 : le canal du menu en jeu, tiré au hasard pour CE branchement (jamais journalisé). Celui d'un
+        // branchement précédent de la partie est oublié d'abord (hors du fil asynchrone : il peut attendre une commande).
+        let _ = tauri::async_runtime::spawn_blocking(move || crate::canal_ce::oublier(numero)).await;
+        let canal = crate::canal_ce::Canal::nouveau();
+        crate::cheatengine::preparer_branchement(&dossier, pid_jeu, table.as_ref().map(|(c, _)| c.as_path()), script, Some(&canal), secondes_maintenant())?;
         // L'horloge du branchement part juste APRÈS l'écriture du fichier (jamais plus tôt que lui).
         let ecrit_a = std::time::Instant::now();
         let (p2, d2) = (p.clone(), dossier.clone());
@@ -10284,8 +10300,40 @@ pub async fn cheatengine_lancer(
         .unwrap_or(crate::cheatengine::Branchement::PasBranche);
         let issue = match branchement {
             crate::cheatengine::Branchement::Branche => {
-                let avec = table.as_ref().map(|(_, n)| format!(", table {} r{} transmise", n.cle, n.revision)).unwrap_or_default();
+                // « Branché » = le fichier de lancement lu (comme à l'étape 1), et la main est rendue tout de suite. Lot
+                // 0.261.0 (relecture LANCEMENT, I4) : l'accusé du canal du menu en jeu se fait EN ARRIÈRE-PLAN — le
+                // serveur est un processus du job de CE Cheat Engine, il a ouvert LE jeu (son PID) et chargé la table
+                // donnée ; tant qu'il n'est pas venu, le menu dit « Cheat Engine se prépare… ».
+                let avec = table.as_ref().map(|(_, n)| format!(", table {} r{}", n.cle, n.revision)).unwrap_or_default();
+                let ouverte = table.as_ref().map(|(_, n)| crate::canal_ce::TableOuverte { cle: n.cle.clone(), revision: n.revision, sha256: n.sha256.clone() });
+                let avec_table = ouverte.is_some();
+                crate::canal_ce::attendre_accuse(numero);
                 noyau.journaliser(&format!("Cheat Engine branché sur le jeu {jeu} (partie {numero}){avec}"));
+                let app3 = app.clone();
+                let profil_id = profil_id.clone();
+                tauri::async_runtime::spawn(async move {
+                    let accuse = tauri::async_runtime::spawn_blocking(move || {
+                        let autorise = |pid: u32| crate::cheatengine::pids_de(numero).contains(&pid);
+                        let vivant = || crate::cheatengine::ouvert_sur(numero);
+                        crate::canal_ce::brancher(&canal, &autorise, &vivant, pid_jeu, avec_table, crate::canal_ce::ATTENTE_CANAL).map(|(client, l)| {
+                            let n = l.entrees.len();
+                            let b = crate::canal_ce::Branche { numero, pid_jeu, table: ouverte, client: Some(client), perdu: None, noms_cherches: false, profil: Some(profil_id) };
+                            (crate::canal_ce::accuse_recu(b), n)
+                        })
+                    })
+                    .await
+                    .map_err(|_| Erreur::Disque("L'attente de Cheat Engine s'est arrêtée brutalement.".into()))
+                    .and_then(|r| r);
+                    let noyau = app3.state::<Noyau>();
+                    match accuse {
+                        Ok((true, n)) => noyau.journaliser(&format!("Cheat Engine du jeu {jeu} (partie {numero}) : canal du menu accusé, {n} entrées")),
+                        Ok((false, _)) => {}
+                        Err(e) => {
+                            crate::canal_ce::accuse_manque(numero);
+                            noyau.journaliser(&format!("Cheat Engine du jeu {jeu} (partie {numero}) : canal du menu sans accusé ({})", sorte_erreur(&e)));
+                        }
+                    }
+                });
                 "branche"
             }
             crate::cheatengine::Branchement::PasBranche => {
@@ -10368,7 +10416,9 @@ pub async fn cheatengine_table_poser(app: AppHandle, noyau: State<'_, Noyau>, id
     }
     let app = app.clone();
     let journal: std::sync::Arc<dyn Fn(&str) + Send + Sync> = std::sync::Arc::new(move |l: &str| app.state::<Noyau>().journaliser(l));
-    let posee = crate::tables_ce::poser(&s.source, &dossier, &t, journal).await;
+    // Lot 0.261.0 (décision 2 de Seb) : les noms français de CETTE révision notés pour CE profil (ceux des révisions
+    // plus anciennes effacés), pour le menu en jeu hors ligne ; un échec n'empêche pas la pose.
+    let posee = crate::tables_ce::poser_et_noter(&s.source, &dossier, &s.dossier, &t, journal).await;
     match &posee {
         Ok(p) => noyau.journaliser(&format!("Table Cheat Engine {} r{} posée pour le jeu {id} ({} octets)", p.cle, p.revision, p.taille)),
         Err(e) => noyau.journaliser(&format!("Table Cheat Engine {cle} r{revision} pas posée pour le jeu {id} ({})", sorte_erreur(e))),
@@ -10399,6 +10449,8 @@ fn premier_plan_apres_cheatengine(app: &AppHandle, numero: u64, jeu: i64, pid_pa
 /// table) : il n'est PAS tué ; l'interface le dit, avec « Fermer Cheat Engine » (`cheatengine_fermer`). Ses réglages
 /// sont rangés dans le profil par le suivi de `cheatengine_lancer`, qui voit ses processus partir.
 pub(crate) async fn cheatengine_apres_la_partie(app: &AppHandle, numero: u64, id: i64) {
+    // Le canal du menu en jeu de cette partie est oublié (le tube se ferme avec lui).
+    let _ = tauri::async_runtime::spawn_blocking(move || crate::canal_ce::oublier(numero)).await;
     let fin = tauri::async_runtime::spawn_blocking(move || crate::cheatengine::fermer(numero, crate::cheatengine::ATTENTE_FERMETURE))
         .await
         .unwrap_or(crate::cheatengine::FinCheatEngine::PasLance);
