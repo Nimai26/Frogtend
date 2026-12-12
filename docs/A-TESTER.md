@@ -11,7 +11,7 @@
       s'ouvre et se branche AUSSI VITE qu'en 0.260.0, sans message d'alerte (rien ne doit avoir changé ici).
 - [x] 2. (✅ Seb 12/12 : le canal marche dans la vraie Cheat Engine ; noms anglais pendant « Recherche des noms français… », puis FR à la réouverture) En jeu, bouton Xbox ▸ « 🧰 Triches Cheat Engine » : après au plus quelques secondes de « Cheat Engine se
       prépare… », la liste des triches s'affiche, en français. (Sinon : le message qui s'affiche, en capture.)
-- [ ] 3. Allumer une triche simple (A) : ✅ ; revenir au jeu et voir son effet ; la rééteindre.
+- [x] 3. (✅ Seb 12/12, Crochetage facile, captures) Allumer une triche simple (A) : ✅ ; revenir au jeu et voir son effet ; la rééteindre.
 - [ ] 4. Une triche sous une autre éteinte : les deux s'allument, une ligne le dit.
 - [ ] 5. Une valeur : ◀ ▶ et LB/RB changent le nombre, A la fige ; en jeu, le nombre est bien celui choisi.
 - [ ] 6. B remonte d'un niveau, jusqu'au menu ; la croix ne saute jamais toute seule d'une ligne à l'autre.
