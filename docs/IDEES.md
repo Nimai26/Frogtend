@@ -308,4 +308,5 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   Alt+Tab sans Frogtend (vérifié par Seb). Relevé : fenêtre exstyle TOPMOST (0x40008), style 0x14000000. Pistes : (1)
   détecter un jeu en plein écran exclusif (fenêtre TOPMOST qui couvre son écran et se réduit au premier menu) et
   proposer « 🖥 Agrandir sa fenêtre à tout l'écran » (mode fenêtré du jeu) ; (2) après « Reprendre », remettre la
-  fenêtre sur son écran d'avant si le jeu l'a déplacée (à essayer avec Seb : un jeu exclusif peut refuser).
+  fenêtre sur son écran d'avant si le jeu l'a déplacée (à essayer avec Seb : un jeu exclusif peut refuser). Essai Seb 12/12 : jeu en FENÊTRE + « 🖥 Agrandir sa fenêtre à tout l'écran » → le jeu reste sur l'écran
+  principal ✅, mais se réduit encore pendant le menu (le jeu lui-même, à la perte du premier plan ; « pas grave »).
