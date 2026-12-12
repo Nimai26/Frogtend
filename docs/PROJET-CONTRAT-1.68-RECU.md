@@ -1,12 +1,14 @@
 # Projet de contrat 1.68 — 🎯 Les TABLES CHEAT ENGINE servies (besoin 77 de Frogtend)
 
-> FIGÉ le 08/12/2026 (« bon pour figer » de Frogtend avec a, b, c — § 8). Projet du 08/12, pas encore servi.
+> FIGÉ le 08/12/2026 (« bon pour figer » de Frogtend avec a, b, c — § 8). Lot T1 servi par Firehouse 4.62.0
+> (`API_JEUX_VERSION` 1.68) : dépôt par un admin, relecture, service, fichier, retours. Lot T2 (FearLess) à venir.
 > Décisions de Seb :
 > - 07/12 (formulaire) : tables CE après SKSE64 et l'anti-triche ; un compte FearLess pour Firehouse (coffre), dont
 >   Seb valide la création au moment de la faire.
 > - 04/12 : une table .CT s'ouvre dans Cheat Engine visible.
 > - 08/12 : « Oui on permet la triche hors ligne » pour les MODS ; Seb a confirmé à Frogtend (« Confirmé A ») que
 >   Cheat Engine et les trainers restent au refus sur un jeu à anti-triche (règle 1.63, exception d'un admin).
+>   ⚠️ 09/12 (besoin 80, Seb) : Cheat Engine N'EST PLUS refusé — voir (d) ; les trainers, si.
 > Règle commune : **un client 1.67 qui ignore les nouvelles clés ne voit aucun changement** (`cheat_engine` reste une
 > liste, vide tant qu'aucune table n'est servie).
 
@@ -17,7 +19,7 @@
 | 1. Où vit la table | `/jeu/{id}/triche` ▸ `cheat_engine[]` (par media_id : PC **et** émulé), et `/triche/recherche` pour un jeu sans fiche. Pas dans le registre `/nexus/outils` : une table n'est pas un outil, elle appartient à un jeu. |
 | 2. Identité | `cle` stable `ce_<n>`, `revision`, `nom_fichier` exact, `taille`, `sha256` ; `GET\|HEAD …/fichier` avec Range/206, ETag = sha256, 409 `table_changee`, 404 si caché. `.CETRAINER` refusé au dépôt. |
 | 3. Cible | `cible` : `plage` (forme des trainers), `version_exe` confirmées, `processus`, `bits` ; `emule` pour un jeu émulé (`emulateur`, `coeur`, `serial`, `region`, `extension_memoire`). |
-| 4. Sécurité | `securite` : `lua`, `lua_global`, `appels_sensibles` (liste fermée), `table_version`, `ce_min`, `verdict` ; table **relue avant service**. Anti-triche : `anti_triche` (forme 1.67) ; jeu `present` = table servie avec `refus: "anti_triche"` (comme les trainers), sauf exception d'un admin → avertissement « hors ligne seulement ». |
+| 4. Sécurité | `securite` : `lua`, `lua_global`, `appels_sensibles` (liste fermée), `table_version`, `ce_min`, `verdict` ; table **relue avant service**. Anti-triche : `anti_triche` (forme 1.67) ; jeu `present` = table servie avec l'avertissement `anti_triche` (« Risque de bannissement », Seb 09/12 ; plus de refus), « Hors ligne seulement » avec l'exception d'un admin. |
 | 5. Origine | `source` {`sorte` depot\|fearless, `url_affichee`, `auteur`, `publie_le`}. Usage privé de la famille (Seb 28/10) : la licence n'est pas un motif de refus. Compte FearLess : décidé par Seb (§ 6). |
 | 6. Grade | Comme la fiche : caché = 404 comme inexistant ; table d'un jeu adulte = admin seul. |
 | 7. Français | `entrees[]` avec `description_fr` et `touche` (§ 3). |
@@ -73,9 +75,12 @@
   RetroArch>"|null, serial|null, region|null, extension_memoire: "<texte>"|null}`. Les tables d'émulateurs dépendent
   presque toujours de l'émulateur et de sa version : sans `emulateur`, Frogtend la propose comme « non essayée ».
 - **`anti_triche`** : la clé 1.67 du jeu PC (`etat`, `liste`, `texte`) ; `null` pour un jeu émulé.
-- **`refus`** : `null`, ou `"anti_triche"` pour un jeu `present` sans l'exception d'un admin (la même que celle des
-  trainers, `POST /api/jeux/mods-pc/{jeu}/anti-triche-exception`). Frogtend ne l'ouvre pas et le dit.
-- **`avertissements[]`** (`sorte` en liste fermée) : `anti_triche` (jeu `present` avec exception : « Hors ligne seulement »), `version`
+- **`refus`** : toujours `null` pour l'anti-triche depuis le 09/12 (besoin 80, décision de Seb confirmée par
+  formulaire) ; le champ reste dans la forme. Avant : `"anti_triche"` pour un jeu `present` sans exception d'un admin.
+  Les trainers, eux, gardent leur refus.
+- **`avertissements[]`** (`sorte` en liste fermée) : `anti_triche` (jeu `present` : « Risque de bannissement… joue sans
+  connexion » ; avec l'exception d'un admin : « Hors ligne seulement… » — Frogtend en fait sa question « ⚠ Risque de
+  bannissement », la personne choisit), `version`
   (plage qui ne couvre pas ou inconnue), `lua` (la table exécute du Lua à l'ouverture), `emulateur` (table d'émulé
   sans émulateur nommé).
 
@@ -115,14 +120,21 @@ Une .CT est du XML ; elle peut exécuter du code. Firehouse la relit **au dépô
 ## 4. Les routes
 
 - **`GET /api/jeux/v1/jeu/{id}/triche`** et **`GET /api/jeux/v1/triche/recherche`** : `cheat_engine[]` rempli (même
-  ordre : `version_exe` confirmée, puis plage qui couvre, puis la plus récente). Le texte « pas encore » de la note
-  disparaît quand une table est servie.
+  ordre : `version_exe` confirmée, puis plage qui couvre, puis la plus récente). `note` vaut `null` dès qu'une table
+  est servie (besoin 80 ; avant le 09/12 elle restait servie par erreur).
 - **`GET|HEAD /api/jeux/v1/triche/tables/{cle}/fichier`** : le .CT tel que déposé. Range/206, `ETag` = sha256,
   `X-Sha256`, `X-Revision`, `Content-Disposition: attachment` avec `nom_fichier`. 404 `introuvable` (inexistante,
-  cachée ou refusée), 409 `table_changee` (fichier abîmé sur le disque).
-- **Écran d'admin** (cockpit, 🧩 Mods PC ▸ jeu ▸ onglet Trainers, et la fiche d'un jeu émulé) : déposer un .CT
-  (jeu, page d'origine), corriger plage, processus, émulateur, traductions, accepter ou refuser un script ; outil IA
-  `media_jeu_triche` geste `table` (parité).
+  cachée ou refusée), 409 `table_changee` (fichier abîmé sur le disque). Corps des erreurs (relevé réel 09/12) :
+  `{"ok": false, "code": "introuvable", "detail": "introuvable"}` et
+  `{"ok": false, "code": "table_changee", "detail": "le fichier de la table est abîmé chez Firehouse"}`. En-têtes :
+  `ETag: "<sha256>"` (**avec** guillemets), `X-Sha256: <sha256>` (sans), `X-Revision: <n>`. Une table d'un jeu dont la
+  fiche est cachée à Frogtend (« née de la bibliothèque », 1.69 § 8.3) reste servie : le 404 relevé sur `ce_1` le
+  09/12 est corrigé en 4.67.0 ; un jeu réservé reste fermé.
+- **Écran d'admin** (cockpit, 🧩 Mods PC ▸ jeu ▸ onglet Trainers ; pour un jeu émulé, la route par `media_id`) :
+  déposer un .CT (jeu, page d'origine), corriger plage, processus, émulateur, traductions, accepter ou refuser un
+  script. Routes `GET /api/jeux/tables-ce?media_id=|jeu=`, `POST /api/jeux/tables-ce/deposer`, `GET
+  /api/jeux/tables-ce/{cle}/scripts`, `POST /api/jeux/tables-ce/{cle}/{accepter|corriger|retirer|traduire}` ; outil
+  IA `media_jeu_tables_ce` (mêmes gestes, sauf le dépôt).
 
 ## 5. Les retours
 
@@ -180,7 +192,13 @@ emulateur|null, version_emulateur|null, evenement, le}]}` (mesure : § 8 point 5
   un fichier dont l'empreinte ou la taille diffère.
 - (c) **`ce_min`** : chaîne de nombres séparés par des points ; comparaison **numérique champ par champ**, les champs
   manquants valant 0 (« 7.5 » = 7.5.0.0 ≤ 7.7.0.10621). `null` = inconnue → Frogtend affiche l'avertissement `version`.
-- (d) Exception d'un admin sur un jeu `present` : Frogtend garde le refus de Cheat Engine sur tout jeu à anti-triche
-  connu (Seb 08/12) ; une table servie avec l'exception ne s'ouvrira pas tant que Seb ne tranche pas autrement
-  (question posée par Frogtend). Rien à changer chez Firehouse.
+- (d) **Jeu `present` (Seb 09/12, besoin 80, remplace la règle du 08/12)** : Cheat Engine n'est plus refusé.
+  Firehouse sert la table avec `refus: null`, le bloc `anti_triche` et un avertissement `anti_triche` (texte « Risque
+  de bannissement », ou « Hors ligne seulement » si un admin a posé l'exception). Frogtend pose sa question « ⚠ Risque
+  de bannissement » et la personne choisit. Les trainers restent refusés.
+- (d bis) **Textes des entrées (besoin 80)** : `description_fr` et `texte_fr` sont écrits pour un novice — majuscule
+  en tête, ni touche du clavier (elle est dans `touche`), ni crochet, ni formule ; un texte vide de sens (« No
+  description ») est servi à `null` : Frogtend montre alors `description`. La traduction évite le jargon (« pointeur »,
+  « adresse ») ; une entrée purement technique s'appelle « Réglage interne (ne pas modifier) ».
+- (d ter) **`note`** : `null` dès qu'une table est servie (elle ne parle que d'une absence).
 - (e) Rangement d'une table d'un jeu émulé chez Frogtend : à décider chez lui (jamais à côté d'une ROM importée).

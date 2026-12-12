@@ -1227,6 +1227,22 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   **À trancher avec Seb** : une table posée que Firehouse ne sert plus (retirée, ou cachée à ce profil) reste ouvrable
   (fichier vérifié à la pose) ; seul un `refus` servi, relu à chaque ouverture, la bloque. Si Firehouse retire une table
   parce que son script est jugé dangereux, faut-il bloquer aussi les copies posées ?
+  **Étape 2 — décisions de Seb (12/12, après les trois experts) ; lot 0.261.0** :
+  (1) une `valeur` : A la FIGE à son niveau actuel ou la libère, ET ◀ ▶ change le nombre (±1, LB/RB ±100) avant de
+  figer → 3e commande fermée du canal `valeur <id> <nombre>`, nombres seulement (type lu dans Cheat Engine) ; (2) hors
+  ligne : les noms français notés PAR PROFIL (dossier du profil, jamais dans le manifeste commun du jeu), rattachés à
+  (cle, revision, sha256) du fichier posé ; jamais les textes d'une révision sur une autre (sinon noms de Cheat Engine,
+  avec une ligne qui le dit) ; (3) une entrée sous un parent coupé : Frogtend allume le parent puis l'entrée et le dit
+  en une ligne ; (4) table pas encore ouverte : bouton « 🧰 Ouvrir la table » DANS le menu en jeu, mêmes questions
+  qu'au bureau (script, risque, parties à l'abri).
+  Choix techniques (experts) : canal nommé ouvert par l'autorun SEULEMENT quand le fichier de lancement est valide
+  (nom et secret aléatoires passés par ce fichier, effacé à la lecture ; un seul client ; secret faux = canal fermé ;
+  commandes fermées `liste`/`activer`/`valeur`, aucun Lua reçu exécuté ; `pcall` partout ; `thread.synchronize`) ;
+  côté Rust : PID du serveur vérifié dans le job de Cheat Engine, délai borné, `liste` rend le PID ouvert + IDs +
+  descriptions + parents (contrôle contre les `entrees` servies) ; accusé du canal = vrai « branché ». Dépendance :
+  fonction `Win32_System_Pipes` du paquet `windows` déjà utilisé (rien d'installé sur le PC). Essais : faux serveur
+  dans les tests ; avec Seb seulement, la vraie Cheat Engine (createPipe jamais essayé), d'abord sur un jeu sans
+  enjeu.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
