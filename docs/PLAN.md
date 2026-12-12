@@ -1960,6 +1960,10 @@ ni LauncherInstalled.dat, ni catcache.bin), programme dans `%LOCALAPPDATA%\Epic 
 `expected_bytes`), `cache\prod\catalog-cache.json`. Le lien `com.epicgames.launcher://` marche toujours. Frogtend
 doit lire les DEUX formats (les autres PC de la famille gardent peut-être l'ancien lanceur). ✅ Fait en 0.258.1 (suites dans IDEES).
 
+**Stick droit = défilement (✅ Seb 12/12, après les essais des tables)** : partout où la manette pilote (Taodbox,
+fenêtres maison, menu en jeu), le stick DROIT fait défiler la page ou la fenêtre, pour atteindre ce qui n'a pas de
+bouton (le haut d'une page). Petite version à part, AVANT l'étape 2 des tables (menu en jeu).
+
 ## Personnalisation (« beaucoup d'éléments modifiables »)
 
 Les couleurs appartiennent aux skins : on ne crée jamais de couleur hors de ceux de Firehouse. Tout le reste se règle

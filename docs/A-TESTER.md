@@ -42,7 +42,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
       pas la page.
 - [x] 7. (✅ Seb 12/12 : pas de question de risque ; abri « moins d'une minute » ▸ Continuer sans abri ▸ Cheat Engine branché) Cyberpunk 2077 : menu en jeu ▸ 🧰 Cheat Engine : PLUS de question « Risque de bannissement » (Firehouse dit
       « aucun anti-triche »).
-- [ ] 8. (si un jeu à anti-triche est installé, Elden Ring par exemple) 🎯 Triches et mods ▸ 🧰 Brancher Cheat Engine
+- [~] 8. (PASSÉE le 12/12 : aucun jeu à anti-triche installé ; à refaire à l'occasion) (si un jeu à anti-triche est installé, Elden Ring par exemple) 🎯 Triches et mods ▸ 🧰 Brancher Cheat Engine
       pendant une partie : plus de refus, la question « ⚠ Risque de bannissement » avec « la triche est à réserver au
       jeu hors ligne » ; Annuler. Un trainer y reste refusé.
 
