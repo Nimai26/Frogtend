@@ -7,9 +7,9 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🧰 Triches Cheat Engine dans le menu en jeu (0.261.0) — ENSEMBLE, une étape à la fois
-- [ ] 1. Kingdom Come, fiche ▸ 🎯 Triches et mods ▸ ouvrir la table dans Cheat Engine, comme avant : Cheat Engine
+- [x] 1. (✅ Seb 12/12, ouvert depuis le menu en jeu ; question « Risque de bannissement » posée pour KCD) Kingdom Come, fiche ▸ 🎯 Triches et mods ▸ ouvrir la table dans Cheat Engine, comme avant : Cheat Engine
       s'ouvre et se branche AUSSI VITE qu'en 0.260.0, sans message d'alerte (rien ne doit avoir changé ici).
-- [ ] 2. En jeu, bouton Xbox ▸ « 🧰 Triches Cheat Engine » : après au plus quelques secondes de « Cheat Engine se
+- [x] 2. (✅ Seb 12/12 : le canal marche dans la vraie Cheat Engine ; noms anglais pendant « Recherche des noms français… », puis FR à la réouverture) En jeu, bouton Xbox ▸ « 🧰 Triches Cheat Engine » : après au plus quelques secondes de « Cheat Engine se
       prépare… », la liste des triches s'affiche, en français. (Sinon : le message qui s'affiche, en capture.)
 - [ ] 3. Allumer une triche simple (A) : ✅ ; revenir au jeu et voir son effet ; la rééteindre.
 - [ ] 4. Une triche sous une autre éteinte : les deux s'allument, une ligne le dit.

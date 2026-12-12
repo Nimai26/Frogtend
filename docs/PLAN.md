@@ -1249,6 +1249,9 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   enjeu.
   ✅ Codé en 0.261.0 (bouton nommé « 🧰 Triches Cheat Engine », et « 🧰 Ouvrir les triches de ce jeu » au lieu de
   « Ouvrir la table », plus clair pour un novice) — essai avec Seb à faire.
+  **Relevé de l'essai (Seb 12/12)** : deux lignes « 🧰 Cheat Engine » et « 🧰 Triches Cheat Engine » dans le menu =
+  doublon → n'en garder qu'UNE (« 🧰 Cheat Engine ») qui ouvre l'écran des triches ; sans triches posées, cet écran
+  propose « Ouvrir Cheat Engine seul ». À faire juste après l'essai.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
