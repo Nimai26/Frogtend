@@ -13,7 +13,7 @@
 - [x] 2. (✅ Seb 12/12) Dans le PDF : croix ◀ ▶ = page précédente / suivante, croix ▲ ▼ ou stick droit = défiler, B referme ; la
       fenêtre du menu reprend sa taille et la sélection revient sur le manuel dans la liste.
 - [x] 3. (✅ Seb 12/12 : « nickel ») Même chemin, choisis le Lisez-Moi : un texte lisible, ses cadres en caractères bien droits (pas coupés).
-- [ ] 4. Hors du jeu, fiche de Dune ▸ le manuel : même choix, le PDF s'ouvre dans Frogtend.
+- [x] 4. (✅ Seb 12/12) Hors du jeu, fiche de Dune ▸ le manuel : même choix, le PDF s'ouvre dans Frogtend.
 - [ ] 5. Au canapé (Taodbox), fiche de Dune ▸ le manuel : même chose, tout à la manette.
 
 ## 🕹 Le stick droit fait défiler (0.259.0) — une étape à la fois
