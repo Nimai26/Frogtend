@@ -302,3 +302,10 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   (« base Pointer », « max stats »…, en anglais), pas les textes retraduits par Firehouse. L'étape 2 (menu en jeu à la
   manette) affichera les textes français de Firehouse ; réécrire les descriptions dans le fichier posé serait le
   modifier (empreinte, « version plus récente ») : à voir avec Seb seulement s'il le demande.
+- **Jeu en plein écran EXCLUSIF et menu en jeu au bureau (12/12, relevé sur Kingdom Come Epic, 3 écrans)** : le menu
+  prend la main, le jeu se réduit (normal) ; à la restauration, C'EST LE JEU qui se replace sur l'écran 1
+  (-1920,0)-(0,1080) alors que son placement mémorisé était l'écran principal (0,0)-(1920,1080) — il fait pareil avec
+  Alt+Tab sans Frogtend (vérifié par Seb). Relevé : fenêtre exstyle TOPMOST (0x40008), style 0x14000000. Pistes : (1)
+  détecter un jeu en plein écran exclusif (fenêtre TOPMOST qui couvre son écran et se réduit au premier menu) et
+  proposer « 🖥 Agrandir sa fenêtre à tout l'écran » (mode fenêtré du jeu) ; (2) après « Reprendre », remettre la
+  fenêtre sur son écran d'avant si le jeu l'a déplacée (à essayer avec Seb : un jeu exclusif peut refuser).
