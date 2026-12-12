@@ -10,7 +10,7 @@
 - [x] 1. (✅ Seb 12/12 : « parfait ») Lance Dune, bouton Xbox ▸ 📖 Manuel et documents ▸ le manuel : la première fois, « Frogtend prépare ce
       document… » peut s'afficher un moment, puis Frogtend te demande LEQUEL ouvrir (deux manuels et un Lisez-Moi).
       Choisis un manuel : le PDF s'affiche dans la fenêtre du menu, agrandie ; aucune fenêtre 7-Zip ni autre programme.
-- [ ] 2. Dans le PDF : croix ◀ ▶ = page précédente / suivante, croix ▲ ▼ ou stick droit = défiler, B referme ; la
+- [x] 2. (✅ Seb 12/12) Dans le PDF : croix ◀ ▶ = page précédente / suivante, croix ▲ ▼ ou stick droit = défiler, B referme ; la
       fenêtre du menu reprend sa taille et la sélection revient sur le manuel dans la liste.
 - [ ] 3. Même chemin, choisis le Lisez-Moi : un texte lisible, ses cadres en caractères bien droits (pas coupés).
 - [ ] 4. Hors du jeu, fiche de Dune ▸ le manuel : même choix, le PDF s'ouvre dans Frogtend.
