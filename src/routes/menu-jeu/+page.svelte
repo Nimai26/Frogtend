@@ -985,4 +985,11 @@
     margin: auto 0 0;
     text-align: center;
   }
+  /* La sélection de la manette dans une fenêtre maison ouverte par le menu (« ⏹ Quitter le jeu ? »…), visible même
+   * quand la fenêtre n'a pas le premier plan de Windows : ni `:focus` ni `:focus-visible` n'y sont alors dessinés
+   * (essai de Seb, 12/12). Le même contour que le focus ; au canapé, base.css le fait déjà. */
+  :global(.boite [data-choisi]) {
+    outline: calc(2 * var(--u)) solid var(--accent);
+    outline-offset: calc(3 * var(--u));
+  }
 </style>

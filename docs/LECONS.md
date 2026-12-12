@@ -443,3 +443,10 @@ action acceptée qui ne fait rien le DIT (journal + fenêtre) ; et chaque émula
 - **Simuler l'état RÉEL, pas l'état supposé (09/12).** Le test de l'abri d'avant Cheat Engine simulait UNE occupation
   pour la partie ; la vraie partie en portait deux (lancement + suivi) : vert en test, refus chez Seb. Avant d'écrire un
   état simulé, relever ce que le parcours réel pose (ici : chaque `occuper`/`marquer_occupe` de `jeu_jouer` au suivi).
+
+- **Une sélection doit se VOIR partout où la manette navigue (12/12, 0.258.3)** : dans le menu en jeu au bureau, la
+  fenêtre n'a pas le premier plan Windows, donc ni `:focus` ni `:focus-visible` ne se dessinent ; seule la marque
+  `data-choisi` peut se voir, et elle n'avait de style qu'au canapé et dans la liste du menu. Une fenêtre maison s'y
+  ouvrait sans aucune sélection visible : Seb a cru la croix morte. Toute nouvelle surface pilotable à la manette :
+  vérifier le style de `data-choisi` DANS CETTE FENÊTRE, sans premier plan, et le limiter aux fenêtres pilotées à la
+  manette (sinon un contour reste après un clic de souris au bureau).

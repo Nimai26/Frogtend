@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.258.3 — 🎮 Les questions du menu en jeu à la manette
+
+- Au bureau, dans le menu en jeu, une question comme « ⏹ Quitter le jeu ? » montre maintenant quel bouton est choisi
+  dès son ouverture (« Annuler » d'office), la croix change de bouton (gauche, droite, haut ou bas), A valide le
+  bouton choisi et B annule. Avant, rien ne se voyait et A tombait toujours sur « Annuler ».
+- Après une question annulée, le bouton du menu d'où elle venait reste choisi.
+
 ## 0.258.2 — 🎯 Les triches atteignables pendant la partie
 
 - Pendant une partie, le panneau de la ludothèque montre « 🎯 Triches et mods » sous « 🎮 Partie en cours… » : on y

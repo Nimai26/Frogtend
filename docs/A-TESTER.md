@@ -26,8 +26,11 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
       Engine ». Comme le jeu est sur Epic, la question « ⚠ Risque de bannissement » peut venir (Frogtend ne sait pas
       s'il se joue en ligne) : accepter. Puis « 🛟 Tes parties d'abord… », et Cheat Engine s'ouvre DERRIÈRE le jeu,
       branché dessus, la table chargée (Alt+Tab : la liste « base Pointer », « god mode »…). AUCUNE question en anglais.
-- [ ] 5. Quitter le jeu : Cheat Engine se ferme avec lui (ou propose d'enregistrer la table : répondre « Non »).
-- [ ] 6. Au bureau, À LA MANETTE (sans souris) : dans 🎯 Triches et mods, aller sur « ⬇ Poser » / « 🧰 Ouvrir dans
+- [x] 5. (✅ Seb 12/12, vérifié : plus aucun processus) Quitter le jeu : Cheat Engine se ferme avec lui (ou propose d'enregistrer la table : répondre « Non »).
+- [ ] 6 bis-0. (0.258.3) Au bureau, jeu lancé, menu en jeu (bouton Xbox) ▸ « ⏹ Quitter le jeu » ▸ A : « Annuler » est
+      entouré dès l'ouverture ; la croix déplace le contour ; B annule et « ⏹ Quitter le jeu » reste choisi ; A sur
+      « Quitter » ferme le jeu.
+- [~] 6. (RETIRÉE le 12/12 : au bureau, Frogtend ne se pilote pas à la manette hors du menu en jeu) Au bureau, À LA MANETTE (sans souris) : dans 🎯 Triches et mods, aller sur « ⬇ Poser » / « 🧰 Ouvrir dans
       Cheat Engine » avec la croix, A : les fenêtres de Frogtend se répondent à la manette. B revient à la fiche, le
       focus sur « 🎯 Triches et mods ».
 - [ ] 6 bis. AU CANAPÉ (Taodbox), jeu fermé : Kingdom Come ▸ Y (⚙ Gérer le jeu) ▸ « 🧰 Triches et Cheat Engine » : la

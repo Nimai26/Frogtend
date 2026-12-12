@@ -5,7 +5,7 @@
   import { aucune, basculer as basculerFomod, choixCoches, cleEtape, cochesInitiales, estRadio, premierNouveau, refusFomod, rienCoche, type EtapeFomodFenetre } from './fomod';
   import { motifDuRefus } from './messages';
   import { tick } from 'svelte';
-  import { selectionner } from '$lib/taodbox/manette.svelte';
+  import { marquer, selectionner, taodbox } from '$lib/taodbox/manette.svelte';
   import { filtrerOptions, SEUIL_FILTRE } from './filtre';
 
   // Texte en cours de saisie de la fenêtre « Demander », par identifiant de fenêtre.
@@ -140,6 +140,12 @@
     else if (d.sorte === 'attente') annulerDessus();
   }
 
+  /** La marque de la manette (`data-choisi`) : seulement quand la manette pilote cette fenêtre (Taodbox, menu en jeu).
+   * À la souris, au bureau, aucun contour ne doit rester après un clic (revue UI, 12/12). */
+  function marquerSiManette(e: HTMLElement) {
+    if (taodbox.actif) marquer(e);
+  }
+
   // Seule la fenêtre du dessus écoute le clavier.
   function surTouche(e: KeyboardEvent) {
     if (!dessus) return;
@@ -171,7 +177,7 @@
       aria-labelledby="dlg-titre-{d.id}"
       aria-describedby={d.sorte === 'attente' ? `dlg-message-${d.id}` : undefined}
       inert={d !== dessus}
-      use:retenirFocus
+      use:retenirFocus={{ marquer: marquerSiManette }}
     >
       <h2 id="dlg-titre-{d.id}">{d.titre}</h2>
       {#if d.sorte === 'attente'}

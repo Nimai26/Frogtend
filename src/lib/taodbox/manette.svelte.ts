@@ -36,8 +36,7 @@ function visibles(): HTMLElement[] {
  */
 export function selectionner(e: HTMLElement | null | undefined) {
   if (!e) return;
-  document.querySelectorAll('[data-choisi]').forEach((x) => x.removeAttribute('data-choisi'));
-  e.setAttribute('data-choisi', '');
+  marquer(e);
   // `focusVisible` : le contour s'affiche même si la dernière action était un clic (Chromium ne montre
   // `:focus-visible` d'un focus posé par le code qu'après une touche du clavier ; essai de Seb, 29/10 : à la manette,
   // rien ne semblait bouger avant d'avoir tapé une flèche). Un filet CSS (`[data-choisi]`) le double.
@@ -45,11 +44,20 @@ export function selectionner(e: HTMLElement | null | undefined) {
   e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
+/** La marque seule (`data-choisi`), sans toucher au focus : une seule à la fois dans le document. Les fenêtres maison
+ * la posent sur leur élément de départ et la font suivre le focus (`retenirFocus`). */
+export function marquer(e: HTMLElement) {
+  document.querySelectorAll('[data-choisi]').forEach((x) => x !== e && x.removeAttribute('data-choisi'));
+  e.setAttribute('data-choisi', '');
+}
+
 /** Le point de départ de la manette : l'élément qui a le focus ; sinon (focus perdu sur la page après un clic, ou au
- * retour d'une autre fenêtre) l'élément choisi en dernier s'il est encore là. */
+ * retour d'une autre fenêtre) l'élément choisi en dernier s'il est encore là. Un focus resté HORS de la fenêtre maison
+ * ouverte (derrière son voile) ne compte pas : A ne clique jamais un bouton caché (essai de Seb, 12/12). */
 function courant(l: HTMLElement[]): HTMLElement | null {
   const a = document.activeElement as HTMLElement | null;
-  if (a && a !== document.body && a !== document.documentElement) return a;
+  const z = zone();
+  if (a && a !== document.body && a !== document.documentElement && (z === document || (z as Element).contains(a))) return a;
   const choisi = l.find((e) => e.hasAttribute('data-choisi'));
   return choisi ?? null;
 }
@@ -75,6 +83,11 @@ export function deplacer(d: Direction) {
   });
   const n = voisin(boites, i, d);
   if (n !== null) selectionner(l[n]);
+  // Dans une fenêtre maison du menu en jeu faite d'UNE rangée de boutons (« Annuler · Quitter ») : haut / bas, le
+  // précédent / le suivant, en boucle (essai de Seb, 12/12 : la croix ne bougeait rien dans « ⏹ Quitter le jeu ? »).
+  // Une fenêtre avec une liste au-dessus de ses boutons garde la boucle verticale ci-dessous.
+  else if (enBoucle && fenetreOuverte() && (d === 'haut' || d === 'bas') && boites.every((b) => Math.abs(b.y - boites[i].y) < 1))
+    selectionner(l[(i + (d === 'bas' ? 1 : -1) + l.length) % l.length]);
   // Le menu en jeu boucle (✅ Seb 30/10) : en haut, « haut » va au dernier élément ; en bas, « bas » au premier.
   else if (enBoucle && (d === 'haut' || d === 'bas')) selectionner(boucler(l, boites, d));
 }

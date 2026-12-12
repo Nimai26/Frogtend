@@ -715,3 +715,108 @@ describe('M2c : les choix d’un installateur de mod (fenêtre maison « fomod �
     expect(await r).toBeNull();
   });
 });
+
+describe('Menu en jeu au bureau : la manette dans une fenêtre maison (essai de Seb, 12/12, Kingdom Come)', () => {
+  // La fenêtre du menu n'a pas toujours le premier plan de Windows : le navigateur n'y dessine alors ni `:focus` ni
+  // `:focus-visible`, seule la marque `data-choisi` se voit. jsdom ne mesure rien : les boutons de la fenêtre sont
+  // posés EN LIGNE (« Annuler » à gauche, « Quitter » à droite), comme dans la vraie fenêtre.
+  let manette: typeof import('$lib/taodbox/manette.svelte');
+  beforeEach(async () => {
+    manette = await import('$lib/taodbox/manette.svelte');
+    manette.demarrerManette({ manette: false, boucle: true });
+  });
+  afterEach(() => manette.arreterManette());
+
+  function enLigne() {
+    document.querySelectorAll<HTMLElement>('.boite button').forEach((b, i) => {
+      b.getBoundingClientRect = () => ({ left: i * 120, top: 300, width: 100, height: 40, right: i * 120 + 100, bottom: 340, x: i * 120, y: 300, toJSON() {} }) as DOMRect;
+    });
+  }
+
+  /** Le bouton « ⏹ Quitter le jeu » du menu, choisi à la manette avant d'ouvrir la question. */
+  function boutonDuMenu() {
+    const b = document.createElement('button');
+    b.textContent = '⏹ Quitter le jeu';
+    b.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 40, right: 100, bottom: 40, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    document.body.appendChild(b);
+    manette.selectionner(b);
+    return b;
+  }
+
+  it('« Annuler » marqué dès l’ouverture ; la croix (les 4 directions) déplace la marque ; A valide le bouton marqué', async () => {
+    const menu = boutonDuMenu();
+    const clicsDerriere = vi.fn();
+    menu.addEventListener('click', clicsDerriere);
+    render(Dialogues);
+    const r = confirmer('⏹ Quitter « Kingdom Come » ?', { message: 'Pense à sauvegarder.', libelleValider: 'Quitter', danger: true });
+    await tick();
+    const annuler = screen.getByRole('button', { name: 'Annuler' });
+    const quitter = screen.getByRole('button', { name: 'Quitter' });
+    // Une seule marque, sur « Annuler » (pas sur le bouton du menu, derrière le voile).
+    expect(annuler.hasAttribute('data-choisi')).toBe(true);
+    expect(menu.hasAttribute('data-choisi')).toBe(false);
+    enLigne();
+    manette.appliquerManette('droite');
+    expect(quitter.hasAttribute('data-choisi')).toBe(true);
+    expect(annuler.hasAttribute('data-choisi')).toBe(false);
+    manette.appliquerManette('gauche');
+    expect(annuler.hasAttribute('data-choisi')).toBe(true);
+    // Haut / bas dans une rangée de boutons : le suivant / le précédent (avant : rien ne bougeait).
+    manette.appliquerManette('bas');
+    expect(quitter.hasAttribute('data-choisi')).toBe(true);
+    manette.appliquerManette('haut');
+    expect(annuler.hasAttribute('data-choisi')).toBe(true);
+    manette.appliquerManette('bas');
+    // Le focus reparti derrière la fenêtre (premier plan rendu, clic…) : A vaut pour le bouton MARQUÉ de la fenêtre,
+    // jamais pour un bouton du menu caché par le voile.
+    menu.focus();
+    manette.appliquerManette('valider');
+    expect(clicsDerriere).not.toHaveBeenCalled();
+    expect(await r).toBe(true);
+  });
+
+  it('B annule ; la marque revient au bouton du menu d’où venait la question', async () => {
+    const menu = boutonDuMenu();
+    render(Dialogues);
+    const r = confirmer('⏹ Quitter « Kingdom Come » ?', { libelleValider: 'Quitter', danger: true });
+    await tick();
+    enLigne();
+    manette.appliquerManette('droite');
+    manette.appliquerManette('retour');
+    expect(await r).toBe(false);
+    await tick();
+    expect(menu.hasAttribute('data-choisi')).toBe(true);
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it('A sans avoir bougé : « Annuler » (deux appuis sur A ne quittent jamais le jeu)', async () => {
+    boutonDuMenu();
+    render(Dialogues);
+    const r = confirmer('⏹ Quitter ?', { libelleValider: 'Quitter', danger: true });
+    await tick();
+    enLigne();
+    manette.appliquerManette('valider');
+    expect(await r).toBe(false);
+  });
+});
+
+describe('Fenêtre principale au bureau, manette ARRÊTÉE : aucune marque de la manette (revue UI, 12/12)', () => {
+  it('ni à l’ouverture, ni après un clic sur une option de « cocher » ou un bouton qui ne ferme pas', async () => {
+    const { arreterManette, taodbox } = await import('$lib/taodbox/manette.svelte');
+    arreterManette();
+    expect(taodbox.actif).toBe(false);
+    render(Dialogues);
+    void cocher('Quels jeux ?', [{ libelle: 'Dune', valeur: 1 }, { libelle: 'Doom', valeur: 2 }], { toutCocher: true });
+    await tick();
+    expect(document.querySelector('[data-choisi]')).toBeNull();
+    // Un clic souris : le navigateur donne le focus au bouton, puis le clic.
+    const option = screen.getByRole('checkbox', { name: /Doom/ });
+    option.focus();
+    await fireEvent.click(option);
+    const tout = screen.getByRole('button', { name: 'Tout cocher' });
+    tout.focus();
+    await fireEvent.click(tout);
+    expect(pile.dialogues).toHaveLength(1);
+    expect(document.querySelector('[data-choisi]')).toBeNull();
+  });
+});
