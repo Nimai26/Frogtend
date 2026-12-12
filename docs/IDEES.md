@@ -310,3 +310,7 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   proposer « 🖥 Agrandir sa fenêtre à tout l'écran » (mode fenêtré du jeu) ; (2) après « Reprendre », remettre la
   fenêtre sur son écran d'avant si le jeu l'a déplacée (à essayer avec Seb : un jeu exclusif peut refuser). Essai Seb 12/12 : jeu en FENÊTRE + « 🖥 Agrandir sa fenêtre à tout l'écran » → le jeu reste sur l'écran
   principal ✅, mais se réduit encore pendant le menu (le jeu lui-même, à la perte du premier plan ; « pas grave »).
+- **Stick droit = défilement (Seb, 12/12, au canapé sur 🎯 Triches et mods)** : la croix va de bouton en bouton, mais le
+  haut d'une page sans bouton (titre, explications) ne s'atteint plus une fois descendu. Seb propose que le stick
+  DROIT fasse défiler la page (et les fenêtres maison longues), partout où la manette pilote : Taodbox (Gamepad API,
+  axes 2 et 3 dans `taodbox/manette.svelte.ts`) et le menu en jeu (manette lue par le cœur, `osd_manette`).

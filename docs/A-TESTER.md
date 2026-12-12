@@ -33,7 +33,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [~] 6. (RETIRÉE le 12/12 : au bureau, Frogtend ne se pilote pas à la manette hors du menu en jeu) Au bureau, À LA MANETTE (sans souris) : dans 🎯 Triches et mods, aller sur « ⬇ Poser » / « 🧰 Ouvrir dans
       Cheat Engine » avec la croix, A : les fenêtres de Frogtend se répondent à la manette. B revient à la fiche, le
       focus sur « 🎯 Triches et mods ».
-- [ ] 6 bis. AU CANAPÉ (Taodbox), jeu fermé : Kingdom Come ▸ Y (⚙ Gérer le jeu) ▸ « 🧰 Triches et Cheat Engine » : la
+- [x] 6 bis. (✅ Seb 12/12) AU CANAPÉ (Taodbox), jeu fermé : Kingdom Come ▸ Y (⚙ Gérer le jeu) ▸ « 🧰 Triches et Cheat Engine » : la
       page s'ouvre en plein écran, le focus sur le premier bouton utile, une ligne dit qu'ici on POSE les tables (les
       ouvrir pendant la partie viendra par le menu en jeu). Pas de bouton « 🌐 Voir » ni « 🧰 Lancer Cheat Engine ».
       Si la table est déjà posée : « ✅ Posée avec le jeu ». B : retour à la grille.
