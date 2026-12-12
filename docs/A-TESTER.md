@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 📖 Manuels PDF dans Frogtend (0.260.0) — une étape à la fois
-- [ ] 1. Lance Dune, bouton Xbox ▸ 📖 Manuel et documents ▸ le manuel : la première fois, « Frogtend prépare ce
+- [x] 1. (✅ Seb 12/12 : « parfait ») Lance Dune, bouton Xbox ▸ 📖 Manuel et documents ▸ le manuel : la première fois, « Frogtend prépare ce
       document… » peut s'afficher un moment, puis Frogtend te demande LEQUEL ouvrir (deux manuels et un Lisez-Moi).
       Choisis un manuel : le PDF s'affiche dans la fenêtre du menu, agrandie ; aucune fenêtre 7-Zip ni autre programme.
 - [ ] 2. Dans le PDF : croix ◀ ▶ = page précédente / suivante, croix ▲ ▼ ou stick droit = défiler, B referme ; la
