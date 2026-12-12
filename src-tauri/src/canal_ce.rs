@@ -18,7 +18,7 @@
 //! - client → serveur : `secret <hex>`, `liste`, `activer <id> <0|1>`, `valeur <id> <nombre>` ;
 //! - serveur → client : `ok canal` (secret reçu), `err <code>` (`secret`, `inconnu`, `type`, `commande`, `interne`) ;
 //!   `liste\t<pid ouvert>\t<table chargée 0|1>\t<n>\t<tronquée 0|1>`, puis n lignes
-//!   `e\t<id>\t<parent|>\t<s|v|g>\t<actif 0|1>\t<type de variable>\t<options a,d,h>\t<valeur>\t<description>`, puis
+//!   `e\t<id>\t<parent|>\t<s|v|g>\t<actif 0|1>\t<type de variable>\t<options a,d,h,x,i>\t<valeur>\t<description>`, puis
 //!   `fin` ; `activer\t<id>\t<actif relu 0|1>\t<en cours 0|1>\t<raison d'échec|>` ; `valeur\t<id>\t<actif 0|1>\t<valeur>`.
 
 use crate::erreurs::{Erreur, Resultat};
@@ -81,6 +81,10 @@ pub const LENT: &str = "Cheat Engine met du temps à répondre ; la triche peut 
 pub const PARENT_EN_ROUTE: &str = "La triche du dessus démarre encore, réessaie dans un instant.";
 /// Cheat Engine n'est pas (ou plus) attaché au jeu de la partie.
 pub const PAS_LE_JEU: &str = "Cheat Engine n'est pas branché sur le jeu de cette partie : Frogtend ne règle pas ses triches.";
+/// Lot 0.261.1 : une valeur illisible (« ?? ») qu'on voudrait régler.
+pub const ILLISIBLE: &str = "Cette valeur ne se lit pas pour le moment.";
+/// Lot 0.261.1 : une valeur encore illisible après l'allumage de ses parents (pas un échec : elle n'est pas figée).
+pub const PAS_ENCORE_LISIBLE: &str = "Valeur pas encore lisible : joue un peu, puis reviens.";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Le canal : un nom et un secret, tirés au hasard ; jamais affichés.
@@ -212,7 +216,19 @@ pub struct EntreeCe {
     pub hexa: bool,
     /// La valeur affichée par Cheat Engine (une `valeur` seulement).
     pub valeur: Option<String>,
+    /// Lot 0.261.1 : une valeur ILLISIBLE (« ?? » dans Cheat Engine : pointeur pas résolu ; ou un type numérique sans
+    /// nombre lisible) — dit par le script (option `i`), ou reconnu ici sur la valeur relue (`valeur_illisible`).
+    pub illisible: bool,
     pub description: String,
+}
+
+/// Une valeur relue que personne ne peut lire : « ?? » (Cheat Engine 7.7, adresse pas lisible), ou, pour un type
+/// numérique montré en décimal, autre chose qu'un nombre fini (rien, « nan », « inf »…).
+pub fn valeur_illisible(valeur: &str, numerique: bool) -> bool {
+    let v = valeur.trim();
+    // Un texte n'est illisible que s'il vaut exactement « ?? » (relecture LANCEMENT M2 : « ?? » peut être un vrai texte) ;
+    // un nombre écrit à la française (virgule) reste lisible (M1).
+    v == "??" || (numerique && (v.contains("??") || !v.replace(',', ".").parse::<f64>().is_ok_and(f64::is_finite)))
 }
 
 impl EntreeCe {
@@ -247,6 +263,9 @@ pub struct Activation {
     pub en_cours: bool,
     /// La raison d'échec donnée par Cheat Engine (OnActivationFailure), courte.
     pub raison: Option<String>,
+    /// Lot 0.261.1 : le script parent qui ne s'est PAS allumé (l'entrée n'a donc pas été essayée) — jamais dans la trame
+    /// du canal, posé par `Branche::activer`.
+    pub parent_echoue: Option<u32>,
 }
 
 /// La raison d'un échec, en mots simples (courts : ils tiennent sur la ligne de la triche). `raison` : ce que Cheat
@@ -260,7 +279,11 @@ pub fn raison_en_mots(raison: Option<&str>, demande: bool) -> String {
         "parent_en_route" => "la triche au-dessus démarre encore",
         "afInaccessible" => "Cheat Engine n'a pas pu lire le jeu",
         "afAllocateFailure" | "afDLLInjectionFailure" => "Cheat Engine n'a pas pu la poser dans le jeu",
-        _ => "elle ne correspond peut-être pas à ta version du jeu",
+        // Lot 0.261.1 : une valeur encore « ?? » après l'allumage de ses parents (pas figée, pas un échec).
+        "illisible" => "pas encore lisible",
+        // Lot 0.261.1 : la « version du jeu » ne se dit que dans le message d'ensemble (beaucoup d'échecs), jamais pour
+        // une seule triche.
+        _ => "Cheat Engine l'a refusée : essaie une autre triche",
     }
     .into()
 }
@@ -324,6 +347,8 @@ pub fn erreur_du_script(ligne: &str) -> Option<ErreurCanal> {
         "type" => ErreurCanal::Refus(PAS_UN_NOMBRE),
         // Cheat Engine n'est plus attaché au jeu de la partie (contrôlé par le script avant d'agir).
         "processus" => ErreurCanal::Refus(PAS_LE_JEU),
+        // Lot 0.261.1 (relecture LANCEMENT M3) : une valeur « ?? » ne se règle pas.
+        "illisible" => ErreurCanal::Refus(ILLISIBLE),
         _ => ErreurCanal::Refus(INTERNE),
     })
 }
@@ -372,9 +397,13 @@ pub fn lire_entree(l: &str) -> R<EntreeCe> {
         "g" => Sorte::Groupe,
         _ => return inattendu(),
     };
-    if c[5].len() > 32 || !c[6].bytes().all(|o| matches!(o, b'a' | b'd' | b'h' | b'x')) {
+    if c[5].len() > 32 || !c[6].bytes().all(|o| matches!(o, b'a' | b'd' | b'h' | b'x' | b'i')) {
         return inattendu();
     }
+    let hexa = c[6].contains('x');
+    let valeur = (sorte == Sorte::Valeur).then(|| c[7].trim().to_string());
+    // Illisible : dit par le script (« i »), sinon reconnu sur la valeur relue (un script plus ancien, sans le drapeau).
+    let illisible = sorte == Sorte::Valeur && (c[6].contains('i') || valeur.as_deref().is_some_and(|v| valeur_illisible(v, !hexa && numerique(c[5]))));
     Ok(EntreeCe {
         id: entier(c[1])?,
         parent,
@@ -384,8 +413,9 @@ pub fn lire_entree(l: &str) -> R<EntreeCe> {
         active_enfants: c[6].contains('a'),
         coupe_enfants: c[6].contains('d'),
         cache_enfants: c[6].contains('h'),
-        hexa: c[6].contains('x'),
-        valeur: (sorte == Sorte::Valeur).then(|| c[7].trim().to_string()),
+        hexa,
+        valeur,
+        illisible,
         description: c[8].trim().to_string(),
     })
 }
@@ -414,7 +444,7 @@ pub fn lire_activation(l: &str, id: u32) -> R<Activation> {
         return inattendu();
     }
     let raison = c[4].trim();
-    Ok(Activation { id, actif: booleen(c[2])?, en_cours: booleen(c[3])?, raison: (!raison.is_empty()).then(|| raison.chars().take(40).collect()) })
+    Ok(Activation { id, actif: booleen(c[2])?, en_cours: booleen(c[3])?, raison: (!raison.is_empty()).then(|| raison.chars().take(40).collect()), parent_echoue: None })
 }
 
 /// La réponse à `valeur <id>`.
@@ -636,6 +666,8 @@ pub struct EntreeVue {
     /// Une valeur qui se règle (◀ ▶) : un nombre.
     pub numerique: bool,
     pub valeur: Option<String>,
+    /// Lot 0.261.1 : la valeur ne se lit pas (« ?? ») : ni ◀ ▶, ni A ; l'écran dit « valeur illisible ».
+    pub illisible: bool,
     /// Le nom montré : le français servi par Firehouse si l'entrée CONCORDE (id, description, parent), sinon celui de
     /// Cheat Engine.
     pub nom: String,
@@ -678,6 +710,7 @@ pub fn entrees_vues(entrees: &[EntreeCe], servies: Option<&[crate::tables_ce::En
                 actif: e.actif,
                 numerique: e.numerique(),
                 valeur: e.valeur.clone(),
+                illisible: e.illisible,
                 nom,
                 traduit: fr.is_some(),
                 enfants: enfants.get(&e.id).copied().unwrap_or(0),
@@ -807,6 +840,178 @@ pub fn avec<T>(numero: u64, attente: Duration, f: impl FnOnce(&mut Branche) -> T
     Ok(g.as_mut().filter(|b| b.numero == numero).map(f))
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Lot 0.261.1 : les noms français EN RECHERCHE (tant que la tâche de fond n'a pas fini), et le BILAN des échecs de la
+// partie (une table faite pour une autre version du jeu).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// La partie dont les noms français sont en cours de recherche chez Firehouse (une à la fois : il n'y a qu'une partie).
+static NOMS_EN_COURS: Mutex<Option<u64>> = Mutex::new(None);
+
+/// La recherche des noms de la partie `numero` commence (`true`) ou finit (`false`). Une fin pour une autre partie ne
+/// touche à rien.
+pub fn noms_recherche(numero: u64, en_cours: bool) {
+    let mut g = NOMS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner());
+    if en_cours {
+        *g = Some(numero);
+    } else if *g == Some(numero) {
+        *g = None;
+    }
+}
+
+/// Les noms de la partie `numero` sont-ils encore cherchés ? (Le menu relit tant que c'est vrai.)
+pub fn noms_en_recherche(numero: u64) -> bool {
+    *NOMS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()) == Some(numero)
+}
+
+/// Une recherche de noms finie, quoi qu'il arrive (retour anticipé, erreur, tâche arrêtée) : le drapeau tombe.
+pub struct FinRechercheNoms(pub u64);
+
+impl Drop for FinRechercheNoms {
+    fn drop(&mut self) {
+        noms_recherche(self.0, false);
+    }
+}
+
+/// Une valeur illisible n'est comptée qu'après ce nombre de relectures avec ses parents allumés (la première comprise)…
+pub const LECTURES_AVANT_ILLISIBLE: u32 = 3;
+/// … ET ce temps de jeu depuis la première fois qu'elle a été vue avec ses parents allumés (relecture LANCEMENT I1 :
+/// trois relectures se font en une ou deux secondes ; un pointeur ne se résout parfois qu'une fois en jeu). Avant :
+/// « pas encore lisible », jamais un échec.
+pub const ATTENTE_AVANT_ILLISIBLE: Duration = Duration::from_secs(60);
+/// Un script asynchrone resté « en cours » : compté refusé si, passé ce délai, une relecture le montre toujours éteint
+/// (relecture LANCEMENT M5 ; plus long que `DELAI_ACTIVER`).
+pub const ATTENTE_SCRIPT_EN_ROUTE: Duration = Duration::from_secs(30);
+/// Le message d'ensemble dès ce nombre d'échecs…
+pub const ECHECS_ALERTE: usize = 3;
+/// La phrase en tête de l'écran (la seule à parler de « version du jeu »).
+pub const AUTRE_VERSION: &str = "⚠ Ces triches semblent faites pour une autre version du jeu : beaucoup ne marchent pas.";
+
+/// Ce qui a été essayé et ce qui a échoué pendant la partie, par ID d'entrée (des NOMBRES seulement : ni nom, ni
+/// description). Pour l'écran (le message d'ensemble) et, plus tard, pour les retours vers Firehouse (besoin 84, pas
+/// encore servi : rien n'est envoyé).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Bilan {
+    /// Les entrées dont Frogtend a demandé l'allumage (une fois chacune, même appuyée dix fois).
+    pub activations_essayees: std::collections::BTreeSet<u32>,
+    /// Celles que Cheat Engine a refusées (et pas allumées depuis).
+    pub activations_refusees: std::collections::BTreeSet<u32>,
+    /// Les scripts asynchrones laissés « en cours » : depuis quand (relecture LANCEMENT M5).
+    en_route: std::collections::BTreeMap<u32, Instant>,
+    /// Chaque valeur relue avec ses parents allumés : combien de fois, et depuis quand.
+    lectures: std::collections::BTreeMap<u32, (u32, Instant)>,
+    /// Les valeurs relues assez longtemps avec leurs parents allumés : elles comptent comme « essayées ».
+    pub valeurs_essayees: std::collections::BTreeSet<u32>,
+    /// Parmi elles, celles qui restent illisibles (« illisible » à l'écran ; les autres illisibles : « pas encore »).
+    pub valeurs_illisibles: std::collections::BTreeSet<u32>,
+}
+
+/// Les nombres du bilan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Comptes {
+    pub essais: usize,
+    pub echecs: usize,
+}
+
+impl Comptes {
+    /// Le message d'ensemble : au moins `ECHECS_ALERTE` échecs, ET au moins la moitié de ce qui a été essayé.
+    pub fn autre_version(self) -> bool {
+        self.echecs >= ECHECS_ALERTE && self.echecs * 2 >= self.essais
+    }
+}
+
+impl Bilan {
+    pub fn comptes(&self) -> Comptes {
+        Comptes {
+            essais: self.activations_essayees.len() + self.valeurs_essayees.len(),
+            echecs: self.activations_refusees.len() + self.valeurs_illisibles.len(),
+        }
+    }
+
+    /// Une activation demandée (allumer seulement) : `refusee` si Cheat Engine ne l'a pas allumée (un script encore en
+    /// route n'est pas un refus : `noter_en_route`).
+    pub fn noter_activation(&mut self, id: u32, refusee: bool) {
+        self.en_route.remove(&id);
+        self.activations_essayees.insert(id);
+        if refusee {
+            self.activations_refusees.insert(id);
+        } else {
+            self.activations_refusees.remove(&id);
+        }
+    }
+
+    /// Un script asynchrone demandé, encore « en cours » à la réponse : la suite se lit aux relectures (`noter_liste`).
+    pub fn noter_en_route(&mut self, id: u32, maintenant: Instant) {
+        self.en_route.entry(id).or_insert(maintenant);
+    }
+
+    /// Une liste relue par le menu (`maintenant` : l'heure de la relecture, injectée pour les tests) :
+    /// - chaque VALEUR dont aucun script au-dessus n'est coupé est relue une fois de plus ; après
+    ///   `LECTURES_AVANT_ILLISIBLE` relectures ET `ATTENTE_AVANT_ILLISIBLE` depuis la première, elle compte, illisible ou
+    ///   non (une valeur redevenue lisible sort des échecs) ; un parent coupé remet son compte à zéro ;
+    /// - un script laissé « en cours » : allumé, il a marché ; toujours éteint après `ATTENTE_SCRIPT_EN_ROUTE`, refusé ;
+    /// - une entrée allumée hors de Frogtend sort des refus.
+    pub fn noter_liste(&mut self, entrees: &[EntreeCe], maintenant: Instant) {
+        for e in entrees {
+            if e.actif {
+                self.activations_refusees.remove(&e.id);
+            }
+            if let Some(depuis) = self.en_route.get(&e.id).copied() {
+                if e.actif {
+                    self.noter_activation(e.id, false);
+                } else if maintenant.saturating_duration_since(depuis) >= ATTENTE_SCRIPT_EN_ROUTE {
+                    self.noter_activation(e.id, true);
+                }
+            }
+            if e.sorte != Sorte::Valeur {
+                continue;
+            }
+            let parents_allumes = parents_a_allumer(entrees, e.id).is_some_and(|p| p.is_empty());
+            if !parents_allumes {
+                self.lectures.remove(&e.id);
+                continue;
+            }
+            let (n, depuis) = self.lectures.entry(e.id).or_insert((0, maintenant));
+            *n = (*n + 1).min(LECTURES_AVANT_ILLISIBLE);
+            if *n >= LECTURES_AVANT_ILLISIBLE && maintenant.saturating_duration_since(*depuis) >= ATTENTE_AVANT_ILLISIBLE {
+                self.valeurs_essayees.insert(e.id);
+                if e.illisible {
+                    self.valeurs_illisibles.insert(e.id);
+                } else {
+                    self.valeurs_illisibles.remove(&e.id);
+                }
+            }
+        }
+    }
+}
+
+/// Le bilan de LA partie en cours et de SA table : (numéro de partie, sha256 de la table ouverte — vide : aucune),
+/// gardé à côté du canal (relecture LANCEMENT M4 : une autre table, rouverte pendant la partie, repart de zéro ; un
+/// Cheat Engine rebranché avec la même table garde le bilan).
+static BILAN: Mutex<Option<((u64, String), Bilan)>> = Mutex::new(None);
+
+/// Fait `f` avec le bilan de la partie `numero` pour la table `sha256` (remis à zéro si c'était un autre).
+pub fn avec_bilan<T>(numero: u64, sha256: &str, f: impl FnOnce(&mut Bilan) -> T) -> T {
+    let mut g = BILAN.lock().unwrap_or_else(|e| e.into_inner());
+    if g.as_ref().is_none_or(|((n, s), _)| *n != numero || s != sha256) {
+        *g = Some(((numero, sha256.to_string()), Bilan::default()));
+    }
+    let (_, b) = g.as_mut().expect("posé juste au-dessus");
+    f(b)
+}
+
+/// Le bilan de la partie `numero`, quelle que soit sa table (Cheat Engine fermé : la table n'est plus connue) ; vide
+/// pour une autre partie. Une copie : rien n'est remis à zéro.
+pub fn bilan_courant(numero: u64) -> Bilan {
+    let g = BILAN.lock().unwrap_or_else(|e| e.into_inner());
+    g.as_ref().filter(|((n, _), _)| *n == numero).map(|(_, b)| b.clone()).unwrap_or_default()
+}
+
+/// La clé de table d'un branchement pour le bilan (vide : aucune table donnée à Cheat Engine).
+pub fn cle_bilan(t: Option<&TableOuverte>) -> String {
+    t.map(|t| t.sha256.clone()).unwrap_or_default()
+}
+
 /// Les triches allumées entre deux lectures, en dehors de l'entrée demandée et des parents allumés exprès.
 pub fn autres_allumees(avant: &[EntreeCe], apres: &[EntreeCe], id: u32, allumes: &[u32]) -> usize {
     let deja: std::collections::HashSet<u32> = avant.iter().filter(|e| e.actif).map(|e| e.id).collect();
@@ -856,10 +1061,27 @@ impl Branche {
                 let a = self.suivre(r)?;
                 if !a.actif {
                     // Le parent ne s'allume pas (ou démarre encore : script asynchrone) : l'entrée reste coupée.
-                    let raison = if a.en_cours { "parent_en_route".to_string() } else { a.raison.unwrap_or_else(|| "parent".into()) };
-                    return Ok((Activation { id, actif: false, en_cours: false, raison: Some(raison) }, allumes, 0));
+                    // Lot 0.261.1 : toujours « parent » (l'entrée n'a pas été essayée : c'est le parent qui a échoué,
+                    // dit par son nom à l'écran) ; le parent est rendu pour être compté, lui, comme refusé.
+                    let (raison, echoue) = if a.en_cours { ("parent_en_route", None) } else { ("parent", Some(p)) };
+                    return Ok((Activation { id, actif: false, en_cours: false, raison: Some(raison.into()), parent_echoue: echoue }, allumes, 0));
                 }
                 allumes.push(p);
+            }
+            // Lot 0.261.1 : une VALEUR illisible (« ?? ») n'est jamais figée. Ses parents coupés ont été allumés d'abord
+            // (décision 3 de Seb : c'est le cas habituel, la valeur ne se lit qu'une fois son script allumé) ; relue
+            // après eux, encore illisible : rien n'est figé, et c'est dit « pas encore lisible » (pas un échec).
+            let cible = l.entrees.iter().find(|e| e.id == id);
+            if cible.is_some_and(|e| e.sorte == Sorte::Valeur) {
+                let encore = if allumes.is_empty() {
+                    cible.is_some_and(|e| e.illisible)
+                } else {
+                    let relue = self.liste()?;
+                    relue.entrees.iter().find(|e| e.id == id).is_none_or(|e| e.illisible)
+                };
+                if encore {
+                    return Ok((Activation { id, actif: false, en_cours: false, raison: Some("illisible".into()), parent_echoue: None }, allumes, 0));
+                }
             }
         }
         let r = self.client().and_then(|c| c.activer(id, actif, DELAI_ACTIVER));
@@ -960,6 +1182,29 @@ pub fn brancher(_canal: &Canal, _autorise: &dyn Fn(u32) -> bool, _vivant: &dyn F
     Err(Erreur::Refus(SANS_CANAL.into()))
 }
 
+/// Le verrou des tests qui touchent aux états communs du canal (canal retenu, noms en recherche, bilan) : partagé avec
+/// les tests du menu (`commandes::tables_ce_menu`).
+#[cfg(test)]
+pub(crate) static SEUL_ESSAIS: Mutex<()> = Mutex::new(());
+
+/// Un client sur un faux transport en mémoire : chaque morceau arrive à son tour (tests du menu, sans tube).
+#[cfg(test)]
+pub(crate) fn client_memoire(morceaux: &[&[u8]]) -> Client {
+    struct EnMemoire(std::collections::VecDeque<Vec<u8>>);
+    impl Transport for EnMemoire {
+        fn ecrire(&mut self, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn lire_dispo(&mut self, t: &mut [u8]) -> std::io::Result<usize> {
+            Ok(self.0.pop_front().map(|m| {
+                t[..m.len()].copy_from_slice(&m);
+                m.len()
+            }).unwrap_or(0))
+        }
+    }
+    Client::nouveau(Box::new(EnMemoire(morceaux.iter().map(|m| m.to_vec()).collect())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -977,6 +1222,7 @@ mod tests {
             cache_enfants: false,
             hexa: false,
             valeur: (sorte == Sorte::Valeur).then(|| "100".into()),
+            illisible: false,
             description: desc.into(),
         }
     }
@@ -1066,7 +1312,7 @@ mod tests {
 
     #[test]
     fn les_reponses_d_activation_et_de_valeur_disent_l_etat_relu() {
-        assert_eq!(lire_activation("activer\t202\t1\t0\t", 202).unwrap(), Activation { id: 202, actif: true, en_cours: false, raison: None });
+        assert_eq!(lire_activation("activer\t202\t1\t0\t", 202).unwrap(), Activation { id: 202, actif: true, en_cours: false, raison: None, parent_echoue: None });
         let a = lire_activation("activer\t202\t0\t0\tafAOBNotFound", 202).unwrap();
         assert!(!a.actif && a.raison.as_deref() == Some("afAOBNotFound"));
         assert!(lire_activation("activer\t203\t1\t0\t", 202).is_err(), "une réponse pour un autre ID");
@@ -1075,10 +1321,16 @@ mod tests {
         assert_eq!(lire_valeur("err type", 187), Err(ErreurCanal::Refus(PAS_UN_NOMBRE)));
         assert_eq!(erreur_du_script("err secret"), Some(ErreurCanal::Panne(Panne::Secret)));
         assert_eq!(erreur_du_script("err ???"), Some(ErreurCanal::Refus(INTERNE)));
+        assert_eq!(erreur_du_script("err illisible"), Some(ErreurCanal::Refus(ILLISIBLE)));
+        assert_eq!(raison_en_mots(Some("illisible"), true), "pas encore lisible");
         assert_eq!(erreur_du_script("liste"), None);
-        assert!(raison_en_mots(Some("afAOBNotFound"), true).contains("ta version du jeu"));
-        assert!(raison_en_mots(Some("7"), true).contains("ta version du jeu"), "une raison en nombre");
-        assert!(raison_en_mots(None, true).contains("ta version du jeu"));
+        // Lot 0.261.1 : une seule triche refusée ne parle jamais de « version du jeu » (seul le message d'ensemble le dit).
+        assert_eq!(raison_en_mots(Some("afAOBNotFound"), true), "Cheat Engine l'a refusée : essaie une autre triche");
+        assert_eq!(raison_en_mots(Some("7"), true), "Cheat Engine l'a refusée : essaie une autre triche", "une raison en nombre");
+        assert_eq!(raison_en_mots(None, true), "Cheat Engine l'a refusée : essaie une autre triche");
+        for r in [None, Some("afAOBNotFound"), Some("parent"), Some("afInaccessible"), Some("parent_en_route")] {
+            assert!(!raison_en_mots(r, true).contains("version"), "{r:?}");
+        }
         assert!(raison_en_mots(Some("parent"), true).contains("au-dessus"));
         assert!(raison_en_mots(Some("afInaccessible"), true).contains("lire le jeu"));
         assert_eq!(raison_en_mots(Some("afAOBNotFound"), false), "elle ne s'est pas coupée");
@@ -1325,7 +1577,7 @@ mod tests {
     }
 
     /// Le verrou des tests qui touchent au canal retenu.
-    static SEUL: Mutex<()> = Mutex::new(());
+    use super::SEUL_ESSAIS as SEUL;
 
     #[test]
     fn activer_sous_un_parent_coupe_allume_le_parent_puis_l_entree_ou_s_arrete() {
@@ -1344,14 +1596,16 @@ mod tests {
         let (c, envoye) = memoire(&[liste, b"activer\t1\t0\t1\t\n"], false);
         retenir(Branche { numero: n, pid_jeu: 42, table: None, client: Some(c), perdu: None, noms_cherches: false, profil: None });
         let (a, _, _) = avec(n, Duration::ZERO, |b| b.activer(3, true)).unwrap().unwrap().unwrap();
-        assert!(!a.actif && !a.en_cours && a.raison.as_deref() == Some("parent_en_route"));
+        assert!(!a.actif && !a.en_cours && a.raison.as_deref() == Some("parent_en_route") && a.parent_echoue.is_none(), "pas un refus");
         assert_eq!(raison_en_mots(a.raison.as_deref(), true), "la triche au-dessus démarre encore");
         assert_eq!(String::from_utf8(envoye.lock().unwrap().clone()).unwrap(), "liste\nactiver 1 1\n");
         // Le parent ne s'allume pas (Active relu faux) : l'entrée n'est jamais activée.
         let (c, envoye) = memoire(&[liste, b"activer\t1\t0\t0\tafAOBNotFound\n"], false);
         retenir(Branche { numero: n, pid_jeu: 42, table: None, client: Some(c), perdu: None, noms_cherches: false, profil: None });
         let (a, allumes, _) = avec(n, Duration::ZERO, |b| b.activer(3, true)).unwrap().unwrap().unwrap();
-        assert!(!a.actif && allumes.is_empty() && a.raison.as_deref() == Some("afAOBNotFound"));
+        // Lot 0.261.1 : l'échec est celui du PARENT (rendu pour être compté et nommé), jamais une raison de l'entrée.
+        assert!(!a.actif && allumes.is_empty() && a.raison.as_deref() == Some("parent") && a.parent_echoue == Some(1), "{a:?}");
+        assert!(!a.en_cours);
         assert_eq!(String::from_utf8(envoye.lock().unwrap().clone()).unwrap(), "liste\nactiver 1 1\n");
         // Couper n'allume rien au-dessus.
         let (c, envoye) = memoire(&[liste, b"activer\t3\t0\t0\t\n"], false);
@@ -1369,6 +1623,181 @@ mod tests {
         assert_eq!(avec(n, Duration::ZERO, |b| b.activer(3, true)).unwrap().unwrap().unwrap_err(), ErreurCanal::Refus(PAS_LE_JEU));
         assert_eq!(String::from_utf8(envoye.lock().unwrap().clone()).unwrap(), "liste\n");
         oublier(n);
+    }
+
+    /// Lot 0.261.1 : une valeur « ?? » (pointeur pas résolu) est ILLISIBLE — dit par le script (option `i`), ou reconnu
+    /// sur la valeur relue ; jamais un script ni un groupe.
+    #[test]
+    fn une_valeur_illisible_se_lit_par_son_drapeau_ou_sa_valeur() {
+        let l = lire_liste(&lignes(&[
+            "liste\t42\t1\t7\t0",
+            "e\t1\t\tv\t0\tvtDword\ti\t??\tpc coords x",
+            "e\t2\t\tv\t0\tvtDword\t\t??\tsans drapeau (ancien script)",
+            "e\t3\t\tv\t0\tvtSingle\t\tabc\tpas un nombre",
+            "e\t4\t\tv\t0\tvtSingle\t\tnan\tnan",
+            "e\t5\t\tv\t0\tvtDword\tx\t1A2B\ten hexadécimal",
+            "e\t6\t\tv\t0\tvtString\t\tbonjour\tun texte",
+            "e\t7\t\tv\t1\tvtDword\t\t100\tArgent",
+            "fin",
+        ]))
+        .unwrap();
+        let ill: Vec<bool> = l.entrees.iter().map(|e| e.illisible).collect();
+        assert_eq!(ill, vec![true, true, true, true, false, false, false]);
+        // Le drapeau du script ne vaut que pour une valeur.
+        assert!(!lire_entree("e\t9\t\ts\t0\tvtAutoAssembler\ti\t\tquick unlock").unwrap().illisible);
+        assert!(lire_entree("e\t9\t\tv\t0\tvtDword\tq\t1\tx").is_err(), "une option inconnue reste refusée");
+        // Le texte nu : « ?? » partout, et pour un nombre, ce qui n'est pas un nombre fini.
+        assert!(valeur_illisible("??", false) && valeur_illisible(" ?? ", true) && valeur_illisible("", true) && valeur_illisible("inf", true));
+        // Relecture LANCEMENT M1/M2 : « ?? » au milieu d'un texte n'est pas illisible ; un nombre à la française non plus.
+        assert!(!valeur_illisible("quoi ?? oui", false) && valeur_illisible("1??", true) && !valeur_illisible("12,5", true));
+        assert!(!valeur_illisible("12,5", true) && !valeur_illisible("-3.0", true) && !valeur_illisible("bonjour", false));
+        // La vue le porte jusqu'à l'écran.
+        let v = entrees_vues(&l.entrees, None);
+        assert!(v[0].illisible && !v[6].illisible);
+        let j = serde_json::to_value(&v[0]).unwrap();
+        assert_eq!(j["illisible"], true);
+    }
+
+    /// Lot 0.261.1 : le bilan de la partie — une entrée refusée compte une fois ; une valeur illisible ne compte qu'après
+    /// 3 relectures ET 60 s avec ses parents allumés (relecture LANCEMENT I1 : temps injecté, aucune attente réelle) ;
+    /// le message d'ensemble dès 3 échecs ET la moitié de ce qui a été essayé.
+    #[test]
+    fn le_bilan_compte_les_refus_et_les_valeurs_illisibles_apres_un_temps_de_jeu() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
+        let mut v = e(2, Some(1), Sorte::Valeur, false, "x");
+        v.illisible = true;
+        let coupe = vec![e(1, None, Sorte::Script, false, "pc coords"), v.clone(), e(3, Some(1), Sorte::Valeur, false, "y")];
+        let allume: Vec<EntreeCe> = coupe.iter().cloned().map(|mut x| {
+            x.actif = x.actif || x.id == 1;
+            x
+        }).collect();
+        let mut b = Bilan::default();
+        // Parent coupé : rien ne compte, même relu dix fois, même longtemps.
+        for k in 0..10 {
+            b.noter_liste(&coupe, s(k * 100));
+        }
+        assert_eq!(b.comptes(), Comptes { essais: 0, echecs: 0 });
+        // Parent allumé : trois relectures en une seconde ne comptent pas (« pas encore lisible »).
+        b.noter_liste(&allume, s(1000));
+        b.noter_liste(&allume, s(1000) + Duration::from_millis(500));
+        b.noter_liste(&allume, s(1001));
+        assert_eq!(b.comptes(), Comptes { essais: 0, echecs: 0 }, "trois relectures en 1 s : pas encore");
+        assert!(b.valeurs_illisibles.is_empty());
+        // 59 s après la première : toujours pas.
+        b.noter_liste(&allume, s(1059));
+        assert_eq!(b.comptes(), Comptes { essais: 0, echecs: 0 });
+        // 60 s après la première : la valeur illisible et la lisible comptent.
+        b.noter_liste(&allume, s(1060));
+        assert_eq!(b.comptes(), Comptes { essais: 2, echecs: 1 });
+        assert!(b.valeurs_illisibles.contains(&2));
+        // Relue encore : rien ne se compte deux fois.
+        b.noter_liste(&allume, s(1100));
+        assert_eq!(b.comptes(), Comptes { essais: 2, echecs: 1 });
+        // Redevenue lisible : sort des échecs.
+        let mut lisible = allume.clone();
+        lisible[1].illisible = false;
+        b.noter_liste(&lisible, s(1101));
+        assert_eq!(b.comptes(), Comptes { essais: 2, echecs: 0 });
+        // Une valeur sans script au-dessus suit la même règle (3 relectures ET 60 s).
+        let mut seule = e(20, None, Sorte::Valeur, false, "or");
+        seule.illisible = true;
+        let mut c = Bilan::default();
+        for k in 0..5 {
+            c.noter_liste(std::slice::from_ref(&seule), s(2000) + Duration::from_millis(100 * k));
+        }
+        assert_eq!(c.comptes(), Comptes { essais: 0, echecs: 0 });
+        c.noter_liste(std::slice::from_ref(&seule), s(2060));
+        assert_eq!(c.comptes(), Comptes { essais: 1, echecs: 1 });
+        // Un parent coupé entre-temps remet le compte (et l'heure) à zéro.
+        let mut d = Bilan::default();
+        d.noter_liste(&allume, s(0));
+        d.noter_liste(&allume, s(1));
+        d.noter_liste(&coupe, s(2));
+        d.noter_liste(&allume, s(70));
+        d.noter_liste(&allume, s(71));
+        d.noter_liste(&allume, s(72));
+        assert_eq!(d.comptes(), Comptes { essais: 0, echecs: 0 }, "60 s comptées depuis le rallumage");
+        // Les refus : une fois par entrée ; allumée ensuite (ici ou dans Cheat Engine), elle sort des refus.
+        b.noter_activation(10, true);
+        b.noter_activation(10, true);
+        b.noter_activation(11, true);
+        assert_eq!(b.comptes(), Comptes { essais: 4, echecs: 2 });
+        b.noter_activation(11, false);
+        assert_eq!(b.comptes(), Comptes { essais: 4, echecs: 1 });
+        let mut sc = e(10, None, Sorte::Script, true, "allumée à la main");
+        sc.actif = true;
+        b.noter_liste(&[sc], s(1200));
+        assert_eq!(b.comptes(), Comptes { essais: 4, echecs: 0 });
+        // Le seuil : 3 échecs au moins, et la moitié au moins de ce qui a été essayé.
+        assert!(!Comptes { essais: 2, echecs: 2 }.autre_version(), "deux échecs seulement");
+        assert!(Comptes { essais: 3, echecs: 3 }.autre_version());
+        assert!(Comptes { essais: 6, echecs: 3 }.autre_version(), "la moitié pile");
+        assert!(!Comptes { essais: 7, echecs: 3 }.autre_version(), "moins de la moitié");
+        assert!(AUTRE_VERSION.contains("autre version du jeu"));
+    }
+
+    /// Relecture LANCEMENT M5 : un script asynchrone laissé « en cours » — allumé à une relecture, il a marché ; encore
+    /// éteint 30 s plus tard, il est compté refusé.
+    #[test]
+    fn un_script_en_route_qui_finit_par_echouer_est_compte() {
+        let t0 = Instant::now();
+        let eteint = [e(7, None, Sorte::Script, false, "lent")];
+        let allume = [e(7, None, Sorte::Script, true, "lent")];
+        let mut b = Bilan::default();
+        b.noter_en_route(7, t0);
+        b.noter_liste(&eteint, t0 + Duration::from_secs(5));
+        assert_eq!(b.comptes(), Comptes { essais: 0, echecs: 0 }, "encore en route");
+        b.noter_liste(&eteint, t0 + ATTENTE_SCRIPT_EN_ROUTE);
+        assert_eq!(b.comptes(), Comptes { essais: 1, echecs: 1 });
+        let mut c = Bilan::default();
+        c.noter_en_route(7, t0);
+        c.noter_liste(&allume, t0 + Duration::from_secs(2));
+        c.noter_liste(&eteint, t0 + Duration::from_secs(100));
+        assert_eq!(c.comptes(), Comptes { essais: 1, echecs: 0 }, "allumé : il a marché, éteint ensuite ne change rien");
+    }
+
+    /// Lot 0.261.1 : le bilan est celui de LA partie ET de SA table (relecture LANCEMENT M4), en nombres seulement.
+    #[test]
+    fn le_bilan_est_garde_par_partie_et_par_table() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        let n = 8_000_301;
+        avec_bilan(n, "aaa", |b: &mut Bilan| b.noter_activation(4, true));
+        assert_eq!(avec_bilan(n, "aaa", |b: &mut Bilan| b.comptes()), Comptes { essais: 1, echecs: 1 });
+        assert_eq!(bilan_courant(n).comptes(), Comptes { essais: 1, echecs: 1 }, "relu sans table (Cheat Engine fermé)");
+        assert_eq!(bilan_courant(n + 1).comptes(), Comptes { essais: 0, echecs: 0 });
+        assert_eq!(avec_bilan(n, "bbb", |b: &mut Bilan| b.comptes()), Comptes { essais: 0, echecs: 0 }, "une autre table repart de zéro");
+        avec_bilan(n, "bbb", |b: &mut Bilan| b.noter_activation(4, true));
+        assert_eq!(avec_bilan(n + 1, "bbb", |b: &mut Bilan| b.comptes()), Comptes { essais: 0, echecs: 0 }, "une autre partie repart de zéro");
+        let t = TableOuverte { cle: "ce_1".into(), revision: 1, sha256: "f".repeat(64) };
+        assert_eq!((cle_bilan(Some(&t)), cle_bilan(None)), ("f".repeat(64), String::new()));
+    }
+
+    /// Lot 0.261.1 : les noms français restent « en recherche » tant que la tâche de fond n'a pas fini (le menu relit
+    /// jusque-là), et le drapeau tombe quoi qu'il arrive.
+    #[test]
+    fn les_noms_restent_en_recherche_jusqu_a_la_fin_de_la_tache() {
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        let n = 8_000_401;
+        assert!(!noms_en_recherche(n));
+        noms_recherche(n, true);
+        assert!(noms_en_recherche(n) && !noms_en_recherche(n + 1));
+        // Relu plusieurs fois pendant la recherche : toujours vrai (jamais une seule réponse).
+        assert!(noms_en_recherche(n) && noms_en_recherche(n));
+        // La fin d'une autre partie ne touche à rien.
+        noms_recherche(n + 1, false);
+        assert!(noms_en_recherche(n));
+        {
+            let _fin = FinRechercheNoms(n);
+        }
+        assert!(!noms_en_recherche(n), "la garde fait tomber le drapeau");
+        // Même si la tâche s'arrête en panique.
+        noms_recherche(n, true);
+        let r = std::panic::catch_unwind(|| {
+            let _fin = FinRechercheNoms(n);
+            panic!("tâche arrêtée");
+        });
+        assert!(r.is_err() && !noms_en_recherche(n));
     }
 
     // --- Un faux SERVEUR de canal : un vrai tube nommé de Windows (CreateNamedPipeW), dans ce processus. ---
@@ -1473,6 +1902,116 @@ mod tests {
         assert_eq!(c.activer(5, true, Duration::from_secs(5)).unwrap_err(), ErreurCanal::Refus(PAS_LE_JEU));
         drop(c);
         assert_eq!(s.recu()[2..], ["valeur 5 200".to_string(), "activer 5 1".to_string()]);
+    }
+
+    /// Lot 0.261.1 (essai de Seb, KCD) : par un vrai tube, une table qui ne colle pas au jeu — des valeurs « ?? » sous
+    /// un script allumé, un script que Cheat Engine refuse, une valeur sous un script qui ne s'allume pas. Le drapeau
+    /// illisible arrive, et le bilan compte les échecs (le parent refusé, pas l'entrée jamais essayée).
+    #[cfg(windows)]
+    #[test]
+    fn un_vrai_tube_remonte_les_valeurs_illisibles_et_les_refus_au_bilan() {
+        let canal = Canal::nouveau();
+        let moi = std::process::id();
+        const LISTE: &str = "liste\t42\t1\t6\t0\n\
+            e\t1\t\ts\t1\tvtAutoAssembler\t\t\tpc coords\n\
+            e\t2\t1\tv\t0\tvtDword\ti\t??\tx\n\
+            e\t3\t1\tv\t0\tvtDword\ti\t??\tInventory Count\n\
+            e\t4\t\ts\t0\tvtAutoAssembler\t\t\tquick unlock\n\
+            e\t5\t\ts\t0\tvtAutoAssembler\t\t\tstats\n\
+            e\t6\t5\tv\t0\tvtDword\t\t100\tHealth\n\
+            fin\n";
+        let s = faux_serveur(
+            &canal,
+            vec![
+                Some("ok canal\n"),
+                Some(LISTE),
+                Some(LISTE),
+                Some(LISTE),
+                Some(LISTE),
+                // A sur « quick unlock » : la liste, puis Cheat Engine refuse.
+                Some(LISTE),
+                Some("activer\t4\t0\t0\t\n"),
+                // A sur « Health » : la liste, puis son parent « stats » ne s'allume pas.
+                Some(LISTE),
+                Some("activer\t5\t0\t0\tafAOBNotFound\n"),
+            ],
+            Duration::ZERO,
+        );
+        let (c, l) = brancher(&canal, &|p| p == moi, &|| true, 42, true, Duration::from_secs(10)).unwrap();
+        assert!(l.entrees[1].illisible && l.entrees[2].illisible && !l.entrees[5].illisible);
+        let _s = SEUL.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::commandes::tables_ce_menu::{activation_vue, lire_sous_verrou, noter_au_bilan};
+        let n = 8_000_501;
+        let table = TableOuverte { cle: "ce_1".into(), revision: 1, sha256: "c".repeat(64) };
+        let cle = cle_bilan(Some(&table));
+        let mut b = Branche { numero: n, pid_jeu: 42, table: Some(table), client: Some(c), perdu: None, noms_cherches: true, profil: None };
+        // Les relectures du MENU (le même chemin que `table_ce_etat`) nourrissent le bilan : 3 en 1 s, rien ; la 3e
+        // 60 s après la 1re, les deux « ?? » sous « pc coords » allumé comptent.
+        let t0 = Instant::now();
+        let lu = lire_sous_verrou(&mut b, n, None, None, t0);
+        assert!(lu.liste.is_ok() && lu.bilan.comptes() == Comptes { essais: 0, echecs: 0 });
+        lire_sous_verrou(&mut b, n, None, None, t0 + Duration::from_millis(500));
+        let lu = lire_sous_verrou(&mut b, n, None, None, t0 + ATTENTE_AVANT_ILLISIBLE);
+        assert_eq!(lu.bilan.comptes(), Comptes { essais: 2, echecs: 2 }, "les deux « ?? » sous « pc coords » allumé");
+        assert_eq!(lu.bilan.valeurs_illisibles.iter().copied().collect::<Vec<_>>(), vec![2, 3]);
+        // Les activations passent par `noter_au_bilan`, comme dans `table_ce_activer`.
+        let (a, allumes, autres) = b.activer(4, true).unwrap();
+        assert!(!a.actif && a.parent_echoue.is_none());
+        avec_bilan(n, &cle, |bi: &mut Bilan| noter_au_bilan(bi, 4, true, &activation_vue(true, &a, allumes, autres), t0));
+        let (a, allumes, autres) = b.activer(6, true).unwrap();
+        assert_eq!((a.actif, a.parent_echoue, a.raison.as_deref()), (false, Some(5), Some("parent")));
+        avec_bilan(n, &cle, |bi: &mut Bilan| noter_au_bilan(bi, 6, true, &activation_vue(true, &a, allumes, autres), t0));
+        let bilan = avec_bilan(n, &cle, |bi: &mut Bilan| bi.clone());
+        let c = bilan.comptes();
+        assert_eq!(c, Comptes { essais: 4, echecs: 4 });
+        assert!(c.autre_version());
+        assert!(bilan.activations_refusees.contains(&5) && !bilan.activations_essayees.contains(&6), "l'entrée jamais essayée n'est pas comptée");
+        drop(b);
+        let recu = s.recu();
+        assert_eq!(recu[recu.len() - 4..], ["liste".to_string(), "activer 4 1".to_string(), "liste".to_string(), "activer 5 1".to_string()]);
+    }
+
+    /// Relecture INTERFACE B1 (décision 3 de Seb) : A sur une valeur « ?? » sous un script COUPÉ allume d'abord le script ;
+    /// relue après lui, encore « ?? » : rien n'est figé (« pas encore lisible », pas un refus) ; devenue lisible : figée.
+    #[cfg(windows)]
+    #[test]
+    fn a_sur_une_valeur_illisible_sous_un_script_coupe_allume_le_script_sans_la_figer() {
+        use crate::commandes::tables_ce_menu::{activation_vue, noter_au_bilan};
+        let canal = Canal::nouveau();
+        let moi = std::process::id();
+        const COUPE: &str = "liste\t42\t1\t2\t0\ne\t5\t\ts\t0\tvtAutoAssembler\t\t\tstats\ne\t6\t5\tv\t0\tvtDword\ti\t??\tHealth\nfin\n";
+        const ALLUME_ILLISIBLE: &str = "liste\t42\t1\t2\t0\ne\t5\t\ts\t1\tvtAutoAssembler\t\t\tstats\ne\t6\t5\tv\t0\tvtDword\ti\t??\tHealth\nfin\n";
+        const ALLUME_LISIBLE: &str = "liste\t42\t1\t2\t0\ne\t5\t\ts\t1\tvtAutoAssembler\t\t\tstats\ne\t6\t5\tv\t0\tvtDword\t\t100\tHealth\nfin\n";
+        let s = faux_serveur(
+            &canal,
+            vec![
+                Some("ok canal\n"),
+                Some(COUPE),
+                // 1er A : la liste, « stats » s'allume, la liste relue : Health encore « ?? » → pas figée.
+                Some(COUPE),
+                Some("activer\t5\t1\t0\t\n"),
+                Some(ALLUME_ILLISIBLE),
+                // 2e A (le pointeur s'est résolu) : la liste, Health figée, la liste relue (autres allumées).
+                Some(ALLUME_LISIBLE),
+                Some("activer\t6\t1\t0\t\n"),
+                Some(ALLUME_LISIBLE),
+            ],
+            Duration::ZERO,
+        );
+        let (c, _) = brancher(&canal, &|p| p == moi, &|| true, 42, true, Duration::from_secs(10)).unwrap();
+        let mut b = Branche { numero: 0, pid_jeu: 42, table: None, client: Some(c), perdu: None, noms_cherches: true, profil: None };
+        let (a, allumes, autres) = b.activer(6, true).unwrap();
+        assert_eq!((a.actif, allumes.clone(), a.raison.as_deref(), a.parent_echoue), (false, vec![5], Some("illisible"), None));
+        let v = activation_vue(true, &a, allumes, autres);
+        assert_eq!((v.echec.as_deref(), v.conseil.as_deref()), (Some("pas encore lisible"), Some(PAS_ENCORE_LISIBLE)));
+        let mut bilan = Bilan::default();
+        noter_au_bilan(&mut bilan, 6, true, &v, Instant::now());
+        assert_eq!(bilan.comptes(), Comptes { essais: 1, echecs: 0 }, "le script allumé a marché ; la valeur n'est pas un refus");
+        let (a, allumes, _) = b.activer(6, true).unwrap();
+        assert!(a.actif && allumes.is_empty());
+        drop(b);
+        let recu = s.recu();
+        assert_eq!(recu[2..], ["liste", "activer 5 1", "liste", "liste", "activer 6 1", "liste"].map(String::from), "jamais « activer 6 » sur « ?? »");
     }
 
     #[cfg(windows)]

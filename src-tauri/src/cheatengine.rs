@@ -836,6 +836,30 @@ mod tests {
         assert!(!s.contains('\r'));
     }
 
+    /// Lot 0.261.1 (essai de Seb, KCD) : une valeur « ?? » est dite ILLISIBLE par le script lui-même (option « i »),
+    /// jamais devinée par l'écran ; elle ne se règle pas ; et le drapeau n'entre jamais dans une trame par erreur.
+    #[test]
+    fn le_script_dit_une_valeur_illisible_par_un_drapeau() {
+        let s = SCRIPT_AUTORUN;
+        let valeur_de = &s[s.find("local function valeurDe(mr, vt)").unwrap()..s.find("-- Dans le fil principal : la liste des entrées").unwrap()];
+        // « ?? » de Cheat Engine 7.7, NumericalValue nil (celua.txt), un nombre non fini, une lecture qui échoue.
+        // Relecture LANCEMENT M1/M2 : un texte n'est illisible que s'il vaut « ?? » ; un nombre à virgule française reste
+        // lisible (tonumber de la valeur avec un point, gsub entre parenthèses).
+        assert!(valeur_de.contains("local numerique = NOMBRES[vt or ''] == true and not hexa"));
+        assert!(valeur_de.contains("nu == '??' or (numerique and (nu:find('??', 1, true) ~= nil or tonumber((nu:gsub(',', '.'))) == nil))"));
+        assert!(valeur_de.contains("local fini = n == n and n ~= math.huge and n ~= -math.huge"));
+        assert!(valeur_de.contains("if not okV then return '', true end"));
+        // La liste porte le drapeau dans les options (que le cœur accepte : a, d, h, x, i).
+        assert!(s.contains("valeur, illisible = valeurDe(mr, vt)") && s.contains("options(mr) .. (illisible and 'i' or '')"));
+        // Régler : refusé sur une valeur illisible, AVANT de défiger quoi que ce soit.
+        let regler = &s[s.find("local function regler(").unwrap()..s.find("local function surLeJeu(").unwrap()];
+        let refus = regler.find("if illisibleAvant then\n      return 'err illisible'").unwrap();
+        assert!(refus < regler.find("local okF, fige").unwrap());
+        // valeurDe rend deux valeurs : dans une trame, entre parenthèses (sinon le booléen casserait table.concat).
+        assert!(regler.contains("(valeurDe(mr, vt)) }, '\\t')"));
+        assert!(!s.contains("valeurDe(mr) }") && !s.contains("valeurDe(mr)\n"), "aucun appel à l'ancienne forme");
+    }
+
     /// `luac -p` (syntaxe Lua). Ignoré par défaut : `luac` n'est pas installé sur ce PC ; lancé exprès
     /// (`--ignored`), il ÉCHOUE si aucun `luac` n'est trouvé (jamais un succès silencieux).
     #[test]

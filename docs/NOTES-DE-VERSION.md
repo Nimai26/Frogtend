@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.261.1 — 🧰 Les triches qui ne marchent pas sont expliquées
+
+- Le menu en jeu n'a plus qu'une ligne « 🧰 Cheat Engine » : elle ouvre l'écran des triches, qui propose selon le cas
+  d'ouvrir les triches du jeu ou Cheat Engine seul.
+- Une valeur qui ne se lit pas n'affiche plus « ?? » : « pas encore lisible » (joue un peu, puis reviens), puis
+  « valeur illisible » si ça dure. A sur une valeur rangée sous une triche éteinte allume toujours celle du dessus
+  d'abord.
+- Quand beaucoup de triches ne marchent pas, une ligne le dit en haut de l'écran : elles semblent faites pour une
+  autre version du jeu.
+- Les noms passent en français tout seuls dès qu'ils arrivent ; plus de message d'échec en double ; les flèches ◀ ▶
+  sont dans la ligne, autour du nombre.
+
 ## 0.261.0 — 🧰 Les triches Cheat Engine dans le menu en jeu
 
 - Pendant une partie, le menu en jeu (bouton Xbox) a un nouveau bouton « 🧰 Triches Cheat Engine » : la liste des

@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 Triches expliquées (0.261.1) — une étape à la fois
+- [ ] 1. Menu en jeu : UNE seule ligne « 🧰 Cheat Engine » ; elle ouvre l'écran des triches (ou propose de les ouvrir).
+- [ ] 2. KCD, à la première ouverture : les noms passent en français TOUT SEULS après « Recherche des noms français… ».
+- [ ] 3. KCD : « Position du joueur » coupée ▸ 3 triches ▸ A sur un nombre : « Position du joueur » s'allume d'abord, la
+      ligne dit « pas encore lisible » (pas de « ?? », pas de flèches) ; un seul message, pas deux.
+- [ ] 4. KCD : après une minute de jeu et quelques échecs, la ligne « ⚠ Ces triches semblent faites pour une autre
+      version du jeu » apparaît en haut de l'écran.
+- [ ] 5. Cyberpunk : une valeur lisible (argent, points…) ; ◀ ▶ et LB/RB changent le nombre (les flèches sont dans la
+      ligne), A le fige ; en jeu, le nombre est bien celui choisi. Un nombre à virgule s'affiche et se règle aussi.
+
 ## 🧰 Triches Cheat Engine dans le menu en jeu (0.261.0) — ENSEMBLE, une étape à la fois
 - [x] 1. (✅ Seb 12/12, ouvert depuis le menu en jeu ; question « Risque de bannissement » posée pour KCD) Kingdom Come, fiche ▸ 🎯 Triches et mods ▸ ouvrir la table dans Cheat Engine, comme avant : Cheat Engine
       s'ouvre et se branche AUSSI VITE qu'en 0.260.0, sans message d'alerte (rien ne doit avoir changé ici).

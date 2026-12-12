@@ -22,6 +22,23 @@ export const CE_FERME = '🧰 Cheat Engine s’est fermé. Tes triches ne marche
 export const AUCUNE_POSEE = 'Ce jeu n’a pas encore de triches Cheat Engine : quitte la partie, puis ajoute-les depuis sa fiche ▸ 🎯 Triches et mods.';
 /** Une erreur sans phrase du cœur : jamais son motif brut à l'écran. */
 export const ERREUR_SIMPLE = 'Cheat Engine n’a pas pu faire cette action.';
+/** Lot 0.261.1 : le parcours de l'ancien bouton « 🧰 Cheat Engine » (Cheat Engine branché sur le jeu, sans triches). */
+export const OUVRIR_SEUL = '🧰 Ouvrir Cheat Engine seul';
+/** Cheat Engine ouvert par Frogtend, mais sans les triches de ce jeu. */
+export const CE_SANS_TRICHES = 'Cheat Engine est ouvert, sans les triches de ce jeu.';
+/** Lot 0.261.1 : une valeur que Cheat Engine ne lit pas (« ?? ») : montrée ainsi, sans ◀ ▶. */
+export const VALEUR_ILLISIBLE = 'valeur illisible';
+/** La ligne d'un niveau qui a des valeurs illisibles (une ou plusieurs). */
+export const ILLISIBLE_UNE = 'Valeur illisible : cette triche ne trouve pas ce qu’elle cherche dans le jeu.';
+export const ILLISIBLES = 'Valeurs illisibles : ces triches ne trouvent pas ce qu’elles cherchent dans le jeu.';
+/** Lot 0.261.1 : une valeur « ?? » pas encore confirmée illisible (moins de 60 s de jeu avec ses parents allumés). */
+export const PAS_ENCORE_LISIBLE = 'Valeur pas encore lisible : joue un peu, puis reviens.';
+/** Son mot sur la ligne. */
+export const PAS_ENCORE_LISIBLE_MOT = 'pas encore lisible';
+/** La raison courte d'un refus de Cheat Engine (le même texte que le cœur, `canal_ce::raison_en_mots`). */
+export const REFUSEE = 'Cheat Engine l’a refusée : essaie une autre triche';
+/** Lot 0.261.1 : beaucoup d'échecs (le cœur en décide, `autre_version`) — la SEULE phrase qui parle de version du jeu. */
+export const AUTRE_VERSION = '⚠ Ces triches semblent faites pour une autre version du jeu : beaucoup ne marchent pas.';
 
 /** La pile des niveaux de l'écran : les ID des entrées ouvertes, du plus haut au plus profond (vide : la racine). */
 export interface PileTableCe {
@@ -98,32 +115,102 @@ export interface EtatLigneCe {
   detail: string | null;
 }
 
-/** L'état d'une ligne : en cours (⏳), échec (⚠ + la raison courte), active ou figée (✅), parent requis (🔒 : le nom
- * du parent est dit UNE fois, en tête de l'écran — `enteteParent`), coupée ou libre (⬜). */
-export function etatLigne(e: EntreeCeVue, entrees: EntreeCeVue[], enCours: number | null, echecs: Record<number, string>): EtatLigneCe {
+/** Lot 0.261.1 : une valeur « ?? » ne compte comme illisible qu'au bout d'un temps de jeu (le cœur le dit :
+ * `illisibles_confirmees`) ; avant, elle n'est « pas encore lisible ». */
+export function illisibleConfirmee(e: EntreeCeVue, confirmees: readonly number[]): boolean {
+  return e.sorte === 'valeur' && e.illisible && confirmees.includes(e.id);
+}
+
+/** L'état d'une ligne : en cours (⏳) ; parent requis (🔒 : le nom du parent est dit UNE fois, en tête du niveau —
+ * `enteteParent` ; il passe avant ❔ : A allume d'abord le parent) ; valeur « ?? » (❔ « pas encore lisible », puis
+ * « valeur illisible » une fois confirmée par le cœur, « · figée » si elle l'est ; la raison est dite en tête du niveau —
+ * `ligneIllisibles`) ; échec (⚠ + la raison courte) ; active ou figée (✅) ; coupée ou libre (⬜). `refusees` : les
+ * entrées que Cheat Engine a refusées pendant la partie (bilan du cœur), dites « pas marché » même sans échec de cette
+ * visite. */
+export function etatLigne(
+  e: EntreeCeVue,
+  entrees: EntreeCeVue[],
+  enCours: number | null,
+  echecs: Record<number, string>,
+  refusees: readonly number[] = [],
+  confirmees: readonly number[] = [],
+): EtatLigneCe {
   if (enCours === e.id) return { icone: '⏳', mot: 'en cours', detail: null };
+  const valeur = e.sorte === 'valeur';
+  const parents = parentsAAllumer(entrees, e.id);
+  if (valeur && e.illisible) {
+    if (parents.length && !e.actif) return { icone: '🔒', mot: 'libre', detail: null };
+    const mot = illisibleConfirmee(e, confirmees) ? VALEUR_ILLISIBLE : PAS_ENCORE_LISIBLE_MOT;
+    return { icone: '❔', mot: e.actif ? `${mot} · figée` : mot, detail: null };
+  }
   const echec = echecs[e.id];
   if (echec) return { icone: '⚠', mot: 'pas marché', detail: echec };
-  const valeur = e.sorte === 'valeur';
   if (e.actif) return { icone: '✅', mot: valeur ? 'figée' : 'active', detail: null };
-  const parents = parentsAAllumer(entrees, e.id);
+  if (refusees.includes(e.id)) return { icone: '⚠', mot: 'pas marché', detail: null };
   if (parents.length) return { icone: '🔒', mot: valeur ? 'libre' : 'coupée', detail: null };
   return { icone: '⬜', mot: valeur ? 'libre' : 'coupée', detail: null };
 }
 
 /** La ligne d'en-tête d'un niveau sous un script coupé (dite une fois, pas sur chaque ligne) : « 🔒 Ces triches
- * s'allument avec « … » » (le script coupé le plus proche, le niveau lui-même compris) ; `null` : rien à dire. */
+ * s'allument avec « … » : A sur l'une d'elles l'allume d'abord. » (le script coupé le plus proche, le niveau lui-même
+ * compris) ; `null` : rien à dire. */
 export function enteteParent(entrees: EntreeCeVue[], niveau: number | null): string | null {
   if (niveau === null) return null;
   const n = entrees.find((e) => e.id === niveau);
   if (!n) return null;
   const coupes = [...parentsAAllumer(entrees, niveau), ...(n.sorte === 'script' && !n.actif ? [n] : [])];
-  return coupes.length ? `🔒 Ces triches s’allument avec « ${coupes[coupes.length - 1].nom} ».` : null;
+  return coupes.length ? `🔒 Ces triches s’allument avec « ${coupes[coupes.length - 1].nom} » : A sur l’une d’elles l’allume d’abord.` : null;
+}
+
+/** Lot 0.261.1 : la ligne d'un niveau qui montre des valeurs « ?? » (dite UNE fois, pas sur chaque ligne) ; `null` :
+ * rien à dire. Le script le plus proche au-dessus (le niveau compris) :
+ * - a ÉCHOUÉ (`echoues` : refusé pendant la partie, ou échec de cette visite) : c'est LUI qui est nommé ;
+ * - est seulement COUPÉ : rien ici (la ligne 🔒 de `enteteParent` le dit déjà : une seule ligne) ;
+ * - est allumé (ou aucun script) : « pas encore lisible » tant que le cœur ne l'a pas confirmée (`confirmees`, au bout
+ *   d'un temps de jeu), puis « illisible ».
+ * Jamais « version du jeu » ici (seul `AUTRE_VERSION` en parle). */
+export function ligneIllisibles(entrees: EntreeCeVue[], niveau: number | null, echoues: ReadonlySet<number>, confirmees: readonly number[] = []): string | null {
+  const ill = entreesDuNiveau(entrees, niveau).filter((e) => e.sorte === 'valeur' && e.illisible);
+  if (!ill.length) return null;
+  const parId = new Map(entrees.map((e) => [e.id, e]));
+  let courant = niveau;
+  for (let n = 0; n < 64 && courant !== null; n++) {
+    const p = parId.get(courant);
+    if (!p) break;
+    if (p.sorte === 'script') {
+      if (echoues.has(p.id) && !p.actif) return `« ${p.nom} » n’a pas pu s’allumer, donc ces valeurs ne se lisent pas.`;
+      if (!p.actif) return null;
+      break;
+    }
+    courant = p.parent;
+  }
+  if (!ill.every((e) => confirmees.includes(e.id))) return PAS_ENCORE_LISIBLE;
+  return ill.length > 1 ? ILLISIBLES : ILLISIBLE_UNE;
+}
+
+/** Une valeur réglable ◀ ▶ : un nombre lisible, sans enfants (une valeur à enfants garde la croix pour « ▸ »). */
+export function reglable(e: EntreeCeVue): boolean {
+  return e.sorte === 'valeur' && e.numerique && !e.illisible && e.enfants === 0;
+}
+
+/** A sur cette ligne fait-il quelque chose ? Une valeur « ?? » : oui si un script au-dessus est coupé (A l'allume
+ * d'abord — décision 3 de Seb ; le cœur ne la fige pas si elle reste illisible), ou si elle est figée (A la libère) ;
+ * sinon non. */
+export function actionnable(e: EntreeCeVue, entrees: EntreeCeVue[]): boolean {
+  if (!activable(e)) return false;
+  if (!(e.sorte === 'valeur' && e.illisible)) return true;
+  return e.actif || parentsAAllumer(entrees, e.id).length > 0;
+}
+
+/** Ce que dit A sur une ligne qui ne fait rien (un toast neutre, la raison). */
+export function raisonInactive(e: EntreeCeVue, confirmees: readonly number[]): string {
+  return illisibleConfirmee(e, confirmees) ? ILLISIBLE_UNE : PAS_ENCORE_LISIBLE;
 }
 
 /** Ce qu'un lecteur d'écran dit d'une ligne de valeur (« Argent : 100, figée ») ; `attente` : le nombre pas encore
  * envoyé. */
-export function etiquetteValeur(e: EntreeCeVue, attente?: string): string {
+export function etiquetteValeur(e: EntreeCeVue, attente?: string, confirmees: readonly number[] = []): string {
+  if (e.illisible) return `${e.nom} : ${illisibleConfirmee(e, confirmees) ? VALEUR_ILLISIBLE : PAS_ENCORE_LISIBLE_MOT}${e.actif ? ', figée' : ''}`;
   const v = (attente ?? e.valeur ?? '').trim() || '?';
   return `${e.nom} : ${v}${attente !== undefined ? ' (pas encore envoyé)' : ''}, ${e.actif ? 'figée' : 'libre'}`;
 }
@@ -157,9 +244,10 @@ export function valeurSuivante(actuelle: string | null | undefined, pas: number)
   return /^-?\d{1,15}(\.\d{1,6})?$/.test(t) ? t : null;
 }
 
-/** « ◀ 100 ▶ » ; « ◀ 102 … ▶ » tant que le nombre n'est pas encore envoyé. */
+/** Le nombre montré entre ◀ et ▶ (« 100 », « 102 … » tant qu'il n'est pas encore envoyé). Lot 0.261.1 : les flèches
+ * sont des éléments à part, DANS la ligne (cliquables à la souris) — ce texte ne les porte plus. */
 export function texteValeur(v: string | null | undefined, enAttente = false): string {
-  return `◀ ${(v ?? '').trim() || '?'}${enAttente ? ' …' : ''} ▶`;
+  return `${(v ?? '').trim() || '?'}${enAttente ? ' …' : ''}`;
 }
 
 /** Une erreur du cœur, à l'écran : sa phrase si c'est un refus (des phrases écrites pour la personne), sinon une phrase
@@ -172,9 +260,59 @@ export function messageErreurCe(e: unknown, defaut = ERREUR_SIMPLE): string {
   return defaut;
 }
 
-/** Le toast d'un échec (pour un novice). */
-export function messageEchec(nom: string): string {
-  return `« ${nom} » n’a pas marché : cette triche ne correspond peut-être pas à ta version du jeu. Tes autres triches restent actives.`;
+/** Le toast d'un échec (pour un novice). Lot 0.261.1 : sans « version du jeu » (seul `AUTRE_VERSION` en parle) ; le
+ * parent qui ne s'est pas allumé est nommé (`parent`) au lieu de l'entrée, qui n'a pas été essayée. */
+export function messageEchec(nom: string, parent?: string | null): string {
+  if (parent) return `« ${parent} » n’a pas pu s’allumer, donc « ${nom} » non plus. Tes autres triches restent actives.`;
+  return `« ${nom} » n’a pas marché : ${REFUSEE}. Tes autres triches restent actives.`;
+}
+
+/** Lot 0.261.1 (essai de Seb : « le toast d'échec s'affiche en double ») : un même message pour une même entrée n'est
+ * dit qu'UNE fois dans `delai` ms (relecture INTERFACE I3 : clé = entrée + texte, environ 1 s). Rend
+ * `dire(id, texte, maintenant)` : vrai s'il faut l'afficher. Une nouvelle instance à chaque ouverture de l'écran. */
+export function antiDoublon(delai = 1000): (id: number | null, texte: string, maintenant: number) => boolean {
+  const vus = new Map<string, number>();
+  return (id, texte, maintenant) => {
+    for (const [t, quand] of vus) if (maintenant - quand >= delai) vus.delete(t);
+    const cle = `${id ?? ''}\u0001${texte}`;
+    if (vus.has(cle)) return false;
+    vus.set(cle, maintenant);
+    return true;
+  };
+}
+
+/** Lot 0.261.1 : un second A sur la MÊME entrée arrivé juste après la fin de sa commande (moins de `delai` ms) est un
+ * rebond (un même appui reçu deux fois, par le clavier de Steam puis par la manette lue par le cœur, à plus de 250 ms
+ * d'écart) : il ne relance rien. `dernier` : l'entrée et l'heure de fin de la dernière commande. */
+export function rebond(dernier: { id: number; fin: number } | null, id: number, maintenant: number, delai = 600): boolean {
+  return !!dernier && dernier.id === id && maintenant - dernier.fin < delai;
+}
+
+/** Lot 0.261.1 : dans combien de ms relire l'écran (`null` : pas de relecture prévue). Cheat Engine qui se prépare :
+ * toutes les secondes, 40 fois au plus ; les noms français EN RECHERCHE : toutes les secondes, tant que le cœur le dit
+ * et 15 s au plus depuis la première fois qu'il l'a dit (`nomsDepuis`), même si une action a relu entre-temps. */
+export function prochaineRelecture(o: { etat: string; nomsEnRecherche: boolean; preparations: number; nomsDepuis: number | null; maintenant: number }): number | null {
+  if (o.etat === 'prepare') return o.preparations < 40 ? 1000 : null;
+  if (o.etat === 'pret' && o.nomsEnRecherche && o.nomsDepuis !== null && o.maintenant - o.nomsDepuis < 15000) return 1000;
+  return null;
+}
+
+/** Lot 0.261.1 : ce que propose l'écran quand les triches ne sont pas là (UNE ligne « 🧰 Cheat Engine » dans le menu,
+ * qui ouvre cet écran) : le texte, et les boutons qui conviennent — « Fermer Cheat Engine » (lien coupé), « Ouvrir les
+ * triches de ce jeu » (une table posée), « Ouvrir Cheat Engine seul » (Cheat Engine pas ouvert). */
+export function propositionsCe(v: { etat: string; message: string | null; ce_ouvert: boolean }, tablePosee: boolean, cheatEngine: boolean): { texte: string | null; fermer: boolean; ouvrir: boolean; seul: boolean } {
+  if (v.etat === 'pret' || v.etat === 'prepare') return { texte: null, fermer: false, ouvrir: false, seul: false };
+  const sansTriches = v.etat === 'aucune' || v.etat === 'ferme';
+  let texte: string;
+  if (v.etat === 'ferme') texte = v.message ?? CE_FERME;
+  else if (v.etat === 'aucune') texte = !tablePosee ? AUCUNE_POSEE : v.ce_ouvert ? CE_SANS_TRICHES : AUCUNE_TABLE;
+  else texte = v.message ?? AUCUNE_TABLE;
+  return {
+    texte,
+    fermer: v.etat === 'coupe',
+    ouvrir: cheatEngine && sansTriches && tablePosee,
+    seul: cheatEngine && !v.ce_ouvert,
+  };
 }
 
 /** La ligne dite quand des parents ont été allumés d'abord (décision 3 de Seb : « le dire en une ligne »), avec les

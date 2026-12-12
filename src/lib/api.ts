@@ -1249,6 +1249,8 @@ export interface EntreeCeVue {
   /** Une valeur qui se règle à la manette (un nombre, d'après le type lu dans Cheat Engine). */
   numerique: boolean;
   valeur: string | null;
+  /** Lot 0.261.1 : la valeur ne se lit pas (« ?? » dans Cheat Engine) — dit par le cœur, jamais deviné ici. */
+  illisible: boolean;
   /** Le nom français noté pour cette version de la table si l'entrée concorde, sinon celui de Cheat Engine. */
   nom: string;
   traduit: boolean;
@@ -1265,10 +1267,21 @@ export interface TableCeVue {
   message: string | null;
   /** Au moins une triche montrée porte son nom français (de CETTE version de la table). */
   noms_fr: boolean;
-  /** Les noms français sont cherchés chez Firehouse : relire dans quelques secondes. */
+  /** Les noms français sont cherchés chez Firehouse (vrai tant que la recherche n'a pas fini) : relire. */
   noms_en_recherche: boolean;
   tronquee: boolean;
   entrees: EntreeCeVue[];
+  /** Lot 0.261.1 : un Cheat Engine lancé par Frogtend vit pour cette partie (sinon : « Ouvrir Cheat Engine seul »). */
+  ce_ouvert: boolean;
+  /** Lot 0.261.1 : le bilan de la partie — les ID refusés par Cheat Engine, ce qui a été essayé, ce qui a échoué. */
+  refusees: number[];
+  essais: number;
+  echecs: number;
+  /** Beaucoup d'échecs : « ⚠ Ces triches semblent faites pour une autre version du jeu… » en tête de l'écran. */
+  autre_version: boolean;
+  /** Lot 0.261.1 : les valeurs « ?? » confirmées illisibles (60 s de jeu avec leurs parents allumés) ; les autres « ?? »
+   * sont « pas encore lisibles ». */
+  illisibles_confirmees: number[];
 }
 
 /** Lot 0.261.0 : ce que devient une activation (état RELU dans Cheat Engine). */
@@ -1284,6 +1297,8 @@ export interface ActivationCe {
   conseil: string | null;
   /** Les AUTRES triches allumées avec ses parents (moActivateChildrenAsWell). */
   autres: number;
+  /** Lot 0.261.1 : le script parent qui ne s'est pas allumé (nommé à l'écran). */
+  parent_echoue: number | null;
 }
 
 /** Le risque de brancher Cheat Engine sur un jeu (`cheatengine_risque`). */

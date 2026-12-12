@@ -1,6 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EntreeCeVue, TableCeServie, TablePoseeCe } from '$lib/api';
 import {
+  actionnable,
+  antiDoublon,
+  PAS_ENCORE_LISIBLE,
+  raisonInactive,
+  rebond,
+  AUCUNE_POSEE,
+  AUCUNE_TABLE,
+  AUTRE_VERSION,
+  CE_FERME,
+  CE_SANS_TRICHES,
+  ILLISIBLE_UNE,
+  ILLISIBLES,
+  ligneIllisibles,
+  OUVRIR_SEUL,
+  prochaineRelecture,
+  propositionsCe,
+  reglable,
   activable,
   cibleRetour,
   enteteParent,
@@ -25,7 +42,7 @@ import {
 } from './tableCeMenu';
 
 function e(id: number, parent: number | null, sorte: EntreeCeVue['sorte'], nom: string, o: Partial<EntreeCeVue> = {}): EntreeCeVue {
-  return { id, parent, sorte, actif: false, numerique: sorte === 'valeur', valeur: sorte === 'valeur' ? '100' : null, nom, traduit: true, enfants: 0, ...o };
+  return { id, parent, sorte, actif: false, numerique: sorte === 'valeur', valeur: sorte === 'valeur' ? '100' : null, illisible: false, nom, traduit: true, enfants: 0, ...o };
 }
 
 // Une table à 4 niveaux, comme celle de KCD (Base ▸ Joueur ▸ Compétences ▸ Force).
@@ -110,24 +127,154 @@ describe('Parent d’abord (décision 3 de Seb)', () => {
 describe('L’état d’une ligne : une icône et un mot, jamais la couleur seule', () => {
   it('en cours, échec, active, figée, parent requis, coupée', () => {
     expect(etatLigne(TABLE[3], TABLE, 4, {})).toEqual({ icone: '⏳', mot: 'en cours', detail: null });
-    expect(etatLigne(TABLE[3], TABLE, null, { 4: 'elle ne correspond peut-être pas à ta version du jeu' })).toMatchObject({ icone: '⚠', mot: 'pas marché' });
+    expect(etatLigne(TABLE[3], TABLE, null, { 4: 'Cheat Engine l’a refusée' })).toMatchObject({ icone: '⚠', mot: 'pas marché' });
     expect(etatLigne(TABLE[6], TABLE, null, {})).toEqual({ icone: '✅', mot: 'active', detail: null });
     expect(etatLigne(TABLE[5], TABLE, null, {})).toEqual({ icone: '✅', mot: 'figée', detail: null });
     // Force est sous Compétences (coupé) : le plus proche est nommé.
     // Le nom du parent n'est pas répété sur chaque ligne : il est dit une fois, en tête du niveau.
     expect(etatLigne(TABLE[3], TABLE, null, {})).toEqual({ icone: '🔒', mot: 'libre', detail: null });
-    expect(enteteParent(TABLE, 3)).toBe('🔒 Ces triches s’allument avec « Compétences ».');
-    expect(enteteParent(TABLE, 2)).toBe('🔒 Ces triches s’allument avec « Base ».');
+    expect(enteteParent(TABLE, 3)).toBe('🔒 Ces triches s’allument avec « Compétences » : A sur l’une d’elles l’allume d’abord.');
+    expect(enteteParent(TABLE, 2)).toBe('🔒 Ces triches s’allument avec « Base » : A sur l’une d’elles l’allume d’abord.');
     expect(enteteParent(TABLE, null)).toBeNull();
     const tousAllumes = TABLE.map((x) => ({ ...x, actif: true }));
     expect(enteteParent(tousAllumes, 3)).toBeNull();
     expect(etatLigne(TABLE[0], TABLE, null, {})).toEqual({ icone: '⬜', mot: 'coupée', detail: null });
   });
 
-  it('le message d’un échec, pour un novice', () => {
-    expect(messageEchec('Invincible')).toBe(
-      '« Invincible » n’a pas marché : cette triche ne correspond peut-être pas à ta version du jeu. Tes autres triches restent actives.',
-    );
+  it('le message d’un échec, pour un novice (lot 0.261.1 : jamais « version du jeu », le parent nommé)', () => {
+    expect(messageEchec('Invincible')).toBe('« Invincible » n’a pas marché : Cheat Engine l’a refusée : essaie une autre triche. Tes autres triches restent actives.');
+    expect(messageEchec('Health', 'stats')).toBe('« stats » n’a pas pu s’allumer, donc « Health » non plus. Tes autres triches restent actives.');
+    expect(messageEchec('x')).not.toContain('version');
+    expect(messageEchec('x', 'y')).not.toContain('version');
+  });
+
+  it('une entrée refusée pendant la partie (bilan du cœur) reste « pas marché » à la visite suivante, sauf allumée', () => {
+    expect(etatLigne(TABLE[0], TABLE, null, {}, [1])).toEqual({ icone: '⚠', mot: 'pas marché', detail: null });
+    expect(etatLigne(TABLE[6], TABLE, null, {}, [7])).toEqual({ icone: '✅', mot: 'active', detail: null });
+  });
+});
+
+describe('Une valeur « ?? » (lot 0.261.1, essai de Seb : « ◀ ?? ▶ »)', () => {
+  // KCD : « pc coords » (script) allumé, ses valeurs « ?? » ; « stats » (script) coupé, sa valeur « ?? » ; une valeur
+  // « ?? » à la racine, sans script au-dessus ; une valeur figée devenue « ?? ».
+  const KCD: EntreeCeVue[] = [
+    e(1, null, 'script', 'pc coords', { enfants: 2, actif: true }),
+    e(2, 1, 'valeur', 'x', { valeur: '??', illisible: true }),
+    e(3, 1, 'valeur', 'Inventory Count', { valeur: '??', illisible: true }),
+    e(4, null, 'script', 'stats', { enfants: 1 }),
+    e(5, 4, 'valeur', 'Health', { valeur: '??', illisible: true }),
+    e(6, null, 'valeur', 'Or', { valeur: '??', illisible: true }),
+    e(7, null, 'valeur', 'Argent'),
+    e(8, null, 'valeur', 'Munitions', { valeur: '??', illisible: true, actif: true }),
+  ];
+
+  it('« pas encore lisible » puis « valeur illisible » (confirmée par le cœur), sans flèches ; A ne tente rien', () => {
+    expect(etatLigne(KCD[1], KCD, null, {})).toEqual({ icone: '❔', mot: 'pas encore lisible', detail: null });
+    expect(etatLigne(KCD[1], KCD, null, {}, [], [2])).toEqual({ icone: '❔', mot: 'valeur illisible', detail: null });
+    // Même après un échec noté : l'état de la valeur d'abord.
+    expect(etatLigne(KCD[1], KCD, null, { 2: 'pas encore lisible' }, [], [2]).mot).toBe('valeur illisible');
+    expect(reglable(KCD[1])).toBe(false);
+    expect(actionnable(KCD[1], KCD)).toBe(false);
+    expect(reglable(KCD[6]) && actionnable(KCD[6], KCD)).toBe(true);
+    expect(actionnable(KCD[0], KCD)).toBe(true);
+    expect(etiquetteValeur(KCD[1])).toBe('x : pas encore lisible');
+    expect(etiquetteValeur(KCD[1], undefined, [2])).toBe('x : valeur illisible');
+    expect(etiquetteValeur(KCD[1])).not.toContain('??');
+    // A sur une ligne qui ne fait rien : la raison, en toast neutre.
+    expect(raisonInactive(KCD[1], [])).toBe(PAS_ENCORE_LISIBLE);
+    expect(raisonInactive(KCD[1], [2])).toBe(ILLISIBLE_UNE);
+  });
+
+  it('B1 : A sur « Health » sous « stats » coupé reste permis (le parent s’allume d’abord), et 🔒 passe avant ❔', () => {
+    expect(actionnable(KCD[4], KCD)).toBe(true);
+    expect(parentsAAllumer(KCD, 5).map((x) => x.nom)).toEqual(['stats']);
+    expect(etatLigne(KCD[4], KCD, null, {})).toEqual({ icone: '🔒', mot: 'libre', detail: null });
+    // « stats » allumé : plus de 🔒, la valeur dit son état.
+    const allume = KCD.map((x) => (x.id === 4 ? { ...x, actif: true } : x));
+    expect(actionnable(allume[4], allume)).toBe(false);
+    expect(etatLigne(allume[4], allume, null, {}).icone).toBe('❔');
+  });
+
+  it('I1 : une valeur FIGÉE devenue « ?? » se libère toujours (A permis), « valeur illisible · figée »', () => {
+    expect(actionnable(KCD[7], KCD)).toBe(true);
+    expect(etatLigne(KCD[7], KCD, null, {}, [], [8])).toEqual({ icone: '❔', mot: 'valeur illisible · figée', detail: null });
+    expect(etatLigne(KCD[7], KCD, null, {})).toEqual({ icone: '❔', mot: 'pas encore lisible · figée', detail: null });
+    expect(etiquetteValeur(KCD[7], undefined, [8])).toBe('Munitions : valeur illisible, figée');
+  });
+
+  it('la raison dite une fois en tête du niveau : le parent qui a échoué, sinon « pas encore », puis « illisible »', () => {
+    // Sous « pc coords » allumé, avant les 60 s : « pas encore lisible » ; après (confirmées) : illisibles (pluriel).
+    expect(ligneIllisibles(KCD, 1, new Set())).toBe(PAS_ENCORE_LISIBLE);
+    expect(PAS_ENCORE_LISIBLE).toBe('Valeur pas encore lisible : joue un peu, puis reviens.');
+    expect(ligneIllisibles(KCD, 1, new Set(), [2])).toBe(PAS_ENCORE_LISIBLE);
+    expect(ligneIllisibles(KCD, 1, new Set(), [2, 3])).toBe(ILLISIBLES);
+    // Sous « stats » refusé (resté coupé) : c'est lui qui est nommé.
+    expect(ligneIllisibles(KCD, 4, new Set([4]))).toBe('« stats » n’a pas pu s’allumer, donc ces valeurs ne se lisent pas.');
+    // Sous « stats » seulement coupé : rien ici, la ligne 🔒 le dit déjà (une seule ligne, m4).
+    expect(ligneIllisibles(KCD, 4, new Set())).toBeNull();
+    expect(enteteParent(KCD, 4)).toBe('🔒 Ces triches s’allument avec « stats » : A sur l’une d’elles l’allume d’abord.');
+    // À la racine : sans script au-dessus.
+    expect(ligneIllisibles([KCD[5]], null, new Set(), [6])).toBe(ILLISIBLE_UNE);
+    expect(ILLISIBLE_UNE).toBe('Valeur illisible : cette triche ne trouve pas ce qu’elle cherche dans le jeu.');
+    // Aucune valeur « ?? » au niveau : rien.
+    expect(ligneIllisibles(TABLE, 3, new Set())).toBeNull();
+    // Jamais « version du jeu » sur une ligne : seul le message d'ensemble en parle.
+    for (const t of [ligneIllisibles(KCD, 1, new Set()), ligneIllisibles(KCD, 4, new Set([4])), ILLISIBLE_UNE, PAS_ENCORE_LISIBLE]) expect(t).not.toContain('version');
+    expect(AUTRE_VERSION).toBe('⚠ Ces triches semblent faites pour une autre version du jeu : beaucoup ne marchent pas.');
+  });
+});
+
+describe('Un toast d’échec ne sort qu’une fois (lot 0.261.1)', () => {
+  it('la même entrée et le même texte, en moins d’1 s, ne sont dits qu’une fois', () => {
+    const dire = antiDoublon();
+    expect(dire(4, '« A » n’a pas marché', 1000)).toBe(true);
+    expect(dire(4, '« A » n’a pas marché', 1500)).toBe(false);
+    expect(dire(5, '« A » n’a pas marché', 1500)).toBe(true); // une autre entrée
+    expect(dire(4, '« B » n’a pas marché', 1600)).toBe(true); // un autre texte
+    expect(dire(4, '« A » n’a pas marché', 2000)).toBe(true); // 1 s plus tard
+    // Une nouvelle instance (écran rouvert) repart de zéro.
+    expect(antiDoublon()(4, '« A » n’a pas marché', 2001)).toBe(true);
+  });
+
+  it('un A qui rebondit sur la même entrée juste après sa commande ne relance rien', () => {
+    expect(rebond(null, 4, 1000)).toBe(false);
+    expect(rebond({ id: 4, fin: 1000 }, 4, 1300)).toBe(true);
+    expect(rebond({ id: 4, fin: 1000 }, 5, 1300)).toBe(false);
+    expect(rebond({ id: 4, fin: 1000 }, 4, 1600)).toBe(false);
+  });
+});
+
+describe('Les relectures de l’écran (lot 0.261.1 : les noms français basculent seuls)', () => {
+  const o = (x: Partial<Parameters<typeof prochaineRelecture>[0]>) => prochaineRelecture({ etat: 'pret', nomsEnRecherche: false, preparations: 0, nomsDepuis: null, maintenant: 0, ...x });
+  it('toutes les secondes tant que les noms sont cherchés, 15 s au plus ; Cheat Engine qui se prépare, 40 fois au plus', () => {
+    expect(o({})).toBeNull();
+    // La recherche dure plus de 6 s (l'ancienne relecture unique ne suffisait pas) : relu chaque seconde jusqu'à 15 s.
+    for (const t of [0, 1000, 6000, 7000, 14999]) expect(o({ nomsEnRecherche: true, nomsDepuis: 0, maintenant: t })).toBe(1000);
+    expect(o({ nomsEnRecherche: true, nomsDepuis: 0, maintenant: 15000 })).toBeNull();
+    // Les noms sont arrivés (le cœur ne dit plus « en recherche ») : plus de relecture.
+    expect(o({ nomsEnRecherche: false, nomsDepuis: 0, maintenant: 2000 })).toBeNull();
+    expect(o({ etat: 'prepare', preparations: 39 })).toBe(1000);
+    expect(o({ etat: 'prepare', preparations: 40 })).toBeNull();
+    expect(o({ etat: 'ferme', nomsEnRecherche: true, nomsDepuis: 0 })).toBeNull();
+  });
+});
+
+describe('Une seule ligne « 🧰 Cheat Engine » : l’écran propose ce qui convient (lot 0.261.1)', () => {
+  const v = (etat: string, ce_ouvert: boolean, message: string | null = null) => ({ etat, ce_ouvert, message });
+  it('Cheat Engine fermé : « Ouvrir les triches » si une table est posée, et « Ouvrir Cheat Engine seul »', () => {
+    expect(propositionsCe(v('aucune', false), true, true)).toEqual({ texte: AUCUNE_TABLE, fermer: false, ouvrir: true, seul: true });
+    expect(propositionsCe(v('aucune', false), false, true)).toEqual({ texte: AUCUNE_POSEE, fermer: false, ouvrir: false, seul: true });
+    expect(propositionsCe(v('ferme', false, 'msg'), true, true)).toEqual({ texte: 'msg', fermer: false, ouvrir: true, seul: true });
+    expect(propositionsCe(v('ferme', false), false, true).texte).toBe(CE_FERME);
+  });
+  it('Cheat Engine ouvert sans triches : pas de « seul » ; lien coupé : « Fermer » ; sans Cheat Engine : rien', () => {
+    expect(propositionsCe(v('aucune', true), true, true)).toEqual({ texte: CE_SANS_TRICHES, fermer: false, ouvrir: true, seul: false });
+    expect(propositionsCe(v('aucune', true), false, true)).toEqual({ texte: AUCUNE_POSEE, fermer: false, ouvrir: false, seul: false });
+    expect(propositionsCe(v('coupe', true, 'coupé'), true, true)).toEqual({ texte: 'coupé', fermer: true, ouvrir: false, seul: false });
+    expect(propositionsCe(v('sans_canal', true, 'x'), true, true)).toMatchObject({ ouvrir: false, seul: false });
+    expect(propositionsCe(v('aucune', false), true, false)).toMatchObject({ ouvrir: false, seul: false });
+    expect(propositionsCe(v('pret', true), true, true)).toEqual({ texte: null, fermer: false, ouvrir: false, seul: false });
+    expect(OUVRIR_SEUL).toBe('🧰 Ouvrir Cheat Engine seul');
   });
 });
 
@@ -142,9 +289,10 @@ describe('Les valeurs ◀ ▶ (±1, LB / RB ±100)', () => {
     for (const v of ['', '??', 'abc', '1e5', null, undefined, '999999999999999']) {
       expect(valeurSuivante(v, 1)).toBeNull();
     }
-    expect(texteValeur('100')).toBe('◀ 100 ▶');
-    expect(texteValeur(null)).toBe('◀ ? ▶');
-    expect(texteValeur('102', true)).toBe('◀ 102 … ▶');
+    // Lot 0.261.1 : le nombre seul (les flèches sont à part, dans la ligne, autour de lui).
+    expect(texteValeur('100')).toBe('100');
+    expect(texteValeur(null)).toBe('?');
+    expect(texteValeur('102', true)).toBe('102 …');
     // Un lecteur d'écran : le nom, le nombre, figée ou libre (jamais « pressé »).
     expect(etiquetteValeur(TABLE[5])).toBe('Argent : 100, figée');
     expect(etiquetteValeur(TABLE[3], '102')).toBe('Force : 102 (pas encore envoyé), libre');

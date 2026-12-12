@@ -1266,6 +1266,8 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   beaucoup ne marchent pas. » ; (g) le REMONTER à Firehouse : les retours 1.68 § 5 ne connaissent que
   `lancement_ok` / `lancement_plante` — une table qui s'ouvre mais dont les entrées échouent serait comptée « ok » pour
   cette version_exe (faux) → besoin 84. Les retours ne sont pas encore codés chez Frogtend : les coder avec le 84.
+  ✅ (a) à (f) faits en 0.261.1 (compteurs par partie et par table ; une valeur illisible ne compte qu'après 60 s ;
+  cause du toast en double non prouvée — anti-doublon et anti-rebond posés).
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des

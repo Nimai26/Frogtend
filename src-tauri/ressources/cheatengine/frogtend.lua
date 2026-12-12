@@ -88,15 +88,26 @@ local function options(mr)
 end
 
 -- La valeur lue : en nombre (NumericalValue, toujours avec un point décimal) si Cheat Engine sait la lire ainsi,
--- sinon telle qu'il l'affiche.
-local function valeurDe(mr)
+-- sinon telle qu'il l'affiche. Rend aussi si elle est ILLISIBLE (Frogtend 0.261.1) : Cheat Engine 7.7 montre « ?? »
+-- (Value) quand l'adresse ne se lit pas (pointeur pas résolu), et NumericalValue vaut alors nil (celua.txt : « nil if
+-- it can not be parsed to a number ») ; un type numérique sans nombre lisible, ou un nombre qui n'en est pas un (nan,
+-- infini), est illisible aussi. Le drapeau est dit tel quel à Frogtend (option « i »), jamais deviné par l'écran.
+local function valeurDe(mr, vt)
+  local hexa = enHexa(mr)
   local okN, n = pcall(function() return mr.NumericalValue end)
-  if okN and type(n) == 'number' and not enHexa(mr) then
-    return nettoyer(tostring(n), 64)
+  if okN and type(n) == 'number' and not hexa then
+    local fini = n == n and n ~= math.huge and n ~= -math.huge
+    return nettoyer(tostring(n), 64), not fini
   end
   local okV, v = pcall(function() return mr.Value end)
-  if okV then return nettoyer(v, 64) end
-  return ''
+  if not okV then return '', true end
+  local t = nettoyer(v, 64)
+  local nu = t:match('^%s*(.-)%s*$')
+  -- Un texte : illisible seulement s'il vaut exactement « ?? ». Un nombre : « ?? » dedans, ou pas un nombre une fois
+  -- la virgule française changée en point (tonumber entre parenthèses : gsub rend aussi un compte).
+  local numerique = NOMBRES[vt or ''] == true and not hexa
+  local illisible = nu == '??' or (numerique and (nu:find('??', 1, true) ~= nil or tonumber((nu:gsub(',', '.'))) == nil))
+  return t, illisible
 end
 
 -- Dans le fil principal : la liste des entrées, relue maintenant.
@@ -114,14 +125,14 @@ local function liste(chargee)
       local mr = al.getMemoryRecord(i)
       local okP, parent = pcall(function() return mr.Parent and mr.Parent.ID end)
       local sorte, vt = sorteDe(mr)
-      local valeur = ''
+      local valeur, illisible = '', false
       if sorte == 'v' then
-        valeur = valeurDe(mr)
+        valeur, illisible = valeurDe(mr, vt)
       end
       local okA, actif = pcall(function() return mr.Active end)
       lignes[#lignes + 1] = table.concat({
         'e', tostring(mr.ID), (okP and parent) and tostring(parent) or '', sorte, (okA and actif) and '1' or '0',
-        nettoyer(vt, 32), options(mr), valeur, nettoyer(mr.Description, 200)
+        nettoyer(vt, 32), options(mr) .. (illisible and 'i' or ''), valeur, nettoyer(mr.Description, 200)
       }, '\t')
     end
     local entete = table.concat({ 'liste', tostring(getOpenedProcessID()), chargee and '1' or '0', tostring(#lignes), tostring(tronque) }, '\t')
@@ -180,6 +191,11 @@ local function regler(id, nombre)
     if sorte ~= 'v' or not NOMBRES[vt] or n == nil or enHexa(mr) then
       return 'err type'
     end
+    -- Une valeur illisible (« ?? ») : rien n'est écrit (l'adresse ne se lit pas, elle ne s'écrit pas non plus).
+    local _, illisibleAvant = valeurDe(mr, vt)
+    if illisibleAvant then
+      return 'err illisible'
+    end
     local okF, fige = pcall(function() return mr.Active end)
     fige = okF and fige == true
     if fige then pcall(function() mr.Active = false end) end
@@ -190,7 +206,8 @@ local function regler(id, nombre)
     -- Figée avant : figée de nouveau DANS TOUS LES CAS, même si le réglage a échoué ; la réponse est l'état relu.
     if fige then pcall(function() mr.Active = true end) end
     local okA, actif = pcall(function() return mr.Active end)
-    return table.concat({ 'valeur', tostring(id), (okA and actif) and '1' or '0', valeurDe(mr) }, '\t')
+    -- Entre parenthèses : la seule valeur lue (valeurDe rend aussi le drapeau illisible, jamais mis dans la trame).
+    return table.concat({ 'valeur', tostring(id), (okA and actif) and '1' or '0', (valeurDe(mr, vt)) }, '\t')
   end)
   if ok then return r end
   return 'err interne'
