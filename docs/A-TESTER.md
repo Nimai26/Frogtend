@@ -15,7 +15,7 @@
 - [x] 4. (✅ Seb 12/12 : « Position du joueur » (pc coords) allumée d'abord par Frogtend, cochée dans Cheat Engine ; ses nombres restent « ?? » même en jouant, dans Cheat Engine aussi → la table ne colle pas à cette version de KCD ; « quick unlock » refusé par Cheat Engine lui-même) Une triche sous une autre éteinte : les deux s'allument, une ligne le dit.
 - [ ] 5. (⏸ KCD : la table ne colle pas à sa version, toutes les valeurs « ?? » même dans Cheat Engine → à refaire sur Cyberpunk) Une valeur : ◀ ▶ et LB/RB changent le nombre, A la fige ; en jeu, le nombre est bien celui choisi.
 - [x] 6. (✅ Seb 12/12 : « les menus fonctionnent bien niveau UI ») B remonte d'un niveau, jusqu'au menu ; la croix ne saute jamais toute seule d'une ligne à l'autre.
-- [ ] 7. Fermer Cheat Engine à la main pendant la partie, puis rouvrir l'écran : il dit que Cheat Engine s'est fermé
+- [x] 7. (✅ Seb 12/12) Fermer Cheat Engine à la main pendant la partie, puis rouvrir l'écran : il dit que Cheat Engine s'est fermé
       et propose de rouvrir les triches.
 
 ## 📖 Manuels PDF dans Frogtend (0.260.0) — une étape à la fois
