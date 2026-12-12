@@ -298,3 +298,7 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **Page Triches, finitions (12/12, revue 0.258.2)** : au retour du bouton « 🎯 Triches et mods » du panneau, le focus
   ne revient pas sur lui (comme « 🗺 Les boutons ») ; un seul libellé pour la page (« 🎯 Triches et mods » sur la fiche
   et le panneau, « 🧰 Triches et Cheat Engine » dans ⚙ Gérer).
+- **Noms des entrées d'une table en français (12/12, essai 0.258.2)** : Cheat Engine montre les noms du fichier .CT
+  (« base Pointer », « max stats »…, en anglais), pas les textes retraduits par Firehouse. L'étape 2 (menu en jeu à la
+  manette) affichera les textes français de Firehouse ; réécrire les descriptions dans le fichier posé serait le
+  modifier (empreinte, « version plus récente ») : à voir avec Seb seulement s'il le demande.

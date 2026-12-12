@@ -22,7 +22,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [ ] 2. « ⬇ Poser (90 Ko) » : une fenêtre dit la taille et attend ton accord. « Annuler » : rien ne se passe.
 - [x] 3. (✅ Seb 10/12 ; 92 390 o, sha256 de Firehouse vérifiés sur le disque) Recommencer et « ⬇ Poser » : « ✅ Table posée », la ligne dit « ✅ Posée avec le jeu » et le focus reste sur la
       ligne de la table.
-- [ ] 4. Lancer Kingdom Come, revenir dans Frogtend (Alt+Tab) ▸ panneau de droite ▸ « 🎯 Triches et mods » (0.258.2, sous « 🎮 Partie en cours… ») : « 🧰 Ouvrir dans Cheat
+- [x] 4. (✅ Seb 12/12 : Cheat Engine branché sur 00001878 = PID 6264 de KingdomCome.exe, table chargée, aucune question en anglais ; les noms des entrées restent ceux du .CT, en anglais) Lancer Kingdom Come, revenir dans Frogtend (Alt+Tab) ▸ panneau de droite ▸ « 🎯 Triches et mods » (0.258.2, sous « 🎮 Partie en cours… ») : « 🧰 Ouvrir dans Cheat
       Engine ». Comme le jeu est sur Epic, la question « ⚠ Risque de bannissement » peut venir (Frogtend ne sait pas
       s'il se joue en ligne) : accepter. Puis « 🛟 Tes parties d'abord… », et Cheat Engine s'ouvre DERRIÈRE le jeu,
       branché dessus, la table chargée (Alt+Tab : la liste « base Pointer », « god mode »…). AUCUNE question en anglais.
