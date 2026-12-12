@@ -39,13 +39,39 @@ const PREMIERE_REPETITION: Duration = Duration::from_millis(380);
 const REPETITION: Duration = Duration::from_millis(130);
 /// Le stick gauche compte comme une direction au-delà de la moitié de sa course.
 const SEUIL_STICK: i16 = 16_000;
+/// La zone morte du stick droit (XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE, documentation de Microsoft).
+const ZONE_MORTE_DROIT: i32 = 8689;
+/// Entre deux vitesses non nulles, le défilement n'est renvoyé à la page que s'il change d'au moins 5 centièmes (pas un
+/// message à chaque tour).
+const ECART_DEFILER: i16 = 5;
 
-/// L'état des manettes à un instant : les boutons (de toutes les manettes réunies) et le stick gauche.
+/// La vitesse de défilement du stick droit, en centièmes (−100 à 100, positive vers le BAS) : 0 dans la zone morte,
+/// puis la même courbe que l'interface (au carré : on vise lentement du bout du pouce).
+pub fn vitesse_defilement(ry: i16) -> i16 {
+    let a = (ry as i32).abs();
+    if a <= ZONE_MORTE_DROIT {
+        return 0;
+    }
+    let n = ((a - ZONE_MORTE_DROIT) as f64 / (32_767 - ZONE_MORTE_DROIT) as f64).min(1.0);
+    let v = (n * n * 100.0).round() as i16;
+    // XInput : vers le haut = positif ; le défilement : vers le bas = positif.
+    if ry > 0 {
+        -v
+    } else {
+        v
+    }
+}
+
+/// L'état des manettes à un instant : les boutons (de toutes les manettes réunies), le stick gauche et le stick droit
+/// (chacun : celui de la manette qui le pousse le plus).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EtatManette {
     pub boutons: u16,
     pub lx: i16,
     pub ly: i16,
+    /// Le stick droit (XInput : Y positif vers le HAUT) : il fait défiler le menu ouvert (✅ Seb 12/12).
+    pub rx: i16,
+    pub ry: i16,
     /// Les gâchettes gauche et droite (0 à 255, la plus enfoncée des manettes) : pour « manette → clavier ».
     pub gt: u8,
     pub dt: u8,
@@ -60,6 +86,9 @@ pub enum Evenement {
     /// Un raccourci de sauvegarde rapide, menu fermé (✅ Seb 28/10) : `sauver` (Vue + LT tenus 0,5 s) ou `charger`
     /// (Vue + RT tenus 1 s), dans l'emplacement choisi.
     Raccourci(&'static str),
+    /// Le stick droit, menu ouvert : la vitesse de défilement en centièmes (−100 à 100, positive vers le BAS, après la
+    /// zone morte et la courbe), envoyée seulement quand elle change ; 0 au relâchement.
+    Defiler(i16),
 }
 
 /// Le second bouton d'un raccourci de sauvegarde rapide, avec Vue (Select) : une gâchette ou un bouton (✅ Seb 15/11 :
@@ -266,6 +295,10 @@ pub struct Osd {
     guide_gache: bool,
     /// Au moins un tour a eu lieu : un bouton déjà tenu au premier tour (au lancement) n'est pas un appui nouveau.
     vu: bool,
+    /// La dernière vitesse de défilement envoyée (stick droit) ; un stick tenu à l'ouverture ne compte qu'une fois
+    /// revenu au repos.
+    defile: i16,
+    defile_ignore: bool,
 }
 
 impl Osd {
@@ -288,6 +321,8 @@ impl Osd {
             guide_depuis: None,
             guide_gache: false,
             vu: false,
+            defile: 0,
+            defile_ignore: false,
         }
     }
 
@@ -327,6 +362,8 @@ impl Osd {
             self.dir = None;
             self.etait_ouvert = false;
             self.armes = 0;
+            self.defile = 0;
+            self.defile_ignore = false;
             if tenue && !self.declenchee {
                 let depuis = *self.tenue_depuis.get_or_insert(t);
                 if t.duration_since(depuis) >= MAINTIEN {
@@ -424,6 +461,22 @@ impl Osd {
             }
             (None, _) => self.prochaine = None,
         }
+        // Le stick droit : la vitesse de défilement, seulement quand elle change : dès la sortie de la zone morte (même
+        // à 1 centième : le défilement part en douceur), au repos, à fond, et entre deux vitesses d'au moins 5 ;
+        // poussé à l'ouverture du menu, il ne compte qu'une fois revenu au repos (comme une direction tenue).
+        let v = vitesse_defilement(e.ry);
+        if premier_tour {
+            self.defile = 0;
+            self.defile_ignore = v != 0;
+        }
+        if self.defile_ignore {
+            if v == 0 {
+                self.defile_ignore = false;
+            }
+        } else if v != self.defile && (self.defile == 0 || v == 0 || v.abs() == 100 || (v - self.defile).abs() >= ECART_DEFILER) {
+            l.push(Evenement::Defiler(v));
+            self.defile = v;
+        }
         self.dir = d;
         self.avant = b;
         l
@@ -487,7 +540,7 @@ pub fn guide_lisible() -> bool {
 }
 
 impl Lecteur {
-    /// L'état de toutes les manettes branchées : leurs boutons réunis ; le stick de celle qui le pousse le plus.
+    /// L'état de toutes les manettes branchées : leurs boutons réunis ; chaque stick, de celle qui le pousse le plus.
     pub fn lire(&mut self, t: Instant) -> EtatManette {
         #[allow(unused_mut)]
         let mut e = EtatManette::default();
@@ -502,13 +555,13 @@ impl Lecteur {
                 let (code, s) = match ex {
                     Some(f) => {
                         let mut s = EtatEx::default();
-                        (unsafe { f(i as u32, &mut s) }, (s.boutons, s.gt, s.dt, s.lx, s.ly))
+                        (unsafe { f(i as u32, &mut s) }, (s.boutons, s.gt, s.dt, s.lx, s.ly, s.rx, s.ry))
                     }
                     None => {
                         let mut s = XINPUT_STATE::default();
                         let code = unsafe { XInputGetState(i as u32, &mut s) };
                         let g = s.Gamepad;
-                        (code, (g.wButtons.0, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY))
+                        (code, (g.wButtons.0, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY))
                     }
                 };
                 if code != 0 {
@@ -517,7 +570,7 @@ impl Lecteur {
                     continue;
                 }
                 self.vide_jusqu_a[i] = None;
-                let (boutons, gt, dt, lx, ly) = s;
+                let (boutons, gt, dt, lx, ly, rx, ry) = s;
                 e.boutons |= self.guide.filtrer(i, boutons);
                 e.gt = e.gt.max(gt);
                 e.dt = e.dt.max(dt);
@@ -525,6 +578,12 @@ impl Lecteur {
                 if force(lx, ly) > force(e.lx, e.ly) {
                     e.lx = lx;
                     e.ly = ly;
+                }
+                // Le stick droit, choisi à part : une manette peut pousser l'un, une autre l'autre ; sur son axe vertical
+                // seulement (le seul qui défile).
+                if (ry as i32).abs() > (e.ry as i32).abs() {
+                    e.rx = rx;
+                    e.ry = ry;
                 }
             }
         }
@@ -810,6 +869,99 @@ mod tests {
         assert_eq!(o.pas(e(BAS), t0 + Duration::from_millis(1000), true), [Evenement::Commande("bas")]);
     }
 
+    /// Le stick droit seul (XInput : Y positif vers le haut).
+    fn droit(ry: i16) -> EtatManette {
+        EtatManette { ry, ..Default::default() }
+    }
+
+    #[test]
+    fn la_vitesse_du_stick_droit_zone_morte_courbe_et_sens() {
+        assert_eq!(vitesse_defilement(0), 0);
+        assert_eq!(vitesse_defilement(8689), 0, "dans la zone morte de Microsoft");
+        assert_eq!(vitesse_defilement(-8689), 0);
+        assert_eq!(vitesse_defilement(32_767), -100, "poussé à fond vers le haut : on remonte");
+        assert_eq!(vitesse_defilement(-32_768), 100, "à fond vers le bas : on descend, sans débordement");
+        // À mi-course au-delà de la zone morte : un quart de la vitesse (courbe au carré).
+        let mi = (8689 + (32_767 - 8689) / 2) as i16;
+        assert_eq!(vitesse_defilement(-mi), 25);
+    }
+
+    #[test]
+    fn le_stick_droit_defile_seulement_menu_ouvert_et_quand_la_vitesse_change() {
+        let mut o = Osd::nouveau(combinaison("Select + R1"));
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        // Menu fermé : le stick droit est au jeu, rien n'est envoyé.
+        assert!(o.pas(droit(-32_768), t0, false).is_empty());
+        o.pas(droit(0), ms(10), false);
+        // Menu ouvert, stick au repos à l'ouverture.
+        assert!(o.pas(droit(0), ms(20), true).is_empty());
+        assert!(o.pas(droit(-5_000), ms(30), true).is_empty(), "zone morte : rien");
+        assert_eq!(o.pas(droit(-32_768), ms(40), true), [Evenement::Defiler(100)]);
+        assert!(o.pas(droit(-32_768), ms(50), true).is_empty(), "même vitesse : pas de nouveau message");
+        assert!(o.pas(droit(-32_400), ms(60), true).is_empty(), "un écart de moins de 5 centièmes : rien");
+        let v = vitesse_defilement(-20_000);
+        assert_eq!(o.pas(droit(-20_000), ms(70), true), [Evenement::Defiler(v)]);
+        assert_eq!(o.pas(droit(25_000), ms(80), true), [Evenement::Defiler(vitesse_defilement(25_000))], "vers le haut : négatif");
+        assert!(vitesse_defilement(25_000) < 0);
+        assert_eq!(o.pas(droit(1_000), ms(90), true), [Evenement::Defiler(0)], "relâché : 0");
+        assert!(o.pas(droit(0), ms(100), true).is_empty(), "une seule fois");
+        // Menu refermé puis rouvert : on repart de zéro.
+        o.pas(droit(0), ms(110), false);
+        assert!(o.pas(droit(0), ms(120), true).is_empty());
+    }
+
+    #[test]
+    fn le_stick_droit_part_en_douceur_des_la_sortie_de_la_zone_morte() {
+        assert_eq!(vitesse_defilement(-11_000), 1, "juste après la zone morte : 1 centième");
+        let mut o = Osd::nouveau(combinaison("Select + R1"));
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        o.pas(droit(0), t0, true);
+        assert_eq!(o.pas(droit(-11_000), ms(20), true), [Evenement::Defiler(1)], "l'écart de 5 ne compte pas depuis le repos");
+        assert!(o.pas(droit(-12_000), ms(40), true).is_empty(), "entre deux vitesses non nulles : l'écart de 5 compte");
+        assert_eq!(o.pas(droit(0), ms(60), true), [Evenement::Defiler(0)]);
+    }
+
+    #[test]
+    fn le_menu_ferme_pendant_un_defilement_repart_de_zero_a_la_reouverture() {
+        let mut o = Osd::nouveau(combinaison("Select + R1"));
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        o.pas(droit(0), t0, true);
+        assert_eq!(o.pas(droit(-32_768), ms(20), true), [Evenement::Defiler(100)]);
+        // Le menu se ferme, stick encore poussé : plus rien n'est envoyé (la page oublie sa vitesse à la fermeture).
+        assert!(o.pas(droit(-32_768), ms(40), false).is_empty());
+        assert!(o.pas(droit(0), ms(60), false).is_empty());
+        // Rouvert, stick au repos : rien ; puis poussé : il défile de nouveau, depuis zéro.
+        assert!(o.pas(droit(0), ms(80), true).is_empty());
+        assert_eq!(o.pas(droit(-32_768), ms(100), true), [Evenement::Defiler(100)]);
+    }
+
+    #[test]
+    fn le_stick_droit_tenu_a_l_ouverture_ne_defile_pas_avant_d_etre_relache() {
+        let mut o = Osd::nouveau(combinaison("Select + R1"));
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        o.pas(droit(-30_000), t0, false);
+        assert!(o.pas(droit(-30_000), ms(20), true).is_empty(), "tenu à l'ouverture");
+        assert!(o.pas(droit(-32_768), ms(40), true).is_empty(), "toujours tenu : rien");
+        assert!(o.pas(droit(0), ms(60), true).is_empty(), "revenu au repos : rien à arrêter");
+        assert_eq!(o.pas(droit(-32_768), ms(80), true), [Evenement::Defiler(100)], "poussé de nouveau : il défile");
+    }
+
+    #[test]
+    fn le_stick_droit_ne_change_ni_les_directions_ni_les_commandes() {
+        assert_eq!(direction(EtatManette { rx: 32_767, ry: 32_767, ..Default::default() }), None);
+        assert_eq!(direction(EtatManette { ry: -32_768, ly: 30_000, ..Default::default() }), Some("haut"), "le stick gauche garde la main");
+        let mut o = Osd::nouveau(combinaison("Select + R1"));
+        let t0 = Instant::now();
+        o.pas(e(0), t0, true);
+        // Stick droit poussé ET croix : la commande de la croix passe, le défilement aussi, rien d'autre.
+        let l = o.pas(EtatManette { boutons: BAS, ry: -32_768, ..Default::default() }, t0 + Duration::from_millis(20), true);
+        assert_eq!(l, [Evenement::Commande("bas"), Evenement::Defiler(100)]);
+    }
+
     #[test]
     fn les_combinaisons_reglables() {
         assert_eq!(combinaison(""), SELECT | R1);
@@ -832,8 +984,19 @@ mod essai_reel {
         let mut l = super::Lecteur::default();
         while std::time::Instant::now() < fin {
             let e = l.lire(std::time::Instant::now());
-            if e.boutons != avant.boutons {
-                println!("MANETTE boutons={:#06x} lx={} ly={} (bouton Xbox lisible : {})", e.boutons, e.lx, e.ly, super::guide_lisible());
+            // Le stick droit compte aussi (défilement du menu) : vitesse en centièmes, positive vers le bas.
+            let defile_change = super::vitesse_defilement(e.ry) != super::vitesse_defilement(avant.ry);
+            if e.boutons != avant.boutons || defile_change {
+                println!(
+                    "MANETTE boutons={:#06x} lx={} ly={} rx={} ry={} défilement={} (bouton Xbox lisible : {})",
+                    e.boutons,
+                    e.lx,
+                    e.ly,
+                    e.rx,
+                    e.ry,
+                    super::vitesse_defilement(e.ry),
+                    super::guide_lisible()
+                );
                 avant = e;
             }
             std::thread::sleep(std::time::Duration::from_millis(16));

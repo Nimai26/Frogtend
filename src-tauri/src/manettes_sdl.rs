@@ -60,11 +60,14 @@ pub struct ManetteVue {
     pub disposition: String,
 }
 
-/// Deux lectures réunies : les boutons de l'une OU de l'autre, le stick le plus poussé, la gâchette la plus enfoncée.
+/// Deux lectures réunies : les boutons de l'une OU de l'autre, chaque stick le plus poussé (choisis séparément ; le
+/// droit sur son seul axe vertical), la gâchette la plus enfoncée.
 pub fn reunir(a: EtatManette, b: EtatManette) -> EtatManette {
-    let force = |e: &EtatManette| (e.lx as i32).abs() + (e.ly as i32).abs();
-    let (lx, ly) = if force(&b) > force(&a) { (b.lx, b.ly) } else { (a.lx, a.ly) };
-    EtatManette { boutons: a.boutons | b.boutons, lx, ly, gt: a.gt.max(b.gt), dt: a.dt.max(b.dt) }
+    let force = |x: i16, y: i16| (x as i32).abs() + (y as i32).abs();
+    let (lx, ly) = if force(b.lx, b.ly) > force(a.lx, a.ly) { (b.lx, b.ly) } else { (a.lx, a.ly) };
+    // Le stick droit ne sert qu'à défiler : la manette qui le pousse le plus sur son axe VERTICAL.
+    let (rx, ry) = if (b.ry as i32).abs() > (a.ry as i32).abs() { (b.rx, b.ry) } else { (a.rx, a.ry) };
+    EtatManette { boutons: a.boutons | b.boutons, lx, ly, rx, ry, gt: a.gt.max(b.gt), dt: a.dt.max(b.dt) }
 }
 
 #[cfg(windows)]
@@ -236,6 +239,8 @@ mod sdl {
                         boutons: garde_guide.filtrer(SDL_GetGamepadID(g), bits(|b| SDL_GetGamepadButton(g, b))),
                         lx: SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX),
                         ly: stick_y(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY)),
+                        rx: SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX),
+                        ry: stick_y(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY)),
                         gt: gachette(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER)),
                         dt: gachette(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)),
                     };
@@ -349,11 +354,18 @@ mod tests {
 
     #[test]
     fn deux_lectures_se_reunissent() {
-        let xinput = EtatManette { boutons: SELECT, lx: 100, ly: 0, gt: 10, dt: 0 };
-        let sdl = EtatManette { boutons: R1, lx: 0, ly: -20_000, gt: 0, dt: 200 };
+        let xinput = EtatManette { boutons: SELECT, lx: 100, ly: 0, rx: 0, ry: 25_000, gt: 10, dt: 0 };
+        let sdl = EtatManette { boutons: R1, lx: 0, ly: -20_000, rx: 300, ry: -100, gt: 0, dt: 200 };
         let r = reunir(xinput, sdl);
         assert_eq!(r.boutons, SELECT | R1);
         assert_eq!((r.lx, r.ly), (0, -20_000), "le stick le plus poussé");
+        assert_eq!((r.rx, r.ry), (0, 25_000), "le stick droit le plus poussé, choisi à part du gauche");
+        assert_eq!(reunir(sdl, xinput).ry, 25_000, "dans les deux sens");
+        // Une manette poussée sur le CÔTÉ ne vole pas le défilement à celle poussée (moins fort) vers le bas.
+        let cote = EtatManette { rx: 32_000, ry: 0, ..Default::default() };
+        let bas = EtatManette { rx: 0, ry: -12_000, ..Default::default() };
+        assert_eq!(reunir(cote, bas).ry, -12_000);
+        assert_eq!(reunir(bas, cote).ry, -12_000);
         assert_eq!((r.gt, r.dt), (10, 200));
     }
 

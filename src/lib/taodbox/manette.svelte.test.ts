@@ -1,7 +1,7 @@
 // La manette pilote la page ; un lecteur (le livret) peut PRENDRE LA MAIN, sans jamais passer devant une fenêtre maison.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Commande } from './navigation';
-import { appliquer, appliquerManette, appuiY, arreterManette, demarrerManette, parcourir, prendreLaMain, taodbox } from './manette.svelte';
+import { appliquer, appliquerManette, appuiY, arreterManette, conteneurDefilant, defiler, demarrerManette, parcourir, prendreLaMain, taodbox } from './manette.svelte';
 import { auCanape, seulementAuBureau } from './canape';
 import { pile } from '$lib/dialogues/fenetres.svelte';
 
@@ -284,5 +284,302 @@ describe('le menu en jeu en boucle (✅ Seb 30/10)', () => {
     demarrerManette({ manette: false });
     appliquer('haut');
     expect(document.activeElement).toBe(l[0]);
+  });
+});
+
+describe('le stick droit fait défiler (✅ Seb 12/12)', () => {
+  afterEach(() => arreterManette());
+
+  type Geo = { top: number; height: number; left?: number; width?: number };
+  /** jsdom ne calcule ni la géométrie ni le débordement : on les donne. */
+  function geo(e: Element, g: Geo) {
+    const left = g.left ?? 0;
+    const width = g.width ?? 100;
+    (e as HTMLElement).getBoundingClientRect = () =>
+      ({ left, top: g.top, width, height: g.height, right: left + width, bottom: g.top + g.height, x: left, y: g.top, toJSON() {} }) as DOMRect;
+  }
+  function deborde(e: Element, contenu: number, hauteur: number) {
+    Object.defineProperty(e, 'scrollHeight', { configurable: true, value: contenu });
+    Object.defineProperty(e, 'clientHeight', { configurable: true, value: hauteur });
+  }
+
+  /** Une page (main) qui défile, avec une zone de six boutons qui défile elle aussi (300 px pour 600 px de contenu). */
+  function page() {
+    document.body.innerHTML =
+      '<main id="m" style="overflow-y: auto"><div id="z" style="overflow-y: auto">' +
+      [0, 1, 2, 3, 4, 5].map((i) => `<button id="b${i}">${i}</button>`).join('') +
+      '</div><button id="loin">loin</button></main>';
+    const m = document.getElementById('m')!;
+    const z = document.getElementById('z')!;
+    deborde(m, 2000, 700);
+    deborde(z, 600, 300);
+    geo(m, { top: 0, height: 700, width: 800 });
+    geo(z, { top: 100, height: 300, width: 400 });
+    const l = [...z.querySelectorAll('button')];
+    l.forEach((b) => (b.scrollIntoView = () => {}));
+    // Avant tout défilement : chaque bouton à sa place (100 px de haut chacun, à partir du haut de la zone).
+    l.forEach((b, i) => geo(b, { top: 100 + i * 100, height: 90 }));
+    return { m, z, l };
+  }
+  /** La zone a défilé de `dy` pixels : les boutons remontent d'autant. */
+  function defilee(l: HTMLElement[], dy: number) {
+    l.forEach((b, i) => geo(b, { top: 100 + i * 100 - dy, height: 90 }));
+  }
+
+  it('conteneurDefilant : le premier ancêtre qui déborde vraiment ; sinon le contenu de la page', () => {
+    const { m, z, l } = page();
+    expect(conteneurDefilant(l[2], document)).toBe(z);
+    expect(conteneurDefilant(document.getElementById('loin'), document), 'hors de la zone : la page').toBe(m);
+    expect(conteneurDefilant(null, document), 'sans sélection : la page').toBe(m);
+    deborde(z, 300, 300);
+    expect(conteneurDefilant(l[2], document), 'une zone qui ne déborde pas ne défile pas').toBe(m);
+    z.style.overflowY = 'hidden';
+    deborde(z, 600, 300);
+    expect(conteneurDefilant(l[2], document), 'overflow hidden : pas un conteneur').toBe(m);
+  });
+
+  it('défiler ne touche ni au focus ni à la marque ; la zone autour de la sélection descend, puis remonte', () => {
+    const { m, z, l } = page();
+    l[1].focus();
+    l[1].setAttribute('data-choisi', '');
+    defiler(1, 16); // 1,2 × 300 px × 16 ms = 5,76 px
+    expect(z.scrollTop).toBe(5);
+    defiler(1, 16);
+    expect(z.scrollTop, 'les fractions de pixel sont gardées').toBe(11);
+    expect(m.scrollTop, 'la page ne bouge pas').toBe(0);
+    defiler(-1, 50);
+    expect(z.scrollTop, 'vers le haut (jsdom ne borne pas à 0)').toBe(-6);
+    expect(document.activeElement).toBe(l[1]);
+    expect(document.querySelectorAll('[data-choisi]')).toHaveLength(1);
+    expect(l[1].hasAttribute('data-choisi')).toBe(true);
+    defiler(0, 16); // relâché
+  });
+
+  it('une fenêtre maison ouverte : c’est elle qui défile, jamais la page derrière', () => {
+    const { m, l } = page();
+    l[0].focus(); // le focus resté derrière le voile ne compte pas
+    document.body.insertAdjacentHTML('beforeend', '<div role="dialog" id="d" style="overflow-y: auto"><p>texte</p><button id="ok">OK</button></div>');
+    const d = document.getElementById('d')!;
+    deborde(d, 900, 400);
+    defiler(1, 50); // 1,2 × 400 × 0,05 = 24 px
+    expect(d.scrollTop).toBe(24);
+    expect(m.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(l[0]);
+    defiler(0, 0);
+  });
+
+  it('un lecteur avec l’option defiler reçoit le stick en premier (sa zone) ; avec defiler: () => null, rien ne défile', () => {
+    const { m, z, l } = page();
+    l[0].focus();
+    const livret = document.createElement('div');
+    deborde(livret, 3000, 500);
+    document.body.append(livret);
+    let rendre = prendreLaMain(() => true, { defiler: () => livret });
+    defiler(1, 50); // 30 px
+    expect(livret.scrollTop).toBe(30);
+    expect(z.scrollTop + m.scrollTop).toBe(0);
+    rendre();
+    defiler(0, 0);
+    rendre = prendreLaMain(() => true, { defiler: () => null });
+    defiler(1, 50);
+    expect(z.scrollTop + m.scrollTop + livret.scrollTop).toBe(30);
+    rendre();
+    defiler(0, 0);
+  });
+
+  it('un preneur de LB / RB seul (sans option defiler) laisse défiler la page', () => {
+    const { z, l } = page();
+    l[0].focus();
+    const rendre = prendreLaMain((c) => c === 'precedent' || c === 'suivant');
+    defiler(1, 50); // 1,2 × 300 × 0,05 = 18 px
+    expect(z.scrollTop).toBe(18);
+    rendre();
+    defiler(0, 0);
+  });
+
+  it('animations réduites par le réglage de Frogtend : des sauts de 40 % de la hauteur, pas un glissé', () => {
+    const { z, l } = page();
+    l[0].focus();
+    document.documentElement.dataset.animations = 'reduites';
+    try {
+      defiler(0.1, 16);
+      expect(z.scrollTop, 'un saut tout de suite, même poussé doucement').toBe(120);
+      defiler(0.1, 16);
+      expect(z.scrollTop, 'la répétition attend 380 ms').toBe(120);
+      defiler(0, 0);
+      defiler(-0.5, 16);
+      expect(z.scrollTop, 'relâché puis vers le haut : un saut vers le haut').toBe(0);
+    } finally {
+      delete document.documentElement.dataset.animations;
+      defiler(0, 0);
+    }
+  });
+
+  it('le conteneur est retenu tant que le stick reste poussé et que la sélection ne change pas', () => {
+    const { m, z, l } = page();
+    l[0].focus();
+    defiler(1, 50);
+    expect(z.scrollTop).toBe(18);
+    deborde(z, 300, 300); // la zone ne déborde plus (contenu retiré) : pas recherché pendant le coup de stick
+    defiler(1, 50);
+    expect(z.scrollTop).toBe(36);
+    defiler(0, 0); // relâché : la prochaine fois, on cherche de nouveau
+    defiler(1, 50); // 1,2 × 700 × 0,05 = 42 px
+    expect(m.scrollTop).toBe(42);
+    defiler(0, 0);
+  });
+
+  it('la croix après un défilement du stick repart de ce qu’on voit, jamais de la sélection sortie de la vue', () => {
+    const { l } = page();
+    l[0].focus();
+    defiler(1, 50); // le stick a fait défiler la zone de la sélection
+    defiler(0, 0);
+    // La zone a défilé de 250 px : on voit les boutons 2 (en partie), 3 et 4 (en partie) ; 0 est sorti par le haut.
+    defilee(l, 250);
+    appliquer('bas');
+    expect(document.activeElement, '« bas » : le premier visible en haut').toBe(l[2]);
+    // Le stick remonte la zone : la sélection (2) sort par le bas ; on voit 0 et 1 (en partie).
+    defiler(-1, 50);
+    defiler(0, 0);
+    defilee(l, -150);
+    appliquer('haut');
+    expect(document.activeElement, '« haut » : le dernier visible en bas').toBe(l[1]);
+  });
+
+  it('sans défilement du stick (la molette, un lecteur fixe…) : la croix et A gardent leur comportement d’avant', () => {
+    const { l } = page();
+    let clics = 0;
+    l[0].addEventListener('click', () => clics++);
+    l[0].focus();
+    defilee(l, 250); // la molette a fait sortir la sélection : le stick n'y est pour rien
+    appliquer('valider');
+    expect(clics, 'A clique, comme avant').toBe(1);
+    appliquer('bas');
+    expect(document.activeElement, 'la croix part de la sélection, comme avant').toBe(l[1]);
+  });
+
+  it('rangée de jaquettes : à égalité de hauteur, la croix repart de la plus proche sur le côté', () => {
+    document.body.innerHTML =
+      '<div id="g" style="overflow-y: auto">' + [0, 1, 2, 3, 4, 5].map((i) => `<button id="j${i}">${i}</button>`).join('') + '</div>';
+    const g = document.getElementById('g')!;
+    deborde(g, 1200, 400);
+    geo(g, { top: 0, height: 400, width: 600 });
+    const l = [...g.querySelectorAll('button')];
+    l.forEach((b) => (b.scrollIntoView = () => {}));
+    // Deux rangées de trois ; la sélection (j2, à droite de la 1re rangée) est sortie par le haut.
+    const place = (dy: number) => l.forEach((b, i) => geo(b, { top: Math.floor(i / 3) * 200 - dy, height: 150, left: (i % 3) * 200, width: 150 }));
+    place(0);
+    l[2].focus();
+    defiler(1, 50);
+    defiler(0, 0);
+    place(200);
+    appliquer('bas');
+    expect(document.activeElement, 'la jaquette sous la sélection, pas celle de gauche').toBe(l[5]);
+  });
+
+  it('A sur une sélection entièrement hors de vue la ramène sous les yeux, sans cliquer ; un second A clique', () => {
+    const { l } = page();
+    let clics = 0;
+    let ramene = 0;
+    l[0].addEventListener('click', () => clics++);
+    l[0].scrollIntoView = () => {
+      ramene++;
+      defilee(l, 0);
+    };
+    l[0].focus();
+    defiler(1, 50);
+    defiler(0, 0);
+    defilee(l, 250);
+    appliquer('valider');
+    expect(clics).toBe(0);
+    expect(ramene).toBe(1);
+    expect(document.activeElement).toBe(l[0]);
+    appliquer('valider');
+    expect(clics).toBe(1);
+  });
+
+  it('A sur un bouton à cheval sur le bord (encore en partie visible) clique du premier coup', () => {
+    const { l } = page();
+    let clics = 0;
+    l[1].addEventListener('click', () => clics++);
+    l[1].focus();
+    defiler(1, 50);
+    defiler(0, 0);
+    // Le bouton 1 (200-290 avant) est remonté de 150 : 50-140, à cheval sur le haut de la zone (100).
+    defilee(l, 150);
+    appliquer('valider');
+    expect(clics).toBe(1);
+  });
+});
+
+describe('la manette lue par Frogtend (Taodbox) : le stick droit', () => {
+  let images: FrameRequestCallback[] = [];
+  let maintenant = 0;
+  let focus = true;
+  let pads: Partial<Gamepad>[] = [];
+
+  beforeEach(() => {
+    images = [];
+    maintenant = 1000;
+    focus = true;
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => (images.push(f), images.length));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.spyOn(performance, 'now').mockImplementation(() => maintenant);
+    vi.spyOn(document, 'hasFocus').mockImplementation(() => focus);
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => pads });
+  });
+  afterEach(() => {
+    arreterManette();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    pads = [];
+    delete (navigator as { getGamepads?: unknown }).getGamepads;
+  });
+
+  /** Une image : 50 ms plus tard, la boucle de lecture tourne une fois. */
+  function image() {
+    maintenant += 50;
+    const f = images.shift();
+    expect(f, 'la boucle de lecture tourne').toBeDefined();
+    f!(maintenant);
+  }
+  function pad(mapping: GamepadMappingType, ry: number): Partial<Gamepad> {
+    return { mapping, axes: [0, 0, 0, ry], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) };
+  }
+  function zone() {
+    document.body.innerHTML = '<div id="z" style="overflow-y: auto"><button id="b">b</button></div>';
+    const z = document.getElementById('z')!;
+    Object.defineProperty(z, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(z, 'clientHeight', { configurable: true, value: 300 });
+    document.getElementById('b')!.focus();
+    return z;
+  }
+
+  it('axes[3] d’une manette en disposition standard fait défiler (vers le bas : positif)', () => {
+    const z = zone();
+    pads = [pad('standard', 1)];
+    demarrerManette();
+    image(); // première image : pas encore de durée
+    image(); // 50 ms à fond : 1,2 × 300 × 0,05 = 18 px
+    expect(z.scrollTop).toBe(18);
+  });
+
+  it('une manette sans disposition standard : on ne sait pas quel axe c’est, rien ne défile', () => {
+    const z = zone();
+    pads = [pad('', 1)];
+    demarrerManette();
+    image();
+    image();
+    expect(z.scrollTop).toBe(0);
+  });
+
+  it('sans le premier plan, rien ne défile', () => {
+    const z = zone();
+    pads = [pad('standard', 1)];
+    focus = false;
+    demarrerManette();
+    image();
+    image();
+    expect(z.scrollTop).toBe(0);
   });
 });

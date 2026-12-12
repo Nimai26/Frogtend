@@ -65,7 +65,8 @@
       else if (c === 'retour') fermer();
       else return false;
       return true;
-    });
+      // Le stick droit ne fait rien ici : l'image (ou le lecteur) tient dans l'écran, rien à faire défiler.
+    }, { defiler: () => null });
     const touche = (e: KeyboardEvent) => {
       if (fenetreOuverte()) return;
       const fleches = !taodbox.actif;

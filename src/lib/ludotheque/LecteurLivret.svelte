@@ -80,7 +80,8 @@
   onMount(() => {
     // Au départ sur « 🔍 Agrandir » : A agrandit, comme avant (A appuie maintenant sur le bouton choisi).
     selectionner(agrandir ?? suivant ?? precedent);
-    // La manette (et les flèches quand elle pilote la page) passe d'abord par le lecteur.
+    // La manette (et les flèches quand elle pilote la page) passe d'abord par le lecteur. Le stick droit fait défiler
+    // la page (agrandie, surtout), comme ↑/↓.
     const rendre = prendreLaMain((c) => {
       if (c === 'gauche') cote(-1);
       else if (c === 'droite') cote(1);
@@ -91,7 +92,7 @@
       else if (c === 'retour') onfermer();
       else return false;
       return true;
-    });
+    }, { defiler: () => zone });
     // Le clavier, quand la manette ne pilote pas la page (la fiche, au bureau) ; Échap toujours, avant la page.
     const touche = (e: KeyboardEvent) => {
       if (fenetreOuverte()) return;

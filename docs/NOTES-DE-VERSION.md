@@ -1,5 +1,15 @@
 # Notes de version de Frogtend
 
+## 0.259.0 — 🕹 Le stick droit fait défiler
+
+- Au canapé (Taodbox), dans les fenêtres de Frogtend et dans le menu en jeu, le stick DROIT fait défiler la page ou la
+  fenêtre : on atteint enfin ce qui n'a pas de bouton (le haut d'une page, un long texte). Plus on pousse, plus ça va
+  vite ; un petit coup fait défiler doucement.
+- Le bouton choisi ne bouge pas pendant le défilement. S'il est sorti de l'écran, la croix repart d'un bouton visible,
+  et A le ramène d'abord sous tes yeux sans appuyer dessus : jamais un clic sur un bouton que tu ne vois pas.
+- Dans le livret, le stick droit fait défiler la page ; sur les images, captures et vidéos, il ne fait rien.
+- Avec « Animations réduites » (réglage de Frogtend ou de Windows), la page avance par grands pas au lieu de glisser.
+
 ## 0.258.3 — 🎮 Les questions du menu en jeu à la manette
 
 - Au bureau, dans le menu en jeu, une question comme « ⏹ Quitter le jeu ? » montre maintenant quel bouton est choisi

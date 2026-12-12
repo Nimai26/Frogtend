@@ -25,9 +25,10 @@
   import { emit } from '@tauri-apps/api/event';
   import type { InfosBoutons } from '$lib/manette/boutons';
   import type { ListeSucces as ListeSuccesDuJeu } from '$lib/succes/liste';
-  import { appliquerManette, arreterManette, demarrerManette, fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
+  import { appliquerManette, arreterManette, defiler, demarrerManette, fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
   import { auCanape, poserModeCanape } from '$lib/taodbox/canape';
   import type { Commande } from '$lib/taodbox/navigation';
+  import { defilementRecu } from '$lib/taodbox/defilementRecu';
 
   let menu = $state<EtatMenuJeu | null>(null);
   /** Le fond du menu : un visuel du jeu (Seb, 04/10 : « seul le fond peut être différent en fonction des jeux ») ;
@@ -136,6 +137,13 @@
     demarrerManette({ manette: false, boucle: true });
   }
 
+  /** Le stick droit, lu par le cœur (événement `menu-defiler`) : la page défile dans sa propre boucle tant qu'il est
+   * poussé et que le menu est montré (✅ Seb 12/12). Pas de remise à zéro à l'ouverture (`menu-jeu`) : le cœur marque le
+   * menu ouvert AVANT d'émettre `menu-jeu`, un premier `menu-defiler` pourrait arriver avant et serait effacé ; la
+   * fermeture (`menu-jeu-cache`) remet déjà à zéro, et le cœur ignore un stick tenu à l'ouverture. */
+  const defilement = defilementRecu(defiler, () => visible);
+  const vitesseRecue = (v: number) => defilement.recevoir(v);
+
   onMount(() => {
     charger();
     demarrerManette({ manette: false, boucle: true });
@@ -156,6 +164,8 @@
         // Pas pendant un branchement de Cheat Engine (« 🛟 Tes parties d'abord… ») : le menu garde la main.
         else if (!fenetreOuverte() && !brancherEnCours()) reprendre();
       }),
+      // Le stick droit (le cœur n'envoie que menu ouvert, et seulement quand la vitesse change ; 0 au relâchement).
+      listen<number>('menu-defiler', (e) => vitesseRecue(e.payload)),
       // Un jeu PC figé par le cœur (option du jeu) : il est vraiment en pause.
       listen<boolean>('menu-jeu-pause', (e) => {
         pauseRecue = e.payload;
@@ -165,6 +175,7 @@
       listen('menu-jeu-cache', () => {
         // Une question restée ouverte ne doit jamais revenir dans le menu du jeu SUIVANT.
         annulerDessus();
+        vitesseRecue(0);
         visible = false;
         ouvert = null;
         documents = null;
@@ -179,6 +190,7 @@
       }),
     ];
     return () => {
+      vitesseRecue(0);
       arreterManette();
       arrets.forEach((a) => a.then((f) => f()));
     };

@@ -3,7 +3,20 @@
 // B fait Échap (charte § 7). Une seule façon d'agir pour toutes les sources : `appliquer(commande)` — la manette lue
 // par l'API Gamepad (fenêtre au premier plan), les flèches du clavier, et le cœur de Frogtend (manette lue pendant
 // une partie, étape 3 de l'OSD).
-import { directionDuStick, nouveauxAppuis, voisin, type Commande, type Direction } from './navigation';
+import {
+  directionDuStick,
+  horsDeVue,
+  nouveauxAppuis,
+  pasDeDefilement,
+  SAUT_REDUIT,
+  sautDeDefilement,
+  vitesseDuStick,
+  voisin,
+  type Commande,
+  type Direction,
+  type Rect,
+  type Repetition,
+} from './navigation';
 
 export const taodbox = $state({ actif: false, manettes: 0 });
 
@@ -36,6 +49,8 @@ function visibles(): HTMLElement[] {
  */
 export function selectionner(e: HTMLElement | null | undefined) {
   if (!e) return;
+  // Une nouvelle sélection, sous les yeux : le défilement du stick qui l'avait laissée derrière ne compte plus.
+  defileDepuisSelection = null;
   marquer(e);
   // `focusVisible` : le contour s'affiche même si la dernière action était un clic (Chromium ne montre
   // `:focus-visible` d'un focus posé par le code qu'après une touche du clavier ; essai de Seb, 29/10 : à la manette,
@@ -67,6 +82,15 @@ export function deplacer(d: Direction) {
   const l = visibles();
   if (!l.length) return;
   const c = courant(l);
+  // La sélection est sortie de la vue (le stick droit a fait défiler) : la croix repart de ce qu'on voit, jamais d'un
+  // bouton loin de là (la page sauterait en arrière).
+  if (c && sortieParLeStick(c)) {
+    const r = repriseVisible(l, c, d);
+    if (r) {
+      selectionner(r);
+      return;
+    }
+  }
   if (c && c !== document.activeElement) {
     // Le focus était perdu : on le rend d'abord à l'élément choisi (aucun saut vers le haut de la page).
     selectionner(c);
@@ -198,6 +222,12 @@ function valider() {
     selectionner(l[0]);
     return;
   }
+  // Une sélection entièrement hors de vue (après un défilement au stick droit) : A la ramène sous les yeux, SANS
+  // cliquer — on n'appuie jamais sur un bouton qu'on ne voit pas.
+  if (sortieParLeStick(e)) {
+    selectionner(e);
+    return;
+  }
   if (e !== document.activeElement) selectionner(e);
   if (e.tagName === 'INPUT' || e.tagName === 'SELECT') touche('Enter');
   else e.click();
@@ -206,15 +236,175 @@ function valider() {
 /** Ce qui a pris la main (le lecteur du livret…) : il reçoit les commandes avant la navigation, et rend `true`
  * s'il s'en est servi. Le dernier arrivé passe en premier ; une fenêtre maison ouverte par-dessus reste prioritaire. */
 type Preneur = (c: Commande) => boolean;
-const preneurs: Preneur[] = [];
+/** `defiler` : la zone que le stick droit fait défiler chez ce preneur (le lecteur du livret : sa page). Sans elle, le
+ * stick droit ne fait rien tant qu'il a la main (une visionneuse, un lecteur de musique : rien à défiler). */
+interface OptionsPreneur {
+  defiler?: () => HTMLElement | null | undefined;
+}
+const preneurs: { p: Preneur; options: OptionsPreneur }[] = [];
 
 /** Prend la main ; rend la fonction qui la rend. */
-export function prendreLaMain(p: Preneur): () => void {
-  preneurs.push(p);
+export function prendreLaMain(p: Preneur, options: OptionsPreneur = {}): () => void {
+  const entree = { p, options };
+  preneurs.push(entree);
   return () => {
-    const i = preneurs.lastIndexOf(p);
+    const i = preneurs.lastIndexOf(entree);
     if (i >= 0) preneurs.splice(i, 1);
   };
+}
+
+// --- Le stick DROIT fait défiler (✅ Seb 12/12 : sur 🎯 Triches et mods au canapé, la croix allait de bouton en
+// bouton et le haut de la page ne s'atteignait plus). Il ne touche JAMAIS au focus ni à la marque `data-choisi`.
+
+/** Un élément qui défile vraiment : `overflow-y: auto | scroll`, et un contenu plus haut que lui. */
+function defilable(e: Element): e is HTMLElement {
+  // Le débordement d'abord (rare) : le style calculé n'est lu que pour ce qui déborde (le repli parcourt la zone).
+  if (!(e instanceof HTMLElement) || e.scrollHeight <= e.clientHeight + 1) return false;
+  const o = getComputedStyle(e).overflowY;
+  return o === 'auto' || o === 'scroll';
+}
+
+/** Le premier ancêtre (ou l'élément lui-même) qui défile vraiment, sans sortir de `borne` (une fenêtre maison). */
+function ancetreDefilant(depart: Element | null, borne: Element | null): HTMLElement | null {
+  for (let e = depart; e; e = e.parentElement) {
+    if (borne && !borne.contains(e)) return null;
+    if (defilable(e)) return e;
+    if (e === borne) return null;
+  }
+  return null;
+}
+
+/**
+ * Ce que le stick droit fait défiler, dans la zone de la manette (la fenêtre maison du dessus, sinon la page) : depuis
+ * la sélection, le premier ancêtre qui défile vraiment ; sinon (pas de sélection, ou rien qui défile autour d'elle :
+ * les boutons sous le texte d'une astuce dans le menu en jeu) la boîte de la fenêtre, sinon le contenu de la page
+ * (`main`), sinon le premier élément de la zone qui défile.
+ */
+export function conteneurDefilant(depart: Element | null, z: ParentNode = zone()): HTMLElement | null {
+  const borne = z === document ? null : (z as Element);
+  const a = ancetreDefilant(depart, borne);
+  if (a) return a;
+  const principal = borne ?? document.querySelector('main');
+  if (principal && defilable(principal)) return principal;
+  for (const e of z.querySelectorAll('*')) if (defilable(e)) return e;
+  return null;
+}
+
+/** La sélection, sans rien mesurer (le stick tourne à chaque image) : le focus dans la zone, sinon la marque. */
+function selectionDans(z: ParentNode): Element | null {
+  const a = document.activeElement;
+  if (a && a !== document.body && a !== document.documentElement && (z === document || (z as Element).contains(a))) return a;
+  return z.querySelector('[data-choisi]');
+}
+
+/** La partie visible autour d'un élément : celle de son conteneur qui défile (rognée par l'écran), sinon l'écran. */
+function vueDe(e: Element): Rect {
+  const ecran = { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+  const c = ancetreDefilant(e.parentElement, null);
+  if (!c) return ecran;
+  const r = c.getBoundingClientRect();
+  return { top: Math.max(r.top, 0), bottom: Math.min(r.bottom, ecran.bottom), left: Math.max(r.left, 0), right: Math.min(r.right, ecran.right) };
+}
+
+/** Ce que le stick droit a fait défiler depuis la dernière sélection (`null` : rien). Seul ce défilement-là peut
+ * mettre la sélection « hors de vue » : la molette, un lecteur en `position: fixed` ou les flèches du clavier gardent
+ * leur comportement d'avant. */
+let defileDepuisSelection: HTMLElement | null = null;
+
+/** La sélection a-t-elle quitté la vue parce que le stick droit a fait défiler SON conteneur ? Un élément sans taille
+ * ne se juge pas. */
+function sortieParLeStick(e: Element): boolean {
+  if (!defileDepuisSelection || !defileDepuisSelection.contains(e)) return false;
+  const r = e.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return false;
+  return horsDeVue(r, vueDe(e));
+}
+
+/** D'où la croix repart quand la sélection est hors de vue : l'élément VISIBLE (dans la même vue) le plus près du bord
+ * d'où l'on vient — « bas » : le premier en haut ; « haut » : le dernier en bas ; gauche / droite : le plus proche. À
+ * égalité de hauteur (une rangée de jaquettes), le plus proche de la sélection sur le côté. */
+function repriseVisible(l: HTMLElement[], c: HTMLElement, d: Direction): HTMLElement | null {
+  const vue = vueDe(c);
+  const vus = l.map((e) => ({ e, r: e.getBoundingClientRect() })).filter(({ r }) => !horsDeVue(r, vue));
+  if (!vus.length) return null;
+  const rc = c.getBoundingClientRect();
+  const cx = rc.left + rc.width / 2;
+  const cy = rc.top + rc.height / 2;
+  const ecart = (r: DOMRect) => Math.abs(r.left + r.width / 2 - cx);
+  const note = ({ r }: { r: DOMRect }) =>
+    d === 'bas' ? r.top : d === 'haut' ? -r.bottom : Math.hypot(r.left + r.width / 2 - cx, r.top + r.height / 2 - cy);
+  const meilleur = (m: { e: HTMLElement; r: DOMRect }, x: { e: HTMLElement; r: DOMRect }) => {
+    const n = note(x) - note(m);
+    if (Math.abs(n) >= 1) return n < 0 ? x : m;
+    return ecart(x.r) < ecart(m.r) ? x : m;
+  };
+  return vus.reduce(meilleur).e;
+}
+
+/** Animations réduites : le réglage de Windows (`prefers-reduced-motion`) OU celui de Frogtend (Apparence). */
+function animationsReduites(): boolean {
+  if (document.documentElement.dataset.animations === 'reduites') return true;
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Sans animation : `behavior: 'instant'` passe outre un `scroll-behavior: smooth` (jamais d'animation par image). */
+function poserDefilement(e: HTMLElement, top: number) {
+  if (typeof e.scrollTo === 'function') e.scrollTo({ top, behavior: 'instant' });
+  else e.scrollTop = top;
+}
+
+let resteDefilement = 0;
+let dernierDefile: HTMLElement | null = null;
+let repetitionDefilement: Repetition = { sens: 0, prochaine: 0 };
+/** Le conteneur retenu pour ce coup de stick, et la sélection d'où il a été cherché : tant que le stick reste poussé
+ * et que la sélection ne change pas, on ne le recherche pas à chaque image. */
+let cibleRetenue: { cible: HTMLElement; depuis: Element | null } | null = null;
+
+/** Le conteneur que le stick fait défiler, hors d'un preneur : retenu pendant le coup de stick. */
+function cibleDuStick(): HTMLElement | null {
+  const z = zone();
+  const depuis = selectionDans(z);
+  if (cibleRetenue && cibleRetenue.depuis === depuis && cibleRetenue.cible.isConnected) return cibleRetenue.cible;
+  const cible = conteneurDefilant(depuis, z);
+  cibleRetenue = cible ? { cible, depuis } : null;
+  return cible;
+}
+
+/**
+ * Le stick droit : défile à cette vitesse (−1…1, positive vers le BAS, courbe déjà appliquée) pendant `dtMs`. Une
+ * fenêtre maison ouverte défile (sa boîte) ; sinon un lecteur qui a pris la main avec l'option `defiler` décide (sa
+ * zone, ou rien) ; sinon la zone autour de la sélection. Animations réduites : des sauts de 40 %, répétés comme la
+ * croix. Vitesse 0 : le stick est relâché (les fractions de pixel, la répétition et la cible s'oublient).
+ */
+export function defiler(vitesse: number, dtMs: number) {
+  if (!vitesse) {
+    resteDefilement = 0;
+    repetitionDefilement = { sens: 0, prochaine: 0 };
+    cibleRetenue = null;
+    return;
+  }
+  const p = preneurs[preneurs.length - 1];
+  const parLePreneur = p && !fenetreOuverte() && p.options.defiler !== undefined;
+  const cible = parLePreneur ? p.options.defiler!() : cibleDuStick();
+  if (!cible) return;
+  if (cible !== dernierDefile) {
+    dernierDefile = cible;
+    resteDefilement = 0;
+  }
+  let px: number;
+  if (animationsReduites()) {
+    const s = sautDeDefilement(vitesse, performance.now(), repetitionDefilement);
+    repetitionDefilement = s.r;
+    px = Math.round(s.saut * SAUT_REDUIT * cible.clientHeight);
+  } else {
+    const r = pasDeDefilement(vitesse, dtMs, cible.clientHeight, resteDefilement);
+    resteDefilement = r.reste;
+    px = r.px;
+  }
+  if (px) {
+    poserDefilement(cible, cible.scrollTop + px);
+    defileDepuisSelection = cible;
+  }
 }
 
 /** LB / RB dans un lecteur (livret, musique, vidéo, images) : le bouton précédent / suivant de sa barre, en boucle
@@ -230,7 +420,7 @@ export function parcourir(conteneur: ParentNode | null | undefined, sens: 1 | -1
 /** Une commande, quelle que soit sa source (manette, clavier, cœur de Frogtend). */
 export function appliquer(c: Commande) {
   const p = preneurs[preneurs.length - 1];
-  if (p && !fenetreOuverte() && p(c)) return;
+  if (p && !fenetreOuverte() && p.p(c)) return;
   // LB / RB : seulement pour un lecteur qui les prend ; ailleurs, rien (jamais un déplacement ni un retour).
   if (c === 'precedent' || c === 'suivant') return;
   if (c === 'valider') valider();
@@ -267,6 +457,8 @@ let boucle: number | null = null;
 let avant = new Set<number>();
 let direction: Direction | null = null;
 let prochaine = 0;
+/** L'heure de la lecture précédente (pour la durée d'une trame du défilement). */
+let derniereLecture: number | null = null;
 
 function manettes(): Gamepad[] {
   return navigator.getGamepads ? [...navigator.getGamepads()].filter((p): p is Gamepad => !!p) : [];
@@ -284,12 +476,24 @@ function lire() {
   const maintenant = appuyes(pads);
   // Une fenêtre qui n'a pas le premier plan ignore la manette (le menu en jeu caché, la fenêtre principale pendant
   // que le menu est ouvert) : un même A n'agit jamais dans deux fenêtres.
+  const t = performance.now();
+  const dt = derniereLecture === null ? 0 : t - derniereLecture;
+  derniereLecture = t;
   if (!document.hasFocus()) {
     avant = maintenant;
     direction = null;
+    defiler(0, 0);
     boucle = requestAnimationFrame(lire);
     return;
   }
+  // Le stick droit (axes 2 et 3 de la disposition STANDARD seulement : ailleurs, on ne sait pas quel axe c'est) : le
+  // plus poussé de toutes les manettes ; Y positif vers le bas, comme le défilement.
+  let ry = 0;
+  for (const p of pads) {
+    const y = p.mapping === 'standard' ? (p.axes[3] ?? 0) : 0;
+    if (Math.abs(y) > Math.abs(ry)) ry = y;
+  }
+  defiler(vitesseDuStick(ry), dt);
   let d: Direction | null = null;
   for (const p of pads) {
     for (const [i, dir] of CROIX) if (p.buttons[i]?.pressed) d = dir;
@@ -302,7 +506,6 @@ function lire() {
   if (nouveaux.has(LB)) appliquerManette('precedent');
   if (nouveaux.has(RB)) appliquerManette('suivant');
   // Direction : un premier pas, puis la répétition après une pause (comme une touche tenue).
-  const t = performance.now();
   if (d && d !== direction) {
     appliquerManette(d);
     prochaine = t + 380;
@@ -333,6 +536,8 @@ export function demarrerManette(options: { manette?: boolean; boucle?: boolean }
   // Les boutons déjà tenus au démarrage (la combinaison qui vient d'ouvrir le menu…) ne comptent pas.
   avant = appuyes(manettes());
   direction = null;
+  derniereLecture = null;
+  defiler(0, 0);
   parLaManette = [];
   parLeClavier = [];
   ecartees.clear();
@@ -352,4 +557,7 @@ export function arreterManette() {
   window.removeEventListener('keydown', fleches);
   if (boucle !== null) cancelAnimationFrame(boucle);
   boucle = null;
+  derniereLecture = null;
+  defiler(0, 0);
+  defileDepuisSelection = null;
 }

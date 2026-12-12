@@ -4346,6 +4346,10 @@ fn suivre_manette_menu(app: &AppHandle, numero: u64) {
                     crate::osd_manette::Evenement::Commande(c) => {
                         let _ = app.emit_to(FENETRE_MENU, "menu-manette", c);
                     }
+                    // Le stick droit, menu ouvert : la page défile (sa vitesse, en centièmes).
+                    crate::osd_manette::Evenement::Defiler(v) => {
+                        let _ = app.emit_to(FENETRE_MENU, "menu-defiler", v);
+                    }
                     // Vue + LT / Vue + RT : sauver ou charger dans l'emplacement choisi, sans ouvrir le menu.
                     crate::osd_manette::Evenement::Raccourci(quoi) => {
                         let a = app.clone();
