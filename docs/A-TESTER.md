@@ -12,7 +12,7 @@
 - [x] 2. (✅ Seb 12/12 : le canal marche dans la vraie Cheat Engine ; noms anglais pendant « Recherche des noms français… », puis FR à la réouverture) En jeu, bouton Xbox ▸ « 🧰 Triches Cheat Engine » : après au plus quelques secondes de « Cheat Engine se
       prépare… », la liste des triches s'affiche, en français. (Sinon : le message qui s'affiche, en capture.)
 - [x] 3. (✅ Seb 12/12, Crochetage facile, captures) Allumer une triche simple (A) : ✅ ; revenir au jeu et voir son effet ; la rééteindre.
-- [ ] 4. Une triche sous une autre éteinte : les deux s'allument, une ligne le dit.
+- [x] 4. (✅ Seb 12/12 : « Position du joueur » (pc coords) allumée d'abord par Frogtend, cochée dans Cheat Engine ; ses nombres restent « ?? » même en jouant, dans Cheat Engine aussi → la table ne colle pas à cette version de KCD ; « quick unlock » refusé par Cheat Engine lui-même) Une triche sous une autre éteinte : les deux s'allument, une ligne le dit.
 - [ ] 5. Une valeur : ◀ ▶ et LB/RB changent le nombre, A la fige ; en jeu, le nombre est bien celui choisi.
 - [ ] 6. B remonte d'un niveau, jusqu'au menu ; la croix ne saute jamais toute seule d'une ligne à l'autre.
 - [ ] 7. Fermer Cheat Engine à la main pendant la partie, puis rouvrir l'écran : il dit que Cheat Engine s'est fermé

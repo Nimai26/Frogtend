@@ -1252,6 +1252,13 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   **Relevé de l'essai (Seb 12/12)** : deux lignes « 🧰 Cheat Engine » et « 🧰 Triches Cheat Engine » dans le menu =
   doublon → n'en garder qu'UNE (« 🧰 Cheat Engine ») qui ouvre l'écran des triches ; sans triches posées, cet écran
   propose « Ouvrir Cheat Engine seul ». À faire juste après l'essai.
+  Autres relevés (12/12, KCD) à corriger dans le même petit lot : (a) une valeur illisible (« ?? », pointeur pas
+  résolu) : ne pas montrer « ◀ ?? ▶ » ni proposer de la figer ; dire « Valeur pas encore lisible : joue un peu puis
+  reviens » et ne pas parler de « version du jeu » ; si le parent a ÉCHOUÉ, l'enfant le dit (« « X » n'a pas pu
+  s'allumer ») ; (b) le toast d'échec s'affiche EN DOUBLE ; (c) les flèches cliquables ◀ ▶ posées hors du bouton,
+  de chaque côté de la ligne : à mettre dans la ligne, discrètes ; (d) un premier affichage en anglais pendant
+  « Recherche des noms français… » : la relecture automatique doit basculer en français sans rouvrir l'écran
+  (vérifier) ; (e) Cheat Engine refuse une entrée en silence (« quick unlock ») : Frogtend le dit bien, garder.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
