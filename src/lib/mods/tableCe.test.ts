@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import kcd from '../../../src-tauri/fixtures/tables168/triche-recherche-kcd.json';
 import type { TableCeServie, TablePoseeCe } from '$lib/api';
 import { appelsEnMots, CE_TROP_ANCIEN, estTableServie, etatTableCe, poseesSansService, questionScript, TABLE_ABIMEE, tableCeAffichee, texteEntree, texteRefusTable, VERSION_CE_INCONNUE, versionAuMoins } from './tableCe';
-import { adressePageTriches, focusApresAction, reprendreRetourTriches, retenirRetourTriches } from './pageTriches';
+import { adressePageTriches, focusApresAction, reprendreRetourTriches, retenirRetourTriches, trichesPendantLaPartie } from './pageTriches';
 
 describe('une table Cheat Engine de /triche', () => {
   it('se lit sous la forme du contrat 13 (un lien)', () => {
@@ -218,5 +218,16 @@ describe('le focus après la pose d’une table (U2)', () => {
     expect(focusApresAction(sansRetour.querySelector('li'), sansRetour)?.id).toBe('avant');
     expect(focusApresAction(null, seule)?.id).toBe('r');
     expect(focusApresAction(null, null)).toBeNull();
+  });
+});
+
+describe('« 🎯 Triches et mods » dans le panneau pendant la partie (Seb 12/12)', () => {
+  it('seulement pour le jeu en cours, installé ici, et pas importé par une autre personne', () => {
+    const installe = { installation: { dossier: 'D:/Jeux/KCD' }, d_un_autre: false };
+    expect(trichesPendantLaPartie(true, installe)).toBe(true);
+    expect(trichesPendantLaPartie(false, installe)).toBe(false);
+    expect(trichesPendantLaPartie(true, { installation: null })).toBe(false);
+    expect(trichesPendantLaPartie(true, { ...installe, d_un_autre: true })).toBe(false);
+    expect(trichesPendantLaPartie(true, undefined)).toBe(false);
   });
 });

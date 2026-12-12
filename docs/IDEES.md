@@ -295,3 +295,6 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   relance complète. Cause non trouvée (la reprise d'un numéro de processus est déjà écartée par `intouchables`) :
   hypothèse d'un `CreateToolhelp32Snapshot`/`OpenThread` en échec passager. S'il revient : faire réessayer
   `suspendre` dans le test, et journaliser la cause côté code.
+- **Page Triches, finitions (12/12, revue 0.258.2)** : au retour du bouton « 🎯 Triches et mods » du panneau, le focus
+  ne revient pas sur lui (comme « 🗺 Les boutons ») ; un seul libellé pour la page (« 🎯 Triches et mods » sur la fiche
+  et le panneau, « 🧰 Triches et Cheat Engine » dans ⚙ Gérer).

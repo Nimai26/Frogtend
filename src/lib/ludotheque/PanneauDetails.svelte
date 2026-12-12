@@ -29,6 +29,7 @@
   import FicheBoutique from '$lib/boutiques/FicheBoutique.svelte';
   import { originesCarte } from '$lib/boutiques/copies';
   import { aDesEmplacements } from '$lib/parties/parties';
+  import { adressePageTriches, trichesPendantLaPartie } from '$lib/mods/pageTriches';
 
   const j = $derived(ludo.selection);
   // Un jeu réuni (A6c) : sa copie sur ce PC peut être une autre que la carte (la carte Steam, la copie GOG installée).
@@ -155,6 +156,13 @@
       {#if !catalogue && surPc?.etat === 'telecharge' && !boutiquePasInstalle}
         {#if enJeuIci}
           <p class="tag ok sur-pc">🎮 Partie en cours…</p>
+          <!-- Pendant la partie, « ⚙ Gérer le jeu » est grisé : les triches (ouvrir une table dans Cheat Engine) restent
+               atteignables ici, même pour un jeu sans fiche Firehouse (Seb 12/12, Kingdom Come Epic). -->
+          <!-- Le jeu RÉELLEMENT lancé (une autre copie d'un jeu réuni peut tourner : la page compare son id à la partie). -->
+          {#if partie.enJeu !== null && trichesPendantLaPartie(enJeuIci, jeuSurPc(partie.enJeu))}
+            {@const enCours = partie.enJeu}
+            <button class="btn grand" onclick={() => goto(adressePageTriches(enCours, false))}>🎯 Triches et mods</button>
+          {/if}
         {:else if partie.installation === idPc}
           <button class="btn primary grand" disabled>📦 Installation…</button>
         {:else if !surPc.installation}

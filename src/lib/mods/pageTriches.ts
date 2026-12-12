@@ -7,6 +7,12 @@ export function adressePageTriches(id: number, canape: boolean): string {
   return `${canape ? '/taodbox' : ''}/triches?jeu=${id}`;
 }
 
+/** Le panneau de la ludothèque montre-t-il « 🎯 Triches et mods » pendant la partie (« ⚙ Gérer le jeu » y est grisé) ?
+ * Seulement pour le jeu EN COURS, installé sur ce PC, et pas importé par une autre personne (Seb 12/12). Pur. */
+export function trichesPendantLaPartie(enJeuIci: boolean, surPc: { installation?: unknown; d_un_autre?: boolean | null } | null | undefined): boolean {
+  return enJeuIci && !!surPc?.installation && !surPc.d_un_autre;
+}
+
 let retour: number | null = null;
 
 /** Retenu avant d'ouvrir la page : au retour, le bouton « 🎯 Triches » de CE jeu reprend le focus. */

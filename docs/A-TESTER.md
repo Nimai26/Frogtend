@@ -17,12 +17,12 @@
 ## 🧰 Tables Cheat Engine de Firehouse (0.258.0) — à faire ENSEMBLE, une étape à la fois
 Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « Kingdom Come: Deliverance — table »
 (90 Ko, sans script).
-- [ ] 1. Au bureau, jeu FERMÉ : fiche de Kingdom Come ▸ 🎯 Triches et mods ▸ section « Tables Cheat Engine » : la table,
+- [x] 1. (✅ Seb 10/12) Au bureau, jeu FERMÉ : fiche de Kingdom Come ▸ 🎯 Triches et mods ▸ section « Tables Cheat Engine » : la table,
       « jeu v1.9.6 · Firehouse », et le bouton « ⬇ Poser (90 Ko) ». Pas de bouton « Ouvrir » (le jeu n'est pas lancé).
 - [ ] 2. « ⬇ Poser (90 Ko) » : une fenêtre dit la taille et attend ton accord. « Annuler » : rien ne se passe.
-- [ ] 3. Recommencer et « ⬇ Poser » : « ✅ Table posée », la ligne dit « ✅ Posée avec le jeu » et le focus reste sur la
+- [x] 3. (✅ Seb 10/12 ; 92 390 o, sha256 de Firehouse vérifiés sur le disque) Recommencer et « ⬇ Poser » : « ✅ Table posée », la ligne dit « ✅ Posée avec le jeu » et le focus reste sur la
       ligne de la table.
-- [ ] 4. Lancer Kingdom Come, revenir dans 🎯 Triches et mods (Alt+Tab vers Frogtend) : « 🧰 Ouvrir dans Cheat
+- [ ] 4. Lancer Kingdom Come, revenir dans Frogtend (Alt+Tab) ▸ panneau de droite ▸ « 🎯 Triches et mods » (0.258.2, sous « 🎮 Partie en cours… ») : « 🧰 Ouvrir dans Cheat
       Engine ». Comme le jeu est sur Epic, la question « ⚠ Risque de bannissement » peut venir (Frogtend ne sait pas
       s'il se joue en ligne) : accepter. Puis « 🛟 Tes parties d'abord… », et Cheat Engine s'ouvre DERRIÈRE le jeu,
       branché dessus, la table chargée (Alt+Tab : la liste « base Pointer », « god mode »…). AUCUNE question en anglais.

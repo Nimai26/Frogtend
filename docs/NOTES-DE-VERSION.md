@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.258.2 — 🎯 Les triches atteignables pendant la partie
+
+- Pendant une partie, le panneau de la ludothèque montre « 🎯 Triches et mods » sous « 🎮 Partie en cours… » : on y
+  ouvre une table dans Cheat Engine, même pour un jeu sans fiche Firehouse (« ⚙ Gérer le jeu » reste grisé pendant
+  la partie).
+
 ## 0.258.1 — 🟦 Le nouveau lanceur Epic
 
 - Epic a remplacé son lanceur le 10/12 : il range ses jeux ailleurs et autrement. Frogtend ne voyait plus rien
