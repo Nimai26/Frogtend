@@ -40,7 +40,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [ ] 6 ter. (quand un autre jeu PC installé a une table servie pas encore posée) Au canapé, sur ce jeu : « ⬇ Poser » :
       la fenêtre de Frogtend à la manette (A sur ⬇ Poser), puis « ✅ Posée avec le jeu ». Pendant la pose, B ne ferme
       pas la page.
-- [ ] 7. Cyberpunk 2077 : menu en jeu ▸ 🧰 Cheat Engine : PLUS de question « Risque de bannissement » (Firehouse dit
+- [x] 7. (✅ Seb 12/12 : pas de question de risque ; abri « moins d'une minute » ▸ Continuer sans abri ▸ Cheat Engine branché) Cyberpunk 2077 : menu en jeu ▸ 🧰 Cheat Engine : PLUS de question « Risque de bannissement » (Firehouse dit
       « aucun anti-triche »).
 - [ ] 8. (si un jeu à anti-triche est installé, Elden Ring par exemple) 🎯 Triches et mods ▸ 🧰 Brancher Cheat Engine
       pendant une partie : plus de refus, la question « ⚠ Risque de bannissement » avec « la triche est à réserver au
