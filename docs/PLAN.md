@@ -1259,6 +1259,13 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   de chaque côté de la ligne : à mettre dans la ligne, discrètes ; (d) un premier affichage en anglais pendant
   « Recherche des noms français… » : la relecture automatique doit basculer en français sans rouvrir l'écran
   (vérifier) ; (e) Cheat Engine refuse une entrée en silence (« quick unlock ») : Frogtend le dit bien, garder.
+  **Seb (12/12)** : « la table n'est pas bonne, et ce qui ne fonctionne pas n'est pas bien remonté à Frogtend et à
+  l'UI ». → (f) Frogtend doit DIRE clairement quand la table ne colle pas au jeu : une entrée refusée par Cheat Engine
+  (script qui ne s'allume pas) et une valeur qui reste illisible après l'allumage de son parent sont comptées ; au-delà
+  de quelques échecs, une ligne en tête de l'écran : « Ces triches semblent faites pour une autre version du jeu :
+  beaucoup ne marchent pas. » ; (g) le REMONTER à Firehouse : les retours 1.68 § 5 ne connaissent que
+  `lancement_ok` / `lancement_plante` — une table qui s'ouvre mais dont les entrées échouent serait comptée « ok » pour
+  cette version_exe (faux) → besoin 84. Les retours ne sont pas encore codés chez Frogtend : les coder avec le 84.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
