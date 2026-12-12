@@ -314,3 +314,9 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   haut d'une page sans bouton (titre, explications) ne s'atteint plus une fois descendu. Seb propose que le stick
   DROIT fasse défiler la page (et les fenêtres maison longues), partout où la manette pilote : Taodbox (Gamepad API,
   axes 2 et 3 dans `taodbox/manette.svelte.ts`) et le menu en jeu (manette lue par le cœur, `osd_manette`).
+- **Annexe-fichier ouverte par Windows depuis le menu en jeu (12/12, Seb, Dune)** : « Manuel de Dune » d'Abandonware
+  France est une archive `.7z` (2 PDF + Lisez-Moi.txt) ; `annexe_ouvrir` (commandes.rs ~654) la confie au programme
+  de Windows → une fenêtre 7-Zip à la souris s'ouvre par-dessus le jeu, même au canapé. Existe depuis le début (pas une
+  régression). À décider avec Seb : dans le menu en jeu, ouvrir dans Frogtend (archive décompressée à côté, PDF lu
+  dans un lecteur maison pilotable à la manette, .txt lu comme une annexe texte) ; à défaut, ne jamais lancer un
+  programme externe depuis le menu (« à ouvrir au bureau »).

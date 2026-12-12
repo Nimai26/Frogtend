@@ -7,13 +7,13 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🕹 Le stick droit fait défiler (0.259.0) — une étape à la fois
-- [ ] 1. Au canapé : Kingdom Come ▸ Y ▸ « 🧰 Triches et Cheat Engine » ; descendre à la croix jusqu'en bas, puis
+- [x] 1. (✅ Seb 12/12 : « parfait ») Au canapé : Kingdom Come ▸ Y ▸ « 🧰 Triches et Cheat Engine » ; descendre à la croix jusqu'en bas, puis
       pousser le stick DROIT vers le haut : la page remonte jusqu'à son titre, doucement si on pousse peu, vite à fond ;
       la sélection ne bouge pas.
-- [ ] 2. Page remontée (le bouton choisi hors de l'écran) : croix bas → la sélection part d'un bouton visible en haut ;
+- [x] 2. (✅ Seb 12/12) Page remontée (le bouton choisi hors de l'écran) : croix bas → la sélection part d'un bouton visible en haut ;
       ou A → la page revient sur le bouton choisi, SANS l'activer ; un second A l'active.
-- [ ] 3. Au canapé, 🧩 Mods d'un jeu PC : le stick droit fait défiler la liste ; LB/RB marchent toujours.
-- [ ] 4. Menu en jeu (bouton Xbox) au bureau ▸ 📖 Manuel et documents ▸ un texte long (astuce, solution) : le stick
+- [x] 3. (✅ Seb 12/12) Au canapé, 🧩 Mods d'un jeu PC : le stick droit fait défiler la liste ; LB/RB marchent toujours.
+- [x] 4. (✅ Seb 12/12 sur Dune : la solution défile ; MAIS le manuel, une archive .7z, a ouvert 7-Zip — voir IDEES) Menu en jeu (bouton Xbox) au bureau ▸ 📖 Manuel et documents ▸ un texte long (astuce, solution) : le stick
       droit le fait défiler. Le jeu derrière ne reçoit rien de Frogtend (la caméra peut quand même tourner si le jeu
       lit la manette lui-même et n'est pas figé).
 - [ ] 5. Une image ou une vidéo ouverte : le stick droit ne fait rien.
