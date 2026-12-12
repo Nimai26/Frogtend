@@ -58,14 +58,27 @@ fn extension(nom: &str) -> String {
     Path::new(nom).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-/// Un chemin relatif sûr : pas absolu, pas de « .. », séparateur `/`.
+/// Un chemin relatif sûr : pas absolu, pas de « .. », séparateur `/`. Refusés aussi ce que Windows ne range pas tel
+/// quel : un élément qui finit par un point ou une espace (Windows les retire : deux entrées tomberaient sur le même
+/// fichier), et les noms réservés (CON, PRN, AUX, NUL, COM1-9, LPT1-9, avec ou sans extension).
 pub(crate) fn chemin_sur(nom: &str) -> Option<String> {
     let n = nom.replace('\\', "/");
     let parties: Vec<&str> = n.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
-    if parties.is_empty() || n.starts_with('/') || parties.iter().any(|p| *p == ".." || p.contains(':')) {
+    if parties.is_empty() || n.starts_with('/') || parties.iter().any(|p| *p == ".." || p.contains(':') || !element_windows(p)) {
         return None;
     }
     Some(parties.join("/"))
+}
+
+/// Un élément de chemin que Windows range sous ce nom-là.
+fn element_windows(p: &str) -> bool {
+    if p.ends_with('.') || p.ends_with(' ') {
+        return false;
+    }
+    let base = p.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let reserve = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((base.starts_with("COM") || base.starts_with("LPT")) && base.len() == 4 && matches!(base.as_bytes()[3], b'1'..=b'9'));
+    !reserve
 }
 
 fn est_archive(chemin: &Path) -> Option<&'static str> {
@@ -128,6 +141,27 @@ fn principal(entrees: &[Entree]) -> Option<String> {
 fn destination(archive: &Path) -> PathBuf {
     let nom = archive.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "jeu".into());
     archive.with_file_name(nom)
+}
+
+/// Pour les documents d'un jeu (annexes, `annexes.rs`) : ce fichier est-il un .zip ou un .7z ?
+pub fn est_une_archive(chemin: &Path) -> bool {
+    est_archive(chemin).is_some()
+}
+
+/// Les fichiers d'une archive (chemin relatif sûr, taille), sans rien décompresser ; un chemin dangereux fait refuser
+/// l'archive entière.
+pub fn fichiers_de(archive: &Path) -> Resultat<Vec<(String, u64)>> {
+    Ok(lister(archive)?.into_iter().map(|e| (e.nom, e.taille)).collect())
+}
+
+/// Le dossier où une archive se décompresse : à côté d'elle, de son nom sans extension.
+pub fn dossier_a_cote(archive: &Path) -> PathBuf {
+    destination(archive)
+}
+
+/// Ces fichiers (chemin relatif, taille) sont-ils tous dans ce dossier, à leur taille ?
+pub fn tous_presents(dossier: &Path, fichiers: &[(String, u64)]) -> bool {
+    fichiers.iter().all(|(nom, taille)| std::fs::metadata(dossier.join(nom)).is_ok_and(|m| m.is_file() && m.len() == *taille))
 }
 
 /// Le dossier provisoire, le temps de la décompression (reconnaissable : seul lui peut être effacé par Frogtend).
@@ -613,6 +647,13 @@ mod tests {
         assert_eq!(chemin_sur("C:/x.iso"), None);
         assert_eq!(chemin_sur("/x.iso"), None);
         assert_eq!(chemin_sur("a\\b.iso").as_deref(), Some("a/b.iso"));
+        // Ce que Windows ne range pas tel quel : un point ou une espace en fin d'élément, les noms réservés.
+        for refuse in ["manuel.", "docs /a.pdf", "a/b ", "CON", "con.txt", "docs/Nul.pdf", "AUX.tar.gz", "com1", "LPT9.txt", "prn .txt"] {
+            assert_eq!(chemin_sur(refuse), None, "{refuse}");
+        }
+        for accepte in ["Console.txt", "COM10.txt", "LPT0.dat", "nulle part.pdf", "auxiliaire/a.txt", "COM.txt", "Dune (Manuel CD-ROM).pdf"] {
+            assert_eq!(chemin_sur(accepte).as_deref(), Some(accepte), "{accepte}");
+        }
     }
 
     #[test]

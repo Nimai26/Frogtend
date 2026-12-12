@@ -1969,7 +1969,7 @@ Frogtend et, dans des cas comme celui-ci ou deux manuels dispo, laisser choisir 
 solution…) en archive (.7z/.zip…) est décompressée une fois à côté du jeu ; un PDF s'affiche dans un lecteur maison
 pilotable à la manette (menu en jeu, canapé, bureau) ; un .txt se lit comme une annexe texte ; plusieurs documents
 dans l'archive : Frogtend laisse choisir. Jamais un programme externe ouvert depuis le menu en jeu. Lot 0.260.0,
-AVANT l'étape 2 des tables Cheat Engine.
+AVANT l'étape 2 des tables Cheat Engine. ✅ Fait en 0.260.0.
 
 ## Personnalisation (« beaucoup d'éléments modifiables »)
 

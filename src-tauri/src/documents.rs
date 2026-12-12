@@ -38,14 +38,27 @@ pub fn oublier_arret(id: i64, doc: i64) {
     A_ARRETER.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != (id, doc));
 }
 
-/// Les dernières pages de livret rendues (fichier, page, largeur) → image : tourner les pages d'avant en arrière ne
-/// relit pas le livret à chaque fois. 32 pages et 64 Mo au plus ; le fichier est celui du PROFIL ouvert (jamais servi
-/// à un autre profil : la clé est son chemin).
-static PAGES: std::sync::Mutex<Vec<((PathBuf, u32, u32), std::sync::Arc<Vec<u8>>)>> = std::sync::Mutex::new(Vec::new());
+/// Les dernières pages rendues (livret, PDF d'une annexe) → image : tourner les pages d'avant en arrière ne relit pas
+/// le PDF à chaque fois. 32 pages et 64 Mo au plus. La clé (`ClePage`) porte le chemin du fichier, sa taille et sa
+/// date : un fichier remplacé n'est jamais servi d'après l'ancien. Un livret est rangé pour un profil ; une annexe est
+/// commune au PC (avec le jeu) : dans les deux cas, la visibilité du jeu pour le profil ouvert est vérifiée AVANT de
+/// lire ce cache (`session_du_jeu`).
+static PAGES: std::sync::Mutex<Vec<(ClePage, std::sync::Arc<Vec<u8>>)>> = std::sync::Mutex::new(Vec::new());
 const PAGES_MAX: usize = 32;
 const PAGES_OCTETS_MAX: usize = 64 << 20;
 
-fn page_gardee(cle: &(PathBuf, u32, u32)) -> Option<std::sync::Arc<Vec<u8>>> {
+/// (fichier, taille, date, page, largeur bornée) d'une page rendue.
+pub(crate) type ClePage = (PathBuf, u64, Option<std::time::SystemTime>, u32, u32);
+
+/// La clé d'une page de ce PDF tel qu'il est sur le disque, la largeur ramenée aux bornes du rendu (`None` : le
+/// fichier ne se lit pas ; rien à garder).
+pub(crate) fn cle_page(fichier: &std::path::Path, page: u32, largeur: u32) -> Option<ClePage> {
+    let m = std::fs::metadata(fichier).ok().filter(|m| m.is_file())?;
+    let l = largeur.clamp(crate::livret::LARGEUR_MIN, crate::livret::LARGEUR_MAX);
+    Some((fichier.to_path_buf(), m.len(), m.modified().ok(), page, l))
+}
+
+pub(crate) fn page_gardee(cle: &ClePage) -> Option<std::sync::Arc<Vec<u8>>> {
     let mut l = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     let i = l.iter().position(|(c, _)| c == cle)?;
     let e = l.remove(i);
@@ -54,7 +67,7 @@ fn page_gardee(cle: &(PathBuf, u32, u32)) -> Option<std::sync::Arc<Vec<u8>>> {
     Some(png)
 }
 
-fn garder_page(cle: (PathBuf, u32, u32), png: std::sync::Arc<Vec<u8>>) {
+pub(crate) fn garder_page(cle: ClePage, png: std::sync::Arc<Vec<u8>>) {
     let mut l = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     l.retain(|(c, _)| *c != cle);
     l.push((cle, png));
@@ -64,8 +77,13 @@ fn garder_page(cle: (PathBuf, u32, u32), png: std::sync::Arc<Vec<u8>>) {
 }
 
 /// Oublie les pages gardées d'un fichier (retiré ou remplacé).
-fn oublier_pages(fichier: &std::path::Path) {
+pub(crate) fn oublier_pages(fichier: &std::path::Path) {
     PAGES.lock().unwrap_or_else(|e| e.into_inner()).retain(|((f, ..), _)| f != fichier);
+}
+
+/// Oublie les pages gardées de tous les fichiers d'un dossier (médias d'un jeu retirés, annexe décompressée de nouveau).
+pub(crate) fn oublier_pages_sous(dossier: &std::path::Path) {
+    PAGES.lock().unwrap_or_else(|e| e.into_inner()).retain(|((f, ..), _)| !f.starts_with(dossier));
 }
 
 /// Un document d'un jeu, tel que Firehouse le décrit (jamais un chemin).
@@ -356,14 +374,16 @@ impl Noyau {
         if d.sorte != "livret" || !fichier.is_file() {
             return Ok(None);
         }
-        let cle = (fichier.clone(), n, largeur);
-        if let Some(png) = page_gardee(&cle) {
+        let cle = cle_page(&fichier, n, largeur);
+        if let Some(png) = cle.as_ref().and_then(page_gardee) {
             return Ok(Some(Image { octets: png.as_ref().clone(), type_contenu: Some("image/png".into()) }));
         }
         let png = tauri::async_runtime::spawn_blocking(move || crate::livret::page_png(&fichier, n, largeur))
             .await
             .map_err(|_| Erreur::Disque("La lecture du livret s'est arrêtée.".into()))??;
-        garder_page(cle, std::sync::Arc::new(png.clone()));
+        if let Some(cle) = cle {
+            garder_page(cle, std::sync::Arc::new(png.clone()));
+        }
         Ok(Some(Image { octets: png, type_contenu: Some("image/png".into()) }))
     }
 }
@@ -429,13 +449,22 @@ mod tests {
     #[test]
     fn les_pages_gardees_ont_une_limite_et_l_arret_se_demande_par_document() {
         let f = PathBuf::from("Z:/essai-pages/livret.pdf");
+        let cle = |n: u32| (f.clone(), 10u64, None, n, 400u32);
         for n in 0..(PAGES_MAX as u32 + 5) {
-            garder_page((f.clone(), n, 400), std::sync::Arc::new(vec![n as u8; 10]));
+            garder_page(cle(n), std::sync::Arc::new(vec![n as u8; 10]));
         }
-        assert!(page_gardee(&(f.clone(), 0, 400)).is_none(), "les plus anciennes sortent");
-        assert_eq!(page_gardee(&(f.clone(), PAGES_MAX as u32 + 4, 400)).unwrap()[0], (PAGES_MAX + 4) as u8);
+        assert!(page_gardee(&cle(0)).is_none(), "les plus anciennes sortent");
+        assert_eq!(page_gardee(&cle(PAGES_MAX as u32 + 4)).unwrap()[0], (PAGES_MAX + 4) as u8);
         oublier_pages(&f);
-        assert!(page_gardee(&(f.clone(), PAGES_MAX as u32 + 4, 400)).is_none());
+        assert!(page_gardee(&cle(PAGES_MAX as u32 + 4)).is_none());
+        // Tout un dossier oublié d'un coup (médias retirés, annexe refaite) ; les autres fichiers restent.
+        let g = PathBuf::from("Z:/essai-pages/annexes/0 - Manuel/manuel.pdf");
+        let h = PathBuf::from("Z:/autre/livret.pdf");
+        garder_page((g.clone(), 1, None, 0, 400), std::sync::Arc::new(vec![1]));
+        garder_page((h.clone(), 1, None, 0, 400), std::sync::Arc::new(vec![2]));
+        oublier_pages_sous(std::path::Path::new("Z:/essai-pages/annexes"));
+        assert!(page_gardee(&(g, 1, None, 0, 400)).is_none());
+        assert!(page_gardee(&(h, 1, None, 0, 400)).is_some());
         arreter(990, 1);
         assert!(arret_demande(990, 1) && !arret_demande(990, 2));
         oublier_arret(990, 1);

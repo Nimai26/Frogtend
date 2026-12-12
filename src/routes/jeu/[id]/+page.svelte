@@ -19,8 +19,8 @@
   import { selectionner } from '$lib/taodbox/manette.svelte';
   import { reprendreRetourTriches, retenirRetourTriches } from '$lib/mods/pageTriches';
   import { grosPixels, largeurUtile, libelleMedia, ordonner, type MediaJeu } from '$lib/ludotheque/galerie';
-  import { adresseMedia } from '$lib/api';
-  import { documentsMontres, libelleDocument, ouvrirDocument, texteChargement, type DocumentOuvert } from '$lib/ludotheque/documents';
+  import { adresseMedia, adressePageAnnexe } from '$lib/api';
+  import { documentsMontres, libelleDocument, ouvrirAnnexeFichier, ouvrirDocument, texteChargement, type AnnexeOuverte, type DocumentOuvert } from '$lib/ludotheque/documents';
   import { arreterDocument, suiviDocument } from '$lib/ludotheque/documentsProgres.svelte';
   import { ageConseille, dateDeSortie, datePrecise, noteSurCinq, typeDeSortie, type InfosJeu } from '$lib/ludotheque/infos';
   import { ajouterUneVersion, jeuSurPc, mettreDansLaLudotheque, rechargerJeuxDuPc, reprendre, retirerUneVersion, tele } from '$lib/ludotheque/telechargements.svelte';
@@ -56,7 +56,11 @@
   let horsLigne = $state(false);
   let locale = $state(false);
   let erreur = $state('');
-  let annexe = $state<{ titre: string; texte: string } | null>(null);
+  // `fixe` : un texte tiré d'une annexe-fichier (un vieux lisez-moi, souvent dessiné en caractères) : chasse fixe.
+  let annexe = $state<{ titre: string; texte: string; fixe?: boolean } | null>(null);
+  // Le PDF d'une annexe-fichier (manuel…), lu dans le lecteur du livret (✅ Seb 12/12 : jamais un programme de Windows).
+  let annexePdf = $state<Extract<AnnexeOuverte, { sorte: 'pdf' }> | null>(null);
+  const boutonsAnnexes: Record<number, HTMLButtonElement> = {};
   // Les documents du jeu (contrat 1.7 : livret…), relus à chaque ouverture de la fiche ; le livret ouvert.
   let documents = $state<DocumentJeu[]>([]);
   let ouverture = $state<number | null>(null);
@@ -85,6 +89,7 @@
     infos = null;
     erreur = '';
     annexe = null;
+    annexePdf = null;
     documents = [];
     ouvert = null;
     medias = [];
@@ -186,6 +191,14 @@
     if (doc) boutonsDocuments[doc]?.focus();
   }
 
+  /** Le PDF d'une annexe se ferme : la sélection revient sur le bouton de l'annexe. */
+  async function fermerAnnexePdf() {
+    const i = annexePdf?.i;
+    annexePdf = null;
+    await tick();
+    if (i !== undefined) boutonsAnnexes[i]?.focus();
+  }
+
   /** Libellé lisible de la qualité (la nature d'une version, qui décide de l'installation). */
   function nature(q: string): { libelle: string; ton: string } {
     const t = q.toLowerCase();
@@ -207,8 +220,13 @@
         );
         return;
       }
+      // Lu DANS Frogtend (PDF, texte, archive de ceux-ci), jamais par un programme de Windows.
+      const jeu = fiche.id;
       try {
-        await api.ouvrirAnnexe(fiche.id, a.i);
+        const o = await ouvrirAnnexeFichier(jeu, a, () => fiche?.id === jeu);
+        if (!o || fiche?.id !== jeu) return; // annulé, déjà expliqué, ou une autre fiche ouverte entre-temps
+        if (o.sorte === 'texte') annexe = { titre: o.titre, texte: o.texte, fixe: true };
+        else annexePdf = o;
       } catch (e) {
         toast(`Impossible d’ouvrir « ${a.titre} » : ${motifDuRefus(e)}`, 'erreur');
       }
@@ -446,7 +464,7 @@
             {/if}
           {/each}
           {#each fiche.annexes ?? [] as a (a.i)}
-            <button class="btn" onclick={() => ouvrirAnnexe(a)}>
+            <button class="btn" bind:this={boutonsAnnexes[a.i]} onclick={() => ouvrirAnnexe(a)}>
               {ICONES_ANNEXES[a.type] ?? '📎'} {a.titre}
               <span class="muted">{a.texte ? 'à lire' : locale ? 'ouvrir' : taille(a.taille)}</span>
             </button>
@@ -455,11 +473,15 @@
         {#if annexe}
           <article class="lecture panel">
             <header>{annexe.titre}</header>
-            <div class="texte">
-              {#each paragraphes(annexe.texte) as p, i (i)}
-                <p>{#each p as m, k (k)}{#if m.gras}<strong>{m.t}</strong>{:else}{m.t}{/if}{/each}</p>
-              {/each}
-            </div>
+            {#if annexe.fixe}
+              <pre class="texte fixe">{annexe.texte}</pre>
+            {:else}
+              <div class="texte">
+                {#each paragraphes(annexe.texte) as p, i (i)}
+                  <p>{#each p as m, k (k)}{#if m.gras}<strong>{m.t}</strong>{:else}{m.t}{/if}{/each}</p>
+                {/each}
+              </div>
+            {/if}
             <button class="btn" onclick={() => (annexe = null)}>Fermer</button>
           </article>
         {/if}
@@ -589,6 +611,19 @@
   <LecteurLivret jeu={fiche.id} doc={ouvert.doc} pages={ouvert.pages} titre={fiche.titre} sousLaBarre onfermer={fermer} />
 {:else if ouvert && !ouvert.livret && fiche}
   <LecteurMedia jeu={fiche.id} doc={ouvert.doc} video={ouvert.video} titre={fiche.titre} sousLaBarre onfermer={fermer} />
+{:else if annexePdf && fiche}
+  {@const pdf = annexePdf}
+  {@const jeu = fiche.id}
+  <LecteurLivret
+    nom="document"
+    {jeu}
+    doc={pdf.n}
+    pages={pdf.pages}
+    titre={pdf.titre}
+    sousLaBarre
+    adresse={(page, largeur) => adressePageAnnexe(jeu, pdf.i, pdf.n, page, largeur)}
+    onfermer={fermerAnnexePdf}
+  />
 {/if}
 
 <style>
@@ -693,6 +728,15 @@
   .lecture .texte {
     padding: 0 calc(16 * var(--u));
     line-height: 1.6;
+  }
+  /* Un vieux lisez-moi dessiné en caractères (Dune, 12/12) : chasse fixe, sa mise en page gardée. */
+  .lecture .texte.fixe {
+    margin: 0;
+    font-family: var(--mono, monospace);
+    font-size: calc(12.5 * var(--u));
+    line-height: 1.25;
+    white-space: pre;
+    overflow-x: auto;
   }
   .lecture > .btn {
     justify-self: end;

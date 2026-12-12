@@ -1307,6 +1307,17 @@ export interface Annexe {
   texte: boolean;
 }
 
+/** Un document lisible d'une annexe-fichier (son archive décompressée à côté d'elle) : un PDF ou un texte. */
+export interface DocumentAnnexe {
+  /** Son numéro dans la liste de l'annexe : c'est lui qu'on redemande, jamais un chemin. */
+  n: number;
+  nom: string;
+  titre: string;
+  sorte: 'pdf' | 'texte';
+  taille: number;
+  pages: number | null;
+}
+
 /** Un document d'un jeu (contrat 1.7) : livret (PDF), musique (MP3), vidéos (MP4). */
 export interface DocumentJeu {
   id: number;
@@ -1897,7 +1908,9 @@ export const api = {
   pause: (id: number) => appeler<void>('telechargement_pause', { id }),
   reprendre: (id: number) => appeler<void>('telechargement_reprendre', { id }),
   annuler: (id: number) => appeler<void>('telechargement_annuler', { id }),
-  ouvrirAnnexe: (id: number, i: number) => appeler<void>('annexe_ouvrir', { id, i }),
+  /** Les documents lisibles (PDF, textes) d'une annexe-fichier ; son archive est décompressée à côté la 1re fois. */
+  annexeDocuments: (id: number, i: number) => appeler<DocumentAnnexe[]>('annexe_documents', { id, i }),
+  annexeTexteExtrait: (id: number, i: number, n: number) => appeler<{ titre: string; texte: string }>('annexe_texte_extrait', { id, i, n }),
   documents: (id: number) => appeler<DocumentJeu[]>('documents_jeu', { id }),
   /** Tous les visuels d'un jeu (galerie de la fiche, contrat 1.6). */
   medias: (id: number) => appeler<import('./ludotheque/galerie').MediaJeu[]>('medias_jeu', { id }),
@@ -2019,6 +2032,8 @@ export const api = {
   boutonsDuJeu: (id: number | null, wiimoteChoisie: string | null = null) => appeler<InfosBoutons | null>('boutons_du_jeu', { id, wiimoteChoisie }),
   /** La fenêtre du menu en jeu, agrandie pour l'écran des boutons (puis rendue à sa taille). */
   menuJeuAgrandir: (grand: boolean) => appeler<void>('menu_jeu_agrandir', { grand }),
+  /** Un PDF lu dans le menu au bureau : la fenêtre prend 90 % de la hauteur de l'écran, puis reprend sa taille. */
+  menuJeuLecture: (lecture: boolean) => appeler<void>('menu_jeu_lecture', { lecture }),
   menuJeuQuitter: () => appeler<number>('menu_jeu_quitter'),
   /** Relancer le jeu (✅ Seb 15/11) : une sauvegarde rapide d'abord si `sauver`, puis Quitter ; la fenêtre principale
    * le relance à la fin de la partie. */
@@ -2649,6 +2664,12 @@ export function adresseVisuel(id: number, sorte: string, largeur?: number): stri
 export function adressePageLivret(jeu: number, doc: number, page: number, largeur: number): string {
   const l = Math.min(2400, Math.max(200, Math.ceil(largeur / 200) * 200));
   return `http://document.localhost/${jeu}/${doc}/${page}?largeur=${l}`;
+}
+
+/** Une page du PDF `n` d'une annexe-fichier `i` (son archive déjà décompressée), même arrondi que le livret. */
+export function adressePageAnnexe(jeu: number, i: number, n: number, page: number, largeur: number): string {
+  const l = Math.min(2400, Math.max(200, Math.ceil(largeur / 200) * 200));
+  return `http://document.localhost/annexe/${jeu}/${i}/${n}/${page}?largeur=${l}`;
 }
 
 /** Une musique ou une vidéo d'un jeu déjà sur le PC, servie par morceaux par le cœur. */

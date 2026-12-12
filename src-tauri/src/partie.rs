@@ -2308,7 +2308,11 @@ impl Noyau {
                 .flatten()
                 .any(|d| !crate::mods_vortex::retraits(&d).is_empty())
         }
-        let _occupe = self.occuper(id);
+        // Jamais pendant que le jeu sert (une partie, un document qui se décompresse à côté de lui, une autre action) :
+        // refusé proprement, rien n'a changé.
+        let Some(_occupe) = self.occuper_si_pas_occupe(id) else {
+            return Err(Erreur::Refus("Ce jeu est utilisé en ce moment (une partie, un document qui se prépare…) : réessaie quand ce sera fini.".into()));
+        };
         let j = self.jeu_visible(id).await?;
         if !matches!(j.etat, Etat::Telecharge) {
             return Err(Erreur::Refus("Ce jeu est en cours de téléchargement : annule plutôt le téléchargement.".into()));

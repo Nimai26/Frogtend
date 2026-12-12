@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.260.0 — 📖 Les manuels PDF s'ouvrent dans Frogtend
+
+- Un manuel ou un document de Firehouse rangé dans une archive (.7z, .zip) ne t'ouvre plus 7-Zip ni aucun autre
+  programme : Frogtend le prépare une fois à côté du jeu (la première fois, ça peut prendre un moment), puis l'ouvre
+  lui-même.
+- Un PDF se lit dans le lecteur de Frogtend, page par page, à la souris, au clavier ou à la manette — au bureau, au
+  canapé et dans le menu en jeu. Dans le menu en jeu au bureau, la fenêtre s'agrandit pendant la lecture puis reprend
+  sa taille.
+- Plusieurs documents dans la même archive (Dune a deux manuels et un Lisez-Moi) : Frogtend te laisse choisir.
+- Un Lisez-Moi en texte se lit comme une astuce ou une solution, avec ses dessins en caractères intacts.
+- Retirer un jeu pendant qu'une partie tourne ou qu'un document se prépare est refusé avec une explication :
+  réessaie quand c'est fini.
+
 ## 0.259.0 — 🕹 Le stick droit fait défiler
 
 - Au canapé (Taodbox), dans les fenêtres de Frogtend et dans le menu en jeu, le stick DROIT fait défiler la page ou la

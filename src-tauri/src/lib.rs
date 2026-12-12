@@ -40,6 +40,7 @@ pub mod mame;
 pub mod succes;
 pub mod disque;
 pub mod documents;
+pub mod annexes;
 pub mod contenus;
 pub mod contenus_switch;
 pub mod envois_switch;
@@ -185,10 +186,30 @@ fn repondre_jaquette(app: &tauri::AppHandle, chemin: &str, requete: Option<&str>
 /// Répond aux adresses `document://localhost/<jeu>/<document>/<page>?largeur=N` (sous Windows :
 /// `http://document.localhost/…`) avec la page d'un livret DÉJÀ sur le PC, rendue en image pour le profil OUVERT (le
 /// jeu doit lui être visible, et le document être dans la liste de CE jeu). Rien n'est téléchargé ici.
+/// Forme `annexe/<jeu>/<i>/<n>/<page>?largeur=N` : la page du PDF `n` de l'annexe-fichier `i` (son archive déjà
+/// décompressée), le chemin tiré de la liste de l'annexe, jamais de l'adresse.
 fn repondre_document(app: &tauri::AppHandle, chemin: &str, requete: Option<&str>, range: Option<&str>) -> tauri::http::Response<Vec<u8>> {
     let morceaux: Vec<&str> = chemin.trim_matches('/').split('/').collect();
     if let [jeu, doc, "fichier"] = morceaux[..] {
         return repondre_fichier_document(app, jeu, doc, range);
+    }
+    if let ["annexe", jeu, i, n, page] = morceaux[..] {
+        let (Ok(jeu), Ok(i), Ok(n), Ok(page)) = (jeu.parse::<i64>(), i.parse::<u32>(), n.parse::<u32>(), page.parse::<u32>()) else { return reponse_vide(400) };
+        let largeur = parametre(requete, "largeur").and_then(|l| l.parse::<u32>().ok()).unwrap_or(1000);
+        let noyau = app.state::<noyau::Noyau>();
+        return match tauri::async_runtime::block_on(noyau.page_annexe(jeu, i, n, page, largeur)) {
+            Ok(Some(img)) => tauri::http::Response::builder()
+                .status(200)
+                .header("Content-Type", "image/png")
+                .header("Cache-Control", "no-store")
+                .body(img.octets)
+                .unwrap(),
+            Ok(None) => reponse_vide(404),
+            Err(e) => {
+                noyau.journaliser(&format!("annexe {jeu}/{i}/{n} page {page} : échec ({})", annexes::sorte(&e)));
+                reponse_vide(404)
+            }
+        };
     }
     let [jeu, doc, page] = morceaux[..] else { return reponse_vide(400) };
     let (Ok(jeu), Ok(doc), Ok(page)) = (jeu.parse::<i64>(), doc.parse::<i64>(), page.parse::<u32>()) else { return reponse_vide(400) };
@@ -648,7 +669,8 @@ pub fn run() {
             commandes::telechargement_pause,
             commandes::telechargement_reprendre,
             commandes::telechargement_annuler,
-            commandes::annexe_ouvrir,
+            commandes::annexe_documents,
+            commandes::annexe_texte_extrait,
             commandes::documents_jeu,
             commandes::medias_jeu,
             commandes::jeux_reunions,
@@ -774,6 +796,7 @@ pub fn run() {
             commandes::bigpemu_triches_cochees,
             commandes::boutons_du_jeu,
             commandes::menu_jeu_agrandir,
+            commandes::menu_jeu_lecture,
             commandes::effets_image,
             commandes::jeu_compilation_ps3,
             commandes::menu_jeu_effet,

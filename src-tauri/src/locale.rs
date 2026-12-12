@@ -968,6 +968,9 @@ impl Noyau {
     /// `Frogtend` s'il est vide), et l'ancien emplacement s'il existe encore.
     pub(crate) fn retirer_medias(&self, j: &JeuPc) -> Resultat<()> {
         let medias = medias_du_jeu(j);
+        // Les pages rendues de ses documents (livret, annexes décompressées) ne se servent plus.
+        crate::documents::oublier_pages_sous(&medias);
+        crate::documents::oublier_pages_sous(&self.ancien_dossier_medias(j.id));
         if medias.starts_with(Path::new(&j.dossier).join("Frogtend")) && medias.is_dir() {
             std::fs::remove_dir_all(&medias)?;
         }
@@ -1011,12 +1014,19 @@ impl Noyau {
         serde_json::from_slice(&t).ok()
     }
 
-    /// Le chemin d'une annexe FICHIER gardée sur le PC (pour l'ouvrir avec le programme de Windows).
+    /// Le chemin d'une annexe FICHIER gardée sur le PC (lue ensuite DANS Frogtend : `annexes.rs`). Un FICHIER
+    /// seulement : le dossier où son archive a été décompressée (« 0 - Manuel de Dune ») porte le même début de nom.
     pub fn annexe_fichier_locale(&self, id: i64, i: u32) -> Option<PathBuf> {
         let d = self.dossier_medias(id).join("annexes");
-        std::fs::read_dir(&d).ok()?.flatten().map(|e| e.path()).find(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("{i} - ")))
-        })
+        let mut l: Vec<PathBuf> = std::fs::read_dir(&d)
+            .ok()?
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("{i} - "))))
+            .collect();
+        l.sort();
+        l.into_iter().next()
     }
 }
 

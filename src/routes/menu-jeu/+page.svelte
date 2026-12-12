@@ -6,12 +6,12 @@
   import { isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { assezGrandPourUnFond } from '$lib/taodbox/fond';
-  import { adresseFondDuJeu, api, type Annexe, type DocumentJeu, type EtatMenuJeu } from '$lib/api';
+  import { adresseFondDuJeu, adressePageAnnexe, api, type Annexe, type DocumentJeu, type EtatMenuJeu } from '$lib/api';
   import LecteurLivret from '$lib/ludotheque/LecteurLivret.svelte';
   import LecteurMedia from '$lib/ludotheque/LecteurMedia.svelte';
   import VisionneuseCaptures from '$lib/captures/VisionneuseCaptures.svelte';
   import type { Capture } from '$lib/captures/captures';
-  import { documentsDuMenu, documentsMontres, libelleDocument, ouvrirDocument, texteChargement, type DocumentOuvert } from '$lib/ludotheque/documents';
+  import { documentsDuMenu, documentsMontres, libelleDocument, ouvrirAnnexeFichier, ouvrirDocument, texteChargement, type AnnexeOuverte, type DocumentOuvert } from '$lib/ludotheque/documents';
   import { arreterDocument, suiviDocument } from '$lib/ludotheque/documentsProgres.svelte';
   import { annulerDessus, choisir, confirmer, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
@@ -82,7 +82,11 @@
   // l'émulateur ; il rappelle seulement ce qui a été demandé ici, pour qu'elle ne soit pas oubliée).
   let rapidePour = $state<number | null>(null);
   const rapide = $derived(!!menu && rapidePour === menu.jeu);
-  let lecture = $state<{ titre: string; texte: string } | null>(null);
+  // `fixe` : un texte tiré d'une annexe-fichier (un vieux lisez-moi, souvent dessiné en caractères) : police à chasse fixe.
+  // `i` : l'annexe d'où vient le texte (la sélection y revient au retour).
+  let lecture = $state<{ titre: string; texte: string; fixe?: boolean; i?: number } | null>(null);
+  // Le PDF d'une annexe-fichier (manuel…), lu dans le lecteur du livret (✅ Seb 12/12 : jamais un programme de Windows).
+  let annexePdf = $state<Extract<AnnexeOuverte, { sorte: 'pdf' }> | null>(null);
   // Les documents du jeu (contrat 1.7 : livret, musique, vidéo), lus dans les lecteurs maison (pilotables à la manette).
   let docs = $state<DocumentJeu[]>([]);
   let ouvert = $state<DocumentOuvert | null>(null);
@@ -115,6 +119,7 @@
     succes = null;
     lecture = null;
     ouvert = null;
+    annexePdf = null;
     options = false;
     triches = false;
     trainer = false;
@@ -178,6 +183,7 @@
         vitesseRecue(0);
         visible = false;
         ouvert = null;
+        annexePdf = null;
         documents = null;
         succes = null;
         lecture = null;
@@ -543,6 +549,17 @@
 
   const docsMenu = $derived(documentsDuMenu(docs, !!menu?.en_pause));
 
+  // Un PDF (livret ou annexe) ou un lisez-moi dessiné, lu au bureau : la fenêtre du menu prend 90 % de la hauteur de
+  // l'écran, puis reprend sa taille à la fermeture (en Taodbox, le cœur ne change rien).
+  const lectureLarge = $derived(!!(ouvert?.livret || annexePdf || lecture?.fixe));
+  let lectureMontree = false;
+  $effect(() => {
+    const l = lectureLarge;
+    if (l === lectureMontree) return;
+    lectureMontree = l;
+    if (isTauri()) api.menuJeuLecture(l).catch(() => {});
+  });
+
   // Le jeu repart (plus en pause) pendant une musique ou une vidéo : elle s'arrête (décision de Seb, 16/10).
   $effect(() => {
     if (ouvert && !ouvert.livret && !menu?.en_pause) ouvert = null;
@@ -553,14 +570,40 @@
     try {
       if (a.texte) {
         const r = await api.annexeTexte(menu.jeu, a.i, a.cle);
-        lecture = { titre: r.titre ?? a.titre, texte: r.texte ?? '' };
+        lecture = { titre: r.titre ?? a.titre, texte: r.texte ?? '', i: a.i };
         await premierBouton();
       } else {
-        await api.ouvrirAnnexe(menu.jeu, a.i);
+        // Lu DANS Frogtend (PDF, texte, archive de ceux-ci), jamais par un programme ouvert par-dessus le jeu.
+        const jeu = menu.jeu;
+        const o = await ouvrirAnnexeFichier(jeu, a, () => visible && !!documents && menu?.jeu === jeu);
+        // Revenu au jeu (ou une autre partie) pendant la préparation : rien ne s'ouvre par-dessus.
+        if (!o || !visible || !documents || menu?.jeu !== jeu) {
+          if (visible && documents) await premierBouton(`[data-annexe="${a.i}"]`);
+          return;
+        }
+        if (o.sorte === 'texte') {
+          lecture = { titre: o.titre, texte: o.texte, fixe: true, i: a.i };
+          await premierBouton();
+        } else {
+          annexePdf = o;
+        }
       }
     } catch (e) {
       toast(`Impossible d’ouvrir « ${a.titre} » : ${motifDuRefus(e)}`, 'erreur');
     }
+  }
+
+  /** Un texte d'annexe se ferme (← Retour, Échap, B) : la sélection revient sur le bouton de l'annexe. */
+  function fermerLecture() {
+    const i = lecture?.i;
+    revenir(() => (lecture = null), i !== undefined ? `[data-annexe="${i}"]` : undefined);
+  }
+
+  /** Le PDF d'une annexe se ferme : la sélection revient sur le bouton de l'annexe. */
+  async function fermerAnnexePdf() {
+    const i = annexePdf?.i;
+    annexePdf = null;
+    await premierBouton(`[data-annexe="${i}"]`);
   }
 
   /** Échap (ou B) : revenir en arrière, ou reprendre le jeu. Les flèches sont gérées par le module de la manette
@@ -574,7 +617,7 @@
       return;
     }
     e.preventDefault();
-    if (lecture) revenir(() => (lecture = null));
+    if (lecture) fermerLecture();
     else if (succes) revenir(() => (succes = null), '[data-ecran="succes"]');
     else if (documents) revenir(() => (documents = null), '[data-ecran="documents"]');
     else if (options) revenir(() => (options = false), '[data-ecran="options"]');
@@ -637,9 +680,9 @@
     <header>
       <h1>📖 {lecture.titre}</h1>
     </header>
-    <div class="lecture">{lecture.texte}</div>
+    <div class="lecture" class:fixe={lecture.fixe}>{lecture.texte}</div>
     <div class="liste" bind:this={liste}>
-      <button class="btn" onclick={() => revenir(() => (lecture = null))}>← Retour</button>
+      <button class="btn" onclick={fermerLecture}>← Retour</button>
     </div>
   {:else if options}
     <header>
@@ -785,7 +828,7 @@
         {/if}
       {/each}
       {#each documents as d (d.i)}
-        <button class="btn" onclick={() => ouvrir(d)}>{d.titre}</button>
+        <button class="btn" data-annexe={d.i} onclick={() => ouvrir(d)}>{d.titre}</button>
       {:else}
         {#if !docs.length}<p class="muted">Aucun document pour ce jeu.</p>{/if}
       {/each}
@@ -894,6 +937,18 @@
   <LecteurLivret jeu={menu.jeu} doc={ouvert.doc} pages={ouvert.pages} titre={menu.titre} onfermer={fermerDocument} />
 {:else if ouvert && !ouvert.livret && menu}
   <LecteurMedia jeu={menu.jeu} doc={ouvert.doc} video={ouvert.video} titre={menu.titre} onfermer={fermerDocument} />
+{:else if annexePdf && menu}
+  {@const pdf = annexePdf}
+  {@const jeu = menu.jeu}
+  <LecteurLivret
+    nom="document"
+    {jeu}
+    doc={pdf.n}
+    pages={pdf.pages}
+    titre={pdf.titre}
+    adresse={(page, largeur) => adressePageAnnexe(jeu, pdf.i, pdf.n, page, largeur)}
+    onfermer={fermerAnnexePdf}
+  />
 {/if}
 
 <style>
@@ -992,6 +1047,14 @@
     overflow: auto;
     white-space: pre-wrap;
     line-height: 1.5;
+  }
+  /* Un vieux lisez-moi dessiné en caractères (Dune, 12/12) : chasse fixe, un peu plus petit pour tenir sa largeur. */
+  .lecture.fixe {
+    font-family: var(--mono, monospace);
+    white-space: pre;
+    overflow-x: auto;
+    font-size: calc(13 * var(--u));
+    line-height: 1.25;
   }
   .aide {
     margin: auto 0 0;

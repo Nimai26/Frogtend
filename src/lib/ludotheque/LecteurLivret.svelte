@@ -3,6 +3,7 @@
   // et ce lecteur se pilote entièrement au clavier et à la manette — sur la fiche, dans le menu en jeu, en Taodbox.
   // ←/→ : page (agrandie : d'abord défiler sur le côté) ; ↑/↓ : défiler ; A (ou 🔍) : agrandir ou ajuster ;
   // B / Échap : revenir. Les livrets réels sont souvent des doubles pages à l'italienne (Zelda, 16/10).
+  // Indépendant de la source : `adresse` dit où lire une page (le livret par défaut ; un PDF d'annexe, ✅ Seb 12/12).
   import { onMount, tick } from 'svelte';
   import { adressePageLivret } from '$lib/api';
   import { retenirFocus } from '$lib/dialogues/focus';
@@ -14,8 +15,20 @@
     pages,
     titre,
     sousLaBarre = false,
+    nom = 'livret',
+    adresse = (page: number, largeur: number) => adressePageLivret(jeu, doc, page, largeur),
     onfermer,
-  }: { jeu: number; doc: number; pages: number; titre: string; sousLaBarre?: boolean; onfermer: () => void } = $props();
+  }: {
+    jeu: number;
+    doc: number;
+    pages: number;
+    titre: string;
+    sousLaBarre?: boolean;
+    /** Ce qu'on lit, pour les messages : « livret », ou « document » (une annexe). */
+    nom?: string;
+    adresse?: (page: number, largeur: number) => string;
+    onfermer: () => void;
+  } = $props();
 
   let page = $state(0);
   let agrandi = $state(false);
@@ -34,7 +47,7 @@
   // La largeur demandée, en pixels de l'écran : celle de la zone (la page entière s'y réduit au besoin), ou le
   // double (agrandie). Pas de préchargement : le cœur ne garde pas les pages rendues (aucun cache entre profils).
   const largeur = $derived(Math.round((agrandi ? 2 : 1) * largeurZone * (window.devicePixelRatio || 1)));
-  const adresse = $derived(largeurZone > 0 ? adressePageLivret(jeu, doc, page, largeur) : null);
+  const image = $derived(largeurZone > 0 ? adresse(page, largeur) : null);
 
   async function aller(n: number) {
     const p = Math.max(0, Math.min(pages - 1, n));
@@ -48,7 +61,7 @@
 
   // Une nouvelle image (autre page, autre taille) : « en cours » jusqu'à ce qu'elle arrive.
   $effect(() => {
-    void adresse;
+    void image;
     charge = false;
     echec = false;
   });
@@ -117,17 +130,17 @@
 </script>
 
 <!-- Pas de role="dialog" : ce serait une « fenêtre maison » pour la manette, et le lecteur ne recevrait plus rien. -->
-<section class="lecteur" class:sous-la-barre={sousLaBarre} aria-label={`Livret : ${titre}`} use:retenirFocus>
+<section class="lecteur" class:sous-la-barre={sousLaBarre} aria-label={`${nom[0].toUpperCase()}${nom.slice(1)} : ${titre}`} use:retenirFocus>
   <header>
     <strong>📖 {titre}</strong>
     <span class="numero" aria-live="polite">Page {page + 1} / {pages}</span>
   </header>
   <div class="zone" class:agrandi bind:this={zone} bind:clientWidth={largeurZone}>
     {#if echec}
-      <p class="note">Cette page ne s’affiche pas. Essaie la suivante, ou ferme et rouvre le livret.</p>
-    {:else if adresse}
-      {#key adresse}
-        <img src={adresse} alt={`Page ${page + 1}`} class:charge onload={arrivee} onerror={() => (echec = true)} />
+      <p class="note">Cette page ne s’affiche pas. Essaie la suivante, ou ferme et rouvre le {nom}.</p>
+    {:else if image}
+      {#key image}
+        <img src={image} alt={`Page ${page + 1}`} class:charge onload={arrivee} onerror={() => (echec = true)} />
       {/key}
     {/if}
     {#if !charge && !echec}<p class="note attente" aria-live="polite">⏳ Page {page + 1}…</p>{/if}

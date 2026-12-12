@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📖 Manuels PDF dans Frogtend (0.260.0) — une étape à la fois
+- [ ] 1. Lance Dune, bouton Xbox ▸ 📖 Manuel et documents ▸ le manuel : la première fois, « Frogtend prépare ce
+      document… » peut s'afficher un moment, puis Frogtend te demande LEQUEL ouvrir (deux manuels et un Lisez-Moi).
+      Choisis un manuel : le PDF s'affiche dans la fenêtre du menu, agrandie ; aucune fenêtre 7-Zip ni autre programme.
+- [ ] 2. Dans le PDF : croix ◀ ▶ = page précédente / suivante, croix ▲ ▼ ou stick droit = défiler, B referme ; la
+      fenêtre du menu reprend sa taille et la sélection revient sur le manuel dans la liste.
+- [ ] 3. Même chemin, choisis le Lisez-Moi : un texte lisible, ses cadres en caractères bien droits (pas coupés).
+- [ ] 4. Hors du jeu, fiche de Dune ▸ le manuel : même choix, le PDF s'ouvre dans Frogtend.
+- [ ] 5. Au canapé (Taodbox), fiche de Dune ▸ le manuel : même chose, tout à la manette.
+
 ## 🕹 Le stick droit fait défiler (0.259.0) — une étape à la fois
 - [x] 1. (✅ Seb 12/12 : « parfait ») Au canapé : Kingdom Come ▸ Y ▸ « 🧰 Triches et Cheat Engine » ; descendre à la croix jusqu'en bas, puis
       pousser le stick DROIT vers le haut : la page remonte jusqu'à son titre, doucement si on pousse peu, vite à fond ;

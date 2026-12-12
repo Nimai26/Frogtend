@@ -649,20 +649,18 @@ pub async fn telechargement_annuler(noyau: State<'_, Noyau>, id: i64) -> Resulta
     noyau.annuler(id).await
 }
 
-/// Ouvre un document gardé sur le PC (manuel…) avec le programme choisi dans Windows.
+/// Les documents lisibles d'une annexe-fichier gardée sur le PC (manuel, solution…) : un PDF ou un texte seul, ou ceux
+/// de son archive, décompressée à côté d'elle la première fois. Lus DANS Frogtend (✅ Seb 12/12) : jamais par un
+/// programme de Windows ; une liste vide = rien que Frogtend sache montrer.
 #[tauri::command]
-pub async fn annexe_ouvrir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, i: u32) -> Resultat<()> {
-    let s = noyau.session().await?;
-    if !s.verrou().contient(id)? {
-        return Err(Erreur::Introuvable("Ce jeu ne t'est pas visible.".into()));
-    }
-    let chemin = noyau.annexe_fichier_locale(id, i).ok_or_else(|| {
-        Erreur::Introuvable("Ce document n'est pas sur le PC : mets d'abord le jeu dans ta ludothèque.".into())
-    })?;
-    use tauri_plugin_opener::OpenerExt;
-    app.opener()
-        .open_path(chemin.to_string_lossy(), None::<&str>)
-        .map_err(|_| Erreur::Disque("Windows n'a pas pu ouvrir ce document.".into()))
+pub async fn annexe_documents(noyau: State<'_, Noyau>, id: i64, i: u32) -> Resultat<Vec<crate::annexes::DocumentAnnexe>> {
+    noyau.annexe_documents(id, i).await
+}
+
+/// Le texte `n` d'une annexe (un .txt / .md, seul ou tiré de son archive).
+#[tauri::command]
+pub async fn annexe_texte_extrait(noyau: State<'_, Noyau>, id: i64, i: u32, n: u32) -> Resultat<crate::annexes::TexteAnnexe> {
+    noyau.annexe_texte_extrait(id, i, n).await
 }
 
 /// Les jeux du PC rattachés à une fiche réunie chez Firehouse (contrat 1.14) : (ancien, nouveau), pour que
@@ -5544,6 +5542,48 @@ pub fn menu_jeu_agrandir(app: AppHandle, grand: bool) {
     }
     let _ = w.set_size(tauri::LogicalSize::new(l, h));
     let _ = w.center();
+}
+
+/// La taille de la fenêtre du menu pendant la lecture d'un PDF (livret ou annexe), au bureau : 90 % de la hauteur de
+/// l'écran du menu, une largeur de page (3/4 de la hauteur, au moins celle du menu, 90 % de l'écran au plus).
+pub fn taille_menu_lecture(ecran_l: f64, ecran_h: f64) -> (f64, f64) {
+    let h = ecran_h * 0.9;
+    let l = f64::min(f64::max(560.0, h * 0.75), ecran_l * 0.9);
+    (l, h)
+}
+
+/// Un PDF s'ouvre dans le menu en jeu au bureau : la fenêtre grandit (`taille_menu_lecture`), centrée, puis reprend sa
+/// taille à la fermeture du lecteur. En Taodbox (plein écran) : rien à faire.
+#[tauri::command]
+pub fn menu_jeu_lecture(app: AppHandle, lecture: bool) {
+    let Some(w) = app.get_webview_window(FENETRE_MENU) else { return };
+    if w.is_fullscreen().unwrap_or(false) || taodbox_actif(&app) {
+        return;
+    }
+    let (l, h) = match (lecture, w.current_monitor()) {
+        (true, Ok(Some(m))) => {
+            let s = m.size().to_logical::<f64>(m.scale_factor());
+            taille_menu_lecture(s.width, s.height)
+        }
+        // L'écran ne se lit pas : une taille sûre même sur un petit écran (la hauteur du menu).
+        (true, _) => (720.0, 700.0),
+        (false, _) => (560.0, 700.0),
+    };
+    let _ = w.set_size(tauri::LogicalSize::new(l, h));
+    let _ = w.center();
+}
+
+#[cfg(test)]
+mod tests_menu_lecture {
+    #[test]
+    fn la_fenetre_du_menu_prend_90_pour_cent_de_la_hauteur_pour_lire_un_pdf() {
+        // 1080p (à l'échelle 1) : 972 de haut, 729 de large.
+        let (l, h) = super::taille_menu_lecture(1920.0, 1080.0);
+        assert_eq!((l.round(), h.round()), (729.0, 972.0));
+        // Un petit écran : jamais moins large que le menu, jamais plus que 90 % de l'écran.
+        assert_eq!(super::taille_menu_lecture(1280.0, 600.0).0, 560.0);
+        assert_eq!(super::taille_menu_lecture(600.0, 2000.0).0, 540.0);
+    }
 }
 
 /// Change l'emplacement de sauvegarde rapide choisi dans le menu (−1 ou +1). Rien n'est envoyé à l'émulateur : il
