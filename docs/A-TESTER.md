@@ -9,7 +9,7 @@
 ## 🧩 Mods simples, 1re partie (0.262.0, lot MS1) — une étape à la fois
 - [x] 1. (✅ Seb 13/12, capture : « Trouver des mods » sans nombre, « Tous (28717) » ; relevé : « 🌐 Voir sur Nexus Mods » encore dans la fiche → retiré en MS2) Cyberpunk ▸ 🧩 Mods : le sélecteur dit « 📚 Trouver des mods » (sans nombre) ; dedans, l'onglet « Tous » garde
       son nombre.
-- [ ] 2. Skyrim ▸ 🧩 Mods ▸ 📦 Packs : chaque carte dit UNE fois « 17 éléments » (plus de « Conseillé par Firehouse »
+- [x] 2. (✅ Seb 13/12 : « tout fonctionne ») Skyrim ▸ 🧩 Mods ▸ 📦 Packs : chaque carte dit UNE fois « 17 éléments » (plus de « Conseillé par Firehouse »
       répété) ; copie un pack, partage-le : le bouton devient « 🔒 Ne plus partager » ; re-clique : il redevient
       « 👪 Partager avec la famille » ; supprime la copie.
 - [ ] 3. Skyrim ▸ Trouver des mods ▸ « Sharp and Colorful » ▸ Installer (NE PAS valider) : plus de « 💾 Tes parties » ;
