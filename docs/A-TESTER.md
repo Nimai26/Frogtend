@@ -272,6 +272,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [ ] 6. Au canapé : l'essai 3 à la manette ; après « Demander », la sélection se pose sur la ligne d'avancement.
 
 ## 📚 Tous les mods d'un jeu PC (0.243.0, lot M2c) — ⚠ premières vraies poses par Frogtend
+> ✅ 13/12 (Seb, 0.261.2) : Cyberpunk 2.51 ▸ 📚 Tous les mods ▸ Recommandés ▸ ArchiveXL ▸ Installer : UN accord clair (1 Mo, « Déjà là : RED4ext », 3,4 Mo, parties) ; posé (journal : 29 fichiers ajoutés, 0 remplacé, abri des parties « depuis la fenêtre d'échec » — à éclaircir) ; le jeu démarre et va en partie. Relevés : (u) rien ne dit si le mod est compatible avec la version du jeu ; « Tes parties » reste un texte général.
 (Une étape à la fois. Les « savoirs » de Firehouse sont encore « préparés par l'IA, pas encore relus ».)
 - [x] 1. (validé par Seb le 04/12 : Tous les mods (28 212), Recommandés (3) avec vignettes et fiche) Cyberpunk 2077 ▸ ⚙ Gérer le jeu ▸ 🧩 Mods : le choix « 🧩 Mes mods | 📚 Tous les mods » est en tête ;
       « Mes mods » est comme avant ; « Tous les mods » montre les Recommandés avec leurs vignettes.
