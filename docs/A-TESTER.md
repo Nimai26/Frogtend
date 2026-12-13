@@ -220,7 +220,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [x] 1. (✅ Seb 13/12, capture : 1 pack « Conseillé par Firehouse », 17 éléments, contenu affiché. RELEVÉ (n) : « Conseillé par Firehouse » écrit 3 fois dans la même carte (titre, sous-ligne, ligne) et encore en tête du contenu → une fois suffit) Skyrim SE ▸ 🧩 Mods ▸ « 📦 Packs » : la liste (⭐ Conseillé par Firehouse, 18 mods).
 - [x] 2. (✅ Seb 13/12, capture : « Conseillé par Firehouse (copie) », « À toi (privé) · 17 éléments », filtre « Mes packs (1) ». Relevé (n) bis : la ligne « … · 17 éléments » est affichée DEUX fois, petite puis grande, sur chaque carte) « 📋 Voir ce qu'il contient », puis « 📋 Copier dans mes packs ».
 - [ ] 3. « 🧩 Mes mods » ▸ « 💾 Garder ma sélection comme pack » : garder le nom proposé.
-- [ ] 4. Un de tes packs : « 👪 Partager avec la famille », « ✏ Renommer » (bureau).
+- [x] 4. (✅ Seb 13/12, capture : renommé « Mon Skyrim », « À toi, partagé avec la famille ». Relevé (o) : le bouton dit encore « Partager avec la famille » une fois partagé → « Ne plus partager ». Remarque de Seb : AUCUN preset ReShade dans le pack conseillé, et 9 de ses 17 mods demandent SKSE, impossible sur Epic → transmis à Firehouse) Un de tes packs : « 👪 Partager avec la famille », « ✏ Renommer » (bureau).
 - [ ] 5. « 📦 Installer ce pack » : UNE question (copie du jeu comprise) qui dit tout ; puis le bilan à la fin.
 - [ ] 6. Au canapé : installer et copier un pack à la manette ; « Renommer » n'apparaît pas.
 - [ ] 7. « 🗑 Supprimer » un de tes packs : les mods installés restent.
