@@ -9,6 +9,12 @@
 > 📋 **13/12/2026, ordre choisi par Seb côté Firehouse** (lot lecteur clos) : 1) besoins 86 à 89 (mods simples) ; 2) pack
 > « Conseillé par Firehouse » posable en entier sur la copie de la personne (boutique, sans SKSE sur Epic), avec un preset
 > ReShade ; 3) besoins 82 à 85. Firehouse enverra la forme servie de chacun ; d'ici là, rien ne change au contrat.
+>
+> ✅ **13/12/2026 19:06 : besoins 86 à 89 SERVIS** (contrat 1.70 « Mods simples », Firehouse 4.95.0 ; en-tête toujours 1.68 :
+> tester la PRÉSENCE des clés) : `categorie`/`categorie_nom`/`categories` + `?categorie=` (86) ; `prerequis_attendus`
+> et `installer_prerequis.facultatif` (87, presets : prérequis facultatifs) ; `touche_parties` + motif (88) ;
+> `duree_estimee_s` + `octets_a_transferer` (89). VERSION_CALCUL 7 : un revision_plan gardé → 409 plan_change une fois.
+> Texte : docs Firehouse PROJET-CONTRAT-1.70-MODS-SIMPLES.md. À coder dans MS3.
 
 | # | Date | Besoin | Pourquoi |
 |---|---|---|---|
