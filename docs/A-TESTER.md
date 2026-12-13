@@ -12,7 +12,7 @@
 - [x] 2. (✅ Seb 13/12 : « tout fonctionne ») Skyrim ▸ 🧩 Mods ▸ 📦 Packs : chaque carte dit UNE fois « 17 éléments » (plus de « Conseillé par Firehouse »
       répété) ; copie un pack, partage-le : le bouton devient « 🔒 Ne plus partager » ; re-clique : il redevient
       « 👪 Partager avec la famille » ; supprime la copie.
-- [ ] 3. Skyrim ▸ Trouver des mods ▸ « Sharp and Colorful » ▸ Installer (NE PAS valider) : plus de « 💾 Tes parties » ;
+- [x] 3. (✅ Seb 13/12, capture : plus de ligne « 💾 Tes parties » ; Firehouse a corrigé le preset : l'accord ne demande plus Azurite/Community Shaders/Lux mais ReShade + effets standards + 2 paquets d'effets, aucun numéro de mod — le nommage des prérequis reste à voir sur un autre mod ; relevés (w) (x) au PLAN) Skyrim ▸ Trouver des mods ▸ « Sharp and Colorful » ▸ Installer (NE PAS valider) : plus de « 💾 Tes parties » ;
       les mods demandés sont nommés (Azurite, Community Shaders, Lux) — plus jamais « mod 42731 ». Annuler.
 - [ ] 4. Un écran de triches Cheat Engine avec un nombre, au bureau : l'aide dit « LB / RB ou Page préc. / Page suiv. ».
 

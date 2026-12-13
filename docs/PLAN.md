@@ -1057,7 +1057,7 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
     injoignable » gardés) (q) ; tri au canapé.
   - **MS3 « Trouver au canapé, un seul oui »** : clavier maison à la manette (aucun n'existe) pour la recherche servie
     (`q`), réutilisable (renommer un pack…) ; filtre « mis à jour pour ta version » (`a_jour=1`, servi, pas utilisé) ;
-    accord unique COURT (3-4 lignes + « Voir le détail ») ; un plan `refuse`/`inconnu` dit AVANT le oui, pour le mod et
+    accord unique COURT (3-4 lignes + « Voir le détail ») ; (w) la phrase de fin de l'accord (`ligneGardeDeCote`, modsPc.ts) parle encore de « tes parties […] mises à l'abri » pour un preset ReShade, qui n'y touche pas → la dire selon ce que le mod touche (avec le besoin 88) ; (x) « Durée d'installation : environ 4 min » pour 4,2 Mo : `dureeOutils` ADDITIONNE les durées servies par outil (4 outils) → vérifier avec Firehouse le sens de `duree_min/max` (par outil ou au total, besoin 89) avant de changer le calcul ; un plan `refuse`/`inconnu` dit AVANT le oui, pour le mod et
     chaque prérequis, sans rien préparer chez Firehouse (défaut : `mods_pc_preparer` ne s'arrête pas sur `refuse`).
   - **Attend Firehouse (besoins 86-89)** : catégories par mod (types), prérequis connus avant le oui avec
     « facultatif » (case décochée), « touche aux parties » par mod, durée d'installation définie.
