@@ -165,7 +165,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 ## 📖 Fiche des mods posés et « Tes parties d'abord » (0.253.0)
 - [x] 1. (✅ Seb 13/12, capture : CET et RED4ext « Posé par Frogtend », « Ce qu'il fait » et « Ce que ça change en jouant » en français. RELEVÉS (p) pour la simplicité : la page ouvre sur le passé Vortex (« 284 anciens mods rangés », « Ce que le retrait de Vortex a fait », « Reconnaître mes anciens mods », « Tout remettre comme avant (284) », « Tout (302) ») ; des fiches restent en anglais ; « s'installe après « Mod Manager Download » sur sa page » est technique ; rien ne signale que CET/RED4ext sont peut-être périmés après le passage en 2.51 (le trainer, lui, le dit)) Cyberpunk ▸ 🧩 Mods ▸ Mes mods : Cyber Engine Tweaks et RED4ext montrent « Ce qu'il fait » (la liste
       s'affiche d'abord, les fiches arrivent ensemble quelques secondes après).
-- [ ] 2. Joue 1 minute à Cyberpunk, quitte, puis retire tout de suite un mod : « 🛟 Tes parties d'abord… » se termine
+- [x] 2. (✅ 13/12 : ArchiveXL retiré 15 s après la fin de partie, abri des parties fait, retrait sans attente) Joue 1 minute à Cyberpunk, quitte, puis retire tout de suite un mod : « 🛟 Tes parties d'abord… » se termine
       (quelques secondes), puis le retrait. S'il bloque : attendre 2 minutes, la fenêtre doit s'ouvrir ; noter ce
       qu'elle propose et envoyer la fin du journal.
 
@@ -272,7 +272,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [ ] 6. Au canapé : l'essai 3 à la manette ; après « Demander », la sélection se pose sur la ligne d'avancement.
 
 ## 📚 Tous les mods d'un jeu PC (0.243.0, lot M2c) — ⚠ premières vraies poses par Frogtend
-> ✅ 13/12 (Seb, 0.261.2) : Cyberpunk 2.51 ▸ 📚 Tous les mods ▸ Recommandés ▸ ArchiveXL ▸ Installer : UN accord clair (1 Mo, « Déjà là : RED4ext », 3,4 Mo, parties) ; posé (journal : 29 fichiers ajoutés, 0 remplacé, abri des parties « depuis la fenêtre d'échec » — à éclaircir) ; le jeu démarre et va en partie. Relevés : (u) rien ne dit si le mod est compatible avec la version du jeu ; « Tes parties » reste un texte général.
+> ✅ 13/12 (Seb, 0.261.2) : Cyberpunk 2.51 ▸ 📚 Tous les mods ▸ Recommandés ▸ ArchiveXL ▸ Installer : UN accord clair (1 Mo, « Déjà là : RED4ext », 3,4 Mo, parties) ; posé (journal : 29 fichiers ajoutés, 0 remplacé, abri des parties « depuis la fenêtre d'échec » — éclairci : c'est l'abri fait juste avant par « Tes parties d'abord » (accord ABRI_DEJA_FAIT, commandes.rs ~l.12618), le libellé du journal est trompeur, aucune fenêtre vue) ; RETRAIT ✅ juste après la partie : « mod retiré (0 fichier gardé) », dossier vérifié : plus aucun fichier d'ArchiveXL posé, seuls restent les journaux et le marqueur __folder_managed_by_vortex d'avant (24/11–06/12, 2025) ; le jeu démarre et va en partie. Relevés : (u) rien ne dit si le mod est compatible avec la version du jeu ; « Tes parties » reste un texte général.
 (Une étape à la fois. Les « savoirs » de Firehouse sont encore « préparés par l'IA, pas encore relus ».)
 - [x] 1. (validé par Seb le 04/12 : Tous les mods (28 212), Recommandés (3) avec vignettes et fiche) Cyberpunk 2077 ▸ ⚙ Gérer le jeu ▸ 🧩 Mods : le choix « 🧩 Mes mods | 📚 Tous les mods » est en tête ;
       « Mes mods » est comme avant ; « Tous les mods » montre les Recommandés avec leurs vignettes.
