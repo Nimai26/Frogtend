@@ -11,7 +11,7 @@
 - [x] 2. (✅ Seb 13/12, capture : liste en français dès l'ouverture) KCD, à la première ouverture : les noms passent en français TOUT SEULS après « Recherche des noms français… ».
 - [x] 3. (✅ Seb 13/12, captures : « Position sur la carte » allumée d'abord ; la 1re valeur, devenue lisible (0.0), figée à sa valeur ; 2 autres « pas encore lisible » en gris) KCD : « Position du joueur » coupée ▸ 3 triches ▸ A sur un nombre : « Position du joueur » s'allume d'abord, la
       ligne dit « pas encore lisible » (pas de « ?? », pas de flèches) ; un seul message, pas deux.
-- [ ] 4. KCD : après une minute de jeu et quelques échecs, la ligne « ⚠ Ces triches semblent faites pour une autre
+- [x] 4. (✅ Seb 13/12, capture : après une minute, les 2 valeurs grises passent à « valeur illisible », ligne d'en-tête au pluriel ; PAS de ligne « autre version » : 2 échecs seulement, sous le seuil de 3 — attendu ; les 3 valeurs lisibles ne bougent pas en marchant : elles lisent la mauvaise case, ce que Frogtend ne peut pas deviner) KCD : après une minute de jeu et quelques échecs, la ligne « ⚠ Ces triches semblent faites pour une autre
       version du jeu » apparaît en haut de l'écran.
 - [ ] 5. Cyberpunk : une valeur lisible (argent, points…) ; ◀ ▶ et LB/RB changent le nombre (les flèches sont dans la
       ligne), A le fige ; en jeu, le nombre est bien celui choisi. Un nombre à virgule s'affiche et se règle aussi.
