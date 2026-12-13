@@ -223,7 +223,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [x] 4. (✅ Seb 13/12, capture : renommé « Mon Skyrim », « À toi, partagé avec la famille ». Relevé (o) : le bouton dit encore « Partager avec la famille » une fois partagé → « Ne plus partager ». Remarque de Seb : AUCUN preset ReShade dans le pack conseillé, et 9 de ses 17 mods demandent SKSE, impossible sur Epic → transmis à Firehouse) Un de tes packs : « 👪 Partager avec la famille », « ✏ Renommer » (bureau).
 - [ ] 5. « 📦 Installer ce pack » : UNE question (copie du jeu comprise) qui dit tout ; puis le bilan à la fin.
 - [ ] 6. Au canapé : installer et copier un pack à la manette ; « Renommer » n'apparaît pas.
-- [ ] 7. « 🗑 Supprimer » un de tes packs : les mods installés restent.
+- [x] 7. (✅ Seb 13/12 : « supprimer fonctionne » ; aucun mod installé. Étapes 3, 5, 6 non faites : aucun mod posé par Frogtend dans Skyrim, et le pack conseillé n'est pas posable en entier sur Epic → à refaire avec le pack corrigé par Firehouse) « 🗑 Supprimer » un de tes packs : les mods installés restent.
 
 ## 🎨 Presets ReShade (0.247.0, lot M3c)
 - [x] 1. (✅ Seb 13/12, capture : UN accord, ReShade + effets standards + « Effets d'image pour ce preset (2 paquets) » en une ligne, un seul ⚠ antivirus, un seul ⚠ anti-triche. RELEVÉS : (k) « 💾 Tes parties : Un mod qui ajoute un .esp entre dans les sauvegardes… » affiché pour un preset ReShade qui n'ajoute aucun .esp (texte `sauvegardes` servi par Firehouse) → hors sujet, inquiète un novice ; (l) « Durée d'installation : environ 4 min » pour 4,2 Mo (somme des `duree_max` servis) → à vérifier ; (m) fenêtre très longue pour un novice) Skyrim SE ▸ 🧩 Mods ▸ 📚 Tous les mods ▸ « Sharp and Colorful » ▸ Installer : UN accord qui annonce ReShade,
