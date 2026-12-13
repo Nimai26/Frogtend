@@ -14,7 +14,7 @@
       « 👪 Partager avec la famille » ; supprime la copie.
 - [x] 3. (✅ Seb 13/12, capture : plus de ligne « 💾 Tes parties » ; Firehouse a corrigé le preset : l'accord ne demande plus Azurite/Community Shaders/Lux mais ReShade + effets standards + 2 paquets d'effets, aucun numéro de mod — le nommage des prérequis reste à voir sur un autre mod ; relevés (w) (x) au PLAN) Skyrim ▸ Trouver des mods ▸ « Sharp and Colorful » ▸ Installer (NE PAS valider) : plus de « 💾 Tes parties » ;
       les mods demandés sont nommés (Azurite, Community Shaders, Lux) — plus jamais « mod 42731 ». Annuler.
-- [ ] 4. Un écran de triches Cheat Engine avec un nombre, au bureau : l'aide dit « LB / RB ou Page préc. / Page suiv. ».
+- [x] 4. (✅ Seb 13/12, capture Batman AK : « LB / RB ou Page préc. / Page suiv. (±100) ») Un écran de triches Cheat Engine avec un nombre, au bureau : l'aide dit « LB / RB ou Page préc. / Page suiv. ».
 
 ## 🧰 Les nombres des triches (0.261.2) — une étape à la fois
 - [x] 1. (✅ Seb 13/12 : « ça fonctionne nickel ! ») Batman AK, menu en jeu ▸ 🧰 Cheat Engine ▸ « Points d'amélioration Waynetech » (ligne libre) : ◀ ▶ à la croix
