@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🧰 Les nombres des triches (0.261.2) — une étape à la fois
-- [ ] 1. Batman AK, menu en jeu ▸ 🧰 Cheat Engine ▸ « Points d'amélioration Waynetech » (ligne libre) : ◀ ▶ à la croix
+- [x] 1. (✅ Seb 13/12 : « ça fonctionne nickel ! ») Batman AK, menu en jeu ▸ 🧰 Cheat Engine ▸ « Points d'amélioration Waynetech » (ligne libre) : ◀ ▶ à la croix
       de la MANETTE changent le nombre (« 11 … » puis 11) ; en jeu, le menu des améliorations montre le même nombre.
 - [ ] 2. LB / RB : ±100 ; A fige ; ◀ ▶ sur la ligne figée : elle reste figée au nouveau nombre.
 - [ ] 3. Descendre sous 0 (◀ sur 0) : la phrase « Ce nombre ne rentre pas dans cette valeur. » (ou le nombre négatif si
