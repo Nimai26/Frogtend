@@ -14,7 +14,7 @@
       la valeur l'accepte) — jamais un nombre géant.
 - [x] 4. (✅ Seb 13/12 : « nickel ça fonctionne ») Menu en jeu ▸ Sauvegardes : ◀ ▶ à la manette changent bien l'emplacement ; 🎮 Boutons : le dessin s'allume en
       parcourant les lignes à la croix.
-- [ ] 5. KCD « Position sur la carte » : la phrase du haut nomme les lignes par leur mot (« pas encore lisible » /
+- [ ] 5. (◐ Seb 13/12, capture : la phrase du haut nomme bien « Les 2 valeurs marquées « pas encore lisible » » ✅ ; l'aide de l'écran « Ouvrir les triches » pas encore vue) KCD « Position sur la carte » : la phrase du haut nomme les lignes par leur mot (« pas encore lisible » /
       « valeur illisible ») ; sur l'écran « Ouvrir les triches de ce jeu », l'aide du bas dit seulement « Choisir : A ».
 
 ## 🧰 Triches expliquées (0.261.1) — une étape à la fois
