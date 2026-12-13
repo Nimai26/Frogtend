@@ -3,6 +3,7 @@
   // en dessous, la liste « bouton de ta manette → bouton d'origine », le vrai contenu. La ligne choisie (clavier,
   // manette, souris) allume son bouton sur le dessin. Aucune couleur en dur : les jetons du thème.
   import { NOMS, raccourcis, sansDessin, schema, type IdBouton, type InfosBoutons } from './boutons';
+  import { elementChoisi } from '$lib/taodbox/manette.svelte';
 
   let { infos }: { infos: InfosBoutons } = $props();
   const touches = $derived(raccourcis(infos));
@@ -10,7 +11,34 @@
   const s = $derived(schema(infos));
   const ps = $derived(infos.famille === 'playstation');
   const noms = $derived(NOMS[infos.famille] ?? NOMS.xbox);
-  let allume = $state<IdBouton | null>(null);
+  // Lot 0.261.2 : la ligne CHOISIE se lit sur la marque `data-choisi` (posée par la navigation de la manette) ou sur le
+  // focus, et pas sur l'événement `focus` : le menu en jeu s'ouvre souvent sans le premier plan de Windows, et une page
+  // sans le premier plan ne reçoit pas cet événement (le dessin restait éteint à la manette). Un MutationObserver suit
+  // l'attribut dans les lignes (retiré au démontage) ; la souris survolée passe devant.
+  let lignesEl = $state<HTMLElement | null>(null);
+  let choisi = $state<IdBouton | null>(null);
+  let survol = $state<IdBouton | null>(null);
+  const allume = $derived(survol ?? choisi);
+  $effect(() => {
+    const zone = lignesEl;
+    if (!zone) return;
+    const relire = () => {
+      choisi = (elementChoisi(zone, document.activeElement)?.closest('[data-bouton]')?.getAttribute('data-bouton') as IdBouton | null) ?? null;
+    };
+    // Au départ du focus, `activeElement` n'est pas encore le suivant : relu juste après.
+    const plusTard = () => queueMicrotask(relire);
+    relire();
+    const obs = new MutationObserver(relire);
+    obs.observe(zone, { attributes: true, attributeFilter: ['data-choisi'], subtree: true, childList: true });
+    zone.addEventListener('focusin', relire);
+    zone.addEventListener('focusout', plusTard);
+    return () => {
+      obs.disconnect();
+      zone.removeEventListener('focusin', relire);
+      zone.removeEventListener('focusout', plusTard);
+      choisi = null;
+    };
+  });
   const on = (id: IdBouton) => (allume === id ? 'b allume' : 'b');
 </script>
 
@@ -54,15 +82,14 @@
       {/each}
     </svg>
     </div>
-    <div class="lignes">
+    <div class="lignes" bind:this={lignesEl}>
       {#each s.lignes as l (l.id)}
         <button
           class="btn ligne"
+          data-bouton={l.id}
           aria-label="{l.nom} : {l.role}"
-          onfocus={() => (allume = l.id)}
-          onblur={() => (allume = null)}
-          onpointerenter={() => (allume = l.id)}
-          onpointerleave={() => (allume = null)}
+          onpointerenter={() => (survol = l.id)}
+          onpointerleave={() => (survol = null)}
         >
           <span class="nom">{l.nom}</span>
           <span aria-hidden="true">→</span>

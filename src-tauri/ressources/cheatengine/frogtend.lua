@@ -20,6 +20,8 @@
 local LIGNE_MAX = 128
 local ENTREES_MAX = 2000
 local NOMBRES = { vtByte = true, vtWord = true, vtDword = true, vtQword = true, vtSingle = true, vtDouble = true }
+-- Les types ENTIERS (celua.txt, firstScan : vtByte, vtWord 2 bytes, vtDword 4 bytes, vtQword 8 bytes).
+local ENTIERS = { vtByte = true, vtWord = true, vtDword = true, vtQword = true }
 
 -- Un texte sur une ligne : sans caractère de contrôle (ni tabulation ni retour à la ligne), coupé à `max` octets.
 local function nettoyer(t, max)
@@ -178,8 +180,81 @@ local function activer(id, actif)
   return 'err interne'
 end
 
+-- Le nombre RELU juste après l'écriture vaut-il `voulu` ? Exactement pour un entier ; à la précision du type pour un
+-- flottant (vtSingle : environ 7 chiffres significatifs). Relu illisible : non.
+local function ecritBien(mr, vt, voulu)
+  local ok, n = pcall(function() return mr.NumericalValue end)
+  if not ok or type(n) ~= 'number' then
+    return false
+  end
+  if ENTIERS[vt] then
+    return n == voulu
+  end
+  local tolerance = math.max(1e-9, math.abs(voulu) * 1e-12)
+  if vt == 'vtSingle' then
+    tolerance = math.max(1e-4, math.abs(voulu) * 1e-6)
+  end
+  return math.abs(n - voulu) <= tolerance
+end
+
+-- La taille en bits des types entiers.
+local BITS = { vtByte = 8, vtWord = 16, vtDword = 32, vtQword = 64 }
+
+-- Montrée signée (ShowAsSigned, celua.txt : « ShowAsSigned: boolean ») : true, false, ou nil si illisible.
+local function signee(mr)
+  local ok, s = pcall(function() return mr.ShowAsSigned end)
+  if ok and type(s) == 'boolean' then
+    return s
+  end
+  return nil
+end
+
+-- Le nombre entier `voulu` rentre-t-il dans le type ? Signé : de -2^(b-1) à 2^(b-1)-1 ; non signé : de 0 à 2^b-1 ;
+-- signe inconnu (prudent) : de -2^(b-1) à 2^b-1. Un 8 Bytes : 15 chiffres au plus rentrent toujours, sauf un négatif
+-- dans un non signé.
+local function dansLesBornes(vt, voulu, signe)
+  local b = BITS[vt]
+  if b == 64 then
+    return signe ~= false or voulu >= 0
+  end
+  local m = 1 << b
+  local bas, haut = -(m // 2), m - 1
+  if signe == true then
+    haut = m // 2 - 1
+  elseif signe == false then
+    bas = 0
+  end
+  return voulu >= bas and voulu <= haut
+end
+
+-- Le nombre relu diffère-t-il du voulu d'un multiple de 2^b (un nombre qui ne rentrait pas, replié par le type) ?
+local function replie(mr, vt, voulu)
+  local b = BITS[vt]
+  if b == nil or b == 64 then
+    return false
+  end
+  local ok, n = pcall(function() return mr.NumericalValue end)
+  local relu = ok and type(n) == 'number' and math.tointeger(n) or nil
+  return relu ~= nil and relu ~= voulu and (relu - voulu) % (1 << b) == 0
+end
+
 -- Dans le fil principal : règle la valeur (un NOMBRE seulement, d'après le type lu dans Cheat Engine) de l'entrée
 -- `id` ; figée avant, elle est figée de nouveau à ce nombre.
+-- Frogtend 0.261.2 (essai de Seb, Batman Arkham Knight, « 4 Bytes ») : écrire par `mr.NumericalValue = n` mettait 0
+-- dans le jeu, sans aucune erreur (cinq fois de suite), alors que le même nombre tapé dans Cheat Engine restait.
+-- celua.txt ne décrit NumericalValue que comme « The value in numerical form. nil if it can not be parsed to a
+-- number » (une LECTURE), et les scripts livrés avec Cheat Engine écrivent par Value (« Value: string - The value in
+-- stringform », Extensions\AITools\tools\aitools.lua : mr.Value=args.value) : c'est la voie de la saisie dans Cheat
+-- Engine. Hypothèse (NON prouvée) qui irait dans le même sens : 5.0 en double vaut 0x4014000000000000 ; ses 4 octets
+-- bas valent 0. Si le setter de NumericalValue écrivait un DOUBLE (8 octets) sur une entrée 4 Bytes, on relirait
+-- exactement 0 (ce que Seb a vu), et les 4 octets SUIVANTS en mémoire (la case voisine du jeu) recevraient 0x40140000 :
+-- un débordement silencieux. Raison de plus pour ne JAMAIS écrire par NumericalValue.
+-- On écrit donc par Value, un entier SANS décimale pour un type entier, puis on RELIT :
+-- - le nombre demandé : réponse « valeur … » ;
+-- - un autre : l'ancienne valeur est remise PUIS RELUE ; « err bornes » si le nombre ne rentrait pas dans le type
+--   (replié d'un multiple de 2^b), sinon « err ecriture » ;
+-- - ni le demandé ni l'ancien : l'entrée reste LIBRE (jamais refigée à une valeur fausse) : « err ecriture_perdue ».
+-- Un entier hors des bornes du type, connu AVANT : « err bornes », rien n'est écrit.
 local function regler(id, nombre)
   local ok, r = pcall(function()
     local mr = getAddressList().getMemoryRecordByID(id)
@@ -196,21 +271,72 @@ local function regler(id, nombre)
     if illisibleAvant then
       return 'err illisible'
     end
+    -- Le texte écrit : un entier sans décimale pour un type entier (« 5.0 » devient « 5 ») ; le nombre tel qu'il est
+    -- arrivé (point décimal) pour un flottant.
+    local texte, voulu = nombre, n
+    if ENTIERS[vt] then
+      if math.type(n) == 'integer' then
+        voulu = n
+      else
+        voulu = math.floor(n + 0.5)
+      end
+      if not dansLesBornes(vt, voulu, signee(mr)) then
+        return 'err bornes'
+      end
+      texte = string.format('%d', voulu)
+    end
+    -- L'ancienne valeur, telle que Cheat Engine l'affiche (remise si l'écriture rate) et en nombre (pour la relire).
+    local okV, avant = pcall(function() return mr.Value end)
+    local okN, avantNombre = pcall(function() return mr.NumericalValue end)
     local okF, fige = pcall(function() return mr.Active end)
     fige = okF and fige == true
     if fige then pcall(function() mr.Active = false end) end
-    -- Le nombre (point décimal) : par NumericalValue, sinon par Value.
-    if not pcall(function() mr.NumericalValue = n end) then
-      pcall(function() mr.Value = nombre end)
+    pcall(function() mr.Value = texte end)
+    local bien = ecritBien(mr, vt, voulu)
+    if not bien and not ENTIERS[vt] then
+      -- Un flottant : Cheat Engine attend peut-être la virgule (Windows réglé en français).
+      pcall(function() mr.Value = (texte:gsub('%.', ',')) end)
+      bien = ecritBien(mr, vt, voulu)
     end
-    -- Figée avant : figée de nouveau DANS TOUS LES CAS, même si le réglage a échoué ; la réponse est l'état relu.
-    if fige then pcall(function() mr.Active = true end) end
+    local horsBornes = not bien and ENTIERS[vt] and replie(mr, vt, voulu)
+    -- Raté : l'ancienne valeur est remise, puis RELUE (en nombre si elle en était un, sinon son texte).
+    local remise = false
+    if not bien and okV and type(avant) == 'string' then
+      pcall(function() mr.Value = avant end)
+      if okN and type(avantNombre) == 'number' then
+        remise = ecritBien(mr, vt, avantNombre)
+      else
+        local okR, relu = pcall(function() return mr.Value end)
+        remise = okR and relu == avant
+      end
+    end
+    -- Figée avant : refigée SEULEMENT si la valeur relue est la demandée ou l'ancienne (jamais à une valeur fausse).
+    if fige and (bien or remise) then pcall(function() mr.Active = true end) end
+    if not bien and not remise then
+      return 'err ecriture_perdue'
+    end
+    if horsBornes then
+      return 'err bornes'
+    end
+    if not bien then
+      return 'err ecriture'
+    end
     local okA, actif = pcall(function() return mr.Active end)
     -- Entre parenthèses : la seule valeur lue (valeurDe rend aussi le drapeau illisible, jamais mis dans la trame).
     return table.concat({ 'valeur', tostring(id), (okA and actif) and '1' or '0', (valeurDe(mr, vt)) }, '\t')
   end)
   if ok then return r end
   return 'err interne'
+end
+
+-- Un nombre de la trame `valeur`, aux mêmes bornes que Frogtend (canal_ce::nombre_sur) : « - » facultatif, 1 à 15
+-- chiffres, puis au plus 6 décimales après un point (au moins une s'il y a un point).
+local function nombreSur(t)
+  local ent, dec = t:match('^%-?(%d+)%.(%d+)$')
+  if ent == nil then
+    ent = t:match('^%-?(%d+)$')
+  end
+  return ent ~= nil and #ent <= 15 and (dec == nil or #dec <= 6)
 end
 
 -- Dans le fil principal, d'UN seul bloc : le processus ouvert est-il toujours le jeu ? Puis l'action.
@@ -256,7 +382,7 @@ local function servir(nomCanal, secret, chargee, pid)
             reponse = fil.synchronize(function() return surLeJeu(pid, function() return activer(tonumber(id), v == '1') end) end)
           else
             local idv, nombre = ligne:match('^valeur (%d+) (%-?%d+%.?%d*)$')
-            if idv and #nombre <= 32 then
+            if idv and nombreSur(nombre) then
               reponse = fil.synchronize(function() return surLeJeu(pid, function() return regler(tonumber(idv), nombre) end) end)
             end
           end

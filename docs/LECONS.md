@@ -450,3 +450,6 @@ action acceptée qui ne fait rien le DIT (journal + fenêtre) ; et chaque émula
   ouvrait sans aucune sélection visible : Seb a cru la croix morte. Toute nouvelle surface pilotable à la manette :
   vérifier le style de `data-choisi` DANS CETTE FENÊTRE, sans premier plan, et le limiter aux fenêtres pilotées à la
   manette (sinon un contour reste après un clic de souris au bureau).
+
+- **Sans premier plan, pas d'événement `focus` (13/12, 0.261.2)** : dans le menu en jeu, la croix ◀ ▶ d'une valeur était prise sur `onfocus` du bouton ; la fenêtre ouverte sans le premier plan Windows ne le reçoit pas (haut/bas marchaient : `selectionner` n'en a pas besoin) → ◀ ▶ morts à la manette. Ne jamais brancher une action manette sur `onfocus`/`onblur` : lire la sélection (`elementChoisi` : focus, sinon `data-choisi`) au moment de la commande.
+- **Écrire dans Cheat Engine par `Value`, jamais par `NumericalValue` (13/12, 0.261.2)** : `mr.NumericalValue = 5` sur un 4 Bytes a écrit 0 sans erreur (hypothèse : un double de 8 octets, qui déborde sur la case voisine) ; le pcall n'échouait pas, donc le repli ne servait jamais, et le journal disait « réglée ». Toute écriture : RELIRE ensuite, et ne dire « fait » que sur la relecture.

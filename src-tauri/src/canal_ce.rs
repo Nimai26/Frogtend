@@ -83,6 +83,14 @@ pub const PARENT_EN_ROUTE: &str = "La triche du dessus démarre encore, réessai
 pub const PAS_LE_JEU: &str = "Cheat Engine n'est pas branché sur le jeu de cette partie : Frogtend ne règle pas ses triches.";
 /// Lot 0.261.1 : une valeur illisible (« ?? ») qu'on voudrait régler.
 pub const ILLISIBLE: &str = "Cette valeur ne se lit pas pour le moment.";
+/// Lot 0.261.2 (essai de Seb, Batman Arkham Knight) : Cheat Engine n'a pas écrit le nombre demandé (relu autre chose
+/// juste après) ; le script a remis l'ancienne valeur, et l'a RELUE.
+pub const ECRITURE: &str = "Cheat Engine n'a pas pu écrire ce nombre dans le jeu.";
+/// Lot 0.261.2 : ni le nombre demandé, ni l'ancienne valeur remise ne se relisent ; l'entrée est laissée libre (jamais
+/// refigée à une valeur fausse).
+pub const ECRITURE_PERDUE: &str = "Cheat Engine n'a pas pu écrire ce nombre, ni remettre l'ancien : regarde la valeur dans le jeu.";
+/// Lot 0.261.2 : un nombre hors des bornes du type entier (connu avant : rien d'écrit ; vu après : ancienne remise).
+pub const BORNES: &str = "Ce nombre ne rentre pas dans cette valeur.";
 /// Lot 0.261.1 : une valeur encore illisible après l'allumage de ses parents (pas un échec : elle n'est pas figée).
 pub const PAS_ENCORE_LISIBLE: &str = "Valeur pas encore lisible : joue un peu, puis reviens.";
 
@@ -349,6 +357,10 @@ pub fn erreur_du_script(ligne: &str) -> Option<ErreurCanal> {
         "processus" => ErreurCanal::Refus(PAS_LE_JEU),
         // Lot 0.261.1 (relecture LANCEMENT M3) : une valeur « ?? » ne se règle pas.
         "illisible" => ErreurCanal::Refus(ILLISIBLE),
+        // Lot 0.261.2 : le nombre relu après l'écriture n'est pas celui demandé (l'ancienne valeur est remise).
+        "ecriture" => ErreurCanal::Refus(ECRITURE),
+        "ecriture_perdue" => ErreurCanal::Refus(ECRITURE_PERDUE),
+        "bornes" => ErreurCanal::Refus(BORNES),
         _ => ErreurCanal::Refus(INTERNE),
     })
 }
@@ -1902,6 +1914,39 @@ mod tests {
         assert_eq!(c.activer(5, true, Duration::from_secs(5)).unwrap_err(), ErreurCanal::Refus(PAS_LE_JEU));
         drop(c);
         assert_eq!(s.recu()[2..], ["valeur 5 200".to_string(), "activer 5 1".to_string()]);
+    }
+
+    /// Lot 0.261.2 (essai de Seb, Batman Arkham Knight : le nombre écrit devenait 0, et Frogtend disait « réglée ») :
+    /// le script relit après l'écriture ; `err ecriture`, `err ecriture_perdue` et `err bornes` arrivent comme des refus
+    /// en mots simples, et le canal reste utilisable. (Le bilan n'est pas touché par ce chemin : `table_ce_valeur` ne
+    /// l'appelle jamais.)
+    #[cfg(windows)]
+    #[test]
+    fn une_valeur_mal_ecrite_par_cheat_engine_est_un_refus_dit_simplement() {
+        let canal = Canal::nouveau();
+        let moi = std::process::id();
+        let s = faux_serveur(
+            &canal,
+            vec![Some("ok canal\n"), Some("liste\t42\t1\t1\t0\ne\t26311\t32\tv\t0\tvtDword\t\t4\tWaynetech Upgrade Points\nfin\n"), Some("err ecriture\n"), Some("err ecriture_perdue\n"), Some("err bornes\n"), Some("valeur\t26311\t0\t6\n")],
+            Duration::ZERO,
+        );
+        let (mut c, _) = brancher(&canal, &|p| p == moi, &|| true, 42, true, Duration::from_secs(10)).unwrap();
+        assert_eq!(c.valeur(26311, "5", Duration::from_secs(5)).unwrap_err(), ErreurCanal::Refus(ECRITURE));
+        assert!(c.casse().is_none(), "un refus ne casse pas le canal");
+        assert_eq!(c.valeur(26311, "5", Duration::from_secs(5)).unwrap_err(), ErreurCanal::Refus(ECRITURE_PERDUE));
+        assert_eq!(c.valeur(26311, "-1", Duration::from_secs(5)).unwrap_err(), ErreurCanal::Refus(BORNES));
+        assert!(c.casse().is_none());
+        assert_eq!(c.valeur(26311, "6", Duration::from_secs(5)).unwrap().valeur, "6");
+        drop(c);
+        assert_eq!(s.recu()[2..], ["valeur 26311 5", "valeur 26311 5", "valeur 26311 -1", "valeur 26311 6"].map(String::from));
+        assert_eq!(erreur_du_script("err ecriture"), Some(ErreurCanal::Refus(ECRITURE)));
+        assert_eq!(erreur_du_script("err ecriture_perdue"), Some(ErreurCanal::Refus(ECRITURE_PERDUE)));
+        assert_eq!(erreur_du_script("err bornes"), Some(ErreurCanal::Refus(BORNES)));
+        assert_eq!(ECRITURE_PERDUE, "Cheat Engine n'a pas pu écrire ce nombre, ni remettre l'ancien : regarde la valeur dans le jeu.");
+        assert_eq!(BORNES, "Ce nombre ne rentre pas dans cette valeur.");
+        for t in [ECRITURE, ECRITURE_PERDUE, BORNES] {
+            assert!(!t.contains("version") && t.len() < 120, "{t}");
+        }
     }
 
     /// Lot 0.261.1 (essai de Seb, KCD) : par un vrai tube, une table qui ne colle pas au jeu — des valeurs « ?? » sous

@@ -1273,6 +1273,7 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   reste au singulier et sans dire LAQUELLE : posée juste au-dessus d'une ligne figée et lisible, elle prête à confusion
   → dire « 2 valeurs en gris pas encore lisibles » ; (i) l'aide du bas parle de « Changer un nombre » dès l'écran
   « Ouvrir les triches de ce jeu », où aucune triche n'est affichée → l'aide doit suivre l'écran.
+  ✅ (h) (i) faits en 0.261.2, avec le défaut trouvé sur Batman AK (13/12) : ◀ ▶ écrivait 0 (écriture par `NumericalValue`, désormais par `Value` + relecture, remise relue, refigée seulement si juste — décision prise pour Seb : sinon laissée LIBRE ; `err bornes`) et la croix ◀ ▶ morte sans premier plan (prise sur `onfocus`).
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des

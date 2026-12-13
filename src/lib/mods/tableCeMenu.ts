@@ -5,6 +5,7 @@
 // table à ouvrir depuis le menu.
 import type { EntreeCeVue, TableCeServie, TablePoseeCe } from '$lib/api';
 import { estTableServie, poseesSansService, type TableServieComplete } from './tableCe';
+import { elementChoisi } from '$lib/taodbox/manette.svelte';
 
 /** Aucune table ouverte pour la partie (des mots simples : « les triches de ce jeu », jamais « table »). */
 export const AUCUNE_TABLE = 'Les triches de ce jeu ne sont pas ouvertes pour cette partie.';
@@ -33,6 +34,8 @@ export const ILLISIBLE_UNE = 'Valeur illisible : cette triche ne trouve pas ce q
 export const ILLISIBLES = 'Valeurs illisibles : ces triches ne trouvent pas ce qu’elles cherchent dans le jeu.';
 /** Lot 0.261.1 : une valeur « ?? » pas encore confirmée illisible (moins de 60 s de jeu avec ses parents allumés). */
 export const PAS_ENCORE_LISIBLE = 'Valeur pas encore lisible : joue un peu, puis reviens.';
+/** Lot 0.261.2 : la même, quand le niveau n'a QUE des valeurs « ?? » et en a plusieurs (cohérent avec `ILLISIBLES`). */
+export const PAS_ENCORE_LISIBLES = 'Valeurs pas encore lisibles : joue un peu, puis reviens.';
 /** Son mot sur la ligne. */
 export const PAS_ENCORE_LISIBLE_MOT = 'pas encore lisible';
 /** La raison courte d'un refus de Cheat Engine (le même texte que le cœur, `canal_ce::raison_en_mots`). */
@@ -184,13 +187,78 @@ export function ligneIllisibles(entrees: EntreeCeVue[], niveau: number | null, e
     }
     courant = p.parent;
   }
-  if (!ill.every((e) => confirmees.includes(e.id))) return PAS_ENCORE_LISIBLE;
-  return ill.length > 1 ? ILLISIBLES : ILLISIBLE_UNE;
+  // Lot 0.261.2 (essai de Seb : 5 valeurs, la 1re lisible et figée juste sous la ligne, les 2 dernières « pas encore
+  // lisible » — il a cru que la phrase parlait de la ligne figée) : seules les lignes marquées ❔ sont concernées (une
+  // valeur « ?? » sous un script coupé plus haut montre 🔒, pas ❔). Si d'autres lignes les côtoient, la phrase les
+  // désigne par le MOT affiché sur leur ligne (« pas encore lisible », « valeur illisible » : lu aussi par le lecteur
+  // d'écran, contrairement à ❔, caché par aria-hidden ; le gris ne suffit pas : une valeur « ?? » FIGÉE n'est pas
+  // grisée, A la libère) ; si le niveau n'a qu'elles, la forme courte suffit.
+  const marquees = ill.filter((e) => e.actif || !parentsAAllumer(entrees, e.id).length);
+  if (!marquees.length) return null;
+  const melange = entreesDuNiveau(entrees, niveau).length > marquees.length;
+  const pasEncore = marquees.filter((e) => !confirmees.includes(e.id));
+  // Des ❔ confirmées « valeur illisible » ET d'autres pas encore (avec ou sans autres lignes) : deux phrases, chacune
+  // désigne ses lignes par le MOT affiché sur la ligne (lu aussi par le lecteur d'écran, contrairement à ❔).
+  const confirmeesIci = marquees.length - pasEncore.length;
+  if (pasEncore.length && confirmeesIci) {
+    const attendre = pasEncore.length > 1
+      ? `Les ${pasEncore.length} valeurs marquées « ${PAS_ENCORE_LISIBLE_MOT} » se liront peut-être : joue un peu, puis reviens.`
+      : `La valeur marquée « ${PAS_ENCORE_LISIBLE_MOT} » se lira peut-être : joue un peu, puis reviens.`;
+    const perdues = confirmeesIci > 1
+      ? `Les ${confirmeesIci} marquées « ${VALEUR_ILLISIBLE} » ne trouvent pas ce qu’elles cherchent dans le jeu.`
+      : `Celle marquée « ${VALEUR_ILLISIBLE} » ne trouve pas ce qu’elle cherche dans le jeu.`;
+    return `${attendre} ${perdues}`;
+  }
+  if (pasEncore.length) {
+    if (!melange) return marquees.length > 1 ? PAS_ENCORE_LISIBLES : PAS_ENCORE_LISIBLE;
+    return pasEncore.length > 1
+      ? `Les ${pasEncore.length} valeurs marquées « ${PAS_ENCORE_LISIBLE_MOT} » se liront peut-être : joue un peu, puis reviens.`
+      : `La valeur marquée « ${PAS_ENCORE_LISIBLE_MOT} » se lira peut-être : joue un peu, puis reviens.`;
+  }
+  if (!melange) return marquees.length > 1 ? ILLISIBLES : ILLISIBLE_UNE;
+  return marquees.length > 1
+    ? `Les ${marquees.length} valeurs marquées « ${VALEUR_ILLISIBLE} » ne trouvent pas ce qu’elles cherchent dans le jeu.`
+    : `La valeur marquée « ${VALEUR_ILLISIBLE} » ne trouve pas ce qu’elle cherche dans le jeu.`;
+}
+
+/** Lot 0.261.2 (essai de Seb) : l'aide du bas de l'écran « 🧰 Cheat Engine » suit l'écran. Propositions, messages ou
+ * lecture en cours (`liste` faux) : « Choisir : A » ; la liste des triches : « Activer ou figer : A », et les touches
+ * des nombres seulement si le niveau affiché a une valeur réglable (`reglable`) ; `canape` : LB / RB au lieu de
+ * Page préc. / Page suiv. */
+export function aideCe(liste: boolean, lignes: readonly EntreeCeVue[], canape: boolean): string {
+  const revenir = 'Revenir : B ou Échap';
+  if (!liste) return `Choisir : A · ${revenir}`;
+  const nombres = lignes.some(reglable) ? ` · Changer un nombre : ◀ ▶ (±1), ${canape ? 'LB / RB' : 'Page préc. / Page suiv.'} (±100)` : '';
+  return `Activer ou figer : A${nombres} · ${revenir}`;
 }
 
 /** Une valeur réglable ◀ ▶ : un nombre lisible, sans enfants (une valeur à enfants garde la croix pour « ▸ »). */
 export function reglable(e: EntreeCeVue): boolean {
   return e.sorte === 'valeur' && e.numerique && !e.illisible && e.enfants === 0;
+}
+
+/** Lot 0.261.2 : ce qu'une commande fait à un nombre — ◀ ▶ : ±1 ; LB / RB (Page préc. / Page suiv.) : ±100 ; 0 : rien
+ * (haut, bas, A, B gardent la navigation). */
+export function pasDeCommande(c: string): number {
+  return c === 'gauche' ? -1 : c === 'droite' ? 1 : c === 'precedent' ? -100 : c === 'suivant' ? 100 : 0;
+}
+
+/** Lot 0.261.2 : Page préc. / Page suiv. du clavier = LB / RB (±100 sur une valeur) ; `null` : une autre touche. */
+export function commandeDePage(touche: string): 'precedent' | 'suivant' | null {
+  return touche === 'PageUp' ? 'precedent' : touche === 'PageDown' ? 'suivant' : null;
+}
+
+/** Lot 0.261.2 (essai de Seb, Batman Arkham Knight : ◀ ▶ morts à la manette, seul le clic marchait) : la valeur
+ * réglable SOUS LA SÉLECTION de `liste`, lue AU MOMENT de la commande — l'élément qui a le focus s'il est dans la liste
+ * (`actif`), sinon la marque `data-choisi` posée par `selectionner`. Jamais par l'événement `focus` : le menu en jeu
+ * s'ouvre souvent sans le premier plan de Windows (« menu en jeu ouvert à la manette, mais sans le premier plan » au
+ * journal), et une page sans le premier plan ne reçoit pas cet événement (comme elle ne dessine pas `:focus`, leçon du
+ * 12/12) : la ligne n'était jamais « prise ». `null` : la sélection n'est pas une valeur réglable. */
+export function valeurChoisie(liste: ParentNode | null | undefined, entrees: readonly EntreeCeVue[], actif: Element | null): EntreeCeVue | null {
+  const t = elementChoisi(liste, actif)?.getAttribute('data-entree');
+  if (!t) return null;
+  const e = entrees.find((x) => String(x.id) === t);
+  return e && reglable(e) ? e : null;
 }
 
 /** A sur cette ligne fait-il quelque chose ? Une valeur « ?? » : oui si un script au-dessus est coupé (A l'allume

@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.261.2 — 🧰 Les nombres des triches se règlent vraiment
+
+- Régler un nombre (◀ ▶, LB/RB) écrivait 0 dans le jeu au lieu du nombre choisi : corrigé. Frogtend écrit maintenant
+  comme quand on tape le nombre dans Cheat Engine, puis le relit : s'il n'a pas pris, l'ancien est remis et l'écran le
+  dit (« Cheat Engine n'a pas pu écrire ce nombre dans le jeu »), au lieu de faire croire que c'est réglé.
+- Un nombre qui ne rentre pas dans la valeur (−1 sur un compteur qui ne descend pas sous 0…) est refusé, sans rien
+  écrire.
+- La croix ◀ ▶ de la manette change bien le nombre, même quand le menu en jeu s'ouvre sans le premier plan ; même
+  correction pour le choix de l'emplacement de sauvegarde et pour le dessin de la manette (🎮 Boutons).
+- La phrase du haut dit LESQUELLES des valeurs ne se lisent pas encore ; l'aide du bas ne parle des nombres que s'il y
+  en a à l'écran.
+
 ## 0.261.1 — 🧰 Les triches qui ne marchent pas sont expliquées
 
 - Le menu en jeu n'a plus qu'une ligne « 🧰 Cheat Engine » : elle ouvre l'écran des triches, qui propose selon le cas

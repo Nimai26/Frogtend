@@ -243,6 +243,28 @@ interface OptionsPreneur {
 }
 const preneurs: { p: Preneur; options: OptionsPreneur }[] = [];
 
+/** Lot 0.261.2 : l'élément choisi DANS `zone`, lu au moment d'une commande — `actif` (le focus) s'il y est, sinon la
+ * marque `data-choisi` posée par `selectionner`. Un preneur lit la sélection ainsi, jamais par l'événement `focus` : le
+ * menu en jeu s'ouvre souvent sans le premier plan de Windows, et une page sans le premier plan ne reçoit pas cet
+ * événement (essai de Seb, 13/12 : ◀ ▶ morts à la manette, la croix haut / bas marchait). */
+export function elementChoisi(zone: ParentNode | null | undefined, actif: Element | null): Element | null {
+  if (!zone) return null;
+  if (actif && actif !== document.body && actif !== document.documentElement && (zone === document || (zone as Node).contains(actif))) return actif;
+  return zone.querySelector('[data-choisi]');
+}
+
+/** Lot 0.261.2 : le preneur d'une ligne réglée à gauche / droite (l'emplacement de sauvegarde du menu en jeu) : il ne
+ * prend la croix gauche / droite que si `ligne` est la sélection courante au moment de la commande (`elementChoisi`),
+ * et laisse tout le reste (haut, bas, A, B, les autres lignes) à la navigation. */
+export function preneurGaucheDroite(ligne: Element, changer: (sens: 1 | -1) => void): Preneur {
+  return (c) => {
+    if (c !== 'gauche' && c !== 'droite') return false;
+    if (!ligne.isConnected || elementChoisi(document, document.activeElement) !== ligne) return false;
+    changer(c === 'droite' ? 1 : -1);
+    return true;
+  };
+}
+
 /** Prend la main ; rend la fonction qui la rend. */
 export function prendreLaMain(p: Preneur, options: OptionsPreneur = {}): () => void {
   const entree = { p, options };

@@ -827,13 +827,126 @@ mod tests {
         assert!(s.contains("if not okP or ouvert ~= pid then
     return 'err processus'"));
         assert_eq!(s.matches("fil.synchronize(function() return surLeJeu(pid, function()").count(), 2);
-        // Relecture LANCEMENT (I2) : figée avant, refigée dans tous les cas (après un réglage protégé), puis relue.
+        // Relecture LANCEMENT (I2) : figée avant, refigée après un réglage protégé (lot 0.261.2 : seulement si la valeur
+        // relue est la demandée ou l'ancienne), puis relue.
         let regler = &s[s.find("local function regler(").unwrap()..s.find("local function surLeJeu(").unwrap()];
-        let essai = regler.find("if not pcall(function() mr.NumericalValue = n end) then").unwrap();
-        let refige = regler.find("if fige then pcall(function() mr.Active = true end) end").unwrap();
-        assert!(essai < refige && refige < regler.find("local okA, actif = pcall(function() return mr.Active end)").unwrap());
-        assert!(!regler.contains("return 'err") || regler.find("return 'err type'").unwrap() < essai, "aucune sortie entre le défigeage et le refigeage");
+        let defige = regler.find("if fige then pcall(function() mr.Active = false end) end").unwrap();
+        let essai = regler.find("pcall(function() mr.Value = texte end)").unwrap();
+        let refige = regler.find("if fige and (bien or remise) then pcall(function() mr.Active = true end) end").unwrap();
+        assert!(defige < essai && essai < refige && refige < regler.find("local okA, actif = pcall(function() return mr.Active end)").unwrap());
+        // Aucune sortie entre le défigeage et le refigeage : chaque `return 'err …'` est avant l'un ou après l'autre.
+        for (i, _) in regler.match_indices("return 'err") {
+            assert!(i < defige || i > refige, "une sortie entre le défigeage et le refigeage");
+        }
         assert!(!s.contains('\r'));
+    }
+
+    /// Lot 0.261.2 (essai de Seb, Batman Arkham Knight, entrée « 4 Bytes ») : `mr.NumericalValue = n` écrivait 0 sans
+    /// erreur. Le script écrit par `Value` (la voie de la saisie dans Cheat Engine), un entier sans décimale pour un type
+    /// entier, RELIT ; raté : l'ancienne valeur est remise PUIS relue ; la ligne n'est refigée que sur la demandée ou
+    /// l'ancienne (sinon `err ecriture_perdue`, laissée libre) ; un entier hors des bornes : `err bornes`.
+    #[test]
+    fn le_script_ecrit_une_valeur_par_value_et_la_relit() {
+        let s = SCRIPT_AUTORUN;
+        let regler = &s[s.find("local function regler(").unwrap()..s.find("local function nombreSur(").unwrap()];
+        assert!(!s.contains("function() mr.NumericalValue ="), "NumericalValue n'est jamais écrit");
+        // Les types entiers : les noms exacts de celua.txt (firstScan) et de NOMBRES.
+        assert!(s.contains("local ENTIERS = { vtByte = true, vtWord = true, vtDword = true, vtQword = true }"));
+        assert!(s.contains("local BITS = { vtByte = 8, vtWord = 16, vtDword = 32, vtQword = 64 }"));
+        assert!(regler.contains("if math.type(n) == 'integer' then\n        voulu = n\n      else\n        voulu = math.floor(n + 0.5)"));
+        assert!(regler.contains("texte = string.format('%d', voulu)"));
+        // Les bornes connues AVANT : refus avant toute lecture de l'ancienne valeur et tout défigeage.
+        let bornes = regler.find("if not dansLesBornes(vt, voulu, signee(mr)) then\n        return 'err bornes'").unwrap();
+        // L'ancienne valeur (texte ET nombre) lue AVANT de défiger ; relire après l'écriture ; un flottant réessaie à la
+        // virgule ; la remise est RELUE ; refige conditionnel ; puis les réponses dans cet ordre.
+        let avant = regler.find("local okV, avant = pcall(function() return mr.Value end)").unwrap();
+        let avant_n = regler.find("local okN, avantNombre = pcall(function() return mr.NumericalValue end)").unwrap();
+        let defige = regler.find("if fige then pcall(function() mr.Active = false end) end").unwrap();
+        let ecrit = regler.find("pcall(function() mr.Value = texte end)").unwrap();
+        let relu = regler.find("local bien = ecritBien(mr, vt, voulu)").unwrap();
+        let virgule = regler.find("pcall(function() mr.Value = (texte:gsub('%.', ',')) end)").unwrap();
+        let replie = regler.find("local horsBornes = not bien and ENTIERS[vt] and replie(mr, vt, voulu)").unwrap();
+        let remise = regler.find("pcall(function() mr.Value = avant end)").unwrap();
+        let relue = regler.find("remise = ecritBien(mr, vt, avantNombre)").unwrap();
+        let texte = regler.find("remise = okR and relu == avant").unwrap();
+        let refige = regler.find("if fige and (bien or remise) then pcall(function() mr.Active = true end) end").unwrap();
+        let perdue = regler.find("if not bien and not remise then\n      return 'err ecriture_perdue'").unwrap();
+        let hors = regler.find("if horsBornes then\n      return 'err bornes'").unwrap();
+        let erreur = regler.find("if not bien then\n      return 'err ecriture'").unwrap();
+        let ordre = [bornes, avant, avant_n, defige, ecrit, relu, virgule, replie, remise, relue, texte, refige, perdue, hors, erreur];
+        assert!(ordre.windows(2).all(|w| w[0] < w[1]), "{ordre:?}");
+        assert!(regler.contains("if not bien and not ENTIERS[vt] then") && regler.contains("if not bien and okV and type(avant) == 'string' then"));
+        assert_eq!(regler.matches("mr.Active = true").count(), 1, "un seul refigeage, conditionnel");
+        // La relecture : exacte pour un entier, à la précision du type pour un flottant ; illisible = raté.
+        let relire = &s[s.find("local function ecritBien(").unwrap()..s.find("local function regler(").unwrap()];
+        assert!(relire.contains("return mr.NumericalValue end") && relire.contains("if not ok or type(n) ~= 'number' then"));
+        assert!(relire.contains("return n == voulu") && relire.contains("if vt == 'vtSingle' then"));
+        // Les bornes : signé, non signé, ou prudent (signe illisible) ; le repli d'un multiple de 2^b.
+        assert!(relire.contains("local ok, s = pcall(function() return mr.ShowAsSigned end)"));
+        assert!(relire.contains("return signe ~= false or voulu >= 0") && relire.contains("local bas, haut = -(m // 2), m - 1"));
+        assert!(relire.contains("return relu ~= nil and relu ~= voulu and (relu - voulu) % (1 << b) == 0"));
+        // La trame `valeur` : les bornes de `canal_ce::nombre_sur` (15 chiffres, 6 décimales), plus de plafond à 32.
+        assert!(s.contains("if idv and nombreSur(nombre) then") && !s.contains("#nombre <= 32"));
+        assert!(s.contains("return ent ~= nil and #ent <= 15 and (dec == nil or #dec <= 6)"));
+    }
+
+    /// Lot 0.261.2 : le harnais `fixtures/cheatengine/harnais_regler.lua` rejoué sur le VRAI `frogtend.lua` avec le Lua
+    /// 5.3 livré avec Cheat Engine (`lua53-64.dll`, chargée seule : Cheat Engine n'est PAS lancé, aucun jeu touché).
+    /// Chemin : la variable `FROGTEND_LUA53_DLL`, sinon `C:\Program Files\Cheat Engine\lua53-64.dll` ; absente, le test
+    /// le dit et s'arrête sans échouer. À lancer SEUL, par son nom exact :
+    /// `cargo test --lib cheatengine::tests::le_harnais_lua_rejoue_regler_avec_le_lua_de_cheat_engine -- --ignored --exact`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "charge lua53-64.dll de Cheat Engine : à lancer seul, par son nom exact"]
+    fn le_harnais_lua_rejoue_regler_avec_le_lua_de_cheat_engine() {
+        use std::ffi::{c_char, c_int, c_void, CStr, CString};
+        use windows::core::{PCSTR, PCWSTR};
+        use windows::Win32::Foundation::FreeLibrary;
+        use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        let chemin = std::env::var("FROGTEND_LUA53_DLL").unwrap_or_else(|_| r"C:\Program Files\Cheat Engine\lua53-64.dll".into());
+        if !Path::new(&chemin).is_file() {
+            eprintln!("lua53-64.dll absente ({chemin}) : harnais sauté");
+            return;
+        }
+        let harnais = include_str!("../fixtures/cheatengine/harnais_regler.lua");
+        let coupe = SCRIPT_AUTORUN.find("local fichier = getCheatEngineDir()").unwrap();
+        let code = CString::new(format!("{}\n{harnais}", &SCRIPT_AUTORUN[..coupe])).unwrap();
+        let entier = CString::new(SCRIPT_AUTORUN).unwrap();
+        let large: Vec<u16> = chemin.encode_utf16().chain([0]).collect();
+        // SAFETY : la DLL est le Lua 5.3 officiel (API C de Lua 5.3 : luaL_newstate, luaL_openlibs, luaL_loadstring,
+        // lua_pcallk, lua_tolstring, lua_close) ; chaque adresse vient de GetProcAddress et est appelée avec la signature
+        // documentée par lua.h / lauxlib.h ; l'état est fermé avant de libérer la DLL.
+        unsafe {
+            let h = LoadLibraryW(PCWSTR(large.as_ptr())).expect("LoadLibraryW");
+            let f = |nom: &[u8]| GetProcAddress(h, PCSTR(nom.as_ptr())).unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(nom)));
+            let nouvel: extern "C" fn() -> *mut c_void = std::mem::transmute(f(b"luaL_newstate\0"));
+            let libs: extern "C" fn(*mut c_void) = std::mem::transmute(f(b"luaL_openlibs\0"));
+            let charger: extern "C" fn(*mut c_void, *const c_char) -> c_int = std::mem::transmute(f(b"luaL_loadstring\0"));
+            let appeler: extern "C" fn(*mut c_void, c_int, c_int, c_int, isize, *const c_void) -> c_int = std::mem::transmute(f(b"lua_pcallk\0"));
+            let texte: extern "C" fn(*mut c_void, c_int, *mut usize) -> *const c_char = std::mem::transmute(f(b"lua_tolstring\0"));
+            let fermer: extern "C" fn(*mut c_void) = std::mem::transmute(f(b"lua_close\0"));
+            let erreur = |l: *mut c_void| {
+                let p = texte(l, -1, std::ptr::null_mut());
+                if p.is_null() { "?".to_string() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+            };
+            // 1. Le script entier compile (syntaxe Lua 5.3).
+            let l = nouvel();
+            let r = charger(l, entier.as_ptr());
+            let message = if r != 0 { erreur(l) } else { String::new() };
+            fermer(l);
+            assert_eq!(r, 0, "syntaxe de frogtend.lua : {message}");
+            // 2. Les fonctions du script + le harnais : chaque cas vérifié (une erreur Lua = un cas raté).
+            let l = nouvel();
+            libs(l);
+            let mut r = charger(l, code.as_ptr());
+            if r == 0 {
+                r = appeler(l, 0, 0, 0, 0, std::ptr::null());
+            }
+            let message = if r != 0 { erreur(l) } else { String::new() };
+            fermer(l);
+            let _ = FreeLibrary(h);
+            assert_eq!(r, 0, "harnais : {message}");
+        }
     }
 
     /// Lot 0.261.1 (essai de Seb, KCD) : une valeur « ?? » est dite ILLISIBLE par le script lui-même (option « i »),

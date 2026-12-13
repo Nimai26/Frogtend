@@ -26,7 +26,7 @@
   import { emit } from '@tauri-apps/api/event';
   import type { InfosBoutons } from '$lib/manette/boutons';
   import type { ListeSucces as ListeSuccesDuJeu } from '$lib/succes/liste';
-  import { appliquerManette, arreterManette, defiler, demarrerManette, elementHorsDeVue, fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
+  import { appliquer, appliquerManette, arreterManette, defiler, demarrerManette, elementHorsDeVue, fenetreOuverte, prendreLaMain, preneurGaucheDroite, selectionner } from '$lib/taodbox/manette.svelte';
   import { auCanape, poserModeCanape } from '$lib/taodbox/canape';
   import type { Commande } from '$lib/taodbox/navigation';
   import { defilementRecu } from '$lib/taodbox/defilementRecu';
@@ -273,20 +273,11 @@
 
   // La ligne de l'emplacement, choisie : la croix gauche / droite (ou les flèches) change l'emplacement ; A passe au
   // suivant (en boucle de 1 à 10). Une seule ligne sélectionnable : la croix haut / bas l'atteint comme les autres.
-  let rendreEmplacement: (() => void) | null = null;
-  function prendreEmplacement() {
-    rendreEmplacement?.();
-    rendreEmplacement = prendreLaMain((c) => {
-      if (c === 'gauche' || c === 'droite') {
-        void changerEmplacement(c === 'droite' ? 1 : -1);
-        return true;
-      }
-      return false;
-    });
-  }
-  function lacherEmplacement() {
-    rendreEmplacement?.();
-    rendreEmplacement = null;
+  // Lot 0.261.2 : la main n'est plus prise sur l'événement `focus` (jamais reçu quand le menu n'a pas le premier plan de
+  // Windows : la croix gauche / droite était morte) ; elle est prise TANT QUE la ligne est affichée (`use:`), et chaque
+  // commande regarde si la ligne est la sélection courante (`elementChoisi` : focus, sinon `data-choisi`).
+  function priseEmplacement(bouton: HTMLElement) {
+    return { destroy: prendreLaMain(preneurGaucheDroite(bouton, (sens) => void changerEmplacement(sens))) };
   }
 
   /** Sauver : l'emplacement choisi, et la question s'il contient déjà une partie (l'ancienne est gardée à côté). */
@@ -529,10 +520,9 @@
    * relance rien (`tce.rebond`). */
   let ceDerniere: { id: number; fin: number } | null = null;
 
-  /** L'écran se ferme (ou le menu) : la pile est remise à zéro, la main de la croix rendue ; une valeur ◀ ▶ pas encore
-   * envoyée part UNE fois, sans message (jamais perdue en silence, jamais en boucle). */
+  /** L'écran se ferme (ou le menu) : la pile est remise à zéro (la main de ◀ ▶ est rendue avec elle) ; une valeur ◀ ▶
+   * pas encore envoyée part UNE fois, sans message (jamais perdue en silence, jamais en boucle). */
   function viderTableCe() {
-    lacherValeurCe();
     annulerRelecture();
     void fileCe.fermer();
     ceEnAttente = {};
@@ -584,13 +574,12 @@
     if (!tableCe) return; // écran quitté pendant la lecture
     vueCe = v;
     let forcer = false;
-    if (v.etat !== 'pret') lacherValeurCe();
-    else {
+    // (La main de ◀ ▶ suit seule l'écran : `listeCeAffichee`.)
+    if (v.etat === 'pret') {
       const avant = tableCe.niveaux.length;
       tce.reparerPile(tableCe, v.entrees);
       if (tableCe.niveaux.length !== avant) {
         // Un niveau a disparu : on remonte, la sélection va sur une triche (jamais « ← Retour »).
-        lacherValeurCe();
         forcer = true;
         cible = PREMIER_CE;
       }
@@ -612,7 +601,6 @@
   /** B : remonter d'un niveau (la sélection revient sur l'entrée qu'on quitte), ou quitter l'écran — jamais « Reprendre ». */
   function retourTableCe() {
     if (!tableCe) return;
-    lacherValeurCe();
     ceLigne = null;
     const pile = tableCe;
     if (pile.niveaux.length) {
@@ -624,7 +612,6 @@
   /** ▸ Les triches sous une entrée : un écran de plus. */
   function entrerCe(id: number) {
     if (!tableCe || !vueCe) return;
-    lacherValeurCe();
     if (tce.entrer(tableCe, vueCe.entrees, id)) {
       ceLigne = null;
       void premierBouton('[data-entree], [data-sous]');
@@ -709,27 +696,38 @@
     }
   }
 
-  // ◀ ▶ sur une valeur (un nombre) : ±1 ; LB / RB (Page préc. / Page suiv. au clavier) : ±100. La croix est prise tant
-  // que la ligne est choisie, et rendue en la quittant (ou l'écran) ; jamais sur un bouton hors de vue ou disparu.
-  let rendreValeurCe: (() => void) | null = null;
-  function prendreValeurCe(e: EntreeCeVue) {
-    lacherValeurCe();
-    // Une valeur qui a aussi des enfants garde la croix pour atteindre son bouton « ▸ » ; une valeur illisible ne se
-    // règle pas (lot 0.261.1).
-    if (!tce.reglable(e)) return;
-    const id = e.id;
-    rendreValeurCe = prendreLaMain((c) => {
-      const pas = c === 'gauche' ? -1 : c === 'droite' ? 1 : c === 'precedent' ? -100 : c === 'suivant' ? 100 : 0;
-      if (!pas) return false;
-      if (elementHorsDeVue(liste?.querySelector(`[data-entree="${id}"]`)) || !vueCe?.entrees.some((x) => x.id === id && tce.reglable(x))) return false;
-      changerValeurCe(id, pas);
+  // ◀ ▶ sur une valeur (un nombre) : ±1 ; LB / RB (Page préc. / Page suiv. au clavier) : ±100. Lot 0.261.2 (essai de
+  // Seb, Batman Arkham Knight : la croix gauche / droite et les flèches ne changeaient rien, seul le clic marchait) : la
+  // main était prise sur l'événement `focus` de la ligne, qu'une page sans le premier plan de Windows ne reçoit pas (le
+  // menu s'ouvre souvent ainsi : la croix haut / bas déplaçait bien la sélection, mais la ligne n'était jamais
+  // « prise »). Désormais la main est prise TANT QUE la liste des triches est à l'écran, et chaque commande lit la ligne
+  // choisie à ce moment (`tce.valeurChoisie`) : une ligne qui n'est pas une valeur réglable laisse passer la navigation
+  // (◀ ▶ vers « ▸ »…). Jamais sur un bouton hors de vue.
+  const listeCeAffichee = $derived(!!tableCe && vueCe?.etat === 'pret');
+  $effect(() => {
+    if (!listeCeAffichee) return;
+    const rendre = prendreLaMain((c) => {
+      const pas = tce.pasDeCommande(c);
+      if (!pas || !vueCe) return false;
+      const e = tce.valeurChoisie(liste, vueCe.entrees, document.activeElement);
+      if (!e || elementHorsDeVue(liste?.querySelector(`[data-entree="${e.id}"]`))) return false;
+      changerValeurCe(e.id, pas);
       return true;
     });
-  }
-  function lacherValeurCe() {
-    rendreValeurCe?.();
-    rendreValeurCe = null;
-  }
+    // Page préc. / Page suiv. au clavier = LB / RB, par la MÊME voie (`appliquer`), au niveau de la fenêtre : plus
+    // d'écouteur sur le bouton (il ne recevait la touche que si le bouton avait le focus) ; une seule action par appui.
+    const pages = (ev: KeyboardEvent) => {
+      const c = tce.commandeDePage(ev.key);
+      if (!c || !vueCe || fenetreOuverte() || !tce.valeurChoisie(liste, vueCe.entrees, document.activeElement)) return;
+      ev.preventDefault();
+      appliquer(c);
+    };
+    window.addEventListener('keydown', pages);
+    return () => {
+      window.removeEventListener('keydown', pages);
+      rendre();
+    };
+  });
 
   function changerValeurCe(id: number, pas: number) {
     const e = vueCe?.entrees.find((x) => x.id === id);
@@ -742,13 +740,6 @@
     ev.stopPropagation();
     ev.preventDefault();
     changerValeurCe(id, pas);
-  }
-
-  /** Page préc. / Page suiv. au clavier sur une valeur : ±100 (comme LB / RB). */
-  function toucheValeurCe(ev: KeyboardEvent, e: EntreeCeVue) {
-    if (!tce.reglable(e) || (ev.key !== 'PageUp' && ev.key !== 'PageDown')) return;
-    ev.preventDefault();
-    changerValeurCe(e.id, ev.key === 'PageUp' ? -100 : 100);
   }
 
   /** « 🧰 Ouvrir les triches de ce jeu » DANS le menu (décision 4 de Seb) : le même parcours qu'au bureau (`ouvrirTable` :
@@ -1228,9 +1219,6 @@
                 aria-busy={ceEnCours === e.id}
                 aria-disabled={tce.actionnable(e, toutes) ? undefined : 'true'}
                 onclick={() => basculerCe(e)}
-                onfocus={() => prendreValeurCe(e)}
-                onblur={lacherValeurCe}
-                onkeydown={(ev) => toucheValeurCe(ev, e)}
               >
                 <span aria-hidden="true">{etat.icone}</span>
                 <span class="nom-ce">{e.nom}</span>
@@ -1269,9 +1257,9 @@
       {/if}
       <button class="btn" onclick={retourTableCe}>← Retour</button>
     </div>
-    <p class="aide muted">
-      Activer ou figer : A · Changer un nombre : ◀ ▶ (±1), {auCanape() ? 'LB / RB' : 'Page préc. / Page suiv.'} (±100) · Revenir : B ou Échap
-    </p>
+    <!-- Lot 0.261.2 : l'aide suit l'écran (propositions et messages : « Choisir » ; les nombres seulement s'il y en a un
+         réglable à ce niveau). -->
+    <p class="aide muted">{tce.aideCe(v?.etat === 'pret', lignes, auCanape())}</p>
   {:else if succes}
     <header>
       <h1>🏆 Succès</h1>
@@ -1329,8 +1317,7 @@
         <button
           class="btn emplacement"
           aria-label="Emplacement de sauvegarde {numero(menu.emplacement)} sur 10, {!emplacementsLus ? 'lecture' : d !== null ? `sauvé le ${quand(d)}` : 'vide'} — gauche ou droite pour en changer"
-          onfocus={prendreEmplacement}
-          onblur={lacherEmplacement}
+          use:priseEmplacement
           onclick={() => changerEmplacement(1)}
         >
           <span aria-hidden="true">◀</span>

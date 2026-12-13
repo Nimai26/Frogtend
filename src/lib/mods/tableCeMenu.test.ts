@@ -4,6 +4,8 @@ import {
   actionnable,
   antiDoublon,
   PAS_ENCORE_LISIBLE,
+  PAS_ENCORE_LISIBLES,
+  aideCe,
   raisonInactive,
   rebond,
   AUCUNE_POSEE,
@@ -39,6 +41,9 @@ import {
   tableAOuvrir,
   texteValeur,
   valeurSuivante,
+  pasDeCommande,
+  valeurChoisie,
+  commandeDePage,
 } from './tableCeMenu';
 
 function e(id: number, parent: number | null, sorte: EntreeCeVue['sorte'], nom: string, o: Partial<EntreeCeVue> = {}): EntreeCeVue {
@@ -204,9 +209,13 @@ describe('Une valeur « ?? » (lot 0.261.1, essai de Seb : « ◀ ?? ▶ »)', (
 
   it('la raison dite une fois en tête du niveau : le parent qui a échoué, sinon « pas encore », puis « illisible »', () => {
     // Sous « pc coords » allumé, avant les 60 s : « pas encore lisible » ; après (confirmées) : illisibles (pluriel).
-    expect(ligneIllisibles(KCD, 1, new Set())).toBe(PAS_ENCORE_LISIBLE);
+    // Lot 0.261.2 : le niveau n'a que ces 2 valeurs : la forme courte, au pluriel.
+    expect(ligneIllisibles(KCD, 1, new Set())).toBe(PAS_ENCORE_LISIBLES);
+    expect(PAS_ENCORE_LISIBLES).toBe('Valeurs pas encore lisibles : joue un peu, puis reviens.');
     expect(PAS_ENCORE_LISIBLE).toBe('Valeur pas encore lisible : joue un peu, puis reviens.');
-    expect(ligneIllisibles(KCD, 1, new Set(), [2])).toBe(PAS_ENCORE_LISIBLE);
+    // Mêlées (une confirmée, une pas encore) : deux phrases, jamais « pas encore » pour celle qui ne se lira pas.
+    expect(ligneIllisibles(KCD, 1, new Set(), [2])).toBe('La valeur marquée « pas encore lisible » se lira peut-être : joue un peu, puis reviens. Celle marquée « valeur illisible » ne trouve pas ce qu’elle cherche dans le jeu.');
+    expect(ligneIllisibles([KCD[0], KCD[1]], 1, new Set())).toBe(PAS_ENCORE_LISIBLE);
     expect(ligneIllisibles(KCD, 1, new Set(), [2, 3])).toBe(ILLISIBLES);
     // Sous « stats » refusé (resté coupé) : c'est lui qui est nommé.
     expect(ligneIllisibles(KCD, 4, new Set([4]))).toBe('« stats » n’a pas pu s’allumer, donc ces valeurs ne se lisent pas.');
@@ -221,6 +230,82 @@ describe('Une valeur « ?? » (lot 0.261.1, essai de Seb : « ◀ ?? ▶ »)', (
     // Jamais « version du jeu » sur une ligne : seul le message d'ensemble en parle.
     for (const t of [ligneIllisibles(KCD, 1, new Set()), ligneIllisibles(KCD, 4, new Set([4])), ILLISIBLE_UNE, PAS_ENCORE_LISIBLE]) expect(t).not.toContain('version');
     expect(AUTRE_VERSION).toBe('⚠ Ces triches semblent faites pour une autre version du jeu : beaucoup ne marchent pas.');
+  });
+
+  // Lot 0.261.2 — le cas vécu par Seb (0.261.1) : 5 valeurs sous un script allumé, la 1re lisible et figée juste sous
+  // la ligne d'en-tête, les 2 dernières « ?? ». La phrase désigne les lignes ❔ et leur nombre, jamais au singulier seul.
+  const SEB: EntreeCeVue[] = [
+    e(1, null, 'script', 'Joueur', { enfants: 5, actif: true }),
+    e(2, 1, 'valeur', 'Argent', { actif: true }),
+    e(3, 1, 'valeur', 'Santé'),
+    e(4, 1, 'valeur', 'Endurance'),
+    e(5, 1, 'valeur', 'Poids', { valeur: '??', illisible: true }),
+    e(6, 1, 'valeur', 'Niveau', { valeur: '??', illisible: true }),
+  ];
+
+  it('des valeurs lisibles côtoient les « ?? » : la phrase les désigne par le mot de leur ligne, et dit combien', () => {
+    expect(ligneIllisibles(SEB, 1, new Set())).toBe('Les 2 valeurs marquées « pas encore lisible » se liront peut-être : joue un peu, puis reviens.');
+    // Le repère est réellement visible : ces lignes montrent ❔ (et la figée lisible ✅).
+    expect(etatLigne(SEB[4], SEB, null, {}).icone).toBe('❔');
+    // Le mot cité est bien écrit sur ces lignes (le lecteur d'écran le lit ; ❔ est caché par aria-hidden).
+    expect(etatLigne(SEB[4], SEB, null, {}).mot).toBe('pas encore lisible');
+    expect(etatLigne(SEB[4], SEB, null, {}, [], [5]).mot).toBe('valeur illisible');
+    expect(etatLigne({ ...SEB[5], actif: true }, SEB, null, {}).mot).toBe('pas encore lisible · figée');
+    expect(etatLigne(SEB[1], SEB, null, {}).icone).toBe('✅');
+    // Une seule « ?? » : au singulier, mais désignée.
+    const une = SEB.filter((x) => x.id !== 6);
+    expect(ligneIllisibles(une, 1, new Set())).toBe('La valeur marquée « pas encore lisible » se lira peut-être : joue un peu, puis reviens.');
+    // L'une confirmée, l'autre pas : le mot de la ligne précise laquelle attend encore.
+    expect(ligneIllisibles(SEB, 1, new Set(), [5])).toBe('La valeur marquée « pas encore lisible » se lira peut-être : joue un peu, puis reviens. Celle marquée « valeur illisible » ne trouve pas ce qu’elle cherche dans le jeu.');
+    // Toutes confirmées : « illisibles », avec le même repère.
+    expect(ligneIllisibles(SEB, 1, new Set(), [5, 6])).toBe('Les 2 valeurs marquées « valeur illisible » ne trouvent pas ce qu’elles cherchent dans le jeu.');
+    expect(ligneIllisibles(une, 1, new Set(), [5])).toBe('La valeur marquée « valeur illisible » ne trouve pas ce qu’elle cherche dans le jeu.');
+    // Une valeur « ?? » FIGÉE (pas grisée : A la libère) garde aussi ❔ : elle est comptée.
+    const figee = SEB.map((x) => (x.id === 6 ? { ...x, actif: true } : x));
+    expect(etatLigne(figee[5], figee, null, {}).icone).toBe('❔');
+    expect(ligneIllisibles(figee, 1, new Set())).toBe('Les 2 valeurs marquées « pas encore lisible » se liront peut-être : joue un peu, puis reviens.');
+    // Le parent refusé reste nommé, même mélangé.
+    expect(ligneIllisibles(SEB.map((x) => (x.id === 1 ? { ...x, actif: false } : x)), 1, new Set([1]))).toBe('« Joueur » n’a pas pu s’allumer, donc ces valeurs ne se lisent pas.');
+    // Jamais « version ».
+    for (const c of [[], [5], [5, 6]]) {
+      expect(ligneIllisibles(SEB, 1, new Set(), c)).not.toContain('version');
+      expect(ligneIllisibles(une, 1, new Set(), c)).not.toContain('version');
+    }
+    expect(PAS_ENCORE_LISIBLES).not.toContain('version');
+  });
+
+  it('une valeur « ?? » sous un script coupé plus haut montre 🔒, pas ❔ : elle n’est pas comptée', () => {
+    const l: EntreeCeVue[] = [
+      e(1, null, 'script', 'Base', { enfants: 1 }),
+      e(2, 1, 'script', 'Joueur', { enfants: 2, actif: true }),
+      e(3, 2, 'valeur', 'Argent'),
+      e(4, 2, 'valeur', 'Poids', { valeur: '??', illisible: true }),
+    ];
+    expect(etatLigne(l[3], l, null, {}).icone).toBe('🔒');
+    expect(ligneIllisibles(l, 2, new Set())).toBeNull();
+    expect(enteteParent(l, 2)).toBe('🔒 Ces triches s’allument avec « Base » : A sur l’une d’elles l’allume d’abord.');
+  });
+});
+
+describe('L’aide du bas suit l’écran (lot 0.261.2)', () => {
+  it('propositions, messages ou lecture : « Choisir : A » seulement', () => {
+    expect(aideCe(false, [], false)).toBe('Choisir : A · Revenir : B ou Échap');
+    expect(aideCe(false, TABLE, true)).toBe('Choisir : A · Revenir : B ou Échap');
+  });
+
+  it('la liste des triches : les nombres seulement si une valeur du niveau est réglable ; LB / RB au canapé', () => {
+    // Racine de TABLE : deux scripts, aucune valeur.
+    expect(aideCe(true, entreesDuNiveau(TABLE, null), false)).toBe('Activer ou figer : A · Revenir : B ou Échap');
+    // Un niveau avec « Argent » (un nombre lisible).
+    expect(aideCe(true, entreesDuNiveau(TABLE, 1), false)).toBe('Activer ou figer : A · Changer un nombre : ◀ ▶ (±1), Page préc. / Page suiv. (±100) · Revenir : B ou Échap');
+    expect(aideCe(true, entreesDuNiveau(TABLE, 1), true)).toBe('Activer ou figer : A · Changer un nombre : ◀ ▶ (±1), LB / RB (±100) · Revenir : B ou Échap');
+    // Seulement des valeurs « ?? » ou non numériques : pas de nombre à changer.
+    const sans = [e(1, null, 'valeur', 'Poids', { valeur: '??', illisible: true }), e(2, null, 'valeur', 'Nom', { numerique: false, valeur: 'Henry' })];
+    expect(aideCe(true, sans, true)).toBe('Activer ou figer : A · Revenir : B ou Échap');
+    // Une valeur à enfants n'est pas réglable (la croix garde « ▸ »).
+    expect(aideCe(true, [e(1, null, 'valeur', 'Stats', { enfants: 2 })], false)).toBe('Activer ou figer : A · Revenir : B ou Échap');
+    // Aucune ligne (niveau vide) : pas de nombre.
+    expect(aideCe(true, [], false)).toBe('Activer ou figer : A · Revenir : B ou Échap');
   });
 });
 
@@ -412,5 +497,104 @@ describe('La table à ouvrir depuis le menu', () => {
     expect(tableAOuvrir([posee('ce_3', 1), posee('ce_3', 4)], null)).toEqual({ posee: posee('ce_3', 4), servie: null });
     expect(tableAOuvrir([posee('ce_1', 1, false)], null)).toBeNull();
     expect(tableAOuvrir([], [servie('ce_1', 1)])).toBeNull();
+  });
+});
+
+// Lot 0.261.2 — essai de Seb (Batman Arkham Knight, 0.261.1) : sur « Waynetech Upgrade Points » choisie à la croix,
+// ni la croix gauche / droite ni les flèches ne changeaient le nombre ; seul le clic marchait. Le journal de la partie dit
+// « menu en jeu ouvert à la manette, mais sans le premier plan » : une page sans le premier plan de Windows ne reçoit
+// pas l'événement `focus`, et la main de ◀ ▶ n'était prise QUE sur cet événement.
+describe('◀ ▶ sur la ligne choisie, sans l’événement focus (lot 0.261.2)', () => {
+  const VALEURS: EntreeCeVue[] = [
+    e(32, null, 'script', 'Joueur', { enfants: 3, actif: true }),
+    e(26311, 32, 'valeur', 'Waynetech Upgrade Points', { valeur: '4' }),
+    e(26312, 32, 'valeur', 'Poids', { valeur: '??', illisible: true }),
+    e(26313, 32, 'valeur', 'Stats', { enfants: 2 }),
+  ];
+  function poserListe(): { liste: HTMLElement; boutons: HTMLButtonElement[] } {
+    document.body.innerHTML = `<div id="liste">
+      <button data-entree="26311">Waynetech</button>
+      <button data-entree="26312">Poids</button>
+      <button data-entree="26313">Stats</button><button data-sous="26313">▸</button>
+    </div><button id="dehors">Retour</button>`;
+    const boutons = [...document.querySelectorAll<HTMLButtonElement>('button')];
+    boutons.forEach((b) => (b.scrollIntoView = () => {}));
+    // Une rangée par ligne (« ▸ » à droite de « Stats »), « Retour » en dessous.
+    const place: Record<number, [number, number]> = { 0: [0, 0], 1: [0, 50], 2: [0, 100], 3: [120, 100], 4: [0, 150] };
+    boutons.forEach((b, i) => {
+      const [x, y] = place[i];
+      b.getBoundingClientRect = () => ({ left: x, top: y, width: 100, height: 40, right: x + 100, bottom: y + 40, x, y, toJSON() {} }) as DOMRect;
+    });
+    return { liste: document.getElementById('liste')!, boutons };
+  }
+
+  it('pasDeCommande : ◀ ▶ ±1, LB / RB ±100, le reste rien', () => {
+    expect([pasDeCommande('gauche'), pasDeCommande('droite'), pasDeCommande('precedent'), pasDeCommande('suivant')]).toEqual([-1, 1, -100, 100]);
+    for (const c of ['haut', 'bas', 'valider', 'retour']) expect(pasDeCommande(c)).toBe(0);
+    // Page préc. / Page suiv. passent par les mêmes commandes que LB / RB (une seule voie : ±100, jamais ±200).
+    expect([commandeDePage('PageUp'), commandeDePage('PageDown')]).toEqual(['precedent', 'suivant']);
+    expect(pasDeCommande(commandeDePage('PageUp')!)).toBe(-100);
+    for (const t of ['ArrowLeft', 'Enter', 'Home', 'End']) expect(commandeDePage(t)).toBeNull();
+  });
+
+  it('valeurChoisie lit le focus s’il est dans la liste, sinon la marque data-choisi ; seulement une valeur réglable', () => {
+    const { liste, boutons } = poserListe();
+    // Focus nulle part (la page), marque sur la valeur : elle est choisie.
+    boutons[0].setAttribute('data-choisi', '');
+    expect(valeurChoisie(liste, VALEURS, document.body)?.id).toBe(26311);
+    // Le focus dans la liste passe avant la marque (un clic de souris ne pose pas la marque).
+    expect(valeurChoisie(liste, VALEURS, boutons[3])).toBeNull(); // « ▸ »
+    expect(valeurChoisie(liste, VALEURS, boutons[1])).toBeNull(); // « ?? »
+    expect(valeurChoisie(liste, VALEURS, boutons[2])).toBeNull(); // une valeur à enfants
+    expect(valeurChoisie(liste, VALEURS, boutons[0])?.id).toBe(26311);
+    // Focus hors de la liste (« Retour » est dehors ici) : la marque.
+    expect(valeurChoisie(liste, VALEURS, boutons[4])?.id).toBe(26311);
+    // Rien de choisi, liste absente, entrée disparue de la table relue.
+    boutons[0].removeAttribute('data-choisi');
+    expect(valeurChoisie(liste, VALEURS, null)).toBeNull();
+    expect(valeurChoisie(null, VALEURS, boutons[0])).toBeNull();
+    expect(valeurChoisie(liste, VALEURS.filter((x) => x.id !== 26311), boutons[0])).toBeNull();
+  });
+
+  it('la croix change le nombre de la ligne atteinte à la croix, même si aucun événement focus n’arrive', async () => {
+    const { appliquer, prendreLaMain } = await import('$lib/taodbox/manette.svelte');
+    const { liste, boutons } = poserListe();
+    // La page n'a pas le premier plan : l'événement `focus` n'atteint aucun bouton (arrêté à la fenêtre).
+    const bloquer = (ev: Event) => ev.stopImmediatePropagation();
+    window.addEventListener('focus', bloquer, true);
+    let parLeFocus = 0;
+    boutons[0].addEventListener('focus', () => parLeFocus++); // l'ancienne prise (`onfocus`)
+    const changes: [number, number][] = [];
+    // La prise de la page : tant que la liste est affichée, la ligne choisie est lue à chaque commande.
+    const rendre = prendreLaMain((c) => {
+      const pas = pasDeCommande(c);
+      const v = pas ? valeurChoisie(liste, VALEURS, document.activeElement) : null;
+      if (!v) return false;
+      changes.push([v.id, pas]);
+      return true;
+    });
+    try {
+      // La croix bas atteint la valeur (depuis rien : le premier bouton), puis droite, gauche, RB.
+      appliquer('bas');
+      expect(boutons[0].hasAttribute('data-choisi')).toBe(true);
+      expect(parLeFocus).toBe(0); // l'ancienne prise n'aurait jamais eu la main
+      appliquer('droite');
+      appliquer('gauche');
+      appliquer('suivant');
+      expect(changes).toEqual([[26311, 1], [26311, -1], [26311, 100]]);
+      // Haut / bas naviguent toujours ; sur « ?? », ◀ ▶ ne règlent rien et laissent la navigation.
+      appliquer('bas');
+      expect(boutons[1].hasAttribute('data-choisi')).toBe(true);
+      appliquer('droite');
+      expect(changes).toHaveLength(3);
+      // Sur « Stats » (des enfants), droite va à « ▸ » comme avant.
+      appliquer('bas');
+      appliquer('droite');
+      expect(boutons[3].hasAttribute('data-choisi')).toBe(true);
+      expect(changes).toHaveLength(3);
+    } finally {
+      rendre();
+      window.removeEventListener('focus', bloquer, true);
+    }
   });
 });

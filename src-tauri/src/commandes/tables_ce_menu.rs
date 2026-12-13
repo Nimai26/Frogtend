@@ -379,14 +379,42 @@ pub async fn table_ce_valeur(app: AppHandle, noyau: State<'_, Noyau>, id: u32, n
         .await
         .map_err(|_| Erreur::Disque("Le réglage s'est arrêté brutalement.".into()))??;
     let Some(r) = r else { return Err(Erreur::Refus(cc::SANS_CANAL.into())) };
-    let v = r.map_err(Erreur::from)?;
+    // Lot 0.261.2 (essai de Seb : cinq « réglée » au journal pour un 0 écrit) : un échec se journalise aussi, par sa
+    // sorte ; « réglée » seulement quand le script a RELU le nombre demandé.
+    let v = r.map_err(|e| {
+        noyau.journaliser(&format!("Table Cheat Engine (jeu {jeu}, partie {numero}) : valeur de l'entrée {id} pas réglée ({})", issue_valeur(&e)));
+        Erreur::from(e)
+    })?;
     noyau.journaliser(&format!("Table Cheat Engine (jeu {jeu}, partie {numero}) : valeur de l'entrée {id} réglée"));
     Ok(ValeurVue { valeur: v.valeur, actif: v.actif })
+}
+
+/// Le mot du journal pour une valeur pas réglée (jamais le nombre ni le nom de la triche).
+fn issue_valeur(e: &cc::ErreurCanal) -> &'static str {
+    match e {
+        cc::ErreurCanal::Panne(_) => "canal perdu",
+        cc::ErreurCanal::Refus(t) if *t == cc::ECRITURE => "écriture refusée, ancienne valeur remise",
+        cc::ErreurCanal::Refus(t) if *t == cc::ECRITURE_PERDUE => "écriture refusée, ancienne valeur pas remise, laissée libre",
+        cc::ErreurCanal::Refus(t) if *t == cc::BORNES => "hors des bornes de son type",
+        cc::ErreurCanal::Refus(t) if *t == cc::ILLISIBLE => "illisible",
+        cc::ErreurCanal::Refus(_) => "refus",
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lot 0.261.2 : une valeur pas réglée se dit au journal par sa sorte (l'écriture refusée à part).
+    #[test]
+    fn une_valeur_pas_reglee_se_journalise_par_sa_sorte() {
+        assert_eq!(issue_valeur(&cc::ErreurCanal::Refus(cc::ECRITURE)), "écriture refusée, ancienne valeur remise");
+        assert_eq!(issue_valeur(&cc::ErreurCanal::Refus(cc::ECRITURE_PERDUE)), "écriture refusée, ancienne valeur pas remise, laissée libre");
+        assert_eq!(issue_valeur(&cc::ErreurCanal::Refus(cc::BORNES)), "hors des bornes de son type");
+        assert_eq!(issue_valeur(&cc::ErreurCanal::Refus(cc::ILLISIBLE)), "illisible");
+        assert_eq!(issue_valeur(&cc::ErreurCanal::Refus(cc::PAS_LE_JEU)), "refus");
+        assert_eq!(issue_valeur(&cc::ErreurCanal::Panne(cc::Panne::Delai)), "canal perdu");
+    }
 
     #[test]
     fn une_activation_dit_son_echec_en_mots_simples_sauf_si_elle_est_en_route() {

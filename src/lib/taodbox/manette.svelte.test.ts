@@ -1,7 +1,7 @@
 // La manette pilote la page ; un lecteur (le livret) peut PRENDRE LA MAIN, sans jamais passer devant une fenêtre maison.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Commande } from './navigation';
-import { appliquer, appliquerManette, appuiY, arreterManette, conteneurDefilant, defiler, demarrerManette, elementHorsDeVue, parcourir, prendreLaMain, taodbox } from './manette.svelte';
+import { appliquer, appliquerManette, appuiY, arreterManette, conteneurDefilant, defiler, demarrerManette, elementChoisi, elementHorsDeVue, parcourir, prendreLaMain, preneurGaucheDroite, taodbox } from './manette.svelte';
 import { auCanape, seulementAuBureau } from './canape';
 import { pile } from '$lib/dialogues/fenetres.svelte';
 
@@ -600,6 +600,71 @@ describe('elementHorsDeVue (lot 0.261.0 : le preneur ◀ ▶ n’agit pas sur un
       expect(elementHorsDeVue(b)).toBe(true);
     } finally {
       b.remove();
+    }
+  });
+});
+
+// Lot 0.261.2 — essai de Seb (13/12) : le menu en jeu ouvert sans le premier plan de Windows ne reçoit pas l'événement
+// `focus` ; la ligne de l'emplacement (◀ ▶) ne prenait la croix que sur cet événement : gauche / droite étaient morts.
+describe('une ligne réglée à gauche / droite sans l’événement focus (lot 0.261.2)', () => {
+  function poser(): HTMLButtonElement[] {
+    document.body.innerHTML = '<button id="reprendre">Reprendre</button><button id="emplacement">◀ Emplacement 1 ▶</button><button id="sauver">Sauver</button>';
+    const l = [...document.querySelectorAll<HTMLButtonElement>('button')];
+    l.forEach((b) => (b.scrollIntoView = () => {}));
+    l.forEach((b, i) => (b.getBoundingClientRect = () => ({ left: 0, top: i * 50, width: 100, height: 40, right: 100, bottom: i * 50 + 40, x: 0, y: i * 50, toJSON() {} }) as DOMRect));
+    return l;
+  }
+
+  it('elementChoisi : le focus s’il est dans la zone, sinon la marque data-choisi', () => {
+    const l = poser();
+    expect(elementChoisi(document, document.body)).toBeNull();
+    l[1].setAttribute('data-choisi', '');
+    expect(elementChoisi(document, document.body)).toBe(l[1]);
+    expect(elementChoisi(document, null)).toBe(l[1]);
+    expect(elementChoisi(document, l[2])).toBe(l[2]);
+    const zone = document.createElement('div');
+    document.body.append(zone);
+    expect(elementChoisi(zone, l[2])).toBeNull(); // focus hors de la zone, aucune marque dedans
+    expect(elementChoisi(null, l[2])).toBeNull();
+  });
+
+  it('la croix atteint la ligne puis la règle, sans aucun événement focus ; haut / bas et B restent la navigation', () => {
+    const l = poser();
+    const bloquer = (ev: Event) => ev.stopImmediatePropagation();
+    window.addEventListener('focus', bloquer, true);
+    let parLeFocus = 0;
+    l[1].addEventListener('focus', () => parLeFocus++); // l'ancienne prise (`onfocus`)
+    const sens: number[] = [];
+    const rendre = prendreLaMain(preneurGaucheDroite(l[1], (s) => sens.push(s)));
+    try {
+      appliquer('bas'); // rien de choisi : le premier
+      expect(l[0].hasAttribute('data-choisi')).toBe(true);
+      appliquer('droite'); // pas sur la ligne : rien
+      expect(sens).toEqual([]);
+      appliquer('bas');
+      expect(l[1].hasAttribute('data-choisi')).toBe(true);
+      expect(parLeFocus).toBe(0);
+      appliquer('droite');
+      appliquer('gauche');
+      appliquer('droite');
+      expect(sens).toEqual([1, -1, 1]);
+      appliquer('bas');
+      expect(l[2].hasAttribute('data-choisi')).toBe(true);
+      appliquer('gauche');
+      expect(sens).toHaveLength(3);
+      // B : jamais pris par la ligne.
+      const echap: string[] = [];
+      window.addEventListener('keydown', (e) => echap.push(e.key), { once: true });
+      appliquer('retour');
+      expect(echap).toEqual(['Escape']);
+      // La ligne retirée de la page : plus rien de pris, même si elle restait marquée.
+      l[1].setAttribute('data-choisi', '');
+      l[1].remove();
+      appliquer('droite');
+      expect(sens).toHaveLength(3);
+    } finally {
+      rendre();
+      window.removeEventListener('focus', bloquer, true);
     }
   });
 });

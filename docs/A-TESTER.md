@@ -6,6 +6,17 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 Les nombres des triches (0.261.2) — une étape à la fois
+- [ ] 1. Batman AK, menu en jeu ▸ 🧰 Cheat Engine ▸ « Points d'amélioration Waynetech » (ligne libre) : ◀ ▶ à la croix
+      de la MANETTE changent le nombre (« 11 … » puis 11) ; en jeu, le menu des améliorations montre le même nombre.
+- [ ] 2. LB / RB : ±100 ; A fige ; ◀ ▶ sur la ligne figée : elle reste figée au nouveau nombre.
+- [ ] 3. Descendre sous 0 (◀ sur 0) : la phrase « Ce nombre ne rentre pas dans cette valeur. » (ou le nombre négatif si
+      la valeur l'accepte) — jamais un nombre géant.
+- [ ] 4. Menu en jeu ▸ Sauvegardes : ◀ ▶ à la manette changent bien l'emplacement ; 🎮 Boutons : le dessin s'allume en
+      parcourant les lignes à la croix.
+- [ ] 5. KCD « Position sur la carte » : la phrase du haut nomme les lignes par leur mot (« pas encore lisible » /
+      « valeur illisible ») ; sur l'écran « Ouvrir les triches de ce jeu », l'aide du bas dit seulement « Choisir : A ».
+
 ## 🧰 Triches expliquées (0.261.1) — une étape à la fois
 - [x] 1. (✅ Seb 13/12, captures : une ligne, « Ouvrir les triches de ce jeu » / « Ouvrir Cheat Engine seul ») Menu en jeu : UNE seule ligne « 🧰 Cheat Engine » ; elle ouvre l'écran des triches (ou propose de les ouvrir).
 - [x] 2. (✅ Seb 13/12, capture : liste en français dès l'ouverture) KCD, à la première ouverture : les noms passent en français TOUT SEULS après « Recherche des noms français… ».
