@@ -163,7 +163,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [ ] 4. Cyberpunk (GOG) ▸ 🧩 Mods : tout marche comme avant (Mes mods, Tous les mods, trainer).
 
 ## 📖 Fiche des mods posés et « Tes parties d'abord » (0.253.0)
-- [ ] 1. Cyberpunk ▸ 🧩 Mods ▸ Mes mods : Cyber Engine Tweaks et RED4ext montrent « Ce qu'il fait » (la liste
+- [x] 1. (✅ Seb 13/12, capture : CET et RED4ext « Posé par Frogtend », « Ce qu'il fait » et « Ce que ça change en jouant » en français. RELEVÉS (p) pour la simplicité : la page ouvre sur le passé Vortex (« 284 anciens mods rangés », « Ce que le retrait de Vortex a fait », « Reconnaître mes anciens mods », « Tout remettre comme avant (284) », « Tout (302) ») ; des fiches restent en anglais ; « s'installe après « Mod Manager Download » sur sa page » est technique ; rien ne signale que CET/RED4ext sont peut-être périmés après le passage en 2.51 (le trainer, lui, le dit)) Cyberpunk ▸ 🧩 Mods ▸ Mes mods : Cyber Engine Tweaks et RED4ext montrent « Ce qu'il fait » (la liste
       s'affiche d'abord, les fiches arrivent ensemble quelques secondes après).
 - [ ] 2. Joue 1 minute à Cyberpunk, quitte, puis retire tout de suite un mod : « 🛟 Tes parties d'abord… » se termine
       (quelques secondes), puis le retrait. S'il bloque : attendre 2 minutes, la fenêtre doit s'ouvrir ; noter ce
