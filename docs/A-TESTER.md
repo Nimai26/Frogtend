@@ -14,7 +14,7 @@
       la valeur l'accepte) — jamais un nombre géant.
 - [x] 4. (✅ Seb 13/12 : « nickel ça fonctionne ») Menu en jeu ▸ Sauvegardes : ◀ ▶ à la manette changent bien l'emplacement ; 🎮 Boutons : le dessin s'allume en
       parcourant les lignes à la croix.
-- [ ] 5. (◐ Seb 13/12, capture : la phrase du haut nomme bien « Les 2 valeurs marquées « pas encore lisible » » ✅ ; l'aide de l'écran « Ouvrir les triches » pas encore vue) KCD « Position sur la carte » : la phrase du haut nomme les lignes par leur mot (« pas encore lisible » /
+- [x] 5. (✅ Seb 13/12 : phrase du haut par le mot, capture ; aide « Choisir : A » sur l'écran d'ouverture, confirmée) KCD « Position sur la carte » : la phrase du haut nomme les lignes par leur mot (« pas encore lisible » /
       « valeur illisible ») ; sur l'écran « Ouvrir les triches de ce jeu », l'aide du bas dit seulement « Choisir : A ».
 
 ## 🧰 Triches expliquées (0.261.1) — une étape à la fois
@@ -24,7 +24,7 @@
       ligne dit « pas encore lisible » (pas de « ?? », pas de flèches) ; un seul message, pas deux.
 - [x] 4. (✅ Seb 13/12, capture : après une minute, les 2 valeurs grises passent à « valeur illisible », ligne d'en-tête au pluriel ; PAS de ligne « autre version » : 2 échecs seulement, sous le seuil de 3 — attendu ; les 3 valeurs lisibles ne bougent pas en marchant : elles lisent la mauvaise case, ce que Frogtend ne peut pas deviner) KCD : après une minute de jeu et quelques échecs, la ligne « ⚠ Ces triches semblent faites pour une autre
       version du jeu » apparaît en haut de l'écran.
-- [ ] 5. (◐ Seb 13/12 : Cyberpunk mis à jour en 2.51, table ce_2 « jeu v2.51 » de Firehouse posée : 5 triches en français, « Munitions infinies » allumée, effet vu en jeu, éteinte — « tout semble fonctionner ». MAIS cette table n'a AUCUNE valeur (5 scripts) : les nombres restent à essayer sur une table qui en a ; Batman AK ce_3 : « Points d'amélioration Waynetech » lue (4), mais ◀ ▶ manette/clavier sans effet et, à la souris, Frogtend écrit 0 ; tapé dans Cheat Engine, 10 reste et le jeu l'affiche → défaut Frogtend, correctif 0.261.2 en cours) Cyberpunk : une valeur lisible (argent, points…) ; ◀ ▶ et LB/RB changent le nombre (les flèches sont dans la
+- [x] 5. (✅ fait sur Batman AK en 0.261.2, étapes 1 à 3 de cette version ; ◐ Seb 13/12 : Cyberpunk mis à jour en 2.51, table ce_2 « jeu v2.51 » de Firehouse posée : 5 triches en français, « Munitions infinies » allumée, effet vu en jeu, éteinte — « tout semble fonctionner ». MAIS cette table n'a AUCUNE valeur (5 scripts) : les nombres restent à essayer sur une table qui en a ; Batman AK ce_3 : « Points d'amélioration Waynetech » lue (4), mais ◀ ▶ manette/clavier sans effet et, à la souris, Frogtend écrit 0 ; tapé dans Cheat Engine, 10 reste et le jeu l'affiche → défaut Frogtend, correctif 0.261.2 en cours) Cyberpunk : une valeur lisible (argent, points…) ; ◀ ▶ et LB/RB changent le nombre (les flèches sont dans la
       ligne), A le fige ; en jeu, le nombre est bien celui choisi. Un nombre à virgule s'affiche et se règle aussi.
 
 ## 🧰 Triches Cheat Engine dans le menu en jeu (0.261.0) — ENSEMBLE, une étape à la fois
@@ -34,7 +34,7 @@
       prépare… », la liste des triches s'affiche, en français. (Sinon : le message qui s'affiche, en capture.)
 - [x] 3. (✅ Seb 12/12, Crochetage facile, captures) Allumer une triche simple (A) : ✅ ; revenir au jeu et voir son effet ; la rééteindre.
 - [x] 4. (✅ Seb 12/12 : « Position du joueur » (pc coords) allumée d'abord par Frogtend, cochée dans Cheat Engine ; ses nombres restent « ?? » même en jouant, dans Cheat Engine aussi → la table ne colle pas à cette version de KCD ; « quick unlock » refusé par Cheat Engine lui-même) Une triche sous une autre éteinte : les deux s'allument, une ligne le dit.
-- [ ] 5. (⏸ KCD : la table ne colle pas à sa version, toutes les valeurs « ?? » même dans Cheat Engine → à refaire sur Cyberpunk) Une valeur : ◀ ▶ et LB/RB changent le nombre, A la fige ; en jeu, le nombre est bien celui choisi.
+- [x] 5. (✅ fait sur Batman AK en 0.261.2 ; ⏸ KCD : la table ne colle pas à sa version, toutes les valeurs « ?? » même dans Cheat Engine → à refaire sur Cyberpunk) Une valeur : ◀ ▶ et LB/RB changent le nombre, A la fige ; en jeu, le nombre est bien celui choisi.
 - [x] 6. (✅ Seb 12/12 : « les menus fonctionnent bien niveau UI ») B remonte d'un niveau, jusqu'au menu ; la croix ne saute jamais toute seule d'une ligne à l'autre.
 - [x] 7. (✅ Seb 12/12) Fermer Cheat Engine à la main pendant la partie, puis rouvrir l'écran : il dit que Cheat Engine s'est fermé
       et propose de rouvrir les triches.
