@@ -10,7 +10,7 @@
 - [x] 1. (✅ Seb 13/12 : « ça fonctionne nickel ! ») Batman AK, menu en jeu ▸ 🧰 Cheat Engine ▸ « Points d'amélioration Waynetech » (ligne libre) : ◀ ▶ à la croix
       de la MANETTE changent le nombre (« 11 … » puis 11) ; en jeu, le menu des améliorations montre le même nombre.
 - [x] 2. (✅ Seb 13/12, capture 112 « figée » : LB/RB marchent ; relevé : l'aide du bas dit « Page préc. / Page suiv. » au bureau même à la manette, LB/RB jamais nommés → à corriger) LB / RB : ±100 ; A fige ; ◀ ▶ sur la ligne figée : elle reste figée au nouveau nombre.
-- [ ] 3. Descendre sous 0 (◀ sur 0) : la phrase « Ce nombre ne rentre pas dans cette valeur. » (ou le nombre négatif si
+- [x] 3. (✅ Seb 13/12 : « ça fonctionne ») Descendre sous 0 (◀ sur 0) : la phrase « Ce nombre ne rentre pas dans cette valeur. » (ou le nombre négatif si
       la valeur l'accepte) — jamais un nombre géant.
 - [ ] 4. Menu en jeu ▸ Sauvegardes : ◀ ▶ à la manette changent bien l'emplacement ; 🎮 Boutons : le dessin s'allume en
       parcourant les lignes à la croix.
