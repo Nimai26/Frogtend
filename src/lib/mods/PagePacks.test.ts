@@ -134,8 +134,15 @@ describe('« 📦 Packs » au bureau', () => {
     expect(screen.getByRole('button', { name: '📦 Packs' }).getAttribute('aria-pressed')).toBe('true');
     expect(f.packs.mock.calls[0]).toEqual([12, 'skyrimspecialedition', 'seb']);
     expect(noms()).toEqual(['⭐ Conseillé par Firehouse', 'Exemple partagé (Claude, à supprimer)', 'Exemple Skyrim (Claude, à supprimer)', 'Le pack de Flip']);
-    expect(lignes()[0].textContent).toContain('⭐ Conseillé par Firehouse · 7 éléments');
+    // MS1 (n, Seb 13/12) : le pack de Firehouse ne redit pas son auteur (son nom le dit) ; une seule ligne par carte.
+    expect(lignes()[0].textContent).not.toContain('⭐ Conseillé par Firehouse · ');
+    expect(lignes()[0].querySelector('.muted')?.textContent?.trim()).toBe('7 éléments');
+    expect(lignes()[0].textContent?.split('Conseillé par Firehouse').length).toBe(2);
     expect(lignes()[3].textContent).toContain('👪 Par Flip');
+    for (const l of lignes()) expect(l.querySelector('.description.replie')).toBeNull();
+    // Le détail (colonne de droite) le dit une fois.
+    const detail = screen.getByRole('heading', { name: '⭐ Conseillé par Firehouse' }).parentElement!;
+    expect(detail.textContent?.split('7 éléments').length).toBe(2);
     expect(screen.getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['Tous (4)', '⭐ Conseillés (1)', '📦 Mes packs (2)', '👪 Famille (1)']);
   });
 
@@ -168,18 +175,19 @@ describe('« 📦 Packs » au bureau', () => {
     await attendre();
     expect(f.demander.mock.calls[0][1]).toMatchObject({ valeur: 'Exemple Skyrim (Claude, à supprimer)', longueurMax: 80 });
     expect(f.modifier.mock.calls[0]).toEqual([12, 'skyrimspecialedition', '1', 'be29c528f083', { nom: 'Mon pack' }, 'seb']);
-    const caseP = screen.getByRole('switch', { name: /Partager avec la famille/ });
-    expect(caseP.getAttribute('aria-checked')).toBe('false');
+    // MS1 (o) : un bouton dont le libellé dit ce qu'il fera ; l'état présent est dans son nom (lecteur d'écran).
+    const caseP = screen.getByRole('button', { name: '👪 Partager avec la famille : ce pack est privé' });
+    expect(caseP.textContent?.trim()).toBe('👪 Partager avec la famille');
+    expect(caseP.getAttribute('role')).toBeNull();
+    caseP.focus();
     await fireEvent.click(caseP);
     await attendre();
     expect(f.modifier.mock.calls[1][4]).toEqual({ partage: 'famille' });
     // Le pack a changé entre-temps : dit, la liste relue.
     f.modifier.mockImplementationOnce(async () => ({ etat: 'pack_change', detail: 'x', pack: pack1.pack }));
-    await fireEvent.click(screen.getByRole('switch', { name: /Partager avec la famille/ }));
+    await fireEvent.click(screen.getByRole('button', { name: /^👪 Partager avec la famille/ }));
     await attendre();
     expect(f.toast.mock.calls.at(-1)?.[0]).toContain('a changé chez Firehouse');
-    // L'interrupteur de partage : un libellé fixe, l'état dit par aria-checked seul.
-    expect(screen.getByRole('switch', { name: /Partager avec la famille/ }).textContent?.trim()).toBe('👪 Partager avec la famille');
     const voir = screen.getByRole('button', { name: '📋 Voir ce qu’il contient' });
     voir.focus();
     await fireEvent.click(voir);
@@ -197,6 +205,25 @@ describe('« 📦 Packs » au bureau', () => {
     await attendre();
     expect(f.confirmer.mock.calls.at(-1)?.[1]).toMatchObject({ danger: true });
     expect(f.supprimer.mock.calls[0]).toEqual([12, 'skyrimspecialedition', '1', 'seb']);
+  });
+
+  it('MS1 (o) : un pack partagé dit « 🔒 Ne plus partager » ; le même bouton change de libellé et garde la sélection', async () => {
+    await ouvrir();
+    // « Exemple partagé » (le mien, partagé avec la famille) dans la colonne de détail.
+    await fireEvent.click(lignes()[1].querySelector<HTMLElement>('[data-sorte="nom"]')!);
+    await attendre();
+    const b = screen.getByRole('button', { name: '🔒 Ne plus partager : ce pack est partagé avec la famille' });
+    expect(b.textContent?.trim()).toBe('🔒 Ne plus partager');
+    // Firehouse l'a rendu privé : la liste relue le dit.
+    f.packs.mockImplementation(async () => ({ packs: liste().map((p) => (p.id === packsReels.packs[0].id ? { ...p, partage: 'prive' } : p)), hors_ligne: false }));
+    b.focus();
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.modifier.mock.calls[0][4]).toEqual({ partage: 'prive' });
+    const apres = screen.getByRole('button', { name: '👪 Partager avec la famille : ce pack est privé' });
+    expect(apres).toBe(b);
+    expect(apres.textContent?.trim()).toBe('👪 Partager avec la famille');
+    expect(document.activeElement).toBe(b);
   });
 
   it('hors ligne : la liste gardée de ce profil, sans aucune action possible (motif en tête)', async () => {
@@ -233,7 +260,7 @@ describe('« 📦 Packs » au canapé', () => {
     await ouvrir(true);
     await deplier(2);
     expect(screen.queryByRole('button', { name: '✏ Renommer' })).toBeNull();
-    expect(screen.getByRole('switch', { name: /Partager avec la famille/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '👪 Partager avec la famille : ce pack est privé' })).toBeTruthy();
     expect(screen.getByText(/Pour renommer un de tes packs, passe par l’écran du PC/)).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: '📦 Installer ce pack : Exemple Skyrim (Claude, à supprimer)' }));
     await attendre();

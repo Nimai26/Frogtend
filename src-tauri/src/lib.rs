@@ -722,6 +722,7 @@ pub fn run() {
             commandes::mods_pc::mods_pc_savoir,
             commandes::mods_pc::mods_pc_liste,
             commandes::mods_pc::mods_pc_fiche,
+            commandes::mods_pc::mods_pc_nom_mod,
             commandes::mods_pc::mods_pc_preparer,
             commandes::mods_pc::mods_pc_obtenir,
             commandes::mods_pc::mods_pc_plan,

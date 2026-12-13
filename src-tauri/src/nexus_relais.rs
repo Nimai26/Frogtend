@@ -1553,8 +1553,9 @@ pub enum ReponsePlan {
     /// arrêté, lus dès ce plan pour entrer dans le premier accord ; absent = liste vide. Gardés bruts.
     /// M3c (contrat 1.63 lot 3, D5d) : `effets_absents` d'un preset refusé (les effets que personne ne fournit), lus un à
     /// un (chaînes courtes seulement) ; absent = liste vide.
-    /// M3c (demandé à Firehouse, pas encore servi) : `outils_attendus` d'un plan `a_obtenir` — les clés des outils que le
-    /// mod exigera, calculées sur l'aperçu ; `None` : absent (outils pas encore connus). Une clé douteuse est écartée.
+    /// M3c : `outils_attendus` d'un plan `a_obtenir` — les clés des outils que le mod exigera, calculées sur l'aperçu
+    /// (SERVI : contrat 1.63 et 1.64 (a), « servi aussi dans le plan `a_obtenir` d'un mod seul », docs/PROJET-CONTRAT-
+    /// 1.64-RECU.md) ; `None` : absent (outils pas encore connus). Une clé douteuse est écartée.
     /// `preset` : le plan porte `preset_reshade`.
     Arret {
         etat: String,
@@ -1842,7 +1843,8 @@ pub const LARGEURS_VIGNETTE: [u32; 3] = [160, 320, 640];
 /// Une vignette au plus (WebP de quelques Ko ; 640 px : bien moins).
 const VIGNETTE_MAX: usize = 4 * 1024 * 1024;
 
-/// Les listes de mods autres que `tous` (contrat 1.62, route 2).
+/// Les listes de mods autres que `tous` (contrat 1.62, route 2). `tendances` (une `liste=` du texte servi) n'y est pas :
+/// l'interface ne la demande pas (écart relevé le 13/12, à ajouter avec son test le jour où elle servira).
 pub const LISTES: [&str; 4] = ["recommandes", "essentiels", "recherche", "populaires"];
 
 /// Relire la MÊME page de `liste=tous` moins de 30 s après une lecture qui avait encore des vérifications en cours.
@@ -1975,6 +1977,8 @@ impl<'a> Relais<'a> {
             None => {}
         }
         if let Some(t) = tri {
+            // Écart relevé le 13/12 (comportement GARDÉ, sans test pour le changer) : dans le texte servi du contrat 1.62
+            // (§ 2), `tendances` est une `liste=` (les 10 mods du moment), pas un `tri=` ; l'interface ne l'envoie jamais.
             if !["endorsements", "downloads", "tendances"].contains(&t) {
                 return Err(Erreur::Refus("Ce tri des mods n'existe pas.".into()));
             }

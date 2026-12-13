@@ -7,6 +7,8 @@ import type { ReponseRappel } from '$lib/dialogues/fomod';
 
 const f = vi.hoisted(() => ({
   preparer: vi.fn(),
+  nomMod: vi.fn(async (..._a: unknown[]): Promise<string | null> => null),
+  attente: vi.fn((..._a: unknown[]) => 1),
   obtenir: vi.fn(async (..._a: unknown[]) => {}),
   plan: vi.fn(),
   poser: vi.fn(),
@@ -30,6 +32,7 @@ const f = vi.hoisted(() => ({
 const simu = vi.hoisted(() => ({ jeux: {} as Record<number, unknown> }));
 
 vi.mock('$lib/api', () => ({
+  estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
   taille: (o: number) => `${Math.round(o / 1048576)} Mo`,
   api: {
     modsPcPreparer: (...a: unknown[]) => f.preparer(...a),
@@ -50,6 +53,7 @@ vi.mock('$lib/api', () => ({
       return f.poser(...a);
     },
     modsInstalles: (...a: unknown[]) => f.installes(...a),
+    modsPcNomMod: (...a: unknown[]) => f.nomMod(...a),
   },
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({
@@ -58,6 +62,8 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   toast: (...a: unknown[]) => f.toast(...a),
   choisirFomod: (...a: unknown[]) => f.fomod(...a),
   choisir: (...a: unknown[]) => f.choisir(...a),
+  toastProgres: (...a: unknown[]) => f.attente(...a),
+  fermerToast: () => {},
 }));
 vi.mock('$lib/taodbox/canape', () => ({ auCanape: () => f.canape }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu }));
@@ -68,7 +74,7 @@ vi.mock('./cheatengine', () => ({ accordModSteam: (...a: unknown[]) => f.accordS
 vi.mock('./copieAvantMod', () => ({ proposerCopieAvantMod: (...a: unknown[]) => f.copie(...a) }));
 vi.mock('./progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>) => travail(7) }));
 
-import { installerModNexus } from './installNexus';
+import { installerModNexus, nomParFirehouse, oublierNomsLus } from './installNexus';
 
 const fichier = (file_id: number, taille = 1048576) => ({ file_id, nom: `Fichier ${file_id}`, version: '1.0', taille });
 const prep = (mod: number, file: number, prerequis: PreparationModPc['prerequis'] = []): PreparationModPc => ({
@@ -100,6 +106,8 @@ beforeEach(() => {
   f.telecharger.mockImplementation(async () => ({ etat: 'pret' }));
   f.installes.mockImplementation(async () => []);
   f.accordSteam.mockImplementation(async () => ({ accepte: false, ligne: null }));
+  f.nomMod.mockImplementation(async () => null);
+  oublierNomsLus();
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -147,7 +155,8 @@ describe('installer un mod servi par Firehouse', () => {
     f.confirmer.mockImplementationOnce(async () => true).mockImplementationOnce(async () => false);
     expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL' })).toBe(false);
     expect(f.confirmer).toHaveBeenCalledTimes(2);
-    expect(f.confirmer.mock.calls[1][0]).toContain('a besoin de');
+    // Sans nom (ni fiche, ni liste, ni Firehouse) : une tournure, jamais « mod 2380 ».
+    expect(f.confirmer.mock.calls[1][0]).toBe('🧩 « ArchiveXL » a besoin d’un autre mod (son nom n’est pas connu)');
     expect(f.poser).not.toHaveBeenCalled();
   });
 
@@ -371,18 +380,86 @@ describe('installer un mod servi par Firehouse', () => {
     expect(f.telecharger).not.toHaveBeenCalled();
   });
 
-  it('le nom du prérequis : la fiche, sinon les listes affichées, sinon « mod N »', async () => {
+  it('le nom du prérequis : la fiche, sinon les listes affichées, sinon Firehouse (route 2), sinon une tournure sans guillemets (MS1 : jamais « mod N »)', async () => {
     // Fiche sans nom pour lui : le nom des listes.
     f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 3169 ? prepRe4('') : prep(14, 6737)));
     f.plan.mockImplementation(async (_id: number, _d: string, mod: number) => planRe4(mod, PLAN_FLUFFY_REFUSE));
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' }, new Map([[14, 'Fluffy (liste)']]))).toBe(false);
     expect(f.informer.mock.calls[0][1]).toContain('« Fluffy (liste) »');
-    // Ni fiche, ni liste : « mod 14 ».
+    expect(f.nomMod).not.toHaveBeenCalled();
+    // Ni fiche, ni liste : le nom servi par Firehouse (route 2), demandé une seule fois pour ce profil.
     f.informer.mockClear();
     f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 3169 ? prep(3169, 17791) : prep(14, 6737)));
+    f.nomMod.mockImplementation(async () => 'Fluffy Mod Manager');
     expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
-    expect(f.informer.mock.calls[0][1]).toContain('« mod 14 »');
+    expect(f.informer.mock.calls[0][1]).toContain('« Fluffy Mod Manager »');
+    expect(f.nomMod.mock.calls[0]).toEqual([12, 'residentevil42023', 14, 'seb']);
+    // Firehouse injoignable (ou le mod caché à ce profil) : une tournure sans guillemets, jamais le numéro.
+    oublierNomsLus();
+    f.informer.mockClear();
+    f.nomMod.mockImplementation(async () => {
+      throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    });
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(false);
+    expect(f.informer.mock.calls[0][1]).toContain('Il a besoin d’un autre mod (son nom n’est pas connu), que Frogtend ne peut pas installer seul');
+    expect(f.informer.mock.calls[0][1]).not.toContain('« un autre');
+    expect(f.informer.mock.calls[0][1]).not.toContain('mod 14');
     expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('MS1 : un prérequis que la fiche ne nomme pas est dit dans l’accord sous le nom servi par Firehouse (route 2)', async () => {
+    f.preparer.mockImplementation(async () => prep(102004, 447467, [{ mod_id: 42731, nom: '', essentiel: false, deja_pose: false, fichier: fichier(5) }]));
+    f.nomMod.mockImplementation(async () => 'Azurite Weathers and Seasons');
+    f.confirmer.mockImplementation(async () => false);
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 102004, nom: 'Sharp and Colorful' })).toBe(false);
+    const message = String((f.confirmer.mock.calls[0][1] as { message: string }).message);
+    expect(message).toContain('« Azurite Weathers and Seasons »');
+    expect(message).not.toContain('42731');
+    expect(f.nomMod.mock.calls[0]).toEqual([12, 'skyrimspecialedition', 42731, 'seb']);
+  });
+
+  it('MS1 : la route 2 — jeton refusé ou profil changé arrêtent ; réseau, 5xx, 429 : repli muet ; sans profil, rien n’est gardé', async () => {
+    for (const sorte of ['jeton_refuse', 'perimee']) {
+      f.nomMod.mockImplementationOnce(async () => {
+        throw { sorte, motif: 'x' };
+      });
+      await expect(nomParFirehouse(12, 'skyrimspecialedition', 1, 'seb')).rejects.toMatchObject({ sorte });
+    }
+    for (const sorte of ['reseau', 'serveur']) {
+      f.nomMod.mockImplementationOnce(async () => {
+        throw { sorte, motif: 'x' };
+      });
+      expect(await nomParFirehouse(12, 'skyrimspecialedition', 1, 'seb')).toBeNull();
+    }
+    // Gardé pour un profil : une seule question.
+    f.nomMod.mockClear();
+    f.nomMod.mockImplementation(async () => 'Azurite');
+    expect(await nomParFirehouse(12, 'skyrimspecialedition', 2, 'seb')).toBe('Azurite');
+    expect(await nomParFirehouse(12, 'skyrimspecialedition', 2, 'seb')).toBe('Azurite');
+    expect(f.nomMod).toHaveBeenCalledTimes(1);
+    // Jamais pour un autre profil, ni sans profil.
+    await nomParFirehouse(12, 'skyrimspecialedition', 2, 'flip');
+    await nomParFirehouse(12, 'skyrimspecialedition', 2, null);
+    await nomParFirehouse(12, 'skyrimspecialedition', 2, null);
+    expect(f.nomMod).toHaveBeenCalledTimes(4);
+  });
+
+  it('MS1 : une lecture des noms qui dure se montre (« Frogtend prépare l’accord… »)', async () => {
+    vi.useFakeTimers();
+    try {
+      f.preparer.mockImplementation(async () => prep(102004, 447467, [{ mod_id: 42731, nom: '', essentiel: false, deja_pose: false, fichier: fichier(5) }]));
+      let finir: (n: string) => void = () => {};
+      f.nomMod.mockImplementation(() => new Promise<string>((r) => (finir = r)));
+      f.confirmer.mockImplementation(async () => false);
+      const fin = installerModNexus(12, 'skyrimspecialedition', { mod_id: 102004, nom: 'Sharp and Colorful' });
+      await vi.advanceTimersByTimeAsync(450);
+      expect(f.attente).toHaveBeenCalledWith('🧩 Frogtend prépare l’accord…');
+      finir('Azurite');
+      await vi.runAllTimersAsync();
+      expect(await fin).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('la préparation du prérequis échoue chez Firehouse : dit au nom du mod qui le demande, rien téléchargé', async () => {

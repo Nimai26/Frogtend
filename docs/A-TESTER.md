@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 Mods simples, 1re partie (0.262.0, lot MS1) — une étape à la fois
+- [ ] 1. Cyberpunk ▸ 🧩 Mods : le sélecteur dit « 📚 Trouver des mods » (sans nombre) ; dedans, l'onglet « Tous » garde
+      son nombre.
+- [ ] 2. Skyrim ▸ 🧩 Mods ▸ 📦 Packs : chaque carte dit UNE fois « 17 éléments » (plus de « Conseillé par Firehouse »
+      répété) ; copie un pack, partage-le : le bouton devient « 🔒 Ne plus partager » ; re-clique : il redevient
+      « 👪 Partager avec la famille » ; supprime la copie.
+- [ ] 3. Skyrim ▸ Trouver des mods ▸ « Sharp and Colorful » ▸ Installer (NE PAS valider) : plus de « 💾 Tes parties » ;
+      les mods demandés sont nommés (Azurite, Community Shaders, Lux) — plus jamais « mod 42731 ». Annuler.
+- [ ] 4. Un écran de triches Cheat Engine avec un nombre, au bureau : l'aide dit « LB / RB ou Page préc. / Page suiv. ».
+
 ## 🧰 Les nombres des triches (0.261.2) — une étape à la fois
 - [x] 1. (✅ Seb 13/12 : « ça fonctionne nickel ! ») Batman AK, menu en jeu ▸ 🧰 Cheat Engine ▸ « Points d'amélioration Waynetech » (ligne libre) : ◀ ▶ à la croix
       de la MANETTE changent le nombre (« 11 … » puis 11) ; en jeu, le menu des améliorations montre le même nombre.

@@ -438,6 +438,17 @@ pub fn elements_vus(plan: &np::PlanPack, pack: &np::Pack, poses: &[u64], outils:
         .collect()
 }
 
+/// MS1 : le nom d'un prérequis ajouté d'office — celui de la fiche de l'élément, sinon celui de Firehouse (route 2 du
+/// contrat 1.54, `GET /nexus/{jeu}/mod/{id}?prerequis=1`), sinon une chaîne VIDE (l'interface dit alors une tournure
+/// sans nom) : jamais un numéro (« mod 42731 »). Un jeton refusé remonte ; toute autre erreur de la route 2 : vide.
+pub async fn nom_du_prerequis(relais: &nr::Relais<'_>, domaine: &str, mod_id: u64, noms_fiche: &[(u64, String)]) -> Resultat<String> {
+    if let Some(n) = noms_fiche.iter().find(|(i, _)| *i == mod_id).map(|(_, n)| n.trim().to_string()).filter(|n| !n.is_empty()) {
+        return Ok(n);
+    }
+    let m = garder_401(relais.mod_nexus(domaine, mod_id).await)?.flatten();
+    Ok(super::mods_pc::nom_du_mod(m.as_ref()).unwrap_or_default())
+}
+
 /// Le pack et son plan, de la MÊME révision : un plan calculé pour une autre révision que le pack lu est relu une fois
 /// (pack et plan) ; s'ils diffèrent encore, le pack change en ce moment : `Conflit(PACK_CHANGE)`.
 pub async fn pack_et_plan(relais: &nr::Relais<'_>, domaine: &str, pack_id: &str, version: &nr::VersionJeu, arret: &(dyn Fn() -> bool + Send + Sync)) -> Resultat<(np::Pack, np::PlanPack)> {
@@ -536,7 +547,7 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
                 continue;
             }
             let fichier = garder_401(relais.fichiers(&domaine, m).await)?.flatten().as_ref().and_then(super::mods_pc::fichier_principal).map(FichierVu::de);
-            let nom = noms.iter().find(|(i, _)| *i == m).map(|(_, n)| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("mod {m}"));
+            let nom = nom_du_prerequis(&relais, &domaine, m, &noms).await?;
             prerequis_ajoutes.push(PrerequisAjoute { mod_id: m, nom, pour: vec![x.e.index], fichier });
         }
     }
@@ -1095,6 +1106,41 @@ mod tests {
         assert!(elements_avec_choix(&pack.bruts, 40, 173, &["x".into()]).is_err());
         assert_eq!(choix_nets_pack(&[" a ".into(), "a".into(), "b".into()]).unwrap(), ["a", "b"]);
         assert!(choix_nets_pack(&[]).is_err() && choix_nets_pack(&["a b,c".into()]).is_err());
+    }
+
+    /// MS1 : un prérequis ajouté d'office que la fiche ne nomme pas : le nom de la route 2, sinon VIDE — jamais « mod N ».
+    /// (Réponses simulées : la forme de la route 2 est celle du contrat 1.54, CET 107 ; 42731 inconnu : 404.)
+    #[tokio::test]
+    async fn ms1_un_prerequis_de_pack_n_est_jamais_nomme_par_son_numero() {
+        use httpmock::prelude::*;
+        let s = MockServer::start();
+        let base = "/api/jeux/v1/nexus/skyrimspecialedition";
+        let route2 = s.mock(|w, t| {
+            w.method(GET).path(format!("{base}/mod/107")).query_param("prerequis", "1");
+            t.status(200).json_body(crate::nexus_relais::exemples::mod_cet());
+        });
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{base}/mod/42731"));
+            t.status(404).json_body(serde_json::json!({"ok": false, "code": "introuvable", "detail": "mod inconnu"}));
+        });
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{base}/mod/43158"));
+            t.status(503).json_body(serde_json::json!({"ok": false, "code": "nexus_indisponible", "detail": "x"}));
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let fiche = vec![(86492u64, "Community Shaders".to_string()), (107u64, "  ".to_string())];
+        // La fiche d'abord (sans rien demander à Firehouse).
+        assert_eq!(nom_du_prerequis(&r, "skyrimspecialedition", 86492, &fiche).await.unwrap(), "Community Shaders");
+        // Un nom vide dans la fiche : la route 2.
+        assert_eq!(nom_du_prerequis(&r, "skyrimspecialedition", 107, &fiche).await.unwrap(), "Cyber Engine Tweaks");
+        route2.assert_hits(1);
+        // Inconnu (404) : vide, jamais « mod 42731 ».
+        assert_eq!(nom_du_prerequis(&r, "skyrimspecialedition", 42731, &fiche).await.unwrap(), "");
+        // Firehouse indisponible : vide aussi (l'accord reste possible).
+        let r2 = nr::Relais::avec(&c, &g, || 1_795_618_800 + 3600);
+        assert_eq!(nom_du_prerequis(&r2, "skyrimspecialedition", 43158, &[]).await.unwrap(), "");
     }
 
     #[tokio::test]

@@ -31,7 +31,7 @@ import { auCanape } from '$lib/taodbox/canape';
 import { accordModSteam } from './cheatengine';
 import { copieAProposer, proposerCopieAvantMod } from './copieAvantMod';
 import { poser, preparer, telecharger, type APoser, type ModAParcourir, type Parcours } from './installNexus';
-import { accordOutil, ideesDites, nomOutilAffiche } from './modsNexus';
+import { accordOutil, deCiter, ideesDites, nomOutilAffiche, nomPrerequis, REPLI_ELEMENT_PACK, REPLI_INCONNU } from './modsNexus';
 import { ligneGardeDeCote } from './modsPc';
 import { avecProgres } from './progres.svelte';
 import { compatDouteuses, conflitsNouveaux, elementsSautes, ordreDePose, texteAccordPack, texteBilanPack, texteConflitsNouveaux, texteRienAInstaller, type BilanPack } from './packs';
@@ -41,7 +41,8 @@ export const TEXTE_PACK_CHANGE = 'Le pack a changé chez Firehouse pendant l’i
 /** La case de l'accord unique quand des outils déjà posés ont une nouvelle version. */
 export const CASE_MAJ_OUTILS = 'Mettre aussi à jour les outils déjà posés';
 
-const nomElement = (e: ElementPlanPackPc) => e.nom?.trim() || (e.mod_id ? `mod ${e.mod_id}` : (e.cle ?? 'élément'));
+// MS1 : un mod sans nom n'est jamais dit par son numéro.
+const nomElement = (e: ElementPlanPackPc) => e.nom?.trim() || (e.mod_id ? REPLI_ELEMENT_PACK : (e.cle ?? 'élément'));
 const jetonRefuse = (e: unknown) => estErreurCoeur(e) && e.sorte === 'jeton_refuse';
 
 /** Ce que la personne a décidé dans l'accord unique. */
@@ -141,7 +142,8 @@ async function installerPackAccepte(
     prevus: new Set(),
     enCours: new Set(),
     noms: new Map([
-      ...plan.prerequis_ajoutes.map((x) => [x.mod_id, x.nom] as [number, string]),
+      // MS1 : un nom vide (Firehouse ne l'a pas donné) n'entre pas : le parcours le demandera à Firehouse (route 2).
+      ...plan.prerequis_ajoutes.filter((x) => x.nom?.trim()).map((x) => [x.mod_id, x.nom] as [number, string]),
       ...plan.elements.filter((e) => e.mod_id !== null && e.nom?.trim()).map((e) => [e.mod_id as number, e.nom] as [number, string]),
     ]),
     // Tout ce que l'accord unique a dit : outils (y compris ceux qui ont une nouvelle version), avertissements (chaque
@@ -173,14 +175,14 @@ async function installerPackAccepte(
         if (r.etat === 'fait') {
           revision = r.pack.revision;
           acceptees.add(r.pack.revision);
-          toast(`🧩 Choix de « ${m.nom} » gardés dans le pack : la prochaine fois, plus de question.`);
+          toast(`🧩 Choix ${deCiter(m.nom)} gardés dans le pack : la prochaine fois, plus de question.`);
           return true;
         }
         packChange = true;
         return false;
       } catch (x) {
         if (jetonRefuse(x)) throw x;
-        toast(`Les choix de « ${m.nom} » n’ont pas pu être gardés dans le pack (${motifDuRefus(x)}) : ils servent pour cette installation.`, 'alerte');
+        toast(`Les choix ${deCiter(m.nom)} n’ont pas pu être gardés dans le pack (${motifDuRefus(x)}) : ils servent pour cette installation.`, 'alerte');
         return true;
       }
     },
@@ -199,7 +201,7 @@ async function installerPackAccepte(
     // Un prérequis du pack qui n'a pas pu être préparé : celui-ci est sauté (aucune nouvelle question).
     const manque = e.prerequis.find((x) => echoues.has(x));
     if (manque !== undefined) {
-      sauter(m.nom, `il a besoin de « ${echoues.get(manque)} », qui n’a pas pu être préparé`);
+      sauter(m.nom, `il a besoin ${deCiter(echoues.get(manque) ?? REPLI_INCONNU)}, qui n’a pas pu être préparé`);
       echoues.set(e.mod_id, m.nom);
       continue;
     }
@@ -272,7 +274,7 @@ async function installerPackAccepte(
     // Un prérequis (préparé pour lui) qui n'est pas arrivé : celui-ci ne se posera pas.
     const manque = x.r.plan.prerequis.find((y) => pasRecus.has(y.mod_id));
     if (manque) {
-      sauter(x.m.nom, `il a besoin de « ${p.noms.get(manque.mod_id) ?? `mod ${manque.mod_id}`} », qui n’a pas pu être téléchargé`);
+      sauter(x.m.nom, `il a besoin ${deCiter(nomPrerequis(p.noms.get(manque.mod_id), REPLI_INCONNU))}, qui n’a pas pu être téléchargé`);
       pasRecus.add(x.m.mod_id);
       continue;
     }

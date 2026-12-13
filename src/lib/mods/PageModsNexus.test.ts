@@ -110,7 +110,7 @@ async function ouvrir(canape = false) {
   if (canape) document.documentElement.setAttribute('data-taodbox', '');
   render(PageModsPc);
   await attendre();
-  await fireEvent.click(screen.getByRole('button', { name: /Tous les mods/ }));
+  await fireEvent.click(screen.getByRole('button', { name: '📚 Trouver des mods' }));
   await attendre();
 }
 const lignes = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')];
@@ -142,10 +142,13 @@ afterEach(() => {
 });
 
 describe('« Tous les mods » au bureau', () => {
-  it('le sélecteur, les recommandés d’abord, le total de tous dans le sélecteur ; « Mes mods » reste la liste d’avant', async () => {
+  it('le sélecteur « 📚 Trouver des mods » (sans total), les recommandés d’abord, le total sur l’onglet « Tous » ; « Mes mods » reste la liste d’avant', async () => {
     await ouvrir();
     expect(screen.getByRole('group', { name: 'Quels mods montrer' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: `📚 Tous les mods (${(24713).toLocaleString('fr-FR')})` }).getAttribute('aria-pressed')).toBe('true');
+    // MS1 (s, Seb 13/12) : le total n'est plus dans le sélecteur, seulement sur l'onglet « 📚 Tous ».
+    const sel = screen.getByRole('button', { name: '📚 Trouver des mods' });
+    expect(sel.getAttribute('aria-pressed')).toBe('true');
+    expect(sel.textContent?.trim()).toBe('📚 Trouver des mods');
     expect(f.liste.mock.calls.map((c) => [c[2], c[3], c[4]])).toEqual([
       ['recommandes', 0, 50],
       ['tous', 0, 50],
@@ -191,6 +194,25 @@ describe('« Tous les mods » au bureau', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Les plus téléchargés' }));
     await attendre();
     expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'downloads']);
+  });
+
+  // Forme SIMULÉE (aucun exemple réel d'une liste servie avec `version_jeu_reconnue: null`).
+  it('MS1 : version du jeu non reconnue — la raison commune dite UNE fois en tête, chaque ligne et la fiche gardent le mot court ; un ✅ : « mods marqués ❔ »', async () => {
+    const inconnue = { compatible: null, certitude: null, raison: 'exe 1.6.1170 pas encore rattaché' };
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string) =>
+      liste === 'tous'
+        ? page([mod(1, { compatibilite: inconnue }), mod(2, { compatibilite: inconnue }), mod(3, { compatibilite: { compatible: true, certitude: 'haute', raison: 'toutes versions' } })], { version_jeu_reconnue: null })
+        : page([]),
+    );
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(screen.getAllByText('❔ Version du jeu non reconnue : compatibilité inconnue pour les mods marqués ❔ (exe 1.6.1170 pas encore rattaché).')).toHaveLength(1);
+    expect(within(lignes()[0]).getByText('❔ Compatibilité inconnue')).toBeTruthy();
+    expect(within(lignes()[1]).getByText('❔ Compatibilité inconnue')).toBeTruthy();
+    // La fiche (colonne de détail, mod 1) : le mot court, sans la raison redite.
+    expect(document.body.textContent).not.toContain('❔ Compatibilité inconnue — ');
+    expect(document.body.textContent?.split('exe 1.6.1170 pas encore rattaché').length).toBe(2);
   });
 
   it('« Voir 50 de plus » demande la page suivante chez Firehouse et écarte un mod déjà affiché ; le focus va au premier ajouté', async () => {

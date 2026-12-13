@@ -126,7 +126,7 @@ export function lignesNexus(mods: ModPcNexus[], poses: ModInstalle[], domaine: s
     if (vus.has(m.mod_id)) continue;
     vus.add(m.mod_id);
     const pose = poses.find((p) => p.etat === 'installe' && p.domaine === domaine && p.mod_id === m.mod_id) ?? null;
-    r.push({ cle: `nx-${m.mod_id}`, nom: m.nom || `Mod ${m.mod_id}`, description: m.fiche_fr?.description?.trim() ?? '', mod: m, pose });
+    r.push({ cle: `nx-${m.mod_id}`, nom: m.nom?.trim() || 'Mod sans nom', description: m.fiche_fr?.description?.trim() ?? '', mod: m, pose });
   }
   return r;
 }
@@ -161,6 +161,40 @@ export function messageVersion(l: Pick<ListeModsPc, 'version_jeu_reconnue'> | nu
   return '❔ Version du jeu non reconnue : compatibilité inconnue pour tous.';
 }
 
+/** Un verdict « ❔ Compatibilité inconnue » (ni vrai, ni faux, ni en cours). */
+function compatInconnue(c: CompatibiliteModPc | null | undefined): boolean {
+  return !!c && !c.en_cours && c.compatible !== true && c.compatible !== false;
+}
+
+/** MS1 : la version du jeu n'est pas reconnue et TOUS les verdicts inconnus de la liste portent la même raison : cette
+ * raison (dite une fois en tête) ; `null` sinon. */
+export function raisonCommuneInconnue(l: Pick<ListeModsPc, 'version_jeu_reconnue' | 'mods'> | null): string | null {
+  if (!l || l.version_jeu_reconnue) return null;
+  const raisons = new Set(l.mods.filter((m) => compatInconnue(m.compatibilite)).map((m) => m.compatibilite?.raison?.trim() ?? ''));
+  const [r] = [...raisons];
+  return raisons.size === 1 && r ? r : null;
+}
+
+/** MS1 (Seb 13/12) : la version du jeu n'est pas reconnue (`version_jeu_reconnue: null`) et des mods de la liste ont un
+ * verdict : « version du jeu non reconnue » (texte servi 1.62 § 2 bis) est dit UNE fois en tête, avec la raison commune
+ * des verdicts inconnus quand ils en ont une ; « pour tous » seulement si aucun mod n'a de verdict sûr (des règles
+ * indépendantes de la version peuvent en donner un) — sinon « pour les mods marqués ❔ ». Chaque ligne garde le mot
+ * court. `null` : rien à dire en tête. */
+export function messageVersionEnTete(l: Pick<ListeModsPc, 'version_jeu_reconnue' | 'mods'> | null): string | null {
+  if (!l || l.version_jeu_reconnue || !l.mods.some((m) => compatInconnue(m.compatibilite))) return null;
+  const certains = l.mods.some((m) => !!m.compatibilite && !m.compatibilite.en_cours && (m.compatibilite.compatible === true || m.compatibilite.compatible === false));
+  const r = raisonCommuneInconnue(l);
+  return `❔ Version du jeu non reconnue : compatibilité inconnue ${certains ? 'pour les mods marqués ❔' : 'pour tous'}${r ? ` (${r})` : ''}.`;
+}
+
+/** MS1 : la raison d'un verdict à dire dans la fiche d'un mod — pas pendant une vérification, ni quand c'est EXACTEMENT
+ * la raison déjà dite en tête (`raisonEnTete`) pour un verdict inconnu ; une autre raison reste dite. */
+export function raisonCompatDansFiche(c: CompatibiliteModPc | null | undefined, raisonEnTete: string | null): string | null {
+  if (!c || c.en_cours || !c.raison?.trim()) return null;
+  if (raisonEnTete && compatInconnue(c) && c.raison.trim() === raisonEnTete.trim()) return null;
+  return c.raison.trim();
+}
+
 /** Pourquoi une liste est vide (jamais un écran muet). */
 export function pourquoiVideNexus(onglet: string, recherche: string, erreur: string | null, sansVersion: string | null): string {
   if (erreur) return `⚠ ${erreur}`;
@@ -171,9 +205,55 @@ export function pourquoiVideNexus(onglet: string, recherche: string, erreur: str
   return 'Aucun mod pour ce jeu pour l’instant.';
 }
 
-/** Le libellé du sélecteur « Tous les mods (24 713) » (`null` : total pas encore connu). */
-export function libelleTousLesMods(total: number | null): string {
-  return total === null ? 'Tous les mods' : `Tous les mods (${nombre(total)})`;
+/** MS1 (s, Seb 13/12 : « Tous les mods (28 717) », « c'est de la folie ») : le libellé du sélecteur, sans total (le
+ * total ne reste que sur l'onglet « 📚 Tous », à l'intérieur). */
+export const LIBELLE_TROUVER_DES_MODS = '📚 Trouver des mods';
+
+// ---- MS1 (Seb 13/12) : un mod sans nom connu n'est jamais dit par son numéro (« mod 42731 »), ni comme un nom ----
+// Un REPLI est une tournure (« un autre mod dont il a besoin ») : retenue ici pour être dite SANS guillemets par
+// `citer` et `deCiter`, la seule façon de citer un mod qui peut ne pas avoir de nom.
+const replis = new Set<string>();
+
+/** Retient une tournure de repli (dite sans guillemets) et la rend. */
+export function repliMod(t: string): string {
+  replis.add(t.trim());
+  return t.trim();
+}
+
+/** Un prérequis sans nom, dans un accord (suivi de sa taille : deux prérequis sans nom restent distinguables). */
+export const REPLI_PREREQUIS = repliMod('un autre mod dont il a besoin');
+/** Un mod sans nom, quand rien d'autre n'est connu de lui. */
+export const REPLI_INCONNU = repliMod('un autre mod (son nom n’est pas connu)');
+/** Un élément d'un pack sans nom. */
+export const REPLI_ELEMENT_PACK = repliMod('un mod du pack (son nom n’est pas connu)');
+
+/** Ce nom est-il une tournure de repli (pas un vrai nom) ? */
+export function estRepli(n: string): boolean {
+  return replis.has(n.trim());
+}
+
+/** « « Nom » », ou la tournure de repli telle quelle (jamais entre guillemets). */
+export function citer(n: string): string {
+  return estRepli(n) ? n.trim() : `« ${n.trim()} »`;
+}
+
+/** « de « Nom » », ou la tournure avec son article contracté (« d’un autre mod… », « du mod dont… »). */
+export function deCiter(n: string): string {
+  const t = n.trim();
+  if (!estRepli(t)) return `de « ${t} »`;
+  if (t.startsWith('le ')) return `du ${t.slice(3)}`;
+  if (/^une? /.test(t)) return `d’${t}`;
+  return `de ${t}`;
+}
+
+/** Le nom d'un prérequis, ou une tournure de repli (jamais un numéro). */
+export function nomPrerequis(nom: string | null | undefined, repli: string = REPLI_PREREQUIS): string {
+  return nom?.trim() || repliMod(repli);
+}
+
+/** Dans le parcours d'installation, un prérequis sans nom est « le mod dont « X » a besoin ». */
+export function repliDansLeParcours(parent: string): string {
+  return repliMod(`le mod dont ${citer(parent)} a besoin`);
 }
 
 /** La taille dite (« inconnue » sinon). */
@@ -264,11 +344,11 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   if (ajoutes.length) {
     l.push(
       `Il a besoin de ${ajoutes.length > 1 ? 'ces outils, ajoutés d’office' : 'cet outil, ajouté d’office'} : ${ajoutes
-        .map((x) => `« ${x.nom || `mod ${x.mod_id}`} » (${x.fichier ? tailleDite(x.fichier.taille) : 'pas de fichier à installer d’un clic'})`)
+        .map((x) => `${citer(nomPrerequis(x.nom))} (${x.fichier ? tailleDite(x.fichier.taille) : 'pas de fichier à installer d’un clic'})`)
         .join(', ')}.`,
     );
   }
-  if (deja.length) l.push(`Déjà là : ${deja.map((x) => `« ${x.nom || `mod ${x.mod_id}`} »`).join(', ')}.`);
+  if (deja.length) l.push(`Déjà là : ${deja.map((x) => citer(nomPrerequis(x.nom, REPLI_INCONNU))).join(', ')}.`);
   if (p.autres_prerequis.length) l.push(`⚠ Il demande aussi, à installer toi-même : ${p.autres_prerequis.join(', ')}.`);
   // M3c : « En tout » seulement quand tous les outils sont connus (sinon une seconde question les dira).
   if ((ajoutes.length || outils.length) && p.outils_connus !== false) l.push(`En tout : ${total === null ? 'taille en partie inconnue' : taille(total)}, préparé par Firehouse puis téléchargé.`);
@@ -285,7 +365,9 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
   // plan, avec son motif ; un mod posable n'en a pas besoin : aucun avertissement générique ici (essai de Seb, 07/12).
   l.push(...texteGestes(p.a_la_main ?? [], canape));
   if (p.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
-  if (p.sauvegardes?.trim()) l.push(`💾 Tes parties : ${p.sauvegardes.trim()}`);
+  // MS1 (k, Seb 13/12) : le texte des parties du JEU n'est pas dit pour un preset ReShade (connu avant le oui) : il ne
+  // touche pas aux parties. Sinon, il reste dit (en attendant que Firehouse dise « touche aux parties » par mod).
+  if (p.sauvegardes?.trim() && !p.preset) l.push(`💾 Tes parties : ${p.sauvegardes.trim()}`);
   l.push(p.gestionnaire === 'fluffy' ? LIGNE_GARDE_FLUFFY : garde);
   return l.join('\n\n');
 }
@@ -293,7 +375,7 @@ export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string
 /** Le texte de l'avertissement d'une compatibilité `false` de certitude moyenne (contournable). */
 export function texteAvertissementCompat(nom: string, c: CompatibiliteModPc): string {
   const raison = c.raison?.trim();
-  return `Firehouse pense que « ${nom} » ne marche sans doute pas avec ta version du jeu${raison ? ` (${raison})` : ''}. Tu peux l’installer quand même : Frogtend garde de côté tout ce qu’il remplace et peut le retirer.`;
+  return `Firehouse pense que ${citer(nom)} ne marche sans doute pas avec ta version du jeu${raison ? ` (${raison})` : ''}. Tu peux l’installer quand même : Frogtend garde de côté tout ce qu’il remplace et peut le retirer.`;
 }
 
 /** Ce que dit le compte rendu d'une pose réussie. M3a : un mod qui attend un geste à la main est « posé, à activer »
@@ -303,8 +385,8 @@ export function bilanPose(nom: string, b: { ajoutes: number; remplaces: number }
   const etat = gestes.length ? '✋ posé, à activer' : 'installé';
   const reste = gestes.length ? ` À faire${canape ? ' à la souris, sur l’écran du PC' : ''} : ${gestes.join(' ; ')}` : '';
   // M3b : un mod confié à Fluffy : son archive est déposée chez lui (rien n'est posé dans le jeu par Frogtend).
-  if (confie) return `🧩 « ${nom} » ${etat} : déposé chez Fluffy Mod Manager, rien n’a été changé dans le jeu.${inconnue}${reste}`;
-  return `🧩 « ${nom} » ${etat} : ${b.ajoutes} fichier(s) ajouté(s), ${b.remplaces} remplacé(s) (gardés de côté).${inconnue}${reste}`;
+  if (confie) return `🧩 ${citer(nom)} ${etat} : déposé chez Fluffy Mod Manager, rien n’a été changé dans le jeu.${inconnue}${reste}`;
+  return `🧩 ${citer(nom)} ${etat} : ${b.ajoutes} fichier(s) ajouté(s), ${b.remplaces} remplacé(s) (gardés de côté).${inconnue}${reste}`;
 }
 
 // ---- M3a (04/12) : les OUTILS de mods (contrat 1.63, lot 1) ----
@@ -461,7 +543,7 @@ export function texteAccordOutils(
   if (!nouveaux.length && !importants.length && !gestes.length) return null;
   const l: string[] = [];
   if (nouveaux.length) {
-    l.push(`Pour que « ${nom} » marche, Frogtend installe aussi :`);
+    l.push(`Pour que ${citer(nom)} marche, Frogtend installe aussi :`);
     l.push(...lignesOutils(nouveaux));
     l.push(`⏱ ${dureeOutils(nouveaux)}`);
   }
@@ -661,15 +743,17 @@ export function motifSansPoseDemande(d: DemandeModsPc | null | undefined, domain
  * PC. Un texte par cause : `a_obtenir` (Firehouse ne l'a pas encore), `refuse` (Frogtend ne sait pas l'installer
  * seul), `a_la_main` (avec le texte de Firehouse, jamais exécuté). `null` : un autre arrêt (dit tel quel). */
 export function texteBlocagePrerequis(nom: string, cause: string | undefined, message: string): string | null {
-  if (cause === 'a_obtenir') return `Firehouse n’a pas encore « ${nom} » : réessaie plus tard. Rien n’a été installé.`;
-  if (cause === 'refuse') return `Il a besoin de « ${nom} », que Frogtend ne peut pas installer seul : rien n’a été installé.`;
-  if (cause === 'a_la_main') return `Il a besoin de « ${nom} », qui s’installe à la main pour l’instant : rien n’a été installé.\n\n${message}`;
+  // Dit au nom du mod qui le demande : un prérequis sans nom y est « un autre mod (son nom n'est pas connu) ».
+  const n = estRepli(nom) ? REPLI_INCONNU : nom;
+  if (cause === 'a_obtenir') return `Firehouse n’a pas encore ${citer(n)} : réessaie plus tard. Rien n’a été installé.`;
+  if (cause === 'refuse') return `Il a besoin ${deCiter(n)}, que Frogtend ne peut pas installer seul : rien n’a été installé.`;
+  if (cause === 'a_la_main') return `Il a besoin ${deCiter(n)}, qui s’installe à la main pour l’instant : rien n’a été installé.\n\n${message}`;
   return null;
 }
 
 /** Le message quand la préparation d'un PRÉREQUIS chez Firehouse échoue (dit au nom du mod qui le demande). */
 export function texteEchecPrerequis(nom: string, motif: string): string {
-  return `Il a besoin de « ${nom} », que Firehouse n’a pas pu préparer : rien n’a été installé.\n\n${motif}`;
+  return `Il a besoin ${deCiter(estRepli(nom) ? REPLI_INCONNU : nom)}, que Firehouse n’a pas pu préparer : rien n’a été installé.\n\n${motif}`;
 }
 
 /** Une demande prête dont le jeu de Nexus n'est pas celui retenu pour ce jeu (jamais remplacé en silence) : le jeu

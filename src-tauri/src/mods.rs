@@ -3667,6 +3667,25 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &cra
     Ok((regles, archive, ini))
 }
 
+/// MS1 : un mod nécessaire dit à l'écran — « « Nom » », ou sans nom « un autre mod (son nom n'est pas connu) » : jamais
+/// son numéro.
+pub fn nom_ou_autre_mod(nom: Option<&str>) -> String {
+    match nom.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => format!("« {n} »"),
+        None => "un autre mod (son nom n'est pas connu)".into(),
+    }
+}
+
+/// MS1 (k, Seb 13/12) : le texte `sauvegardes` du savoir à noter au manifeste d'un mod de Nexus — aucun pour un PRESET
+/// ReShade (`preset_reshade` du plan), qui ne touche pas aux parties ; celui du savoir sinon. Un preset posé AVANT ce lot
+/// garde le texte noté (son retrait le dit encore) : jamais deviné après coup, en attendant le besoin 88 de Firehouse.
+pub fn sauvegardes_a_noter(savoir: &crate::nexus_relais::SavoirNexus, plan: &crate::nexus_relais::PlanNexus) -> Option<String> {
+    if plan.preset_reshade.as_ref().is_some_and(|x| !x.is_null()) {
+        return None;
+    }
+    savoir.sauvegardes.clone()
+}
+
 /// M3c : un autre preset ReShade est déjà choisi pour ce jeu (un seul à la fois).
 pub const PRESET_DEJA_CHOISI: &str = "Un autre preset est déjà choisi pour ce jeu : retire-le d'abord. Rien n'est installé.";
 
@@ -4069,10 +4088,8 @@ fn installer_plan_nexus_interne(
         match a {
             ActionPlan::InstallerPrerequis { mod_id, .. } => {
                 if !d.prerequis_poses.contains(mod_id) {
-                    manquants.push(match d.noms_prerequis.get(mod_id).map(|n| n.trim()).filter(|n| !n.is_empty()) {
-                        Some(n) => format!("« {n} » (mod {mod_id})"),
-                        None => format!("mod {mod_id}"),
-                    });
+                    // MS1 : le NOM seulement (jamais « mod 2380 » à l'écran) ; sans nom : une tournure sans numéro.
+                    manquants.push(nom_ou_autre_mod(d.noms_prerequis.get(mod_id).map(String::as_str)));
                 }
             }
             ActionPlan::PoserMod(p) => poses.push(p),
@@ -4089,7 +4106,7 @@ fn installer_plan_nexus_interne(
         }
     }
     if !manquants.is_empty() {
-        return Err(code("prerequis_refuse", Erreur::Refus(format!("Ce mod a besoin d'abord de : {}. Pose-le(s) avant : rien n'est installé.", manquants.join(", ")))));
+        return Err(code("prerequis_refuse", Erreur::Refus(format!("Ce mod a besoin d'abord de : {}. Pose-le{} avant : rien n'est installé.", manquants.join(", "), if manquants.len() > 1 { "s" } else { "" }))));
     }
     // M3b : jamais deux poseurs sur un même jeu. Sous Fluffy, Frogtend ne pose RIEN dans le jeu (seulement des outils et
     // le dépôt de l'archive) ; sous Frogtend, rien n'est déposé chez un outil.
@@ -4304,7 +4321,9 @@ fn installer_plan_nexus_interne(
         domaine: Some(d.domaine.clone()),
         mod_id: Some(d.mod_id),
         file_id: Some(d.file_id),
-        sauvegardes: savoir.sauvegardes.clone(),
+        // MS1 (k, Seb 13/12) : un PRESET ReShade ne touche pas aux parties : le texte des parties du jeu n'est pas noté
+        // (son retrait ne le dira donc pas).
+        sauvegardes: sauvegardes_a_noter(savoir, plan),
         outil: None,
         outils_requis,
         ini,
@@ -6007,11 +6026,12 @@ mod tests {
         let pax: PlanNexus = serde_json::from_value(plan_cyberpunk_sur_savoir_4415(ex::PLAN_PREREQUIS)).unwrap();
         let dax = demande_pour("cyberpunk2077", 4198, 184341, &ax, ex::PLAN_PREREQUIS);
         let e = installer_plan_nexus(&racines, &garde, &ax, &savoir, &pax, &DemandeNexus { prerequis_poses: mods_nexus_poses(&garde, "cyberpunk2077"), ..dax.clone() }, &|_, _, _| {}).unwrap_err();
-        assert!(matches!(&e, Erreur::Refus(m) if m.contains("mod 2380")), "{e:?}");
+        // MS1 : sans nom connu, une tournure — jamais le numéro (« mod 2380 »).
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("de : un autre mod (son nom n'est pas connu). Pose-le avant") && !m.contains("2380")), "{e:?}");
         // Avec le nom lu dans la fiche : dit par son nom.
         let noms = std::collections::HashMap::from([(2380, "RED4ext".to_string())]);
         let e = installer_plan_nexus(&racines, &garde, &ax, &savoir, &pax, &DemandeNexus { noms_prerequis: noms, ..dax.clone() }, &|_, _, _| {}).unwrap_err();
-        assert!(matches!(&e, Erreur::Refus(m) if m.contains("« RED4ext » (mod 2380)")), "{e:?}");
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("de : « RED4ext ». Pose-le avant") && !m.contains("2380")), "{e:?}");
         assert!(!jeu.join("r6").exists());
         // Posé par Frogtend avant (dit par l'orchestration) : ArchiveXL se pose.
         installer_plan_nexus(&racines, &garde, &ax, &savoir, &pax, &DemandeNexus { prerequis_poses: vec![107, 2380], ..dax }, &|_, _, _| {}).unwrap();
@@ -7489,6 +7509,25 @@ mod tests {
     }
 
     #[test]
+    fn ms1_un_mod_necessaire_est_dit_par_son_nom_jamais_par_son_numero() {
+        assert_eq!(nom_ou_autre_mod(Some(" RED4ext ")), "« RED4ext »");
+        assert_eq!(nom_ou_autre_mod(Some("  ")), "un autre mod (son nom n'est pas connu)");
+        assert_eq!(nom_ou_autre_mod(None), "un autre mod (son nom n'est pas connu)");
+    }
+
+    #[test]
+    fn ms1_le_texte_des_parties_n_est_pas_note_pour_un_preset_reshade() {
+        let savoir = savoir_d5c();
+        let preset = plan_3c(ex3::PLAN_SHARP_PRET_3B);
+        assert!(preset.preset_reshade.as_ref().is_some_and(|x| !x.is_null()));
+        assert_eq!(sauvegardes_a_noter(&savoir, &preset), None);
+        // Un plan sans `preset_reshade` (XCOM 2, réel) : le texte du savoir, tel quel.
+        let xcom = savoir_de(ex::SAVOIR_XCOM2);
+        assert!(xcom.sauvegardes.is_some());
+        assert_eq!(sauvegardes_a_noter(&xcom, &plan_de(ex::PLAN_XCOM2)), xcom.sauvegardes);
+    }
+
+    #[test]
     fn sharp_and_colorful_pose_reshade_les_effets_puis_le_preset_et_tout_se_retire_dans_l_ordre() {
         let d = tempfile::tempdir().unwrap();
         let (jeu, racines) = bac_skyrim_64(d.path());
@@ -7528,6 +7567,9 @@ mod tests {
         let preset = ms.iter().find(|m| m.mod_id == Some(102004)).unwrap();
         assert_eq!(preset.outils_requis, ["reshade", "reshade_shaders", "reshade_fx_sweetfx", "reshade_fx_astrayfx"]);
         assert_eq!((preset.ini[0].cle.as_str(), preset.ini[0].cree, preset.ini[0].section_ajoutee), ("PresetPath", false, false));
+        // MS1 (k) : un preset ne touche pas aux parties : le texte des parties du savoir (servi) n'est pas noté.
+        assert!(savoir_d5c().sauvegardes.is_some());
+        assert_eq!(preset.sauvegardes, None);
         // Retraits refusés : un outil exigé par le preset, puis les effets standards requis par un paquet.
         assert_eq!(desinstaller_racines(&racines, &garde, &rs.cle, false).unwrap_err().to_string(), OUTIL_UTILISE);
         desinstaller_racines(&racines, &garde, &preset.cle, false).unwrap();

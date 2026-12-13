@@ -20,8 +20,8 @@
 // M3b (contrat 1.63, lot 2) : un jeu confié à Fluffy Mod Manager — Fluffy (installé pour tout le PC) et le DÉPÔT de
 // l'archive intacte ; les gestes à la main (lus dès le plan « a_obtenir ») sont dits dans l'accord unique, et le mod est
 // « ✋ posé, à activer » après la pose. Un installateur à options sous Fluffy est refusé (avant tout téléchargement).
-import { api, taille, type CompatibiliteModPc, type FichierModPc, type PlanModPc, type PlanPretModPc } from '$lib/api';
-import { choisir, choisirFomod, confirmer, informer, toast } from '$lib/dialogues/fenetres.svelte';
+import { api, estErreurCoeur, taille, type CompatibiliteModPc, type FichierModPc, type PlanModPc, type PlanPretModPc } from '$lib/api';
+import { choisir, choisirFomod, confirmer, fermerToast, informer, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
 import { auCanape } from '$lib/taodbox/canape';
 import { etapesDeFirehouse, type ReponseRappel } from '$lib/dialogues/fomod';
 import { motifDuRefus } from '$lib/dialogues/messages';
@@ -37,7 +37,13 @@ import {
   bilanPose,
   IDEE_PRESET,
   ideesDites,
+  citer,
+  deCiter,
+  estRepli,
   nomOutilAffiche,
+  nomPrerequis,
+  REPLI_INCONNU,
+  repliDansLeParcours,
   texteAccordNexus,
   texteAccordOutils,
   texteAvertissementCompat,
@@ -131,7 +137,7 @@ export interface APoser {
  * déjà posé). `null` : la personne a refusé — rien n'est téléchargé. */
 export async function accepterOutils(p: Parcours, nom: string, plan: PlanPretModPc): Promise<OutilsAcceptes | null> {
   const texte = texteAccordOutils(nom, plan, p.outilsAnnonces, auCanape(), p.ideesDites, p.gestesDits);
-  if (texte && !(await confirmer(`🧰 Avant d’installer « ${nom} »`, { message: texte, libelleValider: '⬇ Continuer' }))) return null;
+  if (texte && !(await confirmer(`🧰 Avant d’installer ${citer(nom)}`, { message: texte, libelleValider: '⬇ Continuer' }))) return null;
   const outils = plan.outils ?? [];
   for (const o of outils) p.outilsAnnonces.add(o.cle);
   if (texte) for (const i of ideesDites(outils, plan.avertissements ?? [])) p.ideesDites.add(i);
@@ -233,7 +239,7 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir, parent?: string): Pr
     else arret = q.etat === 'arret' ? { message: q.message, cause: q.cause } : { message: 'Firehouse a répondu d’une façon inattendue : rien n’est installé.' };
     return { sorte: 'fini' };
   };
-  const choix = await choisirFomod(`🧩 Comment installer « ${m.nom} » ?`, {
+  const choix = await choisirFomod(`🧩 Comment installer ${citer(m.nom)} ?`, {
     message: 'Ce mod propose des options : choisis celles que tu veux (⭐ conseillé). Rien n’est encore téléchargé sur ton PC.',
     etapes: etapesDeFirehouse(premier.fomod.etapes),
     rappel,
@@ -244,7 +250,7 @@ async function planAvecChoix(p: Parcours, m: ModAParcourir, parent?: string): Pr
   }
   if (!choix.length) {
     if (p.noter) p.noter(m.nom, 'pas installé : rien n’était coché dans ses choix');
-    else toast(`🧩 Rien n’est coché pour « ${m.nom} » : rien n’est installé.`);
+    else toast(`🧩 Rien n’est coché pour ${citer(m.nom)} : rien n’est installé.`);
     return null;
   }
   if (arret) {
@@ -272,7 +278,7 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
   try {
     // Préparation chez Firehouse (rien sur le PC), avec sa progression.
     try {
-      await avecProgres(`Préparation de « ${m.nom} » chez Firehouse`, false, (suivi) => api.modsPcObtenir(p.id, p.domaine, m.mod_id, m.fichier.file_id, suivi, p.profil), {
+      await avecProgres(`Préparation ${deCiter(m.nom)} chez Firehouse`, false, (suivi) => api.modsPcObtenir(p.id, p.domaine, m.mod_id, m.fichier.file_id, suivi, p.profil), {
         etape: 'obtention',
         total: m.fichier.taille ?? 0,
       });
@@ -305,23 +311,25 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
       // Le fichier imposé par le plan, sinon le principal le plus récent.
       const prep = await api.modsPcPreparer(p.id, p.domaine, x.mod_id, x.file_id, p.profil);
       for (const y of prep.prerequis) if (y.nom && !p.noms.has(y.mod_id)) p.noms.set(y.mod_id, y.nom);
-      // Le nom : de la fiche du mod, sinon des listes affichées, sinon « mod N ».
-      const nom = p.noms.get(x.mod_id) ?? `mod ${x.mod_id}`;
+      // Le nom : de la fiche du mod, sinon des listes affichées, sinon de Firehouse (route 2), sinon une tournure sans
+      // guillemets (MS1 : jamais son numéro).
+      const nom = await nomDuPrerequis(p, x.mod_id);
       const annonce = p.annonces.get(x.mod_id);
       // Jamais annoncé, ou annoncé avec un autre fichier : un nouvel accord, chiffré.
       if (annonce === undefined || (annonce !== null && annonce !== prep.fichier.file_id)) {
         const t = typeof prep.fichier.taille === 'number' && prep.fichier.taille > 0 ? taille(prep.fichier.taille) : 'taille inconnue';
-        const oui = await confirmer(`🧩 « ${m.nom} » a besoin de « ${nom} »`, {
-          message: `Firehouse dit qu’il faut aussi « ${nom} » (${t}), posé avant lui. L’ajouter ? Rien n’est encore téléchargé sur ton PC.`,
+        const oui = await confirmer(`🧩 ${citer(m.nom)} a besoin ${deCiter(nom)}`, {
+          message: `Firehouse dit qu’il faut aussi ${citer(nom)} (${t}), posé avant lui. L’ajouter ? Rien n’est encore téléchargé sur ton PC.`,
           libelleValider: '⬇ Ajouter et continuer',
         });
         if (!oui) {
-          p.noter?.(m.nom, `pas installé : tu n’as pas accepté « ${nom} », dont il a besoin`);
+          p.noter?.(m.nom, estRepli(nom) ? 'pas installé : tu n’as pas accepté un autre mod dont il a besoin' : `pas installé : tu n’as pas accepté « ${nom} », dont il a besoin`);
           return false;
         }
         p.annonces.set(x.mod_id, prep.fichier.file_id);
       }
-      if (!(await preparer(p, { mod_id: x.mod_id, nom, fichier: prep.fichier }, aPoser, m.nom))) return false;
+      // Sans nom, il devient « le mod dont « X » a besoin » pour la suite du parcours.
+      if (!(await preparer(p, { mod_id: x.mod_id, nom: estRepli(nom) ? repliDansLeParcours(m.nom) : nom, fichier: prep.fichier }, aPoser, m.nom))) return false;
     }
     aPoser.push({ m, r, avertissement, outils });
     p.prevus.add(m.mod_id);
@@ -329,6 +337,63 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
   } finally {
     p.enCours.delete(m.mod_id);
   }
+}
+
+/** MS1 : les noms lus chez Firehouse (route 2), par profil, jeu de Nexus et mod (jamais le nom reçu pour un autre
+ * profil) ; `null` : Firehouse ne le connaît pas (ou le cache à ce profil). Une erreur n'est pas gardée (réessayée la
+ * fois suivante). */
+const nomsLus = new Map<string, string | null>();
+
+/** MS1 : le nom d'un mod que ni la fiche ni les listes n'ont nommé, demandé à Firehouse (route 2 du contrat 1.54) ;
+ * `null` : inconnu, caché à ce profil, ou Firehouse injoignable (réseau, 5xx, 429 : un repli muet). Un jeton refusé ou
+ * un profil changé arrête le parcours (l'erreur remonte). Sans profil connu, rien n'est gardé. */
+export async function nomParFirehouse(id: number, domaine: string, modId: number, profil: string | null): Promise<string | null> {
+  const cle = profil === null ? null : `${profil}|${domaine}|${modId}`;
+  if (cle !== null && nomsLus.has(cle)) return nomsLus.get(cle) ?? null;
+  try {
+    const n = (await api.modsPcNomMod(id, domaine, modId, profil))?.trim() || null;
+    if (cle !== null) nomsLus.set(cle, n);
+    return n;
+  } catch (e) {
+    if (estErreurCoeur(e) && (e.sorte === 'jeton_refuse' || e.sorte === 'perimee')) throw e;
+    return null;
+  }
+}
+
+/** Au-delà de ce délai, la lecture des noms avant l'accord se montre (« Frogtend prépare l'accord… »). */
+export const ATTENTE_VISIBLE_MS = 400;
+
+/** MS1 : nomme les prérequis sans nom avant l'accord (`trouver` : listes affichées, puis Firehouse) ; une lecture qui
+ * dépasse `ATTENTE_VISIBLE_MS` montre une attente, retirée à la fin. */
+export async function nommerPrerequis(prerequis: { mod_id: number; nom: string }[], trouver: (modId: number) => string | null | undefined | Promise<string | null>) {
+  const sansNom = prerequis.filter((y) => !y.nom?.trim());
+  if (!sansNom.length) return;
+  let attente: number | null = null;
+  const minuterie = setTimeout(() => (attente = toastProgres('🧩 Frogtend prépare l’accord…')), ATTENTE_VISIBLE_MS);
+  try {
+    for (const x of sansNom) {
+      const n = (await trouver(x.mod_id))?.trim();
+      if (n) x.nom = n;
+    }
+  } finally {
+    clearTimeout(minuterie);
+    if (attente !== null) fermerToast(attente);
+  }
+}
+
+/** Pour les tests : oublie les noms lus. */
+export function oublierNomsLus() {
+  nomsLus.clear();
+}
+
+/** MS1 : le nom d'un prérequis — les noms connus du parcours, sinon Firehouse, sinon une tournure de repli ; un nom
+ * trouvé est retenu pour la suite du parcours. */
+async function nomDuPrerequis(p: Pick<Parcours, 'id' | 'domaine' | 'profil' | 'noms'>, modId: number): Promise<string> {
+  const connu = p.noms.get(modId)?.trim();
+  if (connu) return connu;
+  const n = await nomParFirehouse(p.id, p.domaine, modId, p.profil);
+  if (n) p.noms.set(modId, n);
+  return nomPrerequis(n, REPLI_INCONNU);
 }
 
 /** Un plan changé depuis l'accord (409) : `true` si on continue avec lui — `x` porte alors ce plan, ses outils et son
@@ -346,7 +411,7 @@ async function changerPlan(p: Parcours, x: APoser, n: PlanModPc): Promise<boolea
   }
   if (n.signature !== x.r.plan.signature) {
     const oui = await confirmer('🔁 Le mod a changé chez Firehouse', {
-      message: `Ce qui sera posé pour « ${m.nom} » a changé depuis ton accord. Continuer avec la nouvelle version de Firehouse ?`,
+      message: `Ce qui sera posé pour ${citer(m.nom)} a changé depuis ton accord. Continuer avec la nouvelle version de Firehouse ?`,
       libelleValider: '⬇ Continuer',
     });
     if (!oui) {
@@ -379,7 +444,7 @@ export async function telecharger(p: Parcours, x: APoser): Promise<boolean> {
   const { m } = x;
   for (let essai = 0; essai < 3; essai++) {
     const t = await avecProgres(
-      `Téléchargement de « ${m.nom} » (ne ferme pas Frogtend)`,
+      `Téléchargement ${deCiter(m.nom)} (ne ferme pas Frogtend)`,
       false,
       (suivi) =>
         api.modsPcTelecharger(
@@ -423,7 +488,7 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
     // déjà tenu et ses parties déjà à l'abri (une fois pour tout le pack).
     const pose = () =>
       avecProgres(
-        `Installation de « ${m.nom} » (ne ferme pas Frogtend)`,
+        `Installation ${deCiter(m.nom)} (ne ferme pas Frogtend)`,
         false,
         (suivi) =>
           api.modsPcPoser(
@@ -462,7 +527,7 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
       // maison qui se ferme avec A à la manette (au canapé comme au bureau).
       const gestes = plan.a_la_main ?? [];
       const confie = p.gestionnaire === 'fluffy';
-      if (gestes.length) await informer(`✋ « ${m.nom} » posé, à activer`, bilanPose(m.nom, res.bilan, plan.compatibilite, gestes, auCanape(), confie));
+      if (gestes.length) await informer(`✋ ${citer(m.nom)} posé, à activer`, bilanPose(m.nom, res.bilan, plan.compatibilite, gestes, auCanape(), confie));
       else toast(bilanPose(m.nom, res.bilan, plan.compatibilite, [], false, confie));
       return true;
     }
@@ -496,6 +561,9 @@ export async function installerModNexus(
     if (a === null) return false;
     const risque = a.accepte;
     const prep = await api.modsPcPreparer(id, domaine, mod.mod_id, null, profil);
+    // MS1 : un prérequis que la fiche ne nomme pas : le nom des listes affichées, sinon celui de Firehouse (route 2) —
+    // l'accord ne dit jamais « mod 42731 ».
+    await nommerPrerequis(prep.prerequis, (m) => nomsConnus.get(m)?.trim() || nomParFirehouse(id, domaine, m, profil));
     const douteux = mod.compatibilite && !mod.compatibilite.en_cours && mod.compatibilite.compatible === false ? `⚠ ${texteAvertissementCompat(mod.nom, mod.compatibilite)}` : '';
     const message = [texteAccordNexus(mod.nom, prep, ligneGardeDeCote(boutique), auCanape(), a.ligne), douteux].filter(Boolean).join('\n\n');
     if (!(await confirmer(`🧩 Installer « ${mod.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) return false;
@@ -528,7 +596,7 @@ export async function installerModNexus(
     if (!(await preparer(p, { mod_id: mod.mod_id, nom: mod.nom, fichier: prep.fichier }, aPoser))) return false;
     for (const x of aPoser) {
       if (!(await poser(p, x))) {
-        if (posesIci.length) await informer(`🧩 ${mod.nom}`, `Déjà posé${posesIci.length > 1 ? 's' : ''} pendant cette installation : ${posesIci.map((n) => `« ${n} »`).join(', ')}. Le reste n’est pas installé ; tu peux le retirer depuis « Mes mods ».`);
+        if (posesIci.length) await informer(`🧩 ${mod.nom}`, `Déjà posé${posesIci.length > 1 ? 's' : ''} pendant cette installation : ${posesIci.map(citer).join(', ')}. Le reste n’est pas installé ; tu peux le retirer depuis « Mes mods ».`);
         return false;
       }
       posesIci.push(x.m.nom);
@@ -536,7 +604,7 @@ export async function installerModNexus(
     return true;
   } catch (e) {
     toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
-    if (posesIci.length) toast(`Déjà posé${posesIci.length > 1 ? 's' : ''} : ${posesIci.map((n) => `« ${n} »`).join(', ')} ; le reste n’est pas installé.`, 'alerte');
+    if (posesIci.length) toast(`Déjà posé${posesIci.length > 1 ? 's' : ''} : ${posesIci.map(citer).join(', ')} ; le reste n’est pas installé.`, 'alerte');
     return false;
   }
 }

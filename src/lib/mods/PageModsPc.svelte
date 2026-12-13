@@ -33,10 +33,10 @@
   import { blocVortexEnTete, commandePc, detailPc, libelleCommandePc, modsSeulement, resumeModsPc } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
-  import { blocsFiche, libelleCompat, libelleTousLesMods, mentionsNexus, messageVersion, type ModNexusVu } from './modsNexus';
+  import { blocsFiche, LIBELLE_TROUVER_DES_MODS, libelleCompat, mentionsNexus, raisonCompatDansFiche, REPLI_ELEMENT_PACK, type ModNexusVu } from './modsNexus';
   import { ModsNexusJeu } from './modsNexus.svelte';
   import { garderSelectionCommePack, PACKS_HORS_LIGNE, PacksJeu } from './packs.svelte';
-  import { auteurDit, detailPack, type PackLigne } from './packs';
+  import { lignePack, type PackLigne } from './packs';
   import { seulementAuBureau } from '$lib/taodbox/canape';
   import { ouvrirPageWeb } from '$lib/web';
 
@@ -163,6 +163,15 @@
     await pk.basculerContenu(x);
     await tick();
     selectionner(document.querySelector<HTMLElement>(`[data-contenu="${x.cle}"]`));
+  }
+
+  /** MS1 (o) : « 👪 Partager avec la famille » / « 🔒 Ne plus partager » : le même bouton garde la sélection (grisé pendant
+   * l'action, il a pu la perdre : elle lui est rendue). */
+  async function partager(x: PackLigne) {
+    await pk.partager(x);
+    await tick();
+    const b = document.querySelector<HTMLElement>(`[data-partage="${x.cle}"]`);
+    if (b) selectionner(b);
   }
 
   function agir(x: ModPcVu, c: CtxLigne<ModPcVu>) {
@@ -330,10 +339,12 @@
 
 {#snippet selecteur()}
   {#if ms.possibles}
-    <!-- M2c : « Mes mods » (la liste d'avant) ou « Tous les mods » (servis par Firehouse) ; un seul à la fois. -->
+    <!-- M2c : « Mes mods » (la liste d'avant), « Trouver des mods » (servis par Firehouse, MS1) ou « Packs » ; un seul à
+         la fois. -->
     <div class="selecteur" role="group" aria-label="Quels mods montrer">
       <button class="btn petit" data-mode="mes" aria-pressed={mode === 'mes'} onclick={() => changerMode('mes')}>🧩 Mes mods</button>
-      <button class="btn petit" data-mode="tous" aria-pressed={mode === 'tous'} onclick={() => changerMode('tous')}>📚 {libelleTousLesMods(nx.totalTous)}</button>
+      <!-- MS1 (s) : sans total (il reste sur l'onglet « 📚 Tous », à l'intérieur). -->
+      <button class="btn petit" data-mode="tous" aria-pressed={mode === 'tous'} onclick={() => changerMode('tous')}>{LIBELLE_TROUVER_DES_MODS}</button>
       <button class="btn petit" data-mode="packs" aria-pressed={mode === 'packs'} onclick={() => changerMode('packs')}>📦 Packs</button>
     </div>
   {/if}
@@ -392,7 +403,10 @@
     />
   {/if}
   {#if libelleCompat(x.mod.compatibilite)}
-    <p>{libelleCompat(x.mod.compatibilite)}{#if !x.mod.compatibilite?.en_cours && x.mod.compatibilite?.raison}{' — '}{x.mod.compatibilite.raison}{/if}</p>
+    <!-- MS1 : la raison commune des verdicts inconnus (version du jeu non reconnue) est dite UNE fois, en tête ; une
+         autre raison reste dite ici. -->
+    {@const raison = raisonCompatDansFiche(x.mod.compatibilite, nx.raisonEnTete)}
+    <p>{libelleCompat(x.mod.compatibilite)}{#if raison}{' — '}{raison}{/if}</p>
   {/if}
   {#each blocsFiche(x.mod.fiche_fr) as b (b.titre)}
     <p class="description"><strong>{b.titre} :</strong> {b.texte}</p>
@@ -456,7 +470,8 @@
         </div>
       {/if}
       {#if nx.aPreparer}{@render demandeNx()}{/if}
-      {#if nx.onglet === 'tous' && messageVersion(nx.derniereTous)}<p class="muted">{messageVersion(nx.derniereTous)}</p>{/if}
+      <!-- MS1 : la version du jeu non reconnue, dite une fois ici (chaque ligne ne garde que « ❔ Compatibilité inconnue »). -->
+      {#if nx.versionEnTete}<p class="muted">{nx.versionEnTete}</p>{/if}
       <!-- Une région permanente : seul son texte change (le lecteur d'écran l'annonce). -->
       <p class="muted" aria-live="polite">{nx.onglet === 'tous' && (nx.verificationsEnCours > 0 || nx.verificationEnAttente) ? '⏳ Vérification de la compatibilité en cours chez Firehouse…' : ''}</p>
       <!-- 0.246.3 : une recherche ou un tri en échec : le motif, au-dessus de la liste d'avant (gardée, jamais vidée). -->
@@ -489,19 +504,20 @@
 {/snippet}
 
 {#snippet sousLignePk(x: PackLigne)}
-  <p class="muted" id={ident('etat', x)}>{auteurDit(x.pack)} · {detailPack(x.pack)}</p>
+  <!-- MS1 (n) : qui l'a fait et combien, UNE fois sur la carte (jamais redit en description repliée). -->
+  <p class="muted" id={ident('etat', x)}>{lignePack(x.pack)}</p>
 {/snippet}
 
 {#snippet fichePk(x: PackLigne, ou: 'ligne' | 'detail', c: CtxLigne<PackLigne>)}
   <!-- La fiche d'un pack : qui l'a fait, ce qu'il contient (lu à la demande), et les gestes permis. -->
   {#if ou === 'detail'}<h2>{x.nom}</h2>{/if}
-  {#if ou === 'detail'}<p>{auteurDit(x.pack)} · {detailPack(x.pack)}</p>{/if}
+  {#if ou === 'detail'}<p>{lignePack(x.pack)}</p>{/if}
   {#if x.pack.adulte}<p class="muted">🔞 Il contient un mod réservé aux adultes.</p>{/if}
   {#if pk.contenus[x.pack.id]}
     <ol class="contenu-pack" aria-label={`Ce que contient « ${x.nom} », dans l’ordre d’installation`}>
       {#each pk.contenus[x.pack.id].elements as e, i (i)}
         <li>
-          {#if e.sorte === 'mod'}🧩 {e.nom ?? `mod ${e.mod_id}`}{#if e.choix?.length}<span class="muted"> · choix d’installation gardés</span>{/if}{#if e.file_id !== null}<span class="muted"> · version épinglée</span>{/if}
+          {#if e.sorte === 'mod'}🧩 {e.nom?.trim() || REPLI_ELEMENT_PACK}{#if e.choix?.length}<span class="muted"> · choix d’installation gardés</span>{/if}{#if e.file_id !== null}<span class="muted"> · version épinglée</span>{/if}
           {:else if e.sorte === 'outil'}🧰 {e.nom ?? e.cle}
           {:else}❔ {e.nom ?? 'Un élément'}<span class="muted"> · Frogtend ne sait pas encore l’installer (il sera sauté)</span>{/if}
         </li>
@@ -534,15 +550,19 @@
           disabled={pk.bloque || pk.sansAction}>✏ Renommer</button
         >
       {/if}
+      <!-- MS1 (o, Seb 13/12) : un seul bouton dont le libellé dit ce qu'il FERA (« 👪 Partager avec la famille », puis
+           « 🔒 Ne plus partager ») : le même élément, la sélection manette ne saute pas ; l'état présent est dit au lecteur
+           d'écran dans le nom du bouton (qui commence par le texte visible). -->
+      {@const partage = x.pack.partage === 'famille'}
       <button
         class="btn petit"
-        role="switch"
-        aria-checked={x.pack.partage === 'famille'}
+        data-partage={x.cle}
+        aria-label={partage ? '🔒 Ne plus partager : ce pack est partagé avec la famille' : '👪 Partager avec la famille : ce pack est privé'}
         onclick={() => {
           c.garder([x.cle]);
-          void pk.partager(x);
+          void partager(x);
         }}
-        disabled={pk.bloque || pk.sansAction}>👪 Partager avec la famille</button
+        disabled={pk.bloque || pk.sansAction}>{partage ? '🔒 Ne plus partager' : '👪 Partager avec la famille'}</button
       >
       {#if x.pack.auteur.sorte === 'personne'}
         <button
@@ -577,7 +597,7 @@
     {titre}
     {canape}
     ouverture={`${jeu}:${profil ?? ''}:packs`}
-    placeholder="🔎 Chercher un pack par son nom…"
+    placeholder="🔎 Chercher un pack (nom, auteur)…"
     aide="🎮 Croix pour choisir · A pour installer ou voir le pack · LB / RB pour changer d’onglet · B pour revenir"
     etat={etatPk}
     commande={commandePk}

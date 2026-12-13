@@ -564,6 +564,30 @@ pub async fn mods_pc_fiche(noyau: State<'_, Noyau>, id: i64, domaine: String, mo
     Ok(f)
 }
 
+/// MS1 (Seb 13/12 : plus jamais « mod 42731 ») : le nom d'un mod tel que Firehouse le sert (route 2 du contrat 1.54) —
+/// espaces resserrés, 200 caractères au plus ; `None` : mod inconnu ou caché à ce profil, ou nom vide.
+pub fn nom_du_mod(m: Option<&nr::ModNexus>) -> Option<String> {
+    let n = m?.nom.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!n.is_empty()).then(|| n.chars().take(200).collect())
+}
+
+/// 🧩 MS1 : le NOM d'un mod de Nexus (un prérequis que ni la fiche ni les listes n'ont nommé), par la route 2 du contrat
+/// 1.54 (`GET /nexus/{jeu}/mod/{id}?prerequis=1`, déjà lue par la reconnaissance des anciens mods). `None` : inconnu ou
+/// caché à ce profil (404, aussi un mod adulte pour un non-admin). Une simple lecture, sans accord ; l'interface garde
+/// la réponse par profil et tolère une erreur (hors ligne : un repli sans numéro).
+#[tauri::command]
+pub async fn mods_pc_nom_mod(noyau: State<'_, Noyau>, id: i64, domaine: String, mod_id: u64, profil: Option<String>) -> Resultat<Option<String>> {
+    verifier_domaine_pc(&domaine)?;
+    noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    profil_attendu(&s, &profil)?;
+    let m = nr::Relais::nouveau(client_relais(&s)?).mod_nexus(&domaine, mod_id).await?;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    Ok(nom_du_mod(m.as_ref()))
+}
+
 /// Une adresse de vignette (`/<domaine>/<mod_id>/<empreinte>`) → ses trois parties, revérifiées.
 pub fn lire_chemin_vignette(chemin: &str) -> Option<(String, u64, String)> {
     let mut p = chemin.trim_matches('/').split('/');
@@ -902,7 +926,8 @@ pub async fn preparer_outils(
             relais.fichiers(domaine, x.mod_id).await?.as_ref().and_then(fichier_principal).map(FichierVu::de)
         };
         if !deja_pose && fichier.is_none() {
-            let nom = Some(x.nom.trim()).filter(|n| !n.is_empty()).map(|n| format!("« {n} »")).unwrap_or_else(|| format!("le mod {}", x.mod_id));
+            // MS1 : le nom seulement, jamais le numéro du mod.
+            let nom = crate::mods::nom_ou_autre_mod(Some(&x.nom));
             return Err(Erreur::Refus(format!("Ce mod a besoin de {nom}, qui n'a pas de fichier à installer d'un clic : rien n'est fait.")));
         }
         prerequis.push(PrerequisVu { mod_id: x.mod_id, nom: x.nom.clone(), essentiel: x.essentiel, deja_pose, fichier });
@@ -2082,6 +2107,38 @@ mod tests {
 
     fn relais<'a>(c: &'a crate::firehouse::Client, g: &'a std::sync::Mutex<nr::Garde>) -> nr::Relais<'a> {
         nr::Relais::avec(c, g, || 1_795_618_800)
+    }
+
+    /// MS1 : le nom d'un mod par la route 2 (forme du contrat 1.54, CET 107) ; inconnu, caché ou sans nom : `None`.
+    #[test]
+    fn ms1_le_nom_d_un_mod_par_la_route_2() {
+        let m: nr::ModNexus = serde_json::from_value(crate::nexus_relais::exemples::mod_cet()).unwrap();
+        assert_eq!(nom_du_mod(Some(&m)), Some("Cyber Engine Tweaks".to_string()));
+        assert_eq!(nom_du_mod(None), None);
+        let vide: nr::ModNexus = serde_json::from_value(serde_json::json!({"mod_id": 42731, "nom": "  \n "})).unwrap();
+        assert_eq!(nom_du_mod(Some(&vide)), None);
+        let long: nr::ModNexus = serde_json::from_value(serde_json::json!({"mod_id": 1, "nom": format!("  A   B {}", "x".repeat(300))})).unwrap();
+        let n = nom_du_mod(Some(&long)).unwrap();
+        assert!(n.starts_with("A B x") && n.chars().count() == 200);
+    }
+
+    /// MS1 : la commande lit la route 2 (`?prerequis=1`) ; un 404 (inconnu, ou adulte pour ce profil) rend `None`.
+    #[tokio::test]
+    async fn ms1_la_route_2_donne_le_nom_ou_rien() {
+        let s = MockServer::start_async().await;
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/107").query_param("prerequis", "1");
+            t.status(200).json_body(crate::nexus_relais::exemples::mod_cet());
+        });
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/666");
+            t.status(404).json_body(serde_json::json!({"ok": false, "code": "introuvable", "detail": "mod inconnu"}));
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = relais(&c, &g);
+        assert_eq!(nom_du_mod(r.mod_nexus("cyberpunk2077", 107).await.unwrap().as_ref()), Some("Cyber Engine Tweaks".to_string()));
+        assert_eq!(nom_du_mod(r.mod_nexus("cyberpunk2077", 666).await.unwrap().as_ref()), None);
     }
 
     /// Contrat 1.65 : seulement les versions CONNUES de CE profil (jamais celles d'un autre profil).

@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.262.0 — 🧩 Les mods, en plus simple (1re partie)
+
+- Les mods qu'un autre mod demande sont nommés par leur nom, jamais par un numéro ; si Firehouse ne connaît pas le nom,
+  Frogtend le dit simplement.
+- « 📚 Tous les mods (28 717) » devient « 📚 Trouver des mods » : le grand nombre ne reste que dans l'onglet « Tous ».
+- Un preset ReShade n'affiche plus l'avertissement sur les parties : il n'y touche pas. Dans le doute, l'avertissement
+  reste.
+- Les packs disent une seule fois qui les a faits et combien ils contiennent ; un pack partagé propose « 🔒 Ne plus
+  partager ».
+- Quand Firehouse ne reconnaît pas la version du jeu, c'est dit une fois en haut de la liste, au lieu de chaque ligne.
+- Triches Cheat Engine : l'aide du bas nomme LB / RB au bureau aussi.
+
 ## 0.261.2 — 🧰 Les nombres des triches se règlent vraiment
 
 - Régler un nombre (◀ ▶, LB/RB) écrivait 0 dans le jeu au lieu du nombre choisi : corrigé. Frogtend écrit maintenant

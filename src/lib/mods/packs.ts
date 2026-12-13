@@ -6,7 +6,7 @@
 // dire oui que quand ça coûte. Rien ici n'est propre à un jeu.
 import { taille, type ElementPlanPackPc, type PackModsPc, type PlanPackPc } from '$lib/api';
 import type { ChoixListe } from '$lib/contenus/sourceMods';
-import { avertissementsOutils, LIGNE_GARDE_FLUFFY, ligneAntiTriche, lignesOutils, texteGestes } from './modsNexus';
+import { avertissementsOutils, citer, LIGNE_GARDE_FLUFFY, ligneAntiTriche, lignesOutils, nomPrerequis, REPLI_ELEMENT_PACK, REPLI_INCONNU, texteGestes } from './modsNexus';
 
 /** Les onglets de la liste des packs (LB / RB au canapé). */
 export const ONGLETS_PACKS: ChoixListe[] = [
@@ -50,21 +50,35 @@ export function detailPack(p: PackModsPc): string {
   return l.join(' · ');
 }
 
-/** Les lignes : ⭐ Firehouse d'abord, puis les miens, puis ceux de la famille (l'ordre de Firehouse dans chaque groupe). */
+/** Un texte réduit à ses lettres et chiffres, en minuscules (« ⭐ Conseillé par Firehouse » → « conseillé par firehouse »). */
+const reduit = (t: string) => t.toLocaleLowerCase('fr-FR').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** MS1 (n, Seb 13/12) : la ligne d'un pack, dite UNE fois par carte et une fois dans le détail : qui l'a fait, combien
+ * d'éléments, pour quelle version. Qui l'a fait n'est pas redit quand le nom du pack le dit déjà (le pack de Firehouse
+ * s'appelle « ⭐ Conseillé par Firehouse ») : « 17 éléments · composé pour la version 1.6 ». */
+export function lignePack(p: PackModsPc): string {
+  const auteur = auteurDit(p);
+  const dejaDit = reduit(auteur) !== '' && reduit(p.nom).includes(reduit(auteur));
+  return dejaDit ? detailPack(p) : `${auteur} · ${detailPack(p)}`;
+}
+
+/** Les lignes : ⭐ Firehouse d'abord, puis les miens, puis ceux de la famille (l'ordre de Firehouse dans chaque groupe).
+ * MS1 (n) : pas de description repliée (la sous-ligne `lignePack` la dit déjà : jamais deux fois sur la carte). */
 export function lignesPacks(packs: PackModsPc[]): PackLigne[] {
   const rang: Record<OriginePack, number> = { firehouse: 0, miens: 1, famille: 2 };
   return packs
     .map((p, i) => ({ p, i, o: originePack(p) }))
     .sort((a, b) => rang[a.o] - rang[b.o] || a.i - b.i)
-    .map(({ p, o }) => ({ cle: `pack-${p.id.replace(/[^A-Za-z0-9_-]/g, '_')}`, nom: p.nom, description: `${auteurDit(p)} · ${detailPack(p)}`, pack: p, origine: o }));
+    .map(({ p, o }) => ({ cle: `pack-${p.id.replace(/[^A-Za-z0-9_-]/g, '_')}`, nom: p.nom, description: '', pack: p, origine: o }));
 }
 
 export function dansOngletPack(l: PackLigne, onglet: string): boolean {
   return onglet === 'tout' || l.origine === onglet;
 }
 
+/** La recherche dans les packs : le nom, qui l'a fait (toujours, même quand la carte ne le redit pas) et le détail. */
 export function indexRecherchePacks(l: PackLigne[]): { libelle: string; cle: string }[] {
-  return l.map((x) => ({ libelle: `${x.nom} ${x.description}`, cle: x.cle }));
+  return l.map((x) => ({ libelle: `${x.nom} ${auteurDit(x.pack)} ${detailPack(x.pack)}`, cle: x.cle }));
 }
 
 /** Pourquoi la liste des packs est vide (jamais un écran muet). */
@@ -87,8 +101,10 @@ export function nomProposeSelection(titre: string, d: Date = new Date()): string
 // ---- L'accord unique ----
 
 const taillePlus = (n: number | null | undefined) => (typeof n === 'number' && n > 0 ? ` (${taille(n)})` : '');
-const nomDe = (e: Pick<ElementPlanPackPc, 'nom' | 'sorte' | 'mod_id' | 'cle'>) => e.nom?.trim() || (e.sorte === 'mod' && e.mod_id ? `mod ${e.mod_id}` : e.cle || 'élément');
-const liste = (l: string[]) => l.map((n) => `« ${n} »`).join(', ');
+// MS1 : un mod sans nom n'est jamais dit par son numéro (« mod 42731 ») ni comme un nom entre guillemets : sa tournure
+// de repli passe par `citer` (la taille, quand elle est dite, distingue deux éléments sans nom).
+const nomDe = (e: Pick<ElementPlanPackPc, 'nom' | 'sorte' | 'mod_id' | 'cle'>) => e.nom?.trim() || (e.sorte === 'mod' ? REPLI_ELEMENT_PACK : e.cle || 'élément');
+const liste = (l: string[]) => l.map(citer).join(', ');
 
 /** L'élément est-il posé par l'installation (pas déjà là, pas sauté) ? */
 export function aInstaller(e: ElementPlanPackPc): boolean {
@@ -134,6 +150,12 @@ export function ligneTotaux(plan: Pick<PlanPackPc, 'taille_totale_octets' | 'pla
   return `${l.join(', ')}.`;
 }
 
+/** MS1 (k) : le pack pose-t-il au moins un MOD (un élément mod à installer, ou un prérequis ajouté d'office) ? Sinon, il
+ * ne pose que des outils : le texte des parties du jeu n'a pas à être dit. */
+export function packPoseDesMods(plan: Pick<PlanPackPc, 'elements' | 'prerequis_ajoutes'>): boolean {
+  return plan.elements.some((e) => aInstaller(e) && e.sorte === 'mod') || plan.prerequis_ajoutes.some((x) => !!x.fichier);
+}
+
 /** Dit dans l'accord quand un outil déjà posé a une nouvelle version (une seule décision : la case de l'accord). */
 export const LIGNE_MAJ_OUTILS = '🧰 Par défaut, Frogtend garde les outils déjà posés. Coche « Mettre aussi à jour les outils déjà posés » pour prendre leur nouvelle version.';
 
@@ -152,25 +174,25 @@ export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false,
   const choisir = els.filter(aChoisir);
   const deja = els.filter((e) => e.deja_pose);
   const sautes = elementsSautes(plan);
-  if (prets.length) l.push(`✅ Prêt${prets.length > 1 ? 's' : ''} à installer : ${prets.map((e) => `« ${nomDe(e)} »${taillePlus(e.taille_octets)}`).join(', ')}.`);
-  if (aObtenir.length) l.push(`⬇ Préparé${aObtenir.length > 1 ? 's' : ''} d’abord par Firehouse : ${aObtenir.map((e) => `« ${nomDe(e)} »${taillePlus(e.taille_octets)}`).join(', ')}.`);
+  if (prets.length) l.push(`✅ Prêt${prets.length > 1 ? 's' : ''} à installer : ${prets.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}.`);
+  if (aObtenir.length) l.push(`⬇ Préparé${aObtenir.length > 1 ? 's' : ''} d’abord par Firehouse : ${aObtenir.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}.`);
   if (choisir.length) {
     const garde_ = plan.pack.a_moi ? 'il sera gardé dans le pack' : 'il servira pour cette installation (📋 copie le pack dans tes packs pour le garder)';
-    l.push(`🧩 À choisir une fois : ${choisir.map((e) => `« ${nomDe(e)} »${taillePlus(e.taille_octets)}`).join(', ')}. Ce mod propose des options : fais le choix une fois, ${garde_}.`);
+    l.push(`🧩 À choisir une fois : ${choisir.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}. Ce mod propose des options : fais le choix une fois, ${garde_}.`);
   }
   if (deja.length) l.push(`✔ Déjà là (pas réinstallé${deja.length > 1 ? 's' : ''}) : ${liste(deja.map(nomDe))}.`);
   // Une compatibilité douteuse (pas certaine : la certaine est « incompatible », sautée) : dite ici, une fois.
   for (const e of compatDouteuses(plan)) {
     const r = e.compatibilite?.raison?.trim();
-    l.push(`⚠ Firehouse pense que « ${nomDe(e)} » ne marche sans doute pas avec ta version du jeu${r ? ` (${r})` : ''} : il est installé quand même (Frogtend peut le retirer).`);
+    l.push(`⚠ Firehouse pense que ${citer(nomDe(e))} ne marche sans doute pas avec ta version du jeu${r ? ` (${r})` : ''} : il est installé quand même (Frogtend peut le retirer).`);
   }
   const ajoutes = plan.prerequis_ajoutes.filter((x) => x.fichier);
-  if (ajoutes.length) l.push(`➕ Ajouté${ajoutes.length > 1 ? 's' : ''} d’office (des mods du pack en ont besoin) : ${ajoutes.map((x) => `« ${x.nom} »${taillePlus(x.fichier?.taille)}`).join(', ')}.`);
+  if (ajoutes.length) l.push(`➕ Ajouté${ajoutes.length > 1 ? 's' : ''} d’office (des mods du pack en ont besoin) : ${ajoutes.map((x) => `${citer(nomPrerequis(x.nom))}${taillePlus(x.fichier?.taille)}`).join(', ')}.`);
   for (const x of plan.prerequis_ajoutes.filter((y) => !y.fichier)) {
     const qui = x.pour.map((i) => els.find((e) => e.index === i)).filter((e): e is ElementPlanPackPc => !!e).map(nomDe);
-    l.push(`⛔ ${liste(qui)} demande${qui.length > 1 ? 'nt' : ''} « ${x.nom} », qui ne s’installe pas d’un clic : ${qui.length > 1 ? 'ils seront sautés' : 'il sera sauté'}.`);
+    l.push(`⛔ ${liste(qui)} demande${qui.length > 1 ? 'nt' : ''} ${citer(nomPrerequis(x.nom, REPLI_INCONNU))}, qui ne s’installe pas d’un clic : ${qui.length > 1 ? 'ils seront sautés' : 'il sera sauté'}.`);
   }
-  if (sautes.length) l.push(`⏭ Sauté${sautes.length > 1 ? 's' : ''} (le reste s’installe quand même) :\n${sautes.map((s) => `• « ${s.nom} » : ${s.motif}`).join('\n')}`);
+  if (sautes.length) l.push(`⏭ Sauté${sautes.length > 1 ? 's' : ''} (le reste s’installe quand même) :\n${sautes.map((s) => `• ${citer(s.nom)} : ${s.motif}`).join('\n')}`);
   // Les outils : une ligne par outil, les paquets d'effets d'un preset regroupés.
   l.push(...lignesOutils(plan.outils));
   // Une nouvelle version d'un outil déjà posé : gardé tel quel, sauf si la personne coche la case de l'accord.
@@ -192,7 +214,10 @@ export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false,
   // Contrat 1.66 (Firehouse 4.60.3) : les éléments qui ont besoin d'un chargeur non servi sont REFUSÉS un par un,
   // avec leur motif ; « ce pack a besoin de SKSE64 » était faux pour les éléments posables (essai de Seb, 07/12).
   if (plan.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
-  if (plan.sauvegardes?.trim()) l.push(`💾 Tes parties : ${plan.sauvegardes.trim()}`);
+  // MS1 (k, Seb 13/12) : le texte des parties du JEU n'est dit que si le pack pose au moins un mod (des outils seuls ne
+  // touchent pas aux parties). Un PRESET ReShade dans un pack n'est pas reconnaissable (le plan d'un pack ne le dit pas) :
+  // jamais deviné, la ligne reste — en attendant le besoin 88 de Firehouse.
+  if (plan.sauvegardes?.trim() && packPoseDesMods(plan)) l.push(`💾 Tes parties : ${plan.sauvegardes.trim()}`);
   l.push(plan.gestionnaire === 'fluffy' ? LIGNE_GARDE_FLUFFY : garde);
   l.push('Rien n’est encore téléchargé sur ton PC.');
   return l.join('\n\n');
@@ -204,7 +229,7 @@ export function texteRienAInstaller(plan: PlanPackPc): string {
   const deja = plan.elements.filter((e) => e.deja_pose);
   const l = ['Rien à installer pour ce pack sur ce PC.'];
   if (deja.length) l.push(`✔ Déjà là : ${liste(deja.map(nomDe))}.`);
-  if (sautes.length) l.push(`⏭ Sauté${sautes.length > 1 ? 's' : ''} :\n${sautes.map((s) => `• « ${s.nom} » : ${s.motif}`).join('\n')}`);
+  if (sautes.length) l.push(`⏭ Sauté${sautes.length > 1 ? 's' : ''} :\n${sautes.map((s) => `• ${citer(s.nom)} : ${s.motif}`).join('\n')}`);
   return l.join('\n\n');
 }
 
@@ -246,7 +271,7 @@ export function conflitsNouveaux(avant: Pick<PlanPackPc, 'elements'>, apres: Pic
 export function texteConflitsNouveaux(c: { nom: string; motif: string }[]): string {
   return [
     `Firehouse a préparé les mods et voit maintenant ${c.length > 1 ? 'des conflits' : 'un conflit'} :`,
-    c.map((x) => `• « ${x.nom} » : ${x.motif}`).join('\n'),
+    c.map((x) => `• ${citer(x.nom)} : ${x.motif}`).join('\n'),
     `${c.length > 1 ? 'Ces mods seront sautés' : 'Ce mod sera sauté'} ; le reste du pack s’installe. Rien n’est encore téléchargé sur ton PC.`,
   ].join('\n\n');
 }
@@ -266,9 +291,9 @@ export function texteBilanPack(b: BilanPack, canape = false, gestionnaire = 'fro
   const l: string[] = [];
   l.push(b.poses.length ? `✅ Installé${b.poses.length > 1 ? 's' : ''} : ${liste(b.poses)}.` : '✅ Rien de nouveau n’a été installé.');
   if (b.deja.length) l.push(`✔ Déjà là : ${liste(b.deja)}.`);
-  if (b.sautes.length) l.push(`⏭ Sauté${b.sautes.length > 1 ? 's' : ''} :\n${b.sautes.map((s) => `• « ${s.nom} » : ${s.motif}`).join('\n')}`);
+  if (b.sautes.length) l.push(`⏭ Sauté${b.sautes.length > 1 ? 's' : ''} :\n${b.sautes.map((s) => `• ${citer(s.nom)} : ${s.motif}`).join('\n')}`);
   if (b.aActiver.length) {
-    l.push(`✋ À faire toi-même${canape ? ', à la souris, sur l’écran du PC' : ''} :\n${b.aActiver.map((x) => `• « ${x.nom} » : ${x.gestes.join(' ; ')}`).join('\n')}`);
+    l.push(`✋ À faire toi-même${canape ? ', à la souris, sur l’écran du PC' : ''} :\n${b.aActiver.map((x) => `• ${citer(x.nom)} : ${x.gestes.join(' ; ')}`).join('\n')}`);
     l.push('Ces mods sont « posés, à activer » tant que ce n’est pas fait.');
   }
   // Sous Fluffy, Frogtend ne remplace rien dans le jeu (il dépose les mods chez Fluffy) : rien n'est « gardé de côté ».

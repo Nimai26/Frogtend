@@ -210,7 +210,7 @@ export class PacksJeu implements SourceMods<PackLigne> {
     });
   }
 
-  /** 👪 Partager avec la famille (ou ne plus partager) : une case, aussi au canapé. */
+  /** 👪 Partager avec la famille (ou 🔒 ne plus partager) : un bouton dont le libellé change (MS1), aussi au canapé. */
   partager(x: PackLigne) {
     if (!x.pack.a_moi) return;
     const partage = x.pack.partage === 'famille' ? 'prive' : 'famille';

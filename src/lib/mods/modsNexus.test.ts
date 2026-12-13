@@ -17,12 +17,20 @@ import {
   texteCorrespondance,
   incompatibleCertain,
   libelleCompat,
-  libelleTousLesMods,
+  LIBELLE_TROUVER_DES_MODS,
   lignesNexus,
   majVerdicts,
   mentionsNexus,
   messageVersion,
+  messageVersionEnTete,
+  nomPrerequis,
   pourquoiVideNexus,
+  raisonCommuneInconnue,
+  raisonCompatDansFiche,
+  citer,
+  deCiter,
+  REPLI_INCONNU,
+  repliDansLeParcours,
   texteAccordNexus,
   texteAvertissementCompat,
   texteLignesAbsentes,
@@ -131,8 +139,58 @@ describe('les lignes et les pages', () => {
     expect(pourquoiVideNexus('tous', '', null, 'sans version')).toBe('sans version');
     expect(pourquoiVideNexus('tous', 'arc', null, null)).toContain('« arc »');
     expect(pourquoiVideNexus('tous', '', 'Firehouse ne répond pas', null)).toBe('⚠ Firehouse ne répond pas');
-    expect(libelleTousLesMods(null)).toBe('Tous les mods');
-    expect(libelleTousLesMods(24713)).toBe(`Tous les mods (${(24713).toLocaleString('fr-FR')})`);
+    // MS1 (s) : le sélecteur ne dit plus de total.
+    expect(LIBELLE_TROUVER_DES_MODS).toBe('📚 Trouver des mods');
+  });
+
+  // Forme SIMULÉE : aucun exemple réel d'une liste servie avec `version_jeu_reconnue: null` (ni de la raison d'un verdict
+  // inconnu dans ce cas) n'existe dans les fixtures.
+  it('MS1 : la version non reconnue dite une fois en tête ; la fiche ne redit que la raison dite en tête', () => {
+    type C = ModPcNexus['compatibilite'];
+    const inconnue = (raison: string | null): C => ({ compatible: null, certitude: null, raison });
+    const m = (id: number, c: C | null) => ({ mod_id: id, nom: `M${id}`, compatibilite: c }) as ModPcNexus;
+    const commune = 'version 1.6.1170 inconnue';
+    const tous = { version_jeu_reconnue: null, mods: [m(1, inconnue(commune)), m(2, inconnue(commune))] };
+    // Une raison commune : « version du jeu non reconnue » et la raison, une fois, pour tous.
+    expect(raisonCommuneInconnue(tous)).toBe(commune);
+    expect(messageVersionEnTete(tous)).toBe(`❔ Version du jeu non reconnue : compatibilité inconnue pour tous (${commune}).`);
+    // Un mod ✅ dans la liste (règle indépendante de la version) : jamais « pour tous ».
+    const avecSur = { version_jeu_reconnue: null, mods: [...tous.mods, m(3, { compatible: true, certitude: 'haute', raison: 'marche avec toutes les versions' })] };
+    expect(messageVersionEnTete(avecSur)).toBe(`❔ Version du jeu non reconnue : compatibilité inconnue pour les mods marqués ❔ (${commune}).`);
+    // Des raisons différentes (ou aucune) : sans raison en tête.
+    const diff = { version_jeu_reconnue: null, mods: [m(1, inconnue('a')), m(2, inconnue('b'))] };
+    expect(raisonCommuneInconnue(diff)).toBeNull();
+    expect(messageVersionEnTete(diff)).toBe('❔ Version du jeu non reconnue : compatibilité inconnue pour tous.');
+    expect(messageVersionEnTete({ version_jeu_reconnue: null, mods: [m(1, inconnue(null))] })).toBe('❔ Version du jeu non reconnue : compatibilité inconnue pour tous.');
+    // Version reconnue, aucun verdict (recommandés), ou aucun verdict inconnu : rien en tête.
+    expect(messageVersionEnTete({ version_jeu_reconnue: '2.5', mods: [m(1, inconnue('x'))] })).toBeNull();
+    expect(messageVersionEnTete({ version_jeu_reconnue: null, mods: [m(1, null)] })).toBeNull();
+    expect(messageVersionEnTete({ version_jeu_reconnue: null, mods: [m(3, { compatible: false, certitude: 'haute', raison: 'x' })] })).toBeNull();
+    expect(messageVersionEnTete(null)).toBeNull();
+    // La fiche : seule la raison EXACTEMENT dite en tête est tue ; une autre raison reste dite.
+    expect(raisonCompatDansFiche(inconnue(commune), commune)).toBeNull();
+    expect(raisonCompatDansFiche(inconnue('a'), null)).toBe('a');
+    expect(raisonCompatDansFiche(inconnue('a'), commune)).toBe('a');
+    expect(raisonCompatDansFiche({ compatible: false, certitude: 'haute', raison: commune }, commune)).toBe(commune);
+    expect(raisonCompatDansFiche({ compatible: true, certitude: 'haute', raison: 'x', en_cours: true }, null)).toBeNull();
+  });
+
+  it('MS1 : un mod sans nom n’est jamais un numéro ni un faux nom entre guillemets', () => {
+    expect(nomPrerequis('ArchiveXL')).toBe('ArchiveXL');
+    expect(nomPrerequis('  ')).toBe('un autre mod dont il a besoin');
+    expect(nomPrerequis(null, REPLI_INCONNU)).toBe('un autre mod (son nom n’est pas connu)');
+    expect(citer('ArchiveXL')).toBe('« ArchiveXL »');
+    expect(citer(nomPrerequis(''))).toBe('un autre mod dont il a besoin');
+    expect(deCiter('ArchiveXL')).toBe('de « ArchiveXL »');
+    expect(deCiter(REPLI_INCONNU)).toBe('d’un autre mod (son nom n’est pas connu)');
+    const p = repliDansLeParcours('Sharp and Colorful');
+    expect(p).toBe('le mod dont « Sharp and Colorful » a besoin');
+    expect(citer(p)).toBe(p);
+    expect(deCiter(p)).toBe('du mod dont « Sharp and Colorful » a besoin');
+    // Les messages d'un prérequis sans nom, dits au nom du mod qui le demande.
+    expect(texteBlocagePrerequis(p, 'refuse', 'x')).toBe('Il a besoin d’un autre mod (son nom n’est pas connu), que Frogtend ne peut pas installer seul : rien n’a été installé.');
+    expect(texteEchecPrerequis(p, 'Nexus Mods ne répond pas.')).toBe('Il a besoin d’un autre mod (son nom n’est pas connu), que Firehouse n’a pas pu préparer : rien n’a été installé.\n\nNexus Mods ne répond pas.');
+    expect(bilanPose(p, { ajoutes: 1, remplaces: 0 }, null)).toMatch(/^🧩 le mod dont « Sharp and Colorful » a besoin installé/);
   });
 });
 
@@ -163,6 +221,18 @@ describe('accord et comptes rendus', () => {
     expect(simple).not.toContain('🤖');
     expect(simple).not.toContain('En tout');
     expect(simple).not.toContain('Frogtend ne sait pas encore installer');
+  });
+
+  it('MS1 (k) : un preset ReShade (connu avant le oui) ne dit pas « 💾 Tes parties » ; un prérequis sans nom n’est jamais un numéro', () => {
+    const preset = texteAccordNexus('Sharp and Colorful', { ...prep, preset: true }, 'g');
+    expect(preset).not.toContain('💾 Tes parties');
+    expect(texteAccordNexus('ArchiveXL', { ...prep, preset: false }, 'g')).toContain('💾 Tes parties : Les mods de contenu laissent des traces dans les sauvegardes.');
+    const sansNom = texteAccordNexus('ArchiveXL', { ...prep, prerequis: [{ ...prep.prerequis[0], mod_id: 42731, nom: '' }, { ...prep.prerequis[1], nom: ' ' }] }, 'g');
+    // Sans guillemets, suivi de sa taille (deux prérequis sans nom restent distinguables).
+    expect(sansNom).toContain('ajouté d’office : un autre mod dont il a besoin (1 Mo)');
+    expect(sansNom).toContain('Déjà là : un autre mod (son nom n’est pas connu).');
+    expect(sansNom).not.toContain('« un autre');
+    expect(sansNom).not.toMatch(/mod 42731|mod 107/);
   });
 
   it('contrat 1.66 : aucun avertissement générique de chargeur dans l’accord d’un mod posable (Firehouse refuse les mods qui en dépendent)', () => {

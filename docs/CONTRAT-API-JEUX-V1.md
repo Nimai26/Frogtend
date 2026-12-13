@@ -1040,8 +1040,9 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
    est TOUJOURS relatif au dossier de sa base (documents_my_games = Documents\My Games\, sous-dossier du jeu dans le
    chemin ; « Documents » résolu par Frogtend, dossier connu de Windows, OneDrive compris). Format d'activation inconnu
    de Frogtend = mod REFUSÉ et dit (XML/JSON prévus plus tard).
-2. `GET /{jeu}/mods?liste=recommandes|essentiels|recherche&q=|populaires&tri=endorsements|downloads|tendances`
-   (`offset`, `count` ≤ 50) → entrées `{mod_id, nom, auteur, version, maj_le, image, endorsements, telechargements,
+2. `GET /{jeu}/mods?liste=recommandes|essentiels|tendances|recherche&q=|populaires&tri=endorsements|downloads`
+   (`offset`, `count` ≤ 50 ; corrigé le 13/12 d'après le texte servi, § 2 : `tendances` est une `liste=` — les 10 mods
+   du moment —, pas un `tri=`) → entrées `{mod_id, nom, auteur, version, maj_le, image, endorsements, telechargements,
    fiche_fr (1.46) | null, liste: public|admin, essentiel, adulte (admin seul)}`.
 3. `GET /{jeu}/mod/{id}/fiche` → forme 1.46 (description, type, interet, public, prerequis {nexus [{mod_id, nom,
    essentiel}], dlc, externes [{nom, url}]}, ce_que_ca_change, certitude) ou `{etat: "a_ecrire"}`. Une fiche par MOD.
@@ -1188,9 +1189,11 @@ comme 1.54. TOUS les états sont des 200 `{ok: true, etat}` (inconnu, a_ecrire, 
   téléchargement sur le PC → archive → sha256 → pose (copie des originaux, manifeste) → activation. Retrait : seulement
   la ligne d'activation écrite par Frogtend (copie du fichier avant), argument de lancement retiré quand plus aucun mod
   posé ne le demande ; révisions du savoir et du plan notées par pose.
-- **Côté Frogtend** : RIEN codé ; consommation à coder SEULEMENT sur les exemples réels promis (Cyberpunk 2077 GOG
-  2.50 : savoir, CET 107, RED4ext 2380, ArchiveXL 4198, un FOMOD avec choix, un cas a_la_main ; XCOM 2 : .XComMod +
-  DefaultModOptions.ini).
+- **Côté Frogtend** (à jour au 13/12) : CODÉ depuis la 0.243.0 (M2c, 04/12) sur les exemples réels (Cyberpunk 2077 GOG
+  2.50 : savoir, CET 107, RED4ext 2380, ArchiveXL 4198, FOMOD avec choix, a_la_main ; XCOM 2 : .XComMod +
+  XComModOptions.ini) — savoir, listes (recommandés, essentiels, recherche, tous et ses tris), fiche, plan (choix,
+  `revision_plan`), pose par règles avec activation, retrait : `src-tauri/src/nexus_relais.rs`,
+  `src-tauri/src/commandes/mods_pc.rs`, `src-tauri/src/mods.rs`. Pas utilisés : `liste=populaires` et `liste=tendances`.
 
 ### 1.54 (25/11, Firehouse 3.338.0, EN SERVICE, complet) — le relais NEXUS MODS par Firehouse (besoin 61)
 **Précisions et amendement (03/12, réponses de Firehouse aux questions de Frogtend)** : (1) l'`ETag` de

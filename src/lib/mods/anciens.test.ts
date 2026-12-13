@@ -83,7 +83,7 @@ describe('les anciens téléchargements de mods', () => {
   it('chaque état se dit en clair ; jamais un nom de fichier ni un md5', () => {
     expect(detailArchive(archive())).toBe('🔎 Reconnu sur Nexus : Cyber Engine Tweaks (dernière version sur Nexus : 1.38.1)');
     expect(detailArchive(archive({ version: '1.38.1' }))).toBe('🔎 Reconnu sur Nexus : Cyber Engine Tweaks, version 1.38.1');
-    expect(detailArchive(archive({ nom_mod: null, version_mod: null }))).toBe('🔎 Reconnu sur Nexus : mod n° 107');
+    expect(detailArchive(archive({ nom_mod: null, version_mod: null }))).toBe('🔎 Reconnu sur Nexus : un mod dont le nom n’est pas connu');
     expect(detailArchive(archive({ etat: 'non_reconnu' }))).toBe('❔ Non reconnu sur Nexus Mods');
     expect(detailArchive(archive({ etat: 'ambigu', candidats: 2 }))).toBe('❔ Plusieurs mods de Nexus ont exactement ce fichier : impossible de savoir lequel');
     expect(detailArchive(archive({ etat: 'pas_verifie' }))).toBe('⏳ Pas encore vérifié sur Nexus Mods');

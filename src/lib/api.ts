@@ -2420,6 +2420,8 @@ export const api = {
   /** M2c : la fiche française d'un mod (`null` : inconnu). */
   /** `profil` : celui pour qui elle est lue (refusée si le profil ouvert a changé). */
   modsPcFiche: (id: number, domaine: string, modId: number, profil: string | null = null) => appeler<FicheModPc | null>('mods_pc_fiche', { id, domaine, modId, profil }),
+  /** MS1 : le nom d'un mod de Nexus (route 2 du contrat 1.54) ; `null` : inconnu ou caché à ce profil. */
+  modsPcNomMod: (id: number, domaine: string, modId: number, profil: string | null = null) => appeler<string | null>('mods_pc_nom_mod', { id, domaine, modId, profil }),
   /** M2c : l'accord chiffré d'un mod (rien n'est téléchargé) ; `fileId` : le fichier imposé par un plan (sinon le
    * principal le plus récent) ; `profil` : celui de l'accord (un autre profil ouvert entre-temps : refusé). */
   modsPcPreparer: (id: number, domaine: string, modId: number, fileId: number | null = null, profil: string | null = null) =>

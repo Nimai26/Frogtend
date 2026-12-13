@@ -12,10 +12,13 @@ import {
   auteurDit,
   conflitsNouveaux,
   elementsSautes,
+  indexRecherchePacks,
+  lignePack,
   lignesPacks,
   ligneVersion,
   nomProposeSelection,
   ordreDePose,
+  packPoseDesMods,
   pourquoiVidePacks,
   texteAccordPack,
   texteBilanPack,
@@ -108,7 +111,17 @@ describe('la liste des packs', () => {
     expect(auteurDit(packVu(packsReels.packs[0], true))).toBe('📦 À toi, partagé avec la famille');
     expect(auteurDit(packVu(packsReels.packs[1], true))).toBe('📦 À toi (privé)');
     expect(auteurDit(famille)).toBe('👪 Par Flip');
-    expect(l[2].description).toContain('5 éléments');
+    // MS1 (n, Seb 13/12) : qui l'a fait et combien, UNE fois (sous-ligne), jamais en description repliée en plus.
+    expect(l.every((x) => x.description === '')).toBe(true);
+    expect(lignePack(l[2].pack)).toBe('📦 À toi (privé) · 5 éléments');
+    // Le pack de Firehouse s'appelle « ⭐ Conseillé par Firehouse » : son auteur n'est pas redit.
+    expect(lignePack({ ...conseille, nb_elements: 17 })).toBe('17 éléments');
+    expect(lignePack({ ...conseille, nom: 'Conseillé par Firehouse (copie)', a_moi: true, auteur: { sorte: 'personne', username: 'seb' }, partage: 'prive', nb_elements: 17 })).toBe('📦 À toi (privé) · 17 éléments');
+    expect(lignePack(famille)).toMatch(/^👪 Par Flip · /);
+    // La recherche garde l'auteur, même quand la carte ne le redit pas.
+    const idx = indexRecherchePacks(l);
+    expect(idx[0].libelle).toContain('⭐ Conseillé par Firehouse ⭐ Conseillé par Firehouse');
+    expect(idx[3].libelle).toContain('👪 Par Flip');
     // Une clé sûre dans un sélecteur, quel que soit l'identifiant servi.
     expect(lignesPacks([packVu({ ...packsReels.packs[0], id: 'a b"c' }, true)])[0].cle).toBe('pack-a_b_c');
   });
@@ -257,5 +270,41 @@ describe('l’ordre de pose et le second accord', () => {
     expect(texteAccordPack(plan, 'g')).not.toContain('garde les outils déjà posés');
     plan.outils[0] = { ...plan.outils[0], etat: 'mise_a_jour', version_posee: '6.7.0' };
     expect(texteAccordPack(plan, 'g')).toContain('Par défaut, Frogtend garde les outils déjà posés');
+  });
+});
+
+describe('MS1 (k) : « 💾 Tes parties » dans l’accord d’un pack', () => {
+  const texte = 'Un mod qui ajoute un .esp entre dans les sauvegardes.';
+  it('dit tant que le pack pose au moins un mod', () => {
+    const plan = planVu({ sauvegardes: texte });
+    expect(packPoseDesMods(plan)).toBe(true);
+    expect(texteAccordPack(plan, 'g')).toContain(`💾 Tes parties : ${texte}`);
+  });
+
+  it('pas dit quand le pack ne pose que des outils (tous ses mods déjà là ou sautés)', () => {
+    // Les mods 0, 1 et 3 déjà posés ; le 2 refusé (sauté) ; seul l'outil (4) est à installer.
+    const plan = planVu({ sauvegardes: texte }, [0, 1, 3]);
+    expect(packPoseDesMods(plan)).toBe(false);
+    expect(texteAccordPack(plan, 'g')).not.toContain('💾 Tes parties');
+    // Un prérequis ajouté d'office (un mod) suffit à le redire.
+    const avecPrerequis = planVu({ sauvegardes: texte, prerequis_ajoutes: [{ mod_id: 1, nom: 'SKSE', pour: [0], fichier: { file_id: 9, nom: 'f', version: null, taille: 1024 } }] }, [0, 1, 3]);
+    expect(packPoseDesMods(avecPrerequis)).toBe(true);
+    expect(texteAccordPack(avecPrerequis, 'g')).toContain('💾 Tes parties');
+  });
+});
+
+describe('MS1 : un mod sans nom dans l’accord d’un pack', () => {
+  it('jamais « mod 42731 », jamais entre guillemets ; deux prérequis sans nom distingués par leur taille', () => {
+    const plan = planVu({
+      prerequis_ajoutes: [
+        { mod_id: 42731, nom: '', pour: [0], fichier: { file_id: 1, nom: 'f', version: null, taille: 2048 } },
+        { mod_id: 43158, nom: ' ', pour: [0], fichier: { file_id: 2, nom: 'g', version: null, taille: 4096 } },
+        { mod_id: 86492, nom: '', pour: [0], fichier: null },
+      ],
+    });
+    const t = texteAccordPack(plan, 'g');
+    expect(t).not.toMatch(/mod 42731|mod 43158|mod 86492|« un /);
+    expect(t).toContain('➕ Ajoutés d’office (des mods du pack en ont besoin) : un autre mod dont il a besoin (2 Ko), un autre mod dont il a besoin (4 Ko).');
+    expect(t).toContain('demande un autre mod (son nom n’est pas connu), qui ne s’installe pas d’un clic');
   });
 });

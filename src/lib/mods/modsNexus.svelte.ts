@@ -40,7 +40,9 @@ import {
   incompatibleCertain,
   lignesNexus,
   majVerdicts,
+  messageVersionEnTete,
   motifSansPoseDemande,
+  raisonCommuneInconnue,
   estRelectureTropTot,
   ONGLETS_NEXUS,
   paquetNexus,
@@ -116,8 +118,6 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   /** Ce que le lecteur d'écran entend. */
   annonce = $state('');
   private parOnglet = $state<Record<string, EtatOnglet>>({ recommandes: vide(), essentiels: vide(), tous: vide() });
-  /** Le total de TOUS les mods (pour « Tous les mods (24 713) »), dès qu'il est connu. */
-  totalTous = $state<number | null>(null);
 
   /** Une lecture en cours (un autre jeu, profil, onglet, recherche ou tri : les réponses d'avant sont jetées). */
   private generation = 0;
@@ -151,6 +151,19 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     return this.parOnglet[this.onglet] ?? vide();
   }
   mods = $derived(lignesNexus(this.parOnglet[this.onglet]?.mods ?? [], this.poses, this.jeu?.etat === 'pret' ? this.jeu.domaine : null));
+  /** MS1 : la version du jeu non reconnue par Firehouse, dite UNE fois en tête de la liste affichée (tous ses mods lus,
+   * la version de sa dernière page) ; `null` : rien à dire. */
+  get versionEnTete(): string | null {
+    const e = this.parOnglet[this.onglet];
+    if (!e?.derniere) return null;
+    return messageVersionEnTete({ version_jeu_reconnue: e.derniere.version_jeu_reconnue, mods: e.mods });
+  }
+  /** MS1 : la raison commune des verdicts inconnus, dite en tête (la fiche d'un mod ne la redit pas) ; `null` : aucune. */
+  get raisonEnTete(): string | null {
+    const e = this.parOnglet[this.onglet];
+    if (!e?.derniere || !this.versionEnTete) return null;
+    return raisonCommuneInconnue({ version_jeu_reconnue: e.derniere.version_jeu_reconnue, mods: e.mods });
+  }
 
   get paquet() {
     return paquetNexus(this.canape);
@@ -244,10 +257,6 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     if (this.onglet !== 'tous' || !this.erreurTous) return null;
     return `⚠ ${this.erreurTous} ${LISTE_D_AVANT}`;
   }
-  /** La dernière page lue de « Tous » (la version du jeu reconnue par Firehouse, ou non). */
-  get derniereTous(): ListeModsPc | null {
-    return this.parOnglet.tous.derniere;
-  }
 
   dansOnglet() {
     return true;
@@ -313,7 +322,6 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.onglet = 'recommandes';
     this.tri = 'endorsements';
     this.q = '';
-    this.totalTous = null;
     this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
     this.action = null;
     this.charge = false;
@@ -433,7 +441,6 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
         this.precedente = null;
         if (offset === 0) this.erreurTous = null;
       }
-      if (onglet === 'tous' && !q) this.totalTous = l.total;
       if (aRelire.size) this.planifierRelecture(g);
       return ajoutes;
     } catch (x) {
@@ -540,7 +547,6 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const lu = m?.lues.get(0);
     if (!m || lu === undefined || Date.now() - lu >= RELECTURE_MIN_MS) return false;
     this.parOnglet.tous = m;
-    if (!this.q.trim()) this.totalTous = m.total;
     if (m.aRelire.size) this.planifierRelecture(this.generation);
     return true;
   }
@@ -653,7 +659,6 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       this.fermer();
       this.generation++;
       this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
-      this.totalTous = null;
       this.savoir = null;
       this.charge = false;
       await this.lireTout(this.generation, j);
@@ -730,7 +735,6 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.fermer();
     const g2 = this.generation;
     this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
-    this.totalTous = null;
     this.savoir = null;
     this.erreurJeu = null;
     this.sansDomaine = false;

@@ -71,7 +71,8 @@ export function nomArchive(a: ArchiveAncienne): string {
 export function detailArchive(a: ArchiveAncienne, lien: LienArchive | null = null): string {
   const suite = !lien ? '' : lien.exact ? ` · c’est l’ancien mod « ${lien.mod.nom} » du jeu` : ` · même mod sur Nexus que l’ancien mod « ${lien.mod.nom} » du jeu, autre fichier`;
   if (a.etat === 'reconnu') {
-    const nom = a.nom_mod?.trim() || `mod n° ${a.mod_id}`;
+    // MS1 : jamais le numéro du mod à l'écran.
+    const nom = a.nom_mod?.trim() || 'un mod dont le nom n’est pas connu';
     const version = a.version ? `, version ${a.version}` : '';
     const derniere = a.version_mod && a.version_mod !== a.version ? ` (dernière version sur Nexus : ${a.version_mod})` : '';
     return `🔎 Reconnu sur Nexus : ${nom}${version}${derniere}${suite}`;
