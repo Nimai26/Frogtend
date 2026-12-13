@@ -297,7 +297,7 @@ describe('L’aide du bas suit l’écran (lot 0.261.2)', () => {
     // Racine de TABLE : deux scripts, aucune valeur.
     expect(aideCe(true, entreesDuNiveau(TABLE, null), false)).toBe('Activer ou figer : A · Revenir : B ou Échap');
     // Un niveau avec « Argent » (un nombre lisible).
-    expect(aideCe(true, entreesDuNiveau(TABLE, 1), false)).toBe('Activer ou figer : A · Changer un nombre : ◀ ▶ (±1), Page préc. / Page suiv. (±100) · Revenir : B ou Échap');
+    expect(aideCe(true, entreesDuNiveau(TABLE, 1), false)).toBe('Activer ou figer : A · Changer un nombre : ◀ ▶ (±1), LB / RB ou Page préc. / Page suiv. (±100) · Revenir : B ou Échap');
     expect(aideCe(true, entreesDuNiveau(TABLE, 1), true)).toBe('Activer ou figer : A · Changer un nombre : ◀ ▶ (±1), LB / RB (±100) · Revenir : B ou Échap');
     // Seulement des valeurs « ?? » ou non numériques : pas de nombre à changer.
     const sans = [e(1, null, 'valeur', 'Poids', { valeur: '??', illisible: true }), e(2, null, 'valeur', 'Nom', { numerique: false, valeur: 'Henry' })];

@@ -224,11 +224,12 @@ export function ligneIllisibles(entrees: EntreeCeVue[], niveau: number | null, e
 /** Lot 0.261.2 (essai de Seb) : l'aide du bas de l'écran « 🧰 Cheat Engine » suit l'écran. Propositions, messages ou
  * lecture en cours (`liste` faux) : « Choisir : A » ; la liste des triches : « Activer ou figer : A », et les touches
  * des nombres seulement si le niveau affiché a une valeur réglable (`reglable`) ; `canape` : LB / RB au lieu de
- * Page préc. / Page suiv. */
+ * « LB / RB ou Page préc. / Page suiv. » (relevé (j), essai de Seb du 13/12 : au bureau aussi, le menu en jeu se pilote
+ * souvent à la manette). */
 export function aideCe(liste: boolean, lignes: readonly EntreeCeVue[], canape: boolean): string {
   const revenir = 'Revenir : B ou Échap';
   if (!liste) return `Choisir : A · ${revenir}`;
-  const nombres = lignes.some(reglable) ? ` · Changer un nombre : ◀ ▶ (±1), ${canape ? 'LB / RB' : 'Page préc. / Page suiv.'} (±100)` : '';
+  const nombres = lignes.some(reglable) ? ` · Changer un nombre : ◀ ▶ (±1), ${canape ? 'LB / RB' : 'LB / RB ou Page préc. / Page suiv.'} (±100)` : '';
   return `Activer ou figer : A${nombres} · ${revenir}`;
 }
 
