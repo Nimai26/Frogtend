@@ -1050,7 +1050,7 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
     (k, en attendant Firehouse) ; le sélecteur dit « 📚 Trouver des mods », le total seulement dans l'onglet « Tous » (s) ;
     les prérequis sous leur NOM (fiche, puis route 2 `mod/{id}?prerequis=1`), plus jamais « mod 42731 » ; « compatibilité
     inconnue » dite une fois en tête au lieu de chaque ligne.
-  - **MS2 « L'écran d'arrivée »** : vraie barre d'onglets « 🧩 Installés | ⭐ Trouver des mods | 📦 Packs » ; ouverture
+  - **MS2 « L'écran d'arrivée »** : vraie barre d'onglets « 🧩 Installés | 📚 Trouver des mods | 📦 Packs » (📚 gardé : ⭐ est déjà « Recommandés ») ; **décision de Seb (13/12)** : « Installés » ne montre QUE ce qui est dans le jeu (posés, outils, remis) ; les mods non installés de l'ancienne liste (GitHub d'un clic, « Voir la page », refus) passent dans « Trouver des mods » (avec les Recommandés) ; « Vortex encore là » et un refus de lancement restent en tête comme le retrait interrompu (urgences : le jeu ne démarre plus) ; au canapé la barre du haut se prend à la croix + A (LB/RB gardent les sous-onglets ; LT/RT non lus, hors lot) ; ouverture
     sur « Trouver des mods ▸ Recommandés » sans mod posé, sur « Installés » sinon ; le passé Vortex relégué dans une
     section repliée en bas (jamais effacé ; reste en tête seulement en cas d'urgence : retrait interrompu) (p/t) ; les
     lignes « Sur Nexus Mods » de l'ancienne liste retirées (les mods GitHub d'un clic et le signal « Firehouse
