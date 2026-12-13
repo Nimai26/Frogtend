@@ -6,7 +6,7 @@
 import { taille, type ArchiveAncienne, type EtatVortex, type FicheModPc, type ModInstalle, type ModVortex, type ReconnaissanceAnciens } from '$lib/api';
 import { comptesAnciens, detailArchive, indexRanges, lienArchive, nomArchive, type LienArchive } from './anciens';
 import { fichierInstallable, pageNexus, raisonSansClic, type ModJeu } from './mods';
-import { detailOutil, motifOutilUtilise, nomOutilAffiche } from './modsNexus';
+import { detailOutil, LIBELLE_TROUVER_DES_MODS, motifOutilUtilise, nomOutilAffiche } from './modsNexus';
 import { detailMod, modsEnPlace, nb, neDemarrePlus, trier } from './vortex';
 
 /** Les boutiques dont le cœur accepte de poser des mods dans les jeux (`jeu_pour_un_mod` et `garde_mods` de
@@ -251,17 +251,27 @@ export function poseARegarder(m: ModInstalle): boolean {
   return m.etat !== 'installe' || !!m.steam_mis_a_jour;
 }
 
+/** MS2 (13/12) : la barre d'onglets du haut de la page des mods d'un jeu PC (relevé r, Seb : le sélecteur d'avant « ne se
+ * remarque pas »). Les clés internes restent celles du sélecteur d'avant (`data-mode`). */
+export const ONGLETS_PAGE_PC = [
+  { cle: 'mes', libelle: '🧩 Installés' },
+  { cle: 'tous', libelle: LIBELLE_TROUVER_DES_MODS },
+  { cle: 'packs', libelle: '📦 Packs' },
+];
+
+/** Les onglets de « 🧩 Installés » (MS2, décision de Seb 13/12 : seulement ce qui est dans le jeu — les mods proposés par
+ * Firehouse sont dans « 📚 Trouver des mods ») ; les anciens mods rangés et les anciens téléchargements n'y ont des
+ * lignes que lorsque la section « 🕰 Anciens mods » est dépliée. */
 export const ONGLETS_PC = [
   { cle: 'tout', libelle: 'Tout' },
   { cle: 'poses', libelle: '✅ Posés par Frogtend' },
   { cle: 'outils', libelle: '🧰 Outils' },
   { cle: 'dans_le_jeu', libelle: '🧩 Anciens mods remis' },
-  { cle: 'proposes', libelle: '⬇ Proposés par Firehouse' },
   { cle: 'ranges', libelle: '📦 Anciens mods rangés' },
   { cle: 'archives', libelle: '🗂 Anciens téléchargements' },
 ];
 
-const SORTE_DE_L_ONGLET: Record<string, SortePc> = { poses: 'pose', outils: 'outil', dans_le_jeu: 'remis', proposes: 'propose', ranges: 'range', archives: 'archive' };
+const SORTE_DE_L_ONGLET: Record<string, SortePc> = { poses: 'pose', outils: 'outil', dans_le_jeu: 'remis', ranges: 'range', archives: 'archive' };
 
 export function dansOngletPc(m: ModPcVu, o: string): boolean {
   return o === 'tout' || SORTE_DE_L_ONGLET[o] === m.sorte;
@@ -269,15 +279,80 @@ export function dansOngletPc(m: ModPcVu, o: string): boolean {
 
 export const FILTRES_PC = [
   { cle: 'a_regarder', libelle: '⚠ À regarder' },
-  { cle: 'un_clic', libelle: '⬇ S’installent d’un clic' },
   { cle: 'non_reconnus', libelle: '❔ Non reconnus sur Nexus' },
 ];
 
 export function repondAuFiltrePc(m: ModPcVu, f: string): boolean {
   if (f === 'a_regarder') return !!m.pose && poseARegarder(m.pose);
-  if (f === 'un_clic') return !!m.propose && !!fichierInstallable(m.propose);
   if (f === 'non_reconnus') return !!m.archive && m.archive.etat !== 'reconnu';
   return false;
+}
+
+/** MS2 : une ligne du passé (un ancien mod de Vortex rangé à part, une ancienne archive) : dans la section repliée
+ * « 🕰 Anciens mods », jamais effacée. */
+export function estDuPasse(m: ModPcVu): boolean {
+  return m.sorte === 'range' || m.sorte === 'archive';
+}
+
+/** MS2 : les lignes de « 🧩 Installés » — ce qui est DANS le jeu (posés, outils, anciens mods remis), puis, seulement
+ * section dépliée, le passé (rangés, anciennes archives). Jamais un mod proposé (il est dans « Trouver des mods »).
+ * `gardees` : les lignes sur lesquelles la personne vient d'agir restent, même devenues « du passé » section repliée
+ * (un mod remis puis rangé ne disparaît jamais sous le doigt). */
+export function lignesInstalles(l: ModPcVu[], passeDeplie: boolean, gardees: readonly string[] = []): ModPcVu[] {
+  return l.filter((m) => m.sorte !== 'propose' && (passeDeplie || !estDuPasse(m) || gardees.includes(m.cle)));
+}
+
+/** MS2 : les mods proposés par Firehouse (contrat 1.19) pas encore posés, montrés dans « 📚 Trouver des mods » : d'un
+ * clic, par leur page, ou refusés (le motif dit). Les liens « Sur Nexus Mods » (« Mod Manager Download ») n'y sont PAS
+ * montrés (relevé q, Seb 13/12 : la vieille façon, le contraire du simple) — filtrés ici, à l'affichage seulement : la
+ * liste reçue (`proposes`, `null` hors ligne) et la voie d'installation restent telles quelles. */
+export function lignesATrouver(l: ModPcVu[]): ModPcVu[] {
+  return l.filter((m) => m.sorte === 'propose' && commandePc(m) !== 'nexus');
+}
+
+/** MS2 : ce que la page doit savoir pour choisir son onglet d'ouverture. */
+export interface EtatOuverture {
+  /** Frogtend sait poser des mods dans ce jeu. */
+  possibles: boolean;
+  /** Le bloc du lot M1 est en tête (Vortex encore là, retrait interrompu, refus) : une urgence. */
+  urgence: boolean;
+  /** Les mods posés n'ont pas pu être lus (le motif du cœur), sinon `null`. */
+  erreurPoses: string | null;
+  /** Les mods proposés par Firehouse (`null` : Firehouse n'a pas répondu). */
+  proposes: unknown[] | null;
+  /** Les mods ET outils posés par Frogtend (une installation interrompue compte). */
+  poses: number;
+  /** Les anciens mods de Vortex remis dans le jeu. */
+  remis: number;
+}
+
+/** MS2 (décision de Seb, 13/12) : l'onglet d'ouverture de la page des mods d'un jeu PC. « 📚 Trouver des mods » (⭐
+ * Recommandés) quand rien n'est dans le jeu ; « 🧩 Installés » sinon, et d'office quand il y a quelque chose à dire ou
+ * à faire là : jeu où Frogtend ne pose pas de mods, urgence de Vortex, mods posés illisibles, Firehouse injoignable. */
+export function ouvertureModsPc(e: EtatOuverture): 'mes' | 'tous' {
+  if (!e.possibles || e.urgence || e.erreurPoses || e.proposes === null) return 'mes';
+  return e.poses === 0 && e.remis === 0 ? 'tous' : 'mes';
+}
+
+/** MS2 : le résumé de « 🧩 Installés » : ce qui est DANS le jeu (le passé est dit sur la section repliée). « 2 mods
+ * posés par Frogtend · 1 ancien mod remis dans le jeu ». */
+export function resumeDansLeJeu(poses: number, vortex: EtatVortex | null): string {
+  const p = poses ? `${nb(poses)} ${poses > 1 ? 'mods posés' : 'mod posé'} par Frogtend` : 'Aucun mod posé par Frogtend';
+  const d = vortex?.remis?.length ?? 0;
+  return d ? `${p} · ${nb(d)} ${d > 1 ? 'anciens mods remis' : 'ancien mod remis'} dans le jeu` : p;
+}
+
+/** MS2 : le libellé du bouton de la section repliée du passé, avec ses nombres : « 🕰 Anciens mods (Vortex, anciens
+ * téléchargements) : 283 rangés · 245 anciens téléchargements ». */
+export function libellePasse(vortex: EtatVortex | null, anciens: ReconnaissanceAnciens | null): string {
+  const r = vortex?.retires.length ?? 0;
+  const a = comptesAnciens(anciens).total;
+  const morceaux: string[] = [];
+  if (r) morceaux.push(`${nb(r)} ${r > 1 ? 'rangés' : 'rangé'}`);
+  if (a) morceaux.push(`${nb(a)} ${a > 1 ? 'anciens téléchargements' : 'ancien téléchargement'}`);
+  // Rien de rangé, aucune archive lue : une invitation qu'un novice comprend (revue interface).
+  if (!morceaux.length) return '🗂 Retrouver des mods téléchargés autrefois';
+  return `🕰 Anciens mods (Vortex, anciens téléchargements) : ${morceaux.join(' · ')}`;
 }
 
 /** Le texte où l'on cherche : le nom et ce que le mod fait. */
@@ -287,8 +362,14 @@ export function indexRecherchePc(l: ModPcVu[]): { libelle: string; cle: string }
 
 /** Pourquoi la liste affichée est vide (jamais un écran muet). `injoignable` : Firehouse n'a pas répondu (rien ne
  * peut être ajouté). */
-export function pourquoiVidePc(o: string, f: string | null, recherche: string, total: number, injoignable = false): string {
-  if (!total) return injoignable ? '📴 Firehouse ne répond pas : tu peux retirer un mod, pas en ajouter (aucun n’est posé dans ce jeu).' : 'Aucun mod pour ce jeu pour l’instant.';
+export function pourquoiVidePc(o: string, f: string | null, recherche: string, total: number, injoignable = false, peutTrouver = true): string {
+  // MS2 : « Installés » vide renvoie vers « 📚 Trouver des mods » (seulement quand cet onglet existe : jeu modifiable).
+  if (!total)
+    return injoignable
+      ? '📴 Firehouse ne répond pas : tu peux retirer un mod, pas en ajouter (aucun n’est posé dans ce jeu).'
+      : peutTrouver
+        ? 'Aucun mod dans ce jeu pour l’instant : « 📚 Trouver des mods » en propose.'
+        : 'Aucun mod dans ce jeu pour l’instant.';
   const ou = o === 'tout' ? '' : ` dans « ${ONGLETS_PC.find((x) => x.cle === o)?.libelle ?? o} »`;
   if (recherche.trim()) return `Aucun mod ne correspond à « ${recherche.trim()} »${ou}${f ? ' avec ce filtre' : ''} : essaie un autre mot.`;
   if (f) return `Aucun mod « ${FILTRES_PC.find((x) => x.cle === f)?.libelle ?? f} »${ou} : enlève le filtre pour tout voir.`;

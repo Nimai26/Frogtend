@@ -5,7 +5,7 @@
 // « 🗑 Supprimer » (accord ; jamais sur un pack de Firehouse), hors ligne (rien ne s'écrit), et « 💾 Garder ma sélection
 // comme pack » dans « Mes mods » (au canapé : le nom proposé).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import packsReels from '../../../src-tauri/fixtures/nexus164/packs-200.json';
 import pack1 from '../../../src-tauri/fixtures/nexus164/pack-1-200.json';
@@ -91,7 +91,7 @@ async function ouvrir(canape = false) {
   if (canape) document.documentElement.setAttribute('data-taodbox', '');
   render(PageModsPc);
   await attendre();
-  await fireEvent.click(screen.getByRole('button', { name: '📦 Packs' }));
+  await fireEvent.click(screen.getByRole('tab', { name: '📦 Packs' }));
   await attendre();
 }
 const lignes = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')];
@@ -131,7 +131,7 @@ describe('« 📦 Packs » au bureau', () => {
 
   it('⭐ Firehouse, puis les miens, puis la famille, avec l’auteur et le nombre d’éléments ; les onglets', async () => {
     await ouvrir();
-    expect(screen.getByRole('button', { name: '📦 Packs' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('tab', { name: '📦 Packs' }).getAttribute('aria-selected')).toBe('true');
     expect(f.packs.mock.calls[0]).toEqual([12, 'skyrimspecialedition', 'seb']);
     expect(noms()).toEqual(['⭐ Conseillé par Firehouse', 'Exemple partagé (Claude, à supprimer)', 'Exemple Skyrim (Claude, à supprimer)', 'Le pack de Flip']);
     // MS1 (n, Seb 13/12) : le pack de Firehouse ne redit pas son auteur (son nom le dit) ; une seule ligne par carte.
@@ -143,7 +143,7 @@ describe('« 📦 Packs » au bureau', () => {
     // Le détail (colonne de droite) le dit une fois.
     const detail = screen.getByRole('heading', { name: '⭐ Conseillé par Firehouse' }).parentElement!;
     expect(detail.textContent?.split('7 éléments').length).toBe(2);
-    expect(screen.getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['Tous (4)', '⭐ Conseillés (1)', '📦 Mes packs (2)', '👪 Famille (1)']);
+    expect(within(screen.getByRole('tablist', { name: 'Sortes de mods' })).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['Tous (4)', '⭐ Conseillés (1)', '📦 Mes packs (2)', '👪 Famille (1)']);
   });
 
   it('« Installer ce pack » passe à l’installation (accord unique), puis « Mes mods » est relu', async () => {

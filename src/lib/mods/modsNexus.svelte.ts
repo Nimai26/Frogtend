@@ -228,8 +228,11 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     }
     return null;
   }
+  /** MS2 (revue interface) : une action en cours dans une AUTRE source de la même page (un mod proposé par Firehouse qui
+   * s'installe) : une seule installation à la fois sur la page. Branchée par la page. */
+  autreAction: () => boolean = () => false;
   get bloque() {
-    return lancementImpossible() || this.action !== null || this.demandeEnCours;
+    return lancementImpossible() || this.action !== null || this.demandeEnCours || this.autreAction();
   }
   nombre(o: string): number | null {
     return this.parOnglet[o]?.total ?? null;

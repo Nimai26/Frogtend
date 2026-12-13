@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.263.0 — 🧩 Les mods, en plus simple (2e partie) : l'écran d'arrivée
+
+- La page des mods d'un jeu a trois vrais onglets en haut : « 🧩 Installés | 📚 Trouver des mods | 📦 Packs ».
+- Elle s'ouvre sur « Trouver des mods ▸ ⭐ Recommandés » quand aucun mod n'est encore dans le jeu, sur « Installés »
+  sinon.
+- « Installés » ne montre que ce qui est dans le jeu. Les mods que Firehouse propose d'installer d'un clic sont en
+  tête des Recommandés, même si la liste de Nexus ne répond pas.
+- Plus de liens « Sur Nexus Mods » ni de bouton « Voir sur Nexus Mods » : tout s'installe depuis Frogtend.
+- Les anciens mods (Vortex, anciens téléchargements) sont rangés dans une section repliée en bas de « Installés » ;
+  rien n'est effacé. Une alerte qui empêche le jeu de démarrer reste en haut.
+- Au canapé : la croix monte jusqu'aux onglets du haut (A pour choisir), LB / RB changent les onglets de la liste, et
+  le tri (appréciés, téléchargés, récents) est là aussi.
+- Une seule installation à la fois sur la page.
+
 ## 0.262.0 — 🧩 Les mods, en plus simple (1re partie)
 
 - Les mods qu'un autre mod demande sont nommés par leur nom, jamais par un numéro ; si Firehouse ne connaît pas le nom,

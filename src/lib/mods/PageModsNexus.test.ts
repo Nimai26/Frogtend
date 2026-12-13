@@ -24,6 +24,8 @@ const simu = vi.hoisted(() => ({
   jeu: null as unknown,
   savoir: null as unknown,
   poses: [] as unknown[],
+  /** MS2 : les mods proposés par Firehouse (contrat 1.19), montrés en tête des Recommandés. */
+  proposes: [] as unknown[],
 }));
 const f = vi.hoisted(() => ({
   liste: vi.fn(),
@@ -39,6 +41,9 @@ const f = vi.hoisted(() => ({
   confirmer: vi.fn(async (..._a: unknown[]) => true),
   // Le risque du cœur (`mods_risque`) : en erreur d'office (le bandeau se replie alors sur la phrase du savoir).
   risque: vi.fn(async (..._a: unknown[]): Promise<unknown> => { throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' }; }),
+  modsInstalles: vi.fn(async (..._a: unknown[]): Promise<unknown> => structuredClone(simu.poses)),
+  jeuTriches: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ mods: structuredClone(simu.proposes) })),
+  installerPropose: vi.fn(async (..._a: unknown[]) => true),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -46,8 +51,8 @@ vi.mock('$lib/api', () => ({
   estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e && 'motif' in e,
   adresseVignetteMod: (d: string, m: number, e: string, l: number) => `http://vignette.localhost/${d}/${m}/${e}?largeur=${l}`,
   api: {
-    modsInstalles: async () => structuredClone(simu.poses),
-    jeuTriches: async () => ({ mods: [] }),
+    modsInstalles: (...a: unknown[]) => f.modsInstalles(...a),
+    jeuTriches: (...a: unknown[]) => f.jeuTriches(...a),
     modsVortexEtat: async () => null,
     modsAnciensLire: async () => null,
     modsPcJeuNexus: (...a: unknown[]) => f.jeuNexus(...a),
@@ -70,7 +75,7 @@ vi.mock('$lib/ludotheque/jeu.svelte', () => ({
   lancementImpossible: () => simu.enPartie,
   modsPcPossibles: () => true,
   retirerModPose: (...a: unknown[]) => f.retirer(...a),
-  installerModPropose: async () => true,
+  installerModPropose: (...a: unknown[]) => f.installerPropose(...a),
 }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu.tele }));
 vi.mock('./installNexus', () => ({ installerModNexus: (...a: unknown[]) => f.installer(...a) }));
@@ -110,7 +115,7 @@ async function ouvrir(canape = false) {
   if (canape) document.documentElement.setAttribute('data-taodbox', '');
   render(PageModsPc);
   await attendre();
-  await fireEvent.click(screen.getByRole('button', { name: '📚 Trouver des mods' }));
+  await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
   await attendre();
 }
 const lignes = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')];
@@ -121,6 +126,7 @@ const noms = () => lignes().map((l) => l.querySelector('[data-sorte="nom"]')?.te
 beforeEach(() => {
   simu.enPartie = false;
   simu.poses = [];
+  simu.proposes = [];
   simu.jeu = { etat: 'pret', domaine: 'cyberpunk2077', nom: 'Cyberpunk 2077', candidats: [] } satisfies JeuNexusPc;
   simu.savoir = { etat: 'a_confirmer', refus: null, version_exe: '3.0.76', sauvegardes: 'Prudence.' } satisfies SavoirModsPc;
   for (const x of Object.values(f)) x.mockClear();
@@ -129,6 +135,9 @@ beforeEach(() => {
   f.demande.mockImplementation(async () => null);
   f.demander.mockImplementation(async () => null);
   f.confirmer.mockImplementation(async () => true);
+  f.modsInstalles.mockImplementation(async () => structuredClone(simu.poses));
+  f.jeuTriches.mockImplementation(async () => ({ mods: structuredClone(simu.proposes) }));
+  f.installerPropose.mockImplementation(async () => true);
   f.risque.mockImplementation(async (..._a: unknown[]): Promise<unknown> => { throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' }; });
   f.liste.mockImplementation(async (_id: number, _d: string, liste: string) =>
     liste === 'tous' ? copie({ ...lecture1, total: 24713 }) : liste === 'recommandes' ? copie(recommandes) : page([]),
@@ -142,18 +151,23 @@ afterEach(() => {
 });
 
 describe('« Tous les mods » au bureau', () => {
-  it('le sélecteur « 📚 Trouver des mods » (sans total), les recommandés d’abord, le total sur l’onglet « Tous » ; « Mes mods » reste la liste d’avant', async () => {
+  it('MS2 : la barre d’onglets du haut, « 📚 Trouver des mods » (sans total) choisi, les recommandés d’abord, le total sur l’onglet « Tous » ; « 🧩 Installés » reste la liste d’avant', async () => {
     await ouvrir();
-    expect(screen.getByRole('group', { name: 'Quels mods montrer' })).toBeTruthy();
-    // MS1 (s, Seb 13/12) : le total n'est plus dans le sélecteur, seulement sur l'onglet « 📚 Tous ».
-    const sel = screen.getByRole('button', { name: '📚 Trouver des mods' });
-    expect(sel.getAttribute('aria-pressed')).toBe('true');
+    const barre = screen.getByRole('tablist', { name: 'Mods de ce jeu' });
+    expect(within(barre).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['🧩 Installés', '📚 Trouver des mods', '📦 Packs']);
+    // MS1 (s, Seb 13/12) : le total n'est plus dans la barre, seulement sur l'onglet « 📚 Tous ».
+    const sel = within(barre).getByRole('tab', { name: '📚 Trouver des mods' });
+    expect(sel.getAttribute('aria-selected')).toBe('true');
     expect(sel.textContent?.trim()).toBe('📚 Trouver des mods');
+    // Le contenu est le panneau de l'onglet choisi.
+    const panneau = screen.getByRole('tabpanel');
+    expect(sel.getAttribute('aria-controls')).toBe(panneau.id);
+    expect(panneau.getAttribute('aria-labelledby')).toBe(sel.id);
     expect(f.liste.mock.calls.map((c) => [c[2], c[3], c[4]])).toEqual([
       ['recommandes', 0, 50],
       ['tous', 0, 50],
     ]);
-    expect(screen.getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['⭐ Recommandés (3)', '🔧 Essentiels', `📚 Tous (${(24713).toLocaleString('fr-FR')})`]);
+    expect(within(screen.getByRole('tablist', { name: 'Sortes de mods' })).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['⭐ Recommandés (3)', '🔧 Essentiels', `📚 Tous (${(24713).toLocaleString('fr-FR')})`]);
     expect(noms()).toEqual(recommandes.mods.map((m) => m.nom));
     expect(screen.getByText(/préparée par l’IA, pas encore relue par un admin/)).toBeTruthy();
     // La vignette : taille fixe, décorative, servie par le cœur (jamais l'adresse de Nexus).
@@ -161,19 +175,36 @@ describe('« Tous les mods » au bureau', () => {
     expect(img.getAttribute('alt')).toBe('');
     expect(img.getAttribute('loading')).toBe('lazy');
     expect(img.getAttribute('src')).toBe(`http://vignette.localhost/cyberpunk2077/107/${recommandes.mods[0].image_empreinte}?largeur=160`);
-    // Retour à « Mes mods » : la liste d'avant.
-    await fireEvent.click(screen.getByRole('button', { name: '🧩 Mes mods' }));
+    // Retour à « Installés » : la liste d'avant ; le focus reste sur l'onglet.
+    await fireEvent.click(screen.getByRole('tab', { name: '🧩 Installés' }));
     await attendre();
-    expect(screen.getByRole('button', { name: '🧩 Mes mods' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('region', { name: 'Où en sont les mods' })).toBeTruthy();
-    expect(document.activeElement?.textContent).toBe('🧩 Mes mods');
+    expect(document.activeElement?.textContent?.trim()).toBe('🧩 Installés');
+  });
+
+  it('MS2 : la fiche d’un mod n’a plus de « 🌐 Voir sur Nexus Mods » (bureau et canapé) ; rien ne s’ouvre dans le navigateur', async () => {
+    await ouvrir();
+    const fiche = screen.getByRole('complementary', { name: 'Fiche du mod' });
+    expect(within(fiche).getByRole('heading', { name: recommandes.mods[0].nom })).toBeTruthy();
+    expect(within(fiche).queryByRole('button', { name: /Voir sur Nexus/ })).toBeNull();
+    expect(screen.queryByText(/Voir sur Nexus Mods/)).toBeNull();
+    cleanup();
+    await ouvrir(true);
+    const nom = lignes()[0].querySelector<HTMLElement>('[data-sorte="nom"]')!;
+    nom.focus();
+    appliquer('valider');
+    await attendre();
+    expect(nom.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById(nom.getAttribute('aria-controls')!)?.textContent).not.toContain('Voir sur Nexus');
+    expect(f.ouvrirPage).not.toHaveBeenCalled();
   });
 
   it('un mod posé depuis « Tous les mods » apparaît en revenant sur « Mes mods » (relue ; Seb 06/12, Cyber Engine Tweaks)', async () => {
     await ouvrir();
     // La pose s'est faite pendant qu'on était sur « Tous les mods » : le disque a changé.
     simu.poses = [{ cle: 'cet-cle', mod_nom: 'Cyber Engine Tweaks', fichier: 'cet.zip', pose_le: '1', etat: 'installe', fichiers: [] }];
-    await fireEvent.click(screen.getByRole('button', { name: '🧩 Mes mods' }));
+    await fireEvent.click(screen.getByRole('tab', { name: '🧩 Installés' }));
     await attendre();
     expect([...document.querySelectorAll('li[data-cle] [data-sorte="nom"]')].map((n) => n.textContent?.trim())).toContain('Cyber Engine Tweaks');
     simu.poses = [];
@@ -292,6 +323,42 @@ describe('« Tous les mods » au bureau', () => {
     await fireEvent.click(within(premiere).getByRole('button', { name: /^🗑 Retirer/ }));
     await attendre();
     expect(f.retirer).toHaveBeenCalledWith(12, expect.objectContaining({ cle: 'k' }));
+  });
+
+  it('revue MS2 : une seule installation à la fois sur la page (proposé par Firehouse / mod de Nexus), et chaque liste relue après l’autre', async () => {
+    const fichier = { nom: 'x.zip', taille: 2048, sha256: null, url: 'https://github.com/a/b/releases/download/v1/x.zip', licence: 'MIT', licence_libre: true, pre_version: false, depot: 'a/b', depot_deplace: false, methode: 'extraire', cible: { base: 'jeu', dossier: '' }, a_confirmer: false, consignes_url: null };
+    simu.proposes = [{ nom: 'Widescreen Fix', description: 'x', fichiers: [fichier] }];
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string) => (liste === 'recommandes' ? page([mod(4198, { nom: 'ArchiveXL' })]) : page([])));
+    await ouvrir();
+    const propose = () => screen.getByRole('button', { name: /^⬇ Installer \(2048 o\) : Widescreen Fix/ }) as HTMLButtonElement;
+    const nexus = () => within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
+    expect(propose().disabled).toBe(false);
+    // Un mod de Nexus s'installe : le proposé est grisé ; fini, « Installés » est relu.
+    let finir: (v: boolean) => void = () => {};
+    f.installer.mockImplementation(() => new Promise<boolean>((r) => (finir = r)));
+    const avantMs = f.jeuTriches.mock.calls.length;
+    await fireEvent.click(nexus());
+    await attendre();
+    expect(propose().disabled).toBe(true);
+    await fireEvent.click(propose());
+    expect(f.installerPropose).not.toHaveBeenCalled();
+    finir(true);
+    await attendre();
+    expect(propose().disabled).toBe(false);
+    expect(f.jeuTriches.mock.calls.length).toBeGreaterThan(avantMs);
+    // Un proposé s'installe : le mod de Nexus est grisé ; fini, les mods posés vus par Nexus sont relus.
+    f.installer.mockImplementation(async () => true);
+    let finir2: (v: boolean) => void = () => {};
+    f.installerPropose.mockImplementation(() => new Promise<boolean>((r) => (finir2 = r)));
+    const avantNx = f.modsInstalles.mock.calls.length;
+    await fireEvent.click(propose());
+    await attendre();
+    expect(nexus().disabled).toBe(true);
+    finir2(true);
+    await attendre();
+    expect(nexus().disabled).toBe(false);
+    // ms relu (1) + nx relu (1) au moins.
+    expect(f.modsInstalles.mock.calls.length).toBeGreaterThanOrEqual(avantNx + 2);
   });
 
   it('« ⛔ Ne marche pas avec ta version » : la ligne éteinte, « Installer » grisé, son motif désigné', async () => {
@@ -431,15 +498,65 @@ describe('« Tous les mods » au bureau', () => {
 });
 
 describe('« Tous les mods » au canapé', () => {
-  it('pas de recherche ni de tri, paquets de 25, LB / RB changent d’onglet', async () => {
+  it('pas de recherche, paquets de 25, LB / RB changent d’onglet (les sous-onglets, jamais la barre du haut)', async () => {
     await ouvrir(true);
     expect(screen.queryByRole('searchbox')).toBeNull();
+    // Pas de tri servi pour les Recommandés : aucun bouton de tri (jamais un tri inventé).
     expect(screen.queryByRole('group', { name: 'Trier' })).toBeNull();
     expect(f.liste.mock.calls[0].slice(2, 5)).toEqual(['recommandes', 0, 25]);
     appliquer('suivant');
     await attendre();
     expect(screen.getByRole('tab', { name: /Essentiels/ }).getAttribute('aria-selected')).toBe('true');
     expect(f.liste.mock.calls.at(-1)?.slice(2, 5)).toEqual(['essentiels', 0, 25]);
+    expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('MS2 : rien dans le jeu — au canapé, la page s’ouvre d’elle-même sur « Trouver des mods ▸ ⭐ Recommandés », la sélection sur la première ligne', async () => {
+    adresse.url = new URL('http://localhost/taodbox/mods?jeu=12&titre=Cyberpunk&sorte=pc');
+    document.documentElement.setAttribute('data-taodbox', '');
+    render(PageModsPc);
+    await attendre();
+    await attendre();
+    expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: /Recommandés/ }).getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lignes()[0].querySelector('[data-sorte="nom"]'));
+  });
+
+  it('revue MS2 : au canapé, A sur « Trouver des mods » dans la barre du haut — la sélection reste sur la barre, même quand la liste arrive', async () => {
+    simu.poses = [{ cle: 'k', mod_nom: 'CET', fichier: 'x', pose_le: '1', etat: 'installe', fichiers: [] } satisfies ModInstalle];
+    let rendre: (x: unknown) => void = () => {};
+    f.liste.mockImplementation(() => new Promise((r) => (rendre = r)));
+    adresse.url = new URL('http://localhost/taodbox/mods?jeu=12&titre=Cyberpunk&sorte=pc');
+    document.documentElement.setAttribute('data-taodbox', '');
+    render(PageModsPc);
+    await attendre();
+    expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
+    screen.getByRole('tab', { name: '📚 Trouver des mods' }).focus();
+    appliquer('valider');
+    await attendre();
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    rendre(copie(recommandes));
+    await attendre();
+    expect(lignes().length).toBeGreaterThan(0);
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+  });
+
+  it('MS2 (relevé v) : le tri au canapé, dans « 📚 Tous » seulement (là où Firehouse le sert) : des boutons que A choisit', async () => {
+    await ouvrir(true);
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    const tri = screen.getByRole('group', { name: 'Trier' });
+    const boutons = within(tri).getAllByRole('button');
+    // Les tris servis par l'API (endorsements, downloads, maj) : rien d'autre.
+    expect(boutons.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+    const telecharges = within(tri).getByRole('button', { name: 'Les plus téléchargés' });
+    // Atteint à la croix (un bouton dans l'ordre de la page, jamais retiré de la tabulation), A le presse.
+    expect(telecharges.tabIndex).toBe(0);
+    telecharges.focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 25, null, 'downloads']);
+    expect(within(screen.getByRole('group', { name: 'Trier' })).getByRole('button', { name: 'Les plus téléchargés' }).getAttribute('aria-pressed')).toBe('true');
   });
 });
 

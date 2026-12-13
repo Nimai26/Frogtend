@@ -11,6 +11,7 @@
   import { compteRecherche } from '$lib/dialogues/filtre';
   import { fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
   import { libelleVoirPlus, PAQUET_BUREAU, PAQUET_CANAPE } from './mods';
+  import BarreOnglets from './BarreOnglets.svelte';
   import { AIDE_RECHERCHE_SERVEUR, chercherDans, figer, ident, libelleChoix, nombresPar, RECHERCHE_SERVEUR_MS, rechercheAEnvoyer, type CtxLigne, type CtxOutils, type ModListe, type SourceMods } from './sourceMods';
 
   let {
@@ -27,6 +28,11 @@
     sousLigne,
     fiche,
     selecteur,
+    pied,
+    entete,
+    pret = true,
+    panneau,
+    idListe,
   }: {
     source: SourceMods<M>;
     titre: string;
@@ -50,6 +56,17 @@
     fiche: Snippet<[M, 'ligne' | 'detail', CtxLigne<M>]>;
     /** M2c : ce qui vient juste sous le titre, avant tout le reste (le choix « Mes mods | Tous les mods »). */
     selecteur?: Snippet;
+    /** MS2 : ce qui vient sous la liste (la section repliée des anciens mods de Vortex). */
+    pied?: Snippet;
+    /** MS2 (revue interface) : ce qui vient en tête du contenu, AVANT le « Chargement… » et le message sans liste de la
+     * source (les mods proposés par Firehouse dans « Trouver des mods » : ils ne dépendent pas de Nexus). */
+    entete?: Snippet;
+    /** MS2 : l'identifiant de la liste (un bouton hors de la liste peut la désigner par aria-controls). */
+    idListe?: string;
+    /** MS2 : faux tant que la page n'a pas décidé ce qu'elle montre (« Chargement… », aucune sélection posée). */
+    pret?: boolean;
+    /** MS2 : le contenu sous `selecteur` est le panneau (role="tabpanel") de l'onglet choisi de la barre du haut. */
+    panneau?: { id: string; onglet: string };
   } = $props();
 
   const paquet = $derived(canape ? PAQUET_CANAPE : PAQUET_BUREAU);
@@ -142,16 +159,34 @@
     });
   });
 
-  // Au canapé : la sélection sur le premier mod une fois la liste lue ; sans liste, sur l'action proposée en tête
-  // (`data-focus-premier`, M2d : « 📨 Demander… ») ; sinon « ← Retour » — pour la manette.
+  // MS2 (revue interface) : la source apprend quelles lignes sont gardées (elle ne les cache jamais, même repliées).
   $effect(() => {
-    if (!canape || !source.charge || premierFocus) return;
+    const g = gardes;
+    untrack(() => source.suivreGardes?.(g));
+  });
+
+  // MS2 (revue interface) : la page redemande « Chargement… » (onglet d'ouverture à redécider) : la sélection sera reposée
+  // quand elle sera prête (l'élément qui l'avait a pu disparaître).
+  $effect(() => {
+    if (!pret) untrack(() => (premierFocus = false));
+  });
+
+  // Au canapé : la sélection sur l'élément de tête désigné (`data-focus-tete`, MS2 : le premier mod proposé par
+  // Firehouse), sinon le premier mod une fois la liste lue ; sans liste, sur l'action proposée en tête
+  // (`data-focus-premier`, M2d : « 📨 Demander… ») ; sinon « ← Retour » — pour la manette. MS2 : jamais quand la
+  // sélection est déjà dans une barre d'onglets (la personne vient d'y choisir un onglet : elle y reste).
+  $effect(() => {
+    if (!canape || !source.charge || !pret || premierFocus) return;
     premierFocus = true;
-    tick().then(() =>
+    tick().then(() => {
+      if ((document.activeElement as HTMLElement | null)?.closest?.('[role="tablist"]')) return;
       selectionner(
-        page_?.querySelector<HTMLElement>('li[data-cle] [data-sorte="nom"]') ?? page_?.querySelector<HTMLElement>('[data-focus-premier]:not(:disabled)') ?? retourBtn,
-      ),
-    );
+        page_?.querySelector<HTMLElement>('[data-focus-tete]:not(:disabled)') ??
+          page_?.querySelector<HTMLElement>('li[data-cle] [data-sorte="nom"]') ??
+          page_?.querySelector<HTMLElement>('[data-focus-premier]:not(:disabled)') ??
+          retourBtn,
+      );
+    });
   });
 
   // Au canapé : LB / RB changent d'onglet (en boucle) ; le reste va à la navigation habituelle.
@@ -293,22 +328,6 @@
   const ctx: CtxLigne<M> = { tab, surFocus, surTouche, garder };
   const ctxOutils = $derived<CtxOutils<M>>({ repondent, partiel, garder });
 
-  /** Au bureau, la barre d'onglets suit le modèle ARIA : gauche / droite (en boucle), Début / Fin ; l'onglet atteint est
-   * choisi tout de suite, et seul l'onglet choisi reçoit Tab. */
-  async function surToucheOnglet(e: KeyboardEvent) {
-    if (canape) return;
-    const l = ongletsMontres;
-    const i = l.findIndex((o) => o.cle === onglet);
-    const j =
-      e.key === 'ArrowRight' ? (i + 1) % l.length : e.key === 'ArrowLeft' ? (i - 1 + l.length) % l.length : e.key === 'Home' ? 0 : e.key === 'End' ? l.length - 1 : -1;
-    if (j < 0) return;
-    e.preventDefault();
-    const o = l[j];
-    changerOnglet(o.cle);
-    await tick();
-    page_?.querySelector<HTMLElement>(`[role="tab"][data-onglet="${o.cle}"]`)?.focus();
-  }
-
   function surNom(x: M) {
     if (!canape) {
       choisi = x.cle;
@@ -381,7 +400,20 @@
     <h1>🧩 Mods{titre ? ` — ${titre}` : ''}</h1>
   </header>
   {#if selecteur}{@render selecteur()}{/if}
-  {#if !source.charge}
+  {#if panneau}
+    <!-- MS2 : tout ce qui suit la barre du haut est le panneau de son onglet choisi. -->
+    <div class="panneau" role="tabpanel" id={panneau.id} aria-labelledby={panneau.onglet}>{@render contenu()}</div>
+  {:else}
+    {@render contenu()}
+  {/if}
+  {#if canape}
+    <footer class="aide">{aide}</footer>
+  {/if}
+</div>
+
+{#snippet contenu()}
+  {#if entete && pret}{@render entete()}{/if}
+  {#if !source.charge || !pret}
     <p class="muted">Chargement…</p>
   {:else if source.messageSansListe !== null}
     <p class="muted">{source.messageSansListe}</p>
@@ -397,23 +429,10 @@
           <p class="muted" aria-live="polite">{trouves && repondent.length ? compteRecherche(repondent.length, filtres.length) : ''}</p>
         </div>
       {/if}
-      <div class="onglets" role="tablist" aria-label="Sortes de mods">
-        {#each ongletsMontres as o (o.cle)}
-          <button
-            class="btn petit"
-            role="tab"
-            data-onglet={o.cle}
-            aria-selected={onglet === o.cle}
-            tabindex={canape ? undefined : onglet === o.cle ? 0 : -1}
-            onclick={() => changerOnglet(o.cle)}
-            onkeydown={surToucheOnglet}
-          >
-            {libelleOnglet(o.cle)}
-          </button>
-        {/each}
-      </div>
-      {#if srv && srv.tris.length && !canape}
-        <!-- M2c : le tri chez Firehouse (un seul à la fois). -->
+      <BarreOnglets onglets={ongletsMontres} choisi={onglet} etiquette="Sortes de mods" {canape} choisir={changerOnglet} libelle={(o) => libelleOnglet(o.cle)} />
+      {#if srv && srv.tris.length}
+        <!-- M2c : le tri chez Firehouse (un seul à la fois). MS2 (13/12, Seb : « au canapé il n'y a ni recherche ni tri ») :
+             au canapé aussi, des boutons que la croix atteint et que A choisit — seulement là où Firehouse sert un tri. -->
         <div class="filtres" role="group" aria-label="Trier">
           {#each srv.tris as t (t.cle)}
             <button class="btn petit" aria-pressed={srv.tri === t.cle} onclick={() => srv?.trier(t.cle)}>{t.libelle}</button>
@@ -435,7 +454,7 @@
         {#if !visibles.length}
           <p class="muted">{source.pourquoiVide(onglet, filtre, canape ? '' : recherche, mods.length)}</p>
         {:else}
-          <ul bind:this={liste_} aria-label="Mods">
+          <ul bind:this={liste_} id={idListe} aria-label="Mods">
             {#each montres as x (x.cle)}{@render ligne(x)}{/each}
           </ul>
           {#if srv}
@@ -455,11 +474,9 @@
         <aside class="detail" aria-label="Fiche du mod">{@render fiche(detailMod, 'detail', ctx)}</aside>
       {/if}
     </div>
+    {#if pied}{@render pied()}{/if}
   {/if}
-  {#if canape}
-    <footer class="aide">{aide}</footer>
-  {/if}
-</div>
+{/snippet}
 
 <style>
   .page-mods {
@@ -479,6 +496,12 @@
     padding: 5vh 5vw;
     height: 100vh;
     max-width: calc(1000 * var(--u));
+  }
+  /* MS2 : le panneau de l'onglet choisi garde l'espacement de la page. */
+  .panneau {
+    display: grid;
+    gap: calc(12 * var(--u));
+    min-width: 0;
   }
   header {
     display: flex;
@@ -504,15 +527,13 @@
     margin: 0;
     font-size: calc(12 * var(--u));
   }
-  .onglets,
   .filtres {
     display: flex;
     gap: calc(6 * var(--u));
     flex-wrap: wrap;
   }
-  /* L'onglet choisi et le filtre allumé : la sélection de la charte (jamais la couleur seule : aria-selected / aria-pressed
-     sont dits, et le contour reste celui du focus). */
-  [role='tab'][aria-selected='true'],
+  /* Le filtre ou le tri allumé : la sélection de la charte (jamais la couleur seule : aria-pressed est dit, et le contour
+     reste celui du focus). L'onglet choisi : dans `BarreOnglets`. */
   [aria-pressed='true'] {
     background: color-mix(in srgb, var(--accent) 20%, transparent);
     border-color: var(--accent);

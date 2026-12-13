@@ -78,6 +78,9 @@ export interface SourceMods<M extends ModListe> {
   grise(m: M): boolean;
   /** La vue se branche (une fois) : la source rend le focus dans la liste affichée. */
   brancher(v: VueMods): void;
+  /** MS2 (option) : les clés des lignes gardées par la vue (une action vient d'y être faite) : une source qui cache des
+   * lignes (le passé replié) les garde dans `mods`, jamais une ligne qui disparaît sous le doigt. */
+  suivreGardes?(cles: string[]): void;
 }
 
 /** Ce que reçoivent les morceaux d'écran d'une ligne (commande, fiche) : la tenue au clavier, et `garder` (la ligne

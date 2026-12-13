@@ -15,11 +15,18 @@
   // famille ; installer, copier, renommer, partager, supprimer), et « 💾 Garder ma sélection comme pack » dans « Mes
   // mods » — au bureau comme au canapé (renommer, qui demande un champ de texte, se fait à l'écran du PC).
   // M5a (04/12, contrat 1.63 lot 4a) : la section « 🎯 Trainer » (BlocTrainer), dans « Mes mods ».
+  // MS2 (13/12, décision de Seb) : une vraie barre d'onglets « 🧩 Installés | 📚 Trouver des mods | 📦 Packs » ; la page
+  // s'ouvre sur « Trouver des mods ▸ ⭐ Recommandés » quand rien n'est dans le jeu, sur « Installés » sinon (décidé une
+  // fois par jeu et profil, jamais par-dessus un choix de la personne). « Installés » ne montre que ce qui est DANS le jeu ;
+  // les mods proposés par Firehouse (d'un clic, par leur page, refusés) sont en tête de « ⭐ Recommandés », sans les liens
+  // « Sur Nexus Mods » ; le passé de Vortex est dans une section repliée en bas (jamais effacé), sauf l'urgence (bloc du
+  // lot M1) qui reste en tête.
   import { page } from '$app/state';
   import { adresseVignetteMod, taille } from '$lib/api';
   import { BandeauAntiTriche } from './bandeauAntiTriche.svelte';
   import { motifIncomplet, resumeAnciens } from './anciens';
   import type { ModPcVu } from './modsPc';
+  import BarreOnglets from '$lib/contenus/BarreOnglets.svelte';
   import ListeMods from '$lib/contenus/ListeMods.svelte';
   import { ident, type CtxLigne } from '$lib/contenus/sourceMods';
   import { toast } from '$lib/dialogues/fenetres.svelte';
@@ -30,15 +37,13 @@
   import { tick, untrack } from 'svelte';
   import BlocModsVortex from './BlocModsVortex.svelte';
   import BlocTrainer from './BlocTrainer.svelte';
-  import { blocVortexEnTete, commandePc, detailPc, libelleCommandePc, modsSeulement, resumeModsPc } from './modsPc';
+  import { blocVortexEnTete, commandePc, detailPc, estDuPasse, libelleCommandePc, libellePasse, modsSeulement, ONGLETS_PAGE_PC, ouvertureModsPc, resumeDansLeJeu } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
-  import { blocsFiche, LIBELLE_TROUVER_DES_MODS, libelleCompat, mentionsNexus, raisonCompatDansFiche, REPLI_ELEMENT_PACK, type ModNexusVu } from './modsNexus';
+  import { blocsFiche, libelleCompat, mentionsNexus, raisonCompatDansFiche, REPLI_ELEMENT_PACK, type ModNexusVu } from './modsNexus';
   import { ModsNexusJeu } from './modsNexus.svelte';
   import { garderSelectionCommePack, PACKS_HORS_LIGNE, PacksJeu } from './packs.svelte';
   import { lignePack, type PackLigne } from './packs';
-  import { seulementAuBureau } from '$lib/taodbox/canape';
-  import { ouvrirPageWeb } from '$lib/web';
 
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
   const titre = $derived(page.url.searchParams.get('titre') ?? '');
@@ -50,7 +55,19 @@
   /** M2c : « Tous les mods » (servis par Firehouse), ouverte au premier passage sur ce mode. */
   const nx = new ModsNexusJeu();
   const idMotifNx = 'mods-nx-motif';
-  let mode = $state<'mes' | 'tous' | 'packs'>('mes');
+  type Mode = 'mes' | 'tous' | 'packs';
+  let mode = $state<Mode>('mes');
+  /** MS2 : l'onglet d'ouverture est décidé (après la lecture de « Installés ») ; avant : « Chargement… », pas de barre. */
+  let modeDecide = $state(false);
+  /** MS2 (revue interface) : un onglet a déjà été décidé pour ce jeu et ce profil : la barre reste à l'écran même pendant
+   * qu'une décision est reprise (jamais une barre qui disparaît sous la sélection). */
+  let barreDecidee = $state(false);
+  /** MS2 : la personne a choisi un onglet elle-même : plus jamais de décision par-dessus son choix (même jeu, profil). */
+  let choixFait = false;
+  /** Le jeu et le profil de l'ouverture en cours (`jeu:profil`). */
+  let cleOuverte = '';
+  /** MS2 : le panneau (role="tabpanel") de l'onglet choisi de la barre du haut. */
+  const ID_PANNEAU = 'mods-haut-panneau';
   let nxOuverte = false;
   /** M4a : « 📦 Packs », ouverte au premier passage sur ce mode. */
   const pk = new PacksJeu();
@@ -58,6 +75,9 @@
   // Après l'installation d'un pack : « Mes mods » est relu.
   pk.apres = () => ms.relire();
   const idMotifPk = 'mods-pk-motif';
+  // MS2 (revue interface) : une seule installation à la fois sur la page (un mod proposé par Firehouse, un mod de Nexus).
+  ms.autreAction = () => nx.action !== null;
+  nx.autreAction = () => ms.action !== null;
   // On quitte la page : plus aucune relecture des verdicts.
   $effect(() => () => {
     nx.fermer();
@@ -84,22 +104,57 @@
 
   $effect(() => {
     const [j, p, ok] = [jeu, profil, possibles];
-    void p;
     untrack(() => {
       bandeau.lire(j, ok);
       ms.ouvrir(j, titre, ok);
-      // Un autre jeu ou un autre profil : « Tous les mods » repart de zéro (jamais la liste d'un autre profil).
-      nx.fermer();
-      nxOuverte = false;
-      // M4a : jamais les packs d'un autre profil ; relus au prochain passage.
-      pkOuverte = false;
-      pk.fermer();
-      mode = 'mes';
+      const cle = `${j}:${p ?? ''}`;
+      if (cle !== cleOuverte) {
+        cleOuverte = cle;
+        // Un autre jeu ou un autre profil : « Tous les mods » repart de zéro (jamais la liste d'un autre profil).
+        nx.fermer();
+        nxOuverte = false;
+        // M4a : jamais les packs d'un autre profil ; relus au prochain passage.
+        pkOuverte = false;
+        pk.fermer();
+        mode = 'mes';
+        // MS2 : l'onglet d'ouverture sera décidé après la lecture.
+        modeDecide = false;
+        barreDecidee = false;
+        choixFait = false;
+      } else if (!choixFait) {
+        // MS2 : le même jeu devient (ou cesse d'être) modifiable avant tout choix de la personne : la décision est
+        // reprise après la relecture. Un choix de la personne n'est jamais défait (seulement « Installés » d'office si
+        // le jeu n'est plus modifiable : la barre n'existe plus).
+        modeDecide = false;
+      }
+      if (!ok) mode = 'mes';
     });
   });
 
-  /** « 🧩 Mes mods » ou « 📚 Tous les mods » : la liste change, le focus reste sur le bouton du sélecteur. */
-  async function changerMode(m: 'mes' | 'tous' | 'packs') {
+  // MS2 : l'onglet d'ouverture, UNE fois par jeu et profil, après la lecture de « Installés » (et la liste des jeux du
+  // PC lue : avant, rien n'est affirmé sur le jeu).
+  $effect(() => {
+    if (modeDecide || !ms.charge || (!ms.possibles && !tele.charge)) return;
+    untrack(() => {
+      const m = ouvertureModsPc({
+        possibles: ms.possibles,
+        urgence: blocVortexEnTete(ms.vortex),
+        erreurPoses: ms.erreurPoses,
+        proposes: ms.proposes,
+        poses: ms.poses.length,
+        remis: ms.vortex?.remis?.length ?? 0,
+      });
+      modeDecide = true;
+      barreDecidee = true;
+      if (m !== mode) void changerMode(m, false);
+    });
+  });
+
+  /** Un onglet de la barre du haut : la liste change, le focus reste sur l'onglet (choisi par la personne) ; `parLaPersonne`
+   * faux : l'onglet d'ouverture décidé par la page (aucune sélection posée ici : la liste la pose sur sa première ligne
+   * au canapé). */
+  async function changerMode(m: Mode, parLaPersonne = true) {
+    if (parLaPersonne) choixFait = true;
     if (m === mode) return;
     if (m === 'packs' && !pkOuverte) {
       pk.ouvrir(jeu, titre);
@@ -114,16 +169,45 @@
     }
     // Retour sur « Mes mods » : relue (un mod posé depuis « Tous les mods », un pack, un retrait… — Seb 06/12 : Cyber
     // Engine Tweaks posé, absent de « Mes mods »).
-    if (m === 'mes') void ms.relire();
+    if (m === 'mes' && parLaPersonne) void ms.relire();
     mode = m;
+    if (!parLaPersonne) return;
     await tick();
-    selectionner(document.querySelector<HTMLElement>(`[data-mode="${m}"]`));
+    selectionner(document.querySelector<HTMLElement>(`[role="tab"][data-mode="${m}"]`));
   }
 
-  /** 🌐 La page du mod sur Nexus Mods : au bureau seulement (au canapé, le navigateur passerait derrière la télé). */
-  async function voirSurNexus(x: ModNexusVu) {
-    if (!nx.domaine || (await seulementAuBureau(`Ouvrir la page de « ${x.nom} »`))) return;
-    await ouvrirPageWeb(`https://www.nexusmods.com/${nx.domaine}/mods/${x.mod.mod_id}`);
+  /** MS2 : un mod proposé par Firehouse, dans « Trouver des mods » : la même action qu'avant (`ModsPcJeu.agir`). Posé, il
+   * quitte cette liste (il est dans « Installés ») : la sélection va au proposé suivant, sinon au premier mod de la liste,
+   * jamais dans le vide. */
+  async function agirPropose(x: ModPcVu) {
+    const i = ms.aTrouver.findIndex((y) => y.cle === x.cle);
+    await ms.agir(x);
+    // Les mods posés vus par « Trouver des mods » (Nexus) aussi.
+    if (nxOuverte) void nx.relire();
+    await tick();
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return;
+    const l = ms.aTrouver;
+    const suivant = l.length ? l[Math.min(Math.max(i, 0), l.length - 1)] : null;
+    const cible =
+      (suivant ? document.querySelector<HTMLElement>(`[data-propose-commande="${suivant.cle}"]:not(:disabled)`) : null) ??
+      document.querySelector<HTMLElement>('li[data-cle] [data-sorte="nom"]') ??
+      document.querySelector<HTMLElement>('[role="tab"][data-mode="tous"]');
+    if (cible) selectionner(cible);
+  }
+
+  /** MS2 : « 🕰 Anciens mods » replié / déplié (le même bouton garde la sélection) ; déplié, la sélection va à la première
+   * ancienne ligne de la liste (si elle est affichée). Rien n'est effacé : seulement montré ou caché. */
+  async function basculerPasse() {
+    ms.passeDeplie = !ms.passeDeplie;
+    if (!ms.passeDeplie) return;
+    await tick();
+    const premier = ms.mods.find(estDuPasse);
+    const e = premier ? document.querySelector<HTMLElement>(`li[data-cle="${premier.cle}"] [data-sorte="nom"]`) : null;
+    if (e) {
+      selectionner(e);
+      e.scrollIntoView?.({ block: 'nearest' });
+    }
   }
 
   // Une partie finie : tout est relu (le jeu a pu changer, GOG Galaxy a pu s'ouvrir). Une valeur simple (leçon 28/10).
@@ -251,7 +335,8 @@
 {#snippet etatPc()}
   <section class="etat" aria-label="Où en sont les mods">
     {@render bandeauAntiTriche()}
-    <p class="resume">🧩 <span aria-live="polite">{resumeModsPc(modsSeulement(ms.poses).length, ms.vortex, ms.anciens)}</span></p>
+    <!-- MS2 : ce qui est DANS le jeu ; le passé (rangés, anciens téléchargements) est dit sur la section repliée en bas. -->
+    <p class="resume">🧩 <span aria-live="polite">{resumeDansLeJeu(modsSeulement(ms.poses).length, ms.vortex)}</span></p>
     {#if !ms.possibles}
       <!-- Tant que la liste des jeux de ce PC n'est pas lue, rien n'est affirmé. -->
       {#if tele.charge}<p class="muted">Frogtend ne sait pas encore poser de mods dans ce jeu (sa boutique, ou un jeu lancé par un émulateur).</p>{/if}
@@ -269,44 +354,11 @@
       <div class="actions"><button class="btn petit" bind:this={boutonVerifier} onclick={reverifier} disabled={ms.action !== null}>🔁 C’est fait, revérifier</button></div>
     {/if}
     {#if enTete}
-      <!-- Vortex encore là, un retrait interrompu ou un refus : le bloc du lot M1 (retrait, reprise, diagnostic), déplié ;
-           les mods remis et rangés sont dans la liste ci-dessous. -->
+      <!-- Vortex encore là, un retrait interrompu ou un refus : le bloc du lot M1 (retrait, reprise, diagnostic), déplié,
+           TOUJOURS en tête (MS2 : une urgence, le jeu peut ne plus démarrer) ; les mods remis sont dans la liste
+           ci-dessous, les rangés dans la section repliée « 🕰 Anciens mods » en bas. -->
       <BlocModsVortex id={jeu} {titre} deplie listes={false} onchange={() => ms.relire()} />
     {/if}
-    {#if ms.vortex?.retires.length && ms.vortex.retrait}
-      {@const r = ms.vortex.retrait}
-      <!-- Le bilan du retrait (lot M1) : atteignable, jamais affiché en permanence. -->
-      <div class="actions">
-        <button class="btn petit" aria-expanded={bilanOuvert} aria-controls="mods-pc-bilan" onclick={() => (bilanOuvert = !bilanOuvert)}
-          >📋 Ce que le retrait de Vortex a fait {bilanOuvert ? '▴' : '▾'}</button
-        >
-      </div>
-      {#if bilanOuvert}
-        <div class="bilan" id="mods-pc-bilan">
-          {#each lignesRetrait({ mods: ms.vortex.retires.length, laisses: r.laisses, laisses_rompus: r.laisses_rompus, sauvegardes_vortex: r.sauvegardes_vortex }) as l, i (i)}
-            <p class:muted={i > 0 && !l.startsWith('⚠') && !l.startsWith('Désinstalle')}>{l}</p>
-          {/each}
-        </div>
-      {/if}
-    {/if}
-    <!-- M2b : les anciens téléchargements de mods (lecture seule). -->
-    <div class="anciens">
-      {#if ms.anciens?.archives.length}<p class="muted">🗂 {resumeAnciens(ms.anciens)}.</p>{/if}
-      {#if motifIncomplet(ms.anciens)}<p class="bord err">⚠ La dernière reconnaissance n’est pas allée au bout, {motifIncomplet(ms.anciens)}</p>{/if}
-      {#if !etat.pc.dossierAnciensMods}
-        <p class="muted">🗂 Des mods téléchargés autrefois (par exemple par Vortex) ? Frogtend peut les reconnaître sur Nexus Mods : il te demandera d’abord leur dossier.</p>
-      {/if}
-      <div class="actions">
-        {#if ms.enLecture}
-          <!-- Joignable à la manette : il prend la sélection dès le début de la lecture. -->
-          <button class="btn petit" bind:this={boutonArreter} onclick={() => void ms.arreterLecture()}>⏹ Arrêter la lecture</button>
-        {/if}
-        <button class="btn petit" data-cle="reconnaitre" onclick={() => ms.reconnaitre(canape)} disabled={ms.bloque}>🔎 Reconnaître mes anciens mods</button>
-        {#if ms.anciens}
-          <button class="btn petit" onclick={() => ms.reconnaitre(canape, true)} disabled={ms.bloque}>🔁 Changer de jeu Nexus</button>
-        {/if}
-      </div>
-    </div>
     <!-- M5a : le trainer FLiNG du jeu (contrat 1.63 lot 4a), au bureau comme au canapé. -->
     {#if ms.possibles}<BlocTrainer {jeu} {profil} {canape} versTous={() => void changerMode('tous')} />{/if}
     <!-- Le lecteur d'écran n'annonce que l'ÉTAPE puis la fin, jamais le pourcentage qui bouge. -->
@@ -315,38 +367,139 @@
 {/snippet}
 
 {#snippet outils()}
-  {#if ms.peutToutRanger || ms.peutToutRemettre || peutGarderSelection}
+  {#if peutGarderSelection || ms.peutToutRanger}
     <div class="actions">
       {#if peutGarderSelection}
         <!-- M4a : les mods de Nexus posés par Frogtend, gardés comme un pack (au canapé : le nom proposé). -->
         <button class="btn petit" data-cle="garder-pack" onclick={garderSelection} disabled={ms.bloque || gardeEnCours}>💾 Garder ma sélection comme pack</button>
       {/if}
       {#if ms.peutToutRanger}
+        <!-- Les anciens mods REMIS sont dans le jeu (donc dans « Installés ») : hors de la section repliée du passé. -->
         {@const n = ms.vortex?.remis?.length ?? 0}
         <button class="btn petit" onclick={() => ms.toutRanger()} disabled={ms.bloque || !!ms.verrouVortex} aria-describedby={ms.verrouVortex ? idMotif : undefined}
           >🧹 Tout ranger de nouveau ({nb(n)})</button
-        >
-      {/if}
-      {#if ms.peutToutRemettre}
-        {@const n = ms.vortex?.retires.length ?? 0}
-        <button class="btn petit" onclick={() => ms.toutRemettre()} disabled={ms.bloque || !!ms.verrouVortex} aria-describedby={ms.verrouVortex ? idMotif : undefined}
-          >↩ Tout remettre comme avant ({nb(n)})</button
         >
       {/if}
     </div>
   {/if}
 {/snippet}
 
-{#snippet selecteur()}
-  {#if ms.possibles}
-    <!-- M2c : « Mes mods » (la liste d'avant), « Trouver des mods » (servis par Firehouse, MS1) ou « Packs » ; un seul à
-         la fois. -->
-    <div class="selecteur" role="group" aria-label="Quels mods montrer">
-      <button class="btn petit" data-mode="mes" aria-pressed={mode === 'mes'} onclick={() => changerMode('mes')}>🧩 Mes mods</button>
-      <!-- MS1 (s) : sans total (il reste sur l'onglet « 📚 Tous », à l'intérieur). -->
-      <button class="btn petit" data-mode="tous" aria-pressed={mode === 'tous'} onclick={() => changerMode('tous')}>{LIBELLE_TROUVER_DES_MODS}</button>
-      <button class="btn petit" data-mode="packs" aria-pressed={mode === 'packs'} onclick={() => changerMode('packs')}>📦 Packs</button>
+{#snippet passe()}
+  <!-- MS2 (relevés p/t, Seb 13/12 : la page ouvrait sur le passé Vortex, 284 anciens mods) : le passé, replié en bas de
+       « Installés ». Un bouton (aria-expanded) et non <details> : la croix de la manette n'atteint pas <summary>. Rien
+       n'est effacé : seulement montré ou caché (les lignes rangées et les archives entrent dans la liste au dépliage). -->
+  <section class="passe" aria-label="Anciens mods">
+    {#if ms.enLecture}
+      <!-- Joignable à la manette, même section repliée : il prend la sélection dès le début de la lecture. -->
+      <div class="actions"><button class="btn petit" bind:this={boutonArreter} onclick={() => void ms.arreterLecture()}>⏹ Arrêter la lecture</button></div>
+    {/if}
+    <div class="actions">
+      <button class="btn petit" data-cle="passe" aria-expanded={ms.passeDeplie} aria-controls="mods-pc-passe mods-pc-liste" onclick={basculerPasse}
+        >{libellePasse(ms.vortex, ms.anciens)} {ms.passeDeplie ? '▴' : '▾'}</button
+      >
     </div>
+    <div class="anciens" id="mods-pc-passe" hidden={!ms.passeDeplie}>
+      {#if ms.passeDeplie}
+        {@render contenuPasse()}
+      {/if}
+    </div>
+  </section>
+{/snippet}
+
+{#snippet contenuPasse()}
+  <!-- M2b : les anciens téléchargements de mods (lecture seule). -->
+  {#if ms.anciens?.archives.length}<p class="muted">🗂 {resumeAnciens(ms.anciens)}.</p>{/if}
+  {#if motifIncomplet(ms.anciens)}<p class="bord err">⚠ La dernière reconnaissance n’est pas allée au bout, {motifIncomplet(ms.anciens)}</p>{/if}
+  {#if !etat.pc.dossierAnciensMods}
+    <p class="muted">🗂 Des mods téléchargés autrefois (par exemple par Vortex) ? Frogtend peut les reconnaître sur Nexus Mods : il te demandera d’abord leur dossier.</p>
+  {/if}
+  <div class="actions">
+    <button class="btn petit" data-cle="reconnaitre" onclick={() => ms.reconnaitre(canape)} disabled={ms.bloque}>🔎 Reconnaître mes anciens mods</button>
+    {#if ms.anciens}
+      <button class="btn petit" onclick={() => ms.reconnaitre(canape, true)} disabled={ms.bloque}>🔁 Changer de jeu Nexus</button>
+    {/if}
+  </div>
+  {#if ms.peutToutRemettre}
+    {@const n = ms.vortex?.retires.length ?? 0}
+    <div class="actions">
+      <button class="btn petit" onclick={() => ms.toutRemettre()} disabled={ms.bloque || !!ms.verrouVortex} aria-describedby={ms.verrouVortex ? idMotif : undefined}
+        >↩ Tout remettre comme avant ({nb(n)})</button
+      >
+    </div>
+  {/if}
+  {#if ms.vortex?.retires.length && ms.vortex.retrait}
+    {@const r = ms.vortex.retrait}
+    <!-- Le bilan du retrait (lot M1) : atteignable, jamais affiché en permanence. -->
+    <div class="actions">
+      <button class="btn petit" aria-expanded={bilanOuvert} aria-controls="mods-pc-bilan" onclick={() => (bilanOuvert = !bilanOuvert)}
+        >📋 Ce que le retrait de Vortex a fait {bilanOuvert ? '▴' : '▾'}</button
+      >
+    </div>
+    {#if bilanOuvert}
+      <div class="bilan" id="mods-pc-bilan">
+        {#each lignesRetrait({ mods: ms.vortex.retires.length, laisses: r.laisses, laisses_rompus: r.laisses_rompus, sauvegardes_vortex: r.sauvegardes_vortex }) as l, i (i)}
+          <p class:muted={i > 0 && !l.startsWith('⚠') && !l.startsWith('Désinstalle')}>{l}</p>
+        {/each}
+      </div>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet selecteur()}
+  {#if ms.possibles && (modeDecide || barreDecidee)}
+    <!-- MS2 (relevé r, Seb 13/12 : le sélecteur d'avant ne se remarquait pas) : une vraie barre d'onglets, un seul à la
+         fois. Au canapé : la croix l'atteint, A choisit l'onglet (LB / RB restent aux onglets de la liste). -->
+    <BarreOnglets
+      grande
+      onglets={ONGLETS_PAGE_PC}
+      choisi={mode}
+      etiquette="Mods de ce jeu"
+      {canape}
+      choisir={(c) => changerMode(c as Mode)}
+      attribut="mode"
+      prefixeId="mods-haut"
+      idPanneau={ID_PANNEAU}
+    />
+  {/if}
+{/snippet}
+
+{#snippet enteteNx()}
+  <!-- MS2 (revue interface) : en tête de « Trouver des mods », HORS du bloc d'état de Nexus : le bandeau anti-triche et
+       les mods proposés par Firehouse restent visibles pendant que Nexus charge ou s'il échoue (ils n'en dépendent pas). -->
+  {@render bandeauAntiTriche()}
+  {@render proposesFirehouse()}
+{/snippet}
+
+{#snippet proposesFirehouse()}
+  {#if nx.onglet === 'recommandes' && ms.aTrouver.length}
+    <!-- MS2 (décision de Seb, 13/12) : les mods proposés par Firehouse pas encore posés (contrat 1.19 : d'un clic, par leur
+         page, ou refusés avec leur motif) quittent « Installés » et viennent ici, en tête des Recommandés ; même action
+         qu'avant (`ModsPcJeu.agir`). Jamais les liens « Sur Nexus Mods » (relevé q). -->
+    <section class="proposes" aria-labelledby="mods-proposes-titre">
+      <h2 class="sous-titre" id="mods-proposes-titre">⬇ Proposés par Firehouse ({nb(ms.aTrouver.length)})</h2>
+      <ul class="proposes-liste">
+        {#each ms.aTrouver as x (x.cle)}
+          <li data-propose={x.cle}>
+            <div class="tete-propose">
+              <strong>{x.nom}</strong>
+              {#if commandePc(x)}
+                <button
+                  class="btn petit"
+                  data-propose-commande={x.cle}
+                  data-focus-tete
+                  aria-label={`${libelleCommandePc(x)} : ${x.nom}`}
+                  aria-describedby={ident('propose', x)}
+                  disabled={ms.desactivee(x)}
+                  onclick={() => agirPropose(x)}>{libelleCommandePc(x)}</button
+                >
+              {/if}
+            </div>
+            <p class="muted" id={ident('propose', x)}>{detailPc(x)}</p>
+            {#if x.description}<p class="description replie">{x.description}</p>{/if}
+          </li>
+        {/each}
+      </ul>
+    </section>
   {/if}
 {/snippet}
 
@@ -363,7 +516,8 @@
     disabled={nx.desactivee(x)}
     onclick={() => {
       c.garder([x.cle]);
-      void nx.agir(x);
+      // MS2 (revue interface) : après, « Installés » est relu aussi (un prérequis posé, un mod retiré).
+      void nx.agir(x).then(() => ms.relire());
     }}
     onfocus={() => c.surFocus(x, 'commande')}
     onkeydown={(e) => c.surTouche(e, x, 'commande')}>{x.pose ? '🗑 Retirer' : '⬇ Installer'}</button
@@ -416,7 +570,6 @@
     <p class="muted">{x.mod.auteur ? `Par ${x.mod.auteur}` : ''}{x.mod.auteur && x.mod.version ? ' · ' : ''}{x.mod.version ? `version ${x.mod.version}` : ''}</p>
   {/if}
   {#if x.pose}<p class="muted">Frogtend a gardé de côté les fichiers du jeu qu’il remplace : le retirer remet le jeu comme avant.</p>{/if}
-  <div class="actions"><button class="btn petit" onclick={() => voirSurNexus(x)}>🌐 Voir sur Nexus Mods</button></div>
 {/snippet}
 
 {#snippet demandeNx()}
@@ -435,7 +588,6 @@
 
 {#snippet etatNx()}
   <section class="etat" aria-label="Où en sont les mods de Nexus Mods">
-    {@render bandeauAntiTriche()}
     {#if nx.avertissementPose}
       <!-- M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, en tête (bureau et canapé). -->
       <p class="bord alerte"><span aria-hidden="true">⚠ </span>{nx.avertissementPose}</p>
@@ -598,12 +750,14 @@
     {canape}
     ouverture={`${jeu}:${profil ?? ''}:packs`}
     placeholder="🔎 Chercher un pack (nom, auteur)…"
-    aide="🎮 Croix pour choisir · A pour installer ou voir le pack · LB / RB pour changer d’onglet · B pour revenir"
+    aide="🎮 Croix pour choisir (la barre du haut aussi : Installés, Trouver des mods, Packs) · A pour choisir, installer ou voir le pack · LB / RB pour les onglets de la liste · B pour revenir"
     etat={etatPk}
     commande={commandePk}
     sousLigne={sousLignePk}
     fiche={fichePk}
     {selecteur}
+    pret={modeDecide}
+    panneau={ms.possibles && (modeDecide || barreDecidee) ? { id: ID_PANNEAU, onglet: `mods-haut-onglet-${mode}` } : undefined}
   />
 {:else if mode === 'tous'}
   <!-- M2d : ce que la source annonce (demande prête, échec…) : une région permanente hors de la liste. -->
@@ -614,12 +768,15 @@
     {canape}
     ouverture={`${jeu}:${profil ?? ''}:tous`}
     placeholder="🔎 Chercher un mod par son nom…"
-    aide="🎮 Croix pour choisir · A pour installer ou lire la fiche · LB / RB pour changer d’onglet · B pour revenir"
+    aide="🎮 Croix pour choisir (la barre du haut et le tri aussi) · A pour choisir, trier, installer ou lire la fiche · LB / RB pour les onglets de la liste · B pour revenir"
     etat={etatNx}
+    entete={enteteNx}
     commande={commandeNx}
     sousLigne={sousLigneNx}
     fiche={ficheNx}
     {selecteur}
+    pret={modeDecide}
+    panneau={ms.possibles && (modeDecide || barreDecidee) ? { id: ID_PANNEAU, onglet: `mods-haut-onglet-${mode}` } : undefined}
   />
 {:else}
   <ListeMods
@@ -628,13 +785,17 @@
     {canape}
     ouverture={`${jeu}:${profil ?? ''}`}
     placeholder="🔎 Chercher un mod (nom, ce qu’il fait)…"
-    aide="🎮 Croix pour choisir · A pour agir ou lire la fiche · LB / RB pour changer d’onglet · B pour revenir"
+    aide="🎮 Croix pour choisir (la barre du haut aussi : Installés, Trouver des mods, Packs) · A pour choisir, agir, déplier ou lire la fiche · LB / RB pour les onglets de la liste · B pour revenir"
     etat={etatPc}
     {outils}
+    pied={passe}
+    idListe="mods-pc-liste"
     {commande}
     {sousLigne}
     {fiche}
     {selecteur}
+    pret={modeDecide}
+    panneau={ms.possibles && (modeDecide || barreDecidee) ? { id: ID_PANNEAU, onglet: `mods-haut-onglet-${mode}` } : undefined}
   />
 {/if}
 
@@ -656,16 +817,57 @@
     gap: calc(6 * var(--u));
     flex-wrap: wrap;
   }
-  /* M2c : le sélecteur « Mes mods | Tous les mods » (le mode choisi : la sélection de la charte, jamais la couleur seule). */
-  .selecteur {
-    display: flex;
+  /* MS2 : les mods proposés par Firehouse, en tête des Recommandés (jetons de la charte seulement). */
+  .proposes {
+    display: grid;
     gap: calc(6 * var(--u));
-    flex-wrap: wrap;
+    padding: calc(10 * var(--u)) calc(12 * var(--u));
+    border: 1px solid var(--line);
+    border-radius: calc(10 * var(--u));
+    background: var(--panel);
   }
-  .selecteur [aria-pressed='true'] {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
-    border-color: var(--accent);
-    font-weight: 600;
+  .sous-titre {
+    font-size: calc(14 * var(--u));
+  }
+  .proposes-liste {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: calc(8 * var(--u));
+  }
+  .proposes-liste li {
+    display: grid;
+    gap: calc(2 * var(--u));
+    padding-bottom: calc(6 * var(--u));
+    border-bottom: 1px solid var(--line);
+  }
+  .proposes-liste li:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+  .tete-propose {
+    display: flex;
+    gap: calc(8 * var(--u));
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+  .replie {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    color: var(--dim);
+  }
+  /* MS2 : la section repliée du passé (Vortex, anciens téléchargements). */
+  .passe {
+    display: grid;
+    gap: calc(6 * var(--u));
+    padding-top: calc(8 * var(--u));
+    border-top: 1px solid var(--line);
   }
   .ligne-nx {
     display: flex;
@@ -704,7 +906,7 @@
     overflow-wrap: anywhere;
   }
   .bilan,
-  .anciens {
+  .anciens:not([hidden]) {
     display: grid;
     gap: calc(4 * var(--u));
   }

@@ -18,8 +18,15 @@ import {
   dansOngletPc,
   detailPc,
   empreinte,
+  estDuPasse,
   indexRecherchePc,
   libelleCommandePc,
+  libellePasse,
+  lignesATrouver,
+  lignesInstalles,
+  ONGLETS_PAGE_PC,
+  ouvertureModsPc,
+  resumeDansLeJeu,
   modNexusDuPose,
   modsPcVus,
   pourquoiVidePc,
@@ -188,10 +195,12 @@ describe('la liste de la page', () => {
     expect(dans('tout')).toHaveLength(6);
     expect(dans('poses')).toEqual(['DXVK', 'Ancien']);
     expect(dans('dans_le_jeu')).toEqual(['R']);
-    expect(dans('proposes')).toEqual(['Widescreen Fix', 'Page']);
+    // MS2 : plus d'onglet « Proposés par Firehouse » ni de filtre « d'un clic » dans « Installés » (ils sont dans
+    // « Trouver des mods »).
+    expect(dans('proposes')).toEqual([]);
     expect(dans('ranges')).toEqual(['S']);
     expect(l.filter((m) => repondAuFiltrePc(m, 'a_regarder')).map((m) => m.nom)).toEqual(['Ancien']);
-    expect(l.filter((m) => repondAuFiltrePc(m, 'un_clic')).map((m) => m.nom)).toEqual(['Widescreen Fix']);
+    expect(l.filter((m) => repondAuFiltrePc(m, 'un_clic')).map((m) => m.nom)).toEqual([]);
     expect(indexRecherchePc(l).find((x) => x.libelle.includes('21:9'))?.cle).toBe(l.find((m) => m.nom === 'Widescreen Fix')!.cle);
   });
 
@@ -220,10 +229,88 @@ describe('la liste de la page', () => {
   });
 
   it('pourquoi la liste est vide', () => {
-    expect(pourquoiVidePc('tout', null, '', 0)).toBe('Aucun mod pour ce jeu pour l’instant.');
+    // MS2 : « Installés » vide renvoie vers « Trouver des mods » (seulement s'il existe : jeu modifiable).
+    expect(pourquoiVidePc('tout', null, '', 0)).toBe('Aucun mod dans ce jeu pour l’instant : « 📚 Trouver des mods » en propose.');
+    expect(pourquoiVidePc('tout', null, '', 0, false, false)).toBe('Aucun mod dans ce jeu pour l’instant.');
     expect(pourquoiVidePc('tout', null, '', 0, true)).toMatch(/^📴 Firehouse ne répond pas : tu peux retirer un mod, pas en ajouter/);
     expect(pourquoiVidePc('ranges', null, 'zz', 3)).toBe('Aucun mod ne correspond à « zz » dans « 📦 Anciens mods rangés » : essaie un autre mot.');
     expect(pourquoiVidePc('tout', 'a_regarder', '', 3)).toBe('Aucun mod « ⚠ À regarder » : enlève le filtre pour tout voir.');
+  });
+});
+
+describe('MS2 « L’écran d’arrivée » (décision de Seb, 13/12)', () => {
+  const ouverture = (x: Partial<Parameters<typeof ouvertureModsPc>[0]> = {}) =>
+    ouvertureModsPc({ possibles: true, urgence: false, erreurPoses: null, proposes: [], poses: 0, remis: 0, ...x });
+
+  it('la barre du haut : Installés, Trouver des mods, Packs (clés internes inchangées)', () => {
+    expect(ONGLETS_PAGE_PC.map((o) => [o.cle, o.libelle])).toEqual([
+      ['mes', '🧩 Installés'],
+      ['tous', '📚 Trouver des mods'],
+      ['packs', '📦 Packs'],
+    ]);
+  });
+
+  it('l’ouverture : « Trouver des mods » quand rien n’est dans le jeu ; « Installés » sinon', () => {
+    expect(ouverture()).toBe('tous');
+    // Firehouse a répondu une liste vide : ce n'est pas « injoignable ».
+    expect(ouverture({ proposes: [] })).toBe('tous');
+    expect(ouverture({ poses: 1 })).toBe('mes');
+    // Un outil seul, une installation interrompue : comptés dans les posés par l'appelant.
+    expect(ouverture({ remis: 1 })).toBe('mes');
+  });
+
+  it('l’ouverture : « Installés » d’office quand il y a quelque chose à dire ou à faire là', () => {
+    expect(ouverture({ possibles: false })).toBe('mes');
+    expect(ouverture({ urgence: true })).toBe('mes');
+    expect(ouverture({ erreurPoses: 'Le disque ne répond pas.' })).toBe('mes');
+    // Firehouse injoignable (`null`) : jamais confondu avec une liste vide.
+    expect(ouverture({ proposes: null })).toBe('mes');
+  });
+
+  it('« Installés » : seulement ce qui est dans le jeu ; le passé seulement section dépliée ; jamais un proposé', () => {
+    const l = modsPcVus([pose()], [propose()], vortex({ remis: [vm('R')], retires: [vm('S')] }));
+    expect(lignesInstalles(l, false).map((m) => [m.sorte, m.nom])).toEqual([
+      ['pose', 'DXVK'],
+      ['remis', 'R'],
+    ]);
+    expect(lignesInstalles(l, true).map((m) => m.sorte)).toEqual(['pose', 'remis', 'range']);
+    expect(l.filter(estDuPasse).map((m) => m.nom)).toEqual(['S']);
+    // Rien n'est perdu : la liste complète garde chaque ligne.
+    expect(l).toHaveLength(4);
+  });
+
+  it('« Trouver des mods » : les proposés d’un clic, par leur page, refusés — jamais les liens « Sur Nexus Mods »', () => {
+    const l = modsPcVus(
+      [pose({ mod_nom: 'Déjà posé' })],
+      [
+        propose(),
+        propose({ nom: 'Page', fichiers: [], page: 'https://example.org/mod' }),
+        propose({ nom: 'Refusé', fichiers: [], refus: 'anti_triche', page: 'https://example.org' }),
+        propose({ nom: 'Sur Nexus', fichiers: [], url: 'https://www.nexusmods.com/witcher3/mods/1021' }),
+        propose({ nom: 'Déjà posé' }),
+      ],
+      null,
+    );
+    const t = lignesATrouver(l);
+    expect(t.map((m) => m.nom)).toEqual(['Widescreen Fix', 'Page', 'Refusé']);
+    expect(t.map((m) => commandePc(m))).toEqual(['installer', 'page', null]);
+    expect(t.map((m) => detailPc(m)).join(' ')).not.toMatch(/Sur Nexus Mods|Mod Manager Download/);
+    // Filtré à l'affichage seulement : la ligne « Sur Nexus » existe toujours (voie d'installation intacte).
+    expect(commandePc(l.find((m) => m.nom === 'Sur Nexus')!)).toBe('nexus');
+    // Firehouse injoignable : rien à trouver (et rien d'inventé).
+    expect(lignesATrouver(modsPcVus([pose()], null, null))).toEqual([]);
+  });
+
+  it('le résumé de « Installés » (ce qui est dans le jeu) et le libellé de la section du passé (avec ses nombres)', () => {
+    const retires = Array.from({ length: 283 }, (_, i) => vm(`M${i}`));
+    expect(resumeDansLeJeu(0, null)).toBe('Aucun mod posé par Frogtend');
+    expect(resumeDansLeJeu(2, vortex({ retires, remis: [vm('R')] }))).toBe('2 mods posés par Frogtend · 1 ancien mod remis dans le jeu');
+    // Rien de rangé, aucune archive : une invitation qu'un novice comprend (revue interface).
+    expect(libellePasse(null, null)).toBe('🗂 Retrouver des mods téléchargés autrefois');
+    expect(libellePasse(vortex({ remis: [vm('R')] }), null)).toBe('🗂 Retrouver des mods téléchargés autrefois');
+    expect(libellePasse(vortex({ retires: [vm('A')] }), null)).toBe('🕰 Anciens mods (Vortex, anciens téléchargements) : 1 rangé');
+    const anciens = { domaine: 'cyberpunk2077', nom_jeu: 'Cyberpunk 2077', lu_le: '1', incomplet: null, archives: [{ nom: 'a.zip' }, { nom: 'b.zip' }] } as unknown as Parameters<typeof libellePasse>[1];
+    expect(libellePasse(vortex({ retires }), anciens)).toBe(`🕰 Anciens mods (Vortex, anciens téléchargements) : ${(283).toLocaleString('fr-FR')} rangés · 2 anciens téléchargements`);
   });
 });
 

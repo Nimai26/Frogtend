@@ -6,6 +6,23 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 Mods simples, 2e partie (0.263.0, lot MS2) — une étape à la fois
+- [ ] 1. Cyberpunk ▸ 🧩 Mods (des mods posés) : la page s'ouvre sur « 🧩 Installés » ; la barre du haut se voit
+      nettement comme des onglets.
+- [ ] 2. Dans « Installés » : seulement les mods posés, les outils et les mods remis ; aucune ligne « Sur Nexus Mods ».
+- [ ] 3. En bas, « 🕰 Anciens mods … » est replié ; un clic le déplie (les anciens mods s'ajoutent à la liste) ; Reconnaître,
+      Tout remettre et le bilan y sont ; un second clic replie, rien n'a disparu.
+- [ ] 4. « 📚 Trouver des mods » : « ⬇ Proposés par Firehouse » en tête des Recommandés (s'il y en a pour ce jeu) ; la
+      fiche d'un mod n'a plus « 🌐 Voir sur Nexus Mods ».
+- [ ] 5. Un jeu PC sans aucun mod : la page s'ouvre d'elle-même sur « Trouver des mods ▸ ⭐ Recommandés ».
+- [ ] 6. Taodbox, même jeu sans mod : ouverture sur les Recommandés, la sélection sur le premier mod (ou le premier
+      proposé).
+- [ ] 7. Taodbox : croix vers le haut jusqu'à la barre, A sur « 🧩 Installés » : l'onglet change et la sélection reste sur
+      la barre ; LB / RB changent seulement les onglets de la liste.
+- [ ] 8. Taodbox, « 📚 Tous » : les boutons de tri s'atteignent à la croix, A trie.
+- [ ] 9. Taodbox, Cyberpunk ▸ Installés : croix vers le bas jusqu'à « 🕰 Anciens mods », A : la section se déplie et la
+      sélection va au premier mod rangé.
+
 ## 🧩 Mods simples, 1re partie (0.262.0, lot MS1) — une étape à la fois
 - [x] 1. (✅ Seb 13/12, capture : « Trouver des mods » sans nombre, « Tous (28717) » ; relevé : « 🌐 Voir sur Nexus Mods » encore dans la fiche → retiré en MS2) Cyberpunk ▸ 🧩 Mods : le sélecteur dit « 📚 Trouver des mods » (sans nombre) ; dedans, l'onglet « Tous » garde
       son nombre.

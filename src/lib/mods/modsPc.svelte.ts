@@ -30,6 +30,8 @@ import {
   dansOngletPc,
   FILTRES_PC,
   indexRecherchePc,
+  lignesATrouver,
+  lignesInstalles,
   modsPcVus,
   MOTIF_RETRAIT_INTERROMPU,
   ONGLETS_PC,
@@ -92,7 +94,20 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
   private ordre: string[] = [];
   private vue: VueMods = { ordreVisible: () => this.mods.map((m) => m.cle), lieuDuFocus: () => ({ conteneur: null, secours: null }) };
 
-  mods = $derived(modsPcVus(this.poses, this.possibles ? this.proposes : [], this.vortex, this.anciens, this.fiches));
+  /** MS2 : la section « 🕰 Anciens mods » (rangés, anciennes archives) est dépliée : leurs lignes sont dans la liste.
+   * Repliée d'office (un autre jeu, un autre profil) ; rien n'est jamais effacé pour autant. */
+  passeDeplie = $state(false);
+  /** Toutes les lignes (posés, remis, proposés, rangés, archives), dans l'ordre de l'écran. */
+  private toutes = $derived(modsPcVus(this.poses, this.possibles ? this.proposes : [], this.vortex, this.anciens, this.fiches));
+  /** MS2 : « 🧩 Installés » — ce qui est dans le jeu, et le passé seulement section dépliée. */
+  /** MS2 (revue interface) : les lignes gardées par la vue (une action vient d'y être faite), jamais cachées. */
+  gardees = $state<string[]>([]);
+  mods = $derived(lignesInstalles(this.toutes, this.passeDeplie, this.gardees));
+  suivreGardes(cles: string[]) {
+    if (cles.length !== this.gardees.length || cles.some((c, i) => c !== this.gardees[i])) this.gardees = [...cles];
+  }
+  /** MS2 : les mods proposés par Firehouse, montrés dans « 📚 Trouver des mods » (sans les liens « Sur Nexus Mods »). */
+  aTrouver = $derived(lignesATrouver(this.toutes));
   readonly onglets = ONGLETS_PC;
   readonly filtres = FILTRES_PC;
 
@@ -100,8 +115,11 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     return null;
   }
   /** Pendant une partie ou un émulateur ouvert seul, ou une action en cours : rien ne bouge. */
+  /** MS2 (revue interface) : une action en cours dans une AUTRE source de la même page (un mod de Nexus qui s'installe) :
+   * une seule installation à la fois sur la page. Branchée par la page. */
+  autreAction: () => boolean = () => false;
   get bloque() {
-    return lancementImpossible() || this.action !== null;
+    return lancementImpossible() || this.action !== null || this.autreAction();
   }
   /** Le motif d'un verrou des anciens mods de Vortex (GOG Galaxy ou Vortex ouvert, jeu en cours), sinon `null`. */
   get verrouVortex(): string | null {
@@ -134,7 +152,7 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     return indexRecherchePc(l);
   }
   pourquoiVide(o: string, f: string | null, r: string, total: number) {
-    return pourquoiVidePc(o, f, r, total, this.possibles && this.proposes === null);
+    return pourquoiVidePc(o, f, r, total, this.possibles && this.proposes === null, this.possibles);
   }
   grise(m: ModPcVu) {
     // Une ancienne archive n'a pas de commande (lecture seule), mais elle n'est jamais « éteinte » pour autant.
@@ -173,6 +191,8 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     this.vortex = null;
     this.anciens = null;
     this.fiches = new Map();
+    this.passeDeplie = false;
+    this.gardees = [];
     this.erreurPoses = null;
     this.action = null;
     this.annonce = '';

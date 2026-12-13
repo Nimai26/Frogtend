@@ -42,6 +42,10 @@ const f = vi.hoisted(() => ({
   reglerPc: vi.fn(async (..._a: unknown[]) => {}),
   modsPcFiche: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
   modsRisque: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null })),
+  // MS2 : « Trouver des mods » (servi par Firehouse) — ici sans jeu de Nexus connu (la liste servie est testée à part,
+  // PageModsNexus.test.ts) : seuls comptent l'onglet d'ouverture et les mods proposés par Firehouse (contrat 1.19).
+  jeuNexus: vi.fn(async (..._a: unknown[]): Promise<unknown> => Promise.reject({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' })),
+  savoirNx: vi.fn(async (..._a: unknown[]): Promise<unknown> => Promise.reject({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' })),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -62,6 +66,10 @@ vi.mock('$lib/api', () => ({
     modsAnciensDossiersProposes: () => f.dossiersProposes(),
     modsPcFiche: (...a: unknown[]) => f.modsPcFiche(...a),
     modsRisque: (...a: unknown[]) => f.modsRisque(...a),
+    modsPcJeuNexus: (...a: unknown[]) => f.jeuNexus(...a),
+    modsPcDemande: async () => null,
+    modsPcSavoir: (...a: unknown[]) => f.savoirNx(...a),
+    modsPcListe: async () => ({ total: 0, offset: 0, count: 0, version_jeu_reconnue: null, verifications_en_cours: 0, mods: [] }),
   },
 }));
 vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: () => f.choisirDossier() }));
@@ -73,10 +81,10 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
 }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {}, pc: simu.pc }, reglerPc: (...a: unknown[]) => f.reglerPc(...a) }));
 vi.mock('$lib/ludotheque/jeu.svelte', async () => {
-  const { partieSimulee } = await import('./essaisPartie.svelte');
+  const { partieSimulee, jeuSimule } = await import('./essaisPartie.svelte');
   return {
   lancementImpossible: () => simu.enPartie || partieSimulee.enCours,
-  modsPcPossibles: () => simu.possibles,
+  modsPcPossibles: () => simu.possibles && jeuSimule.possibles,
   retirerModPose: (...a: unknown[]) => f.retirerModPose(...a),
   installerModPropose: (...a: unknown[]) => f.installerModPropose(...a),
   };
@@ -92,7 +100,7 @@ vi.mock('$app/state', () => ({
 }));
 
 import PageModsPc from './PageModsPc.svelte';
-import { partieSimulee } from './essaisPartie.svelte';
+import { jeuSimule, partieSimulee } from './essaisPartie.svelte';
 import { oublierFichesDeLaSession, REESSAI_FICHE_MS } from './modsPc.svelte';
 import { etat } from '$lib/etat.svelte';
 import { appliquer } from '$lib/taodbox/manette.svelte';
@@ -136,6 +144,15 @@ async function ouvrir(canape = false) {
 const lignes = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')];
 const nomsAffiches = () => lignes().map((l) => l.querySelector('[data-sorte="nom"]')?.textContent?.trim());
 const ligneDe = (nom: string) => lignes().find((l) => l.querySelector('[data-sorte="nom"]')?.textContent?.trim() === nom)!;
+/** MS2 : les onglets de la liste (« Sortes de mods »), sans la barre du haut. */
+const sousOnglets = () => within(screen.getByRole('tablist', { name: 'Sortes de mods' })).getAllByRole('tab').map((t) => t.textContent?.trim());
+/** MS2 : le bouton de la section repliée du passé (Vortex, anciens téléchargements). */
+const boutonPasse = () => screen.getByRole('button', { name: /^(🕰 Anciens mods|🗂 Retrouver des mods téléchargés autrefois)/ });
+/** MS2 : déplie la section « 🕰 Anciens mods » (rangés, anciennes archives, Reconnaître, Tout ranger / remettre). */
+async function deplierPasse() {
+  if (boutonPasse().getAttribute('aria-expanded') !== 'true') await fireEvent.click(boutonPasse());
+  await attendre();
+}
 
 beforeEach(() => {
   simu.poses = [pose('DXVK')];
@@ -145,7 +162,9 @@ beforeEach(() => {
   simu.enPartie = false;
   simu.tele.charge = true;
   partieSimulee.enCours = false;
+  jeuSimule.possibles = true;
   for (const x of Object.values(f)) x.mockClear();
+  f.jeuNexus.mockImplementation(async () => Promise.reject({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' }));
   f.modsInstalles.mockImplementation(async () => structuredClone(simu.poses));
   f.jeuTriches.mockImplementation(async () => (simu.proposes === null ? Promise.reject({ sorte: 'reseau', motif: 'injoignable' }) : { mods: structuredClone(simu.proposes) }));
   f.modsVortexEtat.mockImplementation(async () => structuredClone(simu.vortex));
@@ -207,22 +226,25 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
   it('le titre, le résumé, les onglets par origine (un onglet vide ne se montre pas), une commande par ligne', async () => {
     await ouvrir();
     expect(screen.getByRole('heading', { name: '🧩 Mods — Un jeu' })).toBeTruthy();
-    expect(screen.getByText('1 mod posé par Frogtend · 1 ancien mod remis dans le jeu · 2 anciens mods rangés')).toBeTruthy();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual([
-      'Tout (5)',
-      '✅ Posés par Frogtend (1)',
-      '🧩 Anciens mods remis (1)',
-      '⬇ Proposés par Firehouse (1)',
-      '📦 Anciens mods rangés (2)',
-    ]);
-    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A', 'Widescreen Fix', 'Rangé B', 'Rangé C']);
+    // MS2 : « Installés » ne montre que ce qui est DANS le jeu ; le passé est replié en bas (avec ses nombres).
+    expect(screen.getByText('1 mod posé par Frogtend · 1 ancien mod remis dans le jeu')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
+    expect(sousOnglets()).toEqual(['Tout (2)', '✅ Posés par Frogtend (1)', '🧩 Anciens mods remis (1)']);
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A']);
     expect(within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ })).toBeTruthy();
     expect(within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ })).toBeTruthy();
-    expect(within(ligneDe('Widescreen Fix')).getByRole('button', { name: /^⬇ Installer \(2048 o\)/ })).toBeTruthy();
-    expect(within(ligneDe('Rangé C')).getByText('📦 Ancien mod de Vortex, rangé à part dans le dossier du jeu (12 fichiers)')).toBeTruthy();
     // La fiche du premier mod, à droite.
     expect(within(screen.getByRole('complementary', { name: 'Fiche du mod' })).getByRole('heading', { name: 'DXVK' })).toBeTruthy();
-    // « Tout ranger » et « Tout remettre » : la liste entière des anciens mods.
+    expect(boutonPasse().textContent?.trim()).toBe('🕰 Anciens mods (Vortex, anciens téléchargements) : 2 rangés ▾');
+    // Revue interface : « Tout ranger de nouveau » agit sur les mods REMIS (dans le jeu) : visible hors du passé ;
+    // « Tout remettre » (les rangés) seulement section dépliée.
+    expect(screen.getByRole('button', { name: '🧹 Tout ranger de nouveau (1)' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Tout remettre/ })).toBeNull();
+    await deplierPasse();
+    expect(sousOnglets()).toEqual(['Tout (4)', '✅ Posés par Frogtend (1)', '🧩 Anciens mods remis (1)', '📦 Anciens mods rangés (2)']);
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A', 'Rangé B', 'Rangé C']);
+    expect(within(ligneDe('Rangé C')).getByText('📦 Ancien mod de Vortex, rangé à part dans le dossier du jeu (12 fichiers)')).toBeTruthy();
+    // « Tout ranger » et « Tout remettre » : la liste entière des anciens mods, dans la section dépliée.
     expect(screen.getByRole('button', { name: '🧹 Tout ranger de nouveau (1)' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '↩ Tout remettre comme avant (2)' })).toBeTruthy();
   });
@@ -247,6 +269,7 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
 
   it('une action garde sa ligne dans l’onglet, même si elle change d’onglet ; le focus revient à sa commande', async () => {
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('tab', { name: '📦 Anciens mods rangés (2)' }));
     const b = within(ligneDe('Rangé B')).getByRole('button', { name: /^↩ Remettre/ });
     b.focus();
@@ -265,7 +288,7 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     expect(ici.closest('li')).toBe(ligneDe('Rangé B'));
     expect(ici.textContent).toBe('🧹 Ranger');
     // Au prochain changement d'onglet, la ligne s'en va.
-    await fireEvent.click(screen.getByRole('tab', { name: 'Tout (5)' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Tout (4)' }));
     await fireEvent.click(screen.getByRole('tab', { name: '📦 Anciens mods rangés (1)' }));
     expect(nomsAffiches()).toEqual(['Rangé C']);
   });
@@ -282,32 +305,31 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
 
   it('essai de Seb (0.241.0) : « Ranger » le mod remis en tête de « Tout » : la ligne garde sa place et le focus', async () => {
     simu.poses = [];
-    simu.proposes = Array.from({ length: 16 }, (_, i) => propose(`Proposé ${String(i + 1).padStart(2, '0')}`));
+    simu.vortex = vortex({ remis: [vm('Remis A')], retires: [vm('Rangé B'), vm('Rangé C', 12), vm('Rangé D')] });
     await ouvrir();
-    expect(screen.getByRole('tab', { name: 'Tout (19)' }).getAttribute('aria-selected')).toBe('true');
+    await deplierPasse();
+    expect(screen.getByRole('tab', { name: 'Tout (4)' }).getAttribute('aria-selected')).toBe('true');
     const avant = nomsAffiches();
-    expect(avant[0]).toBe('Remis A');
-    expect(avant.slice(-2)).toEqual(['Rangé B', 'Rangé C']);
+    expect(avant).toEqual(['Remis A', 'Rangé B', 'Rangé C', 'Rangé D']);
     const b = within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ });
     b.focus();
     f.retirerMod.mockImplementation(async () => {
-      simu.vortex = vortex({ remis: [], retires: [vm('Rangé B'), vm('Rangé C', 12), vm('Remis A')] });
+      simu.vortex = vortex({ remis: [], retires: [vm('Rangé B'), vm('Rangé C', 12), vm('Rangé D'), vm('Remis A')] });
       return { ranges: 3, changes: 0, partis: 0, places_prises: 0, erreurs: 0, coinces: 0, mods: 1 };
     });
     await fireEvent.click(b);
     await attendre();
     expect(f.retirerMod).toHaveBeenCalledWith(12, 'Remis A-1-1', 42);
-    // Rangé, il irait avec les rangés (après les 16 proposés) : il reste en tête, à la même place, et garde le focus.
+    // Rangé, il irait avec les rangés (en dernier) : il reste en tête, à la même place, et garde le focus.
     expect(nomsAffiches()).toEqual(avant);
     const ici = document.activeElement as HTMLElement;
     expect(ici.closest('li')).toBe(lignes()[0]);
     expect(ici.closest('li')).toBe(ligneDe('Remis A'));
     expect(ici.textContent).toBe('↩ Remettre');
     // Un autre onglet puis « Tout » de nouveau : la liste reprend son ordre (le mod rangé avec les rangés).
-    await fireEvent.click(screen.getByRole('tab', { name: '📦 Anciens mods rangés (3)' }));
-    await fireEvent.click(screen.getByRole('tab', { name: 'Tout (19)' }));
-    expect(nomsAffiches()[0]).toBe('Proposé 01');
-    expect(nomsAffiches().slice(-3)).toEqual(['Rangé B', 'Rangé C', 'Remis A']);
+    await fireEvent.click(screen.getByRole('tab', { name: '📦 Anciens mods rangés (4)' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Tout (4)' }));
+    expect(nomsAffiches()).toEqual(['Rangé B', 'Rangé C', 'Rangé D', 'Remis A']);
   });
 
   it('« Annuler » : rien n’est fait, et le focus reste à la ligne', async () => {
@@ -321,9 +343,11 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     expect((document.activeElement as HTMLElement).closest('li')).toBe(ligneDe('Remis A'));
   });
 
-  it('« Installer » un mod proposé : l’action de toujours (accord chiffré dans jeu.svelte)', async () => {
+  it('« Installer » un mod proposé (MS2 : dans « Trouver des mods ») : l’action de toujours (accord chiffré dans jeu.svelte)', async () => {
     await ouvrir();
-    await fireEvent.click(within(ligneDe('Widescreen Fix')).getByRole('button', { name: /^⬇ Installer \(2048 o\)/ }));
+    await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    await attendre();
+    await fireEvent.click(screen.getByRole('button', { name: '⬇ Installer (2048 o) : Widescreen Fix' }));
     await attendre();
     expect(f.installerModPropose).toHaveBeenCalledWith(12, expect.objectContaining({ nom: 'Widescreen Fix' }));
   });
@@ -335,8 +359,8 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     await fireEvent.click(within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }));
     await attendre();
     expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(true);
-    await fireEvent.click(within(ligneDe('Widescreen Fix')).getByRole('button', { name: /Installer/ }));
-    expect(f.installerModPropose).not.toHaveBeenCalled();
+    await fireEvent.click(within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }));
+    expect(f.retirerMod).not.toHaveBeenCalled();
     finir(false);
     await attendre();
     expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(false);
@@ -368,6 +392,8 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     simu.proposes = null;
     await ouvrir();
     expect(screen.getByText('📴 Firehouse ne répond pas : tu peux retirer un mod, pas en ajouter.')).toBeTruthy();
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A']);
+    await deplierPasse();
     expect(nomsAffiches()).toEqual(['DXVK', 'Remis A', 'Rangé B', 'Rangé C']);
   });
 
@@ -376,6 +402,10 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     await ouvrir();
     expect(f.modsInstalles).not.toHaveBeenCalled();
     expect(f.jeuTriches).not.toHaveBeenCalled();
+    // MS2 : pas de barre d'onglets (Frogtend ne pose rien dans ce jeu) : « Installés » seul.
+    expect(screen.queryByRole('tablist', { name: 'Mods de ce jeu' })).toBeNull();
+    expect(nomsAffiches()).toEqual(['Remis A']);
+    await deplierPasse();
     expect(nomsAffiches()).toEqual(['Remis A', 'Rangé B', 'Rangé C']);
     expect(screen.getByText(/ne sait pas encore poser de mods dans ce jeu/)).toBeTruthy();
   });
@@ -402,6 +432,9 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
   it('le bilan du retrait de Vortex : atteignable, replié d’office', async () => {
     simu.vortex = vortex({ retires: [vm('Rangé B')], retrait: { en_cours: false, faits: 3, total: 4, laisses: 1, laisses_rompus: 1, sauvegardes_vortex: 0 } });
     await ouvrir();
+    // MS2 : dans la section repliée du passé.
+    expect(screen.queryByRole('button', { name: /Ce que le retrait de Vortex a fait/ })).toBeNull();
+    await deplierPasse();
     const b = screen.getByRole('button', { name: /Ce que le retrait de Vortex a fait/ });
     expect(b.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByText('✅ 1 mod retiré.')).toBeNull();
@@ -414,6 +447,7 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
   it('un retrait interrompu : « Remettre » et « Ranger » grisés, et il est dit pourquoi', async () => {
     simu.vortex = vortex({ remis: [vm('Remis A')], retires: [vm('Rangé B')], retrait: { en_cours: true, faits: 1, total: 4, laisses: 0, laisses_rompus: 0, sauvegardes_vortex: 0 } });
     await ouvrir();
+    await deplierPasse();
     const b = within(ligneDe('Rangé B')).getByRole('button', { name: /^↩ Remettre/ }) as HTMLButtonElement;
     expect(b.disabled).toBe(true);
     expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toMatch(/retrait des mods de Vortex a été interrompu/);
@@ -476,6 +510,7 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
 
   it('« Tout ranger de nouveau » : confirmation (danger), puis le cœur', async () => {
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '🧹 Tout ranger de nouveau (1)' }));
     await attendre();
     expect(f.confirmer.mock.calls[0][0]).toBe('🧹 Ranger de nouveau le mod remis ?');
@@ -484,6 +519,7 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
 
   it('« Tout remettre comme avant » : confirmation, puis le cœur', async () => {
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '↩ Tout remettre comme avant (2)' }));
     await attendre();
     expect(f.confirmer.mock.calls[0][0]).toBe('↩ Tout remettre comme avant ?');
@@ -493,10 +529,10 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
   it('la recherche porte sur le nom et ce que le mod fait ; Échap vide le champ, puis revient', async () => {
     await ouvrir();
     const champ = screen.getByRole('searchbox', { name: 'Chercher un mod' });
-    await fireEvent.input(champ, { target: { value: 'better' } });
-    expect(nomsAffiches()).toEqual(['Widescreen Fix']);
+    await fireEvent.input(champ, { target: { value: 'remis' } });
+    expect(nomsAffiches()).toEqual(['Remis A']);
     await fireEvent.keyDown(champ, { key: 'Escape' });
-    expect(nomsAffiches()).toHaveLength(5);
+    expect(nomsAffiches()).toHaveLength(2);
     expect(retour).not.toHaveBeenCalled();
     await fireEvent.keyDown(window, { key: 'Escape' });
     expect(retour).toHaveBeenCalledTimes(1);
@@ -513,8 +549,9 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
   it('par paquets de 50 au bureau', async () => {
     simu.vortex = vortex({ retires: Array.from({ length: 60 }, (_, i) => vm(`Mod ${String(i).padStart(2, '0')}`)) });
     await ouvrir();
+    await deplierPasse();
     expect(lignes()).toHaveLength(50);
-    expect(screen.getByRole('button', { name: 'Voir 12 de plus' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Voir 11 de plus' })).toBeTruthy();
   });
 });
 
@@ -529,8 +566,10 @@ describe('la page des mods d’un jeu PC, au canapé', () => {
     appliquer('precedent');
     appliquer('precedent');
     await attendre();
-    expect(screen.getByRole('tab', { name: '📦 Anciens mods rangés (2)' }).getAttribute('aria-selected')).toBe('true');
-    expect(nomsAffiches()).toEqual(['Rangé B', 'Rangé C']);
+    expect(screen.getByRole('tab', { name: '🧩 Anciens mods remis (1)' }).getAttribute('aria-selected')).toBe('true');
+    expect(nomsAffiches()).toEqual(['Remis A']);
+    // LB / RB ne touchent jamais à la barre du haut.
+    expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('un retrait interrompu : « ▶ Reprendre le retrait » prend la sélection (pas la première ligne)', async () => {
@@ -542,12 +581,12 @@ describe('la page des mods d’un jeu PC, au canapé', () => {
 
   it('A sur le nom déplie la fiche ; B la replie, puis B revient', async () => {
     await ouvrir(true);
-    const nom = ligneDe('Widescreen Fix').querySelector<HTMLElement>('[data-sorte="nom"]')!;
+    const nom = ligneDe('DXVK').querySelector<HTMLElement>('[data-sorte="nom"]')!;
     nom.focus();
     appliquer('valider');
     await attendre();
     expect(nom.getAttribute('aria-expanded')).toBe('true');
-    expect(document.getElementById(nom.getAttribute('aria-controls')!)?.textContent).toContain('Ce qu’il fait (en anglais) : Widescreen Fix makes the game better.');
+    expect(document.getElementById(nom.getAttribute('aria-controls')!)?.textContent).toContain('Frogtend a gardé de côté les fichiers du jeu qu’il remplace');
     appliquer('retour');
     await attendre();
     expect(nom.getAttribute('aria-expanded')).toBe('false');
@@ -613,6 +652,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     simu.anciens = reconnaissance([CET, archive('Vieux mod-999-1')]);
     simu.pc.dossierAnciensMods = 'Z:/Anciens';
     await ouvrir();
+    await deplierPasse();
     expect(f.anciensLire).toHaveBeenCalledWith(12);
     await fireEvent.click(screen.getByRole('tab', { name: '🗂 Anciens téléchargements (2)' }));
     expect(nomsAffiches()).toEqual(['Cyber Engine Tweaks', 'Vieux mod']);
@@ -631,6 +671,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
 
   it('dossier pas choisi : « Reconnaître » le demande d’abord (au bureau, le sélecteur maison) ; annulé, rien ne se fait', async () => {
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
     await attendre();
     expect(f.choisirDossier).toHaveBeenCalledTimes(1);
@@ -647,6 +688,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
       return structuredClone(simu.anciens);
     });
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
     await attendre();
     expect(f.anciensPrevoir).toHaveBeenCalledWith(12, null, null, false);
@@ -673,6 +715,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     f.anciensPrevoir.mockImplementation(async () => prevision());
     f.confirmer.mockImplementation(async () => false);
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
     await attendre();
     expect(f.anciensReconnaitre).not.toHaveBeenCalled();
@@ -688,6 +731,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     f.choisir.mockImplementation(async (...a: unknown[]) => (a[1] as { valeur: unknown }[])[0].valeur);
     f.anciensReconnaitre.mockImplementation(async () => reconnaissance([]));
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
     await attendre();
     expect(f.anciensPrevoir).toHaveBeenLastCalledWith(12, 'xcom2');
@@ -705,6 +749,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     f.choisir.mockImplementation(async () => 'xcom2-wotc');
     f.anciensReconnaitre.mockImplementation(async () => reconnaissance([]));
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
     await attendre();
     expect(f.anciensPrevoir).toHaveBeenLastCalledWith(12, 'xcom2', 'xcom2-wotc');
@@ -714,6 +759,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     f.confirmer.mockClear();
     f.anciensPrevoir.mockImplementation(async () => prevision({ etat: 'sans_dossier', archives: 0 }));
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
     await attendre();
     expect(f.informer).toHaveBeenCalledWith('📁 Aucun ancien téléchargement pour ce jeu', expect.any(String));
@@ -727,6 +773,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     let finir: (r: ReconnaissanceAnciens) => void = () => {};
     f.anciensReconnaitre.mockImplementation(() => new Promise((ok) => (finir = ok)));
     await ouvrir(true);
+    await deplierPasse();
     screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }).focus();
     appliquer('valider');
     await attendre();
@@ -748,12 +795,14 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     f.anciensPrevoir.mockImplementation(async () => prevision());
     f.anciensReconnaitre.mockImplementation(async () => Promise.reject({ sorte: 'refus', motif: 'Nexus Mods a atteint sa limite de questions : réessaie vers 17:00. Frogtend ne redemande rien avant.' }));
     await ouvrir();
+    await deplierPasse();
     await fireEvent.click(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }));
     await attendre();
     expect(f.toast).toHaveBeenCalledWith(expect.stringContaining('réessaie vers 17:00'), 'erreur');
     cleanup();
     simu.anciens = reconnaissance([CET], 'Nexus Mods est coupé dans Firehouse pour l’instant (choix d’un admin). Frogtend ne réessaie pas seul.');
     await ouvrir();
+    await deplierPasse();
     expect(screen.getByText(/La dernière reconnaissance n’est pas allée au bout, le \d\d\/\d\d : Nexus Mods est coupé/)).toBeTruthy();
   });
 
@@ -765,6 +814,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
       return '';
     });
     await ouvrir(true);
+    await deplierPasse();
     screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }).focus();
     appliquer('valider');
     await attendre();
@@ -776,6 +826,7 @@ describe('les anciens téléchargements de mods (M2b)', () => {
     f.anciensPrevoir.mockImplementation(async () => prevision());
     f.anciensReconnaitre.mockImplementation(async () => reconnaissance([CET]));
     await ouvrir(true);
+    await deplierPasse();
     screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' }).focus();
     appliquer('valider');
     await attendre();
@@ -933,5 +984,291 @@ describe('la fiche française d’un mod posé (06/12, Seb : « la description d
     const t = document.getElementById(nom.getAttribute('aria-controls')!)?.textContent ?? '';
     expect(t).toContain(`Ce qu’il fait : ${ficheReelle.description}`);
     expect(t).toContain(`Ce que ça change en jouant : ${ficheReelle.ce_que_ca_change}`);
+  });
+});
+
+// 🧩 MS2 « L'écran d'arrivée » (décision de Seb, 13/12) : la barre d'onglets du haut, l'onglet d'ouverture, « Installés »
+// = ce qui est dans le jeu, les mods proposés par Firehouse dans « Trouver des mods », le passé de Vortex replié en bas,
+// l'urgence en tête.
+describe('MS2 : l’écran d’arrivée', () => {
+  const barre = () => screen.queryByRole('tablist', { name: 'Mods de ce jeu' });
+  const choisi = () => barre()?.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim();
+  /** Les mods proposés par Firehouse, montrés dans « Trouver des mods ». */
+  const proposes = () => screen.queryByRole('region', { name: /^⬇ Proposés par Firehouse/ });
+
+  it('rien dans le jeu : ouverture sur « 📚 Trouver des mods ▸ ⭐ Recommandés », les proposés d’un clic en tête ; « Chargement… » avant', async () => {
+    simu.poses = [];
+    simu.vortex = null;
+    let rendre: (x: unknown) => void = () => {};
+    f.modsInstalles.mockImplementation(() => new Promise((r) => (rendre = r)));
+    render(PageModsPc);
+    await attendre();
+    // Avant la décision : ni barre ni liste, « Chargement… ».
+    expect(barre()).toBeNull();
+    expect(screen.getByText('Chargement…')).toBeTruthy();
+    rendre([]);
+    await attendre();
+    expect(choisi()).toBe('📚 Trouver des mods');
+    expect(screen.getByRole('tab', { name: /Recommandés/ }).getAttribute('aria-selected')).toBe('true');
+    expect(within(proposes()!).getByRole('button', { name: '⬇ Installer (2048 o) : Widescreen Fix' })).toBeTruthy();
+    expect(within(proposes()!).getByText('S’installe d’un clic (2048 o)')).toBeTruthy();
+  });
+
+  it('l’ouverture sur « 🧩 Installés » : un mod posé, un ancien mod remis, Firehouse injoignable, mods posés illisibles, urgence de Vortex', async () => {
+    const cas: [string, () => void][] = [
+      ['un mod posé', () => {}],
+      ['un ancien mod remis', () => (simu.poses = [])],
+      ['Firehouse injoignable', () => ((simu.poses = []), (simu.vortex = null), (simu.proposes = null))],
+      ['mods posés illisibles', () => ((simu.poses = []), (simu.vortex = null), f.modsInstalles.mockImplementation(async () => Promise.reject({ sorte: 'refus', motif: 'Le disque ne répond pas.' })))],
+      ['Vortex encore là', () => ((simu.poses = []), (simu.vortex = vortex({ present: true, mods: [vm('Posé V')] })))],
+    ];
+    for (const [nom, preparer] of cas) {
+      preparer();
+      await ouvrir();
+      expect(choisi(), nom).toBe('🧩 Installés');
+      expect(screen.getByRole('region', { name: 'Où en sont les mods' }), nom).toBeTruthy();
+      cleanup();
+      simu.poses = [pose('DXVK')];
+      simu.proposes = [propose('Widescreen Fix')];
+      simu.vortex = vortex({ remis: [vm('Remis A')], retires: [vm('Rangé B'), vm('Rangé C', 12)] });
+      f.modsInstalles.mockImplementation(async () => structuredClone(simu.poses));
+    }
+  });
+
+  it('un jeu où Frogtend ne pose pas de mods : pas de barre, « Installés » seul', async () => {
+    simu.possibles = false;
+    await ouvrir();
+    expect(barre()).toBeNull();
+    expect(screen.queryByRole('tabpanel')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Où en sont les mods' })).toBeTruthy();
+  });
+
+  it('la barre du haut : de vrais onglets, le panneau de l’onglet choisi, flèches au bureau ; jamais rien sur le focus seul', async () => {
+    await ouvrir();
+    const onglets = within(barre()!).getAllByRole('tab');
+    expect(onglets.map((t) => t.textContent?.trim())).toEqual(['🧩 Installés', '📚 Trouver des mods', '📦 Packs']);
+    expect(onglets.map((t) => t.getAttribute('data-mode'))).toEqual(['mes', 'tous', 'packs']);
+    // Seul l'onglet choisi reçoit Tab ; il commande le panneau.
+    expect(onglets.map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+    const panneau = screen.getByRole('tabpanel');
+    expect(onglets[0].getAttribute('aria-controls')).toBe(panneau.id);
+    expect(panneau.getAttribute('aria-labelledby')).toBe(onglets[0].id);
+    // Le focus seul ne change rien (leçon 13/12).
+    onglets[1].focus();
+    await attendre();
+    expect(choisi()).toBe('🧩 Installés');
+    // Flèche droite : l'onglet suivant est choisi et garde le focus.
+    onglets[0].focus();
+    await fireEvent.keyDown(onglets[0], { key: 'ArrowRight' });
+    await attendre();
+    expect(choisi()).toBe('📚 Trouver des mods');
+    expect(document.activeElement?.textContent?.trim()).toBe('📚 Trouver des mods');
+  });
+
+  it('un choix de la personne n’est jamais défait : une relecture (fin de partie) garde l’onglet choisi', async () => {
+    simu.poses = [];
+    simu.vortex = null;
+    await ouvrir();
+    expect(choisi()).toBe('📚 Trouver des mods');
+    await fireEvent.click(screen.getByRole('tab', { name: '🧩 Installés' }));
+    await attendre();
+    expect(choisi()).toBe('🧩 Installés');
+    partieSimulee.enCours = true;
+    await attendre();
+    partieSimulee.enCours = false;
+    await attendre();
+    expect(choisi()).toBe('🧩 Installés');
+  });
+
+  it('« Installés » ne montre que ce qui est dans le jeu ; les proposés (d’un clic, par leur page, refusés) sont dans « Trouver des mods », jamais les liens « Sur Nexus Mods »', async () => {
+    simu.proposes = [
+      propose('Widescreen Fix'),
+      propose('Page du mod', { fichiers: [], page: 'https://example.org/mod' }),
+      propose('Refusé', { fichiers: [], refus: 'anti_triche', page: 'https://example.org' }),
+      propose('Sur Nexus', { fichiers: [], url: 'https://www.nexusmods.com/witcher3/mods/1021' }),
+    ];
+    await ouvrir();
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A']);
+    expect(document.body.textContent).not.toContain('Widescreen Fix');
+    await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    await attendre();
+    const r = proposes()!;
+    expect(within(r).getByRole('heading').textContent).toBe('⬇ Proposés par Firehouse (3)');
+    expect([...r.querySelectorAll('li strong')].map((x) => x.textContent)).toEqual(['Widescreen Fix', 'Page du mod', 'Refusé']);
+    expect(within(r).getByRole('button', { name: '⬇ Installer (2048 o) : Widescreen Fix' })).toBeTruthy();
+    expect(within(r).getByRole('button', { name: '🔗 Voir la page : Page du mod' })).toBeTruthy();
+    // Un refus : son motif, aucun bouton.
+    const refuse = [...r.querySelectorAll('li')].find((l) => l.textContent?.includes('Refusé'))!;
+    expect(refuse.querySelector('button')).toBeNull();
+    expect(refuse.textContent).toMatch(/protégé contre la triche/);
+    // Jamais « Sur Nexus Mods : s'installe après Mod Manager Download » (ni ici ni ailleurs).
+    expect(document.body.textContent).not.toMatch(/Sur Nexus Mods|Mod Manager Download|Sur Nexus/);
+    // Posé d'un clic : il quitte « Trouver des mods », et la sélection n'est jamais perdue.
+    const b = within(r).getByRole('button', { name: '⬇ Installer (2048 o) : Widescreen Fix' });
+    b.focus();
+    f.installerModPropose.mockImplementation(async () => {
+      simu.poses = [pose('DXVK'), pose('Widescreen Fix')];
+      return true;
+    });
+    await fireEvent.click(b);
+    await attendre();
+    expect([...proposes()!.querySelectorAll('li strong')].map((x) => x.textContent)).toEqual(['Page du mod', 'Refusé']);
+    expect(document.activeElement?.textContent).toBe('🔗 Voir la page');
+    f.installerModPropose.mockImplementation(async () => true);
+  });
+
+  it('le passé de Vortex : replié en bas (aria-expanded, contenu caché), déplié au clic (la sélection sur la première ancienne ligne), rien n’est effacé', async () => {
+    simu.anciens = reconnaissance([CET]);
+    await ouvrir();
+    const b = boutonPasse();
+    expect(b.tagName).toBe('BUTTON');
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    // Revue interface : il commande la zone des anciens réglages ET la liste (où les lignes du passé s'ajoutent).
+    const [idZone, idListe] = b.getAttribute('aria-controls')!.split(' ');
+    const zone = document.getElementById(idZone)!;
+    expect(zone.hidden).toBe(true);
+    expect(document.getElementById(idListe)).toBe(document.querySelector('ul[aria-label="Mods"]'));
+    expect(b.textContent?.trim()).toBe('🕰 Anciens mods (Vortex, anciens téléchargements) : 2 rangés · 1 ancien téléchargement ▾');
+    // Replié : ni les lignes rangées, ni les archives, ni « Reconnaître », ni « Tout ranger ».
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A']);
+    expect(screen.queryByRole('button', { name: '🔎 Reconnaître mes anciens mods' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Tout remettre/ })).toBeNull();
+    // Il vient après la liste (en bas).
+    expect(document.querySelector('ul[aria-label="Mods"]')!.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    b.focus();
+    await fireEvent.click(b);
+    await attendre();
+    expect(b.getAttribute('aria-expanded')).toBe('true');
+    expect(zone.hidden).toBe(false);
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A', 'Rangé B', 'Rangé C', 'Cyber Engine Tweaks']);
+    expect(screen.getByRole('button', { name: '🔎 Reconnaître mes anciens mods' })).toBeTruthy();
+    expect(document.activeElement?.textContent?.trim()).toBe('Rangé B');
+    // Replié de nouveau : les lignes partent de l'écran, rien n'est demandé au cœur (rien n'est effacé).
+    await fireEvent.click(b);
+    await attendre();
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A']);
+    expect(f.retirerMod).not.toHaveBeenCalled();
+    expect(f.toutRanger).not.toHaveBeenCalled();
+    expect(f.remettre).not.toHaveBeenCalled();
+  });
+
+  it('l’urgence reste EN TÊTE, au-dessus de la liste, le passé replié : Vortex encore là, un retrait interrompu', async () => {
+    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], retires: [vm('Rangé B')] });
+    await ouvrir();
+    const bloc = screen.getByRole('button', { name: /Mods : 1 mod posé par Vortex/ });
+    expect(bloc.compareDocumentPosition(document.querySelector('ul[aria-label="Mods"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(boutonPasse().getAttribute('aria-expanded')).toBe('false');
+    cleanup();
+    simu.poses = [];
+    simu.vortex = vortex({ retires: [vm('Rangé B')], retrait: { en_cours: true, faits: 1, total: 4, laisses: 0, laisses_rompus: 0, sauvegardes_vortex: 0 } });
+    await ouvrir();
+    expect(choisi()).toBe('🧩 Installés');
+    expect(screen.getByRole('button', { name: /Reprendre le retrait/ })).toBeTruthy();
+    expect(boutonPasse().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('au canapé : la barre du haut s’atteint (aucun onglet retiré de la croix) et A choisit l’onglet ; les lignes d’aide le disent', async () => {
+    await ouvrir(true);
+    const onglets = within(barre()!).getAllByRole('tab');
+    for (const t of onglets) expect(t.hasAttribute('tabindex')).toBe(false);
+    expect(screen.getByRole('contentinfo').textContent).toMatch(/la barre du haut/);
+    onglets[1].focus();
+    appliquer('valider');
+    await attendre();
+    expect(choisi()).toBe('📚 Trouver des mods');
+    expect(screen.getByRole('contentinfo').textContent).toMatch(/la barre du haut et le tri/);
+    // La section repliée se déplie aussi à la manette (A).
+    within(barre()!).getByRole('tab', { name: '🧩 Installés' }).focus();
+    appliquer('valider');
+    await attendre();
+    boutonPasse().focus();
+    appliquer('valider');
+    await attendre();
+    expect(boutonPasse().getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement?.textContent?.trim()).toBe('Rangé B');
+  });
+});
+
+// 🧩 Revue de l'expert interface (MS2, 13/12) : chaque correction a son test.
+describe('MS2 : les corrections de la revue interface', () => {
+  const proposes = () => screen.queryByRole('region', { name: /^⬇ Proposés par Firehouse/ });
+
+  it('les proposés de Firehouse restent visibles quand Nexus charge, puis quand son savoir ne peut pas être lu (motif dessous)', async () => {
+    simu.poses = [];
+    simu.vortex = null;
+    let rendre: (x: unknown) => void = () => {};
+    f.jeuNexus.mockImplementation(() => new Promise((r) => (rendre = r)));
+    await ouvrir();
+    expect(screen.getByText('Chargement…')).toBeTruthy();
+    expect(within(proposes()!).getByRole('button', { name: '⬇ Installer (2048 o) : Widescreen Fix' })).toBeTruthy();
+    rendre({ etat: 'pret', domaine: 'cyberpunk2077', nom: 'Cyberpunk 2077', candidats: [] });
+    await attendre();
+    // Le savoir n'a pas pu être lu : le motif à la place de la liste de Nexus, les proposés toujours là, au-dessus.
+    const motif = screen.getByText('⚠ Firehouse ne répond pas.');
+    expect(proposes()).toBeTruthy();
+    expect(proposes()!.compareDocumentPosition(motif) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('au canapé, ouverture sur « Trouver des mods » avec des proposés : la sélection sur le premier proposé', async () => {
+    simu.poses = [];
+    simu.vortex = null;
+    await ouvrir(true);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '⬇ Installer (2048 o) : Widescreen Fix' }));
+  });
+
+  it('au canapé, A sur un onglet du haut : la sélection reste sur la barre (la nouvelle liste ne la reprend pas)', async () => {
+    await ouvrir(true);
+    expect(document.activeElement?.textContent?.trim()).toBe('DXVK');
+    screen.getByRole('tab', { name: '📚 Trouver des mods' }).focus();
+    appliquer('valider');
+    await attendre();
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    screen.getByRole('tab', { name: '🧩 Installés' }).focus();
+    appliquer('valider');
+    await attendre();
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: '🧩 Installés' }));
+  });
+
+  it('le jeu devient modifiable avant tout choix : la barre reste, « Chargement… », puis la sélection est reposée (canapé)', async () => {
+    jeuSimule.possibles = false;
+    await ouvrir(true);
+    expect(screen.queryByRole('tablist', { name: 'Mods de ce jeu' })).toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe('Remis A');
+    let rendre: (x: unknown) => void = () => {};
+    f.modsInstalles.mockImplementation(() => new Promise((r) => (rendre = r)));
+    jeuSimule.possibles = true;
+    await attendre();
+    expect(screen.getByText('Chargement…')).toBeTruthy();
+    expect(screen.getByRole('tablist', { name: 'Mods de ce jeu' })).toBeTruthy();
+    rendre([pose('DXVK')]);
+    await attendre();
+    expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement?.textContent?.trim()).toBe('DXVK');
+  });
+
+  it('un ancien mod remis puis « 🧹 Rangé », passé replié : sa ligne reste sous le doigt (avec « ↩ Remettre ») jusqu’au prochain changement d’onglet', async () => {
+    await ouvrir();
+    expect(boutonPasse().getAttribute('aria-expanded')).toBe('false');
+    const b = within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ });
+    b.focus();
+    f.retirerMod.mockImplementation(async () => {
+      simu.vortex = vortex({ remis: [], retires: [vm('Rangé B'), vm('Rangé C', 12), vm('Remis A')] });
+      return { ranges: 3, changes: 0, partis: 0, places_prises: 0, erreurs: 0, coinces: 0, mods: 1 };
+    });
+    await fireEvent.click(b);
+    await attendre();
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A']);
+    expect((document.activeElement as HTMLElement).closest('li')).toBe(ligneDe('Remis A'));
+    expect(document.activeElement?.textContent).toBe('↩ Remettre');
+    await fireEvent.click(screen.getByRole('tab', { name: /^✅ Posés par Frogtend/ }));
+    await fireEvent.click(screen.getByRole('tab', { name: /^Tout/ }));
+    expect(nomsAffiches()).toEqual(['DXVK']);
+  });
+
+  it('« 🧹 Tout ranger de nouveau » (les mods remis, dans le jeu) hors du passé ; sans rien de rangé, le bouton du passé parle à un novice', async () => {
+    simu.vortex = vortex({ remis: [vm('Remis A')] });
+    await ouvrir();
+    expect(screen.getByRole('button', { name: '🧹 Tout ranger de nouveau (1)' })).toBeTruthy();
+    expect(boutonPasse().textContent?.trim()).toBe('🗂 Retrouver des mods téléchargés autrefois ▾');
   });
 });

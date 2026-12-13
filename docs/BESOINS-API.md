@@ -5,6 +5,10 @@
 >
 > ✅ **29/09/2026** : les besoins 1 à 12 sont livrés par Firehouse (2.14.0 → 2.16.1, contrat 1.3), voir
 > `CONTRAT-API-JEUX-V1.md`. Les questions se posent désormais directement à la session Firehouse ; ce fichier garde la trace.
+>
+> 📋 **13/12/2026, ordre choisi par Seb côté Firehouse** (lot lecteur clos) : 1) besoins 86 à 89 (mods simples) ; 2) pack
+> « Conseillé par Firehouse » posable en entier sur la copie de la personne (boutique, sans SKSE sur Epic), avec un preset
+> ReShade ; 3) besoins 82 à 85. Firehouse enverra la forme servie de chacun ; d'ici là, rien ne change au contrat.
 
 | # | Date | Besoin | Pourquoi |
 |---|---|---|---|
