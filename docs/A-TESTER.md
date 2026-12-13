@@ -226,7 +226,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [ ] 7. « 🗑 Supprimer » un de tes packs : les mods installés restent.
 
 ## 🎨 Presets ReShade (0.247.0, lot M3c)
-- [ ] 1. Skyrim SE ▸ 🧩 Mods ▸ 📚 Tous les mods ▸ « Sharp and Colorful » ▸ Installer : UN accord qui annonce ReShade,
+- [x] 1. (✅ Seb 13/12, capture : UN accord, ReShade + effets standards + « Effets d'image pour ce preset (2 paquets) » en une ligne, un seul ⚠ antivirus, un seul ⚠ anti-triche. RELEVÉS : (k) « 💾 Tes parties : Un mod qui ajoute un .esp entre dans les sauvegardes… » affiché pour un preset ReShade qui n'ajoute aucun .esp (texte `sauvegardes` servi par Firehouse) → hors sujet, inquiète un novice ; (l) « Durée d'installation : environ 4 min » pour 4,2 Mo (somme des `duree_max` servis) → à vérifier ; (m) fenêtre très longue pour un novice) Skyrim SE ▸ 🧩 Mods ▸ 📚 Tous les mods ▸ « Sharp and Colorful » ▸ Installer : UN accord qui annonce ReShade,
       les effets d'image (une ligne), un seul avertissement antivirus et un seul anti-triche, la ligne du preset.
 - [ ] 2. Oui : tout se pose, prérequis compris ; « Mes mods » montre le preset et l'onglet Outils les outils.
 - [ ] 3. Lance Skyrim : menu de ReShade (touche Début), le preset est choisi.
