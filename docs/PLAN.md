@@ -628,6 +628,7 @@ COMPTÉES et laissées à finir sur la page affichée) ; méthode relevée dans 
 connexion propre au profil ; cases « tout seul » (GOG chaque jour, Prime chaque semaine). GOG inscrit à sa lettre
 d'information quand on prend un jeu offert : Frogtend NE change PAS les réglages du compte (à décider avec Seb). Pas de
 jeu offert GOG le 02/10 : la bannière n'a pas pu être vue en vrai (script tolérant aux noms de classes).
+**📌 Rappel de Seb (13/12) — à ne pas oublier, à reprendre après le lot en cours** : (1) les jeux offerts d'**Amazon** (récupération comme avec Epic) : Prime Gaming a DÉMÉNAGÉ sous **Luna** — page officielle `luna.amazon.fr/claims/home`, onglets « Tous / Récupérez des jeux / Jouer maintenant » ; les offres sont presque toutes des clés EPIC (« Récupéré » puis « Comment jouer ») ou des jeux Amazon (« Jouer ») → le script Prime de 0.36.0 est sans doute périmé, à revoir sur la nouvelle page ; (2) les **jeux Luna** (jeu en nuage, « Jouez avec Prime ») dans la ludothèque ; (3) **Legacy Games Launcher** (Seb l'a) : importer ses jeux ; (4) **ses jeux Microsoft / Xbox** hors Minecraft : il pense n'en posséder qu'un, **Eiyuden Chronicle**. Rien d'essayé ; comptes de Seb : annoncer avant, jamais sans lui.
 
 **PS Plus (Seb, 02/10)** : ajouter aux récupérations automatiques les **jeux mensuels réservés aux membres PS Plus**
 (Seb est abonné Premium et oublie souvent de les ajouter). **Optionnel** pour chaque profil (case à cocher, avec le
