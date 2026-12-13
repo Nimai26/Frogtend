@@ -1268,6 +1268,10 @@ pour l'ajout d'un compte et la mise à jour à la main. Intégré au nouveau C4c
   cette version_exe (faux) → besoin 84. Les retours ne sont pas encore codés chez Frogtend : les coder avec le 84.
   ✅ (a) à (f) faits en 0.261.1 (compteurs par partie et par table ; une valeur illisible ne compte qu'après 60 s ;
   cause du toast en double non prouvée — anti-doublon et anti-rebond posés).
+  Relevés de l'essai 0.261.1 (13/12, petit correctif à faire) : (h) la ligne d'en-tête « Valeur pas encore lisible »
+  reste au singulier et sans dire LAQUELLE : posée juste au-dessus d'une ligne figée et lisible, elle prête à confusion
+  → dire « 2 valeurs en gris pas encore lisibles » ; (i) l'aide du bas parle de « Changer un nombre » dès l'écran
+  « Ouvrir les triches de ce jeu », où aucune triche n'est affichée → l'aide doit suivre l'écran.
 - **✅ Lot « tables Cheat Engine » choisi par Seb (07/12)** : poser la table avec le jeu, l'ouvrir en un clic dans
   Cheat Engine branché sur le jeu, et au canapé cocher ses entrées à la manette depuis le menu en jeu (pipe Lua :
   `createPipe`, `MemoryRecord.Active` — faisable d'après celua.txt 7.7, NON essayé). État : le contrat 13 n'a que des
