@@ -218,7 +218,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 
 ## 📦 Packs de mods (0.248.0, lot M4a)
 - [x] 1. (✅ Seb 13/12, capture : 1 pack « Conseillé par Firehouse », 17 éléments, contenu affiché. RELEVÉ (n) : « Conseillé par Firehouse » écrit 3 fois dans la même carte (titre, sous-ligne, ligne) et encore en tête du contenu → une fois suffit) Skyrim SE ▸ 🧩 Mods ▸ « 📦 Packs » : la liste (⭐ Conseillé par Firehouse, 18 mods).
-- [ ] 2. « 📋 Voir ce qu'il contient », puis « 📋 Copier dans mes packs ».
+- [x] 2. (✅ Seb 13/12, capture : « Conseillé par Firehouse (copie) », « À toi (privé) · 17 éléments », filtre « Mes packs (1) ». Relevé (n) bis : la ligne « … · 17 éléments » est affichée DEUX fois, petite puis grande, sur chaque carte) « 📋 Voir ce qu'il contient », puis « 📋 Copier dans mes packs ».
 - [ ] 3. « 🧩 Mes mods » ▸ « 💾 Garder ma sélection comme pack » : garder le nom proposé.
 - [ ] 4. Un de tes packs : « 👪 Partager avec la famille », « ✏ Renommer » (bureau).
 - [ ] 5. « 📦 Installer ce pack » : UNE question (copie du jeu comprise) qui dit tout ; puis le bilan à la fin.
