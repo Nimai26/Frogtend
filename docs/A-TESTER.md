@@ -217,7 +217,7 @@ Jeu d'essai : Kingdom Come: Deliverance (Epic), installé. La table servie : « 
 - [ ] 7. Refais en répondant Non à Windows : le jeu continue sans trainer, et c'est dit.
 
 ## 📦 Packs de mods (0.248.0, lot M4a)
-- [ ] 1. Skyrim SE ▸ 🧩 Mods ▸ « 📦 Packs » : la liste (⭐ Conseillé par Firehouse, 18 mods).
+- [x] 1. (✅ Seb 13/12, capture : 1 pack « Conseillé par Firehouse », 17 éléments, contenu affiché. RELEVÉ (n) : « Conseillé par Firehouse » écrit 3 fois dans la même carte (titre, sous-ligne, ligne) et encore en tête du contenu → une fois suffit) Skyrim SE ▸ 🧩 Mods ▸ « 📦 Packs » : la liste (⭐ Conseillé par Firehouse, 18 mods).
 - [ ] 2. « 📋 Voir ce qu'il contient », puis « 📋 Copier dans mes packs ».
 - [ ] 3. « 🧩 Mes mods » ▸ « 💾 Garder ma sélection comme pack » : garder le nom proposé.
 - [ ] 4. Un de tes packs : « 👪 Partager avec la famille », « ✏ Renommer » (bureau).
