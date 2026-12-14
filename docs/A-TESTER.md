@@ -20,7 +20,7 @@
 - [x] 7. (✅ Seb 14/12 : A sur « 🧩 Installés » change l'onglet, la sélection reste sur la barre ; LB/RB « c'est bon ») Taodbox : croix vers le haut jusqu'à la barre, A sur « 🧩 Installés » : l'onglet change et la sélection reste sur
       la barre ; LB / RB changent seulement les onglets de la liste.
 - [x] 8. (✅ Seb 14/12, capture Cyberpunk : « Les plus appréciés / téléchargés / récents » atteints à la croix, A trie ; relevés : la phrase du haut redisait « version du jeu non reconnue » entre parenthèses → corrigé pour la prochaine version ; Cyberpunk 2.51 non reconnu par Firehouse → signalé) Taodbox, « 📚 Tous » : les boutons de tri s'atteignent à la croix, A trie.
-- [ ] 9. Taodbox, Cyberpunk ▸ Installés : croix vers le bas jusqu'à « 🕰 Anciens mods », A : la section se déplie et la
+- [x] 9. (✅ Seb 14/12, capture : déplié à A, sélection sur « (4k) Immersive Bullet Holes ») Taodbox, Cyberpunk ▸ Installés : croix vers le bas jusqu'à « 🕰 Anciens mods », A : la section se déplie et la
       sélection va au premier mod rangé.
 
 ## 🧩 Mods simples, 1re partie (0.262.0, lot MS1) — une étape à la fois
