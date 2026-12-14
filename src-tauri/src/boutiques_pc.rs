@@ -767,7 +767,9 @@ pub fn titre_pas_un_jeu(titre: &str) -> bool {
 /// ?dition Jeu de l'ann?e »). Réparé SEULEMENT quand c'est sûr : collé à une lettre des deux côtés, une espace
 /// insécable perdue redevient une espace (« PAYDAY?2 », « Dragon?Age ») et « Jorel?s » prend son apostrophe ; une
 /// marque perdue juste avant « : , ; ) » disparaît (« Dishonored?: ») ; « ?dition » redevient « Édition » ; « ? » seul
-/// entre deux espaces redevient un tiret ; des « ? » seuls à la fin, après une espace, disparaissent (émoji perdu). Un
+/// entre deux espaces redevient un tiret ; des « ? » seuls à la fin, après une espace, disparaissent (émoji perdu) ;
+/// un « ? » collé à un CHIFFRE, en fin de titre ou devant une espace, est une marque perdue et disparaît
+/// (« Cyberpunk 2077? » → « Cyberpunk 2077 », signalé par Firehouse le 14/12). Un
 /// « ? » en fin de mot (suivi d'une espace ou en fin de titre) RESTE : c'est peut-être un vrai (« WHAT THE GOLF? »,
 /// « Why? Simulator »). Une lettre accentuée perdue au milieu d'un mot (« ann?e ») ne se devine pas : « ? » reste.
 /// Un titre de plus de 300 signes est rendu tel quel (jamais un long calcul).
@@ -782,7 +784,9 @@ pub fn reparer_titre_epic(t: &str) -> String {
     while fin > 0 && c[fin - 1] == '?' {
         fin -= 1;
     }
-    let fin_perdue = fin < c.len() && fin > 0 && c[fin - 1] == ' ';
+    // Enlevée aussi si elle suit un CHIFFRE (« Cyberpunk 2077? » : la marque ™ ou ® d'un titre qui finit par un numéro
+    // ou une année ; un vrai « ? » après un nombre en fin de titre ne se voit pas dans les catalogues relevés).
+    let fin_perdue = fin < c.len() && fin > 0 && (c[fin - 1] == ' ' || c[fin - 1].is_ascii_digit());
     let mot = |x: Option<char>| x.is_some_and(char::is_alphanumeric);
     let mut s = String::with_capacity(t.len());
     for i in 0..c.len() {
@@ -804,6 +808,8 @@ pub fn reparer_titre_epic(t: &str) -> String {
             } else {
                 s.push('?'); // une lettre accentuée perdue : jamais devinée
             }
+        } else if av.is_some_and(|x| x.is_ascii_digit()) && ap == Some(' ') {
+            // Une marque perdue après un numéro, au milieu du titre (« Anno 1800? Complete Edition »).
         } else if av == Some(' ') && ap == Some(' ') {
             s.push('–');
         } else if mot(av) && matches!(ap, Some(':' | ',' | ';' | ')')) {
@@ -1927,6 +1933,13 @@ mod tests {
             ("Ogu et la For?t secr?te", "Ogu et la For?t secr?te"),
             ("Le D?tective du c?t? Obscur", "Le D?tective du c?t? Obscur"),
             ("Borderlands 3", "Borderlands 3"),
+            // Firehouse (14/12) : « Cyberpunk 2077™ » arrivait en « Cyberpunk 2077? ». Après un chiffre, la marque perdue
+            // (™, ®) disparaît, en fin de titre comme devant une espace ; collé à une lettre, rien ne change.
+            ("Cyberpunk 2077?", "Cyberpunk 2077"),
+            ("Anno 1800? Complete Edition", "Anno 1800 Complete Edition"),
+            ("Football Manager 2024??", "Football Manager 2024"),
+            ("Trine?2?: Complete Story", "Trine 2: Complete Story"),
+            ("Sid Meier's Civilization? VI", "Sid Meier's Civilization? VI"),
         ] {
             assert_eq!(reparer_titre_epic(abime), repare, "{abime}");
         }
@@ -1946,6 +1959,32 @@ mod tests {
         let j = jeu_du_catalogue_epic(&entree("WHAT THE GOLF?"), false).unwrap();
         assert!(!j.titre_douteux && j.nom == "WHAT THE GOLF?");
         assert_eq!(jeu_du_catalogue_epic(&entree("Dragon Age™ : Inquisition – Édition Jeu de l'année"), false).unwrap().nom, "Dragon Age : Inquisition – Édition Jeu de l'année");
+    }
+
+    /// Firehouse (14/12) : dans `PUT /pc/bibliotheque`, « Cyberpunk 2077™ » arrivait en « Cyberpunk 2077? ». Le « ? »
+    /// est DANS l'ancien `catcache.bin` (Epic l'écrit en ASCII) ; le nouveau `catalog-cache.json` est en UTF-8 clair :
+    /// ses accents arrivent intacts, ses marques sont ôtées, aucun « ? » n'est créé en chemin.
+    #[test]
+    fn les_titres_envoyes_a_firehouse_n_ont_pas_de_point_d_interrogation_invente() {
+        let article = |id: &str, app: &str, titre: &str| {
+            serde_json::json!({"id": id, "namespace": "ns", "title": titre, "categories": [{"path": "games"}], "mainGameItem": {"id": ""},
+                "releaseInfo": [{"appId": app, "platform": ["Windows"]}]})
+        };
+        let envoyes = |l: Vec<JeuBoutique>| {
+            let mut t: Vec<String> = crate::bibliotheque_pc::construire_liste(&[("epic", l)], &Default::default()).jeux.into_iter().map(|j| j.titre).collect();
+            t.sort();
+            t
+        };
+        // L'ancien catalogue : les octets RÉELS d'Epic (« ? » à la place de ™ et de ®).
+        let ancien = serde_json::json!([article("1", "Ginger", "Cyberpunk 2077?"), article("2", "Anno", "Anno 1800? Complete Edition")]);
+        assert_eq!(envoyes(lire_catalogue_epic(&en_base64(&serde_json::to_vec(&ancien).unwrap())).unwrap()), ["Anno 1800 Complete Edition", "Cyberpunk 2077"]);
+        // Le nouveau catalogue (UTF-8) : ™ et ® ôtés, « é » gardé.
+        let items: serde_json::Map<String, serde_json::Value> = [article("1", "Ginger", "Cyberpunk 2077™"), article("3", "Ray", "Rayman® Légendes")]
+            .into_iter()
+            .map(|a| (a["id"].as_str().unwrap().to_string(), serde_json::json!({"item": a})))
+            .collect();
+        let v2 = serde_json::to_vec(&serde_json::json!({"schemaVersion": 1, "items": items})).unwrap();
+        assert_eq!(envoyes(lire_catalogue_epic(&v2).unwrap()), ["Cyberpunk 2077", "Rayman Légendes"]);
     }
 
     /// Le catalogue inventé, à la forme du NOUVEAU lanceur (relevé du 10/12 : `catalog-cache.json`, un objet `items`
