@@ -29,6 +29,13 @@
 > seulement) → `cible.version_exe_en_echec` ; 85 `versions[].version_jeu` + `version_la_plus_recente` dans la fiche.
 > version_exe → version du jeu : oui pour les jeux de 🧩 Mods PC (1.54). Texte : PROJET-CONTRAT-1.72-TABLES-ET-VERSIONS.md.
 > À coder après le lot Mods simples.
+>
+> ✅ **14/12/2026 09:22 : contrat 1.69 lots B et C SERVIS** (Firehouse 4.98.0, § 9 de PROJET-CONTRAT-1.69-FICHES-BOUTIQUE.md) :
+> `origine` (firehouse|boutique) et `boutiques` sur /catalogue et /jeu ; `deja` dans /recherche ; `possesseurs` ; besoin 79
+> `outil_global`/`role` dans /emulateurs/catalogue ; `programme_chemin` du paquet Cheat Engine. ⚠ Le réglage `jeux.frogtend.v_origine`
+> reste VIDE : les 788 fiches « boutique » ne sont servies à AUCUN Frogtend tant qu'on n'a pas envoyé à Firehouse le numéro
+> de la version qui lit `origine` (à lui envoyer À LA PUBLICATION). Signalé par Firehouse : titres non-ASCII en « ? » dans
+> PUT /pc/bibliotheque (« Cyberpunk 2077? ») → recherche de la cause en cours.
 
 | # | Date | Besoin | Pourquoi |
 |---|---|---|---|
