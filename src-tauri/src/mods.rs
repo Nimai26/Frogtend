@@ -2754,7 +2754,7 @@ pub fn besoin_outil(garde: &Path, o: &crate::nexus_relais::OutilNexus, maj_accep
     match outil_pose(garde, &o.cle) {
         None => Ok(BesoinOutil::Poser),
         Some(m) if m.etat != "installe" => Err(Erreur::Refus(format!(
-            "L'installation de « {} » a été interrompue : remets d'abord le jeu comme avant depuis « Mes mods ». Rien n'est installé.",
+            "L'installation de « {} » a été interrompue : remets d'abord le jeu comme avant depuis « 🧩 Installés ». Rien n'est installé.",
             o.nom
         ))),
         Some(m) if m.outil.as_ref().is_some_and(|x| x.revision == o.revision) => Ok(BesoinOutil::Rien),
@@ -4086,8 +4086,10 @@ fn installer_plan_nexus_interne(
     let mut ini: Vec<IniCible> = Vec::new();
     for a in &actions {
         match a {
-            ActionPlan::InstallerPrerequis { mod_id, .. } => {
-                if !d.prerequis_poses.contains(mod_id) {
+            ActionPlan::InstallerPrerequis { mod_id, facultatif, .. } => {
+                // MS3a (contrat 1.70 § 2.3) : un prérequis FACULTATIF que la personne n'a pas coché : le plan reste valable
+                // sans lui (même révision) ; un REQUIS non posé refuse toujours la pose.
+                if !*facultatif && !d.prerequis_poses.contains(mod_id) {
                     // MS1 : le NOM seulement (jamais « mod 2380 » à l'écran) ; sans nom : une tournure sans numéro.
                     manquants.push(nom_ou_autre_mod(d.noms_prerequis.get(mod_id).map(String::as_str)));
                 }
@@ -7513,6 +7515,51 @@ mod tests {
         assert_eq!(nom_ou_autre_mod(Some(" RED4ext ")), "« RED4ext »");
         assert_eq!(nom_ou_autre_mod(Some("  ")), "un autre mod (son nom n'est pas connu)");
         assert_eq!(nom_ou_autre_mod(None), "un autre mod (son nom n'est pas connu)");
+    }
+
+    /// MS3a (contrat 1.70 § 2.3) : le preset réel (Firehouse 4.100.1) posé SANS ses prérequis facultatifs (la personne ne l'a pas coché) :
+    /// posé, même révision du plan ; le même prérequis REQUIS et pas posé : toujours `prerequis_refuse`, rien n'est posé.
+    #[test]
+    fn ms3a_un_facultatif_non_coche_n_empeche_pas_la_pose_un_requis_si() {
+        use crate::nexus_relais::exemples_170 as ex7;
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines) = bac_skyrim_64(d.path());
+        let garde = dossier_mods(&jeu);
+        let avant = sans_frogtend(&jeu);
+        let a = d.path().join("102004-447467.zip");
+        archive_sharp(&a);
+        let dm = || DemandeNexus { outils: outils_sharp(d.path()), prerequis_poses: vec![], ..demande_pour("skyrimspecialedition", 102004, 447467, &a, ex7::PLAN_PRESET_PRET_EPIC) };
+        // Le plan réel (révision du savoir Epic du 06/12) posé sur le savoir des tests (04/12) : même révision, sinon
+        // `plan_change` passerait avant ce qui est vérifié ici ; l'archive des tests est fabriquée (sans empreinte).
+        let mut reel = ex::v(ex7::PLAN_PRESET_PRET_EPIC);
+        reel.as_object_mut().unwrap().remove("archive_sha256");
+        reel["revision_savoir"] = savoir_d5c().revision.clone().unwrap().into();
+        // Requis : refusé avant d'écrire quoi que ce soit.
+        let mut v = reel.clone();
+        v["actions"][0]["facultatif"] = false.into();
+        let requis: PlanNexus = serde_json::from_value(v).unwrap();
+        let mut suivi = SuiviPose::default();
+        let e = installer_plan_nexus_complet(&racines, &garde, &a, &savoir_d5c(), &requis, &dm(), &mut suivi, &|_, _, _| {}).unwrap_err();
+        assert_eq!(suivi.code, Some("prerequis_refuse"), "{e:?}");
+        assert!(e.to_string().contains("« Azurite Weathers and Seasons »") || e.to_string().contains("un autre mod"), "{e}");
+        assert_eq!(sans_frogtend(&jeu), avant, "rien n'est posé");
+        // Facultatif non coché : posé (le plan reste valable sans lui).
+        let mut suivi = SuiviPose::default();
+        let facultatifs: PlanNexus = serde_json::from_value(reel).unwrap();
+        let b = installer_plan_nexus_complet(&racines, &garde, &a, &savoir_d5c(), &facultatifs, &dm(), &mut suivi, &|_, _, _| {}).unwrap();
+        assert_eq!(b.ajoutes, 1);
+        assert!(jeu.join(PRESET_SHARP).is_file());
+        assert_eq!(suivi.code, None);
+        // Le retrait d'un preset posé SANS ses facultatifs (relecture des experts, 14/12) : le preset, puis ses outils
+        // (les paquets d'effets avant ceux qu'ils requièrent) ; le jeu redevient celui d'avant, la garde est vide.
+        let preset = installes_dans(&garde).into_iter().find(|m| m.mod_id == Some(102004)).unwrap();
+        desinstaller_racines(&racines, &garde, &preset.cle, false).unwrap();
+        for c in ["reshade_fx_sweetfx", "reshade_fx_astrayfx", "reshade", "reshade_shaders"] {
+            let m = outil_pose(&garde, c).unwrap_or_else(|| panic!("{c} posé"));
+            desinstaller_racines(&racines, &garde, &m.cle, false).unwrap_or_else(|e| panic!("{c} : {e}"));
+        }
+        assert_eq!(sans_frogtend(&jeu), avant, "le jeu d'avant");
+        assert!(installes_dans(&garde).is_empty(), "la garde est vide");
     }
 
     #[test]

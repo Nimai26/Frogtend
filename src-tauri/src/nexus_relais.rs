@@ -43,6 +43,15 @@ pub const PREMIUM_REQUIS: &str =
 /// Dit quand un mod est inconnu de Nexus, ou caché à ce profil (un mod adulte pour un non-admin) : rien d'autre.
 pub const NON_RECONNU: &str = "Ce mod n'est pas reconnu sur Nexus Mods.";
 
+/// Le début de la phrase d'un 504 `nexus_indisponible` (Nexus muet) : seul cas où « réessaie plus tard » est vrai.
+pub const NEXUS_MUET: &str = "Nexus Mods ne répond pas en ce moment";
+
+/// MS3a : l'erreur est-elle un 504 `nexus_indisponible` (Nexus muet), reçu à l'instant ou retenu par la garde (ses
+/// phrases sont fixées ici seulement) ?
+pub fn est_nexus_muet(e: &Erreur) -> bool {
+    matches!(e, Erreur::Serveur(m) if [NEXUS_MUET, "Nexus Mods ne répondait pas", "Nexus Mods n'a pas répondu"].iter().any(|d| m.starts_with(d)))
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Les réponses (CONTRAT § 1.54, « Routes »). Un champ absent prend sa valeur par défaut : jamais un plantage.
 // ---------------------------------------------------------------------------------------------------------------
@@ -511,7 +520,7 @@ pub fn erreur_relais_question(statut: u16, corps: &[u8], reessayer_apres: Option
                 }
                 None => garde.dernier_504 = Some(maintenant),
             }
-            Erreur::Serveur(format!("Nexus Mods ne répond pas en ce moment : réessaie {}.", duree_lisible(ATTENTE_504_S)))
+            Erreur::Serveur(format!("{NEXUS_MUET} : réessaie {}.", duree_lisible(ATTENTE_504_S)))
         }
         409 if code == "archive_changee" => Erreur::Conflit("L'archive a changé chez Firehouse : redemande-la.".into()),
         _ => crate::firehouse::erreur_du_statut(statut, corps),
@@ -1489,6 +1498,121 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
+/// MS3a (contrat 1.70 § 2.1) : un prérequis connu AVANT le oui (`prerequis_attendus` du plan). `besoin` : `requis` ou
+/// `facultatif` (une autre valeur : `requis`, le plus prudent) ; `etat` : `posable`, `refuse` ou `inconnu` (une autre
+/// valeur, ou une entrée sans `mod_id` : `inconnu` — jamais écartée en silence). `nom` et `motif` : nettoyés et bornés.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PrerequisAttendu {
+    pub mod_id: Option<u64>,
+    pub nom: Option<String>,
+    pub file_id: Option<u64>,
+    pub taille_octets: Option<u64>,
+    pub besoin: String,
+    pub etat: String,
+    pub motif: Option<String>,
+}
+
+impl PrerequisAttendu {
+    pub fn requis(&self) -> bool {
+        self.besoin == "requis"
+    }
+}
+
+/// Un texte de Firehouse pour la personne : sans caractère de contrôle, borné, jamais vide.
+fn texte_borne(v: &Value, max: usize) -> Option<String> {
+    let t: String = v.as_str()?.trim().chars().filter(|c| !c.is_control()).take(max).collect();
+    let t = t.trim().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
+/// MS3a : `prerequis_attendus` lus un à un (absent, ou pas une liste : `None` — « pas servi » ≠ liste vide).
+pub fn prerequis_attendus_lus(v: &Value) -> Option<Vec<PrerequisAttendu>> {
+    let l = v.get("prerequis_attendus")?.as_array()?;
+    Some(
+        l.iter()
+            .take(50)
+            .map(|x| {
+                let mod_id = x["mod_id"].as_u64().filter(|m| *m > 0);
+                let besoin = if x["besoin"].as_str() == Some("facultatif") { "facultatif" } else { "requis" };
+                // Un refus reste un refus, même sans numéro ; seul un « posable » sans numéro (impossible à poser) est
+                // « inconnu » (relecture des experts, 14/12).
+                let etat = match x["etat"].as_str() {
+                    Some("refuse") => "refuse",
+                    Some("posable") if mod_id.is_some() => "posable",
+                    _ => "inconnu",
+                };
+                PrerequisAttendu {
+                    mod_id,
+                    nom: texte_borne(&x["nom"], 120),
+                    file_id: x["file_id"].as_u64(),
+                    taille_octets: x["taille_octets"].as_u64(),
+                    besoin: besoin.into(),
+                    etat: etat.into(),
+                    motif: texte_borne(&x["motif"], 400),
+                }
+            })
+            .collect(),
+    )
+}
+
+/// MS3a (contrat 1.70 § 4) : une durée `{min, max}` en secondes (les deux nombres, sinon `None` ; dans l'ordre).
+pub fn duree_s_lue(v: &Value) -> Option<DureeEstimee> {
+    let (a, b) = (v.get("min")?.as_u64()?, v.get("max")?.as_u64()?);
+    Some(DureeEstimee { min: a.min(b), max: a.max(b) })
+}
+
+/// MS3a : les clés du contrat 1.70 portées par le plan d'un mod seul (dans chaque état). Toutes FACULTATIVES : absentes =
+/// un Firehouse plus ancien, le comportement d'avant est gardé.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Plan170 {
+    /// `None` : pas servi (≠ `Some(vec![])`, servi vide).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prerequis_attendus: Option<Vec<PrerequisAttendu>>,
+    /// Absent → `None` ; `null` → `Some(None)` (on ne sait pas) ; sinon `Some(Some(b))`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touche_parties: Option<Option<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touche_parties_motif: Option<String>,
+    /// En SECONDES (contrat 1.70 § 4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duree_estimee_s: Option<DureeEstimee>,
+    /// L'archive et les outils du plan (un outil déjà posé compté quand même : un « au plus »), SANS les prérequis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub octets_a_transferer: Option<u64>,
+    /// Firehouse 4.100.1 (réponse Q4) : la somme des tailles connues des prérequis posables, 0 si aucun.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub octets_prerequis: Option<u64>,
+}
+
+impl Plan170 {
+    /// Lu dans la réponse du plan (une forme inattendue d'une clé : comme absente).
+    pub fn lu(v: &Value) -> Self {
+        Plan170 {
+            prerequis_attendus: prerequis_attendus_lus(v),
+            touche_parties: match v.get("touche_parties") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(x) => x.as_bool().map(Some),
+            },
+            touche_parties_motif: texte_borne(&v["touche_parties_motif"], 400),
+            duree_estimee_s: duree_s_lue(&v["duree_estimee_s"]),
+            octets_a_transferer: v["octets_a_transferer"].as_u64(),
+            octets_prerequis: v["octets_prerequis"].as_u64(),
+        }
+    }
+
+    /// Un prérequis REQUIS refusé (le mod est alors refusé, contrat 1.70 § 2.1) : son nom et son motif.
+    pub fn requis_refuse(&self) -> Option<&PrerequisAttendu> {
+        self.prerequis_attendus.as_ref()?.iter().find(|p| p.requis() && p.etat == "refuse")
+    }
+}
+
+impl<'de> Deserialize<'de> for Plan170 {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        Ok(Plan170::lu(&Value::deserialize(d)?))
+    }
+}
+
 /// Un plan `pret` ou `a_choisir` (`GET /nexus/{jeu}/mod/{id}/fichier/{fid}/plan`). `actions` reste brute : analysée une
 /// à une par [`analyser_actions`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1537,6 +1661,9 @@ pub struct PlanNexus {
     /// compte : un autre preset déjà choisi se dit en français simple).
     #[serde(default)]
     pub preset_reshade: Option<Value>,
+    /// MS3a (contrat 1.70) : prérequis attendus, « touche aux parties », durée en secondes, octets à transférer.
+    #[serde(flatten)]
+    pub p170: Plan170,
 }
 
 /// Ce que rend la route du plan.
@@ -1566,6 +1693,8 @@ pub enum ReponsePlan {
         effets_absents: Vec<String>,
         outils_attendus: Option<Vec<String>>,
         preset: bool,
+        /// MS3a (contrat 1.70) : les clés portées par un plan dans CHAQUE état (`a_obtenir` surtout).
+        p170: Plan170,
     },
     /// 400 `choix_invalide` : le `detail` de Firehouse, à montrer.
     ChoixInvalide(String),
@@ -1641,6 +1770,7 @@ pub fn arret_boutique(phrase: String) -> ReponsePlan {
         effets_absents: Vec::new(),
         outils_attendus: None,
         preset: false,
+        p170: Plan170::default(),
     }
 }
 
@@ -1653,7 +1783,9 @@ pub fn texte_arret(etat: &str, motif: Option<&str>, texte: Option<&str>) -> Stri
         "a_la_main" => "Ce mod s'installe à la main : Frogtend ne le pose pas.",
         "refuse" => "Firehouse refuse de poser ce mod.",
         "a_obtenir" => "Firehouse n'a pas encore ce fichier : il faut d'abord le lui faire obtenir.",
-        "inconnu" => "Firehouse ne connaît pas encore ce jeu pour les mods.",
+        // Firehouse 4.100.1 (14/12) : pas de savoir de pose pour ce jeu, ou pas encore pour cette boutique (jamais
+        // « Nexus muet » : l'obtenir n'y changerait rien, donc jamais « réessaie plus tard »).
+        "inconnu" => "Firehouse ne sait pas encore poser les mods de ce jeu sur cette copie.",
         _ => "Ce mod ne peut pas être posé pour l'instant.",
     };
     let net = |x: Option<&str>| x.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
@@ -1672,7 +1804,9 @@ pub fn texte_arret(etat: &str, motif: Option<&str>, texte: Option<&str>) -> Stri
 pub enum ActionPlan {
     /// Un prérequis à poser AVANT (exemple réel ArchiveXL 4198 → RED4ext 2380) ; `file_id` nul : le fichier principal
     /// le plus récent, choisi par l'orchestration (jamais par la pose).
-    InstallerPrerequis { cle: String, mod_id: u64, file_id: Option<u64> },
+    /// MS3a (contrat 1.70 § 2.3) : `facultatif` (un preset ReShade) : la personne peut le décocher, le plan reste valable
+    /// sans lui ; absent (Firehouse plus ancien) : `false`.
+    InstallerPrerequis { cle: String, mod_id: u64, file_id: Option<u64>, facultatif: bool },
     PoserMod(crate::mods::PoserMod),
     Activer(String),
     /// M3a (contrat 1.63) : un OUTIL du registre à installer AVANT le mod (clé de forme sûre ; sa présence dans le
@@ -1762,7 +1896,8 @@ pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
                     Some(f) => Some(f.as_u64().ok_or_else(illisible)?),
                     None => return Err(illisible()),
                 };
-                r.push(ActionPlan::InstallerPrerequis { cle: cle.to_string(), mod_id, file_id });
+                let facultatif = a["facultatif"].as_bool().unwrap_or(false);
+                r.push(ActionPlan::InstallerPrerequis { cle: cle.to_string(), mod_id, file_id, facultatif });
             }
             Some("activer") => {
                 let v = a["valeur"].as_str().filter(|v| !v.trim().is_empty()).ok_or_else(illisible)?;
@@ -2379,6 +2514,7 @@ pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resulta
             effets_absents: effets_absents_lus(v),
             outils_attendus: outils_attendus_lus(v),
             preset: v.get("preset_reshade").is_some_and(|x| !x.is_null()),
+            p170: Plan170::lu(v),
         }),
     }
 }
@@ -2473,6 +2609,10 @@ pub struct OutilNexus {
     pub place_disque_octets: u64,
     #[serde(default, deserialize_with = "nul_par_defaut")]
     pub duree_estimee_min: DureeEstimee,
+    /// MS3a (contrat 1.70 § 4) : la durée en SECONDES (`{min: 0, max: 5}` pour un petit outil) ; absente ou `null` (outil
+    /// pas gardé, Firehouse plus ancien) : `None`, on se replie sur `duree_estimee_min`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duree_estimee_s: Option<DureeEstimee>,
     #[serde(default, deserialize_with = "nul_par_defaut")]
     pub dll_proxy: Vec<String>,
     #[serde(default, deserialize_with = "nul_par_defaut")]
@@ -4020,7 +4160,7 @@ mod tests_162 {
         // Prérequis réel (ArchiveXL → RED4ext), `file_id` nul.
         let pr = lire_plan(&v(PLAN_PREREQUIS), "cyberpunk2077", 4198, 184341).unwrap().pret().unwrap();
         let a = analyser_actions(&pr.actions).unwrap();
-        assert_eq!(a[0], ActionPlan::InstallerPrerequis { cle: "nexus:2380".into(), mod_id: 2380, file_id: None });
+        assert_eq!(a[0], ActionPlan::InstallerPrerequis { cle: "nexus:2380".into(), mod_id: 2380, file_id: None, facultatif: false });
         assert_eq!(pr.compatibilite.unwrap().unwrap().certitude.as_deref(), Some("basse"));
         // Un plan pour un autre mod, un autre fichier ou un autre jeu : refusé.
         assert!(lire_plan(&v(PLAN_XCOM2), "xcom2", 78, 9999).is_err());
@@ -4059,7 +4199,7 @@ mod tests_162 {
         let a = lire_plan(&json!({"ok": true, "etat": "a_la_main", "texte": "Lance l'installeur.", "motif": {"x": 1}}), "xcom2", 78, 2256).unwrap();
         assert_eq!(
             a,
-            ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![], a_la_main: vec![], effets_absents: vec![], outils_attendus: None, preset: false }
+            ReponsePlan::Arret { etat: "a_la_main".into(), motif: None, texte: Some("Lance l'installeur.".into()), avertissements: vec![], a_la_main: vec![], effets_absents: vec![], outils_attendus: None, preset: false, p170: Plan170::default() }
         );
         assert!(matches!(a.pret(), Err(Erreur::Refus(m)) if m.contains("à la main") && m.contains("installeur")));
         for etat in ["a_obtenir", "refuse", "inconnu", "nouveau_jamais_vu"] {
@@ -4649,7 +4789,7 @@ mod tests_m2d {
             autre => panic!("{autre:?}"),
         };
         let a = analyser_actions(&p.actions).unwrap();
-        assert_eq!(a[0], ActionPlan::InstallerPrerequis { cle: "nexus:14".into(), mod_id: 14, file_id: None });
+        assert_eq!(a[0], ActionPlan::InstallerPrerequis { cle: "nexus:14".into(), mod_id: 14, file_id: None, facultatif: false });
         assert!(matches!(&a[1], ActionPlan::PoserMod(m) if m.regles[0].vers == "natives/"));
     }
     /// Besoin 72 : `jeu` part s'il est connu ; 400 `jeu_invalide` → renvoyée SANS `jeu`, une seule fois ; un autre 400
@@ -5654,5 +5794,135 @@ mod tests_166 {
             phrase_savoir_boutique("epic", &["steam".into(), "gog".into(), "xboxone".into()]),
             "Firehouse ne sait pas encore poser les mods de la version Epic Games de ce jeu (il le sait pour celles de Steam, de GOG et de Xbox)."
         );
+    }
+}
+
+/// MS3a : le contrat 1.70 (besoins 86-89). Les plans `pret` et `a_obtenir` sont des réponses RÉELLES (14/12/2026,
+/// Firehouse 4.100.1, copie Epic de Skyrim SE), recopiées telles quelles ; le plan `refuse` est l'exemple du contrat
+/// 1.70 § 5 (Firehouse n'a pas relevé de plan refusé réel : sa clé `_origine` le dit).
+#[cfg(test)]
+pub(crate) mod exemples_170 {
+    /// Contrat 1.70 § 5, 1er exemple : un mod pas encore gardé, sur Epic, qui demande SkyUI (qui demande SKSE) : `refuse`.
+    pub const PLAN_REFUSE_SKYUI_EPIC: &str = include_str!("../fixtures/nexus170/plan-skyrimse-epic-refuse-skyui.json");
+    /// RÉEL : le preset « Sharp and Colorful » (102004/447467) prêt : Azurite et Lux facultatifs posables (en actions
+    /// `installer_prerequis` avec `facultatif: true`), Community Shaders facultatif refusé (dans `prerequis_attendus`
+    /// seulement), `touche_parties: false`, la durée en secondes, les octets à transférer et ceux des prérequis.
+    pub const PLAN_PRESET_PRET_EPIC: &str = include_str!("../fixtures/nexus170/plan-skyrimse-102004-447467-pret-170-preset-epic.json");
+    /// RÉEL : le mod 272 (fichier 850671) `a_obtenir`, avec un prérequis REQUIS posable (USSEP) et `touche_parties: true`.
+    pub const PLAN_A_OBTENIR_USSEP_EPIC: &str = include_str!("../fixtures/nexus170/plan-skyrimse-272-850671-a_obtenir-170-epic.json");
+}
+
+#[cfg(test)]
+mod tests_170 {
+    use super::exemples_170 as ex;
+    use super::*;
+
+    fn v(t: &str) -> Value {
+        serde_json::from_str(t).unwrap()
+    }
+
+    #[test]
+    fn les_cles_1_70_d_un_plan_pret_se_lisent() {
+        let ReponsePlan::Pret(p) = lire_plan(&v(ex::PLAN_PRESET_PRET_EPIC), "skyrimspecialedition", 102004, 447467).unwrap() else { panic!() };
+        let a = p.p170.prerequis_attendus.as_ref().unwrap();
+        assert_eq!(a.len(), 3);
+        assert_eq!((a[0].mod_id, a[0].nom.as_deref(), a[0].file_id, a[0].taille_octets, a[0].besoin.as_str(), a[0].etat.as_str()), (Some(42731), Some("Azurite Weathers and Seasons"), Some(734909), Some(99_023_345), "facultatif", "posable"));
+        assert_eq!((a[1].mod_id, a[1].nom.as_deref(), a[1].file_id, a[1].besoin.as_str(), a[1].etat.as_str()), (Some(86492), Some("Community Shaders"), None, "facultatif", "refuse"));
+        assert!(a[1].motif.as_deref().is_some_and(|m| m.contains("SKSE")));
+        assert_eq!((a[2].mod_id, a[2].taille_octets, a[2].etat.as_str(), a[2].motif.as_deref()), (Some(43158), Some(300_794_224), "posable", None));
+        assert_eq!(p.p170.touche_parties, Some(Some(false)));
+        assert!(p.p170.touche_parties_motif.as_deref().is_some_and(|m| m.contains("ne change que l'image")));
+        assert_eq!(p.p170.duree_estimee_s, Some(DureeEstimee { min: 1, max: 33 }));
+        assert_eq!((p.p170.octets_a_transferer, p.p170.octets_prerequis), (Some(4_447_098), Some(399_817_569)));
+        // Aucun prérequis requis refusé : le preset n'est jamais refusé par un facultatif.
+        assert!(p.p170.requis_refuse().is_none());
+        // Les actions `installer_prerequis` portent `facultatif` (§ 2.3) ; le refusé (Community Shaders) n'en est
+        // jamais une (Q5).
+        let actions = analyser_actions(&p.actions).unwrap();
+        assert_eq!(actions[0], ActionPlan::InstallerPrerequis { cle: "nexus:42731".into(), mod_id: 42731, file_id: None, facultatif: true });
+        assert_eq!(actions[1], ActionPlan::InstallerPrerequis { cle: "nexus:43158".into(), mod_id: 43158, file_id: None, facultatif: true });
+        assert!(!actions.iter().any(|x| matches!(x, ActionPlan::InstallerPrerequis { mod_id: 86492, .. })));
+        // Le plan relu par serde (les tests de pose) porte les mêmes clés.
+        let q: PlanNexus = serde_json::from_value(v(ex::PLAN_PRESET_PRET_EPIC)).unwrap();
+        assert_eq!(q.p170, p.p170);
+        // Et l'aller-retour garde « null » ≠ absent.
+        let mut w = v(ex::PLAN_PRESET_PRET_EPIC);
+        w["touche_parties"] = Value::Null;
+        let q: PlanNexus = serde_json::from_value(w).unwrap();
+        let r: PlanNexus = serde_json::from_value(serde_json::to_value(&q).unwrap()).unwrap();
+        assert_eq!((q.p170.touche_parties, r.p170.touche_parties), (Some(None), Some(None)));
+    }
+
+    /// RÉEL (Firehouse 4.100.1) : un plan `a_obtenir` porte ses clés 1.70, dont un prérequis requis posable (USSEP).
+    #[test]
+    fn un_plan_a_obtenir_reel_porte_ses_cles_1_70() {
+        let r = lire_plan(&v(ex::PLAN_A_OBTENIR_USSEP_EPIC), "skyrimspecialedition", 272, 850671).unwrap();
+        let ReponsePlan::Arret { etat, p170, .. } = &r else { panic!("{r:?}") };
+        assert_eq!(etat, "a_obtenir");
+        let a = p170.prerequis_attendus.as_ref().unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].mod_id, a[0].file_id, a[0].taille_octets, a[0].requis(), a[0].etat.as_str()), (Some(266), Some(850248), Some(184_202_573), true, "posable"));
+        assert_eq!(a[0].nom.as_deref(), Some("Unofficial Skyrim Special Edition Patch - USSEP"));
+        assert_eq!((p170.touche_parties, p170.duree_estimee_s.clone()), (Some(Some(true)), Some(DureeEstimee { min: 1, max: 13 })));
+        assert!(p170.touche_parties_motif.as_deref().is_some_and(|m| m.contains(".esp")));
+        assert_eq!((p170.octets_a_transferer, p170.octets_prerequis), (Some(5_942_670), Some(184_202_573)));
+        assert!(p170.requis_refuse().is_none());
+    }
+
+    #[test]
+    fn un_plan_refuse_porte_ses_cles_1_70_et_un_ancien_plan_aucune() {
+        let ReponsePlan::Arret { etat, p170, .. } = lire_plan(&v(ex::PLAN_REFUSE_SKYUI_EPIC), "skyrimspecialedition", 1, 2).unwrap() else { panic!() };
+        assert_eq!(etat, "refuse");
+        assert_eq!(p170.touche_parties, Some(None), "null : on ne sait pas (≠ absent)");
+        assert!(p170.touche_parties_motif.is_some());
+        assert!(p170.prerequis_attendus.is_none() && p170.duree_estimee_s.is_none() && p170.octets_a_transferer.is_none());
+        // Un plan d'avant 1.70 : aucune clé (comportement d'avant).
+        let ReponsePlan::Pret(p) = lire_plan(&v(exemples_162::PLAN_PREREQUIS), "cyberpunk2077", 4198, 184341).unwrap() else { panic!() };
+        assert_eq!(p.p170, Plan170::default());
+        assert_eq!(analyser_actions(&p.actions).unwrap()[0], ActionPlan::InstallerPrerequis { cle: "nexus:2380".into(), mod_id: 2380, file_id: None, facultatif: false });
+    }
+
+    #[test]
+    fn les_prerequis_attendus_se_lisent_un_a_un_sans_rien_ecarter() {
+        let lu = |x: Value| Plan170::lu(&json!({ "prerequis_attendus": x }));
+        assert_eq!(lu(json!([])).prerequis_attendus, Some(vec![]), "servi vide ≠ absent");
+        assert_eq!(Plan170::lu(&json!({})).prerequis_attendus, None);
+        assert_eq!(lu(json!("pas une liste")).prerequis_attendus, None);
+        let mut l = lu(json!([
+            {"nom": "Sans numéro", "besoin": "requis", "etat": "posable"},
+            {"nom": "Refusé sans numéro", "besoin": "requis", "etat": "refuse", "motif": "Pas sur Epic."},
+            {"mod_id": 5, "nom": "  Nom\u{7}  trop\n", "besoin": "bizarre", "etat": "posable"},
+            {"mod_id": 6, "nom": null, "besoin": "facultatif", "etat": "drôle", "motif": "  "},
+            {"mod_id": 7, "nom": "x".repeat(500), "etat": "refuse", "motif": "m".repeat(900)}
+        ]))
+        .prerequis_attendus
+        .unwrap();
+        assert_eq!(l.len(), 5, "jamais écartée en silence");
+        assert_eq!((l[0].mod_id, l[0].etat.as_str()), (None, "inconnu"), "posable sans numéro : inconnu");
+        let refuse = l.remove(1);
+        assert_eq!((refuse.mod_id, refuse.etat.as_str()), (None, "refuse"), "un refus sans numéro reste un refus");
+        assert_eq!((l[1].nom.as_deref(), l[1].besoin.as_str()), (Some("Nom  trop"), "requis"), "nettoyé ; besoin inconnu : requis");
+        assert_eq!((l[2].nom.as_deref(), l[2].besoin.as_str(), l[2].etat.as_str(), l[2].motif.as_deref()), (None, "facultatif", "inconnu", None));
+        assert_eq!((l[3].nom.as_ref().map(|n| n.chars().count()), l[3].motif.as_ref().map(|m| m.chars().count()), l[3].besoin.as_str()), (Some(120), Some(400), "requis"));
+        // Un requis refusé (§ 2.1) se trouve ; un facultatif refusé, jamais.
+        let p = lu(json!([{"mod_id": 9, "nom": "SkyUI", "besoin": "requis", "etat": "refuse", "motif": "SKSE."}]));
+        assert_eq!(p.requis_refuse().and_then(|x| x.nom.as_deref()), Some("SkyUI"));
+        assert!(lu(json!([{"mod_id": 9, "besoin": "facultatif", "etat": "refuse"}])).requis_refuse().is_none());
+        // La durée : les deux nombres, dans l'ordre ; sinon absente.
+        assert_eq!(duree_s_lue(&json!({"min": 25, "max": 3})), Some(DureeEstimee { min: 3, max: 25 }));
+        assert_eq!(duree_s_lue(&json!({"min": 3})), None);
+        assert_eq!(duree_s_lue(&Value::Null), None);
+        assert_eq!(Plan170::lu(&json!({"touche_parties": "oui"})).touche_parties, None, "une forme inattendue : comme absente");
+        assert_eq!(Plan170::lu(&json!({"touche_parties": true})).touche_parties, Some(Some(true)));
+    }
+
+    #[test]
+    fn la_duree_d_un_outil_en_secondes_est_facultative() {
+        let o: OutilNexus = serde_json::from_value(json!({"cle": "reshade", "duree_estimee_min": {"min": 1, "max": 1}, "duree_estimee_s": {"min": 0, "max": 5}})).unwrap();
+        assert_eq!(o.duree_estimee_s, Some(DureeEstimee { min: 0, max: 5 }));
+        let o: OutilNexus = serde_json::from_value(json!({"cle": "reshade", "duree_estimee_s": null})).unwrap();
+        assert_eq!(o.duree_estimee_s, None);
+        let o: OutilNexus = serde_json::from_value(json!({"cle": "reshade"})).unwrap();
+        assert_eq!(o.duree_estimee_s, None);
     }
 }

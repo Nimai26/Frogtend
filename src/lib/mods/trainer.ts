@@ -14,11 +14,17 @@ export const LIGNE_ADMIN = '🛡 Ce trainer demande les droits administrateur : 
 /** Au canapé : les options d'un trainer se pressent au clavier. */
 export const CLAVIER_AU_CANAPE = '⌨ Ses options s’activent au clavier : garde un clavier près de toi.';
 /** Le message de la section quand le jeu de Nexus n'est pas encore connu. */
-export const SANS_JEU_NEXUS = '🎯 Trainer : choisis d’abord le jeu dans 📚 Tous les mods.';
+export const SANS_JEU_NEXUS = '🎯 Trainer : il sera proposé ici une fois le jeu de Nexus Mods choisi.';
 /** Au canapé, un trainer administrateur est refusé, dit AVANT. */
 export const REFUS_CANAPE = 'Ce trainer demande une autorisation de Windows qu’on ne donne pas à la manette : lance-le depuis le bureau.';
 /** Le rappel des touches, quand Firehouse n'en sert aucune (exemples réels du 04/12). */
 export const SANS_TOUCHES = 'Les touches du trainer s’affichent dans sa propre fenêtre (Alt+Tab pour la voir ; chez FLiNG, surtout le pavé numérique, seul ou avec Ctrl ou Alt) ; Firehouse ne les a pas encore traduites.';
+
+/** MS3a (y) : le trainer est-il posé sur ce PC (à jour, ou une nouvelle version proposée) ? Seul juge de « montré dans
+ * 🧩 Installés » (la page et le bloc). */
+export function trainerPose(v: Pick<TrainerVu, 'outil'> | null | undefined): boolean {
+  return !!v?.outil && (v.outil.etat === 'deja_pose' || v.outil.etat === 'mise_a_jour');
+}
 
 /** Le nom montré d'un trainer (« Trainer FLiNG (46 options) ») : celui de Firehouse, sinon un nom simple. */
 export function nomTrainer(v: Pick<TrainerVu, 'outil' | 'options'>): string {

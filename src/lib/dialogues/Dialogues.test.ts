@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import Dialogues from './Dialogues.svelte';
-import { attendreTouche, attente, choisir, choisirFomod, cocher, confirmer, deciderConflit, demander, demanderSiCestToi, GRACE_ATTENTE_MS, informer, MESSAGE_ARRET_ATTENTE, pile, rejoindre, toast } from './fenetres.svelte';
+import { accord, attendreTouche, attente, choisir, choisirFomod, cocher, confirmer, deciderConflit, demander, demanderSiCestToi, GRACE_ATTENTE_MS, informer, MESSAGE_ARRET_ATTENTE, pile, rejoindre, toast } from './fenetres.svelte';
 
 Element.prototype.scrollIntoView ??= () => {};
 
@@ -818,5 +818,111 @@ describe('Fenêtre principale au bureau, manette ARRÊTÉE : aucune marque de la
     await fireEvent.click(tout);
     expect(pile.dialogues).toHaveLength(1);
     expect(document.querySelector('[data-choisi]')).toBeNull();
+  });
+});
+
+describe('MS3a : l’accord court d’un mod (fenêtre maison « accord »)', () => {
+  const ouvrir = () =>
+    accord<number | null>('🧩 Installer « Sharp » ?', {
+      lignes: ['⬇ « Sharp » : 4 Mo · ⏱ quelques secondes.', '🧩 Avec : « SkyUI ».'],
+      alertes: ['🛡 Ce jeu a un anti-triche.'],
+      elements: [
+        { valeur: 31001, libelle: '« Ciel joli » (1,2 Ko)', detail: 'Facultatif : coche-le pour l’ajouter.', coche: false },
+        { valeur: null, libelle: '⛔ « SKSE64 » : ne peut pas être posé.', detail: 'Pas sur Epic.', coche: null },
+      ],
+      detail: ['GARDE DES FICHIERS', '🤖 Préparé par l’IA.'],
+      libelleValider: '⬇ Télécharger et installer',
+    });
+
+  it('les lignes et les alertes se voient ; le détail est replié derrière UN bouton qui garde le focus', async () => {
+    render(Dialogues);
+    void ouvrir();
+    await tick();
+    expect(screen.getByText('🧩 Avec : « SkyUI ».')).toBeTruthy();
+    expect(screen.getByText('🛡 Ce jeu a un anti-triche.')).toBeTruthy();
+    // Le focus d'office : « Télécharger et installer » (comme Confirmer).
+    expect(document.activeElement?.textContent?.trim()).toBe('⬇ Télécharger et installer');
+    const voir = screen.getByRole('button', { name: /Voir le détail/ });
+    expect(voir.getAttribute('aria-expanded')).toBe('false');
+    expect((screen.getByText('GARDE DES FICHIERS').parentElement as HTMLElement).hidden).toBe(true);
+    voir.focus();
+    await fireEvent.click(voir);
+    expect(voir.getAttribute('aria-expanded')).toBe('true');
+    expect((screen.getByText('GARDE DES FICHIERS').parentElement as HTMLElement).hidden).toBe(false);
+    expect(document.activeElement).toBe(voir);
+    expect(voir.textContent).toContain('Cacher le détail');
+  });
+
+  it('un facultatif : une case décochée (role=checkbox) ; un refusé : dit sans case ; valider sans rien cocher est permis', async () => {
+    render(Dialogues);
+    const r = ouvrir();
+    await tick();
+    const cases = screen.getAllByRole('checkbox');
+    expect(cases).toHaveLength(1);
+    expect(cases[0].getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText('Pas sur Epic.')).toBeTruthy();
+    const valider = screen.getByRole('button', { name: '⬇ Télécharger et installer' }) as HTMLButtonElement;
+    expect(valider.disabled).toBe(false);
+    await fireEvent.click(valider);
+    expect(await r).toEqual([]);
+  });
+
+  it('cocher rend la valeur ; Annuler, Échap (B) : null', async () => {
+    render(Dialogues);
+    let r = ouvrir();
+    await tick();
+    await fireEvent.click(screen.getByRole('checkbox', { name: /Ciel joli/ }));
+    expect(screen.getByRole('checkbox', { name: /Ciel joli/ }).getAttribute('aria-checked')).toBe('true');
+    await fireEvent.click(screen.getByRole('button', { name: '⬇ Télécharger et installer' }));
+    expect(await r).toEqual([31001]);
+    r = ouvrir();
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(await r).toBeNull();
+    r = ouvrir();
+    await tick();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await r).toBeNull();
+  });
+});
+
+describe('MS3a : l’accord court, relecture des experts (14/12)', () => {
+  it('des alertes (focusAnnuler) : le focus d’office va sur « Annuler », jamais sur le oui', async () => {
+    render(Dialogues);
+    void accord('🧩 Installer ?', { lignes: ['L1'], alertes: ['🛡 Anti-triche.'], libelleValider: '⬇ Télécharger et installer', focusAnnuler: true });
+    await tick();
+    expect(document.activeElement?.textContent?.trim()).toBe('Annuler');
+  });
+
+  it('la boîte est décrite par ses lignes et ses alertes (aria-describedby)', async () => {
+    render(Dialogues);
+    void accord('🧩 Installer ?', { lignes: ['Ligne une'], alertes: ['Alerte une'], libelleValider: 'OK' });
+    await tick();
+    const boite = screen.getByRole('alertdialog');
+    const ids = (boite.getAttribute('aria-describedby') ?? '').split(' ');
+    expect(ids).toHaveLength(2);
+    expect(document.getElementById(ids[0])?.textContent).toContain('Ligne une');
+    expect(document.getElementById(ids[1])?.textContent).toContain('Alerte une');
+  });
+
+  it('« Voir le détail » amène le détail en vue (au plus près) sans déplacer le focus', async () => {
+    const vue = vi.fn();
+    const avant = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vue;
+    try {
+      render(Dialogues);
+      void accord('🧩 Installer ?', { lignes: ['L'], detail: ['DÉTAIL'], libelleValider: 'OK' });
+      await tick();
+      const voir = screen.getByRole('button', { name: /Voir le détail/ });
+      voir.focus();
+      await fireEvent.click(voir);
+      await tick();
+      await tick();
+      expect(vue).toHaveBeenCalledWith({ block: 'nearest' });
+      expect(vue.mock.contexts[0]).toBe(screen.getByText('DÉTAIL').parentElement);
+      expect(document.activeElement).toBe(voir);
+    } finally {
+      Element.prototype.scrollIntoView = avant;
+    }
   });
 });

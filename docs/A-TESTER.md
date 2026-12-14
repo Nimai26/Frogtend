@@ -6,6 +6,21 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 Mods simples, 3e partie a (0.264.0, lot MS3a) — une étape à la fois
+- [ ] 1. Skyrim (Epic) ▸ 🧩 Mods ▸ Trouver des mods ▸ « Sharp and Colorful » ▸ Installer : l'accord tient en 3-4 lignes
+      (« … à télécharger », durée en secondes, « au plus » si ReShade est déjà là) ; pas de phrase sur tes parties.
+- [ ] 2. Même accord : Azurite et Lux en cases DÉCOCHÉES (avec leur taille) ; Community Shaders dit refusé, avec sa raison,
+      sans case. « 📋 Voir le détail » s'ouvre et se referme.
+- [ ] 3. Sans rien cocher : « ⬇ Télécharger et installer » : le preset se pose, sans Azurite ni Lux ; en jeu, l'image change.
+- [ ] 4. Un mod que Firehouse refuse sur Epic (un mod qui demande SKSE, par ex. SkyUI) : UNE fenêtre qui dit pourquoi,
+      rien de téléchargé.
+- [ ] 5. Un accord avec un avertissement (antivirus de ReShade, anti-triche…) : à la manette, la sélection part sur
+      « Annuler ».
+- [ ] 6. Cyberpunk ▸ 📚 Trouver des mods : le bloc Trainer FLiNG y est (plus dans « Installés » tant qu'il n'est pas
+      posé).
+- [ ] 7. Cyberpunk ▸ Installés ▸ déplier « Anciens mods », choisir l'onglet « 📦 Anciens mods rangés », replier : retour
+      sur « Tout ».
+
 ## 🧩 Mods simples, 2e partie (0.263.0, lot MS2) — une étape à la fois
 - [x] 1. (✅ Seb 14/12, capture : ouverture sur « 🧩 Installés », barre d'onglets nette) Cyberpunk ▸ 🧩 Mods (des mods posés) : la page s'ouvre sur « 🧩 Installés » ; la barre du haut se voit
       nettement comme des onglets.

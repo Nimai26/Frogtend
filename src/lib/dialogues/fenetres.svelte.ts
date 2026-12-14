@@ -65,6 +65,23 @@ export type Dialogue =
     })
   | (Base & { sorte: 'informer'; fermer: () => void })
   | (Base & {
+      /** MS3a : l'accord unique COURT d'un mod — quelques lignes, les alertes (jamais repliées), des éléments (cases
+       * `role=checkbox`, décochées par défaut ; ou des lignes sans case), un seul bouton « 📋 Voir le détail »
+       * (`aria-expanded`, qui garde le focus) et « Valider » / « Annuler ». Valider n'est jamais grisé : rien coché est
+       * un choix valable. Rend les valeurs cochées. */
+      sorte: 'accord';
+      lignes: string[];
+      alertes: string[];
+      elements: ElementFenetreAccord[];
+      detail: string[];
+      /** Le détail est déplié. */
+      ouvert: boolean;
+      libelleValider: string;
+      /** Le focus d'office va sur « Annuler » (des alertes à lire avant de dire oui), sinon sur Valider. */
+      focusAnnuler: boolean;
+      fermer: (r: unknown[] | null) => void;
+    })
+  | (Base & {
       /** M2c : les choix d'un installateur de mod. Un groupe par étape (radio ou cases, `role` + `aria-checked`, jamais
        * d'`input` natif), la description toujours visible, ⭐ conseillé ; « Continuer ▸ » rappelle Firehouse avec TOUS
        * les choix : des étapes nouvelles s'ajoutent dessous (le focus va sur leur premier choix), un refus se dit dans
@@ -120,6 +137,14 @@ export type Dialogue =
       messageArret?: string;
       fermer: () => void;
     });
+
+/** MS3a : un élément de la fenêtre « accord » : une case (`coche` booléen) ou une ligne sans case (`coche: null`). */
+export interface ElementFenetreAccord {
+  valeur: unknown;
+  libelle: string;
+  detail?: string;
+  coche: boolean | null;
+}
 
 /** Lot C4c-3 : « Annuler » d'une fenêtre d'attente est ignoré pendant ce temps après son ouverture. */
 export const GRACE_ATTENTE_MS = 500;
@@ -282,6 +307,33 @@ export function choisirFomod(
     rappel: o.rappel,
     fermer,
   }));
+}
+
+/** MS3a : l'accord unique COURT (fenêtre maison, même au canapé : la croix, A coche ou déplie, B annule). Les cases
+ * reçues décochées le restent tant que la personne n'y touche pas. Rend les valeurs cochées (éventuellement aucune) quand
+ * elle valide, `null` si elle annule. */
+export function accord<T>(
+  titre: string,
+  o: { lignes: string[]; alertes?: string[]; elements?: { valeur: T; libelle: string; detail?: string; coche: boolean | null }[]; detail?: string[]; libelleValider: string; focusAnnuler?: boolean },
+): Promise<T[] | null> {
+  return ouvrir<T[] | null>((id, fermer) => ({
+    id,
+    sorte: 'accord',
+    titre,
+    lignes: o.lignes,
+    alertes: o.alertes ?? [],
+    elements: (o.elements ?? []).map((e) => ({ ...e })),
+    detail: o.detail ?? [],
+    ouvert: false,
+    libelleValider: o.libelleValider,
+    focusAnnuler: o.focusAnnuler ?? false,
+    fermer: fermer as (r: unknown[] | null) => void,
+  }));
+}
+
+/** Les valeurs cochées d'une fenêtre « accord ». */
+export function valeursAccord(d: Extract<Dialogue, { sorte: 'accord' }>): unknown[] {
+  return d.elements.filter((e) => e.coche === true).map((e) => e.valeur);
 }
 
 /** Un message qu'il faut avoir lu : un seul bouton « OK ». */

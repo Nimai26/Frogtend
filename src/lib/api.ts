@@ -384,6 +384,9 @@ export interface OutilModPc {
   place: number;
   duree_min: number;
   duree_max: number;
+  /** MS3a (contrat 1.70 § 4) : la durée en SECONDES quand Firehouse la sert (absente : repli sur les minutes). */
+  duree_s_min?: number | null;
+  duree_s_max?: number | null;
   avertissements: AvertissementModPc[];
   etat: 'a_poser' | 'deja_pose' | 'mise_a_jour';
   version_posee: string | null;
@@ -551,8 +554,40 @@ export interface FichierModPc {
   taille: number | null;
 }
 
+/** MS3a (contrat 1.70 § 2.1) : un prérequis connu AVANT le oui. `besoin` : `requis` ou `facultatif` ; `etat` :
+ * `posable`, `refuse` (avec son `motif`) ou `inconnu` (« pas vérifié », jamais un refus). */
+export interface PrerequisAttenduModPc {
+  mod_id: number | null;
+  nom: string | null;
+  file_id: number | null;
+  taille_octets: number | null;
+  besoin: 'requis' | 'facultatif';
+  etat: 'posable' | 'refuse' | 'inconnu';
+  motif: string | null;
+  /** Déjà posé par Frogtend dans ce jeu. */
+  deja_pose?: boolean;
+}
+
+/** MS3a : les clés du contrat 1.70 d'un mod seul, portées par la préparation et le plan prêt (toutes facultatives :
+ * absentes = un Firehouse plus ancien, comportement d'avant). */
+export interface Cles170ModPc {
+  /** Absent ou `null` : pas servi (la liste de la fiche vaut) ; sinon elle la REMPLACE. */
+  prerequis_attendus?: PrerequisAttenduModPc[] | null;
+  /** `true` : le mod touche aux parties (motif servi) ; `false` : sûr que non ; `null`/absent : on ne sait pas. */
+  touche_parties?: boolean | null;
+  touche_parties_motif?: string | null;
+  /** En SECONDES. */
+  duree_s?: { min: number; max: number } | null;
+  /** L'archive et les outils du plan (un outil déjà posé compté quand même), SANS les prérequis (Firehouse 4.100.1). */
+  octets_a_transferer?: number | null;
+  /** La somme des tailles connues des prérequis posables (facultatifs compris), 0 si aucun (Firehouse 4.100.1). */
+  octets_prerequis?: number | null;
+}
+
 /** M2c : l'accord chiffré d'un mod, avant tout téléchargement. */
-export interface PreparationModPc {
+export interface PreparationModPc extends Cles170ModPc {
+  /** MS3a : le plan lu avant le oui refuse le mod : la phrase, dite SANS bouton d'accord (rien n'est préparé). */
+  refus?: string | null;
   fichier: FichierModPc;
   prerequis: { mod_id: number; nom: string; essentiel: boolean; deja_pose: boolean; fichier: FichierModPc | null }[];
   autres_prerequis: string[];
@@ -587,11 +622,12 @@ export interface EtapeFomodPc {
 }
 
 /** M2c : un plan prêt (à poser une fois l'archive téléchargée). */
-export interface PlanPretModPc {
+export interface PlanPretModPc extends Cles170ModPc {
   etat: 'pret';
   revision_plan: string;
   taille_decompressee: number | null;
-  prerequis: { mod_id: number; file_id: number | null }[];
+  /** MS3a : `facultatif` (contrat 1.70 § 2.3) : décochable, le plan reste valable sans lui (absent : requis). */
+  prerequis: { mod_id: number; file_id: number | null; facultatif?: boolean }[];
   compatibilite: CompatibiliteModPc | null;
   signature: string;
   /** M3a : les outils exigés par le plan (`installer_outil`). */
@@ -702,6 +738,9 @@ export interface PlanPackPc {
   place_disque_octets: number | null;
   duree_min: number | null;
   duree_max: number | null;
+  /** MS3a (contrat 1.70 § 4) : la durée du pack entier en SECONDES (absente : repli sur les minutes). */
+  duree_s?: { min: number; max: number } | null;
+  octets_a_transferer?: number | null;
   avertissements: AvertissementModPc[];
   a_la_main: string[];
   installable: boolean;

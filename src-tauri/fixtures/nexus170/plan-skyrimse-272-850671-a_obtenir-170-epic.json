@@ -1,0 +1,39 @@
+{
+ "ok": true,
+ "jeu": "skyrimspecialedition",
+ "mod_id": 272,
+ "file_id": 850671,
+ "boutique": "epic",
+ "etat": "a_obtenir",
+ "apercu": {
+  "file_id": 523574,
+  "motifs": [
+   "scripts/*.pex (8)",
+   "source/scripts/*.psc (8)",
+   "*.esp (1)"
+  ],
+  "source": "nexus"
+ },
+ "avertissements": [],
+ "outils_attendus": [],
+ "prerequis_attendus": [
+  {
+   "mod_id": 266,
+   "nom": "Unofficial Skyrim Special Edition Patch - USSEP",
+   "file_id": 850248,
+   "taille_octets": 184202573,
+   "besoin": "requis",
+   "etat": "posable",
+   "motif": null
+  }
+ ],
+ "a_la_main": [],
+ "octets_prerequis": 184202573,
+ "duree_estimee_s": {
+  "min": 1,
+  "max": 13
+ },
+ "octets_a_transferer": 5942670,
+ "touche_parties": true,
+ "touche_parties_motif": "Un mod qui ajoute un .esp entre dans les sauvegardes : le retirer en cours de partie peut faire perdre des objets ou casser des quêtes. Retirer un mod se fait de préférence en début de partie."
+}

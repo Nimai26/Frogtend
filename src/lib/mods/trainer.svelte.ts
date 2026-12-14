@@ -11,7 +11,7 @@ import { etat } from '$lib/etat.svelte';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
 import { auCanape } from '$lib/taodbox/canape';
 import { avecProgres } from './progres.svelte';
-import { libelleInstaller, messageEvenement, nomTrainer, texteAccordTrainer, texteFenetreTrainer, titreRefus } from './trainer';
+import { libelleInstaller, messageEvenement, nomTrainer, texteAccordTrainer, texteFenetreTrainer, titreRefus, trainerPose } from './trainer';
 
 /** La section « 🎯 Trainer » d'un jeu. */
 export class TrainerJeu {
@@ -53,20 +53,29 @@ export class TrainerJeu {
     if (!oui) return false;
     const o = v.outil;
     this.occupe = true;
+    let ok = false;
     try {
       await avecProgres(`Installation de « ${nomTrainer(v)} » (ne ferme pas Frogtend)`, false, (suivi) => api.trainerInstaller(this.id, o.cle, o.revision, suivi, etat.profilOuvert?.id ?? null), {
         etape: 'telechargement',
         total: o.taille,
       });
-      toast(`🎯 « ${nomTrainer(v)} » installé. Lance-le avec « 🎯 Jouer avec le trainer ».`, 'ok');
-      return true;
+      ok = true;
     } catch (e) {
       toast(`Le trainer n’est pas installé : ${motifDuRefus(e)}`, 'erreur');
-      return false;
     } finally {
       this.occupe = false;
       await this.relire();
     }
+    // MS3a : « il est dans 🧩 Installés » seulement si la relecture le voit posé (une relecture ratée : la phrase simple).
+    if (ok) {
+      toast(
+        trainerPose(this.vu)
+          ? `🎯 « ${nomTrainer(v)} » installé : il est dans « 🧩 Installés », lance-le avec « 🎯 Jouer avec le trainer ».`
+          : `🎯 « ${nomTrainer(v)} » installé.`,
+        'ok',
+      );
+    }
+    return ok;
   }
 
   /** 🗑 Retirer le trainer (comme tout outil du PC : refusé s'il est ouvert). */

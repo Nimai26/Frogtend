@@ -28,6 +28,9 @@ const f = vi.hoisted(() => ({
   journal: [] as string[],
   choisir: vi.fn(async (..._a: unknown[]): Promise<string | null> => 'garder'),
   canape: false,
+  /** MS3a : les accords COURTS ouverts (fenêtre « accord ») et les cases que la personne coche (par défaut : aucune). */
+  accords: [] as { lignes: string[]; alertes?: string[]; focusAnnuler?: boolean; elements?: { valeur: unknown; libelle: string; detail?: string; coche: boolean | null }[]; detail?: string[] }[],
+  cochesAccord: [] as number[],
 }));
 const simu = vi.hoisted(() => ({ jeux: {} as Record<number, unknown> }));
 
@@ -57,6 +60,13 @@ vi.mock('$lib/api', () => ({
   },
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({
+  // MS3a : l'accord court passe par `f.confirmer` avec son texte ENTIER (lignes, alertes, éléments, détail) : les tests
+  // gardent leur intention (« dit dans l'accord », « un seul oui ») ; il rend les cases cochées (`f.cochesAccord`).
+  accord: async (titre: string, o: (typeof f.accords)[number] & { libelleValider: string }) => {
+    f.accords.push(o);
+    const message = [...o.lignes, ...(o.alertes ?? []), ...(o.elements ?? []).map((e) => [e.libelle, e.detail].filter(Boolean).join(' ')), ...(o.detail ?? [])].join('\n\n');
+    return (await f.confirmer(titre, { message, libelleValider: o.libelleValider })) ? [...f.cochesAccord] : null;
+  },
   confirmer: (...a: unknown[]) => f.confirmer(...a),
   informer: (...a: unknown[]) => f.informer(...a),
   toast: (...a: unknown[]) => f.toast(...a),
@@ -74,7 +84,7 @@ vi.mock('./cheatengine', () => ({ accordModSteam: (...a: unknown[]) => f.accordS
 vi.mock('./copieAvantMod', () => ({ proposerCopieAvantMod: (...a: unknown[]) => f.copie(...a) }));
 vi.mock('./progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>) => travail(7) }));
 
-import { installerModNexus, nomParFirehouse, oublierNomsLus } from './installNexus';
+import { annoncesDeLAccord, installerModNexus, nomParFirehouse, oublierNomsLus } from './installNexus';
 
 const fichier = (file_id: number, taille = 1048576) => ({ file_id, nom: `Fichier ${file_id}`, version: '1.0', taille });
 const prep = (mod: number, file: number, prerequis: PreparationModPc['prerequis'] = []): PreparationModPc => ({
@@ -100,6 +110,8 @@ beforeEach(() => {
   simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Jeu', boutique: null } } };
   f.journal = [];
   f.ordre = [];
+  f.accords = [];
+  f.cochesAccord = [];
   for (const x of Object.values(f)) if (typeof x === 'function' && 'mockClear' in x) (x as ReturnType<typeof vi.fn>).mockClear();
   f.confirmer.mockImplementation(async () => true);
   f.poser.mockImplementation(async () => pose);
@@ -310,13 +322,15 @@ describe('installer un mod servi par Firehouse', () => {
     expect(f.confirmer.mock.calls[1][0]).toContain('a changé');
   });
 
-  it('un jeu de boutique : le risque d’un jeu en ligne d’abord (refus : rien n’est préparé)', async () => {
+  it('un jeu de boutique : le risque d’un jeu en ligne avant l’accord (refus : rien n’est préparé chez Firehouse)', async () => {
     simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Jeu', boutique: { source: 'gog', cle: '1' } } } };
+    f.preparer.mockResolvedValue(prep(107, 1));
     f.accordSteam.mockResolvedValueOnce(null);
     expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(false);
-    expect(f.preparer).not.toHaveBeenCalled();
+    // MS3a : la préparation ne fait que LIRE (avant le risque) ; rien n'est préparé chez Firehouse, aucun accord.
+    expect(f.journal).toEqual([]);
+    expect(f.confirmer).not.toHaveBeenCalled();
     f.accordSteam.mockResolvedValueOnce({ accepte: true, ligne: null });
-    f.preparer.mockResolvedValue(prep(107, 1));
     f.plan.mockResolvedValue(pret('r'));
     expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(true);
     expect(f.poser.mock.calls[0][2]).toMatchObject({ risqueAccepte: true });
@@ -655,5 +669,149 @@ describe('installer un mod confié à Fluffy', () => {
     expect(f.telecharger).not.toHaveBeenCalled();
     expect(f.poser).not.toHaveBeenCalled();
     expect(String(f.informer.mock.calls.at(-1)?.[1])).toContain('options d’installation');
+  });
+});
+
+describe('MS3a : un seul oui, court et vrai (contrat 1.70)', () => {
+  const attendu = (mod_id: number, nom: string, besoin: 'requis' | 'facultatif', etat: 'posable' | 'refuse' | 'inconnu', motif: string | null = null) => ({
+    mod_id,
+    nom,
+    file_id: etat === 'posable' ? mod_id + 1 : null,
+    taille_octets: etat === 'posable' ? 2 * 1048576 : null,
+    besoin,
+    etat,
+    motif,
+  });
+  /** Un preset (d'après le plan réel du 14/12, un requis ajouté) : SkyUI requis (posable), « Ciel joli » facultatif (posable), SKSE facultatif (refusé). */
+  const prepPreset = (): PreparationModPc => ({
+    ...prep(102004, 447467),
+    sauvegardes: 'Les mods de contenu laissent des traces dans les sauvegardes.',
+    preset: true,
+    prerequis_attendus: [
+      attendu(12604, 'SkyUI', 'requis', 'posable'),
+      attendu(31001, 'Ciel joli', 'facultatif', 'posable'),
+      attendu(31000, 'SKSE64', 'facultatif', 'refuse', 'Pas sur Epic.'),
+    ],
+    touche_parties: false,
+    touche_parties_motif: 'Un préréglage ReShade ne change que l’image.',
+    duree_s: { min: 3, max: 25 },
+    octets_a_transferer: 4_210_000,
+  });
+  const planPreset = async (_id: number, _d: string, mod: number) =>
+    mod === 102004
+      ? pret('c170', {
+          prerequis: [
+            { mod_id: 12604, file_id: null },
+            { mod_id: 31001, file_id: null, facultatif: true },
+          ],
+        })
+      : pret(`p${mod}`);
+
+  it('un mod que son plan refuse : dit AVANT le oui (un seul OK), sans risque demandé, rien préparé chez Firehouse', async () => {
+    f.preparer.mockResolvedValue({ ...prep(5, 6), refus: 'Firehouse refuse de poser ce mod. Ce mod a besoin d’un autre mod « SkyUI » qui ne peut pas être posé.' });
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 5, nom: 'Mod Epic' })).toBe(false);
+    expect(f.informer).toHaveBeenCalledTimes(1);
+    expect(f.informer.mock.calls[0]).toEqual(['🧩 Mod Epic', expect.stringContaining('« SkyUI »')]);
+    expect(f.accordSteam).not.toHaveBeenCalled();
+    expect(f.confirmer).not.toHaveBeenCalled();
+    expect(f.journal).toEqual([]);
+  });
+
+  it('les facultatifs décochés par défaut ne sont ni préparés ni posés ; le requis annoncé ne redemande rien', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 102004 ? prepPreset() : prep(mod, mod + 1)));
+    f.plan.mockImplementation(planPreset);
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 102004, nom: 'Sharp and Colorful' })).toBe(true);
+    expect(f.journal).toEqual(['obtenir 102004', 'plan 102004', 'obtenir 12604', 'plan 12604', 'poser 12604', 'poser 102004']);
+    // UN seul oui : le requis annoncé dans l'accord n'ouvre pas de seconde fenêtre.
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    const a = f.accords[0];
+    expect(a.lignes.length).toBeLessThanOrEqual(4);
+    // 3 à 25 secondes servies : « moins d’une minute » ; la taille servie (mod et outils) + SkyUI requis (2 Mo).
+    // La durée servie ne compte pas SkyUI (Q4) : dit.
+    expect(a.lignes[0]).toBe('⬇ « Sharp and Colorful » : 6 Mo à télécharger · ⏱ moins d’une minute (sans les mods ajoutés).');
+    expect(a.lignes.join('\n')).toContain('« SkyUI »');
+    // touche_parties: false → rien des parties dans les lignes ; l'abri, lui, est QUAND MÊME fait avant chaque pose.
+    expect(a.lignes.join('\n')).not.toMatch(/parties/);
+    expect(f.abri).toHaveBeenCalledTimes(2);
+    for (const c of f.abri.mock.calls) expect(c[1]).toBe('avant_mod');
+    expect(a.elements).toEqual([
+      expect.objectContaining({ valeur: 31001, coche: false }),
+      expect.objectContaining({ valeur: null, coche: null, detail: 'Pas sur Epic.' }),
+    ]);
+  });
+
+  it('un facultatif coché est préparé et posé avant le mod, sans seconde question', async () => {
+    f.cochesAccord = [31001];
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 102004 ? prepPreset() : prep(mod, mod + 1)));
+    f.plan.mockImplementation(planPreset);
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 102004, nom: 'Sharp and Colorful' })).toBe(true);
+    expect(f.journal).toEqual(['obtenir 102004', 'plan 102004', 'obtenir 12604', 'plan 12604', 'obtenir 31001', 'plan 31001', 'poser 12604', 'poser 31001', 'poser 102004']);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+  });
+
+  it('un prérequis que son plan refuse : dit au nom du mod, RIEN n’est préparé pour lui ni posé', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) =>
+      mod === 4198
+        ? prep(4198, 184341, [{ mod_id: 2380, nom: 'RED4ext', essentiel: true, deja_pose: false, fichier: fichier(176919) }])
+        : { ...prep(2380, 176919), refus: 'Firehouse refuse de poser ce mod. Pas pour ce jeu.' },
+    );
+    f.plan.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 4198 ? pret('7d73287e', { prerequis: [{ mod_id: 2380, file_id: null }] }) : pret('aa000001')));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 4198, nom: 'ArchiveXL' })).toBe(false);
+    expect(f.journal).toEqual(['obtenir 4198', 'plan 4198']);
+    expect(f.poser).not.toHaveBeenCalled();
+    expect(String(f.informer.mock.calls.at(-1)?.[1])).toContain('Pas pour ce jeu.');
+    expect(f.informer.mock.calls.at(-1)?.[0]).toBe('🧩 ArchiveXL');
+  });
+
+  it('un plan changé (409) qui garde un facultatif non choisi continue sans question', async () => {
+    f.preparer.mockImplementation(async (_id: number, _d: string, mod: number) => (mod === 102004 ? prepPreset() : prep(mod, mod + 1)));
+    f.plan.mockImplementation(planPreset);
+    const nouveau = pret('c171', { signature: 'sig-c170', prerequis: [{ mod_id: 12604, file_id: null }, { mod_id: 31001, file_id: null, facultatif: true }] });
+    f.telecharger.mockImplementation(async (_id: number, _d: string, o: { modId: number; revisionPlan: string }) =>
+      o.modId === 102004 && o.revisionPlan === 'c170' ? { etat: 'plan_change', plan: nouveau } : { etat: 'pret' },
+    );
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 102004, nom: 'Sharp and Colorful' })).toBe(true);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    expect(f.poser.mock.calls.at(-1)?.[2]).toMatchObject({ modId: 102004, revisionPlan: 'c171' });
+  });
+
+  it('touche_parties : le motif servi (true), la phrase prudente d’avant (absent)', async () => {
+    f.preparer.mockResolvedValue({ ...prep(1, 2), touche_parties: true, touche_parties_motif: 'Ce mod ajoute des quêtes : tes parties le gardent.' });
+    f.plan.mockResolvedValue(pret('r'));
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Quêtes' })).toBe(true);
+    // L'abri dit au CONDITIONNEL : il n'est fait que si Frogtend sait où sont les parties.
+    expect(f.accords[0].lignes.join('\n')).toContain('💾 Ce mod ajoute des quêtes : tes parties le gardent. Tes parties sont mises à l’abri quand Frogtend sait où elles sont (jeu installé par Frogtend).');
+    expect(f.accords[0].lignes.join('\n')).not.toContain('mises à l’abri avant');
+    f.accords = [];
+    f.preparer.mockResolvedValue(prep(1, 2));
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Quêtes' })).toBe(true);
+    // Une seule mention de « Tes parties ».
+    expect(f.accords[0].lignes.join('\n')).toContain('💾 Tes parties : Attention aux parties. Elles sont mises à l’abri quand Frogtend sait où elles sont (jeu installé par Frogtend).');
+    expect(f.accords[0].lignes.join('\n').match(/Tes parties/g)).toHaveLength(1);
+    // L'abri, lui, est TOUJOURS fait (sauvegardes sacrées).
+    expect(f.abri).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('MS3a : relecture des experts (14/12)', () => {
+  it('des alertes : le focus d’office va sur « Annuler » ; sans alerte, sur le oui', async () => {
+    f.preparer.mockResolvedValue({ ...prep(1, 2), avertissement_pose: 'Désactive le nuage avant.' });
+    f.plan.mockResolvedValue(pret('r'));
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Q' })).toBe(true);
+    expect(f.accords[0].focusAnnuler).toBe(true);
+    f.accords = [];
+    f.preparer.mockResolvedValue(prep(1, 2));
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Q' })).toBe(true);
+    expect(f.accords[0].alertes).toEqual([]);
+    expect(f.accords[0].focusAnnuler).toBe(false);
+  });
+
+  it('un attendu posable sans fichier dit (file_id nul) n’est pas annoncé : sa question chiffrée reviendra', () => {
+    const a = (mod_id: number, besoin: 'requis' | 'facultatif', file_id: number | null) => ({ mod_id, nom: 'X', file_id, taille_octets: null, besoin, etat: 'posable' as const, motif: null });
+    const r = annoncesDeLAccord({ ...prep(1, 2), prerequis_attendus: [a(10, 'requis', 5), a(11, 'requis', null), a(12, 'facultatif', null), a(13, 'facultatif', 7)] }, [12]);
+    expect([...r.annonces]).toEqual([[10, 5]]);
+    // Le facultatif coché sans fichier reste VOULU (il sera préparé, avec sa question) ; le non coché ne l'est jamais.
+    expect([...(r.facultatifsOui ?? [])]).toEqual([12]);
+    expect([...(r.facultatifsNon ?? [])]).toEqual([13]);
   });
 });

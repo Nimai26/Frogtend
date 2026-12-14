@@ -1,6 +1,6 @@
 <script lang="ts">
   // Affiche la pile des fenêtres maison et les toasts. À poser une seule fois, dans la mise en page.
-  import { annulerDessus, fermerToast, MESSAGE_ARRET_ATTENTE, pile, type Dialogue } from './fenetres.svelte';
+  import { annulerDessus, fermerToast, MESSAGE_ARRET_ATTENTE, pile, valeursAccord, type Dialogue } from './fenetres.svelte';
   import { retenirFocus } from './focus';
   import { aucune, basculer as basculerFomod, choixCoches, cleEtape, cochesInitiales, estRadio, premierNouveau, refusFomod, rienCoche, type EtapeFomodFenetre } from './fomod';
   import { motifDuRefus } from './messages';
@@ -64,6 +64,15 @@
   let cases = $state<Record<number, boolean[]>>({});
   const cochees = (d: Extract<Dialogue, { sorte: 'cocher' }>) => cases[d.id] ?? d.coches;
   const valeursCochees = (d: Extract<Dialogue, { sorte: 'cocher' }>) => d.options.filter((_, i) => cochees(d)[i]).map((o) => o.valeur);
+  /** MS3a : déplie (ou replie) le détail d'un accord ; déplié, il est amené en vue SANS déplacer le focus (il reste sur
+   * le bouton « Voir le détail »). */
+  async function basculerDetail(d: Extract<Dialogue, { sorte: 'accord' }>) {
+    d.ouvert = !d.ouvert;
+    if (!d.ouvert) return;
+    await tick();
+    document.getElementById(`dlg-detail-${d.id}`)?.scrollIntoView?.({ block: 'nearest' });
+  }
+
   function basculer(d: Extract<Dialogue, { sorte: 'cocher' }>, i: number) {
     const l = [...cochees(d)];
     l[i] = !l[i];
@@ -133,7 +142,8 @@
     if (d.sorte === 'cocher') {
       const v = valeursCochees(d);
       if (v.length && !d.refus?.(v)) d.fermer(v);
-    } else if (d.sorte === 'confirmer' || d.sorte === 'rejoindre') d.fermer(true);
+    } else if (d.sorte === 'accord') d.fermer(valeursAccord(d));
+    else if (d.sorte === 'confirmer' || d.sorte === 'rejoindre') d.fermer(true);
     else if (d.sorte === 'demander') d.fermer(saisies[d.id] ?? d.valeur);
     else if (d.sorte === 'informer') d.fermer();
     // Lot C4c-3 : Entrée (ou A) sur une fenêtre d'attente qui a perdu le focus : « Annuler », son seul bouton.
@@ -169,13 +179,17 @@
   <div class="voile" role="presentation" onclick={(e) => e.target === e.currentTarget && d === dessus && d.sorte !== 'attente' && d.sorte !== 'fomod' && annulerDessus()}>
     <div
       class="boite"
-      role={d.sorte === 'confirmer' || d.sorte === 'informer' || d.sorte === 'conflit' || d.sorte === 'cestToi' || d.sorte === 'attente' || d.sorte === 'rejoindre'
+      role={d.sorte === 'confirmer' || d.sorte === 'accord' || d.sorte === 'informer' || d.sorte === 'conflit' || d.sorte === 'cestToi' || d.sorte === 'attente' || d.sorte === 'rejoindre'
         ? 'alertdialog'
         : 'dialog'}
       aria-modal="true"
       aria-busy={d.sorte === 'attente' ? 'true' : undefined}
       aria-labelledby="dlg-titre-{d.id}"
-      aria-describedby={d.sorte === 'attente' ? `dlg-message-${d.id}` : undefined}
+      aria-describedby={d.sorte === 'attente'
+        ? `dlg-message-${d.id}`
+        : d.sorte === 'accord'
+          ? `dlg-lignes-${d.id}${d.alertes.length ? ` dlg-alertes-${d.id}` : ''}`
+          : undefined}
       inert={d !== dessus}
       use:retenirFocus={{ marquer: marquerSiManette }}
     >
@@ -293,6 +307,48 @@
         {#if d.refus}<p class="refus" role="alert">{d.refus}</p>{/if}
       {/if}
 
+      {#if d.sorte === 'accord'}
+        <!-- MS3a : l'accord court. Les alertes ne se replient jamais ; une case est un bouton role=checkbox (A coche) ; le
+             détail se déplie par UN bouton aria-expanded qui reste en place (le focus ne bouge pas) ; rien sur onfocus. -->
+        <div class="accord">
+          <div class="lignes-accord" id="dlg-lignes-{d.id}">
+            {#each d.lignes as l, i (i)}<p class="ligne-accord">{l}</p>{/each}
+          </div>
+          {#if d.alertes.length}
+            <div class="alertes-accord" id="dlg-alertes-{d.id}">
+              {#each d.alertes as a, i (i)}<p>{a}</p>{/each}
+            </div>
+          {/if}
+          {#if d.elements.length}
+            <ul class="choix" role="group" aria-label="Ce qui peut venir avec">
+              {#each d.elements as e, i (i)}
+                <li>
+                  {#if e.coche === null}
+                    <p class="element-accord">
+                      <span>{e.libelle}</span>
+                      {#if e.detail}<span class="muted">{e.detail}</span>{/if}
+                    </p>
+                  {:else}
+                    <button class="btn option" role="checkbox" aria-checked={e.coche} onclick={() => (e.coche = !e.coche)}>
+                      <span><span aria-hidden="true">{e.coche ? '☑' : '☐'}</span> {e.libelle}</span>
+                      {#if e.detail}<span class="muted">{e.detail}</span>{/if}
+                    </button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if d.detail.length}
+            <button class="btn detail-bouton" aria-expanded={d.ouvert} aria-controls="dlg-detail-{d.id}" onclick={() => basculerDetail(d)}>
+              📋 {d.ouvert ? 'Cacher le détail' : 'Voir le détail'}
+            </button>
+            <div class="detail-accord" id="dlg-detail-{d.id}" hidden={!d.ouvert}>
+              {#each d.detail as l, i (i)}<p>{l}</p>{/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+
       {#if d.sorte === 'rejoindre'}
         <!-- SV4 : des étapes numérotées ; une valeur (adresse, mot de passe) en grand, à chasse fixe, sélectionnable. -->
         <ol class="etapes">
@@ -362,11 +418,15 @@
           <button class="btn" data-premier onclick={() => d.fermer('plus_tard')}>Décider plus tard</button>
         {:else}
           {#if !(d.sorte === 'choisir' && d.sansAnnuler)}
-            <button class="btn" data-premier={d.sorte === 'confirmer' && (d.danger || d.focusAnnuler) ? '' : undefined} onclick={annulerDessus}>
+            <button class="btn" data-premier={(d.sorte === 'confirmer' && (d.danger || d.focusAnnuler)) || (d.sorte === 'accord' && d.focusAnnuler) ? '' : undefined}
+              onclick={annulerDessus}
+            >
               {d.sorte === 'confirmer' && d.libelleAnnuler ? d.libelleAnnuler : 'Annuler'}
             </button>
           {/if}
-          {#if d.sorte === 'confirmer'}
+          {#if d.sorte === 'accord'}
+            <button class="btn primary" data-valider onclick={() => d.fermer(valeursAccord(d))}>{d.libelleValider}</button>
+          {:else if d.sorte === 'confirmer'}
             <button class="btn {d.danger ? 'danger' : 'primary'}" data-valider onclick={() => d.fermer(true)}>
               {d.libelleValider}
             </button>
@@ -566,6 +626,69 @@
   }
   .conseille {
     font-weight: 600;
+  }
+  /* MS3a : l'accord court (une fenêtre un peu plus large : les alertes et le détail). */
+  .boite:has(.accord) {
+    width: min(calc(520 * var(--u)), 94vw);
+  }
+  .accord {
+    display: grid;
+    gap: calc(8 * var(--u));
+    margin: 0 0 calc(14 * var(--u));
+  }
+  .accord p {
+    margin: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+  .lignes-accord {
+    display: grid;
+    gap: calc(8 * var(--u));
+  }
+  .ligne-accord {
+    font-size: calc(14 * var(--u));
+  }
+  .alertes-accord {
+    display: grid;
+    gap: calc(6 * var(--u));
+    border-left: calc(3 * var(--u)) solid var(--warn);
+    background: color-mix(in srgb, var(--warn) 10%, transparent);
+    border-radius: calc(8 * var(--u));
+    padding: calc(8 * var(--u)) calc(10 * var(--u));
+  }
+  .accord .choix {
+    margin: 0;
+  }
+  .element-accord {
+    display: grid;
+    gap: calc(2 * var(--u));
+    padding: calc(6 * var(--u)) calc(10 * var(--u));
+    border: 1px solid var(--line);
+    border-radius: calc(8 * var(--u));
+  }
+  .accord .option {
+    display: grid;
+    justify-items: start;
+    gap: calc(2 * var(--u));
+  }
+  .accord [aria-checked='true'] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .detail-bouton {
+    justify-self: start;
+  }
+  .detail-accord {
+    display: grid;
+    gap: calc(6 * var(--u));
+    font-size: calc(13 * var(--u));
+    border: 1px solid var(--line);
+    border-radius: calc(8 * var(--u));
+    background: var(--bg2);
+    padding: calc(8 * var(--u)) calc(10 * var(--u));
+  }
+  .detail-accord[hidden] {
+    display: none;
   }
   .actions {
     display: flex;

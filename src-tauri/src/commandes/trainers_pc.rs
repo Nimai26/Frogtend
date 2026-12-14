@@ -160,7 +160,7 @@ pub async fn trainer_etat(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> R
     let Some(domaine) = domaine_retenu(&s, id) else {
         return Ok(TrainerVu {
             etat: "sans_jeu_nexus",
-            message: Some("Frogtend ne sait pas encore à quel jeu de Nexus Mods correspond celui-ci : ouvre une fois « 📚 Tous les mods ».".into()),
+            message: Some("Frogtend ne sait pas encore à quel jeu de Nexus Mods correspond celui-ci : ouvre une fois « 📚 Trouver des mods ».".into()),
             avec_le_jeu: avec,
             ..Default::default()
         });

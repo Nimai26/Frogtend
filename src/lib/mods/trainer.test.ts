@@ -18,6 +18,9 @@ const f = vi.hoisted(() => ({
   informer: vi.fn(async (..._a: unknown[]) => {}),
   toast: vi.fn(),
   canape: false,
+  /** MS3a : la relecture du trainer (`trainer_etat`) et son installation. */
+  etat: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
+  installerT: vi.fn(async (..._a: unknown[]) => {}),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -35,6 +38,8 @@ vi.mock('$lib/api', () => ({
       f.journal.push(`sans abri ${a[1]}`);
       return f.sansAbri(...a);
     },
+    trainerEtat: (...a: unknown[]) => f.etat(...a),
+    trainerInstaller: (...a: unknown[]) => f.installerT(...a),
     trainerSansSauvegarde: async (_id: number, oui: boolean) => {
       if (oui) f.journal.push('retenu sans sauvegarde');
     },
@@ -72,7 +77,8 @@ vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'p1' } } }));
 vi.mock('./progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, t: (s: number) => Promise<unknown>) => t(1) }));
 
 const { lignesTouches, resumeTrainer, texteAccordTrainer, texteFenetreTrainer, libelleInstaller, ligneHorsLigne, messageEvenement, nomTrainer, CLAVIER_AU_CANAPE, LIGNE_ADMIN, LIGNE_SANS_SAUVEGARDE, SANS_TOUCHES } = await import('./trainer');
-const { preparerTrainer } = await import('./trainer.svelte');
+const { preparerTrainer, TrainerJeu } = await import('./trainer.svelte');
+const { trainerPose, SANS_JEU_NEXUS } = await import('./trainer');
 
 type Entree = (typeof registre)[number];
 
@@ -292,5 +298,33 @@ describe('les événements « trainer » de la partie', () => {
     expect(messageEvenement({ etat: 'reste_ouvert', message: null })?.texte).toBe('Le trainer est resté ouvert : ferme-le.');
     expect(messageEvenement({ etat: 'fenetre', message: null })?.type).toBe('erreur');
     expect(messageEvenement({ etat: 'autre', message: null })).toBeNull();
+  });
+});
+
+describe('MS3a (y) : posé ou pas, et ce que dit l’installation', () => {
+  it('un seul juge de « posé » : à jour ou nouvelle version proposée ; à poser, sans outil ou rien lu : non', () => {
+    expect(trainerPose(cyberpunk('deja_pose'))).toBe(true);
+    expect(trainerPose(cyberpunk('mise_a_jour'))).toBe(true);
+    expect(trainerPose(cyberpunk('a_poser'))).toBe(false);
+    expect(trainerPose({ outil: null })).toBe(false);
+    expect(trainerPose(null)).toBe(false);
+    expect(SANS_JEU_NEXUS).toBe('🎯 Trainer : il sera proposé ici une fois le jeu de Nexus Mods choisi.');
+  });
+
+  it('installé et relu posé : « il est dans 🧩 Installés » ; relecture ratée : la phrase simple, jamais une promesse', async () => {
+    for (const [relu, attendu] of [
+      [cyberpunk('deja_pose'), '🎯 « Trainer FLiNG (46 options) » installé : il est dans « 🧩 Installés », lance-le avec « 🎯 Jouer avec le trainer ».'],
+      [null, '🎯 « Trainer FLiNG (46 options) » installé.'],
+    ] as const) {
+      f.toast.mockClear();
+      const t = new TrainerJeu();
+      t.vu = cyberpunk();
+      f.etat.mockImplementation(async () => {
+        if (relu === null) throw new Error('hors ligne');
+        return relu;
+      });
+      expect(await t.installer()).toBe(true);
+      expect(f.toast).toHaveBeenCalledWith(attendu, 'ok');
+    }
   });
 });

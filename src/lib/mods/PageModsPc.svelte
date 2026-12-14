@@ -14,7 +14,7 @@
   // M4a (04/12, contrat 1.64) : un troisième mode, « 📦 Packs » (⭐ conseillés par Firehouse, les miens, ceux de la
   // famille ; installer, copier, renommer, partager, supprimer), et « 💾 Garder ma sélection comme pack » dans « Mes
   // mods » — au bureau comme au canapé (renommer, qui demande un champ de texte, se fait à l'écran du PC).
-  // M5a (04/12, contrat 1.63 lot 4a) : la section « 🎯 Trainer » (BlocTrainer), dans « Mes mods ».
+  // M5a (04/12, contrat 1.63 lot 4a) : la section « 🎯 Trainer » (BlocTrainer), dans « 🧩 Installés » une fois posé (MS3a).
   // MS2 (13/12, décision de Seb) : une vraie barre d'onglets « 🧩 Installés | 📚 Trouver des mods | 📦 Packs » ; la page
   // s'ouvre sur « Trouver des mods ▸ ⭐ Recommandés » quand rien n'est dans le jeu, sur « Installés » sinon (décidé une
   // fois par jeu et profil, jamais par-dessus un choix de la personne). « Installés » ne montre que ce qui est DANS le jeu ;
@@ -37,6 +37,8 @@
   import { tick, untrack } from 'svelte';
   import BlocModsVortex from './BlocModsVortex.svelte';
   import BlocTrainer from './BlocTrainer.svelte';
+  import { TrainerJeu } from './trainer.svelte';
+  import { trainerPose } from './trainer';
   import { blocVortexEnTete, commandePc, detailPc, estDuPasse, libelleCommandePc, libellePasse, modsSeulement, ONGLETS_PAGE_PC, ouvertureModsPc, resumeDansLeJeu } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
@@ -102,12 +104,29 @@
   const bandeau = new BandeauAntiTriche();
   const antiTriche = $derived(bandeau.texte(nx.antiTricheTexte));
 
+  /** MS3a (y, Seb 14/12) : le trainer du jeu, lu par la page (jamais celui d'un autre profil) : montré dans « 🧩 Installés »
+   * seulement une fois posé, sinon dans « 📚 Trouver des mods ». */
+  const trainer = new TrainerJeu();
+  const trainerEstPose = $derived(trainerPose(trainer.vu));
+  /** Le trainer vient d'être posé depuis « Trouver des mods » (après un SUCCÈS seulement) : il y reste le temps de dire
+   * où il est (le focus ne se perd pas) ; oublié en changeant d'onglet, de jeu ou de profil. */
+  let trainerGardeIci = $state(false);
+  /** Une installation lancée depuis « Trouver des mods » est en cours : le bloc reste où il est jusqu'à sa fin. */
+  let trainerEnPose = $state(false);
+
   $effect(() => {
     const [j, p, ok] = [jeu, profil, possibles];
     untrack(() => {
       bandeau.lire(j, ok);
       ms.ouvrir(j, titre, ok);
       const cle = `${j}:${p ?? ''}`;
+      // Un autre jeu ou un autre profil : le trainer est relu (jamais celui d'un autre profil) ; même jeu, même profil :
+      // jamais pendant une action sur le trainer (une installation en cours garde son bloc et son focus).
+      if (cle !== cleOuverte || !trainer.occupe) {
+        trainerGardeIci = false;
+        if (ok) void trainer.ouvrir(j);
+        else trainer.vu = null;
+      }
       if (cle !== cleOuverte) {
         cleOuverte = cle;
         // Un autre jeu ou un autre profil : « Tous les mods » repart de zéro (jamais la liste d'un autre profil).
@@ -170,6 +189,7 @@
     // Retour sur « Mes mods » : relue (un mod posé depuis « Tous les mods », un pack, un retrait… — Seb 06/12 : Cyber
     // Engine Tweaks posé, absent de « Mes mods »).
     if (m === 'mes' && parLaPersonne) void ms.relire();
+    trainerGardeIci = false;
     mode = m;
     if (!parLaPersonne) return;
     await tick();
@@ -224,6 +244,8 @@
         void ms.relire();
         if (nxOuverte) void nx.relire();
         if (pkOuverte) void pk.relire();
+        // Le trainer a pu être confirmé, ou retiré.
+        if (ms.possibles) void trainer.relire();
       });
     partieAvant = p;
   });
@@ -364,7 +386,7 @@
       <BlocModsVortex id={jeu} {titre} deplie listes={false} onchange={() => ms.relire()} />
     {/if}
     <!-- M5a : le trainer FLiNG du jeu (contrat 1.63 lot 4a), au bureau comme au canapé. -->
-    {#if ms.possibles}<BlocTrainer {jeu} {profil} {canape} versTous={() => void changerMode('tous')} />{/if}
+    {#if ms.possibles && trainerEstPose && !trainerGardeIci && !trainerEnPose}<BlocTrainer t={trainer} {jeu} {canape} lieu="installes" />{/if}
     <!-- Le lecteur d'écran n'annonce que l'ÉTAPE puis la fin, jamais le pourcentage qui bouge. -->
     <span class="annonce" aria-live="polite">{ms.annonce}</span>
   </section>
@@ -472,6 +494,19 @@
        les mods proposés par Firehouse restent visibles pendant que Nexus charge ou s'il échoue (ils n'en dépendent pas). -->
   {@render bandeauAntiTriche()}
   {@render proposesFirehouse()}
+  <!-- MS3a (y) : un trainer PAS ENCORE posé se trouve ici (un outil non installé n'est pas « dans le jeu ») ; juste posé
+       d'ici, il y reste le temps de dire où il est, avec « 🧩 Voir dans Installés ». -->
+  {#if ms.possibles && (!trainerEstPose || trainerGardeIci || trainerEnPose)}
+    <BlocTrainer
+      t={trainer}
+      {jeu}
+      {canape}
+      lieu="trouver"
+      avantInstaller={() => (trainerEnPose = true)}
+      apresInstaller={(ok) => ([trainerGardeIci, trainerEnPose] = [ok, false])}
+      versInstalles={() => void changerMode('mes')}
+    />
+  {/if}
 {/snippet}
 
 {#snippet proposesFirehouse()}

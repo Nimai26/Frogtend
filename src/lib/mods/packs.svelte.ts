@@ -19,7 +19,7 @@ import { installerPack } from './installPack';
 import { dansOngletPack, indexRecherchePacks, lignesPacks, nomProposeSelection, ONGLETS_PACKS, pourquoiVidePacks, texteSelectionGardee, type PackLigne } from './packs';
 
 /** Firehouse n'a pas encore préparé les mods de ce jeu : pas de pack possible. */
-export const SANS_JEU_NEXUS = 'Firehouse n’a pas encore préparé les mods de ce jeu : les packs viendront avec eux (voir « 📚 Tous les mods »).';
+export const SANS_JEU_NEXUS = 'Firehouse n’a pas encore préparé les mods de ce jeu : les packs viendront avec eux (voir « 📚 Trouver des mods »).';
 /** Hors ligne : la liste gardée pour ce profil, sans action. */
 export const PACKS_HORS_LIGNE = '📴 Firehouse ne répond pas : voici les packs vus la dernière fois. Pour en installer un, attends que Firehouse réponde.';
 /** Un pack modifié chez Firehouse entre la lecture et le geste. */

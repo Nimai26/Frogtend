@@ -1,0 +1,8 @@
+{
+ "_origine": "Contrat 1.70 § 5 (premier exemple), recopié : Firehouse n'a relevé aucun plan refuse réel le 14/12 (Firehouse 4.100.1 : un prérequis requis refusé refuse le mod entier).",
+ "etat": "refuse",
+ "motif": "Ce mod a besoin d'un autre mod « SkyUI » qui ne peut pas être posé : Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie.",
+ "touche_parties": null,
+ "touche_parties_motif": "Impossible de le dire avant d'avoir vu les fichiers du mod.",
+ "boutique": "epic"
+}

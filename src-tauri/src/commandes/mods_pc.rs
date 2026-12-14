@@ -691,6 +691,100 @@ pub struct Preparation {
     pub outils_connus: bool,
     /// M3c : la place du mod décompressé (plan prêt), en octets.
     pub place_mod: Option<u64>,
+    /// MS3a : le plan lu avant le oui refuse le mod (`refuse`, `inconnu`, `boutique_inconnue`, `a_la_main`, un prérequis
+    /// requis refusé, un plan illisible…) : la phrase à dire, SANS bouton d'accord (rien n'est préparé chez Firehouse).
+    pub refus: Option<String>,
+    /// MS3a (contrat 1.70) : ce que le plan lu dit en plus (prérequis attendus, parties, durée, octets).
+    #[serde(flatten)]
+    pub p170: Vu170,
+}
+
+/// MS3a : un prérequis attendu, tel que l'écran le lit (`deja_pose` : déjà posé par Frogtend dans ce jeu).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct PrerequisAttenduVu {
+    #[serde(flatten)]
+    pub p: nr::PrerequisAttendu,
+    pub deja_pose: bool,
+}
+
+/// MS3a : ce que l'écran lit des clés du contrat 1.70 d'un mod seul (toutes facultatives : absentes = comme avant).
+#[derive(Serialize, Debug, Clone, Default, PartialEq)]
+pub struct Vu170 {
+    /// `None` : pas servi (la liste de la fiche vaut) ; sinon elle REMPLACE celle de la fiche.
+    pub prerequis_attendus: Option<Vec<PrerequisAttenduVu>>,
+    /// `None` : on ne sait pas (`null`) ou pas servi — l'écran garde alors sa phrase prudente.
+    pub touche_parties: Option<bool>,
+    pub touche_parties_motif: Option<String>,
+    /// En secondes.
+    pub duree_s: Option<nr::DureeEstimee>,
+    pub octets_a_transferer: Option<u64>,
+    pub octets_prerequis: Option<u64>,
+}
+
+impl Vu170 {
+    /// D'après le plan lu (`poses` : les mods de ce domaine déjà posés par Frogtend dans ce jeu).
+    pub fn de(p: &nr::Plan170, poses: &[u64]) -> Self {
+        Vu170 {
+            prerequis_attendus: p.prerequis_attendus.as_ref().map(|l| {
+                l.iter().map(|x| PrerequisAttenduVu { deja_pose: x.mod_id.is_some_and(|m| poses.contains(&m)), p: x.clone() }).collect()
+            }),
+            touche_parties: p.touche_parties.flatten(),
+            touche_parties_motif: p.touche_parties_motif.clone(),
+            duree_s: p.duree_estimee_s.clone(),
+            octets_a_transferer: p.octets_a_transferer,
+            octets_prerequis: p.octets_prerequis,
+        }
+    }
+}
+
+/// MS3a : les clés 1.70 d'une réponse du plan (prête, à choisir ou arrêtée) ; une autre réponse : aucune.
+pub fn plan170_de(r: &nr::ReponsePlan) -> Option<&nr::Plan170> {
+    match r {
+        nr::ReponsePlan::Pret(p) | nr::ReponsePlan::AChoisir(p) => Some(&p.p170),
+        nr::ReponsePlan::Arret { p170, .. } => Some(p170),
+        _ => None,
+    }
+}
+
+/// MS3a : le plan lu AVANT le oui refuse-t-il le mod ? Une LISTE BLANCHE (relecture des experts, 14/12) : seuls passent
+/// un plan prêt, un FOMOD à choisir (des choix, sans nouvel `obtenir`) et un `a_obtenir` (Firehouse n'a pas encore le
+/// fichier). Tout autre arrêt, même d'un état encore inconnu de Frogtend, est dit avec sa phrase (`refuse`, `inconnu`,
+/// `a_la_main` avec ses gestes, `boutique_inconnue`…) ; un 409 ou un choix invalide avant le oui : [`PLAN_NON_VERIFIE`].
+/// Puis un prérequis REQUIS refusé (contrat 1.70 § 2.1, par son nom).
+pub fn refus_avant_le_oui(r: &nr::ReponsePlan) -> Option<String> {
+    match r {
+        nr::ReponsePlan::Pret(_) | nr::ReponsePlan::AChoisir(_) => {}
+        nr::ReponsePlan::Arret { etat, effets_absents, .. } if etat == "a_obtenir" && effets_absents.is_empty() => {}
+        nr::ReponsePlan::Arret { etat, motif, texte, effets_absents, .. } => {
+            return Some(nr::message_arret(etat, motif.as_deref(), texte.as_deref(), effets_absents));
+        }
+        nr::ReponsePlan::ChoixInvalide(_) | nr::ReponsePlan::PlanChange { .. } => return Some(PLAN_NON_VERIFIE.into()),
+    }
+    let x = plan170_de(r)?.requis_refuse()?;
+    let nom = crate::mods::nom_ou_autre_mod(x.nom.as_deref());
+    Some(match &x.motif {
+        Some(m) => format!("Ce mod a besoin de {nom}, qui ne peut pas être posé : {m} Rien n'est téléchargé."),
+        None => format!("Ce mod a besoin de {nom}, qui ne peut pas être posé : rien n'est téléchargé."),
+    })
+}
+
+/// MS3a : la phrase d'un plan qui n'a pas pu être lu avant le oui (jamais un accord sans lui).
+pub const PLAN_NON_VERIFIE: &str = "Firehouse n'a pas pu vérifier ce mod : rien n'est téléchargé. Réessaie dans un moment.";
+
+/// MS3a (Firehouse 4.100.1) : le plan répond 504 `nexus_indisponible` : Nexus est muet, réessayer plus tard est vrai.
+pub const PLAN_NEXUS_MUET: &str = "Firehouse n'a pas pu vérifier ce mod pour l'instant (Nexus Mods ne répond pas) : rien n'est téléchargé. Réessaie plus tard.";
+
+/// MS3a : le plan répond 404 (mod inconnu, ou caché à ce profil) : réessayer ne sert à rien.
+pub const PLAN_INTROUVABLE: &str = "Ce mod n'est pas reconnu par Firehouse (ou il n'est pas montré à ce profil) : rien n'est téléchargé.";
+
+/// MS3a : la phrase d'un plan qui n'a pas pu être lu avant le oui, selon l'erreur ; un jeton refusé (401) remonte.
+pub fn refus_plan_illisible(e: Erreur) -> Resultat<String> {
+    match e {
+        e @ Erreur::JetonRefuse(_) => Err(e),
+        Erreur::Introuvable(_) => Ok(PLAN_INTROUVABLE.into()),
+        e if nr::est_nexus_muet(&e) => Ok(PLAN_NEXUS_MUET.into()),
+        _ => Ok(PLAN_NON_VERIFIE.into()),
+    }
 }
 
 /// M3c : ce que le plan lu avant le premier accord dit des OUTILS : leurs clés (actions `installer_outil` d'un plan prêt,
@@ -754,6 +848,9 @@ pub struct OutilVu {
     pub place: u64,
     pub duree_min: u64,
     pub duree_max: u64,
+    /// MS3a (contrat 1.70 § 4) : la durée en SECONDES quand Firehouse la sert (sinon l'écran se replie sur les minutes).
+    pub duree_s_min: Option<u64>,
+    pub duree_s_max: Option<u64>,
     pub avertissements: Vec<AvertissementVu>,
     /// `a_poser`, `deja_pose` (même révision), `mise_a_jour` (une autre révision est posée : proposée, jamais imposée).
     pub etat: String,
@@ -783,6 +880,8 @@ impl OutilVu {
             place: o.place_disque_octets,
             duree_min: o.duree_estimee_min.min,
             duree_max: o.duree_estimee_min.max,
+            duree_s_min: o.duree_estimee_s.as_ref().map(|d| d.min),
+            duree_s_max: o.duree_estimee_s.as_ref().map(|d| d.max),
             avertissements: nr::avertissements_lus(&o.avertissements),
             etat: etat.into(),
             version_posee,
@@ -897,11 +996,36 @@ pub async fn preparer_outils(
             savoir.motif_sans_pose(),
         ));
     }
+    let principal = fichier_du_mod(relais, domaine, mod_id, file_id).await?;
+    preparer_depuis(relais, domaine, mod_id, principal, savoir, poses, registre, garde, garde_pc, None).await
+}
+
+/// Le fichier du mod dit dans l'accord : `file_id` imposé (un prérequis), sinon le principal le plus récent.
+pub async fn fichier_du_mod(relais: &nr::Relais<'_>, domaine: &str, mod_id: u64, file_id: Option<u64>) -> Resultat<FichierVu> {
     let fichiers = relais.fichiers(domaine, mod_id).await?.ok_or_else(|| Erreur::Introuvable("Ce mod n'est plus sur Nexus Mods.".into()))?;
     let principal = match file_id {
         Some(f) => fichiers.fichiers.iter().find(|x| x.file_id == f).ok_or_else(|| Erreur::Introuvable("Le fichier demandé pour ce mod n'est plus sur Nexus Mods : rien n'est fait.".into()))?,
         None => fichier_principal(&fichiers).ok_or_else(|| Erreur::Refus("Ce mod n'a pas de fichier principal à installer d'un clic : rien n'est fait.".into()))?,
     };
+    Ok(FichierVu::de(principal))
+}
+
+/// `preparer_outils` d'après le fichier déjà choisi. MS3a : `attendus` (le `prerequis_attendus` servi par le plan, contrat
+/// 1.70) REMPLACE la liste des mods prérequis de la fiche (qui n'est alors plus lue que pour ses outils, ses DLC et ses
+/// prérequis externes) : `prerequis` reste vide, l'écran lit `prerequis_attendus`.
+#[allow(clippy::too_many_arguments)]
+pub async fn preparer_depuis(
+    relais: &nr::Relais<'_>,
+    domaine: &str,
+    mod_id: u64,
+    principal: FichierVu,
+    savoir: &SavoirVu,
+    poses: &[u64],
+    registre: Option<&nr::RegistreOutils>,
+    garde: Option<&std::path::Path>,
+    garde_pc: Option<&std::path::Path>,
+    attendus: Option<&[nr::PrerequisAttendu]>,
+) -> Resultat<Preparation> {
     let fiche = relais.fiche(domaine, mod_id).await?;
     let p = fiche.as_ref().and_then(|f| f.prerequis.clone()).unwrap_or_default();
     let mut prerequis = Vec::new();
@@ -917,6 +1041,10 @@ pub async fn preparer_outils(
             if dit && !outils.iter().any(|v: &OutilVu| v.cle == o.cle) {
                 outils.push(OutilVu::de(o, if o.portee == "pc" { garde_pc } else { garde }));
             }
+            continue;
+        }
+        // MS3a : les prérequis attendus du plan font foi (jamais la fiche en plus).
+        if attendus.is_some() {
             continue;
         }
         let deja_pose = poses.contains(&x.mod_id);
@@ -935,7 +1063,7 @@ pub async fn preparer_outils(
     let nom_de = |v: &serde_json::Value| v.get("nom").and_then(serde_json::Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(String::from);
     let autres_prerequis = p.dlc.iter().chain(p.externes.iter()).filter_map(nom_de).collect();
     Ok(Preparation {
-        fichier: FichierVu::de(principal),
+        fichier: principal,
         prerequis,
         autres_prerequis,
         a_confirmer: savoir.etat == "a_confirmer",
@@ -950,7 +1078,82 @@ pub async fn preparer_outils(
         preset: false,
         outils_connus: false,
         place_mod: None,
+        refus: None,
+        p170: Vu170::default(),
     })
+}
+
+/// MS3a : une préparation REFUSÉE avant le oui : le fichier et la phrase, rien d'autre (l'écran ne montre aucun accord).
+pub fn preparation_refusee(fichier: FichierVu, savoir: &SavoirVu, refus: String) -> Preparation {
+    Preparation {
+        fichier,
+        prerequis: Vec::new(),
+        autres_prerequis: Vec::new(),
+        a_confirmer: savoir.etat == "a_confirmer",
+        sauvegardes: None,
+        version_exe: savoir.version_exe.clone(),
+        avertissement_pose: None,
+        chargeurs_hors_frogtend: Vec::new(),
+        outils: Vec::new(),
+        avertissements: Vec::new(),
+        a_la_main: Vec::new(),
+        gestionnaire: savoir.gestionnaire.clone(),
+        preset: false,
+        outils_connus: false,
+        place_mod: None,
+        refus: Some(refus),
+        p170: Vu170::default(),
+    }
+}
+
+/// MS3a : l'accord d'un mod, préparé d'après son plan lu AVANT le oui (une simple lecture : rien n'est préparé chez
+/// Firehouse, aucun `obtenir` ne part). Un plan qui refuse le mod (ou un prérequis requis refusé), un plan illisible ou
+/// injoignable (sauf un jeton refusé, qui remonte) : la préparation porte `refus`, et l'écran ne montre aucun accord.
+/// Sinon : les prérequis attendus du plan (s'il les sert) remplacent ceux de la fiche, et ses avertissements, gestes,
+/// outils et clés 1.70 entrent dans ce premier accord. Rend aussi le plan lu (pour les vérifications de l'appelant).
+#[allow(clippy::too_many_arguments)]
+pub async fn preparer_avant_le_oui(
+    relais: &nr::Relais<'_>,
+    domaine: &str,
+    mod_id: u64,
+    file_id: Option<u64>,
+    savoir: &SavoirVu,
+    poses: &[u64],
+    registre: Option<&nr::RegistreOutils>,
+    garde: Option<&std::path::Path>,
+    garde_pc: Option<&std::path::Path>,
+    version: &nr::VersionJeu,
+) -> Resultat<(Preparation, Option<nr::ReponsePlan>)> {
+    if !savoir.utilisable() {
+        return Err(Erreur::Refus(savoir.motif_sans_pose()));
+    }
+    let principal = fichier_du_mod(relais, domaine, mod_id, file_id).await?;
+    let r = match relais.plan(domaine, mod_id, principal.file_id, None, &[], None, version).await {
+        Ok(r) => r,
+        Err(e) => return Ok((preparation_refusee(principal, savoir, refus_plan_illisible(e)?), None)),
+    };
+    if let Some(m) = refus_avant_le_oui(&r) {
+        return Ok((preparation_refusee(principal, savoir, m), None));
+    }
+    // M3c : un second preset : dit AVANT le oui.
+    if let (nr::ReponsePlan::Pret(pl), Some(g)) = (&r, garde) {
+        if crate::mods::preset_deja_choisi(g, pl) {
+            return Ok((preparation_refusee(principal, savoir, crate::mods::PRESET_DEJA_CHOISI.into()), None));
+        }
+    }
+    let attendus = plan170_de(&r).and_then(|x| x.prerequis_attendus.as_deref());
+    let mut p = match preparer_depuis(relais, domaine, mod_id, principal.clone(), savoir, poses, registre, garde, garde_pc, attendus).await {
+        Ok(p) => p,
+        // Un refus (un prérequis de la fiche sans fichier à installer d'un clic) : dit comme les autres, sans accord.
+        Err(Erreur::Refus(m)) => return Ok((preparation_refusee(principal, savoir, m), None)),
+        Err(e) => return Err(e),
+    };
+    // M3a : les avertissements du plan, dès son état `a_obtenir` ; M3b : les gestes à la main aussi.
+    p.avertissements = avertissements_du_plan(&r);
+    p.a_la_main = gestes_du_plan(&r);
+    p.p170 = plan170_de(&r).map(|x| Vu170::de(x, poses)).unwrap_or_default();
+    completer_preparation(&mut p, &r, registre, garde, garde_pc);
+    Ok((p, Some(r)))
 }
 
 /// Le profil ouvert est celui pour qui l'interface lit (`None` : pas d'attente) — une simple lecture, sans accord.
@@ -995,36 +1198,32 @@ pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     // refusé, qui remonte).
     let registre = garder_401(registre_outils(&s, &relais).await)?;
     let garde_pc = outils_pc(&app).ok().map(|o| o.garde);
-    let mut p = preparer_outils(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref(), garde_pc.as_deref()).await?;
-    // M3a : les avertissements du plan, dès son état `a_obtenir` (une lecture du plan, rien n'est préparé chez
-    // Firehouse) ; un échec n'empêche rien (ils seront dits plus tard, avant tout téléchargement sur le PC).
+    // MS3a : le plan lu AVANT le oui (une lecture : rien n'est préparé chez Firehouse) ; un refus est rendu dans la
+    // préparation (l'écran le dit sans bouton d'accord).
     let version = nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: savoir.version_exe.clone() };
-    if let Some(r) = garder_401(relais.plan(&domaine, mod_id, p.fichier.file_id, None, &[], None, &version).await)? {
-        p.avertissements = avertissements_du_plan(&r);
-        // M3b : les gestes à la main aussi (plan `a_obtenir` compris) : dits AVANT le oui, dans ce premier accord.
-        p.a_la_main = gestes_du_plan(&r);
-        // M3c : un preset dont des effets manquent : dit AVANT le oui (leur nombre seul).
-        if let nr::ReponsePlan::Arret { etat, motif, texte, effets_absents, .. } = &r {
-            if !effets_absents.is_empty() {
-                return Err(Erreur::Refus(nr::message_arret(etat, motif.as_deref(), texte.as_deref(), effets_absents)));
-            }
-        }
-        // M3c : un second preset : dit AVANT le oui.
-        if let (nr::ReponsePlan::Pret(pl), Some(g)) = (&r, &garde) {
-            if crate::mods::preset_deja_choisi(g, pl) {
-                return Err(Erreur::Refus(crate::mods::PRESET_DEJA_CHOISI.into()));
-            }
-        }
-        completer_preparation(&mut p, &r, registre.as_ref(), garde.as_deref(), garde_pc.as_deref());
-        // M3c : un outil posé selon le jeu (ReShade) qui ne peut pas l'être (64 bits, affichage) : dit AVANT le oui.
-        if let (Some(reg), Some(racines)) = (registre.as_ref(), racines_du_jeu(&j)) {
-            for o in p.outils.iter().filter(|o| o.etat != "deja_pose") {
-                if let Some(x) = reg.outil(&o.cle) {
-                    crate::mods::installation_de_l_outil(x, &savoir_brut, &racines)?;
+    let (mut p, r) = preparer_avant_le_oui(&relais, &domaine, mod_id, file_id, &savoir, &poses, registre.as_ref(), garde.as_deref(), garde_pc.as_deref(), &version).await?;
+    // M3c : un outil posé selon le jeu (ReShade) qui ne peut pas l'être (64 bits, affichage) : dit AVANT le oui.
+    if let (Some(_), Some(reg), Some(racines)) = (&r, registre.as_ref(), racines_du_jeu(&j)) {
+        for o in p.outils.iter().filter(|o| o.etat != "deja_pose") {
+            if let Some(x) = reg.outil(&o.cle) {
+                if let Err(e) = crate::mods::installation_de_l_outil(x, &savoir_brut, &racines) {
+                    match e {
+                        Erreur::Refus(m) => {
+                            p = preparation_refusee(p.fichier.clone(), &savoir, m);
+                            break;
+                        }
+                        autre => return Err(autre),
+                    }
                 }
             }
         }
     }
+    // Journal : des nombres seulement (jamais un nom, un motif ni une phrase).
+    noyau.journaliser(&format!(
+        "mod nexus {domaine}/{mod_id} : accord préparé ({}, {} prérequis attendu(s))",
+        if p.refus.is_some() { "refusé avant le oui" } else { "à proposer" },
+        p.p170.prerequis_attendus.as_ref().map_or(0, Vec::len)
+    ));
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
@@ -1109,6 +1308,8 @@ pub async fn mods_pc_obtenir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, d
 pub struct PrerequisPlan {
     pub mod_id: u64,
     pub file_id: Option<u64>,
+    /// MS3a (contrat 1.70 § 2.3) : la personne peut le décocher (le plan reste valable sans lui).
+    pub facultatif: bool,
 }
 
 /// Un plan, tel que l'écran le lit.
@@ -1136,6 +1337,10 @@ pub enum PlanVu {
         reglages: usize,
         /// M3c (contrat 1.63 lot 3) : le mod est un PRESET ReShade (`preset_reshade`) : Frogtend le choisit lui-même.
         preset: bool,
+        /// MS3a (contrat 1.70) : prérequis attendus, parties, durée en secondes, octets à transférer (`poses` inconnus
+        /// ici : `deja_pose` toujours faux).
+        #[serde(flatten)]
+        p170: Vu170,
     },
     /// Des choix à faire (installateur du mod) : `fomod` complet, à cocher, puis redemander avec TOUS les choix.
     AChoisir { fomod: nr::Fomod },
@@ -1181,7 +1386,7 @@ pub fn vu_du_plan(r: nr::ReponsePlan) -> PlanVu {
             let prerequis = actions
                 .iter()
                 .filter_map(|a| match a {
-                    nr::ActionPlan::InstallerPrerequis { mod_id, file_id, .. } => Some(PrerequisPlan { mod_id: *mod_id, file_id: *file_id }),
+                    nr::ActionPlan::InstallerPrerequis { mod_id, file_id, facultatif, .. } => Some(PrerequisPlan { mod_id: *mod_id, file_id: *file_id, facultatif: *facultatif }),
                     _ => None,
                 })
                 .collect();
@@ -1211,6 +1416,7 @@ pub fn vu_du_plan(r: nr::ReponsePlan) -> PlanVu {
                 a_la_main,
                 reglages,
                 preset: p.preset_reshade.as_ref().is_some_and(|x| !x.is_null()),
+                p170: Vu170::de(&p.p170, &[]),
             }
         }
         nr::ReponsePlan::AChoisir(p) => match p.fomod {
@@ -1562,7 +1768,7 @@ pub async fn outils_pour_la_pose(
 /// inconnu du registre, ou de portée `pc` (pas encore géré) : ARRÊT, rien n'est téléchargé.
 pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde: Option<&std::path::Path>, garde_pc: Option<&std::path::Path>) -> PlanVu {
     match vu {
-        PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils_cles, avertissements, a_la_main, reglages, preset, .. } => {
+        PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils_cles, avertissements, a_la_main, reglages, preset, p170, .. } => {
             let mut outils = Vec::new();
             if !outils_cles.is_empty() {
                 let Some(r) = registre else {
@@ -1584,7 +1790,7 @@ pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde
                     }
                 }
             }
-            PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages, preset }
+            PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages, preset, p170 }
         }
         PlanVu::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(completer_outils(*nouveau, registre, garde, garde_pc)) },
         autre => autre,
@@ -2161,11 +2367,13 @@ mod tests {
     #[test]
     fn un_plan_pret_se_lit_avec_ses_prerequis_et_sa_signature() {
         match vu_du_plan(plan_de(ex::PLAN_PREREQUIS)) {
-            PlanVu::Pret { revision_plan, prerequis, compatibilite, signature, taille_decompressee, outils, outils_cles, avertissements, a_la_main, reglages, preset } => {
+            PlanVu::Pret { revision_plan, prerequis, compatibilite, signature, taille_decompressee, outils, outils_cles, avertissements, a_la_main, reglages, preset, p170 } => {
                 assert_eq!(revision_plan, "7d73287e");
                 // M3a : un plan 1.62 n'a ni outil, ni avertissement, ni geste à la main, ni réglage (ni preset : M3c).
                 assert!(outils.is_empty() && outils_cles.is_empty() && avertissements.is_empty() && a_la_main.is_empty() && reglages == 0 && !preset);
-                assert_eq!(prerequis, vec![PrerequisPlan { mod_id: 2380, file_id: None }]);
+                // MS3a : un plan d'avant 1.70 : aucune de ses clés (comportement d'avant gardé).
+                assert_eq!(p170, Vu170::default());
+                assert_eq!(prerequis, vec![PrerequisPlan { mod_id: 2380, file_id: None, facultatif: false }]);
                 assert_eq!(compatibilite.and_then(|c| c.compatible), Some(true));
                 assert_eq!((signature.len(), taille_decompressee), (16, Some(3_587_470)));
             }
@@ -2839,7 +3047,7 @@ mod tests {
             assert!(matches!(vu_du_plan(nr::lire_plan(&v, "residentevil42023", 14, 6737).unwrap()), PlanVu::Arret { cause: c, .. } if c == cause), "{etat}");
         }
         // Le plan réel de RE4 « Skip Intro » : prêt, il demande Fluffy (nexus:14, fichier principal).
-        assert!(matches!(vu_du_plan(plan_de(m::PLAN_RE4_SKIP_INTRO)), PlanVu::Pret { prerequis, .. } if prerequis == vec![PrerequisPlan { mod_id: 14, file_id: None }]));
+        assert!(matches!(vu_du_plan(plan_de(m::PLAN_RE4_SKIP_INTRO)), PlanVu::Pret { prerequis, .. } if prerequis == vec![PrerequisPlan { mod_id: 14, file_id: None, facultatif: false }]));
     }
     // ---- M2d, corrections après revue ----
 
@@ -3119,7 +3327,7 @@ mod tests {
 
     #[test]
     fn les_avertissements_du_plan_se_lisent_des_a_obtenir() {
-        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})], a_la_main: vec![], effets_absents: vec![], outils_attendus: None, preset: false };
+        let a = nr::ReponsePlan::Arret { etat: "a_obtenir".into(), motif: None, texte: None, avertissements: vec![serde_json::json!({"sorte": "antivirus", "quand": "installation", "texte": "T."})], a_la_main: vec![], effets_absents: vec![], outils_attendus: None, preset: false, p170: nr::Plan170::default() };
         assert_eq!(avertissements_du_plan(&a)[0].sorte, "antivirus");
         assert_eq!(avertissements_du_plan(&plan_d3())[0].sorte, "dll_deposee");
         assert!(avertissements_du_plan(&nr::ReponsePlan::ChoixInvalide("x".into())).is_empty());
@@ -3246,6 +3454,8 @@ mod tests_m3b {
             preset: false,
             outils_connus: false,
             place_mod: None,
+            refus: None,
+            p170: Vu170::default(),
         }
     }
 
@@ -3312,5 +3522,210 @@ mod tests_m3b {
         // Un plan sans outil posé selon le jeu : rien n'est lu.
         let ordinaire = nr::ReponsePlan::Pret(serde_json::from_str(crate::nexus_relais::exemples_162::PLAN_PREREQUIS).unwrap());
         assert!(outils_selon_le_jeu(&vu_du_plan(ordinaire), None).is_empty());
+    }
+}
+
+/// MS3a : le contrat 1.70 avant le oui (prérequis attendus, refus dit avant tout `obtenir`, parties, durée en secondes).
+#[cfg(test)]
+mod tests_170 {
+    use super::*;
+    use crate::nexus_relais::exemples_162 as ex;
+    use crate::nexus_relais::exemples_170 as ex7;
+    use httpmock::prelude::*;
+
+    fn relais<'a>(c: &'a crate::firehouse::Client, g: &'a std::sync::Mutex<nr::Garde>) -> nr::Relais<'a> {
+        nr::Relais::avec(c, g, || 1_795_618_800)
+    }
+
+    fn fichiers(file_id: u64, taille: u64) -> serde_json::Value {
+        serde_json::json!({"fichiers": [{"file_id": file_id, "nom": "Principal", "nom_fichier": "x.zip", "version": "1.0", "categorie": "main",
+            "taille_octets": taille, "depose_le": "2026-11-01T00:00:00+01:00", "principal": true, "garde": true}], "remplacements": []})
+    }
+
+    fn savoir() -> SavoirVu {
+        SavoirVu { etat: "verifie".into(), version_exe: Some("3.0".into()), ..Default::default() }
+    }
+
+    fn epic() -> nr::VersionJeu {
+        nr::VersionJeu { boutique: Some("epic".into()), affichee: None, exe: Some("3.0".into()) }
+    }
+
+    /// Le serveur d'un mod (cyberpunk2077/4198, fichier 184341) dont le plan lu avant le oui est `plan` ; rend les
+    /// compteurs de la fiche et de l'obtention (qui ne doivent jamais être appelées sur un refus).
+    fn serveur(s: &MockServer, plan: serde_json::Value) -> (httpmock::Mock<'_>, httpmock::Mock<'_>) {
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/fichiers");
+            t.status(200).json_body(fichiers(184341, 1_000));
+        });
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/fichier/184341/plan");
+            t.status(200).json_body(plan);
+        });
+        // RED4ext (prérequis de la fiche) sans fichier à installer d'un clic : refusé par la fiche, jamais par le plan.
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/2380/fichiers");
+            t.status(200).json_body(serde_json::json!({"fichiers": [{"file_id": 1, "nom": "Option", "nom_fichier": "o.zip", "categorie": "optional"}]}));
+        });
+        let fiche = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/fiche");
+            t.status(200).json_body(ex::v(ex::FICHE_IMAGE_4415));
+        });
+        let obtenir = s.mock(|w, t| {
+            w.method(POST).path_contains("/obtenir");
+            t.status(200).json_body(serde_json::json!({"ok": true}));
+        });
+        (fiche, obtenir)
+    }
+
+    /// Un plan `refuse` (§ 5, SkyUI sur Epic) : dit AVANT le oui, rien n'est lu de plus ni préparé chez Firehouse.
+    #[tokio::test]
+    async fn un_mod_refuse_est_dit_avant_le_oui_sans_rien_preparer() {
+        let s = MockServer::start();
+        let mut plan = ex::v(ex7::PLAN_REFUSE_SKYUI_EPIC);
+        plan["jeu"] = "cyberpunk2077".into();
+        let (fiche, obtenir) = serveur(&s, plan);
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let (p, r) = preparer_avant_le_oui(&relais(&c, &g), "cyberpunk2077", 4198, None, &savoir(), &[], None, None, None, &epic()).await.unwrap();
+        assert!(r.is_none());
+        let refus = p.refus.expect("refusé avant le oui");
+        assert!(refus.starts_with("Firehouse refuse de poser ce mod.") && refus.contains("« SkyUI »"), "{refus}");
+        assert_eq!(p.fichier.file_id, 184341);
+        obtenir.assert_hits(0);
+        fiche.assert_hits(0);
+    }
+
+    /// Un plan `a_obtenir` dont un prérequis REQUIS est refusé (un Firehouse qui n'aurait pas refusé le mod lui-même) :
+    /// refusé quand même avant le oui, par le NOM du prérequis ; aucun `obtenir`.
+    #[tokio::test]
+    async fn un_prerequis_requis_refuse_refuse_le_mod_avant_le_oui() {
+        let s = MockServer::start();
+        let plan = serde_json::json!({"etat": "a_obtenir", "jeu": "cyberpunk2077", "mod_id": 4198, "file_id": 184341, "boutique": "epic",
+            "prerequis_attendus": [{"mod_id": 12604, "nom": "SkyUI", "file_id": null, "taille_octets": null, "besoin": "requis", "etat": "refuse", "motif": "Ce mod a besoin de SKSE."}]});
+        let (fiche, obtenir) = serveur(&s, plan);
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let (p, _) = preparer_avant_le_oui(&relais(&c, &g), "cyberpunk2077", 4198, None, &savoir(), &[], None, None, None, &epic()).await.unwrap();
+        assert_eq!(p.refus.as_deref(), Some("Ce mod a besoin de « SkyUI », qui ne peut pas être posé : Ce mod a besoin de SKSE. Rien n'est téléchargé."));
+        obtenir.assert_hits(0);
+        fiche.assert_hits(0);
+    }
+
+    /// Un plan qui ne se lit pas (500) : pas d'accord (« Firehouse n'a pas pu vérifier ce mod ») ; un jeton refusé (401)
+    /// remonte, jamais avalé.
+    #[tokio::test]
+    async fn un_plan_illisible_ne_laisse_pas_partir_l_accord_sauf_le_401_qui_remonte() {
+        for (statut, attendu) in [(500, Some(PLAN_NON_VERIFIE)), (504, Some(PLAN_NEXUS_MUET)), (404, Some(PLAN_INTROUVABLE)), (401, None)] {
+            let s = MockServer::start();
+            s.mock(|w, t| {
+                w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/fichiers");
+                t.status(200).json_body(fichiers(184341, 1_000));
+            });
+            s.mock(|w, t| {
+                w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mod/4198/fichier/184341/plan");
+                let code = if statut == 504 { "nexus_indisponible" } else { "x" };
+                t.status(statut).json_body(serde_json::json!({"ok": false, "code": code, "detail": "x"}));
+            });
+            let obtenir = s.mock(|w, t| {
+                w.method(POST).path_contains("/obtenir");
+                t.status(200);
+            });
+            let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+            let g = std::sync::Mutex::new(nr::Garde::default());
+            let r = preparer_avant_le_oui(&relais(&c, &g), "cyberpunk2077", 4198, None, &savoir(), &[], None, None, None, &epic()).await;
+            match attendu {
+                None => assert!(matches!(r, Err(Erreur::JetonRefuse(_))), "{r:?}"),
+                Some(m) => assert_eq!(r.unwrap().0.refus.as_deref(), Some(m), "{statut}"),
+            }
+            obtenir.assert_hits(0);
+        }
+    }
+
+    /// `prerequis_attendus` servi : il REMPLACE la liste de la fiche (dont RED4ext, sans fichier, aurait tout refusé) ;
+    /// un prérequis déjà posé le dit ; parties, durée et octets sont portés dans la préparation.
+    #[tokio::test]
+    async fn les_prerequis_attendus_remplacent_ceux_de_la_fiche() {
+        let s = MockServer::start();
+        let plan = serde_json::json!({"etat": "a_obtenir", "jeu": "cyberpunk2077", "mod_id": 4198, "file_id": 184341, "boutique": "epic",
+            "prerequis_attendus": [
+                {"mod_id": 12604, "nom": "SkyUI", "file_id": 35407, "taille_octets": 5402133, "besoin": "requis", "etat": "posable", "motif": null},
+                {"mod_id": 31001, "nom": "Ciel joli", "file_id": 9, "taille_octets": 1234, "besoin": "facultatif", "etat": "posable", "motif": null},
+                {"mod_id": 77, "nom": "Déjà là", "file_id": 1, "taille_octets": 1, "besoin": "requis", "etat": "posable", "motif": null}],
+            "touche_parties": true, "touche_parties_motif": "Les mods de contenu laissent des traces dans les sauvegardes.",
+            "duree_estimee_s": {"min": 2, "max": 9}, "octets_a_transferer": 5_403_367});
+        let (fiche, obtenir) = serveur(&s, plan);
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let (p, r) = preparer_avant_le_oui(&relais(&c, &g), "cyberpunk2077", 4198, None, &savoir(), &[77], None, None, None, &epic()).await.unwrap();
+        assert!(r.is_some() && p.refus.is_none(), "{:?}", p.refus);
+        assert!(p.prerequis.is_empty(), "la fiche ne compte plus pour les mods prérequis");
+        let a = p.p170.prerequis_attendus.as_ref().unwrap();
+        assert_eq!(a.iter().map(|x| (x.p.mod_id, x.deja_pose)).collect::<Vec<_>>(), [(Some(12604), false), (Some(31001), false), (Some(77), true)]);
+        assert_eq!((p.p170.touche_parties, p.p170.duree_s.clone(), p.p170.octets_a_transferer), (Some(true), Some(nr::DureeEstimee { min: 2, max: 9 }), Some(5_403_367)));
+        fiche.assert_hits(1);
+        obtenir.assert_hits(0);
+        // Ce que l'écran lit : les clés 1.70 à plat dans la préparation.
+        let j = serde_json::to_value(&p).unwrap();
+        assert_eq!((j["touche_parties"].as_bool(), j["duree_s"]["max"].as_u64(), j["prerequis_attendus"][2]["deja_pose"].as_bool()), (Some(true), Some(9), Some(true)));
+        assert_eq!(j["prerequis_attendus"][1]["besoin"], "facultatif");
+        assert!(j["refus"].is_null());
+    }
+
+    /// Le plan prêt d'un preset (§ 5) vu par l'écran : le facultatif dans ses prérequis, les clés 1.70 à plat.
+    #[test]
+    fn le_plan_pret_d_un_preset_dit_son_facultatif_et_ses_cles_1_70() {
+        let v = ex::v(ex7::PLAN_PRESET_PRET_EPIC);
+        let vu = vu_du_plan(nr::lire_plan(&v, "skyrimspecialedition", 102004, 447467).unwrap());
+        let PlanVu::Pret { prerequis, p170, .. } = &vu else { panic!("{vu:?}") };
+        assert_eq!(prerequis, &vec![PrerequisPlan { mod_id: 42731, file_id: None, facultatif: true }, PrerequisPlan { mod_id: 43158, file_id: None, facultatif: true }]);
+        assert_eq!((p170.touche_parties, p170.octets_a_transferer, p170.octets_prerequis), (Some(false), Some(4_447_098), Some(399_817_569)));
+        let j = serde_json::to_value(&vu).unwrap();
+        assert_eq!((j["etat"].as_str(), j["touche_parties"].as_bool(), j["duree_s"]["max"].as_u64()), (Some("pret"), Some(false), Some(33)));
+        assert_eq!(j["prerequis_attendus"][1]["etat"], "refuse");
+        assert_eq!(j["prerequis"][0]["facultatif"], true);
+        // Un preset n'est jamais refusé avant le oui par un facultatif refusé.
+        assert_eq!(refus_avant_le_oui(&nr::lire_plan(&v, "skyrimspecialedition", 102004, 447467).unwrap()), None);
+    }
+
+    #[test]
+    fn ce_qui_refuse_avant_le_oui_et_ce_qui_ne_refuse_pas() {
+        let lu = |x: serde_json::Value| nr::lire_plan(&x, "cyberpunk2077", 1, 2).unwrap();
+        // Une liste BLANCHE : tout état autre que prêt, à choisir ou a_obtenir est un refus, même un état nouveau.
+        for etat in ["refuse", "inconnu", "a_la_main", "un_etat_tout_neuf"] {
+            assert!(refus_avant_le_oui(&lu(serde_json::json!({"etat": etat}))).is_some(), "{etat}");
+        }
+        assert_eq!(refus_avant_le_oui(&lu(serde_json::json!({"etat": "un_etat_tout_neuf"}))).as_deref(), Some("Ce mod ne peut pas être posé pour l'instant."));
+        // `inconnu` (Firehouse 4.100.1) : pas de savoir pour cette copie, avec son motif ; jamais « réessaie ».
+        let r = refus_avant_le_oui(&lu(serde_json::json!({"etat": "inconnu", "motif": "savoir établi pour steam — pas encore pour epic"}))).unwrap();
+        assert_eq!(r, "Firehouse ne sait pas encore poser les mods de ce jeu sur cette copie. savoir établi pour steam — pas encore pour epic");
+        assert!(!r.contains("essaie"));
+        // `a_la_main` : ses gestes (le texte) sont dits.
+        assert!(refus_avant_le_oui(&lu(serde_json::json!({"etat": "a_la_main", "texte": "Copie le dossier Data."}))).unwrap().contains("Copie le dossier Data."));
+        // Un 409 ou un choix invalide avant le oui : « pas pu vérifier ».
+        assert_eq!(refus_avant_le_oui(&nr::ReponsePlan::ChoixInvalide("x".into())).as_deref(), Some(PLAN_NON_VERIFIE));
+        let pc = nr::ReponsePlan::PlanChange { detail: "x".into(), nouveau: Box::new(lu(serde_json::json!({"etat": "a_obtenir"}))) };
+        assert_eq!(refus_avant_le_oui(&pc).as_deref(), Some(PLAN_NON_VERIFIE));
+        // Un FOMOD à choisir (réel) n'est PAS un arrêt : il passe (des choix, sans nouvel `obtenir`).
+        let choisir = nr::lire_plan(&ex::v(ex::PLAN_SKYRIM_A_CHOISIR), "skyrimspecialedition", 173, 292849).unwrap();
+        assert!(matches!(choisir, nr::ReponsePlan::AChoisir(_)));
+        assert_eq!(refus_avant_le_oui(&choisir), None);
+        assert!(refus_avant_le_oui(&nr::arret_boutique("Pas pour Epic.".into())).is_some());
+        // `a_obtenir` : Firehouse le préparera après le oui (jamais un refus).
+        assert_eq!(refus_avant_le_oui(&lu(serde_json::json!({"etat": "a_obtenir"}))), None);
+        // Un prérequis requis seulement « pas vérifié » : jamais un refus.
+        assert_eq!(refus_avant_le_oui(&lu(serde_json::json!({"etat": "a_obtenir", "prerequis_attendus": [{"mod_id": 3, "besoin": "requis", "etat": "inconnu"}]}))), None);
+        // Sans nom : jamais un numéro.
+        let r = refus_avant_le_oui(&lu(serde_json::json!({"etat": "a_obtenir", "prerequis_attendus": [{"mod_id": 3, "besoin": "requis", "etat": "refuse"}]}))).unwrap();
+        assert!(!r.contains('3') && r.contains("un autre mod"), "{r}");
+    }
+
+    /// Un outil du registre avec sa durée en secondes : portée dans ce que l'écran lit (absente : `None`).
+    #[test]
+    fn la_duree_d_un_outil_en_secondes_est_portee() {
+        let o: nr::OutilNexus = serde_json::from_value(serde_json::json!({"cle": "reshade", "nom": "ReShade", "duree_estimee_min": {"min": 1, "max": 1}, "duree_estimee_s": {"min": 0, "max": 5}})).unwrap();
+        let v = OutilVu::de(&o, None);
+        assert_eq!((v.duree_min, v.duree_max, v.duree_s_min, v.duree_s_max), (1, 1, Some(0), Some(5)));
+        let o: nr::OutilNexus = serde_json::from_value(serde_json::json!({"cle": "reshade"})).unwrap();
+        assert_eq!(OutilVu::de(&o, None).duree_s_max, None);
     }
 }

@@ -472,6 +472,25 @@ describe('installer un pack', () => {
     expect(f.toast.mock.calls.at(-1)?.[0]).toContain('Firehouse refuse le jeton.');
   });
 
+  it('MS3a : un prérequis FACULTATIF pas reçu ne fait jamais sauter le preset ; un requis pas reçu, si', async () => {
+    for (const facultatif of [true, false]) {
+      f.journal = [];
+      f.plan.mockImplementation(async (_i: number, _d: string, modId: number, _f: number, choix: string[] | null) => {
+        if (modId === 173) return choix ? pret('27bd615c') : AU_CHOIX;
+        if (modId === 102004) return pret('de455d2d', { outils: [outil('reshade', 'deja_pose')], preset: true, prerequis: [{ mod_id: 12604, file_id: null, facultatif }] });
+        return pret(`r${modId}`);
+      });
+      f.telecharger.mockImplementation(async (...a: unknown[]) => {
+        if ((a[2] as { modId: number }).modId === 12604) throw { sorte: 'reseau', motif: 'Pas de réseau.' };
+        return { etat: 'pret' };
+      });
+      const b = await installerPack(12, 'skyrimspecialedition', '1');
+      expect(b?.sautes).toContainEqual({ nom: 'SkyUI', motif: 'Pas de réseau.' });
+      if (facultatif) expect(f.journal).toContain('poser 102004');
+      else expect(f.journal).not.toContain('poser 102004');
+    }
+  });
+
   it('un mod déjà posé par Frogtend n’est ni préparé ni reposé ; un jeu de boutique : le risque d’abord', async () => {
     f.packPlan.mockImplementation(async () => planVu({}, (l) => (l[3].deja_pose = true)));
     f.installes.mockImplementation(async () => [{ etat: 'installe', domaine: 'skyrimspecialedition', mod_id: 12604 }]);

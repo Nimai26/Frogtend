@@ -491,11 +491,33 @@ export function boutiqueDuLien(i: { steam: boolean; boutique?: string | null }):
   return i.boutique ?? (i.steam ? 'steam' : null);
 }
 
-/** Ce que Frogtend garde de côté et met à l'abri, dit avant le oui, selon la boutique du jeu (`null` : hors boutique). */
-export function ligneGardeDeCote(boutique: string | null): string {
-  if (boutique === 'steam')
-    return 'Les fichiers du jeu que le mod remplace sont gardés de côté dans les données de Frogtend, et les parties que Steam garde pour son nuage sont mises à l’abri. Après une mise à jour de Steam, le mod peut être à refaire.';
-  if (boutique)
-    return 'Les fichiers du jeu que le mod remplace sont gardés de côté dans les données de Frogtend, et tes parties sont mises à l’abri quand Frogtend sait où elles sont. Après une mise à jour du jeu par sa boutique, le mod peut être à refaire.';
-  return 'Tout fichier du jeu remplacé est gardé de côté, et tes parties sont mises à l’abri quand Frogtend sait où elles sont (jeu installé par Frogtend).';
+/** MS3a (w) : ce que Frogtend garde de côté des FICHIERS du jeu (toujours dit), selon la boutique (`null` : hors
+ * boutique). */
+export function ligneGardeFichiers(boutique: string | null): string {
+  if (boutique === 'steam') return 'Les fichiers du jeu que le mod remplace sont gardés de côté dans les données de Frogtend. Après une mise à jour de Steam, le mod peut être à refaire.';
+  if (boutique) return 'Les fichiers du jeu que le mod remplace sont gardés de côté dans les données de Frogtend. Après une mise à jour du jeu par sa boutique, le mod peut être à refaire.';
+  return 'Tout fichier du jeu remplacé est gardé de côté.';
+}
+
+/** MS3a (w, besoin 88) : ce qui est DIT des parties, selon ce que le mod y touche — `true` : le motif servi par Firehouse,
+ * puis l'abri dit au CONDITIONNEL (il n'est fait que si Frogtend connaît leurs emplacements) ; `false` : rien (un preset
+ * ReShade, des textures) ; `null` : on ne sait pas, la phrase prudente d'avant. L'abri, lui, est TOUJOURS tenté avant la
+ * pose (sauvegardes sacrées) : seul ce qui est dit change. */
+export function ligneParties(boutique: string | null, parties: boolean | null = null, motif: string | null = null): string {
+  if (parties === false) return '';
+  const abri =
+    boutique === 'steam'
+      ? 'Les parties que Steam garde pour son nuage sont mises à l’abri.'
+      : boutique
+        ? 'Tes parties sont mises à l’abri quand Frogtend sait où elles sont.'
+        : 'Tes parties sont mises à l’abri quand Frogtend sait où elles sont (jeu installé par Frogtend).';
+  if (parties === true) return `${motif?.trim() || 'Ce mod entre dans tes parties.'} ${abri}`;
+  return abri;
+}
+
+/** Ce que Frogtend garde de côté et met à l'abri, dit avant le oui, selon la boutique du jeu (`null` : hors boutique) :
+ * la garde des fichiers, puis les parties (MS3a : seuls les mods SEULS passent `parties` ; un pack, les liens et les mods
+ * du jeu gardent la phrase prudente). */
+export function ligneGardeDeCote(boutique: string | null, parties: boolean | null = null, motif: string | null = null): string {
+  return [ligneGardeFichiers(boutique), ligneParties(boutique, parties, motif)].filter(Boolean).join(' ');
 }

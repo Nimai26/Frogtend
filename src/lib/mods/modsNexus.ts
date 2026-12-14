@@ -324,54 +324,150 @@ export const LIGNE_GARDE_FLUFFY =
  * la phrase d'un jeu à anti-triche (Seb, 08/12), en UNE ligne — l'avertissement « anti_triche » des outils n'est alors
  * pas redit. */
 export function texteAccordNexus(nom: string, p: PreparationModPc, garde: string, canape = false, antiTriche: string | null = null): string {
-  const ajoutes = p.prerequis.filter((x) => !x.deja_pose);
-  const deja = p.prerequis.filter((x) => x.deja_pose);
-  // M3a : les outils (REFramework…) reconnus parmi les prérequis de la fiche : ajoutés d'office, comptés dans le total.
-  // M3a : tous les outils sont cités (à poser, nouvelle version proposée, déjà là) ; seuls ceux à poser comptent.
+  const a = accordCourtNexus(nom, p, { fichiers: garde, parties: '' }, canape, antiTriche);
+  return [...a.lignes, ...a.alertes, ...a.elements.map((e) => [e.libelle, e.detail].filter(Boolean).join(' ')), ...a.detail].join('\n\n');
+}
+
+/** MS3a : un élément de l'accord court, sous ses lignes : une CASE (un prérequis facultatif posable, décochée par
+ * défaut ; `valeur` : son numéro de mod) ou une ligne sans case (`coche: null` : un prérequis refusé ou pas vérifié, dit
+ * avec son motif — « pas vérifié » n'est jamais un refus). */
+export interface ElementAccord {
+  valeur: number | null;
+  libelle: string;
+  detail?: string;
+  coche: boolean | null;
+}
+
+/** MS3a : l'accord unique d'un mod seul, COURT. `lignes` : 3 ou 4 (le mod, sa taille et sa durée ; ce qui vient avec ;
+ * les parties, seulement si le mod y touche ou qu'on ne sait pas) ; `alertes` : ce qui ne se cache JAMAIS (anti-triche,
+ * compatibilité douteuse, gestes à la main, avertissement de pose, précautions à redemander, ce qui reste à installer
+ * soi-même) ; `elements` : les prérequis facultatifs (cases décochées), refusés ou pas vérifiés ; `detail` : tout le
+ * reste, derrière « 📋 Voir le détail ». */
+export interface AccordCourt {
+  lignes: string[];
+  alertes: string[];
+  elements: ElementAccord[];
+  detail: string[];
+}
+
+/** MS3a : la garde dite dans l'accord — celle des fichiers (toujours, dans le détail) et ce qui est dit des parties
+ * (`ligneParties` ; vide : rien à ajouter). */
+export interface GardeDite {
+  fichiers: string;
+  parties: string;
+}
+
+/** MS3a : l'accord COURT d'un mod seul, AVANT tout téléchargement. Les prérequis attendus du plan (contrat 1.70), quand
+ * Firehouse les sert, remplacent ceux de la fiche : les REQUIS posables viennent « avec » (par leur NOM), les
+ * facultatifs posables sont des cases décochées, les refusés et les « pas vérifiés » sont dits avec leur motif. La
+ * taille est celle que Firehouse annonce (`octets_a_transferer`), sinon celle calculée ; la durée, en secondes
+ * (`duree_s`), sinon celle des outils. Les parties : le motif servi (`touche_parties: true`), rien (`false`), sinon la
+ * phrase prudente d'avant (avec le texte des parties du jeu, sauf pour un preset). `douteux` : la compatibilité
+ * douteuse de la liste, dite en alerte. */
+export function accordCourtNexus(nom: string, p: PreparationModPc, garde: GardeDite, canape = false, antiTriche: string | null = null, douteux = ''): AccordCourt {
+  const attendus = p.prerequis_attendus ?? null;
+  // Les mods ajoutés d'office : les attendus REQUIS posables pas encore posés, sinon ceux de la fiche.
+  const requis: { nom: string; taille: number | null | undefined }[] = attendus
+    ? attendus.filter((x) => x.besoin !== 'facultatif' && x.etat === 'posable' && !x.deja_pose).map((x) => ({ nom: x.nom ?? '', taille: x.taille_octets }))
+    : p.prerequis.filter((x) => !x.deja_pose).map((x) => ({ nom: x.nom, taille: x.fichier?.taille }));
+  const deja = attendus ? attendus.filter((x) => x.etat === 'posable' && x.deja_pose).map((x) => x.nom ?? '') : p.prerequis.filter((x) => x.deja_pose).map((x) => x.nom);
+  // M3a : tous les outils sont cités dans le détail (à poser, nouvelle version proposée, déjà là) ; seuls ceux à poser comptent.
   const tous = p.outils ?? [];
   const outils = tous.filter((o) => o.etat === 'a_poser');
-  const total = [p.fichier.taille, ...ajoutes.map((x) => x.fichier?.taille), ...outils.map((o) => o.taille)].reduce<number | null>(
+  const calcule = [p.fichier.taille, ...requis.map((x) => x.taille), ...outils.map((o) => o.taille)].reduce<number | null>(
     (s, t) => (s === null || typeof t !== 'number' ? null : s + t),
     0,
   );
-  const l: string[] = [];
-  l.push(`À télécharger : « ${nom} » (${tailleDite(p.fichier.taille)})${p.fichier.version ? `, version ${p.fichier.version}` : ''}.`);
-  // M3c : les paquets d'effets d'un preset regroupés en UNE ligne française.
-  l.push(...lignesOutils(tous));
-  // Les avertissements des outils à poser et ceux du plan (lus dès son état « a_obtenir »), chaque idée une fois.
+  const extras = requis.length > 0 || outils.length > 0;
+  // Contrat 1.70 (Firehouse 4.100.1, Q4) : `octets_a_transferer` compte l'archive et TOUS les outils du plan (même déjà
+  // posés : un « au plus » quand l'un d'eux est déjà là), JAMAIS les prérequis : on y ajoute les requis posables pas
+  // encore posés ; un facultatif coché dit sa taille sur sa case (« + … »).
+  const sommeRequis = requis.reduce<number | null>((s, x) => (s === null || typeof x.taille !== 'number' ? null : s + x.taille), 0);
+  const servi = typeof p.octets_a_transferer === 'number' && p.octets_a_transferer > 0 && sommeRequis !== null ? p.octets_a_transferer + sommeRequis : null;
+  const auPlus = servi !== null && tous.some((o) => o.etat !== 'a_poser') ? 'au plus ' : '';
+  // M3c : un total seulement quand tous les outils sont connus (sinon une seconde question les dira).
+  const total = servi !== null ? `${auPlus}${taille(servi)}` : !extras ? tailleDite(p.fichier.taille) : p.outils_connus !== false && calcule !== null ? taille(calcule) : 'taille en partie inconnue';
+  // La durée servie (ou celle des outils) ne compte jamais les prérequis (Q4) : dit quand des mods s'ajoutent.
+  const dureeBrute = p.duree_s ? dureeDite(p.duree_s) : outils.length ? dureeOutilsDite(outils) : null;
+  const duree = dureeBrute && requis.length ? `${dureeBrute} (sans les mods ajoutés)` : dureeBrute;
+
+  // 1. Le mod, ce qui sera transféré, la durée. 2. Ce qui vient avec. 3. Les parties.
+  const aTelecharger = /inconnue/.test(total) ? total : `${total} à télécharger`;
+  const lignes = [`⬇ ${citer(nom)} : ${aTelecharger}${duree ? ` · ⏱ ${duree}` : ''}.`];
+  const avec = [...requis.map((x) => citer(nomPrerequis(x.nom))), ...new Set(outils.map((o) => nomOutilAffiche(o.cle, o.nom)))];
+  if (avec.length) lignes.push(`🧩 Avec : ${avec.join(', ')}.`);
+  if (p.touche_parties === true) lignes.push(`💾 ${garde.parties || p.touche_parties_motif?.trim() || 'Ce mod entre dans tes parties.'}`);
+  else if (p.touche_parties !== false) {
+    // MS1 (k, Seb 13/12) : le texte des parties du JEU n'est pas dit pour un preset ReShade.
+    // Une seule mention de « Tes parties » : avec le texte du jeu, la phrase de l'abri reprend par « Elles sont… ».
+    const jeu = p.sauvegardes?.trim() && !p.preset ? `Tes parties : ${p.sauvegardes.trim()}` : '';
+    const abri = jeu ? garde.parties.replace(/^Tes parties sont/, 'Elles sont') : garde.parties;
+    const l3 = [jeu, abri].filter(Boolean).join(' ');
+    if (l3) lignes.push(`💾 ${l3}`);
+  }
+
+  // Les alertes, jamais repliées.
+  const alertes: string[] = [];
   const ligneAnti = ligneAntiTriche(antiTriche);
-  const av = avertissementsOutils(outils, p.avertissements ?? [], new Set(ligneAnti ? ['anti_triche'] : []));
-  if (av.length) l.push(av.join('\n'));
-  if (outils.length) l.push(`⏱ ${dureeOutils(outils)}`);
-  if (ajoutes.length) {
-    l.push(
-      `Il a besoin de ${ajoutes.length > 1 ? 'ces outils, ajoutés d’office' : 'cet outil, ajouté d’office'} : ${ajoutes
-        .map((x) => `${citer(nomPrerequis(x.nom))} (${x.fichier ? tailleDite(x.fichier.taille) : 'pas de fichier à installer d’un clic'})`)
-        .join(', ')}.`,
+  if (ligneAnti) alertes.push(ligneAnti);
+  if (douteux) alertes.push(douteux);
+  alertes.push(...texteGestes(p.a_la_main ?? [], canape));
+  // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
+  if (p.avertissement_pose?.trim()) alertes.push(`⚠ ${p.avertissement_pose.trim()}`);
+  // Les avertissements des outils à poser et du plan, chaque idée une fois : en ALERTE ceux qui se redemandent
+  // (programme modifié, registre, administrateur), l'anti-triche, l'antivirus (et le fichier déposé, même idée) et toute
+  // sorte inconnue qui porte un texte de Firehouse ; les autres (place, vérification Steam…) dans le détail.
+  const vus = new Set(ligneAnti ? ['anti_triche'] : []);
+  const autresAv: string[] = [];
+  for (const a of [...outils.flatMap((o) => o.avertissements), ...(p.avertissements ?? [])]) {
+    const idee = ideeAvertissement(a);
+    if (vus.has(idee)) continue;
+    vus.add(idee);
+    (avertissementEnAlerte(a) ? alertes : autresAv).push(`⚠ ${phraseAvertissement(a)}`);
+  }
+  if (p.autres_prerequis.length) alertes.push(`⚠ Il demande aussi, à installer toi-même : ${p.autres_prerequis.join(', ')}.`);
+
+  // Les prérequis attendus qui ne viennent pas d'office.
+  const elements: ElementAccord[] = [];
+  for (const x of attendus ?? []) {
+    const n = citer(nomPrerequis(x.nom));
+    const facultatif = x.besoin === 'facultatif';
+    if (x.etat === 'posable' && facultatif && !x.deja_pose && x.mod_id !== null) {
+      elements.push({ valeur: x.mod_id, libelle: `${n} (+ ${tailleDite(x.taille_octets)})`, detail: 'Facultatif : coche-le pour l’ajouter.', coche: false });
+    } else if (x.etat === 'refuse') {
+      elements.push({ valeur: null, libelle: `⛔ ${n} : ne peut pas être posé${facultatif ? ' (facultatif : le mod s’en passe)' : ''}.`, detail: x.motif ?? undefined, coche: null });
+    } else if (x.etat === 'inconnu') {
+      const suite = facultatif ? undefined : 'S’il en a besoin, Frogtend te le demandera avant de le poser.';
+      elements.push({ valeur: null, libelle: `❔ ${n} : pas vérifié par Firehouse${facultatif ? ' (facultatif)' : ''}.`, detail: x.motif ?? suite, coche: null });
+    }
+  }
+
+  // Le détail, replié.
+  const detail: string[] = [];
+  detail.push(`À télécharger : « ${nom} » (${tailleDite(p.fichier.taille)})${p.fichier.version ? `, version ${p.fichier.version}` : ''}.`);
+  if (requis.length) {
+    detail.push(
+      `Il a besoin de ${requis.length > 1 ? 'ces mods, ajoutés d’office' : 'ce mod, ajouté d’office'} : ${requis.map((x) => `${citer(nomPrerequis(x.nom))} (${tailleDite(x.taille)})`).join(', ')}.`,
     );
   }
-  if (deja.length) l.push(`Déjà là : ${deja.map((x) => citer(nomPrerequis(x.nom, REPLI_INCONNU))).join(', ')}.`);
-  if (p.autres_prerequis.length) l.push(`⚠ Il demande aussi, à installer toi-même : ${p.autres_prerequis.join(', ')}.`);
-  // M3c : « En tout » seulement quand tous les outils sont connus (sinon une seconde question les dira).
-  if ((ajoutes.length || outils.length) && p.outils_connus !== false) l.push(`En tout : ${total === null ? 'taille en partie inconnue' : taille(total)}, préparé par Firehouse puis téléchargé.`);
+  // M3c : les paquets d'effets d'un preset regroupés en UNE ligne française.
+  detail.push(...lignesOutils(tous));
+  detail.push(...autresAv);
+  if (outils.length) detail.push(`⏱ ${dureeOutils(outils)}`);
+  if (deja.length) detail.push(`Déjà là : ${deja.map((x) => citer(nomPrerequis(x, REPLI_INCONNU))).join(', ')}.`);
+  if (extras && p.outils_connus !== false) detail.push(`En tout : ${servi !== null ? `${auPlus}${taille(servi)}` : calcule === null ? 'taille en partie inconnue' : taille(calcule)}, préparé par Firehouse puis téléchargé.`);
+  if (auPlus) detail.push('« Au plus » : un outil déjà là est compté quand même, il ne sera pas retéléchargé.');
   if (typeof p.place_mod === 'number' && p.place_mod > 0 && p.outils_connus !== false) {
     const place = p.place_mod + outils.reduce((s, o) => s + (o.place || 0), 0);
-    l.push(`Place prise sur le disque : ${taille(place)}${outils.length ? ' (le mod et ses outils)' : ''}.`);
-  } else l.push('La place prise dans le jeu sera connue une fois le mod préparé par Firehouse.');
+    detail.push(`Place prise sur le disque : ${taille(place)}${outils.length ? ' (le mod et ses outils)' : ''}.`);
+  } else detail.push('La place prise dans le jeu sera connue une fois le mod préparé par Firehouse.');
   // M3c : un preset : Frogtend le choisit lui-même (dit même si ReShade est déjà là).
-  if (p.preset) l.push(LIGNE_PRESET);
-  // M2d (4.42.3) : la phrase de Firehouse, TELLE QUELLE, avant la pose.
-  if (p.avertissement_pose?.trim()) l.push(`⚠ ${p.avertissement_pose.trim()}`);
-  if (ligneAnti) l.push(ligneAnti);
+  if (p.preset) detail.push(LIGNE_PRESET);
+  if (p.a_confirmer) detail.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
   // Contrat 1.66 (Firehouse 4.60.3) : un mod qui a besoin d'un chargeur non servi (SKSE64 Epic) est REFUSÉ par son
   // plan, avec son motif ; un mod posable n'en a pas besoin : aucun avertissement générique ici (essai de Seb, 07/12).
-  l.push(...texteGestes(p.a_la_main ?? [], canape));
-  if (p.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
-  // MS1 (k, Seb 13/12) : le texte des parties du JEU n'est pas dit pour un preset ReShade (connu avant le oui) : il ne
-  // touche pas aux parties. Sinon, il reste dit (en attendant que Firehouse dise « touche aux parties » par mod).
-  if (p.sauvegardes?.trim() && !p.preset) l.push(`💾 Tes parties : ${p.sauvegardes.trim()}`);
-  l.push(p.gestionnaire === 'fluffy' ? LIGNE_GARDE_FLUFFY : garde);
-  return l.join('\n\n');
+  detail.push(p.gestionnaire === 'fluffy' ? LIGNE_GARDE_FLUFFY : garde.fichiers);
+  return { lignes, alertes, elements, detail };
 }
 
 /** Le texte de l'avertissement d'une compatibilité `false` de certitude moyenne (contournable). */
@@ -445,6 +541,14 @@ export function ideeAvertissement(a: AvertissementModPc): string {
   return a.sorte && PHRASES_AVERTISSEMENT[a.sorte] ? a.sorte : 'texte:';
 }
 
+/** MS3a (relecture des experts, 14/12) : un avertissement dit en ALERTE dans l'accord court, jamais replié dans le
+ * détail : une sorte à redemander, l'anti-triche, l'antivirus (et le fichier déposé, même idée), ou une sorte inconnue
+ * de Frogtend qui porte un texte de Firehouse. */
+export function avertissementEnAlerte(a: AvertissementModPc): boolean {
+  if (SORTES_A_REDEMANDER.includes(a.sorte) || a.sorte === 'anti_triche' || ideeAvertissement(a) === 'antivirus') return true;
+  return !PHRASES_AVERTISSEMENT[a.sorte] && !!a.texte?.trim();
+}
+
 /** Les sortes qui demandent une question même quand tous les outils ont déjà été acceptés. */
 export const SORTES_A_REDEMANDER: readonly string[] = ['exe_patche', 'registre', 'administrateur'];
 
@@ -509,12 +613,32 @@ export function lignesOutils(outils: OutilModPc[]): string[] {
   return l;
 }
 
-/** La durée d'installation des outils, dite en minutes (« environ 1 à 2 min »). */
+/** MS3a (contrat 1.70 § 4) : une durée servie en SECONDES, dite simplement : « quelques secondes » (5 s au plus),
+ * « moins d’une minute », « environ 2 à 4 min » (arrondi à la minute, jamais 0 min). */
+export function dureeDite(d: { min: number; max: number }): string {
+  const [min, max] = [Math.max(0, Math.min(d.min, d.max)), Math.max(0, d.min, d.max)];
+  if (max <= 5) return 'quelques secondes';
+  if (max < 60) return 'moins d’une minute';
+  const [a, b] = [Math.max(1, Math.round(min / 60)), Math.max(1, Math.round(max / 60))];
+  return a < b ? `environ ${a} à ${b} min` : `environ ${b} min`;
+}
+
+/** La durée d'installation des outils : en secondes quand Firehouse la sert pour CHACUN (MS3a), sinon en minutes
+ * (« environ 1 à 2 min », repli sur `duree_estimee_min`). */
 export function dureeOutils(outils: OutilModPc[]): string {
+  return `Durée d’installation : ${dureeOutilsDite(outils)}.`;
+}
+
+/** MS3a : la durée des outils, seule (« quelques secondes », « environ 1 à 2 min », « quelques instants »). */
+export function dureeOutilsDite(outils: OutilModPc[]): string {
+  if (outils.length && outils.every((o) => typeof o.duree_s_max === 'number')) {
+    const s = outils.reduce((x, o) => ({ min: x.min + (o.duree_s_min ?? 0), max: x.max + (o.duree_s_max ?? 0) }), { min: 0, max: 0 });
+    return dureeDite(s);
+  }
   const min = outils.reduce((s, o) => s + (o.duree_min || 0), 0);
   const max = outils.reduce((s, o) => s + (o.duree_max || 0), 0);
-  if (max <= 0) return 'Durée d’installation : quelques instants.';
-  return min > 0 && min < max ? `Durée d’installation : environ ${min} à ${max} min.` : `Durée d’installation : environ ${max} min.`;
+  if (max <= 0) return 'quelques instants';
+  return min > 0 && min < max ? `environ ${min} à ${max} min` : `environ ${max} min`;
 }
 
 /** Ce que la personne accepte pour un outil : `cle@revision` (revérifié par le cœur à la pose). */

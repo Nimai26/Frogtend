@@ -1,5 +1,20 @@
 # Notes de version de Frogtend
 
+## 0.264.0 — 🧩 Les mods, en plus simple (3e partie, a) : un seul oui, court et vrai
+
+- L'accord d'un mod tient en quelques lignes : ce qui est téléchargé (taille et durée), les mods ajoutés avec lui par
+  leur nom, et seulement les avertissements qui comptent (anti-triche, antivirus, programme du jeu modifié,
+  administrateur…). Le reste est dans « 📋 Voir le détail ».
+- Les mods facultatifs (ceux qu'un preset ReShade cite) sont des cases DÉCOCHÉES : sans eux, le preset s'installe
+  quand même. Ceux qui ne marchent pas sur ta copie (SKSE sur Epic…) sont dits, avec la raison.
+- Un mod qui ne peut pas s'installer est dit AVANT le oui, avec la raison : rien n'est préparé ni téléchargé.
+- « Tes parties » n'est dit que si le mod y touche ; elles sont mises à l'abri avant chaque mod, comme toujours.
+- Durée juste, en secondes pour un petit mod.
+- Quand l'accord contient un avertissement, la manette part sur « Annuler » (un A par réflexe n'installe rien).
+- Le Trainer FLiNG pas encore installé est dans « 📚 Trouver des mods » ; une fois posé, dans « 🧩 Installés ».
+- Corrigés : replier les anciens mods ramène sur « Tout » ; la phrase « version du jeu non reconnue » n'est plus
+  répétée ; un titre de jeu Epic n'arrive plus chez Firehouse avec un « ? » à la place de ™.
+
 ## 0.263.0 — 🧩 Les mods, en plus simple (2e partie) : l'écran d'arrivée
 
 - La page des mods d'un jeu a trois vrais onglets en haut : « 🧩 Installés | 📚 Trouver des mods | 📦 Packs ».

@@ -6,7 +6,7 @@
 // dire oui que quand ça coûte. Rien ici n'est propre à un jeu.
 import { taille, type ElementPlanPackPc, type PackModsPc, type PlanPackPc } from '$lib/api';
 import type { ChoixListe } from '$lib/contenus/sourceMods';
-import { avertissementsOutils, citer, LIGNE_GARDE_FLUFFY, ligneAntiTriche, lignesOutils, nomPrerequis, REPLI_ELEMENT_PACK, REPLI_INCONNU, texteGestes } from './modsNexus';
+import { avertissementsOutils, citer, dureeDite, LIGNE_GARDE_FLUFFY, ligneAntiTriche, lignesOutils, nomPrerequis, REPLI_ELEMENT_PACK, REPLI_INCONNU, texteGestes } from './modsNexus';
 
 /** Les onglets de la liste des packs (LB / RB au canapé). */
 export const ONGLETS_PACKS: ChoixListe[] = [
@@ -85,9 +85,9 @@ export function indexRecherchePacks(l: PackLigne[]): { libelle: string; cle: str
 export function pourquoiVidePacks(onglet: string, recherche: string, total: number): string {
   if (recherche.trim() && total) return 'Aucun pack ne répond à cette recherche.';
   if (onglet === 'firehouse') return 'Firehouse ne conseille pas encore de pack pour ce jeu (il en fait un quand il a des mods recommandés).';
-  if (onglet === 'miens') return 'Tu n’as pas encore de pack : dans « 🧩 Mes mods », « 💾 Garder ma sélection comme pack » en fait un de tes mods posés.';
+  if (onglet === 'miens') return 'Tu n’as pas encore de pack : dans « 🧩 Installés », « 💾 Garder ma sélection comme pack » en fait un de tes mods posés.';
   if (onglet === 'famille') return 'Personne de la famille n’a encore partagé de pack pour ce jeu.';
-  return 'Aucun pack pour ce jeu pour l’instant. Dans « 🧩 Mes mods », « 💾 Garder ma sélection comme pack » en fait un de tes mods posés.';
+  return 'Aucun pack pour ce jeu pour l’instant. Dans « 🧩 Installés », « 💾 Garder ma sélection comme pack » en fait un de tes mods posés.';
 }
 
 /** Le nom proposé pour « Garder ma sélection » : « Mes mods <jeu> <jj/mm/aaaa> », coupé à 80 caractères. */
@@ -139,14 +139,16 @@ export function ligneVersion(plan: Pick<PlanPackPc, 'version_pack' | 'version_ic
 }
 
 /** Les totaux : à télécharger (le pack, et les mods ajoutés d'office), la place, la durée. */
-export function ligneTotaux(plan: Pick<PlanPackPc, 'taille_totale_octets' | 'place_disque_octets' | 'duree_min' | 'duree_max' | 'prerequis_ajoutes'>): string {
+export function ligneTotaux(plan: Pick<PlanPackPc, 'taille_totale_octets' | 'place_disque_octets' | 'duree_min' | 'duree_max' | 'prerequis_ajoutes'> & Pick<Partial<PlanPackPc>, 'duree_s'>): string {
   const ajoutes = plan.prerequis_ajoutes.filter((x) => x.fichier);
   const inconnue = plan.taille_totale_octets === null || ajoutes.some((x) => typeof x.fichier?.taille !== 'number');
   const total = (plan.taille_totale_octets ?? 0) + ajoutes.reduce((s, x) => s + (x.fichier?.taille ?? 0), 0);
   const l = [`En tout : ${total > 0 ? `${inconnue ? 'au moins ' : ''}${taille(total)}` : 'taille inconnue'} préparé par Firehouse puis téléchargé`];
   if (typeof plan.place_disque_octets === 'number' && plan.place_disque_octets > 0) l.push(`${taille(plan.place_disque_octets)} sur le disque`);
+  // MS3a (contrat 1.70 § 4) : la durée du pack entier en secondes d'abord ; sinon les minutes (1.63).
   const [min, max] = [plan.duree_min ?? 0, plan.duree_max ?? 0];
-  if (max > 0) l.push(min > 0 && min < max ? `environ ${min} à ${max} min` : `environ ${max} min`);
+  if (plan.duree_s) l.push(dureeDite(plan.duree_s));
+  else if (max > 0) l.push(min > 0 && min < max ? `environ ${min} à ${max} min` : `environ ${max} min`);
   return `${l.join(', ')}.`;
 }
 
@@ -297,8 +299,8 @@ export function texteBilanPack(b: BilanPack, canape = false, gestionnaire = 'fro
     l.push('Ces mods sont « posés, à activer » tant que ce n’est pas fait.');
   }
   // Sous Fluffy, Frogtend ne remplace rien dans le jeu (il dépose les mods chez Fluffy) : rien n'est « gardé de côté ».
-  if (b.poses.length && gestionnaire !== 'fluffy') l.push('Frogtend a gardé de côté tout ce qu’il a remplacé : chaque mod se retire depuis « 🧩 Mes mods ».');
-  if (b.poses.length && gestionnaire === 'fluffy') l.push('Ces mods sont déposés chez Fluffy Mod Manager : ils se retirent depuis « 🧩 Mes mods ».');
+  if (b.poses.length && gestionnaire !== 'fluffy') l.push('Frogtend a gardé de côté tout ce qu’il a remplacé : chaque mod se retire depuis « 🧩 Installés ».');
+  if (b.poses.length && gestionnaire === 'fluffy') l.push('Ces mods sont déposés chez Fluffy Mod Manager : ils se retirent depuis « 🧩 Installés ».');
   return l.join('\n\n');
 }
 

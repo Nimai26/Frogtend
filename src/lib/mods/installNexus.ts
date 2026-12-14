@@ -20,8 +20,8 @@
 // M3b (contrat 1.63, lot 2) : un jeu confié à Fluffy Mod Manager — Fluffy (installé pour tout le PC) et le DÉPÔT de
 // l'archive intacte ; les gestes à la main (lus dès le plan « a_obtenir ») sont dits dans l'accord unique, et le mod est
 // « ✋ posé, à activer » après la pose. Un installateur à options sous Fluffy est refusé (avant tout téléchargement).
-import { api, estErreurCoeur, taille, type CompatibiliteModPc, type FichierModPc, type PlanModPc, type PlanPretModPc } from '$lib/api';
-import { choisir, choisirFomod, confirmer, fermerToast, informer, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
+import { api, estErreurCoeur, taille, type CompatibiliteModPc, type FichierModPc, type PlanModPc, type PlanPretModPc, type PrerequisAttenduModPc, type PreparationModPc } from '$lib/api';
+import { accord, choisir, choisirFomod, confirmer, fermerToast, informer, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
 import { auCanape } from '$lib/taodbox/canape';
 import { etapesDeFirehouse, type ReponseRappel } from '$lib/dialogues/fomod';
 import { motifDuRefus } from '$lib/dialogues/messages';
@@ -31,8 +31,9 @@ import { avecAbriAvant } from '$lib/parties/abriAvant';
 import { aDesEmplacements } from '$lib/parties/parties';
 import { accordModSteam } from './cheatengine';
 import { proposerCopieAvantMod } from './copieAvantMod';
-import { ligneGardeDeCote } from './modsPc';
+import { ligneGardeFichiers, ligneParties } from './modsPc';
 import {
+  accordCourtNexus,
   accordOutil,
   bilanPose,
   IDEE_PRESET,
@@ -44,7 +45,6 @@ import {
   nomPrerequis,
   REPLI_INCONNU,
   repliDansLeParcours,
-  texteAccordNexus,
   texteAccordOutils,
   texteAvertissementCompat,
   texteBlocagePrerequis,
@@ -98,6 +98,11 @@ export interface Parcours {
   packTenu?: boolean;
   /** M4a : la case « mettre aussi à jour les outils » de l'accord unique (par défaut : garder ceux déjà posés). */
   majOutils?: boolean;
+  /** MS3a (contrat 1.70 § 2.3) : les prérequis FACULTATIFS que la personne n'a pas cochés : jamais préparés ni posés (le
+   * plan reste valable sans eux). Un facultatif jamais annoncé est sauté aussi. */
+  facultatifsNon?: Set<number>;
+  /** MS3a : les prérequis facultatifs COCHÉS dans l'accord (les seuls facultatifs jamais posés). */
+  facultatifsOui?: Set<number>;
 }
 
 /** M3a : les outils acceptés pour un plan (`cle@revision`) et les mises à jour acceptées (clés), passés au cœur. */
@@ -304,6 +309,8 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
     }
     for (const x of r.plan.prerequis) {
       if (p.poses.has(x.mod_id) || p.prevus.has(x.mod_id)) continue;
+      // MS3a : un facultatif non coché (ou jamais proposé) : le plan reste valable sans lui, il est sauté.
+      if (x.facultatif && (p.facultatifsNon?.has(x.mod_id) || !p.facultatifsOui?.has(x.mod_id))) continue;
       if (p.enCours.has(x.mod_id)) {
         await dire(p, m.nom, 'Ce mod et un de ses outils se demandent l’un l’autre : Frogtend ne sait pas les poser. Rien n’est installé.');
         return false;
@@ -311,9 +318,17 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
       // Le fichier imposé par le plan, sinon le principal le plus récent.
       const prep = await api.modsPcPreparer(p.id, p.domaine, x.mod_id, x.file_id, p.profil);
       for (const y of prep.prerequis) if (y.nom && !p.noms.has(y.mod_id)) p.noms.set(y.mod_id, y.nom);
+      for (const y of prep.prerequis_attendus ?? []) if (y.mod_id !== null && y.nom?.trim() && !p.noms.has(y.mod_id)) p.noms.set(y.mod_id, y.nom);
       // Le nom : de la fiche du mod, sinon des listes affichées, sinon de Firehouse (route 2), sinon une tournure sans
       // guillemets (MS1 : jamais son numéro).
       const nom = await nomDuPrerequis(p, x.mod_id);
+      // MS3a : un prérequis que son plan refuse (lu AVANT tout oui pour lui) : dit au nom du mod qui le demande ; rien
+      // n'est préparé pour le prérequis ni posé (le mod qui le demande, lui, est déjà préparé chez Firehouse plus haut,
+      // mais rien n'est posé sur le PC). Le plan du mod (1.70) a déjà refusé tout requis qu'il savait refusé.
+      if (prep.refus) {
+        await dire(p, m.nom, [texteBlocagePrerequis(nom, 'refuse', prep.refus), prep.refus].filter(Boolean).join('\n\n'));
+        return false;
+      }
       const annonce = p.annonces.get(x.mod_id);
       // Jamais annoncé, ou annoncé avec un autre fichier : un nouvel accord, chiffré.
       if (annonce === undefined || (annonce !== null && annonce !== prep.fichier.file_id)) {
@@ -381,6 +396,36 @@ export async function nommerPrerequis(prerequis: { mod_id: number; nom: string }
   }
 }
 
+/** MS3a : nomme les prérequis attendus sans nom (contrat 1.70), comme ceux de la fiche ; une entrée sans numéro de mod
+ * garde sa tournure de repli. */
+export async function nommerAttendus(attendus: PrerequisAttenduModPc[], trouver: (modId: number) => string | null | undefined | Promise<string | null>) {
+  const relais = attendus.filter((x) => x.mod_id !== null && !x.nom?.trim()).map((x) => ({ mod_id: x.mod_id as number, nom: '', x }));
+  await nommerPrerequis(relais, trouver);
+  for (const r of relais) if (r.nom.trim()) r.x.nom = r.nom;
+}
+
+/** MS3a : ce que l'accord annonce au parcours. Avec les prérequis attendus (contrat 1.70) : les REQUIS posables et les
+ * facultatifs COCHÉS (`coches`) sont annoncés (pas de nouvelle question pour eux) — sauf ceux dont Firehouse ne dit pas
+ * le fichier (`file_id` nul : leur taille n'a pas été dite, la question chiffrée reviendra) ; les facultatifs non
+ * cochés, refusés ou pas vérifiés ne seront jamais posés. Sans eux (Firehouse plus ancien) : les prérequis de la fiche,
+ * comme avant. */
+export function annoncesDeLAccord(prep: PreparationModPc, coches: (number | null)[]): Pick<Parcours, 'annonces' | 'facultatifsNon' | 'facultatifsOui'> {
+  const attendus = prep.prerequis_attendus;
+  if (!attendus) {
+    return { annonces: new Map(prep.prerequis.filter((x) => !x.deja_pose).map((x) => [x.mod_id, x.fichier?.file_id ?? null])), facultatifsNon: new Set(), facultatifsOui: new Set() };
+  }
+  const annonces = new Map<number, number | null>();
+  const facultatifsNon = new Set<number>();
+  const facultatifsOui = new Set<number>();
+  for (const x of attendus) {
+    if (x.mod_id === null || x.deja_pose) continue;
+    const pose = x.etat === 'posable' && (x.besoin !== 'facultatif' || coches.includes(x.mod_id));
+    if (x.besoin === 'facultatif') (pose ? facultatifsOui : facultatifsNon).add(x.mod_id);
+    if (pose && typeof x.file_id === 'number') annonces.set(x.mod_id, x.file_id);
+  }
+  return { annonces, facultatifsNon, facultatifsOui };
+}
+
 /** Pour les tests : oublie les noms lus. */
 export function oublierNomsLus() {
   nomsLus.clear();
@@ -405,7 +450,8 @@ async function changerPlan(p: Parcours, x: APoser, n: PlanModPc): Promise<boolea
     await dire(p, m.nom, n.etat === 'arret' ? n.message : 'Le mod a changé chez Firehouse : relance son installation pour revoir tes choix.');
     return false;
   }
-  if (n.prerequis.some((y) => !p.poses.has(y.mod_id) && !p.prevus.has(y.mod_id))) {
+  // MS3a : un facultatif non choisi ne compte pas (le plan reste valable sans lui).
+  if (n.prerequis.some((y) => !y.facultatif && !p.poses.has(y.mod_id) && !p.prevus.has(y.mod_id))) {
     await dire(p, m.nom, 'Le mod a changé chez Firehouse et demande maintenant un autre outil : relance son installation.');
     return false;
   }
@@ -554,19 +600,31 @@ export async function installerModNexus(
   const profil = etat.profilOuvert?.id ?? null;
   const posesIci: string[] = [];
   try {
-    // Tout jeu PC : le risque D'ABORD (un refus, sans rien préparer). Un anti-triche connu (Seb, 08/12) : permis, sa
-    // ligne dite dans l'accord ; un jeu de boutique en ligne ou inconnu : la question d'avant.
+    // MS3a : la préparation D'ABORD — elle ne fait que lire (le plan compris : rien n'est préparé chez Firehouse). Un mod
+    // que son plan refuse (ou un prérequis requis refusé) : dit dans une fenêtre à un seul « OK », sans aucun accord.
+    const prep = await api.modsPcPreparer(id, domaine, mod.mod_id, null, profil);
+    if (prep.refus) {
+      await informer(`🧩 ${mod.nom}`, prep.refus);
+      return false;
+    }
+    // Tout jeu PC : le risque (un refus, sans rien préparer). Un anti-triche connu (Seb, 08/12) : permis, sa ligne dite
+    // dans l'accord ; un jeu de boutique en ligne ou inconnu : la question d'avant.
     // Le savoir du domaine qui sera posé : l'écran dit ce que la pose dira.
     const a = await accordModSteam(id, !!boutique, domaine);
     if (a === null) return false;
     const risque = a.accepte;
-    const prep = await api.modsPcPreparer(id, domaine, mod.mod_id, null, profil);
-    // MS1 : un prérequis que la fiche ne nomme pas : le nom des listes affichées, sinon celui de Firehouse (route 2) —
-    // l'accord ne dit jamais « mod 42731 ».
-    await nommerPrerequis(prep.prerequis, (m) => nomsConnus.get(m)?.trim() || nomParFirehouse(id, domaine, m, profil));
+    // MS1 : un prérequis que la fiche (ou le plan) ne nomme pas : le nom des listes affichées, sinon celui de Firehouse
+    // (route 2) — l'accord ne dit jamais « mod 42731 ».
+    const trouver = (m: number) => nomsConnus.get(m)?.trim() || nomParFirehouse(id, domaine, m, profil);
+    await nommerPrerequis(prep.prerequis, trouver);
+    await nommerAttendus(prep.prerequis_attendus ?? [], trouver);
     const douteux = mod.compatibilite && !mod.compatibilite.en_cours && mod.compatibilite.compatible === false ? `⚠ ${texteAvertissementCompat(mod.nom, mod.compatibilite)}` : '';
-    const message = [texteAccordNexus(mod.nom, prep, ligneGardeDeCote(boutique), auCanape(), a.ligne), douteux].filter(Boolean).join('\n\n');
-    if (!(await confirmer(`🧩 Installer « ${mod.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) return false;
+    // MS3a : l'accord COURT, dans sa fenêtre maison (cases des facultatifs décochées, « Voir le détail »).
+    const garde = { fichiers: ligneGardeFichiers(boutique), parties: ligneParties(boutique, prep.touche_parties ?? null, prep.touche_parties_motif ?? null) };
+    const court = accordCourtNexus(mod.nom, prep, garde, auCanape(), a.ligne, douteux);
+    // Des alertes (anti-triche, gestes, précautions…) : le focus d'office va sur « Annuler », jamais sur le oui.
+    const coches = await accord<number | null>(`🧩 Installer « ${mod.nom} » ?`, { ...court, libelleValider: '⬇ Télécharger et installer', focusAnnuler: court.alertes.length > 0 });
+    if (coches === null) return false;
     if (!(await proposerCopieAvantMod(id))) return false;
     const installes = await api.modsInstalles(id).catch(() => []);
     const p: Parcours = {
@@ -574,14 +632,19 @@ export async function installerModNexus(
       domaine,
       profil,
       risque,
-      annonces: new Map(prep.prerequis.filter((x) => !x.deja_pose).map((x) => [x.mod_id, x.fichier?.file_id ?? null])),
+      ...annoncesDeLAccord(prep, coches),
       poses: new Set([
         ...prep.prerequis.filter((x) => x.deja_pose).map((x) => x.mod_id),
+        ...(prep.prerequis_attendus ?? []).filter((x) => x.deja_pose && x.mod_id !== null).map((x) => x.mod_id as number),
         ...installes.filter((x) => x.etat === 'installe' && x.domaine === domaine && typeof x.mod_id === 'number').map((x) => x.mod_id as number),
       ]),
       prevus: new Set(),
       enCours: new Set(),
-      noms: new Map([...nomsConnus, ...prep.prerequis.filter((x) => x.nom?.trim()).map((x) => [x.mod_id, x.nom] as [number, string])]),
+      noms: new Map([
+        ...nomsConnus,
+        ...prep.prerequis.filter((x) => x.nom?.trim()).map((x) => [x.mod_id, x.nom] as [number, string]),
+        ...(prep.prerequis_attendus ?? []).filter((x) => x.mod_id !== null && x.nom?.trim()).map((x) => [x.mod_id as number, x.nom as string] as [number, string]),
+      ]),
       // M3a : les outils déjà dits dans l'accord du mod (ceux à poser, et ceux déjà là).
       outilsAnnonces: new Set((prep.outils ?? []).filter((o) => o.etat !== 'mise_a_jour').map((o) => o.cle)),
       majDecidees: new Map(),
@@ -596,7 +659,7 @@ export async function installerModNexus(
     if (!(await preparer(p, { mod_id: mod.mod_id, nom: mod.nom, fichier: prep.fichier }, aPoser))) return false;
     for (const x of aPoser) {
       if (!(await poser(p, x))) {
-        if (posesIci.length) await informer(`🧩 ${mod.nom}`, `Déjà posé${posesIci.length > 1 ? 's' : ''} pendant cette installation : ${posesIci.map(citer).join(', ')}. Le reste n’est pas installé ; tu peux le retirer depuis « Mes mods ».`);
+        if (posesIci.length) await informer(`🧩 ${mod.nom}`, `Déjà posé${posesIci.length > 1 ? 's' : ''} pendant cette installation : ${posesIci.map(citer).join(', ')}. Le reste n’est pas installé ; tu peux le retirer depuis « 🧩 Installés ».`);
         return false;
       }
       posesIci.push(x.m.nom);

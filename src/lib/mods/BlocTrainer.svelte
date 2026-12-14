@@ -3,42 +3,78 @@
   // canapé (à la manette : de simples boutons). Le trainer retenu par Firehouse, son verdict en mots simples, ses
   // touches (touche → effet), « Installer le trainer » (un accord unique), le retirer, « Lancer le trainer avec le jeu »
   // (oui/non), et « 🎯 Jouer avec le trainer ». Jamais un chemin ni un nom de fichier technique ; aucune couleur en dur.
-  import { untrack } from 'svelte';
+  // MS3a (y, Seb 14/12) : le trainer (`TrainerJeu`) appartient à la page, qui le lit et le relit ; ce bloc ne fait que le
+  // montrer — dans « 🧩 Installés » une fois posé (`lieu: 'installes'`), sinon dans « 📚 Trouver des mods ». Juste posé
+  // depuis « Trouver des mods », il y reste le temps de dire où il est, avec « 🧩 Voir dans Installés » (le focus va
+  // sur ce bouton : jamais perdu à la manette).
+  import { tick } from 'svelte';
   import { jouer, lancementImpossible } from '$lib/ludotheque/jeu.svelte';
-  import { CLAVIER_AU_CANAPE, libelleInstaller, lignesTouches, nomTrainer, REFUS_CANAPE, resumeTrainer, SANS_JEU_NEXUS, SANS_TOUCHES } from './trainer';
-  import { TrainerJeu } from './trainer.svelte';
+  import { selectionner } from '$lib/taodbox/manette.svelte';
+  import { CLAVIER_AU_CANAPE, libelleInstaller, lignesTouches, nomTrainer, REFUS_CANAPE, resumeTrainer, SANS_JEU_NEXUS, SANS_TOUCHES, trainerPose } from './trainer';
+  import type { TrainerJeu } from './trainer.svelte';
 
-  /** `versTous` : passer à « 📚 Tous les mods » (le jeu de Nexus s'y choisit). */
-  let { jeu, profil, canape = false, versTous }: { jeu: number; profil: string | null; canape?: boolean; versTous?: () => void } = $props();
+  /** `avantInstaller` : appelé juste avant l'installation (la page garde alors le bloc où il est) ; `apresInstaller` :
+   * appelé après, avec sa réussite ; `versInstalles` : passer à « 🧩 Installés ». */
+  let {
+    t,
+    jeu,
+    canape = false,
+    lieu = 'installes',
+    avantInstaller,
+    apresInstaller,
+    versInstalles,
+  }: {
+    t: TrainerJeu;
+    jeu: number;
+    canape?: boolean;
+    lieu?: 'installes' | 'trouver';
+    avantInstaller?: () => void;
+    apresInstaller?: (ok: boolean) => void;
+    versInstalles?: () => void;
+  } = $props();
 
-  const t = new TrainerJeu();
-  // Un autre jeu ou un autre profil : tout est relu (jamais le trainer d'un autre profil).
-  $effect(() => {
-    const [j, p] = [jeu, profil];
-    void p;
-    untrack(() => void t.ouvrir(j));
-  });
-
-  // Une partie finie : relu (le trainer a pu être confirmé, ou retiré).
   // Grisé comme « ▶ Jouer » : une partie, un lancement ou un émulateur ouvert seul (`lancementImpossible`).
   const partieEnCours = $derived(lancementImpossible());
-  let avant = false;
-  $effect(() => {
-    const p = partieEnCours;
-    if (avant && !p) untrack(() => void t.relire());
-    avant = p;
-  });
+
+  /** ⬇ Installer (ou ⬆ mettre à jour) : la page garde le bloc ici le temps de l'installation (`apresInstaller` dit si
+   * elle a réussi). Ensuite, le focus va sur « 🧩 Voir dans Installés » (depuis « Trouver des mods »), sinon sur
+   * « 🎯 Jouer avec le trainer » (une mise à jour depuis « Installés »), sinon sur l'onglet choisi : jamais perdu. */
+  async function installer() {
+    avantInstaller?.();
+    const ok = await t.installer();
+    apresInstaller?.(ok);
+    if (!ok) return;
+    await tick();
+    const cible =
+      document.querySelector<HTMLElement>('[data-action="trainer-voir-installes"]') ??
+      document.querySelector<HTMLElement>('[data-action="trainer-jouer"]') ??
+      document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (cible) selectionner(cible);
+  }
+
+  /** 🗑 Retirer : retiré, le bloc quitte « Installés » ; la sélection va à l'onglet en cours (jamais dans le vide). */
+  async function retirer() {
+    if (!(await t.retirer())) return;
+    await tick();
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return;
+    const cible = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (cible) selectionner(cible);
+  }
 
   const v = $derived(t.vu);
-  const pose = $derived(!!v?.outil && v.outil.etat !== 'a_poser');
+  const pose = $derived(trainerPose(v));
   const touches = $derived(v ? lignesTouches(v.touches) : []);
 </script>
 
 {#if v?.etat === 'sans_jeu_nexus'}
-  <!-- Le jeu de Nexus pas encore connu : dit, avec le chemin pour le choisir (jamais une section cachée en silence). -->
+  <!-- Le jeu de Nexus pas encore connu : dit (jamais une section cachée en silence) ; il se choisit dans cet onglet. -->
+  <p class="muted">{SANS_JEU_NEXUS}</p>
+{:else if v && v.etat !== 'aucun' && lieu === 'trouver' && pose}
+  <!-- Juste posé depuis « Trouver des mods » : dit où il est, le bouton prend la place de « Installer ». -->
   <div class="actions trainer-ligne">
-    <p class="muted">{SANS_JEU_NEXUS}</p>
-    {#if versTous}<button class="btn petit" data-action="trainer-tous-les-mods" onclick={versTous}>📚 Tous les mods</button>{/if}
+    <p>🎯 « {nomTrainer(v)} » est installé : il est dans « 🧩 Installés », avec « 🎯 Jouer avec le trainer ».</p>
+    {#if versInstalles}<button class="btn petit" data-action="trainer-voir-installes" onclick={versInstalles}>🧩 Voir dans Installés</button>{/if}
   </div>
 {:else if v && v.etat !== 'aucun'}
   <section class="trainer" aria-label="Trainer">
@@ -67,7 +103,7 @@
       </div>
       <div class="actions">
         {#if v.outil?.etat !== 'deja_pose'}
-          <button class="btn petit" data-action="trainer-installer" onclick={() => t.installer()} disabled={t.occupe || !!v.probleme_pc || partieEnCours}>{libelleInstaller(v)}</button>
+          <button class="btn petit" data-action="trainer-installer" onclick={installer} disabled={t.occupe || !!v.probleme_pc || partieEnCours}>{libelleInstaller(v)}</button>
         {/if}
         {#if pose}
           <button
@@ -88,7 +124,7 @@
               >🛟 Me redemander pour les sauvegardes</button
             >
           {/if}
-          <button class="btn petit danger" data-action="trainer-retirer" onclick={() => t.retirer()} disabled={t.occupe || partieEnCours}>🗑 Retirer le trainer</button>
+          <button class="btn petit danger" data-action="trainer-retirer" onclick={retirer} disabled={t.occupe || partieEnCours}>🗑 Retirer le trainer</button>
         {/if}
       </div>
     {/if}

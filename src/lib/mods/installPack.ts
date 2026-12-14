@@ -271,8 +271,9 @@ async function installerPackAccepte(
   const telecharges: APoser[] = [];
   const pasRecus = new Set<number>();
   for (const x of aPoser) {
-    // Un prérequis (préparé pour lui) qui n'est pas arrivé : celui-ci ne se posera pas.
-    const manque = x.r.plan.prerequis.find((y) => pasRecus.has(y.mod_id));
+    // Un prérequis REQUIS (préparé pour lui) qui n'est pas arrivé : celui-ci ne se posera pas. MS3a : un facultatif coché
+    // mais pas reçu ne fait jamais sauter le mod (un preset se pose sans lui).
+    const manque = x.r.plan.prerequis.find((y) => !y.facultatif && pasRecus.has(y.mod_id));
     if (manque) {
       sauter(x.m.nom, `il a besoin ${deCiter(nomPrerequis(p.noms.get(manque.mod_id), REPLI_INCONNU))}, qui n’a pas pu être téléchargé`);
       pasRecus.add(x.m.mod_id);

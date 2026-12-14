@@ -301,6 +301,10 @@ pub struct PlanPack {
     pub place_disque_octets: Option<u64>,
     pub duree_min: Option<u64>,
     pub duree_max: Option<u64>,
+    /// MS3a (contrat 1.70 § 4) : la durée du pack entier en SECONDES, outils compris (absente : Firehouse plus ancien).
+    pub duree_s: Option<nr::DureeEstimee>,
+    /// MS3a (contrat 1.70 § 4) : les octets à transférer pour le pack entier.
+    pub octets_a_transferer: Option<u64>,
     pub avertissements: Vec<nr::AvertissementFh>,
     pub a_la_main: Vec<String>,
     pub prerequis_dans_le_pack: Vec<PrerequisDansLePack>,
@@ -412,6 +416,8 @@ pub fn lire_plan_pack(v: &Value, pack_id: &str) -> Resultat<PlanPack> {
         place_disque_octets: v["place_disque_octets"].as_u64(),
         duree_min: duree["min"].as_u64(),
         duree_max: duree["max"].as_u64(),
+        duree_s: nr::duree_s_lue(&v["duree_estimee_s"]),
+        octets_a_transferer: v["octets_a_transferer"].as_u64(),
         avertissements: nr::avertissements_lus(v["avertissements"].as_array().map(Vec::as_slice).unwrap_or(&[])),
         a_la_main: gestes_lus(&v["a_la_main"]),
         prerequis_dans_le_pack,
@@ -748,6 +754,14 @@ mod tests {
         assert_eq!((skyui.revision_plan.as_deref(), skyui.file_id_retenu, skyui.taille_octets), (None, Some(749043), Some(2693003)));
         assert_eq!((p.elements[4].cle.as_deref(), p.elements[4].nom.as_str()), (Some("reshade"), "ReShade"));
         assert_eq!((p.taille_totale_octets, p.place_disque_octets, p.duree_min, p.duree_max), (Some(7140101), Some(16538238), Some(5), Some(5)));
+        // MS3a : un plan d'avant 1.70 : ni durée en secondes, ni octets à transférer (repli sur les minutes).
+        assert_eq!((p.duree_s.clone(), p.octets_a_transferer), (None, None));
+        // Contrat 1.70 § 4 (d'après son texte, en attendant un exemple réel) : la durée du pack entier en secondes.
+        let mut w = v(PLAN_1);
+        w["duree_estimee_s"] = serde_json::json!({"min": 4, "max": 21});
+        w["octets_a_transferer"] = 7140101.into();
+        let q = lire_plan_pack(&w, "1").unwrap();
+        assert_eq!((q.duree_s, q.octets_a_transferer), (Some(nr::DureeEstimee { min: 4, max: 21 }), Some(7140101)));
         assert_eq!(p.outils.len(), 4);
         assert_eq!(p.avertissements.len(), 2);
         assert!(p.a_la_main.is_empty() && p.prerequis_dans_le_pack.is_empty());
