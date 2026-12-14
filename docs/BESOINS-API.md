@@ -30,6 +30,13 @@
 > version_exe → version du jeu : oui pour les jeux de 🧩 Mods PC (1.54). Texte : PROJET-CONTRAT-1.72-TABLES-ET-VERSIONS.md.
 > À coder après le lot Mods simples.
 >
+> ✅ **14/12/2026 14:35 : réponses de Firehouse aux 7 questions de MS3** (1.71 § 6, Firehouse 4.100.1 ; exemples RÉELS : EXEMPLES-API-JEUX-V1.md,
+> section « 🧩 1.70 + 1.71 — MS3 ») : Q1 prerequis_attendus NON transitif ; Q2 plan de pack : `prerequis_facultatifs` + `prerequis_attendus`
+> par élément ; Q3 facultatif décoché : rien à signaler, revision_plan valable, AUCUN retour de pose ; Q4 octets/durée sans
+> prérequis, outils comptés même posés (« au plus »), + `octets_prerequis` ; Q5 facultatif non posable seulement dans
+> prerequis_attendus, tout plan pret le porte ; Q6 `pack_revision_base` (comparer à pack.revision) ; Q7 en_preparation = 200 +
+> Retry-After: 5. Skyrim SE : version 1.7.104.0 non reliée (tableau des versions vide).
+>
 > ✅ **14/12/2026 09:22 : contrat 1.69 lots B et C SERVIS** (Firehouse 4.98.0, § 9 de PROJET-CONTRAT-1.69-FICHES-BOUTIQUE.md) :
 > `origine` (firehouse|boutique) et `boutiques` sur /catalogue et /jeu ; `deja` dans /recherche ; `possesseurs` ; besoin 79
 > `outil_global`/`role` dans /emulateurs/catalogue ; `programme_chemin` du paquet Cheat Engine. ⚠ Le réglage `jeux.frogtend.v_origine`
