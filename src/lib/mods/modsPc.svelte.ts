@@ -97,6 +97,8 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
   /** MS2 : la section « 🕰 Anciens mods » (rangés, anciennes archives) est dépliée : leurs lignes sont dans la liste.
    * Repliée d'office (un autre jeu, un autre profil) ; rien n'est jamais effacé pour autant. */
   passeDeplie = $state(false);
+  /** MS2 (essai de Seb du 14/12) : avance à chaque repli du passé (voir `SourceMods.retourTout`). */
+  retourTout = $state(0);
   /** Toutes les lignes (posés, remis, proposés, rangés, archives), dans l'ordre de l'écran. */
   private toutes = $derived(modsPcVus(this.poses, this.possibles ? this.proposes : [], this.vortex, this.anciens, this.fiches));
   /** MS2 : « 🧩 Installés » — ce qui est dans le jeu, et le passé seulement section dépliée. */

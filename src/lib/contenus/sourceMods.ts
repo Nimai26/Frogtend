@@ -81,6 +81,10 @@ export interface SourceMods<M extends ModListe> {
   /** MS2 (option) : les clés des lignes gardées par la vue (une action vient d'y être faite) : une source qui cache des
    * lignes (le passé replié) les garde dans `mods`, jamais une ligne qui disparaît sous le doigt. */
   suivreGardes?(cles: string[]): void;
+  /** MS2 (option, essai de Seb du 14/12) : un compteur que la source avance quand des lignes viennent d'être cachées
+   * (le passé replié) : si l'onglet choisi n'a plus aucune ligne, la vue revient sur « Tout » (jamais un onglet vide
+   * « Anciens mods rangés (0) » laissé choisi). */
+  readonly retourTout?: number;
 }
 
 /** Ce que reçoivent les morceaux d'écran d'une ligne (commande, fiche) : la tenue au clavier, et `garder` (la ligne

@@ -200,7 +200,11 @@
    * ancienne ligne de la liste (si elle est affichée). Rien n'est effacé : seulement montré ou caché. */
   async function basculerPasse() {
     ms.passeDeplie = !ms.passeDeplie;
-    if (!ms.passeDeplie) return;
+    if (!ms.passeDeplie) {
+      // Replié : un onglet du passé resté choisi (« Anciens mods rangés (0) ») revient sur « Tout ».
+      ms.retourTout++;
+      return;
+    }
     await tick();
     const premier = ms.mods.find(estDuPasse);
     const e = premier ? document.querySelector<HTMLElement>(`li[data-cle="${premier.cle}"] [data-sorte="nom"]`) : null;

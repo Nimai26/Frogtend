@@ -1152,6 +1152,24 @@ describe('MS2 : l’écran d’arrivée', () => {
     expect(f.remettre).not.toHaveBeenCalled();
   });
 
+  it('essai de Seb (14/12) : l’onglet « Anciens mods rangés » choisi puis le passé replié : retour sur « Tout », jamais un onglet vide laissé choisi', async () => {
+    simu.anciens = reconnaissance([CET]);
+    await ouvrir();
+    const b = boutonPasse();
+    await fireEvent.click(b);
+    await attendre();
+    const sortes = within(screen.getByRole('tablist', { name: 'Sortes de mods' }));
+    await fireEvent.click(sortes.getByRole('tab', { name: /Anciens mods rangés/ }));
+    await attendre();
+    expect(nomsAffiches()).toEqual(['Rangé B', 'Rangé C']);
+    await fireEvent.click(b);
+    await attendre();
+    expect(sortes.queryByRole('tab', { name: /Anciens mods rangés/ })).toBeNull();
+    expect(sortes.getByRole('tab', { selected: true }).textContent).toMatch(/^Tout/);
+    expect(nomsAffiches()).toEqual(['DXVK', 'Remis A']);
+    expect(screen.queryByText(/Aucun mod dans/)).toBeNull();
+  });
+
   it('l’urgence reste EN TÊTE, au-dessus de la liste, le passé replié : Vortex encore là, un retrait interrompu', async () => {
     simu.vortex = vortex({ present: true, mods: [vm('Posé V')], retires: [vm('Rangé B')] });
     await ouvrir();

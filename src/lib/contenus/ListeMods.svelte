@@ -165,6 +165,16 @@
     untrack(() => source.suivreGardes?.(g));
   });
 
+  // MS2 (essai de Seb du 14/12) : des lignes viennent d'être cachées (le passé replié) : un onglet devenu vide n'est
+  // jamais laissé choisi, la vue revient sur « Tout ». Seulement à ce signal : ailleurs, un onglet vidé par une action
+  // reste (jamais un onglet qui disparaît sous le doigt).
+  $effect(() => {
+    if (!source.retourTout) return;
+    untrack(() => {
+      if (!srv && onglet !== 'tout' && !(nombres[onglet] > 0)) changerOnglet('tout');
+    });
+  });
+
   // MS2 (revue interface) : la page redemande « Chargement… » (onglet d'ouverture à redécider) : la sélection sera reposée
   // quand elle sera prête (l'élément qui l'avait a pu disparaître).
   $effect(() => {
