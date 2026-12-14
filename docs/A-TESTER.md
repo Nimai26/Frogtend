@@ -7,12 +7,12 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🧩 Mods simples, 2e partie (0.263.0, lot MS2) — une étape à la fois
-- [ ] 1. Cyberpunk ▸ 🧩 Mods (des mods posés) : la page s'ouvre sur « 🧩 Installés » ; la barre du haut se voit
+- [x] 1. (✅ Seb 14/12, capture : ouverture sur « 🧩 Installés », barre d'onglets nette) Cyberpunk ▸ 🧩 Mods (des mods posés) : la page s'ouvre sur « 🧩 Installés » ; la barre du haut se voit
       nettement comme des onglets.
-- [ ] 2. Dans « Installés » : seulement les mods posés, les outils et les mods remis ; aucune ligne « Sur Nexus Mods ».
+- [x] 2. (✅ Seb 14/12, même capture : CET + RED4ext posés, aucune ligne « Sur Nexus Mods », « Anciens mods … : 284 rangés » replié en bas ; relevé (y) au PLAN) Dans « Installés » : seulement les mods posés, les outils et les mods remis ; aucune ligne « Sur Nexus Mods ».
 - [ ] 3. En bas, « 🕰 Anciens mods … » est replié ; un clic le déplie (les anciens mods s'ajoutent à la liste) ; Reconnaître,
       Tout remettre et le bilan y sont ; un second clic replie, rien n'a disparu.
-- [ ] 4. « 📚 Trouver des mods » : « ⬇ Proposés par Firehouse » en tête des Recommandés (s'il y en a pour ce jeu) ; la
+- [ ] 4. (◐ vu sur capture 14/12 : section en tête des Recommandés, plus de « Voir sur Nexus Mods » dans la fiche ; relevé (z) au PLAN) « 📚 Trouver des mods » : « ⬇ Proposés par Firehouse » en tête des Recommandés (s'il y en a pour ce jeu) ; la
       fiche d'un mod n'a plus « 🌐 Voir sur Nexus Mods ».
 - [ ] 5. Un jeu PC sans aucun mod : la page s'ouvre d'elle-même sur « Trouver des mods ▸ ⭐ Recommandés ».
 - [ ] 6. Taodbox, même jeu sans mod : ouverture sur les Recommandés, la sélection sur le premier mod (ou le premier
