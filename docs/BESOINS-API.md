@@ -21,6 +21,14 @@
 > motif, retires[]} ; `presets_au_choix` (≤ 3) ; `?preset=<mod_id>` (sinon pas de ReShade) ; remplaçants avec `remplace` et
 > `raison`. Préparation auto COUPÉE jusqu'à l'accord chiffré de Seb : prêts seulement Skyrim SE + epic, RE4 2023 + steam,
 > Cyberpunk + gog. Texte : PROJET-CONTRAT-1.71-PACK-CONSEILLE.md. À coder (après MS3 ou avec).
+>
+> ✅ **14/12/2026 : besoins 82 à 85 SERVIS** (contrat 1.72, Firehouse 4.97.1 ; choix de Seb du 14/12 : avertissement par l'IA,
+> seuil d'échec 50 %, versions rangées seulement) : 82 détails des tables (`cache_enfants`/`active_enfants`/`coupe_enfants`,
+> `type_variable`, `signe`, `avertissement_fr`, `entrees_total`/`entrees_tronquees`/`ids_en_double`, route `…/entrees?sha256=`) ;
+> 83 `GET /triche/tables/{cle}/etat` (retiree, motif dangereuse|remplacee|autre) ; 84 événement `entrees_en_echec` (nombres
+> seulement) → `cible.version_exe_en_echec` ; 85 `versions[].version_jeu` + `version_la_plus_recente` dans la fiche.
+> version_exe → version du jeu : oui pour les jeux de 🧩 Mods PC (1.54). Texte : PROJET-CONTRAT-1.72-TABLES-ET-VERSIONS.md.
+> À coder après le lot Mods simples.
 
 | # | Date | Besoin | Pourquoi |
 |---|---|---|---|
