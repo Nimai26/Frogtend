@@ -183,7 +183,9 @@ export function raisonCommuneInconnue(l: Pick<ListeModsPc, 'version_jeu_reconnue
 export function messageVersionEnTete(l: Pick<ListeModsPc, 'version_jeu_reconnue' | 'mods'> | null): string | null {
   if (!l || l.version_jeu_reconnue || !l.mods.some((m) => compatInconnue(m.compatibilite))) return null;
   const certains = l.mods.some((m) => !!m.compatibilite && !m.compatibilite.en_cours && (m.compatibilite.compatible === true || m.compatibilite.compatible === false));
-  const r = raisonCommuneInconnue(l);
+  // Essai de Seb (14/12, Cyberpunk) : la raison servie redit souvent « version du jeu non reconnue : … » : ce début,
+  // déjà dit en tête, n'est pas répété entre parenthèses.
+  const r = raisonCommuneInconnue(l)?.replace(/^version du jeu non reconnue\s*[:,.]?\s*/i, '').trim();
   return `❔ Version du jeu non reconnue : compatibilité inconnue ${certains ? 'pour les mods marqués ❔' : 'pour tous'}${r ? ` (${r})` : ''}.`;
 }
 

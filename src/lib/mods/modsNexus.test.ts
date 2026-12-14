@@ -162,6 +162,14 @@ describe('les lignes et les pages', () => {
     expect(raisonCommuneInconnue(diff)).toBeNull();
     expect(messageVersionEnTete(diff)).toBe('❔ Version du jeu non reconnue : compatibilité inconnue pour tous.');
     expect(messageVersionEnTete({ version_jeu_reconnue: null, mods: [m(1, inconnue(null))] })).toBe('❔ Version du jeu non reconnue : compatibilité inconnue pour tous.');
+    // Essai de Seb (14/12) : la raison servie qui redit « version du jeu non reconnue : … » n'est pas répétée.
+    const redite = "version du jeu non reconnue : seules les règles indépendantes de la version s'appliquent";
+    expect(messageVersionEnTete({ version_jeu_reconnue: null, mods: [m(1, inconnue(redite)), m(2, inconnue(redite))] })).toBe(
+      "❔ Version du jeu non reconnue : compatibilité inconnue pour tous (seules les règles indépendantes de la version s'appliquent).",
+    );
+    expect(messageVersionEnTete({ version_jeu_reconnue: null, mods: [m(1, inconnue('Version du jeu non reconnue')), m(2, inconnue('Version du jeu non reconnue'))] })).toBe(
+      '❔ Version du jeu non reconnue : compatibilité inconnue pour tous.',
+    );
     // Version reconnue, aucun verdict (recommandés), ou aucun verdict inconnu : rien en tête.
     expect(messageVersionEnTete({ version_jeu_reconnue: '2.5', mods: [m(1, inconnue('x'))] })).toBeNull();
     expect(messageVersionEnTete({ version_jeu_reconnue: null, mods: [m(1, null)] })).toBeNull();
