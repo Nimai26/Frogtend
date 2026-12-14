@@ -15,6 +15,12 @@
 > et `installer_prerequis.facultatif` (87, presets : prérequis facultatifs) ; `touche_parties` + motif (88) ;
 > `duree_estimee_s` + `octets_a_transferer` (89). VERSION_CALCUL 7 : un revision_plan gardé → 409 plan_change une fois.
 > Texte : docs Firehouse PROJET-CONTRAT-1.70-MODS-SIMPLES.md. À coder dans MS3.
+>
+> ✅ **14/12/2026 : pack « ⭐ Conseillé » adapté à la boutique SERVI** (contrat 1.71, Firehouse 4.96.0, décision de Seb du
+> 14/12) : `?boutique=` sur packs / pack/conseille / copier / plan ; `adapte` {boutique, etat pret|en_preparation|indisponible,
+> motif, retires[]} ; `presets_au_choix` (≤ 3) ; `?preset=<mod_id>` (sinon pas de ReShade) ; remplaçants avec `remplace` et
+> `raison`. Préparation auto COUPÉE jusqu'à l'accord chiffré de Seb : prêts seulement Skyrim SE + epic, RE4 2023 + steam,
+> Cyberpunk + gog. Texte : PROJET-CONTRAT-1.71-PACK-CONSEILLE.md. À coder (après MS3 ou avec).
 
 | # | Date | Besoin | Pourquoi |
 |---|---|---|---|
