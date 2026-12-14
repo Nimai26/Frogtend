@@ -17,7 +17,7 @@
 - [x] 5. (✅ Seb 14/12, capture Age of Empires IV : ouverture sur « Trouver des mods » ; Recommandés (0) car Firehouse ne sait pas encore poser ses mods ; le proposé « Skip intro video » (-nomovies) confirme le relevé (z)) Un jeu PC sans aucun mod : la page s'ouvre d'elle-même sur « Trouver des mods ▸ ⭐ Recommandés ».
 - [x] 6. (✅ Seb 14/12, capture Taodbox AoE IV : ouverture sur « Trouver des mods », sélection sur « 🔗 Voir la page » du proposé) Taodbox, même jeu sans mod : ouverture sur les Recommandés, la sélection sur le premier mod (ou le premier
       proposé).
-- [ ] 7. (◐ Seb 14/12, capture : A sur « 🧩 Installés » change l'onglet, la sélection reste sur la barre ; aide du bas à jour ; LB/RB à confirmer) Taodbox : croix vers le haut jusqu'à la barre, A sur « 🧩 Installés » : l'onglet change et la sélection reste sur
+- [x] 7. (✅ Seb 14/12 : A sur « 🧩 Installés » change l'onglet, la sélection reste sur la barre ; LB/RB « c'est bon ») Taodbox : croix vers le haut jusqu'à la barre, A sur « 🧩 Installés » : l'onglet change et la sélection reste sur
       la barre ; LB / RB changent seulement les onglets de la liste.
 - [ ] 8. Taodbox, « 📚 Tous » : les boutons de tri s'atteignent à la croix, A trie.
 - [ ] 9. Taodbox, Cyberpunk ▸ Installés : croix vers le bas jusqu'à « 🕰 Anciens mods », A : la section se déplie et la
