@@ -257,7 +257,7 @@
     }
   }
 
-  // Une partie finie : tout est relu (le jeu a pu changer, GOG Galaxy a pu s'ouvrir). Une valeur simple (leçon 28/10).
+  // Une partie finie : tout est relu (le jeu a pu changer). Une valeur simple (leçon 28/10).
   const partieEnCours = $derived(lancementImpossible());
   let partieAvant = false;
   $effect(() => {
@@ -312,7 +312,7 @@
     return ms.agir(x);
   }
 
-  /** « 🔁 C'est fait, revérifier » (GOG Galaxy ou Vortex fermé) : tout est relu ; s'il bloque encore, c'est dit. */
+  /** « 🔁 C'est fait, revérifier » (Vortex fermé) : tout est relu ; s'il bloque encore, c'est dit. */
   async function reverifier() {
     await ms.relire();
     await tick();
@@ -326,7 +326,7 @@
 
 {#snippet commande(x: ModPcVu, c: CtxLigne<ModPcVu>)}
   {#if commandePc(x)}
-    <!-- Une commande grisée (partie en cours, GOG Galaxy ouvert, retrait interrompu) désigne son motif, toujours présent
+    <!-- Une commande grisée (partie en cours, retrait interrompu) désigne son motif, toujours présent
          en tête de page. Le nom du mod est dans le nom du bouton (le lecteur d'écran dit sur quoi il agit). -->
     <button
       class="btn petit"

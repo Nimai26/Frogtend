@@ -3,6 +3,7 @@
 // jour des verdicts sans bouger l'ordre, l'accord chiffré. Pour des gens qui veulent juste jouer : jamais un nom de
 // fichier technique, jamais un chemin ; un verdict « en cours » n'est JAMAIS montré comme bon.
 import {
+  api,
   taille,
   type AvertissementModPc,
   type CompatibiliteModPc,
@@ -367,7 +368,15 @@ export interface GardeDite {
  * (`duree_s`), sinon celle des outils. Les parties : le motif servi (`touche_parties: true`), rien (`false`), sinon la
  * phrase prudente d'avant (avec le texte des parties du jeu, sauf pour un preset). `douteux` : la compatibilité
  * douteuse de la liste, dite en alerte. */
-export function accordCourtNexus(nom: string, p: PreparationModPc, garde: GardeDite, canape = false, antiTriche: string | null = null, douteux = ''): AccordCourt {
+export function accordCourtNexus(
+  nom: string,
+  p: PreparationModPc,
+  garde: GardeDite,
+  canape = false,
+  antiTriche: string | null = null,
+  douteux = '',
+  lanceur: string | null = null,
+): AccordCourt {
   const attendus = p.prerequis_attendus ?? null;
   // Les mods ajoutés d'office : les attendus REQUIS posables pas encore posés, sinon ceux de la fiche.
   const requis: { nom: string; taille: number | null | undefined }[] = attendus
@@ -408,6 +417,10 @@ export function accordCourtNexus(nom: string, p: PreparationModPc, garde: GardeD
     const l3 = [jeu, abri].filter(Boolean).join(' ');
     if (l3) lignes.push(`💾 ${l3}`);
   }
+  // Lot LO (Seb, 15/12) : le lanceur de la boutique du jeu est ouvert — dit en une ligne, jamais en alerte (le focus
+  // reste sur le oui : on installe quand même).
+  const lLanceur = ligneLanceur(lanceur);
+  if (lLanceur) lignes.push(lLanceur);
 
   // Les alertes, jamais repliées.
   const alertes: string[] = [];
@@ -505,6 +518,25 @@ export const PHRASES_AVERTISSEMENT: Record<string, string> = {
   // M3c (contrat 1.63 lot 3) : la sorte ajoutée à la liste commune.
   anti_triche: '🎮 Dans un jeu en ligne, l’anti-triche peut le refuser : à réserver au jeu hors ligne.',
 };
+
+/** Lot LO (Seb, 15/12) : ce que fait l'opération dont on demande l'accord, dans la ligne du lanceur ouvert. */
+export type OperationLanceur = 'installation' | 'retrait' | 'remise';
+const PENDANT: Record<OperationLanceur, string> = { installation: 'l’installation', retrait: 'le retrait', remise: 'la remise en état' };
+
+/** Lot LO (Seb, 15/12) : la ligne de l'accord d'une opération dans le jeu (pose, retrait, remise en état) quand le
+ * lanceur de la boutique du jeu est ouvert (`lanceur` : son nom affiché, lu par `lanceur_du_jeu_ouvert`) ; `''` : rien
+ * à dire. Une information (ℹ), jamais une alerte : on peut continuer quand même, et Frogtend ne ferme jamais un
+ * lanceur. */
+export function ligneLanceur(lanceur: string | null | undefined, operation: OperationLanceur = 'installation'): string {
+  const n = lanceur?.trim();
+  return n ? `ℹ ${n} est ouvert : évite de mettre le jeu à jour dans ${n} pendant ${PENDANT[operation]}.` : '';
+}
+
+/** Lot LO : la lecture du lanceur ouvert, LANCÉE tout de suite (sans l'attendre) et attendue au moment de l'accord.
+ * Jamais pour un jeu sans boutique ; une erreur (même immédiate) : `null`, l'accord s'affiche sans la ligne. */
+export function lireLanceur(id: number, boutique: string | null | undefined): Promise<string | null> {
+  return boutique ? Promise.resolve().then(() => api.lanceurDuJeuOuvert(id)).catch(() => null) : Promise.resolve(null);
+}
 
 /** La phrase d'un jeu à anti-triche (fabriquée par le cœur, `anti_triche_texte`) telle que l'accord de pose la dit
  * (Seb, 08/12 ; `''` : aucune). */

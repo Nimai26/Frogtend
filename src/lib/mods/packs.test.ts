@@ -361,3 +361,15 @@ describe('MS3c (revue UI) : « style d’image » pour les novices (jamais « pr
     sansJargon(l1, ['Sharp and Colorful ReShade preset']);
   });
 });
+
+describe('lot LO : le lanceur de la boutique ouvert, dans l’accord d’un pack', () => {
+  it('une ligne ℹ à la fin des lignes, jamais une alerte ; `null` : rien', () => {
+    const plan = planVu({ avertissements: [] });
+    const a = accordCourtPack(plan, { fichiers: '', parties: '' }, false, null, 'Steam');
+    expect(a.lignes.at(-1)).toBe('ℹ Steam est ouvert : évite de mettre le jeu à jour dans Steam pendant l’installation.');
+    expect(a.alertes.join('\n')).not.toContain('est ouvert');
+    const sans = accordCourtPack(plan, { fichiers: '', parties: '' }, false, null, null);
+    expect(sans.lignes).toEqual(a.lignes.slice(0, -1));
+    expect(sans.alertes).toEqual(a.alertes);
+  });
+});

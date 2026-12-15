@@ -34,6 +34,7 @@ import { proposerCopieAvantMod } from './copieAvantMod';
 import { ligneGardeFichiers, ligneParties } from './modsPc';
 import {
   accordCourtNexus,
+  lireLanceur,
   accordOutil,
   bilanPose,
   IDEE_PRESET,
@@ -605,6 +606,8 @@ export async function installerModNexus(
   const j = tele.jeux[id];
   if (!j) return false;
   const boutique = j.installation?.boutique?.source ?? null;
+  // Lot LO : le lanceur de la boutique, lu tout de suite (sans l'attendre), pour la ligne ℹ de l'accord.
+  const pLanceur = lireLanceur(id, boutique);
   const profil = etat.profilOuvert?.id ?? null;
   const posesIci: string[] = [];
   try {
@@ -629,7 +632,9 @@ export async function installerModNexus(
     const douteux = mod.compatibilite && !mod.compatibilite.en_cours && mod.compatibilite.compatible === false ? `⚠ ${texteAvertissementCompat(mod.nom, mod.compatibilite)}` : '';
     // MS3a : l'accord COURT, dans sa fenêtre maison (cases des facultatifs décochées, « Voir le détail »).
     const garde = { fichiers: ligneGardeFichiers(boutique), parties: ligneParties(boutique, prep.touche_parties ?? null, prep.touche_parties_motif ?? null) };
-    const court = accordCourtNexus(mod.nom, prep, garde, auCanape(), a.ligne, douteux);
+    // Lot LO (Seb, 15/12) : le lanceur de la boutique du jeu, lu dès le début (`pLanceur`), attendu ici.
+    const lanceur = await pLanceur;
+    const court = accordCourtNexus(mod.nom, prep, garde, auCanape(), a.ligne, douteux, lanceur);
     // Des alertes (anti-triche, gestes, précautions…) : le focus d'office va sur « Annuler », jamais sur le oui.
     const coches = await accord<number | null>(`🧩 Installer « ${mod.nom} » ?`, { ...court, libelleValider: '⬇ Télécharger et installer', focusAnnuler: court.alertes.length > 0 });
     if (coches === null) return false;

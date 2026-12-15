@@ -13260,18 +13260,33 @@ fn garde_hors_de_la_boutique(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Pat
     Ok(garde)
 }
 
+/// Ce que Frogtend écrit dans un jeu GOG : une écriture ACCORDÉE par la personne (poser un mod, un pack, ses outils ;
+/// retirer un mod, remettre le jeu comme avant, les opérations sur les anciens mods de Vortex) ou SILENCIEUSE (la
+/// remise d'un ancien outil après une mise à jour abandonnée, `reprise_permise` : aucun accord, donc rien à dire).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ecriture {
+    Accordee,
+    Silencieuse,
+}
+
+/// GOG Galaxy ouvert empêche-t-il cette écriture ? Lot LO (Seb, 15/12, « prévenir seulement, partout ») : jamais une
+/// écriture ACCORDÉE (son accord le dit en une ligne, `lanceur_du_jeu_ouvert`) ; une écriture SILENCIEUSE attend qu'il
+/// soit fermé (comme au lot M1). `ouvert` n'est lu (relevé des processus) que pour elle.
+fn galaxy_refuse(e: Ecriture, ouvert: impl FnOnce() -> bool) -> bool {
+    e == Ecriture::Silencieuse && ouvert()
+}
+
 /// Lot M1 (Seb, 25/11) : un jeu GOG relu À L'INSTANT avant d'écrire dans son dossier — GOG le voit toujours à cet
-/// endroit (registre), le jeu ne tourne pas, et GOG Galaxy est fermé (il pourrait écrire dans le jeu pendant ce temps :
-/// mise à jour, vérification, nuage).
-fn gog_pret_a_ecrire(cle: &str, dossier: &std::path::Path) -> Resultat<()> {
+/// endroit (registre), le jeu ne tourne pas, et, pour une écriture SILENCIEUSE seulement, GOG Galaxy est fermé (lot LO).
+fn gog_pret_a_ecrire(cle: &str, dossier: &std::path::Path, e: Ecriture) -> Resultat<()> {
     let vu = crate::boutiques_pc::entree_gog(cle).and_then(|v| v.get("path").map(|p| std::path::PathBuf::from(p.trim())));
     if !vu.is_some_and(|p| crate::garde::meme(&p, dossier)) {
         return Err(Erreur::Refus("GOG ne voit plus ce jeu à cet endroit : rien n'est fait.".into()));
     }
-    refus_gog(!crate::lancement::processus_du_dossier(dossier).is_empty(), galaxy_ouvert())
+    refus_gog(!crate::lancement::processus_du_dossier(dossier).is_empty(), galaxy_refuse(e, galaxy_ouvert))
 }
 
-/// GOG Galaxy ouvert (jamais un jeu GOG pris pour lui).
+/// GOG Galaxy ouvert (jamais un jeu GOG pris pour lui) : ne sert plus qu'à la remise silencieuse d'un outil (lot LO).
 fn galaxy_ouvert() -> bool {
     crate::lancement::galaxy_ouvert(crate::boutiques_pc::dossier_galaxy().as_deref(), &crate::boutiques_pc::dossiers_gog())
 }
@@ -13287,23 +13302,22 @@ fn refus_vortex(ouvert: bool) -> Resultat<()> {
     Ok(())
 }
 
-/// Le refus d'écrire dans un jeu GOG : le jeu d'abord (il tourne), puis GOG Galaxy (ouvert).
+/// Le refus d'écrire dans un jeu GOG : le jeu d'abord (il tourne), puis GOG Galaxy (ouvert, écriture silencieuse
+/// seulement : jamais montré à l'écran, la remise attend la prochaine lecture).
 fn refus_gog(jeu_lance: bool, galaxy: bool) -> Resultat<()> {
     if jeu_lance {
         return Err(Erreur::Refus("Le jeu est en cours : quitte-le d'abord.".into()));
     }
     if galaxy {
-        return Err(Erreur::Refus(MOTIF_GALAXY.into()));
+        return Err(Erreur::Refus("GOG Galaxy est ouvert : la remise attend qu'il soit fermé.".into()));
     }
     Ok(())
 }
 
-/// Le motif d'un refus quand GOG Galaxy est ouvert (aussi montré sur le bloc des mods de Vortex).
-const MOTIF_GALAXY: &str = "Ferme GOG Galaxy d'abord : il pourrait écrire dans le jeu pendant ce temps.";
-
 /// Le dossier d'un jeu du PC prêt à recevoir un mod : installé, pas en cours d'utilisation, sans anti-triche détecté ;
 /// un jeu de boutique : Steam (lot B3), prêt (ni mise à jour ni partie en cours chez Steam), GOG (lot M1), le jeu
-/// et GOG Galaxy fermés, ou Epic (rien en attente chez Epic, le jeu fermé ; le lanceur peut rester ouvert).
+/// fermé, ou Epic (rien en attente chez Epic, le jeu fermé). Le lanceur de la boutique peut rester ouvert (lot LO :
+/// l'accord de la personne le dit, jamais un refus).
 async fn jeu_pour_un_mod(noyau: &Noyau, id: i64) -> Resultat<PourMod> {
     jeu_pour_un_mod_avec(noyau, id, false).await
 }
@@ -13330,7 +13344,7 @@ async fn jeu_pour_un_mod_avec(noyau: &Noyau, id: i64, occupe_par_le_pack: bool) 
         return Ok(PourMod { j, dossier, garde, steam: None, epic: None });
     };
     if b.source == "gog" {
-        gog_pret_a_ecrire(&b.cle, &dossier)?;
+        gog_pret_a_ecrire(&b.cle, &dossier, Ecriture::Accordee)?;
         let garde = garde_hors_de_la_boutique(&j, &dossier)?;
         return Ok(PourMod { j, dossier, garde, steam: None, epic: None });
     }
@@ -13518,7 +13532,7 @@ fn boutique_inchangee_avec(
 /// Juste avant d'écrire dans un jeu GOG (l'abri des parties a pu durer) : toujours prêt.
 fn gog_inchange(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path) -> Resultat<()> {
     match j.installation.as_ref().and_then(|i| i.boutique.as_ref()) {
-        Some(b) if b.source == "gog" => gog_pret_a_ecrire(&b.cle, dossier),
+        Some(b) if b.source == "gog" => gog_pret_a_ecrire(&b.cle, dossier, Ecriture::Accordee),
         _ => Ok(()),
     }
 }
@@ -13831,7 +13845,8 @@ fn reprise_permise(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path, occupe:
     let b = j.installation.as_ref().and_then(|i| i.boutique.as_ref());
     let prete = || match b {
         Some(b) if b.source == "steam" => steam_pret_a_ecrire(&b.cle, dossier).is_ok(),
-        Some(b) if b.source == "gog" => gog_pret_a_ecrire(&b.cle, dossier).is_ok(),
+        // Lot LO : une remise SILENCIEUSE (aucun accord, donc rien à dire) attend que GOG Galaxy soit fermé.
+        Some(b) if b.source == "gog" => gog_pret_a_ecrire(&b.cle, dossier, Ecriture::Silencieuse).is_ok(),
         Some(b) if b.source == "epic" => epic_pret_a_ecrire(&b.cle, dossier).is_ok(),
         _ => false,
     };
@@ -14109,23 +14124,14 @@ fn dossier_pour_vortex(j: &crate::jeux_pc::JeuPc) -> Option<std::path::PathBuf> 
     d.is_dir().then_some(d)
 }
 
-/// Pourquoi rien ne peut se faire maintenant : `partie` (le jeu est en cours, ou une opération l'occupe) ou `galaxy`
-/// (GOG Galaxy est ouvert, pour un jeu GOG). L'écran verrouille le bloc et le dit.
-fn verrou_vortex(occupe: bool, lance: bool, gog: bool, galaxy: impl FnOnce() -> bool, vortex: impl FnOnce() -> bool) -> Option<String> {
+/// Pourquoi rien ne peut se faire maintenant : `partie` (le jeu est en cours, ou une opération l'occupe) ou `vortex`
+/// (Vortex est ouvert). L'écran verrouille le bloc et le dit. Lot LO (Seb, 15/12) : GOG Galaxy ouvert ne verrouille
+/// plus rien (chaque opération accordée le dit en une ligne, jamais un refus).
+fn verrou_vortex(occupe: bool, lance: bool, vortex: impl FnOnce() -> bool) -> Option<String> {
     if occupe || lance {
         return Some("partie".into());
     }
-    if gog && galaxy() {
-        return Some("galaxy".into());
-    }
     vortex().then(|| "vortex".into())
-}
-
-/// M2a (03/12) : le verrou se lit s'il y a des traces de Vortex, ET pour tout jeu GOG même sans passé Vortex (GOG
-/// Galaxy ouvert grise aussi les mods posés par Frogtend sur la page des mods). Vortex ouvert ne compte que s'il y a
-/// des traces (un autre jeu n'a rien à craindre de lui).
-fn verrou_a_lire(traces: bool, gog: bool) -> bool {
-    traces || gog
 }
 
 /// L'état des mods de Vortex d'un jeu (lecture seule) : mods posés, diagnostic, retrait en cours ou fini, mods
@@ -14135,13 +14141,13 @@ pub async fn mods_vortex_etat(noyau: State<'_, Noyau>, id: i64) -> Resultat<Opti
     let j = noyau.jeu_visible(id).await?;
     let Some(dossier) = dossier_pour_vortex(&j) else { return Ok(None) };
     let occupe = noyau.utilise(id);
-    let gog = j.installation.as_ref().and_then(|i| i.boutique.as_ref()).is_some_and(|b| b.source == "gog");
     tauri::async_runtime::spawn_blocking(move || {
         let mut e = crate::mods_vortex::etat(&dossier);
         let traces = e.present || e.retrait.is_some() || !e.retires.is_empty() || !e.remis.is_empty();
-        // Rien à dire (ni Vortex, ni retrait, ni jeu GOG) : pas un relevé des processus pour rien.
-        if verrou_a_lire(traces, gog) {
-            e.verrou = verrou_vortex(occupe, !crate::lancement::processus_du_dossier(&dossier).is_empty(), gog, galaxy_ouvert, || traces && crate::lancement::vortex_ouvert());
+        // Rien à dire (ni Vortex, ni retrait) : pas un relevé des processus pour rien. Lot LO : un jeu GOG sans passé
+        // Vortex n'est plus lu à part (GOG Galaxy ouvert ne grise plus rien).
+        if traces {
+            e.verrou = verrou_vortex(occupe, !crate::lancement::processus_du_dossier(&dossier).is_empty(), crate::lancement::vortex_ouvert);
         }
         Some(e)
     })
@@ -20242,32 +20248,40 @@ pub(crate) mod tests_abri_auto {
         assert_eq!(ap::lire_fiche(&abris.join("110").join(&l[0])).unwrap().declencheur, ap::DECLENCHEUR_AVANT_MOD);
     }
 
-    /// Lot M1 : écrire dans un jeu GOG — le jeu lancé d'abord, puis GOG Galaxy ouvert ; le verrou du bloc le dit.
+    /// Lot M1, revu au lot LO (Seb, 15/12, « prévenir seulement, partout ») : écrire dans un jeu GOG — le jeu lancé
+    /// refuse toujours ; GOG Galaxy ouvert ne refuse plus aucune écriture ACCORDÉE (pose, retrait, remise, Vortex : il
+    /// n'est même pas cherché) ; seule la remise SILENCIEUSE d'un outil attend qu'il soit fermé. Plus de verrou Galaxy.
     #[test]
     fn un_jeu_gog_n_est_touche_ni_jeu_lance_ni_galaxy_ouvert() {
+        let ouvert = || true;
         assert!(super::refus_gog(false, false).is_ok());
-        assert!(super::refus_gog(true, true).unwrap_err().to_string().contains("quitte-le"));
-        assert!(super::refus_gog(false, true).unwrap_err().to_string().contains("Ferme GOG Galaxy d'abord"));
+        assert!(super::refus_gog(true, super::galaxy_refuse(super::Ecriture::Accordee, ouvert)).unwrap_err().to_string().contains("quitte-le"), "le jeu lancé refuse toujours");
+        assert!(super::refus_gog(true, super::galaxy_refuse(super::Ecriture::Silencieuse, ouvert)).unwrap_err().to_string().contains("quitte-le"));
+        assert!(super::refus_gog(false, super::galaxy_refuse(super::Ecriture::Accordee, || panic!("une écriture accordée ne cherche pas Galaxy"))).is_ok());
+        assert!(super::refus_gog(false, super::galaxy_refuse(super::Ecriture::Silencieuse, ouvert)).is_err(), "la remise silencieuse attend");
+        assert!(super::refus_gog(false, super::galaxy_refuse(super::Ecriture::Silencieuse, || false)).is_ok());
         let non = || false;
-        assert_eq!(super::verrou_vortex(false, false, true, || true, non).as_deref(), Some("galaxy"));
-        assert_eq!(super::verrou_vortex(false, false, false, || panic!("pas un jeu GOG : Galaxy n'est pas demandé"), non), None);
-        assert_eq!(super::verrou_vortex(true, false, true, || true, || true).as_deref(), Some("partie"));
-        assert_eq!(super::verrou_vortex(false, true, false, non, non).as_deref(), Some("partie"));
-        assert_eq!(super::verrou_vortex(false, false, true, non, non), None);
+        assert_eq!(super::verrou_vortex(true, false, || true).as_deref(), Some("partie"));
+        assert_eq!(super::verrou_vortex(false, true, non).as_deref(), Some("partie"));
+        assert_eq!(super::verrou_vortex(false, false, non), None);
         // I1 : Vortex ouvert verrouille aussi (tout jeu, pas seulement GOG).
-        assert_eq!(super::verrou_vortex(false, false, false, non, || true).as_deref(), Some("vortex"));
+        assert_eq!(super::verrou_vortex(false, false, || true).as_deref(), Some("vortex"));
+        // La sorte choisie, lue dans le source : seule `reprise_permise` écrit en silence ; tout le reste est accordé.
+        let source = include_str!("commandes.rs");
+        let silencieuse = format!("Ecriture::{}", "Silencieuse");
+        let usages: Vec<&str> = source.lines().filter(|l| l.contains(&silencieuse) && !l.trim_start().starts_with("//") && !l.contains("assert") && !l.contains("e == Ecriture")).collect();
+        assert_eq!(usages.len(), 1, "{usages:?}");
+        let debut = source.find("fn reprise_permise(").unwrap();
+        let fin = debut + source[debut..].find("\n}\n").unwrap();
+        assert!(source[debut..fin].contains(&silencieuse), "la remise silencieuse est dans reprise_permise");
         assert!(super::refus_vortex(true).unwrap_err().to_string().contains("Ferme Vortex d'abord"));
         assert!(super::refus_vortex(false).is_ok());
     }
 
-    /// M2a : le verrou se lit pour tout jeu GOG, même sans passé Vortex (Galaxy ouvert grise les mods de Frogtend) ;
-    /// sans traces ni GOG, rien n'est relevé. Et `InfosNexus` dit la boutique du jeu (toute boutique : racine
-    /// seulement, risque demandé).
+    /// M2a : `InfosNexus` dit la boutique du jeu (toute boutique : racine seulement, risque demandé). (Le verrou lu pour
+    /// tout jeu GOG à cause de GOG Galaxy a disparu au lot LO.)
     #[test]
     fn m2a_le_verrou_d_un_jeu_gog_et_la_boutique_d_un_lien_nexus() {
-        assert!(super::verrou_a_lire(false, true));
-        assert!(super::verrou_a_lire(true, false));
-        assert!(!super::verrou_a_lire(false, false));
         let mut j = crate::jeux_pc::JeuPc {
             id: 3,
             version: 1,

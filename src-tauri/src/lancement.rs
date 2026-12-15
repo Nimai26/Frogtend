@@ -223,6 +223,41 @@ fn galaxy_parmi(l: &[(String, Option<PathBuf>)], dossier_galaxy: Option<&Path>, 
     })
 }
 
+/// Lot LO (Seb, 15/12) : le lanceur de la boutique `source` (`steam`, `epic`, `gog`) est-il ouvert ? Rend son nom
+/// affiché (« Steam », « Epic Games Launcher », « GOG Galaxy ») ou `None`. Seulement pour PRÉVENIR avant une pose
+/// (jamais un refus, jamais une fermeture). Un seul relevé des processus ; le registre n'est pas lu.
+pub fn lanceur_ouvert(source: &str, dossier_jeu: &Path) -> Option<&'static str> {
+    // Source inconnue : pas un relevé pour rien.
+    lanceur_de(source)?;
+    lanceur_parmi(source, &releve_noms(), dossier_jeu)
+}
+
+/// Le programme PRINCIPAL du lanceur d'une boutique (en minuscules) et son nom affiché. Jamais ses aides ni ses
+/// services (steamwebhelper, GalaxyClientService…) : ils peuvent rester ouverts sans le lanceur.
+fn lanceur_de(source: &str) -> Option<(&'static str, &'static str)> {
+    match source {
+        "steam" => Some(("steam.exe", "Steam")),
+        "epic" => Some(("epicgameslauncher.exe", "Epic Games Launcher")),
+        "gog" => Some(("galaxyclient.exe", "GOG Galaxy")),
+        _ => None,
+    }
+}
+
+/// `lanceur_ouvert` sur un relevé donné (nom du processus, programme). Le nom du processus d'abord (casse ignorée),
+/// celui du programme s'il est vide ; un programme rangé dans le dossier du jeu n'est jamais le lanceur.
+fn lanceur_parmi(source: &str, l: &[(String, Option<PathBuf>)], dossier_jeu: &Path) -> Option<&'static str> {
+    let (programme_principal, nom_affiche) = lanceur_de(source)?;
+    l.iter()
+        .any(|(nom, programme)| {
+            if programme.as_deref().is_some_and(|p| crate::garde::sous(p, dossier_jeu)) {
+                return false;
+            }
+            let nom = if nom.trim().is_empty() { programme.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { nom.clone() };
+            nom.eq_ignore_ascii_case(programme_principal)
+        })
+        .then_some(nom_affiche)
+}
+
 /// Lot M1 : Vortex est-il ouvert ? Il remettrait ses mods (ou proposerait d'effacer son dépôt) pendant un retrait.
 pub fn vortex_ouvert() -> bool {
     vortex_parmi(&releve_noms())
@@ -1495,5 +1530,31 @@ mod tests {
         assert!(vortex_parmi(&[p("Vortex.exe", Some(r"C:\Program Files\Black Tree Gaming Ltd\Vortex\Vortex.exe"))]));
         assert!(vortex_parmi(&[p("x", Some(r"C:\V\VORTEX.EXE"))]));
         assert!(!vortex_parmi(&[jeu, explorateur]));
+    }
+
+    /// Lot LO : le lanceur de la boutique DU JEU, par son programme principal seulement (relevés écrits à la main).
+    #[test]
+    fn le_lanceur_ouvert_est_celui_de_la_boutique_du_jeu() {
+        let p = |nom: &str, chemin: Option<&str>| (nom.to_string(), chemin.map(PathBuf::from));
+        let dossier = PathBuf::from(r"D:\Steam\steamapps\common\Jeu");
+        let steam = p("steam.exe", Some(r"C:\Program Files (x86)\Steam\steam.exe"));
+        let epic = p("EpicGamesLauncher.exe", Some(r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe"));
+        let galaxy = p("GalaxyClient.exe", Some(r"C:\Program Files (x86)\GOG Galaxy\GalaxyClient.exe"));
+        assert_eq!(lanceur_parmi("steam", &[steam.clone()], &dossier), Some("Steam"));
+        assert_eq!(lanceur_parmi("steam", &[p("STEAM.EXE", None)], &dossier), Some("Steam"), "casse ignorée, sans chemin");
+        assert_eq!(lanceur_parmi("steam", &[p("", Some(r"C:\Steam\Steam.exe"))], &dossier), Some("Steam"), "nom lu du programme");
+        assert_eq!(lanceur_parmi("epic", &[epic.clone()], &dossier), Some("Epic Games Launcher"));
+        assert_eq!(lanceur_parmi("gog", &[galaxy.clone()], &dossier), Some("GOG Galaxy"));
+        // Un jeu Steam : Epic et Galaxy ouverts ne comptent pas.
+        assert_eq!(lanceur_parmi("steam", &[epic.clone(), galaxy.clone()], &dossier), None);
+        // Seulement le programme principal : ni ses aides, ni ses services.
+        assert_eq!(lanceur_parmi("steam", &[p("steamwebhelper.exe", None), p("steamservice.exe", None)], &dossier), None);
+        assert_eq!(lanceur_parmi("gog", &[p("GalaxyClientService.exe", None), p("GalaxyClient Helper.exe", None)], &dossier), None);
+        // Un steam.exe rangé dans le dossier du jeu n'est pas le lanceur.
+        assert_eq!(lanceur_parmi("steam", &[p("steam.exe", Some(r"D:\Steam\steamapps\common\Jeu\bin\steam.exe"))], &dossier), None);
+        // Source inconnue, relevé vide.
+        assert_eq!(lanceur_parmi("uplay", &[steam, epic, galaxy], &dossier), None);
+        assert_eq!(lanceur_parmi("steam", &[], &dossier), None);
+        assert_eq!(lanceur_ouvert("inconnue", &dossier), None);
     }
 }

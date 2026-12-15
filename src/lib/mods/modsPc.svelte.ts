@@ -123,7 +123,7 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
   get bloque() {
     return lancementImpossible() || this.action !== null || this.autreAction();
   }
-  /** Le motif d'un verrou des anciens mods de Vortex (GOG Galaxy ou Vortex ouvert, jeu en cours), sinon `null`. */
+  /** Le motif d'un verrou des anciens mods de Vortex (Vortex ouvert, jeu en cours ; jamais GOG Galaxy), sinon `null`. */
   get verrouVortex(): string | null {
     return motifVerrou(this.vortex?.verrou ?? (lancementImpossible() ? 'partie' : null), false);
   }
@@ -139,6 +139,7 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
    * une action en cours, Firehouse injoignable — dits ailleurs). */
   motifDe(m: ModPcVu): string | null {
     if (!this.desactivee(m)) return null;
+    // Lot LO : le verrou n'est plus jamais GOG Galaxy (partie ou Vortex ouvert seulement).
     if (this.verrouVortex) return this.verrouVortex;
     const c = commandePc(m);
     return this.retraitInterrompu && (c === 'ranger' || c === 'remettre') ? MOTIF_RETRAIT_INTERROMPU : null;
@@ -173,10 +174,11 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     if (c === 'retirer' && m.sorte === 'outil' && (m.utilisePar ?? 0) > 0) return true;
     // Installer : Firehouse doit répondre (le cœur reprend le mod dans sa liste) ; ouvrir une page n'écrit rien.
     if (c === 'nexus' || c === 'page') return this.proposes === null;
-    // Écrire dans le jeu (installer, retirer) : jamais quand le cœur dit que sa boutique y écrit peut-être (GOG Galaxy
-    // ouvert) — il le refuserait de toute façon.
-    if (c === 'installer') return this.proposes === null || this.vortex?.verrou === 'galaxy';
-    return this.vortex?.verrou === 'galaxy';
+    // Installer : lot LO (Seb, 15/12, « prévenir seulement ») — GOG Galaxy ouvert ne grise plus une pose (l'accord le
+    // dit en une ligne).
+    if (c === 'installer') return this.proposes === null;
+    // Retirer, réparer : lot LO (Seb, 15/12, « prévenir seulement, partout ») — plus jamais grisés pour GOG Galaxy.
+    return false;
   }
   brancher(v: VueMods) {
     this.vue = v;

@@ -35,7 +35,7 @@ import { aDesEmplacements } from '$lib/parties/parties';
 import { auCanape } from '$lib/taodbox/canape';
 import { accordModSteam } from './cheatengine';
 import { poser, preparer, telecharger, type APoser, type ModAParcourir, type Parcours } from './installNexus';
-import { accordOutil, deCiter, ideesDites, nomOutilAffiche, nomPrerequis, REPLI_ELEMENT_PACK, REPLI_INCONNU } from './modsNexus';
+import { accordOutil, deCiter, ideesDites, lireLanceur, nomOutilAffiche, nomPrerequis, REPLI_ELEMENT_PACK, REPLI_INCONNU } from './modsNexus';
 import { ligneGardeFichiers, ligneParties } from './modsPc';
 import { avecProgres } from './progres.svelte';
 import {
@@ -88,9 +88,11 @@ export interface OptionsPack {
 
 /** L'accord COURT (MS3c) : un seul bouton « ⬇ Installer » (jamais de copie du jeu, Seb 15/12), les cases des facultatifs
  * et de la mise à jour des outils, décochées. Des alertes : le focus d'office sur « Annuler ». `null` : annulé. */
-async function demanderAccord(plan: PlanPackPc, boutique: string | null, antiTriche: string | null): Promise<Accord | null> {
+async function demanderAccord(plan: PlanPackPc, boutique: string | null, antiTriche: string | null, pLanceur: Promise<string | null>): Promise<Accord | null> {
   const garde = { fichiers: ligneGardeFichiers(boutique), parties: ligneParties(boutique) };
-  const court = accordCourtPack(plan, garde, auCanape(), antiTriche);
+  // Lot LO (Seb, 15/12) : le lanceur de la boutique du jeu, lu dès le début d'`installerPack`, attendu ici.
+  const lanceur = await pLanceur;
+  const court = accordCourtPack(plan, garde, auCanape(), antiTriche, lanceur);
   const coches = await accord<number | null>(`📦 Installer « ${plan.pack.nom} » ?`, { ...court, libelleValider: '⬇ Installer', focusAnnuler: court.alertes.length > 0 });
   if (coches === null) return null;
   const oui = new Set(coches.filter((x): x is number => typeof x === 'number' && x > 0));
@@ -103,6 +105,8 @@ export async function installerPack(id: number, domaine: string, packId: string,
   const j = tele.jeux[id];
   if (!j) return null;
   const boutique = j.installation?.boutique?.source ?? null;
+  // Lot LO : le lanceur de la boutique, lu tout de suite (sans l'attendre), pour la ligne ℹ de l'accord.
+  const pLanceur = lireLanceur(id, boutique);
   const profil = etat.profilOuvert?.id ?? null;
   try {
     // 1. Tout jeu PC : le risque D'ABORD (un refus : rien n'est lu). Un anti-triche connu (Seb, 08/12) : permis, sa
@@ -131,7 +135,7 @@ export async function installerPack(id: number, domaine: string, packId: string,
       await informer(`📦 ${plan.pack.nom}`, texteRienAInstaller(plan));
       return null;
     }
-    const accordDonne = await demanderAccord(plan, boutique, a.ligne);
+    const accordDonne = await demanderAccord(plan, boutique, a.ligne, pLanceur);
     if (!accordDonne) return null;
     return await installerPackAccepte(id, domaine, packId, plan, profil, risque, accordDonne, preset, o.etiquette?.trim() || plan.pack.nom);
   } catch (e) {

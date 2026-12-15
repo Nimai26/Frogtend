@@ -41,7 +41,7 @@ import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
 import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
 import { boutiqueAccepteLesMods, ligneGardeDeCote } from '$lib/mods/modsPc';
 import { adressePageTriches, retenirRetourTriches } from '$lib/mods/pageTriches';
-import { ligneAntiTriche, outilsARetirerEnsemble, questionRetraitConfie, questionRetraitOutils, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
+import { ligneAntiTriche, ligneLanceur, lireLanceur, outilsARetirerEnsemble, questionRetraitConfie, questionRetraitOutils, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
 import { outilPcRetirable, retirerOutilPc } from '$lib/mods/outilsPc';
 import { nomAffiche } from './ludotheque.svelte';
 import { EFFETS_IMAGE, libelleEffet } from './effetsImage';
@@ -1583,6 +1583,8 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
   // M3b : un outil installé pour tout le PC (Fluffy) : son propre retrait (refusé tant qu'un mod lui est confié).
   if (m.outil?.portee === 'pc')
     return retirerOutilPc({ cle: m.outil.cle, nom: m.mod_nom, utilise_par: m.utilise_par_pc ?? 0, ailleurs: false, interrompu: m.etat !== 'installe' });
+  // Lot LO (Seb, 15/12) : le lanceur de la boutique, lu tout de suite (sans l'attendre), pour la ligne ℹ de l'accord.
+  const pLanceur = lireLanceur(id, j.installation?.boutique?.source);
   // Un jeu Steam (lot B3) : après une mise à jour de Steam, il peut revérifier ses fichiers.
   const appidSteam = j.installation?.boutique?.source === 'steam' ? j.installation.boutique.cle : null;
   const jeuEpic = j.installation?.boutique?.source === 'epic';
@@ -1594,7 +1596,10 @@ export async function retirerModPose(id: number, m: ModInstalle): Promise<boolea
   // M3a : un OUTIL (REFramework…) se dit comme tel ; le cœur refuse son retrait tant qu'un mod posé l'exige.
   const titre = m.outil ? `🧰 Retirer « ${m.mod_nom} » ?` : `🧩 Retirer « ${m.mod_nom} » ?`;
   const texte = m.outil ? 'Frogtend retire cet outil du dossier du jeu. Aucun mod de ce jeu ne s’en sert plus.' : message + parties;
-  if (!(await confirmer(titre, { message: texte, libelleValider: 'Retirer' }))) return false;
+  // Lot LO : le lanceur de la boutique ouvert, dit en une ligne (jamais un refus) ; « Remettre le jeu comme avant »
+  // (une pose interrompue) est une remise en état.
+  const lanceur = ligneLanceur(await pLanceur, m.etat === 'installe' ? 'retrait' : 'remise');
+  if (!(await confirmer(titre, { message: lanceur ? `${texte}\n\n${lanceur}` : texte, libelleValider: 'Retirer' }))) return false;
   try {
     const r = await avecAbriAvant(id, 'avant_mod', () => api.modDesinstaller(id, m.cle), { jeuPc: aDesEmplacements(tele.jeux[id]?.plateforme) });
     if (r === undefined) return false;
@@ -1755,6 +1760,9 @@ export async function installerModPropose(id: number, m: ModJeu): Promise<boolea
     await seulementAuBureau(`Installer « ${m.nom} » (la page dit où le poser)`);
     return false;
   }
+  // Lot LO (Seb, 15/12) : un accord de pose suivra — le lanceur de la boutique est lu tout de suite (sans l'attendre).
+  // Pas avant : une page à ouvrir, ou « au bureau seulement », n'écrit rien dans le jeu.
+  const pLanceur = lireLanceur(id, boutique);
   // Tout jeu PC : le risque D'ABORD — un refus n'a pas à faire choisir l'emplacement pour rien. Un anti-triche connu
   // (Seb, 08/12) : permis, sa ligne dite dans l'accord ; un jeu de boutique en ligne ou inconnu : la question d'avant.
   const a = await accordModSteam(id, !!boutique);
@@ -1780,12 +1788,15 @@ export async function installerModPropose(id: number, m: ModJeu): Promise<boolea
     programme = o === 'programme';
     break;
   }
+  // Lot LO : le lanceur de la boutique ouvert, dit en une ligne (jamais un refus) ; une erreur : rien.
+  const lanceur = await pLanceur;
   const message = [
     m.description ? `Ce qu’il fait (en anglais) : ${m.description}` : '',
     `Taille : ${taille(f.taille)}, téléchargé depuis la page de l’auteur (GitHub).`,
     ...avertissements(f),
     ligneAntiTriche(a.ligne),
     ligneGardeDeCote(boutique),
+    ligneLanceur(lanceur),
   ]
     .filter(Boolean)
     .join('\n\n');

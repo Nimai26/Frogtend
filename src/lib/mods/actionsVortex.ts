@@ -5,7 +5,9 @@
 // garde-fous. `annoncer` : ce que le lecteur d'écran entend (l'étape, puis la fin ; jamais le pourcentage).
 import { api, taille, type EtatVortex, type ModVortex } from '$lib/api';
 import { confirmer, toast } from '$lib/dialogues/fenetres.svelte';
+import { tele } from '$lib/ludotheque/telechargements.svelte';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
+import { ligneLanceur, lireLanceur, type OperationLanceur } from './modsNexus';
 import { avecProgres, type DepartProgres } from './progres.svelte';
 import {
   messageApresRemise,
@@ -34,10 +36,18 @@ function operer<T>(id: number, message: string, faire: (suivi: number) => Promis
 
 export const fichiersDe = (l: ModVortex[]) => l.reduce((n, m) => n + m.fichiers, 0);
 
+/** Lot LO (Seb, 15/12, « prévenir seulement, partout ») : le message de la question, suivi de la ligne ℹ quand le
+ * lanceur de la boutique du jeu est ouvert (lu au clic, jamais pour un jeu sans boutique ; une erreur : rien). Jamais
+ * une alerte, jamais un refus. */
+export async function messageAvecLanceur(id: number, message: string, operation: OperationLanceur): Promise<string> {
+  const l = ligneLanceur(await lireLanceur(id, tele.jeux[id]?.installation?.boutique?.source), operation);
+  return l ? `${message}\n\n${l}` : message;
+}
+
 /** 🧹 Retirer tous les mods posés par Vortex (confirmation « danger »). */
 export function actionRetirer(id: number, vu: EtatVortex): ActionVortex {
   return {
-    demander: () => confirmer(titreRetrait(vu), { message: messageRetrait(vu, taille), danger: true, libelleValider: '🧹 Retirer les mods' }),
+    demander: async () => confirmer(titreRetrait(vu), { message: await messageAvecLanceur(id, messageRetrait(vu, taille), 'retrait'), danger: true, libelleValider: '🧹 Retirer les mods' }),
     faire: async (annoncer) => {
       annoncer('Retrait des mods de Vortex en cours.');
       const b = await operer(id, '🧹 Retrait des mods de Vortex (ne ferme pas Frogtend)', (s) => api.modsVortexRetirer(id, s), { etape: 'verification', total: fichiersDe(vu.mods) });
@@ -67,7 +77,7 @@ export function actionReprendre(id: number, retrait: NonNullable<EtatVortex['ret
 /** ↩ Remettre UN mod rangé dans le jeu. */
 export function actionRemettre(id: number, m: ModVortex, version: string | null): ActionVortex {
   return {
-    demander: () => confirmer(`↩ Remettre « ${m.nom} » ?`, { message: messageRemise(m, version), libelleValider: '↩ Remettre' }),
+    demander: async () => confirmer(`↩ Remettre « ${m.nom} » ?`, { message: await messageAvecLanceur(id, messageRemise(m, version), 'remise'), libelleValider: '↩ Remettre' }),
     faire: async (annoncer) => {
       annoncer(`Remise de ${m.nom}.`);
       const b = await operer(id, `↩ Remise de « ${m.nom} » (ne ferme pas Frogtend)`, (s) => api.modsVortexRemettre(id, m.source, s), { etape: 'remise', total: m.fichiers });
@@ -85,7 +95,8 @@ export function actionToutRemettre(id: number, e: EtatVortex): ActionVortex {
   const version = e.diagnostic.version ?? null;
   const depart: DepartProgres = { etape: 'remise', total: fichiersDe(e.retires) };
   return {
-    demander: () => confirmer('↩ Tout remettre comme avant ?', { message: messageToutRemettre(interrompu, n, version), libelleValider: '↩ Tout remettre' }),
+    demander: async () =>
+      confirmer('↩ Tout remettre comme avant ?', { message: await messageAvecLanceur(id, messageToutRemettre(interrompu, n, version), 'remise'), libelleValider: '↩ Tout remettre' }),
     faire: async (annoncer) => {
       annoncer('Remise des mods en cours.');
       const b = await operer(id, '↩ Remise des mods dans le jeu (ne ferme pas Frogtend)', (s) => api.modsVortexToutRemettre(id, s), depart);
@@ -99,7 +110,7 @@ export function actionToutRemettre(id: number, e: EtatVortex): ActionVortex {
 /** 🧹 Ranger de nouveau UN mod remis (« 🧩 Dans le jeu »). */
 export function actionRetirerMod(id: number, m: ModVortex): ActionVortex {
   return {
-    demander: () => confirmer(titreRetraitMod(m), { message: messageRetraitMod(m), danger: true, libelleValider: '🧹 Ranger' }),
+    demander: async () => confirmer(titreRetraitMod(m), { message: await messageAvecLanceur(id, messageRetraitMod(m), 'retrait'), danger: true, libelleValider: '🧹 Ranger' }),
     faire: async (annoncer) => {
       annoncer(`Rangement de ${m.nom}.`);
       const b = await operer(id, `🧹 Rangement de « ${m.nom} » (ne ferme pas Frogtend)`, (s) => api.modsVortexRetirerMod(id, m.source, s), { etape: 'retrait', total: m.fichiers });
@@ -115,9 +126,9 @@ export function actionToutRanger(id: number, remis: ModVortex[]): ActionVortex {
   const n = remis.length;
   const total = fichiersDe(remis);
   return {
-    demander: () =>
+    demander: async () =>
       confirmer(n === 1 ? '🧹 Ranger de nouveau le mod remis ?' : `🧹 Ranger de nouveau les ${n.toLocaleString('fr-FR')} mods remis ?`, {
-        message: messageToutRanger(n),
+        message: await messageAvecLanceur(id, messageToutRanger(n), 'retrait'),
         danger: true,
         libelleValider: '🧹 Tout ranger',
       }),

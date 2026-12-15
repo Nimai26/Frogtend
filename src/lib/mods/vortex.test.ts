@@ -144,7 +144,6 @@ describe('les textes des mods de Vortex', () => {
     expect(messageToutRemettre(false, 1, '2.50')).toBe('Le mod retiré revient dans le jeu, à sa place, comme Vortex l’avait posé. Il ne marche peut-être pas avec la version 2.50. Tes parties sont mises à l’abri avant.');
     expect(messageToutRemettre(false, 284, null)).toMatch(/^Les 284 mods retirés reviennent .* Ils ne marchent peut-être pas avec cette version du jeu/);
     expect(messageToutRemettre(true, 0, null)).toMatch(/déjà rangés/);
-    expect(encoreOuvert('galaxy')).toMatch(/^GOG Galaxy est encore ouvert/);
     expect(encoreOuvert('vortex')).toMatch(/^Vortex est encore ouvert/);
     expect(encoreOuvert(null)).toBeNull();
   });
@@ -157,7 +156,7 @@ describe('les textes des mods de Vortex', () => {
       '✅ « ArchiveXL » remis dans le jeu (11 fichiers). 1 fichier reste rangé : sa place dans le jeu est prise par un autre.',
     );
     expect(messageApresRemise({ remis: 3, places_prises: 0, changes: 2, deploiement_remis: true }, null)).toBe('✅ Mods remis dans le jeu (3 fichiers). 2 fichiers rangés ont changé : ils restent à part.');
-    expect(motifVerrou('galaxy', false)).toMatch(/^⛔ Ferme GOG Galaxy d’abord/);
+    // Lot LO : plus de verrou pour GOG Galaxy (le type ne le permet plus).
     expect(motifVerrou('partie', false)).toBe('⛔ Le jeu est en cours, ou Frogtend y travaille : attends la fin.');
     expect(motifVerrou('vortex', false)).toMatch(/^⛔ Ferme Vortex d’abord/);
     expect(motifVerrou(null, true)).toMatch(/en cours/);
@@ -207,7 +206,7 @@ describe('les textes des mods de Vortex', () => {
       ...lignesDiagnostic(CYBERPUNK, 'Cyberpunk 2077'),
       messageRetrait(etatVortex(), taille),
       ...lignesRetrait({ mods: 2, laisses: 2, laisses_rompus: 1 }),
-      motifVerrou('galaxy', false) ?? '',
+      motifVerrou('vortex', false) ?? '',
       messageRetraitMod(m('A', 2)),
       messageApresRetraitMod({ ranges: 1, changes: 1, partis: 1, places_prises: 1, erreurs: 1, coinces: 1, mods: 1 }, 'A'),
       messageToutRanger(3),

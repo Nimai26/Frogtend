@@ -76,7 +76,7 @@
   let boutonVerifier = $state<HTMLButtonElement | null>(null);
 
   const canape = auCanape();
-  // Pendant une partie ou un émulateur ouvert seul, pendant une opération, ou quand le cœur le dit (Galaxy ou Vortex
+  // Pendant une partie ou un émulateur ouvert seul, pendant une opération, ou quand le cœur le dit (Vortex
   // ouvert, jeu lancé hors de Frogtend).
   const partieEnCours = $derived(lancementImpossible());
   const motif = $derived(motifVerrou(e?.verrou ?? (partieEnCours ? 'partie' : null), occupe));
@@ -120,7 +120,7 @@
     charger(jeu);
   });
 
-  // Une partie finie : l'état est relu (le jeu a pu écrire, Galaxy a pu s'ouvrir). Seulement au passage « en cours » →
+  // Une partie finie : l'état est relu (le jeu a pu écrire). Seulement au passage « en cours » →
   // « finie » (une valeur simple, jamais un objet dérivé : leçon du 28/10).
   let partieAvant = false;
   $effect(() => {
@@ -171,7 +171,7 @@
     // Le motif était collé aux listes : le focus ira au premier bouton actif des listes (sinon à l'en-tête).
     const auxListes = motifAuxListes;
     await relire();
-    // M2a : la page des mods relit aussi sa liste (sinon ses lignes resteraient grisées après avoir fermé Galaxy).
+    // M2a : la page des mods relit aussi sa liste (sinon ses lignes resteraient grisées après avoir fermé Vortex).
     onchange?.();
     await tick();
     const reste = encoreOuvert(e?.verrou ?? null);

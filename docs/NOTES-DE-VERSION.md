@@ -1,5 +1,15 @@
 # Notes de version de Frogtend
 
+## 0.267.0 — ℹ Le lanceur de la boutique ouvert : Frogtend prévient, sans bloquer
+
+- Avant d'installer un mod ou un pack dans un jeu Steam, Epic ou GOG, si le lanceur de CE jeu est ouvert, l'accord le
+  dit en une ligne : « ℹ Steam est ouvert : évite de mettre le jeu à jour dans Steam pendant l'installation. » On
+  installe quand même, et c'est toujours « Installer » qui est sélectionné.
+- Même ligne pour retirer un mod (« … pendant le retrait ») ou remettre le jeu comme avant.
+- GOG Galaxy ouvert ne bloque plus rien : plus de « ⛔ Ferme GOG Galaxy d'abord » dans la page des mods ; installer,
+  retirer et ranger restent possibles. Seule une remise en état automatique (faite sans te demander) attend encore
+  que Galaxy soit fermé.
+
 ## 0.266.0 — 🧩 Les mods, en plus simple (3e partie, c) : le pack conseillé, adapté à ta copie
 
 - Une carte « ⭐ Pack conseillé pour ta copie » en tête des Packs et des Recommandés : Firehouse adapte le pack à ta

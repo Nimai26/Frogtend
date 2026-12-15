@@ -1857,6 +1857,20 @@ pub(crate) async fn jeu_libre_maintenant(app: &AppHandle, dossier: &std::path::P
         .map_err(|_| Erreur::Disque("La vérification du jeu s'est arrêtée brutalement.".into()))?
 }
 
+/// Lot LO (Seb, 15/12) : le lanceur de la boutique DE CE JEU (Steam, Epic Games Launcher, GOG Galaxy) est-il ouvert ?
+/// Son nom affiché, ou `None` (jeu sans boutique, pas installé, lanceur fermé). Seulement pour le DIRE dans l'accord
+/// d'une pose : jamais un refus, jamais une fermeture. Seul le relevé des processus décide (le registre n'est pas lu).
+#[tauri::command]
+pub async fn lanceur_du_jeu_ouvert(noyau: State<'_, Noyau>, id: i64) -> Resultat<Option<String>> {
+    let j = noyau.jeu_visible(id).await?;
+    let Some(i) = j.installation.as_ref() else { return Ok(None) };
+    let Some(b) = i.boutique.as_ref() else { return Ok(None) };
+    let (source, dossier) = (b.source.clone(), std::path::PathBuf::from(&i.dossier));
+    tauri::async_runtime::spawn_blocking(move || crate::lancement::lanceur_ouvert(&source, &dossier).map(String::from))
+        .await
+        .map_err(|_| Erreur::Disque("La lecture des programmes ouverts s'est arrêtée brutalement.".into()))
+}
+
 /// M3a : envoie la file des retours du profil, en fond (jamais pour une session remplacée).
 pub fn envoyer_retours_en_fond(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Session>) {
     let (app, s) = (app.clone(), s.clone());

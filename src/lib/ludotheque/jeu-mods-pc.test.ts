@@ -17,6 +17,8 @@ const f = vi.hoisted(() => ({
   abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => faire()),
   desinstaller: vi.fn(async (..._a: unknown[]) => ({ gardes: [], laisses_a_la_boutique: [] })),
   installer: vi.fn(async (..._a: unknown[]) => ({ ajoutes: 2, remplaces: 1 })),
+  /** Lot LO : le lanceur de la boutique du jeu ouvert (`null` : fermé). */
+  lanceur: vi.fn(async (..._a: unknown[]): Promise<string | null> => null),
   canape: false,
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', async (orig) => ({
@@ -36,7 +38,7 @@ vi.mock('$lib/api', async (orig) => {
   const vrai = await orig<typeof import('$lib/api')>();
   // Tout autre appel au cœur : une réponse vide (le menu ne doit jamais en dépendre pour les mods).
   const api = new Proxy({} as Record<string, unknown>, {
-    get: (_c, nom) => (nom === 'modDesinstaller' ? f.desinstaller : nom === 'modInstaller' ? f.installer : async () => null),
+    get: (_c, nom) => (nom === 'modDesinstaller' ? f.desinstaller : nom === 'modInstaller' ? f.installer : nom === 'lanceurDuJeuOuvert' ? f.lanceur : async () => null),
   });
   return { ...vrai, api };
 });
@@ -139,6 +141,25 @@ describe('retirer un mod posé', () => {
     f.confirmer.mockImplementation(async () => false);
     expect(await retirerModPose(3, pose)).toBe(false);
     expect(f.desinstaller).not.toHaveBeenCalled();
+  });
+  it('lot LO : GOG Galaxy ouvert, dit en une ligne (retrait ; « Remettre le jeu comme avant » : remise en état), le retrait se fait', async () => {
+    f.lanceur.mockImplementation(async () => 'GOG Galaxy');
+    expect(await retirerModPose(3, pose)).toBe(true);
+    expect(f.lanceur).toHaveBeenCalledWith(3);
+    expect((f.confirmer.mock.calls.at(-1)![1] as { message: string }).message.split('\n\n').at(-1)).toBe(
+      'ℹ GOG Galaxy est ouvert : évite de mettre le jeu à jour dans GOG Galaxy pendant le retrait.',
+    );
+    expect(f.desinstaller).toHaveBeenCalledWith(3, 'm1');
+    await retirerModPose(3, { ...pose, etat: 'interrompu' } as ModInstalle);
+    expect((f.confirmer.mock.calls.at(-1)![1] as { message: string }).message.split('\n\n').at(-1)).toBe(
+      'ℹ GOG Galaxy est ouvert : évite de mettre le jeu à jour dans GOG Galaxy pendant la remise en état.',
+    );
+    // Un jeu sans boutique : pas lu ; lanceur fermé : rien.
+    f.lanceur.mockClear();
+    await retirerModPose(1, pose);
+    expect(f.lanceur).not.toHaveBeenCalled();
+    expect((f.confirmer.mock.calls.at(-1)![1] as { message: string }).message).not.toContain('est ouvert');
+    f.lanceur.mockImplementation(async () => null);
   });
   it('M2c : un mod posé d’après Firehouse dit ce que son retrait fait aux parties ; les réglages absents : leur nombre, en français simple', async () => {
     f.desinstaller.mockImplementationOnce(async () => ({ gardes: [], laisses_a_la_boutique: [], lignes_absentes: ['*Immersive Citizens - ELE patch.esp'] }) as never);
@@ -255,6 +276,23 @@ describe('installer un mod proposé', () => {
     f.choisir.mockImplementation(async () => 'racine');
     await installerModPropose(3, propose({ fichiers: [{ ...fichier, a_confirmer: true }] }));
     expect((f.choisir.mock.calls[0][1] as { valeur: string }[]).map((o) => o.valeur)).toEqual(['page', 'racine']);
+  });
+
+  it('lot LO : GOG Galaxy ouvert, dit en une ligne dans l’accord ; on installe quand même ; jeu sans boutique : pas cherché', async () => {
+    f.lanceur.mockImplementation(async () => 'GOG Galaxy');
+    expect(await installerModPropose(3, propose())).toBe(true);
+    expect(f.lanceur).toHaveBeenCalledWith(3);
+    const message = (f.confirmer.mock.calls.at(-1)![1] as { message: string }).message;
+    expect(message.split('\n\n').at(-1)).toBe('ℹ GOG Galaxy est ouvert : évite de mettre le jeu à jour dans GOG Galaxy pendant l’installation.');
+    expect(f.installer).toHaveBeenCalled();
+    f.lanceur.mockClear();
+    expect(await installerModPropose(1, propose())).toBe(true);
+    expect(f.lanceur).not.toHaveBeenCalled();
+    // La commande en échec : l'accord sans la ligne.
+    f.lanceur.mockImplementation(async () => Promise.reject({ sorte: 'disque', motif: 'x' }));
+    expect(await installerModPropose(3, propose())).toBe(true);
+    expect((f.confirmer.mock.calls.at(-1)![1] as { message: string }).message).not.toContain('est ouvert');
+    f.lanceur.mockImplementation(async () => null);
   });
 
   it('« Annuler » l’accord chiffré : rien n’est installé', async () => {

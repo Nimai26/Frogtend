@@ -43,6 +43,8 @@ const f = vi.hoisted(() => ({
   }),
   accordSteam: vi.fn(async (..._a: unknown[]): Promise<{ accepte: boolean; ligne: string | null } | null> => ({ accepte: false, ligne: null })),
   copie: vi.fn(async (..._a: unknown[]) => true),
+  /** Lot LO : le lanceur de la boutique du jeu ouvert (`null` : fermé). */
+  lanceur: vi.fn(async (..._a: unknown[]): Promise<string | null> => null),
 }));
 const simu = vi.hoisted(() => ({ jeux: {} as Record<number, unknown> }));
 
@@ -90,6 +92,7 @@ vi.mock('$lib/api', () => ({
       return f.fin(...a);
     },
     modsInstalles: (...a: unknown[]) => f.installes(...a),
+    lanceurDuJeuOuvert: (...a: unknown[]) => f.lanceur(...a),
   },
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({
@@ -250,12 +253,53 @@ beforeEach(() => {
   });
   f.packPlan.mockImplementation(async () => planVu());
   f.copieAProposer.mockImplementation(async () => false);
+  f.lanceur.mockImplementation(async () => null);
   f.fomod.mockImplementation(async (_t: string, o: { rappel: (c: string[]) => Promise<ReponseRappel> }) => {
     expect(await o.rappel(['c81dad3db'])).toEqual({ sorte: 'fini' });
     return ['c81dad3db'];
   });
 });
 afterEach(() => vi.clearAllMocks());
+
+describe('lot LO : le lanceur de la boutique ouvert (prévenir seulement)', () => {
+  it('dit en UNE ligne, à la fin des lignes, jamais en alerte : le focus reste sur « Installer », la pose se fait', async () => {
+    simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Skyrim', boutique: { source: 'gog', cle: '1' } } } };
+    f.accordSteam.mockImplementationOnce(async () => ({ accepte: true, ligne: null }));
+    f.packPlan.mockImplementation(async () => planVu({ avertissements: [] }));
+    f.lanceur.mockImplementation(async () => 'GOG Galaxy');
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(f.lanceur).toHaveBeenCalledWith(12);
+    expect(accordVu().lignes.at(-1)).toBe('ℹ GOG Galaxy est ouvert : évite de mettre le jeu à jour dans GOG Galaxy pendant l’installation.');
+    expect(accordVu().alertes).toEqual([]);
+    expect(accordVu().focusAnnuler).toBe(false);
+    expect(f.debut).toHaveBeenCalled();
+  });
+
+  it('avec une VRAIE alerte déjà là (anti-triche), la ligne ℹ reste dans les lignes, jamais dans les alertes', async () => {
+    simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Skyrim', boutique: { source: 'steam', cle: '489830' } } } };
+    const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
+    f.accordSteam.mockImplementationOnce(async () => ({ accepte: true, ligne: phrase }));
+    f.lanceur.mockImplementation(async () => 'Steam');
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(accordVu().alertes).toContain(`🛡 ${phrase}`);
+    expect(accordVu().alertes.join('\n')).not.toContain('est ouvert');
+    expect(accordVu().lignes.at(-1)).toBe('ℹ Steam est ouvert : évite de mettre le jeu à jour dans Steam pendant l’installation.');
+    expect(accordVu().focusAnnuler).toBe(true);
+  });
+
+  it('un jeu sans boutique ne cherche pas de lanceur ; la commande en échec : l’accord sans la ligne', async () => {
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(f.lanceur).not.toHaveBeenCalled();
+    expect(texteAccord()).not.toContain('est ouvert');
+    simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Skyrim', boutique: { source: 'steam', cle: '489830' } } } };
+    f.accordSteam.mockImplementationOnce(async () => ({ accepte: true, ligne: null }));
+    f.lanceur.mockImplementation(async () => Promise.reject({ sorte: 'disque', motif: 'relevé impossible' }));
+    f.accord.mockClear();
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(f.lanceur).toHaveBeenCalledTimes(1);
+    expect(texteAccord()).not.toContain('est ouvert');
+  });
+});
 
 describe('installer un pack', () => {
   it('un anti-triche connu (Seb, 08/12), même hors boutique : permis, UNE ligne dans l’accord unique, l’accord passé au cœur', async () => {

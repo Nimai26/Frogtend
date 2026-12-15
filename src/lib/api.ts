@@ -868,9 +868,9 @@ export interface EtatVortex {
   diagnostic: DiagnosticVortex;
   /** Les `source` des mods que le diagnostic désigne. */
   en_cause: string[];
-  /** `partie` (le jeu tourne ou est occupé), `galaxy` (GOG Galaxy ouvert) ou `vortex` (Vortex ouvert) : rien ne peut
-   * se faire maintenant. */
-  verrou: 'partie' | 'galaxy' | 'vortex' | null;
+  /** `partie` (le jeu tourne ou est occupé) ou `vortex` (Vortex ouvert) : rien ne peut se faire maintenant. Lot LO : plus
+   * de verrou pour GOG Galaxy (prévenir seulement). */
+  verrou: 'partie' | 'vortex' | null;
 }
 
 /** M2b (03/12) : ce que Nexus Mods (par le relais de Firehouse, contrat 1.54) dit d'une ancienne archive de mod. */
@@ -2546,6 +2546,9 @@ export const api = {
    * principal le plus récent) ; `profil` : celui de l'accord (un autre profil ouvert entre-temps : refusé). */
   modsPcPreparer: (id: number, domaine: string, modId: number, fileId: number | null = null, profil: string | null = null) =>
     appeler<PreparationModPc>('mods_pc_preparer', { id, domaine, modId, fileId, profil }),
+  /** Lot LO (Seb, 15/12) : le nom affiché du lanceur de la boutique DE CE JEU s'il est ouvert (« Steam », « Epic Games
+   * Launcher », « GOG Galaxy »), sinon `null`. Seulement pour le dire dans l'accord d'une pose (jamais un refus). */
+  lanceurDuJeuOuvert: (id: number) => appeler<string | null>('lanceur_du_jeu_ouvert', { id }),
   /** M2c : fait préparer le fichier chez Firehouse (après l'accord ; rien n'est téléchargé sur le PC). */
   modsPcObtenir: (id: number, domaine: string, modId: number, fileId: number, suivi: number, profil: string | null = null) =>
     appeler<void>('mods_pc_obtenir', { id, domaine, modId, fileId, suivi, profil }),

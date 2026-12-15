@@ -17,6 +17,7 @@ import {
   LIGNE_GARDE_FLUFFY,
   LIGNE_PRESET,
   ligneAntiTriche,
+  ligneLanceur,
   lignesOutils,
   nomOutilAffiche,
   nomPrerequis,
@@ -228,7 +229,7 @@ export function ligneAdapte(plan: Pick<PlanPackPc, 'elements' | 'adapte'>): stri
  * (cases DÉCOCHÉES), ceux qui ne s'installent pas d'un clic ou pas vérifiés (sans case), et la mise à jour des outils
  * déjà posés (une case décochée). `detail` : tout le reste (noms, tailles, outils, motifs), derrière « 📋 Voir le
  * détail ». Au canapé, les gestes à la main se font à la souris, sur l'écran du PC. */
-export function accordCourtPack(plan: PlanPackPc, garde: GardeDite, canape = false, antiTriche: string | null = null): AccordCourt {
+export function accordCourtPack(plan: PlanPackPc, garde: GardeDite, canape = false, antiTriche: string | null = null, lanceur: string | null = null): AccordCourt {
   const els = plan.elements;
   const ligneAnti = ligneAntiTriche(antiTriche);
   const preset = els.find((e) => e.preset_choisi && aInstaller(e)) ?? null;
@@ -267,6 +268,9 @@ export function accordCourtPack(plan: PlanPackPc, garde: GardeDite, canape = fal
     const l = [jeu, abri].filter(Boolean).join(' ');
     if (l) lignes.push(`💾 ${l}`);
   }
+  // 5. Lot LO (Seb, 15/12) : le lanceur de la boutique du jeu est ouvert — une ligne, jamais une alerte.
+  const lLanceur = ligneLanceur(lanceur);
+  if (lLanceur) lignes.push(lLanceur);
 
   // Les alertes, jamais repliées.
   const alertes: string[] = [];

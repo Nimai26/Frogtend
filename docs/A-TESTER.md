@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ℹ Lanceur ouvert (0.267.0, lot LO) — une étape à la fois
+- [ ] 1. Epic Games Launcher OUVERT : Skyrim ▸ 🧩 Mods ▸ ⭐ Installer le pack conseillé ▸ Garder l'image d'origine :
+      l'accord finit par « ℹ Epic Games Launcher est ouvert : évite de mettre le jeu à jour dans Epic Games Launcher
+      pendant l'installation. » ; « Installer » reste sélectionné. ANNULER.
+- [ ] 2. Ferme Epic Games Launcher, refais la même chose : la ligne ℹ n'est plus là. ANNULER.
+- [ ] 3. GOG Galaxy OUVERT : Cyberpunk 2077 ▸ 🧩 Mods : plus aucun « ⛔ Ferme GOG Galaxy d'abord » ; les boutons
+      Installer / Retirer ne sont pas grisés. Un accord ouvert (ANNULER ensuite) porte la ligne « ℹ GOG Galaxy est
+      ouvert… ».
+- [ ] 4. (Facultatif) Steam ouvert, un mod d'un jeu Epic ou GOG : aucune ligne sur Steam (seul le lanceur du jeu compte).
+
 ## 🧩 Mods simples, 3e partie c (0.266.0, lot MS3c) — une étape à la fois
 - [x] 1. Skyrim (Epic) ▸ 🧩 Mods ▸ 📦 Packs : en tête, la carte « ⭐ Pack conseillé pour ta copie » (adapté à Epic) ;
       la même carte, plus petite, en tête de « 📚 Trouver des mods ▸ ⭐ Recommandés ».

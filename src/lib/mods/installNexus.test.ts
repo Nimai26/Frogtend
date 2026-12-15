@@ -8,6 +8,8 @@ import type { ReponseRappel } from '$lib/dialogues/fomod';
 const f = vi.hoisted(() => ({
   preparer: vi.fn(),
   nomMod: vi.fn(async (..._a: unknown[]): Promise<string | null> => null),
+  /** Lot LO : le lanceur de la boutique du jeu ouvert (`null` : fermé). */
+  lanceur: vi.fn(async (..._a: unknown[]): Promise<string | null> => null),
   attente: vi.fn((..._a: unknown[]) => 1),
   obtenir: vi.fn(async (..._a: unknown[]) => {}),
   plan: vi.fn(),
@@ -57,6 +59,7 @@ vi.mock('$lib/api', () => ({
     },
     modsInstalles: (...a: unknown[]) => f.installes(...a),
     modsPcNomMod: (...a: unknown[]) => f.nomMod(...a),
+    lanceurDuJeuOuvert: (...a: unknown[]) => f.lanceur(...a),
   },
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({
@@ -119,6 +122,7 @@ beforeEach(() => {
   f.installes.mockImplementation(async () => []);
   f.accordSteam.mockImplementation(async () => ({ accepte: false, ligne: null }));
   f.nomMod.mockImplementation(async () => null);
+  f.lanceur.mockImplementation(async () => null);
   oublierNomsLus();
 });
 afterEach(() => vi.clearAllMocks());
@@ -804,6 +808,48 @@ describe('MS3a : relecture des experts (14/12)', () => {
     expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Q' })).toBe(true);
     expect(f.accords[0].alertes).toEqual([]);
     expect(f.accords[0].focusAnnuler).toBe(false);
+  });
+
+  it('lot LO : le lanceur de la boutique ouvert est dit en UNE ligne, jamais en alerte (le focus reste sur le oui)', async () => {
+    simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Jeu', boutique: { source: 'steam', cle: '489830' } } } };
+    f.accordSteam.mockResolvedValue({ accepte: true, ligne: null });
+    f.lanceur.mockResolvedValue('Steam');
+    f.preparer.mockResolvedValue(prep(1, 2));
+    f.plan.mockResolvedValue(pret('r'));
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Q' })).toBe(true);
+    expect(f.lanceur).toHaveBeenCalledWith(12);
+    const ligne = 'ℹ Steam est ouvert : évite de mettre le jeu à jour dans Steam pendant l’installation.';
+    expect(f.accords[0].lignes.at(-1)).toBe(ligne);
+    expect(f.accords[0].alertes).toEqual([]);
+    expect(f.accords[0].focusAnnuler).toBe(false);
+    expect(f.poser).toHaveBeenCalled();
+  });
+
+  it('lot LO : avec une VRAIE alerte déjà là, la ligne ℹ reste dans les lignes (le focus sur « Annuler » vient de l’alerte seule)', async () => {
+    simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Jeu', boutique: { source: 'epic', cle: 'x' } } } };
+    f.accordSteam.mockResolvedValue({ accepte: true, ligne: null });
+    f.lanceur.mockResolvedValue('Epic Games Launcher');
+    f.preparer.mockResolvedValue({ ...prep(1, 2), avertissement_pose: 'Désactive le nuage avant.' });
+    f.plan.mockResolvedValue(pret('r'));
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Q' })).toBe(true);
+    expect(f.accords[0].alertes).toEqual(['⚠ Désactive le nuage avant.']);
+    expect(f.accords[0].lignes.at(-1)).toBe('ℹ Epic Games Launcher est ouvert : évite de mettre le jeu à jour dans Epic Games Launcher pendant l’installation.');
+    expect(f.accords[0].focusAnnuler).toBe(true);
+  });
+
+  it('lot LO : un jeu sans boutique ne cherche pas de lanceur ; la commande en échec : l’accord sans la ligne', async () => {
+    f.preparer.mockResolvedValue(prep(1, 2));
+    f.plan.mockResolvedValue(pret('r'));
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Q' })).toBe(true);
+    expect(f.lanceur).not.toHaveBeenCalled();
+    expect(f.accords[0].lignes.join('\n')).not.toContain('est ouvert');
+    simu.jeux = { 12: { id: 12, plateforme: 'Windows', installation: { dossier: 'D:/Jeu', boutique: { source: 'epic', cle: 'x' } } } };
+    f.accordSteam.mockResolvedValue({ accepte: true, ligne: null });
+    f.lanceur.mockRejectedValue({ sorte: 'disque', motif: 'relevé impossible' });
+    f.accords = [];
+    expect(await installerModNexus(12, 'skyrimspecialedition', { mod_id: 1, nom: 'Q' })).toBe(true);
+    expect(f.lanceur).toHaveBeenCalledTimes(1);
+    expect(f.accords[0].lignes.join('\n')).not.toContain('est ouvert');
   });
 
   it('un attendu posable sans fichier dit (file_id nul) n’est pas annoncé : sa question chiffrée reviendra', () => {

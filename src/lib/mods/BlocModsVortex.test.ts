@@ -1,6 +1,6 @@
 // 🧩 Le bloc des mods de Vortex (lot M1, ✅ Seb 25/11) : invisible sans rien à dire, fermé d'office au bureau, le
 // diagnostic puis les mods en cause, un retrait confirmé (danger) précédé de l'abri des parties, la liste par 25, la
-// remise mod par mod, la reprise d'un retrait interrompu, et verrouillé quand Galaxy est ouvert.
+// remise mod par mod, la reprise d'un retrait interrompu, et verrouillé quand Vortex est ouvert (plus pour GOG Galaxy, lot LO).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -280,15 +280,15 @@ describe('le bloc des mods de Vortex', () => {
     expect(toutRemettre).toHaveBeenCalledWith(7, 42);
   });
 
-  it('verrouillé quand GOG Galaxy est ouvert, ou pendant une partie', async () => {
-    reponse = etatVortex({ verrou: 'galaxy' });
+  it('verrouillé quand Vortex est ouvert, ou pendant une partie (lot LO : jamais pour GOG Galaxy)', async () => {
+    reponse = etatVortex({ verrou: 'vortex' });
     await ouvrir();
-    expect(document.body.textContent).toContain('⛔ Ferme GOG Galaxy d’abord');
+    expect(document.body.textContent).toContain('⛔ Ferme Vortex d’abord');
     expect((screen.getByRole('button', { name: /Retirer les mods de Vortex/ }) as HTMLButtonElement).disabled).toBe(true);
     // « C'est fait, revérifier » encore trop tôt : il le dit, le focus reste sur le bouton.
     await fireEvent.click(screen.getByRole('button', { name: /revérifier/ }));
     await attendre();
-    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^GOG Galaxy est encore ouvert/), 'alerte');
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Vortex est encore ouvert/), 'alerte');
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /revérifier/ }));
     // Puis fermé : l'état relu, le bloc se libère et le focus va au bouton de retrait.
     reponse = etatVortex();
@@ -360,10 +360,10 @@ describe('le bloc des mods de Vortex', () => {
     expect(retirerMod).not.toHaveBeenCalled();
   });
 
-  it('Galaxy ouvert après le retrait : le motif et « revérifier » UNE fois, collés aux listes, et chaque bouton grisé le désigne', async () => {
-    reponse = etatVortex({ present: false, mods: [], retires: retire(30), remis: [m('A', 2, 'A-1')], retrait: APRES, verrou: 'galaxy' });
+  it('Vortex ouvert après le retrait : le motif et « revérifier » UNE fois, collés aux listes, et chaque bouton grisé le désigne', async () => {
+    reponse = etatVortex({ present: false, mods: [], retires: retire(30), remis: [m('A', 2, 'A-1')], retrait: APRES, verrou: 'vortex' });
     await ouvrir();
-    const motifs = [...document.querySelectorAll<HTMLElement>('p')].filter((p) => p.textContent?.startsWith('⛔ Ferme GOG Galaxy'));
+    const motifs = [...document.querySelectorAll<HTMLElement>('p')].filter((p) => p.textContent?.startsWith('⛔ Ferme Vortex'));
     expect(motifs).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /revérifier/ })).toHaveLength(1);
     // Juste au-dessus des listes : après le compte rendu du retrait, avant « Dans le jeu ».
@@ -402,7 +402,7 @@ describe('le bloc des mods de Vortex', () => {
     expect([...document.querySelectorAll('li[data-cle^="jeu:"], li[data-cle^="retire:"]')].every((l) => l.getAttribute('tabindex') === '-1')).toBe(true);
     cleanup();
     document.documentElement.setAttribute('data-taodbox', '');
-    reponse = etatVortex({ present: false, mods: [], retires: retire(3), remis: [m('A', 2, 'A-1')], retrait: APRES, verrou: 'galaxy' });
+    reponse = etatVortex({ present: false, mods: [], retires: retire(3), remis: [m('A', 2, 'A-1')], retrait: APRES, verrou: 'vortex' });
     await ouvrir({ deplie: true });
     expect(screen.queryByRole('searchbox')).toBeNull();
     const lignes = [...document.querySelectorAll('li[data-cle^="jeu:"], li[data-cle^="retire:"]')];
@@ -447,8 +447,8 @@ describe('le bloc des mods de Vortex', () => {
     expect(departs).toEqual([{ etape: 'retrait', total: 2014, faits: 811 }]);
   });
 
-  it('Galaxy ouvert avant le retrait : le motif reste en tête, près du bouton de retrait, une seule fois', async () => {
-    reponse = etatVortex({ verrou: 'galaxy' });
+  it('Vortex ouvert avant le retrait : le motif reste en tête, près du bouton de retrait, une seule fois', async () => {
+    reponse = etatVortex({ verrou: 'vortex' });
     await ouvrir();
     const motifs = [...document.querySelectorAll<HTMLElement>('p')].filter((p) => p.textContent?.startsWith('⛔'));
     expect(motifs).toHaveLength(1);

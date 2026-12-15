@@ -3,7 +3,7 @@
 // (14/12) : `octets_a_transferer` compte le mod et ses outils, jamais les prérequis.
 import { describe, expect, it } from 'vitest';
 import type { OutilModPc, PlanPackPc, PreparationModPc } from '$lib/api';
-import { accordCourtNexus, dureeDite, dureeOutils, texteAccordNexus } from './modsNexus';
+import { accordCourtNexus, dureeDite, dureeOutils, ligneLanceur, texteAccordNexus } from './modsNexus';
 import { ligneGardeDeCote, ligneGardeFichiers, ligneParties } from './modsPc';
 import { ligneTotaux } from './packs';
 
@@ -210,5 +210,31 @@ describe('MS3a : l’accord court d’un mod seul', () => {
     expect(a.elements).toEqual([]);
     // Le texte entier (ancien appel) garde tout, dans un ordre lisible.
     expect(texteAccordNexus('ArchiveXL', p, 'G')).toContain('ajouté d’office : « RED4ext » (1 Mo)');
+  });
+});
+
+describe('lot LO : le lanceur de la boutique ouvert, dans l’accord d’un mod seul', () => {
+  it('une ligne ℹ à la fin des lignes (après les parties), jamais une alerte ; `null` : rien', () => {
+    const a = accordCourtNexus('Sharp', base(), garde, false, null, '', 'Epic Games Launcher');
+    expect(a.lignes.at(-1)).toBe('ℹ Epic Games Launcher est ouvert : évite de mettre le jeu à jour dans Epic Games Launcher pendant l’installation.');
+    expect(a.lignes.at(-2)).toMatch(/^💾 /);
+    expect(a.alertes).toEqual([]);
+    expect(a.lignes.join('\n')).not.toContain('⚠');
+    const sans = accordCourtNexus('Sharp', base(), garde, false, null, '', null);
+    expect(sans.lignes).toEqual(a.lignes.slice(0, -1));
+    expect([...sans.lignes, ...sans.alertes].join('\n')).not.toContain('est ouvert');
+  });
+
+  it('une VRAIE alerte déjà là (anti-triche) : la ligne ℹ reste dans les lignes, jamais dans les alertes', () => {
+    const a = accordCourtNexus('Sharp', base(), garde, false, 'Ce jeu a un anti-triche.', '', 'Steam');
+    expect(a.alertes).toEqual(['🛡 Ce jeu a un anti-triche.']);
+    expect(a.lignes.at(-1)).toBe('ℹ Steam est ouvert : évite de mettre le jeu à jour dans Steam pendant l’installation.');
+  });
+
+  it('la même ligne pour un retrait, une remise en état ; rien sans lanceur', () => {
+    expect(ligneLanceur('GOG Galaxy', 'retrait')).toBe('ℹ GOG Galaxy est ouvert : évite de mettre le jeu à jour dans GOG Galaxy pendant le retrait.');
+    expect(ligneLanceur('Steam', 'remise')).toBe('ℹ Steam est ouvert : évite de mettre le jeu à jour dans Steam pendant la remise en état.');
+    expect(ligneLanceur(null, 'retrait')).toBe('');
+    expect(ligneLanceur('  ')).toBe('');
   });
 });

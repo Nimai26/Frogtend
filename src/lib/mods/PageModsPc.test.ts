@@ -14,7 +14,8 @@ const simu = vi.hoisted(() => ({
   vortex: null as EtatVortex | null,
   possibles: true,
   enPartie: false,
-  tele: { charge: true },
+  // Lot LO : `jeux` (vide : jeu sans boutique) — les questions de Vortex y lisent la boutique du jeu.
+  tele: { charge: true, jeux: {} as Record<number, unknown> },
   pc: { dossierAnciensMods: '' },
   anciens: null as ReconnaissanceAnciens | null,
 }));
@@ -376,16 +377,34 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     }
   });
 
-  it('GOG Galaxy ouvert : les commandes qui écrivent dans le jeu sont grisées, « C’est fait, revérifier »', async () => {
-    simu.vortex = vortex({ remis: [vm('Remis A')], verrou: 'galaxy' });
+  it('Vortex ouvert : « Ranger » est grisé (le mod de Frogtend reste libre), « C’est fait, revérifier »', async () => {
+    simu.vortex = vortex({ remis: [vm('Remis A')], verrou: 'vortex' });
     await ouvrir();
-    expect(screen.getByText(/Ferme GOG Galaxy d’abord/)).toBeTruthy();
-    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/Ferme Vortex d’abord/)).toBeTruthy();
+    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(false);
     expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(true);
     simu.vortex = vortex({ remis: [vm('Remis A')] });
     await fireEvent.click(screen.getByRole('button', { name: '🔁 C’est fait, revérifier' }));
     await attendre();
+    expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('lot LO (Seb, 15/12) : GOG Galaxy ouvert ne bloque plus rien — aucun bandeau « Ferme GOG Galaxy », Installer, Retirer et Ranger actifs', async () => {
+    // Un cœur d'avant le lot LO dirait encore « galaxy » : l'écran ne le traite plus comme un verrou.
+    simu.vortex = vortex({ remis: [vm('Remis A')], verrou: 'galaxy' as never });
+    await ouvrir();
+    expect(document.body.textContent).not.toContain('Galaxy');
     expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(false);
+    for (const e of document.querySelectorAll('[aria-describedby]'))
+      for (const id of e.getAttribute('aria-describedby')!.split(' ')) expect(document.getElementById(id)?.textContent ?? '').not.toContain('Galaxy');
+    await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    await attendre();
+    const b = screen.getByRole('button', { name: '⬇ Installer (2048 o) : Widescreen Fix' }) as HTMLButtonElement;
+    expect(b.disabled).toBe(false);
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.installerModPropose).toHaveBeenCalledWith(12, expect.objectContaining({ nom: 'Widescreen Fix' }));
   });
 
   it('Firehouse injoignable : les mods posés et les anciens mods restent ; rien à ajouter, et c’est dit', async () => {
@@ -457,23 +476,23 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
   });
 
   it('chaque aria-describedby vise un élément présent, même avec le bloc du lot M1 en tête', async () => {
-    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], remis: [vm('Remis A')], verrou: 'galaxy' });
+    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], remis: [vm('Remis A')], verrou: 'vortex' });
     await ouvrir();
     for (const e of document.querySelectorAll('[aria-describedby]'))
       for (const id of e.getAttribute('aria-describedby')!.split(' ')) expect(document.getElementById(id)).toBeTruthy();
     expect(within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }).getAttribute('aria-describedby')).toBe('mods-pc-motif');
   });
 
-  it('« C’est fait, revérifier » du bloc du lot M1 relit aussi la page (Galaxy fermé : les lignes se rallument)', async () => {
-    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], remis: [vm('Remis A')], verrou: 'galaxy' });
+  it('« C’est fait, revérifier » du bloc du lot M1 relit aussi la page (Vortex fermé : les lignes se rallument)', async () => {
+    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], remis: [vm('Remis A')], verrou: 'vortex' });
     await ouvrir();
-    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(true);
     simu.vortex = vortex({ present: true, mods: [vm('Posé V')], remis: [vm('Remis A')] });
     const avant = f.modsInstalles.mock.calls.length;
     await fireEvent.click(screen.getByRole('button', { name: '🔁 C’est fait, revérifier' }));
     await attendre();
     expect(f.modsInstalles.mock.calls.length).toBeGreaterThan(avant);
-    expect((within(ligneDe('DXVK')).getByRole('button', { name: /^🗑 Retirer/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(ligneDe('Remis A')).getByRole('button', { name: /^🧹 Ranger/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('le bouton de ligne dit le nom du mod (lecteur d’écran)', async () => {

@@ -258,7 +258,6 @@ export function messageApresRemise(b: BilanRemiseVortex, nom: string | null): st
 
 /** Le motif d'un bloc verrouillé (rien ne peut se faire maintenant). */
 export function motifVerrou(v: EtatVortex['verrou'], occupe: boolean): string | null {
-  if (v === 'galaxy') return '⛔ Ferme GOG Galaxy d’abord : il pourrait écrire dans le jeu pendant ce temps.';
   if (v === 'vortex') return '⛔ Ferme Vortex d’abord : il remettrait ses mods pendant ce temps.';
   if (v === 'partie') return '⛔ Le jeu est en cours, ou Frogtend y travaille : attends la fin.';
   if (occupe) return '⏳ Une opération est en cours sur ce jeu.';
@@ -267,7 +266,6 @@ export function motifVerrou(v: EtatVortex['verrou'], occupe: boolean): string | 
 
 /** Après « 🔁 C'est fait, revérifier » : ce qui bloque encore. */
 export function encoreOuvert(v: EtatVortex['verrou']): string | null {
-  if (v === 'galaxy') return 'GOG Galaxy est encore ouvert : ferme-le (aussi dans la zone de notification, près de l’horloge).';
   if (v === 'vortex') return 'Vortex est encore ouvert : ferme-le (aussi dans la zone de notification, près de l’horloge).';
   if (v === 'partie') return 'Le jeu est encore en cours, ou Frogtend y travaille encore.';
   return null;
