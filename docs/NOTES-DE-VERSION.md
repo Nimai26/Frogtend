@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.265.0 — 🧩 Les mods, en plus simple (3e partie, b) : chercher et trier, même au canapé
+
+- Un clavier à la manette, lettres dans l'ordre ABC avec les accents : A tape, B efface (et ferme quand c'est vide),
+  LB / RB déplacent, Y met une espace, Start valide. Au bureau, le clavier du PC marche aussi (flèches dans la grille).
+- Au canapé, dans « 📚 Trouver des mods ▸ Tous » : « 🔎 Chercher » ouvre ce clavier ; la recherche part quand tu
+  valides, et ✕ l'efface.
+- Un bouton « 🏷 Type : Tous » range les mods par type (Graphismes, Correctifs, Interface, Façon de jouer…), dans les
+  trois listes, au bureau comme au canapé. Chaque mod porte une petite étiquette avec son type.
+- Un type sans aucun mod pour ce jeu le dit, avec « Voir tous les types ».
+- Corrigé : le détail de l'accord redit la même durée que le haut (il disait « environ 4 min » pour un preset de 4 Mo).
+
 ## 0.264.0 — 🧩 Les mods, en plus simple (3e partie, a) : un seul oui, court et vrai
 
 - L'accord d'un mod tient en quelques lignes : ce qui est téléchargé (taille et durée), les mods ajoutés avec lui par

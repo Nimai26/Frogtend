@@ -6,6 +6,20 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 Mods simples, 3e partie b (0.265.0, lot MS3b) — une étape à la fois
+- [ ] 1. Au bureau, Cyberpunk ▸ 🧩 Mods ▸ 📚 Trouver des mods : un bouton « 🏷 Type : Tous » sous les onglets ; chaque
+      mod a une petite étiquette de type (Outils pour les mods…).
+- [ ] 2. « 🏷 Type » ▸ « Personnages et tenues » dans l'onglet Tous : la liste se filtre, le nombre baisse, les
+      étiquettes disparaissent (inutiles), le bouton dit « 🏷 Type : Personnages et tenues ».
+- [ ] 3. « 🏷 Type » ▸ « Correctifs » (Cyberpunk n'en a aucun) : « Aucun mod de type « Correctifs » ici. » et un bouton
+      « Voir tous les types » qui remet tout.
+- [ ] 4. Au canapé (Taodbox), même page ▸ Tous : « 🔎 Chercher » ouvre le clavier ABC ; à la manette, taper « archive »
+      (A tape, B efface une lettre, LB/RB déplacent), Start valide : la liste montre les mods trouvés et « ✕ » efface.
+- [ ] 5. Au canapé, B sur un texte VIDE ferme le clavier sans rien chercher ; la sélection revient sur « 🔎 Chercher ».
+- [ ] 6. Au canapé, « 🏷 Type » à la manette : la croix choisit un type, A valide, la sélection revient sur « 🏷 Type ».
+- [ ] 7. Skyrim ▸ « Sharp and Colorful » ▸ Installer, « 📋 Voir le détail » : la durée du détail est la même qu'en haut
+      (plus « environ 4 min »). Annuler.
+
 ## 🧩 Mods simples, 3e partie a (0.264.0, lot MS3a) — une étape à la fois
 - [x] 1. (✅ Seb 15/12, capture : 4,2 Mo à télécharger · moins d'une minute, aucune phrase sur les parties) Skyrim (Epic) ▸ 🧩 Mods ▸ Trouver des mods ▸ « Sharp and Colorful » ▸ Installer : l'accord tient en 3-4 lignes
       (« … à télécharger », durée en secondes, « au plus » si ReShade est déjà là) ; pas de phrase sur tes parties.
