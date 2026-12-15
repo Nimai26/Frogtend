@@ -11,7 +11,7 @@
       l'accord finit par « ℹ Epic Games Launcher est ouvert : évite de mettre le jeu à jour dans Epic Games Launcher
       pendant l'installation. » ; « Installer » reste sélectionné. ANNULER.
 - [x] 2. Ferme Epic Games Launcher, refais la même chose : la ligne ℹ n'est plus là. ANNULER.
-- [ ] 3. GOG Galaxy OUVERT : Cyberpunk 2077 ▸ 🧩 Mods : plus aucun « ⛔ Ferme GOG Galaxy d'abord » ; les boutons
+- [x] 3. GOG Galaxy OUVERT : Cyberpunk 2077 ▸ 🧩 Mods : plus aucun « ⛔ Ferme GOG Galaxy d'abord » ; les boutons
       Installer / Retirer ne sont pas grisés. Un accord ouvert (ANNULER ensuite) porte la ligne « ℹ GOG Galaxy est
       ouvert… ».
 - [ ] 4. (Facultatif) Steam ouvert, un mod d'un jeu Epic ou GOG : aucune ligne sur Steam (seul le lanceur du jeu compte).
