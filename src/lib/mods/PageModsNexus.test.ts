@@ -15,6 +15,11 @@ import re2Post from '../../../src-tauri/fixtures/nexus162/demande-post-re2-en-pr
 import re2Attente from '../../../src-tauri/fixtures/nexus162/demande-get-re2-en-attente.json';
 import re2Pret from '../../../src-tauri/fixtures/nexus162/demande-get-re2-pret.json';
 import survivorEchec from '../../../src-tauri/fixtures/nexus162/demande-get-survivor-echec.json';
+import reco170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-recommandes-200.json';
+import recoVisuels170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-recommandes-visuels-200.json';
+import tousArchive170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-tous-q-archive-200.json';
+import tousApparence170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-tous-q-archive-apparence-200.json';
+import tousTraductions170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-tous-traductions-200.json';
 import type { JeuNexusPc, ListeModsPc, ModInstalle, ModPcNexus, SavoirModsPc } from '$lib/api';
 
 const simu = vi.hoisted(() => ({
@@ -228,7 +233,7 @@ describe('« Tous les mods » au bureau', () => {
     expect(screen.getByRole('group', { name: 'Trier' })).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Les plus téléchargés' }));
     await attendre();
-    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'downloads']);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'downloads', null]);
   });
 
   // Forme SIMULÉE (aucun exemple réel d'une liste servie avec `version_jeu_reconnue: null`).
@@ -289,7 +294,7 @@ describe('« Tous les mods » au bureau', () => {
     expect(f.liste.mock.calls.length).toBe(avant);
     await vi.advanceTimersByTimeAsync(2);
     expect(f.liste.mock.calls.length).toBe(avant + 1);
-    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'arch', 'endorsements']);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'arch', 'endorsements', null]);
   });
 
   it('0.246.3 : Entrée lance la recherche tout de suite (jamais sous 3 caractères)', async () => {
@@ -307,7 +312,7 @@ describe('« Tous les mods » au bureau', () => {
     await fireEvent.keyDown(champ, { key: 'Enter' });
     await vi.advanceTimersByTimeAsync(0);
     expect(f.liste.mock.calls.length).toBe(avant + 1);
-    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'archive', 'endorsements']);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'archive', 'endorsements', null]);
     // La minuterie de la frappe ne la renvoie pas une seconde fois.
     await vi.advanceTimersByTimeAsync(2_000);
     expect(f.liste.mock.calls.length).toBe(avant + 1);
@@ -411,7 +416,7 @@ describe('« Tous les mods » au bureau', () => {
     await attendre();
     horloge.mockRestore();
     expect(f.liste.mock.calls.length).toBe(n + 1);
-    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'endorsements']);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'endorsements', null]);
     expect(noms()).toEqual(['sans recherche']);
   });
 
@@ -559,7 +564,7 @@ describe('« Tous les mods » au canapé', () => {
     telecharges.focus();
     appliquer('valider');
     await attendre();
-    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 25, null, 'downloads']);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 25, null, 'downloads', null]);
     expect(within(screen.getByRole('group', { name: 'Trier' })).getByRole('button', { name: 'Les plus téléchargés' }).getAttribute('aria-pressed')).toBe('true');
   });
 });
@@ -595,7 +600,7 @@ describe('MS3b : la recherche au canapé (le clavier à la manette)', () => {
     expect(f.saisir.mock.calls[0][1]).toMatchObject({ valeur: '', libelleValider: 'Chercher' });
     // Sans attendre la minuterie de la frappe (800 ms) : une seule question, tout de suite.
     expect(f.liste.mock.calls.length).toBe(avant + 1);
-    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 25, 'archive', 'endorsements']);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 25, 'archive', 'endorsements', null]);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(f.liste.mock.calls.length).toBe(avant + 1);
     expect(screen.getByText('Recherche : « archive »')).toBeTruthy();
@@ -1256,5 +1261,234 @@ describe('0.246.3 : une recherche ou un tri en échec ne vide jamais la liste', 
     expect(s.messageErreurTous).toBeNull();
     expect(s.pourquoiVide('tous', null, '')).toContain('Nexus Mods ne répond pas');
     s.fermer();
+  });
+});
+
+describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
+  /** Une page réelle de Firehouse 1.70 (relevés de Cyberpunk), sans vérification en cours (aucune relecture en fond). */
+  const v170 = (x: unknown): ListeModsPc => {
+    const l = copie(x) as ListeModsPc;
+    return { ...l, version_jeu_reconnue: l.version_jeu_reconnue ?? '2.5', verifications_en_cours: 0 };
+  };
+  const NOMS_TYPES = reco170.categories.map((c) => c.nom);
+  /** Les types servis TOUJOURS tous (même vides pour ce jeu) ; une catégorie inconnue du relevé : une liste vide. */
+  function servir170() {
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string, _o: number, _c: number, _q: string | null, _t: string | null, categorie: string | null) => {
+      if (liste === 'recommandes') return categorie ? v170({ ...recoVisuels170, categorie, mods: [] }) : v170(reco170);
+      if (liste === 'tous') {
+        if (categorie === 'apparence') return v170(tousApparence170);
+        if (categorie) return v170({ ...tousTraductions170, categorie });
+        return v170(tousArchive170);
+      }
+      return v170({ ...reco170, liste, total: 0, mods: [], categorie: categorie ?? null });
+    });
+  }
+  const boutonType = (nom = 'Tous') => screen.getByRole('button', { name: `🏷 Type : ${nom}` });
+  const derniere = () => f.liste.mock.calls.at(-1);
+
+  it('un seul bouton « 🏷 Type : Tous » ; la fenêtre maison propose « Tous les types » puis les 11 types dans l’ordre servi', async () => {
+    servir170();
+    await ouvrir();
+    // Un bouton, jamais une rangée de puces.
+    expect(screen.queryAllByRole('button', { name: /^🏷 / })).toHaveLength(1);
+    f.choisir.mockImplementation(async () => null);
+    await fireEvent.click(boutonType());
+    await attendre();
+    expect(f.choisir).toHaveBeenCalledTimes(1);
+    const [titreFenetre, options] = f.choisir.mock.calls[0] as [string, { valeur: string; libelle: string; premier?: boolean }[]];
+    expect(titreFenetre).toBe('🏷 Quel type de mods ?');
+    expect(options.map((o) => o.libelle)).toEqual(['Tous les types', ...NOMS_TYPES]);
+    expect(NOMS_TYPES).toHaveLength(11);
+    // Sans filtre, le focus de la fenêtre est sur « Tous les types ».
+    expect(options.filter((o) => o.premier).map((o) => o.libelle)).toEqual(['Tous les types']);
+    // Annulé : rien ne part.
+    expect(f.liste.mock.calls.every((c) => c[7] === null)).toBe(true);
+    expect(document.activeElement).toBe(boutonType());
+  });
+
+  it('le type choisi part sur les TROIS onglets (gardé en changeant d’onglet) ; le bouton dit le type ; la sélection revient sur lui', async () => {
+    servir170();
+    await ouvrir();
+    f.choisir.mockImplementation(async () => 'apparence');
+    await fireEvent.click(boutonType());
+    await attendre();
+    // L'onglet affiché relu depuis la page 1 avec le type ; le total de « Tous » aussi.
+    const apres = f.liste.mock.calls.filter((c) => c[7] === 'apparence').map((c) => [c[2], c[3], c[7]]);
+    expect(apres).toEqual([
+      ['recommandes', 0, 'apparence'],
+      ['tous', 0, 'apparence'],
+    ]);
+    expect(document.activeElement).toBe(boutonType('Personnages et tenues'));
+    await fireEvent.click(screen.getByRole('tab', { name: /Essentiels/ }));
+    await attendre();
+    expect(derniere()?.slice(2)).toEqual(['essentiels', 0, 50, null, null, 'apparence']);
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(boutonType('Personnages et tenues')).toBeTruthy();
+    expect(noms()).toEqual(tousApparence170.mods.map((m) => m.nom));
+    // Rouvert : le type actuel est celui que la fenêtre montre d'abord.
+    f.choisir.mockImplementation(async () => null);
+    await fireEvent.click(boutonType('Personnages et tenues'));
+    await attendre();
+    const options = f.choisir.mock.calls.at(-1)?.[1] as { libelle: string; premier?: boolean }[];
+    expect(options.filter((o) => o.premier).map((o) => o.libelle)).toEqual(['Personnages et tenues']);
+  });
+
+  it('sans `categories` (Firehouse d’avant 1.70) : aucun filtre montré, jamais de `categorie` envoyée', async () => {
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(screen.queryByRole('button', { name: /^🏷 Type/ })).toBeNull();
+    expect(f.liste.mock.calls.length).toBeGreaterThan(0);
+    expect(f.liste.mock.calls.every((c) => c[7] === null)).toBe(true);
+    // La source refuse d'elle-même un type qu'elle n'a pas reçu.
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    const n = f.liste.mock.calls.length;
+    expect(s.categories).toBeNull();
+    s.filtrerCategorie('visuels');
+    await attendre();
+    expect(s.categorie).toBeNull();
+    expect(f.liste.mock.calls.length).toBe(n);
+    s.fermer();
+  });
+
+  it('une page filtrée ne se confond jamais avec la même page sans filtre (pages en route, mémoire de « Tous »)', async () => {
+    servir170();
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    s.changerOnglet('tous');
+    await attendre();
+    expect(s.mods.map((m) => m.nom)).toEqual(tousArchive170.mods.map((m) => m.nom));
+    // Une page sans filtre en route : la même page filtrée part quand même (jamais la question partagée).
+    let fini: (l: ListeModsPc) => void = () => {};
+    f.liste.mockImplementationOnce(() => new Promise<ListeModsPc>((r) => (fini = r)));
+    s.trier('downloads');
+    const n = f.liste.mock.calls.length;
+    s.filtrerCategorie('apparence');
+    await attendre();
+    expect(f.liste.mock.calls.length).toBe(n + 1);
+    expect(derniere()?.slice(2)).toEqual(['tous', 0, 50, null, 'downloads', 'apparence']);
+    fini(v170(tousArchive170));
+    await attendre();
+    // La réponse sans filtre, arrivée après : jetée.
+    expect(s.mods.map((m) => m.nom)).toEqual(tousApparence170.mods.map((m) => m.nom));
+    // Sans filtre puis de nouveau filtré, lus il y a moins de 30 s : chacun réaffiché tel quel, sous SA clé.
+    s.trier('endorsements');
+    await attendre();
+    const m = f.liste.mock.calls.length;
+    s.filtrerCategorie(null);
+    await attendre();
+    expect(f.liste.mock.calls.length).toBe(m);
+    expect(s.mods.map((x) => x.nom)).toEqual(tousArchive170.mods.map((x) => x.nom));
+    s.trier('downloads');
+    await attendre();
+    const k = f.liste.mock.calls.length;
+    s.filtrerCategorie('apparence');
+    await attendre();
+    expect(f.liste.mock.calls.length).toBe(k);
+    expect(s.mods.map((x) => x.nom)).toEqual(tousApparence170.mods.map((x) => x.nom));
+    s.fermer();
+  });
+
+  it('liste vide à cause du type : le message le dit, « Voir tous les types » relance sans filtre (sélection sur « 🏷 Type »)', async () => {
+    servir170();
+    await ouvrir();
+    f.choisir.mockImplementation(async () => 'visuels');
+    await fireEvent.click(boutonType());
+    await attendre();
+    expect(f.liste.mock.calls.some((c) => c[2] === 'recommandes' && c[7] === 'visuels')).toBe(true);
+    expect(screen.getByText('Aucun mod de type « Graphismes » ici.')).toBeTruthy();
+    // Au bureau, la sélection reste sur « 🏷 Type ».
+    expect(document.activeElement).toBe(boutonType('Graphismes'));
+    const n = f.liste.mock.calls.length;
+    await fireEvent.click(screen.getByRole('button', { name: 'Voir tous les types' }));
+    await attendre();
+    expect(f.liste.mock.calls.slice(n).map((c) => [c[2], c[7]])).toContainEqual(['recommandes', null]);
+    expect(noms()).toEqual(reco170.mods.map((m) => m.nom));
+    expect(screen.queryByRole('button', { name: 'Voir tous les types' })).toBeNull();
+    expect(document.activeElement).toBe(boutonType());
+  });
+
+  it('chaque ligne dit discrètement son type ; pas quand la liste est déjà filtrée par type, ni sans type servi', async () => {
+    servir170();
+    await ouvrir();
+    const types = () => lignes().map((l) => l.querySelector('.type-mod')?.textContent?.trim() ?? null);
+    expect(types()).toEqual(['🏷 Outils pour les mods', '🏷 Outils pour les mods']);
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(types()).toEqual(['🏷 Outils pour les mods', '🏷 Personnages et tenues']);
+    f.choisir.mockImplementation(async () => 'apparence');
+    await fireEvent.click(boutonType());
+    await attendre();
+    expect(lignes()).toHaveLength(2);
+    expect(types()).toEqual([null, null]);
+    cleanup();
+    // Un mod sans type servi : pas d'étiquette.
+    f.liste.mockImplementation(async () => v170({ ...reco170, mods: [{ ...reco170.mods[0], categorie: null, categorie_nom: null }] }));
+    await ouvrir();
+    expect(lignes()).toHaveLength(1);
+    expect(types()).toEqual([null]);
+  });
+
+  it('changer de type ne vide pas la recherche ; une recherche tapée en attente part AVEC le type (une seule question)', async () => {
+    servir170();
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    vi.useFakeTimers();
+    const champ = screen.getByRole('searchbox', { name: 'Chercher un mod' }) as HTMLInputElement;
+    await fireEvent.input(champ, { target: { value: 'archive' } });
+    await fireEvent.keyDown(champ, { key: 'Enter' });
+    await vi.advanceTimersByTimeAsync(0);
+    f.choisir.mockImplementation(async () => 'apparence');
+    await fireEvent.click(boutonType());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(derniere()?.slice(2)).toEqual(['tous', 0, 50, 'archive', 'endorsements', 'apparence']);
+    expect(champ.value).toBe('archive');
+    // Une frappe dont la minuterie attend encore : elle part avec le nouveau type, jamais deux fois.
+    await fireEvent.input(champ, { target: { value: 'armure' } });
+    const n = f.liste.mock.calls.length;
+    f.choisir.mockImplementation(async () => 'traductions');
+    await fireEvent.click(boutonType('Personnages et tenues'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.liste.mock.calls.length).toBe(n + 1);
+    expect(derniere()?.slice(2)).toEqual(['tous', 0, 50, 'armure', 'endorsements', 'traductions']);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(f.liste.mock.calls.length).toBe(n + 1);
+    expect(champ.value).toBe('armure');
+    expect(screen.getByText('Aucun mod de type « Traductions » ne correspond à « armure » : essaie un autre mot.')).toBeTruthy();
+  });
+
+  it('au canapé : A sur « 🏷 Type » ouvre la fenêtre ; après le choix la sélection revient sur lui (ou sur « Voir tous les types » si la liste est vide)', async () => {
+    servir170();
+    await ouvrir(true);
+    f.choisir.mockImplementation(async () => 'outils');
+    boutonType().focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.choisir).toHaveBeenCalledTimes(1);
+    expect(f.liste.mock.calls.filter((c) => c[7] === 'outils').map((c) => c.slice(2))).toEqual([
+      ['recommandes', 0, 25, null, null, 'outils'],
+      ['tous', 0, 25, null, 'endorsements', 'outils'],
+    ]);
+    // Les recommandés de ce type (le relevé sert une liste vide pour un type) : « Voir tous les types » reçoit la sélection.
+    const voirTous = screen.getByRole('button', { name: 'Voir tous les types' });
+    expect(document.activeElement).toBe(voirTous);
+    appliquer('valider');
+    await attendre();
+    expect(derniere()?.[7]).toBeNull();
+    expect(document.activeElement).toBe(boutonType());
+    // Sur « Tous », une liste filtrée non vide : la sélection reste sur « 🏷 Type », pas sur le premier mod.
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    f.choisir.mockImplementation(async () => 'apparence');
+    boutonType().focus();
+    appliquer('valider');
+    await attendre();
+    expect(noms()).toEqual(tousApparence170.mods.map((m) => m.nom));
+    expect(document.activeElement).toBe(boutonType('Personnages et tenues'));
   });
 });

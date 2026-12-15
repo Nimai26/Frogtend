@@ -579,6 +579,8 @@
       {#if x.pose}<span>✅ Posé par Frogtend</span>{/if}
       {#if libelleCompat(x.mod.compatibilite)}<span class="compat">{libelleCompat(x.mod.compatibilite)}</span>{/if}
       {#each mentionsNexus(x.mod) as m (m)}<span>{m}</span>{/each}
+      <!-- MS3b : le type du mod (servi par Firehouse), discret ; pas quand la liste est déjà filtrée par type. -->
+      {#if x.mod.categorie_nom?.trim() && !nx.categorie}<span class="type-mod">🏷 {x.mod.categorie_nom.trim()}</span>{/if}
     </p>
   </div>
 {/snippet}
@@ -921,6 +923,10 @@
   .compat {
     font-weight: 600;
     color: var(--ink);
+  }
+  /* MS3b : le type du mod, discret (la couleur atténuée de la charte). */
+  .type-mod {
+    color: var(--dim);
   }
   /* La vignette : une boîte de taille fixe (16:9), rien ne bouge quand elle arrive. */
   .vignette {

@@ -534,6 +534,16 @@ export interface ModPcNexus {
   liste?: string | null;
   essentiel?: boolean | null;
   adulte?: boolean | null;
+  /** MS3b (contrat 1.70 § 1) : la clé de la catégorie du mod (absente d'un Firehouse d'avant 1.70). */
+  categorie?: string | null;
+  /** MS3b : son nom en français (« Personnages et tenues »). */
+  categorie_nom?: string | null;
+}
+
+/** MS3b (contrat 1.70 § 1) : une catégorie de mods servie par Firehouse (`cle`, et son `nom` en français). */
+export interface CategorieModPc {
+  cle: string;
+  nom: string;
 }
 
 /** M2c : une page d'une liste de mods. */
@@ -543,6 +553,11 @@ export interface ListeModsPc {
   count: number;
   version_jeu_reconnue: string | null;
   verifications_en_cours: number;
+  /** MS3b (contrat 1.70 § 1) : les 11 catégories, TOUJOURS toutes (même celles que le jeu n'a pas) ; `null` ou absent :
+   * un Firehouse d'avant 1.70 (aucun filtre à proposer). */
+  categories?: CategorieModPc[] | null;
+  /** MS3b : la clé de la catégorie filtrée (`null` : aucun filtre). */
+  categorie?: string | null;
   mods: ModPcNexus[];
 }
 
@@ -2454,8 +2469,8 @@ export const api = {
   /** M2c : ce que Firehouse sait des mods de ce jeu, et la version de son programme. */
   modsPcSavoir: (id: number, domaine: string) => appeler<SavoirModsPc>('mods_pc_savoir', { id, domaine }),
   /** M2c : une page d'une liste de mods (`recommandes`, `essentiels`, `tous`). */
-  modsPcListe: (id: number, domaine: string, liste: string, offset: number, count: number, q: string | null = null, tri: string | null = null) =>
-    appeler<ListeModsPc>('mods_pc_liste', { id, domaine, liste, offset, count, q, tri }),
+  modsPcListe: (id: number, domaine: string, liste: string, offset: number, count: number, q: string | null = null, tri: string | null = null, categorie: string | null = null) =>
+    appeler<ListeModsPc>('mods_pc_liste', { id, domaine, liste, offset, count, q, tri, categorie }),
   /** M2c : la fiche française d'un mod (`null` : inconnu). */
   /** `profil` : celui pour qui elle est lue (refusée si le profil ouvert a changé). */
   modsPcFiche: (id: number, domaine: string, modId: number, profil: string | null = null) => appeler<FicheModPc | null>('mods_pc_fiche', { id, domaine, modId, profil }),

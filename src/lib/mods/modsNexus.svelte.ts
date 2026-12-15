@@ -20,7 +20,11 @@
 // 0.246.3 (vu par Seb) : une recherche ou un tri de « Tous » en échec (Nexus ne répond pas…) ne vide JAMAIS la liste
 // affichée : le motif est dit au-dessus (`erreurTous`), la liste d'avant reste, marquée provisoire ; vider la recherche
 // réaffiche la liste sans recherche (gardée 30 s, sinon relue).
-import { api, estErreurCoeur, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
+// MS3b (contrat 1.70 § 1) : le filtre par type de mod (`categorie`), servi par Firehouse dans les TROIS onglets. Il fait
+// partie de l'état de la source : il entre dans la clé des pages en route et dans celle de la mémoire de « Tous » (une
+// page filtrée ne se confond jamais avec une page sans filtre) ; le changer relit depuis la page 1 sans vider la
+// recherche ; changer d'onglet le garde. Un Firehouse d'avant 1.70 (`categories` absent) : aucun filtre, rien d'envoyé.
+import { api, estErreurCoeur, type CategorieModPc, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, PaginationServeur, SourceMods, VueMods } from '$lib/contenus/sourceMods';
 import { choisir, confirmer, toast } from '$lib/dialogues/fenetres.svelte';
@@ -112,6 +116,10 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   onglet = $state('recommandes');
   tri = $state('endorsements');
   q = $state('');
+  /** MS3b : la clé du type de mods filtré (`null` : tous les types). */
+  categorie = $state<string | null>(null);
+  /** MS3b : les types servis par Firehouse avec la dernière page lue (`null` : un Firehouse d'avant 1.70, ou rien lu). */
+  private categoriesServies = $state<CategorieModPc[] | null>(null);
   enChargement = $state(false);
   /** L'action en cours (la clé de sa ligne), de la question à la fin. */
   action = $state<string | null>(null);
@@ -255,6 +263,20 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   get verificationsEnCours(): number {
     return this.parOnglet.tous.derniere?.verifications_en_cours ?? 0;
   }
+  /** MS3b : les types de mods proposés au filtre, dans l'ordre servi (`null` : aucun filtre à proposer). */
+  get categories(): ChoixListe[] | null {
+    const c = this.categoriesServies;
+    return c?.length ? c.map((x) => ({ cle: x.cle, libelle: x.nom?.trim() || x.cle })) : null;
+  }
+  /** MS3b : le nom du type filtré (`null` : aucun filtre). */
+  get nomCategorie(): string | null {
+    const c = this.categorie;
+    return c ? (this.categories?.find((x) => x.cle === c)?.libelle ?? null) : null;
+  }
+  /** MS3b : le type réellement envoyé à Firehouse (jamais quand il n'en a pas servi). */
+  private get categorieEnvoyee(): string | null {
+    return this.categoriesServies?.length ? this.categorie : null;
+  }
   /** 0.246.3 : ce que l'écran dit, au-dessus de la liste gardée, quand une recherche ou un tri de « Tous » a échoué. */
   get messageErreurTous(): string | null {
     if (this.onglet !== 'tous' || !this.erreurTous) return null;
@@ -282,7 +304,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
           ? `${b} La liste de tous les mods compatibles n’est donc pas disponible ; les recommandés et les essentiels restent là.`
           : SANS_VERSION
         : null;
-    return pourquoiVideNexus(o, r || this.q, this.parOnglet[o]?.erreur ?? null, sansVersion);
+    return pourquoiVideNexus(o, r || this.q, this.parOnglet[o]?.erreur ?? null, sansVersion, this.nomCategorie);
   }
   grise(m: ModNexusVu) {
     return !m.pose && incompatibleCertain(m.mod.compatibilite);
@@ -325,6 +347,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.onglet = 'recommandes';
     this.tri = 'endorsements';
     this.q = '';
+    this.oublierCategorie();
     this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
     this.action = null;
     this.charge = false;
@@ -350,17 +373,24 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.verificationEnAttente = false;
   }
 
-  /** 0.246.2 : la clé de ce qui est demandé pour « Tous » (recherche et tri). */
-  private cleTous(): string {
-    return JSON.stringify([this.q.trim(), this.tri]);
+  /** MS3b : un autre jeu de Nexus, ou une nouvelle ouverture : aucun filtre, aucun type connu. */
+  private oublierCategorie() {
+    this.categorie = null;
+    this.categoriesServies = null;
   }
 
-  /** 0.246.2 : une page chez Firehouse ; la même page déjà en route n'est JAMAIS redemandée (la question est partagée). */
-  private lire(domaine: string, onglet: string, offset: number, count: number, q: string | null, tri: string | null): Promise<ListeModsPc> {
-    const cle = JSON.stringify([this.id, domaine, onglet, offset, count, q, tri]);
+  /** 0.246.2 : la clé de ce qui est demandé pour « Tous » (recherche, tri et, MS3b, type de mods). */
+  private cleTous(): string {
+    return JSON.stringify([this.q.trim(), this.tri, this.categorieEnvoyee]);
+  }
+
+  /** 0.246.2 : une page chez Firehouse ; la même page déjà en route n'est JAMAIS redemandée (la question est partagée).
+   * MS3b : le type de mods fait partie de la page (filtrée ou non : jamais confondues). */
+  private lire(domaine: string, onglet: string, offset: number, count: number, q: string | null, tri: string | null, categorie: string | null): Promise<ListeModsPc> {
+    const cle = JSON.stringify([this.id, domaine, onglet, offset, count, q, tri, categorie]);
     let p = this.enVol.get(cle);
     if (!p) {
-      const enRoute = api.modsPcListe(this.id, domaine, onglet, offset, count, q, tri).finally(() => {
+      const enRoute = api.modsPcListe(this.id, domaine, onglet, offset, count, q, tri, categorie).finally(() => {
         if (this.enVol.get(cle) === enRoute) this.enVol.delete(cle);
       });
       p = enRoute;
@@ -424,11 +454,15 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     if (onglet === 'tous' && !this.savoir?.version_exe) return 0;
     const q = onglet === 'tous' ? this.q.trim() || null : null;
     const tri = onglet === 'tous' ? this.tri : null;
+    const categorie = this.categorieEnvoyee;
     const count = this.paquet;
     if (onglet === this.onglet) this.enChargement = true;
     try {
-      const l = await this.lire(d, onglet, offset, count, q, tri);
+      const l = await this.lire(d, onglet, offset, count, q, tri, categorie);
       if (!this.vivante(g)) return 0;
+      // MS3b : les types servis (absents : un Firehouse d'avant 1.70, plus de filtre).
+      if (l.categories?.length) this.categoriesServies = l.categories;
+      else if (this.categoriesServies) this.oublierCategorie();
       const e = this.parOnglet[onglet];
       const { mods, ajoutes } = offset === 0 ? { mods: ajouterPage([], l.mods).mods, ajoutes: l.mods.length } : ajouterPage(e.mods, l.mods);
       const aRelire = offset === 0 ? new Map<number, number>() : new Map(e.aRelire);
@@ -515,7 +549,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       const lue = this.parOnglet.tous.lues.get(offset);
       if (lue !== undefined && Date.now() - lue < RELECTURE_MIN_MS) continue;
       try {
-        const l = await this.lire(d, 'tous', offset, count, q, this.tri);
+        const l = await this.lire(d, 'tous', offset, count, q, this.tri, this.categorieEnvoyee);
         if (!this.vivante(g)) return;
         majVerdicts(this.parOnglet.tous.mods, l.mods);
         if (l.verifications_en_cours > 0) this.parOnglet.tous.aRelire.set(offset, count);
@@ -591,6 +625,35 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.relancer();
   }
 
+  /** MS3b : filtre par type de mods (`null` : tous les types), dans les trois onglets (Firehouse filtre partout).
+   * L'onglet affiché repart de sa première page (les réponses d'avant sont jetées) ; les autres sont relus à leur
+   * ouverture ; la recherche est GARDÉE (`q` : une recherche tapée pas encore partie, envoyée avec, en une question). */
+  filtrerCategorie(c: string | null, q?: string) {
+    if (c !== null && !this.categories?.some((x) => x.cle === c)) return;
+    const nq = q !== undefined && this.onglet === 'tous' ? q : this.q;
+    if (c === this.categorie && nq.trim() === this.q.trim()) return;
+    this.garderTous();
+    this.categorie = c;
+    this.q = nq;
+    for (const o of ['recommandes', 'essentiels'] as const) if (o !== this.onglet) this.parOnglet[o] = vide();
+    if (this.onglet === 'tous') {
+      this.relancer();
+      return;
+    }
+    if (this.minuterie) clearTimeout(this.minuterie);
+    this.minuterie = null;
+    this.arreterAttente();
+    this.generation++;
+    this.erreurTous = null;
+    this.precedente = null;
+    this.parOnglet[this.onglet] = vide();
+    this.parOnglet.tous = vide();
+    const g = this.generation;
+    void this.lirePage(g, this.onglet, 0);
+    // Le total de « Tous » pour ce type (le sélecteur le dit), comme à l'ouverture.
+    if (this.savoir?.version_exe && !this.reprendreTous()) void this.lirePage(g, 'tous', 0);
+  }
+
   /** Repart de la première page de « Tous » (recherche ou tri changés) : les réponses d'avant sont jetées. 0.246.2 : ce
    * tri, cette recherche reçus il y a moins de 30 s sont réaffichés sans rien redemander. */
   private relancer() {
@@ -663,6 +726,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       this.generation++;
       this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
       this.savoir = null;
+      this.oublierCategorie();
       this.charge = false;
       await this.lireTout(this.generation, j);
     } catch (e) {
@@ -739,6 +803,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const g2 = this.generation;
     this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
     this.savoir = null;
+    this.oublierCategorie();
     this.erreurJeu = null;
     this.sansDomaine = false;
     this.charge = false;

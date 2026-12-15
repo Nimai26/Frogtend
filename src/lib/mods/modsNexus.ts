@@ -197,10 +197,13 @@ export function raisonCompatDansFiche(c: CompatibiliteModPc | null | undefined, 
   return c.raison.trim();
 }
 
-/** Pourquoi une liste est vide (jamais un écran muet). */
-export function pourquoiVideNexus(onglet: string, recherche: string, erreur: string | null, sansVersion: string | null): string {
+/** Pourquoi une liste est vide (jamais un écran muet). MS3b : `type`, le nom du type de mods filtré (`null` : aucun
+ * filtre) — la liste vide le dit (Firehouse sert toujours les 11 types, même ceux que le jeu n'a pas). */
+export function pourquoiVideNexus(onglet: string, recherche: string, erreur: string | null, sansVersion: string | null, type: string | null = null): string {
   if (erreur) return `⚠ ${erreur}`;
   if (onglet === 'tous' && sansVersion) return sansVersion;
+  if (recherche.trim() && type) return `Aucun mod de type « ${type} » ne correspond à « ${recherche.trim()} » : essaie un autre mot.`;
+  if (type) return `Aucun mod de type « ${type} » ici.`;
   if (recherche.trim()) return `Aucun mod ne correspond à « ${recherche.trim()} » : essaie un autre mot.`;
   if (onglet === 'recommandes') return 'Aucun mod recommandé pour ce jeu pour l’instant.';
   if (onglet === 'essentiels') return 'Aucun mod essentiel pour ce jeu pour l’instant.';

@@ -52,7 +52,24 @@ export interface PaginationServeur {
   trier(t: string): void;
   /** La taille d'une page (50 au bureau, 25 au canapé). */
   readonly paquet: number;
+  /** MS3b (option, contrat 1.70 § 1) : les types de mods servis par Firehouse, dans l'ordre servi ; `null` ou absent :
+   * aucun filtre proposé (un Firehouse d'avant 1.70). */
+  readonly categories?: ChoixListe[] | null;
+  /** MS3b : la clé du type filtré (`null` : tous les types). */
+  readonly categorie?: string | null;
+  /** MS3b : filtre la liste par type (`null` : tous), dans les trois onglets ; la recherche est gardée. `q` : une
+   * recherche tapée mais pas encore partie (la minuterie de la frappe), envoyée avec, en une seule question. */
+  filtrerCategorie?(c: string | null, q?: string): void;
 }
+
+/** MS3b : le bouton du filtre par type (un seul bouton, la liste des types dans la fenêtre maison `choisir`). */
+export function libelleType(nom: string | null): string {
+  return `🏷 Type : ${nom ?? 'Tous'}`;
+}
+/** MS3b : le premier choix de la fenêtre des types (retire le filtre). */
+export const TOUS_LES_TYPES = 'Tous les types';
+/** MS3b : le bouton sous une liste vide filtrée (retire le filtre). */
+export const VOIR_TOUS_LES_TYPES = 'Voir tous les types';
 
 export interface SourceMods<M extends ModListe> {
   /** M2c : la liste est servie page par page par Firehouse (option). */

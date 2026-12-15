@@ -3,17 +3,35 @@
   // barre de recherche et un classement par type » ; M2a, 03/12 : la même page pour les jeux PC). Elle ne connaît que
   // la « source de mods » (`sourceMods.ts`) : les mods Switch (`PageMods.svelte`) ou ceux d'un jeu PC
   // (`$lib/mods/PageModsPc.svelte`) y branchent leur commande de ligne, leur fiche et leur bloc d'état.
-  // Onglets (LB / RB au canapé), filtres d'état, recherche (au canapé, MS3b : par le clavier à la manette), paquets de 50 (bureau) ou 25 (canapé),
+  // Onglets (LB / RB au canapé), filtres d'état, recherche (au canapé, MS3b : par le clavier à la manette), filtre par type
+  // de mods servi par Firehouse (MS3b : un seul bouton « 🏷 Type », la liste dans la fenêtre maison), paquets de 50 (bureau) ou 25 (canapé),
   // une commande par ligne ; le détail en colonne au bureau, la ligne dépliée au canapé (A déplie, B replie). Une ligne
   // sur laquelle on agit reste affichée, à sa place (`gardes`, `ordreFige`), et le focus ne remonte jamais en haut après une action.
   import type { Snippet } from 'svelte';
   import { tick, untrack } from 'svelte';
   import { compteRecherche } from '$lib/dialogues/filtre';
   import { fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
-  import { saisir } from '$lib/dialogues/fenetres.svelte';
+  import { choisir, saisir } from '$lib/dialogues/fenetres.svelte';
   import { libelleVoirPlus, PAQUET_BUREAU, PAQUET_CANAPE } from './mods';
   import BarreOnglets from './BarreOnglets.svelte';
-  import { AIDE_RECHERCHE_SERVEUR, chercherDans, figer, ident, libelleChoix, nombresPar, RECHERCHE_SERVEUR_MIN, RECHERCHE_SERVEUR_MS, rechercheAEnvoyer, type CtxLigne, type CtxOutils, type ModListe, type SourceMods } from './sourceMods';
+  import {
+    AIDE_RECHERCHE_SERVEUR,
+    chercherDans,
+    figer,
+    ident,
+    libelleChoix,
+    libelleType,
+    nombresPar,
+    RECHERCHE_SERVEUR_MIN,
+    RECHERCHE_SERVEUR_MS,
+    rechercheAEnvoyer,
+    TOUS_LES_TYPES,
+    VOIR_TOUS_LES_TYPES,
+    type CtxLigne,
+    type CtxOutils,
+    type ModListe,
+    type SourceMods,
+  } from './sourceMods';
 
   let {
     source,
@@ -110,6 +128,12 @@
   let boutonChercher = $state<HTMLButtonElement | null>(null);
   /** MS3b : ce que le canapé dit d'une recherche qui n'est pas partie (trop courte). */
   let avisRecherche = $state('');
+  /** MS3b : « 🏷 Type : … » (le filtre par type de mods) et « Voir tous les types » (sous une liste vide filtrée). */
+  let boutonType = $state<HTMLButtonElement | null>(null);
+  let boutonVoirTous = $state<HTMLButtonElement | null>(null);
+  /** MS3b : les types servis par Firehouse (`null` : aucun filtre à proposer), et le nom du type filtré. */
+  const types = $derived(srv?.filtrerCategorie && srv.categories?.length ? srv.categories : null);
+  const nomType = $derived(srv?.categorie ? (types?.find((t) => t.cle === srv.categorie)?.libelle ?? null) : null);
 
   // Calculés une fois par lecture de la liste (363 mods pour Mario Kart 8 Deluxe).
   const mods = $derived(source.mods);
@@ -298,6 +322,50 @@
     minuterieRecherche = null;
     srv?.rechercher(q);
   }
+
+  /** MS3b : « 🏷 Type » ouvre la fenêtre maison des types (« Tous les types », puis les types dans l'ordre servi), au
+   * bureau comme au canapé (A ouvre, la croix choisit). Un choix relit la liste depuis la page 1, la recherche gardée ;
+   * la sélection revient sur « 🏷 Type » (jamais sur le premier mod : la liste arrive après) — au canapé, sur « Voir tous
+   * les types » si la liste filtrée est déjà là, vide. */
+  async function choisirType() {
+    if (!types) return;
+    const actuel = srv?.categorie ?? null;
+    const c = await choisir<string>('🏷 Quel type de mods ?', [
+      { valeur: '', libelle: TOUS_LES_TYPES, premier: actuel === null },
+      ...types.map((t) => ({ valeur: t.cle, libelle: t.libelle, premier: t.cle === actuel })),
+    ]);
+    if (c !== null) appliquerType(c || null);
+    await tick();
+    selectionner(canape && boutonVoirTous ? boutonVoirTous : boutonType);
+  }
+
+  /** MS3b : « Voir tous les types » : le filtre retiré, la sélection sur « 🏷 Type ». */
+  async function voirTousLesTypes() {
+    appliquerType(null);
+    await tick();
+    selectionner(boutonType);
+  }
+
+  /** MS3b : le type part chez Firehouse ; une recherche tapée dont la minuterie attendait part AVEC (une seule question). */
+  function appliquerType(c: string | null) {
+    if (!srv?.filtrerCategorie) return;
+    const enAttente = minuterieRecherche ? rechercheAEnvoyer(recherche) : null;
+    if (minuterieRecherche) clearTimeout(minuterieRecherche);
+    minuterieRecherche = null;
+    remettre();
+    srv.filtrerCategorie(c, enAttente ?? undefined);
+  }
+
+  // MS3b : au canapé, une liste filtrée arrivée vide : la sélection va sur « Voir tous les types » (seulement si elle
+  // était sur « 🏷 Type » ou nulle part : jamais arrachée d'un onglet ou d'un autre bouton).
+  $effect(() => {
+    const b = boutonVoirTous;
+    if (!canape || !b) return;
+    untrack(() => {
+      const a = document.activeElement;
+      if (!a || a === document.body || !a.isConnected || a === boutonType) selectionner(b);
+    });
+  });
 
   /** M2c : « Voir N de plus » chez Firehouse : le focus va au premier mod ajouté. */
   async function voirPlusServeur() {
@@ -488,6 +556,13 @@
         </div>
       {/if}
       <BarreOnglets onglets={ongletsMontres} choisi={onglet} etiquette="Sortes de mods" {canape} choisir={changerOnglet} libelle={(o) => libelleOnglet(o.cle)} />
+      {#if types}
+        <!-- MS3b : le filtre par type de mods, servi par Firehouse : UN bouton (la liste dans la fenêtre maison), pas une
+             rangée de puces (11 types, dont certains vides pour ce jeu). -->
+        <div class="filtres">
+          <button class="btn petit" bind:this={boutonType} class:actif={!!srv?.categorie} aria-haspopup="dialog" onclick={choisirType}>{libelleType(nomType)}</button>
+        </div>
+      {/if}
       {#if srv && srv.tris.length}
         <!-- M2c : le tri chez Firehouse (un seul à la fois). MS2 (13/12, Seb : « au canapé il n'y a ni recherche ni tri ») :
              au canapé aussi, des boutons que la croix atteint et que A choisit — seulement là où Firehouse sert un tri. -->
@@ -511,6 +586,10 @@
       <div class="colonne">
         {#if !visibles.length}
           <p class="muted">{source.pourquoiVide(onglet, filtre, recherche, mods.length)}</p>
+          {#if types && srv?.categorie && !srv.enChargement}
+            <!-- MS3b : une liste vide à cause du type choisi : de quoi retirer le filtre, sans remonter le chercher. -->
+            <button class="btn petit voir-tous" bind:this={boutonVoirTous} onclick={voirTousLesTypes}>{VOIR_TOUS_LES_TYPES}</button>
+          {/if}
         {:else}
           <ul bind:this={liste_} id={idListe} aria-label="Mods">
             {#each montres as x (x.cle)}{@render ligne(x)}{/each}
@@ -594,6 +673,9 @@
   .avis {
     flex-basis: 100%;
   }
+  .voir-tous {
+    justify-self: start;
+  }
   .aide-recherche {
     margin: 0;
     font-size: calc(12 * var(--u));
@@ -604,8 +686,9 @@
     flex-wrap: wrap;
   }
   /* Le filtre ou le tri allumé : la sélection de la charte (jamais la couleur seule : aria-pressed est dit, et le contour
-     reste celui du focus). L'onglet choisi : dans `BarreOnglets`. */
-  [aria-pressed='true'] {
+     reste celui du focus ; MS3b : « 🏷 Type » allumé dit son type dans son texte). L'onglet choisi : dans `BarreOnglets`. */
+  [aria-pressed='true'],
+  .actif {
     background: color-mix(in srgb, var(--accent) 20%, transparent);
     border-color: var(--accent);
     font-weight: 600;
