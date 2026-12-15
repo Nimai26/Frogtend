@@ -14890,12 +14890,17 @@ async fn operer_vortex(app: &AppHandle, noyau: &Noyau, id: i64, suivi: u32, op: 
     refus_vortex(crate::lancement::vortex_ouvert())?;
     // Vérifié et marqué d'un seul tenant (contre-relecture M2c) : jamais deux opérations sur le même jeu.
     let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
+    // Libre aussi hors de Frogtend (comme `mod_desinstaller`) : aucun programme ouvert depuis son dossier, même pour un
+    // jeu sans boutique lancé à la main (`occuper_si_libre` ne voit que les parties de Frogtend).
+    mods_pc::jeu_libre_maintenant(app, &dossier, id).await?;
     // Un abri impossible arrête tout : c'est dit au journal (la personne choisit ensuite dans sa fenêtre).
     if let Err(e) = abriter_tout_avant_mod(noyau, id, steam.is_some()).await {
         let r = Err(e);
         noyau.journaliser(&journal_vortex(id, &r));
         return r;
     }
+    // L'abri a pu durer : le jeu est toujours libre (revérifié APRÈS l'abri, comme `mod_desinstaller`).
+    mods_pc::jeu_libre_maintenant(app, &dossier, id).await?;
     boutique_inchangee(&j, &dossier, &steam, &epic)?;
     refus_vortex(crate::lancement::vortex_ouvert())?;
     let suivi = suivi_mod(app, suivi);
@@ -20276,6 +20281,25 @@ pub(crate) mod tests_abri_auto {
         assert!(source[debut..fin].contains(&silencieuse), "la remise silencieuse est dans reprise_permise");
         assert!(super::refus_vortex(true).unwrap_err().to_string().contains("Ferme Vortex d'abord"));
         assert!(super::refus_vortex(false).is_ok());
+    }
+
+    /// Une opération Vortex vérifie le jeu libre HORS de Frogtend (programme ouvert depuis son dossier), comme
+    /// `mod_desinstaller` : une fois après l'avoir occupé, une seconde fois après l'abri des parties (lu dans le source).
+    #[test]
+    fn operer_vortex_verifie_le_jeu_libre_avant_et_apres_l_abri() {
+        let source = include_str!("commandes.rs");
+        let debut = source.find("async fn operer_vortex(").unwrap();
+        let fin = debut + source[debut..].find("\n}\n").unwrap();
+        let corps = &source[debut..fin];
+        let appel = format!("{}(app, &dossier, id).await?", "mods_pc::jeu_libre_maintenant");
+        assert_eq!(corps.matches(&appel).count(), 2, "deux vérifications du jeu libre");
+        let occupe = corps.find("occuper_si_libre(id)").unwrap();
+        let abri = corps.find("abriter_tout_avant_mod(").unwrap();
+        let premier = corps.find(&appel).unwrap();
+        let second = corps.rfind(&appel).unwrap();
+        assert!(occupe < premier && premier < abri, "la première après l'occupation, avant l'abri");
+        assert!(abri < second, "la seconde après l'abri");
+        assert!(second < corps.find("spawn_blocking").unwrap(), "les deux avant toute écriture");
     }
 
     /// M2a : `InfosNexus` dit la boutique du jeu (toute boutique : racine seulement, risque demandé). (Le verrou lu pour
