@@ -1518,10 +1518,18 @@ impl Noyau {
 /// Firehouse (jamais un titre égal à la clé quand la ludothèque en connaît un meilleur).
 pub(crate) fn garder_titres_ranges(source: &str, jeux: &mut [crate::boutiques::JeuBoutique], titres: &std::collections::BTreeMap<i64, String>) {
     for j in jeux.iter_mut().filter(|j| j.titre_douteux) {
-        if let Some(t) = titres.get(&id_carte(source, j)) {
+        if let Some(t) = titres.get(&id_carte(source, j)).filter(|t| !titre_range_reparable(t)) {
             j.nom = t.clone();
         }
     }
+}
+
+/// Le titre d'une carte rangée est-il lui-même un titre abîmé que la réparation d'Epic sait corriger (« Cyberpunk
+/// 2077? », rangé avant la 0.264 depuis l'ancien `catcache.bin`) ? Alors il ne l'emporte pas sur la lecture réparée
+/// (cadrage de l'expert contrat, 15/12 : Firehouse recevait « Cyberpunk 2077? »). Seul un « ? » compte : les espaces
+/// que la réparation resserre ne rendent pas un titre « abîmé ».
+fn titre_range_reparable(t: &str) -> bool {
+    t.contains('?') && crate::boutiques_pc::reparer_titre_epic(t) != t
 }
 
 /// Le disque (ou le partage réseau) d'un chemin est-il là ? Absent : on ne sait rien du dossier (débranché).
@@ -1555,7 +1563,7 @@ pub(crate) fn fusion_installes(source: &str, installes: &[crate::boutiques::JeuB
     // juste du manifeste, lu quand le jeu était installé).
     for j in l.iter_mut().filter(|j| j.titre_douteux) {
         let id = id_carte(source, j);
-        if let Some(c) = avant.iter().find(|c| c.id == id && !c.titre.trim().is_empty()) {
+        if let Some(c) = avant.iter().find(|c| c.id == id && !c.titre.trim().is_empty() && !titre_range_reparable(&c.titre)) {
             j.nom = c.titre.clone();
         }
     }
@@ -2823,6 +2831,35 @@ mod tests {
         assert_eq!((l.len(), l[0].image.as_deref(), l[0].installe), (1, Some("https://cdn1.epicgames.com/terrascape.png"), true));
         let neuve = crate::boutiques::JeuBoutique { image: Some("https://cdn1.epicgames.com/nouvelle.png".into()), ..lu };
         assert_eq!(fusion_installes("epic", &[neuve], &avant)[0].image.as_deref(), Some("https://cdn1.epicgames.com/nouvelle.png"));
+    }
+
+    /// Une carte rangée avant la 0.264 au titre abîmé (« Cyberpunk 2077? ») ne l'emporte plus sur la lecture réparée
+    /// (douteuse) « Cyberpunk 2077 », à l'affichage comme à l'envoi ; une carte saine l'emporte toujours (15/12).
+    #[test]
+    fn une_carte_au_titre_abime_ne_l_emporte_pas_sur_la_lecture_reparee() {
+        let carte = |cle: &str, titre: &str| JeuResume {
+            id: crate::ludotheque::id_boutique("epic", cle),
+            titre: titre.into(),
+            source: Some("epic".into()),
+            boutique: Some("epic".into()),
+            cle_boutique: Some(format!("epic_{cle}")),
+            ..Default::default()
+        };
+        let mut cyber = possede_epic("Cyber", &crate::boutiques_pc::reparer_titre_epic("Cyberpunk 2077?"));
+        cyber.titre_douteux = true;
+        let mut sims = possede_epic("Sims", "Les Sims? 4");
+        sims.titre_douteux = true;
+        let avant = vec![carte("Cyber", "Cyberpunk 2077?"), carte("Sims", "Les Sims™ 4"), carte("Golf", "WHAT THE GOLF?")];
+        let mut golf = possede_epic("Golf", "WHAT THE GOLF?");
+        golf.titre_douteux = true;
+        let lus = vec![cyber, sims, golf];
+        let noms = |l: &[crate::boutiques::JeuBoutique]| l.iter().map(|j| j.nom.clone()).collect::<Vec<_>>();
+        let attendus = ["Cyberpunk 2077", "Les Sims™ 4", "WHAT THE GOLF?"];
+        assert_eq!(noms(&fusion_installes("epic", &lus, &avant)), attendus);
+        let titres: std::collections::BTreeMap<i64, String> = avant.iter().map(|j| (j.id, j.titre.clone())).collect();
+        let mut envoi = lus.clone();
+        garder_titres_ranges("epic", &mut envoi, &titres);
+        assert_eq!(noms(&envoi), attendus, "Firehouse reçoit le titre réparé, jamais « Cyberpunk 2077? »");
     }
 
     /// Nouveau lanceur Epic sans catalogue (10/12) : le jeu lu porte son AppName pour nom (titre douteux) ; la carte
