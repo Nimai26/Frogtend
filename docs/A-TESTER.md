@@ -9,7 +9,7 @@
 ## 🧩 Mods simples, 3e partie a (0.264.0, lot MS3a) — une étape à la fois
 - [x] 1. (✅ Seb 15/12, capture : 4,2 Mo à télécharger · moins d'une minute, aucune phrase sur les parties) Skyrim (Epic) ▸ 🧩 Mods ▸ Trouver des mods ▸ « Sharp and Colorful » ▸ Installer : l'accord tient en 3-4 lignes
       (« … à télécharger », durée en secondes, « au plus » si ReShade est déjà là) ; pas de phrase sur tes parties.
-- [ ] 2. Même accord : Azurite et Lux en cases DÉCOCHÉES (avec leur taille) ; Community Shaders dit refusé, avec sa raison,
+- [x] 2. (✅ Seb 15/12, capture : cases décochées avec leur taille, Community Shaders refusé avec sa raison, détail ouvert puis replié ; DÉFAUT relevé : le détail disait « environ 4 min » contre « moins d’une minute » en tête, corrigé pour la prochaine version) Même accord : Azurite et Lux en cases DÉCOCHÉES (avec leur taille) ; Community Shaders dit refusé, avec sa raison,
       sans case. « 📋 Voir le détail » s'ouvre et se referme.
 - [ ] 3. Sans rien cocher : « ⬇ Télécharger et installer » : le preset se pose, sans Azurite ni Lux ; en jeu, l'image change.
 - [ ] 4. Un mod que Firehouse refuse sur Epic (un mod qui demande SKSE, par ex. SkyUI) : UNE fenêtre qui dit pourquoi,

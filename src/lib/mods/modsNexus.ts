@@ -453,7 +453,8 @@ export function accordCourtNexus(nom: string, p: PreparationModPc, garde: GardeD
   // M3c : les paquets d'effets d'un preset regroupés en UNE ligne française.
   detail.push(...lignesOutils(tous));
   detail.push(...autresAv);
-  if (outils.length) detail.push(`⏱ ${dureeOutils(outils)}`);
+  // Essai de Seb (15/12) : la MÊME durée qu'en tête (celle du plan en secondes), jamais celle des outils seuls en minutes.
+  if (outils.length && duree) detail.push(`⏱ Durée d’installation : ${duree}.`);
   if (deja.length) detail.push(`Déjà là : ${deja.map((x) => citer(nomPrerequis(x, REPLI_INCONNU))).join(', ')}.`);
   if (extras && p.outils_connus !== false) detail.push(`En tout : ${servi !== null ? `${auPlus}${taille(servi)}` : calcule === null ? 'taille en partie inconnue' : taille(calcule)}, préparé par Firehouse puis téléchargé.`);
   if (auPlus) detail.push('« Au plus » : un outil déjà là est compté quand même, il ne sera pas retéléchargé.');

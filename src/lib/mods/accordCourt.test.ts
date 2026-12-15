@@ -176,6 +176,11 @@ describe('MS3a : l’accord court d’un mod seul', () => {
     const a = accordCourtNexus('Sharp', preset({ outils: [outil('reshade', { etat: 'deja_pose' }), outil('reshade_fx_sweetfx')] }), garde);
     expect(a.lignes[0]).toBe('⬇ « Sharp » : au plus 9 Mo à télécharger · ⏱ moins d’une minute (sans les mods ajoutés).');
     expect(a.detail.join('\n')).toContain('« Au plus » : un outil déjà là est compté quand même');
+    // Essai de Seb (15/12) : le détail redit la durée de la tête, pas « environ 4 min » des outils en minutes.
+    const sharp = accordCourtNexus('Sharp', preset({ prerequis_attendus: [], outils: [outil('reshade', { duree_min: 1, duree_max: 4 })] }), garde);
+    expect(sharp.lignes[0]).toContain('⏱ moins d’une minute.');
+    expect(sharp.detail).toContain('⏱ Durée d’installation : moins d’une minute.');
+    expect(sharp.detail.join('\n')).not.toMatch(/\d min/);
     // Un requis de taille inconnue : la taille calculée d'avant (jamais une somme fausse).
     const inconnu = preset({ prerequis_attendus: [{ mod_id: 1, nom: 'X', file_id: null, taille_octets: null, besoin: 'requis', etat: 'posable', motif: null }] });
     expect(accordCourtNexus('Sharp', inconnu, garde).lignes[0]).toMatch(/taille en partie inconnue/);
