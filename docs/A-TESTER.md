@@ -9,7 +9,7 @@
 ## 🧩 Mods simples, 3e partie c (0.266.0, lot MS3c) — une étape à la fois
 - [x] 1. Skyrim (Epic) ▸ 🧩 Mods ▸ 📦 Packs : en tête, la carte « ⭐ Pack conseillé pour ta copie » (adapté à Epic) ;
       la même carte, plus petite, en tête de « 📚 Trouver des mods ▸ ⭐ Recommandés ».
-- [ ] 2. « ⭐ Installer le pack conseillé » : d'abord « 🎨 Quel style d'image veux-tu ? » avec des images (Sharp and
+- [x] 2. « ⭐ Installer le pack conseillé » : d'abord « 🎨 Quel style d'image veux-tu ? » avec des images (Sharp and
       Colorful est déjà posé : choisis « Garder l'image d'origine » pour ne pas en changer). Plus aucune question de
       copie du jeu.
 - [ ] 3. L'accord est court (combien de mods, taille, durée, « 🔁 Adapté à ta copie Epic… ») ; « 📋 Voir le détail »
