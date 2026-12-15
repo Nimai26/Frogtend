@@ -11,7 +11,7 @@
       mod a une petite étiquette de type (Outils pour les mods…).
 - [x] 2. (✅ Seb 15/12, deux captures : Tous 28 809 → 10 597, AMM / Equipment-EX / ACU sans étiquette ; Recommandés (0) dit « Aucun mod de type « Personnages et tenues » ici. » + « Voir tous les types ») « 🏷 Type » ▸ « Personnages et tenues » dans l'onglet Tous : la liste se filtre, le nombre baisse, les
       étiquettes disparaissent (inutiles), le bouton dit « 🏷 Type : Personnages et tenues ».
-- [ ] 3. « 🏷 Type » ▸ « Correctifs » (Cyberpunk n'en a aucun) : « Aucun mod de type « Correctifs » ici. » et un bouton
+- [x] 3. (✅ Seb 15/12, deux captures : Tous (0) « Aucun mod de type « Correctifs » ici. » ; « Voir tous les types » → Tous (28 809), « 🏷 Type : Tous », étiquettes revenues ; remarque : « Recommandés » perd son nombre jusqu’à sa réouverture) « 🏷 Type » ▸ « Correctifs » (Cyberpunk n'en a aucun) : « Aucun mod de type « Correctifs » ici. » et un bouton
       « Voir tous les types » qui remet tout.
 - [ ] 4. Au canapé (Taodbox), même page ▸ Tous : « 🔎 Chercher » ouvre le clavier ABC ; à la manette, taper « archive »
       (A tape, B efface une lettre, LB/RB déplacent), Start valide : la liste montre les mods trouvés et « ✕ » efface.
