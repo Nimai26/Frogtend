@@ -2038,8 +2038,9 @@ fn revision_valable(r: &str) -> bool {
 /// La version du jeu envoyée au relais (au moins une des deux pour `liste=tous`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VersionJeu {
-    /// Contrat 1.66 : la boutique du jeu installé (liste fermée), envoyée avec le PLAN d'un mod ou d'un pack (jamais avec
-    /// les listes : `parametres` ne la met pas) ; `None` : le plan de 1.65.
+    /// Contrat 1.66 : la boutique du jeu installé (liste fermée), envoyée avec le PLAN d'un mod ou d'un pack
+    /// (`parametre_boutique`, à part : `parametres` ne la met pas, et les listes de MODS ne l'envoient pas) ; `None` : le
+    /// plan de 1.65. MS3c (contrat 1.71) : la liste des PACKS, le pack et sa copie l'envoient aussi (`nexus_packs`).
     pub boutique: Option<String>,
     pub affichee: Option<String>,
     pub exe: Option<String>,

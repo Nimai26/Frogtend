@@ -20,46 +20,79 @@ use serde_json::json;
 // La liste gardée par profil.
 // ---------------------------------------------------------------------------------------------------------------
 
-fn fichier_packs(dossier_profil: &std::path::Path, domaine: &str) -> std::path::PathBuf {
-    dossier_profil.join("mods-pc").join("packs").join(format!("{domaine}.json"))
+fn dossier_packs(dossier_profil: &std::path::Path) -> std::path::PathBuf {
+    dossier_profil.join("mods-pc").join("packs")
 }
 
-/// Les packs gardés pour ce profil et ce jeu de Nexus (absents ou illisibles : `None`).
-pub fn packs_gardes(dossier_profil: &std::path::Path, domaine: &str) -> Option<Vec<np::PackResume>> {
-    let f = fichier_packs(dossier_profil, domaine);
-    if std::fs::metadata(&f).map(|m| m.len()).unwrap_or(u64::MAX) > 4 * 1024 * 1024 {
+/// MS3c : la liste gardée est propre à la BOUTIQUE de la copie (`<domaine>@<boutique>.json` : le pack conseillé y est
+/// adapté) ; sans boutique, `<domaine>.json` comme avant. Une boutique hors de la liste fermée : celle sans boutique.
+fn fichier_packs(dossier_profil: &std::path::Path, domaine: &str, boutique: Option<&str>) -> std::path::PathBuf {
+    let nom = match np::boutique_sure(boutique) {
+        Some(b) => format!("{domaine}@{b}.json"),
+        None => format!("{domaine}.json"),
+    };
+    dossier_packs(dossier_profil).join(nom)
+}
+
+/// Toutes les listes gardées de ce profil pour ce jeu (sans boutique, et une par boutique déjà lue).
+fn fichiers_packs_du_jeu(dossier_profil: &std::path::Path, domaine: &str) -> Vec<std::path::PathBuf> {
+    let mut l = vec![fichier_packs(dossier_profil, domaine, None)];
+    let prefixe = format!("{domaine}@");
+    for e in std::fs::read_dir(dossier_packs(dossier_profil)).into_iter().flatten().flatten() {
+        let nom = e.file_name().to_string_lossy().to_string();
+        let Some(b) = nom.strip_prefix(&prefixe).and_then(|r| r.strip_suffix(".json")) else { continue };
+        if nr::boutique_du_contrat(b) {
+            l.push(e.path());
+        }
+    }
+    l
+}
+
+fn lire_liste_gardee(f: &std::path::Path) -> Option<Vec<np::PackResume>> {
+    if std::fs::metadata(f).map(|m| m.len()).unwrap_or(u64::MAX) > 4 * 1024 * 1024 {
         return None;
     }
     serde_json::from_slice(&std::fs::read(f).ok()?).ok()
 }
 
-/// Garde la liste reçue pour ce profil (écrite à côté puis renommée).
-pub fn garder_packs(dossier_profil: &std::path::Path, domaine: &str, l: &[np::PackResume]) {
-    let f = fichier_packs(dossier_profil, domaine);
+fn ecrire_liste_gardee(f: &std::path::Path, l: &[np::PackResume]) {
     if let Some(p) = f.parent() {
         let _ = std::fs::create_dir_all(p);
     }
     if let Ok(o) = serde_json::to_vec(l) {
         let tmp = f.with_extension("json.tmp");
         if std::fs::write(&tmp, o).is_ok() {
-            let _ = std::fs::rename(&tmp, &f);
+            let _ = std::fs::rename(&tmp, f);
         }
     }
 }
 
-/// Remplace (ou ajoute, ou retire avec `None`) un pack dans la liste gardée de ce profil.
+/// Les packs gardés pour ce profil, ce jeu de Nexus et cette boutique (absents ou illisibles : `None`).
+pub fn packs_gardes(dossier_profil: &std::path::Path, domaine: &str, boutique: Option<&str>) -> Option<Vec<np::PackResume>> {
+    lire_liste_gardee(&fichier_packs(dossier_profil, domaine, boutique))
+}
+
+/// Garde la liste reçue pour ce profil et cette boutique (écrite à côté puis renommée).
+pub fn garder_packs(dossier_profil: &std::path::Path, domaine: &str, boutique: Option<&str>, l: &[np::PackResume]) {
+    ecrire_liste_gardee(&fichier_packs(dossier_profil, domaine, boutique), l);
+}
+
+/// Remplace (ou ajoute, ou retire avec `None`) un pack dans les listes gardées de ce profil pour ce jeu — celle sans
+/// boutique et celle de chaque boutique (un pack personnel est le même partout).
 pub fn majer_pack_garde(dossier_profil: &std::path::Path, domaine: &str, id: &str, p: Option<&np::PackResume>) {
-    let mut l = packs_gardes(dossier_profil, domaine).unwrap_or_default();
-    let place = l.iter().position(|x| x.id == id);
-    match (place, p) {
-        (Some(i), Some(p)) => l[i] = p.clone(),
-        (None, Some(p)) => l.push(p.clone()),
-        (Some(i), None) => {
-            l.remove(i);
+    for f in fichiers_packs_du_jeu(dossier_profil, domaine) {
+        let mut l = lire_liste_gardee(&f).unwrap_or_default();
+        let place = l.iter().position(|x| x.id == id);
+        match (place, p) {
+            (Some(i), Some(p)) => l[i] = p.clone(),
+            (None, Some(p)) => l.push(p.clone()),
+            (Some(i), None) => {
+                l.remove(i);
+            }
+            (None, None) => continue,
         }
-        (None, None) => return,
+        ecrire_liste_gardee(&f, &l);
     }
-    garder_packs(dossier_profil, domaine, &l);
 }
 
 /// Un pack devenu invisible ou supprimé (404) : retiré de la liste gardée de ce profil (jamais pour une session
@@ -89,6 +122,14 @@ pub struct PackVu {
 pub struct PacksVus {
     pub packs: Vec<PackVu>,
     pub hors_ligne: bool,
+    /// MS3c : la boutique de la copie envoyée (`?boutique=`) ; `None` : aucune (jeu hors boutique connue).
+    pub boutique: Option<String>,
+    /// MS3c : le pack conseillé est `en_preparation` pour cette copie : relire la liste dans ce nombre de secondes
+    /// (Retry-After borné). `None` : rien à relire (prêt, indisponible, hors ligne, ou attente plafonnée).
+    pub relire_dans_s: Option<u64>,
+    /// MS3c : la préparation dure depuis plus de `PREPARATION_PLAFOND_S` : on arrête de relire, le pack de base est
+    /// montré (« pas encore prêt pour ta copie »).
+    pub preparation_trop_longue: bool,
 }
 
 /// Un pack complet (ses éléments) et s'il est à moi.
@@ -97,67 +138,156 @@ pub struct PackCompletVu {
     #[serde(flatten)]
     pub pack: np::Pack,
     pub a_moi: bool,
+    /// MS3c : comme pour la liste (seulement `mods_pc_pack` : absent ailleurs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relire_dans_s: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preparation_trop_longue: bool,
+}
+
+impl PackCompletVu {
+    pub fn de(pack: np::Pack, a_moi: bool) -> Self {
+        PackCompletVu { pack, a_moi, relire_dans_s: None, preparation_trop_longue: false }
+    }
 }
 
 fn vus(l: Vec<np::PackResume>, compte: Option<&str>) -> Vec<PackVu> {
     l.into_iter().map(|p| PackVu { a_moi: np::a_moi(&p, compte), pack: p }).collect()
 }
 
-/// La liste lue chez Firehouse, sinon (réseau coupé, Firehouse qui ne répond pas) celle gardée pour CE profil.
-pub async fn packs_du_profil(dossier_profil: &std::path::Path, perimee: impl Fn() -> bool, relais: &nr::Relais<'_>, domaine: &str) -> Resultat<(Vec<np::PackResume>, bool, usize)> {
-    match relais.packs(domaine).await {
-        Ok((l, ecartes)) => {
-            if !perimee() {
-                garder_packs(dossier_profil, domaine, &l);
+// ---------------------------------------------------------------------------------------------------------------
+// MS3c : la préparation du pack conseillé pour la copie (`adapte.etat = en_preparation`).
+// Choix : le cœur ne boucle PAS (l'écran n'est jamais bloqué) ; il rend tout de suite la réponse et `relire_dans_s`,
+// et l'interface relance. Le PLAFOND est tenu ici, par profil, jeu et boutique : passé `PREPARATION_PLAFOND_S` depuis
+// le premier `en_preparation` vu, plus de `relire_dans_s` (jamais de boucle sans fin) et `preparation_trop_longue`.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Au plus ce temps de relectures d'un pack en préparation (contrat 1.71 : « de quelques secondes à une minute »).
+pub const PREPARATION_PLAFOND_S: u64 = 90;
+/// Un `Retry-After` absent : relire après ce délai (contrat 1.71 § 2 : `Retry-After: 5` en usage).
+pub const PREPARATION_RELIRE_DEFAUT_S: u64 = 5;
+/// Plus aucune lecture depuis ce délai : la préparation suivie est oubliée (une nouvelle visite repart de zéro).
+pub const PREPARATION_OUBLI_S: u64 = 120;
+
+/// Les préparations suivies : (clé profil|jeu|boutique, premier `en_preparation` vu, dernière lecture).
+static PREPARATIONS: std::sync::Mutex<Vec<(String, std::time::Instant, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// La clé d'une préparation suivie (dossier du profil, jeu, boutique).
+pub fn cle_preparation(dossier_profil: &std::path::Path, domaine: &str, boutique: Option<&str>) -> String {
+    format!("{}|{domaine}|{}", dossier_profil.display(), boutique.unwrap_or(""))
+}
+
+/// MS3c : après une lecture EN LIGNE, dans combien de secondes relire (`None` : ne plus relire) et si le plafond est
+/// passé. `en_preparation` faux : la préparation suivie est oubliée.
+pub fn suivre_preparation(cle: &str, en_preparation: bool, reessayer_apres: Option<u64>, maintenant: std::time::Instant) -> (Option<u64>, bool) {
+    let mut l = PREPARATIONS.lock().unwrap_or_else(|e| e.into_inner());
+    l.retain(|p| maintenant.saturating_duration_since(p.2).as_secs() < PREPARATION_OUBLI_S && (p.0 != cle || en_preparation));
+    if !en_preparation {
+        return (None, false);
+    }
+    let debut = match l.iter_mut().find(|p| p.0 == cle) {
+        Some(p) => {
+            p.2 = maintenant;
+            p.1
+        }
+        None => {
+            l.push((cle.to_string(), maintenant, maintenant));
+            maintenant
+        }
+    };
+    let ecoule = maintenant.saturating_duration_since(debut).as_secs();
+    if ecoule >= PREPARATION_PLAFOND_S {
+        return (None, true);
+    }
+    let pause = reessayer_apres.unwrap_or(PREPARATION_RELIRE_DEFAUT_S).clamp(nr::OBTENIR_ATTENTE_MIN_S, nr::OBTENIR_ATTENTE_MAX_S);
+    // Jamais au-delà du plafond : la dernière relecture tombe dessus.
+    (Some(pause.min(PREPARATION_PLAFOND_S - ecoule).max(nr::OBTENIR_ATTENTE_MIN_S)), false)
+}
+
+/// La liste lue chez Firehouse (avec la boutique de la copie), sinon (réseau coupé, Firehouse qui ne répond pas) celle
+/// gardée pour CE profil et CETTE boutique. Rend aussi `relire_dans_s` et `preparation_trop_longue` (jamais hors ligne :
+/// une liste gardée `en_preparation` reste telle quelle, jamais prise pour `pret`, et n'est pas relue en boucle).
+pub async fn packs_du_profil(dossier_profil: &std::path::Path, perimee: impl Fn() -> bool, relais: &nr::Relais<'_>, domaine: &str, boutique: Option<&str>) -> Resultat<PacksDuProfil> {
+    let boutique = np::boutique_sure(boutique);
+    let hors_ligne = |l| PacksDuProfil { packs: l, hors_ligne: true, ecartes: 0, relire_dans_s: None, preparation_trop_longue: false };
+    match relais.packs(domaine, boutique).await {
+        Ok(lu) => {
+            // Une session remplacée en route : rien n'est gardé, rien n'est suivi (l'appelant refuse ensuite).
+            if perimee() {
+                return Ok(PacksDuProfil { packs: lu.packs, hors_ligne: false, ecartes: lu.ecartes, relire_dans_s: None, preparation_trop_longue: false });
             }
-            Ok((l, false, ecartes))
+            garder_packs(dossier_profil, domaine, boutique, &lu.packs);
+            let (relire_dans_s, preparation_trop_longue) = suivre_preparation(&cle_preparation(dossier_profil, domaine, boutique), lu.en_preparation(), lu.reessayer_apres, std::time::Instant::now());
+            Ok(PacksDuProfil { packs: lu.packs, hors_ligne: false, ecartes: lu.ecartes, relire_dans_s, preparation_trop_longue })
         }
         // Seulement un réseau coupé ou un Firehouse qui ne répond pas (5xx) ; une réponse illisible n'est pas masquée.
-        Err(e @ Erreur::Reseau(_)) => match packs_gardes(dossier_profil, domaine) {
-            Some(l) => Ok((l, true, 0)),
+        Err(e @ Erreur::Reseau(_)) => match packs_gardes(dossier_profil, domaine, boutique) {
+            Some(l) => Ok(hors_ligne(l)),
             None => Err(e),
         },
-        Err(Erreur::Serveur(m)) if m != np::ILLISIBLE => match packs_gardes(dossier_profil, domaine) {
-            Some(l) => Ok((l, true, 0)),
+        Err(Erreur::Serveur(m)) if m != np::ILLISIBLE => match packs_gardes(dossier_profil, domaine, boutique) {
+            Some(l) => Ok(hors_ligne(l)),
             None => Err(Erreur::Serveur(m)),
         },
         Err(e) => Err(e),
     }
 }
 
-/// 📦 Les packs de ce jeu visibles par ce profil : ⭐ de Firehouse, les miens, ceux de la famille.
+/// Ce que rend [`packs_du_profil`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PacksDuProfil {
+    pub packs: Vec<np::PackResume>,
+    pub hors_ligne: bool,
+    pub ecartes: usize,
+    pub relire_dans_s: Option<u64>,
+    pub preparation_trop_longue: bool,
+}
+
+/// 📦 Les packs de ce jeu visibles par ce profil : ⭐ de Firehouse, les miens, ceux de la famille. MS3c : avec la
+/// boutique de la copie (le pack conseillé y est adapté ; `relire_dans_s` tant qu'il est en préparation).
 #[tauri::command]
 pub async fn mods_pc_packs(noyau: State<'_, Noyau>, id: i64, domaine: String, profil: Option<String>) -> Resultat<PacksVus> {
     verifier_domaine_pc(&domaine)?;
-    noyau.jeu_visible(id).await?;
+    let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
+    let boutique = boutique_nexus(&j);
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let (l, hors_ligne, ecartes) = packs_du_profil(&s.dossier, || s.est_perimee(), &relais, &domaine).await?;
+    let lu = packs_du_profil(&s.dossier, || s.est_perimee(), &relais, &domaine, boutique.as_deref()).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
-    if ecartes > 0 {
-        noyau.journaliser(&format!("packs de {domaine} : {ecartes} entrée(s) illisible(s) écartée(s)"));
+    if lu.ecartes > 0 {
+        noyau.journaliser(&format!("packs de {domaine} : {} entrée(s) illisible(s) écartée(s)", lu.ecartes));
+    }
+    if lu.preparation_trop_longue {
+        noyau.journaliser(&format!("packs de {domaine} : préparation pour la copie plus longue que {PREPARATION_PLAFOND_S} s, pack de base montré"));
     }
     let compte = compte_du_profil(&noyau, &s);
-    Ok(PacksVus { packs: vus(l, compte.as_deref()), hors_ligne })
+    Ok(PacksVus { packs: vus(lu.packs, compte.as_deref()), hors_ligne: lu.hors_ligne, boutique, relire_dans_s: lu.relire_dans_s, preparation_trop_longue: lu.preparation_trop_longue })
 }
 
-/// 📦 Un pack complet (ses éléments, dans l'ordre de pose).
+/// 📦 Un pack complet (ses éléments, dans l'ordre de pose). MS3c : avec la boutique de la copie (le pack conseillé prêt
+/// y est adapté, remplaçants compris ; `relire_dans_s` tant qu'il est en préparation).
 #[tauri::command]
 pub async fn mods_pc_pack(noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, profil: Option<String>) -> Resultat<PackCompletVu> {
     verifier_domaine_pc(&domaine)?;
-    noyau.jeu_visible(id).await?;
+    let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
+    let boutique = boutique_nexus(&j);
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let p = oublier_si_introuvable(&s, &domaine, &pack_id, relais.pack(&domaine, &pack_id).await)?;
+    let (p, ra) = oublier_si_introuvable(&s, &domaine, &pack_id, relais.pack_selon(&domaine, &pack_id, boutique.as_deref()).await)?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
+    // Seul un pack adapté (le conseillé) est suivi : ouvrir un pack personnel n'oublie jamais une préparation en cours.
+    let (relire_dans_s, preparation_trop_longue) = match &p.resume.adapte {
+        Some(a) => suivre_preparation(&cle_preparation(&s.dossier, &domaine, np::boutique_sure(boutique.as_deref())), a.en_preparation(), ra, std::time::Instant::now()),
+        None => (None, false),
+    };
     let a_moi = np::a_moi(&p.resume, compte_du_profil(&noyau, &s).as_deref());
-    Ok(PackCompletVu { pack: p, a_moi })
+    Ok(PackCompletVu { pack: p, a_moi, relire_dans_s, preparation_trop_longue })
 }
 
 /// Ce que rend « Garder ma sélection comme pack » : le pack créé, et le nombre de mods gardés sans leurs choix
@@ -192,7 +322,7 @@ pub async fn mods_pc_pack_garder_selection(noyau: State<'_, Noyau>, id: i64, dom
     majer_pack_garde(&s.dossier, &domaine, &p.resume.id, Some(&p.resume));
     noyau.journaliser(&format!("pack {} de {domaine} créé ({} élément(s), {choix_inconnus} sans choix connus)", p.resume.id, elements.len()));
     let a_moi = np::a_moi(&p.resume, compte_du_profil(&noyau, &s).as_deref());
-    Ok(SelectionGardee { pack: PackCompletVu { pack: p, a_moi }, choix_inconnus })
+    Ok(SelectionGardee { pack: PackCompletVu::de(p, a_moi), choix_inconnus })
 }
 
 /// Après une modification : la liste gardée suit (le pack à jour, ou celui que Firehouse a rendu avec son 409).
@@ -317,22 +447,38 @@ pub async fn mods_pc_pack_noter_choix(
     Ok(m)
 }
 
-/// 📋 Copie un pack dans mes packs (privé, « <nom> (copie) »).
+/// MS3c : la copie d'un pack pour la boutique de la copie du jeu ; avec un `preset`, le pack est d'abord relu (avec la
+/// boutique) et le preset doit être l'une de SES propositions (sinon refusé sur place : la copie ne part pas).
+pub async fn copier_pour_la_copie(relais: &nr::Relais<'_>, domaine: &str, pack_id: &str, boutique: Option<&str>, preset: Option<u64>) -> Resultat<np::Pack> {
+    let boutique = np::boutique_sure(boutique);
+    if let Some(n) = preset {
+        if boutique.is_none() {
+            return Err(Erreur::Refus(np::PRESET_SANS_BOUTIQUE.into()));
+        }
+        let (p, _) = relais.pack_selon(domaine, pack_id, boutique).await?;
+        np::preset_propose(&p.resume, n)?;
+    }
+    relais.pack_copier(domaine, pack_id, boutique, preset).await
+}
+
+/// 📋 Copie un pack dans mes packs (privé, « <nom> (copie) »). MS3c (contrat 1.71 § 3) : avec la boutique de la copie
+/// du jeu, le pack conseillé est copié DÉJÀ ADAPTÉ ; `preset` (l'un des `presets_au_choix` lus) y est ajouté.
 #[tauri::command]
-pub async fn mods_pc_pack_copier(noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, profil: Option<String>) -> Resultat<PackCompletVu> {
+pub async fn mods_pc_pack_copier(noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, preset: Option<u64>, profil: Option<String>) -> Resultat<PackCompletVu> {
     verifier_domaine_pc(&domaine)?;
-    noyau.jeu_visible(id).await?;
+    let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let p = oublier_si_introuvable(&s, &domaine, &pack_id, relais.pack_copier(&domaine, &pack_id).await)?;
+    let boutique = boutique_nexus(&j);
+    let p = oublier_si_introuvable(&s, &domaine, &pack_id, copier_pour_la_copie(&relais, &domaine, &pack_id, boutique.as_deref(), preset).await)?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     majer_pack_garde(&s.dossier, &domaine, &p.resume.id, Some(&p.resume));
-    noyau.journaliser(&format!("pack {pack_id} de {domaine} copié en pack {}", p.resume.id));
+    noyau.journaliser(&format!("pack {pack_id} de {domaine} copié en pack {}{}", p.resume.id, if preset.is_some() { " (avec un preset)" } else { "" }));
     let a_moi = np::a_moi(&p.resume, compte_du_profil(&noyau, &s).as_deref());
-    Ok(PackCompletVu { pack: p, a_moi })
+    Ok(PackCompletVu::de(p, a_moi))
 }
 
 /// 🗑 Supprime un de mes packs (après l'accord de la personne ; un pack de Firehouse : refusé par Firehouse).
@@ -369,7 +515,9 @@ pub struct ElementPlanVu {
     pub file_id_epingle: Option<u64>,
 }
 
-/// Un prérequis d'un élément qui n'est ni dans le pack, ni déjà posé : ajouté d'office (dit dans l'accord unique).
+/// Un prérequis d'un élément qui n'est ni dans le pack, ni déjà posé : ajouté d'office (dit dans l'accord unique) —
+/// sauf s'il est FACULTATIF pour tous les éléments qui le demandent (MS3c, réponse Q2) : une case DÉCOCHÉE d'abord,
+/// posée seulement si la personne la coche (comme `PrerequisPlan.facultatif` d'un mod seul).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct PrerequisAjoute {
     pub mod_id: u64,
@@ -378,6 +526,23 @@ pub struct PrerequisAjoute {
     pub pour: Vec<usize>,
     /// Son fichier principal (`None` : pas de fichier à installer d'un clic, ou inconnu).
     pub fichier: Option<FichierVu>,
+    /// MS3c : facultatif pour TOUS les éléments qui le demandent (un seul qui l'exige : requis, ajouté d'office).
+    pub facultatif: bool,
+}
+
+/// MS3c : un prérequis demandé par l'élément `index` (facultatif pour lui ou non) entre dans la liste des ajoutés : il
+/// devient requis dès qu'UN élément l'exige.
+pub fn noter_prerequis_ajoute(l: &mut [PrerequisAjoute], mod_id: u64, index: usize, facultatif: bool) -> bool {
+    match l.iter_mut().find(|a| a.mod_id == mod_id) {
+        Some(a) => {
+            if !a.pour.contains(&index) {
+                a.pour.push(index);
+            }
+            a.facultatif &= facultatif;
+            true
+        }
+        None => false,
+    }
 }
 
 /// Le plan d'un pack pour l'écran.
@@ -385,6 +550,13 @@ pub struct PrerequisAjoute {
 pub struct PlanPackVu {
     pub pack: PackCompletVu,
     pub pack_revision: String,
+    /// MS3c (réponse Q6) : la révision du pack SANS le preset (celle du pack lu) ; `pack_revision` si Firehouse ne la
+    /// sert pas.
+    pub pack_revision_base: String,
+    /// MS3c (contrat 1.71 § 3) : le preset choisi, repris par le plan (vérifié) ; `None` : sans preset.
+    pub preset_choisi: Option<u64>,
+    /// MS3c : la préparation du pack pour la copie (écho du plan) ; `None` : pas servie.
+    pub adapte: Option<np::Adapte>,
     pub elements: Vec<ElementPlanVu>,
     /// Les outils exigés, décrits d'après le registre (état dans ce jeu : à poser, déjà là, nouvelle version).
     pub outils: Vec<OutilVu>,
@@ -453,12 +625,19 @@ pub async fn nom_du_prerequis(relais: &nr::Relais<'_>, domaine: &str, mod_id: u6
 }
 
 /// Le pack et son plan, de la MÊME révision : un plan calculé pour une autre révision que le pack lu est relu une fois
-/// (pack et plan) ; s'ils diffèrent encore, le pack change en ce moment : `Conflit(PACK_CHANGE)`.
-pub async fn pack_et_plan(relais: &nr::Relais<'_>, domaine: &str, pack_id: &str, version: &nr::VersionJeu, arret: &(dyn Fn() -> bool + Send + Sync)) -> Resultat<(np::Pack, np::PlanPack)> {
+/// (pack et plan) ; s'ils diffèrent encore, le pack change en ce moment : `Conflit(PACK_CHANGE)`. MS3c : le pack est lu
+/// avec la boutique de la copie (`version.boutique`) ; un `preset` qui n'est pas l'une de SES propositions est refusé
+/// sur place (aucun plan demandé) ; la révision comparée est `pack_revision_base` (réponse Q6 : `pack_revision` change
+/// avec le preset), sinon `pack_revision`.
+pub async fn pack_et_plan(relais: &nr::Relais<'_>, domaine: &str, pack_id: &str, version: &nr::VersionJeu, preset: Option<u64>, arret: &(dyn Fn() -> bool + Send + Sync)) -> Resultat<(np::Pack, np::PlanPack)> {
+    let boutique = np::boutique_sure(version.boutique.as_deref());
     for _ in 0..2 {
-        let pack = relais.pack(domaine, pack_id).await?;
-        let plan = relais.pack_plan(domaine, pack_id, version, arret).await?;
-        if plan.pack_revision == pack.resume.revision {
+        let (pack, _) = relais.pack_selon(domaine, pack_id, boutique).await?;
+        if let Some(n) = preset {
+            np::preset_propose(&pack.resume, n)?;
+        }
+        let plan = relais.pack_plan(domaine, pack_id, version, preset, arret).await?;
+        if plan.revision_du_pack() == pack.resume.revision {
             return Ok((pack, plan));
         }
     }
@@ -466,8 +645,10 @@ pub async fn pack_et_plan(relais: &nr::Relais<'_>, domaine: &str, pack_id: &str,
 }
 
 /// 📦 Le plan d'un pack pour ce PC : l'accord UNIQUE (rien n'est demandé à Firehouse de préparer, rien n'est téléchargé).
+/// MS3c : `preset` (l'un des `presets_au_choix` du pack conseillé lu) est posé en dernier élément ; `None` : sans preset.
 #[tauri::command]
-pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, profil: Option<String>) -> Resultat<PlanPackVu> {
+#[allow(clippy::too_many_arguments)]
+pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, preset: Option<u64>, profil: Option<String>) -> Resultat<PlanPackVu> {
     verifier_domaine_pc(&domaine)?;
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
@@ -484,7 +665,7 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
     super::mods_pc::retenir_parties_du_savoir(&noyau, &s, id, &savoir_brut);
     let version = nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: savoir.version_exe.clone() };
     let perimee = || s.est_perimee();
-    let (pack, plan) = pack_et_plan(&relais, &domaine, &pack_id, &version, &perimee).await.map_err(|e| {
+    let (pack, plan) = pack_et_plan(&relais, &domaine, &pack_id, &version, preset, &perimee).await.map_err(|e| {
         if matches!(e, Erreur::Introuvable(_)) && !s.est_perimee() {
             majer_pack_garde(&s.dossier, &domaine, &pack_id, None);
         }
@@ -545,25 +726,34 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
             if registre.as_ref().is_some_and(|r| nr::OutilNexus::du_mod(&r.outils, &domaine, m).is_some()) {
                 continue;
             }
-            if let Some(a) = prerequis_ajoutes.iter_mut().find(|a| a.mod_id == m) {
-                a.pour.push(x.e.index);
+            // MS3c (Q2) : facultatif pour cet élément → une case décochée, jamais « ajouté d'office ».
+            let facultatif = x.e.prerequis_facultatifs.contains(&m);
+            if noter_prerequis_ajoute(&mut prerequis_ajoutes, m, x.e.index, facultatif) {
                 continue;
             }
             let fichier = garder_401(relais.fichiers(&domaine, m).await)?.flatten().as_ref().and_then(super::mods_pc::fichier_principal).map(FichierVu::de);
             let nom = nom_du_prerequis(&relais, &domaine, m, &noms).await?;
-            prerequis_ajoutes.push(PrerequisAjoute { mod_id: m, nom, pour: vec![x.e.index], fichier });
+            prerequis_ajoutes.push(PrerequisAjoute { mod_id: m, nom, pour: vec![x.e.index], fichier, facultatif });
         }
     }
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     let a_poser = elements.iter().filter(|x| x.e.a_poser() && !x.deja_pose).count();
-    noyau.journaliser(&format!("pack {pack_id} de {domaine} : plan révision {}, {} élément(s), {a_poser} à poser", plan.pack_revision, elements.len()));
+    noyau.journaliser(&format!(
+        "pack {pack_id} de {domaine} : plan révision {}, {} élément(s), {a_poser} à poser{}",
+        plan.pack_revision,
+        elements.len(),
+        if plan.preset_choisi.is_some() { ", avec un preset" } else { "" }
+    ));
     let a_moi = np::a_moi(&pack.resume, compte_du_profil(&noyau, &s).as_deref());
     Ok(PlanPackVu {
         version_pack: pack.resume.version_jeu.as_ref().and_then(|v| v.dite()).map(String::from),
-        pack: PackCompletVu { pack, a_moi },
+        pack: PackCompletVu::de(pack, a_moi),
         pack_revision: plan.pack_revision.clone(),
+        pack_revision_base: plan.revision_du_pack().to_string(),
+        preset_choisi: plan.preset_choisi,
+        adapte: plan.adapte.clone(),
         installable: plan.installable && a_poser > 0,
         elements,
         outils,
@@ -1036,19 +1226,19 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (seb, flip) = (d.path().join("profils/seb"), d.path().join("profils/flip"));
         let (l, _) = np::lire_packs(&v(PACKS)).unwrap();
-        garder_packs(&seb, "skyrimspecialedition", &l);
-        assert_eq!(packs_gardes(&seb, "skyrimspecialedition").unwrap(), l);
+        garder_packs(&seb, "skyrimspecialedition", None, &l);
+        assert_eq!(packs_gardes(&seb, "skyrimspecialedition", None).unwrap(), l);
         // Jamais la liste d'un autre profil, ni celle d'un autre jeu.
-        assert!(packs_gardes(&flip, "skyrimspecialedition").is_none());
-        assert!(packs_gardes(&seb, "cyberpunk2077").is_none());
+        assert!(packs_gardes(&flip, "skyrimspecialedition", None).is_none());
+        assert!(packs_gardes(&seb, "cyberpunk2077", None).is_none());
         // Renommé, ajouté, retiré.
         let m = np::lire_pack(&v(MODIFIER)["pack"]).unwrap();
         majer_pack_garde(&seb, "skyrimspecialedition", "1", Some(&m.resume));
-        assert_eq!(packs_gardes(&seb, "skyrimspecialedition").unwrap()[1].nom, "Exemple Skyrim (renommé)");
+        assert_eq!(packs_gardes(&seb, "skyrimspecialedition", None).unwrap()[1].nom, "Exemple Skyrim (renommé)");
         let k = np::lire_pack(&v(COPIER)["pack"]).unwrap();
         majer_pack_garde(&seb, "skyrimspecialedition", "3", Some(&k.resume));
         majer_pack_garde(&seb, "skyrimspecialedition", "2", None);
-        let ids: Vec<String> = packs_gardes(&seb, "skyrimspecialedition").unwrap().into_iter().map(|p| p.id).collect();
+        let ids: Vec<String> = packs_gardes(&seb, "skyrimspecialedition", None).unwrap().into_iter().map(|p| p.id).collect();
         assert_eq!(ids, ["1", "3"]);
     }
 
@@ -1065,34 +1255,34 @@ mod tests {
         let g = std::sync::Mutex::new(nr::Garde::default());
         let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
         // Une session remplacée en route : rien n'est gardé.
-        let (l, hors, _) = packs_du_profil(d.path(), || true, &r, "skyrimspecialedition").await.unwrap();
-        assert!(!hors && l.len() == 2 && packs_gardes(d.path(), "skyrimspecialedition").is_none());
-        packs_du_profil(d.path(), || false, &r, "skyrimspecialedition").await.unwrap();
-        assert_eq!(packs_gardes(d.path(), "skyrimspecialedition").unwrap().len(), 2);
+        let lu = packs_du_profil(d.path(), || true, &r, "skyrimspecialedition", None).await.unwrap();
+        assert!(!lu.hors_ligne && lu.packs.len() == 2 && packs_gardes(d.path(), "skyrimspecialedition", None).is_none());
+        packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await.unwrap();
+        assert_eq!(packs_gardes(d.path(), "skyrimspecialedition", None).unwrap().len(), 2);
         liste.delete();
         // Firehouse ne répond plus (503) : la liste gardée de CE profil.
         let mut panne = s.mock(|w, t| {
             w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
             t.status(503);
         });
-        let (l, hors, _) = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition").await.unwrap();
-        assert!(hors && l.len() == 2);
+        let lu = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await.unwrap();
+        assert!(lu.hors_ligne && lu.packs.len() == 2 && lu.relire_dans_s.is_none());
         // Sans liste gardée : l'erreur.
-        assert!(packs_du_profil(&d.path().join("autre"), || false, &r, "skyrimspecialedition").await.is_err());
+        assert!(packs_du_profil(&d.path().join("autre"), || false, &r, "skyrimspecialedition", None).await.is_err());
         panne.delete();
         // Une réponse 200 illisible n'est jamais masquée par la liste gardée.
         let mut illisible = s.mock(|w, t| {
             w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
             t.status(200).body("{\"ok\": true}");
         });
-        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition").await, Err(Erreur::Serveur(m)) if m == np::ILLISIBLE));
+        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::Serveur(m)) if m == np::ILLISIBLE));
         illisible.delete();
         // Un jeton refusé n'est jamais masqué par la liste gardée.
         let refus = s.mock(|w, t| {
             w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
             t.status(401);
         });
-        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition").await, Err(Erreur::JetonRefuse(_))));
+        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::JetonRefuse(_))));
         refus.assert();
     }
 
@@ -1166,7 +1356,7 @@ mod tests {
         let g = std::sync::Mutex::new(nr::Garde::default());
         let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
         let v = nr::VersionJeu::default();
-        let e = pack_et_plan(&r, "skyrimspecialedition", "1", &v, &|| false).await.unwrap_err();
+        let e = pack_et_plan(&r, "skyrimspecialedition", "1", &v, None, &|| false).await.unwrap_err();
         assert!(matches!(e, Erreur::Conflit(m) if m == np::PACK_CHANGE));
         assert_eq!((pack.hits(), plan.hits()), (2, 2));
         // Le plan de la même révision que le pack : accepté du premier coup.
@@ -1177,7 +1367,7 @@ mod tests {
             w.method(GET).path(format!("{base}/pack/1/plan"));
             t.status(200).json_body(meme.clone());
         });
-        let (p, pl) = pack_et_plan(&r, "skyrimspecialedition", "1", &v, &|| false).await.unwrap();
+        let (p, pl) = pack_et_plan(&r, "skyrimspecialedition", "1", &v, None, &|| false).await.unwrap();
         assert_eq!(p.resume.revision, pl.pack_revision);
         assert_eq!(plan2.hits(), 1);
     }
@@ -1289,5 +1479,209 @@ mod tests {
         assert_eq!((l[0].e.etat.as_str(), l[0].e.motif.as_deref()), ("refuse", Some("ReShade n'est proposé que pour les jeux 64 bits.")));
         assert_eq!(l[1].e.etat, "a_choisir");
         assert_eq!(l[2].e.motif.as_deref(), Some("un seul preset par jeu (déjà l'élément n° 1)"), "déjà refusé : son motif reste");
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // MS3c : le pack conseillé adapté à la copie (contrat 1.71), sur les relevés réels.
+    // -----------------------------------------------------------------------------------------------------------
+
+    use crate::nexus_packs::exemples_171 as r171;
+
+    #[test]
+    fn ms3c_la_liste_gardee_est_separee_par_boutique() {
+        let d = tempfile::tempdir().unwrap();
+        let seb = d.path().join("profils/seb");
+        let (epic, _) = np::lire_packs(&v(r171::SK_EPIC_PACKS)).unwrap();
+        let (base, _) = np::lire_packs(&v(PACKS)).unwrap();
+        garder_packs(&seb, "skyrimspecialedition", Some("epic"), &epic);
+        garder_packs(&seb, "skyrimspecialedition", None, &base);
+        // Chaque boutique a sa liste (le conseillé adapté reste dans la sienne) ; une boutique jamais lue : rien.
+        assert_eq!(packs_gardes(&seb, "skyrimspecialedition", Some("epic")).unwrap(), epic);
+        assert_eq!(packs_gardes(&seb, "skyrimspecialedition", None).unwrap(), base);
+        assert!(packs_gardes(&seb, "skyrimspecialedition", Some("gog")).is_none());
+        assert!(seb.join("mods-pc/packs/skyrimspecialedition@epic.json").is_file());
+        // Une boutique hors de la liste fermée : la liste sans boutique (jamais un nom de fichier choisi au-dehors).
+        assert_eq!(packs_gardes(&seb, "skyrimspecialedition", Some("../x")).unwrap(), base);
+        // Un pack personnel copié, puis supprimé : suivi dans TOUTES les listes du jeu (pas celles d'un autre jeu).
+        let k = np::lire_pack(&v(COPIER)["pack"]).unwrap();
+        majer_pack_garde(&seb, "skyrimspecialedition", "3", Some(&k.resume));
+        assert!(packs_gardes(&seb, "skyrimspecialedition", Some("epic")).unwrap().iter().any(|p| p.id == "3"));
+        assert!(packs_gardes(&seb, "skyrimspecialedition", None).unwrap().iter().any(|p| p.id == "3"));
+        majer_pack_garde(&seb, "skyrimspecialedition", "3", None);
+        assert!(!packs_gardes(&seb, "skyrimspecialedition", Some("epic")).unwrap().iter().any(|p| p.id == "3"));
+        assert!(!packs_gardes(&seb, "skyrimspecialedition", None).unwrap().iter().any(|p| p.id == "3"));
+        // `adapte` et les presets survivent à la garde (relus tels quels hors ligne).
+        let relu = packs_gardes(&seb, "skyrimspecialedition", Some("epic")).unwrap();
+        assert_eq!(relu[0].adapte.as_ref().map(|a| a.etat.as_str()), Some("pret"));
+        assert_eq!(relu[0].presets_au_choix.as_ref().map(Vec::len), Some(3));
+        // Une liste gardée AVANT 1.71 (sans ces clés) se relit toujours.
+        let ancien = br#"[{"id":"1","nom":"N","jeu":"skyrimspecialedition","auteur":{"sorte":"personne"},"partage":"prive","revision":"abc"}]"#;
+        std::fs::write(seb.join("mods-pc/packs/cyberpunk2077.json"), ancien).unwrap();
+        assert!(packs_gardes(&seb, "cyberpunk2077", None).unwrap()[0].adapte.is_none());
+    }
+
+    #[test]
+    fn ms3c_la_preparation_est_relue_au_rythme_de_retry_after_puis_plafonnee() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let cle = cle_preparation(std::path::Path::new("Z:/essai-ms3c/seb"), "skyrimspecialedition", Some("gog"));
+        // Retry-After: 5 (relevé réel) : relire dans 5 s.
+        assert_eq!(suivre_preparation(&cle, true, Some(5), t0), (Some(5), false));
+        // Absent : 5 s ; trop court : jamais moins que le plancher ; trop long : jamais au-delà du plafond restant.
+        assert_eq!(suivre_preparation(&cle, true, None, t0 + Duration::from_secs(5)), (Some(PREPARATION_RELIRE_DEFAUT_S), false));
+        assert_eq!(suivre_preparation(&cle, true, Some(0), t0 + Duration::from_secs(10)), (Some(nr::OBTENIR_ATTENTE_MIN_S), false));
+        assert_eq!(suivre_preparation(&cle, true, Some(3600), t0 + Duration::from_secs(15)), (Some(PREPARATION_PLAFOND_S - 15), false));
+        // Le plafond passé : plus aucune relecture, et c'est dit (le pack de base est montré).
+        assert_eq!(suivre_preparation(&cle, true, Some(5), t0 + Duration::from_secs(PREPARATION_PLAFOND_S)), (None, true));
+        assert_eq!(suivre_preparation(&cle, true, Some(5), t0 + Duration::from_secs(PREPARATION_PLAFOND_S + 30)), (None, true));
+        // Un autre profil (ou une autre boutique) a sa propre attente.
+        let autre = cle_preparation(std::path::Path::new("Z:/essai-ms3c/flip"), "skyrimspecialedition", Some("gog"));
+        assert_eq!(suivre_preparation(&autre, true, Some(5), t0 + Duration::from_secs(PREPARATION_PLAFOND_S + 30)), (Some(5), false));
+        // Prêt (ou indisponible) : rien à relire, l'attente est oubliée ; une nouvelle préparation repart de zéro.
+        assert_eq!(suivre_preparation(&cle, false, Some(5), t0 + Duration::from_secs(200)), (None, false));
+        assert_eq!(suivre_preparation(&cle, true, Some(5), t0 + Duration::from_secs(201)), (Some(5), false));
+        // Plus aucune lecture depuis longtemps (l'écran fermé) : une visite plus tard repart de zéro.
+        assert_eq!(suivre_preparation(&cle, true, Some(5), t0 + Duration::from_secs(201 + PREPARATION_OUBLI_S + 1)), (Some(5), false));
+    }
+
+    #[tokio::test]
+    async fn ms3c_la_liste_en_preparation_puis_hors_ligne_n_est_jamais_prise_pour_prete() {
+        use httpmock::prelude::*;
+        let d = tempfile::tempdir().unwrap();
+        let s = MockServer::start();
+        let route = "/api/jeux/v1/nexus/skyrimspecialedition/packs";
+        let mut prep = s.mock(|w, t| {
+            w.method(GET).path(route).query_param("boutique", "gog");
+            t.status(200).header("Retry-After", "5").body(r171::SK_GOG_PACKS_EN_PREPARATION);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+            let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
+        let lu = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", Some("gog")).await.unwrap();
+        assert_eq!((lu.hors_ligne, lu.relire_dans_s, lu.preparation_trop_longue), (false, Some(5), false));
+        prep.delete();
+        // Indisponible : le motif, rien à relire.
+        let mut ind = s.mock(|w, t| {
+            w.method(GET).path(route).query_param("boutique", "gog");
+            t.status(200).body(r171::SK_GOG_PACKS_INDISPONIBLE);
+        });
+        let lu = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", Some("gog")).await.unwrap();
+        assert_eq!(lu.relire_dans_s, None);
+        assert_eq!(lu.packs[0].adapte.as_ref().and_then(|a| a.motif.as_deref()), Some("ce jeu ne sait pas encore poser de mods sur cette copie"));
+        ind.delete();
+        // On regarde la liste gardée `en_preparation`, puis Firehouse ne répond plus : rendue TELLE QUELLE, sans relecture.
+        let (l, _) = np::lire_packs(&v(r171::SK_GOG_PACKS_EN_PREPARATION)).unwrap();
+        garder_packs(d.path(), "skyrimspecialedition", Some("gog"), &l);
+        let panne = s.mock(|w, t| {
+            w.method(GET).path(route);
+            t.status(503);
+        });
+        let lu = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", Some("gog")).await.unwrap();
+        assert!(lu.hors_ligne && lu.relire_dans_s.is_none() && !lu.preparation_trop_longue);
+        assert_eq!(lu.packs[0].adapte.as_ref().map(|a| a.etat.as_str()), Some("en_preparation"));
+        // La liste d'une autre boutique n'est jamais rendue à sa place.
+        assert!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", Some("epic")).await.is_err());
+        panne.assert_hits(2);
+    }
+
+    /// MS3c (relevés 4, 8, 12) : avec un preset, `pack_revision` change ; la révision comparée est `pack_revision_base` :
+    /// le pack et son plan sont acceptés du premier coup (aucun faux « pack changé », aucune relecture).
+    #[tokio::test]
+    async fn ms3c_la_revision_avec_preset_n_est_jamais_un_faux_conflit() {
+        use httpmock::prelude::*;
+        for (domaine, boutique, pack, plan, preset) in [
+            ("cyberpunk2077", "gog", r171::CP_PACK, r171::CP_PLAN_PRESET_11, 11u64),
+            ("residentevil42023", "steam", r171::RE4_PACK, r171::RE4_PLAN_PRESET_159, 159),
+            ("skyrimspecialedition", "epic", r171::SK_EPIC_PACK, r171::SK_EPIC_PLAN_PRESET_1730, 1730),
+        ] {
+            let s = MockServer::start();
+            let base = format!("/api/jeux/v1/nexus/{domaine}");
+            let lu = s.mock(|w, t| {
+                w.method(GET).path(format!("{base}/pack/conseille")).query_param("boutique", boutique);
+                t.status(200).body(pack);
+            });
+            let pl = s.mock(|w, t| {
+                w.method(GET).path(format!("{base}/pack/conseille/plan")).query_param("boutique", boutique).query_param("preset", preset.to_string());
+                t.status(200).body(plan);
+            });
+            let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+            let g = std::sync::Mutex::new(nr::Garde::default());
+            let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
+            let v = nr::VersionJeu { boutique: Some(boutique.into()), ..Default::default() };
+            let (p, p2) = pack_et_plan(&r, domaine, "conseille", &v, Some(preset), &|| false).await.unwrap();
+            assert_ne!(p2.pack_revision, p.resume.revision, "{domaine} : la révision avec preset diffère");
+            assert_eq!((p2.revision_du_pack(), p2.preset_choisi), (p.resume.revision.as_str(), Some(preset)));
+            lu.assert_hits(1);
+            pl.assert_hits(1);
+        }
+    }
+
+    /// MS3c : un preset qui n'est pas l'une des propositions LUES : refusé sur place (aucun plan, aucune copie demandés) ;
+    /// le 400 `pack_invalide` réel (Firehouse ne le propose plus) : notre phrase, une seule question, jamais rejouée.
+    #[tokio::test]
+    async fn ms3c_un_preset_non_propose_est_refuse_sur_place_et_le_400_reel_est_dit() {
+        use httpmock::prelude::*;
+        let s = MockServer::start();
+        let base = "/api/jeux/v1/nexus/skyrimspecialedition";
+        let pack = s.mock(|w, t| {
+            w.method(GET).path(format!("{base}/pack/conseille")).query_param("boutique", "epic");
+            t.status(200).body(r171::SK_EPIC_PACK);
+        });
+        let plan = s.mock(|w, t| {
+            w.method(GET).path(format!("{base}/pack/conseille/plan"));
+            t.status(400).body(r171::SK_EPIC_PRESET_REFUSE_400);
+        });
+        let copie = s.mock(|w, t| {
+            w.method(POST).path(format!("{base}/pack/conseille/copier"));
+            t.status(400).body(r171::SK_EPIC_PRESET_REFUSE_400);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+            let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
+        let v = nr::VersionJeu { boutique: Some("epic".into()), ..Default::default() };
+        let d = "skyrimspecialedition";
+        // 999 : pas proposé par le pack lu → rien ne part (ni plan, ni copie).
+        assert!(matches!(pack_et_plan(&r, d, "conseille", &v, Some(999), &|| false).await, Err(Erreur::Refus(m)) if m == np::PRESET_PAS_PROPOSE));
+        assert!(matches!(copier_pour_la_copie(&r, d, "conseille", Some("epic"), Some(999)).await, Err(Erreur::Refus(m)) if m == np::PRESET_PAS_PROPOSE));
+        assert_eq!((plan.hits(), copie.hits()), (0, 0));
+        // Un preset sans boutique (jeu hors boutique connue) : rien ne part non plus.
+        assert!(matches!(copier_pour_la_copie(&r, d, "conseille", None, Some(1730)).await, Err(Erreur::Refus(m)) if m == np::PRESET_SANS_BOUTIQUE));
+        // 1730 : proposé, mais Firehouse ne le propose plus (400 réel) → notre phrase, UNE question chacun.
+        assert!(matches!(pack_et_plan(&r, d, "conseille", &v, Some(1730), &|| false).await, Err(Erreur::Refus(m)) if m == np::PRESET_PAS_PROPOSE));
+        assert!(matches!(copier_pour_la_copie(&r, d, "conseille", Some("epic"), Some(1730)).await, Err(Erreur::Refus(m)) if m == np::PRESET_PAS_PROPOSE));
+        assert_eq!((plan.hits(), copie.hits()), (1, 1));
+        assert_eq!(pack.hits(), 4);
+    }
+
+    /// MS3c (réponse Q2) : un prérequis hors du pack est FACULTATIF seulement s'il l'est pour tous les éléments qui le
+    /// demandent ; un seul qui l'exige le rend requis (ajouté d'office).
+    #[test]
+    fn ms3c_un_prerequis_facultatif_n_est_pas_ajoute_d_office() {
+        let ajoute = |m: u64, i: usize, f: bool| PrerequisAjoute { mod_id: m, nom: String::new(), pour: vec![i], fichier: None, facultatif: f };
+        let mut l = vec![ajoute(42731, 0, true), ajoute(43158, 0, false)];
+        // Un 2e élément le demande aussi en facultatif : reste facultatif.
+        assert!(noter_prerequis_ajoute(&mut l, 42731, 3, true));
+        assert_eq!((l[0].pour.clone(), l[0].facultatif), (vec![0, 3], true));
+        // Un 3e l'exige : requis.
+        assert!(noter_prerequis_ajoute(&mut l, 42731, 5, false));
+        assert!(!l[0].facultatif);
+        // Requis d'abord, facultatif ensuite : reste requis ; un index déjà noté n'est pas doublé.
+        assert!(noter_prerequis_ajoute(&mut l, 43158, 0, true));
+        assert_eq!((l[1].pour.clone(), l[1].facultatif), (vec![0], false));
+        // Inconnu de la liste : à ajouter par l'appelant.
+        assert!(!noter_prerequis_ajoute(&mut l, 1, 0, true));
+        // Pour l'écran : la case.
+        assert_eq!(serde_json::to_value(&l[1]).unwrap()["facultatif"], false);
+        // Les éléments du plan réel portent leurs facultatifs, mis à plat pour l'écran.
+        let plan = np::lire_plan_pack(&v(r171::SK_EPIC_PLAN_PRESET_1730), "conseille").unwrap();
+        let pack = np::lire_pack(&v(r171::SK_EPIC_PACK)["pack"]).unwrap();
+        let vus = elements_vus(&plan, &pack, &[], &[]);
+        let j = serde_json::to_value(&vus[7]).unwrap();
+        assert_eq!(j["prerequis_facultatifs"], serde_json::json!([]));
+        assert_eq!(j["prerequis_attendus"][0]["mod_id"], 266);
+        assert_eq!(serde_json::to_value(&vus[10]).unwrap()["preset_choisi"], true);
+        assert_eq!(serde_json::to_value(&vus[2]).unwrap()["remplace"]["nom"], "SkyUI");
+        // Le preset (dernier élément du plan) n'est pas un élément du pack : ni choix, ni fichier épinglé.
+        assert_eq!((vus[10].choix.clone(), vus[10].file_id_epingle), (None, None));
     }
 }
