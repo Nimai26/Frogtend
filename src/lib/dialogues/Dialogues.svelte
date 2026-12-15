@@ -69,7 +69,8 @@
     d.texte = s.texte;
     d.curseur = s.curseur;
   }
-  /** Une touche de la grille appuyée (A, clic, Entrée ou Espace sur elle) : elle devient la touche qui reçoit Tab. */
+  /** Une touche de la grille appuyée (A, clic, ou Entrée / Espace du clavier physique quand elle a le focus : le clic
+   * natif du bouton) : elle devient la touche qui reçoit Tab. */
   function appuyer(d: Clavier, t: Touche, i: number) {
     d.touche = i;
     d.colonne = null;
@@ -120,8 +121,12 @@
   }
 
   // Le clavier physique dans la fenêtre « clavier » du dessus (phase de capture : les flèches du champ ne naviguent pas).
-  // Un caractère s'ajoute au curseur, où que soit le focus dans la fenêtre ; Retour arrière / Suppr effacent ; Début /
-  // Fin, et les flèches gauche / droite DANS le champ, déplacent le curseur. Entrée et Échap restent à `surTouche`.
+  // Un caractère s'ajoute au curseur, où que soit le focus dans la fenêtre — sauf Espace sur un bouton (une touche de la
+  // grille, « Annuler ») : elle le clique, comme partout. Retour arrière / Suppr effacent ; Début / Fin, et les flèches
+  // gauche / droite DANS le champ, déplacent le curseur. Au bureau, les flèches sur une touche de la grille vont à la
+  // voisine (en boucle, comme la croix). Au canapé, Échap fait comme B (Steam, en configuration bureau, change B en
+  // Échap) : une lettre de moins, et la fenêtre ne se ferme que texte vide ; au bureau, Échap annule (`surTouche`).
+  // Entrée reste à `surTouche`.
   $effect(() => {
     const d = dessus;
     if (!d || d.sorte !== 'clavier') return;
@@ -131,6 +136,27 @@
       if (e.metaKey || (e.ctrlKey && !e.altKey)) return;
       const cible = e.target as HTMLElement | null;
       const dansLeChamp = !!cible?.closest?.('[data-champ-clavier]');
+      if (e.key === 'Escape') {
+        if (!taodbox.actif) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (d.texte) poser(d, effacerUne(d));
+        else d.fermer(null);
+        return;
+      }
+      const fleches: Record<string, 'haut' | 'bas' | 'gauche' | 'droite'> = { ArrowUp: 'haut', ArrowDown: 'bas', ArrowLeft: 'gauche', ArrowRight: 'droite' };
+      const indexTouche = cible?.dataset?.touche !== undefined ? Number(cible.dataset.touche) : NaN;
+      if (!taodbox.actif && fleches[e.key] && !Number.isNaN(indexTouche)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const v = voisinTouche(disposition(d.libelleValider), indexTouche, fleches[e.key], d.colonne);
+        d.touche = v.index;
+        d.colonne = v.colonne;
+        cible?.closest('.clavier')?.querySelector<HTMLElement>(`[data-touche="${v.index}"]`)?.focus();
+        return;
+      }
+      // Espace sur un bouton : son clic natif (la touche choisie, « Annuler »), jamais une espace tapée.
+      if (e.key === ' ' && cible?.tagName === 'BUTTON') return;
       let s: Saisie | null = null;
       if ([...e.key].length === 1) s = inserer(d, e.key, d.max);
       else if (e.key === 'Backspace') s = effacerAvant(d);
@@ -323,6 +349,7 @@
           <div
             class="champ-clavier"
             role="textbox"
+            aria-readonly="true"
             tabindex="0"
             aria-label={d.titre}
             aria-describedby={d.aide ? `dlg-aide-${d.id}` : undefined}
@@ -352,7 +379,7 @@
             {/each}
           </div>
           {#if taodbox.actif}
-            <p class="muted aide-clavier">Ⓐ taper · Ⓑ effacer (vide : fermer) · LB / RB curseur · Ⓨ espace · Start {d.libelleValider.toLowerCase()}</p>
+            <p class="muted aide-clavier aide-manette">Ⓐ taper · Ⓑ effacer (vide : fermer) · LB / RB : déplacer · Ⓨ espace · Start {d.libelleValider.toLowerCase()}</p>
           {/if}
         </div>
       {/if}
@@ -807,6 +834,10 @@
     justify-content: space-between;
     gap: calc(8 * var(--u));
     flex-wrap: wrap;
+  }
+  /* L'aide de la manette se lit de loin (la télé) ; elle passe à la ligne si la fenêtre est étroite. */
+  .aide-manette {
+    font-size: calc(14 * var(--u));
   }
   .compte {
     margin-left: auto;

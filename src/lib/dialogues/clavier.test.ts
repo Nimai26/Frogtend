@@ -158,6 +158,48 @@ describe('la fenêtre « saisir »', () => {
     expect(tab0()).toEqual(['q']);
   });
 
+  it('relecture UI : le champ est aria-readonly ; Espace sur un bouton le clique (jamais une espace tapée), dans le champ elle tape', async () => {
+    render(Dialogues);
+    void saisir('Chercher', { valeur: 'ab' });
+    await tick();
+    const champ = document.activeElement as HTMLElement;
+    expect(champ.getAttribute('role')).toBe('textbox');
+    expect(champ.getAttribute('aria-readonly')).toBe('true');
+    await fireEvent.keyDown(touche('c'), { key: ' ' });
+    await fireEvent.keyDown(screen.getByRole('button', { name: 'Annuler' }), { key: ' ' });
+    expect(texte()).toBe('ab');
+    await fireEvent.keyDown(champ, { key: ' ' });
+    expect(texte()).toBe('ab ');
+  });
+
+  it('relecture UI : au bureau, les flèches parcourent la grille (en boucle) et la touche atteinte reçoit Tab', async () => {
+    render(Dialogues);
+    void saisir('Chercher');
+    await tick();
+    touche('a').focus();
+    await fireEvent.keyDown(touche('a'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(touche('b'));
+    expect(touche('b').tabIndex).toBe(0);
+    expect(touche('a').tabIndex).toBe(-1);
+    await fireEvent.keyDown(touche('b'), { key: 'ArrowLeft' });
+    await fireEvent.keyDown(touche('a'), { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(touche('j'));
+    await fireEvent.keyDown(touche('j'), { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(touche('0'));
+    await fireEvent.keyDown(touche('0'), { key: 'ArrowDown' });
+    await fireEvent.keyDown(touche('j'), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(touche('t'));
+    expect(texte()).toBe('');
+  });
+
+  it('relecture UI : au bureau, Échap annule même avec du texte', async () => {
+    render(Dialogues);
+    const r = saisir('Chercher', { valeur: 'abc' });
+    await tick();
+    await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(await r).toBeNull();
+  });
+
   describe('à la manette', () => {
     beforeEach(() => {
       taodbox.actif = true;
@@ -211,6 +253,28 @@ describe('la fenêtre « saisir »', () => {
       expect(pile.dialogues).toHaveLength(1);
       appliquer('retour');
       expect(await r).toBeNull();
+    });
+
+    it('relecture UI : Échap (B changé en Échap par Steam) fait comme B — une lettre de moins, ne ferme que texte vide', async () => {
+      render(Dialogues);
+      const r = saisir('Chercher', { valeur: 'ab' });
+      await tick();
+      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await tick();
+      expect(texte()).toBe('a');
+      await fireEvent.keyDown(window, { key: 'Escape' });
+      await tick();
+      expect(texte()).toBe('');
+      expect(pile.dialogues).toHaveLength(1);
+      await fireEvent.keyDown(window, { key: 'Escape' });
+      expect(await r).toBeNull();
+    });
+
+    it('l’aide de la manette dit « LB / RB : déplacer »', async () => {
+      render(Dialogues);
+      void saisir('Chercher');
+      await tick();
+      expect(document.querySelector('.aide-manette')?.textContent).toContain('LB / RB : déplacer');
     });
 
     it('une fenêtre ouverte par-dessus reprend la manette (B la ferme, sans effacer le texte du clavier)', async () => {

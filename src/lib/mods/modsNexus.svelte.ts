@@ -373,6 +373,13 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.verificationEnAttente = false;
   }
 
+  /** MS3b (revue du contrat) : un type envoyé, mais une page reçue SANS `categorie` à la racine : elle n'est pas filtrée
+   * (Firehouse d'avant 1.70, ou filtre ignoré) — jamais montrée comme filtrée : le filtre est retiré (« 🏷 Type : Tous »,
+   * étiquettes de type réaffichées). */
+  private verifierFiltre(envoyee: string | null, l: ListeModsPc) {
+    if (envoyee && !l.categorie && this.categorie === envoyee) this.categorie = null;
+  }
+
   /** MS3b : un autre jeu de Nexus, ou une nouvelle ouverture : aucun filtre, aucun type connu. */
   private oublierCategorie() {
     this.categorie = null;
@@ -463,6 +470,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       // MS3b : les types servis (absents : un Firehouse d'avant 1.70, plus de filtre).
       if (l.categories?.length) this.categoriesServies = l.categories;
       else if (this.categoriesServies) this.oublierCategorie();
+      this.verifierFiltre(categorie, l);
       const e = this.parOnglet[onglet];
       const { mods, ajoutes } = offset === 0 ? { mods: ajouterPage([], l.mods).mods, ajoutes: l.mods.length } : ajouterPage(e.mods, l.mods);
       const aRelire = offset === 0 ? new Map<number, number>() : new Map(e.aRelire);
@@ -551,6 +559,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       try {
         const l = await this.lire(d, 'tous', offset, count, q, this.tri, this.categorieEnvoyee);
         if (!this.vivante(g)) return;
+        this.verifierFiltre(this.categorieEnvoyee, l);
         majVerdicts(this.parOnglet.tous.mods, l.mods);
         if (l.verifications_en_cours > 0) this.parOnglet.tous.aRelire.set(offset, count);
         else this.parOnglet.tous.aRelire.delete(offset);

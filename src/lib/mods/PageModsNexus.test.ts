@@ -1412,6 +1412,28 @@ describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
     expect(document.activeElement).toBe(boutonType());
   });
 
+  it('revue du contrat : un type envoyé mais une page SANS `categorie` (filtre ignoré) n’est jamais montrée filtrée — « Tous », étiquettes réaffichées', async () => {
+    // Firehouse sert les types, mais ignore le filtre : la page revient telle quelle, sans `categorie` à la racine.
+    f.liste.mockImplementation(async (_id: number, _d: string, liste: string) => {
+      const l = v170(liste === 'tous' ? tousArchive170 : reco170);
+      delete l.categorie;
+      return l;
+    });
+    await ouvrir();
+    const types = () => lignes().map((l) => l.querySelector('.type-mod')?.textContent?.trim() ?? null);
+    const avant = types();
+    expect(avant.every((t) => t !== null)).toBe(true);
+    f.choisir.mockImplementation(async () => 'apparence');
+    await fireEvent.click(boutonType());
+    await attendre();
+    // Le type est bien parti…
+    expect(f.liste.mock.calls.some((c) => c[7] === 'apparence')).toBe(true);
+    // … mais la page n'est pas filtrée : le bouton revient à « Tous », les étiquettes restent.
+    expect(boutonType()).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '🏷 Type : Personnages et tenues' })).toBeNull();
+    expect(types()).toEqual(avant);
+  });
+
   it('chaque ligne dit discrètement son type ; pas quand la liste est déjà filtrée par type, ni sans type servi', async () => {
     servir170();
     await ouvrir();
