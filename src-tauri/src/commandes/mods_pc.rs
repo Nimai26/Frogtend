@@ -517,12 +517,14 @@ pub async fn mods_pc_savoir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, do
     Ok(vu)
 }
 
-/// 🧩 Une page d'une liste de mods : `recommandes`, `essentiels`, `populaires`, `recherche` (avec `q`), ou `tous` (les
-/// mods pour la version du jeu, avec leur compatibilité ; `q` et `tri` permis). `count` ≤ 50. La même page de `tous`
-/// relue trop tôt pendant des vérifications : refusée par le cœur (au plus une fois toutes les 30 s).
+/// 🧩 Une page d'une liste de mods : `recommandes`, `essentiels`, `populaires`, `tendances`, `recherche` (avec `q`), ou
+/// `tous` (les mods pour la version du jeu, avec leur compatibilité ; `q` et `tri` permis). `count` ≤ 50. La même page de
+/// `tous` relue trop tôt pendant des vérifications : refusée par le cœur (au plus une fois toutes les 30 s). `categorie`
+/// (contrat 1.70 § 1, facultative, pour toutes les listes) : une clé de la liste fermée (`nr::CATEGORIES_MODS`), sinon
+/// refusée sur place ; absente ou vide : aucun filtre.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, liste: String, offset: u64, count: u64, q: Option<String>, tri: Option<String>) -> Resultat<nr::ListeTous> {
+pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, liste: String, offset: u64, count: u64, q: Option<String>, tri: Option<String>, categorie: Option<String>) -> Resultat<nr::ListeTous> {
     verifier_domaine_pc(&domaine)?;
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
@@ -538,9 +540,9 @@ pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, li
             }
             None => return Err(Erreur::Refus(SANS_VERSION.into())),
         };
-        relais.mods_tous(&domaine, offset, count, &nr::VersionJeu { boutique: None, affichee: None, exe: Some(v) }, q.as_deref(), tri.as_deref()).await?
+        relais.mods_tous(&domaine, offset, count, &nr::VersionJeu { boutique: None, affichee: None, exe: Some(v) }, q.as_deref(), tri.as_deref(), categorie.as_deref()).await?
     } else {
-        relais.mods_liste(&domaine, &liste, offset, count, q.as_deref(), tri.as_deref()).await?
+        relais.mods_liste(&domaine, &liste, offset, count, q.as_deref(), tri.as_deref(), categorie.as_deref()).await?
     };
     // Jamais montré à un autre profil que celui qui l'a reçu.
     if s.est_perimee() {

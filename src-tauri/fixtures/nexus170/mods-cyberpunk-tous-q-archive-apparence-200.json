@@ -1,0 +1,102 @@
+{
+ "ok": true,
+ "jeu": "cyberpunk2077",
+ "liste": "tous",
+ "total": 2229,
+ "offset": 0,
+ "count": 2,
+ "categorie": "apparence",
+ "categories": [
+  {
+   "cle": "correctifs",
+   "nom": "Correctifs"
+  },
+  {
+   "cle": "visuels",
+   "nom": "Graphismes"
+  },
+  {
+   "cle": "interface",
+   "nom": "Interface"
+  },
+  {
+   "cle": "gameplay",
+   "nom": "Façon de jouer"
+  },
+  {
+   "cle": "contenu",
+   "nom": "Nouveau contenu"
+  },
+  {
+   "cle": "apparence",
+   "nom": "Personnages et tenues"
+  },
+  {
+   "cle": "audio",
+   "nom": "Sons et musiques"
+  },
+  {
+   "cle": "outils",
+   "nom": "Outils pour les mods"
+  },
+  {
+   "cle": "traductions",
+   "nom": "Traductions"
+  },
+  {
+   "cle": "triche",
+   "nom": "Triche"
+  },
+  {
+   "cle": "autres",
+   "nom": "Autres"
+  }
+ ],
+ "version_jeu_reconnue": "2.5",
+ "verifications_en_cours": 1,
+ "mods": [
+  {
+   "mod_id": 12044,
+   "nom": "Military Accessories - Modular Armor Pads Pack - ArchiveXL (4.0)",
+   "auteur": "ScorpionTank",
+   "version": "4.1",
+   "maj_le": "2026-06-20T13:50:05+02:00",
+   "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/12044/image",
+   "endorsements": 7612,
+   "telechargements": 2340279,
+   "fiche_fr": null,
+   "adulte": false,
+   "categorie": "apparence",
+   "categorie_nom": "Personnages et tenues",
+   "compatibilite": {
+    "compatible": null,
+    "certitude": null,
+    "raison": "aucune indication sûre de compatibilité"
+   },
+   "reco": null,
+   "image_empreinte": "f92c2348c11046247806d801"
+  },
+  {
+   "mod_id": 13212,
+   "nom": "Modular Military Combat Armor - ArchiveXL",
+   "auteur": "ScorpionTank - Gorefiend",
+   "version": "3.3",
+   "maj_le": "2025-09-04T22:45:48+02:00",
+   "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/13212/image",
+   "endorsements": 6735,
+   "telechargements": 1135929,
+   "fiche_fr": null,
+   "adulte": false,
+   "categorie": "apparence",
+   "categorie_nom": "Personnages et tenues",
+   "compatibilite": {
+    "compatible": null,
+    "certitude": null,
+    "en_cours": true,
+    "raison": "compatibilité en cours de vérification : relire la page dans une minute"
+   },
+   "reco": null,
+   "image_empreinte": "5a60542b382cf7beb6adaad8"
+  }
+ ]
+}

@@ -1,0 +1,58 @@
+{
+ "ok": true,
+ "jeu": "cyberpunk2077",
+ "liste": "tous",
+ "total": 0,
+ "offset": 0,
+ "count": 2,
+ "categorie": "correctifs",
+ "categories": [
+  {
+   "cle": "correctifs",
+   "nom": "Correctifs"
+  },
+  {
+   "cle": "visuels",
+   "nom": "Graphismes"
+  },
+  {
+   "cle": "interface",
+   "nom": "Interface"
+  },
+  {
+   "cle": "gameplay",
+   "nom": "Façon de jouer"
+  },
+  {
+   "cle": "contenu",
+   "nom": "Nouveau contenu"
+  },
+  {
+   "cle": "apparence",
+   "nom": "Personnages et tenues"
+  },
+  {
+   "cle": "audio",
+   "nom": "Sons et musiques"
+  },
+  {
+   "cle": "outils",
+   "nom": "Outils pour les mods"
+  },
+  {
+   "cle": "traductions",
+   "nom": "Traductions"
+  },
+  {
+   "cle": "triche",
+   "nom": "Triche"
+  },
+  {
+   "cle": "autres",
+   "nom": "Autres"
+  }
+ ],
+ "version_jeu_reconnue": "2.5",
+ "verifications_en_cours": 0,
+ "mods": []
+}

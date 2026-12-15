@@ -1,0 +1,124 @@
+{
+ "ok": true,
+ "jeu": "cyberpunk2077",
+ "liste": "tous",
+ "total": 2349,
+ "offset": 0,
+ "count": 2,
+ "categories": [
+  {
+   "cle": "correctifs",
+   "nom": "Correctifs"
+  },
+  {
+   "cle": "visuels",
+   "nom": "Graphismes"
+  },
+  {
+   "cle": "interface",
+   "nom": "Interface"
+  },
+  {
+   "cle": "gameplay",
+   "nom": "Façon de jouer"
+  },
+  {
+   "cle": "contenu",
+   "nom": "Nouveau contenu"
+  },
+  {
+   "cle": "apparence",
+   "nom": "Personnages et tenues"
+  },
+  {
+   "cle": "audio",
+   "nom": "Sons et musiques"
+  },
+  {
+   "cle": "outils",
+   "nom": "Outils pour les mods"
+  },
+  {
+   "cle": "traductions",
+   "nom": "Traductions"
+  },
+  {
+   "cle": "triche",
+   "nom": "Triche"
+  },
+  {
+   "cle": "autres",
+   "nom": "Autres"
+  }
+ ],
+ "version_jeu_reconnue": "2.5",
+ "verifications_en_cours": 2,
+ "mods": [
+  {
+   "mod_id": 4198,
+   "nom": "ArchiveXL",
+   "auteur": "psiberx",
+   "version": "1.29.0",
+   "maj_le": "2026-12-14T12:27:06+01:00",
+   "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/4198/image",
+   "endorsements": 154138,
+   "telechargements": 15179733,
+   "fiche_fr": {
+    "description": "C'est un outil technique qui sert de « brique de base » à beaucoup d'autres mods : il permet de charger des ressources personnalisées sans modifier les fichiers d'origine du jeu, pour que plusieurs mods puissent coexister sans se disputer. Seul, il ne change rien au jeu ; il est simplement nécessaire au bon fonctionnement de nombreux autres mods.",
+    "type": "technique",
+    "interet": 4,
+    "public": "tous",
+    "prerequis": {
+     "nexus": [
+      {
+       "mod_id": 2380,
+       "nom": "RED4ext",
+       "essentiel": true
+      }
+     ],
+     "dlc": [],
+     "externes": []
+    },
+    "ce_que_ca_change": "Rien de visible directement en jouant : il rend simplement possible l'installation d'autres mods qui, eux, ajoutent du contenu.",
+    "certitude": "haute",
+    "relecture": "a_confirmer"
+   },
+   "adulte": false,
+   "categorie": "outils",
+   "categorie_nom": "Outils pour les mods",
+   "compatibilite": {
+    "compatible": null,
+    "certitude": null,
+    "en_cours": true,
+    "raison": "compatibilité en cours de vérification : relire la page dans une minute"
+   },
+   "reco": {
+    "liste": "public",
+    "essentiel": true
+   },
+   "image_empreinte": "a0449998e82dea0698c92b8c"
+  },
+  {
+   "mod_id": 12044,
+   "nom": "Military Accessories - Modular Armor Pads Pack - ArchiveXL (4.0)",
+   "auteur": "ScorpionTank",
+   "version": "4.1",
+   "maj_le": "2026-06-20T13:50:05+02:00",
+   "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/12044/image",
+   "endorsements": 7612,
+   "telechargements": 2340279,
+   "fiche_fr": null,
+   "adulte": false,
+   "categorie": "apparence",
+   "categorie_nom": "Personnages et tenues",
+   "compatibilite": {
+    "compatible": null,
+    "certitude": null,
+    "en_cours": true,
+    "raison": "compatibilité en cours de vérification : relire la page dans une minute"
+   },
+   "reco": null,
+   "image_empreinte": "f92c2348c11046247806d801"
+  }
+ ]
+}

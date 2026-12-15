@@ -1429,6 +1429,20 @@ pub struct ModListe {
     pub essentiel: Option<bool>,
     #[serde(default)]
     pub adulte: Option<bool>,
+    /// Contrat 1.70 § 1 : la catégorie du mod (une clé de [`CATEGORIES_MODS`]) ; absente d'un Firehouse d'avant 1.70.
+    #[serde(default)]
+    pub categorie: Option<String>,
+    /// Contrat 1.70 § 1 : son nom en français (« Personnages et tenues »).
+    #[serde(default)]
+    pub categorie_nom: Option<String>,
+}
+
+/// Contrat 1.70 § 1 : une catégorie de mods (`cle` de [`CATEGORIES_MODS`], `nom` en français).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CategorieMod {
+    pub cle: String,
+    #[serde(default)]
+    pub nom: String,
 }
 
 /// `GET /nexus/{jeu}/mods?liste=tous…`.
@@ -1450,6 +1464,13 @@ pub struct ListeTous {
     /// Plus de 0 : relire la MÊME page, au plus toutes les 30 s.
     #[serde(default)]
     pub verifications_en_cours: u64,
+    /// Contrat 1.70 § 1 : les 11 catégories (toujours toutes, même celles que le jeu n'a pas). `None` : un Firehouse
+    /// d'avant 1.70 (pas de filtre à proposer).
+    #[serde(default)]
+    pub categories: Option<Vec<CategorieMod>>,
+    /// Contrat 1.70 § 1 : la catégorie filtrée, quand le filtre est posé (`None` : aucun filtre appliqué).
+    #[serde(default)]
+    pub categorie: Option<String>,
     #[serde(default)]
     pub mods: Vec<ModListe>,
 }
@@ -1978,9 +1999,30 @@ pub const LARGEURS_VIGNETTE: [u32; 3] = [160, 320, 640];
 /// Une vignette au plus (WebP de quelques Ko ; 640 px : bien moins).
 const VIGNETTE_MAX: usize = 4 * 1024 * 1024;
 
-/// Les listes de mods autres que `tous` (contrat 1.62, route 2). `tendances` (une `liste=` du texte servi) n'y est pas :
-/// l'interface ne la demande pas (écart relevé le 13/12, à ajouter avec son test le jour où elle servira).
-pub const LISTES: [&str; 4] = ["recommandes", "essentiels", "recherche", "populaires"];
+/// Les listes de mods autres que `tous` (contrat 1.62, route 2 ; `tendances` : une `liste=`, les 10 mods du moment,
+/// gardés 1 h chez Firehouse — contrat 1.70 § 1, jamais un `tri=`).
+pub const LISTES: [&str; 5] = ["recommandes", "essentiels", "recherche", "populaires", "tendances"];
+
+/// Contrat 1.70 § 1 : les 11 catégories de mods, liste FERMÉE (`?categorie=` de toutes les listes).
+pub const CATEGORIES_MODS: [&str; 11] = ["correctifs", "visuels", "interface", "gameplay", "contenu", "apparence", "audio", "outils", "traductions", "triche", "autres"];
+
+/// Contrat 1.70 § 1 : une catégorie hors de la liste fermée n'est jamais envoyée.
+pub fn categorie_du_contrat(c: &str) -> bool {
+    CATEGORIES_MODS.contains(&c)
+}
+
+/// Un filtre de catégorie refusé (sur place, ou par Firehouse : 400 `corps_invalide` sur la route des listes).
+pub const FILTRE_INCONNU: &str = "Ce filtre n'est pas connu de Firehouse.";
+
+/// Le paramètre `categorie=…` d'une liste de mods (vide ou blanc : aucun filtre) ; hors de la liste fermée : refusé sur
+/// place, rien ne part.
+fn parametre_categorie(categorie: Option<&str>) -> Resultat<Option<String>> {
+    match categorie.map(str::trim).filter(|c| !c.is_empty()) {
+        None => Ok(None),
+        Some(c) if categorie_du_contrat(c) => Ok(Some(format!("categorie={}", crate::source::encoder(c)))),
+        Some(_) => Err(Erreur::Refus(FILTRE_INCONNU.into())),
+    }
+}
 
 /// Relire la MÊME page de `liste=tous` moins de 30 s après une lecture qui avait encore des vérifications en cours.
 pub const RELECTURE_TROP_TOT: &str = "La compatibilité de ces mods est encore en cours de vérification chez Firehouse : relis la page dans quelques secondes.";
@@ -2057,9 +2099,40 @@ impl<'a> Relais<'a> {
         Ok(s)
     }
 
-    /// `GET /nexus/{jeu}/mods?liste=tous&offset&count&version_affichee&version_exe&q&tri` (au moins une version ;
-    /// `count` ramené à 1..=50 ; `tri` : `endorsements`, `downloads` ou `maj`).
-    pub async fn mods_tous(&self, domaine: &str, offset: u64, count: u64, version: &VersionJeu, q: Option<&str>, tri: Option<&str>) -> Resultat<ListeTous> {
+    /// Une page de `GET /nexus/{jeu}/mods?…` (paramètres déjà vérifiés). Contrat 1.70 § 1 : un 400 `corps_invalide` sur
+    /// cette route est un filtre refusé par Firehouse ([`FILTRE_INCONNU`], jamais rejoué) ; les autres 400 sont traduits
+    /// comme partout. Une réponse pour un autre jeu, ou filtrée sur une AUTRE catégorie que celle demandée : illisible.
+    /// La catégorie absente de la réponse alors qu'elle était demandée : un Firehouse d'avant 1.70 (filtre ignoré), rendu
+    /// tel quel (`categorie: None` le dit à l'interface).
+    async fn page_de_mods(&self, domaine: &str, p: &[String], categorie: Option<&str>) -> Resultat<ListeTous> {
+        let route = format!("/{domaine}/mods?{}", p.join("&"));
+        let (statut, octets, ra) = self.appeler_brut_sauf(reqwest::Method::GET, &route, None, &[400]).await?;
+        if statut == 400 {
+            let code = serde_json::from_slice::<Value>(&octets).ok().and_then(|v| v["code"].as_str().map(|c| c.trim().to_ascii_lowercase()));
+            if code.as_deref() == Some("corps_invalide") {
+                return Err(Erreur::Refus(FILTRE_INCONNU.into()));
+            }
+            let maintenant = (self.horloge)();
+            return Err(erreur_relais_question(statut, &octets, ra, &mut self.garde(), maintenant, question_de_lecture(&reqwest::Method::GET, &route).as_deref()));
+        }
+        let l: ListeTous = lire(&octets)?;
+        if l.jeu.as_deref().is_some_and(|j| j != domaine) {
+            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+        }
+        let demandee = categorie.map(str::trim).filter(|c| !c.is_empty());
+        if let (Some(d), Some(r)) = (demandee, l.categorie.as_deref()) {
+            if d != r {
+                return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+            }
+        }
+        Ok(l)
+    }
+
+    /// `GET /nexus/{jeu}/mods?liste=tous&offset&count&version_affichee&version_exe&q&tri&categorie` (au moins une
+    /// version ; `count` ramené à 1..=50 ; `tri` : `endorsements`, `downloads` ou `maj` ; `categorie` : une clé de
+    /// [`CATEGORIES_MODS`], contrat 1.70 § 1, refusée sur place sinon).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn mods_tous(&self, domaine: &str, offset: u64, count: u64, version: &VersionJeu, q: Option<&str>, tri: Option<&str>, categorie: Option<&str>) -> Resultat<ListeTous> {
         verifier_domaine(domaine)?;
         let mut p = vec!["liste=tous".to_string(), format!("offset={offset}"), format!("count={}", count.clamp(1, COUNT_MAX))];
         let v = version.parametres();
@@ -2076,6 +2149,8 @@ impl<'a> Relais<'a> {
             }
             p.push(format!("tri={t}"));
         }
+        // Dans `p`, donc dans la clé de la page : une page filtrée ne se confond jamais avec la même page sans filtre.
+        p.extend(parametre_categorie(categorie)?);
         // La même page relue trop tôt alors que des vérifications y étaient en cours : refusée sur place (rien ne part).
         let page = format!("{domaine}?{}", p.join("&"));
         {
@@ -2088,19 +2163,18 @@ impl<'a> Relais<'a> {
                 }
             }
         }
-        let mut l: ListeTous = lire(&self.appeler(reqwest::Method::GET, &format!("/{domaine}/mods?{}", p.join("&")), None).await?)?;
-        if l.jeu.as_deref().is_some_and(|j| j != domaine) {
-            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
-        }
+        let mut l = self.page_de_mods(domaine, &p, categorie).await?;
         let maintenant = (self.horloge)();
         self.garde().relectures.insert(page, (maintenant, l.verifications_en_cours > 0));
         nettoyer_images(&mut l, domaine);
         Ok(l)
     }
 
-    /// `GET /nexus/{jeu}/mods?liste=recommandes|essentiels|recherche&q=|populaires&tri=` (`offset`, `count` ≤ 50). Les
-    /// entrées portent `liste` (`public` / `admin`) et `essentiel` ; images comme partout ([`image_et_empreinte`]).
-    pub async fn mods_liste(&self, domaine: &str, liste: &str, offset: u64, count: u64, q: Option<&str>, tri: Option<&str>) -> Resultat<ListeTous> {
+    /// `GET /nexus/{jeu}/mods?liste=recommandes|essentiels|tendances|recherche&q=|populaires&tri=&categorie=` (`offset`,
+    /// `count` ≤ 50 ; `categorie` : contrat 1.70 § 1, refusée sur place hors de la liste fermée). Les entrées portent
+    /// `liste` (`public` / `admin`) et `essentiel` ; images comme partout ([`image_et_empreinte`]).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn mods_liste(&self, domaine: &str, liste: &str, offset: u64, count: u64, q: Option<&str>, tri: Option<&str>, categorie: Option<&str>) -> Resultat<ListeTous> {
         verifier_domaine(domaine)?;
         if !LISTES.contains(&liste) {
             return Err(Erreur::Refus("Cette liste de mods n'existe pas.".into()));
@@ -2112,17 +2186,14 @@ impl<'a> Relais<'a> {
             None => {}
         }
         if let Some(t) = tri {
-            // Écart relevé le 13/12 (comportement GARDÉ, sans test pour le changer) : dans le texte servi du contrat 1.62
-            // (§ 2), `tendances` est une `liste=` (les 10 mods du moment), pas un `tri=` ; l'interface ne l'envoie jamais.
-            if !["endorsements", "downloads", "tendances"].contains(&t) {
+            // Contrat 1.70 § 1 : `tendances` est une `liste=` (voir [`LISTES`]), jamais un `tri=`.
+            if !["endorsements", "downloads"].contains(&t) {
                 return Err(Erreur::Refus("Ce tri des mods n'existe pas.".into()));
             }
             p.push(format!("tri={t}"));
         }
-        let mut l: ListeTous = lire(&self.appeler(reqwest::Method::GET, &format!("/{domaine}/mods?{}", p.join("&")), None).await?)?;
-        if l.jeu.as_deref().is_some_and(|j| j != domaine) {
-            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
-        }
+        p.extend(parametre_categorie(categorie)?);
+        let mut l = self.page_de_mods(domaine, &p, categorie).await?;
         nettoyer_images(&mut l, domaine);
         Ok(l)
     }
@@ -4261,12 +4332,12 @@ mod tests_162 {
         // Le savoir d'un autre jeu : refusé.
         assert!(r.savoir("xcom", None).await.is_err());
         let v = VersionJeu { boutique: None, affichee: Some("2.50".into()), exe: None };
-        let l = r.mods_tous("cyberpunk2077", 0, 999, &v, Some("cyber engine"), Some("maj")).await.unwrap();
+        let l = r.mods_tous("cyberpunk2077", 0, 999, &v, Some("cyber engine"), Some("maj"), None).await.unwrap();
         assert_eq!(l.mods.len(), 3);
         assert!(l.mods.iter().all(|m| m.image.is_none()), "les images du CDN de Nexus ne sont jamais gardées");
         // Sans version, ou un tri inconnu : rien ne part.
-        assert!(r.mods_tous("cyberpunk2077", 0, 3, &VersionJeu::default(), None, None).await.is_err());
-        assert!(r.mods_tous("cyberpunk2077", 0, 3, &v, None, Some("hasard")).await.is_err());
+        assert!(r.mods_tous("cyberpunk2077", 0, 3, &VersionJeu::default(), None, None, None).await.is_err());
+        assert!(r.mods_tous("cyberpunk2077", 0, 3, &v, None, Some("hasard"), None).await.is_err());
         assert!(r.fiche("cyberpunk2077", 4198).await.unwrap().unwrap().ce_que_ca_change.is_some());
         assert_eq!(r.fiche("cyberpunk2077", 40313).await.unwrap().unwrap().etat.as_deref(), Some("a_ecrire"));
         assert_eq!(r.fiche("cyberpunk2077", 666).await.unwrap(), None);
@@ -4320,14 +4391,14 @@ mod tests_162 {
         let c = Client::nouveau(&s.base_url(), "j").unwrap();
         let g = Mutex::new(Garde::default());
         let r = Relais::avec(&c, &g, horloge);
-        let l = r.mods_liste("cyberpunk2077", "recommandes", 0, 2, None, None).await.unwrap();
+        let l = r.mods_liste("cyberpunk2077", "recommandes", 0, 2, None, None, None).await.unwrap();
         assert_eq!((l.mods[0].image.as_deref(), l.mods[0].essentiel), (Some("/api/jeux/v1/nexus/cyberpunk2077/mod/107/image"), Some(true)));
         let fi = r.fiche("cyberpunk2077", 4198).await.unwrap().unwrap();
         assert_eq!(fi.image_empreinte.as_deref(), Some("a0449998e82dea0698c92b8c"));
         // Une liste inconnue, une recherche sans texte, un tri inconnu : rien ne part.
-        assert!(r.mods_liste("cyberpunk2077", "tout", 0, 2, None, None).await.is_err());
-        assert!(r.mods_liste("cyberpunk2077", "recherche", 0, 2, Some(" "), None).await.is_err());
-        assert!(r.mods_liste("cyberpunk2077", "populaires", 0, 2, None, Some("maj")).await.is_err());
+        assert!(r.mods_liste("cyberpunk2077", "tout", 0, 2, None, None, None).await.is_err());
+        assert!(r.mods_liste("cyberpunk2077", "recherche", 0, 2, Some(" "), None, None).await.is_err());
+        assert!(r.mods_liste("cyberpunk2077", "populaires", 0, 2, None, Some("maj"), None).await.is_err());
         m.assert_hits(1);
         f.assert_hits(1);
     }
@@ -4427,16 +4498,16 @@ mod tests_162 {
         let g = Mutex::new(Garde::default());
         let r = Relais::avec(&c, &g, horloge_mobile);
         let ver = VersionJeu { boutique: None, affichee: Some("2.50".into()), exe: None };
-        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None, None).await.unwrap();
         HEURE.store(T0 + 29, std::sync::atomic::Ordering::SeqCst);
-        assert!(matches!(r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await, Err(Erreur::Refus(m)) if m == RELECTURE_TROP_TOT));
+        assert!(matches!(r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None, None).await, Err(Erreur::Refus(m)) if m == RELECTURE_TROP_TOT));
         p0.assert_hits(1);
         // Une autre page part ; sans vérifications en cours, elle se relit tout de suite.
-        r.mods_tous("cyberpunk2077", 3, 3, &ver, None, None).await.unwrap();
-        r.mods_tous("cyberpunk2077", 3, 3, &ver, None, None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 3, 3, &ver, None, None, None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 3, 3, &ver, None, None, None).await.unwrap();
         p3.assert_hits(2);
         HEURE.store(T0 + 30, std::sync::atomic::Ordering::SeqCst);
-        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None, None).await.unwrap();
         p0.assert_hits(2);
     }
 
@@ -4470,7 +4541,7 @@ mod tests_162 {
         let g = Mutex::new(Garde::default());
         let r = Relais::avec(&c, &g, horloge_504);
         let ver = VersionJeu { boutique: None, affichee: Some("2.50".into()), exe: None };
-        let e = r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.unwrap_err();
+        let e = r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None, None).await.unwrap_err();
         assert!(matches!(&e, Erreur::Serveur(t) if t.contains("dans 5 min")), "{e:?}");
         rech.assert_hits(1);
         {
@@ -4480,22 +4551,22 @@ mod tests_162 {
         }
         // La liste sans recherche part toujours (deux tris), une autre recherche aussi.
         HEURE_504.store(T0 + 60, std::sync::atomic::Ordering::SeqCst);
-        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None).await.unwrap();
-        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, Some("downloads")).await.unwrap();
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, None, None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, None, Some("downloads"), None).await.unwrap();
         liste.assert_hits(2);
-        r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archive"), None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archive"), None, None).await.unwrap();
         autre.assert_hits(1);
         // La MÊME recherche : refusée sur place pendant 5 min, rien n'est envoyé.
         HEURE_504.store(T0 + 120, std::sync::atomic::Ordering::SeqCst);
-        let e = r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.unwrap_err();
+        let e = r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None, None).await.unwrap_err();
         assert!(matches!(&e, Erreur::Serveur(t) if t.contains("même demande") && t.contains("dans 3 min")), "{e:?}");
         rech.assert_hits(1);
         HEURE_504.store(T0 + 299, std::sync::atomic::Ordering::SeqCst);
-        assert!(r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.is_err());
+        assert!(r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None, None).await.is_err());
         rech.assert_hits(1);
         // Après 5 min : elle repart.
         HEURE_504.store(T0 + 300, std::sync::atomic::Ordering::SeqCst);
-        assert!(r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None).await.is_err());
+        assert!(r.mods_tous("cyberpunk2077", 0, 3, &ver, Some("archives"), None, None).await.is_err());
         rech.assert_hits(2);
     }
 
@@ -5924,5 +5995,271 @@ mod tests_170 {
         assert_eq!(o.duree_estimee_s, None);
         let o: OutilNexus = serde_json::from_value(json!({"cle": "reshade"})).unwrap();
         assert_eq!(o.duree_estimee_s, None);
+    }
+}
+
+/// MS3b : les catégories de mods du contrat 1.70 § 1, relevés RÉELS (15/12/2026, Firehouse 4.101.0, Cyberpunk 2077)
+/// recopiés tels quels.
+#[cfg(test)]
+pub(crate) mod exemples_170_categories {
+    pub const RECOMMANDES: &str = include_str!("../fixtures/nexus170/mods-cyberpunk-recommandes-200.json");
+    pub const RECOMMANDES_VISUELS: &str = include_str!("../fixtures/nexus170/mods-cyberpunk-recommandes-visuels-200.json");
+    pub const TENDANCES: &str = include_str!("../fixtures/nexus170/mods-cyberpunk-tendances-200.json");
+    pub const TOUS_INCONNUE_400: &str = include_str!("../fixtures/nexus170/mods-cyberpunk-tous-categorie-inconnue-400.json");
+    pub const TOUS_Q_ARCHIVE: &str = include_str!("../fixtures/nexus170/mods-cyberpunk-tous-q-archive-200.json");
+    pub const TOUS_Q_ARCHIVE_APPARENCE: &str = include_str!("../fixtures/nexus170/mods-cyberpunk-tous-q-archive-apparence-200.json");
+    pub const TOUS_Q_ARCHIVE_CORRECTIFS: &str = include_str!("../fixtures/nexus170/mods-cyberpunk-tous-q-archive-correctifs-200.json");
+    pub const TOUS_TRADUCTIONS: &str = include_str!("../fixtures/nexus170/mods-cyberpunk-tous-traductions-200.json");
+}
+
+#[cfg(test)]
+mod tests_170_categories {
+    use super::exemples_170_categories::*;
+    use super::*;
+    use httpmock::prelude::*;
+
+    const T0: u64 = 1_795_618_800;
+    fn horloge() -> u64 {
+        T0
+    }
+
+    fn lu(t: &str) -> ListeTous {
+        serde_json::from_str(t).unwrap()
+    }
+
+    /// Aucune requête ne porte `categorie=`.
+    fn sans_categorie(r: &httpmock::prelude::HttpMockRequest) -> bool {
+        !r.query_params.as_ref().is_some_and(|q| q.iter().any(|(k, _)| k == "categorie"))
+    }
+
+    fn version() -> VersionJeu {
+        VersionJeu { boutique: None, affichee: Some("2.5".into()), exe: None }
+    }
+
+    #[test]
+    fn les_releves_reels_1_70_se_lisent() {
+        let noms = [
+            ("correctifs", "Correctifs"),
+            ("visuels", "Graphismes"),
+            ("interface", "Interface"),
+            ("gameplay", "Façon de jouer"),
+            ("contenu", "Nouveau contenu"),
+            ("apparence", "Personnages et tenues"),
+            ("audio", "Sons et musiques"),
+            ("outils", "Outils pour les mods"),
+            ("traductions", "Traductions"),
+            ("triche", "Triche"),
+            ("autres", "Autres"),
+        ];
+        // (relevé, liste, total, catégorie à la racine, mods lus)
+        let attendus = [
+            (RECOMMANDES, "recommandes", 3, None, 2),
+            (RECOMMANDES_VISUELS, "recommandes", 0, Some("visuels"), 0),
+            (TENDANCES, "tendances", 10, None, 2),
+            (TOUS_Q_ARCHIVE, "tous", 2349, None, 2),
+            (TOUS_Q_ARCHIVE_APPARENCE, "tous", 2229, Some("apparence"), 2),
+            (TOUS_Q_ARCHIVE_CORRECTIFS, "tous", 0, Some("correctifs"), 0),
+            (TOUS_TRADUCTIONS, "tous", 0, Some("traductions"), 0),
+        ];
+        for (texte, liste, total, categorie, n) in attendus {
+            let l = lu(texte);
+            assert_eq!((l.liste.as_deref(), l.total, l.categorie.as_deref(), l.mods.len()), (Some(liste), total, categorie, n), "{liste} {categorie:?}");
+            // Les 11, toujours, dans l'ordre de la liste fermée, même celles que le jeu n'a pas.
+            let c = l.categories.as_ref().unwrap();
+            assert_eq!(c.iter().map(|x| (x.cle.as_str(), x.nom.as_str())).collect::<Vec<_>>(), noms);
+            assert!(c.iter().all(|x| categorie_du_contrat(&x.cle)));
+        }
+        // Chaque mod porte sa clé et son nom français.
+        let r = lu(RECOMMANDES);
+        assert_eq!((r.mods[0].mod_id, r.mods[0].categorie.as_deref(), r.mods[0].categorie_nom.as_deref()), (107, Some("outils"), Some("Outils pour les mods")));
+        let a = lu(TOUS_Q_ARCHIVE_APPARENCE);
+        assert!(a.mods.iter().all(|m| m.categorie.as_deref() == Some("apparence") && m.categorie_nom.as_deref() == Some("Personnages et tenues")));
+        let t = lu(TOUS_Q_ARCHIVE);
+        assert_eq!(t.mods.iter().map(|m| m.categorie.as_deref()).collect::<Vec<_>>(), [Some("outils"), Some("apparence")]);
+        // Ce que reçoit l'interface (sérialisation de la commande) : les mêmes clés.
+        let j = serde_json::to_value(&a).unwrap();
+        assert_eq!(j["categorie"], "apparence");
+        assert_eq!(j["categories"].as_array().unwrap().len(), 11);
+        assert_eq!(j["categories"][5], json!({"cle": "apparence", "nom": "Personnages et tenues"}));
+        assert_eq!((j["mods"][0]["categorie"].as_str(), j["mods"][0]["categorie_nom"].as_str()), (Some("apparence"), Some("Personnages et tenues")));
+        let j = serde_json::to_value(&t).unwrap();
+        assert!(j["categorie"].is_null(), "sans filtre : null");
+        // Le 400 réel : un refus `corps_invalide`.
+        let e: Value = serde_json::from_str(TOUS_INCONNUE_400).unwrap();
+        assert_eq!((e["ok"].as_bool(), e["code"].as_str()), (Some(false), Some("corps_invalide")));
+    }
+
+    #[test]
+    fn un_firehouse_d_avant_1_70_n_a_pas_de_categories() {
+        for texte in [exemples_162::RECOMMANDES_4415, exemples_162::TOUS_LECTURE1] {
+            let l = lu(texte);
+            assert_eq!((l.categories.as_ref(), l.categorie.as_ref()), (None, None));
+            assert!(l.mods.iter().all(|m| m.categorie.is_none() && m.categorie_nom.is_none()));
+            let j = serde_json::to_value(&l).unwrap();
+            assert!(j["categories"].is_null() && j["categorie"].is_null());
+        }
+    }
+
+    #[tokio::test]
+    async fn une_categorie_hors_de_la_liste_fermee_ne_part_jamais() {
+        let s = MockServer::start();
+        let tout = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods");
+            t.status(200).body(TOUS_Q_ARCHIVE);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        for faux in ["hasard", "Visuels", "visuels&tri=maj", "graphismes", "tendances"] {
+            assert!(matches!(r.mods_tous("cyberpunk2077", 0, 2, &version(), Some("archive"), None, Some(faux)).await, Err(Erreur::Refus(m)) if m == FILTRE_INCONNU), "{faux}");
+            for liste in LISTES {
+                assert!(matches!(r.mods_liste("cyberpunk2077", liste, 0, 2, Some("x"), None, Some(faux)).await, Err(Erreur::Refus(m)) if m == FILTRE_INCONNU), "{liste} {faux}");
+            }
+        }
+        tout.assert_hits(0);
+        assert!(g.lock().unwrap().relectures.is_empty(), "rien de retenu");
+        assert!(CATEGORIES_MODS.iter().all(|c| categorie_du_contrat(c)) && !categorie_du_contrat("") && !categorie_du_contrat("tendances"));
+    }
+
+    #[tokio::test]
+    async fn la_categorie_part_et_revient_pour_toutes_les_listes() {
+        let s = MockServer::start();
+        let tous = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "tous").query_param("q", "archive").query_param("categorie", "apparence");
+            t.status(200).body(TOUS_Q_ARCHIVE_APPARENCE);
+        });
+        let reco = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "recommandes").query_param("categorie", "visuels");
+            t.status(200).body(RECOMMANDES_VISUELS);
+        });
+        let trad = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "tous").query_param("categorie", "traductions");
+            t.status(200).body(TOUS_TRADUCTIONS);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let l = r.mods_tous("cyberpunk2077", 0, 2, &version(), Some("archive"), None, Some("apparence")).await.unwrap();
+        assert_eq!((l.total, l.categorie.as_deref(), l.mods.len()), (2229, Some("apparence"), 2));
+        // Les images servies par Firehouse restent (nettoyage habituel).
+        assert!(l.mods[0].image.is_some());
+        let l = r.mods_liste("cyberpunk2077", "recommandes", 0, 2, None, None, Some("visuels")).await.unwrap();
+        assert_eq!((l.total, l.categorie.as_deref(), l.mods.len()), (0, Some("visuels"), 0));
+        // Un blanc autour de la clé est enlevé.
+        let l = r.mods_tous("cyberpunk2077", 0, 2, &version(), None, None, Some(" traductions ")).await.unwrap();
+        assert_eq!(l.categorie.as_deref(), Some("traductions"));
+        tous.assert_hits(1);
+        reco.assert_hits(1);
+        trad.assert_hits(1);
+    }
+
+    /// Une page filtrée et la même page sans filtre ne se confondent jamais dans la garde des relectures (30 s).
+    #[tokio::test]
+    async fn la_garde_des_relectures_distingue_la_categorie() {
+        let s = MockServer::start();
+        let sans = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "tous").matches(sans_categorie);
+            t.status(200).body(TOUS_Q_ARCHIVE);
+        });
+        let avec = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "tous").query_param("categorie", "apparence");
+            t.status(200).body(TOUS_Q_ARCHIVE_APPARENCE);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        // Des vérifications en cours dans les deux (2 et 1) : chacune retenue sous sa propre clé.
+        r.mods_tous("cyberpunk2077", 0, 2, &version(), Some("archive"), None, None).await.unwrap();
+        r.mods_tous("cyberpunk2077", 0, 2, &version(), Some("archive"), None, Some("apparence")).await.unwrap();
+        sans.assert_hits(1);
+        avec.assert_hits(1);
+        {
+            let g = g.lock().unwrap();
+            assert_eq!(g.relectures.len(), 2);
+            assert_eq!(g.relectures.keys().filter(|k| k.contains("categorie=apparence")).count(), 1);
+        }
+        // Relues trop tôt : chacune refusée sur place, rien ne part.
+        for categorie in [None, Some("apparence")] {
+            assert!(matches!(r.mods_tous("cyberpunk2077", 0, 2, &version(), Some("archive"), None, categorie).await, Err(Erreur::Refus(m)) if m == RELECTURE_TROP_TOT));
+        }
+        sans.assert_hits(1);
+        avec.assert_hits(1);
+    }
+
+    #[tokio::test]
+    async fn tendances_est_une_liste_jamais_un_tri() {
+        let s = MockServer::start();
+        let tendances = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "tendances").matches(sans_categorie);
+            t.status(200).body(TENDANCES);
+        });
+        let tri = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("tri", "tendances");
+            t.status(200).body(TENDANCES);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let l = r.mods_liste("cyberpunk2077", "tendances", 0, 10, None, None, None).await.unwrap();
+        assert_eq!((l.liste.as_deref(), l.total, l.mods.len()), (Some("tendances"), 10, 2));
+        assert_eq!(l.mods[0].categorie.as_deref(), Some("outils"));
+        for liste in ["populaires", "recommandes", "essentiels"] {
+            assert!(matches!(r.mods_liste("cyberpunk2077", liste, 0, 2, None, Some("tendances"), None).await, Err(Erreur::Refus(m)) if m.contains("tri")), "{liste}");
+        }
+        assert!(r.mods_tous("cyberpunk2077", 0, 2, &version(), None, Some("tendances"), None).await.is_err());
+        tendances.assert_hits(1);
+        tri.assert_hits(0);
+    }
+
+    /// Le 400 `corps_invalide` RÉEL : « Ce filtre n'est pas connu de Firehouse. », une seule requête, garde intacte ;
+    /// un autre 400 garde la phrase de toujours.
+    #[tokio::test]
+    async fn le_400_corps_invalide_dit_que_le_filtre_n_est_pas_connu() {
+        let s = MockServer::start();
+        let refus = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("categorie", "triche");
+            t.status(400).header("content-type", "application/json").body(TOUS_INCONNUE_400);
+        });
+        let autre = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("categorie", "audio");
+            t.status(400).json_body(json!({"ok": false, "code": "jeu_inconnu", "detail": "x"}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let e = r.mods_tous("cyberpunk2077", 0, 2, &version(), None, None, Some("triche")).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m == FILTRE_INCONNU), "{e:?}");
+        refus.assert_hits(1);
+        let e = r.mods_liste("cyberpunk2077", "recommandes", 0, 2, None, None, Some("triche")).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m == FILTRE_INCONNU), "{e:?}");
+        refus.assert_hits(2);
+        let e = r.mods_liste("cyberpunk2077", "populaires", 0, 2, None, None, Some("audio")).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.starts_with("Firehouse refuse cette demande")), "{e:?}");
+        autre.assert_hits(1);
+        let g = g.lock().unwrap();
+        assert!(g.quota.is_none() && g.dernier_504.is_none() && g.questions_504.is_empty() && g.relectures.is_empty());
+    }
+
+    #[tokio::test]
+    async fn un_firehouse_d_avant_1_70_ignore_le_filtre_sans_erreur() {
+        let s = MockServer::start();
+        let ancien = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "recommandes").query_param("categorie", "visuels");
+            t.status(200).body(exemples_162::RECOMMANDES_4415);
+        });
+        // Une réponse filtrée sur une AUTRE catégorie que celle demandée : illisible.
+        let melange = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "tous").query_param("categorie", "correctifs");
+            t.status(200).body(TOUS_Q_ARCHIVE_APPARENCE);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let l = r.mods_liste("cyberpunk2077", "recommandes", 0, 2, None, None, Some("visuels")).await.unwrap();
+        assert_eq!((l.categories.as_ref(), l.categorie.as_ref()), (None, None), "le filtre n'a pas été appliqué : l'interface le voit");
+        assert!(!l.mods.is_empty());
+        assert!(matches!(r.mods_tous("cyberpunk2077", 0, 2, &version(), None, None, Some("correctifs")).await, Err(Erreur::Serveur(_))));
+        ancien.assert_hits(1);
+        melange.assert_hits(1);
     }
 }

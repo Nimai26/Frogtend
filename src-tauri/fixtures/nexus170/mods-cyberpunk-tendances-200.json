@@ -1,0 +1,120 @@
+{
+ "ok": true,
+ "jeu": "cyberpunk2077",
+ "liste": "tendances",
+ "total": 10,
+ "offset": 0,
+ "count": 2,
+ "categories": [
+  {
+   "cle": "correctifs",
+   "nom": "Correctifs"
+  },
+  {
+   "cle": "visuels",
+   "nom": "Graphismes"
+  },
+  {
+   "cle": "interface",
+   "nom": "Interface"
+  },
+  {
+   "cle": "gameplay",
+   "nom": "Façon de jouer"
+  },
+  {
+   "cle": "contenu",
+   "nom": "Nouveau contenu"
+  },
+  {
+   "cle": "apparence",
+   "nom": "Personnages et tenues"
+  },
+  {
+   "cle": "audio",
+   "nom": "Sons et musiques"
+  },
+  {
+   "cle": "outils",
+   "nom": "Outils pour les mods"
+  },
+  {
+   "cle": "traductions",
+   "nom": "Traductions"
+  },
+  {
+   "cle": "triche",
+   "nom": "Triche"
+  },
+  {
+   "cle": "autres",
+   "nom": "Autres"
+  }
+ ],
+ "mods": [
+  {
+   "mod_id": 2380,
+   "nom": "RED4ext",
+   "auteur": "WopsS",
+   "version": "1.32.0",
+   "maj_le": "2026-12-14T12:04:47+01:00",
+   "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/2380/image",
+   "endorsements": 171282,
+   "telechargements": 14654919,
+   "fiche_fr": {
+    "description": "C'est un outil de base qui permet à d'autres mods de fonctionner : il étend le moteur du jeu pour que les moddeurs puissent ajouter de nouvelles fonctions. Sans lui, beaucoup d'autres mods ne démarrent pas.",
+    "type": "technique",
+    "interet": 5,
+    "public": "tous",
+    "prerequis": {
+     "nexus": [],
+     "dlc": [],
+     "externes": []
+    },
+    "ce_que_ca_change": "Rien de visible directement : il sert surtout à faire fonctionner d'autres mods qui en dépendent.",
+    "certitude": "haute",
+    "relecture": "a_confirmer"
+   },
+   "adulte": false,
+   "categorie": "outils",
+   "categorie_nom": "Outils pour les mods",
+   "reco": {
+    "liste": "public",
+    "essentiel": true
+   },
+   "image_empreinte": "62685a0f4b180cf666eb0116"
+  },
+  {
+   "mod_id": 107,
+   "nom": "Cyber Engine Tweaks",
+   "auteur": "yamashi",
+   "version": "1.39.2",
+   "maj_le": "2026-12-14T16:08:08+01:00",
+   "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/107/image",
+   "endorsements": 253021,
+   "telechargements": 21017913,
+   "fiche_fr": {
+    "description": "Cadre technique qui permet à d'autres mods de fonctionner et ajoute quelques petites améliorations de confort en jeu (comme une console de commandes). C'est un mod de base dont beaucoup d'autres mods ont besoin.",
+    "type": "technique",
+    "interet": 5,
+    "public": "tous",
+    "prerequis": {
+     "nexus": [],
+     "dlc": [],
+     "externes": []
+    },
+    "ce_que_ca_change": "Rien de visible directement, mais il permet aux autres mods de marcher et ajoute une console de triche accessible en jeu.",
+    "certitude": "haute",
+    "relecture": "a_confirmer"
+   },
+   "adulte": false,
+   "categorie": "outils",
+   "categorie_nom": "Outils pour les mods",
+   "reco": {
+    "liste": "public",
+    "essentiel": true
+   },
+   "image_empreinte": "addfb73fd4a47fbbfdc036c0"
+  }
+ ]
+}
