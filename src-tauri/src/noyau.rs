@@ -912,12 +912,16 @@ impl Noyau {
         progres: impl Fn(u32, usize),
         fusions: &mut Option<Vec<crate::ludotheque::Fusion>>,
     ) -> Resultat<BilanSynchro> {
+        // Contrat 1.69 : un envoi de la bibliothèque PC qui a ajouté des jeux demande une relecture complète. Le
+        // contenu du drapeau (unique à chaque pose) est lu MAINTENANT : seul ce drapeau-là sera retiré à la fin, pas
+        // un drapeau reposé pendant la relecture (il vaudra pour la synchronisation suivante).
+        let drapeau = s.dossier.join(crate::bibliotheque_pc::CATALOGUE_A_RELIRE);
+        let relire = std::fs::read(&drapeau).ok();
         let mut depuis = {
             let c = s.verrou();
             // Un cache d'un schéma plus ancien (sans `images`…) : une relecture complète, une fois.
-            // Contrat 1.69 : un envoi de la bibliothèque PC qui a ajouté des jeux demande aussi une relecture complète.
             let a_jour = c.meta("schema_catalogue")?.as_deref() == Some(crate::ludotheque::SCHEMA_CATALOGUE)
-                && !s.dossier.join(crate::bibliotheque_pc::CATALOGUE_A_RELIRE).exists();
+                && relire.is_none();
             if c.nombre_de_jeux()? > 0 && a_jour { c.derniere_modification()? } else { None }
         };
         let plateformes = lire_plateformes(&s.source.plateformes().await?);
@@ -1000,9 +1004,9 @@ impl Noyau {
             let avant = c.nombre_de_jeux()? as usize;
             c.remplacer(&plateformes, &jeux, &maintenant())?;
             // La relecture complète demandée après un envoi de la bibliothèque PC est faite (jamais en mode simulé :
-            // son dossier est à part).
-            if !simule {
-                let _ = std::fs::remove_file(s.dossier.join(crate::bibliotheque_pc::CATALOGUE_A_RELIRE));
+            // son dossier est à part) : le drapeau n'est retiré que s'il est toujours celui lu au début.
+            if !simule && relire.is_some() && std::fs::read(&drapeau).ok() == relire && std::fs::remove_file(&drapeau).is_err() {
+                self.journaliser("catalogue : drapeau de relecture complète pas retiré");
             }
             let apres = jeux.len();
             return Ok(BilanSynchro {
@@ -3281,7 +3285,16 @@ mod tests {
         // Après un envoi de la bibliothèque PC qui a AJOUTÉ des jeux (drapeau posé par `bibliotheque_pc::envoyer`) :
         // une relecture complète, une fois, puis le drapeau est retiré.
         let drapeau = n.session().await.unwrap().dossier.join(crate::bibliotheque_pc::CATALOGUE_A_RELIRE);
-        std::fs::write(&drapeau, b"").unwrap();
+        std::fs::write(&drapeau, b"1-0").unwrap();
+        assert_eq!(n.synchroniser(|_, _| {}).await.unwrap().mode, "complete");
+        assert!(!drapeau.exists());
+        assert_eq!(n.synchroniser(|_, _| {}).await.unwrap().mode, "increment");
+        // Course : un nouvel envoi repose le drapeau PENDANT la relecture complète (entre son début et sa fin) → le
+        // drapeau tout neuf survit, et la synchronisation suivante relit tout puis le retire.
+        std::fs::write(&drapeau, b"2-1").unwrap();
+        let b = n.synchroniser(|_, _| std::fs::write(&drapeau, b"3-2").unwrap()).await.unwrap();
+        assert_eq!(b.mode, "complete");
+        assert_eq!(std::fs::read(&drapeau).unwrap(), b"3-2", "le drapeau reposé pendant la relecture survit");
         assert_eq!(n.synchroniser(|_, _| {}).await.unwrap().mode, "complete");
         assert!(!drapeau.exists());
         assert_eq!(n.synchroniser(|_, _| {}).await.unwrap().mode, "increment");

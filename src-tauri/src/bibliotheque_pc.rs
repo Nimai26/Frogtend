@@ -19,9 +19,16 @@ use std::path::{Component, Path, PathBuf};
 /// La route (sous `/api/jeux/v1`).
 pub const ROUTE: &str = "/pc/bibliotheque";
 
-/// Contrat 1.69 : le drapeau (fichier vide, dans le dossier du profil) « relire tout le catalogue à la prochaine
+/// Contrat 1.69 : le drapeau (fichier au contenu unique, dans le dossier du profil) « relire tout le catalogue à la prochaine
 /// synchronisation », posé après un envoi qui a ajouté des jeux (leurs `boutiques` ont pu changer sans `maj_le`).
 pub const CATALOGUE_A_RELIRE: &str = "catalogue-a-relire";
+
+/// Le contenu du drapeau `CATALOGUE_A_RELIRE` : l'heure en millisecondes et un compteur, différent à chaque pose.
+fn contenu_unique() -> String {
+    static COMPTEUR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    format!("{ms}-{}", COMPTEUR.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
 /// Au plus 5000 jeux par envoi (contrat : au-delà, 400 `corps_invalide`).
 pub const PLAFOND_JEUX: usize = 5000;
 /// Longueurs maximales (en caractères) d'un identifiant, d'un titre et du nom du PC (contrat 1.65).
@@ -485,7 +492,8 @@ pub async fn envoyer(client: &crate::firehouse::Client, dossier_profil: &Path, r
             journal(&format!("bibliothèque PC : {n} jeu(x) envoyé(s) ; reçus {}, ignorés {}, nouveaux {}", r.recus, r.ignores, r.nouveaux));
             // Contrat 1.69 : des jeux AJOUTÉS changent `boutiques` des fiches de ce profil sans toujours faire avancer
             // leur `maj_le` (besoin 90) : la synchronisation suivante relit tout le catalogue, une fois.
-            if r.nouveaux > 0 && std::fs::write(dossier_profil.join(CATALOGUE_A_RELIRE), b"").is_err() {
+            // Un contenu unique à chaque pose : une relecture déjà en cours ne retire pas ce drapeau tout neuf.
+            if r.nouveaux > 0 && std::fs::write(dossier_profil.join(CATALOGUE_A_RELIRE), contenu_unique()).is_err() {
                 journal("bibliothèque PC : relecture du catalogue pas notée");
             }
         }
@@ -897,6 +905,10 @@ mod tests {
         m.assert_hits(1);
         // Contrat 1.69 : un jeu AJOUTÉ chez Firehouse → la synchronisation suivante relira tout le catalogue.
         assert!(d.join(CATALOGUE_A_RELIRE).is_file());
+        // Un contenu unique à chaque pose (une relecture en cours ne retire que le drapeau qu'elle a lu).
+        let pose = std::fs::read(d.join(CATALOGUE_A_RELIRE)).unwrap();
+        assert!(!pose.is_empty());
+        assert_ne!(contenu_unique().into_bytes(), pose);
         let etat = lire_etat(&d);
         assert_eq!((etat.envoye_le, etat.tente_le, etat.par_source.get("steam").copied()), (t, t, Some(1)));
         // Même liste, deux heures plus tard : rien ne part.
