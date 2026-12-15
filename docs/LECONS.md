@@ -453,3 +453,9 @@ action acceptée qui ne fait rien le DIT (journal + fenêtre) ; et chaque émula
 
 - **Sans premier plan, pas d'événement `focus` (13/12, 0.261.2)** : dans le menu en jeu, la croix ◀ ▶ d'une valeur était prise sur `onfocus` du bouton ; la fenêtre ouverte sans le premier plan Windows ne le reçoit pas (haut/bas marchaient : `selectionner` n'en a pas besoin) → ◀ ▶ morts à la manette. Ne jamais brancher une action manette sur `onfocus`/`onblur` : lire la sélection (`elementChoisi` : focus, sinon `data-choisi`) au moment de la commande.
 - **Écrire dans Cheat Engine par `Value`, jamais par `NumericalValue` (13/12, 0.261.2)** : `mr.NumericalValue = 5` sur un 4 Bytes a écrit 0 sans erreur (hypothèse : un double de 8 octets, qui déborde sur la case voisine) ; le pcall n'échouait pas, donc le repli ne servait jamais, et le journal disait « réglée ». Toute écriture : RELIRE ensuite, et ne dire « fait » que sur la relecture.
+
+## Un `Instant` ne remonte pas avant le démarrage du PC (15/12/2026)
+Après une coupure de courant, `cargo test` est passé au rouge : `Instant::now() - PACK_DUREE_MAX` (1 h) panique
+(« overflow when subtracting duration from instant ») quand le PC tourne depuis moins d'une heure. Toujours
+`checked_sub` (dans le code comme dans les tests) ; un test qui simule un instant ancien saute la vérification, en le
+disant, s'il n'a pas assez de recul.

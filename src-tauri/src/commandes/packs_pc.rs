@@ -1427,16 +1427,28 @@ mod tests {
         assert!(!rendre_le_pack(&n, "flip", 31));
         assert!(n.utilise(31));
         // Un geste remet l'heure à zéro : une pose active n'est jamais rendue par le délai.
-        PACKS_EN_POSE.lock().unwrap().iter_mut().filter(|p| p.2 == 31).for_each(|p| p.3 = std::time::Instant::now() - PACK_DUREE_MAX / 2);
-        assert!(pack_tenu(&n, "seb", 31));
-        assert!(PACKS_EN_POSE.lock().unwrap().iter().any(|p| p.2 == 31 && p.3.elapsed() < std::time::Duration::from_secs(60)));
+        // Un Instant ne remonte pas avant le démarrage du PC (coupure de courant du 15/12 : test rouge à 20 min de
+        // marche) : sans assez de recul, ces deux vérifications sont sautées (dit dans la sortie), jamais une panique.
+        let il_y_a = |d: std::time::Duration| std::time::Instant::now().checked_sub(d);
+        if let Some(t) = il_y_a(PACK_DUREE_MAX / 2) {
+            PACKS_EN_POSE.lock().unwrap().iter_mut().filter(|p| p.2 == 31).for_each(|p| p.3 = t);
+            assert!(pack_tenu(&n, "seb", 31));
+            assert!(PACKS_EN_POSE.lock().unwrap().iter().any(|p| p.2 == 31 && p.3.elapsed() < std::time::Duration::from_secs(60)));
+        } else {
+            eprintln!("PC démarré depuis moins de {} s : remise à zéro par un geste non vérifiée", (PACK_DUREE_MAX / 2).as_secs());
+        }
         assert!(rendre_le_pack(&n, "seb", 31));
         assert!(!n.utilise(31) && refuser_si_pack_en_cours(&n, 31).is_ok());
         // Une pose oubliée (plus aucun geste depuis le délai) rend le jeu au lancement suivant.
         tenir_pour_le_pack(&n, "seb", 33, n.occuper_si_libre(33).unwrap(), RisquePack::default());
-        PACKS_EN_POSE.lock().unwrap().iter_mut().filter(|p| p.2 == 33).for_each(|p| p.3 = std::time::Instant::now() - PACK_DUREE_MAX - std::time::Duration::from_secs(1));
-        assert!(refuser_si_pack_en_cours(&n, 33).is_ok());
-        assert!(!n.utilise(33));
+        if let Some(t) = il_y_a(PACK_DUREE_MAX + std::time::Duration::from_secs(1)) {
+            PACKS_EN_POSE.lock().unwrap().iter_mut().filter(|p| p.2 == 33).for_each(|p| p.3 = t);
+            assert!(refuser_si_pack_en_cours(&n, 33).is_ok());
+            assert!(!n.utilise(33));
+        } else {
+            eprintln!("PC démarré depuis moins de {} s : pose oubliée non vérifiée", PACK_DUREE_MAX.as_secs() + 1);
+            assert!(rendre_le_pack(&n, "seb", 33));
+        }
         // Un changement de profil rend tout.
         tenir_pour_le_pack(&n, "seb", 34, n.occuper_si_libre(34).unwrap(), RisquePack::default());
         liberer_les_packs(&n);

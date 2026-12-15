@@ -158,7 +158,7 @@ mod sdl {
         let mut garde_guide = crate::osd_manette::GardeGuide::<SDL_JoystickID>::default();
         // Les manettes déjà vues (laissées à XInput, ou refusées à l'ouverture) : notées une fois, pas retentées.
         let mut ecartees: Vec<SDL_JoystickID> = Vec::new();
-        let mut releve = Instant::now() - Duration::from_secs(2);
+        let mut releve = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or_else(Instant::now);
         loop {
             // Un relevé demandé (`releve_des_manettes`) : fait ici, sur le fil de SDL.
             if releve_demande.swap(false, Ordering::SeqCst) {
@@ -175,7 +175,7 @@ mod sdl {
                     *etat.lock().unwrap_or_else(|p| p.into_inner()) = EtatManette::default();
                 }
                 ecartees.clear();
-                releve = Instant::now() - Duration::from_secs(2);
+                releve = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or_else(Instant::now);
                 unsafe { SDL_FlushEvents(SDL_EVENT_FIRST.into(), SDL_EVENT_LAST.into()) };
                 // Courts sommeils : un relevé demandé répond vite.
                 for _ in 0..10 {
