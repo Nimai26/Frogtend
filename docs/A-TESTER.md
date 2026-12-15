@@ -16,7 +16,7 @@
       rien de téléchargé.
 - [x] 5. (✅ Seb 15/12, même capture : sélection sur « Annuler » à l'ouverture, avec les deux avertissements ReShade) Un accord avec un avertissement (antivirus de ReShade, anti-triche…) : à la manette, la sélection part sur
       « Annuler ».
-- [ ] 6. Cyberpunk ▸ 📚 Trouver des mods : le bloc Trainer FLiNG y est (plus dans « Installés » tant qu'il n'est pas
+- [x] 6. (✅ Seb 15/12, deux captures : Trainer FLiNG (49 options) « Pas encore installé » dans Trouver des mods ; Installés = CET + RED4ext seulement) Cyberpunk ▸ 📚 Trouver des mods : le bloc Trainer FLiNG y est (plus dans « Installés » tant qu'il n'est pas
       posé).
 - [ ] 7. Cyberpunk ▸ Installés ▸ déplier « Anciens mods », choisir l'onglet « 📦 Anciens mods rangés », replier : retour
       sur « Tout ».
