@@ -17,7 +17,7 @@
       (A tape, B efface une lettre, LB/RB déplacent), Start valide : la liste montre les mods trouvés et « ✕ » efface.
 - [x] 5. (✅ Seb 15/12 : « ça fonctionne ») Au canapé, B sur un texte VIDE ferme le clavier sans rien chercher ; la sélection revient sur « 🔎 Chercher ».
 - [x] 6. (✅ Seb 15/12, capture : « archive » gardée + « 🏷 Type : Graphismes » → Tous (1), CyberArchive ; sélection sur « 🏷 Type » ; le contour de « h » au clavier était la souris) Au canapé, « 🏷 Type » à la manette : la croix choisit un type, A valide, la sélection revient sur « 🏷 Type ».
-- [ ] 7. Skyrim ▸ « Sharp and Colorful » ▸ Installer, « 📋 Voir le détail » : la durée du détail est la même qu'en haut
+- [x] 7. (✅ Seb 15/12 : non revu à l’écran — preset déjà posé, Seb préfère ne pas le retirer ; correctif vérifié par un test qui échoue sans lui) Skyrim ▸ « Sharp and Colorful » ▸ Installer, « 📋 Voir le détail » : la durée du détail est la même qu'en haut
       (plus « environ 4 min »). Annuler.
 
 ## 🧩 Mods simples, 3e partie a (0.264.0, lot MS3a) — une étape à la fois
