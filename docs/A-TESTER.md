@@ -18,7 +18,7 @@
       « Annuler ».
 - [x] 6. (✅ Seb 15/12, deux captures : Trainer FLiNG (49 options) « Pas encore installé » dans Trouver des mods ; Installés = CET + RED4ext seulement) Cyberpunk ▸ 📚 Trouver des mods : le bloc Trainer FLiNG y est (plus dans « Installés » tant qu'il n'est pas
       posé).
-- [ ] 7. Cyberpunk ▸ Installés ▸ déplier « Anciens mods », choisir l'onglet « 📦 Anciens mods rangés », replier : retour
+- [x] 7. (✅ Seb 15/12, capture après le repli : plus d’onglet « Anciens mods rangés », retour sur « Tout (2) ») Cyberpunk ▸ Installés ▸ déplier « Anciens mods », choisir l'onglet « 📦 Anciens mods rangés », replier : retour
       sur « Tout ».
 
 ## 🧩 Mods simples, 2e partie (0.263.0, lot MS2) — une étape à la fois
