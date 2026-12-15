@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.268.0 — 📇 Tes jeux Epic, GOG et Steam ont leur fiche Firehouse
+
+- Firehouse a maintenant une fiche pour chaque jeu que la famille possède dans une boutique. Frogtend les relie à
+  tes cartes : sur un jeu de boutique, « 📄 Voir la fiche » (résumé, genres…), et ses triches et tables Cheat Engine
+  viennent de sa fiche (par exemple la table de Kingdom Come: Deliverance).
+- L'assistant et l'annonce d'une partie à Firehouse connaissent aussi ces jeux.
+- Les jeux possédés seulement par d'autres ne sont pas mêlés au « Catalogue Firehouse » : on les trouve dans
+  « Demander un jeu », avec « 📨 Demander une copie à Firehouse ». Un jeu que tu as déjà dit « 🛒 Dans ta
+  bibliothèque Epic Games » au lieu de proposer une demande.
+- La première synchronisation après la mise à jour relit tout le catalogue (un peu plus longue, une seule fois).
+- Corrigé : un titre Epic abîmé (« Cyberpunk 2077? ») n'est plus renvoyé à Firehouse.
+- Corrigé : les opérations sur les anciens mods de Vortex vérifient que le jeu est fermé, même pour un jeu sans
+  boutique.
+
 ## 0.267.0 — ℹ Le lanceur de la boutique ouvert : Frogtend prévient, sans bloquer
 
 - Avant d'installer un mod ou un pack dans un jeu Steam, Epic ou GOG, si le lanceur de CE jeu est ouvert, l'accord le

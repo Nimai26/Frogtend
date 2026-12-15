@@ -95,6 +95,25 @@ export interface Plateforme {
   icone?: string;
 }
 
+/** Contrat 1.69 : d'où vient une fiche (liste fermée). */
+export type Origine = 'firehouse' | 'boutique';
+
+/** Contrat 1.69 : une ligne de `boutiques` (la boutique et l'id du jeu DANS elle : appid Steam, AppName Epic, id GOG). */
+export interface LigneBoutique {
+  source: string;
+  id: string;
+}
+
+/** Contrat 1.69 : un possesseur d'une fiche. Un admin lit les noms ; un autre grade lit `{boutique}`, plus `moi: true`
+ * et son `username` sur ses propres lignes. */
+export interface Possesseur {
+  boutique?: string | null;
+  username?: string | null;
+  moi?: boolean;
+  compte_boutique?: string | null;
+  depuis?: string | null;
+}
+
 export interface JeuResume {
   id: number;
   titre: string;
@@ -112,6 +131,11 @@ export interface JeuResume {
   versions?: number | null;
   /** Les visuels du jeu par type, avec leurs dimensions d'origine (contrat 1.6) ; absent = pas encore relu. */
   images?: Record<string, { largeur?: number | null; hauteur?: number | null }> | null;
+  /** Contrat 1.69 : `firehouse` (Firehouse a, ou aura, les fichiers) ou `boutique` (possédé dans une boutique, aucune
+   * version chez Firehouse) ; absent : serveur d'avant. Jamais déduit de `versions` (voir `estFicheBoutique`). */
+  origine?: Origine | string | null;
+  /** Contrat 1.69 : les lignes de la bibliothèque de CE profil pour ce jeu (`[]` s'il ne le possède pas). */
+  boutiques?: LigneBoutique[] | null;
   // Jeux des boutiques de la personne (lot 9 : id négatif, plateforme « Windows »).
   // Lot A (18/11) : aussi les boutiques lues sur ce PC (`epic`, `gog`, `uplay`, `amazon`, `xboxone`, `battlenet`).
   source?: 'steam' | 'galaxy' | 'local' | 'epic' | 'gog' | 'uplay' | 'amazon' | 'xboxone' | 'battlenet';
@@ -1534,6 +1558,12 @@ export interface Fiche {
   annexes?: Annexe[];
   /** Contrat 1.15 : date de sortie, type, classement d'âge, note… (au détail seulement). */
   infos?: InfosJeu | null;
+  /** Contrat 1.69 : voir `JeuResume.origine`. */
+  origine?: Origine | string | null;
+  /** Contrat 1.69 : les lignes de la bibliothèque de CE profil pour ce jeu. */
+  boutiques?: LigneBoutique[] | null;
+  /** Contrat 1.69 : qui possède le jeu dans une boutique (noms seulement pour un admin, ou `moi`). */
+  possesseurs?: Possesseur[] | null;
 }
 
 export interface BilanSynchro {
@@ -1633,8 +1663,9 @@ export interface ResultatRecherche {
   genres: string[];
   developpeur: string;
   jaquette: string;
-  /** Déjà connu de Firehouse : possédé, ou en cours de recherche. */
-  deja: { id: number; statut: string } | null;
+  /** Déjà connu de Firehouse : possédé, ou en cours de recherche. Contrat 1.69 : `origine` (`boutique` = possédé dans
+   * une boutique seulement, toujours demandable) ; `null` pour un jeu sans fiche. */
+  deja: { id: number; statut: string; origine?: Origine | string | null } | null;
 }
 
 /** Un jeu possédé dans une boutique (lot 9). */
@@ -2192,6 +2223,12 @@ export const api = {
   taodboxLance: () => appeler<boolean>('taodbox_lance'),
   /** Garde à l'avance fonds et logos des jeux du PC pour Taodbox hors ligne : le nombre de jeux prêts. */
   prechargerTaodbox: () => appeler<number>('taodbox_precharger'),
+  /** Contrat 1.69 : la fiche de Firehouse d'une carte de boutique du PC (id négatif) ; `null` sans fiche. */
+  ficheDeLaCarte: (id: number) => appeler<number | null>('carte_fiche_firehouse', { id }),
+  /** Contrat 1.69 : les cartes de boutique du PC reliées à une fiche (vide : pas encore rangé sur ce PC). */
+  ficheCartesDuPc: (fiche: number) => appeler<JeuResume[]>('fiche_cartes_du_pc', { fiche }),
+  /** Contrat 1.69 : les `boutiques` de CE profil pour des fiches gardées dans son cache (une fiche absente : non gardée). */
+  fichesBoutiquesDuProfil: (ids: number[]) => appeler<Record<string, LigneBoutique[]>>('fiches_boutiques_du_profil', { ids }),
   assistant: (question: string, mediaId: number | null, historique: { role: string; content: string }[]) =>
     appeler<{ ok?: boolean; texte?: string; actions_proposees?: ActionProposee[] }>('assistant_demander', { question, mediaId, historique }),
   assistantJournal: (action: string, decision: string) => appeler<void>('assistant_journal', { action, decision }),

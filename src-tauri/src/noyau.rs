@@ -915,7 +915,9 @@ impl Noyau {
         let mut depuis = {
             let c = s.verrou();
             // Un cache d'un schéma plus ancien (sans `images`…) : une relecture complète, une fois.
-            let a_jour = c.meta("schema_catalogue")?.as_deref() == Some(crate::ludotheque::SCHEMA_CATALOGUE);
+            // Contrat 1.69 : un envoi de la bibliothèque PC qui a ajouté des jeux demande aussi une relecture complète.
+            let a_jour = c.meta("schema_catalogue")?.as_deref() == Some(crate::ludotheque::SCHEMA_CATALOGUE)
+                && !s.dossier.join(crate::bibliotheque_pc::CATALOGUE_A_RELIRE).exists();
             if c.nombre_de_jeux()? > 0 && a_jour { c.derniere_modification()? } else { None }
         };
         let plateformes = lire_plateformes(&s.source.plateformes().await?);
@@ -971,7 +973,8 @@ impl Noyau {
                 if !inconnu {
                     let (recus, retires) = c.appliquer_increment(&plateformes, &jeux, &ids, &maintenant())?;
                     return Ok(BilanSynchro {
-                        jeux: c.nombre_de_jeux()? as usize,
+                        // Contrat 1.69 : le nombre annoncé est celui du « Catalogue Firehouse » (sans les fiches `boutique`).
+                        jeux: c.nombre_au_catalogue()? as usize,
                         plateformes: plateformes.len(),
                         pages: page,
                         simule,
@@ -996,9 +999,15 @@ impl Noyau {
             let mut c = s.verrou_vivant()?;
             let avant = c.nombre_de_jeux()? as usize;
             c.remplacer(&plateformes, &jeux, &maintenant())?;
+            // La relecture complète demandée après un envoi de la bibliothèque PC est faite (jamais en mode simulé :
+            // son dossier est à part).
+            if !simule {
+                let _ = std::fs::remove_file(s.dossier.join(crate::bibliotheque_pc::CATALOGUE_A_RELIRE));
+            }
             let apres = jeux.len();
             return Ok(BilanSynchro {
-                jeux: apres,
+                // Contrat 1.69 : le nombre annoncé est celui du « Catalogue Firehouse » (sans les fiches `boutique`).
+                jeux: c.nombre_au_catalogue()? as usize,
                 plateformes: plateformes.len(),
                 pages: page,
                 simule,
@@ -1126,6 +1135,69 @@ impl Noyau {
             return Ok(Some(s.verrou().reuni_vers(id)?.unwrap_or(id)));
         }
         Ok(self.reliees(s)?.into_iter().find(|(l, _)| *l == id).map(|(_, f)| f))
+    }
+
+    /// Contrat 1.69 : la fiche de Firehouse d'une CARTE de boutique du PC (id négatif) pour CE profil, lue dans le cache
+    /// du profil (`boutiques` des fiches : jamais le registre partagé du PC). Une carte qui réunit plusieurs copies (A6c)
+    /// est reliée par l'une d'elles. Un jeu de Firehouse (id positif) ou une carte sans fiche : `None`. Volontairement
+    /// à part de `fiche_de` / `reliees` (la carte garde son lancement par la boutique et son bouton Jouer).
+    pub(crate) fn fiche_boutique_de(&self, s: &Session, id_carte: i64) -> Resultat<Option<i64>> {
+        if id_carte >= 0 {
+            return Ok(None);
+        }
+        let c = s.verrou();
+        let liens = c.fiches_par_carte()?;
+        if liens.is_empty() {
+            return Ok(None);
+        }
+        let mut ids = vec![id_carte];
+        if let Some(j) = c.jeu(id_carte)? {
+            ids.extend(j.copies.iter().flatten().map(|x| x.id));
+        }
+        for id in ids {
+            if let Some(&f) = liens.get(&id) {
+                // Une fiche réunie à une autre (contrat 1.14) : la fiche finale.
+                return Ok(Some(c.reuni_vers(f)?.unwrap_or(f)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Contrat 1.69, l'inverse de `fiche_boutique_de` : les cartes de boutique du PC (montrées dans « Ma ludothèque ») que
+    /// la fiche `fiche` relie pour CE profil. Une copie réunie sous une autre carte (A6c) rend sa carte maîtresse.
+    pub(crate) fn cartes_de_la_fiche(&self, s: &Session, fiche: i64) -> Resultat<Vec<JeuResume>> {
+        let c = s.verrou();
+        let liens = c.fiches_par_carte()?;
+        let groupes = c.groupes()?;
+        let mut l: Vec<JeuResume> = Vec::new();
+        for (&carte, &f) in liens.iter() {
+            if c.reuni_vers(f)?.unwrap_or(f) != fiche {
+                continue;
+            }
+            let Some(j) = c.jeu(carte)? else { continue };
+            let j = if j.maitre == Some(false) {
+                match groupes.iter().find(|g| g.contains(&carte)).and_then(|g| g.first()).map(|m| c.jeu(*m)).transpose()?.flatten() {
+                    Some(m) => m,
+                    None => continue,
+                }
+            } else {
+                j
+            };
+            if !l.iter().any(|x| x.id == j.id) {
+                l.push(j);
+            }
+        }
+        Ok(l)
+    }
+
+    /// La fiche sous laquelle un jeu du PC parle à Firehouse (session de jeu, assistant) pour CE profil : `fiche_de`
+    /// (jeu de Firehouse, import relié), sinon la fiche d'une carte de boutique (contrat 1.69) ; `None` sinon (jamais un
+    /// id négatif envoyé).
+    pub(crate) fn fiche_vue_par_le_profil(&self, s: &Session, id: i64) -> Resultat<Option<i64>> {
+        match self.fiche_de(s, id)? {
+            Some(f) => Ok(Some(f)),
+            None => self.fiche_boutique_de(s, id),
+        }
     }
 
     pub async fn plateformes(&self, locale: bool) -> Resultat<Vec<Plateforme>> {
@@ -1708,6 +1780,21 @@ impl Noyau {
         let Some(jeu) = s.verrou().jeu(id)? else {
             return Ok(None); // un jeu qui n'est pas dans SA ludothèque : rien.
         };
+        // Contrat 1.69 (décision de Seb, 15/12) : une carte de boutique reliée à une fiche que ce profil voit prend la
+        // jaquette de Firehouse ; celle de la boutique si Firehouse n'en a pas (`jaquette: false` au catalogue, ou rien
+        // reçu). Hors ligne : la jaquette de Firehouse gardée, sinon celle de la boutique.
+        // Seulement une vraie carte de BOUTIQUE (jamais un import `local` : ROM, jeu du disque, qui a sa propre voie).
+        let carte_de_boutique = jeu.boutique.is_some() && jeu.source.as_deref() != Some("local");
+        if id < 0 && carte_de_boutique {
+            if let Some(f) = self.fiche_boutique_de(&s, id)? {
+                let a_une = s.verrou().jeu(f)?.is_some_and(|fj| fj.jaquette != Some(false));
+                if a_une {
+                    if let Ok(Some(img)) = Box::pin(self.jaquette(f, largeur)).await {
+                        return Ok(Some(img));
+                    }
+                }
+            }
+        }
         // Un jeu de boutique : son image publique (GOG, Steam), gardée en cache sur ce PC.
         if id < 0 {
             let cache = self.dossier.join("images-boutiques");
@@ -2948,6 +3035,7 @@ mod tests {
         let b = n.synchroniser(|p, _| *pages.lock().unwrap() = p).await.unwrap();
         assert!(b.jeux > 30 && b.simule);
         assert_eq!(*pages.lock().unwrap(), b.pages);
+        // Contrat 1.69 : la fiche `boutique` simulée (Kingdom Come) est gardée, mais ni montrée ni comptée au catalogue.
         assert_eq!(n.lister(&Filtre::default()).await.unwrap().total as usize, b.jeux);
         assert!(n.plateformes(false).await.unwrap().iter().any(|p| p.nom == "MS-DOS"));
     }
@@ -3094,6 +3182,109 @@ mod tests {
         // Hors ligne : la même image, gardée à une autre largeur.
         n.ouvrir(&id, None, &Connexion { adresse: "http://127.0.0.1:9".into(), simule: false }).await.unwrap();
         assert!(n.image_systeme("3DO Interactive Multiplayer", "fond", 500).await.unwrap().is_some());
+    }
+
+    /// Contrat 1.69, sur le relevé réel : la carte Epic « Eel » de Seb est reliée à la fiche `boutique` 31850 (triches,
+    /// session, assistant) et prend la jaquette de Firehouse quand il en a une ; deux profils = deux caches, et une
+    /// fiche `boutique` n'entre pas au catalogue. La synchronisation d'un cache d'avant (schéma 3) relit tout.
+    #[tokio::test]
+    async fn une_carte_de_boutique_est_reliee_a_sa_fiche_dans_le_cache_du_profil() {
+        let reel: Value = serde_json::from_str(include_str!("../fixtures/contrat169/catalogue-page1.json")).unwrap();
+        let mut seb_page = reel.clone();
+        seb_page["suivante"] = Value::Null;
+        // Pour l'essai de la jaquette : Firehouse en a une pour Age of Empires II (le relevé dit `false` partout).
+        seb_page["jeux"][2]["jaquette"] = json!(true);
+        // Léa voit la fiche de Kingdom Come (tout le monde voit ces fiches) mais ne possède pas le jeu : `boutiques: []`.
+        let mut kcd_lea = reel["jeux"][0].clone();
+        kcd_lea["boutiques"] = json!([]);
+        let lea_page = json!({"ok": true, "suivante": null, "jeux": [kcd_lea, reel["jeux"][3].clone()]});
+        let serveur = MockServer::start();
+        serveur.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/plateformes");
+            t.status(200).json_body(json!([{"nom": "Windows", "jeux": 3}, {"nom": "MUGEN", "jeux": 1}]));
+        });
+        let cat_seb = serveur.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/catalogue").header("authorization", "Bearer jeton-seb");
+            t.status(200).json_body(seb_page.clone());
+        });
+        serveur.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/catalogue").header("authorization", "Bearer jeton-lea");
+            t.status(200).json_body(lea_page.clone());
+        });
+        let png = [0x89u8, b'P', b'N', b'G', 4];
+        let media = serveur.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/media/31495/jaquette");
+            t.status(200).body(png);
+        });
+        let kcd_media = serveur.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/media/31850/jaquette");
+            t.status(200).body(png);
+        });
+        let (_d, n) = noyau();
+        let seb = n.creer_profil("Seb", None, Some("jeton-seb")).unwrap().id;
+        let lea = n.creer_profil("Léa", None, Some("jeton-lea")).unwrap().id;
+        let c = Connexion { adresse: serveur.base_url(), simule: false };
+        n.ouvrir(&seb, None, &c).await.unwrap();
+        let b = n.synchroniser(|_, _| {}).await.unwrap();
+        assert_eq!((b.jeux, b.mode), (1, "complete"), "le bilan compte le Catalogue Firehouse, sans les fiches boutique");
+        // Le « Catalogue Firehouse » : la seule ligne `firehouse`.
+        assert_eq!(n.lister(&Filtre::default()).await.unwrap().jeux.iter().map(|j| j.id).collect::<Vec<_>>(), [24304]);
+        // Les cartes du PC de Seb (Epic lu sur le PC, Steam, GOG par Galaxy) : l'id de la carte = `id_boutique`.
+        let carte = |id: &str, nom: &str| crate::boutiques::JeuBoutique { id: id.into(), nom: nom.into(), minutes: 0, derniere: 0, installe: false, plateforme: String::new(), image: None, dossier: None, pret: None, succes: None, releases: vec![], titre_douteux: false };
+        n.ranger_boutique("epic", &[carte("epic_Eel", "Kingdom Come: Deliverance")]).await.unwrap();
+        n.ranger_boutique("steam", &[carte("813780", "Age of Empires II: Definitive Edition")]).await.unwrap();
+        n.ranger_boutique("galaxy", &[carte("gog_1423049311", "Cyberpunk 2077")]).await.unwrap();
+        let (eel, aoe, cp) = (crate::ludotheque::id_boutique("epic", "Eel"), crate::ludotheque::id_boutique("steam", "813780"), crate::ludotheque::id_boutique("gog", "1423049311"));
+        let s = n.session().await.unwrap();
+        assert_eq!(n.fiche_boutique_de(&s, eel).unwrap(), Some(31850));
+        assert_eq!(n.fiche_boutique_de(&s, aoe).unwrap(), Some(31495));
+        assert_eq!(n.fiche_boutique_de(&s, cp).unwrap(), Some(31613));
+        assert_eq!(n.fiche_boutique_de(&s, crate::ludotheque::id_boutique("epic", "Autre")).unwrap(), None);
+        assert_eq!(n.fiche_boutique_de(&s, 24304).unwrap(), None, "un jeu de Firehouse n'est pas une carte");
+        // L'inverse (« ▶ Aller au jeu » depuis la fiche) : la carte Epic du PC.
+        assert_eq!(n.cartes_de_la_fiche(&s, 31850).unwrap().iter().map(|j| j.id).collect::<Vec<_>>(), [eel]);
+        assert!(n.cartes_de_la_fiche(&s, 24304).unwrap().is_empty());
+        // Session et assistant : la fiche, jamais l'id négatif ; `fiche_de` (Jouer, restriction) n'est pas élargi.
+        assert_eq!(n.fiche_vue_par_le_profil(&s, eel).unwrap(), Some(31850));
+        assert_eq!(n.fiche_de(&s, eel).unwrap(), None);
+        assert!(n.registre().jeu(eel).unwrap().is_none(), "rien d'écrit au registre partagé du PC");
+        // La jaquette : celle de Firehouse s'il en a une (AoE) ; sinon rien de demandé à Firehouse (KCD, `false`).
+        let img = n.jaquette(aoe, Some(200)).await.unwrap().unwrap();
+        assert_eq!(img.octets, png);
+        media.assert_hits(1);
+        let _ = n.jaquette(eel, Some(200)).await.unwrap();
+        kcd_media.assert_hits(0);
+        drop(s);
+
+        // Léa (autre profil, autre jeton) : la même fiche dans SON cache, sans ses `boutiques` : sa carte Epic n'est
+        // pas reliée (rien de ce qui a été reçu pour Seb).
+        n.ouvrir(&lea, None, &c).await.unwrap();
+        n.synchroniser(|_, _| {}).await.unwrap();
+        n.ranger_boutique("epic", &[carte("epic_Eel", "Kingdom Come: Deliverance")]).await.unwrap();
+        let s = n.session().await.unwrap();
+        assert!(s.verrou().contient(31850).unwrap());
+        assert_eq!(n.fiche_boutique_de(&s, eel).unwrap(), None);
+        drop(s);
+
+        // De retour chez Seb, un cache d'un schéma d'avant 1.69 : la synchronisation relit TOUT (pas d'incrément).
+        n.ouvrir(&seb, None, &c).await.unwrap();
+        n.session().await.unwrap().verrou().ecrire_meta("schema_catalogue", "3").unwrap();
+        let avant = cat_seb.hits();
+        let b = n.synchroniser(|_, _| {}).await.unwrap();
+        assert_eq!(b.mode, "complete");
+        assert_eq!(cat_seb.hits(), avant + 1);
+        let s = n.session().await.unwrap();
+        assert_eq!(n.fiche_boutique_de(&s, eel).unwrap(), Some(31850), "le lien survit à la relecture");
+        // Sans changement : un incrément.
+        drop(s);
+        assert_eq!(n.synchroniser(|_, _| {}).await.unwrap().mode, "increment");
+        // Après un envoi de la bibliothèque PC qui a AJOUTÉ des jeux (drapeau posé par `bibliotheque_pc::envoyer`) :
+        // une relecture complète, une fois, puis le drapeau est retiré.
+        let drapeau = n.session().await.unwrap().dossier.join(crate::bibliotheque_pc::CATALOGUE_A_RELIRE);
+        std::fs::write(&drapeau, b"").unwrap();
+        assert_eq!(n.synchroniser(|_, _| {}).await.unwrap().mode, "complete");
+        assert!(!drapeau.exists());
+        assert_eq!(n.synchroniser(|_, _| {}).await.unwrap().mode, "increment");
     }
 
     #[tokio::test]

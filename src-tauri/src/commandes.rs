@@ -10509,6 +10509,8 @@ pub async fn cheatengine_sans_sauvegarde_lu(noyau: State<'_, Noyau>, id: i64) ->
 enum OuChercher {
     Fiche(i64),
     Recherche(Vec<(&'static str, String)>),
+    /// Contrat 1.69 : la fiche d'une carte de boutique, et la recherche d'avant si Firehouse répond 404 (fiche cachée).
+    FicheSinon(i64, Vec<(&'static str, String)>),
 }
 
 async fn criteres_jeu_importe(noyau: &Noyau, id: i64) -> Resultat<OuChercher> {
@@ -10521,6 +10523,10 @@ async fn criteres_jeu_importe(noyau: &Noyau, id: i64) -> Resultat<OuChercher> {
     if let Some(f) = noyau.fiche_de(&s, id)? {
         return Ok(OuChercher::Fiche(f));
     }
+    // Contrat 1.69 : un jeu de boutique dont ce profil voit la fiche (`boutiques`, cache du profil) : les triches de SA
+    // fiche (`/jeu/{f}/triche`, les tables rattachées comme `ce_1` de Kingdom Come), et la recherche d'avant si la
+    // fiche ne lui est plus servie (404 : cachée depuis la dernière synchronisation).
+    let fiche_boutique = noyau.fiche_boutique_de(&s, id)?;
     let fichier = j.installation.as_ref().and_then(|i| i.fichier_du_jeu.as_ref().map(|f| std::path::Path::new(&i.dossier).join(f)));
     let rom = fichier.as_deref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let serial = match (crate::succes::console_de(&j.plateforme), fichier) {
@@ -10544,7 +10550,10 @@ async fn criteres_jeu_importe(noyau: &Noyau, id: i64) -> Resultat<OuChercher> {
     if j.plateforme == "Windows" {
         c.push(("dossier", dossier_a_envoyer(noyau, b.map(|b| b.source.as_str()), j.installation.as_ref().map(|i| i.dossier.as_str())).unwrap_or_default()));
     }
-    Ok(OuChercher::Recherche(c))
+    Ok(match fiche_boutique {
+        Some(f) => OuChercher::FicheSinon(f, c),
+        None => OuChercher::Recherche(c),
+    })
 }
 
 /// Le `dossier` à envoyer à `/triche/recherche` (contrat 1.48/1.49), ou `None`.
@@ -10974,6 +10983,46 @@ async fn triches_avec(source: &crate::source::Source, criteres: &OuChercher) -> 
     match criteres {
         OuChercher::Recherche(c) => source.triche_recherche(c).await,
         OuChercher::Fiche(f) => source.triches(*f).await,
+        OuChercher::FicheSinon(f, c) => match source.triches_ou_absente(*f).await? {
+            Some(v) => Ok(v),
+            None => source.triche_recherche(c).await,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests_triches_1_69 {
+    use super::*;
+    use httpmock::prelude::*;
+
+    /// Contrat 1.69 : la carte de boutique lit les triches de SA fiche (relevé réel, table `ce_1`) ; une fiche cachée
+    /// depuis (404) retombe sur la recherche d'avant, jamais sur une liste vide.
+    #[tokio::test]
+    async fn une_fiche_de_boutique_cachee_retombe_sur_la_recherche() {
+        let reel: Value = serde_json::from_str(include_str!("../fixtures/contrat169/triche-31850.json")).unwrap();
+        let m = MockServer::start();
+        let fiche = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/jeu/31850/triche");
+            t.status(200).json_body(reel.clone());
+        });
+        let cachee = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/jeu/31851/triche");
+            t.status(404).json_body(serde_json::json!({"ok": false}));
+        });
+        let recherche = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/triche/recherche").query_param("epic_appname", "Eel");
+            t.status(200).json_body(serde_json::json!({"ok": true, "codes": [], "cheat_engine": [{"cle": "ce_9"}], "mods": []}));
+        });
+        let s = crate::source::Source::Firehouse(crate::firehouse::Client::nouveau(&m.base_url(), "j").unwrap());
+        let c = vec![("titre", "Kingdom Come: Deliverance".to_string()), ("epic_appname", "Eel".to_string())];
+        let v = triches_avec(&s, &OuChercher::FicheSinon(31850, c.clone())).await.unwrap();
+        assert_eq!(v["cheat_engine"][0]["cle"], "ce_1");
+        recherche.assert_hits(0);
+        let v = triches_avec(&s, &OuChercher::FicheSinon(31851, c)).await.unwrap();
+        assert_eq!(v["cheat_engine"][0]["cle"], "ce_9");
+        fiche.assert_hits(1);
+        cachee.assert_hits(1);
+        recherche.assert_hits(1);
     }
 }
 
@@ -15259,6 +15308,11 @@ pub async fn triche_installer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     let octets = match &criteres {
         OuChercher::Recherche(_) => s.source.fichier_triche_route(code["fichier"].as_str().unwrap_or("")).await?,
         OuChercher::Fiche(f) => s.source.fichier_triche(*f, &cle).await?,
+        // La liste a pu venir de la recherche (fiche cachée) : son `fichier` alors, comme pour un jeu importé.
+        OuChercher::FicheSinon(f, _) => match code["fichier"].as_str().filter(|r| !r.is_empty()) {
+            Some(route) => s.source.fichier_triche_route(route).await?,
+            None => s.source.fichier_triche(*f, &cle).await?,
+        },
     };
     if let Some(p) = place.parent() {
         std::fs::create_dir_all(p)?;
@@ -15802,7 +15856,35 @@ pub async fn assistant_demander(
     if q.is_empty() {
         return Err(Erreur::Refus("Écris d'abord ta question.".into()));
     }
-    noyau.session().await?.source.assistant(q, media_id, &historique).await
+    let s = noyau.session().await?;
+    let media_id = media_assistant(&noyau, &s, media_id)?;
+    s.source.assistant(q, media_id, &historique).await
+}
+
+/// Contrat 1.69 : la fiche de Firehouse d'une carte de boutique du PC (id négatif) pour le profil ouvert, lue dans son
+/// cache ; `None` sans fiche (ou pour un jeu de Firehouse). Le journal n'en reçoit rien.
+#[tauri::command]
+pub async fn carte_fiche_firehouse(noyau: State<'_, Noyau>, id: i64) -> Resultat<Option<i64>> {
+    let s = noyau.session().await?;
+    noyau.fiche_boutique_de(&s, id)
+}
+
+/// Contrat 1.69 : les cartes de boutique du PC (« Ma ludothèque ») reliées à une fiche, pour CE profil (lues dans son
+/// cache ; vide si le jeu n'est pas encore rangé sur ce PC).
+#[tauri::command]
+pub async fn fiche_cartes_du_pc(noyau: State<'_, Noyau>, fiche: i64) -> Resultat<Vec<JeuResume>> {
+    let s = noyau.session().await?;
+    noyau.cartes_de_la_fiche(&s, fiche)
+}
+
+/// Le `media_id` envoyé à l'assistant : un jeu de Firehouse tel quel ; un jeu du PC (id négatif) par la fiche que ce
+/// profil voit (import relié, contrat 1.21 ; jeu de boutique, contrat 1.69), sinon aucun (jamais un id négatif).
+fn media_assistant(noyau: &Noyau, s: &crate::noyau::Session, media_id: Option<i64>) -> Resultat<Option<i64>> {
+    match media_id {
+        Some(id) if id < 0 => noyau.fiche_vue_par_le_profil(s, id),
+        Some(0) => Ok(None),
+        autre => Ok(autre),
+    }
 }
 
 /// Note au journal une action proposée par l'assistant, acceptée ou refusée par la personne (jamais d'effet
@@ -15820,6 +15902,21 @@ pub async fn jeu_rechercher(noyau: State<'_, Noyau>, texte: String) -> Resultat<
         return Err(Erreur::Refus("Tape au moins deux lettres.".into()));
     }
     noyau.session().await?.source.rechercher(t).await
+}
+
+/// Contrat 1.69 : `/recherche` ne dit pas si CE profil possède un jeu de boutique (`deja` sans `boutiques`). Pour
+/// chaque fiche demandée, ses `boutiques` telles que gardées dans le cache du PROFIL ouvert (absente : non gardée).
+#[tauri::command]
+pub async fn fiches_boutiques_du_profil(noyau: State<'_, Noyau>, ids: Vec<i64>) -> Resultat<std::collections::BTreeMap<i64, Vec<crate::ludotheque::LigneBoutique>>> {
+    let s = noyau.session().await?;
+    let c = s.verrou();
+    let mut l = std::collections::BTreeMap::new();
+    for id in ids.into_iter().filter(|i| *i > 0).take(200) {
+        if let Some(j) = c.jeu(id)? {
+            l.insert(id, j.boutiques.unwrap_or_default());
+        }
+    }
+    Ok(l)
 }
 
 /// Demander un jeu absent à Firehouse (la personne a confirmé dans l'interface). Réponse neutre si refusé.

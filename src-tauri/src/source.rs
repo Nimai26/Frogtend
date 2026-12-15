@@ -28,6 +28,9 @@ pub fn deballer_fiche(v: Value) -> Value {
 }
 const CATALOGUE_SIMULE: &str = include_str!("../fixtures/simule/catalogue.json");
 const FICHE_110: &str = include_str!("../fixtures/simule/jeu-110.json");
+/// Contrat 1.69 : les relevés réels (fixtures/contrat169/LISEZMOI.md).
+const CATALOGUE_169: &str = include_str!("../fixtures/contrat169/catalogue-page1.json");
+const FICHE_31850: &str = include_str!("../fixtures/contrat169/jeu-31850.json");
 const DOCUMENTS_110: &str = include_str!("../fixtures/simule/documents-110.json");
 const LIVRET_9001: &[u8] = include_bytes!("../fixtures/simule/livret-9001.pdf");
 const PATCHS_BLES01227: &str = include_str!("../fixtures/simule/patchs-BLES01227.json");
@@ -123,13 +126,31 @@ pub struct Image {
 
 fn catalogue_simule() -> Vec<Value> {
     let v: Value = serde_json::from_str(CATALOGUE_SIMULE).expect("fixture catalogue illisible");
-    v["jeux"].as_array().cloned().unwrap_or_default()
+    let mut l = v["jeux"].as_array().cloned().unwrap_or_default();
+    l.push(boutique_simulee());
+    l
 }
 
-/// Une fiche simulée : celle de Dune (le vrai exemple du contrat), sinon une fiche tirée du catalogue.
+/// Contrat 1.69 : la ligne relevée de Kingdom Come: Deliverance (fiche `boutique`, Epic « Eel ») ; avec son
+/// `launchbox_id` (lu dans sa fiche) pour que la recherche simulée la trouve demandable.
+fn boutique_simulee() -> Value {
+    let v: Value = serde_json::from_str(CATALOGUE_169).expect("fixture 1.69 illisible");
+    let mut j = v["jeux"][0].clone();
+    j["launchbox_id"] = json!(20196);
+    j
+}
+
+/// Une fiche simulée : celle de Dune (le vrai exemple du contrat), celle de Kingdom Come (fiche `boutique` du relevé
+/// 1.69), sinon une fiche tirée du catalogue.
 fn fiche_simulee(id: i64) -> Resultat<Value> {
     if id == 110 {
         return Ok(serde_json::from_str(FICHE_110).unwrap());
+    }
+    if id == 31850 {
+        // Anonymisée : jamais le nom d'un vrai compte dans le mode simulé (la forme non admin, à soi).
+        let mut f = deballer_fiche(serde_json::from_str(FICHE_31850).unwrap());
+        f["possesseurs"] = json!([{"boutique": "epic", "moi": true, "username": "exemple"}]);
+        return Ok(f);
     }
     let j = catalogue_simule()
         .into_iter()
@@ -353,7 +374,8 @@ impl Source {
                     .map(|j| {
                         json!({"launchbox_id": j["launchbox_id"], "titre": j["titre"], "titre_fr": "", "plateforme": j["plateforme"],
                             "annee": j["annee"], "genres": j["genres"], "developpeur": j["developpeur"], "jaquette": "",
-                            "deja": {"id": j["id"], "statut": "possede"}})
+                            // Contrat 1.69 : `deja.origine` (`boutique` pour Kingdom Come, `firehouse` sinon).
+                            "deja": {"id": j["id"], "statut": "possede", "origine": j.get("origine").cloned().unwrap_or(json!("firehouse"))}})
                     })
                     .collect();
                 if "jeu absent".contains(&t) || t.contains("absent") {
@@ -839,13 +861,19 @@ impl Source {
     /// Les triches et mods connus d'un jeu (contrat 13). Route pas encore servie (404) : listes vides.
     pub async fn triches(&self, media_id: i64) -> Resultat<Value> {
         let vide = json!({"codes": [], "cheat_engine": [], "mods": [], "maj_le": null});
+        Ok(self.triches_ou_absente(media_id).await?.unwrap_or(vide))
+    }
+
+    /// `triches`, mais une fiche que Firehouse ne sert pas (404, ou réunie) rend `None` au lieu de listes vides (contrat
+    /// 1.69 : la carte de boutique retombe alors sur la recherche).
+    pub async fn triches_ou_absente(&self, media_id: i64) -> Resultat<Option<Value>> {
         match self {
             Source::Firehouse(c) => match c.obtenir_json::<Value>(&format!("/jeu/{media_id}/triche")).await {
-                Ok(v) => Ok(v),
-                Err(Erreur::Introuvable(_) | Erreur::Fusionne { .. }) => Ok(vide),
+                Ok(v) => Ok(Some(v)),
+                Err(Erreur::Introuvable(_) | Erreur::Fusionne { .. }) => Ok(None),
                 Err(e) => Err(e),
             },
-            Source::Simulee => Ok(vide),
+            Source::Simulee => Ok(Some(json!({"codes": [], "cheat_engine": [], "mods": [], "maj_le": null}))),
         }
     }
 
@@ -1151,6 +1179,15 @@ mod tests {
         assert!(l.iter().any(|j| j["deja"].is_null() && j["launchbox_id"] == 999001));
         let dune = s.rechercher("dune").await.unwrap();
         assert!(dune["resultats"].as_array().unwrap().iter().all(|j| j["deja"]["statut"] == "possede"));
+        assert!(dune["resultats"].as_array().unwrap().iter().all(|j| j["deja"]["origine"] == "firehouse"));
+        // Contrat 1.69 : une fiche `boutique` (Kingdom Come, relevé réel) est trouvée, avec `deja.origine`, et demandable.
+        let kcd = s.rechercher("kingdom come").await.unwrap();
+        let k = &kcd["resultats"][0];
+        assert_eq!((k["deja"]["id"].as_i64(), k["deja"]["origine"].as_str(), k["launchbox_id"].as_i64()), (Some(31850), Some("boutique"), Some(20196)));
+        s.demander(20196).await.unwrap();
+        // Sa fiche simulée est la fiche relevée : aucune version, `origine` boutique, `boutiques` Epic « Eel ».
+        let f = s.fiche(31850).await.unwrap();
+        assert_eq!((f["origine"].as_str(), f["versions"].as_array().map(Vec::len), f["boutiques"][0]["id"].as_str()), (Some("boutique"), Some(0), Some("Eel")));
 
         // Le vrai : la route, le texte encodé, le corps exact de la demande.
         use httpmock::prelude::*;

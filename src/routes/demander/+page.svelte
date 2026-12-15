@@ -3,10 +3,10 @@
   // le catalogue, et le demander. Firehouse fait valider la demande, cherche les sources et télécharge : Frogtend ne
   // télécharge jamais rien sur Internet de son côté.
   import { nomAffiche } from '$lib/ludotheque/ludotheque.svelte';
-  import { api, type ResultatRecherche } from '$lib/api';
+  import { api, type LigneBoutique, type ResultatRecherche } from '$lib/api';
   import { confirmer, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
-  import { etatDemande } from '$lib/demandes';
+  import { etatDemande, fichesBoutiqueDe } from '$lib/demandes';
   import { etat } from '$lib/etat.svelte';
 
   let texte = $state('');
@@ -14,13 +14,19 @@
   let enCours = $state(false);
   /** Les demandes envoyées pendant cette visite (pour ne pas redemander). */
   let demandes = $state<number[]>([]);
+  /** Contrat 1.69 : les `boutiques` de CE profil pour les fiches `boutique` trouvées (lues dans son cache, pas chez
+   * Firehouse) : un jeu à soi dit sa boutique, celui d'un autre membre se demande en copie. */
+  let boutiquesDuProfil = $state<Record<string, LigneBoutique[]>>({});
 
   async function chercher(e?: SubmitEvent) {
     e?.preventDefault();
     if (texte.trim().length < 2) return;
     enCours = true;
     try {
-      resultats = (await api.rechercherJeu(texte)).resultats ?? [];
+      const lus = (await api.rechercherJeu(texte)).resultats ?? [];
+      const ids = fichesBoutiqueDe(lus);
+      boutiquesDuProfil = ids.length ? await api.fichesBoutiquesDuProfil(ids).catch(() => ({})) : {};
+      resultats = lus;
     } catch (err) {
       toast(`Recherche impossible : ${motifDuRefus(err)}`, 'erreur');
     } finally {
@@ -29,8 +35,10 @@
   }
 
   async function demander(r: ResultatRecherche) {
-    const oui = await confirmer(`📨 Demander « ${r.titre} » ?`, {
-      message: `${nomAffiche(r.plateforme)}${r.annee ? `, ${r.annee}` : ''}.\nFirehouse fera valider la demande, cherchera le jeu et le téléchargera. Il apparaîtra ensuite dans le Catalogue Firehouse.`,
+    // Contrat 1.69 : un jeu possédé dans une boutique (fiche `boutique`) se demande comme une COPIE installable.
+    const copie = r.deja?.origine === 'boutique';
+    const oui = await confirmer(copie ? `📨 Demander une copie de « ${r.titre} » ?` : `📨 Demander « ${r.titre} » ?`, {
+      message: `${nomAffiche(r.plateforme)}${r.annee ? `, ${r.annee}` : ''}.\n${copie ? 'Un autre membre de la famille l’a dans une boutique, mais Firehouse n’en a pas de copie à installer. ' : ''}Firehouse fera valider la demande, cherchera le jeu et le téléchargera. Il apparaîtra ensuite dans le Catalogue Firehouse.`,
       libelleValider: '📨 Demander',
     });
     if (!oui) return;
@@ -69,7 +77,7 @@
     {:else}
       <ul class="resultats">
         {#each resultats as r (r.launchbox_id)}
-          {@const e = etatDemande(r, demandes)}
+          {@const e = etatDemande(r, demandes, boutiquesDuProfil)}
           <li class="cx-card">
             <div class="infos">
               <strong>{r.titre_fr || r.titre}</strong>
@@ -81,7 +89,9 @@
               </span>
             </div>
             {#if e.demandable}
-              <button class="btn" onclick={() => demander(r)}>📨 Demander</button>
+              <!-- Contrat 1.69 : un jeu possédé dans une boutique le dit, et sa copie se demande quand même. -->
+              {#if e.texte}<span class="etat muted">{e.texte}</span>{/if}
+              <button class="btn" onclick={() => demander(r)}>{e.bouton}</button>
             {:else}
               <span class="etat">{e.texte}</span>
             {/if}

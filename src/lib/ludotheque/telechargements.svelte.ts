@@ -21,6 +21,7 @@ import { ludo, rechargerListe, rechargerPlateformes } from './ludotheque.svelte'
 import { dossierPourNouveauSysteme, proposerDossierJeux } from './dossierJeux';
 import { etat } from '$lib/etat.svelte';
 import { nomAffiche } from './ludotheque.svelte';
+import { actionFicheBoutique, estFicheBoutique } from './origine';
 
 /** Une version AJOUTÉE à un jeu du PC qui arrive (son état et son avancement à elle). */
 export interface VersionEnRoute {
@@ -204,6 +205,17 @@ export async function mettreDansLaLudotheque(id: number, versionVoulue?: number)
     return false;
   }
   const versions = [...(fiche.versions ?? [])].sort((a, b) => (b.range_le ?? '').localeCompare(a.range_le ?? ''));
+  // Contrat 1.69 : une fiche `boutique` n'a rien à installer depuis Firehouse (jamais « pas encore téléchargé »).
+  if (estFicheBoutique(fiche) && versions.length === 0) {
+    const a = actionFicheBoutique(fiche);
+    await informer(
+      `🛒 « ${fiche.titre} » se joue par sa boutique`,
+      a.sorte === 'possede'
+        ? `${a.texte} : installe-le et joue par elle ; Firehouse n’en a pas de copie à mettre dans ta ludothèque.`
+        : 'Firehouse n’en a pas de copie à mettre dans ta ludothèque : ce jeu est possédé dans une boutique. Tu peux en demander une copie depuis sa fiche.',
+    );
+    return false;
+  }
   if (versions.length === 0) {
     await informer(
       `📭 « ${fiche.titre} » n’a pas encore de version`,

@@ -18,6 +18,10 @@ use std::path::{Component, Path, PathBuf};
 
 /// La route (sous `/api/jeux/v1`).
 pub const ROUTE: &str = "/pc/bibliotheque";
+
+/// Contrat 1.69 : le drapeau (fichier vide, dans le dossier du profil) « relire tout le catalogue à la prochaine
+/// synchronisation », posé après un envoi qui a ajouté des jeux (leurs `boutiques` ont pu changer sans `maj_le`).
+pub const CATALOGUE_A_RELIRE: &str = "catalogue-a-relire";
 /// Au plus 5000 jeux par envoi (contrat : au-delà, 400 `corps_invalide`).
 pub const PLAFOND_JEUX: usize = 5000;
 /// Longueurs maximales (en caractères) d'un identifiant, d'un titre et du nom du PC (contrat 1.65).
@@ -479,6 +483,11 @@ pub async fn envoyer(client: &crate::firehouse::Client, dossier_profil: &Path, r
                 journal("bibliothèque PC : état de l'envoi pas enregistré");
             }
             journal(&format!("bibliothèque PC : {n} jeu(x) envoyé(s) ; reçus {}, ignorés {}, nouveaux {}", r.recus, r.ignores, r.nouveaux));
+            // Contrat 1.69 : des jeux AJOUTÉS changent `boutiques` des fiches de ce profil sans toujours faire avancer
+            // leur `maj_le` (besoin 90) : la synchronisation suivante relit tout le catalogue, une fois.
+            if r.nouveaux > 0 && std::fs::write(dossier_profil.join(CATALOGUE_A_RELIRE), b"").is_err() {
+                journal("bibliothèque PC : relecture du catalogue pas notée");
+            }
         }
         Issue::CorpsInvalide(code) => {
             etat.empreinte_refusee = e;
@@ -886,6 +895,8 @@ mod tests {
         assert_eq!(dec, Decision::Envoyer);
         assert!(matches!(issue, Some(Issue::Recu(Recu { recus: 1, nouveaux: 1, .. }))));
         m.assert_hits(1);
+        // Contrat 1.69 : un jeu AJOUTÉ chez Firehouse → la synchronisation suivante relira tout le catalogue.
+        assert!(d.join(CATALOGUE_A_RELIRE).is_file());
         let etat = lire_etat(&d);
         assert_eq!((etat.envoye_le, etat.tente_le, etat.par_source.get("steam").copied()), (t, t, Some(1)));
         // Même liste, deux heures plus tard : rien ne part.
@@ -1008,8 +1019,10 @@ mod tests {
             t.status(200).json_body(serde_json::json!({"ok": true, "recus": 2, "ignores": 0, "nouveaux": 0}));
         });
         let desinstalle = releve(vec![("steam", vec![carte("1091500", "Cyberpunk 2077", false), carte("620", "Portal 2", true)])]);
+        let _ = std::fs::remove_file(d.join(CATALOGUE_A_RELIRE));
         assert_eq!(envoyer(&c, &d, desinstalle, t + 20000, &|_| {}).await.0, Decision::Envoyer);
         m2.assert_hits(1);
+        assert!(!d.join(CATALOGUE_A_RELIRE).exists(), "aucun jeu ajouté (nouveaux: 0) : pas de relecture complète");
         assert!(lire_etat(&d).versions.is_empty());
     }
 

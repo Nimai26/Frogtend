@@ -1,0 +1,138 @@
+{
+ "ok": true,
+ "total": 1119,
+ "page": 1,
+ "par_page": 200,
+ "suivante": 2,
+ "ids_visibles": [
+  31850,
+  31613,
+  31495,
+  24304
+ ],
+ "fusions": [],
+ "jeux": [
+  {
+   "id": 31850,
+   "titre": "Kingdom Come: Deliverance",
+   "annee": 2018,
+   "plateforme": "Windows",
+   "genres": [
+    "Action",
+    "Jeu de rôle",
+    "Bac à sable"
+   ],
+   "statut": "possede",
+   "maj_le": "2026-12-08T22:15:41",
+   "developpeur": "Warhorse Studios",
+   "editeur": "Warhorse Studios",
+   "mame_nom": null,
+   "jaquette": false,
+   "jaquette_empreinte": null,
+   "images": {},
+   "medias_nb": 0,
+   "medias_empreinte": null,
+   "documents": {},
+   "documents_empreinte": null,
+   "bonus": 0,
+   "bonus_empreinte": null,
+   "versions": 0,
+   "origine": "boutique",
+   "boutiques": [
+    {
+     "source": "epic",
+     "id": "Eel"
+    }
+   ]
+  },
+  {
+   "id": 31613,
+   "titre": "Cyberpunk 2077",
+   "annee": 2020,
+   "plateforme": "Windows",
+   "genres": [
+    "Jeu de rôle"
+   ],
+   "statut": "possede",
+   "maj_le": "2026-12-08T22:07:54",
+   "developpeur": "CD Projekt RED",
+   "editeur": "CD Projekt Red",
+   "mame_nom": null,
+   "jaquette": false,
+   "jaquette_empreinte": null,
+   "images": {},
+   "medias_nb": 0,
+   "medias_empreinte": null,
+   "documents": {},
+   "documents_empreinte": null,
+   "bonus": 0,
+   "bonus_empreinte": null,
+   "versions": 0,
+   "origine": "boutique",
+   "boutiques": [
+    {
+     "source": "gog",
+     "id": "1423049311"
+    }
+   ]
+  },
+  {
+   "id": 31495,
+   "titre": "Age of Empires II: Definitive Edition",
+   "annee": 2019,
+   "plateforme": "Windows",
+   "genres": [
+    "Stratégie"
+   ],
+   "statut": "possede",
+   "maj_le": "2026-12-08T22:04:20",
+   "developpeur": "Tantalus Media",
+   "editeur": "Xbox Game Studios",
+   "mame_nom": null,
+   "jaquette": false,
+   "jaquette_empreinte": null,
+   "images": {},
+   "medias_nb": 0,
+   "medias_empreinte": null,
+   "documents": {},
+   "documents_empreinte": null,
+   "bonus": 0,
+   "bonus_empreinte": null,
+   "versions": 0,
+   "origine": "boutique",
+   "boutiques": [
+    {
+     "source": "steam",
+     "id": "813780"
+    }
+   ]
+  },
+  {
+   "id": 24304,
+   "titre": "Mega Man: Robot Master Mayhem",
+   "annee": 2011,
+   "plateforme": "MUGEN",
+   "genres": [
+    "Combat",
+    "Adulte"
+   ],
+   "statut": "possede",
+   "maj_le": "2026-12-04T20:28:24",
+   "developpeur": "Infinity Mugen Team",
+   "editeur": "Infinity Mugen Team",
+   "mame_nom": null,
+   "jaquette": false,
+   "jaquette_empreinte": null,
+   "images": {},
+   "medias_nb": 0,
+   "medias_empreinte": null,
+   "documents": {},
+   "documents_empreinte": null,
+   "bonus": 0,
+   "bonus_empreinte": null,
+   "versions": 1,
+   "origine": "firehouse",
+   "boutiques": []
+  }
+ ]
+}

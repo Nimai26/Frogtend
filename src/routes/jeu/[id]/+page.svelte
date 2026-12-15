@@ -26,13 +26,81 @@
   import { ajouterUneVersion, jeuSurPc, mettreDansLaLudotheque, rechargerJeuxDuPc, reprendre, retirerUneVersion, tele } from '$lib/ludotheque/telechargements.svelte';
   import type { AvisVersion } from '$lib/ludotheque/versions';
   import { aCartes, cartesSurPc } from '$lib/ludotheque/cartes';
-  import { nomAffiche } from '$lib/ludotheque/ludotheque.svelte';
+  import { ludo, nomAffiche, ouvrirEspace } from '$lib/ludotheque/ludotheque.svelte';
   import { attenteEmulateurSeul, boutonEmulateurSeul, emulateursDuJeu, gererJeu, installer, jouer, jouerAvec, lancementImpossible, libelleEmulateurSeul, ouvrirEmulateurSeul, partie } from '$lib/ludotheque/jeu.svelte';
   import { libellePreparation } from '$lib/emulateurs/pret.svelte';
   import BlocParties from '$lib/parties/BlocParties.svelte';
   import { aDesEmplacements } from '$lib/parties/parties';
+  import { actionFicheBoutique, estFicheBoutique, libellePossesseurs, nomBoutique } from '$lib/ludotheque/origine';
+  import type { JeuResume, LigneBoutique } from '$lib/api';
 
   let fiche = $state<Fiche | null>(null);
+  // Contrat 1.69 : la fiche dont une copie a été demandée pendant cette visite (le bouton devient « Demande envoyée »).
+  let copieDemandee = $state<number | null>(null);
+  // Le message « Demande envoyée » reçoit le focus (clavier, manette) : le bouton qui l'avait a disparu.
+  let confirmationCopie = $state<HTMLElement | null>(null);
+  $effect(() => {
+    confirmationCopie?.focus();
+  });
+  // Contrat 1.69 : les cartes de boutique de CE PC reliées à cette fiche (lues dans le cache du profil, sans Firehouse).
+  let cartesDuPc = $state<JeuResume[]>([]);
+  const ficheBoutiqueId = $derived(fiche && estFicheBoutique(fiche) && fiche.boutiques?.length ? fiche.id : null);
+  $effect(() => {
+    const f = ficheBoutiqueId;
+    cartesDuPc = [];
+    if (f === null) return;
+    let annule = false;
+    api
+      .ficheCartesDuPc(f)
+      .then((l) => {
+        if (!annule) cartesDuPc = l;
+      })
+      .catch(() => {});
+    return () => {
+      annule = true;
+    };
+  });
+  /** « Epic Games », « Steam et GOG »… */
+  const nomsBoutiques = (b: LigneBoutique[] | null | undefined) => {
+    const n = [...new Set((b ?? []).map((x) => nomBoutique(x.source)))];
+    return n.length > 1 ? `${n.slice(0, -1).join(', ')} ou ${n[n.length - 1]}` : (n[0] ?? 'sa boutique');
+  };
+  /** « ▶ Aller au jeu » : sa carte, choisie dans « Ma ludothèque ». */
+  async function allerAuJeu(carte: JeuResume) {
+    await ouvrirEspace('ludotheque');
+    ludo.selection = carte;
+    await goto('/');
+  }
+  // Le nom du compte de ce profil, pour dire « toi » dans la forme ADMIN de `possesseurs` (qui ne porte pas `moi`) :
+  // demandé seulement quand une ligne nommée sans `moi` est là. Jamais journalisé.
+  let moiNom = $state<string | null>(null);
+  const possesseursNommes = $derived(!!fiche?.possesseurs?.some((p) => !!p.username && !p.moi));
+  const possedePar = $derived(libellePossesseurs(fiche?.possesseurs, moiNom));
+  $effect(() => {
+    if (!possesseursNommes || moiNom !== null) return;
+    api
+      .compte()
+      .then((c) => (moiNom = c?.username ?? ''))
+      .catch(() => (moiNom = ''));
+  });
+
+  /** Contrat 1.69 § 3 : demander une copie installable d'un jeu possédé dans une boutique (`POST /demandes`). */
+  async function demanderUneCopie(f: Fiche) {
+    const a = actionFicheBoutique(f);
+    if (a.sorte !== 'demander') return;
+    const oui = await confirmer(`📨 Demander une copie de « ${f.titre} » ?`, {
+      message: 'Firehouse fera valider la demande, cherchera le jeu et le téléchargera. Il apparaîtra ensuite dans le Catalogue Firehouse.',
+      libelleValider: '📨 Demander',
+    });
+    if (!oui) return;
+    try {
+      await api.demanderJeu(a.launchbox_id);
+      copieDemandee = f.id;
+      toast(`📨 Demande envoyée pour « ${f.titre} ».`);
+    } catch (e) {
+      toast(`La demande n’est pas partie : ${motifDuRefus(e)}`, 'erreur');
+    }
+  }
   // M5a : « 🎯 Jouer avec le trainer » — seulement pour un jeu PC installé dont un trainer est installé sur ce PC (lu sur
   // le PC, sans Firehouse ; relu à chaque fiche).
   const idPcTrainer = $derived.by(() => {
@@ -413,6 +481,7 @@
           {/if}
           {#if ageConseille(infos)}<dt>Âge</dt><dd>{ageConseille(infos)}</dd>{/if}
           {#if noteSurCinq(infos?.note)}<dt>Avis des joueurs</dt><dd><span aria-hidden="true">★</span> {noteSurCinq(infos?.note)}</dd>{/if}
+          {#if possedePar}<dt>Possédé par</dt><dd>{possedePar}</dd>{/if}
         </dl>
       </div>
     </section>
@@ -506,7 +575,29 @@
     <section class="cx-block" id="versions">
       <h3 tabindex="-1">📦 Versions disponibles</h3>
       {#if ajoutPossible === false && !horsLigne}<p class="muted">Aucune autre version ne peut s’ajouter à ce jeu (seulement pour des ROM ou des images disque).</p>{/if}
-      {#if !fiche.versions?.length}
+      {#if !fiche.versions?.length && estFicheBoutique(fiche)}
+        <!-- Contrat 1.69 : un jeu possédé dans une boutique, sans copie chez Firehouse : rien à mettre dans la
+             ludothèque ; il se joue par sa boutique, ou une copie se demande. -->
+        {@const a = actionFicheBoutique(fiche)}
+        {#if a.sorte === 'possede'}
+          <p class="tag ok">{a.texte}</p>
+          {#if cartesDuPc.length}
+            <!-- La carte de ce jeu est sur ce PC : on y va (elle se joue ou s'installe par sa boutique). -->
+            <button class="btn primary" onclick={() => allerAuJeu(cartesDuPc[0])}>▶ Aller au jeu</button>
+          {:else}
+            <p class="muted">Installe-le depuis {nomsBoutiques(fiche.boutiques)} : il apparaîtra dans « Ma ludothèque ». Firehouse n’en a pas de copie à installer.</p>
+          {/if}
+        {:else}
+          <p class="muted">Ce jeu est possédé dans une boutique : Firehouse n’en a pas de copie à installer.</p>
+          {#if a.sorte === 'demander' && !horsLigne}
+            {#if copieDemandee === fiche.id}
+              <p class="tag ok" tabindex="-1" bind:this={confirmationCopie}>📨 Demande envoyée</p>
+            {:else}
+              <button class="btn" onclick={() => fiche && demanderUneCopie(fiche)}>{a.texte}</button>
+            {/if}
+          {/if}
+        {/if}
+      {:else if !fiche.versions?.length}
         <p class="muted">Aucune version n’est encore rangée dans Firehouse pour ce jeu.</p>
       {:else}
         <div class="versions">

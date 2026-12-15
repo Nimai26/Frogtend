@@ -30,6 +30,8 @@
   import { originesCarte } from '$lib/boutiques/copies';
   import { aDesEmplacements } from '$lib/parties/parties';
   import { adressePageTriches, trichesPendantLaPartie } from '$lib/mods/pageTriches';
+  import { estFicheBoutique } from './origine';
+  import FicheDeLaCarte from './FicheDeLaCarte.svelte';
 
   const j = $derived(ludo.selection);
   // Un jeu réuni (A6c) : sa copie sur ce PC peut être une autre que la carte (la carte Steam, la copie GOG installée).
@@ -46,6 +48,8 @@
   /** Seb 05/12 : l'installation de ce jeu par Epic ou Steam, suivie (sa progression) ; `null` : rien en cours. */
   const installBoutique = $derived(j && estJeuDeBoutique(j) ? installationDe(j) : null);
   let ajout = $state(false);
+  /** Contrat 1.69 : la boutique a-t-elle donné un résumé (`FicheBoutique`) ? Sinon, celui de la fiche de Firehouse. */
+  let resumeBoutique = $state<'attente' | 'avec' | 'sans'>('attente');
 
   /** Lot C4c-1 : ce jeu GOG installé se lance directement (le cœur a lu sa tâche, sans rien rendre d'autre) : la fiche
    * dit alors la contrepartie, une fois. */
@@ -146,7 +150,9 @@
             {j.installe ? '▶ Jouer' : '⬇ Installer'} <span class="muted">({libelleOuverture(j)})</span>
           </button>
         {/if}
-      {:else if catalogue && !surPc}
+      {:else if catalogue && !surPc && !estFicheBoutique(j)}
+        <!-- Contrat 1.69 : jamais pour une fiche `boutique` (rien à mettre dans la ludothèque ; elle n'est d'ailleurs pas
+             dans la grille du catalogue). -->
         <button class="btn primary grand" onclick={ajouter} disabled={ajout}>
           {ajout ? 'Préparation…' : '➕ Mettre dans ma ludothèque'}
         </button>
@@ -205,7 +211,7 @@
       {#if j.annee}<dt>Année</dt><dd>{j.annee}</dd>{/if}
       {#if j.developpeur}<dt>Développeur</dt><dd>{j.developpeur}</dd>{/if}
       {#if j.editeur}<dt>Éditeur</dt><dd>{j.editeur}</dd>{/if}
-      {#if catalogue && j.versions != null}<dt>Versions</dt><dd>{j.versions || 'aucune pour l’instant'}</dd>{/if}
+      {#if catalogue && j.versions != null && !estFicheBoutique(j)}<dt>Versions</dt><dd>{j.versions || 'aucune pour l’instant'}</dd>{/if}
       {#if surPc}<dt>Sur ce PC</dt><dd title={surPc.installation?.boutique ? surPc.installation.dossier : surPc.dossier}>{surPc.installation?.boutique ? surPc.installation.dossier : surPc.dossier}</dd>{/if}
       {#if surPc?.temps_jeu}<dt>Temps de jeu</dt><dd>{duree(surPc.temps_jeu)}</dd>{/if}
       {#if (surPc?.installation?.versions?.length ?? 0) > 1}
@@ -227,7 +233,9 @@
       {/if}
     </dl>
     {#if !catalogue && surPc?.installation}<BlocDecompression id={idPc} titre={j.titre} />{/if}
-    {#if !catalogue && estJeuDeBoutique(j) && j.source !== 'local'}<FicheBoutique jeu={j} />{/if}
+    {#if !catalogue && estJeuDeBoutique(j) && j.source !== 'local'}<FicheBoutique jeu={j} bind:resume={resumeBoutique} />{/if}
+    <!-- Contrat 1.69 : la fiche de Firehouse de cette carte de boutique (« 📄 Voir la fiche », son résumé si la boutique n'en a pas), si ce profil la voit. -->
+    {#if !catalogue && estJeuDeBoutique(j) && j.source !== 'local'}<FicheDeLaCarte carte={j.id} {resumeBoutique} />{/if}
     {#if !catalogue}<BlocSucces jeu={j} surPc={!!surPc?.installation} idPc={idPc} />{/if}
     {#if !catalogue && surPc?.installation}<BlocContenus id={idPc} titre={j.titre} plateforme={surPc.plateforme ?? j.plateforme} />{/if}
     <!-- M2a : les mods d'un jeu PC installé sur ce PC — un résumé et « 🧩 Gérer les mods » (la page des mods, où se

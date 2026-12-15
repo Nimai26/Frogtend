@@ -35,7 +35,8 @@ pub struct Plateforme {
 /// « 2 » (18/10) : `images`, `medias_empreinte`, `documents`, `documents_empreinte` (contrats 1.6 et 1.7).
 /// « 3 » (18/10, 0.67.1) : assainit les caches où le mode simulé avait rangé ses jeux d'exemple (avant qu'il ait son
 /// dossier à part) — tout est relu, et les fiches gardées repartent de zéro (celle de Dune pouvait être l'exemple).
-pub const SCHEMA_CATALOGUE: &str = "3";
+/// « 4 » (15/12, contrat 1.69) : `origine` et `boutiques` (les fiches des jeux de boutique).
+pub const SCHEMA_CATALOGUE: &str = "4";
 
 /// Un visuel mis en avant pour un type (contrat 1.6, `images` du catalogue) : ses dimensions d'ORIGINE et son
 /// empreinte (le visuel gardé n'est relu que quand elle change).
@@ -65,6 +66,39 @@ fn images_tolerantes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<BT
             .filter_map(|(k, x)| serde_json::from_value::<ImageResume>(x.clone()).ok().map(|i| (k.clone(), i)))
             .collect()
     }))
+}
+
+/// Une ligne de `boutiques` (contrat 1.69) : la boutique (`steam`, `epic`, `gog`…) et l'id du jeu DANS elle (appid
+/// Steam, AppName Epic, id GOG).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct LigneBoutique {
+    pub source: String,
+    pub id: String,
+}
+
+/// `boutiques` : chaque ligne lue à part (une ligne illisible ou vide est laissée, pas toutes) ; `null` ou autre
+/// chose qu'un tableau : `None` (inconnu). Un id numérique (appid Steam envoyé en nombre) est lu comme texte.
+fn boutiques_tolerantes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<LigneBoutique>>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(v.as_array().map(|l| {
+        l.iter()
+            .filter_map(|x| {
+                let source = x.get("source")?.as_str()?.trim().to_ascii_lowercase();
+                let id = match x.get("id")? {
+                    Value::String(s) => s.trim().to_string(),
+                    Value::Number(n) => n.to_string(),
+                    _ => return None,
+                };
+                (!source.is_empty() && !id.is_empty()).then_some(LigneBoutique { source, id })
+            })
+            .collect()
+    }))
+}
+
+/// Contrat 1.69 : une fiche « de boutique » (possédée dans une boutique, sans version chez Firehouse). Seul `origine`
+/// le dit, jamais `versions == 0` (un jeu en attente a aussi 0 version).
+pub fn est_fiche_boutique(j: &JeuResume) -> bool {
+    j.origine.as_deref() == Some("boutique")
 }
 
 /// Ce qu'une carte de la grille affiche d'un jeu.
@@ -108,6 +142,17 @@ pub struct JeuResume {
     pub documents: Option<BTreeMap<String, u32>>,
     #[serde(default, deserialize_with = "tolerant", skip_serializing_if = "Option::is_none")]
     pub documents_empreinte: Option<String>,
+    // --- Contrat 1.69 : les fiches des jeux PC de boutique ---
+    /// `firehouse` (Firehouse a, ou aura, les fichiers du jeu) ou `boutique` (fiche possédée sans aucune version :
+    /// rien à installer depuis Firehouse). `None` : serveur d'avant 1.69. Jamais déduit de `versions` (un jeu en
+    /// attente a aussi 0 version) : voir `est_fiche_boutique`.
+    #[serde(default, deserialize_with = "tolerant", skip_serializing_if = "Option::is_none")]
+    pub origine: Option<String>,
+    /// Les lignes de la bibliothèque de CE profil pour ce jeu (`source` et `id` de `PUT /pc/bibliotheque`) : de quoi
+    /// relier la fiche aux cartes du PC (`id_boutique(source, id)`). `[]` si le profil ne possède pas le jeu.
+    /// (Pas `boutique`/`source` : ces noms sont déjà ceux des cartes du PC.)
+    #[serde(default, deserialize_with = "boutiques_tolerantes", skip_serializing_if = "Option::is_none")]
+    pub boutiques: Option<Vec<LigneBoutique>>,
     // --- Jeux des boutiques de la personne (lot 9, id NÉGATIF ; jamais dans le catalogue de Firehouse) ---
     /// D'où vient la ligne : `steam` (API Steam) ou `galaxy` (GOG Galaxy) ; absent pour Firehouse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,9 +304,14 @@ pub fn id_boutique(boutique: &str, cle: &str) -> i64 {
 fn restreindre(p: &str) -> String {
     // Une copie réunie sous une autre carte (A6c : `maitre` faux) n'est jamais une ligne de plus.
     format!(
-        "(({p} IS NULL AND id > 0) OR ({p} IS NOT NULL AND ((id < 0 AND id NOT IN (SELECT value FROM json_each({p})) AND COALESCE(json_extract(brut, '$.maitre'), 1) = 1) OR (id > 0 AND id IN (SELECT value FROM json_each({p}))))))"
+        "(({p} IS NULL AND id > 0 AND {PAS_BOUTIQUE}) OR ({p} IS NOT NULL AND ((id < 0 AND id NOT IN (SELECT value FROM json_each({p})) AND COALESCE(json_extract(brut, '$.maitre'), 1) = 1) OR (id > 0 AND id IN (SELECT value FROM json_each({p}))))))"
     )
 }
+
+/// Contrat 1.69 (décision de Seb, 15/12) : les fiches `boutique` ne sont PAS mêlées au « Catalogue Firehouse »
+/// (ni à ses plateformes, ses genres, son hasard, ses totaux) ; elles restent dans le cache du profil, pour relier les
+/// cartes du PC (`Cache::fiches_par_carte`) et pour la recherche.
+const PAS_BOUTIQUE: &str = "COALESCE(json_extract(brut, '$.origine'), '') <> 'boutique'";
 
 /// Une fiche RÉUNIE à une autre chez Firehouse (contrat 1.14) : `ancien` → `nouveau`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -384,6 +434,9 @@ pub struct Liste {
 
 pub struct Cache {
     db: Connection,
+    /// Contrat 1.69 : la table carte du PC → fiche, calculée une fois (`fiches_par_carte`) et gardée tant que les
+    /// fiches de ce profil ne changent pas (remise à zéro par `oublier_liens` à chaque écriture du catalogue).
+    liens: std::sync::Mutex<Option<std::sync::Arc<BTreeMap<i64, i64>>>>,
 }
 
 impl Cache {
@@ -424,16 +477,19 @@ impl Cache {
                 db.execute(&format!("ALTER TABLE plateformes ADD COLUMN {colonne}"), [])?;
             }
         }
-        Ok(Cache { db })
+        Ok(Cache { db, liens: Default::default() })
     }
 
     /// Remplace TOUT le catalogue d'un coup (transaction) : un jeu devenu invisible pour ce profil disparaît.
     pub fn remplacer(&mut self, plateformes: &[Plateforme], jeux: &[JeuResume], quand: &str) -> Resultat<()> {
+        self.oublier_liens();
         let tx = self.db.transaction()?;
         // Un cache d'un ancien schéma : ses fiches gardées aussi repartent de zéro (relues à la prochaine ouverture).
         let schema: Option<String> =
             tx.query_row("SELECT valeur FROM meta WHERE cle = 'schema_catalogue'", [], |r| r.get(0)).optional()?;
-        if schema.as_deref() != Some(SCHEMA_CATALOGUE) {
+        // Seulement avant le schéma « 3 » (le mode simulé avait pu y ranger ses exemples) : la montée « 3 » → « 4 » (contrat
+        // 1.69) relit le catalogue, mais garde les fiches (hors ligne, elles restent consultables).
+        if schema.as_deref().and_then(|v| v.parse::<u32>().ok()).is_none_or(|v| v < 3) {
             tx.execute("DELETE FROM fiches", [])?;
         }
         tx.execute("DELETE FROM jeux WHERE id > 0", [])?;
@@ -477,6 +533,7 @@ impl Cache {
         ids_visibles: &[i64],
         quand: &str,
     ) -> Resultat<(usize, usize)> {
+        self.oublier_liens();
         let tx = self.db.transaction()?;
         tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS visibles (id INTEGER PRIMARY KEY); DELETE FROM visibles;")?;
         {
@@ -539,6 +596,12 @@ impl Cache {
         Ok(self.db.query_row("SELECT COUNT(*) FROM jeux WHERE id > 0", [], |r| r.get::<_, i64>(0))? as u64)
     }
 
+    /// Le nombre de jeux du « Catalogue Firehouse » (sans les fiches `boutique`, contrat 1.69) : celui que dit le bilan
+    /// d'une synchronisation.
+    pub fn nombre_au_catalogue(&self) -> Resultat<u64> {
+        Ok(self.db.query_row(&format!("SELECT COUNT(*) FROM jeux WHERE id > 0 AND {PAS_BOUTIQUE}"), [], |r| r.get::<_, i64>(0))? as u64)
+    }
+
     pub fn synchronise_le(&self) -> Resultat<Option<String>> {
         Ok(self.meta("synchronise_le")?)
     }
@@ -547,6 +610,7 @@ impl Cache {
     /// synchronisation) : le jeton appartient désormais à un AUTRE compte. Les jeux des boutiques (id < 0, importés par
     /// la personne elle-même) restent. Le nouveau `compte` est retenu dans la MÊME transaction (tout ou rien).
     pub fn vider_firehouse(&mut self, compte: &str) -> Resultat<()> {
+        self.oublier_liens();
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM jeux WHERE id > 0", [])?;
         tx.execute("DELETE FROM plateformes", [])?;
@@ -706,6 +770,7 @@ impl Cache {
     /// fin). Rien n'est écrit si les cartes sont les mêmes qu'avant (une relecture sans nouveauté ne coûte qu'une
     /// lecture). Rend `true` si quelque chose a été écrit.
     pub fn remplacer_boutique_sans_reunir(&mut self, source: &str, jeux: &[JeuResume]) -> Resultat<bool> {
+        self.oublier_liens();
         let comparable = |j: JeuResume| serde_json::to_value(sans_reunion(j)).unwrap_or_default();
         let avant: BTreeMap<i64, serde_json::Value> = self.jeux_de_source(source)?.into_iter().map(|j| (j.id, comparable(j))).collect();
         let apres: BTreeMap<i64, serde_json::Value> = jeux.iter().filter(|j| j.id < 0).map(|j| (j.id, comparable(j.clone()))).collect();
@@ -763,6 +828,7 @@ impl Cache {
     /// SV4 : ajoute des cartes de boutique (id négatif) SANS toucher aux autres cartes de leur source (jamais
     /// `remplacer_boutique`, qui efface et réécrit toute la source). Même écriture qu'`ajouter_locaux`.
     pub fn ajouter_cartes(&mut self, jeux: &[JeuResume]) -> Resultat<usize> {
+        self.oublier_liens();
         self.ajouter_locaux(jeux)
     }
 
@@ -873,6 +939,36 @@ impl Cache {
         Ok(l)
     }
 
+    /// Contrat 1.69 : la fiche de Firehouse de chaque carte de boutique du PC, lue dans `boutiques` des fiches gardées
+    /// pour CE profil (`id_boutique(source, id)` = l'id de la carte : Steam l'appid, Epic l'AppName, GOG l'id GOG).
+    /// Plusieurs fiches pour une même carte : une fiche `firehouse` d'abord (elle a une copie), puis la plus petite
+    /// (stable). Calculée UNE fois puis gardée en mémoire jusqu'à la prochaine écriture du catalogue. Jamais écrite.
+    pub fn fiches_par_carte(&self) -> Resultat<std::sync::Arc<BTreeMap<i64, i64>>> {
+        if let Some(l) = self.liens.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Ok(l);
+        }
+        let mut st = self.db.prepare(
+            "SELECT jeux.id, json_extract(b.value, '$.source'), json_extract(b.value, '$.id')
+             FROM jeux, json_each(jeux.brut, '$.boutiques') b
+             WHERE jeux.id > 0 AND json_type(jeux.brut, '$.boutiques') = 'array'
+             ORDER BY COALESCE(json_extract(jeux.brut, '$.origine'), '') = 'firehouse' DESC, jeux.id",
+        )?;
+        let mut l = BTreeMap::new();
+        let lignes = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)))?;
+        for x in lignes {
+            let (fiche, Some(source), Some(id)) = x? else { continue };
+            l.entry(id_boutique(&source, &id)).or_insert(fiche);
+        }
+        let l = std::sync::Arc::new(l);
+        *self.liens.lock().unwrap_or_else(|e| e.into_inner()) = Some(l.clone());
+        Ok(l)
+    }
+
+    /// Oublie la table carte → fiche gardée (le catalogue de ce profil change) : elle sera recalculée au besoin.
+    pub fn oublier_liens(&self) {
+        *self.liens.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     pub fn jeu(&self, id: i64) -> Resultat<Option<JeuResume>> {
         let brut: Option<String> =
             self.db.query_row("SELECT brut FROM jeux WHERE id = ?1", [id], |r| r.get(0)).optional()?;
@@ -904,6 +1000,7 @@ impl Cache {
     /// Firehouse vient de répondre 410 pour ce numéro (contrat 1.14) : ce n'est plus une fiche vivante pour ce profil,
     /// elle sort de son catalogue gardé (sa réunion, elle, est gardée à part par `garder_fusions`).
     pub fn retirer_reunie(&self, id: i64) -> Resultat<()> {
+        self.oublier_liens();
         if id > 0 {
             self.db.execute("DELETE FROM jeux WHERE id = ?1", [id])?;
         }
@@ -1346,6 +1443,135 @@ pub(crate) mod tests {
         assert!(c.fiche(111).unwrap().is_some(), "la fiche d'un jeu inchangé reste");
         assert_eq!(c.derniere_modification().unwrap().as_deref(), Some("2026-09-30T10:00:00"));
         assert_eq!(c.nombre_de_jeux().unwrap(), 2);
+    }
+
+    /// Le relevé réel du contrat 1.69 (fixtures/contrat169) : la page 1 du catalogue.
+    fn page_169() -> Page {
+        let v: Value = serde_json::from_str(include_str!("../fixtures/contrat169/catalogue-page1.json")).unwrap();
+        lire_page(&v, 1)
+    }
+
+    #[test]
+    fn la_page_reelle_1_69_lit_origine_et_boutiques() {
+        let p = page_169();
+        assert_eq!(p.jeux.iter().map(|j| j.id).collect::<Vec<_>>(), [31850, 31613, 31495, 24304]);
+        assert_eq!((p.encore, p.ids_visibles.as_ref().map(Vec::len)), (Some(true), Some(4)));
+        let ligne = |s: &str, i: &str| Some(vec![LigneBoutique { source: s.into(), id: i.into() }]);
+        assert_eq!(p.jeux[0].boutiques, ligne("epic", "Eel"));
+        assert_eq!(p.jeux[1].boutiques, ligne("gog", "1423049311"));
+        assert_eq!(p.jeux[2].boutiques, ligne("steam", "813780"));
+        assert_eq!(p.jeux[3].boutiques, Some(vec![]));
+        assert_eq!(p.jeux.iter().map(est_fiche_boutique).collect::<Vec<_>>(), [true, true, true, false]);
+        assert_eq!(p.jeux[3].origine.as_deref(), Some("firehouse"));
+        // Les champs déjà connus restent lus (jaquette : Firehouse n'en a pas encore pour ces fiches).
+        assert_eq!((p.jeux[0].versions, p.jeux[0].jaquette, p.jeux[0].titre.as_str()), (Some(0), Some(false), "Kingdom Come: Deliverance"));
+        // Gardé puis relu par le cache : les champs survivent (`brut`).
+        let mut c = Cache::en_memoire().unwrap();
+        c.remplacer(&[], &p.jeux, "t").unwrap();
+        assert_eq!(c.jeu(31850).unwrap().unwrap().boutiques, ligne("epic", "Eel"));
+    }
+
+    #[test]
+    fn origine_et_boutiques_se_lisent_avec_tolerance() {
+        let v = json!({"jeux": [
+            {"id": 1, "titre": "A", "origine": 5, "boutiques": "epic"},
+            {"id": 2, "titre": "B", "origine": "boutique", "boutiques": [{"source": "Steam", "id": 620}, {"source": "epic"}, 7, {"source": "", "id": "x"}, {"source": "gog", "id": " 12 "}]},
+            {"id": 3, "titre": "C"}
+        ]});
+        let p = lire_page(&v, 1);
+        assert_eq!(p.jeux.len(), 3, "jamais un jeu écarté pour ces champs");
+        assert_eq!((p.jeux[0].origine.clone(), p.jeux[0].boutiques.clone()), (None, None));
+        assert_eq!(
+            p.jeux[1].boutiques,
+            Some(vec![LigneBoutique { source: "steam".into(), id: "620".into() }, LigneBoutique { source: "gog".into(), id: "12".into() }]),
+            "ligne par ligne : les illisibles laissées"
+        );
+        assert_eq!((p.jeux[2].origine.clone(), p.jeux[2].boutiques.clone()), (None, None));
+        // Jamais déduit de `versions: 0` (un jeu en attente a aussi 0 version).
+        assert!(!est_fiche_boutique(&JeuResume { versions: Some(0), statut: Some("recherche".into()), ..Default::default() }));
+    }
+
+    #[test]
+    fn les_fiches_boutique_ne_sont_pas_dans_le_catalogue_firehouse() {
+        let mut c = Cache::en_memoire().unwrap();
+        c.remplacer(&[], &page_169().jeux, "t").unwrap();
+        // Le catalogue : la seule ligne `firehouse` (plateformes, genres, hasard et totaux compris).
+        let l = c.lister(&Filtre::default(), None, &[]).unwrap();
+        assert_eq!((l.jeux.iter().map(|j| j.id).collect::<Vec<_>>(), l.total, l.total_ludotheque), (vec![24304], 1, 1));
+        assert_eq!(c.lister(&Filtre { boutique: Some("firehouse".into()), ..Default::default() }, None, &[]).unwrap().total, 1);
+        assert_eq!(c.plateformes(None).unwrap().iter().map(|p| p.nom.as_str()).collect::<Vec<_>>(), ["MUGEN"]);
+        assert!(!c.genres(None, None).unwrap().contains(&"Bac à sable".to_string()));
+        for _ in 0..20 {
+            assert_eq!(c.au_hasard(None, None).unwrap().map(|j| j.id), Some(24304));
+        }
+        // Elles restent dans le cache du profil (liens des cartes, recherche, synchronisation).
+        assert!(c.contient(31850).unwrap());
+        assert_eq!(c.nombre_de_jeux().unwrap(), 4);
+    }
+
+    #[test]
+    fn chaque_carte_de_boutique_trouve_sa_fiche_par_id_boutique() {
+        let mut c = Cache::en_memoire().unwrap();
+        c.remplacer(&[], &page_169().jeux, "t").unwrap();
+        let liens = c.fiches_par_carte().unwrap();
+        // Les ids des cartes du PC (`noyau::carte_de_boutique` : `id_boutique(boutique, clé)`).
+        assert_eq!(liens.get(&id_boutique("epic", "Eel")), Some(&31850));
+        assert_eq!(liens.get(&id_boutique("gog", "1423049311")), Some(&31613));
+        assert_eq!(liens.get(&id_boutique("steam", "813780")), Some(&31495));
+        assert_eq!(liens.len(), 3, "la ligne `firehouse` sans boutique ne relie rien");
+        // Un cache d'avant 1.69 (sans `boutiques`) : aucun lien, sans erreur.
+        let mut ancien = cache_exemple();
+        assert!(ancien.fiches_par_carte().unwrap().is_empty());
+        ancien.remplacer_boutique("galaxy", &[jeu_de_boutique("galaxy", "epic", "Eel", "Kingdom Come", true)]).unwrap();
+        assert!(ancien.fiches_par_carte().unwrap().is_empty(), "une carte du PC n'est jamais prise pour une fiche");
+    }
+
+    #[test]
+    fn la_table_des_liens_est_gardee_puis_recalculee_quand_le_catalogue_change() {
+        let mut c = Cache::en_memoire().unwrap();
+        c.remplacer(&[], &page_169().jeux, "t").unwrap();
+        let a = c.fiches_par_carte().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&a, &c.fiches_par_carte().unwrap()), "calculée une seule fois");
+        // Une fiche `firehouse` (une copie rangée) qui vise la même carte que la fiche `boutique` 31850 l'emporte, même
+        // avec un numéro plus grand ; l'incrément remet la table à jour.
+        let mut copie = page_169().jeux[3].clone();
+        copie.id = 40000;
+        copie.boutiques = Some(vec![LigneBoutique { source: "epic".into(), id: "Eel".into() }]);
+        c.appliquer_increment(&[], &[copie], &[31850, 31613, 31495, 24304, 40000], "t2").unwrap();
+        let b = c.fiches_par_carte().unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&a, &b));
+        assert_eq!(b.get(&id_boutique("epic", "Eel")), Some(&40000));
+        // Un compte changé : plus aucun lien.
+        c.vider_firehouse("autre").unwrap();
+        assert!(c.fiches_par_carte().unwrap().is_empty());
+    }
+
+    #[test]
+    fn la_montee_au_schema_4_relit_tout_et_un_increment_change_l_origine() {
+        let mut c = Cache::en_memoire().unwrap();
+        c.remplacer(&[], &page_169().jeux, "t").unwrap();
+        assert_eq!(c.meta("schema_catalogue").unwrap().as_deref(), Some("4"));
+        // Un cache du schéma « 3 » : la synchronisation suivante le relit en entier (noyau, `a_jour`) ; ses fiches gardées
+        // restent (seul un schéma d'avant « 3 » les efface).
+        c.ecrire_meta("schema_catalogue", "3").unwrap();
+        c.garder_fiche(24304, &json!({"id": 24304}), "t").unwrap();
+        assert_ne!(c.meta("schema_catalogue").unwrap().as_deref(), Some(SCHEMA_CATALOGUE));
+        c.remplacer(&[], &page_169().jeux, "t2").unwrap();
+        assert_eq!(c.meta("schema_catalogue").unwrap().as_deref(), Some(SCHEMA_CATALOGUE));
+        assert!(c.fiche(24304).unwrap().is_some(), "3 → 4 garde les fiches");
+        c.ecrire_meta("schema_catalogue", "2").unwrap();
+        c.remplacer(&[], &page_169().jeux, "t2").unwrap();
+        assert_eq!(c.fiche(24304).unwrap(), None, "2 → 4 les efface");
+        // Firehouse range une copie de Kingdom Come : la fiche devient `firehouse` (son `maj_le` avance) et entre au
+        // catalogue ; ses `boutiques` relient toujours la carte Epic.
+        let mut kcd = page_169().jeux[0].clone();
+        kcd.origine = Some("firehouse".into());
+        kcd.versions = Some(1);
+        kcd.maj_le = Some("2026-12-16T10:00:00".into());
+        c.appliquer_increment(&[], &[kcd], &[31850, 31613, 31495, 24304], "t3").unwrap();
+        let l = c.lister(&Filtre::default(), None, &[]).unwrap();
+        assert_eq!(l.jeux.iter().map(|j| j.id).collect::<Vec<_>>(), [31850, 24304], "triés par titre");
+        assert_eq!(c.fiches_par_carte().unwrap().get(&id_boutique("epic", "Eel")), Some(&31850));
     }
 
     #[test]

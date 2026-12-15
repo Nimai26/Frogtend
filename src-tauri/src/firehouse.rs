@@ -677,6 +677,35 @@ mod tests {
         assert!(matches!(c.brute(reqwest::Method::GET, "/abime", None, &[]).await, Err(Erreur::Serveur(_))));
     }
 
+    /// Contrat 1.69 (§ 8.3) : Firehouse ne sert les fiches `boutique` qu'à un client dont la version (`User-Agent:
+    /// Frogtend/<version>`) atteint V_ORIGINE. Les trois canaux l'envoient : JSON (`obtenir`), flux d'un fichier
+    /// (téléchargement) et réponse brute.
+    #[tokio::test]
+    async fn les_trois_canaux_envoient_le_user_agent_frogtend() {
+        let ua = concat!("Frogtend/", env!("CARGO_PKG_VERSION"));
+        let s = MockServer::start();
+        let json = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/catalogue").header("user-agent", ua);
+            t.status(200).json_body(serde_json::json!({"ok": true, "jeux": []}));
+        });
+        let fichier = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/fichier/1/2/0").header("user-agent", ua);
+            t.status(200).body("abc");
+        });
+        let brute = s.mock(|w, t| {
+            w.method(POST).path("/api/jeux/v1/reconcilier").header("user-agent", ua);
+            t.status(200).body("{}");
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        assert!(matches!(c.obtenir("/catalogue", None).await, Ok(Reponse::Corps { .. })));
+        let f = c.flux("/fichier/1/2/0", 0).await.unwrap();
+        assert_eq!(f.reponse.bytes().await.unwrap().as_ref(), b"abc");
+        assert_eq!(c.brute(reqwest::Method::POST, "/reconcilier", Some(b"{}".to_vec()), &[]).await.unwrap().statut, 200);
+        json.assert();
+        fichier.assert();
+        brute.assert();
+    }
+
     /// Contrat 1.52 (lot S5) : `HEAD …/fichier` d'un fichier complet porte `X-Modifie` ; absent (avant la 1.52, fichier
     /// pas complet) : `None`, jamais une date inventée.
     #[tokio::test]

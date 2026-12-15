@@ -4,15 +4,21 @@
   // captures. Rien n'est écrit chez les boutiques.
   import { adresseImageParUrl, api, type FicheBoutique, type JeuResume } from '$lib/api';
 
-  let { jeu }: { jeu: JeuResume } = $props();
+  /** `resume` (lié par le parent) : la boutique a-t-elle donné un résumé ? Contrat 1.69 : la fiche de Firehouse reliée
+   * à la carte (`FicheDeLaCarte`) ne montre le sien que si celle-ci n'en a pas (jamais deux résumés). */
+  let { jeu, resume = $bindable('attente') }: { jeu: JeuResume; resume?: 'attente' | 'avec' | 'sans' } = $props();
 
   let fiche = $state<FicheBoutique | null>(null);
 
   $effect(() => {
     const j = jeu;
     fiche = null;
+    resume = 'attente';
     const cle = j.cle_boutique;
-    if (!cle) return;
+    if (!cle) {
+      resume = 'sans';
+      return;
+    }
     const source = j.source === 'steam' ? 'steam' : 'galaxy';
     let annule = false;
     // Une courte attente : en faisant défiler la grille, seule la carte où l'on s'arrête est demandée (la boutique Steam
@@ -21,9 +27,13 @@
       api
         .boutiqueFiche(source, cle)
         .then((f) => {
-          if (!annule) fiche = f;
+          if (annule) return;
+          fiche = f;
+          resume = f?.resume ? 'avec' : 'sans';
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!annule) resume = 'sans';
+        });
     }, 300);
     return () => {
       annule = true;

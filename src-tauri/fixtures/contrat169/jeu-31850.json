@@ -1,0 +1,161 @@
+{
+ "ok": true,
+ "jeu": {
+  "id": 31850,
+  "titre": "Kingdom Come: Deliverance",
+  "titre_en": "Kingdom Come: Deliverance",
+  "annee": 2018,
+  "statut": "possede",
+  "resume": "Kingdom Come: Deliverance est un jeu de rôle en monde ouvert solo. Il se déroule en Bohême au début du XVe siècle, à une époque de troubles civils suivant la mort du roi Charles IV. Le joueur incarne Henry, le fils d'un forgeron dont le village est détruit par des forces d'invasion. Ayant survécu à l'attaque, Henry est entraîné dans le conflit entre nobles rivaux et doit naviguer entre guerre, politique et perte personnelle, tout en cherchant justice et en traçant sa propre voie dans un royaume fracturé.\n\nLe jeu met l'accent sur le réalisme et la précision historique plutôt que sur la fantasy. Henry commence avec des compétences limitées et sans entraînement au combat, ce qui oblige le joueur à développer progressivement sa maîtrise. Des activités telles que le combat, la lecture, l'alchimie et l'artisanat s'améliorent par la pratique, et les attributs physiques de Henry comme la force, la vitalité et le charisme progressent également par l'usage. Les choix effectués dans les quêtes et les interactions affectent la réputation et les relations de Henry, façonnant les opportunités qui s'offrent à lui. Des mini-jeux tels que les dés, les concours de tir à l'arc et le crochetage de serrures offrent des divertissements et des ressources.",
+  "genres": [
+   "Action",
+   "Jeu de rôle",
+   "Bac à sable"
+  ],
+  "affiche": "",
+  "plateforme": "Windows",
+  "plateforme_affichee": "Windows",
+  "developpeur": "Warhorse Studios",
+  "editeur": "Warhorse Studios",
+  "joueurs": "1",
+  "cooperatif": false,
+  "video": "http://cdn.akamai.steamstatic.com/steam/apps/256686725/movie_max.webm?t=1592317466",
+  "infos": {
+   "date_sortie": "2018-02-13",
+   "type_sortie": "Released",
+   "esrb": "M - Mature",
+   "pegi": null,
+   "note": 4.28282828282828,
+   "joueurs_min": null,
+   "joueurs_massif": false
+  },
+  "launchbox_id": 20196,
+  "version_la_plus_recente": null,
+  "versions": [],
+  "annexes": [],
+  "annexes_lues_le": "",
+  "images": [
+   {
+    "id": 1436127,
+    "type": "jaquette",
+    "region": "",
+    "largeur": 1054,
+    "hauteur": 1500,
+    "empreinte": "59f12a7079283b27d3b5b5bd6565725629ddb3712f98b2965dcd71646c9a32b2",
+    "principal": false,
+    "taille": 668787,
+    "source": "launchbox_local"
+   },
+   {
+    "id": 1436617,
+    "type": "jaquette",
+    "region": "World",
+    "largeur": 1535,
+    "hauteur": 2185,
+    "empreinte": "a4c55bc789a22fd9d61e6d1d5310f97bb71d5433edc77152fe8a528fd66a790b",
+    "principal": false,
+    "taille": 2189955,
+    "source": "launchbox_local"
+   },
+   {
+    "id": 389888,
+    "type": "boite_3d",
+    "region": "World",
+    "largeur": 827,
+    "hauteur": 1192,
+    "empreinte": "1c9606eb0dd255202b101d8b6a05d8902cac9cce201eba85375db8a7296c67df",
+    "principal": true,
+    "taille": 1490742,
+    "source": "launchbox"
+   },
+   {
+    "id": 1435956,
+    "type": "boite_3d",
+    "region": "",
+    "largeur": 567,
+    "hauteur": 878,
+    "empreinte": "cedc214279460ecad1704275c17d49a235d8822d90eaf8e40323ec0d42d17574",
+    "principal": false,
+    "taille": 277104,
+    "source": "launchbox_local"
+   },
+   {
+    "id": 389892,
+    "type": "logo",
+    "region": "",
+    "largeur": 549,
+    "hauteur": 139,
+    "empreinte": "27b6b12ed3c3e817df245b514b23206b2badabcbe05d6052b61204f5348f18c6",
+    "principal": true,
+    "taille": 14260,
+    "source": "launchbox"
+   },
+   {
+    "id": 389894,
+    "type": "fond",
+    "region": "",
+    "largeur": 1920,
+    "hauteur": 1080,
+    "empreinte": "a11c346d85e103acf8ac85c8f299e8eeb2f4b3d75222b6ef5838213e85ea5cac",
+    "principal": true,
+    "taille": 225338,
+    "source": "launchbox"
+   },
+   {
+    "id": 389898,
+    "type": "capture",
+    "region": "",
+    "largeur": 1920,
+    "hauteur": 1080,
+    "empreinte": "f2ca0be7e5e14017da88feaec1205ee48cc150688c797e0c56462723cd1b507b",
+    "principal": true,
+    "taille": 1527851,
+    "source": "launchbox"
+   },
+   {
+    "id": 389904,
+    "type": "capture",
+    "region": "",
+    "largeur": 1920,
+    "hauteur": 1080,
+    "empreinte": "76eae2957f9d4bd37ef0dd7fb19729e92c28199513b4533396ecf3a7a72aba83",
+    "principal": false,
+    "taille": 1489582,
+    "source": "launchbox"
+   },
+   {
+    "id": 389886,
+    "type": "banniere",
+    "region": "",
+    "largeur": 460,
+    "hauteur": 215,
+    "empreinte": "1c850b6e42324728e299799b6b7d275a61cb4fdf47030444d00440adab609114",
+    "principal": true,
+    "taille": 168450,
+    "source": "launchbox"
+   }
+  ],
+  "liens": [],
+  "univers": [],
+  "collection": {
+   "nombre": 0,
+   "objets": [],
+   "univers": []
+  },
+  "origine": "boutique",
+  "boutiques": [
+   {
+    "source": "epic",
+    "id": "Eel"
+   }
+  ],
+  "possesseurs": [
+   {
+    "username": "sebastien",
+    "boutique": "epic",
+    "compte_boutique": null,
+    "depuis": "2026-12-08T22:15:39"
+   }
+  ]
+ }
+}

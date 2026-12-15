@@ -1874,7 +1874,8 @@ impl Noyau {
     async fn annoncer(&self, id: i64, etat: &str) -> Option<Value> {
         let s = self.session().await.ok()?;
         // La fiche que ce profil voit (un import relié : celle de Firehouse ; un import seul : aucune).
-        let fiche = self.fiche_de(&s, id).ok().flatten();
+        // Contrat 1.69 : un jeu de boutique dont ce profil voit la fiche (`boutiques`) l'annonce sous cette fiche.
+        let fiche = self.fiche_vue_par_le_profil(&s, id).ok().flatten();
         match s.source.session(etat, fiche).await {
             Ok(v) => Some(v),
             Err(e) => {

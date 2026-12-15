@@ -1,0 +1,142 @@
+{
+ "ok": true,
+ "resultats": [
+  {
+   "launchbox_id": 20196,
+   "titre": "Kingdom Come: Deliverance",
+   "titre_fr": "",
+   "plateforme": "Windows",
+   "plateforme_affichee": "Windows",
+   "annee": 2018,
+   "genres": [
+    "Action",
+    "Jeu de rôle",
+    "Bac à sable"
+   ],
+   "developpeur": "Warhorse Studios",
+   "jaquette": "https://images.launchbox-app.com/b7c846d9-d2c8-4836-bc7c-05df92081df9.jpg",
+   "deja": {
+    "id": 31850,
+    "statut": "possede",
+    "origine": "boutique"
+   }
+  },
+  {
+   "launchbox_id": 455473,
+   "titre": "Kingdom Come: Deliverance II",
+   "titre_fr": "",
+   "plateforme": "Windows",
+   "plateforme_affichee": "Windows",
+   "annee": 2025,
+   "genres": [
+    "Action",
+    "Aventure",
+    "Jeu de rôle"
+   ],
+   "developpeur": "Warhorse Studios",
+   "jaquette": "https://images.launchbox-app.com/10a6609f-48a0-44f4-abc4-cdabfae77dd2.jpg",
+   "deja": null
+  },
+  {
+   "launchbox_id": 145405,
+   "titre": "Kingdom Come: Deliverance",
+   "titre_fr": "",
+   "plateforme": "Microsoft Xbox One",
+   "plateforme_affichee": "Microsoft Xbox One",
+   "annee": 2018,
+   "genres": [
+    "Jeu de rôle"
+   ],
+   "developpeur": "Warhorse Studios",
+   "jaquette": "https://images.launchbox-app.com/6a7d4d96-7345-45d3-bce6-2faaaef8a066.jpg",
+   "deja": null
+  },
+  {
+   "launchbox_id": 172230,
+   "titre": "Kingdom Come: Deliverance",
+   "titre_fr": "",
+   "plateforme": "Sony Playstation 4",
+   "plateforme_affichee": "PlayStation 4",
+   "annee": 2018,
+   "genres": [
+    "Action",
+    "Jeu de rôle"
+   ],
+   "developpeur": "Warhorse Studios",
+   "jaquette": "https://images.launchbox-app.com/5018ee56-e237-46a7-96cb-09ec6d122ab0.jpg",
+   "deja": null
+  },
+  {
+   "launchbox_id": 176226,
+   "titre": "Kingdom Come: Deliverance: Royal Edition",
+   "titre_fr": "",
+   "plateforme": "Microsoft Xbox One",
+   "plateforme_affichee": "Microsoft Xbox One",
+   "annee": 2019,
+   "genres": [
+    "Jeu de rôle"
+   ],
+   "developpeur": "Warhorse Studios",
+   "jaquette": "https://images.launchbox-app.com/c4298832-71e5-45c3-9132-05c81c7e4c8f.jpg",
+   "deja": null
+  },
+  {
+   "launchbox_id": 447009,
+   "titre": "Kingdom Come Deliverance: Royal Edition",
+   "titre_fr": "",
+   "plateforme": "Nintendo Switch",
+   "plateforme_affichee": "Switch",
+   "annee": "",
+   "genres": [
+    "Jeu de rôle"
+   ],
+   "developpeur": "Warhorse Studios",
+   "jaquette": "https://images.launchbox-app.com/edc25f20-d535-40b0-b5c6-9ea18c96ff9b.jpg",
+   "deja": null
+  },
+  {
+   "launchbox_id": 471799,
+   "titre": "Kingdom Come: Deliverance II",
+   "titre_fr": "",
+   "plateforme": "Sony Playstation 5",
+   "plateforme_affichee": "PlayStation 5",
+   "annee": 2025,
+   "genres": [
+    "Action",
+    "Jeu de rôle"
+   ],
+   "developpeur": "Warhorse Studios",
+   "jaquette": "https://images.launchbox-app.com/9c90662e-680b-44ea-b83d-1507e28dd158.jpg",
+   "deja": null
+  },
+  {
+   "launchbox_id": 452202,
+   "titre": "Kingdom Come: Deliverance: Royal Edition",
+   "titre_fr": "",
+   "plateforme": "Sony Playstation 4",
+   "plateforme_affichee": "PlayStation 4",
+   "annee": 2019,
+   "genres": [
+    "Action",
+    "Jeu de rôle"
+   ],
+   "developpeur": "Warhorse Studios",
+   "jaquette": "https://images.launchbox-app.com/ea5a7b27-02de-46d7-ac67-5bf1cfec08a5.jpg",
+   "deja": null
+  },
+  {
+   "launchbox_id": 426107,
+   "titre": "Crusaders: Thy Kingdom Come",
+   "titre_fr": "",
+   "plateforme": "Windows",
+   "plateforme_affichee": "Windows",
+   "annee": 2009,
+   "genres": [
+    "Stratégie"
+   ],
+   "developpeur": "NeocoreGames",
+   "jaquette": "",
+   "deja": null
+  }
+ ]
+}

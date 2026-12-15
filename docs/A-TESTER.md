@@ -6,6 +6,17 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📇 Fiches des jeux de boutique (0.268.0, lot ZR1 1re brique) — une étape à la fois
+> Ne marche qu'après que Firehouse a reçu le numéro 0.268.0 (je le lui envoie à la livraison).
+- [ ] 1. Après la mise à jour, laisse la synchronisation finir : le toast annonce à peu près le même nombre de jeux
+      qu'avant (les fiches de boutique ne sont pas comptées dans le Catalogue).
+- [ ] 2. Ma ludothèque ▸ Kingdom Come: Deliverance (Epic) : dans le panneau, « 📄 Voir la fiche » ; la fiche
+      s'ouvre (résumé, « Possédé par : toi (Epic) ») avec « ▶ Aller au jeu », qui ramène à la carte.
+- [ ] 3. Kingdom Come ▸ 🎯 Triches et mods : la table Cheat Engine « ce_1 » est proposée.
+- [ ] 4. Demander un jeu ▸ cherche « kingdom come » : « 🛒 Dans ta bibliothèque Epic Games », SANS bouton de
+      demande. Puis un jeu de boutique d'un autre membre (s'il y en a) : « 📨 Demander une copie à Firehouse ».
+- [ ] 5. Le Catalogue Firehouse ne montre AUCUN jeu « de boutique » sans version (pas de Kingdom Come dedans).
+
 ## ℹ Lanceur ouvert (0.267.0, lot LO) — une étape à la fois
 - [x] 1. Epic Games Launcher OUVERT : Skyrim ▸ 🧩 Mods ▸ ⭐ Installer le pack conseillé ▸ Garder l'image d'origine :
       l'accord finit par « ℹ Epic Games Launcher est ouvert : évite de mettre le jeu à jour dans Epic Games Launcher
