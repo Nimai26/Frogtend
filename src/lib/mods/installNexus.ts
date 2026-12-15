@@ -51,7 +51,7 @@ import {
   texteEchecPrerequis,
   texteMiseAJourOutil,
 } from './modsNexus';
-import { avecProgres } from './progres.svelte';
+import { avecProgres, type DepartProgres } from './progres.svelte';
 
 /** Ce que le parcours retient d'un mod à l'autre (le mod, puis ses prérequis). M4a : aussi celui d'un PACK
  * (`installPack.ts`), avec ses options. */
@@ -103,6 +103,14 @@ export interface Parcours {
   facultatifsNon?: Set<number>;
   /** MS3a : les prérequis facultatifs COCHÉS dans l'accord (les seuls facultatifs jamais posés). */
   facultatifsOui?: Set<number>;
+  /** MS3c : la progression d'un travail (préparation, téléchargement, pose) montrée par le PACK, dans sa fenêtre unique ;
+   * absente : un message de progression par travail (un mod seul). */
+  progres?: <T>(message: string, travail: (suivi: number) => Promise<T>, depart: DepartProgres) => Promise<T>;
+}
+
+/** MS3c : la progression d'un travail du parcours — dans la fenêtre du pack, sinon son propre message. */
+function suivre<T>(p: Parcours, message: string, travail: (suivi: number) => Promise<T>, depart: DepartProgres): Promise<T> {
+  return p.progres ? p.progres(message, travail, depart) : avecProgres(message, false, travail, depart);
 }
 
 /** M3a : les outils acceptés pour un plan (`cle@revision`) et les mises à jour acceptées (clés), passés au cœur. */
@@ -283,7 +291,7 @@ export async function preparer(p: Parcours, m: ModAParcourir, aPoser: APoser[], 
   try {
     // Préparation chez Firehouse (rien sur le PC), avec sa progression.
     try {
-      await avecProgres(`Préparation ${deCiter(m.nom)} chez Firehouse`, false, (suivi) => api.modsPcObtenir(p.id, p.domaine, m.mod_id, m.fichier.file_id, suivi, p.profil), {
+      await suivre(p, `Préparation ${deCiter(m.nom)} chez Firehouse`, (suivi) => api.modsPcObtenir(p.id, p.domaine, m.mod_id, m.fichier.file_id, suivi, p.profil), {
         etape: 'obtention',
         total: m.fichier.taille ?? 0,
       });
@@ -489,9 +497,9 @@ async function changerPlan(p: Parcours, x: APoser, n: PlanModPc): Promise<boolea
 export async function telecharger(p: Parcours, x: APoser): Promise<boolean> {
   const { m } = x;
   for (let essai = 0; essai < 3; essai++) {
-    const t = await avecProgres(
+    const t = await suivre(
+      p,
       `Téléchargement ${deCiter(m.nom)} (ne ferme pas Frogtend)`,
-      false,
       (suivi) =>
         api.modsPcTelecharger(
           p.id,
@@ -533,9 +541,9 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
     // 2. L'abri des parties, puis la pose (l'archive déjà là n'est pas retéléchargée). M4a : dans un pack, le jeu est
     // déjà tenu et ses parties déjà à l'abri (une fois pour tout le pack).
     const pose = () =>
-      avecProgres(
+      suivre(
+        p,
         `Installation ${deCiter(m.nom)} (ne ferme pas Frogtend)`,
-        false,
         (suivi) =>
           api.modsPcPoser(
             p.id,

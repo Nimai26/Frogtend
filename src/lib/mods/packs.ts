@@ -4,9 +4,31 @@
 // élément du pack passe avant celui qui le demande : l'élément du pack fait foi), le second accord (seulement un conflit
 // NOUVEAU après la préparation), et le bilan de fin. Seb (04/12) : « je dis je veux ce pack et hop, c'est prêt » — et ne
 // dire oui que quand ça coûte. Rien ici n'est propre à un jeu.
-import { taille, type ElementPlanPackPc, type PackModsPc, type PlanPackPc } from '$lib/api';
+import { adresseVignetteMod, taille, type ElementPlanPackPc, type PackModsPc, type PacksModsPc, type PlanPackPc, type PresetAuChoixPc } from '$lib/api';
+import { nomBoutique } from '$lib/boutiques/jeu-boutique';
 import type { ChoixListe } from '$lib/contenus/sourceMods';
-import { avertissementsOutils, citer, dureeDite, LIGNE_GARDE_FLUFFY, ligneAntiTriche, lignesOutils, nomPrerequis, REPLI_ELEMENT_PACK, REPLI_INCONNU, texteGestes } from './modsNexus';
+import type { OptionChoix } from '$lib/dialogues/fenetres.svelte';
+import {
+  avertissementEnAlerte,
+  citer,
+  dureeDite,
+  estPaquetEffets,
+  ideeAvertissement,
+  LIGNE_GARDE_FLUFFY,
+  LIGNE_PRESET,
+  ligneAntiTriche,
+  lignesOutils,
+  nomOutilAffiche,
+  nomPrerequis,
+  phraseAvertissement,
+  REPLI_ELEMENT_PACK,
+  REPLI_INCONNU,
+  tailleDite,
+  texteGestes,
+  type AccordCourt,
+  type ElementAccord,
+  type GardeDite,
+} from './modsNexus';
 
 /** Les onglets de la liste des packs (LB / RB au canapé). */
 export const ONGLETS_PACKS: ChoixListe[] = [
@@ -140,7 +162,8 @@ export function ligneVersion(plan: Pick<PlanPackPc, 'version_pack' | 'version_ic
 
 /** Les totaux : à télécharger (le pack, et les mods ajoutés d'office), la place, la durée. */
 export function ligneTotaux(plan: Pick<PlanPackPc, 'taille_totale_octets' | 'place_disque_octets' | 'duree_min' | 'duree_max' | 'prerequis_ajoutes'> & Pick<Partial<PlanPackPc>, 'duree_s'>): string {
-  const ajoutes = plan.prerequis_ajoutes.filter((x) => x.fichier);
+  // MS3c : un prérequis facultatif (case décochée d'abord) ne compte pas : sa taille est dite sur sa case.
+  const ajoutes = plan.prerequis_ajoutes.filter((x) => x.fichier && !x.facultatif);
   const inconnue = plan.taille_totale_octets === null || ajoutes.some((x) => typeof x.fichier?.taille !== 'number');
   const total = (plan.taille_totale_octets ?? 0) + ajoutes.reduce((s, x) => s + (x.fichier?.taille ?? 0), 0);
   const l = [`En tout : ${total > 0 ? `${inconnue ? 'au moins ' : ''}${taille(total)}` : 'taille inconnue'} préparé par Firehouse puis téléchargé`];
@@ -155,7 +178,7 @@ export function ligneTotaux(plan: Pick<PlanPackPc, 'taille_totale_octets' | 'pla
 /** MS1 (k) : le pack pose-t-il au moins un MOD (un élément mod à installer, ou un prérequis ajouté d'office) ? Sinon, il
  * ne pose que des outils : le texte des parties du jeu n'a pas à être dit. */
 export function packPoseDesMods(plan: Pick<PlanPackPc, 'elements' | 'prerequis_ajoutes'>): boolean {
-  return plan.elements.some((e) => aInstaller(e) && e.sorte === 'mod') || plan.prerequis_ajoutes.some((x) => !!x.fichier);
+  return plan.elements.some((e) => aInstaller(e) && e.sorte === 'mod') || plan.prerequis_ajoutes.some((x) => !!x.fichier && !x.facultatif);
 }
 
 /** Dit dans l'accord quand un outil déjà posé a une nouvelle version (une seule décision : la case de l'accord). */
@@ -164,65 +187,241 @@ export const LIGNE_MAJ_OUTILS = '🧰 Par défaut, Frogtend garde les outils dé
 /** L'accord d'un pack dans un jeu à anti-triche, quand le pack fournit un trainer. */
 export const LIGNE_TRAINER_REFUSE = 'Le trainer de ce pack ne sera pas installé : ce jeu a un anti-triche.';
 
-/** Le texte de l'accord UNIQUE d'un pack, AVANT tout téléchargement. `garde` : ce que Frogtend garde de côté (selon la
- * boutique du jeu). Au canapé, les gestes à la main se font à la souris, sur l'écran du PC. `antiTriche` : la phrase
- * d'un jeu à anti-triche (Seb, 08/12), en UNE ligne — l'avertissement « anti_triche » des outils n'est alors pas redit. */
-export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false, antiTriche: string | null = null): string {
-  const ligneAnti = ligneAntiTriche(antiTriche);
+/** La case de l'accord quand des outils déjà posés ont une nouvelle version (décochée : ils sont gardés). */
+export const CASE_MAJ_OUTILS = 'Mettre aussi à jour les outils déjà posés';
+/** MS3c : la valeur de cette case dans la fenêtre « accord » (jamais un numéro de mod : ils sont positifs). */
+export const VALEUR_MAJ_OUTILS = -1;
+
+/** MS3c : « ta copie Epic Games » (une boutique inconnue : « ta copie »). */
+export function copieDite(boutique: string | null | undefined): string {
+  const n = nomBoutique(boutique);
+  return boutique && n !== 'sa boutique' ? `ta copie ${n}` : 'ta copie';
+}
+
+/** MS3c : le pack de base (pas encore, ou pas du tout, adapté à la copie), dit en une phrase — jamais le motif brut. */
+export const PACK_DE_BASE = 'Pack de base : ce qui ne marche pas sur ta copie sera sauté, avec la raison.';
+
+/** MS3c : le nom d'un remplacé, d'un retiré (jamais un numéro). */
+const nomOuRepli = (n: string | null | undefined) => n?.trim() || REPLI_ELEMENT_PACK;
+const pluriel = (n: number, un: string, plusieurs: string) => (n > 1 ? plusieurs : un);
+
+/** MS3c : la phrase de l'adaptation à la copie — remplaçants et retirés, en UNE ligne (`null` : rien à dire). Un retiré
+ * qui est aussi un élément sauté du plan n'est compté qu'une fois (dans les sautés). */
+export function ligneAdapte(plan: Pick<PlanPackPc, 'elements' | 'adapte'>): string | null {
+  const a = plan.adapte;
+  if (!a) return null;
+  if (a.etat !== 'pret') return `🔁 ${PACK_DE_BASE}`;
+  const sautes = new Set(plan.elements.filter((e) => !e.deja_pose && !aInstaller(e) && e.mod_id !== null).map((e) => e.mod_id as number));
+  const remplacants = plan.elements.filter((e) => e.remplace && (aInstaller(e) || e.deja_pose)).length;
+  const retires = (a.retires ?? []).filter((r) => r.mod_id === null || !sautes.has(r.mod_id)).length;
+  if (!remplacants && !retires) return null;
   const l: string[] = [];
+  if (remplacants) l.push(`${remplacants} ${pluriel(remplacants, 'mod remplacé par un équivalent', 'mods remplacés par des équivalents')}`);
+  if (retires) l.push(`${retires} ${pluriel(retires, 'laissé de côté', 'laissés de côté')}`);
+  return `🔁 Adapté à ${copieDite(a.boutique)} : ${l.join(', ')}.`;
+}
+
+/** MS3c : l'accord COURT d'un pack, AVANT tout téléchargement (même forme que celui d'un mod seul, MS3a). `lignes` : ce
+ * qui sera installé (nombre de mods, outils, preset), la taille et la durée ; l'adaptation à la copie ; les sautés ;
+ * les parties (seulement si le pack pose un mod). `alertes` : jamais repliées (anti-triche, trainer refusé,
+ * compatibilité douteuse, gestes à la main, avertissement de pose, précautions). `elements` : les prérequis facultatifs
+ * (cases DÉCOCHÉES), ceux qui ne s'installent pas d'un clic ou pas vérifiés (sans case), et la mise à jour des outils
+ * déjà posés (une case décochée). `detail` : tout le reste (noms, tailles, outils, motifs), derrière « 📋 Voir le
+ * détail ». Au canapé, les gestes à la main se font à la souris, sur l'écran du PC. */
+export function accordCourtPack(plan: PlanPackPc, garde: GardeDite, canape = false, antiTriche: string | null = null): AccordCourt {
   const els = plan.elements;
+  const ligneAnti = ligneAntiTriche(antiTriche);
+  const preset = els.find((e) => e.preset_choisi && aInstaller(e)) ?? null;
+  const requis = plan.prerequis_ajoutes.filter((x) => x.fichier && !x.facultatif);
+  const facultatifs = plan.prerequis_ajoutes.filter((x) => x.facultatif);
+  const sautes = elementsSautes(plan);
+
+  // 1. Ce qui sera installé, la taille, la durée.
+  const mods = new Set([...els.filter((e) => aInstaller(e) && e.sorte === 'mod' && !e.preset_choisi && e.mod_id !== null).map((e) => e.mod_id as number), ...requis.map((x) => x.mod_id)]);
+  const sansNumero = els.filter((e) => aInstaller(e) && e.sorte === 'mod' && !e.preset_choisi && e.mod_id === null).length;
+  const n = mods.size + sansNumero;
+  const outils = [...new Set(plan.outils.filter((o) => o.etat === 'a_poser' && !estPaquetEffets(o.cle)).map((o) => nomOutilAffiche(o.cle, o.nom)))];
+  let quoi = [...(n ? [`${n} mod${n > 1 ? 's' : ''}`] : []), ...outils].join(' + ');
+  if (preset) {
+    const p = `preset ${citer(nomDe(preset))}`;
+    quoi = outils.length ? `${quoi} (${p})` : quoi ? `${quoi} + ${p}` : `le ${p}`;
+  }
+  const inconnue = plan.taille_totale_octets === null || requis.some((x) => typeof x.fichier?.taille !== 'number');
+  const total = (plan.taille_totale_octets ?? 0) + requis.reduce((s, x) => s + (x.fichier?.taille ?? 0), 0);
+  const tailleTexte = total > 0 ? `${inconnue ? 'au moins ' : ''}${taille(total)} à télécharger` : 'taille inconnue';
+  const [min, max] = [plan.duree_min ?? 0, plan.duree_max ?? 0];
+  const duree = plan.duree_s ? dureeDite(plan.duree_s) : max > 0 ? (min > 0 && min < max ? `environ ${min} à ${max} min` : `environ ${max} min`) : null;
+  const lignes = [`⬇ ${quoi || 'Le pack'} : ${tailleTexte}${duree ? ` · ⏱ ${duree}` : ''}.`];
+  // 2. L'adaptation à la copie. 3. Les sautés (leur raison dans le détail).
+  const adapte = ligneAdapte(plan);
+  if (adapte) lignes.push(adapte);
+  if (sautes.length) lignes.push(`⏭ ${sautes.length} ${pluriel(sautes.length, 'élément sauté', 'éléments sautés')} sur ce PC (la raison est dans le détail) ; le reste s’installe.`);
+  // 4. Les parties : seulement si le pack pose au moins un mod (MS1 k) ; le texte des parties du jeu, puis l'abri.
+  if (packPoseDesMods(plan)) {
+    const jeu = plan.sauvegardes?.trim() ? `Tes parties : ${plan.sauvegardes.trim()}` : '';
+    const abri = jeu ? garde.parties.replace(/^Tes parties sont/, 'Elles sont') : garde.parties;
+    const l = [jeu, abri].filter(Boolean).join(' ');
+    if (l) lignes.push(`💾 ${l}`);
+  }
+
+  // Les alertes, jamais repliées.
+  const alertes: string[] = [];
+  if (ligneAnti) {
+    alertes.push(ligneAnti);
+    // Seb, 08/12 : les mods sont permis dans un jeu à anti-triche, pas les trainers — celui du pack sera refusé à la pose.
+    if (plan.outils.some((o) => o.trainer && o.etat !== 'deja_pose')) alertes.push(LIGNE_TRAINER_REFUSE);
+  }
+  for (const e of compatDouteuses(plan)) {
+    const r = e.compatibilite?.raison?.trim();
+    alertes.push(`⚠ Firehouse pense que ${citer(nomDe(e))} ne marche sans doute pas avec ta version du jeu${r ? ` (${r})` : ''} : il est installé quand même (Frogtend peut le retirer).`);
+  }
+  alertes.push(...texteGestes(plan.a_la_main, canape));
+  if (plan.avertissement_pose?.trim()) alertes.push(`⚠ ${plan.avertissement_pose.trim()}`);
+  // Les avertissements des outils à poser et du pack, chaque idée une fois : en alerte ceux qui se redemandent, les
+  // autres dans le détail (comme pour un mod seul).
+  const vus = new Set(ligneAnti ? ['anti_triche'] : []);
+  const autresAv: string[] = [];
+  for (const a of [...plan.outils.filter((o) => o.etat === 'a_poser').flatMap((o) => o.avertissements), ...plan.avertissements]) {
+    const idee = ideeAvertissement(a);
+    if (vus.has(idee)) continue;
+    vus.add(idee);
+    (avertissementEnAlerte(a) ? alertes : autresAv).push(`⚠ ${phraseAvertissement(a)}`);
+  }
+
+  // Les éléments : facultatifs (cases décochées), ce qui ne s'installe pas d'un clic, les « pas vérifiés ».
+  const qui = (pour: number[]) => pour.map((i) => els.find((e) => e.index === i)).filter((e): e is ElementPlanPackPc => !!e).map(nomDe);
+  const elements: ElementAccord[] = [];
+  for (const x of facultatifs.filter((y) => y.fichier)) {
+    elements.push({ valeur: x.mod_id, libelle: `${citer(nomPrerequis(x.nom))} (+ ${tailleDite(x.fichier?.taille)})`, detail: 'Facultatif : coche-le pour l’ajouter.', coche: false });
+  }
+  for (const x of plan.prerequis_ajoutes.filter((y) => !y.fichier)) {
+    const q = qui(x.pour);
+    elements.push(
+      x.facultatif
+        ? { valeur: null, libelle: `⛔ ${citer(nomPrerequis(x.nom, REPLI_INCONNU))} ne s’installe pas d’un clic (facultatif : le pack s’en passe).`, coche: null }
+        : { valeur: null, libelle: `⛔ ${liste(q)} demande${q.length > 1 ? 'nt' : ''} ${citer(nomPrerequis(x.nom, REPLI_INCONNU))}, qui ne s’installe pas d’un clic : ${q.length > 1 ? 'ils seront sautés' : 'il sera sauté'}.`, coche: null },
+    );
+  }
+  // Les prérequis attendus non posables (contrat 1.70, par élément) : réunis, une fois par mod, sans case.
+  const dits = new Set<string>(plan.prerequis_ajoutes.map((x) => `m${x.mod_id}`));
+  for (const e of els.filter(aInstaller)) {
+    for (const x of e.prerequis_attendus ?? []) {
+      if (x.etat === 'posable' || x.deja_pose) continue;
+      const cle = x.mod_id !== null ? `m${x.mod_id}` : `n${x.nom ?? ''}`;
+      if (dits.has(cle)) continue;
+      dits.add(cle);
+      const nom = citer(nomPrerequis(x.nom));
+      const fac = x.besoin === 'facultatif';
+      if (x.etat === 'refuse') elements.push({ valeur: null, libelle: `⛔ ${nom} : ne peut pas être posé${fac ? ' (facultatif : le pack s’en passe)' : ''}.`, detail: x.motif ?? undefined, coche: null });
+      else elements.push({ valeur: null, libelle: `❔ ${nom} : pas vérifié par Firehouse${fac ? ' (facultatif)' : ''}.`, detail: x.motif ?? (fac ? undefined : 'S’il en a besoin, Frogtend te le demandera avant de le poser.'), coche: null });
+    }
+  }
+  if (plan.outils.some((o) => o.etat === 'mise_a_jour')) elements.push({ valeur: VALEUR_MAJ_OUTILS, libelle: CASE_MAJ_OUTILS, detail: 'Sinon, ceux déjà posés sont gardés tels quels.', coche: false });
+
+  // Le détail, replié : tout ce que disait l'accord unique d'avant.
+  const detail: string[] = [];
   const prets = els.filter((e) => aInstaller(e) && e.etat === 'pret' && e.sorte === 'mod');
   const aObtenir = els.filter((e) => aInstaller(e) && e.etat === 'a_obtenir');
   const choisir = els.filter(aChoisir);
   const deja = els.filter((e) => e.deja_pose);
-  const sautes = elementsSautes(plan);
-  if (prets.length) l.push(`✅ Prêt${prets.length > 1 ? 's' : ''} à installer : ${prets.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}.`);
-  if (aObtenir.length) l.push(`⬇ Préparé${aObtenir.length > 1 ? 's' : ''} d’abord par Firehouse : ${aObtenir.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}.`);
+  if (prets.length) detail.push(`✅ Prêt${prets.length > 1 ? 's' : ''} à installer : ${prets.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}.`);
+  if (aObtenir.length) detail.push(`⬇ Préparé${aObtenir.length > 1 ? 's' : ''} d’abord par Firehouse : ${aObtenir.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}.`);
   if (choisir.length) {
     const garde_ = plan.pack.a_moi ? 'il sera gardé dans le pack' : 'il servira pour cette installation (📋 copie le pack dans tes packs pour le garder)';
-    l.push(`🧩 À choisir une fois : ${choisir.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}. Ce mod propose des options : fais le choix une fois, ${garde_}.`);
+    detail.push(`🧩 À choisir une fois : ${choisir.map((e) => `${citer(nomDe(e))}${taillePlus(e.taille_octets)}`).join(', ')}. Ce mod propose des options : fais le choix une fois, ${garde_}.`);
   }
-  if (deja.length) l.push(`✔ Déjà là (pas réinstallé${deja.length > 1 ? 's' : ''}) : ${liste(deja.map(nomDe))}.`);
-  // Une compatibilité douteuse (pas certaine : la certaine est « incompatible », sautée) : dite ici, une fois.
-  for (const e of compatDouteuses(plan)) {
-    const r = e.compatibilite?.raison?.trim();
-    l.push(`⚠ Firehouse pense que ${citer(nomDe(e))} ne marche sans doute pas avec ta version du jeu${r ? ` (${r})` : ''} : il est installé quand même (Frogtend peut le retirer).`);
+  if (deja.length) detail.push(`✔ Déjà là (pas réinstallé${deja.length > 1 ? 's' : ''}) : ${liste(deja.map(nomDe))}.`);
+  // MS3c : les remplaçants, les retirés (avec leur raison), et pourquoi le pack de base.
+  for (const e of els.filter((x) => x.remplace)) {
+    const pourquoi = e.raison?.trim() || e.remplace?.motif?.trim();
+    detail.push(`🔁 ${citer(nomDe(e))} remplace ${citer(nomOuRepli(e.remplace?.nom))}${pourquoi ? ` : ${pourquoi}` : '.'}`);
   }
-  const ajoutes = plan.prerequis_ajoutes.filter((x) => x.fichier);
-  if (ajoutes.length) l.push(`➕ Ajouté${ajoutes.length > 1 ? 's' : ''} d’office (des mods du pack en ont besoin) : ${ajoutes.map((x) => `${citer(nomPrerequis(x.nom))}${taillePlus(x.fichier?.taille)}`).join(', ')}.`);
-  for (const x of plan.prerequis_ajoutes.filter((y) => !y.fichier)) {
-    const qui = x.pour.map((i) => els.find((e) => e.index === i)).filter((e): e is ElementPlanPackPc => !!e).map(nomDe);
-    l.push(`⛔ ${liste(qui)} demande${qui.length > 1 ? 'nt' : ''} ${citer(nomPrerequis(x.nom, REPLI_INCONNU))}, qui ne s’installe pas d’un clic : ${qui.length > 1 ? 'ils seront sautés' : 'il sera sauté'}.`);
+  const a = plan.adapte;
+  if (a?.etat === 'pret' && a.retires?.length) {
+    detail.push(`⏭ Laissé${a.retires.length > 1 ? 's' : ''} de côté pour ${copieDite(a.boutique)} :\n${a.retires.map((r) => `• ${citer(nomOuRepli(r.nom))}${r.motif?.trim() ? ` : ${r.motif.trim()}` : ''}`).join('\n')}`);
   }
-  if (sautes.length) l.push(`⏭ Sauté${sautes.length > 1 ? 's' : ''} (le reste s’installe quand même) :\n${sautes.map((s) => `• ${citer(s.nom)} : ${s.motif}`).join('\n')}`);
+  if (a && a.etat !== 'pret' && a.motif?.trim()) detail.push(`🔁 Pourquoi le pack de base : ${a.motif.trim()}`);
+  if (requis.length) detail.push(`➕ Ajouté${requis.length > 1 ? 's' : ''} d’office (des mods du pack en ont besoin) : ${requis.map((x) => `${citer(nomPrerequis(x.nom))}${taillePlus(x.fichier?.taille)}`).join(', ')}.`);
+  if (sautes.length) detail.push(`⏭ Sauté${sautes.length > 1 ? 's' : ''} (le reste s’installe quand même) :\n${sautes.map((s) => `• ${citer(s.nom)} : ${s.motif}`).join('\n')}`);
   // Les outils : une ligne par outil, les paquets d'effets d'un preset regroupés.
-  l.push(...lignesOutils(plan.outils));
-  // Une nouvelle version d'un outil déjà posé : gardé tel quel, sauf si la personne coche la case de l'accord.
-  if (plan.outils.some((o) => o.etat === 'mise_a_jour')) l.push(LIGNE_MAJ_OUTILS);
-  // Les avertissements des outils à poser et ceux du pack, chaque idée une fois.
-  const av = avertissementsOutils(plan.outils.filter((o) => o.etat === 'a_poser'), plan.avertissements, new Set(ligneAnti ? ['anti_triche'] : []));
-  if (av.length) l.push(av.join('\n'));
-  l.push(...texteGestes(plan.a_la_main, canape));
+  detail.push(...lignesOutils(plan.outils));
+  if (plan.outils.some((o) => o.etat === 'mise_a_jour')) detail.push(LIGNE_MAJ_OUTILS);
+  if (preset) detail.push(LIGNE_PRESET);
+  detail.push(...autresAv);
   const v = ligneVersion(plan);
-  if (v) l.push(v);
-  l.push(ligneTotaux(plan));
-  if (plan.avertissement_pose?.trim()) l.push(`⚠ ${plan.avertissement_pose.trim()}`);
-  if (ligneAnti) {
-    l.push(ligneAnti);
-    // Seb, 08/12 : les mods sont permis dans un jeu à anti-triche, pas les trainers — celui du pack sera refusé à la
-    // pose (dit ici, avant le oui). La taille annoncée reste celle de Firehouse (sa composition n'est pas détaillée).
-    if (plan.outils.some((o) => o.trainer && o.etat !== 'deja_pose')) l.push(LIGNE_TRAINER_REFUSE);
-  }
-  // Contrat 1.66 (Firehouse 4.60.3) : les éléments qui ont besoin d'un chargeur non servi sont REFUSÉS un par un,
-  // avec leur motif ; « ce pack a besoin de SKSE64 » était faux pour les éléments posables (essai de Seb, 07/12).
-  if (plan.a_confirmer) l.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
-  // MS1 (k, Seb 13/12) : le texte des parties du JEU n'est dit que si le pack pose au moins un mod (des outils seuls ne
-  // touchent pas aux parties). Un PRESET ReShade dans un pack n'est pas reconnaissable (le plan d'un pack ne le dit pas) :
-  // jamais deviné, la ligne reste — en attendant le besoin 88 de Firehouse.
-  if (plan.sauvegardes?.trim() && packPoseDesMods(plan)) l.push(`💾 Tes parties : ${plan.sauvegardes.trim()}`);
-  l.push(plan.gestionnaire === 'fluffy' ? LIGNE_GARDE_FLUFFY : garde);
-  l.push('Rien n’est encore téléchargé sur ton PC.');
-  return l.join('\n\n');
+  if (v) detail.push(v);
+  detail.push(ligneTotaux(plan));
+  if (plan.a_confirmer) detail.push('🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.');
+  detail.push(plan.gestionnaire === 'fluffy' ? LIGNE_GARDE_FLUFFY : garde.fichiers);
+  detail.push('Rien n’est encore téléchargé sur ton PC.');
+  return { lignes, alertes, elements, detail };
+}
+
+/** Le texte entier de l'accord d'un pack (court, alertes, éléments et détail), d'un bloc. `garde` : ce que Frogtend
+ * garde de côté (selon la boutique du jeu). `antiTriche` : la phrase d'un jeu à anti-triche (Seb, 08/12), en UNE ligne
+ * — l'avertissement « anti_triche » des outils n'est alors pas redit. */
+export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false, antiTriche: string | null = null): string {
+  const a = accordCourtPack(plan, { fichiers: garde, parties: '' }, canape, antiTriche);
+  return [...a.lignes, ...a.alertes, ...a.elements.map((e) => [e.libelle, e.detail].filter(Boolean).join(' ')), ...a.detail].join('\n\n');
+}
+
+// ---- MS3c : le pack conseillé, adapté à la copie ----
+
+/** Le titre de la carte du pack conseillé. */
+export const TITRE_CONSEILLE = '⭐ Pack conseillé pour ta copie';
+/** Le pack conseillé se prépare chez Firehouse pour cette copie (bouton grisé, relu tout seul). */
+export const CONSEILLE_EN_PREPARATION = '⏳ Firehouse prépare le pack pour ta copie…';
+/** Pourquoi le bouton est grisé pendant la préparation. */
+export const MOTIF_PREPARATION = 'Le pack sera installable dès que Firehouse l’aura adapté à ta copie (quelques secondes à une minute) : cette page se met à jour toute seule.';
+
+/** Le pack conseillé de la liste : `conseille`, sinon le premier ⭐ de Firehouse (`null` : aucun). */
+export function packConseille(packs: PackModsPc[]): PackModsPc | null {
+  return packs.find((p) => p.id === 'conseille') ?? packs.find((p) => p.auteur.sorte === 'firehouse') ?? null;
+}
+
+/** Ce que dit la carte du pack conseillé. `etat` : `pret` (adapté), `en_preparation` (bouton grisé), `base` (pas
+ * adaptable, ou préparation trop longue : le pack de base), `sans` (Firehouse n'adapte pas : la carte d'avant). */
+export interface CarteConseille {
+  pack: PackModsPc;
+  etat: 'pret' | 'en_preparation' | 'base' | 'sans';
+  /** La phrase d'état (en tête de la carte, aussi dans la version compacte). */
+  phrase: string;
+  /** Les lignes de plus (carte entière seulement). */
+  lignes: string[];
+}
+
+/** MS3c : la carte du pack conseillé (jamais le motif brut d'une indisponibilité en tête). */
+export function carteConseille(p: PackModsPc, l: Pick<PacksModsPc, 'preparation_trop_longue'>): CarteConseille {
+  const a = p.adapte ?? null;
+  const lignes = [lignePack(p)];
+  if (!a) return { pack: p, etat: 'sans', phrase: '', lignes };
+  if (a.etat === 'en_preparation' && !l.preparation_trop_longue) return { pack: p, etat: 'en_preparation', phrase: CONSEILLE_EN_PREPARATION, lignes };
+  if (a.etat !== 'pret') return { pack: p, etat: 'base', phrase: PACK_DE_BASE, lignes };
+  const r = a.retires?.length ?? 0;
+  if (r) lignes.push(`⏭ ${r} ${pluriel(r, 'mod laissé de côté : il ne marche pas', 'mods laissés de côté : ils ne marchent pas')} sur cette copie (la raison est dite avant d’installer).`);
+  const presets = p.presets_au_choix?.length ?? 0;
+  if (presets) lignes.push(`🎨 ${presets > 1 ? `${presets} presets d’image au choix` : 'Un preset d’image proposé'} (ou aucun).`);
+  return { pack: p, etat: 'pret', phrase: `✅ Prêt pour ${copieDite(a.boutique)}.`, lignes };
+}
+
+/** MS3c : « Pas de preset », dans la fenêtre du choix (jamais un numéro de mod : ils sont positifs). */
+export const SANS_PRESET = 0;
+
+/** MS3c : les presets proposés, en options de la fenêtre `choisir` (nom, raison, vignette), puis « Pas de preset » ; le
+ * premier preset a le focus. Liste vide ou absente : aucune option (aucune question). */
+export function optionsPresets(presets: PresetAuChoixPc[] | null | undefined, domaine: string): OptionChoix<number>[] {
+  if (!presets?.length) return [];
+  return [
+    ...presets.map((x, i) => ({
+      valeur: x.mod_id,
+      libelle: x.nom?.trim() || `Preset n° ${i + 1}`,
+      detail: x.raison?.trim() || undefined,
+      image: x.image_empreinte ? adresseVignetteMod(domaine, x.mod_id, x.image_empreinte, 320) : undefined,
+      imageAlt: `Aperçu du rendu de ${citer(x.nom?.trim() || `preset n° ${i + 1}`)}`,
+      premier: i === 0,
+    })),
+    { valeur: SANS_PRESET, libelle: 'Pas de preset', detail: 'Les couleurs d’origine du jeu (tu pourras en ajouter un plus tard).' },
+  ];
 }
 
 /** Ce qu'on dit d'un pack qui n'a rien à installer ici (tout déjà là, ou tout sauté). */
@@ -286,11 +485,19 @@ export interface BilanPack {
   deja: string[];
   sautes: { nom: string; motif: string }[];
   aActiver: { nom: string; gestes: string[] }[];
+  /** MS3c : la personne a arrêté l'installation (entre deux mods) : le reste du pack n'est pas installé. */
+  arrete?: boolean;
 }
+
+/** MS3c : l'installation arrêtée par la personne, une fois des mods posés (dit en tête du bilan). */
+export const TEXTE_ARRET_APRES_POSE = '⏹ Tu as arrêté l’installation : le reste du pack n’est pas installé. Ce qui est déjà posé reste dans le jeu.';
+/** MS3c : l'installation arrêtée avant toute pose. */
+export const TEXTE_ARRET_AVANT_POSE = '⏹ Installation arrêtée : rien n’a été posé dans le jeu.';
 
 /** Le bilan de fin, en français simple : posés, déjà là, sautés avec leur raison, gestes à faire à la main. */
 export function texteBilanPack(b: BilanPack, canape = false, gestionnaire = 'frogtend'): string {
   const l: string[] = [];
+  if (b.arrete) l.push(TEXTE_ARRET_APRES_POSE);
   l.push(b.poses.length ? `✅ Installé${b.poses.length > 1 ? 's' : ''} : ${liste(b.poses)}.` : '✅ Rien de nouveau n’a été installé.');
   if (b.deja.length) l.push(`✔ Déjà là : ${liste(b.deja)}.`);
   if (b.sautes.length) l.push(`⏭ Sauté${b.sautes.length > 1 ? 's' : ''} :\n${b.sautes.map((s) => `• ${citer(s.nom)} : ${s.motif}`).join('\n')}`);

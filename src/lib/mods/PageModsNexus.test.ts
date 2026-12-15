@@ -1285,6 +1285,8 @@ describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
   }
   const boutonType = (nom = 'Tous') => screen.getByRole('button', { name: `🏷 Type : ${nom}` });
   const derniere = () => f.liste.mock.calls.at(-1);
+  /** MS3c : les questions sur « Tous » seulement (un changement de type relit aussi le nombre de « Recommandés »). */
+  const appelsTous = () => f.liste.mock.calls.filter((c) => c[2] === 'tous');
 
   it('un seul bouton « 🏷 Type : Tous » ; la fenêtre maison propose « Tous les types » puis les 11 types dans l’ordre servi', async () => {
     servir170();
@@ -1366,11 +1368,13 @@ describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
     let fini: (l: ListeModsPc) => void = () => {};
     f.liste.mockImplementationOnce(() => new Promise<ListeModsPc>((r) => (fini = r)));
     s.trier('downloads');
-    const n = f.liste.mock.calls.length;
+    const n = appelsTous().length;
     s.filtrerCategorie('apparence');
     await attendre();
-    expect(f.liste.mock.calls.length).toBe(n + 1);
-    expect(derniere()?.slice(2)).toEqual(['tous', 0, 50, null, 'downloads', 'apparence']);
+    expect(appelsTous().length).toBe(n + 1);
+    expect(appelsTous().at(-1)?.slice(2)).toEqual(['tous', 0, 50, null, 'downloads', 'apparence']);
+    // MS3c (relevé de MS3b) : le nombre de « Recommandés » est relu pour ce type (jamais périmé ni disparu).
+    expect(derniere()?.slice(2)).toEqual(['recommandes', 0, 50, null, null, 'apparence']);
     fini(v170(tousArchive170));
     await attendre();
     // La réponse sans filtre, arrivée après : jetée.
@@ -1378,17 +1382,17 @@ describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
     // Sans filtre puis de nouveau filtré, lus il y a moins de 30 s : chacun réaffiché tel quel, sous SA clé.
     s.trier('endorsements');
     await attendre();
-    const m = f.liste.mock.calls.length;
+    const m = appelsTous().length;
     s.filtrerCategorie(null);
     await attendre();
-    expect(f.liste.mock.calls.length).toBe(m);
+    expect(appelsTous().length).toBe(m);
     expect(s.mods.map((x) => x.nom)).toEqual(tousArchive170.mods.map((x) => x.nom));
     s.trier('downloads');
     await attendre();
-    const k = f.liste.mock.calls.length;
+    const k = appelsTous().length;
     s.filtrerCategorie('apparence');
     await attendre();
-    expect(f.liste.mock.calls.length).toBe(k);
+    expect(appelsTous().length).toBe(k);
     expect(s.mods.map((x) => x.nom)).toEqual(tousApparence170.mods.map((x) => x.nom));
     s.fermer();
   });
@@ -1468,20 +1472,41 @@ describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
     f.choisir.mockImplementation(async () => 'apparence');
     await fireEvent.click(boutonType());
     await vi.advanceTimersByTimeAsync(0);
-    expect(derniere()?.slice(2)).toEqual(['tous', 0, 50, 'archive', 'endorsements', 'apparence']);
+    expect(appelsTous().at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'archive', 'endorsements', 'apparence']);
     expect(champ.value).toBe('archive');
     // Une frappe dont la minuterie attend encore : elle part avec le nouveau type, jamais deux fois.
     await fireEvent.input(champ, { target: { value: 'armure' } });
-    const n = f.liste.mock.calls.length;
+    const n = appelsTous().length;
     f.choisir.mockImplementation(async () => 'traductions');
     await fireEvent.click(boutonType('Personnages et tenues'));
     await vi.advanceTimersByTimeAsync(0);
-    expect(f.liste.mock.calls.length).toBe(n + 1);
-    expect(derniere()?.slice(2)).toEqual(['tous', 0, 50, 'armure', 'endorsements', 'traductions']);
+    expect(appelsTous().length).toBe(n + 1);
+    expect(appelsTous().at(-1)?.slice(2)).toEqual(['tous', 0, 50, 'armure', 'endorsements', 'traductions']);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(f.liste.mock.calls.length).toBe(n + 1);
+    expect(appelsTous().length).toBe(n + 1);
     expect(champ.value).toBe('armure');
     expect(screen.getByText('Aucun mod de type « Traductions » ne correspond à « armure » : essaie un autre mot.')).toBeTruthy();
+  });
+
+  it('MS3c (relevé de MS3b) : un type choisi depuis « Tous » garde un nombre JUSTE à « Recommandés » (relu tout de suite pour ce type)', async () => {
+    servir170();
+    await ouvrir();
+    const reco = () => screen.getByRole('tab', { name: /Recommandés/ }).textContent?.trim() ?? '';
+    expect(reco()).toContain(`(${reco170.total})`);
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    f.choisir.mockImplementation(async () => 'apparence');
+    await fireEvent.click(boutonType());
+    await attendre();
+    // Le nombre de « Recommandés » pour ce type, sans avoir rouvert l'onglet (jamais disparu, jamais celui d'avant).
+    expect(f.liste.mock.calls.some((c) => c[2] === 'recommandes' && c[7] === 'apparence')).toBe(true);
+    expect(reco()).toContain(`(${recoVisuels170.total})`);
+    if (recoVisuels170.total !== reco170.total) expect(reco()).not.toContain(`(${reco170.total})`);
+    // Rouvert : rien n'est redemandé (sa première page est déjà là, pour ce type).
+    const n = f.liste.mock.calls.length;
+    await fireEvent.click(screen.getByRole('tab', { name: /Recommandés/ }));
+    await attendre();
+    expect(f.liste.mock.calls.length).toBe(n);
   });
 
   it('au canapé : A sur « 🏷 Type » ouvre la fenêtre ; après le choix la sélection revient sur lui (ou sur « Voir tous les types » si la liste est vide)', async () => {

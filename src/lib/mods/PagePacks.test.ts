@@ -9,6 +9,9 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/sve
 import { tick } from 'svelte';
 import packsReels from '../../../src-tauri/fixtures/nexus164/packs-200.json';
 import pack1 from '../../../src-tauri/fixtures/nexus164/pack-1-200.json';
+import skyrimEpic from '../../../src-tauri/fixtures/nexus171/skyrim-epic-packs-200.json';
+import skyrimGogPrep from '../../../src-tauri/fixtures/nexus171/skyrim-gog-packs-en-preparation-200.json';
+import skyrimGogIndispo from '../../../src-tauri/fixtures/nexus171/skyrim-gog-packs-indisponible-200.json';
 import type { PackModsPc } from '$lib/api';
 
 const simu = vi.hoisted(() => ({ enPartie: false, horsLigne: false, poses: [] as unknown[] }));
@@ -150,7 +153,8 @@ describe('« 📦 Packs » au bureau', () => {
     await ouvrir();
     await fireEvent.click(screen.getByRole('button', { name: '📦 Installer ce pack : Le pack de Flip' }));
     await attendre();
-    expect(f.installer.mock.calls[0]).toEqual([12, 'skyrimspecialedition', '9']);
+    // MS3c : les presets proposés par le pack lu passent à l'installation (aucun ici).
+    expect(f.installer.mock.calls[0]).toEqual([12, 'skyrimspecialedition', '9', { presets: null }]);
   });
 
   it('un pack de Firehouse ou d’un autre : « Copier dans mes packs », jamais « Supprimer » ni « Renommer »', async () => {
@@ -159,11 +163,13 @@ describe('« 📦 Packs » au bureau', () => {
     expect(screen.getByRole('heading', { name: '⭐ Conseillé par Firehouse' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '🗑 Supprimer' })).toBeNull();
     expect(screen.queryByRole('button', { name: '✏ Renommer' })).toBeNull();
+    const lus = f.packs.mock.calls.length;
     await fireEvent.click(screen.getByRole('button', { name: '📋 Copier dans mes packs' }));
     await attendre();
     expect(f.copier.mock.calls[0]).toEqual([12, 'skyrimspecialedition', 'conseille', 'seb']);
     expect(f.toast.mock.calls.at(-1)?.[0]).toContain('ajouté à tes packs');
-    expect(f.packs).toHaveBeenCalledTimes(2);
+    // La liste relue une fois après la copie.
+    expect(f.packs).toHaveBeenCalledTimes(lus + 1);
   });
 
   it('un de mes packs : renommer (champ maison), partager (une case), supprimer (accord), voir son contenu', async () => {
@@ -278,5 +284,116 @@ describe('« 📦 Packs » au canapé', () => {
     expect(f.demander).not.toHaveBeenCalled();
     expect(String((f.confirmer.mock.calls[0][1] as { message: string }).message)).toContain('Nom : « Mes mods Skyrim');
     expect(f.garder.mock.calls[0][2]).toMatch(/^Mes mods Skyrim /);
+  });
+});
+
+describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71, relevés réels)', () => {
+  /** La liste telle que le cœur la rend (`PacksVus`), depuis un relevé réel de Firehouse. */
+  const vus = (r: { packs: unknown[]; boutique: string }, x: Record<string, unknown> = {}) => ({
+    packs: [...(r.packs as Record<string, unknown>[]).map((p) => ({ ...p, a_moi: false })), { ...packsReels.packs[0], a_moi: true }],
+    hors_ligne: false,
+    boutique: r.boutique,
+    relire_dans_s: null,
+    preparation_trop_longue: false,
+    ...x,
+  });
+  const carte = () => screen.getByRole('region', { name: '⭐ Pack conseillé pour ta copie' });
+  const bouton = () => within(carte()).getByRole('button', { name: '⭐ Installer le pack conseillé' }) as HTMLButtonElement;
+  afterEach(() => vi.useRealTimers());
+
+  it('prêt (Skyrim, copie Epic) : en tête des Packs avec ses retirés et ses presets, UN bouton ; les presets passent à l’installation ; la sélection revient sur le bouton', async () => {
+    f.packs.mockImplementation(async () => vus(skyrimEpic));
+    await ouvrir();
+    expect(carte().textContent).toContain('✅ Prêt pour ta copie Epic Games.');
+    expect(carte().textContent).toContain('7 mods laissés de côté');
+    expect(carte().textContent).toContain('3 presets d’image au choix');
+    // Jamais le motif brut d'un retiré sur la carte (il est dit dans l'accord).
+    expect(carte().textContent).not.toContain('SKSE64');
+    expect(within(carte()).getAllByRole('button')).toHaveLength(1);
+    expect(bouton().disabled).toBe(false);
+    bouton().focus();
+    await fireEvent.click(bouton());
+    await attendre();
+    expect(f.installer.mock.calls[0].slice(0, 3)).toEqual([12, 'skyrimspecialedition', 'conseille']);
+    expect(f.installer.mock.calls[0][3]).toEqual({ presets: skyrimEpic.packs[0].presets_au_choix, etiquette: 'Pack conseillé' });
+    expect(document.activeElement).toBe(bouton());
+  });
+
+  it('la version compacte en tête de « Trouver des mods ▸ ⭐ Recommandés » (au bureau comme au canapé) : la phrase et le bouton, sans le détail', async () => {
+    f.packs.mockImplementation(async () => vus(skyrimEpic));
+    for (const canape of [false, true]) {
+      adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/mods?jeu=12&titre=Skyrim&sorte=pc`);
+      if (canape) document.documentElement.setAttribute('data-taodbox', '');
+      render(PageModsPc);
+      await attendre();
+      // Rien n'est posé : la page s'ouvre sur « Trouver des mods ▸ ⭐ Recommandés ».
+      expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
+      expect(carte().textContent).toContain('✅ Prêt pour ta copie Epic Games.');
+      expect(carte().textContent).not.toContain('laissés de côté');
+      await fireEvent.click(bouton());
+      await attendre();
+      expect(f.installer.mock.calls.at(-1)?.[2]).toBe('conseille');
+      cleanup();
+      document.documentElement.removeAttribute('data-taodbox');
+    }
+  });
+
+  it('en préparation : « ⏳ Firehouse prépare… », bouton grisé avec son motif ; relu après `relire_dans_s`, puis prêt ; plus aucune relecture une fois la page quittée', async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    f.packs.mockImplementation(async () => (n++ < 2 ? vus(skyrimGogPrep, { relire_dans_s: 5 }) : vus(skyrimEpic)));
+    await ouvrir();
+    expect(carte().textContent).toContain('⏳ Firehouse prépare le pack pour ta copie…');
+    expect(bouton().disabled).toBe(true);
+    expect(document.getElementById(bouton().getAttribute('aria-describedby')!)?.textContent).toContain('cette page se met à jour toute seule');
+    const avant = f.packs.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(f.packs.mock.calls.length).toBe(avant);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await attendre();
+    expect(f.packs.mock.calls.length).toBe(avant + 1);
+    expect(f.packs.mock.calls.at(-1)).toEqual([12, 'skyrimspecialedition', 'seb']);
+    expect(carte().textContent).toContain('✅ Prêt pour ta copie Epic Games.');
+    expect(bouton().disabled).toBe(false);
+    // Toujours en préparation, puis la page quittée : la minuterie est arrêtée.
+    n = 0;
+    f.packs.mockImplementation(async () => vus(skyrimGogPrep, { relire_dans_s: 5 }));
+    cleanup();
+    await ouvrir();
+    const lus = f.packs.mock.calls.length;
+    cleanup();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.packs.mock.calls.length).toBe(lus);
+  });
+
+  it('indisponible, ou préparation trop longue : le pack de base en une phrase (jamais le motif brut), installable, plus de relecture', async () => {
+    vi.useFakeTimers();
+    for (const r of [vus(skyrimGogIndispo), vus(skyrimGogPrep, { preparation_trop_longue: true })]) {
+      f.packs.mockImplementation(async () => r);
+      await ouvrir();
+      expect(carte().textContent).toContain('Pack de base : ce qui ne marche pas sur ta copie sera sauté, avec la raison.');
+      expect(carte().textContent).not.toContain('ce jeu ne sait pas encore poser');
+      expect(carte().textContent).not.toContain('⏳');
+      expect(bouton().disabled).toBe(false);
+      const lus = f.packs.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(f.packs.mock.calls.length).toBe(lus);
+      cleanup();
+    }
+  });
+
+  it('sans pack conseillé, ou hors ligne : aucune carte dans les Recommandés ; hors ligne, la carte des Packs est grisée avec le motif', async () => {
+    f.packs.mockImplementation(async () => ({ packs: liste().filter((p) => p.id !== 'conseille'), hors_ligne: false }));
+    await ouvrir();
+    expect(screen.queryByRole('region', { name: '⭐ Pack conseillé pour ta copie' })).toBeNull();
+    cleanup();
+    f.packs.mockImplementation(async () => vus(skyrimEpic, { hors_ligne: true }));
+    render(PageModsPc);
+    await attendre();
+    expect(screen.queryByRole('region', { name: '⭐ Pack conseillé pour ta copie' })).toBeNull();
+    await fireEvent.click(screen.getByRole('tab', { name: '📦 Packs' }));
+    await attendre();
+    expect(bouton().disabled).toBe(true);
+    expect(bouton().getAttribute('aria-describedby')).toBe('mods-pk-motif');
   });
 });

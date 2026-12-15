@@ -5,6 +5,11 @@
 // un champ de texte), « 👪 Partager avec la famille » (une case), « 🗑 Supprimer » (accord), « 📋 Voir ce qu'il
 // contient ». Une action à la fois ; après chacune, la liste est relue et le focus revient à la ligne.
 // « 💾 Garder ma sélection comme pack » (onglet « Mes mods ») : `garderSelectionCommePack`.
+// MS3c (contrat 1.71) : le PACK CONSEILLÉ, adapté à la copie (`conseille`, `carte`), avec son bouton « ⭐ Installer le
+// pack conseillé » (le preset au choix, puis l'accord court). Tant qu'il est « en préparation » chez Firehouse, la liste
+// est relue d'elle-même après `relire_dans_s` secondes (le cœur plafonne l'attente) — jamais pour un autre jeu ou un
+// autre profil : la minuterie est arrêtée à la fermeture, au changement de jeu ou de profil, et la relecture garde sa
+// génération (`lecture`).
 import { api, type PackCompletModsPc, type PackModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, SourceMods, VueMods } from '$lib/contenus/sourceMods';
@@ -16,7 +21,7 @@ import { seulementAuBureau } from '$lib/taodbox/canape';
 import { selectionner } from '$lib/taodbox/manette.svelte';
 import { tick } from 'svelte';
 import { installerPack } from './installPack';
-import { dansOngletPack, indexRecherchePacks, lignesPacks, nomProposeSelection, ONGLETS_PACKS, pourquoiVidePacks, texteSelectionGardee, type PackLigne } from './packs';
+import { carteConseille, dansOngletPack, indexRecherchePacks, lignesPacks, nomProposeSelection, ONGLETS_PACKS, packConseille, pourquoiVidePacks, texteSelectionGardee, type PackLigne } from './packs';
 
 /** Firehouse n'a pas encore préparé les mods de ce jeu : pas de pack possible. */
 export const SANS_JEU_NEXUS = 'Firehouse n’a pas encore préparé les mods de ce jeu : les packs viendront avec eux (voir « 📚 Trouver des mods »).';
@@ -47,8 +52,16 @@ export class PacksJeu implements SourceMods<PackLigne> {
   contenus = $state<Record<string, PackCompletModsPc>>({});
   /** Après une installation : la page relit « Mes mods ». */
   apres: (() => unknown) | null = null;
+  /** MS3c : la préparation du pack conseillé dure trop (le cœur a cessé de la faire relire) : le pack de base. */
+  preparationTropLongue = $state(false);
+
+  /** MS3c : le pack conseillé de la liste (`null` : aucun), et ce que dit sa carte. */
+  conseille = $derived(packConseille(this.packs));
+  carte = $derived(this.conseille ? carteConseille(this.conseille, { preparation_trop_longue: this.preparationTropLongue }) : null);
 
   private lecture = 0;
+  /** MS3c : la relecture programmée d'un pack en préparation. */
+  private minuterie: ReturnType<typeof setTimeout> | null = null;
   private ordre: string[] = [];
   private vue: VueMods = { ordreVisible: () => this.mods.map((m) => m.cle), lieuDuFocus: () => ({ conteneur: null, secours: null }) };
 
@@ -59,9 +72,12 @@ export class PacksJeu implements SourceMods<PackLigne> {
   get messageSansListe(): string | null {
     return this.charge && !this.packs.length && this.erreur ? this.erreur : null;
   }
+  /** MS3c : une action en cours dans une AUTRE source de la même page (un mod qui s'installe depuis « Trouver des mods »,
+   * où la carte du pack conseillé est aussi montrée) : une seule installation à la fois. Branchée par la page. */
+  autreAction: () => boolean = () => false;
   /** Pendant une partie ou un émulateur ouvert seul, ou une action en cours : rien ne bouge. */
   get bloque() {
-    return lancementImpossible() || this.action !== null;
+    return lancementImpossible() || this.action !== null || this.autreAction();
   }
   /** Rien ne s'écrit chez Firehouse hors ligne, ni sans jeu de Nexus. */
   get sansAction() {
@@ -89,12 +105,15 @@ export class PacksJeu implements SourceMods<PackLigne> {
     this.vue = v;
   }
 
-  /** Un autre jeu, ou un autre profil : tout est remis à zéro (jamais les packs d'un autre profil), puis relu. */
-  ouvrir(id: number, titre: string) {
+  /** Un autre jeu, ou un autre profil : tout est remis à zéro (jamais les packs d'un autre profil), puis relu. MS3c :
+   * `domaine`, le jeu de Nexus déjà lu par la page (« Trouver des mods ») : il n'est pas relu. */
+  ouvrir(id: number, titre: string, domaine: string | null = null) {
     this.lecture++;
+    this.arreterRelecture();
+    this.preparationTropLongue = false;
     this.id = id;
     this.titre = titre;
-    this.domaine = null;
+    this.domaine = domaine;
     this.packs = [];
     this.horsLigne = false;
     this.erreur = null;
@@ -108,6 +127,8 @@ export class PacksJeu implements SourceMods<PackLigne> {
   /** On quitte ce jeu ou ce profil : plus rien n'est montré ni relu (jamais les packs d'un autre profil). */
   fermer() {
     this.lecture++;
+    this.arreterRelecture();
+    this.preparationTropLongue = false;
     this.id = 0;
     this.domaine = null;
     this.packs = [];
@@ -122,8 +143,27 @@ export class PacksJeu implements SourceMods<PackLigne> {
     return g === this.lecture;
   }
 
+  /** MS3c : plus de relecture programmée. */
+  private arreterRelecture() {
+    if (this.minuterie !== null) clearTimeout(this.minuterie);
+    this.minuterie = null;
+  }
+
+  /** MS3c : le pack conseillé est en préparation : la liste relue dans `s` secondes, pour CETTE lecture seulement. */
+  private programmerRelecture(g: number, s: number) {
+    this.arreterRelecture();
+    this.minuterie = setTimeout(
+      () => {
+        this.minuterie = null;
+        if (this.vivante(g)) void this.lire(g);
+      },
+      Math.max(1, s) * 1000,
+    );
+  }
+
   private async lire(g: number) {
     const id = this.id;
+    this.arreterRelecture();
     try {
       const d = this.domaine ?? (await domaineDuJeu(id));
       if (!this.vivante(g)) return;
@@ -137,6 +177,8 @@ export class PacksJeu implements SourceMods<PackLigne> {
         this.packs = r.packs;
         this.horsLigne = r.hors_ligne;
         this.erreur = null;
+        this.preparationTropLongue = !!r.preparation_trop_longue;
+        if (typeof r.relire_dans_s === 'number' && r.relire_dans_s > 0) this.programmerRelecture(g, r.relire_dans_s);
       }
     } catch (e) {
       if (!this.vivante(g)) return;
@@ -149,10 +191,16 @@ export class PacksJeu implements SourceMods<PackLigne> {
     await this.lire(this.lecture);
   }
 
-  private async rendreFocus(cle: string) {
+  private async rendreFocus(cle: string, rendre?: () => HTMLElement | null) {
     await tick();
     const a = document.activeElement;
     if (a && a !== document.body && a.isConnected) return;
+    // MS3c : la carte du pack conseillé reprend la sélection sur son bouton (s'il est là et utilisable).
+    const ici = rendre?.();
+    if (ici && ici.isConnected && !(ici as HTMLButtonElement).disabled) {
+      selectionner(ici);
+      return;
+    }
     const { conteneur, secours } = this.vue.lieuDuFocus();
     const lignes = [...(conteneur?.querySelectorAll<HTMLElement>('li[data-cle]') ?? [])];
     const cible = cibleDuFocus(lignes, cle, this.ordre, secours);
@@ -160,7 +208,7 @@ export class PacksJeu implements SourceMods<PackLigne> {
   }
 
   /** Une action à la fois : prise AVANT toute fenêtre, puis la liste relue et le focus rendu — aussi après « Annuler ». */
-  private async une(cle: string, faire: (domaine: string) => Promise<unknown>) {
+  private async une(cle: string, faire: (domaine: string) => Promise<unknown>, rendre?: () => HTMLElement | null) {
     if (this.bloque || this.sansAction || !this.domaine) return;
     const g = this.lecture;
     const d = this.domaine;
@@ -177,15 +225,35 @@ export class PacksJeu implements SourceMods<PackLigne> {
         await this.relire();
       }
     }
-    if (this.vivante(g)) await this.rendreFocus(cle);
+    if (this.vivante(g)) await this.rendreFocus(cle, rendre);
   }
 
-  /** 📦 Installer ce pack (accord unique d'abord). */
+  /** 📦 Installer ce pack (MS3c : le preset au choix s'il en propose, puis l'accord court). */
   installer(x: PackLigne) {
     return this.une(x.cle, async (d) => {
-      const b = await installerPack(this.id, d, x.pack.id);
+      const b = await installerPack(this.id, d, x.pack.id, { presets: x.pack.presets_au_choix ?? null });
       if (b) await this.apres?.();
     });
+  }
+
+  /** MS3c : le pack conseillé est-il installable maintenant (pas en préparation, rien d'autre en cours, en ligne) ? */
+  get conseilleInstallable(): boolean {
+    return !!this.carte && this.carte.etat !== 'en_preparation' && this.commandeActive();
+  }
+
+  /** MS3c : « ⭐ Installer le pack conseillé » (la carte en tête des Packs ou des Recommandés) ; la sélection revient
+   * ensuite sur le bouton de la carte (`rendre`). */
+  installerConseille(rendre?: () => HTMLElement | null) {
+    const p = this.conseille;
+    if (!p || this.carte?.etat === 'en_preparation') return Promise.resolve();
+    return this.une(
+      `conseille-${p.id}`,
+      async (d) => {
+        const b = await installerPack(this.id, d, p.id, { presets: p.presets_au_choix ?? null, etiquette: 'Pack conseillé' });
+        if (b) await this.apres?.();
+      },
+      rendre,
+    );
   }
 
   /** 📋 Copier dans mes packs (un pack de Firehouse ou de quelqu'un d'autre ; privé, « (copie) »). */

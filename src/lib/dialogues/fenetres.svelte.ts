@@ -12,6 +12,9 @@ export interface OptionChoix<T = string> {
   detail?: string;
   /** SV7 : le focus va d'office sur ce choix (le plus prudent : « Le laisser où il est »), à la souris comme à la manette. */
   premier?: boolean;
+  /** MS3c : une vignette (l'aperçu d'un preset), de taille fixe ; introuvable : cachée. `imageAlt` : sa description. */
+  image?: string;
+  imageAlt?: string;
 }
 
 interface Base {

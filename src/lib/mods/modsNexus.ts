@@ -262,7 +262,7 @@ export function repliDansLeParcours(parent: string): string {
 }
 
 /** La taille dite (« inconnue » sinon). */
-function tailleDite(n: number | null | undefined): string {
+export function tailleDite(n: number | null | undefined): string {
   return typeof n === 'number' && n > 0 ? taille(n) : 'taille inconnue';
 }
 

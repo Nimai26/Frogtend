@@ -687,6 +687,45 @@ export interface PackModsPc {
   maj_le: string | null;
   nb_elements: number;
   a_moi: boolean;
+  /** MS3c (contrat 1.71 § 2) : la préparation du pack conseillé pour la boutique de la copie (`null`/absent : pas servie,
+   * comme avant). */
+  adapte?: AdaptePackPc | null;
+  /** MS3c : les presets ReShade au choix (au plus 3, dans l'ordre servi) ; `null`/absent : pas servis ; vide tant que
+   * `adapte.etat` n'est pas `pret`. */
+  presets_au_choix?: PresetAuChoixPc[] | null;
+}
+
+/** MS3c : un mod retiré du pack adapté (aucun équivalent pour cette copie), avec sa raison en phrase. */
+export interface RetireAdaptePc {
+  mod_id: number | null;
+  nom: string | null;
+  motif: string | null;
+}
+
+/** MS3c (contrat 1.71 § 2) : `adapte` du pack conseillé — `pret` (adapté), `en_preparation` (pack de base, à relire) ou
+ * `indisponible` (pack de base ; `motif` jamais montré brut en tête). */
+export interface AdaptePackPc {
+  boutique: string | null;
+  etat: 'pret' | 'en_preparation' | 'indisponible';
+  motif: string | null;
+  retires: RetireAdaptePc[];
+}
+
+/** MS3c : un preset ReShade proposé (vignette par `adresseVignetteMod(jeu, mod_id, image_empreinte)`). */
+export interface PresetAuChoixPc {
+  mod_id: number;
+  nom: string | null;
+  endorsements: number | null;
+  raison: string | null;
+  image: string | null;
+  image_empreinte: string | null;
+}
+
+/** MS3c : le mod qu'un élément REMPLAÇANT du pack adapté remplace, et pourquoi. */
+export interface RemplacePackPc {
+  mod_id: number | null;
+  nom: string | null;
+  motif: string | null;
 }
 
 /** M4a : un élément d'un pack, dans l'ordre de pose. `inconnue` : une sorte que Frogtend ne connaît pas (sautée). */
@@ -698,17 +737,28 @@ export interface ElementPackModsPc {
   choix: string[] | null;
   nom: string | null;
   cle: string | null;
+  /** MS3c : un remplaçant du pack adapté (absent : pas un remplaçant). */
+  remplace?: RemplacePackPc;
+  /** MS3c : la phrase du remplaçant pour la personne. */
+  raison?: string;
 }
 
-/** M4a : un pack complet. */
+/** M4a : un pack complet. MS3c : `relire_dans_s` et `preparation_trop_longue` comme pour la liste (absents : rien). */
 export interface PackCompletModsPc extends PackModsPc {
   elements: ElementPackModsPc[];
+  relire_dans_s?: number | null;
+  preparation_trop_longue?: boolean;
 }
 
-/** M4a : la liste des packs d'un jeu (`hors_ligne` : celle gardée pour ce profil, Firehouse n'a pas répondu). */
+/** M4a : la liste des packs d'un jeu (`hors_ligne` : celle gardée pour ce profil, Firehouse n'a pas répondu). MS3c :
+ * `boutique` (celle de la copie, envoyée à Firehouse), `relire_dans_s` (le pack conseillé est en préparation : relire la
+ * liste dans ce nombre de secondes), `preparation_trop_longue` (plus de relecture : le pack de base est montré). */
 export interface PacksModsPc {
   packs: PackModsPc[];
   hors_ligne: boolean;
+  boutique?: string | null;
+  relire_dans_s?: number | null;
+  preparation_trop_longue?: boolean;
 }
 
 /** M4a : une modification (faite, ou refusée : le pack a changé chez Firehouse, le voici). */
@@ -738,16 +788,32 @@ export interface ElementPlanPackPc {
   /** Les choix d'installation enregistrés dans le pack. */
   choix: string[] | null;
   file_id_epingle: number | null;
+  /** MS3c : ceux de `prerequis` qui sont FACULTATIFS (décochés d'abord). */
+  prerequis_facultatifs?: number[];
+  /** MS3c : les prérequis attendus de cet élément (forme du contrat 1.70, comme pour un mod seul) ; `null` : pas servis. */
+  prerequis_attendus?: PrerequisAttenduModPc[] | null;
+  /** MS3c : l'élément est le preset choisi (posé en dernier). */
+  preset_choisi?: boolean;
+  /** MS3c : un remplaçant du pack adapté (le mod remplacé, et pourquoi). */
+  remplace?: RemplacePackPc;
+  raison?: string;
 }
 
 /** M4a : le plan d'un pack pour ce PC — l'accord unique. */
 export interface PlanPackPc {
   pack: PackCompletModsPc;
   pack_revision: string;
+  /** MS3c : la révision du pack SANS le preset (celle à comparer au pack lu, et entre deux plans) ; absente : `pack_revision`. */
+  pack_revision_base?: string;
+  /** MS3c : le preset choisi, repris par le plan (`null` : sans preset). */
+  preset_choisi?: number | null;
+  /** MS3c : la préparation du pack pour la copie (écho du plan). */
+  adapte?: AdaptePackPc | null;
   elements: ElementPlanPackPc[];
   outils: OutilModPc[];
   outils_inconnus: string[];
-  prerequis_ajoutes: { mod_id: number; nom: string; pour: number[]; fichier: FichierModPc | null }[];
+  /** MS3c : `facultatif` vrai : une case DÉCOCHÉE d'abord, posée seulement si la personne la coche. */
+  prerequis_ajoutes: { mod_id: number; nom: string; pour: number[]; fichier: FichierModPc | null; facultatif?: boolean }[];
   prerequis_dans_le_pack: { mod_id: number; index: number }[];
   taille_totale_octets: number | null;
   place_disque_octets: number | null;
@@ -2558,12 +2624,15 @@ export const api = {
   /** M4a : enregistre dans le pack les choix d'installation faits une fois pour un élément. */
   modsPcPackNoterChoix: (id: number, domaine: string, packId: string, revision: string, index: number, modId: number, choix: string[], profil: string | null = null) =>
     appeler<ModificationPackPc>('mods_pc_pack_noter_choix', { id, domaine, packId, revision, index, modId, choix, profil }),
-  /** M4a : copie un pack dans mes packs (privé). */
-  modsPcPackCopier: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<PackCompletModsPc>('mods_pc_pack_copier', { id, domaine, packId, profil }),
+  /** M4a : copie un pack dans mes packs (privé). MS3c : `preset` (l'un des `presets_au_choix` lus) ajouté à la copie. */
+  modsPcPackCopier: (id: number, domaine: string, packId: string, profil: string | null = null, preset: number | null = null) =>
+    appeler<PackCompletModsPc>('mods_pc_pack_copier', { id, domaine, packId, preset, profil }),
   /** M4a : supprime un de mes packs. */
   modsPcPackSupprimer: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<void>('mods_pc_pack_supprimer', { id, domaine, packId, profil }),
   /** M4a : le plan d'un pack pour ce PC (l'accord unique ; rien n'est préparé ni téléchargé). */
-  modsPcPackPlan: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<PlanPackPc>('mods_pc_pack_plan', { id, domaine, packId, profil }),
+  /** MS3c : `preset` (l'un des `presets_au_choix` du pack conseillé lu) posé en dernier élément ; `null` : sans preset. */
+  modsPcPackPlan: (id: number, domaine: string, packId: string, profil: string | null = null, preset: number | null = null) =>
+    appeler<PlanPackPc>('mods_pc_pack_plan', { id, domaine, packId, preset, profil }),
   /** M4a : le début de la pose d'un pack — le jeu occupé et ses parties à l'abri UNE fois pour tout le pack. */
   /** Contrat 1.67 : `domaine` (celui du pack) : le cœur revérifie le risque d'après CE savoir. */
   modsPcPackDebut: (id: number, profil: string | null, risqueAccepte: boolean, domaine: string) =>

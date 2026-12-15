@@ -636,7 +636,9 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
 
   /** MS3b : filtre par type de mods (`null` : tous les types), dans les trois onglets (Firehouse filtre partout).
    * L'onglet affiché repart de sa première page (les réponses d'avant sont jetées) ; les autres sont relus à leur
-   * ouverture ; la recherche est GARDÉE (`q` : une recherche tapée pas encore partie, envoyée avec, en une question). */
+   * ouverture ; la recherche est GARDÉE (`q` : une recherche tapée pas encore partie, envoyée avec, en une question).
+   * MS3c (relevé de MS3b) : un autre onglet dont le nombre était affiché (« ⭐ Recommandés (12) ») voit sa première page
+   * relue tout de suite pour ce type : son nombre reste juste, jamais périmé ni disparu jusqu'à sa réouverture. */
   filtrerCategorie(c: string | null, q?: string) {
     if (c !== null && !this.categories?.some((x) => x.cle === c)) return;
     const nq = q !== undefined && this.onglet === 'tous' ? q : this.q;
@@ -644,9 +646,11 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.garderTous();
     this.categorie = c;
     this.q = nq;
+    const aRecompter = (['recommandes', 'essentiels'] as const).filter((o) => o !== this.onglet && this.parOnglet[o].total !== null);
     for (const o of ['recommandes', 'essentiels'] as const) if (o !== this.onglet) this.parOnglet[o] = vide();
     if (this.onglet === 'tous') {
       this.relancer();
+      for (const o of aRecompter) void this.lirePage(this.generation, o, 0);
       return;
     }
     if (this.minuterie) clearTimeout(this.minuterie);
@@ -659,6 +663,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.parOnglet.tous = vide();
     const g = this.generation;
     void this.lirePage(g, this.onglet, 0);
+    for (const o of aRecompter) void this.lirePage(g, o, 0);
     // Le total de « Tous » pour ce type (le sélecteur le dit), comme à l'ouverture.
     if (this.savoir?.version_exe && !this.reprendreTous()) void this.lirePage(g, 'tous', 0);
   }

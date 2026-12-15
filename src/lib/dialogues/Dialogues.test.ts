@@ -601,6 +601,28 @@ describe('SV7 : un choix « prudent » focalisé d’office, sans « Annuler » 
     expect(await r).toBeNull();
   });
 
+  it('MS3c : un choix avec son aperçu (un preset) — une vignette décrite (alt), le focus sur le choix marqué « premier » ; introuvable, elle se cache', async () => {
+    render(Dialogues);
+    const r = choisir<number>('🎨 Quel rendu ?', [
+      { valeur: 1730, libelle: 'Clearview', detail: 'Un rendu réaliste.', image: 'http://vignette.localhost/skyrimspecialedition/1730/abc?largeur=320', imageAlt: 'Aperçu du rendu de « Clearview »', premier: true },
+      { valeur: 0, libelle: 'Pas de preset' },
+    ]);
+    await tick();
+    const img = screen.getByRole('img', { name: 'Aperçu du rendu de « Clearview »' }) as HTMLImageElement;
+    expect(img.getAttribute('src')).toContain('/1730/abc');
+    expect(img.getAttribute('style')).toBeNull();
+    const choix = img.closest('button')!;
+    expect(choix.textContent).toContain('Clearview');
+    expect(choix.textContent).toContain('Un rendu réaliste.');
+    expect(document.activeElement).toBe(choix);
+    // Le choix sans aperçu : comme avant (aucune image).
+    expect(screen.getByRole('button', { name: 'Pas de preset' }).querySelector('img')).toBeNull();
+    await fireEvent.error(img);
+    expect(img.hidden).toBe(true);
+    await fireEvent.click(choix);
+    expect(await r).toBe(1730);
+  });
+
   it('sans ces options, rien ne change : « Annuler » est là', async () => {
     render(Dialogues);
     const r = choisir('Choix', [{ valeur: 1, libelle: 'Un' }]);

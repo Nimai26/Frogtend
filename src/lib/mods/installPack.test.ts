@@ -2,6 +2,8 @@
 // préparation de chaque élément avec les routes existantes, les choix faits une fois et gardés dans le pack, le second
 // accord seulement sur un conflit nouveau, la pose en UNE occupation et UN abri (outils seuls d'abord, puis les mods dans
 // l'ordre, chaque élément avec `pack: true`), un élément qui échoue sauté sans arrêter les autres, le jeu toujours rendu.
+// MS3c (contrat 1.71) : le preset au choix avant l'accord, l'accord COURT (fenêtre `accord`), jamais de copie du jeu
+// (Seb, 15/12 : les tests de la copie dans l'accord ont été remplacés), UNE fenêtre de progression avec Annuler.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ElementPlanPackPc, OutilModPc, PackModsPc, PlanModPc, PlanPackPc } from '$lib/api';
 import type { ReponseRappel } from '$lib/dialogues/fomod';
@@ -24,7 +26,14 @@ const f = vi.hoisted(() => ({
   informer: vi.fn(async (..._a: unknown[]) => {}),
   toast: vi.fn(),
   fomod: vi.fn(),
-  choisir: vi.fn(async (..._a: unknown[]): Promise<string | null> => 'tout'),
+  choisir: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
+  accord: vi.fn(async (..._a: unknown[]): Promise<unknown[] | null> => []),
+  toastProgres: vi.fn((..._a: unknown[]) => 1),
+  titres: [] as string[],
+  fermees: 0,
+  annuler: null as null | (() => void),
+  progres: vi.fn(async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>, ..._r: unknown[]) => travail(7)),
+  preparer: vi.fn(),
   copieAProposer: vi.fn(async (..._a: unknown[]): Promise<number | null | false> => false),
   outilsTelecharger: vi.fn(async (..._a: unknown[]) => {}),
   abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => {
@@ -38,6 +47,7 @@ const simu = vi.hoisted(() => ({ jeux: {} as Record<number, unknown> }));
 
 vi.mock('$lib/api', () => ({
   taille: (o: number) => `${Math.round(o / 1024)} Ko`,
+  adresseVignetteMod: (d: string, m: number, e: string, l: number) => `http://vignette.localhost/${d}/${m}/${e}?largeur=${l}`,
   estErreurCoeur: (e: unknown) => typeof e === 'object' && e !== null && 'sorte' in e,
   api: {
     modsPcPackOutilsTelecharger: (...a: unknown[]) => {
@@ -57,7 +67,7 @@ vi.mock('$lib/api', () => ({
       return f.obtenir(...a);
     },
     modsPcPlan: (...a: unknown[]) => f.plan(...a),
-    modsPcPreparer: vi.fn(),
+    modsPcPreparer: (...a: unknown[]) => f.preparer(...a),
     modsPcTelecharger: (...a: unknown[]) => {
       f.journal.push(`telecharger ${(a[2] as { modId: number }).modId}`);
       return f.telecharger(...a);
@@ -85,10 +95,24 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   confirmer: (...a: unknown[]) => f.confirmer(...a),
   informer: (...a: unknown[]) => f.informer(...a),
   toast: (...a: unknown[]) => f.toast(...a),
-  toastProgres: () => 1,
+  toastProgres: (...a: unknown[]) => f.toastProgres(...a),
   fermerToast: () => {},
   choisirFomod: (...a: unknown[]) => f.fomod(...a),
   choisir: (...a: unknown[]) => f.choisir(...a),
+  accord: (...a: unknown[]) => f.accord(...a),
+  attente: (titre: string, o: { surAnnuler?: () => void }) => {
+    f.titres.push(titre);
+    f.annuler = o.surAnnuler ?? null;
+    return {
+      maj: (t?: string) => {
+        if (t !== undefined) f.titres.push(t);
+      },
+      arret: () => {},
+      retablir: () => {},
+      fermer: () => f.fermees++,
+      enArret: () => false,
+    };
+  },
 }));
 vi.mock('$lib/taodbox/canape', () => ({ auCanape: () => false }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu }));
@@ -97,9 +121,20 @@ vi.mock('$lib/parties/abriAvant', () => ({ avecAbriAvant: (...a: unknown[]) => f
 vi.mock('$lib/parties/parties', () => ({ aDesEmplacements: () => true }));
 vi.mock('./cheatengine', () => ({ accordModSteam: (...a: unknown[]) => f.accordSteam(...a) }));
 vi.mock('./copieAvantMod', () => ({ proposerCopieAvantMod: (...a: unknown[]) => f.copie(...a), copieAProposer: (...a: unknown[]) => f.copieAProposer(...a) }));
-vi.mock('./progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>) => travail(7) }));
+vi.mock('./progres.svelte', () => ({ avecProgres: (...a: unknown[]) => f.progres(...(a as Parameters<typeof f.progres>)) }));
 
-import { CASE_MAJ_OUTILS, installerPack, TEXTE_PACK_CHANGE } from './installPack';
+import { CASE_MAJ_OUTILS, installerPack, TEXTE_PACK_CHANGE, TITRE_PRESET } from './installPack';
+import { TEXTE_ARRET_APRES_POSE, TEXTE_ARRET_AVANT_POSE, VALEUR_MAJ_OUTILS } from './packs';
+import packsEpic from '../../../src-tauri/fixtures/nexus171/skyrim-epic-packs-200.json';
+
+/** L'accord court reçu par la fenêtre `accord` (n-ième appel). */
+type AccordVu = { lignes: string[]; alertes: string[]; elements: { valeur: unknown; libelle: string; detail?: string; coche: boolean | null }[]; detail: string[]; libelleValider: string; focusAnnuler: boolean };
+const accordVu = (i = 0) => f.accord.mock.calls[i][1] as AccordVu;
+/** Tout le texte de l'accord, d'un bloc. */
+const texteAccord = (i = 0) => {
+  const a = accordVu(i);
+  return [...a.lignes, ...a.alertes, ...a.elements.map((e) => [e.libelle, e.detail].filter(Boolean).join(' ')), ...a.detail].join('\n\n');
+};
 
 const outil = (cle: string, etat: OutilModPc['etat']): OutilModPc => ({
   cle,
@@ -196,7 +231,16 @@ beforeEach(() => {
     return pret(`r${modId}`);
   });
   f.poser.mockImplementation(async () => pose);
-  f.choisir.mockImplementation(async () => 'tout');
+  // MS3c : chaque test repart des réponses par défaut (une réponse changée par un test ne fuit jamais dans le suivant).
+  f.installes.mockImplementation(async () => []);
+  f.telecharger.mockImplementation(async () => ({ etat: 'pret' }));
+  f.obtenir.mockImplementation(async () => {});
+  f.confirmer.mockImplementation(async () => true);
+  f.choisir.mockImplementation(async () => null);
+  f.accord.mockImplementation(async () => []);
+  f.titres = [];
+  f.fermees = 0;
+  f.annuler = null;
   f.copieAProposer.mockImplementation(async () => false);
   f.fomod.mockImplementation(async (_t: string, o: { rappel: (c: string[]) => Promise<ReponseRappel> }) => {
     expect(await o.rappel(['c81dad3db'])).toEqual({ sorte: 'fini' });
@@ -211,8 +255,11 @@ describe('installer un pack', () => {
     f.accordSteam.mockImplementationOnce(async () => ({ accepte: true, ligne: phrase }));
     expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
     expect(f.accordSteam).toHaveBeenCalledWith(12, false, 'skyrimspecialedition');
-    expect(f.choisir).toHaveBeenCalledTimes(1);
-    expect(String(f.choisir.mock.calls[0][2]).split('\n\n').filter((l) => l.includes('anti-triche'))).toEqual([`🛡 ${phrase}`]);
+    expect(f.accord).toHaveBeenCalledTimes(1);
+    expect(texteAccord().split('\n\n').filter((l) => l.includes('anti-triche'))).toEqual([`🛡 ${phrase}`]);
+    // MS3c : une alerte, jamais repliée ; le focus d'office sur « Annuler ».
+    expect(accordVu().alertes).toContain(`🛡 ${phrase}`);
+    expect(accordVu().focusAnnuler).toBe(true);
     expect(f.debut.mock.calls[0][2]).toBe(true);
   });
 
@@ -220,11 +267,13 @@ describe('installer un pack', () => {
     const b = await installerPack(12, 'skyrimspecialedition', '1');
     // Contrat 1.67 : le cœur revérifie le risque d'après le savoir du DOMAINE du pack.
     expect(f.debut.mock.calls[0][3]).toBe('skyrimspecialedition');
-    // Un seul oui (l'accord unique, avec ses boutons) : aucune autre question, une seule fenêtre à la fin (le bilan).
-    expect(f.choisir).toHaveBeenCalledTimes(1);
+    // Un seul oui (l'accord court, UN bouton « Installer ») : aucune autre question (aucun preset proposé), une seule
+    // fenêtre à la fin (le bilan).
+    expect(f.accord).toHaveBeenCalledTimes(1);
+    expect(f.choisir).not.toHaveBeenCalled();
     expect(f.confirmer).not.toHaveBeenCalled();
-    expect(String(f.choisir.mock.calls[0][2])).toContain('🧩 À choisir une fois');
-    expect((f.choisir.mock.calls[0][1] as { libelle: string }[]).map((o) => o.libelle)).toEqual(['⬇ Tout installer']);
+    expect(accordVu().detail.join('\n')).toContain('🧩 À choisir une fois');
+    expect(accordVu().libelleValider).toBe('⬇ Installer');
     expect(f.informer).toHaveBeenCalledTimes(1);
     expect(f.journal).toEqual([
       'plan du pack',
@@ -328,7 +377,7 @@ describe('installer un pack', () => {
     f.plan.mockImplementation(async (...a: unknown[]) => (a[2] === 12604 ? pret('r12604', { compatibilite: douteuse }) : base(...(a as Parameters<typeof base>))));
     await installerPack(12, 'skyrimspecialedition', '1');
     expect(f.confirmer).not.toHaveBeenCalled();
-    expect(String(f.choisir.mock.calls[0][2])).toContain('« SkyUI » ne marche sans doute pas avec ta version du jeu (vieux fichier)');
+    expect(accordVu().alertes.join('\n')).toContain('« SkyUI » ne marche sans doute pas avec ta version du jeu (vieux fichier)');
     expect(f.poser.mock.calls.find((c) => (c[2] as { modId: number }).modId === 12604)?.[2]).toMatchObject({ avertissementAccepte: true });
   });
 
@@ -368,7 +417,7 @@ describe('installer un pack', () => {
   it('rien à installer : dit, aucune question ; l’abri refusé : rien n’est posé ; « Annuler » à l’accord : rien', async () => {
     f.packPlan.mockImplementation(async () => planVu({ installable: false }));
     expect(await installerPack(12, 'skyrimspecialedition', '1')).toBeNull();
-    expect(f.choisir).not.toHaveBeenCalled();
+    expect(f.accord).not.toHaveBeenCalled();
     expect(String(f.informer.mock.calls[0][1])).toContain('Rien à installer');
     f.packPlan.mockImplementation(async () => planVu());
     f.abri.mockImplementationOnce(async () => undefined as unknown as Promise<unknown>);
@@ -377,7 +426,7 @@ describe('installer un pack', () => {
     expect(f.fin).not.toHaveBeenCalled();
     f.journal = [];
     f.copie.mockClear();
-    f.choisir.mockImplementationOnce(async () => null);
+    f.accord.mockImplementationOnce(async () => null);
     expect(await installerPack(12, 'skyrimspecialedition', '1')).toBeNull();
     expect(f.journal).toEqual(['plan du pack']);
     expect(f.copie).not.toHaveBeenCalled();
@@ -395,17 +444,16 @@ describe('installer un pack', () => {
     expect(f.journal).toContain('poser 173');
   });
 
-  it('la copie du jeu se décide DANS l’accord (trois boutons) : aucune autre question', async () => {
+  it('MS3c (Seb, 15/12) : JAMAIS de copie du jeu avant un pack — un seul bouton « Installer », aucune question de copie', async () => {
+    // Même quand une copie serait possible (2 Mo).
     f.copieAProposer.mockImplementation(async () => 2 * 1024 * 1024);
-    f.choisir.mockImplementation(async () => 'copier');
-    await installerPack(12, 'skyrimspecialedition', '1');
-    const options = (f.choisir.mock.calls[0][1] as { libelle: string; premier?: boolean }[]).map((o) => o.libelle);
-    expect(options).toEqual(['⬇ Copier le jeu puis tout installer (2048 Ko)', '⬇ Tout installer sans copie']);
-    expect(f.copie.mock.calls[0]).toEqual([12, 'copier']);
-    f.copie.mockClear();
-    f.choisir.mockImplementation(async () => 'sans_copie');
-    await installerPack(12, 'skyrimspecialedition', '1');
-    expect(f.copie.mock.calls[0]).toEqual([12, 'sans_copie']);
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(f.accord).toHaveBeenCalledTimes(1);
+    expect(accordVu().libelleValider).toBe('⬇ Installer');
+    expect(texteAccord()).not.toMatch(/[Cc]opier le jeu|sans copie/);
+    expect(f.choisir).not.toHaveBeenCalled();
+    expect(f.copieAProposer).not.toHaveBeenCalled();
+    expect(f.copie).not.toHaveBeenCalled();
   });
 
   it('un outil déjà posé avec une nouvelle version : GARDÉ par défaut, une seule case dans l’accord pour le mettre à jour', async () => {
@@ -416,18 +464,15 @@ describe('installer un pack', () => {
     };
     f.packPlan.mockImplementation(async () => avecMaj());
     await installerPack(12, 'skyrimspecialedition', '1');
-    const o = f.choisir.mock.calls[0][3] as { case?: { libelle: string; coche: boolean } };
-    expect(o.case).toMatchObject({ libelle: CASE_MAJ_OUTILS, coche: false });
-    expect(String(f.choisir.mock.calls[0][2])).toContain('Frogtend garde les outils déjà posés');
+    expect(accordVu().elements).toContainEqual(expect.objectContaining({ valeur: VALEUR_MAJ_OUTILS, libelle: CASE_MAJ_OUTILS, coche: false }));
+    expect(texteAccord()).toContain('Frogtend garde les outils déjà posés');
     // Gardé : l'outil seul n'est ni téléchargé ni posé, aucune question par outil.
     expect(f.journal.some((x) => x.startsWith('outils'))).toBe(false);
-    expect(f.choisir).toHaveBeenCalledTimes(1);
+    expect(f.accord).toHaveBeenCalledTimes(1);
+    expect(f.choisir).not.toHaveBeenCalled();
     // Case cochée : sa mise à jour est acceptée (une seule décision).
     f.journal = [];
-    f.choisir.mockImplementation(async (...a: unknown[]) => {
-      (a[3] as { case: { changer: (v: boolean) => void } }).case.changer(true);
-      return 'tout';
-    });
+    f.accord.mockImplementation(async () => [VALEUR_MAJ_OUTILS]);
     await installerPack(12, 'skyrimspecialedition', '1');
     expect(f.outilsTelecharger.mock.calls[0].slice(2, 5)).toEqual([['reshade'], ['reshade@r1'], ['reshade']]);
     expect(f.outils.mock.calls.at(-1)?.slice(2, 5)).toEqual([['reshade'], ['reshade@r1'], ['reshade']]);
@@ -503,5 +548,217 @@ describe('installer un pack', () => {
     f.journal = [];
     expect(await installerPack(12, 'skyrimspecialedition', '1')).toBeNull();
     expect(f.journal).toEqual([]);
+  });
+});
+
+describe('MS3c : le pack conseillé adapté à la copie (contrat 1.71)', () => {
+  const presets = packsEpic.packs[0].presets_au_choix as unknown as import('$lib/api').PresetAuChoixPc[];
+  const SKYUI_AU_CHOIX = 'Immersive Citizens - AI Overhaul';
+
+  it('le preset se choisit APRÈS le clic et AVANT l’accord (aperçu, raison, « Pas de preset ») ; il part au plan ET à sa relecture', async () => {
+    f.choisir.mockImplementation(async () => 25489);
+    expect(await installerPack(12, 'skyrimspecialedition', 'conseille', { presets })).not.toBeNull();
+    expect(f.choisir).toHaveBeenCalledTimes(1);
+    const [titre, options] = f.choisir.mock.calls[0] as [string, { valeur: number; libelle: string; detail?: string; image?: string; imageAlt?: string; premier?: boolean }[]];
+    expect(titre).toBe(TITRE_PRESET);
+    expect(options.map((o) => o.libelle)).toEqual(['Clearview - Realistic ReShade', 'BTS - Beautifully Textured Skyrim ReShade Preset', 'True Shades of Skyrim - ReShade', 'Pas de preset']);
+    expect(options[0].detail).toBe('Un rendu réaliste et cinématographique, plus marqué.');
+    expect(options[0].image).toContain('/skyrimspecialedition/1730/2694aa6bfed151a4ee1ec4bb');
+    expect(options[0].imageAlt).toContain('Clearview');
+    expect(options.filter((o) => o.premier).map((o) => o.valeur)).toEqual([1730]);
+    expect(options.at(-1)?.image).toBeUndefined();
+    // Le preset choisi : au plan, puis à la relecture du plan (SkyUI était « à obtenir »), avant l'accord.
+    const plans = f.packPlan.mock.calls;
+    expect(plans).toHaveLength(2);
+    for (const c of plans) expect(c.slice(2)).toEqual(['conseille', 'seb', 25489]);
+    expect(f.choisir.mock.invocationCallOrder[0]).toBeLessThan(f.accord.mock.invocationCallOrder[0]);
+    expect(f.accordSteam.mock.invocationCallOrder[0]).toBeLessThan(f.choisir.mock.invocationCallOrder[0]);
+    // « Pas de preset » : le plan sans preset.
+    f.packPlan.mockClear();
+    f.choisir.mockImplementation(async () => 0);
+    await installerPack(12, 'skyrimspecialedition', 'conseille', { presets });
+    expect(f.packPlan.mock.calls[0][4]).toBeNull();
+  });
+
+  it('Annuler (B) le choix du preset : tout est annulé, rien ne part ; une liste vide (ou absente) : aucune question', async () => {
+    f.choisir.mockImplementation(async () => null);
+    expect(await installerPack(12, 'skyrimspecialedition', 'conseille', { presets })).toBeNull();
+    expect(f.journal).toEqual([]);
+    expect(f.accord).not.toHaveBeenCalled();
+    for (const vide of [[], null, undefined]) {
+      f.choisir.mockClear();
+      f.journal = [];
+      await installerPack(12, 'skyrimspecialedition', 'conseille', { presets: vide });
+      expect(f.choisir).not.toHaveBeenCalled();
+      expect(f.packPlan.mock.calls.at(-1)?.[4]).toBeNull();
+    }
+  });
+
+  it('avec un preset, `pack_revision` change : la révision comparée est `pack_revision_base` (jamais un faux « pack changé ») ; les choix sont gardés sur la révision de BASE', async () => {
+    const avecPreset = (base: string) => planVu({ pack_revision: 'avecpreset1730', pack_revision_base: base, preset_choisi: 1730 });
+    f.packPlan.mockImplementation(async () => avecPreset('f019df4d8752'));
+    f.choisir.mockImplementation(async () => 1730);
+    // Le pack n'est pas à moi d'ordinaire ; ici oui : ses choix sont gardés, sur la révision de base.
+    const b = await installerPack(12, 'skyrimspecialedition', 'conseille', { presets });
+    expect(b).not.toBeNull();
+    expect(f.informer.mock.calls.some((c) => c[1] === TEXTE_PACK_CHANGE)).toBe(false);
+    expect(f.noterChoix.mock.calls[0][3]).toBe('f019df4d8752');
+    expect(f.journal).toContain('poser 12604');
+    // Une autre révision de BASE à la relecture : le pack a vraiment changé.
+    let n = 0;
+    f.packPlan.mockImplementation(async () => (n++ ? avecPreset('autrerevision') : avecPreset('f019df4d8752')));
+    f.journal = [];
+    expect(await installerPack(12, 'skyrimspecialedition', 'conseille', { presets })).toBeNull();
+    expect(f.informer.mock.calls.at(-1)?.[1]).toBe(TEXTE_PACK_CHANGE);
+    expect(f.journal.some((x) => x.startsWith('telecharger'))).toBe(false);
+  });
+
+  it('l’accord COURT : quoi, combien, combien de temps ; l’adaptation à la copie en UNE ligne (sans doublon avec les sautés) ; le reste dans le détail', async () => {
+    const ub = planVu().elements[2].mod_id;
+    f.packPlan.mockImplementation(async () =>
+      planVu(
+        {
+          adapte: {
+            boutique: 'epic',
+            etat: 'pret',
+            motif: null,
+            retires: [
+              { mod_id: ub, nom: 'Ubermut preset', motif: 'déjà sauté par le plan' },
+              { mod_id: 30379, nom: 'Skyrim Script Extender (SKSE64)', motif: 'Ses auteurs ne le font pas pour la version Epic Games du jeu.' },
+            ],
+          },
+        },
+        (l) => Object.assign(l[3], { remplace: { mod_id: 1, nom: 'SkyUI d’origine', motif: 'pas pour Epic' }, raison: 'La même interface, qui marche sur Epic.' }),
+      ),
+    );
+    await installerPack(12, 'skyrimspecialedition', 'conseille');
+    const a = accordVu();
+    expect(a.lignes[0]).toMatch(/^⬇ 3 mods \+ ReShade/);
+    expect(a.lignes[0]).toMatch(/6973 Ko à télécharger · ⏱ environ 5 min\.$/);
+    expect(a.lignes[1]).toBe('🔁 Adapté à ta copie Epic Games : 1 mod remplacé par un équivalent, 1 laissé de côté.');
+    expect(a.lignes[2]).toBe('⏭ 1 élément sauté sur ce PC (la raison est dans le détail) ; le reste s’installe.');
+    // Sans texte des parties ni rien à en dire de plus que l'abri : la ligne de l'abri (le pack pose des mods).
+    expect(a.lignes[3]).toMatch(/^💾 Tes parties sont mises à l’abri/);
+    const detail = a.detail.join('\n');
+    expect(detail).toContain('🔁 « SkyUI » remplace « SkyUI d’origine » : La même interface, qui marche sur Epic.');
+    expect(detail).toContain('• « Skyrim Script Extender (SKSE64) » : Ses auteurs ne le font pas pour la version Epic Games du jeu.');
+    expect(detail).toContain('• « Ubermut preset » : un seul preset par jeu');
+    expect(detail).toContain('✅ Prêt à installer');
+    expect(detail).toContain('🧰 ReShade, ajouté d’office');
+    // Les avertissements qui se redemandent restent visibles (alertes) : le focus d'office sur « Annuler ».
+    expect(a.alertes.length).toBeGreaterThan(0);
+    expect(a.focusAnnuler).toBe(true);
+    // Le pack de base (pas adapté) : une phrase, le motif seulement dans le détail.
+    f.accord.mockClear();
+    f.packPlan.mockImplementation(async () => planVu({ adapte: { boutique: 'gog', etat: 'indisponible', motif: 'ce jeu ne sait pas encore poser de mods sur cette copie', retires: [] } }));
+    await installerPack(12, 'skyrimspecialedition', 'conseille');
+    expect(accordVu().lignes[1]).toBe('🔁 Pack de base : ce qui ne marche pas sur ta copie sera sauté, avec la raison.');
+    expect(accordVu().lignes.join('\n')).not.toContain('ne sait pas encore');
+    expect(accordVu().detail.join('\n')).toContain('ce jeu ne sait pas encore poser de mods sur cette copie');
+  });
+
+  it('un prérequis FACULTATIF : une case DÉCOCHÉE (hors du total) ; décochée, jamais préparé ni posé ; cochée, posé ; les non posables dits sans case, une fois', async () => {
+    const plan = () =>
+      planVu(
+        {
+          prerequis_ajoutes: [{ mod_id: 555, nom: 'Textures HD', pour: [0], fichier: { file_id: 9, nom: 'textures', version: null, taille: 2048 }, facultatif: true }],
+        },
+        (l) => {
+          const attendu = { mod_id: 777, nom: 'Vieux patch', file_id: null, taille_octets: null, besoin: 'facultatif' as const, etat: 'refuse' as const, motif: 'retiré de Nexus' };
+          l[0].prerequis_attendus = [attendu];
+          l[1].prerequis_attendus = [attendu];
+        },
+      );
+    f.packPlan.mockImplementation(async () => plan());
+    const base = f.plan.getMockImplementation()!;
+    f.plan.mockImplementation(async (...a: unknown[]) =>
+      a[2] === 102004 ? pret('de455d2d', { outils: [outil('reshade', 'deja_pose')], preset: true, prerequis: [{ mod_id: 555, file_id: 9, facultatif: true }] }) : base(...(a as Parameters<typeof base>)),
+    );
+    f.preparer.mockImplementation(async () => ({ fichier: { file_id: 9, nom: 'textures', version: null, taille: 2048 }, prerequis: [], autres_prerequis: [], a_confirmer: false, sauvegardes: null, version_exe: null }));
+    await installerPack(12, 'skyrimspecialedition', '1');
+    const a = accordVu();
+    expect(a.elements).toContainEqual({ valeur: 555, libelle: '« Textures HD » (+ 2 Ko)', detail: 'Facultatif : coche-le pour l’ajouter.', coche: false });
+    expect(a.elements.filter((e) => e.libelle.includes('Vieux patch'))).toEqual([{ valeur: null, libelle: '⛔ « Vieux patch » : ne peut pas être posé (facultatif : le pack s’en passe).', detail: 'retiré de Nexus', coche: null }]);
+    // Le total ne compte pas la case décochée.
+    expect(a.lignes[0]).toContain('6973 Ko à télécharger');
+    expect(f.journal).not.toContain('obtenir 555');
+    expect(f.journal).not.toContain('poser 555');
+    expect(f.preparer).not.toHaveBeenCalled();
+    // Cochée : préparée, posée, sans nouvelle question (annoncée dans l'accord avec son fichier).
+    f.journal = [];
+    f.accord.mockImplementation(async () => [555]);
+    await installerPack(12, 'skyrimspecialedition', '1');
+    expect(f.journal).toContain('obtenir 555');
+    expect(f.journal.indexOf('poser 555')).toBeLessThan(f.journal.indexOf('poser 102004'));
+    expect(f.confirmer).not.toHaveBeenCalled();
+  });
+
+  it('UNE fenêtre de progression « Pack conseillé : 3 sur 10 — nom » (jamais un message par mod), fermée avant le bilan', async () => {
+    const ouverte: number[] = [];
+    f.informer.mockImplementation(async () => {
+      ouverte.push(f.fermees);
+    });
+    await installerPack(12, 'skyrimspecialedition', 'conseille', { etiquette: 'Pack conseillé' });
+    expect(f.titres[0]).toBe('📦 Pack conseillé');
+    for (const t of [
+      '📦 Pack conseillé : 1 sur 3 — Sharp and Colorful ReShade preset',
+      `📦 Pack conseillé : 2 sur 3 — ${SKYUI_AU_CHOIX}`,
+      '📦 Pack conseillé : 3 sur 3 — SkyUI',
+      '📦 Pack conseillé : 1 sur 4 — les outils du pack',
+      '📦 Pack conseillé : 4 sur 4 — SkyUI',
+    ])
+      expect(f.titres).toContain(t);
+    // Chaque travail montre sa progression DANS la fenêtre du pack ; le seul message est celui du plan, avant l'accord.
+    expect(f.progres.mock.calls.length).toBeGreaterThan(0);
+    for (const c of f.progres.mock.calls) expect(typeof c[5]).toBe('function');
+    expect(f.toastProgres).toHaveBeenCalledTimes(1);
+    expect(f.fermees).toBe(1);
+    expect(ouverte).toEqual([1]);
+  });
+
+  it('Annuler avant toute pose : arrêt ENTRE deux mods, rien de téléchargé ni posé, et c’est dit', async () => {
+    f.obtenir.mockImplementation(async (...a: unknown[]) => {
+      if (a[2] === 173) f.annuler?.();
+    });
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).toBeNull();
+    // Le mod en cours va au bout de sa préparation (chez Firehouse), le suivant ne commence pas.
+    expect(f.journal).toContain('obtenir 173');
+    expect(f.journal).not.toContain('obtenir 12604');
+    expect(f.journal.some((x) => x.startsWith('telecharger') || x === 'debut')).toBe(false);
+    expect(f.informer.mock.calls.at(-1)?.[1]).toBe(TEXTE_ARRET_AVANT_POSE);
+    expect(f.fermees).toBe(1);
+    f.obtenir.mockImplementation(async () => {});
+  });
+
+  it('Annuler pendant la pose : le mod en cours finit, le suivant n’est pas posé ; le jeu est rendu ; le bilan dit ce qui est posé et comment le retirer', async () => {
+    f.poser.mockImplementation(async (_i: number, _d: string, x: { modId: number }) => {
+      if (x.modId === 173) f.annuler?.();
+      return pose;
+    });
+    const b = await installerPack(12, 'skyrimspecialedition', '1');
+    expect(f.journal).toContain('poser 173');
+    expect(f.journal).not.toContain('poser 12604');
+    expect(f.journal.at(-1)).toBe('fin');
+    expect(b?.arrete).toBe(true);
+    expect(b?.poses).toContain(SKYUI_AU_CHOIX);
+    const t = String(f.informer.mock.calls.at(-1)?.[1]);
+    expect(t.startsWith(TEXTE_ARRET_APRES_POSE)).toBe(true);
+    expect(t).toContain('se retire depuis « 🧩 Installés »');
+  });
+
+  it('un prérequis FACULTATIF du pack qui n’a pas pu être préparé ne fait jamais sauter l’élément (un requis, si)', async () => {
+    f.packPlan.mockImplementation(async () =>
+      planVu({}, (l) => {
+        l[0].prerequis = [12604];
+        l[0].prerequis_facultatifs = [12604];
+      }),
+    );
+    const base = f.plan.getMockImplementation()!;
+    f.plan.mockImplementation(async (...a: unknown[]) => (a[2] === 12604 ? { etat: 'arret', message: 'Firehouse refuse de poser ce mod.', cause: 'refuse' } : base(...(a as Parameters<typeof base>))));
+    const b = await installerPack(12, 'skyrimspecialedition', '1');
+    expect(b?.sautes).toContainEqual({ nom: 'SkyUI', motif: 'Firehouse refuse de poser ce mod.' });
+    expect(b?.sautes.map((s) => s.nom)).not.toContain('Sharp and Colorful ReShade preset');
+    expect(f.journal).toContain('obtenir 102004');
+    expect(f.journal).toContain('poser 102004');
   });
 });

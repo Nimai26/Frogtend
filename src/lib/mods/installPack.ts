@@ -2,26 +2,31 @@
 // oui que quand ça coûte. Le parcours (le cœur revérifie chaque étape) :
 //  1. le risque (tout jeu PC) : anti-triche connu = une ligne dans l'accord unique (Seb, 08/12) ; jeu de boutique en
 //     ligne ou inconnu = la question d'avant ;
-//  2. le plan du pack (calculé par Firehouse pour la version de ce PC, de la MÊME révision que le pack) → UN accord qui
-//     dit tout : prêts, à préparer, à choisir une fois, déjà là, sautés avec leur motif, ajoutés d'office, outils (ceux
-//     déjà posés sont GARDÉS ; une seule case « mettre aussi à jour les outils »), avertissements réunis, gestes à la
-//     main, version différente, totaux — et la copie du jeu, décidée DANS cet accord (trois boutons : copier puis tout
-//     installer, tout installer sans copie, annuler) ; un pack qui n'a rien à installer ici : dit, rien de plus ;
-//  3. TOUT est préparé avant de rien poser, avec le parcours d'un mod seul (`installNexus.ts`) : préparation chez
+//  2. MS3c (contrat 1.71) : le PRESET au choix, quand le pack (le conseillé, adapté à la copie) en propose — une fenêtre
+//     `choisir` avec l'aperçu de chacun et « Pas de preset » ; annuler n'envoie rien ;
+//  3. le plan du pack (calculé par Firehouse pour la version et la copie de ce PC, avec le preset choisi, de la MÊME
+//     révision que le pack) → UN accord COURT (MS3c, forme de MS3a) : quoi, combien, combien de temps, l'adaptation à la
+//     copie, les sautés, les parties si besoin ; les alertes toujours visibles ; les facultatifs en cases DÉCOCHÉES ; la
+//     case « mettre aussi à jour les outils » ; tout le reste dans « 📋 Voir le détail ». Un seul bouton « ⬇ Installer » :
+//     décision de Seb (15/12), JAMAIS de copie du jeu avant un pack ; un pack qui n'a rien à installer ici : dit ;
+//  4. TOUT est préparé avant de rien poser, avec le parcours d'un mod seul (`installNexus.ts`) : préparation chez
 //     Firehouse, plan, choix d'un installateur (repris du pack quand ils y sont ; sinon faits une fois et ENREGISTRÉS dans
 //     le pack), outils. Ce qui arrête un élément est NOTÉ (jamais une fenêtre par élément) : il est sauté avec sa vraie
-//     raison, jamais le pack ; un élément dont un prérequis du pack n'a pas pu être préparé est sauté aussi. Un
+//     raison, jamais le pack ; un élément dont un prérequis REQUIS du pack n'a pas pu être préparé est sauté aussi. Un
 //     prérequis qui est aussi un élément du pack passe avant celui qui le demande ; chaque mod est posé une fois ;
-//  4. un SECOND accord seulement si un plan prêt apporte un outil pas annoncé, ou si le plan du pack relu après la
-//     préparation montre un conflit NOUVEAU ; un pack changé chez Firehouse (autre révision) : arrêt, à relancer ;
-//  5. TOUTES les archives (mods et outils seuls) téléchargées sur le PC, rien n'est écrit dans le jeu ;
-//  6. la pose en UNE occupation du jeu et UN abri des parties (`mods_pc_pack_debut` … `mods_pc_pack_fin`, rendu quoi qu'il
+//  5. un SECOND accord seulement si un plan prêt apporte un outil pas annoncé, ou si le plan du pack relu après la
+//     préparation montre un conflit NOUVEAU ; un pack changé chez Firehouse (autre révision de BASE, jamais celle du
+//     preset) : arrêt, à relancer ;
+//  6. TOUTES les archives (mods et outils seuls) téléchargées sur le PC, rien n'est écrit dans le jeu ;
+//  7. la pose en UNE occupation du jeu et UN abri des parties (`mods_pc_pack_debut` … `mods_pc_pack_fin`, rendu quoi qu'il
 //     arrive) : les outils seuls d'abord, puis les mods dans l'ordre ; un élément qui échoue est sauté, les autres
 //     continuent ;
-//  7. UNE fenêtre à la fin : le bilan (installés, déjà là, sautés avec leur raison, gestes à faire à la main).
+//  8. UNE fenêtre à la fin : le bilan (installés, déjà là, sautés avec leur raison, gestes à faire à la main).
+// MS3c : de l'accord au bilan, UNE fenêtre de progression (« Pack conseillé : 3 sur 10 — SkyUI ») avec « Annuler », qui
+// s'arrête ENTRE deux mods (jamais au milieu d'une pose) — au lieu d'un message par mod.
 // Jamais une boîte native ; tout se fait aussi à la manette (au canapé).
-import { api, estErreurCoeur, taille, type ElementPlanPackPc, type ModInstalle, type OutilModPc, type PlanPackPc } from '$lib/api';
-import { choisir, confirmer, fermerToast, informer, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
+import { api, estErreurCoeur, type ElementPlanPackPc, type ModInstalle, type OutilModPc, type PlanPackPc, type PresetAuChoixPc } from '$lib/api';
+import { accord, attente, choisir, confirmer, fermerToast, informer, toast, toastProgres, type Attente } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { etat } from '$lib/etat.svelte';
 import { tele } from '$lib/ludotheque/telechargements.svelte';
@@ -29,50 +34,72 @@ import { avecAbriAvant } from '$lib/parties/abriAvant';
 import { aDesEmplacements } from '$lib/parties/parties';
 import { auCanape } from '$lib/taodbox/canape';
 import { accordModSteam } from './cheatengine';
-import { copieAProposer, proposerCopieAvantMod } from './copieAvantMod';
 import { poser, preparer, telecharger, type APoser, type ModAParcourir, type Parcours } from './installNexus';
 import { accordOutil, deCiter, ideesDites, nomOutilAffiche, nomPrerequis, REPLI_ELEMENT_PACK, REPLI_INCONNU } from './modsNexus';
-import { ligneGardeDeCote } from './modsPc';
+import { ligneGardeFichiers, ligneParties } from './modsPc';
 import { avecProgres } from './progres.svelte';
-import { compatDouteuses, conflitsNouveaux, elementsSautes, ordreDePose, texteAccordPack, texteBilanPack, texteConflitsNouveaux, texteRienAInstaller, type BilanPack } from './packs';
+import {
+  accordCourtPack,
+  compatDouteuses,
+  conflitsNouveaux,
+  elementsSautes,
+  optionsPresets,
+  ordreDePose,
+  SANS_PRESET,
+  texteBilanPack,
+  texteConflitsNouveaux,
+  texteRienAInstaller,
+  TEXTE_ARRET_AVANT_POSE,
+  VALEUR_MAJ_OUTILS,
+  type BilanPack,
+} from './packs';
+
+export { CASE_MAJ_OUTILS } from './packs';
 
 /** Le pack a changé chez Firehouse pendant l'installation (une autre révision) : l'accord est à redonner. */
 export const TEXTE_PACK_CHANGE = 'Le pack a changé chez Firehouse pendant l’installation : relance-la pour revoir ce qui sera posé. Rien n’a été téléchargé sur ton PC.';
-/** La case de l'accord unique quand des outils déjà posés ont une nouvelle version. */
-export const CASE_MAJ_OUTILS = 'Mettre aussi à jour les outils déjà posés';
+/** MS3c : la question du preset (avant l'accord). */
+export const TITRE_PRESET = '🎨 Quel rendu d’image veux-tu ?';
+export const TEXTE_PRESET = 'Un preset change les couleurs et la netteté du jeu (avec ReShade). Choisis celui qui te plaît, ou garde l’image d’origine. Rien n’est encore téléchargé sur ton PC.';
+/** MS3c : la phrase de la fenêtre de progression pendant l'arrêt demandé. */
+export const MESSAGE_ARRET_PACK = 'Frogtend s’arrête après le mod en cours, un instant…';
 
 // MS1 : un mod sans nom n'est jamais dit par son numéro.
 const nomElement = (e: ElementPlanPackPc) => e.nom?.trim() || (e.mod_id ? REPLI_ELEMENT_PACK : (e.cle ?? 'élément'));
 const jetonRefuse = (e: unknown) => estErreurCoeur(e) && e.sorte === 'jeton_refuse';
+/** MS3c : la révision du pack SANS le preset (celle du pack lu ; `pack_revision` d'un Firehouse plus ancien). */
+const revisionBase = (p: Pick<PlanPackPc, 'pack_revision' | 'pack_revision_base'>) => p.pack_revision_base || p.pack_revision;
 
-/** Ce que la personne a décidé dans l'accord unique. */
+/** Ce que la personne a décidé dans l'accord. */
 interface Accord {
-  copie: 'copier' | 'sans_copie' | null;
   majOutils: boolean;
+  /** Les prérequis facultatifs cochés (posés), et ceux laissés décochés (jamais préparés ni posés). */
+  facultatifsOui: Set<number>;
+  facultatifsNon: Set<number>;
 }
 
-/** L'accord unique : trois boutons (copier puis tout installer / tout installer sans copie / annuler — un jeu de
- * boutique ou une copie déjà décidée : « tout installer » seul), et la case des mises à jour d'outils s'il y en a.
- * `antiTriche` : la phrase d'un jeu à anti-triche, dite dans l'accord (`null` : aucune). `null` : annulé. */
-async function demanderAccord(id: number, plan: PlanPackPc, boutique: string | null, antiTriche: string | null): Promise<Accord | null> {
-  const copie = await copieAProposer(id);
-  const misesAJour = plan.outils.some((o) => o.etat === 'mise_a_jour');
-  let majOutils = false;
-  const message = texteAccordPack(plan, ligneGardeDeCote(boutique), auCanape(), antiTriche);
-  const options: { valeur: 'copier' | 'sans_copie' | 'tout'; libelle: string; detail?: string; premier?: boolean }[] =
-    copie === false
-      ? [{ valeur: 'tout', libelle: '⬇ Tout installer', premier: true }]
-      : [
-          { valeur: 'copier', libelle: `⬇ Copier le jeu puis tout installer${copie !== null ? ` (${taille(copie)})` : ''}`, detail: 'Conseillé : un mod peut abîmer le jeu.', premier: true },
-          { valeur: 'sans_copie', libelle: '⬇ Tout installer sans copie', detail: 'Si un mod abîme le jeu, il faudra le réinstaller.' },
-        ];
-  const c = await choisir(`📦 Installer « ${plan.pack.nom} » ?`, options, message, misesAJour ? { case: { libelle: CASE_MAJ_OUTILS, coche: false, changer: (v) => (majOutils = v) } } : {});
-  if (c === null) return null;
-  return { copie: c === 'tout' ? null : c, majOutils };
+/** MS3c : ce que l'écran sait du pack avant de l'installer. */
+export interface OptionsPack {
+  /** Les presets proposés par le pack lu (`presets_au_choix`) : choisis APRÈS le clic, AVANT l'accord. */
+  presets?: PresetAuChoixPc[] | null;
+  /** Le nom de la fenêtre de progression (« Pack conseillé ») ; absent : le nom du pack. */
+  etiquette?: string;
+}
+
+/** L'accord COURT (MS3c) : un seul bouton « ⬇ Installer » (jamais de copie du jeu, Seb 15/12), les cases des facultatifs
+ * et de la mise à jour des outils, décochées. Des alertes : le focus d'office sur « Annuler ». `null` : annulé. */
+async function demanderAccord(plan: PlanPackPc, boutique: string | null, antiTriche: string | null): Promise<Accord | null> {
+  const garde = { fichiers: ligneGardeFichiers(boutique), parties: ligneParties(boutique) };
+  const court = accordCourtPack(plan, garde, auCanape(), antiTriche);
+  const coches = await accord<number | null>(`📦 Installer « ${plan.pack.nom} » ?`, { ...court, libelleValider: '⬇ Installer', focusAnnuler: court.alertes.length > 0 });
+  if (coches === null) return null;
+  const oui = new Set(coches.filter((x): x is number => typeof x === 'number' && x > 0));
+  const non = new Set(plan.prerequis_ajoutes.filter((x) => x.facultatif && !oui.has(x.mod_id)).map((x) => x.mod_id));
+  return { majOutils: coches.includes(VALEUR_MAJ_OUTILS), facultatifsOui: oui, facultatifsNon: non };
 }
 
 /** 📦 Installe un pack (accord unique d'abord). Rend le bilan, ou `null` (rien d'installé : annulé, refusé, rien à faire). */
-export async function installerPack(id: number, domaine: string, packId: string): Promise<BilanPack | null> {
+export async function installerPack(id: number, domaine: string, packId: string, o: OptionsPack = {}): Promise<BilanPack | null> {
   const j = tele.jeux[id];
   if (!j) return null;
   const boutique = j.installation?.boutique?.source ?? null;
@@ -84,31 +111,43 @@ export async function installerPack(id: number, domaine: string, packId: string)
     const a = await accordModSteam(id, !!boutique, domaine);
     if (a === null) return null;
     const risque = a.accepte;
-    // 2. Le plan du pack (Firehouse peut mettre un moment à le calculer).
-    const attente = toastProgres('📦 Firehouse prépare le plan du pack…');
+    // 2. MS3c : le preset, quand le pack en propose (aucune question sinon). Annuler (B) : tout est annulé, rien ne part.
+    let preset: number | null = null;
+    const options = optionsPresets(o.presets, domaine);
+    if (options.length) {
+      const c = await choisir<number>(TITRE_PRESET, options, TEXTE_PRESET);
+      if (c === null) return null;
+      preset = c === SANS_PRESET ? null : c;
+    }
+    // 3. Le plan du pack, avec le preset (Firehouse peut mettre un moment à le calculer).
+    const t = toastProgres('📦 Firehouse prépare le plan du pack…');
     let plan: PlanPackPc;
     try {
-      plan = await api.modsPcPackPlan(id, domaine, packId, profil);
+      plan = await api.modsPcPackPlan(id, domaine, packId, profil, preset);
     } finally {
-      fermerToast(attente);
+      fermerToast(t);
     }
     if (!plan.installable) {
       await informer(`📦 ${plan.pack.nom}`, texteRienAInstaller(plan));
       return null;
     }
-    const accord = await demanderAccord(id, plan, boutique, a.ligne);
-    if (!accord) return null;
-    // La copie du jeu, décidée dans l'accord (aucune question de plus).
-    if (!(await proposerCopieAvantMod(id, accord.copie ?? undefined))) return null;
-    return await installerPackAccepte(id, domaine, packId, plan, profil, risque, accord.majOutils);
+    const accordDonne = await demanderAccord(plan, boutique, a.ligne);
+    if (!accordDonne) return null;
+    return await installerPackAccepte(id, domaine, packId, plan, profil, risque, accordDonne, preset, o.etiquette?.trim() || plan.pack.nom);
   } catch (e) {
     toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
     return null;
   }
 }
 
-/** La suite, une fois l'accord unique donné : préparer, télécharger, puis poser en une occupation et un abri, puis le
- * bilan. */
+/** Ce que rend le travail fait sous la fenêtre de progression : le bilan (ou rien), et ce qu'il reste à dire. */
+interface Issue {
+  bilan: BilanPack | null;
+  dire: { titre: string; texte: string } | null;
+}
+
+/** La suite, une fois l'accord donné : UNE fenêtre de progression (« 3 sur 10 », Annuler entre deux mods), puis la
+ * fenêtre de fin (le bilan, ou pourquoi rien n'a été posé), une fois la progression fermée. */
 async function installerPackAccepte(
   id: number,
   domaine: string,
@@ -116,28 +155,70 @@ async function installerPackAccepte(
   plan: PlanPackPc,
   profil: string | null,
   risque: boolean,
-  majOutils: boolean,
+  accordDonne: Accord,
+  preset: number | null,
+  etiquette: string,
 ): Promise<BilanPack | null> {
+  const suivi = { arret: false, i: 0, n: 0, nom: '' };
+  const fen = attente(`📦 ${etiquette}`, { message: 'Frogtend prépare l’installation…', surAnnuler: () => (suivi.arret = true), messageArret: MESSAGE_ARRET_PACK });
+  let issue: Issue;
+  try {
+    issue = await travailPack(id, domaine, packId, plan, profil, risque, accordDonne, preset, etiquette, fen, suivi);
+  } finally {
+    fen.fermer();
+  }
+  if (issue.dire) await informer(issue.dire.titre, issue.dire.texte);
+  return issue.bilan;
+}
+
+/** Préparer, télécharger, puis poser en une occupation et un abri ; la fenêtre `fen` dit où on en est. */
+async function travailPack(
+  id: number,
+  domaine: string,
+  packId: string,
+  plan: PlanPackPc,
+  profil: string | null,
+  risque: boolean,
+  accordDonne: Accord,
+  preset: number | null,
+  etiquette: string,
+  fen: Attente,
+  suivi: { arret: boolean; i: number; n: number; nom: string },
+): Promise<Issue> {
+  const { majOutils } = accordDonne;
   const nomPack = plan.pack.nom;
+  const titreFin = `📦 « ${nomPack} »`;
+  const arreteAvantPose = (): Issue => ({ bilan: null, dire: { titre: titreFin, texte: TEXTE_ARRET_AVANT_POSE } });
+  const packChange = (): Issue => ({ bilan: null, dire: { titre: `📦 ${nomPack}`, texte: TEXTE_PACK_CHANGE } });
+  /** « Pack conseillé : 3 sur 10 — SkyUI » : l'élément en cours. */
+  const etape = (i: number, n: number, nom: string) => {
+    Object.assign(suivi, { i, n, nom });
+    fen.maj(titreProgres(etiquette, i, n, nom));
+  };
   const installes: ModInstalle[] = await api.modsInstalles(id).catch(() => []);
-  // Les révisions du pack que la personne a acceptées : celle du PLAN, et celles que Frogtend crée lui-même en gardant
-  // des choix dans le pack (jamais une révision d'un autre).
-  let revision = plan.pack_revision;
-  const acceptees = new Set([plan.pack_revision]);
-  let packChange = false;
+  // Les révisions DE BASE du pack que la personne a acceptées (MS3c : jamais celle du preset) : celle du PLAN, et celles
+  // que Frogtend crée lui-même en gardant des choix dans le pack (jamais une révision d'un autre).
+  let revision = revisionBase(plan);
+  const acceptees = new Set([revision]);
+  let change = false;
   let choixNonGardesDits = false;
   /** Ce qui a arrêté l'élément en cours (noté par le parcours, jamais une fenêtre). */
   let motifNote: string | null = null;
   const bilan: BilanPack = { poses: [], deja: plan.elements.filter((e) => e.deja_pose).map(nomElement), sautes: elementsSautes(plan), aActiver: [] };
   const sauter = (nom: string, motif: string) => bilan.sautes.push({ nom, motif });
   const outilsAPoser = plan.outils.filter((o) => o.etat === 'a_poser');
+  // MS3c : un prérequis facultatif laissé décoché n'est jamais annoncé (ni préparé, ni posé).
+  const ajoutes = plan.prerequis_ajoutes.filter((x) => !x.facultatif || accordDonne.facultatifsOui.has(x.mod_id));
   const p: Parcours = {
     id,
     domaine,
     profil,
     risque,
-    // Les mods ajoutés d'office, annoncés dans l'accord unique avec leur fichier : pas de nouvel accord pour eux.
-    annonces: new Map(plan.prerequis_ajoutes.map((x) => [x.mod_id, x.fichier?.file_id ?? null] as [number, number | null])),
+    // Les mods ajoutés d'office (et les facultatifs cochés), annoncés dans l'accord avec leur fichier : pas de nouvel
+    // accord pour eux.
+    annonces: new Map(ajoutes.map((x) => [x.mod_id, x.fichier?.file_id ?? null] as [number, number | null])),
+    facultatifsOui: accordDonne.facultatifsOui,
+    facultatifsNon: accordDonne.facultatifsNon,
     poses: new Set(installes.filter((x) => x.etat === 'installe' && x.domaine === domaine && typeof x.mod_id === 'number').map((x) => x.mod_id as number)),
     prevus: new Set(),
     enCours: new Set(),
@@ -161,6 +242,9 @@ async function installerPackAccepte(
     noter: (_nom: string, motif: string) => {
       motifNote = motif;
     },
+    // MS3c : chaque travail (préparation, téléchargement, pose) se montre dans la fenêtre du pack, jamais un message de plus.
+    progres: (message, travail, depart) =>
+      avecProgres(message, false, travail, depart, undefined, (m, e) => fen.maj(titreProgres(etiquette, suivi.i, suivi.n, suivi.nom), [m, e ? [e.etape, e.chiffres].filter(Boolean).join(' · ') : ''].filter(Boolean).join('\n'))),
     // Les choix faits une fois pour un élément du pack : gardés dans le pack (un pack qui n'est pas à moi : pour cette fois).
     surChoix: async (m: ModAParcourir, choix: string[]) => {
       const e = plan.elements.find((x) => x.sorte === 'mod' && x.mod_id === m.mod_id);
@@ -178,7 +262,7 @@ async function installerPackAccepte(
           toast(`🧩 Choix ${deCiter(m.nom)} gardés dans le pack : la prochaine fois, plus de question.`);
           return true;
         }
-        packChange = true;
+        change = true;
         return false;
       } catch (x) {
         if (jetonRefuse(x)) throw x;
@@ -187,19 +271,25 @@ async function installerPackAccepte(
       }
     },
   };
-  // 3. Tout préparer, dans l'ordre de pose (rien n'est téléchargé sur le PC avant que tout soit prêt).
+  // 4. Tout préparer, dans l'ordre de pose (rien n'est téléchargé sur le PC avant que tout soit prêt).
   const ordre = ordreDePose(plan);
   const aPoser: APoser[] = [];
-  /** Les mods du pack qui n'ont pas pu être préparés (ceux qui en ont besoin sont sautés aussi). */
+  /** Les mods du pack qui n'ont pas pu être préparés (ceux qui en ont REQUIS sont sautés aussi). */
   const echoues = new Map<number, string>();
   let aObtenu = false;
-  for (const e of ordre.filter((x) => x.sorte === 'mod')) {
+  const aPreparer = ordre.filter((x) => x.sorte === 'mod' && x.mod_id !== null && x.file_id_retenu !== null);
+  for (const [k, e] of aPreparer.entries()) {
+    // MS3c : « Annuler » s'arrête entre deux mods ; rien n'est encore posé.
+    if (suivi.arret) return arreteAvantPose();
     if (e.mod_id === null || e.file_id_retenu === null) continue;
     // Chaque mod une seule fois (un prérequis déjà préparé, ou déjà posé).
     if (p.poses.has(e.mod_id) || p.prevus.has(e.mod_id)) continue;
     const m: ModAParcourir = { mod_id: e.mod_id, nom: nomElement(e), fichier: { file_id: e.file_id_retenu, nom: nomElement(e), version: null, taille: e.taille_octets }, choix: e.choix };
-    // Un prérequis du pack qui n'a pas pu être préparé : celui-ci est sauté (aucune nouvelle question).
-    const manque = e.prerequis.find((x) => echoues.has(x));
+    etape(k + 1, aPreparer.length, m.nom);
+    // Un prérequis REQUIS du pack qui n'a pas pu être préparé : celui-ci est sauté (aucune nouvelle question). MS3c : un
+    // FACULTATIF qui a échoué ne fait jamais sauter l'élément (il se pose sans lui).
+    const facultatifs = new Set(e.prerequis_facultatifs ?? []);
+    const manque = e.prerequis.find((x) => !facultatifs.has(x) && echoues.has(x));
     if (manque !== undefined) {
       sauter(m.nom, `il a besoin ${deCiter(echoues.get(manque) ?? REPLI_INCONNU)}, qui n’a pas pu être préparé`);
       echoues.set(e.mod_id, m.nom);
@@ -214,10 +304,7 @@ async function installerPackAccepte(
       if (jetonRefuse(x)) throw x;
       motifNote = motifDuRefus(x);
     }
-    if (packChange) {
-      await informer(`📦 ${nomPack}`, TEXTE_PACK_CHANGE);
-      return null;
-    }
+    if (change) return packChange();
     if (!ok) {
       // Ce qui avait été préparé pour lui (ses prérequis) n'est pas posé non plus.
       for (const x of aPoser.splice(avant)) p.prevus.delete(x.m.mod_id);
@@ -227,20 +314,20 @@ async function installerPackAccepte(
     }
     if (e.etat === 'a_obtenir') aObtenu = true;
   }
-  // 4. Après la préparation chez Firehouse, le plan du pack relu : un pack changé (accord à redonner), ou un conflit
-  // nouveau (seconde question). Une relecture impossible : le plan accepté fait foi (sauf un jeton refusé, dit).
+  if (suivi.arret) return arreteAvantPose();
+  // 5. Après la préparation chez Firehouse, le plan du pack relu (avec le MÊME preset) : un pack changé (accord à
+  // redonner : sa révision de BASE a changé), ou un conflit nouveau (seconde question). Une relecture impossible : le
+  // plan accepté fait foi (sauf un jeton refusé, dit).
   if (aObtenu) {
-    const relu = await api.modsPcPackPlan(id, domaine, packId, profil).catch((x) => {
+    fen.maj(`📦 ${etiquette}`, 'Firehouse revérifie le pack…');
+    const relu = await api.modsPcPackPlan(id, domaine, packId, profil, preset).catch((x) => {
       if (jetonRefuse(x)) throw x;
       return null;
     });
-    if (relu && !acceptees.has(relu.pack_revision)) {
-      await informer(`📦 ${nomPack}`, TEXTE_PACK_CHANGE);
-      return null;
-    }
+    if (relu && !acceptees.has(revisionBase(relu))) return packChange();
     const c = relu ? conflitsNouveaux(plan, relu) : [];
     if (c.length) {
-      if (!(await confirmer(`⚠ ${nomPack} : un conflit est apparu`, { message: texteConflitsNouveaux(c), libelleValider: '⬇ Continuer sans eux' }))) return null;
+      if (!(await confirmer(`⚠ ${nomPack} : un conflit est apparu`, { message: texteConflitsNouveaux(c), libelleValider: '⬇ Continuer sans eux' }))) return { bilan: null, dire: null };
       for (const x of c) {
         const modId = plan.elements.find((e) => e.index === x.index)?.mod_id;
         const i = aPoser.findIndex((a) => a.m.mod_id === modId);
@@ -253,13 +340,17 @@ async function installerPackAccepte(
   const outilsSeuls = ordre.filter((e) => e.sorte === 'outil' && e.cle).map((e) => plan.outils.find((o) => o.cle === e.cle)).filter((o): o is OutilModPc => !!o);
   const maj = majOutils ? outilsSeuls.filter((o) => o.etat === 'mise_a_jour').map((o) => o.cle) : [];
   let outilsAFaire = outilsSeuls.filter((o) => o.etat === 'a_poser' || maj.includes(o.cle));
-  // 5. TOUTES les archives sur le PC avant de tenir le jeu (rien n'est écrit dans le jeu).
+  const NOM_OUTILS = 'les outils du pack';
+  // 6. TOUTES les archives sur le PC avant de tenir le jeu (rien n'est écrit dans le jeu).
+  const aTelecharger = (outilsAFaire.length ? 1 : 0) + aPoser.length;
+  let k = 0;
   if (outilsAFaire.length) {
+    if (suivi.arret) return arreteAvantPose();
+    etape(++k, aTelecharger, NOM_OUTILS);
     try {
-      await avecProgres(
+      await p.progres!(
         'Téléchargement des outils du pack (ne ferme pas Frogtend)',
-        false,
-        (suivi) => api.modsPcPackOutilsTelecharger(id, domaine, outilsAFaire.map((o) => o.cle), outilsAFaire.map(accordOutil), maj, suivi, profil),
+        (s) => api.modsPcPackOutilsTelecharger(id, domaine, outilsAFaire.map((o) => o.cle), outilsAFaire.map(accordOutil), maj, s, profil),
         { etape: 'telechargement', total: outilsAFaire.reduce((s, o) => s + (o.taille || 0), 0) },
       );
     } catch (x) {
@@ -271,6 +362,8 @@ async function installerPackAccepte(
   const telecharges: APoser[] = [];
   const pasRecus = new Set<number>();
   for (const x of aPoser) {
+    if (suivi.arret) return arreteAvantPose();
+    etape(++k, aTelecharger, x.m.nom);
     // Un prérequis REQUIS (préparé pour lui) qui n'est pas arrivé : celui-ci ne se posera pas. MS3a : un facultatif coché
     // mais pas reçu ne fait jamais sauter le mod (un preset se pose sans lui).
     const manque = x.r.plan.prerequis.find((y) => !y.facultatif && pasRecus.has(y.mod_id));
@@ -293,22 +386,24 @@ async function installerPackAccepte(
       pasRecus.add(x.m.mod_id);
     }
   }
-  if (!telecharges.length && !outilsAFaire.length) {
-    await informer(`📦 « ${nomPack} »`, texteBilanPack(bilan, auCanape(), plan.gestionnaire));
-    return bilan;
-  }
-  // 6. La pose : UNE occupation du jeu et UN abri des parties pour tout le pack (la personne choisit si l'abri échoue).
+  if (suivi.arret) return arreteAvantPose();
+  if (!telecharges.length && !outilsAFaire.length) return { bilan, dire: { titre: titreFin, texte: texteBilanPack(bilan, auCanape(), plan.gestionnaire) } };
+  // 7. La pose : UNE occupation du jeu et UN abri des parties pour tout le pack (la personne choisit si l'abri échoue).
+  fen.maj(`📦 ${etiquette}`, 'Tes parties sont mises à l’abri avant la pose…');
   const j = tele.jeux[id];
   const debut = await avecAbriAvant(id, 'avant_mod', () => api.modsPcPackDebut(id, profil, risque, domaine).then(() => true), { jeuPc: aDesEmplacements(j?.plateforme) });
-  if (debut === undefined) return null;
+  if (debut === undefined) return { bilan: null, dire: null };
   p.packTenu = true;
+  const aPoserIci = (outilsAFaire.length ? 1 : 0) + telecharges.length;
+  k = 0;
   try {
-    if (outilsAFaire.length) {
+    if (suivi.arret) bilan.arrete = true;
+    else if (outilsAFaire.length) {
+      etape(++k, aPoserIci, NOM_OUTILS);
       try {
-        const r = await avecProgres(
+        const r = await p.progres!(
           'Installation des outils du pack (ne ferme pas Frogtend)',
-          false,
-          (suivi) => api.modsPcPackOutils(id, domaine, outilsAFaire.map((o) => o.cle), outilsAFaire.map(accordOutil), maj, suivi, profil),
+          (s) => api.modsPcPackOutils(id, domaine, outilsAFaire.map((o) => o.cle), outilsAFaire.map(accordOutil), maj, s, profil),
           { etape: 'pose', total: 0 },
         );
         // Seb, 08/12 : un trainer dans un jeu à anti-triche est refusé par le cœur — dit dans le bilan, jamais tu.
@@ -326,6 +421,12 @@ async function installerPackAccepte(
       }
     }
     for (const x of telecharges) {
+      // MS3c : « Annuler » s'arrête entre deux mods ; le bilan dit ce qui est posé et comment le retirer.
+      if (suivi.arret) {
+        bilan.arrete = true;
+        break;
+      }
+      etape(++k, aPoserIci, x.m.nom);
       motifNote = null;
       try {
         if (await poser(p, x)) bilan.poses.push(x.m.nom);
@@ -340,8 +441,12 @@ async function installerPackAccepte(
     p.packTenu = false;
     await api.modsPcPackFin(id, profil).catch(() => false);
   }
-  // 7. Le bilan : la seule fenêtre de fin.
+  // 8. Le bilan : la seule fenêtre de fin.
   bilan.aActiver = p.gestesPoses ?? [];
-  await informer(`📦 « ${nomPack} »`, texteBilanPack(bilan, auCanape(), plan.gestionnaire));
-  return bilan;
+  return { bilan, dire: { titre: titreFin, texte: texteBilanPack(bilan, auCanape(), plan.gestionnaire) } };
+}
+
+/** MS3c : le titre de la fenêtre de progression (« 📦 Pack conseillé : 3 sur 10 — SkyUI »). */
+export function titreProgres(etiquette: string, i: number, n: number, nom: string): string {
+  return n > 0 && i > 0 ? `📦 ${etiquette} : ${i} sur ${n} — ${nom}` : `📦 ${etiquette}`;
 }

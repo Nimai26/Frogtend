@@ -21,6 +21,10 @@
   // les mods proposés par Firehouse (d'un clic, par leur page, refusés) sont en tête de « ⭐ Recommandés », sans les liens
   // « Sur Nexus Mods » ; le passé de Vortex est dans une section repliée en bas (jamais effacé), sauf l'urgence (bloc du
   // lot M1) qui reste en tête.
+  // MS3c (15/12, contrat 1.71) : la carte « ⭐ Pack conseillé pour ta copie » en tête de « 📦 Packs », et en version
+  // compacte en tête de « Trouver des mods ▸ ⭐ Recommandés » : UN bouton « ⭐ Installer le pack conseillé » (le preset au
+  // choix, puis l'accord court) ; « ⏳ Firehouse prépare le pack pour ta copie… » (bouton grisé, relu tout seul) ; le
+  // pack de base sinon. Même rendu au bureau et au canapé.
   import { page } from '$app/state';
   import { adresseVignetteMod, taille } from '$lib/api';
   import { BandeauAntiTriche } from './bandeauAntiTriche.svelte';
@@ -45,7 +49,7 @@
   import { blocsFiche, libelleCompat, mentionsNexus, raisonCompatDansFiche, REPLI_ELEMENT_PACK, type ModNexusVu } from './modsNexus';
   import { ModsNexusJeu } from './modsNexus.svelte';
   import { garderSelectionCommePack, PACKS_HORS_LIGNE, PacksJeu } from './packs.svelte';
-  import { lignePack, type PackLigne } from './packs';
+  import { lignePack, MOTIF_PREPARATION, TITRE_CONSEILLE, type PackLigne } from './packs';
 
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
   const titre = $derived(page.url.searchParams.get('titre') ?? '');
@@ -78,11 +82,15 @@
   pk.apres = () => ms.relire();
   const idMotifPk = 'mods-pk-motif';
   // MS2 (revue interface) : une seule installation à la fois sur la page (un mod proposé par Firehouse, un mod de Nexus).
-  ms.autreAction = () => nx.action !== null;
-  nx.autreAction = () => ms.action !== null;
+  // MS3c : le pack conseillé s'installe aussi depuis « Trouver des mods » : lui aussi, un à la fois.
+  ms.autreAction = () => nx.action !== null || pk.action !== null;
+  nx.autreAction = () => ms.action !== null || pk.action !== null;
+  pk.autreAction = () => ms.action !== null || nx.action !== null;
   // On quitte la page : plus aucune relecture des verdicts.
   $effect(() => () => {
     nx.fermer();
+    // MS3c : plus aucune relecture du pack conseillé en préparation.
+    pk.fermer();
     // « Mes mods » : les fiches en cours de lecture s'arrêtent aussi.
     ms.fermer();
   });
@@ -166,6 +174,18 @@
       modeDecide = true;
       barreDecidee = true;
       if (m !== mode) void changerMode(m, false);
+    });
+  });
+
+  // MS3c : « Trouver des mods » lit aussi les packs (la carte du pack conseillé, en tête des Recommandés), avec le jeu de
+  // Nexus déjà lu par cet onglet (jamais une seconde lecture) ; un autre jeu de Nexus choisi : les packs sont relus.
+  $effect(() => {
+    const d = nx.domaine;
+    if (mode !== 'tous' || !d) return;
+    untrack(() => {
+      if (pkOuverte && pk.domaine === d) return;
+      pk.ouvrir(jeu, titre, d);
+      pkOuverte = true;
     });
   });
 
@@ -489,10 +509,41 @@
   {/if}
 {/snippet}
 
+{#snippet carteConseille(compacte: boolean)}
+  <!-- MS3c : le pack conseillé, adapté à la copie. Hors ligne : en tête des Packs seulement (bouton grisé, motif en tête). -->
+  {#if pk.carte && !(compacte && pk.horsLigne)}
+    {@const c = pk.carte}
+    {@const motif = c.etat === 'en_preparation' ? 'pack-conseille-motif' : pk.horsLigne ? idMotifPk : undefined}
+    <section class="conseille" class:compacte aria-labelledby="pack-conseille-titre">
+      <h2 class="sous-titre" id="pack-conseille-titre">{TITRE_CONSEILLE}</h2>
+      <!-- Une région permanente : « ⏳ Firehouse prépare… » puis « ✅ Prêt… » est annoncé au lecteur d'écran. -->
+      <p class="etat-conseille" aria-live="polite">{c.phrase}</p>
+      {#if !compacte}
+        {#each c.lignes as l (l)}<p class="muted">{l}</p>{/each}
+      {/if}
+      <div class="actions">
+        <button
+          class="btn petit primary"
+          data-conseille-installer
+          aria-describedby={motif}
+          disabled={!pk.conseilleInstallable}
+          onclick={() => void pk.installerConseille(() => document.querySelector<HTMLElement>('[data-conseille-installer]'))}>⭐ Installer le pack conseillé</button
+        >
+      </div>
+      {#if c.etat === 'en_preparation'}<p class="muted" id="pack-conseille-motif">{MOTIF_PREPARATION}</p>{/if}
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet entetePk()}
+  {@render carteConseille(false)}
+{/snippet}
+
 {#snippet enteteNx()}
   <!-- MS2 (revue interface) : en tête de « Trouver des mods », HORS du bloc d'état de Nexus : le bandeau anti-triche et
        les mods proposés par Firehouse restent visibles pendant que Nexus charge ou s'il échoue (ils n'en dépendent pas). -->
   {@render bandeauAntiTriche()}
+  {#if nx.onglet === 'recommandes'}{@render carteConseille(true)}{/if}
   {@render proposesFirehouse()}
   <!-- MS3a (y) : un trainer PAS ENCORE posé se trouve ici (un outil non installé n'est pas « dans le jeu ») ; juste posé
        d'ici, il y reste le temps de dire où il est, avec « 🧩 Voir dans Installés ». -->
@@ -793,6 +844,7 @@
     placeholder="🔎 Chercher un pack (nom, auteur)…"
     aide="🎮 Croix pour choisir (la barre du haut aussi : Installés, Trouver des mods, Packs) · A pour choisir, installer ou voir le pack · LB / RB pour les onglets de la liste · B pour revenir"
     etat={etatPk}
+    entete={entetePk}
     commande={commandePk}
     sousLigne={sousLignePk}
     fiche={fichePk}
@@ -869,6 +921,21 @@
   }
   .sous-titre {
     font-size: calc(14 * var(--u));
+  }
+  /* MS3c : la carte du pack conseillé (jetons de la charte seulement ; la bordure d'accent la distingue). */
+  .conseille {
+    display: grid;
+    gap: calc(6 * var(--u));
+    padding: calc(10 * var(--u)) calc(12 * var(--u));
+    border: 1px solid var(--line);
+    border-left: calc(3 * var(--u)) solid var(--accent);
+    border-radius: calc(10 * var(--u));
+    background: var(--panel);
+    overflow-wrap: anywhere;
+  }
+  .conseille.compacte {
+    gap: calc(4 * var(--u));
+    padding: calc(8 * var(--u)) calc(12 * var(--u));
   }
   .proposes-liste {
     list-style: none;

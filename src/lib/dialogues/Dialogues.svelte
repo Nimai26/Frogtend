@@ -421,9 +421,18 @@
           <ul class="choix">
             {#each montrees as o (o)}
               <li>
-                <button class="btn option" data-premier={o.premier ? '' : undefined} onclick={() => d.fermer(o.valeur)}>
-                  <span>{o.libelle}</span>
-                  {#if o.detail}<span class="muted">{o.detail}</span>{/if}
+                <button class="btn option" class:avec-image={!!o.image} data-premier={o.premier ? '' : undefined} onclick={() => d.fermer(o.valeur)}>
+                  {#if o.image}
+                    <!-- MS3c : l'aperçu d'un preset, de taille fixe (rien ne bouge quand il arrive) ; introuvable : caché. -->
+                    <img class="option-image" src={o.image} alt={o.imageAlt ?? ''} loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />
+                    <span class="option-textes">
+                      <span>{o.libelle}</span>
+                      {#if o.detail}<span class="muted">{o.detail}</span>{/if}
+                    </span>
+                  {:else}
+                    <span>{o.libelle}</span>
+                    {#if o.detail}<span class="muted">{o.detail}</span>{/if}
+                  {/if}
                 </button>
               </li>
             {/each}
@@ -704,6 +713,25 @@
     width: 100%;
     justify-content: space-between;
     text-align: left;
+  }
+  /* MS3c : un choix avec son aperçu (un preset) : la vignette à gauche, le nom et la raison à droite. */
+  .option.avec-image {
+    justify-content: flex-start;
+    gap: calc(10 * var(--u));
+  }
+  .option-image {
+    flex: none;
+    width: calc(128 * var(--u));
+    height: calc(72 * var(--u));
+    object-fit: cover;
+    border-radius: calc(6 * var(--u));
+    background: var(--bg2);
+  }
+  .option-textes {
+    display: grid;
+    gap: calc(2 * var(--u));
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .etapes {
     margin: 0 0 calc(14 * var(--u));
