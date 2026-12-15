@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## ℹ Lanceur ouvert (0.267.0, lot LO) — une étape à la fois
-- [ ] 1. Epic Games Launcher OUVERT : Skyrim ▸ 🧩 Mods ▸ ⭐ Installer le pack conseillé ▸ Garder l'image d'origine :
+- [x] 1. Epic Games Launcher OUVERT : Skyrim ▸ 🧩 Mods ▸ ⭐ Installer le pack conseillé ▸ Garder l'image d'origine :
       l'accord finit par « ℹ Epic Games Launcher est ouvert : évite de mettre le jeu à jour dans Epic Games Launcher
       pendant l'installation. » ; « Installer » reste sélectionné. ANNULER.
 - [ ] 2. Ferme Epic Games Launcher, refais la même chose : la ligne ℹ n'est plus là. ANNULER.
