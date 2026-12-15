@@ -16,7 +16,7 @@
 - [x] 4. (✅ Seb 15/12, deux captures : clavier ABC « archive » 7 / 100, aide « LB / RB : déplacer » ; résultat « Recherche : « archive » » + ✕, Tous (2 349), ArchiveXL en tête) Au canapé (Taodbox), même page ▸ Tous : « 🔎 Chercher » ouvre le clavier ABC ; à la manette, taper « archive »
       (A tape, B efface une lettre, LB/RB déplacent), Start valide : la liste montre les mods trouvés et « ✕ » efface.
 - [x] 5. (✅ Seb 15/12 : « ça fonctionne ») Au canapé, B sur un texte VIDE ferme le clavier sans rien chercher ; la sélection revient sur « 🔎 Chercher ».
-- [ ] 6. Au canapé, « 🏷 Type » à la manette : la croix choisit un type, A valide, la sélection revient sur « 🏷 Type ».
+- [x] 6. (✅ Seb 15/12, capture : « archive » gardée + « 🏷 Type : Graphismes » → Tous (1), CyberArchive ; sélection sur « 🏷 Type » ; le contour de « h » au clavier était la souris) Au canapé, « 🏷 Type » à la manette : la croix choisit un type, A valide, la sélection revient sur « 🏷 Type ».
 - [ ] 7. Skyrim ▸ « Sharp and Colorful » ▸ Installer, « 📋 Voir le détail » : la durée du détail est la même qu'en haut
       (plus « environ 4 min »). Annuler.
 
