@@ -14,7 +14,7 @@
       copie du jeu.
 - [x] 3. L'accord est court (combien de mods, taille, durée, « 🔁 Adapté à ta copie Epic… ») ; « 📋 Voir le détail »
       donne les noms ; s'il y a un avertissement, la manette part sur « Annuler ». ANNULER (ne rien installer).
-- [ ] 4. Au canapé (Taodbox), même chemin à la manette : la carte se choisit à la croix, le choix du style et l'accord
+- [x] 4. Au canapé (Taodbox), même chemin à la manette : la carte se choisit à la croix, le choix du style et l'accord
       se pilotent à la manette, la sélection revient sur la carte après Annuler.
 - [ ] 5. (Seulement si tu veux installer le pack) Valide : une seule fenêtre « Préparation / Téléchargement / Pose :
       N sur M — nom », puis le bilan ; « 🧩 Installés » montre les mods posés.
