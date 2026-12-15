@@ -2107,9 +2107,12 @@ impl<'a> Relais<'a> {
     async fn page_de_mods(&self, domaine: &str, p: &[String], categorie: Option<&str>) -> Resultat<ListeTous> {
         let route = format!("/{domaine}/mods?{}", p.join("&"));
         let (statut, octets, ra) = self.appeler_brut_sauf(reqwest::Method::GET, &route, None, &[400]).await?;
+        let demandee = categorie.map(str::trim).filter(|c| !c.is_empty());
         if statut == 400 {
             let code = serde_json::from_slice::<Value>(&octets).ok().and_then(|v| v["code"].as_str().map(|c| c.trim().to_ascii_lowercase()));
-            if code.as_deref() == Some("corps_invalide") {
+            // Revue du contrat (15/12) : « filtre inconnu » seulement quand une catégorie est partie ; sinon le 400
+            // concerne un autre paramètre et garde sa traduction habituelle (le motif de Firehouse n'est pas perdu).
+            if demandee.is_some() && code.as_deref() == Some("corps_invalide") {
                 return Err(Erreur::Refus(FILTRE_INCONNU.into()));
             }
             let maintenant = (self.horloge)();
@@ -2119,7 +2122,6 @@ impl<'a> Relais<'a> {
         if l.jeu.as_deref().is_some_and(|j| j != domaine) {
             return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
         }
-        let demandee = categorie.map(str::trim).filter(|c| !c.is_empty());
         if let (Some(d), Some(r)) = (demandee, l.categorie.as_deref()) {
             if d != r {
                 return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
@@ -6236,6 +6238,14 @@ mod tests_170_categories {
         let e = r.mods_liste("cyberpunk2077", "populaires", 0, 2, None, None, Some("audio")).await.unwrap_err();
         assert!(matches!(&e, Erreur::Refus(m) if m.starts_with("Firehouse refuse cette demande")), "{e:?}");
         autre.assert_hits(1);
+        // Revue du contrat (15/12) : un `corps_invalide` SANS catégorie envoyée n'est pas « un filtre inconnu ».
+        let sans = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "essentiels");
+            t.status(400).json_body(json!({"ok": false, "code": "corps_invalide", "detail": "count vaut 1 à 50"}));
+        });
+        let e = r.mods_liste("cyberpunk2077", "essentiels", 0, 2, None, None, None).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m != FILTRE_INCONNU), "{e:?}");
+        sans.assert_hits(1);
         let g = g.lock().unwrap();
         assert!(g.quota.is_none() && g.dernier_504.is_none() && g.questions_504.is_empty() && g.relectures.is_empty());
     }
