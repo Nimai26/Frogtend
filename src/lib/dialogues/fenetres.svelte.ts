@@ -1,8 +1,10 @@
-// Les outils maison (charte § 4) : Confirmer, Demander, Choisir, Informer, Toast — et « Appuie sur une touche ».
+// Les outils maison (charte § 4) : Confirmer, Demander, Choisir, Informer, Toast — et « Appuie sur une touche », et
+// (MS3b) « Saisir » au clavier à la manette.
 // Aucune fenêtre native : ces fonctions ouvrent des fenêtres propres à l'application et rendent une promesse.
 
 import { deduireTypeToast, dureeToast, type TypeToast } from './messages';
 import { cochesInitiales, type EtapeFomodFenetre, type ReponseRappel } from './fomod';
+import { TOUCHE_DEPART } from './clavier';
 
 export interface OptionChoix<T = string> {
   valeur: T;
@@ -38,6 +40,19 @@ export type Dialogue =
       libelleValider: string;
       /** Nombre de caractères au plus (`maxlength`) ; absent : aucune limite. */
       longueurMax?: number;
+      fermer: (r: string | null) => void;
+    })
+  | (Base & {
+      /** MS3b : le CLAVIER À LA MANETTE (disposition ABC, `clavier.ts`). Le texte et le curseur vivent ici ; `touche` : la
+       * touche qui reçoit Tab (focus en roulement) ; `colonne` : la colonne retenue pour haut / bas. */
+      sorte: 'clavier';
+      texte: string;
+      curseur: number;
+      max?: number;
+      aide?: string;
+      libelleValider: string;
+      touche: number;
+      colonne: number | null;
       fermer: (r: string | null) => void;
     })
   | (Base & {
@@ -243,6 +258,31 @@ export function demander(
     masque: options.masque ?? false,
     libelleValider: options.libelleValider ?? 'Valider',
     longueurMax: options.longueurMax,
+    fermer,
+  }));
+}
+
+/** MS3b : saisir un texte au CLAVIER À LA MANETTE (au canapé : une recherche…). Disposition ABC, minuscules seulement ;
+ * le clavier physique marche aussi (taper, Entrée valide, Échap annule). À la manette : la croix dans la grille (en
+ * boucle), A tape, B efface une lettre puis, texte vide, ferme ; LB / RB déplacent le curseur ; Y : espace ; Start
+ * valide. Rend le texte, ou `null` si la personne annule. */
+export function saisir(
+  titre: string,
+  o: { message?: string; valeur?: string; max?: number; aide?: string; libelleValider?: string } = {},
+): Promise<string | null> {
+  const valeur = o.max !== undefined ? [...(o.valeur ?? '')].slice(0, o.max).join('') : (o.valeur ?? '');
+  return ouvrir<string | null>((id, fermer) => ({
+    id,
+    sorte: 'clavier',
+    titre,
+    message: o.message,
+    texte: valeur,
+    curseur: [...valeur].length,
+    max: o.max,
+    aide: o.aide,
+    libelleValider: o.libelleValider ?? 'Valider',
+    touche: TOUCHE_DEPART,
+    colonne: null,
     fermer,
   }));
 }

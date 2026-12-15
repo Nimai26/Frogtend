@@ -265,6 +265,39 @@ export function preneurGaucheDroite(ligne: Element, changer: (sens: 1 | -1) => v
   };
 }
 
+/** MS3b : ce qu'une fenêtre maison peut prendre de la manette — la navigation, plus Start et Y (qu'aucun autre écran ne
+ * reçoit : un lecteur qui a pris la main ne voit jamais une commande qu'il ne connaît pas). */
+export type CommandeFenetre = Commande | 'start' | 'y';
+type PreneurFenetre = (c: CommandeFenetre) => boolean;
+const preneursFenetre: { fenetre: Element; p: PreneurFenetre }[] = [];
+
+/** MS3b : une fenêtre maison (le clavier à la manette) prend la main TANT QU'ELLE EST AU-DESSUS : elle reçoit les
+ * commandes avant la navigation (B efface, LB / RB déplacent le curseur…) et rend `true` si elle s'en est servie ; une
+ * autre fenêtre ouverte par-dessus la lui reprend. Rend la fonction qui la rend. */
+export function prendreLaFenetre(fenetre: Element, p: PreneurFenetre): () => void {
+  const entree = { fenetre, p };
+  preneursFenetre.push(entree);
+  return () => {
+    const i = preneursFenetre.lastIndexOf(entree);
+    if (i >= 0) preneursFenetre.splice(i, 1);
+  };
+}
+
+/** Le preneur de la fenêtre maison du dessus, s'il y en a un, essaie la commande. */
+function parLaFenetre(c: CommandeFenetre): boolean {
+  if (!preneursFenetre.length) return false;
+  const z = zone();
+  if (z === document) return false;
+  for (let i = preneursFenetre.length - 1; i >= 0; i--) if (preneursFenetre[i].fenetre === z) return preneursFenetre[i].p(c);
+  return false;
+}
+
+/** MS3b : Start (bouton 9) — seulement pour une fenêtre maison qui le prend (le clavier : valider) ; ailleurs, rien.
+ * Rend `true` s'il a servi. */
+export function appuiStart(): boolean {
+  return parLaFenetre('start');
+}
+
 /** Prend la main ; rend la fonction qui la rend. */
 export function prendreLaMain(p: Preneur, options: OptionsPreneur = {}): () => void {
   const entree = { p, options };
@@ -450,6 +483,8 @@ export function parcourir(conteneur: ParentNode | null | undefined, sens: 1 | -1
 
 /** Une commande, quelle que soit sa source (manette, clavier, cœur de Frogtend). */
 export function appliquer(c: Commande) {
+  // MS3b : la fenêtre maison du dessus qui a pris la main d'abord (le clavier à la manette).
+  if (parLaFenetre(c)) return;
   const p = preneurs[preneurs.length - 1];
   if (p && !fenetreOuverte() && p.p(c)) return;
   // LB / RB : seulement pour un lecteur qui les prend ; ailleurs, rien (jamais un déplacement ni un retour).
@@ -463,6 +498,8 @@ export function appliquer(c: Commande) {
  * lecteur qui a pris la main se fermerait sur une commande inconnue ; rien non plus par-dessus une fenêtre. Rend
  * `true` si la touche a été envoyée. */
 export function appuiY(): boolean {
+  // MS3b : une fenêtre maison qui prend Y (le clavier à la manette : une espace).
+  if (parLaFenetre('y')) return true;
   if (fenetreOuverte() || preneurs.length) return false;
   // Focus perdu (après un clic) : la touche irait à la page, pas à la carte choisie.
   const c = courant(visibles());
@@ -471,12 +508,13 @@ export function appuiY(): boolean {
   return true;
 }
 
-// Boutons de la disposition standard (W3C) : 0 = A, 1 = B, 3 = Y, 12–15 = croix.
+// Boutons de la disposition standard (W3C) : 0 = A, 1 = B, 3 = Y, 4 / 5 = LB / RB, 9 = Start, 12–15 = croix.
 const A = 0;
 const B = 1;
 const Y = 3;
 const LB = 4;
 const RB = 5;
+const START = 9;
 const CROIX: [number, Direction][] = [
   [12, 'haut'],
   [13, 'bas'],
@@ -536,6 +574,8 @@ function lire() {
   if (nouveaux.has(Y)) appuiY();
   if (nouveaux.has(LB)) appliquerManette('precedent');
   if (nouveaux.has(RB)) appliquerManette('suivant');
+  // MS3b : Start n'agit que dans une fenêtre maison qui le prend (le clavier : valider) ; ailleurs, rien.
+  if (nouveaux.has(START)) appuiStart();
   // Direction : un premier pas, puis la répétition après une pause (comme une touche tenue).
   if (d && d !== direction) {
     appliquerManette(d);

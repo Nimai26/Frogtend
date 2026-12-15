@@ -3,16 +3,17 @@
   // barre de recherche et un classement par type » ; M2a, 03/12 : la même page pour les jeux PC). Elle ne connaît que
   // la « source de mods » (`sourceMods.ts`) : les mods Switch (`PageMods.svelte`) ou ceux d'un jeu PC
   // (`$lib/mods/PageModsPc.svelte`) y branchent leur commande de ligne, leur fiche et leur bloc d'état.
-  // Onglets (LB / RB au canapé), filtres d'état, recherche (bureau seulement), paquets de 50 (bureau) ou 25 (canapé),
+  // Onglets (LB / RB au canapé), filtres d'état, recherche (au canapé, MS3b : par le clavier à la manette), paquets de 50 (bureau) ou 25 (canapé),
   // une commande par ligne ; le détail en colonne au bureau, la ligne dépliée au canapé (A déplie, B replie). Une ligne
   // sur laquelle on agit reste affichée, à sa place (`gardes`, `ordreFige`), et le focus ne remonte jamais en haut après une action.
   import type { Snippet } from 'svelte';
   import { tick, untrack } from 'svelte';
   import { compteRecherche } from '$lib/dialogues/filtre';
   import { fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
+  import { saisir } from '$lib/dialogues/fenetres.svelte';
   import { libelleVoirPlus, PAQUET_BUREAU, PAQUET_CANAPE } from './mods';
   import BarreOnglets from './BarreOnglets.svelte';
-  import { AIDE_RECHERCHE_SERVEUR, chercherDans, figer, ident, libelleChoix, nombresPar, RECHERCHE_SERVEUR_MS, rechercheAEnvoyer, type CtxLigne, type CtxOutils, type ModListe, type SourceMods } from './sourceMods';
+  import { AIDE_RECHERCHE_SERVEUR, chercherDans, figer, ident, libelleChoix, nombresPar, RECHERCHE_SERVEUR_MIN, RECHERCHE_SERVEUR_MS, rechercheAEnvoyer, type CtxLigne, type CtxOutils, type ModListe, type SourceMods } from './sourceMods';
 
   let {
     source,
@@ -105,6 +106,10 @@
   let retourBtn = $state<HTMLButtonElement | null>(null);
   let champ = $state<HTMLInputElement | null>(null);
   let boutonPlus = $state<HTMLButtonElement | null>(null);
+  /** MS3b : au canapé, « 🔎 Chercher » (le clavier à la manette). */
+  let boutonChercher = $state<HTMLButtonElement | null>(null);
+  /** MS3b : ce que le canapé dit d'une recherche qui n'est pas partie (trop courte). */
+  let avisRecherche = $state('');
 
   // Calculés une fois par lecture de la liste (363 mods pour Mario Kart 8 Deluxe).
   const mods = $derived(source.mods);
@@ -151,6 +156,7 @@
       onglet = source.serveur?.onglet ?? 'tout';
       filtre = null;
       recherche = '';
+      avisRecherche = '';
       choisi = null;
       deplies = [];
       arret = null;
@@ -224,6 +230,7 @@
     if (srv) {
       // Un autre onglet chez Firehouse : la recherche repart de zéro.
       recherche = '';
+      avisRecherche = '';
       if (minuterieRecherche) clearTimeout(minuterieRecherche);
       srv.changerOnglet(o);
     }
@@ -259,6 +266,37 @@
     if (minuterieRecherche) clearTimeout(minuterieRecherche);
     minuterieRecherche = null;
     srv.rechercher(q);
+  }
+
+  /** MS3b : au canapé, la recherche chez Firehouse par le clavier à la manette. Au retour, elle part TOUT DE SUITE
+   * (jamais la minuterie de la frappe) ; trop courte, rien ne part et c'est dit ; annulée, rien ne change. La sélection
+   * revient sur « 🔎 Chercher » (jamais sur le premier mod : la liste arrive après). */
+  async function chercherAuCanape() {
+    if (!srv) return;
+    const t = await saisir('Chercher un mod', { valeur: recherche, libelleValider: 'Chercher', aide: AIDE_RECHERCHE_SERVEUR, max: 100 });
+    if (t !== null && srv) {
+      const q = rechercheAEnvoyer(t);
+      if (q === null) avisRecherche = `« ${t.trim()} » est trop court : il faut au moins ${RECHERCHE_SERVEUR_MIN} caractères. Rien n’a été cherché.`;
+      else lancerRecherche(q);
+    }
+    await tick();
+    selectionner(boutonChercher);
+  }
+
+  /** MS3b : « ✕ » au canapé : la liste sans recherche, la sélection sur « 🔎 Chercher » (le ✕ disparaît). */
+  async function effacerRechercheCanape() {
+    lancerRecherche('');
+    await tick();
+    selectionner(boutonChercher);
+  }
+
+  function lancerRecherche(q: string) {
+    avisRecherche = '';
+    recherche = q;
+    remettre();
+    if (minuterieRecherche) clearTimeout(minuterieRecherche);
+    minuterieRecherche = null;
+    srv?.rechercher(q);
   }
 
   /** M2c : « Voir N de plus » chez Firehouse : le focus va au premier mod ajouté. */
@@ -438,6 +476,16 @@
           <!-- Sans résultat, un seul message : celui de la liste vide (qui dit pourquoi). -->
           <p class="muted" aria-live="polite">{trouves && repondent.length ? compteRecherche(repondent.length, filtres.length) : ''}</p>
         </div>
+      {:else if canape && srv?.recherchable}
+        <!-- MS3b : au canapé, la recherche par le clavier à la manette ; le texte cherché, et « ✕ » pour l'effacer. -->
+        <div class="recherche-canape">
+          <button class="btn" bind:this={boutonChercher} onclick={chercherAuCanape}>🔎 Chercher</button>
+          {#if recherche}
+            <span class="cherche">Recherche : « {recherche} »</span>
+            <button class="btn petit" aria-label="Effacer la recherche « {recherche} »" onclick={effacerRechercheCanape}>✕</button>
+          {/if}
+          <p class="muted avis" aria-live="polite">{avisRecherche}</p>
+        </div>
       {/if}
       <BarreOnglets onglets={ongletsMontres} choisi={onglet} etiquette="Sortes de mods" {canape} choisir={changerOnglet} libelle={(o) => libelleOnglet(o.cle)} />
       {#if srv && srv.tris.length}
@@ -462,7 +510,7 @@
     <div class="corps">
       <div class="colonne">
         {#if !visibles.length}
-          <p class="muted">{source.pourquoiVide(onglet, filtre, canape ? '' : recherche, mods.length)}</p>
+          <p class="muted">{source.pourquoiVide(onglet, filtre, recherche, mods.length)}</p>
         {:else}
           <ul bind:this={liste_} id={idListe} aria-label="Mods">
             {#each montres as x (x.cle)}{@render ligne(x)}{/each}
@@ -532,6 +580,19 @@
   .recherche {
     display: grid;
     gap: calc(4 * var(--u));
+  }
+  .recherche-canape {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: calc(8 * var(--u));
+  }
+  .cherche {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .avis {
+    flex-basis: 100%;
   }
   .aide-recherche {
     margin: 0;

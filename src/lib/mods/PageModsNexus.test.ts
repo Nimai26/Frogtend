@@ -1,6 +1,6 @@
 // 🧩 M2c : « Tous les mods » sur la page des mods d'un jeu PC (servis page par page par Firehouse, contrat 1.62) — le
 // sélecteur « Mes mods | Tous les mods (total) », les onglets du serveur, « Voir N de plus » chez Firehouse (un mod déjà
-// affiché écarté), la recherche ≈ 400 ms après la dernière frappe (réponses dépassées jetées), la relecture des verdicts
+// affiché écarté), la recherche ≈ 800 ms après la dernière frappe (réponses dépassées jetées), la relecture des verdicts
 // PAR mod sans bouger l'ordre (arrêtée en quittant la page ou pendant une partie), le jeu de Nexus à choisir, la vignette
 // (taille fixe, alt vide), et le canapé (pas de recherche, LB / RB, paquets de 25).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -44,6 +44,8 @@ const f = vi.hoisted(() => ({
   modsInstalles: vi.fn(async (..._a: unknown[]): Promise<unknown> => structuredClone(simu.poses)),
   jeuTriches: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ mods: structuredClone(simu.proposes) })),
   installerPropose: vi.fn(async (..._a: unknown[]) => true),
+  /** MS3b : le clavier à la manette (fenêtre maison `saisir`), simulé : rend le texte « tapé ». */
+  saisir: vi.fn(async (..._a: unknown[]): Promise<string | null> => null),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -68,6 +70,7 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   confirmer: (...a: unknown[]) => f.confirmer(...a),
   toast: (...a: unknown[]) => f.toast(...a),
   choisir: (...a: unknown[]) => f.choisir(...a),
+  saisir: (...a: unknown[]) => f.saisir(...a),
   informer: async () => {},
 }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {}, pc: simu.pc }, reglerPc: async () => {} }));
@@ -138,6 +141,7 @@ beforeEach(() => {
   f.modsInstalles.mockImplementation(async () => structuredClone(simu.poses));
   f.jeuTriches.mockImplementation(async () => ({ mods: structuredClone(simu.proposes) }));
   f.installerPropose.mockImplementation(async () => true);
+  f.saisir.mockImplementation(async () => null);
   f.risque.mockImplementation(async (..._a: unknown[]): Promise<unknown> => { throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' }; });
   f.liste.mockImplementation(async (_id: number, _d: string, liste: string) =>
     liste === 'tous' ? copie({ ...lecture1, total: 24713 }) : liste === 'recommandes' ? copie(recommandes) : page([]),
@@ -557,6 +561,86 @@ describe('« Tous les mods » au canapé', () => {
     await attendre();
     expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 25, null, 'downloads']);
     expect(within(screen.getByRole('group', { name: 'Trier' })).getByRole('button', { name: 'Les plus téléchargés' }).getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe('MS3b : la recherche au canapé (le clavier à la manette)', () => {
+  const chercher = () => screen.getByRole('button', { name: '🔎 Chercher' });
+  async function ouvrirTous() {
+    await ouvrir(true);
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+  }
+
+  it('seulement là où Firehouse cherche (« 📚 Tous ») ; jamais un champ de saisie', async () => {
+    await ouvrir(true);
+    expect(screen.queryByRole('button', { name: '🔎 Chercher' })).toBeNull();
+    await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
+    await attendre();
+    expect(chercher()).toBeTruthy();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+  });
+
+  it('A sur « 🔎 Chercher » ouvre le clavier ; au retour la recherche part TOUT DE SUITE, le texte est dit, la sélection revient sur « Chercher »', async () => {
+    await ouvrirTous();
+    vi.useFakeTimers();
+    f.saisir.mockImplementation(async () => 'archive');
+    const avant = f.liste.mock.calls.length;
+    chercher().focus();
+    appliquer('valider');
+    await vi.advanceTimersByTimeAsync(0);
+    await attendre();
+    expect(f.saisir).toHaveBeenCalledTimes(1);
+    expect(f.saisir.mock.calls[0][0]).toBe('Chercher un mod');
+    expect(f.saisir.mock.calls[0][1]).toMatchObject({ valeur: '', libelleValider: 'Chercher' });
+    // Sans attendre la minuterie de la frappe (800 ms) : une seule question, tout de suite.
+    expect(f.liste.mock.calls.length).toBe(avant + 1);
+    expect(f.liste.mock.calls.at(-1)?.slice(2)).toEqual(['tous', 0, 25, 'archive', 'endorsements']);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(f.liste.mock.calls.length).toBe(avant + 1);
+    expect(screen.getByText('Recherche : « archive »')).toBeTruthy();
+    expect(document.activeElement).toBe(chercher());
+    // Rouvert : le clavier reçoit la recherche actuelle.
+    f.saisir.mockImplementation(async () => null);
+    appliquer('valider');
+    await attendre();
+    expect(f.saisir.mock.calls[1][1]).toMatchObject({ valeur: 'archive' });
+    // Annulé : rien ne part, rien ne change.
+    expect(f.liste.mock.calls.length).toBe(avant + 1);
+    expect(screen.getByText('Recherche : « archive »')).toBeTruthy();
+    expect(document.activeElement).toBe(chercher());
+  });
+
+  it('« ✕ » efface la recherche : la liste sans elle, la sélection sur « Chercher »', async () => {
+    await ouvrirTous();
+    const sansRecherche = noms();
+    f.liste.mockImplementation(async () => page([mod(1, { nom: 'Archive XL' })]));
+    f.saisir.mockImplementation(async () => 'archive');
+    await fireEvent.click(chercher());
+    await attendre();
+    expect(noms()).toEqual(['Archive XL']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Effacer la recherche « archive »' }));
+    await attendre();
+    expect(screen.queryByText(/Recherche : «/)).toBeNull();
+    // « Tous » sans recherche, lu il y a moins de 30 s : réaffiché tel quel (0.246.2), jamais les résultats d'avant.
+    expect(noms()).toEqual(sansRecherche);
+    expect(document.activeElement).toBe(chercher());
+  });
+
+  it('trop court : rien ne part, c’est dit ; sans résultat, le message de la liste vide cite la recherche', async () => {
+    await ouvrirTous();
+    f.saisir.mockImplementation(async () => 'ar');
+    const avant = f.liste.mock.calls.length;
+    await fireEvent.click(chercher());
+    await attendre();
+    expect(f.liste.mock.calls.length).toBe(avant);
+    expect(screen.getByText(/« ar » est trop court/)).toBeTruthy();
+    f.liste.mockImplementation(async () => page([]));
+    f.saisir.mockImplementation(async () => 'zzzzz');
+    await fireEvent.click(chercher());
+    await attendre();
+    expect(screen.queryByText(/est trop court/)).toBeNull();
+    expect(screen.getByText('Aucun mod ne correspond à « zzzzz » : essaie un autre mot.')).toBeTruthy();
   });
 });
 

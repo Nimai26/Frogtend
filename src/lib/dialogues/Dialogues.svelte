@@ -5,7 +5,8 @@
   import { aucune, basculer as basculerFomod, choixCoches, cleEtape, cochesInitiales, estRadio, premierNouveau, refusFomod, rienCoche, type EtapeFomodFenetre } from './fomod';
   import { motifDuRefus } from './messages';
   import { tick } from 'svelte';
-  import { marquer, selectionner, taodbox } from '$lib/taodbox/manette.svelte';
+  import { elementChoisi, marquer, prendreLaFenetre, selectionner, taodbox, type CommandeFenetre } from '$lib/taodbox/manette.svelte';
+  import { autourDuCurseur, deplacerCurseur, disposition, effacerApres, effacerAvant, effacerUne, inserer, longueur, voisinTouche, type Saisie, type Touche } from './clavier';
   import { filtrerOptions, SEUIL_FILTRE } from './filtre';
 
   // Texte en cours de saisie de la fenêtre « Demander », par identifiant de fenêtre.
@@ -57,6 +58,103 @@
       window.removeEventListener('keydown', bas, true);
       window.removeEventListener('keyup', haut, true);
       window.removeEventListener('blur', oubli);
+    };
+  });
+
+  // ---- MS3b : le clavier à la manette (`saisir`). ----
+  type Clavier = Extract<Dialogue, { sorte: 'clavier' }>;
+
+  /** Le texte et le curseur changent ensemble. */
+  function poser(d: Clavier, s: Saisie) {
+    d.texte = s.texte;
+    d.curseur = s.curseur;
+  }
+  /** Une touche de la grille appuyée (A, clic, Entrée ou Espace sur elle) : elle devient la touche qui reçoit Tab. */
+  function appuyer(d: Clavier, t: Touche, i: number) {
+    d.touche = i;
+    d.colonne = null;
+    if (t.sorte === 'car') poser(d, inserer(d, t.car, d.max));
+    else if (t.sorte === 'espace') poser(d, inserer(d, ' ', d.max));
+    else if (t.sorte === 'effacer') poser(d, effacerUne(d));
+    else d.fermer(d.texte);
+  }
+
+  /** La manette dans le clavier, tant qu'il est la fenêtre du dessus : la croix dans la grille (en boucle), B efface puis
+   * ferme, LB / RB le curseur, Y une espace, Start valide ; A reste à la navigation (il « clique » la touche choisie).
+   * La touche choisie se lit au moment de la commande (`elementChoisi`), jamais par l'événement `focus`. */
+  function manetteClavier(noeud: HTMLElement, d: Clavier) {
+    const fenetre = noeud.closest('[role="dialog"]') ?? noeud;
+    const touches = disposition(d.libelleValider);
+    const rendre = prendreLaFenetre(fenetre, (c: CommandeFenetre) => {
+      if (c === 'retour') {
+        if (d.texte) poser(d, effacerUne(d));
+        else d.fermer(null);
+        return true;
+      }
+      if (c === 'precedent' || c === 'suivant') {
+        poser(d, deplacerCurseur(d, c === 'suivant' ? 1 : -1));
+        return true;
+      }
+      if (c === 'y') {
+        poser(d, inserer(d, ' ', d.max));
+        return true;
+      }
+      if (c === 'start') {
+        d.fermer(d.texte);
+        return true;
+      }
+      if (c === 'haut' || c === 'bas' || c === 'gauche' || c === 'droite') {
+        const choisi = elementChoisi(noeud, document.activeElement) as HTMLElement | null;
+        const i = choisi?.dataset.touche !== undefined ? Number(choisi.dataset.touche) : NaN;
+        // Hors de la grille (le champ, « Annuler ») : la navigation habituelle.
+        if (Number.isNaN(i)) return false;
+        const v = voisinTouche(touches, i, c, d.colonne);
+        d.touche = v.index;
+        d.colonne = v.colonne;
+        selectionner(noeud.querySelector<HTMLElement>(`[data-touche="${v.index}"]`));
+        return true;
+      }
+      return false;
+    });
+    return { destroy: rendre };
+  }
+
+  // Le clavier physique dans la fenêtre « clavier » du dessus (phase de capture : les flèches du champ ne naviguent pas).
+  // Un caractère s'ajoute au curseur, où que soit le focus dans la fenêtre ; Retour arrière / Suppr effacent ; Début /
+  // Fin, et les flèches gauche / droite DANS le champ, déplacent le curseur. Entrée et Échap restent à `surTouche`.
+  $effect(() => {
+    const d = dessus;
+    if (!d || d.sorte !== 'clavier') return;
+    const bas = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      // Les raccourcis (Ctrl + lettre, Windows) ne sont pas du texte ; AltGr (Ctrl + Alt) en est.
+      if (e.metaKey || (e.ctrlKey && !e.altKey)) return;
+      const cible = e.target as HTMLElement | null;
+      const dansLeChamp = !!cible?.closest?.('[data-champ-clavier]');
+      let s: Saisie | null = null;
+      if ([...e.key].length === 1) s = inserer(d, e.key, d.max);
+      else if (e.key === 'Backspace') s = effacerAvant(d);
+      else if (e.key === 'Delete') s = effacerApres(d);
+      else if (e.key === 'Home') s = deplacerCurseur(d, 'debut');
+      else if (e.key === 'End') s = deplacerCurseur(d, 'fin');
+      else if (dansLeChamp && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) s = deplacerCurseur(d, e.key === 'ArrowRight' ? 1 : -1);
+      if (!s) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      poser(d, s);
+    };
+    // Coller dans la fenêtre : le texte du presse-papiers, sur une ligne.
+    const coller = (e: ClipboardEvent) => {
+      const t = e.clipboardData?.getData('text') ?? '';
+      if (!t) return;
+      e.preventDefault();
+      poser(d, inserer(d, t.replace(/\s+/g, ' '), d.max));
+    };
+    window.addEventListener('keydown', bas, true);
+    window.addEventListener('paste', coller, true);
+    return () => {
+      window.removeEventListener('keydown', bas, true);
+      window.removeEventListener('paste', coller, true);
     };
   });
 
@@ -145,6 +243,7 @@
     } else if (d.sorte === 'accord') d.fermer(valeursAccord(d));
     else if (d.sorte === 'confirmer' || d.sorte === 'rejoindre') d.fermer(true);
     else if (d.sorte === 'demander') d.fermer(saisies[d.id] ?? d.valeur);
+    else if (d.sorte === 'clavier') d.fermer(d.texte);
     else if (d.sorte === 'informer') d.fermer();
     // Lot C4c-3 : Entrée (ou A) sur une fenêtre d'attente qui a perdu le focus : « Annuler », son seul bouton.
     else if (d.sorte === 'attente') annulerDessus();
@@ -213,6 +312,49 @@
             oninput={(e) => (saisies[d.id] = e.currentTarget.value)}
           />
         {/if}
+      {/if}
+
+      {#if d.sorte === 'clavier'}
+        {@const [avant, apres] = autourDuCurseur(d)}
+        <!-- MS3b : le clavier à la manette. Le champ (focalisé d'office au bureau : on y tape) montre le texte et le
+             curseur ; la grille ABC est faite de vrais boutons, un seul reçoit Tab (focus en roulement) ; au canapé, la
+             sélection part de « a ». Rien n'est branché sur onfocus. -->
+        <div class="clavier" use:manetteClavier={d}>
+          <div
+            class="champ-clavier"
+            role="textbox"
+            tabindex="0"
+            aria-label={d.titre}
+            aria-describedby={d.aide ? `dlg-aide-${d.id}` : undefined}
+            data-champ-clavier
+            data-premier={taodbox.actif ? undefined : ''}
+          >
+            <output aria-live="polite">{avant}<span class="curseur" aria-hidden="true"></span>{apres}</output>
+          </div>
+          {#if d.aide || d.max !== undefined}
+            <p class="muted aide-clavier">
+              {#if d.aide}<span id="dlg-aide-{d.id}">{d.aide}</span>{/if}
+              {#if d.max !== undefined}<span class="compte">{longueur(d.texte)} / {d.max}</span>{/if}
+            </p>
+          {/if}
+          <div class="grille-clavier" role="group" aria-label="Clavier">
+            {#each disposition(d.libelleValider) as t, i (i)}
+              <button
+                class="btn touche-clavier"
+                class:primary={t.sorte === 'valider'}
+                style:grid-column="span {t.largeur}"
+                tabindex={i === d.touche ? 0 : -1}
+                aria-label={t.nom}
+                data-touche={i}
+                data-premier={taodbox.actif && i === d.touche ? '' : undefined}
+                onclick={() => appuyer(d, t, i)}>{t.libelle}</button
+              >
+            {/each}
+          </div>
+          {#if taodbox.actif}
+            <p class="muted aide-clavier">Ⓐ taper · Ⓑ effacer (vide : fermer) · LB / RB curseur · Ⓨ espace · Start {d.libelleValider.toLowerCase()}</p>
+          {/if}
+        </div>
       {/if}
 
       {#if d.sorte === 'touche'}
@@ -432,6 +574,8 @@
             </button>
           {:else if d.sorte === 'demander'}
             <button class="btn primary" data-valider onclick={() => valider(d)}>{d.libelleValider}</button>
+          {:else if d.sorte === 'clavier'}
+            <!-- MS3b : la validation est la touche ✓ de la grille (et Start) ; ici, seulement « Annuler ». -->
           {:else if d.sorte === 'cocher'}
             <button class="btn primary" disabled={valeursCochees(d).length === 0 || !!d.refus?.(valeursCochees(d))} onclick={() => valider(d)}>{d.libelleValider}</button>
           {:else if d.sorte === 'fomod'}
@@ -626,6 +770,56 @@
   }
   .conseille {
     font-weight: 600;
+  }
+  /* MS3b : le clavier à la manette (dix colonnes : une fenêtre plus large). */
+  .boite:has(.clavier) {
+    width: min(calc(620 * var(--u)), 94vw);
+  }
+  .clavier {
+    display: grid;
+    gap: calc(8 * var(--u));
+    margin: 0 0 calc(14 * var(--u));
+  }
+  .champ-clavier {
+    min-height: var(--cible-min);
+    padding: calc(8 * var(--u)) calc(12 * var(--u));
+    border: 1px solid var(--line);
+    border-radius: calc(10 * var(--u));
+    background: var(--bg);
+    color: var(--ink);
+    font-size: calc(18 * var(--u));
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    cursor: text;
+  }
+  .curseur {
+    display: inline-block;
+    width: calc(2 * var(--u));
+    height: 1.1em;
+    margin: 0 calc(-1 * var(--u));
+    vertical-align: text-bottom;
+    background: var(--accent);
+  }
+  .aide-clavier {
+    margin: 0;
+    font-size: calc(12 * var(--u));
+    display: flex;
+    justify-content: space-between;
+    gap: calc(8 * var(--u));
+    flex-wrap: wrap;
+  }
+  .compte {
+    margin-left: auto;
+  }
+  .grille-clavier {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: calc(5 * var(--u));
+  }
+  .touche-clavier {
+    padding: calc(6 * var(--u)) 0;
+    font-size: calc(16 * var(--u));
+    min-width: 0;
   }
   /* MS3a : l'accord court (une fenêtre un peu plus large : les alertes et le détail). */
   .boite:has(.accord) {

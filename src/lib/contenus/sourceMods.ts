@@ -26,7 +26,7 @@ export interface VueMods {
 }
 
 /** M2c (04/12) : une liste servie PAGE PAR PAGE par Firehouse (les mods de tous les jeux PC). La liste commune ne filtre
- * plus rien elle-même : l'onglet, la recherche (≈ 400 ms après la dernière frappe) et le tri partent chez Firehouse ;
+ * plus rien elle-même : l'onglet, la recherche (≈ 800 ms après la dernière frappe, `RECHERCHE_SERVEUR_MS`) et le tri partent chez Firehouse ;
  * « Voir N de plus » demande la page suivante ; au plafond (~500 lignes), « Affine la recherche ». */
 export interface PaginationServeur {
   /** L'onglet affiché (la source ne garde que ses mods). */
