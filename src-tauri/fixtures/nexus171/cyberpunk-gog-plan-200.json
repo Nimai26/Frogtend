@@ -1,0 +1,110 @@
+{
+ "ok": true,
+ "etat": "pret",
+ "jeu": "cyberpunk2077",
+ "pack_id": "conseille",
+ "pack_revision": "5ad01c970113",
+ "pack_revision_base": "5ad01c970113",
+ "version_jeu_reconnue": "2.51",
+ "elements": [
+  {
+   "index": 0,
+   "sorte": "mod",
+   "mod_id": 107,
+   "nom": "Cyber Engine Tweaks",
+   "prerequis": [],
+   "file_id_retenu": 191387,
+   "compatibilite": {
+    "compatible": true,
+    "certitude": "haute",
+    "raison": "le fichier cite la version 2.51 du jeu"
+   },
+   "revision_plan": null,
+   "avertissements": [],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 35096263,
+   "outils": [],
+   "outils_attendus": []
+  },
+  {
+   "index": 1,
+   "sorte": "mod",
+   "mod_id": 2380,
+   "nom": "RED4ext",
+   "prerequis": [],
+   "file_id_retenu": 191333,
+   "compatibilite": {
+    "compatible": true,
+    "certitude": "haute",
+    "raison": "la note de version de l'auteur (v1.32.0) cite la version 2.51 du jeu"
+   },
+   "revision_plan": null,
+   "avertissements": [],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 567944,
+   "outils": [],
+   "outils_attendus": []
+  },
+  {
+   "index": 2,
+   "sorte": "mod",
+   "mod_id": 4198,
+   "nom": "ArchiveXL",
+   "prerequis": [],
+   "file_id_retenu": 191336,
+   "compatibilite": {
+    "compatible": true,
+    "certitude": "haute",
+    "raison": "le fichier cite la version 2.51 du jeu"
+   },
+   "revision_plan": null,
+   "avertissements": [],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [
+    {
+     "mod_id": 2380,
+     "nom": "RED4ext",
+     "file_id": 191333,
+     "taille_octets": 567944,
+     "besoin": "requis",
+     "etat": "posable",
+     "motif": null
+    }
+   ],
+   "etat": "a_obtenir",
+   "taille_octets": 1077311,
+   "outils": [],
+   "outils_attendus": []
+  }
+ ],
+ "outils": [],
+ "taille_totale_octets": 36741518,
+ "place_disque_octets": 36741518,
+ "duree_estimee_min": {
+  "min": 1,
+  "max": 1
+ },
+ "duree_estimee_s": {
+  "min": 6,
+  "max": 48
+ },
+ "octets_a_transferer": 36741518,
+ "avertissements": [],
+ "a_la_main": [],
+ "prerequis_dans_le_pack": [],
+ "installable": true,
+ "adapte": {
+  "boutique": "gog",
+  "etat": "pret",
+  "motif": null,
+  "retires": []
+ },
+ "boutique": "gog"
+}

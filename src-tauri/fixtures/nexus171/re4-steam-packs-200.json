@@ -1,0 +1,69 @@
+{
+ "ok": true,
+ "jeu": "residentevil42023",
+ "packs": [
+  {
+   "id": "conseille",
+   "nom": "⭐ Conseillé par Firehouse",
+   "jeu": "residentevil42023",
+   "auteur": {
+    "sorte": "firehouse"
+   },
+   "partage": "famille",
+   "adulte": false,
+   "version_jeu": null,
+   "revision": "a4b786dd83f6",
+   "cree_le": null,
+   "maj_le": null,
+   "adapte": {
+    "boutique": "steam",
+    "etat": "pret",
+    "motif": null,
+    "retires": []
+   },
+   "presets_au_choix": [
+    {
+     "mod_id": 159,
+     "nom": "RE4 Re - Natural Clarity ReShades",
+     "endorsements": 652,
+     "raison": "Le plus apprécié : image plus nette et couleurs relevées, avec en bonus des versions rétro pour s'amuser.",
+     "image": "/api/jeux/v1/nexus/residentevil42023/mod/159/image",
+     "image_empreinte": "17cdfaad1a77713511291b7b"
+    },
+    {
+     "mod_id": 5888,
+     "nom": "The most natural shade   Reshade",
+     "endorsements": 68,
+     "raison": "Un rendu très naturel qui améliore l'image sans forcer, idéal pour garder l'ambiance d'origine.",
+     "image": "/api/jeux/v1/nexus/residentevil42023/mod/5888/image",
+     "image_empreinte": "df6bf7870c0f6c50042969d9"
+    },
+    {
+     "mod_id": 2294,
+     "nom": "Spooky Survival Horror ReShade",
+     "endorsements": 68,
+     "raison": "Ambiance horreur bien marquée, très différente des deux autres, pour un jeu plus oppressant.",
+     "image": "/api/jeux/v1/nexus/residentevil42023/mod/2294/image",
+     "image_empreinte": "b2f14ae84443987501a6539b"
+    }
+   ],
+   "nb_elements": 14
+  },
+  {
+   "id": "conseille_admin",
+   "nom": "⭐ Conseillé (admins)",
+   "jeu": "residentevil42023",
+   "auteur": {
+    "sorte": "firehouse"
+   },
+   "partage": "famille",
+   "adulte": true,
+   "version_jeu": null,
+   "revision": "aff5bb26e070",
+   "cree_le": null,
+   "maj_le": null,
+   "nb_elements": 1
+  }
+ ],
+ "boutique": "steam"
+}

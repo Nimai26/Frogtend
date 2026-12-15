@@ -1,0 +1,5 @@
+{
+ "ok": false,
+ "code": "pack_invalide",
+ "detail": "`preset` : ce preset n'est pas l'une des propositions de ce pack"
+}

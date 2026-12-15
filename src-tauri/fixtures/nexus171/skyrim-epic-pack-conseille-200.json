@@ -1,0 +1,169 @@
+{
+ "ok": true,
+ "pack": {
+  "id": "conseille",
+  "nom": "⭐ Conseillé par Firehouse",
+  "jeu": "skyrimspecialedition",
+  "auteur": {
+   "sorte": "firehouse"
+  },
+  "partage": "famille",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 266,
+    "file_id": null,
+    "choix": null,
+    "nom": "Unofficial Skyrim Special Edition Patch - USSEP"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 201,
+    "file_id": null,
+    "choix": null,
+    "nom": "BodySlide and Outfit Studio"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 1429,
+    "file_id": null,
+    "choix": null,
+    "nom": "Better Dialogue Controls",
+    "remplace": {
+     "mod_id": 12604,
+     "nom": "SkyUI",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    },
+    "raison": "Une interface de dialogue plus agréable au clavier et à la souris, sans avoir besoin du chargeur de scripts."
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 3038,
+    "file_id": null,
+    "choix": null,
+    "nom": "Fores New Idles in Skyrim SE - FNIS SE"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 1037,
+    "file_id": null,
+    "choix": null,
+    "nom": "Total Character Makeover",
+    "remplace": {
+     "mod_id": 19080,
+     "nom": "RaceMenu",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    },
+    "raison": "Des améliorations pour personnaliser l'apparence du personnage (visages et coiffures), qui ne demandent pas de chargeur de scripts."
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 659,
+    "file_id": null,
+    "choix": null,
+    "nom": "Static Mesh Improvement Mod - SMIM"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 5804,
+    "file_id": null,
+    "choix": null,
+    "nom": "A Quality World Map"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 272,
+    "file_id": null,
+    "choix": null,
+    "nom": "Alternate Start - Live Another Life - SSE"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 1137,
+    "file_id": null,
+    "choix": null,
+    "nom": "Ordinator - Perks of Skyrim"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 2424,
+    "file_id": null,
+    "choix": null,
+    "nom": "Enhanced Lights and FX"
+   }
+  ],
+  "revision": "53098cbcad38",
+  "cree_le": null,
+  "maj_le": null,
+  "adapte": {
+   "boutique": "epic",
+   "etat": "pret",
+   "motif": null,
+   "retires": [
+    {
+     "mod_id": 30379,
+     "nom": "Skyrim Script Extender (SKSE64)",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE64). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    },
+    {
+     "mod_id": 32444,
+     "nom": "Address Library for SKSE Plugins",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    },
+    {
+     "mod_id": 13048,
+     "nom": "PapyrusUtil SE - Modders Scripting Utility Functions",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    },
+    {
+     "mod_id": 16495,
+     "nom": "JContainers SE",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    },
+    {
+     "mod_id": 17230,
+     "nom": "SSE Engine Fixes (skse64 plugin)",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    },
+    {
+     "mod_id": 17561,
+     "nom": "UIExtensions",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    },
+    {
+     "mod_id": 1988,
+     "nom": "XP32 Maximum Skeleton Special Extended - XPMSSE",
+     "motif": "Ce mod a besoin du chargeur de scripts du jeu (SKSE). Ses auteurs ne le font pas pour la version Epic Games du jeu : ce mod ne peut pas fonctionner sur cette copie."
+    }
+   ]
+  },
+  "presets_au_choix": [
+   {
+    "mod_id": 1730,
+    "nom": "Clearview - Realistic ReShade",
+    "endorsements": 1497,
+    "raison": "Un rendu réaliste et cinématographique, plus marqué.",
+    "image": "/api/jeux/v1/nexus/skyrimspecialedition/mod/1730/image",
+    "image_empreinte": "2694aa6bfed151a4ee1ec4bb"
+   },
+   {
+    "mod_id": 25489,
+    "nom": "BTS - Beautifully Textured Skyrim ReShade Preset",
+    "endorsements": 1334,
+    "raison": "Un rendu naturel qui garde les couleurs d'origine en boostant les détails.",
+    "image": "/api/jeux/v1/nexus/skyrimspecialedition/mod/25489/image",
+    "image_empreinte": "822729fd6972e579e45b5031"
+   },
+   {
+    "mod_id": 2175,
+    "nom": "True Shades of Skyrim - ReShade",
+    "endorsements": 1879,
+    "raison": "Un rendu équilibré et fidèle, sans filtre sépia ni couleurs exagérées.",
+    "image": "/api/jeux/v1/nexus/skyrimspecialedition/mod/2175/image",
+    "image_empreinte": "8578aec4e761b9804ba0bdb3"
+   }
+  ]
+ }
+}

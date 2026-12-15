@@ -1,0 +1,72 @@
+{
+ "ok": true,
+ "pack": {
+  "id": "conseille",
+  "nom": "⭐ Conseillé par Firehouse",
+  "jeu": "cyberpunk2077",
+  "auteur": {
+   "sorte": "firehouse"
+  },
+  "partage": "famille",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 107,
+    "file_id": null,
+    "choix": null,
+    "nom": "Cyber Engine Tweaks"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 2380,
+    "file_id": null,
+    "choix": null,
+    "nom": "RED4ext"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 4198,
+    "file_id": null,
+    "choix": null,
+    "nom": "ArchiveXL"
+   }
+  ],
+  "revision": "5ad01c970113",
+  "cree_le": null,
+  "maj_le": null,
+  "adapte": {
+   "boutique": "gog",
+   "etat": "pret",
+   "motif": null,
+   "retires": []
+  },
+  "presets_au_choix": [
+   {
+    "mod_id": 11,
+    "nom": "Cyberpunk Autonomous ReShade - True HDR",
+    "endorsements": 15225,
+    "raison": "Le grand classique, net et lumineux, qui met le jeu en valeur sans le dénaturer.",
+    "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/11/image",
+    "image_empreinte": "b293cfd86db9cd38641eb561"
+   },
+   {
+    "mod_id": 138,
+    "nom": "Cyberrunner - a Bladerunner like Reshade",
+    "endorsements": 1105,
+    "raison": "Ambiance froide et sombre façon Blade Runner, très différente du rendu naturel.",
+    "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/138/image",
+    "image_empreinte": "c16951c33684399df5ed2a68"
+   },
+   {
+    "mod_id": 821,
+    "nom": "BLADERUNNER X CYBERPUNK RIPJAWS RESHADE",
+    "endorsements": 632,
+    "raison": "Version néon et désertique inspirée du film, pour un look très marqué.",
+    "image": "/api/jeux/v1/nexus/cyberpunk2077/mod/821/image",
+    "image_empreinte": "5d463d8a3e5a56c75f5fa389"
+   }
+  ]
+ }
+}

@@ -1,0 +1,396 @@
+{
+ "ok": true,
+ "etat": "pret",
+ "jeu": "residentevil42023",
+ "pack_id": "conseille",
+ "pack_revision": "a4b786dd83f6",
+ "pack_revision_base": "a4b786dd83f6",
+ "version_jeu_reconnue": null,
+ "elements": [
+  {
+   "index": 0,
+   "sorte": "mod",
+   "mod_id": 12,
+   "nom": "REFramework",
+   "prerequis": [],
+   "file_id_retenu": 17870,
+   "revision_plan": null,
+   "avertissements": [],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 12861743,
+   "outils": [],
+   "outils_attendus": []
+  },
+  {
+   "index": 1,
+   "sorte": "mod",
+   "mod_id": 14,
+   "nom": "Fluffy Mod Manager",
+   "prerequis": [],
+   "file_id_retenu": 6737,
+   "revision_plan": "80a42acc",
+   "avertissements": [],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "refuse",
+   "motif": "11 fichier(s) de l'archive ne sont couverts par aucune règle du savoir"
+  },
+  {
+   "index": 2,
+   "sorte": "mod",
+   "mod_id": 3169,
+   "nom": "Skip Intro Movies for RE4R",
+   "prerequis": [],
+   "file_id_retenu": 17791,
+   "revision_plan": "e80f74c6",
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "pret",
+   "taille_octets": 665290,
+   "taille_decompressee": 692155,
+   "outils": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 3,
+   "sorte": "mod",
+   "mod_id": 5485,
+   "nom": "Smart Flashlight",
+   "prerequis": [],
+   "file_id_retenu": 17400,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 2408,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 4,
+   "sorte": "mod",
+   "mod_id": 4762,
+   "nom": "Change Costumes In-Game",
+   "prerequis": [],
+   "file_id_retenu": 21936,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 777,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 5,
+   "sorte": "mod",
+   "mod_id": 7096,
+   "nom": "Chapter 0 Restoration",
+   "prerequis": [],
+   "file_id_retenu": 22793,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 5490918,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 6,
+   "sorte": "mod",
+   "mod_id": 74,
+   "nom": "Classic RE4 Leon",
+   "prerequis": [],
+   "file_id_retenu": 6490,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [
+    {
+     "mod_id": 1118,
+     "nom": "Leon Classic Shirt NEW UPDATE",
+     "file_id": 6256,
+     "taille_octets": 2248175,
+     "besoin": "requis",
+     "etat": "posable",
+     "motif": null
+    }
+   ],
+   "etat": "a_obtenir",
+   "taille_octets": 1180895,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 7,
+   "sorte": "mod",
+   "mod_id": 136,
+   "nom": "Classic Ashley",
+   "prerequis": [],
+   "file_id_retenu": 290,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 19337779,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 8,
+   "sorte": "mod",
+   "mod_id": 5138,
+   "nom": "Classic Style Luis",
+   "prerequis": [],
+   "file_id_retenu": 19410,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 53100935,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 9,
+   "sorte": "mod",
+   "mod_id": 5098,
+   "nom": "Classic Wesker",
+   "prerequis": [],
+   "file_id_retenu": 15999,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 47756240,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 10,
+   "sorte": "mod",
+   "mod_id": 117,
+   "nom": "Max Stack Sizes- 999 or Multipliers- x2-5",
+   "prerequis": [],
+   "file_id_retenu": 11753,
+   "revision_plan": null,
+   "avertissements": [],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 312457,
+   "outils": [],
+   "outils_attendus": []
+  },
+  {
+   "index": 11,
+   "sorte": "mod",
+   "mod_id": 542,
+   "nom": "All Charms From Start",
+   "prerequis": [],
+   "file_id_retenu": 18481,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 600926,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 12,
+   "sorte": "mod",
+   "mod_id": 379,
+   "nom": "Auto parry",
+   "prerequis": [],
+   "file_id_retenu": 1996,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 481456,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  },
+  {
+   "index": 13,
+   "sorte": "mod",
+   "mod_id": 3429,
+   "nom": "Infinite Ammo",
+   "prerequis": [],
+   "file_id_retenu": 17850,
+   "revision_plan": null,
+   "avertissements": [
+    {
+     "sorte": "dll_deposee",
+     "quand": "installation",
+     "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+    }
+   ],
+   "a_la_main": [],
+   "prerequis_facultatifs": [],
+   "prerequis_attendus": [],
+   "etat": "a_obtenir",
+   "taille_octets": 386791,
+   "outils": [
+    "reframework"
+   ],
+   "outils_attendus": [
+    "reframework"
+   ]
+  }
+ ],
+ "outils": [
+  "reframework"
+ ],
+ "taille_totale_octets": 155338614,
+ "place_disque_octets": 164626984,
+ "duree_estimee_min": {
+  "min": 2,
+  "max": 4
+ },
+ "duree_estimee_s": {
+  "min": 32,
+  "max": 225
+ },
+ "octets_a_transferer": 155338614,
+ "avertissements": [
+  {
+   "sorte": "dll_deposee",
+   "quand": "installation",
+   "texte": "REFramework ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+  }
+ ],
+ "a_la_main": [],
+ "prerequis_dans_le_pack": [],
+ "installable": true,
+ "adapte": {
+  "boutique": "steam",
+  "etat": "pret",
+  "motif": null,
+  "retires": []
+ },
+ "boutique": "steam"
+}

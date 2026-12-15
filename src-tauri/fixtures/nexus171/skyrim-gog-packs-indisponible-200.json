@@ -1,0 +1,29 @@
+{
+ "ok": true,
+ "jeu": "skyrimspecialedition",
+ "packs": [
+  {
+   "id": "conseille",
+   "nom": "⭐ Conseillé par Firehouse",
+   "jeu": "skyrimspecialedition",
+   "auteur": {
+    "sorte": "firehouse"
+   },
+   "partage": "famille",
+   "adulte": false,
+   "version_jeu": null,
+   "revision": "a37f75144f59",
+   "cree_le": null,
+   "maj_le": null,
+   "adapte": {
+    "boutique": "gog",
+    "etat": "indisponible",
+    "motif": "ce jeu ne sait pas encore poser de mods sur cette copie",
+    "retires": []
+   },
+   "presets_au_choix": [],
+   "nb_elements": 17
+  }
+ ],
+ "boutique": "gog"
+}

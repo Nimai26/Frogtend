@@ -1,0 +1,149 @@
+{
+ "ok": true,
+ "pack": {
+  "id": "conseille",
+  "nom": "⭐ Conseillé par Firehouse",
+  "jeu": "residentevil42023",
+  "auteur": {
+   "sorte": "firehouse"
+  },
+  "partage": "famille",
+  "adulte": false,
+  "version_jeu": null,
+  "elements": [
+   {
+    "sorte": "mod",
+    "mod_id": 12,
+    "file_id": null,
+    "choix": null,
+    "nom": "REFramework"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 14,
+    "file_id": null,
+    "choix": null,
+    "nom": "Fluffy Mod Manager"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 3169,
+    "file_id": null,
+    "choix": null,
+    "nom": "Skip Intro Movies for RE4R"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 5485,
+    "file_id": null,
+    "choix": null,
+    "nom": "Smart Flashlight"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 4762,
+    "file_id": null,
+    "choix": null,
+    "nom": "Change Costumes In-Game"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 7096,
+    "file_id": null,
+    "choix": null,
+    "nom": "Chapter 0 Restoration"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 74,
+    "file_id": null,
+    "choix": null,
+    "nom": "Classic RE4 Leon"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 136,
+    "file_id": null,
+    "choix": null,
+    "nom": "Classic Ashley"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 5138,
+    "file_id": null,
+    "choix": null,
+    "nom": "Classic Style Luis"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 5098,
+    "file_id": null,
+    "choix": null,
+    "nom": "Classic Wesker"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 117,
+    "file_id": null,
+    "choix": null,
+    "nom": "Max Stack Sizes- 999 or Multipliers- x2-5"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 542,
+    "file_id": null,
+    "choix": null,
+    "nom": "All Charms From Start"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 379,
+    "file_id": null,
+    "choix": null,
+    "nom": "Auto parry"
+   },
+   {
+    "sorte": "mod",
+    "mod_id": 3429,
+    "file_id": null,
+    "choix": null,
+    "nom": "Infinite Ammo"
+   }
+  ],
+  "revision": "a4b786dd83f6",
+  "cree_le": null,
+  "maj_le": null,
+  "adapte": {
+   "boutique": "steam",
+   "etat": "pret",
+   "motif": null,
+   "retires": []
+  },
+  "presets_au_choix": [
+   {
+    "mod_id": 159,
+    "nom": "RE4 Re - Natural Clarity ReShades",
+    "endorsements": 652,
+    "raison": "Le plus apprécié : image plus nette et couleurs relevées, avec en bonus des versions rétro pour s'amuser.",
+    "image": "/api/jeux/v1/nexus/residentevil42023/mod/159/image",
+    "image_empreinte": "17cdfaad1a77713511291b7b"
+   },
+   {
+    "mod_id": 5888,
+    "nom": "The most natural shade   Reshade",
+    "endorsements": 68,
+    "raison": "Un rendu très naturel qui améliore l'image sans forcer, idéal pour garder l'ambiance d'origine.",
+    "image": "/api/jeux/v1/nexus/residentevil42023/mod/5888/image",
+    "image_empreinte": "df6bf7870c0f6c50042969d9"
+   },
+   {
+    "mod_id": 2294,
+    "nom": "Spooky Survival Horror ReShade",
+    "endorsements": 68,
+    "raison": "Ambiance horreur bien marquée, très différente des deux autres, pour un jeu plus oppressant.",
+    "image": "/api/jeux/v1/nexus/residentevil42023/mod/2294/image",
+    "image_empreinte": "b2f14ae84443987501a6539b"
+   }
+  ]
+ }
+}
