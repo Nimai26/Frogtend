@@ -11,7 +11,7 @@
       (« … à télécharger », durée en secondes, « au plus » si ReShade est déjà là) ; pas de phrase sur tes parties.
 - [x] 2. (✅ Seb 15/12, capture : cases décochées avec leur taille, Community Shaders refusé avec sa raison, détail ouvert puis replié ; DÉFAUT relevé : le détail disait « environ 4 min » contre « moins d’une minute » en tête, corrigé pour la prochaine version) Même accord : Azurite et Lux en cases DÉCOCHÉES (avec leur taille) ; Community Shaders dit refusé, avec sa raison,
       sans case. « 📋 Voir le détail » s'ouvre et se referme.
-- [ ] 3. Sans rien cocher : « ⬇ Télécharger et installer » : le preset se pose, sans Azurite ni Lux ; en jeu, l'image change.
+- [x] 3. (✅ Seb 15/12 : « ça a fonctionné », pose trop rapide pour une capture) Sans rien cocher : « ⬇ Télécharger et installer » : le preset se pose, sans Azurite ni Lux ; en jeu, l'image change.
 - [ ] 4. Un mod que Firehouse refuse sur Epic (un mod qui demande SKSE, par ex. SkyUI) : UNE fenêtre qui dit pourquoi,
       rien de téléchargé.
 - [x] 5. (✅ Seb 15/12, même capture : sélection sur « Annuler » à l'ouverture, avec les deux avertissements ReShade) Un accord avec un avertissement (antivirus de ReShade, anti-triche…) : à la manette, la sélection part sur
