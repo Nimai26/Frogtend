@@ -925,7 +925,8 @@ impl nr::Relais<'_> {
                 let plan = lire_plan_pack(&v, id)?;
                 // MS3c : jamais un plan préparé pour une autre boutique, ni sans le preset demandé (ou avec un autre).
                 verifier_adapte(version.boutique.as_deref().filter(|b| nr::boutique_du_contrat(b)), plan.adapte.as_ref())?;
-                if preset.is_some() && plan.preset_choisi != preset {
+                // Revue du contrat (15/12) : aussi un preset servi alors qu'aucun n'a été demandé.
+                if plan.preset_choisi != preset {
                     return Err(Erreur::Serveur(PRESET_PAS_PRIS.into()));
                 }
                 return Ok(plan);
@@ -1634,6 +1635,15 @@ mod tests {
         let e = r.pack_plan("skyrimspecialedition", "conseille", &epic, Some(25489), &|| false).await.unwrap_err();
         assert!(matches!(&e, Erreur::Serveur(m) if m == PRESET_PAS_PRIS), "{e:?}");
         sans_echo.assert_hits(1);
+        // Revue du contrat (15/12) : un plan qui porte un preset alors qu'aucun n'a été demandé : jamais suivi.
+        let sans_demande = s.mock(|w, t| {
+            w.method(GET).path(route).query_param("version_exe", "9.9");
+            t.status(200).body(r171::SK_EPIC_PLAN_PRESET_1730);
+        });
+        let epic_99 = nr::VersionJeu { boutique: Some("epic".into()), exe: Some("9.9".into()), ..Default::default() };
+        let e = r.pack_plan("skyrimspecialedition", "conseille", &epic_99, None, &|| false).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Serveur(m) if m == PRESET_PAS_PRIS), "{e:?}");
+        sans_demande.assert_hits(1);
         // Un plan préparé pour Epic demandé pour GOG (écho `boutique` du plan) : illisible.
         let gog = nr::VersionJeu { boutique: Some("gog".into()), ..Default::default() };
         let mut autre = s.mock(|w, t| {
