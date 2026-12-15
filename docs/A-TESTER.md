@@ -12,7 +12,7 @@
 - [x] 2. « ⭐ Installer le pack conseillé » : d'abord « 🎨 Quel style d'image veux-tu ? » avec des images (Sharp and
       Colorful est déjà posé : choisis « Garder l'image d'origine » pour ne pas en changer). Plus aucune question de
       copie du jeu.
-- [ ] 3. L'accord est court (combien de mods, taille, durée, « 🔁 Adapté à ta copie Epic… ») ; « 📋 Voir le détail »
+- [x] 3. L'accord est court (combien de mods, taille, durée, « 🔁 Adapté à ta copie Epic… ») ; « 📋 Voir le détail »
       donne les noms ; s'il y a un avertissement, la manette part sur « Annuler ». ANNULER (ne rien installer).
 - [ ] 4. Au canapé (Taodbox), même chemin à la manette : la carte se choisit à la croix, le choix du style et l'accord
       se pilotent à la manette, la sélection revient sur la carte après Annuler.
