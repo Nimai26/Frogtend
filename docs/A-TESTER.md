@@ -14,7 +14,7 @@
 - [x] 3. GOG Galaxy OUVERT : Cyberpunk 2077 ▸ 🧩 Mods : plus aucun « ⛔ Ferme GOG Galaxy d'abord » ; les boutons
       Installer / Retirer ne sont pas grisés. Un accord ouvert (ANNULER ensuite) porte la ligne « ℹ GOG Galaxy est
       ouvert… ».
-- [ ] 4. (Facultatif) Steam ouvert, un mod d'un jeu Epic ou GOG : aucune ligne sur Steam (seul le lanceur du jeu compte).
+- [x] 4. (Tenu pour bon par Seb le 15/12, couvert par les tests) (Facultatif) Steam ouvert, un mod d'un jeu Epic ou GOG : aucune ligne sur Steam (seul le lanceur du jeu compte).
 
 ## 🧩 Mods simples, 3e partie c (0.266.0, lot MS3c) — une étape à la fois
 - [x] 1. Skyrim (Epic) ▸ 🧩 Mods ▸ 📦 Packs : en tête, la carte « ⭐ Pack conseillé pour ta copie » (adapté à Epic) ;
