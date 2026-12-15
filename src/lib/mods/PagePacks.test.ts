@@ -27,6 +27,7 @@ const f = vi.hoisted(() => ({
   demander: vi.fn(async (..._a: unknown[]): Promise<string | null> => 'Mon pack'),
   informer: vi.fn(async (..._a: unknown[]) => {}),
   toast: vi.fn(),
+  installes: vi.fn(async (..._a: unknown[]): Promise<unknown> => structuredClone(simu.poses)),
   risque: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null })),
 }));
 
@@ -35,7 +36,7 @@ vi.mock('$lib/api', () => ({
   estErreurCoeur: () => false,
   adresseVignetteMod: () => '',
   api: {
-    modsInstalles: async () => structuredClone(simu.poses),
+    modsInstalles: (...a: unknown[]) => f.installes(...a),
     jeuTriches: async () => ({ mods: [] }),
     modsVortexEtat: async () => null,
     modsAnciensLire: async () => null,
@@ -306,7 +307,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     await ouvrir();
     expect(carte().textContent).toContain('✅ Prêt pour ta copie Epic Games.');
     expect(carte().textContent).toContain('7 mods laissés de côté');
-    expect(carte().textContent).toContain('3 presets d’image au choix');
+    expect(carte().textContent).toContain('3 styles d’image au choix');
     // Jamais le motif brut d'un retiré sur la carte (il est dit dans l'accord).
     expect(carte().textContent).not.toContain('SKSE64');
     expect(within(carte()).getAllByRole('button')).toHaveLength(1);
@@ -395,5 +396,72 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     await attendre();
     expect(bouton().disabled).toBe(true);
     expect(bouton().getAttribute('aria-describedby')).toBe('mods-pk-motif');
+  });
+
+  it('revue contrat : « en préparation » sans relecture prévue (hors ligne, pas de délai, relecture en erreur) : jamais « se met à jour toute seule » ; hors ligne, le motif hors ligne', async () => {
+    vi.useFakeTimers();
+    // Hors ligne : bouton grisé, son motif est celui de la page (hors ligne).
+    f.packs.mockImplementation(async () => vus(skyrimGogPrep, { hors_ligne: true }));
+    await ouvrir();
+    expect(carte().textContent).not.toContain('⏳');
+    expect(carte().textContent).not.toContain('toute seule');
+    expect(bouton().disabled).toBe(true);
+    expect(bouton().getAttribute('aria-describedby')).toBe('mods-pk-motif');
+    cleanup();
+    // En ligne, sans délai de relecture : le pack de base, installable.
+    f.packs.mockImplementation(async () => vus(skyrimGogPrep));
+    await ouvrir();
+    expect(carte().textContent).toContain('Pack de base');
+    expect(carte().textContent).not.toContain('toute seule');
+    expect(bouton().disabled).toBe(false);
+    cleanup();
+    // La relecture prévue échoue : plus rien ne se mettra à jour tout seul, le pack de base.
+    let n = 0;
+    f.packs.mockImplementation(async () => {
+      // Les deux lectures de l'ouverture (Recommandés, puis Packs), puis la relecture prévue.
+      if (n++ >= 2) throw { sorte: 'reseau', motif: 'Pas de réseau.' };
+      return vus(skyrimGogPrep, { relire_dans_s: 5 });
+    });
+    await ouvrir();
+    expect(carte().textContent).toContain('⏳');
+    await vi.advanceTimersByTimeAsync(6_000);
+    await attendre();
+    expect(n).toBe(3);
+    expect(carte().textContent).not.toContain('⏳');
+    expect(carte().textContent).not.toContain('toute seule');
+  });
+
+  it('revue UI : pendant l’installation, le bouton garde la sélection (aria-disabled, jamais `disabled`) ; un 2e clic ne relance rien', async () => {
+    f.packs.mockImplementation(async () => vus(skyrimEpic));
+    let finir = () => {};
+    f.installer.mockImplementationOnce(() => new Promise((r) => (finir = () => r(null))));
+    await ouvrir();
+    bouton().focus();
+    await fireEvent.click(bouton());
+    await attendre();
+    expect(f.installer).toHaveBeenCalledTimes(1);
+    expect(bouton().disabled).toBe(false);
+    expect(bouton().getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(bouton());
+    await fireEvent.click(bouton());
+    await attendre();
+    expect(f.installer).toHaveBeenCalledTimes(1);
+    finir();
+    await attendre();
+    expect(bouton().getAttribute('aria-disabled')).toBeNull();
+    expect(document.activeElement).toBe(bouton());
+  });
+
+  it('revue UI : après le pack conseillé installé depuis les Recommandés, « Mes mods » ET les Recommandés sont relus', async () => {
+    f.packs.mockImplementation(async () => vus(skyrimEpic));
+    render(PageModsPc);
+    await attendre();
+    expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
+    const avant = f.installes.mock.calls.length;
+    await fireEvent.click(bouton());
+    await attendre();
+    expect(f.installer).toHaveBeenCalledTimes(1);
+    // Une lecture pour « Mes mods », une pour les Recommandés.
+    expect(f.installes.mock.calls.length - avant).toBe(2);
   });
 });

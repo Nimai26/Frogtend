@@ -721,8 +721,8 @@
   }
   .option-image {
     flex: none;
-    width: calc(128 * var(--u));
-    height: calc(72 * var(--u));
+    width: calc(192 * var(--u));
+    height: calc(108 * var(--u));
     object-fit: cover;
     border-radius: calc(6 * var(--u));
     background: var(--bg2);

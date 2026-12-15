@@ -440,6 +440,26 @@ describe('Attente (lot C4c-3)', () => {
     pile.dialogues = [];
   });
 
+  it('MS3c (revue UI) : redevenue la fenêtre du dessus (une fenêtre empilée fermée), le délai de 0,5 s repart : un A en trop n’arrête rien', async () => {
+    const { surAnnuler } = await ouvrir();
+    maintenant += 10 * GRACE_ATTENTE_MS;
+    const q = confirmer('🧰 Avant d’installer « SkyUI »');
+    await tick();
+    maintenant += 10 * GRACE_ATTENTE_MS;
+    await fireEvent.click(screen.getByRole('button', { name: 'Confirmer' }));
+    expect(await q).toBe(true);
+    await tick();
+    // Le même appui, répété aussitôt : ignoré.
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(surAnnuler).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(surAnnuler).not.toHaveBeenCalled();
+    maintenant += GRACE_ATTENTE_MS;
+    await fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(surAnnuler).toHaveBeenCalledTimes(1);
+    pile.dialogues = [];
+  });
+
   it('« Annuler » est ignoré pendant 0,5 s après l’ouverture', async () => {
     const { surAnnuler } = await ouvrir();
     maintenant += GRACE_ATTENTE_MS - 1;

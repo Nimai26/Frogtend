@@ -78,8 +78,11 @@
   /** M4a : « 📦 Packs », ouverte au premier passage sur ce mode. */
   const pk = new PacksJeu();
   let pkOuverte = false;
-  // Après l'installation d'un pack : « Mes mods » est relu.
-  pk.apres = () => ms.relire();
+  // Après l'installation d'un pack : « Mes mods » est relu, et les Recommandés (leurs « ✅ Installé ») s'ils sont ouverts.
+  pk.apres = () => {
+    void ms.relire();
+    if (nxOuverte) void nx.relire();
+  };
   const idMotifPk = 'mods-pk-motif';
   // MS2 (revue interface) : une seule installation à la fois sur la page (un mod proposé par Firehouse, un mod de Nexus).
   // MS3c : le pack conseillé s'installe aussi depuis « Trouver des mods » : lui aussi, un à la fois.
@@ -513,11 +516,12 @@
   <!-- MS3c : le pack conseillé, adapté à la copie. Hors ligne : en tête des Packs seulement (bouton grisé, motif en tête). -->
   {#if pk.carte && !(compacte && pk.horsLigne)}
     {@const c = pk.carte}
-    {@const motif = c.etat === 'en_preparation' ? 'pack-conseille-motif' : pk.horsLigne ? idMotifPk : undefined}
+    <!-- Hors ligne d'abord : le motif de la page (rien ne s'écrit chez Firehouse) ; puis la préparation. -->
+    {@const motif = pk.horsLigne ? idMotifPk : c.etat === 'en_preparation' ? 'pack-conseille-motif' : undefined}
     <section class="conseille" class:compacte aria-labelledby="pack-conseille-titre">
       <h2 class="sous-titre" id="pack-conseille-titre">{TITRE_CONSEILLE}</h2>
       <!-- Une région permanente : « ⏳ Firehouse prépare… » puis « ✅ Prêt… » est annoncé au lecteur d'écran. -->
-      <p class="etat-conseille" aria-live="polite">{c.phrase}</p>
+      <p class="etat-conseille" aria-live="polite">{#if c.phrase}{c.phrase}{/if}</p>
       {#if !compacte}
         {#each c.lignes as l (l)}<p class="muted">{l}</p>{/each}
       {/if}
@@ -526,7 +530,8 @@
           class="btn petit primary"
           data-conseille-installer
           aria-describedby={motif}
-          disabled={!pk.conseilleInstallable}
+          disabled={c.etat === 'en_preparation' || pk.sansAction}
+          aria-disabled={pk.bloque ? 'true' : undefined}
           onclick={() => void pk.installerConseille(() => document.querySelector<HTMLElement>('[data-conseille-installer]'))}>⭐ Installer le pack conseillé</button
         >
       </div>

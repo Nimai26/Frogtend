@@ -5,10 +5,19 @@ import type { ElementPlanPackPc, OutilModPc, PackModsPc, PlanPackPc } from '$lib
 import planReel from '../../../src-tauri/fixtures/nexus164/pack-1-plan-200.json';
 import packsReels from '../../../src-tauri/fixtures/nexus164/packs-200.json';
 import pack1 from '../../../src-tauri/fixtures/nexus164/pack-1-200.json';
+import skyrimEpic from '../../../src-tauri/fixtures/nexus171/skyrim-epic-packs-200.json';
 
-vi.mock('$lib/api', () => ({ taille: (o: number) => `${Math.round(o / 1024)} Ko` }));
+vi.mock('$lib/api', () => ({
+  taille: (o: number) => `${Math.round(o / 1024)} Ko`,
+  adresseVignetteMod: (d: string, m: number, e: string, l: number) => `http://vignette.localhost/${d}/${m}/${e}?largeur=${l}`,
+}));
 
 import {
+  accordCourtPack,
+  carteConseille,
+  optionsPresets,
+  TEXTE_ARRET_APRES_POSE,
+  TEXTE_ARRET_AVANT_POSE,
   auteurDit,
   conflitsNouveaux,
   elementsSautes,
@@ -306,5 +315,49 @@ describe('MS1 : un mod sans nom dans l’accord d’un pack', () => {
     expect(t).not.toMatch(/mod 42731|mod 43158|mod 86492|« un /);
     expect(t).toContain('➕ Ajoutés d’office (des mods du pack en ont besoin) : un autre mod dont il a besoin (2 Ko), un autre mod dont il a besoin (4 Ko).');
     expect(t).toContain('demande un autre mod (son nom n’est pas connu), qui ne s’installe pas d’un clic');
+  });
+});
+
+describe('MS3c (revue) : le bilan après un arrêt', () => {
+  it('rien de posé : « rien n’a été posé dans le jeu » (jamais « le reste n’est pas installé ») ; des mods posés : comment les retirer', () => {
+    const rien = texteBilanPack({ poses: [], deja: [], sautes: [], aActiver: [], arrete: true });
+    expect(rien).toContain(TEXTE_ARRET_AVANT_POSE);
+    expect(rien).not.toContain(TEXTE_ARRET_APRES_POSE);
+    expect(rien).not.toContain('Rien de nouveau');
+    const posés = texteBilanPack({ poses: ['SkyUI'], deja: [], sautes: [], aActiver: [], arrete: true });
+    expect(posés).toContain(TEXTE_ARRET_APRES_POSE);
+    expect(posés).toContain('« 🧩 Installés ▸ Retirer »');
+  });
+});
+
+describe('MS3c (revue UI) : « style d’image » pour les novices (jamais « preset » ni « ReShade » hors des noms servis)', () => {
+  const sansJargon = (t: string, noms: string[] = []) => {
+    const reste = noms.reduce((x, n) => x.split(n).join(''), t);
+    expect(reste).not.toMatch(/preset|reshade/i);
+  };
+
+  it('le choix : le nom servi de chaque preset gardé tel quel ; « Garder l’image d’origine » ; l’aperçu dit « style »', () => {
+    const presets = skyrimEpic.packs[0].presets_au_choix as unknown as import('$lib/api').PresetAuChoixPc[];
+    const o = optionsPresets(presets, 'skyrimspecialedition');
+    const noms = presets.map((x) => x.nom);
+    expect(o.map((x) => x.libelle)).toEqual([...noms, 'Garder l’image d’origine']);
+    expect(o[0].imageAlt).toBe(`Aperçu du style « ${noms[0]} »`);
+    for (const x of o) sansJargon([x.libelle, x.detail ?? '', x.imageAlt ?? ''].join(' '), [...noms, ...presets.map((y) => y.raison ?? '')].filter((n): n is string => !!n));
+    expect(optionsPresets([{ ...presets[0], nom: '' }], 'skyrimspecialedition')[0].libelle).toBe('Style n° 1');
+  });
+
+  it('la carte : « 3 styles d’image au choix (ou aucun) »', () => {
+    const p = { ...skyrimEpic.packs[0], a_moi: false } as unknown as PackModsPc;
+    const c = carteConseille(p, { preparation_trop_longue: false });
+    expect(c.lignes).toContain('🎨 3 styles d’image au choix (ou aucun).');
+    sansJargon(c.lignes.slice(1).join('\n') + c.phrase);
+  });
+
+  it('l’accord : « + un style d’image (« X ») », jamais « ReShade (preset « X ») »', () => {
+    const plan = planVu({ outils: [outil('reshade', 'a_poser'), outil('reshade_shaders', 'a_poser')] });
+    Object.assign(plan.elements[0], { preset_choisi: true });
+    const l1 = accordCourtPack(plan, { fichiers: '', parties: '' }).lignes[0];
+    expect(l1).toContain(' + un style d’image (« Sharp and Colorful ReShade preset »)');
+    sansJargon(l1, ['Sharp and Colorful ReShade preset']);
   });
 });

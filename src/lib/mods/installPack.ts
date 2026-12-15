@@ -3,7 +3,7 @@
 //  1. le risque (tout jeu PC) : anti-triche connu = une ligne dans l'accord unique (Seb, 08/12) ; jeu de boutique en
 //     ligne ou inconnu = la question d'avant ;
 //  2. MS3c (contrat 1.71) : le PRESET au choix, quand le pack (le conseillé, adapté à la copie) en propose — une fenêtre
-//     `choisir` avec l'aperçu de chacun et « Pas de preset » ; annuler n'envoie rien ;
+//     `choisir` avec l'aperçu de chacun et « Garder l'image d'origine » ; annuler n'envoie rien ;
 //  3. le plan du pack (calculé par Firehouse pour la version et la copie de ce PC, avec le preset choisi, de la MÊME
 //     révision que le pack) → UN accord COURT (MS3c, forme de MS3a) : quoi, combien, combien de temps, l'adaptation à la
 //     copie, les sautés, les parties si besoin ; les alertes toujours visibles ; les facultatifs en cases DÉCOCHÉES ; la
@@ -59,8 +59,8 @@ export { CASE_MAJ_OUTILS } from './packs';
 /** Le pack a changé chez Firehouse pendant l'installation (une autre révision) : l'accord est à redonner. */
 export const TEXTE_PACK_CHANGE = 'Le pack a changé chez Firehouse pendant l’installation : relance-la pour revoir ce qui sera posé. Rien n’a été téléchargé sur ton PC.';
 /** MS3c : la question du preset (avant l'accord). */
-export const TITRE_PRESET = '🎨 Quel rendu d’image veux-tu ?';
-export const TEXTE_PRESET = 'Un preset change les couleurs et la netteté du jeu (avec ReShade). Choisis celui qui te plaît, ou garde l’image d’origine. Rien n’est encore téléchargé sur ton PC.';
+export const TITRE_PRESET = '🎨 Quel style d’image veux-tu ?';
+export const TEXTE_PRESET = 'Un style change les couleurs et la netteté du jeu. Choisis celui qui te plaît, ou garde l’image d’origine. Rien n’est encore téléchargé sur ton PC.';
 /** MS3c : la phrase de la fenêtre de progression pendant l'arrêt demandé. */
 export const MESSAGE_ARRET_PACK = 'Frogtend s’arrête après le mod en cours, un instant…';
 
@@ -140,10 +140,21 @@ export async function installerPack(id: number, domaine: string, packId: string,
   }
 }
 
+/** Où en est la fenêtre de progression ; `arret` : « Annuler » demandé (on s'arrête entre deux mods). */
+interface SuiviPack {
+  arret: boolean;
+  phase: PhasePack;
+  i: number;
+  n: number;
+  nom: string;
+}
+
 /** Ce que rend le travail fait sous la fenêtre de progression : le bilan (ou rien), et ce qu'il reste à dire. */
 interface Issue {
   bilan: BilanPack | null;
   dire: { titre: string; texte: string } | null;
+  /** Une erreur à relancer APRÈS le bilan (un jeton refusé pendant la pose, quand des mods sont déjà posés). */
+  erreur?: unknown;
 }
 
 /** La suite, une fois l'accord donné : UNE fenêtre de progression (« 3 sur 10 », Annuler entre deux mods), puis la
@@ -159,7 +170,7 @@ async function installerPackAccepte(
   preset: number | null,
   etiquette: string,
 ): Promise<BilanPack | null> {
-  const suivi = { arret: false, i: 0, n: 0, nom: '' };
+  const suivi: SuiviPack = { arret: false, phase: 'Préparation', i: 0, n: 0, nom: '' };
   const fen = attente(`📦 ${etiquette}`, { message: 'Frogtend prépare l’installation…', surAnnuler: () => (suivi.arret = true), messageArret: MESSAGE_ARRET_PACK });
   let issue: Issue;
   try {
@@ -168,6 +179,8 @@ async function installerPackAccepte(
     fen.fermer();
   }
   if (issue.dire) await informer(issue.dire.titre, issue.dire.texte);
+  // Un jeton refusé pendant la pose : le bilan de ce qui est déjà posé d'abord, puis le refus (dit par `installerPack`).
+  if (issue.erreur !== undefined) throw issue.erreur;
   return issue.bilan;
 }
 
@@ -183,17 +196,17 @@ async function travailPack(
   preset: number | null,
   etiquette: string,
   fen: Attente,
-  suivi: { arret: boolean; i: number; n: number; nom: string },
+  suivi: SuiviPack,
 ): Promise<Issue> {
   const { majOutils } = accordDonne;
   const nomPack = plan.pack.nom;
   const titreFin = `📦 « ${nomPack} »`;
   const arreteAvantPose = (): Issue => ({ bilan: null, dire: { titre: titreFin, texte: TEXTE_ARRET_AVANT_POSE } });
-  const packChange = (): Issue => ({ bilan: null, dire: { titre: `📦 ${nomPack}`, texte: TEXTE_PACK_CHANGE } });
-  /** « Pack conseillé : 3 sur 10 — SkyUI » : l'élément en cours. */
-  const etape = (i: number, n: number, nom: string) => {
-    Object.assign(suivi, { i, n, nom });
-    fen.maj(titreProgres(etiquette, i, n, nom));
+  const packChange = (motif?: string): Issue => ({ bilan: null, dire: { titre: `📦 ${nomPack}`, texte: motif ? `${TEXTE_PACK_CHANGE}\n\n${motif}` : TEXTE_PACK_CHANGE } });
+  /** « Téléchargement : 3 sur 10 — SkyUI » : la phase et l'élément en cours ; la ligne du dessous dit le pack. */
+  const etape = (phase: PhasePack, i: number, n: number, nom: string) => {
+    Object.assign(suivi, { phase, i, n, nom });
+    fen.maj(titreProgres(phase, i, n, nom), etiquette);
   };
   const installes: ModInstalle[] = await api.modsInstalles(id).catch(() => []);
   // Les révisions DE BASE du pack que la personne a acceptées (MS3c : jamais celle du preset) : celle du PLAN, et celles
@@ -244,7 +257,10 @@ async function travailPack(
     },
     // MS3c : chaque travail (préparation, téléchargement, pose) se montre dans la fenêtre du pack, jamais un message de plus.
     progres: (message, travail, depart) =>
-      avecProgres(message, false, travail, depart, undefined, (m, e) => fen.maj(titreProgres(etiquette, suivi.i, suivi.n, suivi.nom), [m, e ? [e.etape, e.chiffres].filter(Boolean).join(' · ') : ''].filter(Boolean).join('\n'))),
+      // Le titre dit la phase et le mod ; la ligne du dessous ne répète pas son nom : le pack, l'étape et les chiffres.
+      avecProgres(message, false, travail, depart, undefined, (_m, e) =>
+        fen.maj(titreProgres(suivi.phase, suivi.i, suivi.n, suivi.nom), [etiquette, e ? [e.etape, e.chiffres].filter(Boolean).join(' · ') : ''].filter(Boolean).join('\n')),
+      ),
     // Les choix faits une fois pour un élément du pack : gardés dans le pack (un pack qui n'est pas à moi : pour cette fois).
     surChoix: async (m: ModAParcourir, choix: string[]) => {
       const e = plan.elements.find((x) => x.sorte === 'mod' && x.mod_id === m.mod_id);
@@ -285,7 +301,7 @@ async function travailPack(
     // Chaque mod une seule fois (un prérequis déjà préparé, ou déjà posé).
     if (p.poses.has(e.mod_id) || p.prevus.has(e.mod_id)) continue;
     const m: ModAParcourir = { mod_id: e.mod_id, nom: nomElement(e), fichier: { file_id: e.file_id_retenu, nom: nomElement(e), version: null, taille: e.taille_octets }, choix: e.choix };
-    etape(k + 1, aPreparer.length, m.nom);
+    etape('Préparation', k + 1, aPreparer.length, m.nom);
     // Un prérequis REQUIS du pack qui n'a pas pu être préparé : celui-ci est sauté (aucune nouvelle question). MS3c : un
     // FACULTATIF qui a échoué ne fait jamais sauter l'élément (il se pose sans lui).
     const facultatifs = new Set(e.prerequis_facultatifs ?? []);
@@ -315,15 +331,22 @@ async function travailPack(
     if (e.etat === 'a_obtenir') aObtenu = true;
   }
   if (suivi.arret) return arreteAvantPose();
+  /** Les mods qui ne seront pas posés (pas reçus, retirés pour un conflit) : ceux qui en ont REQUIS sont sautés aussi. */
+  const pasRecus = new Set<number>();
   // 5. Après la préparation chez Firehouse, le plan du pack relu (avec le MÊME preset) : un pack changé (accord à
   // redonner : sa révision de BASE a changé), ou un conflit nouveau (seconde question). Une relecture impossible : le
   // plan accepté fait foi (sauf un jeton refusé, dit).
   if (aObtenu) {
     fen.maj(`📦 ${etiquette}`, 'Firehouse revérifie le pack…');
+    let refus: string | null = null;
     const relu = await api.modsPcPackPlan(id, domaine, packId, profil, preset).catch((x) => {
       if (jetonRefuse(x)) throw x;
+      // Revue contrat : un REFUS (le preset n'est plus proposé — 400 `pack_invalide` —, le pack refusé) n'est jamais
+      // avalé : comme un pack changé, rien n'est posé et l'accord est à redonner. Une panne (réseau…) : le plan fait foi.
+      if (estErreurCoeur(x) && (x.sorte === 'refus' || x.sorte === 'conflit')) refus = motifDuRefus(x);
       return null;
     });
+    if (refus !== null) return packChange(refus);
     if (relu && !acceptees.has(revisionBase(relu))) return packChange();
     const c = relu ? conflitsNouveaux(plan, relu) : [];
     if (c.length) {
@@ -332,6 +355,8 @@ async function travailPack(
         const modId = plan.elements.find((e) => e.index === x.index)?.mod_id;
         const i = aPoser.findIndex((a) => a.m.mod_id === modId);
         if (i >= 0) aPoser.splice(i, 1);
+        // Revue lancement : retiré, il ne sera pas posé ; ceux qui en ont besoin (requis) sont sautés aussi.
+        if (typeof modId === 'number') pasRecus.add(modId);
         sauter(x.nom, x.motif);
       }
     }
@@ -346,7 +371,7 @@ async function travailPack(
   let k = 0;
   if (outilsAFaire.length) {
     if (suivi.arret) return arreteAvantPose();
-    etape(++k, aTelecharger, NOM_OUTILS);
+    etape('Téléchargement', ++k, aTelecharger, NOM_OUTILS);
     try {
       await p.progres!(
         'Téléchargement des outils du pack (ne ferme pas Frogtend)',
@@ -360,10 +385,9 @@ async function travailPack(
     }
   }
   const telecharges: APoser[] = [];
-  const pasRecus = new Set<number>();
   for (const x of aPoser) {
     if (suivi.arret) return arreteAvantPose();
-    etape(++k, aTelecharger, x.m.nom);
+    etape('Téléchargement', ++k, aTelecharger, x.m.nom);
     // Un prérequis REQUIS (préparé pour lui) qui n'est pas arrivé : celui-ci ne se posera pas. MS3a : un facultatif coché
     // mais pas reçu ne fait jamais sauter le mod (un preset se pose sans lui).
     const manque = x.r.plan.prerequis.find((y) => !y.facultatif && pasRecus.has(y.mod_id));
@@ -393,13 +417,22 @@ async function travailPack(
   const j = tele.jeux[id];
   const debut = await avecAbriAvant(id, 'avant_mod', () => api.modsPcPackDebut(id, profil, risque, domaine).then(() => true), { jeuPc: aDesEmplacements(j?.plateforme) });
   if (debut === undefined) return { bilan: null, dire: null };
+  // Revue lancement : « Annuler » pendant l'abri des parties : le jeu est rendu, rien n'est posé.
+  if (suivi.arret) {
+    await api.modsPcPackFin(id, profil).catch(() => false);
+    return arreteAvantPose();
+  }
   p.packTenu = true;
   const aPoserIci = (outilsAFaire.length ? 1 : 0) + telecharges.length;
   k = 0;
+  /** Les mods qui ne sont pas posés : ceux qui en ont REQUIS ne se posent jamais sans eux (revue lancement). */
+  const pasPoses = new Set(pasRecus);
+  /** Un jeton refusé pendant la pose : dit APRÈS le bilan de ce qui est déjà posé. */
+  let refusJeton: unknown = undefined;
   try {
     if (suivi.arret) bilan.arrete = true;
     else if (outilsAFaire.length) {
-      etape(++k, aPoserIci, NOM_OUTILS);
+      etape('Installation', ++k, aPoserIci, NOM_OUTILS);
       try {
         const r = await p.progres!(
           'Installation des outils du pack (ne ferme pas Frogtend)',
@@ -426,14 +459,29 @@ async function travailPack(
         bilan.arrete = true;
         break;
       }
-      etape(++k, aPoserIci, x.m.nom);
+      etape('Installation', ++k, aPoserIci, x.m.nom);
+      // Un prérequis REQUIS qui n'a pas pu être posé : celui-ci ne se pose jamais sans lui (un facultatif, si).
+      const manque = x.r.plan.prerequis.find((y) => !y.facultatif && pasPoses.has(y.mod_id));
+      if (manque) {
+        sauter(x.m.nom, `il a besoin ${deCiter(nomPrerequis(p.noms.get(manque.mod_id), REPLI_INCONNU))}, qui n’a pas pu être installé`);
+        pasPoses.add(x.m.mod_id);
+        continue;
+      }
       motifNote = null;
       try {
         if (await poser(p, x)) bilan.poses.push(x.m.nom);
-        else sauter(x.m.nom, motifNote ?? 'pas installé (arrêté)');
+        else {
+          sauter(x.m.nom, motifNote ?? 'pas installé (arrêté)');
+          pasPoses.add(x.m.mod_id);
+        }
       } catch (e) {
-        if (jetonRefuse(e)) throw e;
+        if (jetonRefuse(e)) {
+          // Le reste n'est pas posé ; le bilan de ce qui l'est déjà est montré avant le refus.
+          refusJeton = e;
+          break;
+        }
         sauter(x.m.nom, motifDuRefus(e));
+        pasPoses.add(x.m.mod_id);
       }
     }
   } finally {
@@ -443,10 +491,18 @@ async function travailPack(
   }
   // 8. Le bilan : la seule fenêtre de fin.
   bilan.aActiver = p.gestesPoses ?? [];
+  if (refusJeton !== undefined) {
+    // Rien de posé : le refus seul ; sinon le bilan de ce qui est posé, puis le refus.
+    if (!bilan.poses.length) throw refusJeton;
+    return { bilan: null, dire: { titre: titreFin, texte: texteBilanPack(bilan, auCanape(), plan.gestionnaire) }, erreur: refusJeton };
+  }
   return { bilan, dire: { titre: titreFin, texte: texteBilanPack(bilan, auCanape(), plan.gestionnaire) } };
 }
 
-/** MS3c : le titre de la fenêtre de progression (« 📦 Pack conseillé : 3 sur 10 — SkyUI »). */
-export function titreProgres(etiquette: string, i: number, n: number, nom: string): string {
-  return n > 0 && i > 0 ? `📦 ${etiquette} : ${i} sur ${n} — ${nom}` : `📦 ${etiquette}`;
+/** La phase d'un pack en cours, dite dans le titre de la fenêtre de progression. */
+export type PhasePack = 'Préparation' | 'Téléchargement' | 'Installation';
+
+/** MS3c : le titre de la fenêtre de progression (« 📦 Téléchargement : 3 sur 10 — SkyUI » : la phase, où on en est). */
+export function titreProgres(phase: PhasePack, i: number, n: number, nom: string): string {
+  return n > 0 && i > 0 ? `📦 ${phase} : ${i} sur ${n} — ${nom}` : `📦 ${phase}`;
 }

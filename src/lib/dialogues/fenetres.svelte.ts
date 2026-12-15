@@ -216,11 +216,20 @@ let compteur = 0;
 /** La pile des fenêtres ouvertes ; seule celle du dessus (la dernière) écoute le clavier. */
 export const pile = $state<{ dialogues: Dialogue[]; toasts: Toast[] }>({ dialogues: [], toasts: [] });
 
+/** Retire une fenêtre de la pile. Revue UI (MS3c) : la fenêtre d'attente qui redevient celle du dessus (un installateur,
+ * un abri ou un conflit empilé fermé) repart avec son délai de 0,5 s — l'appui qui a fermé l'autre n'arrête rien. */
+function retirer(id: number) {
+  const dessus = pile.dialogues.at(-1);
+  pile.dialogues = pile.dialogues.filter((d) => d.id !== id);
+  const nouveau = pile.dialogues.at(-1);
+  if (dessus?.id === id && nouveau?.sorte === 'attente') nouveau.ouverteA = Date.now();
+}
+
 function ouvrir<R>(fabrique: (id: number, fermer: (r: R) => void) => Dialogue): Promise<R> {
   return new Promise<R>((resoudre) => {
     const id = ++compteur;
     const fermer = (r: R) => {
-      pile.dialogues = pile.dialogues.filter((d) => d.id !== id);
+      retirer(id);
       resoudre(r);
     };
     pile.dialogues.push(fabrique(id, fermer));
@@ -435,9 +444,7 @@ export function attendreTouche(titre: string, options: { message?: string; verif
 export function attente(titre: string, o: { message?: string; surAnnuler?: () => void; libelleAnnuler?: string; messageArret?: string } = {}): Attente {
   const id = ++compteur;
   const trouver = () => pile.dialogues.find((d): d is Extract<Dialogue, { sorte: 'attente' }> => d.id === id && d.sorte === 'attente');
-  const fermer = () => {
-    pile.dialogues = pile.dialogues.filter((d) => d.id !== id);
-  };
+  const fermer = () => retirer(id);
   pile.dialogues.push({
     id,
     sorte: 'attente',

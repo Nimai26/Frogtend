@@ -30,6 +30,7 @@ const f = vi.hoisted(() => ({
   accord: vi.fn(async (..._a: unknown[]): Promise<unknown[] | null> => []),
   toastProgres: vi.fn((..._a: unknown[]) => 1),
   titres: [] as string[],
+  messages: [] as string[],
   fermees: 0,
   annuler: null as null | (() => void),
   progres: vi.fn(async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>, ..._r: unknown[]) => travail(7)),
@@ -104,8 +105,9 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
     f.titres.push(titre);
     f.annuler = o.surAnnuler ?? null;
     return {
-      maj: (t?: string) => {
+      maj: (t?: string, m?: string) => {
         if (t !== undefined) f.titres.push(t);
+        if (m !== undefined) f.messages.push(m);
       },
       arret: () => {},
       retablir: () => {},
@@ -239,8 +241,14 @@ beforeEach(() => {
   f.choisir.mockImplementation(async () => null);
   f.accord.mockImplementation(async () => []);
   f.titres = [];
+  f.messages = [];
   f.fermees = 0;
   f.annuler = null;
+  f.abri.mockImplementation(async (_id: number, _op: string, faire: () => Promise<unknown>) => {
+    f.journal.push('abri');
+    return faire();
+  });
+  f.packPlan.mockImplementation(async () => planVu());
   f.copieAProposer.mockImplementation(async () => false);
   f.fomod.mockImplementation(async (_t: string, o: { rappel: (c: string[]) => Promise<ReponseRappel> }) => {
     expect(await o.rappel(['c81dad3db'])).toEqual({ sorte: 'fini' });
@@ -561,7 +569,11 @@ describe('MS3c : le pack conseillé adapté à la copie (contrat 1.71)', () => {
     expect(f.choisir).toHaveBeenCalledTimes(1);
     const [titre, options] = f.choisir.mock.calls[0] as [string, { valeur: number; libelle: string; detail?: string; image?: string; imageAlt?: string; premier?: boolean }[]];
     expect(titre).toBe(TITRE_PRESET);
-    expect(options.map((o) => o.libelle)).toEqual(['Clearview - Realistic ReShade', 'BTS - Beautifully Textured Skyrim ReShade Preset', 'True Shades of Skyrim - ReShade', 'Pas de preset']);
+    // Revue UI : des mots de novice (« style d'image »), jamais « preset » ni « ReShade » dans la question.
+    expect(TITRE_PRESET).toBe('🎨 Quel style d’image veux-tu ?');
+    expect(f.choisir.mock.calls[0][2]).toMatch(/^Un style change les couleurs et la netteté du jeu/);
+    expect(`${TITRE_PRESET} ${f.choisir.mock.calls[0][2]}`).not.toMatch(/preset|reshade/i);
+    expect(options.map((o) => o.libelle)).toEqual(['Clearview - Realistic ReShade', 'BTS - Beautifully Textured Skyrim ReShade Preset', 'True Shades of Skyrim - ReShade', 'Garder l’image d’origine']);
     expect(options[0].detail).toBe('Un rendu réaliste et cinématographique, plus marqué.');
     expect(options[0].image).toContain('/skyrimspecialedition/1730/2694aa6bfed151a4ee1ec4bb');
     expect(options[0].imageAlt).toContain('Clearview');
@@ -700,14 +712,22 @@ describe('MS3c : le pack conseillé adapté à la copie (contrat 1.71)', () => {
     });
     await installerPack(12, 'skyrimspecialedition', 'conseille', { etiquette: 'Pack conseillé' });
     expect(f.titres[0]).toBe('📦 Pack conseillé');
+    // Revue UI : le titre dit la PHASE (préparation, téléchargement, installation).
     for (const t of [
-      '📦 Pack conseillé : 1 sur 3 — Sharp and Colorful ReShade preset',
-      `📦 Pack conseillé : 2 sur 3 — ${SKYUI_AU_CHOIX}`,
-      '📦 Pack conseillé : 3 sur 3 — SkyUI',
-      '📦 Pack conseillé : 1 sur 4 — les outils du pack',
-      '📦 Pack conseillé : 4 sur 4 — SkyUI',
+      '📦 Préparation : 1 sur 3 — Sharp and Colorful ReShade preset',
+      `📦 Préparation : 2 sur 3 — ${SKYUI_AU_CHOIX}`,
+      '📦 Préparation : 3 sur 3 — SkyUI',
+      '📦 Téléchargement : 1 sur 4 — les outils du pack',
+      '📦 Téléchargement : 4 sur 4 — SkyUI',
+      '📦 Installation : 1 sur 4 — les outils du pack',
+      '📦 Installation : 4 sur 4 — SkyUI',
     ])
       expect(f.titres).toContain(t);
+    // La ligne du dessous ne répète pas le nom (il est dans le titre) : le pack, puis l'étape et les chiffres.
+    const dans = f.progres.mock.calls.at(-1)![5] as (m: string, e: { etape: string; chiffres: string } | null) => void;
+    dans('Installation de « SkyUI »…', { etape: 'Pose', chiffres: '12 fichiers sur 40' });
+    expect(f.messages.at(-1)).toBe('Pack conseillé\nPose · 12 fichiers sur 40');
+    expect(f.messages.some((m) => m.includes('SkyUI'))).toBe(false);
     // Chaque travail montre sa progression DANS la fenêtre du pack ; le seul message est celui du plan, avant l'accord.
     expect(f.progres.mock.calls.length).toBeGreaterThan(0);
     for (const c of f.progres.mock.calls) expect(typeof c[5]).toBe('function');
@@ -760,5 +780,110 @@ describe('MS3c : le pack conseillé adapté à la copie (contrat 1.71)', () => {
     expect(b?.sautes.map((s) => s.nom)).not.toContain('Sharp and Colorful ReShade preset');
     expect(f.journal).toContain('obtenir 102004');
     expect(f.journal).toContain('poser 102004');
+  });
+
+  // ——— Revue des experts (MS3c) ———
+  const SHARP = 'Sharp and Colorful ReShade preset';
+  /** Sharp (102004) a besoin de SkyUI (12604), requis ou facultatif. */
+  const sharpABesoinDeSkyUI = (facultatif = false) =>
+    f.plan.mockImplementation(async (_i: number, _d: string, modId: number, _f: number, choix: string[] | null) => {
+      if (modId === 173) return choix ? pret('27bd615c') : AU_CHOIX;
+      if (modId === 102004) return pret('de455d2d', { outils: [outil('reshade', 'deja_pose')], preset: true, prerequis: [{ mod_id: 12604, file_id: null, facultatif }] });
+      return pret(`r${modId}`);
+    });
+
+  it('revue lancement : un prérequis REQUIS qui échoue à la POSE (refus ou « false ») ne laisse jamais poser le mod qui en a besoin ; un facultatif, si', async () => {
+    for (const [echec, facultatif] of [['leve', false], ['faux', false], ['leve', true]] as const) {
+      f.journal = [];
+      sharpABesoinDeSkyUI(facultatif);
+      f.poser.mockImplementation(async (_i: number, _d: string, x: { modId: number }) => {
+        if (x.modId !== 12604) return pose;
+        if (echec === 'leve') throw { sorte: 'refus', motif: 'Le jeu est ouvert : ferme-le avant de poser un mod.' };
+        return { etat: 'arret', message: 'arrêté' };
+      });
+      const b = await installerPack(12, 'skyrimspecialedition', '1');
+      expect(f.journal.indexOf('poser 12604')).toBeGreaterThan(-1);
+      if (facultatif) expect(f.journal).toContain('poser 102004');
+      else {
+        expect(f.journal).not.toContain('poser 102004');
+        expect(b?.sautes).toContainEqual({ nom: SHARP, motif: 'il a besoin de « SkyUI », qui n’a pas pu être installé' });
+      }
+      expect(f.journal.at(-1)).toBe('fin');
+    }
+  });
+
+  it('revue lancement : un conflit retiré après la relecture fait sauter aussi le mod qui en a besoin (jamais posé sans lui)', async () => {
+    // SkyUI (à obtenir : la relecture a lieu) a besoin de Sharp, que la relecture montre en conflit.
+    const base = f.plan.getMockImplementation()!;
+    f.plan.mockImplementation(async (...a: unknown[]) =>
+      a[2] === 12604 ? pret('r12604', { prerequis: [{ mod_id: 102004, file_id: null, facultatif: false }] }) : base(...(a as Parameters<typeof base>)),
+    );
+    let n = 0;
+    f.packPlan.mockImplementation(async () =>
+      n++ ? planVu({ pack_revision: 'a1b2c3d4e5f6' }, (l) => Object.assign(l[0], { etat: 'refuse', motif: 'même fichier que l’élément n° 4' })) : planVu(),
+    );
+    const b = await installerPack(12, 'skyrimspecialedition', '1');
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    expect(f.journal).not.toContain('poser 102004');
+    expect(f.journal).not.toContain('telecharger 12604');
+    expect(f.journal).not.toContain('poser 12604');
+    expect(b?.sautes.find((s) => s.nom === 'SkyUI')?.motif).toContain('il a besoin de « Sharp and Colorful ReShade preset »');
+    expect(f.journal).toContain('poser 173');
+  });
+
+  it('revue lancement : « Annuler » pendant l’abri des parties : le jeu est rendu, rien n’est posé, et c’est dit', async () => {
+    f.abri.mockImplementation(async (_id: number, _op: string, faire: () => Promise<unknown>) => {
+      f.journal.push('abri');
+      f.annuler?.();
+      return faire();
+    });
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).toBeNull();
+    expect(f.journal.some((x) => x.startsWith('poser') || /^outils (?!telecharger)/.test(x))).toBe(false);
+    expect(f.journal.at(-1)).toBe('fin');
+    expect(f.informer.mock.calls.at(-1)?.[1]).toBe(TEXTE_ARRET_AVANT_POSE);
+  });
+
+  it('revue lancement : un jeton refusé PENDANT la pose : le bilan de ce qui est déjà posé est montré, puis le refus est dit ; le jeu est rendu', async () => {
+    f.poser.mockImplementation(async (_i: number, _d: string, x: { modId: number }) => {
+      if (x.modId === 12604) throw { sorte: 'jeton_refuse', motif: 'Firehouse refuse le jeton.' };
+      return pose;
+    });
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).toBeNull();
+    expect(f.journal.at(-1)).toBe('fin');
+    const bilan = String(f.informer.mock.calls.at(-1)?.[1]);
+    expect(bilan).toContain(SKYUI_AU_CHOIX);
+    expect(bilan).toContain('✅ Installé');
+    expect(f.toast.mock.calls.at(-1)?.[0]).toContain('Firehouse refuse le jeton.');
+    // Rien de posé avant le refus : aucun bilan, le refus seul.
+    f.informer.mockClear();
+    f.outils.mockImplementation(async () => ({ poses: [], refuses: [] }));
+    f.poser.mockImplementation(async () => {
+      throw { sorte: 'jeton_refuse', motif: 'Firehouse refuse le jeton.' };
+    });
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).toBeNull();
+    expect(f.informer).not.toHaveBeenCalled();
+  });
+
+  it('revue contrat : la relecture du plan REFUSE le preset (PRESET_PAS_PROPOSE, 400 pack_invalide) : comme un pack changé, rien n’est téléchargé ni posé ; une panne réseau : le plan accepté fait foi', async () => {
+    const motif = 'Ce preset n\'est plus proposé pour ta copie : relis les packs et choisis-en un autre (ou aucun). Rien n\'est installé.';
+    let n = 0;
+    f.packPlan.mockImplementation(async () => {
+      if (n++) throw { sorte: 'refus', motif };
+      return planVu();
+    });
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).toBeNull();
+    const t = String(f.informer.mock.calls.at(-1)?.[1]);
+    expect(t).toContain(TEXTE_PACK_CHANGE);
+    expect(t).toContain(motif);
+    expect(f.journal.some((x) => x.startsWith('telecharger') || x === 'debut')).toBe(false);
+    // Une relecture impossible (réseau) : on continue avec le plan accepté.
+    n = 0;
+    f.journal = [];
+    f.packPlan.mockImplementation(async () => {
+      if (n++) throw { sorte: 'reseau', motif: 'Pas de réseau.' };
+      return planVu();
+    });
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(f.journal).toContain('poser 12604');
   });
 });

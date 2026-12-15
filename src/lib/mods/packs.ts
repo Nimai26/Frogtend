@@ -240,11 +240,15 @@ export function accordCourtPack(plan: PlanPackPc, garde: GardeDite, canape = fal
   const mods = new Set([...els.filter((e) => aInstaller(e) && e.sorte === 'mod' && !e.preset_choisi && e.mod_id !== null).map((e) => e.mod_id as number), ...requis.map((x) => x.mod_id)]);
   const sansNumero = els.filter((e) => aInstaller(e) && e.sorte === 'mod' && !e.preset_choisi && e.mod_id === null).length;
   const n = mods.size + sansNumero;
-  const outils = [...new Set(plan.outils.filter((o) => o.etat === 'a_poser' && !estPaquetEffets(o.cle)).map((o) => nomOutilAffiche(o.cle, o.nom)))];
+  // Revue UI (novices) : avec un style d'image choisi, ReShade et ses effets sont dits « un style d'image » (le détail
+  // les nomme).
+  const outils = [
+    ...new Set(plan.outils.filter((o) => o.etat === 'a_poser' && !estPaquetEffets(o.cle) && !(preset && o.cle.startsWith('reshade'))).map((o) => nomOutilAffiche(o.cle, o.nom))),
+  ];
   let quoi = [...(n ? [`${n} mod${n > 1 ? 's' : ''}`] : []), ...outils].join(' + ');
   if (preset) {
-    const p = `preset ${citer(nomDe(preset))}`;
-    quoi = outils.length ? `${quoi} (${p})` : quoi ? `${quoi} + ${p}` : `le ${p}`;
+    const p = `un style d’image (${citer(nomDe(preset))})`;
+    quoi = quoi ? `${quoi} + ${p}` : p;
   }
   const inconnue = plan.taille_totale_octets === null || requis.some((x) => typeof x.fichier?.taille !== 'number');
   const total = (plan.taille_totale_octets ?? 0) + requis.reduce((s, x) => s + (x.fichier?.taille ?? 0), 0);
@@ -371,7 +375,7 @@ export function texteAccordPack(plan: PlanPackPc, garde: string, canape = false,
 export const TITRE_CONSEILLE = '⭐ Pack conseillé pour ta copie';
 /** Le pack conseillé se prépare chez Firehouse pour cette copie (bouton grisé, relu tout seul). */
 export const CONSEILLE_EN_PREPARATION = '⏳ Firehouse prépare le pack pour ta copie…';
-/** Pourquoi le bouton est grisé pendant la préparation. */
+/** Pourquoi le bouton est grisé pendant la préparation (une relecture est prévue). */
 export const MOTIF_PREPARATION = 'Le pack sera installable dès que Firehouse l’aura adapté à ta copie (quelques secondes à une minute) : cette page se met à jour toute seule.';
 
 /** Le pack conseillé de la liste : `conseille`, sinon le premier ⭐ de Firehouse (`null` : aucun). */
@@ -400,11 +404,11 @@ export function carteConseille(p: PackModsPc, l: Pick<PacksModsPc, 'preparation_
   const r = a.retires?.length ?? 0;
   if (r) lignes.push(`⏭ ${r} ${pluriel(r, 'mod laissé de côté : il ne marche pas', 'mods laissés de côté : ils ne marchent pas')} sur cette copie (la raison est dite avant d’installer).`);
   const presets = p.presets_au_choix?.length ?? 0;
-  if (presets) lignes.push(`🎨 ${presets > 1 ? `${presets} presets d’image au choix` : 'Un preset d’image proposé'} (ou aucun).`);
+  if (presets) lignes.push(`🎨 ${presets > 1 ? `${presets} styles d’image au choix` : 'Un style d’image proposé'} (ou aucun).`);
   return { pack: p, etat: 'pret', phrase: `✅ Prêt pour ${copieDite(a.boutique)}.`, lignes };
 }
 
-/** MS3c : « Pas de preset », dans la fenêtre du choix (jamais un numéro de mod : ils sont positifs). */
+/** MS3c : « Garder l'image d'origine » (aucun preset), dans la fenêtre du choix (jamais un numéro de mod : ils sont positifs). */
 export const SANS_PRESET = 0;
 
 /** MS3c : les presets proposés, en options de la fenêtre `choisir` (nom, raison, vignette), puis « Pas de preset » ; le
@@ -414,13 +418,13 @@ export function optionsPresets(presets: PresetAuChoixPc[] | null | undefined, do
   return [
     ...presets.map((x, i) => ({
       valeur: x.mod_id,
-      libelle: x.nom?.trim() || `Preset n° ${i + 1}`,
+      libelle: x.nom?.trim() || `Style n° ${i + 1}`,
       detail: x.raison?.trim() || undefined,
       image: x.image_empreinte ? adresseVignetteMod(domaine, x.mod_id, x.image_empreinte, 320) : undefined,
-      imageAlt: `Aperçu du rendu de ${citer(x.nom?.trim() || `preset n° ${i + 1}`)}`,
+      imageAlt: `Aperçu du style ${citer(x.nom?.trim() || `n° ${i + 1}`)}`,
       premier: i === 0,
     })),
-    { valeur: SANS_PRESET, libelle: 'Pas de preset', detail: 'Les couleurs d’origine du jeu (tu pourras en ajouter un plus tard).' },
+    { valeur: SANS_PRESET, libelle: 'Garder l’image d’origine', detail: 'Les couleurs d’origine du jeu (tu pourras choisir un style plus tard).' },
   ];
 }
 
@@ -491,14 +495,20 @@ export interface BilanPack {
 
 /** MS3c : l'installation arrêtée par la personne, une fois des mods posés (dit en tête du bilan). */
 export const TEXTE_ARRET_APRES_POSE = '⏹ Tu as arrêté l’installation : le reste du pack n’est pas installé. Ce qui est déjà posé reste dans le jeu.';
+/** Comment retirer ce qui a été posé avant un arrêt. */
+export const TEXTE_RETIRER = 'Pour les retirer : « 🧩 Installés ▸ Retirer ».';
 /** MS3c : l'installation arrêtée avant toute pose. */
 export const TEXTE_ARRET_AVANT_POSE = '⏹ Installation arrêtée : rien n’a été posé dans le jeu.';
 
 /** Le bilan de fin, en français simple : posés, déjà là, sautés avec leur raison, gestes à faire à la main. */
 export function texteBilanPack(b: BilanPack, canape = false, gestionnaire = 'frogtend'): string {
   const l: string[] = [];
-  if (b.arrete) l.push(TEXTE_ARRET_APRES_POSE);
-  l.push(b.poses.length ? `✅ Installé${b.poses.length > 1 ? 's' : ''} : ${liste(b.poses)}.` : '✅ Rien de nouveau n’a été installé.');
+  // Revue UI : arrêté avant toute pose, on le dit tel quel (jamais « le reste n'est pas installé ») ; après des poses,
+  // comment les retirer.
+  if (b.arrete && !b.poses.length) l.push(TEXTE_ARRET_AVANT_POSE);
+  else if (b.arrete) l.push(`${TEXTE_ARRET_APRES_POSE} ${TEXTE_RETIRER}`);
+  if (b.poses.length) l.push(`✅ Installé${b.poses.length > 1 ? 's' : ''} : ${liste(b.poses)}.`);
+  else if (!b.arrete) l.push('✅ Rien de nouveau n’a été installé.');
   if (b.deja.length) l.push(`✔ Déjà là : ${liste(b.deja)}.`);
   if (b.sautes.length) l.push(`⏭ Sauté${b.sautes.length > 1 ? 's' : ''} :\n${b.sautes.map((s) => `• ${citer(s.nom)} : ${s.motif}`).join('\n')}`);
   if (b.aActiver.length) {

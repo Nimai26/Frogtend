@@ -54,10 +54,15 @@ export class PacksJeu implements SourceMods<PackLigne> {
   apres: (() => unknown) | null = null;
   /** MS3c : la préparation du pack conseillé dure trop (le cœur a cessé de la faire relire) : le pack de base. */
   preparationTropLongue = $state(false);
+  /** Revue contrat : une relecture est prévue (la dernière lecture a rendu `relire_dans_s`). Sans elle (hors ligne,
+   * pas de délai, erreur de lecture), un pack « en préparation » ne se mettra pas à jour tout seul : le pack de base. */
+  relectureProgrammee = $state(false);
 
   /** MS3c : le pack conseillé de la liste (`null` : aucun), et ce que dit sa carte. */
   conseille = $derived(packConseille(this.packs));
-  carte = $derived(this.conseille ? carteConseille(this.conseille, { preparation_trop_longue: this.preparationTropLongue }) : null);
+  carte = $derived(
+    this.conseille ? carteConseille(this.conseille, { preparation_trop_longue: this.preparationTropLongue || !this.relectureProgrammee }) : null,
+  );
 
   private lecture = 0;
   /** MS3c : la relecture programmée d'un pack en préparation. */
@@ -111,6 +116,7 @@ export class PacksJeu implements SourceMods<PackLigne> {
     this.lecture++;
     this.arreterRelecture();
     this.preparationTropLongue = false;
+    this.relectureProgrammee = false;
     this.id = id;
     this.titre = titre;
     this.domaine = domaine;
@@ -129,6 +135,7 @@ export class PacksJeu implements SourceMods<PackLigne> {
     this.lecture++;
     this.arreterRelecture();
     this.preparationTropLongue = false;
+    this.relectureProgrammee = false;
     this.id = 0;
     this.domaine = null;
     this.packs = [];
@@ -178,11 +185,13 @@ export class PacksJeu implements SourceMods<PackLigne> {
         this.horsLigne = r.hors_ligne;
         this.erreur = null;
         this.preparationTropLongue = !!r.preparation_trop_longue;
-        if (typeof r.relire_dans_s === 'number' && r.relire_dans_s > 0) this.programmerRelecture(g, r.relire_dans_s);
+        this.relectureProgrammee = !r.hors_ligne && typeof r.relire_dans_s === 'number' && r.relire_dans_s > 0;
+        if (this.relectureProgrammee) this.programmerRelecture(g, r.relire_dans_s as number);
       }
     } catch (e) {
       if (!this.vivante(g)) return;
       this.erreur = motifDuRefus(e);
+      this.relectureProgrammee = false;
     }
     if (this.vivante(g)) this.charge = true;
   }
@@ -231,14 +240,10 @@ export class PacksJeu implements SourceMods<PackLigne> {
   /** 📦 Installer ce pack (MS3c : le preset au choix s'il en propose, puis l'accord court). */
   installer(x: PackLigne) {
     return this.une(x.cle, async (d) => {
-      const b = await installerPack(this.id, d, x.pack.id, { presets: x.pack.presets_au_choix ?? null });
-      if (b) await this.apres?.();
+      await installerPack(this.id, d, x.pack.id, { presets: x.pack.presets_au_choix ?? null });
+      // Toujours relu : des mods ont pu être posés même quand rien n'est rendu (un jeton refusé en cours de pose).
+      await this.apres?.();
     });
-  }
-
-  /** MS3c : le pack conseillé est-il installable maintenant (pas en préparation, rien d'autre en cours, en ligne) ? */
-  get conseilleInstallable(): boolean {
-    return !!this.carte && this.carte.etat !== 'en_preparation' && this.commandeActive();
   }
 
   /** MS3c : « ⭐ Installer le pack conseillé » (la carte en tête des Packs ou des Recommandés) ; la sélection revient
@@ -249,8 +254,8 @@ export class PacksJeu implements SourceMods<PackLigne> {
     return this.une(
       `conseille-${p.id}`,
       async (d) => {
-        const b = await installerPack(this.id, d, p.id, { presets: p.presets_au_choix ?? null, etiquette: 'Pack conseillé' });
-        if (b) await this.apres?.();
+        await installerPack(this.id, d, p.id, { presets: p.presets_au_choix ?? null, etiquette: 'Pack conseillé' });
+        await this.apres?.();
       },
       rendre,
     );
