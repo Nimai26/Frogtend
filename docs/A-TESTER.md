@@ -9,7 +9,7 @@
 ## 🧩 Mods simples, 3e partie b (0.265.0, lot MS3b) — une étape à la fois
 - [x] 1. (✅ Seb 15/12, capture : « 🏷 Type : Tous » sous les sous-onglets, étiquette « Outils pour les mods » sur CET et RED4ext) Au bureau, Cyberpunk ▸ 🧩 Mods ▸ 📚 Trouver des mods : un bouton « 🏷 Type : Tous » sous les onglets ; chaque
       mod a une petite étiquette de type (Outils pour les mods…).
-- [ ] 2. « 🏷 Type » ▸ « Personnages et tenues » dans l'onglet Tous : la liste se filtre, le nombre baisse, les
+- [x] 2. (✅ Seb 15/12, deux captures : Tous 28 809 → 10 597, AMM / Equipment-EX / ACU sans étiquette ; Recommandés (0) dit « Aucun mod de type « Personnages et tenues » ici. » + « Voir tous les types ») « 🏷 Type » ▸ « Personnages et tenues » dans l'onglet Tous : la liste se filtre, le nombre baisse, les
       étiquettes disparaissent (inutiles), le bouton dit « 🏷 Type : Personnages et tenues ».
 - [ ] 3. « 🏷 Type » ▸ « Correctifs » (Cyberpunk n'en a aucun) : « Aucun mod de type « Correctifs » ici. » et un bouton
       « Voir tous les types » qui remet tout.
