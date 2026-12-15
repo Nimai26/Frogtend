@@ -1,5 +1,21 @@
 # Notes de version de Frogtend
 
+## 0.266.0 — 🧩 Les mods, en plus simple (3e partie, c) : le pack conseillé, adapté à ta copie
+
+- Une carte « ⭐ Pack conseillé pour ta copie » en tête des Packs et des Recommandés : Firehouse adapte le pack à ta
+  boutique (Epic, Steam, GOG) et remplace ou laisse de côté ce qui ne marche pas sur ta copie. Pour l'instant :
+  Skyrim (Epic), Resident Evil 4 (Steam) et Cyberpunk 2077 (GOG).
+- Quand Firehouse prépare encore le pack, la carte le dit et se met à jour toute seule ; sinon, c'est le pack de base
+  (ce qui ne marche pas est sauté, avec la raison).
+- Avant l'accord : « 🎨 Quel style d'image veux-tu ? », avec des images, ou « Garder l'image d'origine ».
+- Un accord court, comme pour un mod seul : combien, quelle taille, quelle durée, ce qui a été adapté ; les mods
+  facultatifs en cases décochées ; le reste dans « 📋 Voir le détail ».
+- Plus de copie du jeu avant un pack : tes parties sont mises à l'abri avant, et une réinstallation répare le jeu.
+- Une seule fenêtre suit l'installation (« Téléchargement : 3 sur 10 — SkyUI »), avec « Annuler » qui s'arrête entre
+  deux mods ; le bilan dit ce qui est posé et comment le retirer.
+- Un mod n'est jamais posé si un mod dont il a besoin n'a pas pu l'être.
+- Corrigé : « Recommandés » garde son nombre quand on change de type.
+
 ## 0.265.0 — 🧩 Les mods, en plus simple (3e partie, b) : chercher et trier, même au canapé
 
 - Un clavier à la manette, lettres dans l'ordre ABC avec les accents : A tape, B efface (et ferme quand c'est vide),

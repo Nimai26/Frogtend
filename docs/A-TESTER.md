@@ -6,6 +6,19 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 Mods simples, 3e partie c (0.266.0, lot MS3c) — une étape à la fois
+- [ ] 1. Skyrim (Epic) ▸ 🧩 Mods ▸ 📦 Packs : en tête, la carte « ⭐ Pack conseillé pour ta copie » (adapté à Epic) ;
+      la même carte, plus petite, en tête de « 📚 Trouver des mods ▸ ⭐ Recommandés ».
+- [ ] 2. « ⭐ Installer le pack conseillé » : d'abord « 🎨 Quel style d'image veux-tu ? » avec des images (Sharp and
+      Colorful est déjà posé : choisis « Garder l'image d'origine » pour ne pas en changer). Plus aucune question de
+      copie du jeu.
+- [ ] 3. L'accord est court (combien de mods, taille, durée, « 🔁 Adapté à ta copie Epic… ») ; « 📋 Voir le détail »
+      donne les noms ; s'il y a un avertissement, la manette part sur « Annuler ». ANNULER (ne rien installer).
+- [ ] 4. Au canapé (Taodbox), même chemin à la manette : la carte se choisit à la croix, le choix du style et l'accord
+      se pilotent à la manette, la sélection revient sur la carte après Annuler.
+- [ ] 5. (Seulement si tu veux installer le pack) Valide : une seule fenêtre « Préparation / Téléchargement / Pose :
+      N sur M — nom », puis le bilan ; « 🧩 Installés » montre les mods posés.
+
 ## 🧩 Mods simples, 3e partie b (0.265.0, lot MS3b) — une étape à la fois
 - [x] 1. (✅ Seb 15/12, capture : « 🏷 Type : Tous » sous les sous-onglets, étiquette « Outils pour les mods » sur CET et RED4ext) Au bureau, Cyberpunk ▸ 🧩 Mods ▸ 📚 Trouver des mods : un bouton « 🏷 Type : Tous » sous les onglets ; chaque
       mod a une petite étiquette de type (Outils pour les mods…).
