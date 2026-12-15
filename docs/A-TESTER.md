@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🧩 Mods simples, 3e partie b (0.265.0, lot MS3b) — une étape à la fois
-- [ ] 1. Au bureau, Cyberpunk ▸ 🧩 Mods ▸ 📚 Trouver des mods : un bouton « 🏷 Type : Tous » sous les onglets ; chaque
+- [x] 1. (✅ Seb 15/12, capture : « 🏷 Type : Tous » sous les sous-onglets, étiquette « Outils pour les mods » sur CET et RED4ext) Au bureau, Cyberpunk ▸ 🧩 Mods ▸ 📚 Trouver des mods : un bouton « 🏷 Type : Tous » sous les onglets ; chaque
       mod a une petite étiquette de type (Outils pour les mods…).
 - [ ] 2. « 🏷 Type » ▸ « Personnages et tenues » dans l'onglet Tous : la liste se filtre, le nombre baisse, les
       étiquettes disparaissent (inutiles), le bouton dit « 🏷 Type : Personnages et tenues ».
