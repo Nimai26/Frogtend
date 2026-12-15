@@ -16,7 +16,7 @@
       donne les noms ; s'il y a un avertissement, la manette part sur « Annuler ». ANNULER (ne rien installer).
 - [x] 4. Au canapé (Taodbox), même chemin à la manette : la carte se choisit à la croix, le choix du style et l'accord
       se pilotent à la manette, la sélection revient sur la carte après Annuler.
-- [ ] 5. (Seulement si tu veux installer le pack) Valide : une seule fenêtre « Préparation / Téléchargement / Pose :
+- [—] 5. (Non faite : Seb s'est arrêté à l'étape 4, MS3c validé le 15/12.) (Seulement si tu veux installer le pack) Valide : une seule fenêtre « Préparation / Téléchargement / Pose :
       N sur M — nom », puis le bilan ; « 🧩 Installés » montre les mods posés.
 
 ## 🧩 Mods simples, 3e partie b (0.265.0, lot MS3b) — une étape à la fois
