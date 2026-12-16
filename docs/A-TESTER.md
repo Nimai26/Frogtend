@@ -10,7 +10,7 @@
 > Ne marche qu'après que Firehouse a reçu le numéro 0.268.0 (je le lui envoie à la livraison).
 - [x] 1. (27 453 jeux annoncés, 16/12) Après la mise à jour, laisse la synchronisation finir : le toast annonce à peu près le même nombre de jeux
       qu'avant (les fiches de boutique ne sont pas comptées dans le Catalogue).
-- [ ] 2. Ma ludothèque ▸ Kingdom Come: Deliverance (Epic) : dans le panneau, « 📄 Voir la fiche » ; la fiche
+- [x] 2. (16/12 « nickel ») Ma ludothèque ▸ Kingdom Come: Deliverance (Epic) : dans le panneau, « 📄 Voir la fiche » ; la fiche
       s'ouvre (résumé, « Possédé par : toi (Epic) ») avec « ▶ Aller au jeu », qui ramène à la carte.
 - [ ] 3. Kingdom Come ▸ 🎯 Triches et mods : la table Cheat Engine « ce_1 » est proposée.
 - [ ] 4. Demander un jeu ▸ cherche « kingdom come » : « 🛒 Dans ta bibliothèque Epic Games », SANS bouton de
