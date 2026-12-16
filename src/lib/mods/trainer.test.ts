@@ -308,12 +308,12 @@ describe('MS3a (y) : posé ou pas, et ce que dit l’installation', () => {
     expect(trainerPose(cyberpunk('a_poser'))).toBe(false);
     expect(trainerPose({ outil: null })).toBe(false);
     expect(trainerPose(null)).toBe(false);
-    expect(SANS_JEU_NEXUS).toBe('🎯 Trainer : il sera proposé ici une fois le jeu de Nexus Mods choisi.');
+    expect(SANS_JEU_NEXUS).toBe('Le trainer sera proposé ici une fois le jeu de Nexus Mods choisi, dans « 📚 Trouver des mods ».');
   });
 
-  it('installé et relu posé : « il est dans 🧩 Installés » ; relecture ratée : la phrase simple, jamais une promesse', async () => {
+  it('installé et relu posé : « lance-le avec 🎯 Jouer avec le trainer » (TM2 : il reste dans Triches) ; relecture ratée : la phrase simple', async () => {
     for (const [relu, attendu] of [
-      [cyberpunk('deja_pose'), '🎯 « Trainer FLiNG (46 options) » installé : il est dans « 🧩 Installés », lance-le avec « 🎯 Jouer avec le trainer ».'],
+      [cyberpunk('deja_pose'), '🎯 « Trainer FLiNG (46 options) » installé : lance-le avec « 🎯 Jouer avec le trainer ».'],
       [null, '🎯 « Trainer FLiNG (46 options) » installé.'],
     ] as const) {
       f.toast.mockClear();
@@ -326,5 +326,27 @@ describe('MS3a (y) : posé ou pas, et ce que dit l’installation', () => {
       expect(await t.installer()).toBe(true);
       expect(f.toast).toHaveBeenCalledWith(attendu, 'ok');
     }
+  });
+});
+
+describe('revue TM2 : une relecture ratée', () => {
+  it('avec `garder` : le trainer affiché reste, sans erreur ; sans `garder` : effacé, le motif dit ; `vider` ignore une lecture en route', async () => {
+    const t = new TrainerJeu();
+    t.vu = cyberpunk('deja_pose');
+    f.etat.mockImplementation(async () => Promise.reject(new Error('hors ligne')));
+    await t.relire(true);
+    expect(t.vu?.outil?.etat).toBe('deja_pose');
+    expect(t.erreur).toBeNull();
+    await t.relire();
+    expect(t.vu).toBeNull();
+    expect(t.erreur).toBeTruthy();
+    let finir: (v: unknown) => void = () => {};
+    f.etat.mockImplementation(() => new Promise((r) => (finir = r)));
+    const lecture = t.relire();
+    t.vider();
+    finir(cyberpunk('deja_pose'));
+    await lecture;
+    expect(t.vu).toBeNull();
+    expect(t.erreur).toBeNull();
   });
 });

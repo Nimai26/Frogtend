@@ -14,7 +14,8 @@
   // M4a (04/12, contrat 1.64) : un troisième mode, « 📦 Packs » (⭐ conseillés par Firehouse, les miens, ceux de la
   // famille ; installer, copier, renommer, partager, supprimer), et « 💾 Garder ma sélection comme pack » dans « Mes
   // mods » — au bureau comme au canapé (renommer, qui demande un champ de texte, se fait à l'écran du PC).
-  // M5a (04/12, contrat 1.63 lot 4a) : la section « 🎯 Trainer » (BlocTrainer), dans « 🧩 Installés » une fois posé (MS3a).
+  // M5a (04/12, contrat 1.63 lot 4a) : la section « 🎯 Trainer » (BlocTrainer) — TM2 (16/12) : déplacée dans l'onglet
+  // « 🎯 Triches » de la coquille (PageTriches) ; plus aucun trainer ici.
   // MS2 (13/12, décision de Seb) : une vraie barre d'onglets « 🧩 Installés | 📚 Trouver des mods | 📦 Packs » ; la page
   // s'ouvre sur « Trouver des mods ▸ ⭐ Recommandés » quand rien n'est dans le jeu, sur « Installés » sinon (décidé une
   // fois par jeu et profil, jamais par-dessus un choix de la personne). « Installés » ne montre que ce qui est DANS le jeu ;
@@ -30,6 +31,9 @@
   // bandeau anti-triche et la barre du haut (« 🧩 Installés · 📚 Trouver des mods · 📦 Packs · 🎯 Triches »). Elle reste
   // montée pendant ses trois onglets (états gardés, lectures paresseuses intactes) : la coquille lui donne le `mode`
   // choisi par la personne ; sa décision d'ouverture remonte par `decider`.
+  // TM2 (16/12) : le lien « 🌐 Plus de mods et correctifs (PCGamingWiki) » (venu de l'ancienne section « Mods » de la page
+  // Triches) est en pied de « 📚 Trouver des mods », au bureau seulement (au canapé, le navigateur passerait derrière la
+  // télé), avec la copie du jeu PROPOSÉE avant de modder.
   import { page } from '$app/state';
   import { adresseVignetteMod, taille } from '$lib/api';
   import { motifIncomplet, resumeAnciens } from './anciens';
@@ -37,6 +41,8 @@
   import ListeMods from '$lib/contenus/ListeMods.svelte';
   import { ident, type CtxLigne } from '$lib/contenus/sourceMods';
   import { toast } from '$lib/dialogues/fenetres.svelte';
+  import { motifDuRefus } from '$lib/dialogues/messages';
+  import { proposerCopieAvantMod } from './copieAvantMod';
   import { etat } from '$lib/etat.svelte';
   import { lancementImpossible, modsPcPossibles } from '$lib/ludotheque/jeu.svelte';
   import { tele } from '$lib/ludotheque/telechargements.svelte';
@@ -44,9 +50,6 @@
   import { tick, untrack } from 'svelte';
   import { estAffiche, type ModePc } from './pageTriches';
   import BlocModsVortex from './BlocModsVortex.svelte';
-  import BlocTrainer from './BlocTrainer.svelte';
-  import { TrainerJeu } from './trainer.svelte';
-  import { trainerPose } from './trainer';
   import { blocVortexEnTete, commandePc, detailPc, estDuPasse, libelleCommandePc, libellePasse, modsSeulement, ouvertureModsPc, resumeDansLeJeu } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
@@ -60,7 +63,6 @@
     titre,
     mode: modeImpose = null,
     decider,
-    versOnglet,
     repliAntiTriche,
   }: {
     /** Le titre du jeu (lu par la coquille). */
@@ -69,8 +71,6 @@
     mode?: Mode | null;
     /** La page a décidé son onglet d'ouverture (jamais par-dessus un choix de la personne). */
     decider?: (m: Mode) => void;
-    /** Un geste de la page mène à un autre de ses onglets (« 🧩 Voir dans Installés ») : la coquille change d'onglet. */
-    versOnglet?: (m: Mode) => void;
     /** La phrase anti-triche du savoir de « Tous les mods » (contrat 1.67), repli du bandeau de la coquille. */
     repliAntiTriche?: (t: string | null) => void;
   } = $props();
@@ -134,28 +134,11 @@
     untrack(() => repliAntiTriche?.(t));
   });
 
-  /** MS3a (y, Seb 14/12) : le trainer du jeu, lu par la page (jamais celui d'un autre profil) : montré dans « 🧩 Installés »
-   * seulement une fois posé, sinon dans « 📚 Trouver des mods ». */
-  const trainer = new TrainerJeu();
-  const trainerEstPose = $derived(trainerPose(trainer.vu));
-  /** Le trainer vient d'être posé depuis « Trouver des mods » (après un SUCCÈS seulement) : il y reste le temps de dire
-   * où il est (le focus ne se perd pas) ; oublié en changeant d'onglet, de jeu ou de profil. */
-  let trainerGardeIci = $state(false);
-  /** Une installation lancée depuis « Trouver des mods » est en cours : le bloc reste où il est jusqu'à sa fin. */
-  let trainerEnPose = $state(false);
-
   $effect(() => {
     const [j, p, ok] = [jeu, profil, possibles];
     untrack(() => {
       ms.ouvrir(j, titre, ok);
       const cle = `${j}:${p ?? ''}`;
-      // Un autre jeu ou un autre profil : le trainer est relu (jamais celui d'un autre profil) ; même jeu, même profil :
-      // jamais pendant une action sur le trainer (une installation en cours garde son bloc et son focus).
-      if (cle !== cleOuverte || !trainer.occupe) {
-        trainerGardeIci = false;
-        if (ok) void trainer.ouvrir(j);
-        else trainer.vu = null;
-      }
       if (cle !== cleOuverte) {
         cleOuverte = cle;
         // Un autre jeu ou un autre profil : « Tous les mods » repart de zéro (jamais la liste d'un autre profil).
@@ -240,7 +223,6 @@
     // Retour sur « Mes mods » : relue (un mod posé depuis « Tous les mods », un pack, un retrait… — Seb 06/12 : Cyber
     // Engine Tweaks posé, absent de « Mes mods »).
     if (m === 'mes' && parLaPersonne) void ms.relire();
-    trainerGardeIci = false;
     mode = m;
   }
 
@@ -292,8 +274,6 @@
         void ms.relire();
         if (nxOuverte) void nx.relire();
         if (pkOuverte) void pk.relire();
-        // Le trainer a pu être confirmé, ou retiré.
-        if (ms.possibles) void trainer.relire();
       });
     partieAvant = p;
   });
@@ -335,6 +315,25 @@
   function agir(x: ModPcVu, c: CtxLigne<ModPcVu>) {
     c.garder([x.cle]);
     return ms.agir(x);
+  }
+
+  /** TM2 : « 🌐 Plus de mods et correctifs (PCGamingWiki) » — au bureau seulement ; une copie du jeu PROPOSÉE d'abord
+   * (pas obligatoire, avec un avertissement), puis la page dans le navigateur. */
+  /** Revue TM2 : la proposition de copie (puis l'ouverture) en route : un second appui ne relance rien. */
+  let pageEnRoute = $state(false);
+  async function ouvrirPageMods() {
+    const u = ms.pageMods;
+    if (pageEnRoute || canape || !u || !/^https?:\/\//.test(u)) return;
+    pageEnRoute = true;
+    try {
+      if (!(await proposerCopieAvantMod(jeu))) return;
+      const { openUrl } = await import('@tauri-apps/plugin-opener');
+      await openUrl(u);
+    } catch (e) {
+      toast(`Impossible d’ouvrir la page : ${motifDuRefus(e)}`, 'erreur');
+    } finally {
+      pageEnRoute = false;
+    }
   }
 
   /** « 🔁 C'est fait, revérifier » (Vortex fermé) : tout est relu ; s'il bloque encore, c'est dit. */
@@ -424,8 +423,6 @@
            ci-dessous, les rangés dans la section repliée « 🕰 Anciens mods » en bas. -->
       <BlocModsVortex id={jeu} {titre} deplie listes={false} onchange={() => ms.relire()} />
     {/if}
-    <!-- M5a : le trainer FLiNG du jeu (contrat 1.63 lot 4a), au bureau comme au canapé. -->
-    {#if ms.possibles && trainerEstPose && !trainerGardeIci && !trainerEnPose}<BlocTrainer t={trainer} {jeu} {canape} lieu="installes" />{/if}
     <!-- Le lecteur d'écran n'annonce que l'ÉTAPE puis la fin, jamais le pourcentage qui bouge. -->
     <span class="annonce" aria-live="polite">{ms.annonce}</span>
   </section>
@@ -547,18 +544,12 @@
        Firehouse restent visibles pendant que Nexus charge ou s'il échoue (ils n'en dépendent pas). -->
   {#if nx.onglet === 'recommandes'}{@render carteConseille(true)}{/if}
   {@render proposesFirehouse()}
-  <!-- MS3a (y) : un trainer PAS ENCORE posé se trouve ici (un outil non installé n'est pas « dans le jeu ») ; juste posé
-       d'ici, il y reste le temps de dire où il est, avec « 🧩 Voir dans Installés ». -->
-  {#if ms.possibles && (!trainerEstPose || trainerGardeIci || trainerEnPose)}
-    <BlocTrainer
-      t={trainer}
-      {jeu}
-      {canape}
-      lieu="trouver"
-      avantInstaller={() => (trainerEnPose = true)}
-      apresInstaller={(ok) => ([trainerGardeIci, trainerEnPose] = [ok, false])}
-      versInstalles={() => (versOnglet ? versOnglet('mes') : void changerMode('mes', true))}
-    />
+{/snippet}
+
+{#snippet piedNx()}
+  <!-- TM2 : la page « mods et correctifs » du jeu (PCGamingWiki…), en pied de « Trouver des mods », au bureau seulement. -->
+  {#if !canape && ms.pageMods}
+    <div class="actions pied-nx"><button class="btn petit" data-action="page-mods" aria-disabled={pageEnRoute} onclick={ouvrirPageMods}>🌐 Plus de mods et correctifs (PCGamingWiki)</button></div>
   {/if}
 {/snippet}
 
@@ -861,6 +852,7 @@
     aide="🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de mods et le tri aussi) · A pour choisir, trier, installer ou lire la fiche · B pour revenir"
     etat={etatNx}
     entete={enteteNx}
+    pied={piedNx}
     commande={commandeNx}
     sousLigne={sousLigneNx}
     fiche={ficheNx}

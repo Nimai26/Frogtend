@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import type { ModePc } from './pageTriches';
 
-  let { mode = null, decider }: { titre: string; mode?: ModePc | null; decider?: (m: ModePc) => void; versOnglet?: (m: ModePc) => void; repliAntiTriche?: (t: string | null) => void } = $props();
+  let { mode = null, decider }: { titre: string; mode?: ModePc | null; decider?: (m: ModePc) => void; repliAntiTriche?: (t: string | null) => void } = $props();
   onMount(() => {
     const d = (globalThis as { essaisDecisionModsPc?: ModePc }).essaisDecisionModsPc;
     if (d) queueMicrotask(() => decider?.(d));

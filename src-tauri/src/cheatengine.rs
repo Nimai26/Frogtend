@@ -123,7 +123,7 @@ pub fn table_dans(dossier: &Path, nom: &str) -> Resultat<PathBuf> {
 pub fn erreur_de_lancement(code: Option<i32>) -> Erreur {
     match code {
         Some(crate::trainers_windows::CODE_ELEVATION_REQUISE) => Erreur::Refus(
-            "Cette version de Cheat Engine demande les droits administrateur : Frogtend ne la lance pas ainsi. Installe celle de Firehouse depuis 🎯 Triches et mods.".into(),
+            "Cette version de Cheat Engine demande les droits administrateur : Frogtend ne la lance pas ainsi. Installe celle de Firehouse depuis « 🎯 Triches et mods ▸ 🎯 Triches ».".into(),
         ),
         c => Erreur::Disque(format!("Windows n'a pas pu lancer Cheat Engine (code {}).", c.unwrap_or(0))),
     }
@@ -1032,7 +1032,7 @@ mod tests {
     fn un_cheat_engine_qui_exige_l_administrateur_se_dit_clairement() {
         let e = erreur_de_lancement(Some(740)).to_string();
         assert!(e.contains("Cette version de Cheat Engine demande les droits administrateur") && e.contains("ne la lance pas"), "{e}");
-        assert!(e.contains("Installe celle de Firehouse depuis 🎯 Triches et mods") && !e.contains("Réinstalle"), "{e}");
+        assert!(e.contains("Installe celle de Firehouse depuis « 🎯 Triches et mods ▸ 🎯 Triches »") && !e.contains("Réinstalle"), "{e}");
         assert!(erreur_de_lancement(Some(2)).to_string().contains("code 2"));
         assert!(erreur_de_lancement(None).to_string().contains("code 0"));
     }

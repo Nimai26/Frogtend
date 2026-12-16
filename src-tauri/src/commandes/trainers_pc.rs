@@ -160,7 +160,7 @@ pub async fn trainer_etat(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> R
     let Some(domaine) = domaine_retenu(&s, id) else {
         return Ok(TrainerVu {
             etat: "sans_jeu_nexus",
-            message: Some("Frogtend ne sait pas encore à quel jeu de Nexus Mods correspond celui-ci : ouvre une fois « 📚 Trouver des mods ».".into()),
+            message: Some("Frogtend ne sait pas encore à quel jeu de Nexus Mods correspond celui-ci : choisis-le dans « 🎯 Triches et mods ▸ 📚 Trouver des mods ».".into()),
             avec_le_jeu: avec,
             ..Default::default()
         });
@@ -343,7 +343,7 @@ pub async fn trainer_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64) 
     }
     let op = outils_pc(&app)?;
     let Some(pose) = crate::mods::outil_pose(&op.garde, &cle).filter(|m| m.etat == "installe") else {
-        return Err(Erreur::Refus("Le trainer n'est pas encore installé : installe-le d'abord depuis la page 🎯 Triches et mods du jeu.".into()));
+        return Err(Erreur::Refus("Le trainer n'est pas encore installé : installe-le d'abord depuis « 🎯 Triches et mods ▸ 🎯 Triches » du jeu.".into()));
     };
     // Le trainer posé doit être celui que Firehouse sert aujourd'hui (le plan le décrit) : sinon, le mettre à jour.
     if pose.outil.as_ref().map(|x| x.revision.as_str()) != Some(o.revision.as_str()) {

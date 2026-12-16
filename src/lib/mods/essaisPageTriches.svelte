@@ -5,7 +5,7 @@
   import { getContext } from 'svelte';
   import { CLE_ECHAP_TM, type EchapTM } from './pageTriches';
 
-  let { focusArrivee = true, versMods }: { focusArrivee?: boolean; versMods?: () => void; barre?: boolean } = $props();
+  let { focusArrivee = true, actif = true, antiTriche = 'libre', versTrouver }: { focusArrivee?: boolean; barre?: boolean; actif?: boolean; antiTriche?: string; versTrouver?: () => void } = $props();
   const echap = getContext<EchapTM | undefined>(CLE_ECHAP_TM);
   $effect(() => {
     if (!echap) return;
@@ -13,7 +13,7 @@
   });
 </script>
 
-<section aria-label="Triches factices" data-focus-arrivee={focusArrivee ? '' : undefined}>
+<section aria-label="Triches factices" data-focus-arrivee={focusArrivee ? '' : undefined} data-actif={actif ? '' : undefined} data-anti-triche={antiTriche}>
   <button>🎯 Une triche factice</button>
-  {#if versMods}<button onclick={versMods}>🧩 Voir, installer ou retirer les mods</button>{/if}
+  {#if versTrouver}<button onclick={versTrouver}>📚 Choisir le jeu dans « Trouver des mods »</button>{/if}
 </section>

@@ -92,12 +92,12 @@ describe('les jeux PC qui peuvent recevoir des mods', () => {
     expect([1, 2, 3, 4, 6, 5, 99].map(modsPcPossibles)).toEqual([true, true, true, true, false, false, false]);
   });
 
-  it('TM1 : « ⚙ Gérer le jeu » d’un jeu GOG — UNE entrée « 🎯 Triches et mods » (mods, packs, triches), qui ouvre la page unique (bureau, puis canapé)', async () => {
+  it('TM1 : « ⚙ Gérer le jeu » d’un jeu GOG — UNE entrée « 🎯 Triches et mods » (mods, packs, trainer, Cheat Engine, tables), qui ouvre la page unique (bureau, puis canapé)', async () => {
     f.choisir.mockImplementation(async (_t: unknown, options: unknown) => ((options as { valeur: string }[]).some((o) => o.valeur === 'triches') ? 'triches' : null));
     await gererJeu(3);
     const options = f.choisir.mock.calls[0][1] as { valeur: string; libelle: string; detail?: string }[];
     const entrees = options.filter((o) => /Mods|Triches/.test(o.libelle));
-    expect(entrees).toEqual([{ valeur: 'triches', libelle: '🎯 Triches et mods', detail: 'mods, packs, triches — pour ce jeu' }]);
+    expect(entrees).toEqual([{ valeur: 'triches', libelle: '🎯 Triches et mods', detail: 'mods, packs, trainer, Cheat Engine, tables — pour ce jeu' }]);
     expect(f.goto).toHaveBeenCalledWith('/triches?jeu=3');
     // Au retour, le focus reviendra sur « 🎯 Triches et mods » de ce jeu (fiche ou panneau).
     expect(reprendreRetourTriches(3)).toBe(true);

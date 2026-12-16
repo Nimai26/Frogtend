@@ -11,11 +11,12 @@ const simu = vi.hoisted(() => ({
   possibles: true,
   restes: false,
   partie: { enJeu: null as number | null },
+  antiTriche: null as string | null,
   tele: { charge: true, jeux: {} as Record<number, unknown> },
 }));
 const nav = vi.hoisted(() => ({ goto: vi.fn(async () => {}), replaceState: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
-vi.mock('$lib/api', () => ({ api: { modsRisque: async () => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null }) } }));
+vi.mock('$lib/api', () => ({ api: { modsRisque: async () => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: simu.antiTriche }) } }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' } } }));
 vi.mock('$lib/ludotheque/jeu.svelte', () => ({ partie: simu.partie, modsPcPossibles: () => simu.possibles, restesModsPc: async () => simu.restes }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu.tele }));
@@ -60,6 +61,7 @@ const visible = (e: Element | null) => !!e && !e.closest('[hidden]');
 beforeEach(() => {
   simu.possibles = true;
   simu.restes = false;
+  simu.antiTriche = null;
   adresse.state = {};
   simu.partie.enJeu = null;
   simu.tele.charge = true;
@@ -116,9 +118,9 @@ describe('les onglets selon le jeu', () => {
     expect(mods()!.getAttribute('data-mode')).toBe('mes');
     await fireEvent.click(screen.getByRole('tab', { name: '🎯 Triches' }));
     await attendre();
-    await fireEvent.click(screen.getByRole('button', { name: '🧩 Voir, installer ou retirer les mods' }));
-    await attendre();
-    expect(choisi()).toBe('🧩 Installés');
+    expect(visible(triches())).toBe(true);
+    // TM2 : plus de bouton « 🧩 Voir, installer ou retirer les mods » dans Triches (la section Mods est partie).
+    expect(screen.queryByRole('button', { name: /Voir, installer ou retirer les mods/ })).toBeNull();
     cleanup();
     // Sans restes : Triches seul.
     simu.restes = false;
@@ -198,12 +200,13 @@ describe('changer d’onglet', () => {
     const t = screen.getByRole('tab', { name: '🎯 Triches' });
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(t.id);
     expect(t.getAttribute('aria-controls')).toBe(screen.getByRole('tabpanel').id);
-    // « 🧩 Voir, installer ou retirer les mods » de Triches : l'onglet Installés de la même page.
-    await fireEvent.click(screen.getByRole('button', { name: '🧩 Voir, installer ou retirer les mods' }));
+    // TM2 : Triches sait s'il est à l'écran (le trainer est relu à son retour) ; caché sur un autre onglet.
+    expect(triches()!.hasAttribute('data-actif')).toBe(true);
+    await fireEvent.click(screen.getByRole('tab', { name: '🧩 Installés' }));
     await attendre();
     expect(choisi()).toBe('🧩 Installés');
     expect(mods()!.getAttribute('data-mode')).toBe('mes');
-    expect(document.activeElement).toBe(screen.getByRole('tab', { name: '🧩 Installés' }));
+    expect(triches()!.hasAttribute('data-actif')).toBe(false);
   });
 
   it('au canapé : LB / RB parcourent la barre du haut en boucle, la sélection sur l’onglet', async () => {
@@ -219,6 +222,38 @@ describe('changer d’onglet', () => {
     appliquer('precedent');
     await attendre();
     expect(choisi()).toBe('🎯 Triches');
+  });
+});
+
+describe('TM2 : un seul anti-triche', () => {
+  it('le bandeau de la coquille est dit à Triches (qui ne répète pas son étiquette) ; sans bandeau, rien de dit', async () => {
+    simu.antiTriche = 'Ce jeu a un anti-triche (BattlEye) : la triche est à réserver au jeu hors ligne.';
+    await ouvrir('&onglet=triches');
+    expect(screen.getAllByText(/BattlEye/)).toHaveLength(1);
+    expect(triches()!.getAttribute('data-anti-triche')).toBe('bandeau');
+    cleanup();
+    // Le cœur a répondu « aucun » : dit à Triches (jamais « inconnu » là-bas).
+    simu.antiTriche = null;
+    await ouvrir('&onglet=triches');
+    expect(triches()!.getAttribute('data-anti-triche')).toBe('aucun');
+    cleanup();
+    // Un jeu sans mods possibles : pas de bandeau du tout, Triches dit l'anti-triche lui-même.
+    simu.possibles = false;
+    await ouvrir();
+    expect(triches()!.getAttribute('data-anti-triche')).toBe('libre');
+  });
+
+  it('revue TM2 : « 📚 Choisir le jeu dans « Trouver des mods » » de Triches mène à l’onglet, la sélection dessus ; sans cet onglet, pas de bouton', async () => {
+    await ouvrir('&onglet=triches');
+    await fireEvent.click(screen.getByRole('button', { name: '📚 Choisir le jeu dans « Trouver des mods »' }));
+    await attendre();
+    expect(choisi()).toBe('📚 Trouver des mods');
+    expect(mods()!.getAttribute('data-mode')).toBe('tous');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    cleanup();
+    simu.possibles = false;
+    await ouvrir();
+    expect(screen.queryByRole('button', { name: /Choisir le jeu/ })).toBeNull();
   });
 });
 

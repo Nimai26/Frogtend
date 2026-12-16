@@ -180,7 +180,7 @@
         Tant qu’il est ouvert, aucun jeu ne se lance ; à sa fermeture, tes parties sont sauvegardées comme après une
         partie (le temps passé n’est compté à aucun jeu).
       </li>
-      <li>Les triches et les mods d’un jeu sont dans sa page <strong>🎯 Triches et mods</strong> (panneau du jeu, sa fiche, ou ⚙ Gérer le jeu) ; avant de modder, Frogtend propose une copie du jeu.</li>
+      <li>Les triches et les mods d’un jeu sont dans sa page <strong>🎯 Triches et mods</strong> (panneau du jeu, sa fiche, ou ⚙ Gérer le jeu) ; avant de modder, Frogtend propose une copie du jeu. Son onglet <strong>🎯 Triches</strong> : pour un jeu PC, le trainer, les tables et Cheat Engine ; pour un jeu d’émulateur, les codes de triche.</li>
       <li>
         Jeux Jaguar (BigPEmu) : les triches se cochent dans le menu en jeu (🎯 Triches) et valent dès la partie suivante.
         Au démarrage d’un jeu à triche cochée, BigPEmu montre sa fenêtre de triches : attends quelques secondes qu’elle

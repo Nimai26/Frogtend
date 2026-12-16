@@ -5,6 +5,8 @@
   // Cette coquille porte SEULE le titre, « ← Retour », le bandeau anti-triche, la barre d'onglets du haut et l'écouteur
   // d'Échap / B ; elle embarque les pages d'avant (PageModsPc, PageMods, PageTriches), chacune montée au PREMIER passage
   // sur son onglet puis gardée cachée (ses états, ses lectures paresseuses, sa sélection restent).
+  // TM2 (16/12) : l'onglet « 🎯 Triches » porte le trainer, les tables et l'outil Cheat Engine (jeu PC), les codes de
+  // triche (jeu émulé) ; le bandeau anti-triche de la coquille y remplace l'étiquette anti-triche de la page Triches.
   // Onglets selon le jeu (décidés en local, sans réseau ; choix de Seb : À PLAT) : un jeu PC où Frogtend pose des mods
   // « 🧩 Installés · 📚 Trouver des mods · 📦 Packs · 🎯 Triches » ; un jeu PC où il n'en pose pas mais où restent des
   // mods de Vortex « 🧩 Installés · 🎯 Triches » (leur retrait, lot M1) ; un jeu Switch « 🧩 Mods · 🎯 Triches » ; tout
@@ -31,6 +33,7 @@
     ongletDuModePc,
     ongletOuverture,
     ongletsTM,
+    etatAntiTriche,
     sorteTM,
     type GardeEchap,
     type ModePc,
@@ -167,6 +170,8 @@
     });
   });
   const antiTriche = $derived(sorte === 'pcMods' ? bandeau.texte(repli) : null);
+  /** TM2 : dit à l'onglet Triches (une seule mention de l'anti-triche, sans clignotement). */
+  const antiTricheTriches = $derived(etatAntiTriche(antiTriche, bandeau.lu, bandeau.coeur, sorte === 'pcMods'));
 
   // L'UNIQUE écouteur d'Échap / B de la page : un contenu embarqué y branche son geste local (replier une ligne, vider la
   // recherche) et son action en route (on ne quitte pas la page pendant une pose).
@@ -251,7 +256,6 @@
           {titre}
           mode={modePc}
           {decider}
-          versOnglet={(m) => void choisirOnglet(ongletDuModePc(m), true, true)}
           repliAntiTriche={(t) => (repli = t)}
         />
       </div>
@@ -263,7 +267,10 @@
     {/if}
     {#if montes.triches}
       <div class="panneau" role={avecBarre ? 'tabpanel' : undefined} id={idPanneau('triches')} aria-labelledby={avecBarre ? idOnglet('triches') : undefined} hidden={affiche !== 'triches'}>
-        <PageTriches barre={avecBarre} focusArrivee={premier === 'triches'} versMods={onglets.includes('installes') ? () => void choisirOnglet('installes', true, true) : undefined} />
+        <PageTriches barre={avecBarre} focusArrivee={premier === 'triches'} actif={affiche === 'triches'}
+          antiTriche={antiTricheTriches}
+          versTrouver={onglets.includes('trouver') ? () => void choisirOnglet('trouver', true, true) : undefined}
+        />
       </div>
     {/if}
   {/if}

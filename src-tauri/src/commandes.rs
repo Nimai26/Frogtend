@@ -10199,7 +10199,7 @@ pub async fn cheatengine_lancer(
             .await
             .map_err(|_| Erreur::Disque("La vérification de la table s'est arrêtée brutalement.".into()))??;
             if note.script && !script_accepte.unwrap_or(false) {
-                return Err(Erreur::Refus("Cette table contient un script : relance son ouverture depuis 🎯 Triches et mods pour répondre à la question.".into()));
+                return Err(Erreur::Refus("Cette table contient un script : relance son ouverture depuis « 🎯 Triches et mods ▸ 🎯 Triches » pour répondre à la question.".into()));
             }
             let version = version_cheatengine(&registre_emulateurs(&noyau).tous(), &p);
             if let (Some(min), Some(v)) = (note.ce_min.as_deref(), version.as_deref()) {

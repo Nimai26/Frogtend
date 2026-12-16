@@ -6,7 +6,8 @@
 import { ONGLETS_PAGE_PC } from './modsPc';
 
 /** Les onglets de la page. `installes`, `trouver` et `packs` : les mods d'un jeu PC (une seule page de mods, gardée
- * montée) ; `mods` : les mods d'un jeu Switch ; `triches` : trainer, tables et outil Cheat Engine, codes de triche. */
+ * montée) ; `mods` : les mods d'un jeu Switch ; `triches` : trainer, tables et outil Cheat Engine (jeu PC), codes de
+ * triche (jeu émulé). */
 export type OngletTM = 'installes' | 'trouver' | 'packs' | 'mods' | 'triches';
 /** La sorte du jeu, pour ses onglets : un jeu PC où Frogtend pose des mods (`pcMods`), un jeu PC où il n'en pose pas
  * (encore) mais où restent des mods à retirer — des restes de Vortex (`pcRestes`), un jeu Switch installé, ou un autre
@@ -91,10 +92,11 @@ export function adresseDepuisAncienneRouteMods(url: URL): string {
 /** L'entrée « 🎯 Triches et mods » de « ⚙ Gérer le jeu » : son détail selon le jeu ; un jeu Switch dit le nombre de
  * ses mods vu en dernier par ce profil (`nMods`, jamais attendu : `undefined` tant qu'il n'est pas lu). */
 export function detailTrichesEtMods(s: SorteTM, pcSansEmulateur: boolean, nMods?: number): string {
-  if (s === 'pcMods') return 'mods, packs, triches — pour ce jeu';
+  // TM2 : le trainer (posé là où Frogtend pose des mods), les tables et l'outil Cheat Engine sont dans « 🎯 Triches ».
+  if (s === 'pcMods') return 'mods, packs, trainer, Cheat Engine, tables — pour ce jeu';
   if (s === 'pcRestes') return 'mods de Vortex à retirer, Cheat Engine, tables — pour ce jeu';
   if (s === 'switch') return `${nMods ? `mods (${nMods.toLocaleString('fr-FR')})` : 'mods'}, codes de triche — pour ce jeu`;
-  // Revue TM1 : sans mods possibles, pas de trainer (posé seulement là où Frogtend pose des mods) — jusqu'à TM2.
+  // Sans mods possibles, pas de trainer (posé seulement là où Frogtend pose des mods).
   return pcSansEmulateur ? 'Cheat Engine, tables — pour ce jeu' : 'codes de triche — pour ce jeu';
 }
 
@@ -121,6 +123,19 @@ export function reprendreRetourTriches(id: number): boolean {
   const r = retour;
   retour = null;
   return r === id;
+}
+
+/** TM2 : ce que l'onglet Triches sait de l'anti-triche de la coquille — `bandeau` : le bandeau est affiché (pas
+ * d'étiquette en plus) ; `attente` : le cœur n'a pas encore répondu (rien, pour ne pas faire clignoter) ; `aucun` : le
+ * cœur a répondu « aucun anti-triche » (jamais « inconnu ») ; `libre` : pas de bandeau pour ce jeu. */
+export type EtatAntiTriche = 'bandeau' | 'attente' | 'aucun' | 'libre';
+
+/** L'état d'anti-triche donné à l'onglet Triches. Pur. */
+export function etatAntiTriche(texte: string | null, lu: boolean, coeur: string | null | undefined, lit: boolean): EtatAntiTriche {
+  if (texte) return 'bandeau';
+  if (!lit) return 'libre';
+  if (!lu) return 'attente';
+  return coeur === null ? 'aucun' : 'libre';
 }
 
 /** Ce qu'un contenu embarqué dit à la coquille pour Échap / B : `occupe` (une action en route : on ne quitte pas la

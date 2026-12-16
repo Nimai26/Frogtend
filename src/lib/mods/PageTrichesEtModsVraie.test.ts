@@ -7,6 +7,10 @@ import { tick } from 'svelte';
 
 const simu = vi.hoisted(() => ({
   partie: { enJeu: null as number | null },
+  // TM2 : un jeu PC où Frogtend pose des mods (la coquille montre alors le bandeau anti-triche).
+  possibles: false,
+  /** Les lectures du trainer (revue TM2 : relu au retour sur l'onglet). */
+  lecturesTrainer: 0,
   tele: { charge: true, jeux: {} as Record<number, unknown> },
 }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}), replaceState: vi.fn() }));
@@ -17,9 +21,16 @@ vi.mock('$lib/api', async (orig) => {
     {},
     {
       get: (_c, nom) => {
-        if (nom === 'jeuTriches') return async () => ({ codes: [], cheat_engine: [], mods: [], maj_le: null, page_mods: null });
+        if (nom === 'jeuTriches')
+          return async () => ({ codes: [], cheat_engine: [], mods: [], maj_le: null, page_mods: null, en_ligne: { online: 'false', anticheat: 'BattlEye', source: 'pcgamingwiki' } });
+        if (nom === 'modsRisque') return async () => ({ anti_triche: 'BattlEye', en_ligne: null, inconnu: false, anti_triche_texte: 'Ce jeu a un anti-triche (BattlEye) : à réserver au jeu hors ligne.' });
         if (nom === 'emulateursInstalles' || nom === 'cheatengineTablesPosees') return async () => [];
         if (nom === 'cheatengineSansSauvegardeLu') return async () => false;
+        if (nom === 'trainerEtat')
+          return async () => {
+            simu.lecturesTrainer++;
+            return { etat: 'aucun', outil: null, touches: [], avertissements: [], anti_triche: [], gestes: [] };
+          };
         return async () => null;
       },
     },
@@ -29,9 +40,11 @@ vi.mock('$lib/api', async (orig) => {
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {}, pc: { emulateurs: [], emulateursJeux: {} } } }));
 vi.mock('$lib/ludotheque/jeu.svelte', () => ({
   partie: simu.partie,
-  modsPcPossibles: () => false,
+  modsPcPossibles: () => simu.possibles,
   restesModsPc: async () => false,
-  jeuPcSansEmulateur: () => false,
+  jeuPcSansEmulateur: () => simu.possibles,
+  lancementImpossible: () => false,
+  jouer: vi.fn(),
   tablesCePossibles: () => false,
 }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu.tele }));
@@ -71,6 +84,7 @@ async function attendre() {
 beforeEach(() => {
   retour.mockClear();
   simu.tele.jeux = {};
+  simu.possibles = false;
 });
 afterEach(() => {
   cleanup();
@@ -103,5 +117,34 @@ describe('la vraie page Triches dans la coquille', () => {
     appliquer('retour');
     await attendre();
     expect(retour).toHaveBeenCalledTimes(1);
+  });
+
+  it('TM2 : un jeu PC à anti-triche — le bandeau de la coquille, UNE fois (Triches ne répète pas son étiquette)', async () => {
+    simu.possibles = true;
+    simu.tele.jeux = { 12: { titre: 'Un jeu', plateforme: 'Windows', installation: { dossier: 'X' } } };
+    adresse.url = new URL('http://localhost/triches?jeu=12&onglet=triches');
+    render(PageTrichesEtMods);
+    await attendre();
+    expect(screen.getByRole('tab', { name: '🎯 Triches' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getAllByText(/BattlEye/)).toHaveLength(1);
+    expect(document.querySelector('[data-anti-triche]')).toBeNull();
+    // Les sections d'un jeu PC, sans « Codes de triche » ni « Mods ».
+    expect([...document.querySelectorAll<HTMLElement>('[data-section]')].map((x) => x.dataset.section)).toEqual(['tables', 'cheatengine']);
+  });
+
+  it('revue TM2 : la vraie page Triches, cachée sur un autre onglet puis remontrée — son trainer relu au retour seulement', async () => {
+    simu.possibles = true;
+    simu.lecturesTrainer = 0;
+    simu.tele.jeux = { 12: { titre: 'Un jeu', plateforme: 'Windows', installation: { dossier: 'X' } } };
+    adresse.url = new URL('http://localhost/triches?jeu=12&onglet=triches');
+    render(PageTrichesEtMods);
+    await attendre();
+    expect(simu.lecturesTrainer).toBe(1);
+    await fireEvent.click(screen.getByRole('tab', { name: '🧩 Installés' }));
+    await attendre();
+    expect(simu.lecturesTrainer).toBe(1);
+    await fireEvent.click(screen.getByRole('tab', { name: '🎯 Triches' }));
+    await attendre();
+    expect(simu.lecturesTrainer).toBe(2);
   });
 });

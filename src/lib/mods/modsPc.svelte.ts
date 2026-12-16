@@ -75,6 +75,9 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
   poses = $state<ModInstalle[]>([]);
   /** `null` : Firehouse n'a pas répondu (on peut retirer, pas ajouter). */
   proposes = $state<ModJeu[] | null>(null);
+  /** TM2 : la page « mods et correctifs » du jeu (PCGamingWiki…) servie par Firehouse avec les mods proposés (`null` :
+   * aucune, ou Firehouse n'a pas répondu) — en pied de « 📚 Trouver des mods », au bureau seulement. */
+  pageMods = $state<string | null>(null);
   vortex = $state<EtatVortex | null>(null);
   /** M2b : la dernière reconnaissance des anciennes archives de ce jeu, pour ce profil (`null` : jamais faite). */
   anciens = $state<ReconnaissanceAnciens | null>(null);
@@ -192,6 +195,7 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     this.possibles = possibles;
     this.poses = [];
     this.proposes = null;
+    this.pageMods = null;
     this.vortex = null;
     this.anciens = null;
     this.fiches = new Map();
@@ -222,9 +226,9 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
         : Promise.resolve({ l: [] as ModInstalle[], erreur: null }),
       this.possibles
         ? appel(() => api.jeuTriches(id))
-            .then((t) => (t.mods ?? []) as ModJeu[])
+            .then((t) => ({ l: (t.mods ?? []) as ModJeu[], page: t.page_mods ?? null }))
             .catch(() => null)
-        : Promise.resolve([] as ModJeu[]),
+        : Promise.resolve({ l: [] as ModJeu[], page: null as string | null }),
       appel(() => api.modsVortexEtat(id)).then(
         (e) => ({ e }),
         () => null,
@@ -237,7 +241,9 @@ export class ModsPcJeu implements SourceMods<ModPcVu> {
     if (!this.vivante(g)) return;
     if (poses.l) this.poses = poses.l;
     this.erreurPoses = poses.erreur;
-    this.proposes = proposes;
+    this.proposes = proposes?.l ?? null;
+    // Firehouse injoignable : la page déjà connue reste (jamais un lien qui disparaît par erreur).
+    if (proposes) this.pageMods = proposes.page;
     if (vortex) this.vortex = vortex.e;
     if (anciens) this.anciens = anciens.r;
     this.charge = true;

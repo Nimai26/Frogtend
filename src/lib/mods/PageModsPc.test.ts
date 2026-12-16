@@ -18,6 +18,8 @@ const simu = vi.hoisted(() => ({
   tele: { charge: true, jeux: {} as Record<number, unknown> },
   pc: { dossierAnciensMods: '' },
   anciens: null as ReconnaissanceAnciens | null,
+  // TM2 : la page « mods et correctifs » servie avec les mods proposés (contrat 13 : `page_mods`).
+  pageMods: null as string | null,
 }));
 const f = vi.hoisted(() => ({
   modsInstalles: vi.fn(),
@@ -47,7 +49,11 @@ const f = vi.hoisted(() => ({
   // PageModsNexus.test.ts) : seuls comptent l'onglet d'ouverture et les mods proposés par Firehouse (contrat 1.19).
   jeuNexus: vi.fn(async (..._a: unknown[]): Promise<unknown> => Promise.reject({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' })),
   savoirNx: vi.fn(async (..._a: unknown[]): Promise<unknown> => Promise.reject({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' })),
+  copieAvantMod: vi.fn(async (..._a: unknown[]) => true),
+  openUrl: vi.fn(async (..._a: unknown[]) => {}),
 }));
+vi.mock('./copieAvantMod', () => ({ proposerCopieAvantMod: (...a: unknown[]) => f.copieAvantMod(...a) }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: (...a: unknown[]) => f.openUrl(...a) }));
 
 vi.mock('$lib/api', () => ({
   taille: (o: number) => `${o} o`,
@@ -174,12 +180,14 @@ beforeEach(() => {
   for (const x of Object.values(f)) x.mockClear();
   f.jeuNexus.mockImplementation(async () => Promise.reject({ sorte: 'reseau', motif: 'Firehouse ne répond pas.' }));
   f.modsInstalles.mockImplementation(async () => structuredClone(simu.poses));
-  f.jeuTriches.mockImplementation(async () => (simu.proposes === null ? Promise.reject({ sorte: 'reseau', motif: 'injoignable' }) : { mods: structuredClone(simu.proposes) }));
+  f.jeuTriches.mockImplementation(async () => (simu.proposes === null ? Promise.reject({ sorte: 'reseau', motif: 'injoignable' }) : { mods: structuredClone(simu.proposes), page_mods: simu.pageMods }));
   f.modsVortexEtat.mockImplementation(async () => structuredClone(simu.vortex));
   f.confirmer.mockImplementation(async () => true);
   f.retirerModPose.mockImplementation(async () => true);
   simu.pc.dossierAnciensMods = '';
   simu.anciens = null;
+  simu.pageMods = null;
+  f.copieAvantMod.mockImplementation(async () => true);
   f.anciensLire.mockImplementation(async () => structuredClone(simu.anciens));
   f.choisir.mockImplementation(async () => null);
   f.modsPcFiche.mockImplementation(async () => null);
@@ -1336,5 +1344,55 @@ describe('MS2 : les corrections de la revue interface', () => {
     await ouvrir();
     expect(screen.getByRole('button', { name: '🧹 Tout ranger de nouveau (1)' })).toBeTruthy();
     expect(boutonPasse().textContent?.trim()).toBe('🗂 Retrouver des mods téléchargés autrefois ▾');
+  });
+});
+
+describe('TM2 : plus de trainer ici, le lien PCGamingWiki en pied de « Trouver des mods »', () => {
+  const lien = () => screen.queryByRole('button', { name: '🌐 Plus de mods et correctifs (PCGamingWiki)' });
+
+  it('au bureau : le lien en pied de « 📚 Trouver des mods » (pas dans Installés) ; la copie du jeu proposée, puis la page', async () => {
+    simu.pageMods = 'https://www.pcgamingwiki.com/wiki/Un_jeu';
+    await ouvrir();
+    expect(lien()).toBeNull();
+    await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    await attendre();
+    await fireEvent.click(lien()!);
+    await attendre();
+    expect(f.copieAvantMod).toHaveBeenCalledWith(12);
+    expect(f.openUrl).toHaveBeenCalledWith('https://www.pcgamingwiki.com/wiki/Un_jeu');
+    // La copie refusée : la page ne s'ouvre pas.
+    f.openUrl.mockClear();
+    f.copieAvantMod.mockImplementation(async () => false);
+    await fireEvent.click(lien()!);
+    await attendre();
+    expect(f.openUrl).not.toHaveBeenCalled();
+  });
+
+  it('au canapé : jamais le lien (le navigateur passerait derrière la télé) ; sans page servie : rien', async () => {
+    simu.pageMods = 'https://www.pcgamingwiki.com/wiki/Un_jeu';
+    await ouvrir(true);
+    appliquer('suivant');
+    await attendre();
+    expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
+    // La liste de « Trouver » est bien affichée (son état, rendu dans la même branche que le pied) : le lien manque
+    // parce qu'on est au canapé, pas parce que la liste n'est pas là.
+    const etatNx = document.querySelector('[aria-label="Où en sont les mods de Nexus Mods"]');
+    expect(etatNx && !etatNx.closest('[hidden]')).toBeTruthy();
+    expect(lien()).toBeNull();
+    cleanup();
+    document.documentElement.removeAttribute('data-taodbox');
+    simu.pageMods = null;
+    await ouvrir();
+    await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    await attendre();
+    expect(lien()).toBeNull();
+  });
+
+  it('ni dans « Installés » ni dans « Trouver des mods » : aucun trainer', async () => {
+    await ouvrir();
+    expect(document.body.textContent).not.toMatch(/[Tt]rainer/);
+    await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    await attendre();
+    expect(document.body.textContent).not.toMatch(/[Tt]rainer/);
   });
 });

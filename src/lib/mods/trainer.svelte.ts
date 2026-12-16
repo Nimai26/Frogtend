@@ -1,5 +1,5 @@
-// 🎯 M5a (04/12) : le TRAINER d'un jeu PC (contrat 1.63 lot 4a) — l'état de la section « 🎯 Trainer » de la page Mods
-// (bureau et canapé), son installation (accord unique), son retrait (comme tout outil du PC), le réglage « lancer le
+// 🎯 M5a (04/12) : le TRAINER d'un jeu PC (contrat 1.63 lot 4a) — l'état de la section « 🎯 Trainer » (TM2, 16/12 : dans
+// l'onglet « 🎯 Triches » de la page « 🎯 Triches et mods », bureau et canapé), son installation (accord unique), son retrait (comme tout outil du PC), le réglage « lancer le
 // trainer avec le jeu », et la préparation d'un lancement « avec le trainer » (✅ Seb 04/12 : trainer administrateur
 // refusé au canapé, dit AVANT ; parties à l'abri d'abord, et « Lancer quand même ? » si aucune sauvegarde n'est
 // trouvée ; question maison avant CHAQUE lancement d'un trainer administrateur). Le cœur revérifie tout ; jamais une
@@ -29,15 +29,25 @@ export class TrainerJeu {
     await this.relire();
   }
 
-  async relire() {
+  /** Relit l'état du trainer. `garder` (TM2 : retour sur l'onglet, fin d'une partie) : une relecture ratée garde ce qui
+   * est affiché (jamais un trainer posé effacé par un Firehouse injoignable) — sans erreur à l'écran. */
+  async relire(garder = false) {
     const n = ++this.lecture;
     const id = this.id;
     try {
       const v = await api.trainerEtat(id);
       if (n === this.lecture) [this.vu, this.erreur] = [v, null];
     } catch (e) {
-      if (n === this.lecture) [this.vu, this.erreur] = [null, motifDuRefus(e)];
+      if (n !== this.lecture) return;
+      if (garder && this.vu) return;
+      [this.vu, this.erreur] = [null, motifDuRefus(e)];
     }
+  }
+
+  /** Oublie le trainer affiché (le jeu n'en reçoit pas ici) ; une lecture en cours est ignorée à son retour. */
+  vider() {
+    this.lecture++;
+    [this.vu, this.erreur] = [null, null];
   }
 
   /** ⬇ Installer (ou mettre à jour) le trainer : UN accord (taille, antivirus, administrateur, version, hors ligne
@@ -66,11 +76,12 @@ export class TrainerJeu {
       this.occupe = false;
       await this.relire();
     }
-    // MS3a : « il est dans 🧩 Installés » seulement si la relecture le voit posé (une relecture ratée : la phrase simple).
+    // MS3a : « lance-le avec… » seulement si la relecture le voit posé (une relecture ratée : la phrase simple). TM2 : le
+    // trainer reste où il est (« 🎯 Triches »), le bouton juste en dessous.
     if (ok) {
       toast(
         trainerPose(this.vu)
-          ? `🎯 « ${nomTrainer(v)} » installé : il est dans « 🧩 Installés », lance-le avec « 🎯 Jouer avec le trainer ».`
+          ? `🎯 « ${nomTrainer(v)} » installé : lance-le avec « 🎯 Jouer avec le trainer ».`
           : `🎯 « ${nomTrainer(v)} » installé.`,
         'ok',
       );

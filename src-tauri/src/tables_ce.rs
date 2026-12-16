@@ -408,7 +408,7 @@ pub fn entree_posee(dossier: &Path, nom: &str) -> Resultat<EntreeManifeste> {
         .tables
         .remove(nom)
         .filter(|e| sha_sur(&e.sha256))
-        .ok_or_else(|| Erreur::Refus("Frogtend n'a pas posé cette table lui-même : elle n'est pas ouverte. Pose-la depuis 🎯 Triches et mods.".into()))
+        .ok_or_else(|| Erreur::Refus("Frogtend n'a pas posé cette table lui-même : elle n'est pas ouverte. Pose-la depuis « 🎯 Triches et mods ▸ 🎯 Triches ».".into()))
 }
 
 /// Juste avant de la donner à Cheat Engine : la table posée `chemin` a-t-elle encore la taille et l'empreinte notées ?

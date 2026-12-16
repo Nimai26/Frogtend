@@ -244,7 +244,7 @@ describe('la page 🎯 Triches et mods', () => {
     expect(ongletDemande('pcRestes', 'trouver')).toBeNull();
   });
   it('TM1 : le détail de l’entrée de « ⚙ Gérer le jeu » selon le jeu', () => {
-    expect(detailTrichesEtMods('pcMods', true)).toBe('mods, packs, triches — pour ce jeu');
+    expect(detailTrichesEtMods('pcMods', true)).toBe('mods, packs, trainer, Cheat Engine, tables — pour ce jeu');
     expect(detailTrichesEtMods('switch', false)).toBe('mods, codes de triche — pour ce jeu');
     expect(detailTrichesEtMods('switch', false, 1234)).toBe(`mods (${(1234).toLocaleString('fr-FR')}), codes de triche — pour ce jeu`);
     expect(detailTrichesEtMods('autre', true)).toBe('Cheat Engine, tables — pour ce jeu');
