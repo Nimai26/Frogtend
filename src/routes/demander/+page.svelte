@@ -15,7 +15,7 @@
   /** Les demandes envoyées pendant cette visite (pour ne pas redemander). */
   let demandes = $state<number[]>([]);
   /** Contrat 1.69 : les `boutiques` de CE profil pour les fiches `boutique` trouvées (lues dans son cache, pas chez
-   * Firehouse) : un jeu à soi dit sa boutique, celui d'un autre membre se demande en copie. */
+   * Firehouse) : un jeu à soi dit sa boutique ; sinon une copie se demande, sans rien dire des autres (Seb, 16/12). */
   let boutiquesDuProfil = $state<Record<string, LigneBoutique[]>>({});
 
   async function chercher(e?: SubmitEvent) {
@@ -35,10 +35,10 @@
   }
 
   async function demander(r: ResultatRecherche) {
-    // Contrat 1.69 : un jeu possédé dans une boutique (fiche `boutique`) se demande comme une COPIE installable.
+    // Contrat 1.69 : une fiche `boutique` se demande comme une COPIE installable (sans dire qui la possède).
     const copie = r.deja?.origine === 'boutique';
     const oui = await confirmer(copie ? `📨 Demander une copie de « ${r.titre} » ?` : `📨 Demander « ${r.titre} » ?`, {
-      message: `${nomAffiche(r.plateforme)}${r.annee ? `, ${r.annee}` : ''}.\n${copie ? 'Un autre membre de la famille l’a dans une boutique, mais Firehouse n’en a pas de copie à installer. ' : ''}Firehouse fera valider la demande, cherchera le jeu et le téléchargera. Il apparaîtra ensuite dans le Catalogue Firehouse.`,
+      message: `${nomAffiche(r.plateforme)}${r.annee ? `, ${r.annee}` : ''}.\n${copie ? 'Firehouse n’en a pas encore de copie à installer. ' : ''}Firehouse fera valider la demande, cherchera le jeu et le téléchargera. Il apparaîtra ensuite dans le Catalogue Firehouse.`,
       libelleValider: '📨 Demander',
     });
     if (!oui) return;
@@ -89,7 +89,7 @@
               </span>
             </div>
             {#if e.demandable}
-              <!-- Contrat 1.69 : un jeu possédé dans une boutique le dit, et sa copie se demande quand même. -->
+              <!-- Contrat 1.69 : une fiche `boutique` que le profil n'a pas se demande en copie, sans texte sur les autres. -->
               {#if e.texte}<span class="etat muted">{e.texte}</span>{/if}
               <button class="btn" onclick={() => demander(r)}>{e.bouton}</button>
             {:else}

@@ -32,12 +32,14 @@ describe('etatDemande', () => {
     expect(etatDemande(kcd, [], { '31850': [{ source: 'epic', id: 'Eel' }] })).toEqual({ texte: '🛒 Dans ta bibliothèque Epic Games', demandable: false, bouton: '📨 Demander' });
     expect(fichesBoutiqueDe(recherche.resultats as unknown as ResultatRecherche[])).toEqual([31850]);
   });
-  it('contrat 1.69 : un jeu de boutique d’un autre membre se demande en copie (relevé réel)', () => {
+  it('contrat 1.69 : un jeu de boutique que le profil n’a pas se demande en copie, sans rien dire des autres (relevé réel)', () => {
     const [kcd, kcd2] = recherche.resultats as unknown as ResultatRecherche[];
-    const autre = { texte: '🛒 Un autre membre de la famille l’a dans une boutique', demandable: true, bouton: '📨 Demander une copie à Firehouse' };
+    // Décision de Seb (16/12) : aucun texte qui dirait qu'un autre membre l'a.
+    const autre = { texte: '', demandable: true, bouton: '📨 Demander une copie à Firehouse' };
     expect(etatDemande(kcd, [], { '31850': [] })).toEqual(autre);
     expect(etatDemande(kcd, [])).toEqual(autre);
     expect(etatDemande({ ...kcd, launchbox_id: 0 }, []).demandable).toBe(false);
+    expect(etatDemande({ ...kcd, launchbox_id: 0 }, []).texte).toBe('');
     // `deja: null` (jeu sans fiche) : demandable comme avant.
     expect(etatDemande(kcd2, []).demandable).toBe(true);
     // Une fois demandé pendant la visite : plus de bouton.

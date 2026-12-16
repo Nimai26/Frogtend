@@ -72,7 +72,8 @@
     await goto('/');
   }
   // Le nom du compte de ce profil, pour dire « toi » dans la forme ADMIN de `possesseurs` (qui ne porte pas `moi`) :
-  // demandé seulement quand une ligne nommée sans `moi` est là. Jamais journalisé.
+  // demandé seulement quand une ligne nommée sans `moi` est là. Jamais journalisé. « Possédé par » ne montre QUE la
+  // personne (décision de Seb, 16/12) : sans ligne à elle, la ligne n'apparaît pas.
   let moiNom = $state<string | null>(null);
   const possesseursNommes = $derived(!!fiche?.possesseurs?.some((p) => !!p.username && !p.moi));
   const possedePar = $derived(libellePossesseurs(fiche?.possesseurs, moiNom));
@@ -588,7 +589,8 @@
             <p class="muted">Installe-le depuis {nomsBoutiques(fiche.boutiques)} : il apparaîtra dans « Ma ludothèque ». Firehouse n’en a pas de copie à installer.</p>
           {/if}
         {:else}
-          <p class="muted">Ce jeu est possédé dans une boutique : Firehouse n’en a pas de copie à installer.</p>
+          <!-- Décision de Seb (16/12) : rien sur les jeux de boutique des autres membres. -->
+          <p class="muted">Firehouse n’a pas encore de copie de ce jeu à installer.</p>
           {#if a.sorte === 'demander' && !horsLigne}
             {#if copieDemandee === fiche.id}
               <p class="tag ok" tabindex="-1" bind:this={confirmationCopie}>📨 Demande envoyée</p>

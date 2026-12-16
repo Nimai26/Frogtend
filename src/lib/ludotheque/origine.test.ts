@@ -44,15 +44,21 @@ describe('actionFicheBoutique', () => {
 });
 
 describe('libellePossesseurs', () => {
-  it('forme non admin (relevé) : toi, et les autres sans nom', () => {
+  // Décision de Seb (16/12) : chacun ne voit que ses propres jeux de boutique, admin compris.
+  it('forme non admin (relevé) : toi seulement, rien sur les autres', () => {
     expect(libellePossesseurs(nonAdmin as Possesseur[])).toBe('toi (Epic Games)');
-    expect(libellePossesseurs([...(nonAdmin as Possesseur[]), { boutique: 'steam' }])).toBe('toi (Epic Games) · aussi chez quelqu’un d’autre (Steam)');
+    expect(libellePossesseurs([...(nonAdmin as Possesseur[]), { boutique: 'steam' }])).toBe('toi (Epic Games)');
+    expect(libellePossesseurs([{ boutique: 'steam' }, { boutique: 'gog' }])).toBe('');
   });
-  it('forme admin (relevé) : les noms, et « toi » pour son propre compte', () => {
+  it('forme admin (relevé) : « toi » pour son propre compte, jamais le nom d’un autre', () => {
     const admin = kcd.possesseurs ?? [];
     expect(libellePossesseurs(admin, 'sebastien')).toBe('toi (Epic Games)');
-    expect(libellePossesseurs([...admin, { username: 'invite', boutique: 'steam' }], 'sebastien')).toBe('toi (Epic Games) · invite (Steam)');
-    expect(libellePossesseurs(admin)).toBe('sebastien (Epic Games)');
+    expect(libellePossesseurs([...admin, { username: 'invite', boutique: 'steam' }], 'sebastien')).toBe('toi (Epic Games)');
+    expect(libellePossesseurs([...admin, { username: 'sebastien', boutique: 'steam' }], 'sebastien')).toBe('toi (Epic Games, Steam)');
+    // Le compte du jeton pas encore lu (ou d'un autre) : rien, pas même le nom.
+    expect(libellePossesseurs(admin)).toBe('');
+    expect(libellePossesseurs(admin, 'invite')).toBe('');
+    expect(libellePossesseurs(admin, '')).toBe('');
   });
   it('rien à dire sans possesseur', () => {
     expect(libellePossesseurs([])).toBe('');

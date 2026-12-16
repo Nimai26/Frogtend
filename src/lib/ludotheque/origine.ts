@@ -39,28 +39,15 @@ export function actionFicheBoutique(f: {
   return { sorte: 'rien' };
 }
 
-/** « toi (Epic Games) · sebastien (Steam) · aussi chez quelqu’un d’autre (GOG) ». Les règles du contrat 1.69 § 4 :
- * un admin lit les noms ; un autre grade lit ses lignes (`moi: true`) et, pour les autres, seulement la boutique (une
- * ligne PAR BOUTIQUE, sans nom : le nombre de personnes n'est donc pas connu). `moi` : le nom du compte du profil, pour
- * dire « toi » aussi dans la forme admin (qui ne porte pas `moi`). Rien n'est journalisé ici. */
+/** « toi (Epic Games, Steam) » : SEULEMENT les lignes de la personne (décision de Seb, 16/12 : chacun ne voit que ses
+ * propres jeux de boutique, admin compris). Une ligne est à elle si elle porte `moi: true`, ou, dans la forme admin
+ * (sans `moi`), si son `username` est `moi` (le nom du compte du jeton). Les lignes des autres membres sont ignorées :
+ * ni nom, ni boutique, ni « quelqu'un d'autre ». Vide si la personne n'a aucune ligne. Rien n'est journalisé ici. */
 export function libellePossesseurs(possesseurs: Possesseur[] | null | undefined, moi?: string | null): string {
-  const parNom = new Map<string, Set<string>>();
-  const anonymes = new Set<string>();
-  const ajouter = (cle: string, b: string) => {
-    if (!parNom.has(cle)) parNom.set(cle, new Set());
-    parNom.get(cle)!.add(b);
-  };
+  const miennes = new Set<string>();
   for (const p of possesseurs ?? []) {
-    const b = nomBoutique(p.boutique);
     const nom = (p.username ?? '').trim();
-    if (p.moi || (moi && nom && nom === moi)) ajouter('toi', b);
-    else if (nom) ajouter(nom, b);
-    else anonymes.add(b);
+    if (p.moi || (moi && nom && nom === moi)) miennes.add(nomBoutique(p.boutique));
   }
-  const morceaux: string[] = [];
-  // « toi » d'abord, puis les noms (admin) dans l'ordre reçu.
-  const cles = [...parNom.keys()].sort((a, b) => (a === 'toi' ? -1 : b === 'toi' ? 1 : 0));
-  for (const c of cles) morceaux.push(`${c} (${[...parNom.get(c)!].join(', ')})`);
-  if (anonymes.size) morceaux.push(`aussi chez quelqu’un d’autre (${[...anonymes].join(', ')})`);
-  return morceaux.join(' · ');
+  return miennes.size ? `toi (${[...miennes].join(', ')})` : '';
 }
