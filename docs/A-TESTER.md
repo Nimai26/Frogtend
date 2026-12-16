@@ -6,6 +6,18 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎯 Une seule page « Triches et mods » (0.269.0, lots TM1 et TM2) — une étape à la fois
+- [ ] 1. Cyberpunk 2077 ▸ ⚙ Gérer le jeu : UNE seule entrée « 🎯 Triches et mods » (plus « 🧩 Mods » ni « 🧰 Triches et
+      Cheat Engine »). Elle ouvre la page avec la barre 🧩 Installés · 📚 Trouver des mods · 📦 Packs · 🎯 Triches.
+- [ ] 2. Onglet « 🎯 Triches » de Cyberpunk : le trainer FLiNG d'abord, puis les tables Cheat Engine, puis l'outil
+      Cheat Engine en bas ; l'alerte anti-triche une seule fois. « ← Retour » ramène d'où tu venais.
+- [ ] 3. Un jeu émulé (ex. Super Mario World) ▸ ⚙ Gérer ▸ 🎯 Triches et mods : PAS de barre d'onglets, seulement les
+      codes de triche, AUCUN bloc Cheat Engine.
+- [ ] 4. Au canapé (Taodbox), Cyberpunk ▸ Y ▸ 🎯 Triches et mods : LB / RB passent d'onglet en onglet ; B quitte la page
+      en UN appui ; même chose pour un jeu émulé (ses codes sont maintenant atteignables au canapé).
+- [ ] 5. Le panneau de la ludothèque (hors partie) a un bouton « 🎯 Triches et mods » ; au retour, la sélection revient
+      dessus.
+
 ## 📇 Fiches des jeux de boutique (0.268.0, lot ZR1 1re brique) — une étape à la fois
 > Ne marche qu'après que Firehouse a reçu le numéro 0.268.0 (je le lui envoie à la livraison).
 - [x] 1. (27 453 jeux annoncés, 16/12) Après la mise à jour, laisse la synchronisation finir : le toast annonce à peu près le même nombre de jeux

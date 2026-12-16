@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.269.0 — 🎯 Une seule page « Triches et mods »
+
+- Un seul bouton « 🎯 Triches et mods », partout (⚙ Gérer le jeu, le panneau — même hors partie —, la fiche, le
+  canapé) ; il ouvre UNE page à onglets : 🧩 Installés · 📚 Trouver des mods · 📦 Packs · 🎯 Triches.
+- Les onglets s'adaptent au jeu : un jeu émulé n'a que « 🎯 Triches » (ses codes), un jeu Switch « 🧩 Mods · 🎯
+  Triches ». Au canapé, les jeux émulés ont enfin accès à leurs codes de triche.
+- L'onglet « 🎯 Triches » d'un jeu PC : le trainer, puis les tables Cheat Engine, puis l'outil Cheat Engine. Plus de
+  bloc Cheat Engine pour un jeu émulé.
+- Au canapé, LB / RB changent d'onglet ; B quitte la page d'un seul appui.
+- Le lien PCGamingWiki est en bas de « 📚 Trouver des mods ».
+- Chacun ne voit que ses propres jeux de boutique (plus rien sur ceux des autres membres de la famille).
+- Corrigé : un jeu tout juste acheté ne pouvait, dans un cas rare, pas retrouver sa fiche Firehouse.
+
 ## 0.268.0 — 📇 Tes jeux Epic, GOG et Steam ont leur fiche Firehouse
 
 - Firehouse a maintenant une fiche pour chaque jeu que la famille possède dans une boutique. Frogtend les relie à
