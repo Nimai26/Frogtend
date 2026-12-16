@@ -15,7 +15,7 @@
 - [x] 3. (16/12) Kingdom Come ▸ 🎯 Triches et mods : la table Cheat Engine « ce_1 » est proposée.
 - [x] 4. (16/12) Demander un jeu ▸ cherche « kingdom come » : « 🛒 Dans ta bibliothèque Epic Games », SANS bouton de
       demande. Puis un jeu de boutique d'un autre membre (s'il y en a) : « 📨 Demander une copie à Firehouse ».
-- [ ] 5. Le Catalogue Firehouse ne montre AUCUN jeu « de boutique » sans version (pas de Kingdom Come dedans).
+- [x] 5. (16/12) Le Catalogue Firehouse ne montre AUCUN jeu « de boutique » sans version (pas de Kingdom Come dedans).
 
 ## ℹ Lanceur ouvert (0.267.0, lot LO) — une étape à la fois
 - [x] 1. Epic Games Launcher OUVERT : Skyrim ▸ 🧩 Mods ▸ ⭐ Installer le pack conseillé ▸ Garder l'image d'origine :
