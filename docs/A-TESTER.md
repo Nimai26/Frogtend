@@ -13,7 +13,7 @@
 - [x] 2. (16/12 « nickel ») Ma ludothèque ▸ Kingdom Come: Deliverance (Epic) : dans le panneau, « 📄 Voir la fiche » ; la fiche
       s'ouvre (résumé, « Possédé par : toi (Epic) ») avec « ▶ Aller au jeu », qui ramène à la carte.
 - [x] 3. (16/12) Kingdom Come ▸ 🎯 Triches et mods : la table Cheat Engine « ce_1 » est proposée.
-- [ ] 4. Demander un jeu ▸ cherche « kingdom come » : « 🛒 Dans ta bibliothèque Epic Games », SANS bouton de
+- [x] 4. (16/12) Demander un jeu ▸ cherche « kingdom come » : « 🛒 Dans ta bibliothèque Epic Games », SANS bouton de
       demande. Puis un jeu de boutique d'un autre membre (s'il y en a) : « 📨 Demander une copie à Firehouse ».
 - [ ] 5. Le Catalogue Firehouse ne montre AUCUN jeu « de boutique » sans version (pas de Kingdom Come dedans).
 
