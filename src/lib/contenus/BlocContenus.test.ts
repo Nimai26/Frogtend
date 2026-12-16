@@ -158,13 +158,13 @@ describe('le panneau des mises à jour et DLC Switch', () => {
 
   it('un jeu Switch montre aussi ses mods ; un autre jeu jamais', async () => {
     render(BlocContenus, { id: 7, titre: 'Zelda', plateforme: 'Nintendo Switch' });
-    // La bande ne montre qu'un résumé et « Ouvrir les mods (N) » (✅ Seb 26/11) : la liste est sur la page des mods.
-    expect(await screen.findByRole('button', { name: '🧩 Ouvrir les mods (1)' })).toBeTruthy();
-    expect(screen.getByText('1 allumé sur 1')).toBeTruthy();
+    // TM1 : la bande ne montre qu'un résumé en texte ; la liste est dans « 🎯 Triches et mods » (plus de bouton ici).
+    expect(await screen.findByText('1 allumé sur 1')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Ouvrir les mods/ })).toBeNull();
     cleanup();
     render(BlocContenus, { id: 7, titre: 'Zelda', plateforme: 'Sony Playstation 3' });
     await screen.findByRole('button', { name: /Mises à jour et DLC/ });
-    expect(screen.queryByRole('button', { name: /Ouvrir les mods/ })).toBeNull();
+    expect(screen.queryByText(/allumé sur/)).toBeNull();
   });
 
   it('« vide » (Réglages du jeu, « Rien à régler ») : seulement une fois lu, et seulement sans rien à montrer', async () => {

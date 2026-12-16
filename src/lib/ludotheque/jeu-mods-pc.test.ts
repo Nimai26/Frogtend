@@ -1,5 +1,5 @@
-// 🧩 M2a : les mods d'un jeu PC depuis « ⚙ Gérer le jeu » — l'entrée « 🧩 Mods » ouvre la PAGE des mods (bureau et
-// canapé) pour n'importe quel jeu PC hors boutique, Steam, GOG ou Epic (les gardes du cœur), jamais pour une autre boutique ;
+// 🧩 M2a : les mods d'un jeu PC depuis « ⚙ Gérer le jeu » — l'entrée « 🎯 Triches et mods » (TM1, 16/12 : la seule)
+// ouvre la PAGE des mods et des triches (bureau et canapé) pour n'importe quel jeu PC hors boutique, Steam, GOG ou Epic (les gardes du cœur), jamais pour une autre boutique ;
 // et les deux actions que la page reprend de l'ancienne liste : retirer un mod posé, installer un mod proposé (le
 // risque d'un jeu en ligne demandé pour TOUT jeu de boutique, GOG compris ; « à côté du programme » jamais pour lui).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,7 +46,6 @@ vi.mock('$lib/api', async (orig) => {
 import { gererJeu, installerModPropose, modsPcPossibles, retirerModPose, tablesCePossibles } from './jeu.svelte';
 import { reprendreRetourTriches } from '$lib/mods/pageTriches';
 import { tele } from './telechargements.svelte';
-import { reprendreRetourMods } from '$lib/contenus/pageMods';
 
 function jeu(id: number, boutique: { source: string; cle: string } | null, x: Partial<JeuPc> = {}): JeuPc {
   return {
@@ -93,17 +92,18 @@ describe('les jeux PC qui peuvent recevoir des mods', () => {
     expect([1, 2, 3, 4, 6, 5, 99].map(modsPcPossibles)).toEqual([true, true, true, true, false, false, false]);
   });
 
-  it('« ⚙ Gérer le jeu » d’un jeu GOG : « 🧩 Mods » ouvre la page des mods du jeu (bureau, puis canapé)', async () => {
-    f.choisir.mockImplementation(async (_t: unknown, options: unknown) => ((options as { valeur: string }[]).some((o) => o.valeur === 'mods') ? 'mods' : null));
+  it('TM1 : « ⚙ Gérer le jeu » d’un jeu GOG — UNE entrée « 🎯 Triches et mods » (mods, packs, triches), qui ouvre la page unique (bureau, puis canapé)', async () => {
+    f.choisir.mockImplementation(async (_t: unknown, options: unknown) => ((options as { valeur: string }[]).some((o) => o.valeur === 'triches') ? 'triches' : null));
     await gererJeu(3);
-    const options = f.choisir.mock.calls[0][1] as { valeur: string; libelle: string }[];
-    expect(options.find((o) => o.valeur === 'mods')?.libelle).toBe('🧩 Mods');
-    expect(f.goto).toHaveBeenCalledWith('/mods?jeu=3&titre=Jeu%203&sorte=pc');
-    // Au retour, le focus reviendra sur « 🧩 Gérer les mods » de ce jeu.
-    expect(reprendreRetourMods(3)).toBe(true);
+    const options = f.choisir.mock.calls[0][1] as { valeur: string; libelle: string; detail?: string }[];
+    const entrees = options.filter((o) => /Mods|Triches/.test(o.libelle));
+    expect(entrees).toEqual([{ valeur: 'triches', libelle: '🎯 Triches et mods', detail: 'mods, packs, triches — pour ce jeu' }]);
+    expect(f.goto).toHaveBeenCalledWith('/triches?jeu=3');
+    // Au retour, le focus reviendra sur « 🎯 Triches et mods » de ce jeu (fiche ou panneau).
+    expect(reprendreRetourTriches(3)).toBe(true);
     f.canape = true;
     await gererJeu(1);
-    expect(f.goto).toHaveBeenLastCalledWith('/taodbox/mods?jeu=1&titre=Jeu%201&sorte=pc');
+    expect(f.goto).toHaveBeenLastCalledWith('/taodbox/triches?jeu=1');
   });
 
   it('tables Cheat Engine (1.68) : comme les mods, jamais pour un jeu d’émulateur', () => {
@@ -111,7 +111,7 @@ describe('les jeux PC qui peuvent recevoir des mods', () => {
     expect([1, 2, 3, 4, 6, 5, 7, 99].map(tablesCePossibles)).toEqual([true, true, true, true, false, false, false, false]);
   });
 
-  it('« ⚙ Gérer le jeu » : « 🧰 Triches et Cheat Engine » ouvre sa page au bureau ET au canapé (Seb, 09/12), focus retenu', async () => {
+  it('« ⚙ Gérer le jeu » : « 🎯 Triches et mods » ouvre sa page au bureau ET au canapé (Seb, 09/12), focus retenu', async () => {
     f.choisir.mockImplementation(async (_t: unknown, options: unknown) => ((options as { valeur: string }[]).some((o) => o.valeur === 'triches') ? 'triches' : null));
     await gererJeu(2);
     expect(f.goto).toHaveBeenLastCalledWith('/triches?jeu=2');
@@ -124,10 +124,20 @@ describe('les jeux PC qui peuvent recevoir des mods', () => {
     expect(reprendreRetourTriches(1)).toBe(false);
   });
 
-  it('un jeu d’une boutique que le cœur n’accepte pas encore : pas d’entrée « 🧩 Mods »', async () => {
+  it('un jeu d’une boutique que le cœur n’accepte pas encore : « 🎯 Triches et mods » sans mods (Cheat Engine, tables)', async () => {
     await gererJeu(6);
-    const options = f.choisir.mock.calls[0][1] as { valeur: string }[];
-    expect(options.some((o) => o.valeur === 'mods')).toBe(false);
+    const options = f.choisir.mock.calls[0][1] as { valeur: string; libelle: string; detail?: string }[];
+    expect(options.filter((o) => /Mods|Triches/.test(o.libelle))).toEqual([{ valeur: 'triches', libelle: '🎯 Triches et mods', detail: 'Cheat Engine, tables — pour ce jeu' }]);
+  });
+
+  it('TM1 : un jeu d’émulateur installé — « 🎯 Triches et mods » (codes de triche) ; un jeu pas installé : aucune entrée', async () => {
+    tele.jeux[8] = jeu(8, null, { plateforme: 'Super Nintendo', installation: { ...jeu(8, null).installation!, fichier_du_jeu: 'X/jeu.sfc' } });
+    await gererJeu(8);
+    const options = f.choisir.mock.calls[0][1] as { valeur: string; libelle: string; detail?: string }[];
+    expect(options.filter((o) => /Mods|Triches/.test(o.libelle))).toEqual([{ valeur: 'triches', libelle: '🎯 Triches et mods', detail: 'codes de triche — pour ce jeu' }]);
+    f.choisir.mockClear();
+    await gererJeu(5);
+    expect((f.choisir.mock.calls[0][1] as { valeur: string }[]).some((o) => o.valeur === 'triches')).toBe(false);
   });
 });
 

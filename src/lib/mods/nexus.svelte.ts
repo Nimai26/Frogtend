@@ -149,7 +149,7 @@ async function traiterUnLien(l: LienNexus): Promise<void> {
   if (l.jeu_id === null) {
     await informer(
       '🧩 Un mod de Nexus est arrivé',
-      'Frogtend ne sait pas à quel jeu il va. Ouvre la page du mod depuis le jeu (⚙ Gérer le jeu ▸ 🧩 Mods ▸ « Ouvrir sur Nexus »), puis reclique « Mod Manager Download ».',
+      'Frogtend ne sait pas à quel jeu il va. Ouvre la page du mod depuis le jeu (⚙ Gérer le jeu ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods), puis reclique « Mod Manager Download ».',
     );
     await oublier();
     return;

@@ -1,13 +1,11 @@
 <script lang="ts">
-  // 🧩 Les mods d'un jeu, au canapé (sous /taodbox, le mode canapé reste actif) — Switch par défaut (`PageMods`), ceux
-  // d'un jeu PC avec `sorte=pc` (M2a, 03/12 : `PageModsPc`). La liste elle-même est commune (`ListeMods`).
+  // 🧩 L'ancienne adresse des mods d'un jeu, au canapé (TM1, 16/12 : une seule page « 🎯 Triches et mods ») : remplacée,
+  // sans page d'historique de plus, par `/taodbox/triches` (le mode canapé reste actif).
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import PageMods from '$lib/contenus/PageMods.svelte';
-  import PageModsPc from '$lib/mods/PageModsPc.svelte';
-</script>
+  import { adresseDepuisAncienneRouteMods } from '$lib/mods/pageTriches';
 
-{#if page.url.searchParams.get('sorte') === 'pc'}
-  <PageModsPc />
-{:else}
-  <PageMods />
-{/if}
+  $effect(() => {
+    void goto(adresseDepuisAncienneRouteMods(page.url), { replaceState: true });
+  });
+</script>

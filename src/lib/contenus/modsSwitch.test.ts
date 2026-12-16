@@ -35,7 +35,8 @@ vi.mock('$lib/ludotheque/telechargements.svelte', async () => (await import('./e
 
 import type { ModSwitchVu } from '$lib/api';
 import { ModsSwitchJeu } from './modsSwitch.svelte';
-import { nombreDeModsSwitch, nombreDeModsVu, optionModsSwitch } from './pageMods';
+import { nombreDeModsSwitch, nombreDeModsVu } from './pageMods';
+import { detailTrichesEtMods } from '$lib/mods/pageTriches';
 
 /** Une instance ouverte sur le jeu 7 (« Zelda ») pour le profil de Seb, la liste lue. */
 async function ouvrir(): Promise<ModsSwitchJeu> {
@@ -390,26 +391,21 @@ describe('la logique des mods Switch', () => {
     expect(await nombreDeModsSwitch(7)).toBeNull();
   });
 
-  it('« Gérer le jeu » n’attend jamais : « 🧩 Mods » tout de suite, la liste lue en arrière-plan, puis « 🧩 Mods (N) »', async () => {
+  it('TM1 : le nombre de mods pour « 🎯 Triches et mods » de « Gérer le jeu » — jamais attendu, lu en arrière-plan, par profil', async () => {
     simu.profilOuvert = { id: 'menu' };
     let fin: (v: unknown) => void = () => {};
     lister.mockImplementationOnce(() => new Promise((r) => (fin = r)));
-    const o = optionModsSwitch(42);
-    // Rendu sans attendre la lecture (encore en cours).
-    expect(o).toEqual({ valeur: 'modsSwitch', libelle: '🧩 Mods', detail: expect.stringContaining('pour toute la maison') });
+    // Pas encore lu : rien (le menu ne l'attend pas), la lecture part.
+    expect(nombreDeModsVu(42)).toBeUndefined();
+    const lu = nombreDeModsSwitch(42);
     await Promise.resolve();
     expect(lister).toHaveBeenCalledWith(42);
-    expect(nombreDeModsVu(42)).toBeUndefined();
     fin(liste([mod(), mod({ cle: 'b-000000000001', nom: 'B' }), mod({ cle: 'c-000000000001', nom: 'C' })]));
-    await attendre();
-    expect(nombreDeModsVu(42)).toBe(3);
+    expect(await lu).toBe(3);
     lister.mockClear();
-    expect(optionModsSwitch(42)?.libelle).toBe('🧩 Mods (3)');
+    expect(nombreDeModsVu(42)).toBe(3);
+    expect(detailTrichesEtMods('switch', false, nombreDeModsVu(42))).toBe('mods (3), codes de triche — pour ce jeu');
     expect(lister).not.toHaveBeenCalled();
-    // Un jeu sans aucun mod : pas d'entrée.
-    simu.reponse = liste([]);
-    await nombreDeModsSwitch(43);
-    expect(optionModsSwitch(43)).toBeNull();
     // Un autre profil ne voit jamais le nombre de celui-ci.
     simu.profilOuvert = { id: 'menu-2' };
     expect(nombreDeModsVu(42)).toBeUndefined();

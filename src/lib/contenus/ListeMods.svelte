@@ -7,10 +7,14 @@
   // de mods servi par Firehouse (MS3b : un seul bouton « 🏷 Type », la liste dans la fenêtre maison), paquets de 50 (bureau) ou 25 (canapé),
   // une commande par ligne ; le détail en colonne au bureau, la ligne dépliée au canapé (A déplie, B replie). Une ligne
   // sur laquelle on agit reste affichée, à sa place (`gardes`, `ordreFige`), et le focus ne remonte jamais en haut après une action.
+  // TM1 (16/12) : toujours embarquée dans la page « 🎯 Triches et mods » — ni titre ni « ← Retour » (ceux de la
+  // coquille), LB / RB laissés à la barre du haut de la coquille (les onglets de la liste se choisissent à la croix, puis
+  // A), et Échap / B passe par l'unique écouteur de la coquille (ici, seulement replier une ligne ou vider la recherche).
   import type { Snippet } from 'svelte';
-  import { tick, untrack } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
+  import { CLE_ECHAP_TM, estAffiche, type EchapTM } from '$lib/mods/pageTriches';
   import { compteRecherche } from '$lib/dialogues/filtre';
-  import { fenetreOuverte, prendreLaMain, selectionner } from '$lib/taodbox/manette.svelte';
+  import { selectionner } from '$lib/taodbox/manette.svelte';
   import { choisir, saisir } from '$lib/dialogues/fenetres.svelte';
   import { libelleVoirPlus, PAQUET_BUREAU, PAQUET_CANAPE } from './mods';
   import BarreOnglets from './BarreOnglets.svelte';
@@ -35,7 +39,6 @@
 
   let {
     source,
-    titre,
     canape,
     ouverture,
     placeholder = '🔎 Chercher un mod (nom, description, auteur)…',
@@ -54,7 +57,6 @@
     idListe,
   }: {
     source: SourceMods<M>;
-    titre: string;
     canape: boolean;
     /** Change à chaque autre jeu ou autre profil : tout ce que la vue retient est remis à zéro. */
     ouverture: string;
@@ -87,6 +89,10 @@
     /** MS2 : le contenu sous `selecteur` est le panneau (role="tabpanel") de l'onglet choisi de la barre du haut. */
     panneau?: { id: string; onglet: string };
   } = $props();
+
+  /** TM1 : « ← Retour » de la coquille (le dernier secours du focus) — seulement tant que cette liste est dans la page
+   * (une liste démontée ne rend jamais le focus : la page s'en charge). */
+  const retour = () => (page_?.isConnected ? document.querySelector<HTMLElement>('[data-retour-tm]') : null);
 
   const paquet = $derived(canape ? PAQUET_CANAPE : PAQUET_BUREAU);
   /** M2c : une liste servie page par page par Firehouse (onglets, recherche, tri et pages chez lui). */
@@ -121,7 +127,6 @@
 
   let page_ = $state<HTMLElement | null>(null);
   let liste_ = $state<HTMLElement | null>(null);
-  let retourBtn = $state<HTMLButtonElement | null>(null);
   let champ = $state<HTMLInputElement | null>(null);
   let boutonPlus = $state<HTMLButtonElement | null>(null);
   /** MS3b : au canapé, « 🔎 Chercher » (le clavier à la manette). */
@@ -169,7 +174,7 @@
   $effect.pre(() => {
     source.brancher({
       ordreVisible: () => visibles.map((x) => x.cle),
-      lieuDuFocus: () => ({ conteneur: liste_, secours: page_?.querySelector<HTMLElement>('[data-focus-premier]:not(:disabled)') ?? retourBtn }),
+      lieuDuFocus: () => ({ conteneur: liste_, secours: page_?.querySelector<HTMLElement>('[data-focus-premier]:not(:disabled)') ?? retour() }),
     });
   });
 
@@ -219,27 +224,15 @@
     if (!canape || !source.charge || !pret || premierFocus) return;
     premierFocus = true;
     tick().then(() => {
+      // Revue TM1 : jamais dans un panneau caché de la coquille.
+      if (!estAffiche(page_)) return;
       if ((document.activeElement as HTMLElement | null)?.closest?.('[role="tablist"]')) return;
       selectionner(
         page_?.querySelector<HTMLElement>('[data-focus-tete]:not(:disabled)') ??
           page_?.querySelector<HTMLElement>('li[data-cle] [data-sorte="nom"]') ??
           page_?.querySelector<HTMLElement>('[data-focus-premier]:not(:disabled)') ??
-          retourBtn,
+          retour(),
       );
-    });
-  });
-
-  // Au canapé : LB / RB changent d'onglet (en boucle) ; le reste va à la navigation habituelle.
-  $effect(() => {
-    if (!canape) return;
-    return prendreLaMain((c) => {
-      if (c !== 'precedent' && c !== 'suivant') return false;
-      const l = ongletsMontres;
-      const i = l.findIndex((o) => o.cle === onglet);
-      const o = l[(i + (c === 'suivant' ? 1 : -1) + l.length) % l.length];
-      changerOnglet(o.cle);
-      tick().then(() => selectionner(page_?.querySelector<HTMLElement>(`[role="tab"][data-onglet="${o.cle}"]`)));
-      return true;
     });
   });
 
@@ -458,28 +451,30 @@
     selectionner(elementDe(cle, 'nom'));
   }
 
-  /** Échap (ou B à la manette) : replier la ligne dépliée (canapé), vider la recherche (bureau), sinon revenir — jamais
-   * par-dessus une fenêtre maison (elle se ferme d'abord). */
-  function touche(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || fenetreOuverte()) return;
-    e.preventDefault();
+  /** Le geste local d'Échap : `true` s'il a servi (vider la recherche au bureau, replier la ligne dépliée au canapé). */
+  function gesteLocal(e: KeyboardEvent): boolean {
     if (!canape && e.target === champ && recherche) {
       recherche = '';
       surRecherche();
-      return;
+      return true;
     }
     if (canape) {
       const cle = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('li[data-cle]')?.dataset.cle;
-      if (cle && deplies.includes(cle)) {
+      if (cle && deplies.includes(cle) && page_?.contains(document.activeElement)) {
         replier(cle);
-        return;
+        return true;
       }
     }
-    history.back();
+    return false;
   }
-</script>
 
-<svelte:window onkeydown={touche} />
+  // TM1 : le geste local passe par l'unique écouteur de la coquille (seulement quand la liste est à l'écran).
+  const echapTM = getContext<EchapTM | undefined>(CLE_ECHAP_TM);
+  $effect(() => {
+    if (!echapTM) return;
+    return echapTM.brancher({ echap: (e) => estAffiche(page_) && gesteLocal(e) });
+  });
+</script>
 
 {#snippet ligne(x: M)}
   {@const ouverte = canape && deplies.includes(x.cle)}
@@ -511,10 +506,6 @@
 {/snippet}
 
 <div class="page-mods" class:canape bind:this={page_}>
-  <header>
-    <button class="btn" bind:this={retourBtn} onclick={() => history.back()}>← Retour</button>
-    <h1>🧩 Mods{titre ? ` — ${titre}` : ''}</h1>
-  </header>
   {#if selecteur}{@render selecteur()}{/if}
   {#if panneau}
     <!-- MS2 : tout ce qui suit la barre du haut est le panneau de son onglet choisi. -->
@@ -616,40 +607,19 @@
 {/snippet}
 
 <style>
+  /* TM1 : la coquille porte les marges, la hauteur et le défilement (marge de sécurité de la télé au canapé). */
   .page-mods {
     display: grid;
     gap: calc(12 * var(--u));
-    padding: calc(20 * var(--u));
-    max-width: calc(1200 * var(--u));
-    margin: 0 auto;
     width: 100%;
     box-sizing: border-box;
     align-content: start;
-    overflow: auto;
-    height: 100%;
-  }
-  /* Au canapé : marge de sécurité de la télé (charte § 7) ; la page défile, la manette suit le focus. */
-  .page-mods.canape {
-    padding: 5vh 5vw;
-    height: 100vh;
-    max-width: calc(1000 * var(--u));
   }
   /* MS2 : le panneau de l'onglet choisi garde l'espacement de la page. */
   .panneau {
     display: grid;
     gap: calc(12 * var(--u));
     min-width: 0;
-  }
-  header {
-    display: flex;
-    align-items: center;
-    gap: calc(14 * var(--u));
-    flex-wrap: wrap;
-  }
-  h1 {
-    margin: 0;
-    font-size: calc(22 * var(--u));
-    overflow-wrap: anywhere;
   }
   .filtre {
     width: 100%;

@@ -190,7 +190,7 @@ pub const PROGRAMME_INCONNU: &str =
 pub const AUTRE_JEU: &str = "Ce trainer est fait pour un autre jeu : rien n'est installé ni lancé.";
 
 /// Le trainer posé n'est pas à la révision servie par Firehouse.
-pub const A_METTRE_A_JOUR: &str = "Une nouvelle version de ce trainer existe : mets à jour le trainer depuis la page 🧩 Mods du jeu, puis relance.";
+pub const A_METTRE_A_JOUR: &str = "Une nouvelle version de ce trainer existe : mets à jour le trainer depuis la page 🎯 Triches et mods du jeu, puis relance.";
 
 /// Vérifie que ce trainer va avec CE jeu sur CE PC : ses bits contre l'en-tête PE du programme du jeu (illisible :
 /// refus), .NET Framework présent s'il en a besoin (jamais installé par Frogtend), et sa signature Authenticode valide

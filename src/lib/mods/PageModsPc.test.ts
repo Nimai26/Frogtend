@@ -81,11 +81,17 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   informer: (...a: unknown[]) => f.informer(...a),
 }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {}, pc: simu.pc }, reglerPc: (...a: unknown[]) => f.reglerPc(...a) }));
+// TM1 : la coquille « 🎯 Triches et mods » monte la page des mods ; son onglet Triches est remplacé par une page factice.
+vi.mock('./PageTriches.svelte', async () => ({ default: (await import('./essaisPageTriches.svelte')).default }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}), replaceState: vi.fn() }));
 vi.mock('$lib/ludotheque/jeu.svelte', async () => {
   const { partieSimulee, jeuSimule } = await import('./essaisPartie.svelte');
   return {
   lancementImpossible: () => simu.enPartie || partieSimulee.enCours,
+  partie: { enJeu: null },
   modsPcPossibles: () => simu.possibles && jeuSimule.possibles,
+  // Revue TM1 : un jeu sans mods possibles garde « 🧩 Installés » quand il reste des mods de Vortex.
+  restesModsPc: async () => !(simu.possibles && jeuSimule.possibles) && !!simu.vortex && (await import('./vortex')).blocVortexVisible(simu.vortex),
   retirerModPose: (...a: unknown[]) => f.retirerModPose(...a),
   installerModPropose: (...a: unknown[]) => f.installerModPropose(...a),
   };
@@ -93,14 +99,14 @@ vi.mock('$lib/ludotheque/jeu.svelte', async () => {
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu.tele }));
 vi.mock('$lib/parties/abriAvant', () => ({ avecAbriAvant: (...a: unknown[]) => f.abri(...(a as Parameters<typeof f.abri>)) }));
 vi.mock('./progres.svelte', () => ({ avecProgres: async (_m: string, _a: boolean, travail: (s: number) => Promise<unknown>) => travail(42) }));
-const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/mods?jeu=12&titre=Un%20jeu&sorte=pc') }));
+const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/triches?jeu=12&titre=Un%20jeu') }));
 vi.mock('$app/state', () => ({
   get page() {
     return adresse;
   },
 }));
 
-import PageModsPc from './PageModsPc.svelte';
+import PageTrichesEtMods from './PageTrichesEtMods.svelte';
 import { jeuSimule, partieSimulee } from './essaisPartie.svelte';
 import { oublierFichesDeLaSession, REESSAI_FICHE_MS } from './modsPc.svelte';
 import { etat } from '$lib/etat.svelte';
@@ -137,9 +143,9 @@ async function attendre() {
   }
 }
 async function ouvrir(canape = false) {
-  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/mods?jeu=12&titre=Un%20jeu&sorte=pc`);
+  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/triches?jeu=12&titre=Un%20jeu`);
   if (canape) document.documentElement.setAttribute('data-taodbox', '');
-  render(PageModsPc);
+  render(PageTrichesEtMods);
   await attendre();
 }
 const lignes = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')];
@@ -162,6 +168,7 @@ beforeEach(() => {
   simu.possibles = true;
   simu.enPartie = false;
   simu.tele.charge = true;
+  simu.tele.jeux = {};
   partieSimulee.enCours = false;
   jeuSimule.possibles = true;
   for (const x of Object.values(f)) x.mockClear();
@@ -226,7 +233,9 @@ describe('le bandeau d’un jeu à anti-triche (Seb, 08/12)', () => {
 describe('la page des mods d’un jeu PC, au bureau', () => {
   it('le titre, le résumé, les onglets par origine (un onglet vide ne se montre pas), une commande par ligne', async () => {
     await ouvrir();
-    expect(screen.getByRole('heading', { name: '🧩 Mods — Un jeu' })).toBeTruthy();
+    // TM1 : un seul titre et un seul « ← Retour », ceux de la page « 🎯 Triches et mods ».
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['🎯 Triches et mods — Un jeu']);
+    expect(screen.getAllByRole('button', { name: '← Retour' })).toHaveLength(1);
     // MS2 : « Installés » ne montre que ce qui est DANS le jeu ; le passé est replié en bas (avec ses nombres).
     expect(screen.getByText('1 mod posé par Frogtend · 1 ancien mod remis dans le jeu')).toBeTruthy();
     expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
@@ -416,17 +425,27 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     expect(nomsAffiches()).toEqual(['DXVK', 'Remis A', 'Rangé B', 'Rangé C']);
   });
 
-  it('un jeu dont la boutique n’est pas encore acceptée : seulement ses anciens mods de Vortex, rien n’est lu pour le reste', async () => {
+  it('revue TM1 : Vortex présent, boutique non acceptée — « 🧩 Installés · 🎯 Triches », le bloc du retrait visible ; les mods posés ne sont pas lus', async () => {
     simu.possibles = false;
+    simu.vortex = vortex({ present: true, mods: [vm('Posé V')], fichiers: 3, octets: 10 });
+    simu.tele.jeux = { 12: { titre: 'Un jeu', plateforme: 'Windows', installation: { dossier: 'X' } } };
+    await ouvrir();
+    const barre = screen.getByRole('tablist', { name: 'Triches et mods de ce jeu' });
+    expect(within(barre).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['🧩 Installés', '🎯 Triches']);
+    expect(within(barre).getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('button', { name: /Mods : 1 mod posé par Vortex/ })).toBeTruthy();
+    expect(screen.getByText('Frogtend ne sait pas encore poser de mods dans ce jeu (sa boutique, ou un jeu lancé par un émulateur).')).toBeTruthy();
+    expect(f.modsInstalles).not.toHaveBeenCalled();
+  });
+
+  it('TM1 : une boutique pas encore acceptée et rien de Vortex — « 🎯 Triches » seul, sans barre ; rien n’est lu pour les mods', async () => {
+    simu.possibles = false;
+    simu.vortex = null;
     await ouvrir();
     expect(f.modsInstalles).not.toHaveBeenCalled();
-    expect(f.jeuTriches).not.toHaveBeenCalled();
-    // MS2 : pas de barre d'onglets (Frogtend ne pose rien dans ce jeu) : « Installés » seul.
-    expect(screen.queryByRole('tablist', { name: 'Mods de ce jeu' })).toBeNull();
-    expect(nomsAffiches()).toEqual(['Remis A']);
-    await deplierPasse();
-    expect(nomsAffiches()).toEqual(['Remis A', 'Rangé B', 'Rangé C']);
-    expect(screen.getByText(/ne sait pas encore poser de mods dans ce jeu/)).toBeTruthy();
+    expect(screen.queryByRole('tablist', { name: 'Triches et mods de ce jeu' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Triches factices' })).toBeTruthy();
+    expect(lignes()).toHaveLength(0);
   });
 
   it('Vortex encore là : le bloc du retrait (lot M1) en tête, sans les listes en double ; « Tout remettre » n’est pas proposé ici', async () => {
@@ -438,12 +457,12 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
 
   it('Vortex encore là sans mod connu, ou un refus du cœur : le bloc du lot M1 est montré aussi', async () => {
     simu.vortex = vortex({ present: true });
-    const { unmount } = render(PageModsPc);
+    const { unmount } = render(PageTrichesEtMods);
     await attendre();
     expect(screen.getByRole('button', { name: /Mods : des mods posés par Vortex/ })).toBeTruthy();
     unmount();
     simu.vortex = vortex({ retires: [vm('Rangé B')], refus: 'Le jeu a changé de dossier : rien n’est retiré.' });
-    render(PageModsPc);
+    render(PageTrichesEtMods);
     await attendre();
     expect(screen.getByText('Le jeu a changé de dossier : rien n’est retiré.')).toBeTruthy();
   });
@@ -575,20 +594,27 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
 });
 
 describe('la page des mods d’un jeu PC, au canapé', () => {
-  it('pas de recherche, la sélection sur le premier mod, LB / RB changent d’onglet', async () => {
+  it('pas de recherche, la sélection sur le premier mod ; TM1 : LB / RB parcourent la barre du haut (en boucle), les sortes de mods à la croix + A', async () => {
     await ouvrir(true);
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(document.activeElement?.textContent?.trim()).toBe('DXVK');
+    const haut = () => screen.getByRole('tablist', { name: 'Triches et mods de ce jeu' });
+    const choisiHaut = () => within(haut()).getByRole('tab', { selected: true }).textContent?.trim();
+    appliquer('precedent');
+    await attendre();
+    // En boucle : avant « Installés », « Triches » (monté à ce premier passage), la sélection sur l'onglet.
+    expect(choisiHaut()).toBe('🎯 Triches');
+    expect(document.activeElement).toBe(within(haut()).getByRole('tab', { name: '🎯 Triches' }));
+    expect(screen.getByRole('region', { name: 'Triches factices' })).toBeTruthy();
     appliquer('suivant');
     await attendre();
-    expect(screen.getByRole('tab', { name: '✅ Posés par Frogtend (1)' }).getAttribute('aria-selected')).toBe('true');
-    appliquer('precedent');
-    appliquer('precedent');
+    expect(choisiHaut()).toBe('🧩 Installés');
+    // Les sortes de mods n'ont pas bougé ; elles se choisissent à la croix, puis A.
+    expect(screen.getByRole('tab', { name: 'Tout (2)' }).getAttribute('aria-selected')).toBe('true');
+    screen.getByRole('tab', { name: '🧩 Anciens mods remis (1)' }).focus();
+    appliquer('valider');
     await attendre();
-    expect(screen.getByRole('tab', { name: '🧩 Anciens mods remis (1)' }).getAttribute('aria-selected')).toBe('true');
     expect(nomsAffiches()).toEqual(['Remis A']);
-    // LB / RB ne touchent jamais à la barre du haut.
-    expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('un retrait interrompu : « ▶ Reprendre le retrait » prend la sélection (pas la première ligne)', async () => {
@@ -1010,7 +1036,7 @@ describe('la fiche française d’un mod posé (06/12, Seb : « la description d
 // = ce qui est dans le jeu, les mods proposés par Firehouse dans « Trouver des mods », le passé de Vortex replié en bas,
 // l'urgence en tête.
 describe('MS2 : l’écran d’arrivée', () => {
-  const barre = () => screen.queryByRole('tablist', { name: 'Mods de ce jeu' });
+  const barre = () => screen.queryByRole('tablist', { name: 'Triches et mods de ce jeu' });
   const choisi = () => barre()?.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim();
   /** Les mods proposés par Firehouse, montrés dans « Trouver des mods ». */
   const proposes = () => screen.queryByRole('region', { name: /^⬇ Proposés par Firehouse/ });
@@ -1020,10 +1046,12 @@ describe('MS2 : l’écran d’arrivée', () => {
     simu.vortex = null;
     let rendre: (x: unknown) => void = () => {};
     f.modsInstalles.mockImplementation(() => new Promise((r) => (rendre = r)));
-    render(PageModsPc);
+    render(PageTrichesEtMods);
     await attendre();
-    // Avant la décision : ni barre ni liste, « Chargement… ».
-    expect(barre()).toBeNull();
+    // Avant la décision : la barre (Triches s'atteint déjà ; « Installés » porte la sélection d'office, pour Tab — revue
+    // TM1), ni liste ; « Chargement… ».
+    expect(barre()).toBeTruthy();
+    expect(choisi()).toBe('🧩 Installés');
     expect(screen.getByText('Chargement…')).toBeTruthy();
     rendre([]);
     await attendre();
@@ -1054,21 +1082,22 @@ describe('MS2 : l’écran d’arrivée', () => {
     }
   });
 
-  it('un jeu où Frogtend ne pose pas de mods : pas de barre, « Installés » seul', async () => {
+  it('TM1 : un jeu où Frogtend ne pose pas de mods — pas de barre, « 🎯 Triches » seul (aucun panneau d’onglet)', async () => {
     simu.possibles = false;
     await ouvrir();
     expect(barre()).toBeNull();
     expect(screen.queryByRole('tabpanel')).toBeNull();
-    expect(screen.getByRole('region', { name: 'Où en sont les mods' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Où en sont les mods' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Triches factices' })).toBeTruthy();
   });
 
   it('la barre du haut : de vrais onglets, le panneau de l’onglet choisi, flèches au bureau ; jamais rien sur le focus seul', async () => {
     await ouvrir();
     const onglets = within(barre()!).getAllByRole('tab');
-    expect(onglets.map((t) => t.textContent?.trim())).toEqual(['🧩 Installés', '📚 Trouver des mods', '📦 Packs']);
-    expect(onglets.map((t) => t.getAttribute('data-mode'))).toEqual(['mes', 'tous', 'packs']);
+    expect(onglets.map((t) => t.textContent?.trim())).toEqual(['🧩 Installés', '📚 Trouver des mods', '📦 Packs', '🎯 Triches']);
+    expect(onglets.map((t) => t.getAttribute('data-tm'))).toEqual(['installes', 'trouver', 'packs', 'triches']);
     // Seul l'onglet choisi reçoit Tab ; il commande le panneau.
-    expect(onglets.map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+    expect(onglets.map((t) => t.tabIndex)).toEqual([0, -1, -1, -1]);
     const panneau = screen.getByRole('tabpanel');
     expect(onglets[0].getAttribute('aria-controls')).toBe(panneau.id);
     expect(panneau.getAttribute('aria-labelledby')).toBe(onglets[0].id);
@@ -1213,7 +1242,7 @@ describe('MS2 : l’écran d’arrivée', () => {
     appliquer('valider');
     await attendre();
     expect(choisi()).toBe('📚 Trouver des mods');
-    expect(screen.getByRole('contentinfo').textContent).toMatch(/la barre du haut et le tri/);
+    expect(screen.getByRole('contentinfo').textContent).toMatch(/les sortes de mods et le tri/);
     // La section repliée se déplie aussi à la manette (A).
     within(barre()!).getByRole('tab', { name: '🧩 Installés' }).focus();
     appliquer('valider');
@@ -1266,17 +1295,17 @@ describe('MS2 : les corrections de la revue interface', () => {
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: '🧩 Installés' }));
   });
 
-  it('le jeu devient modifiable avant tout choix : la barre reste, « Chargement… », puis la sélection est reposée (canapé)', async () => {
+  it('TM1 : le jeu devient modifiable avant tout choix — l’ouverture est reprise : la barre, « Chargement… », puis « Installés » et la sélection (canapé)', async () => {
     jeuSimule.possibles = false;
     await ouvrir(true);
-    expect(screen.queryByRole('tablist', { name: 'Mods de ce jeu' })).toBeNull();
-    expect(document.activeElement?.textContent?.trim()).toBe('Remis A');
+    expect(screen.queryByRole('tablist', { name: 'Triches et mods de ce jeu' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Triches factices' })).toBeTruthy();
     let rendre: (x: unknown) => void = () => {};
     f.modsInstalles.mockImplementation(() => new Promise((r) => (rendre = r)));
     jeuSimule.possibles = true;
     await attendre();
     expect(screen.getByText('Chargement…')).toBeTruthy();
-    expect(screen.getByRole('tablist', { name: 'Mods de ce jeu' })).toBeTruthy();
+    expect(screen.getByRole('tablist', { name: 'Triches et mods de ce jeu' })).toBeTruthy();
     rendre([pose('DXVK')]);
     await attendre();
     expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');

@@ -29,7 +29,9 @@
   import FicheBoutique from '$lib/boutiques/FicheBoutique.svelte';
   import { originesCarte } from '$lib/boutiques/copies';
   import { aDesEmplacements } from '$lib/parties/parties';
-  import { adressePageTriches, trichesPendantLaPartie } from '$lib/mods/pageTriches';
+  import { adresseTrichesEtMods, reprendreRetourTriches, retenirRetourTriches, trichesHorsPartie, trichesPendantLaPartie } from '$lib/mods/pageTriches';
+  import { selectionner } from '$lib/taodbox/manette.svelte';
+  import { tick } from 'svelte';
   import { estFicheBoutique } from './origine';
   import FicheDeLaCarte from './FicheDeLaCarte.svelte';
 
@@ -40,6 +42,17 @@
   const idPc = $derived(surPc?.id ?? j?.id ?? 0);
   /** Une partie en cours sur CETTE carte, quelle que soit la copie lancée (A6c). */
   const enJeuIci = $derived(partie.enJeu !== null && (partie.enJeu === idPc || !!j?.copies?.some((c) => c.id === partie.enJeu)));
+
+  /** TM1 : « 🎯 Triches et mods » — au retour, ce bouton reprend le focus (le seul mécanisme, commun à la fiche).
+   * `retour` : le jeu de CE panneau (pendant la partie, la page ouverte est celle de la copie lancée, mais c'est ce
+   * panneau qui reprend la sélection — même si la partie s'est finie entre-temps). */
+  function ouvrirTriches(id: number, retour = id) {
+    retenirRetourTriches(retour);
+    void goto(adresseTrichesEtMods(id, false));
+  }
+  function retourTriches(bouton: HTMLElement, id: number) {
+    if (reprendreRetourTriches(id)) tick().then(() => selectionner(bouton));
+  }
   const plateforme = $derived(ludo.plateformes.find((p) => p.nom === ludo.plateforme));
   const catalogue = $derived(ludo.espace === 'catalogue');
   /** Un jeu de boutique désinstallé hors de Frogtend (lot A) : sa ligne du PC peut rester (temps de jeu gardé), mais
@@ -167,7 +180,7 @@
           <!-- Le jeu RÉELLEMENT lancé (une autre copie d'un jeu réuni peut tourner : la page compare son id à la partie). -->
           {#if partie.enJeu !== null && trichesPendantLaPartie(enJeuIci, jeuSurPc(partie.enJeu))}
             {@const enCours = partie.enJeu}
-            <button class="btn grand" onclick={() => goto(adressePageTriches(enCours, false))}>🎯 Triches et mods</button>
+            <button class="btn grand" data-triches-et-mods use:retourTriches={idPc} onclick={() => ouvrirTriches(enCours, idPc)}>🎯 Triches et mods</button>
           {/if}
         {:else if partie.installation === idPc}
           <button class="btn primary grand" disabled>📦 Installation…</button>
@@ -193,6 +206,11 @@
         <button class="btn grand" onclick={() => gererLaCarte(idPc)} disabled={enJeuIci}>
           ⚙ Gérer le jeu <span class="muted">(installer, désinstaller, parties…)</span>
         </button>
+      {/if}
+      {#if !catalogue && !enJeuIci && surPc?.etat === 'telecharge' && trichesHorsPartie(surPc)}
+        <!-- TM1 (Seb, 16/12) : la page unique « 🎯 Triches et mods » (mods, packs, trainer, Cheat Engine, codes), aussi hors
+             partie ; elle remplace « 🧩 Gérer les mods » et « Ouvrir les mods » des blocs ci-dessous. -->
+        <button class="btn grand" data-triches-et-mods use:retourTriches={idPc} onclick={() => ouvrirTriches(idPc)}>🎯 Triches et mods</button>
       {/if}
       {#if j.id > 0}<button class="btn grand" onclick={() => goto(`/jeu/${j.id}`)}>📄 Voir la fiche</button>{/if}
       {#if surPc && (surPc.installation || surPc.etat === 'telecharge')}
@@ -238,9 +256,9 @@
     {#if !catalogue && estJeuDeBoutique(j) && j.source !== 'local'}<FicheDeLaCarte carte={j.id} {resumeBoutique} />{/if}
     {#if !catalogue}<BlocSucces jeu={j} surPc={!!surPc?.installation} idPc={idPc} />{/if}
     {#if !catalogue && surPc?.installation}<BlocContenus id={idPc} titre={j.titre} plateforme={surPc.plateforme ?? j.plateforme} />{/if}
-    <!-- M2a : les mods d'un jeu PC installé sur ce PC — un résumé et « 🧩 Gérer les mods » (la page des mods, où se
-         trouvent aussi les anciens mods de Vortex du lot M1) ; invisible s'il n'y a rien à gérer. -->
-    {#if !catalogue && surPc?.installation && aDesEmplacements(surPc.plateforme ?? j.plateforme)}<ResumeModsPc id={idPc} titre={j.titre} />{/if}
+    <!-- M2a : les mods d'un jeu PC installé sur ce PC — un résumé (TM1 : la page s'ouvre par « 🎯 Triches et mods »,
+         où se trouvent aussi les anciens mods de Vortex du lot M1) ; invisible s'il n'y a rien à gérer. -->
+    {#if !catalogue && surPc?.installation && aDesEmplacements(surPc.plateforme ?? j.plateforme)}<ResumeModsPc id={idPc} />{/if}
     <!-- Un jeu importé de ton disque, sans fiche : son résumé trouvé dans la base de Firehouse (contrat 1.32). -->
     {#if j.id < 0 && j.source === 'local'}<ResumeBase jeu={j.id} genresConnus={j.genres.length > 0} />{/if}
     {#if j.genres.length}

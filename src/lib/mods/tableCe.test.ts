@@ -2,7 +2,22 @@ import { describe, expect, it } from 'vitest';
 import kcd from '../../../src-tauri/fixtures/tables168/triche-recherche-kcd.json';
 import type { TableCeServie, TablePoseeCe } from '$lib/api';
 import { appelsEnMots, CE_TROP_ANCIEN, estTableServie, etatTableCe, poseesSansService, questionScript, TABLE_ABIMEE, tableCeAffichee, texteEntree, texteRefusTable, VERSION_CE_INCONNUE, versionAuMoins } from './tableCe';
-import { adressePageTriches, focusApresAction, reprendreRetourTriches, retenirRetourTriches, trichesPendantLaPartie } from './pageTriches';
+import {
+  adresseDepuisAncienneRouteMods,
+  adresseTrichesEtMods,
+  detailTrichesEtMods,
+  focusApresAction,
+  gardesEchap,
+  libelleOngletTM,
+  ongletDemande,
+  ongletOuverture,
+  ongletsTM,
+  reprendreRetourTriches,
+  retenirRetourTriches,
+  sorteTM,
+  trichesHorsPartie,
+  trichesPendantLaPartie,
+} from './pageTriches';
 
 describe('une table Cheat Engine de /triche', () => {
   it('se lit sous la forme du contrat 13 (un lien)', () => {
@@ -185,9 +200,76 @@ describe('le texte d’une entrée (1.68, Firehouse 4.67.0)', () => {
 });
 
 describe('la page 🎯 Triches et mods', () => {
-  it('son adresse au bureau et au canapé', () => {
-    expect(adressePageTriches(42, false)).toBe('/triches?jeu=42');
-    expect(adressePageTriches(42, true)).toBe('/taodbox/triches?jeu=42');
+  it('son adresse au bureau et au canapé, avec l’onglet voulu', () => {
+    expect(adresseTrichesEtMods(42, false)).toBe('/triches?jeu=42');
+    expect(adresseTrichesEtMods(42, true)).toBe('/taodbox/triches?jeu=42');
+    expect(adresseTrichesEtMods(42, true, 'packs')).toBe('/taodbox/triches?jeu=42&onglet=packs');
+  });
+  it('TM1 : les anciennes adresses /mods mènent à la page unique (jeu PC : son onglet gardé ou absent ; Switch : « 🧩 Mods »)', () => {
+    const u = (s: string) => new URL(`http://localhost${s}`);
+    expect(adresseDepuisAncienneRouteMods(u('/mods?jeu=3&titre=Jeu%203&sorte=pc'))).toBe('/triches?jeu=3&titre=Jeu%203');
+    expect(adresseDepuisAncienneRouteMods(u('/taodbox/mods?jeu=1&titre=A&sorte=pc&onglet=trouver'))).toBe('/taodbox/triches?jeu=1&onglet=trouver&titre=A');
+    // Un onglet inconnu n'est pas recopié.
+    expect(adresseDepuisAncienneRouteMods(u('/mods?jeu=3&sorte=pc&onglet=xyz'))).toBe('/triches?jeu=3');
+    expect(adresseDepuisAncienneRouteMods(u('/mods?jeu=7&titre=Zelda'))).toBe('/triches?jeu=7&onglet=mods&titre=Zelda');
+    expect(adresseDepuisAncienneRouteMods(u('/taodbox/mods?jeu=7&titre=Zelda'))).toBe('/taodbox/triches?jeu=7&onglet=mods&titre=Zelda');
+  });
+  it('TM1 : les onglets selon le jeu (choix de Seb : à plat), décidés en local', () => {
+    expect(sorteTM({ installation: {}, plateforme: 'Windows' }, true)).toBe('pcMods');
+    expect(sorteTM({ installation: {}, plateforme: 'Nintendo Switch' }, false)).toBe('switch');
+    expect(sorteTM({ installation: null, plateforme: 'Nintendo Switch' }, false)).toBe('autre');
+    expect(sorteTM({ installation: {}, plateforme: 'Windows' }, false)).toBe('autre');
+    expect(sorteTM(undefined, false)).toBe('autre');
+    // Revue TM1 : un jeu PC sans mods possibles mais aux restes de Vortex garde « 🧩 Installés » (le retrait).
+    expect(sorteTM({ installation: {}, plateforme: 'Windows' }, false, true)).toBe('pcRestes');
+    expect(sorteTM({ installation: {}, plateforme: 'Windows' }, true, true)).toBe('pcMods');
+    expect(ongletsTM('pcRestes').map(libelleOngletTM)).toEqual(['🧩 Installés', '🎯 Triches']);
+    expect(ongletsTM('pcMods').map(libelleOngletTM)).toEqual(['🧩 Installés', '📚 Trouver des mods', '📦 Packs', '🎯 Triches']);
+    expect(ongletsTM('switch').map(libelleOngletTM)).toEqual(['🧩 Mods', '🎯 Triches']);
+    expect(ongletsTM('autre')).toEqual(['triches']);
+  });
+  it('TM1 : l’onglet d’ouverture (adresse, partie en cours, règle du jeu ; `null` : la page des mods PC décide)', () => {
+    expect(ongletDemande('pcMods', 'packs')).toBe('packs');
+    expect(ongletDemande('pcMods', 'mods')).toBeNull();
+    expect(ongletDemande('switch', 'installes')).toBeNull();
+    expect(ongletDemande('autre', null)).toBeNull();
+    expect(ongletOuverture('pcMods', null, false)).toBeNull();
+    expect(ongletOuverture('pcMods', null, true)).toBe('triches');
+    expect(ongletOuverture('pcMods', 'trouver', true)).toBe('trouver');
+    expect(ongletOuverture('switch', null, false)).toBe('mods');
+    expect(ongletOuverture('switch', 'triches', false)).toBe('triches');
+    expect(ongletOuverture('autre', null, false)).toBe('triches');
+    expect(ongletOuverture('pcRestes', null, false)).toBe('installes');
+    expect(ongletOuverture('pcRestes', null, true)).toBe('triches');
+    expect(ongletDemande('pcRestes', 'trouver')).toBeNull();
+  });
+  it('TM1 : le détail de l’entrée de « ⚙ Gérer le jeu » selon le jeu', () => {
+    expect(detailTrichesEtMods('pcMods', true)).toBe('mods, packs, triches — pour ce jeu');
+    expect(detailTrichesEtMods('switch', false)).toBe('mods, codes de triche — pour ce jeu');
+    expect(detailTrichesEtMods('switch', false, 1234)).toBe(`mods (${(1234).toLocaleString('fr-FR')}), codes de triche — pour ce jeu`);
+    expect(detailTrichesEtMods('autre', true)).toBe('Cheat Engine, tables — pour ce jeu');
+    expect(detailTrichesEtMods('pcRestes', true)).toBe('mods de Vortex à retirer, Cheat Engine, tables — pour ce jeu');
+    expect(detailTrichesEtMods('autre', false)).toBe('codes de triche — pour ce jeu');
+  });
+  it('TM1 : hors partie, pour un jeu installé ici et pas importé par une autre personne', () => {
+    expect(trichesHorsPartie({ installation: {} })).toBe(true);
+    expect(trichesHorsPartie({ installation: {}, d_un_autre: true })).toBe(false);
+    expect(trichesHorsPartie({ installation: null })).toBe(false);
+    expect(trichesHorsPartie(undefined)).toBe(false);
+  });
+  it('TM1 : les gardes d’Échap — une action en route bloque, un geste local sert, débranchées elles ne comptent plus', () => {
+    const g = gardesEchap();
+    const e = new KeyboardEvent('keydown', { key: 'Escape' });
+    expect([g.occupe(), g.local(e)]).toEqual([false, false]);
+    let occupe = true;
+    const d1 = g.ctx.brancher({ occupe: () => occupe });
+    const d2 = g.ctx.brancher({ echap: () => true });
+    expect([g.occupe(), g.local(e)]).toEqual([true, true]);
+    occupe = false;
+    expect(g.occupe()).toBe(false);
+    d1();
+    d2();
+    expect(g.local(e)).toBe(false);
   });
   it('le retour du focus : pour ce jeu seulement, une seule fois', () => {
     retenirRetourTriches(42);
@@ -218,6 +300,9 @@ describe('le focus après la pose d’une table (U2)', () => {
     expect(focusApresAction(sansRetour.querySelector('li'), sansRetour)?.id).toBe('avant');
     expect(focusApresAction(null, seule)?.id).toBe('r');
     expect(focusApresAction(null, null)).toBeNull();
+    // Revue TM1 : jamais dans un panneau caché de la coquille.
+    const cache = page('<div hidden><div id="p"><ul><li data-table-ce="a"><button id="b">x</button></li></ul></div></div>');
+    expect(focusApresAction(cache.querySelector('li'), cache.querySelector('#p'))).toBeNull();
   });
 });
 

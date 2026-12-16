@@ -14,6 +14,8 @@
   import { api, type OutilsPcEtat } from '$lib/api';
   import { choisirDossierOutilsModsAuCanape, LECTURE_IMPOSSIBLE } from '$lib/mods/outilsPc';
   import { installerLesOutils as installerLesOutilsUneFois } from '$lib/emulateurs/outils.svelte';
+  import { goto } from '$app/navigation';
+  import { adresseTrichesEtMods, reprendreRetourTriches, retenirRetourTriches, trichesHorsPartie } from '$lib/mods/pageTriches';
 
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
   const titre = $derived(page.url.searchParams.get('titre') ?? tele.jeux[jeu]?.titre ?? '');
@@ -68,11 +70,19 @@
   let enregistrement = $state(false);
   let page_ = $state<HTMLElement | null>(null);
 
-  // Le focus part sur « ← Retour » : la croix descend ensuite vers les interrupteurs (jamais un écran sans focus).
+  // Le focus part sur « ← Retour » : la croix descend ensuite vers les interrupteurs (jamais un écran sans focus). Au
+  // retour de « 🎯 Triches et mods » (TM1) : sur son bouton.
   $effect(() => {
-    void jeu;
-    tick().then(() => selectionner(page_?.querySelector<HTMLButtonElement>('button')));
+    const retour = reprendreRetourTriches(jeu);
+    tick().then(() => selectionner((retour ? page_?.querySelector<HTMLButtonElement>('[data-triches-et-mods]') : null) ?? page_?.querySelector<HTMLButtonElement>('button')));
   });
+
+  /** TM1 (Seb, 16/12) : la page unique « 🎯 Triches et mods » du jeu, au canapé (mods, packs, trainer, tables, codes). */
+  const trichesPossibles = $derived(trichesHorsPartie(tele.jeux[jeu]));
+  function ouvrirTriches() {
+    retenirRetourTriches(jeu);
+    void goto(adresseTrichesEtMods(jeu, true));
+  }
 
   /** « Mettre à jour tout seul les mods » : le réglage du profil, défait d'ici aussi (pas d'options à la souris au
    * canapé). */
@@ -178,10 +188,18 @@
         <button class="btn" aria-describedby="outils-globaux-libelle" aria-disabled={enregistrement} onclick={installerLesOutils}>🧰 Installer les outils</button>
       </div>
     {/if}
+    {#if trichesPossibles}
+      <!-- TM1 (Seb, 16/12) : la seule porte vers les mods et les triches du jeu (elle remplace « 🧩 Gérer les mods » et
+           « Ouvrir les mods » des blocs ci-dessous, qui gardent leur résumé). -->
+      <div class="auto">
+        <span id="triches-libelle">🎯 Les mods et les triches de ce jeu</span>
+        <button class="btn" data-triches-et-mods aria-describedby="triches-libelle" onclick={ouvrirTriches}>🎯 Triches et mods</button>
+      </div>
+    {/if}
     <BlocContenus id={jeu} {titre} {plateforme} deplie bind:vide />
-    <!-- M2a : les mods d'un jeu PC — un résumé et « 🧩 Gérer les mods », qui ouvre leur page au canapé (à la manette :
+    <!-- M2a : les mods d'un jeu PC — un résumé (à la manette, la page s'ouvre par « 🎯 Triches et mods » ci-dessus :
          posés par Frogtend, proposés par Firehouse, anciens mods de Vortex remis ou rangés, retrait de Vortex). -->
-    {#if jeuPc}<ResumeModsPc id={jeu} {titre} />{/if}
+    {#if jeuPc}<ResumeModsPc id={jeu} />{/if}
     {#if vide && !jeuPc}<p class="muted">Rien à régler pour ce jeu : il n’a ni mise à jour, ni DLC, ni mod.</p>{/if}
   {:else}
     <p class="muted">Ce jeu n’est pas sur ce PC.</p>

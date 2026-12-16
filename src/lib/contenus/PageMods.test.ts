@@ -4,7 +4,7 @@
 // recherche, LB / RB, A déplie, B replie puis revient.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
-import { DK, REMIX, SHA, attendre, choisirMod, cocher, confirmer, dk, liste, mod, remettre, simu, tailleMusiques, telecharger, INACTIF, type Mod } from './essaisMods';
+import { DK, REMIX, SHA, attendre, choisirMod, cocher, confirmer, dk, liste, lister, mod, remettre, simu, tailleMusiques, telecharger, INACTIF, type Mod } from './essaisMods';
 
 vi.mock('$lib/api', async () => (await import('./essaisMods')).apiSimulee());
 vi.mock('$lib/dialogues/fenetres.svelte', async () => (await import('./essaisMods')).fenetresSimulees());
@@ -18,17 +18,25 @@ vi.mock('$app/state', () => ({
   },
 }));
 
-import PageMods from './PageMods.svelte';
+// TM1 : la coquille « 🎯 Triches et mods » (son onglet Triches remplacé par une page factice).
+vi.mock('$lib/mods/PageTriches.svelte', async () => ({ default: (await import('$lib/mods/essaisPageTriches.svelte')).default }));
+const nav = vi.hoisted(() => ({ goto: vi.fn(async () => {}), replaceState: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
+
+import PageTrichesEtMods from '$lib/mods/PageTrichesEtMods.svelte';
 import { appliquer } from '$lib/taodbox/manette.svelte';
 
 const retour = vi.spyOn(history, 'back').mockImplementation(() => {});
 
+/** TM1 : la page des mods Switch vit toujours dans la coquille « 🎯 Triches et mods » (onglet « 🧩 Mods »). */
 async function ouvrir(canape = false) {
-  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/mods?jeu=7&titre=Zelda`);
+  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/triches?jeu=7&titre=Zelda`);
   if (canape) document.documentElement.setAttribute('data-taodbox', '');
-  render(PageMods);
+  render(PageTrichesEtMods);
   await attendre();
 }
+/** La barre des sortes de mods (sous la barre du haut de la coquille). */
+const sortes = () => within(screen.getByRole('tablist', { name: 'Sortes de mods' }));
 const ligneDe = (cle: string) => document.querySelector<HTMLElement>(`li[data-cle="${cle}"]`)!;
 const nomsAffiches = () => [...document.querySelectorAll<HTMLElement>('li[data-cle]')].map((l) => l.dataset.cle);
 const detail = () => screen.getByRole('complementary', { name: 'Fiche du mod' });
@@ -54,7 +62,7 @@ describe('la page des mods, au bureau', () => {
       mod({ cle: 'b-000000000001', nom: 'Clean UI', compat: 'pas_verifie', emulateurs_essayes: [] }),
     ]);
     await ouvrir();
-    expect(screen.getByRole('heading', { name: '🧩 Mods — Zelda' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('🎯 Triches et mods — Zelda');
     const inter = screen.getAllByRole('switch');
     expect(inter).toHaveLength(1);
     expect(inter[0].getAttribute('aria-checked')).toBe('true');
@@ -103,7 +111,7 @@ describe('la page des mods, au bureau', () => {
       dk({ type: 'contenu' }),
     ]);
     await ouvrir();
-    const onglets = screen.getAllByRole('tab').map((t) => t.textContent?.trim());
+    const onglets = sortes().getAllByRole('tab').map((t) => t.textContent?.trim());
     expect(onglets).toEqual(['Tout (6)', '⭐ Recommandés (2)', 'Technique (1)', 'Apparence (2)', 'Contenu (1)', 'Autre (1)', '🎵 Musiques (1)', '📝 Pas encore décrit (1)']);
     expect(screen.getByRole('tab', { name: 'Tout (6)' }).getAttribute('aria-selected')).toBe('true');
     await fireEvent.click(screen.getByRole('tab', { name: 'Apparence (2)' }));
@@ -337,7 +345,7 @@ describe('la page des mods, au bureau', () => {
     simu.reponse = liste([mod({ cle: 'a-000000000001', nom: 'A', type: 'technique' }), mod({ cle: 'b-000000000001', nom: 'B', type: 'triche' })]);
     await ouvrir();
     const tout = screen.getByRole('tab', { name: 'Tout (2)' });
-    expect(screen.getAllByRole('tab').filter((t) => t.tabIndex === 0)).toEqual([tout]);
+    expect(sortes().getAllByRole('tab').filter((t) => t.tabIndex === 0)).toEqual([tout]);
     tout.focus();
     await fireEvent.keyDown(tout, { key: 'ArrowRight' });
     await attendre();
@@ -486,22 +494,21 @@ describe('la page des mods, au canapé', () => {
     expect(screen.queryByRole('complementary')).toBeNull();
   });
 
-  it('LB / RB changent d’onglet (en boucle), la sélection suit', async () => {
+  it('TM1 : LB / RB sont à la barre du haut (🧩 Mods ↔ 🎯 Triches), jamais aux sortes de mods ; les sortes à la croix puis A', async () => {
     simu.reponse = liste([mod({ cle: 'a-000000000001', nom: 'A', type: 'technique' }), mod({ cle: 'b-000000000001', nom: 'B', type: 'triche' })]);
     await ouvrir(true);
     appliquer('suivant');
     await attendre();
-    expect(screen.getByRole('tab', { name: 'Technique (1)' }).getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Technique (1)' }));
+    expect(screen.getByRole('tab', { name: '🎯 Triches' }).getAttribute('aria-selected')).toBe('true');
+    appliquer('precedent');
+    await attendre();
+    expect(screen.getByRole('tab', { name: '🧩 Mods' }).getAttribute('aria-selected')).toBe('true');
+    expect(sortes().getByRole('tab', { name: 'Tout (2)' }).getAttribute('aria-selected')).toBe('true');
+    sortes().getByRole('tab', { name: 'Technique (1)' }).focus();
+    appliquer('valider');
+    await attendre();
+    expect(sortes().getByRole('tab', { name: 'Technique (1)' }).getAttribute('aria-selected')).toBe('true');
     expect(nomsAffiches()).toEqual(['a-000000000001']);
-    appliquer('suivant');
-    await attendre();
-    expect(nomsAffiches()).toEqual(['b-000000000001']);
-    appliquer('suivant');
-    appliquer('precedent');
-    appliquer('precedent');
-    await attendre();
-    expect(screen.getByRole('tab', { name: 'Technique (1)' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('A sur le nom déplie la fiche dans la ligne ; B la replie, puis B revient', async () => {
@@ -565,5 +572,103 @@ describe('la page des mods, au canapé', () => {
     appliquer('bas');
     const apres = document.activeElement as HTMLElement;
     expect(commandes.indexOf(apres)).toBeGreaterThan(commandes.indexOf(ici));
+  });
+});
+
+// 🎯 TM1 (décision de Seb, 16/12) : la page des mods d'un jeu Switch est l'onglet « 🧩 Mods » de la page unique.
+describe('TM1 : embarquée dans « 🎯 Triches et mods »', () => {
+  async function ouvrirCoquille(canape = false, onglet = '') {
+    adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/triches?jeu=7${onglet ? `&onglet=${onglet}` : ''}`);
+    if (canape) document.documentElement.setAttribute('data-taodbox', '');
+    render(PageTrichesEtMods);
+    await attendre();
+  }
+  const barre = () => screen.getByRole('tablist', { name: 'Triches et mods de ce jeu' });
+  const ongletChoisi = () => within(barre()).getByRole('tab', { selected: true }).textContent?.trim();
+
+  beforeEach(() => {
+    nav.replaceState.mockClear();
+    lister.mockClear();
+  });
+
+  it('un seul titre et un seul « ← Retour » ; « 🧩 Mods · 🎯 Triches », Mods d’abord ; Triches monté au premier passage seulement', async () => {
+    simu.reponse = liste([mod()]);
+    await ouvrirCoquille();
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['🎯 Triches et mods — Zelda']);
+    expect(screen.getAllByRole('button', { name: '← Retour' })).toHaveLength(1);
+    expect(within(barre()).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['🧩 Mods', '🎯 Triches']);
+    expect(ongletChoisi()).toBe('🧩 Mods');
+    expect(screen.queryByRole('region', { name: 'Triches factices' })).toBeNull();
+    await fireEvent.click(screen.getByRole('tab', { name: '🎯 Triches' }));
+    await attendre();
+    expect(screen.getByRole('region', { name: 'Triches factices' })).toBeTruthy();
+    expect(nav.replaceState).toHaveBeenLastCalledWith(expect.objectContaining({ href: 'http://localhost/triches?jeu=7&onglet=triches' }), { onglet: 'triches' });
+    // Les mods restent montés, cachés (la liste n'est pas relue en revenant).
+    const lus = lister.mock.calls.length;
+    await fireEvent.click(screen.getByRole('tab', { name: '🧩 Mods' }));
+    await attendre();
+    expect(lister.mock.calls.length).toBe(lus);
+    expect(screen.getByRole('button', { name: '1080p' })).toBeTruthy();
+  });
+
+  it('?onglet=triches : ouverture sur Triches ; la page des mods ne se monte qu’au passage sur son onglet', async () => {
+    simu.reponse = liste([mod()]);
+    await ouvrirCoquille(false, 'triches');
+    expect(ongletChoisi()).toBe('🎯 Triches');
+    expect(lister).not.toHaveBeenCalled();
+  });
+
+  it('au canapé : LB / RB parcourent la barre du haut (en boucle, sélection sur l’onglet) ; les sortes de mods se choisissent à la croix + A', async () => {
+    simu.reponse = liste([mod({ cle: 'a-000000000001', nom: 'A', type: 'technique' }), mod({ cle: 'b-000000000001', nom: 'B', type: 'triche' })]);
+    await ouvrirCoquille(true);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'A' }));
+    appliquer('suivant');
+    await attendre();
+    expect(ongletChoisi()).toBe('🎯 Triches');
+    expect(document.activeElement).toBe(within(barre()).getByRole('tab', { name: '🎯 Triches' }));
+    appliquer('suivant');
+    await attendre();
+    expect(ongletChoisi()).toBe('🧩 Mods');
+    // Les onglets de la liste n'ont pas bougé : ils se choisissent à la croix, puis A.
+    expect(screen.getByRole('tab', { name: 'Tout (2)' }).getAttribute('aria-selected')).toBe('true');
+    screen.getByRole('tab', { name: 'Technique (1)' }).focus();
+    appliquer('valider');
+    await attendre();
+    expect(nomsAffiches()).toEqual(['a-000000000001']);
+    expect(screen.getByRole('contentinfo').textContent).toMatch(/LB \/ RB pour la barre du haut/);
+  });
+
+  it('B replie la ligne dépliée, puis quitte la page en UN seul retour (un seul écouteur d’Échap)', async () => {
+    simu.reponse = liste([mod({ description: 'Rend le jeu en 1080p.' })]);
+    await ouvrirCoquille(true);
+    const nom = screen.getByRole('button', { name: '1080p' });
+    nom.focus();
+    appliquer('valider');
+    await attendre();
+    expect(nom.getAttribute('aria-expanded')).toBe('true');
+    appliquer('retour');
+    await attendre();
+    expect(nom.getAttribute('aria-expanded')).toBe('false');
+    expect(retour).not.toHaveBeenCalled();
+    appliquer('retour');
+    expect(retour).toHaveBeenCalledTimes(1);
+  });
+
+  it('au bureau : Échap vide d’abord la recherche, puis un seul retour ; jamais par-dessus une fenêtre maison', async () => {
+    simu.reponse = liste([mod()]);
+    await ouvrirCoquille();
+    const champ = screen.getByRole('searchbox', { name: 'Chercher un mod' });
+    await fireEvent.input(champ, { target: { value: 'xyz' } });
+    await fireEvent.keyDown(champ, { key: 'Escape' });
+    expect((champ as HTMLInputElement).value).toBe('');
+    expect(retour).not.toHaveBeenCalled();
+    const d = document.createElement('div');
+    d.setAttribute('role', 'dialog');
+    document.body.append(d);
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(retour).not.toHaveBeenCalled();
+    d.remove();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(retour).toHaveBeenCalledTimes(1);
   });
 });

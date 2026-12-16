@@ -123,8 +123,8 @@
     <h2>🧩 Mods Switch</h2>
     <p>
       Pour certains jeux Switch, Firehouse propose des <strong>mods</strong> (image plus fine, interface plus propre…),
-      choisis et validés par un admin de Firehouse. Ils se trouvent sous les mises à jour et DLC, dans le panneau du
-      jeu (bouton <strong>🧩 Mods</strong>).
+      choisis et validés par un admin de Firehouse. Ils se trouvent dans la page <strong>🎯 Triches et mods</strong> du jeu
+      (bouton du panneau du jeu, ou ⚙ Gérer le jeu), onglet <strong>🧩 Mods</strong>.
     </p>
     <ul>
       <li><strong>⬇ Télécharger</strong> : Frogtend dit d’abord le poids et le temps ; rien ne part sans ton accord.</li>
@@ -145,8 +145,8 @@
       </li>
       <li>Pendant qu’un mod arrive, le jeu attend : il se lance dès que ses mods sont installés.</li>
       <li>
-        Au canapé (Taodbox) : sur un jeu Switch, appuie sur <strong>Y</strong> puis choisis <strong>🧩 Mods</strong>
-        (LB / RB pour changer d’onglet) ou <strong>⚙ Réglages du jeu (mises à jour, DLC)</strong> ; tout se règle à la
+        Au canapé (Taodbox) : sur un jeu Switch, appuie sur <strong>Y</strong> puis choisis <strong>🎯 Triches et
+        mods</strong> (LB / RB pour passer de 🧩 Mods à 🎯 Triches) ou <strong>⚙ Réglages du jeu (mises à jour, DLC)</strong> ; tout se règle à la
         manette (A pour allumer ou éteindre, B pour revenir).
       </li>
     </ul>
@@ -180,7 +180,7 @@
         Tant qu’il est ouvert, aucun jeu ne se lance ; à sa fermeture, tes parties sont sauvegardées comme après une
         partie (le temps passé n’est compté à aucun jeu).
       </li>
-      <li>Les triches et les mods se trouvent par jeu ; avant de modder, Frogtend propose une copie du jeu.</li>
+      <li>Les triches et les mods d’un jeu sont dans sa page <strong>🎯 Triches et mods</strong> (panneau du jeu, sa fiche, ou ⚙ Gérer le jeu) ; avant de modder, Frogtend propose une copie du jeu.</li>
       <li>
         Jeux Jaguar (BigPEmu) : les triches se cochent dans le menu en jeu (🎯 Triches) et valent dès la partie suivante.
         Au démarrage d’un jeu à triche cochée, BigPEmu montre sa fenêtre de triches : attends quelques secondes qu’elle

@@ -3,18 +3,15 @@
   // résumé et le bouton « 🧩 Ouvrir les mods (N) », même pour 2 mods (✅ Seb 26/11 : « dans plus de 300 mods, juste
   // dans la petite bande de droite, faire défiler c'est ingérable »). La liste, les onglets et la recherche sont sur la
   // page des mods (PageMods). La logique est partagée (`ModsSwitchJeu`) ; ici, seulement ses deux effets.
-  import { goto } from '$app/navigation';
+  // TM1 (16/12) : plus de bouton « Ouvrir les mods » ici — la page s'ouvre par « 🎯 Triches et mods », le bouton unique du
+  // panneau (bureau) et de « ⚙ Réglages du jeu » (canapé) ; le résumé reste en texte.
   import { etat } from '$lib/etat.svelte';
-  import { auCanape } from '$lib/taodbox/canape';
-  import { selectionner } from '$lib/taodbox/manette.svelte';
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { lignesRemarque } from './contenus';
   import { ModsSwitchJeu } from './modsSwitch.svelte';
-  import { adressePageMods, reprendreRetourMods, retenirRetourMods } from './pageMods';
   import {
     blocModsVisible,
     etapeModsAnnoncee,
-    libelleOuvrirMods,
     libellePreparer,
     ligneAllumesPasUtilises,
     ligneEtatListe,
@@ -36,9 +33,6 @@
   }: { id: number; titre: string; etatBloc?: 'attente' | 'vide' | 'visible' } = $props();
 
   const ms = new ModsSwitchJeu();
-  let bouton = $state<HTMLButtonElement | null>(null);
-  // Au retour de la page des mods : le focus revient sur « Ouvrir les mods » (consommé une seule fois, à l'ouverture).
-  let retour = $state(reprendreRetourMods(untrack(() => id)));
 
   $effect(() => {
     etatBloc = !ms.charge ? 'attente' : blocModsVisible(ms.liste) ? 'visible' : 'vide';
@@ -58,33 +52,10 @@
     return () => clearInterval(minuterie);
   });
 
-  // Après « Préparer » (le bouton disparaît) : le focus va à « Ouvrir les mods », juste sous le résumé.
-  ms.lieuDuFocus = () => ({ conteneur: null, secours: bouton });
-
-  /** Le focus n'est pris que s'il n'est nulle part, ou sur « ← Retour » (posé d'office par « Réglages du jeu ») :
-   * jamais volé à ce que la personne a choisi entre-temps. */
-  const focusLibre = () => {
-    const a = document.activeElement as HTMLElement | null;
-    return !a || a === document.body || a === document.documentElement || a.textContent?.trim() === '← Retour';
-  };
-
-  $effect(() => {
-    if (!retour || !bouton) return;
-    retour = false;
-    const b = bouton;
-    tick().then(() => {
-      if (!focusLibre()) return;
-      if (auCanape()) selectionner(b);
-      else b.focus();
-    });
-  });
+  // Après « Préparer » (le bouton disparaît) : le focus va à « 🎯 Triches et mods » (le bouton de la page autour).
+  ms.lieuDuFocus = () => ({ conteneur: null, secours: document.querySelector<HTMLElement>('[data-triches-et-mods]') });
 
   const n = $derived(nAllumesPasUtilises(ms.mods, ms.pose));
-
-  function ouvrirPage() {
-    retenirRetourMods(id);
-    goto(adressePageMods(id, titre, auCanape()));
-  }
 </script>
 
 {#if blocModsVisible(ms.liste) && ms.liste}
@@ -110,11 +81,6 @@
     <span class="annonce" aria-live="polite">{etapeModsAnnoncee(ms.suivi) || ms.annonceFin}</span>
     {#if ligneProgresMods(ms.suivi)}<p>{ligneProgresMods(ms.suivi)}</p>{/if}
     {#each lignesFinMods(ms.suivi) as l, i (i)}<p class="muted">{l}</p>{/each}
-    {#if ms.mods.length}
-      <div class="actions">
-        <button class="btn" bind:this={bouton} onclick={ouvrirPage}>{libelleOuvrirMods(ms.mods.length)}</button>
-      </div>
-    {/if}
   </div>
 {/if}
 

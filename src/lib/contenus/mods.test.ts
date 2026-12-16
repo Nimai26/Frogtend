@@ -61,7 +61,6 @@ import {
   indexRecherche,
   libelleFiltre,
   libelleOnglet,
-  libelleOuvrirMods,
   libelleToutTelecharger,
   libelleVoirPlus,
   ligneAllumesPasUtilises,
@@ -276,7 +275,7 @@ describe('le suivi', () => {
     expect(refusModsEnRoute({ sorte: 'reglage', motif })).toBe(false);
     expect(refusModsEnRoute(null)).toBe(false);
     expect(messageModsEnRoute(motif, false)).toBe(`⏳ ${motif}`);
-    expect(messageModsEnRoute(motif, true)).toContain('Y, puis « 🧩 Mods »');
+    expect(messageModsEnRoute(motif, true)).toContain('Y, puis « 🎯 Triches et mods »');
   });
 });
 
@@ -532,7 +531,6 @@ describe('la page des mods (✅ Seb 26/11)', () => {
     expect(libelleVoirPlus(350, 363, 50)).toBe('Voir 13 de plus');
     expect(libelleToutTelecharger([mod({ taille: 10 }), mod({ taille: 5 })], false)).toBe('⬇ Tout télécharger (2, 15 o)');
     expect(libelleToutTelecharger([mod({ taille: 10 })], true)).toBe('⬇ Tout télécharger ici (1, 10 o)');
-    expect(libelleOuvrirMods(363)).toBe('🧩 Ouvrir les mods (363)');
   });
 
   it('le nombre de « ⚠ Allumé, pas utilisé » de la bande', () => {

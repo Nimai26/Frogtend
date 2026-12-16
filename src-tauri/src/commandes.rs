@@ -15136,7 +15136,7 @@ async fn lien_nexus(app: &AppHandle, noyau: &Noyau, n: u32) -> Resultat<(crate::
     let p = profil_ouvert(noyau).await?;
     let r = app.state::<crate::nexus::Nexus>().recu(&p.id, n).ok_or_else(|| Erreur::Introuvable("Ce lien de Nexus n'est plus là : reclique sur le site.".into()))?;
     let (Some(jeu), Some(mod_nom)) = (r.jeu_id, r.mod_nom.clone()) else {
-        return Err(Erreur::Refus("Frogtend ne sait pas à quel jeu va ce mod : ouvre sa page depuis ⚙ Gérer le jeu ▸ 🧩 Mods.".into()));
+        return Err(Erreur::Refus("Frogtend ne sait pas à quel jeu va ce mod : ouvre sa page depuis ⚙ Gérer le jeu ▸ 🎯 Triches et mods.".into()));
     };
     let cle = noyau
         .coffre

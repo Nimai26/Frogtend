@@ -8,10 +8,13 @@
   // au bureau comme au canapé, et s'ouvrent dans Cheat Engine pendant une partie de ce jeu — au bureau ; au canapé,
   // l'ouverture passera par le menu en jeu (étape 2). Une version plus ancienne posée et intacte s'ouvre encore, même
   // quand Firehouse ne répond pas.
+  // TM1 (16/12, décision de Seb : une seule page « 🎯 Triches et mods ») : toujours dans la coquille
+  // `PageTrichesEtMods` (onglet « 🎯 Triches ») — ni titre ni « ← Retour » ni écouteur d'Échap à elle (ceux de la
+  // coquille, qui respecte `occupe`), et le focus d'arrivée seulement si la coquille le lui laisse (`focusArrivee`).
   import { proposerCopieAvantMod } from './copieAvantMod';
   import { estTableServie, etatTableCe, poseesSansService, tableCeAffichee, type TableServieComplete } from './tableCe';
   import { page } from '$app/state';
-  import { tick, untrack } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import { api, taille, type TableCeServie, type TablePoseeCe, type TrichesJeu } from '$lib/api';
   import { pourLeJeu } from '$lib/emulateurs/choix';
   import { proposerOutils } from '$lib/emulateurs/outils.svelte';
@@ -20,14 +23,24 @@
   import { motifDuRefus } from '$lib/dialogues/messages';
   import { etat } from '$lib/etat.svelte';
   import { tele } from '$lib/ludotheque/telechargements.svelte';
-  import { goto } from '$app/navigation';
-  import { adressePageModsPc, retenirRetourMods } from '$lib/contenus/pageMods';
   import { jeuPcSansEmulateur, modsPcPossibles, partie, tablesCePossibles } from '$lib/ludotheque/jeu.svelte';
   import { brancherCheatEngine, messageBranchement, ouvrirTable, poserTable, redemanderSansSauvegarde } from './cheatengine';
   import { seulementAuBureau } from '$lib/taodbox/canape';
-  import { focusApresAction } from './pageTriches';
-  import { fenetreOuverte, selectionner } from '$lib/taodbox/manette.svelte';
+  import { CLE_ECHAP_TM, focusApresAction, type EchapTM } from './pageTriches';
+  import { selectionner } from '$lib/taodbox/manette.svelte';
 
+  let {
+    focusArrivee: prendreFocus = true,
+    versMods,
+    barre = false,
+  }: {
+    /** La coquille a une barre d'onglets (l'aide de la manette cite alors LB / RB). */
+    barre?: boolean;
+    /** Le focus d'arrivée est-il pour cette page ? (Faux : ouverte par un onglet, le focus reste sur l'onglet.) */
+    focusArrivee?: boolean;
+    /** TM1 : « 🧩 Voir, installer ou retirer les mods » mène à l'onglet « 🧩 Installés » de la même page. */
+    versMods?: () => void;
+  } = $props();
   const id = $derived(Number(page.url.searchParams.get('jeu')));
   const canape = $derived(page.url.pathname.startsWith('/taodbox'));
   const jeu = $derived(tele.jeux[id]);
@@ -55,6 +68,7 @@
   async function focusArrivee() {
     if (arrivee) return;
     arrivee = true;
+    if (!prendreFocus) return;
     await tick();
     const l = [...(page_?.querySelectorAll<HTMLElement>('button:not([disabled]):not([aria-disabled="true"])') ?? [])];
     selectionner(l.find((b) => !b.classList.contains('retour')) ?? l[0]);
@@ -297,20 +311,22 @@
     return null;
   }
 
-  /** Échap (ou B à la manette) : revenir d'où l'on vient — jamais pendant une action, ni par-dessus une fenêtre. */
-  function touche(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || fenetreOuverte()) return;
-    e.preventDefault();
-    if (occupe || actionTable) return;
-    history.back();
+  // TM1 : l'unique écouteur d'Échap / B est celui de la coquille : il ne quitte pas la page pendant une action.
+  const echapTM = getContext<EchapTM | undefined>(CLE_ECHAP_TM);
+  $effect(() => {
+    if (!echapTM) return;
+    return echapTM.brancher({ occupe: () => occupe || !!actionTable });
+  });
+
+  /** « 🧩 Voir, installer ou retirer les mods » : l'onglet « 🧩 Installés » de la même page (TM1). */
+  function allerAuxMods() {
+    if (occupe) return;
+    versMods?.();
   }
 </script>
 
-<svelte:window onkeydown={touche} />
-
 <div class="triches" class:canape bind:this={page_}>
   <header>
-    <h1>🎯 Triches et mods{jeu ? ` — ${jeu.titre}` : ''}</h1>
     <p class="muted">Fournis par Firehouse, jeu par jeu. Rien n’est installé sans ton accord.</p>
     {#if canape}
       <p class="muted">Ici, au canapé, tu poses les tables. Pour t’en servir pendant la partie, ce sera par le menu du jeu (bientôt).</p>
@@ -467,9 +483,9 @@
            jeu PC lancé sans émulateur, hors boutique ou d'une boutique que le cœur accepte. -->
       <p>
         {t.mods.length} mod(s) connu(s) pour ce jeu.
-        {#if modsPcPossibles(id)}
-          <!-- Au retour, le focus revient sur « 🧩 Gérer les mods » de la fiche (comme depuis la fiche). -->
-          <button class="btn" aria-disabled={occupe} onclick={() => !occupe && (retenirRetourMods(id), goto(adressePageModsPc(id, jeu?.titre ?? '', canape)))}>🧩 Voir, installer ou retirer les mods</button>
+        {#if modsPcPossibles(id) && versMods}
+          <!-- TM1 : l'onglet « 🧩 Installés » de cette même page. -->
+          <button class="btn" aria-disabled={occupe} onclick={allerAuxMods}>🧩 Voir, installer ou retirer les mods</button>
         {:else if jeuPcSansEmulateur(id)}
           <span class="muted">Frogtend ne sait pas encore poser de mods dans les jeux de cette boutique.</span>
         {:else if tele.jeux[id]?.installation}
@@ -480,28 +496,18 @@
       </p>
     </section>
   {/if}
-  <button class="btn retour" aria-disabled={occupe} onclick={() => !occupe && history.back()}>← Retour</button>
-  {#if canape}<footer class="aide muted">🎮 Croix pour choisir · A pour valider · B pour revenir</footer>{/if}
+  {#if canape}<footer class="aide muted">{barre ? '🎮 LB / RB pour la barre du haut · Croix pour choisir · A pour valider · B pour revenir' : '🎮 Croix pour choisir · A pour valider · B pour revenir'}</footer>{/if}
 </div>
 
 <style>
+  /* TM1 : la coquille porte les marges (celle de la télé au canapé), la hauteur et le défilement. */
   .triches {
     display: grid;
     gap: calc(14 * var(--u));
-    padding: calc(20 * var(--u));
-    max-width: calc(900 * var(--u));
-    margin: 0 auto;
     width: 100%;
     box-sizing: border-box;
     align-content: start;
-    overflow: auto;
-    height: 100%;
   }
-  /* Marge de sécurité de la télé (charte § 7). */
-  .triches.canape {
-    padding: 5vh 5vw;
-  }
-  h1,
   h2 {
     margin: 0;
   }
@@ -535,8 +541,5 @@
     gap: calc(8 * var(--u));
     flex-wrap: wrap;
     align-items: center;
-  }
-  .retour {
-    justify-self: start;
   }
 </style>

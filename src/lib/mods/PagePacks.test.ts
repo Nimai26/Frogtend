@@ -59,23 +59,28 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   choisir: async () => null,
 }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {}, pc: { dossierAnciensMods: '' } }, reglerPc: async () => {} }));
+// TM1 : la coquille « 🎯 Triches et mods » monte la page des mods ; son onglet Triches est remplacé par une page factice.
+vi.mock('./PageTriches.svelte', async () => ({ default: (await import('./essaisPageTriches.svelte')).default }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}), replaceState: vi.fn() }));
 vi.mock('$lib/ludotheque/jeu.svelte', () => ({
   lancementImpossible: () => simu.enPartie,
+  partie: { enJeu: null },
   modsPcPossibles: () => true,
+  restesModsPc: async () => false,
   retirerModPose: async () => true,
   installerModPropose: async () => true,
 }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: { charge: true, jeux: {} } }));
 vi.mock('./installPack', () => ({ installerPack: (...a: unknown[]) => f.installer(...a) }));
 vi.mock('$lib/web', () => ({ ouvrirPageWeb: async () => {} }));
-const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/mods?jeu=12&titre=Skyrim&sorte=pc') }));
+const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/triches?jeu=12&titre=Skyrim') }));
 vi.mock('$app/state', () => ({
   get page() {
     return adresse;
   },
 }));
 
-import PageModsPc from './PageModsPc.svelte';
+import PageTrichesEtMods from './PageTrichesEtMods.svelte';
 
 Element.prototype.scrollIntoView = () => {};
 vi.spyOn(history, 'back').mockImplementation(() => {});
@@ -91,9 +96,9 @@ async function attendre() {
   }
 }
 async function ouvrir(canape = false) {
-  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/mods?jeu=12&titre=Skyrim&sorte=pc`);
+  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/triches?jeu=12&titre=Skyrim`);
   if (canape) document.documentElement.setAttribute('data-taodbox', '');
-  render(PageModsPc);
+  render(PageTrichesEtMods);
   await attendre();
   await fireEvent.click(screen.getByRole('tab', { name: '📦 Packs' }));
   await attendre();
@@ -122,12 +127,14 @@ afterEach(() => {
 });
 
 describe('« 📦 Packs » au bureau', () => {
-  it('Seb, 08/12 : un jeu à anti-triche — la phrase du cœur en tête de l’onglet Packs, au bureau comme au canapé', async () => {
+  it('Seb, 08/12 : un jeu à anti-triche — la phrase du cœur en tête de la page (TM1 : au-dessus de la barre, onglet Packs compris), au bureau comme au canapé', async () => {
     const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
     f.risque.mockImplementation(async () => ({ anti_triche: 'BattlEye', en_ligne: null, inconnu: false, anti_triche_texte: phrase }));
     for (const canape of [false, true]) {
       await ouvrir(canape);
-      expect(screen.getByLabelText('Les packs de mods de ce jeu').textContent).toContain(phrase);
+      expect(screen.getByLabelText('Les packs de mods de ce jeu')).toBeTruthy();
+      const p = screen.getByText(phrase);
+      expect(p.compareDocumentPosition(screen.getByRole('tablist', { name: 'Triches et mods de ce jeu' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       cleanup();
     }
     f.risque.mockImplementation(async () => ({ anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null }));
@@ -244,8 +251,8 @@ describe('« 📦 Packs » au bureau', () => {
 
   it('« 💾 Garder ma sélection comme pack » dans « Mes mods » : le nom se tape (proposé), privé, le refus montré', async () => {
     simu.poses = [{ cle: 'a', mod_nom: 'SkyUI', etat: 'installe', domaine: 'skyrimspecialedition', mod_id: 12604 }];
-    adresse.url = new URL('http://localhost/mods?jeu=12&titre=Skyrim&sorte=pc');
-    render(PageModsPc);
+    adresse.url = new URL('http://localhost/triches?jeu=12&titre=Skyrim');
+    render(PageTrichesEtMods);
     await attendre();
     await fireEvent.click(screen.getByRole('button', { name: '💾 Garder ma sélection comme pack' }));
     await attendre();
@@ -276,9 +283,9 @@ describe('« 📦 Packs » au canapé', () => {
 
   it('« Garder ma sélection » : le nom proposé, un seul « oui » (pas de champ de texte)', async () => {
     simu.poses = [{ cle: 'a', mod_nom: 'SkyUI', etat: 'installe', domaine: 'skyrimspecialedition', mod_id: 12604 }];
-    adresse.url = new URL('http://localhost/taodbox/mods?jeu=12&titre=Skyrim&sorte=pc');
+    adresse.url = new URL('http://localhost/taodbox/triches?jeu=12&titre=Skyrim');
     document.documentElement.setAttribute('data-taodbox', '');
-    render(PageModsPc);
+    render(PageTrichesEtMods);
     await attendre();
     await fireEvent.click(screen.getByRole('button', { name: '💾 Garder ma sélection comme pack' }));
     await attendre();
@@ -323,9 +330,9 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
   it('la version compacte en tête de « Trouver des mods ▸ ⭐ Recommandés » (au bureau comme au canapé) : la phrase et le bouton, sans le détail', async () => {
     f.packs.mockImplementation(async () => vus(skyrimEpic));
     for (const canape of [false, true]) {
-      adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/mods?jeu=12&titre=Skyrim&sorte=pc`);
+      adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/triches?jeu=12&titre=Skyrim`);
       if (canape) document.documentElement.setAttribute('data-taodbox', '');
-      render(PageModsPc);
+      render(PageTrichesEtMods);
       await attendre();
       // Rien n'est posé : la page s'ouvre sur « Trouver des mods ▸ ⭐ Recommandés ».
       expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
@@ -389,7 +396,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     expect(screen.queryByRole('region', { name: '⭐ Pack conseillé pour ta copie' })).toBeNull();
     cleanup();
     f.packs.mockImplementation(async () => vus(skyrimEpic, { hors_ligne: true }));
-    render(PageModsPc);
+    render(PageTrichesEtMods);
     await attendre();
     expect(screen.queryByRole('region', { name: '⭐ Pack conseillé pour ta copie' })).toBeNull();
     await fireEvent.click(screen.getByRole('tab', { name: '📦 Packs' }));
@@ -454,7 +461,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
 
   it('revue UI : après le pack conseillé installé depuis les Recommandés, « Mes mods » ET les Recommandés sont relus', async () => {
     f.packs.mockImplementation(async () => vus(skyrimEpic));
-    render(PageModsPc);
+    render(PageTrichesEtMods);
     await attendre();
     expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
     const avant = f.installes.mock.calls.length;

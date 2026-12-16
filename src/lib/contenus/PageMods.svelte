@@ -1,11 +1,13 @@
 <script lang="ts">
   // 🧩 La page des mods d'un jeu Switch (✅ Seb 26/11 : « une fenêtre dédiée pour les mods d'un jeu, avec une barre de
-  // recherche et un classement par type ») : `?jeu=<id>&titre=…`, servie par `/mods` (bureau) et `/taodbox/mods`
-  // (canapé : l'adresse garde le mode Taodbox, sa manette et son plein écran). Modèle : PageSucces.
+  // recherche et un classement par type ») : `?jeu=<id>&titre=…`, onglet « 🧩 Mods » de `/triches` (bureau) et
+  // `/taodbox/triches` (canapé : l'adresse garde le mode Taodbox, sa manette et son plein écran). Modèle : PageSucces.
   // M2a (03/12) : la liste elle-même (onglets, filtres, recherche, paquets, clavier, manette, focus) est la liste
   // commune `ListeMods` ; cette page en est la SOURCE Switch : ses onglets par sorte, ses filtres d'état, sa commande de
   // ligne (interrupteur, Télécharger, Mettre à jour, ⛔) et sa fiche. La logique (accords, musiques, conflits,
   // téléchargements, mises à jour, retraits) est celle de `ModsSwitchJeu`.
+  // TM1 (16/12) : toujours dans la page « 🎯 Triches et mods » (onglet « 🧩 Mods ») : la coquille porte le titre,
+  // « ← Retour », Échap / B et LB / RB.
   import { page } from '$app/state';
   import { taille, type ModSwitchVu } from '$lib/api';
   import { etat } from '$lib/etat.svelte';
@@ -47,8 +49,9 @@
   } from './mods';
   import { ident, type CtxLigne, type CtxOutils, type SourceMods } from './sourceMods';
 
+  let { titre: titreDonne }: { titre?: string } = $props();
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
-  const titre = $derived(page.url.searchParams.get('titre') ?? '');
+  const titre = $derived(titreDonne ?? page.url.searchParams.get('titre') ?? '');
   // Le canapé se lit dans l'adresse (comme le mode Taodbox lui-même, posé par la mise en page).
   const canape = $derived(page.url.pathname.startsWith('/taodbox'));
   const profil = $derived(etat.profilOuvert?.id ?? null);
@@ -287,10 +290,9 @@
 
 <ListeMods
   {source}
-  {titre}
   {canape}
   ouverture={`${jeu}:${profil ?? ''}`}
-  aide="🎮 Croix pour choisir · A pour allumer, télécharger ou lire la fiche · LB / RB pour changer d’onglet · B pour revenir"
+  aide="🎮 LB / RB pour la barre du haut (Mods, Triches) · Croix pour choisir (les sortes de mods aussi) · A pour allumer, télécharger ou lire la fiche · B pour revenir"
   etat={etatSwitch}
   {outils}
   {commande}

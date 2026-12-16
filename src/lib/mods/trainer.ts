@@ -8,7 +8,7 @@ import { ideeAvertissement, phraseAvertissement } from './modsNexus';
 
 /** Aucune sauvegarde trouvée à mettre à l'abri (✅ Seb 04/12) : dit dans la fenêtre unique d'avant le lancement ; la
  * réponse « Jouer avec le trainer » est RETENUE pour ce jeu (✅ Seb 05/12). */
-export const LIGNE_SANS_SAUVEGARDE = '🛟 Frogtend n’a trouvé aucune sauvegarde à mettre à l’abri pour ce jeu : ta partie n’aura pas de copie avant le trainer. Ta réponse sera retenue pour ce jeu (tu peux la changer dans sa page 🧩 Mods).';
+export const LIGNE_SANS_SAUVEGARDE = '🛟 Frogtend n’a trouvé aucune sauvegarde à mettre à l’abri pour ce jeu : ta partie n’aura pas de copie avant le trainer. Ta réponse sera retenue pour ce jeu (tu peux la changer dans sa page 🎯 Triches et mods).';
 /** Un trainer administrateur : l'autorisation de Windows, dite à CHAQUE lancement (✅ Seb 04/12). */
 export const LIGNE_ADMIN = '🛡 Ce trainer demande les droits administrateur : Windows va te demander une autorisation. Réponds Oui pour qu’il démarre.';
 /** Au canapé : les options d'un trainer se pressent au clavier. */

@@ -38,9 +38,9 @@ import { libellePleinEcran, TOUCHES_PLEIN_ECRAN } from './plein-ecran';
 import { BOUTONS, detailTouche, libelleClavier, memes, nettoyer, PREREGLAGES, toucheDepuisEvenement, TOUCHES, type Correspondance } from './clavier';
 import { auCanape, seulementAuBureau } from '$lib/taodbox/canape';
 import { messageModsEnRoute, refusModsEnRoute } from '$lib/contenus/mods';
-import { adressePageMods, adressePageModsPc, optionModsSwitch, retenirRetourMods } from '$lib/contenus/pageMods';
+import { nombreDeModsSwitch, nombreDeModsVu } from '$lib/contenus/pageMods';
 import { boutiqueAccepteLesMods, ligneGardeDeCote } from '$lib/mods/modsPc';
-import { adressePageTriches, retenirRetourTriches } from '$lib/mods/pageTriches';
+import { adresseTrichesEtMods, detailTrichesEtMods, retenirRetourTriches, sorteTM } from '$lib/mods/pageTriches';
 import { ligneAntiTriche, ligneLanceur, lireLanceur, outilsARetirerEnsemble, questionRetraitConfie, questionRetraitOutils, texteGesteRetraitConfie, texteLignesAbsentes, texteReglagesLaisses, texteRetraitConfie } from '$lib/mods/modsNexus';
 import { outilPcRetirable, retirerOutilPc } from '$lib/mods/outilsPc';
 import { nomAffiche } from './ludotheque.svelte';
@@ -1555,8 +1555,8 @@ async function choisirPatchsPs3(id: number) {
 }
 
 /**
- * Les mods d'un jeu PC (contrat 1.19 ; ✅ Seb 19/10) se gèrent sur leur PAGE (M2a, 03/12 : `adressePageModsPc`, au
- * bureau et au canapé), pour n'importe quel jeu PC dont la boutique est acceptée par le cœur. Ici, les deux actions
+ * Les mods d'un jeu PC (contrat 1.19 ; ✅ Seb 19/10) se gèrent sur leur PAGE (M2a, 03/12 ; TM1, 16/12 : la page
+ * « 🎯 Triches et mods », `adresseTrichesEtMods`, au bureau et au canapé), pour n'importe quel jeu PC dont la boutique est acceptée par le cœur. Ici, les deux actions
  * qu'elle propose pour les mods de Frogtend, reprises de l'ancienne liste « 🧩 Mods » : retirer un mod posé, installer
  * un mod proposé par Firehouse (ou ouvrir sa page). Avant le oui : ce qu'il fait, sa taille, son partage, une version
  * d'essai, une page déplacée, une empreinte absente. Frogtend télécharge depuis la page GitHub de l'auteur, met à
@@ -1838,11 +1838,20 @@ async function modsDeVortex(id: number): Promise<boolean> {
   }
 }
 
+/** Revue TM1 : un jeu PC où Frogtend ne pose pas (encore) de mods, mais où restent des mods de Vortex à retirer — la
+ * page « 🎯 Triches et mods » lui garde alors « 🧩 Installés » (le retrait du lot M1). Lecture locale, une fois ; un
+ * échec : non. Les mods posés par Frogtend ne sont PAS lus ici : leur lecture par le cœur peut reprendre une mise à
+ * jour abandonnée (une écriture dans le jeu), jamais faite pour un jeu où Frogtend ne pose pas de mods. */
+export async function restesModsPc(id: number): Promise<boolean> {
+  if (modsPcPossibles(id) || !jeuPcSansEmulateur(id)) return false;
+  return modsDeVortex(id);
+}
+
 export async function gererJeu(id: number) {
   const j = tele.jeux[id];
   // Le jeu importé par une AUTRE personne de ce PC : elle seule le gère (✅ Seb 20/10).
   if (!j || j.d_un_autre) return;
-  type Action = 'jouerAvec' | 'autreVersion' | 'installer' | 'refaire' | 'lanceur' | 'version' | 'emulateur' | 'image' | 'etats' | 'effet' | 'patchs' | 'mods' | 'modsSwitch' | 'triches' | 'succes' | 'boutons' | 'commandes' | 'figer' | 'pleinEcran' | 'clavier' | 'abri' | 'parties' | 'delier' | 'retirer' | 'reglagesSwitch';
+  type Action = 'jouerAvec' | 'autreVersion' | 'installer' | 'refaire' | 'lanceur' | 'version' | 'emulateur' | 'image' | 'etats' | 'effet' | 'patchs' | 'triches' | 'succes' | 'boutons' | 'commandes' | 'figer' | 'pleinEcran' | 'clavier' | 'abri' | 'parties' | 'delier' | 'retirer' | 'reglagesSwitch';
   const options: { valeur: Action; libelle: string; detail?: string }[] = [];
   if (j.etat === 'telecharge' && !j.installation) options.push({ valeur: 'installer', libelle: '📦 Installer le jeu' });
   // 0.229.1 (MK8 Deluxe, 26/11) : un jeu d'émulateur pris pour un jeu PC (installation « aucune » sans lanceur) — la
@@ -1904,14 +1913,20 @@ export async function gererJeu(id: number) {
     options.push({ valeur: 'boutons', libelle: '🗺 Voir les boutons', detail: pcSansEmulateur ? 'ta manette et le clavier — pour ce jeu' : 'ta manette et celle d’origine — pour ce jeu' });
   // Au canapé, un jeu Switch : ses mises à jour, DLC et mods se règlent à la manette (✅ Seb 18/11 : « Il faut pouvoir
   // faire des réglages depuis le canapé voyons ») ; au bureau, c'est le panneau du jeu.
-  // Les mods ont leur propre page (« 🧩 Mods », ci-dessous) : ici, les mises à jour et DLC.
+  // Les mods ont leur propre page (« 🎯 Triches et mods », ci-dessous) : ici, les mises à jour et DLC.
   if (auCanape() && j.installation && j.plateforme === 'Nintendo Switch')
     options.push({ valeur: 'reglagesSwitch', libelle: '⚙ Réglages du jeu (mises à jour, DLC)', detail: 'allumer ou éteindre les mises à jour et DLC — pour toute la maison' });
-  // La page des mods d'un jeu Switch (✅ Seb 26/11), au bureau et au canapé : le nombre vu en dernier par ce profil, sans
-  // jamais faire attendre le menu ; rien si le jeu n'a aucun mod.
-  if (j.installation && j.plateforme === 'Nintendo Switch') {
-    const o = optionModsSwitch(id);
-    if (o) options.push(o);
+  // TM1 (décision de Seb, 16/12) : UNE seule entrée « 🎯 Triches et mods » pour tout jeu installé — jeu PC (mods,
+  // packs, trainer, Cheat Engine) comme jeu d'émulateur (codes de triche ; un jeu Switch : ses mods aussi), au bureau ET
+  // au canapé. Un jeu Switch : le nombre de mods vu en dernier par ce profil, sans jamais faire attendre le menu.
+  if (j.installation) {
+    const sorte = sorteTM(j, modsPcPossibles(id), await restesModsPc(id));
+    let n: number | undefined;
+    if (sorte === 'switch') {
+      n = nombreDeModsVu(id);
+      if (n === undefined) void nombreDeModsSwitch(id);
+    }
+    options.push({ valeur: 'triches', libelle: '🎯 Triches et mods', detail: detailTrichesEtMods(sorte, jeuPcSansEmulateur(id), n) });
   }
   // Lot S3 (Seb 23/11) : au canapé, un jeu PC — l'abri de ses parties après chaque partie se règle à la manette.
   if (auCanape() && aDesEmplacements(j.plateforme)) {
@@ -1924,12 +1939,6 @@ export async function gererJeu(id: number) {
     });
   }
   if (pcSansEmulateur) {
-    // Ses mods (contrat 1.19 ; ✅ Seb 19/10), sur leur page (M2a, 03/12), au bureau et au canapé — hors boutique, ou
-    // d'une boutique que le cœur accepte (Steam, lot B3 ; GOG, lot M1).
-    if (modsPcPossibles(id)) options.push({ valeur: 'mods', libelle: '🧩 Mods', detail: 'voir, installer ou retirer des mods — pour ce jeu' });
-    // Triches et Cheat Engine (lot B, 21/10 : aussi pour un jeu de boutique) — au bureau ET au canapé (Seb, 09/12 :
-    // poser les tables Cheat Engine à la manette ; les ouvrir pendant la partie passe par le menu en jeu).
-    options.push({ valeur: 'triches', libelle: '🧰 Triches et Cheat Engine', detail: 'Cheat Engine, tables, mods conseillés — pour ce jeu' });
     options.push({
       valeur: 'clavier',
       libelle: '🕹 Jouer à la manette (jeu fait pour le clavier)',
@@ -1989,17 +1998,11 @@ export async function gererJeu(id: number) {
     if (e?.programme) await choisirEffetImage(id, e.programme);
   }
   else if (c === 'patchs') await choisirPatchsPs3(id);
-  else if (c === 'mods') {
-    // Au retour, le focus revient sur « 🧩 Gérer les mods » (fiche, ou « Réglages du jeu » au canapé).
-    retenirRetourMods(id);
-    await goto(adressePageModsPc(id, j.titre, auCanape()));
-  }
-  else if (c === 'modsSwitch') await goto(adressePageMods(id, j.titre, auCanape()));
   else if (c === 'triches') {
-    // Au bureau, le focus reviendra sur « 🎯 Triches et mods » de la fiche ; au canapé, il n'y a pas de fiche (retour à
-    // la grille) : rien à retenir, sinon une fiche ouverte plus tard volerait le focus.
+    // Au bureau, le focus reviendra sur « 🎯 Triches et mods » (fiche ou panneau) ; au canapé, retour à la grille (elle
+    // reprend sa place elle-même) : rien à retenir, sinon « Réglages du jeu » ouvert plus tard volerait le focus.
     if (!auCanape()) retenirRetourTriches(id);
-    await goto(adressePageTriches(id, auCanape()));
+    await goto(adresseTrichesEtMods(id, auCanape()));
   }
   else if (c === 'succes')
     // Au canapé, sous /taodbox : le mode canapé (manette, plein écran) reste actif. Le jeu DU PC : son jeu Steam, ou

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // 🎯 Triches et mods d'un jeu, au bureau (la page est commune avec le canapé : `PageTriches`).
-  import PageTriches from '$lib/mods/PageTriches.svelte';
+  // 🎯 Triches et mods d'un jeu, au bureau (TM1, 16/12 : une seule page, commune avec le canapé : `PageTrichesEtMods`).
+  import PageTrichesEtMods from '$lib/mods/PageTrichesEtMods.svelte';
 </script>
 
-<PageTriches />
+<PageTrichesEtMods />

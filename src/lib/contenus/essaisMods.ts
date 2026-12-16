@@ -62,6 +62,8 @@ export const simu = {
   profilOuvert: { id: 'seb' } as { id: string } | null,
   partie: { enJeu: null as number | null, lancement: null as number | null },
   seul: { ouvert: null as string | null, ouverture: null as number | null },
+  /** TM1 : la liste des jeux du PC (la coquille « 🎯 Triches et mods » y lit la sorte du jeu : Zelda, un jeu Switch). */
+  tele: { charge: true, jeux: { 7: { id: 7, titre: 'Zelda', plateforme: 'Nintendo Switch', installation: { dossier: 'X' } } } as Record<number, unknown> },
 };
 
 export const lister = vi.fn(async (..._a: unknown[]): Promise<unknown> => structuredClone(simu.reponse));
@@ -122,11 +124,18 @@ export function etatSimule() {
 
 export async function jeuSimule() {
   const s = await import('$lib/emulateurs/seul');
-  return { lancementImpossible: () => s.lancementImpossibleSelon(simu.partie, simu.seul), attenteEmulateurSeul: () => s.raisonDAttente(simu.seul) };
+  return {
+    lancementImpossible: () => s.lancementImpossibleSelon(simu.partie, simu.seul),
+    attenteEmulateurSeul: () => s.raisonDAttente(simu.seul),
+    // TM1 : ce que lit la coquille « 🎯 Triches et mods » (un jeu Switch : jamais de mods de jeu PC).
+    partie: simu.partie,
+    modsPcPossibles: () => false,
+    restesModsPc: async () => false,
+  };
 }
 
 export function telechargementsSimules() {
-  return { debitConnu: () => simu.debit };
+  return { debitConnu: () => simu.debit, tele: simu.tele };
 }
 
 /** Avant chaque test : le cœur répond comme d'habitude, rien n'a été appelé. */

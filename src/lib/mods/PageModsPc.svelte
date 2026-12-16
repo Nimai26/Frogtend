@@ -25,12 +25,15 @@
   // compacte en tête de « Trouver des mods ▸ ⭐ Recommandés » : UN bouton « ⭐ Installer le pack conseillé » (le preset au
   // choix, puis l'accord court) ; « ⏳ Firehouse prépare le pack pour ta copie… » (bouton grisé, relu tout seul) ; le
   // pack de base sinon. Même rendu au bureau et au canapé.
+  // TM1 (16/12, décision de Seb : une seule page « 🎯 Triches et mods ») : cette page est EMBARQUÉE dans la coquille
+  // `PageTrichesEtMods` (`/triches?jeu=…&onglet=installes|trouver|packs`), qui porte le titre, « ← Retour », Échap / B, le
+  // bandeau anti-triche et la barre du haut (« 🧩 Installés · 📚 Trouver des mods · 📦 Packs · 🎯 Triches »). Elle reste
+  // montée pendant ses trois onglets (états gardés, lectures paresseuses intactes) : la coquille lui donne le `mode`
+  // choisi par la personne ; sa décision d'ouverture remonte par `decider`.
   import { page } from '$app/state';
   import { adresseVignetteMod, taille } from '$lib/api';
-  import { BandeauAntiTriche } from './bandeauAntiTriche.svelte';
   import { motifIncomplet, resumeAnciens } from './anciens';
   import type { ModPcVu } from './modsPc';
-  import BarreOnglets from '$lib/contenus/BarreOnglets.svelte';
   import ListeMods from '$lib/contenus/ListeMods.svelte';
   import { ident, type CtxLigne } from '$lib/contenus/sourceMods';
   import { toast } from '$lib/dialogues/fenetres.svelte';
@@ -39,11 +42,12 @@
   import { tele } from '$lib/ludotheque/telechargements.svelte';
   import { selectionner } from '$lib/taodbox/manette.svelte';
   import { tick, untrack } from 'svelte';
+  import { estAffiche, type ModePc } from './pageTriches';
   import BlocModsVortex from './BlocModsVortex.svelte';
   import BlocTrainer from './BlocTrainer.svelte';
   import { TrainerJeu } from './trainer.svelte';
   import { trainerPose } from './trainer';
-  import { blocVortexEnTete, commandePc, detailPc, estDuPasse, libelleCommandePc, libellePasse, modsSeulement, ONGLETS_PAGE_PC, ouvertureModsPc, resumeDansLeJeu } from './modsPc';
+  import { blocVortexEnTete, commandePc, detailPc, estDuPasse, libelleCommandePc, libellePasse, modsSeulement, ouvertureModsPc, resumeDansLeJeu } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
   import { blocsFiche, libelleCompat, mentionsNexus, raisonCompatDansFiche, REPLI_ELEMENT_PACK, type ModNexusVu } from './modsNexus';
@@ -51,8 +55,26 @@
   import { garderSelectionCommePack, PACKS_HORS_LIGNE, PacksJeu } from './packs.svelte';
   import { lignePack, MOTIF_PREPARATION, TITRE_CONSEILLE, type PackLigne } from './packs';
 
+  type Mode = ModePc;
+  let {
+    titre,
+    mode: modeImpose = null,
+    decider,
+    versOnglet,
+    repliAntiTriche,
+  }: {
+    /** Le titre du jeu (lu par la coquille). */
+    titre: string;
+    /** Le mode choisi par la personne (onglet de la coquille, ou `?onglet=`) ; `null` : la page décide elle-même. */
+    mode?: Mode | null;
+    /** La page a décidé son onglet d'ouverture (jamais par-dessus un choix de la personne). */
+    decider?: (m: Mode) => void;
+    /** Un geste de la page mène à un autre de ses onglets (« 🧩 Voir dans Installés ») : la coquille change d'onglet. */
+    versOnglet?: (m: Mode) => void;
+    /** La phrase anti-triche du savoir de « Tous les mods » (contrat 1.67), repli du bandeau de la coquille. */
+    repliAntiTriche?: (t: string | null) => void;
+  } = $props();
   const jeu = $derived(Number(page.url.searchParams.get('jeu')));
-  const titre = $derived(page.url.searchParams.get('titre') ?? '');
   const canape = $derived(page.url.pathname.startsWith('/taodbox'));
   const profil = $derived(etat.profilOuvert?.id ?? null);
 
@@ -61,19 +83,13 @@
   /** M2c : « Tous les mods » (servis par Firehouse), ouverte au premier passage sur ce mode. */
   const nx = new ModsNexusJeu();
   const idMotifNx = 'mods-nx-motif';
-  type Mode = 'mes' | 'tous' | 'packs';
   let mode = $state<Mode>('mes');
-  /** MS2 : l'onglet d'ouverture est décidé (après la lecture de « Installés ») ; avant : « Chargement… », pas de barre. */
+  /** MS2 : l'onglet d'ouverture est décidé (après la lecture de « Installés ») ; avant : « Chargement… ». */
   let modeDecide = $state(false);
-  /** MS2 (revue interface) : un onglet a déjà été décidé pour ce jeu et ce profil : la barre reste à l'écran même pendant
-   * qu'une décision est reprise (jamais une barre qui disparaît sous la sélection). */
-  let barreDecidee = $state(false);
   /** MS2 : la personne a choisi un onglet elle-même : plus jamais de décision par-dessus son choix (même jeu, profil). */
   let choixFait = false;
   /** Le jeu et le profil de l'ouverture en cours (`jeu:profil`). */
   let cleOuverte = '';
-  /** MS2 : le panneau (role="tabpanel") de l'onglet choisi de la barre du haut. */
-  const ID_PANNEAU = 'mods-haut-panneau';
   let nxOuverte = false;
   /** M4a : « 📦 Packs », ouverte au premier passage sur ce mode. */
   const pk = new PacksJeu();
@@ -101,7 +117,8 @@
   let boutonArreter = $state<HTMLButtonElement | null>(null);
   // La lecture commence : « ⏹ Arrêter » prend la sélection (à la manette comme au clavier).
   $effect(() => {
-    if (ms.enLecture && boutonArreter) untrack(() => selectionner(boutonArreter!));
+    // Jamais dans un panneau caché de la coquille (revue TM1).
+    if (ms.enLecture && boutonArreter && estAffiche(boutonArreter)) untrack(() => selectionner(boutonArreter!));
   });
   /** « 📋 Ce que le retrait de Vortex a fait » : replié d'office (✅ Seb 25/11 : le long bilan ne reste pas affiché). */
   let bilanOuvert = $state(false);
@@ -110,10 +127,12 @@
   // un émulateur choisi : tout est relu (la liste commune remet sa vue à zéro de son côté).
   const possibles = $derived(modsPcPossibles(jeu));
 
-  /** Seb, 08/12 : la phrase d'un jeu à anti-triche, fabriquée par le cœur (`mods_risque`), en tête des trois onglets ;
-   * repli sur la phrase du savoir de « Tous les mods » (contrat 1.67) seulement quand le cœur n'a pas répondu. */
-  const bandeau = new BandeauAntiTriche();
-  const antiTriche = $derived(bandeau.texte(nx.antiTricheTexte));
+  /** Seb, 08/12 : la phrase d'un jeu à anti-triche est en tête de la coquille (TM1 : au-dessus de la barre, Triches
+   * compris) ; la phrase du savoir de « Tous les mods » (contrat 1.67) lui sert de repli. */
+  $effect(() => {
+    const t = nx.antiTricheTexte;
+    untrack(() => repliAntiTriche?.(t));
+  });
 
   /** MS3a (y, Seb 14/12) : le trainer du jeu, lu par la page (jamais celui d'un autre profil) : montré dans « 🧩 Installés »
    * seulement une fois posé, sinon dans « 📚 Trouver des mods ». */
@@ -128,7 +147,6 @@
   $effect(() => {
     const [j, p, ok] = [jeu, profil, possibles];
     untrack(() => {
-      bandeau.lire(j, ok);
       ms.ouvrir(j, titre, ok);
       const cle = `${j}:${p ?? ''}`;
       // Un autre jeu ou un autre profil : le trainer est relu (jamais celui d'un autre profil) ; même jeu, même profil :
@@ -149,8 +167,9 @@
         mode = 'mes';
         // MS2 : l'onglet d'ouverture sera décidé après la lecture.
         modeDecide = false;
-        barreDecidee = false;
         choixFait = false;
+        // TM1 : un onglet choisi par la personne (ou demandé par l'adresse) vaut aussi pour ce jeu et ce profil.
+        if (modeImpose) void changerMode(modeImpose, true);
       } else if (!choixFait) {
         // MS2 : le même jeu devient (ou cesse d'être) modifiable avant tout choix de la personne : la décision est
         // reprise après la relecture. Un choix de la personne n'est jamais défait (seulement « Installés » d'office si
@@ -161,11 +180,21 @@
     });
   });
 
+  // TM1 : la personne a choisi un des trois onglets dans la barre de la coquille (ou l'adresse l'a demandé) : c'est son
+  // choix, jamais défait par une décision de la page.
+  $effect(() => {
+    const m = modeImpose;
+    if (m) untrack(() => void changerMode(m, true));
+  });
+
   // MS2 : l'onglet d'ouverture, UNE fois par jeu et profil, après la lecture de « Installés » (et la liste des jeux du
   // PC lue : avant, rien n'est affirmé sur le jeu).
   $effect(() => {
     if (modeDecide || !ms.charge || (!ms.possibles && !tele.charge)) return;
     untrack(() => {
+      modeDecide = true;
+      // TM1 : un choix de la personne (onglet de la coquille, `?onglet=`) n'est jamais défait.
+      if (choixFait) return;
       const m = ouvertureModsPc({
         possibles: ms.possibles,
         urgence: blocVortexEnTete(ms.vortex),
@@ -174,9 +203,8 @@
         poses: ms.poses.length,
         remis: ms.vortex?.remis?.length ?? 0,
       });
-      modeDecide = true;
-      barreDecidee = true;
       if (m !== mode) void changerMode(m, false);
+      decider?.(m);
     });
   });
 
@@ -192,9 +220,9 @@
     });
   });
 
-  /** Un onglet de la barre du haut : la liste change, le focus reste sur l'onglet (choisi par la personne) ; `parLaPersonne`
-   * faux : l'onglet d'ouverture décidé par la page (aucune sélection posée ici : la liste la pose sur sa première ligne
-   * au canapé). */
+  /** Un onglet de la barre du haut : la liste change (le focus, lui, est l'affaire de la coquille : il reste sur l'onglet
+   * choisi par la personne) ; `parLaPersonne` faux : l'onglet d'ouverture décidé par la page (aucune sélection posée ici :
+   * la liste la pose sur sa première ligne au canapé). */
   async function changerMode(m: Mode, parLaPersonne = true) {
     if (parLaPersonne) choixFait = true;
     if (m === mode) return;
@@ -214,9 +242,6 @@
     if (m === 'mes' && parLaPersonne) void ms.relire();
     trainerGardeIci = false;
     mode = m;
-    if (!parLaPersonne) return;
-    await tick();
-    selectionner(document.querySelector<HTMLElement>(`[role="tab"][data-mode="${m}"]`));
   }
 
   /** MS2 : un mod proposé par Firehouse, dans « Trouver des mods » : la même action qu'avant (`ModsPcJeu.agir`). Posé, il
@@ -235,7 +260,7 @@
     const cible =
       (suivant ? document.querySelector<HTMLElement>(`[data-propose-commande="${suivant.cle}"]:not(:disabled)`) : null) ??
       document.querySelector<HTMLElement>('li[data-cle] [data-sorte="nom"]') ??
-      document.querySelector<HTMLElement>('[role="tab"][data-mode="tous"]');
+      document.querySelector<HTMLElement>('[role="tab"][data-tm="trouver"]');
     if (cible) selectionner(cible);
   }
 
@@ -373,17 +398,8 @@
   {/if}
 {/snippet}
 
-{#snippet bandeauAntiTriche()}
-  {#if antiTriche}
-    <!-- Seb, 08/12 : le jeu a un anti-triche — la phrase, en tête des trois onglets (bureau et canapé ; jamais à
-         focaliser : un simple paragraphe). -->
-    <p class="bord alerte"><span aria-hidden="true">🛡 </span>{antiTriche}</p>
-  {/if}
-{/snippet}
-
 {#snippet etatPc()}
   <section class="etat" aria-label="Où en sont les mods">
-    {@render bandeauAntiTriche()}
     <!-- MS2 : ce qui est DANS le jeu ; le passé (rangés, anciens téléchargements) est dit sur la section repliée en bas. -->
     <p class="resume">🧩 <span aria-live="polite">{resumeDansLeJeu(modsSeulement(ms.poses).length, ms.vortex)}</span></p>
     {#if !ms.possibles}
@@ -494,24 +510,6 @@
   {/if}
 {/snippet}
 
-{#snippet selecteur()}
-  {#if ms.possibles && (modeDecide || barreDecidee)}
-    <!-- MS2 (relevé r, Seb 13/12 : le sélecteur d'avant ne se remarquait pas) : une vraie barre d'onglets, un seul à la
-         fois. Au canapé : la croix l'atteint, A choisit l'onglet (LB / RB restent aux onglets de la liste). -->
-    <BarreOnglets
-      grande
-      onglets={ONGLETS_PAGE_PC}
-      choisi={mode}
-      etiquette="Mods de ce jeu"
-      {canape}
-      choisir={(c) => changerMode(c as Mode)}
-      attribut="mode"
-      prefixeId="mods-haut"
-      idPanneau={ID_PANNEAU}
-    />
-  {/if}
-{/snippet}
-
 {#snippet carteConseille(compacte: boolean)}
   <!-- MS3c : le pack conseillé, adapté à la copie. Hors ligne : en tête des Packs seulement (bouton grisé, motif en tête). -->
   {#if pk.carte && !(compacte && pk.horsLigne)}
@@ -545,9 +543,8 @@
 {/snippet}
 
 {#snippet enteteNx()}
-  <!-- MS2 (revue interface) : en tête de « Trouver des mods », HORS du bloc d'état de Nexus : le bandeau anti-triche et
-       les mods proposés par Firehouse restent visibles pendant que Nexus charge ou s'il échoue (ils n'en dépendent pas). -->
-  {@render bandeauAntiTriche()}
+  <!-- MS2 (revue interface) : en tête de « Trouver des mods », HORS du bloc d'état de Nexus : les mods proposés par
+       Firehouse restent visibles pendant que Nexus charge ou s'il échoue (ils n'en dépendent pas). -->
   {#if nx.onglet === 'recommandes'}{@render carteConseille(true)}{/if}
   {@render proposesFirehouse()}
   <!-- MS3a (y) : un trainer PAS ENCORE posé se trouve ici (un outil non installé n'est pas « dans le jeu ») ; juste posé
@@ -560,7 +557,7 @@
       lieu="trouver"
       avantInstaller={() => (trainerEnPose = true)}
       apresInstaller={(ok) => ([trainerGardeIci, trainerEnPose] = [ok, false])}
-      versInstalles={() => void changerMode('mes')}
+      versInstalles={() => (versOnglet ? versOnglet('mes') : void changerMode('mes', true))}
     />
   {/if}
 {/snippet}
@@ -829,7 +826,6 @@
 
 {#snippet etatPk()}
   <section class="etat" aria-label="Les packs de mods de ce jeu">
-    {@render bandeauAntiTriche()}
     <p class="resume">📦 Les packs de mods de ce jeu : choisis-en un, Frogtend installe tout ce qu’il faut.</p>
     {#if pk.horsLigne}<p class="bord alerte" id={idMotifPk}>{PACKS_HORS_LIGNE}</p>{/if}
     {#if pk.erreur && pk.packs.length}<p class="bord err">⚠ {pk.erreur}</p>{/if}
@@ -843,47 +839,40 @@
   <span class="annonce" aria-live="polite">{pk.annonce}</span>
   <ListeMods
     source={pk}
-    {titre}
     {canape}
     ouverture={`${jeu}:${profil ?? ''}:packs`}
     placeholder="🔎 Chercher un pack (nom, auteur)…"
-    aide="🎮 Croix pour choisir (la barre du haut aussi : Installés, Trouver des mods, Packs) · A pour choisir, installer ou voir le pack · LB / RB pour les onglets de la liste · B pour revenir"
+    aide="🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de packs aussi) · A pour choisir, installer ou voir le pack · B pour revenir"
     etat={etatPk}
     entete={entetePk}
     commande={commandePk}
     sousLigne={sousLignePk}
     fiche={fichePk}
-    {selecteur}
     pret={modeDecide}
-    panneau={ms.possibles && (modeDecide || barreDecidee) ? { id: ID_PANNEAU, onglet: `mods-haut-onglet-${mode}` } : undefined}
   />
 {:else if mode === 'tous'}
   <!-- M2d : ce que la source annonce (demande prête, échec…) : une région permanente hors de la liste. -->
   <span class="annonce" aria-live="polite">{nx.annonce}</span>
   <ListeMods
     source={nx}
-    {titre}
     {canape}
     ouverture={`${jeu}:${profil ?? ''}:tous`}
     placeholder="🔎 Chercher un mod par son nom…"
-    aide="🎮 Croix pour choisir (la barre du haut et le tri aussi) · A pour choisir, trier, installer ou lire la fiche · LB / RB pour les onglets de la liste · B pour revenir"
+    aide="🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de mods et le tri aussi) · A pour choisir, trier, installer ou lire la fiche · B pour revenir"
     etat={etatNx}
     entete={enteteNx}
     commande={commandeNx}
     sousLigne={sousLigneNx}
     fiche={ficheNx}
-    {selecteur}
     pret={modeDecide}
-    panneau={ms.possibles && (modeDecide || barreDecidee) ? { id: ID_PANNEAU, onglet: `mods-haut-onglet-${mode}` } : undefined}
   />
 {:else}
   <ListeMods
     source={ms}
-    {titre}
     {canape}
     ouverture={`${jeu}:${profil ?? ''}`}
     placeholder="🔎 Chercher un mod (nom, ce qu’il fait)…"
-    aide="🎮 Croix pour choisir (la barre du haut aussi : Installés, Trouver des mods, Packs) · A pour choisir, agir, déplier ou lire la fiche · LB / RB pour les onglets de la liste · B pour revenir"
+    aide={`🎮 LB / RB pour la barre du haut (${possibles ? 'Installés, Trouver des mods, Packs, Triches' : 'Installés, Triches'}) · Croix pour choisir (les sortes de mods aussi) · A pour choisir, agir, déplier ou lire la fiche · B pour revenir`}
     etat={etatPc}
     {outils}
     pied={passe}
@@ -891,9 +880,7 @@
     {commande}
     {sousLigne}
     {fiche}
-    {selecteur}
     pret={modeDecide}
-    panneau={ms.possibles && (modeDecide || barreDecidee) ? { id: ID_PANNEAU, onglet: `mods-haut-onglet-${mode}` } : undefined}
   />
 {/if}
 

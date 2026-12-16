@@ -17,7 +17,7 @@
   import GrilleCaptures from '$lib/captures/GrilleCaptures.svelte';
   import type { Capture } from '$lib/captures/captures';
   import { selectionner } from '$lib/taodbox/manette.svelte';
-  import { reprendreRetourTriches, retenirRetourTriches } from '$lib/mods/pageTriches';
+  import { adresseTrichesEtMods, reprendreRetourTriches, retenirRetourTriches } from '$lib/mods/pageTriches';
   import { grosPixels, largeurUtile, libelleMedia, ordonner, type MediaJeu } from '$lib/ludotheque/galerie';
   import { adresseMedia, adressePageAnnexe } from '$lib/api';
   import { documentsMontres, libelleDocument, ouvrirAnnexeFichier, ouvrirDocument, texteChargement, type AnnexeOuverte, type DocumentOuvert } from '$lib/ludotheque/documents';
@@ -441,7 +441,7 @@
         {/if}
         {#if !surPc.d_un_autre}<button class="btn" onclick={() => gererJeu(surPc.id)} disabled={partie.enJeu === surPc.id}>⚙ Gérer le jeu</button>{/if}
         <a class="btn" href={`/assistant?jeu=${fiche.id}`}>💬 Demander à l’assistant</a>
-        <a class="btn" href={`/triches?jeu=${surPc.id}`} use:retourTriches={surPc.id} onclick={() => retenirRetourTriches(surPc.id)}>🎯 Triches et mods</a>
+        <a class="btn" href={adresseTrichesEtMods(surPc.id, false)} data-triches-et-mods use:retourTriches={surPc.id} onclick={() => retenirRetourTriches(surPc.id)}>🎯 Triches et mods</a>
       </div>
       {#if surPc.installation && attenteEmulateurSeul()}<p class="muted">{attenteEmulateurSeul()}</p>{/if}
       {#if surPc.installation}<RappelTriches id={surPc.id} />{/if}

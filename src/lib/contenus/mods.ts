@@ -426,16 +426,11 @@ export function refusModsEnRoute(e: unknown): boolean {
 
 /** Le message de ce refus ; au canapé, où le suivre (il n'y a pas de fiche du jeu à l'écran). */
 export function messageModsEnRoute(motif: string, canape: boolean): string {
-  return `⏳ ${motif}${canape ? ' Au canapé : Y, puis « 🧩 Mods ».' : ''}`;
+  return `⏳ ${motif}${canape ? ' Au canapé : Y, puis « 🎯 Triches et mods ».' : ''}`;
 }
 
 // --- La page des mods d'un jeu (✅ Seb 26/11 : « dans plus de 300 mods, juste dans la petite bande de droite, faire
 // défiler c'est ingérable ») : des onglets par sorte, des filtres d'état, une recherche (bureau), des paquets. ---
-
-/** Le bouton de la bande de droite (toujours lui, même pour 2 mods). */
-export function libelleOuvrirMods(n: number): string {
-  return `🧩 Ouvrir les mods (${n.toLocaleString('fr-FR')})`;
-}
 
 /** Combien de mods sont allumés mais n'ont pas été mis en place à la dernière partie. */
 export function nAllumesPasUtilises(l: ModSwitchVu[], dp: DernierePose | undefined): number {

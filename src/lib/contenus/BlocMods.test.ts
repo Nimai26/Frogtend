@@ -1,4 +1,5 @@
-// 🧩 La bande des mods Switch (✅ Seb 26/11) : TOUJOURS un résumé et « 🧩 Ouvrir les mods (N) », même pour 2 mods ;
+// 🧩 La bande des mods Switch (✅ Seb 26/11) : TOUJOURS un résumé (TM1, 16/12 : la page s'ouvre par « 🎯 Triches et
+// mods », le bouton du panneau ou de « Réglages du jeu »), même pour 2 mods ;
 // ce que la dernière partie a dit, les musiques et « Préparer », la progression ; la liste est sur la page des mods.
 // (La logique — accords, conflits, musiques, mises à jour — est testée dans modsSwitch.test.ts ; la page dans
 // PageMods.test.ts.)
@@ -17,7 +18,6 @@ vi.mock('$app/navigation', async () => {
 });
 
 import BlocMods from './BlocMods.svelte';
-import { reprendreRetourMods, retenirRetourMods } from './pageMods';
 
 async function ouvrir() {
   render(BlocMods, { id: 7, titre: 'Zelda' });
@@ -26,7 +26,6 @@ async function ouvrir() {
 
 beforeEach(() => {
   remettre();
-  reprendreRetourMods(-1);
   document.documentElement.removeAttribute('data-taodbox');
 });
 afterEach(() => {
@@ -41,14 +40,12 @@ describe('la bande des mods Switch', () => {
     await ouvrir();
     expect(lister).toHaveBeenCalledWith(7);
     expect(screen.queryByText(/Mods :/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /Ouvrir les mods/ })).toBeNull();
   });
 
-  it('même pour 2 mods : le résumé et « Ouvrir les mods (2) », jamais la liste ni un interrupteur', async () => {
+  it('même pour 2 mods : le résumé seul, jamais la liste ni un interrupteur', async () => {
     simu.reponse = liste([mod({ cle: 'a-000000000001', nom: 'Anisotropic Fix', etat: 'telecharge', revision_rangee: 1, allume: true }), mod({ cle: 'b-000000000001', nom: 'Clean UI' })]);
     await ouvrir();
     expect(screen.getByText('1 allumé sur 1, 1 à télécharger')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '🧩 Ouvrir les mods (2)' })).toBeTruthy();
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
     expect(screen.queryByText('Anisotropic Fix')).toBeNull();
     expect(screen.queryByRole('button', { name: /Télécharger/ })).toBeNull();
@@ -56,51 +53,12 @@ describe('la bande des mods Switch', () => {
     expect(telecharger).not.toHaveBeenCalled();
   });
 
-  it('« Ouvrir les mods » : la page du bureau (ou du canapé), et le retour est retenu pour ce jeu', async () => {
+  it('TM1 : plus de bouton dans la bande — la page s’ouvre par « 🎯 Triches et mods » (panneau, Réglages du jeu)', async () => {
     simu.reponse = liste([mod()]);
     await ouvrir();
-    await fireEvent.click(screen.getByRole('button', { name: /Ouvrir les mods/ }));
-    expect(goto).toHaveBeenCalledWith('/mods?jeu=7&titre=Zelda');
-    expect(reprendreRetourMods(7)).toBe(true);
-    cleanup();
-    document.documentElement.setAttribute('data-taodbox', '');
-    await ouvrir();
-    await fireEvent.click(screen.getByRole('button', { name: /Ouvrir les mods/ }));
-    expect(goto).toHaveBeenLastCalledWith('/taodbox/mods?jeu=7&titre=Zelda');
-  });
-
-  it('au retour de la page : le focus revient sur « Ouvrir les mods » (une seule fois)', async () => {
-    simu.reponse = liste([mod()]);
-    retenirRetourMods(7);
-    await ouvrir();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Ouvrir les mods/ }));
-    cleanup();
-    await ouvrir();
-    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: /Ouvrir les mods/ }));
-  });
-
-  it('au retour : le focus n’est jamais volé à ce que la personne a choisi entre-temps', async () => {
-    simu.reponse = liste([mod()]);
-    retenirRetourMods(7);
-    const ailleurs = document.createElement('button');
-    ailleurs.textContent = 'Autre chose';
-    document.body.append(ailleurs);
-    ailleurs.focus();
-    await ouvrir();
-    expect(document.activeElement).toBe(ailleurs);
-    ailleurs.remove();
-  });
-
-  it('au retour : « ← Retour » posé d’office (Réglages du jeu) laisse la place à « Ouvrir les mods »', async () => {
-    simu.reponse = liste([mod()]);
-    retenirRetourMods(7);
-    const retour = document.createElement('button');
-    retour.textContent = '← Retour';
-    document.body.append(retour);
-    retour.focus();
-    await ouvrir();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Ouvrir les mods/ }));
-    retour.remove();
+    expect(screen.getByText(/Mods :/)).toBeTruthy();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(goto).not.toHaveBeenCalled();
   });
 
   it('la dernière partie : ce qui n’a pas été posé est dit, et le nombre de « ⚠ Allumé, pas utilisé »', async () => {
@@ -183,12 +141,12 @@ describe('la bande des mods Switch', () => {
     simu.reponse = liste([mod(), mod({ cle: 'b-000000000001', nom: 'B' })]);
     const r = render(BlocMods, { id: 7, titre: 'Zelda' });
     await attendre();
-    expect(screen.getByRole('button', { name: '🧩 Ouvrir les mods (2)' })).toBeTruthy();
-    simu.reponse = liste([mod()]);
+    const avant = screen.getByText(/Mods :/).textContent;
+    simu.reponse = liste([mod({ etat: 'telecharge', revision_rangee: 1, allume: true })]);
     await r.rerender({ id: 8, titre: 'Mario' });
     await attendre();
     expect(lister).toHaveBeenLastCalledWith(8);
-    expect(screen.getByRole('button', { name: '🧩 Ouvrir les mods (1)' })).toBeTruthy();
+    expect(screen.getByText(/Mods :/).textContent).not.toBe(avant);
   });
 });
 

@@ -24,7 +24,7 @@ import type { JeuNexusPc, ListeModsPc, ModInstalle, ModPcNexus, SavoirModsPc } f
 
 const simu = vi.hoisted(() => ({
   enPartie: false,
-  tele: { charge: true },
+  tele: { charge: true, jeux: {} },
   pc: { dossierAnciensMods: '' },
   jeu: null as unknown,
   savoir: null as unknown,
@@ -79,23 +79,28 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
   informer: async () => {},
 }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' }, profil: {}, pc: simu.pc }, reglerPc: async () => {} }));
+// TM1 : la coquille « 🎯 Triches et mods » monte la page des mods ; son onglet Triches est remplacé par une page factice.
+vi.mock('./PageTriches.svelte', async () => ({ default: (await import('./essaisPageTriches.svelte')).default }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}), replaceState: vi.fn() }));
 vi.mock('$lib/ludotheque/jeu.svelte', () => ({
   lancementImpossible: () => simu.enPartie,
+  partie: { enJeu: null },
   modsPcPossibles: () => true,
+  restesModsPc: async () => false,
   retirerModPose: (...a: unknown[]) => f.retirer(...a),
   installerModPropose: (...a: unknown[]) => f.installerPropose(...a),
 }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu.tele }));
 vi.mock('./installNexus', () => ({ installerModNexus: (...a: unknown[]) => f.installer(...a) }));
 vi.mock('$lib/web', () => ({ ouvrirPageWeb: (...a: unknown[]) => f.ouvrirPage(...a) }));
-const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/mods?jeu=12&titre=Cyberpunk&sorte=pc') }));
+const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/triches?jeu=12&titre=Cyberpunk') }));
 vi.mock('$app/state', () => ({
   get page() {
     return adresse;
   },
 }));
 
-import PageModsPc from './PageModsPc.svelte';
+import PageTrichesEtMods from './PageTrichesEtMods.svelte';
 import { appliquer } from '$lib/taodbox/manette.svelte';
 import { ModsNexusJeu } from './modsNexus.svelte';
 import { estRelectureTropTot, RELECTURE_TROP_TOT } from './modsNexus';
@@ -119,9 +124,9 @@ async function attendre() {
   }
 }
 async function ouvrir(canape = false) {
-  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/mods?jeu=12&titre=Cyberpunk&sorte=pc`);
+  adresse.url = new URL(`http://localhost${canape ? '/taodbox' : ''}/triches?jeu=12&titre=Cyberpunk`);
   if (canape) document.documentElement.setAttribute('data-taodbox', '');
-  render(PageModsPc);
+  render(PageTrichesEtMods);
   await attendre();
   await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
   await attendre();
@@ -153,6 +158,14 @@ beforeEach(() => {
   );
   document.documentElement.removeAttribute('data-taodbox');
 });
+/** TM1 : au canapé, un onglet de la liste (sous la barre du haut) se choisit à la croix, puis A (LB / RB sont à la barre
+ * du haut de « 🎯 Triches et mods »). */
+async function choisirSous(nom: RegExp) {
+  within(screen.getByRole('tablist', { name: 'Sortes de mods' })).getByRole('tab', { name: nom }).focus();
+  appliquer('valider');
+  await attendre();
+}
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -162,8 +175,8 @@ afterEach(() => {
 describe('« Tous les mods » au bureau', () => {
   it('MS2 : la barre d’onglets du haut, « 📚 Trouver des mods » (sans total) choisi, les recommandés d’abord, le total sur l’onglet « Tous » ; « 🧩 Installés » reste la liste d’avant', async () => {
     await ouvrir();
-    const barre = screen.getByRole('tablist', { name: 'Mods de ce jeu' });
-    expect(within(barre).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['🧩 Installés', '📚 Trouver des mods', '📦 Packs']);
+    const barre = screen.getByRole('tablist', { name: 'Triches et mods de ce jeu' });
+    expect(within(barre).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['🧩 Installés', '📚 Trouver des mods', '📦 Packs', '🎯 Triches']);
     // MS1 (s, Seb 13/12) : le total n'est plus dans la barre, seulement sur l'onglet « 📚 Tous ».
     const sel = within(barre).getByRole('tab', { name: '📚 Trouver des mods' });
     expect(sel.getAttribute('aria-selected')).toBe('true');
@@ -184,7 +197,8 @@ describe('« Tous les mods » au bureau', () => {
     expect(img.getAttribute('alt')).toBe('');
     expect(img.getAttribute('loading')).toBe('lazy');
     expect(img.getAttribute('src')).toBe(`http://vignette.localhost/cyberpunk2077/107/${recommandes.mods[0].image_empreinte}?largeur=160`);
-    // Retour à « Installés » : la liste d'avant ; le focus reste sur l'onglet.
+    // Retour à « Installés » : la liste d'avant ; le focus reste sur l'onglet (cliqué, le navigateur le lui donne).
+    screen.getByRole('tab', { name: '🧩 Installés' }).focus();
     await fireEvent.click(screen.getByRole('tab', { name: '🧩 Installés' }));
     await attendre();
     expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
@@ -507,23 +521,22 @@ describe('« Tous les mods » au bureau', () => {
 });
 
 describe('« Tous les mods » au canapé', () => {
-  it('pas de recherche, paquets de 25, LB / RB changent d’onglet (les sous-onglets, jamais la barre du haut)', async () => {
+  it('pas de recherche, paquets de 25, les sous-onglets à la croix + A (TM1 : LB / RB sont à la barre du haut)', async () => {
     await ouvrir(true);
     expect(screen.queryByRole('searchbox')).toBeNull();
     // Pas de tri servi pour les Recommandés : aucun bouton de tri (jamais un tri inventé).
     expect(screen.queryByRole('group', { name: 'Trier' })).toBeNull();
     expect(f.liste.mock.calls[0].slice(2, 5)).toEqual(['recommandes', 0, 25]);
-    appliquer('suivant');
-    await attendre();
+    await choisirSous(/Essentiels/);
     expect(screen.getByRole('tab', { name: /Essentiels/ }).getAttribute('aria-selected')).toBe('true');
     expect(f.liste.mock.calls.at(-1)?.slice(2, 5)).toEqual(['essentiels', 0, 25]);
     expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('MS2 : rien dans le jeu — au canapé, la page s’ouvre d’elle-même sur « Trouver des mods ▸ ⭐ Recommandés », la sélection sur la première ligne', async () => {
-    adresse.url = new URL('http://localhost/taodbox/mods?jeu=12&titre=Cyberpunk&sorte=pc');
+    adresse.url = new URL('http://localhost/taodbox/triches?jeu=12&titre=Cyberpunk');
     document.documentElement.setAttribute('data-taodbox', '');
-    render(PageModsPc);
+    render(PageTrichesEtMods);
     await attendre();
     await attendre();
     expect(screen.getByRole('tab', { name: '📚 Trouver des mods' }).getAttribute('aria-selected')).toBe('true');
@@ -535,9 +548,9 @@ describe('« Tous les mods » au canapé', () => {
     simu.poses = [{ cle: 'k', mod_nom: 'CET', fichier: 'x', pose_le: '1', etat: 'installe', fichiers: [] } satisfies ModInstalle];
     let rendre: (x: unknown) => void = () => {};
     f.liste.mockImplementation(() => new Promise((r) => (rendre = r)));
-    adresse.url = new URL('http://localhost/taodbox/mods?jeu=12&titre=Cyberpunk&sorte=pc');
+    adresse.url = new URL('http://localhost/taodbox/triches?jeu=12&titre=Cyberpunk');
     document.documentElement.setAttribute('data-taodbox', '');
-    render(PageModsPc);
+    render(PageTrichesEtMods);
     await attendre();
     expect(screen.getByRole('tab', { name: '🧩 Installés' }).getAttribute('aria-selected')).toBe('true');
     screen.getByRole('tab', { name: '📚 Trouver des mods' }).focus();
@@ -1145,18 +1158,14 @@ describe('0.246.2 : la garde des 30 s du cœur (tri, onglets, « Voir de plus »
     expect(estRelectureTropTot(null)).toBe(false);
   });
 
-  it('au canapé : LB / RB qui reviennent sur « Tous » ne redemandent rien, et une vraie erreur reste dite', async () => {
+  it('au canapé : les sous-onglets qui reviennent sur « Tous » ne redemandent rien, et une vraie erreur reste dite', async () => {
     const c = coeur(parTri);
     await ouvrir(true);
-    appliquer('suivant');
-    await attendre();
-    appliquer('suivant');
-    await attendre();
+    await choisirSous(/Essentiels/);
+    await choisirSous(/Tous/);
     expect(screen.getByRole('tab', { name: /Tous/ }).getAttribute('aria-selected')).toBe('true');
-    appliquer('suivant');
-    await attendre();
-    appliquer('precedent');
-    await attendre();
+    await choisirSous(/Recommandés/);
+    await choisirSous(/Tous/);
     expect(noms()).toEqual(['endorsements 1', 'endorsements 2']);
     expect(c.tous).toEqual(['0|25||endorsements']);
     expect(screen.queryByText(/⚠/)).toBeNull();

@@ -343,7 +343,7 @@ pub async fn trainer_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64) 
     }
     let op = outils_pc(&app)?;
     let Some(pose) = crate::mods::outil_pose(&op.garde, &cle).filter(|m| m.etat == "installe") else {
-        return Err(Erreur::Refus("Le trainer n'est pas encore installé : installe-le d'abord depuis la page 🧩 Mods du jeu.".into()));
+        return Err(Erreur::Refus("Le trainer n'est pas encore installé : installe-le d'abord depuis la page 🎯 Triches et mods du jeu.".into()));
     };
     // Le trainer posé doit être celui que Firehouse sert aujourd'hui (le plan le décrit) : sinon, le mettre à jour.
     if pose.outil.as_ref().map(|x| x.revision.as_str()) != Some(o.revision.as_str()) {
