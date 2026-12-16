@@ -8,7 +8,7 @@
 
 ## 📇 Fiches des jeux de boutique (0.268.0, lot ZR1 1re brique) — une étape à la fois
 > Ne marche qu'après que Firehouse a reçu le numéro 0.268.0 (je le lui envoie à la livraison).
-- [ ] 1. Après la mise à jour, laisse la synchronisation finir : le toast annonce à peu près le même nombre de jeux
+- [x] 1. (27 453 jeux annoncés, 16/12) Après la mise à jour, laisse la synchronisation finir : le toast annonce à peu près le même nombre de jeux
       qu'avant (les fiches de boutique ne sont pas comptées dans le Catalogue).
 - [ ] 2. Ma ludothèque ▸ Kingdom Come: Deliverance (Epic) : dans le panneau, « 📄 Voir la fiche » ; la fiche
       s'ouvre (résumé, « Possédé par : toi (Epic) ») avec « ▶ Aller au jeu », qui ramène à la carte.
