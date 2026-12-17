@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🎯 Une seule page « Triches et mods » (0.269.0, lots TM1 et TM2) — une étape à la fois
-- [ ] 1. Cyberpunk 2077 ▸ ⚙ Gérer le jeu : UNE seule entrée « 🎯 Triches et mods » (plus « 🧩 Mods » ni « 🧰 Triches et
+- [x] 1. (17/12) Cyberpunk 2077 ▸ ⚙ Gérer le jeu : UNE seule entrée « 🎯 Triches et mods » (plus « 🧩 Mods » ni « 🧰 Triches et
       Cheat Engine »). Elle ouvre la page avec la barre 🧩 Installés · 📚 Trouver des mods · 📦 Packs · 🎯 Triches.
 - [ ] 2. Onglet « 🎯 Triches » de Cyberpunk : le trainer FLiNG d'abord, puis les tables Cheat Engine, puis l'outil
       Cheat Engine en bas ; l'alerte anti-triche une seule fois. « ← Retour » ramène d'où tu venais.
