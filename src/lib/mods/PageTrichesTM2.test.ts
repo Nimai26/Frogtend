@@ -228,6 +228,29 @@ describe('un jeu émulé : les codes de triche seuls', () => {
     expect(f.trainerEtat).not.toHaveBeenCalled();
   });
 
+  it('la note de Firehouse sur les tables est tue, et un nombre de codes inconnu ne s’écrit pas « ? » (essai de Seb, 17/12)', async () => {
+    simu.pcSansEmulateur = false;
+    simu.modsPossibles = false;
+    simu.tele.jeux = { 12: { titre: 'Mario', plateforme: 'Super Nintendo', installation: { dossier: 'X', fichier_du_jeu: 'mario.sfc' } } };
+    f.installes.mockImplementation(async () => [{ id: 'snes9x', programme: 'C:/emu/snes9x.exe' }]);
+    f.triches.mockImplementation(async () =>
+      triches({
+        note: 'Les tables Cheat Engine arrivent quand un admin en dépose une pour ce jeu.',
+        codes: [
+          { cle: 'c1', emulateur: 'snes9x', format: 'cht', titre: 'Mario (USA)', nb_codes: null, source: 'retroarch' },
+          { cle: 'c2', emulateur: 'snes9x', format: 'cht', titre: 'Mario (Europe)', nb_codes: 4, source: 'libretro' },
+        ],
+      } as never),
+    );
+    render(PageTriches);
+    await attendre();
+    const texte = document.body.textContent ?? '';
+    expect(texte).not.toContain('Les tables Cheat Engine arrivent');
+    expect(texte).not.toContain('?');
+    expect(texte).not.toContain('code(s)');
+    expect(texte).toContain('4 codes · libretro');
+  });
+
   it('sans aucun code : la section le dit (jamais une page vide)', async () => {
     simu.pcSansEmulateur = false;
     simu.modsPossibles = false;

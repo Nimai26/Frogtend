@@ -363,11 +363,17 @@
     }
   }
 
+  /** « 3 codes », « 1 code », ou rien quand Firehouse ne connaît pas le nombre (jamais « ? code(s) »). */
+  function nombreCodes(n: number | null | undefined, virgule = false): string {
+    if (typeof n !== 'number' || n < 0) return '';
+    return `${n} code${n > 1 ? 's' : ''}${virgule ? ', ' : ''}`;
+  }
+
   async function poser(c: TrichesJeu['codes'][number]) {
     if (!emulateur) return;
     const oui = await confirmer(`🎯 Ajouter « ${c.titre} » ?`, {
       message: [
-        `${c.nb_codes ?? '?'} code(s), format ${c.format}${c.source ? `, source : ${c.source}` : ''}.`,
+        `${nombreCodes(c.nb_codes, true) || ''}${nombreCodes(c.nb_codes) ? 'format' : 'Format'} ${c.format}${c.source ? `, source : ${c.source}` : ''}.`,
         c.confiance !== undefined && c.confiance < 1
           ? `⚠ Trouvé par ${c.correspondance === 'titre' ? 'le titre' : c.correspondance} (${Math.round(c.confiance * 100)} %) : les codes peuvent viser une autre région du jeu.${c.emulateur === 'retroarch' ? '' : ' Le fichier garde le nom de la base : charge-le toi-même dans le menu de l’émulateur.'}`
           : '',
@@ -480,7 +486,8 @@
   {:else if !t}
     <p class="muted">Chargement…</p>
   {/if}
-  {#if t?.note}<p class="muted">ℹ {t.note}</p>{/if}
+  <!-- La note de Firehouse ne parle que des tables Cheat Engine : un jeu émulé n'en a pas (essai de Seb, 17/12). -->
+  {#if pc && t?.note}<p class="muted">ℹ {t.note}</p>{/if}
 
   {#if pc}
     {#if trainerMontre}
@@ -620,7 +627,7 @@
         <ul>
           {#each codes as c (c.cle)}
             <li>
-              <span><strong>{c.titre}</strong> <span class="muted">{c.nb_codes ?? '?'} code(s) · {c.source ?? ''}</span></span>
+              <span><strong>{c.titre}</strong> <span class="muted">{[nombreCodes(c.nb_codes), c.source].filter(Boolean).join(' · ')}</span></span>
               <button class="btn petit" aria-disabled={occupe} onclick={() => ajouterCodes(c)}>🎯 Ajouter</button>
             </li>
           {/each}

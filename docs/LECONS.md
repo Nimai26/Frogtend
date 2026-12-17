@@ -459,3 +459,10 @@ Après une coupure de courant, `cargo test` est passé au rouge : `Instant::now(
 (« overflow when subtracting duration from instant ») quand le PC tourne depuis moins d'une heure. Toujours
 `checked_sub` (dans le code comme dans les tests) ; un test qui simule un instant ancien saute la vérification, en le
 disant, s'il n'a pas assez de recul.
+
+## Lancer vitest depuis `D:\Frogtend`, jamais `d:\Frogtend` (17/12/2026)
+Lancée depuis `d:\Frogtend` (lettre en minuscule, celle de VS Code), la suite a sorti 2 tests rouges dans
+`PageModsPc.test.ts` : vitest chargeait DEUX FOIS `pageTriches.ts` (une fois par `$lib/…`, une fois par `./…`), donc
+deux `Symbol` de contexte différents, et la liste des mods ne recevait plus la garde d'Échap de la coquille. Depuis
+`D:\Frogtend` (`cd /D/Frogtend`), tout passe. Ce n'est pas un défaut de l'application (un seul paquet en production),
+mais un test rouge se relance d'abord depuis `D:` avant toute autre piste.
