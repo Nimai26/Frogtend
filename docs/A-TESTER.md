@@ -11,7 +11,7 @@
       Cheat Engine »). Elle ouvre la page avec la barre 🧩 Installés · 📚 Trouver des mods · 📦 Packs · 🎯 Triches.
 - [x] 2. (17/12) Onglet « 🎯 Triches » de Cyberpunk : le trainer FLiNG d'abord, puis les tables Cheat Engine, puis l'outil
       Cheat Engine en bas ; l'alerte anti-triche une seule fois. « ← Retour » ramène d'où tu venais.
-- [ ] 3. Un jeu émulé (ex. Super Mario World) ▸ ⚙ Gérer ▸ 🎯 Triches et mods : PAS de barre d'onglets, seulement les
+- [x] 3. (17/12 ; la phrase « Les tables Cheat Engine arrivent… » et « ? code(s) » corrigés pour la prochaine version) Un jeu émulé (ex. Super Mario World) ▸ ⚙ Gérer ▸ 🎯 Triches et mods : PAS de barre d'onglets, seulement les
       codes de triche, AUCUN bloc Cheat Engine.
 - [ ] 4. Au canapé (Taodbox), Cyberpunk ▸ Y ▸ 🎯 Triches et mods : LB / RB passent d'onglet en onglet ; B quitte la page
       en UN appui ; même chose pour un jeu émulé (ses codes sont maintenant atteignables au canapé).
