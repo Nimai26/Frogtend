@@ -15,7 +15,7 @@
       codes de triche, AUCUN bloc Cheat Engine.
 - [x] 4. (17/12) Au canapé (Taodbox), Cyberpunk ▸ Y ▸ 🎯 Triches et mods : LB / RB passent d'onglet en onglet ; B quitte la page
       en UN appui ; même chose pour un jeu émulé (ses codes sont maintenant atteignables au canapé).
-- [ ] 5. Le panneau de la ludothèque (hors partie) a un bouton « 🎯 Triches et mods » ; au retour, la sélection revient
+- [x] 5. (18/12) Le panneau de la ludothèque (hors partie) a un bouton « 🎯 Triches et mods » ; au retour, la sélection revient
       dessus.
 
 ## 📇 Fiches des jeux de boutique (0.268.0, lot ZR1 1re brique) — une étape à la fois
