@@ -9,7 +9,7 @@
 ## ⚡ « Trouver des mods » plus rapide (0.271.0, lot CL) — une étape à la fois
 - [x] 1. (18/12, « c'est plus rapide ») Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods, une première fois : la liste arrive (plus vite
       qu'avant ?). Pendant que Frogtend vérifie, « ⬇ Installer » est grisé avec « ⏳ Frogtend vérifie comment poser… ».
-- [ ] 2. Retour, puis rouvrir : les recommandés s'affichent TOUT DE SUITE avec « 🕘 Liste du JJ/MM à HHhMM… », puis
+- [x] 2. (18/12 ; liste tout de suite, ligne de date pas vue : relecture trop rapide) Retour, puis rouvrir : les recommandés s'affichent TOUT DE SUITE avec « 🕘 Liste du JJ/MM à HHhMM… », puis
       la ligne s'efface sans que la liste saute ni que la sélection bouge.
 - [ ] 3. Onglet « Tous » : sans nombre tant qu'il n'a jamais été ouvert ; ouvert, la liste arrive ; sa largeur ne
       saute pas quand le nombre apparaît.
