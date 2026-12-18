@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## ⚡ « Trouver des mods » plus rapide (0.271.0, lot CL) — une étape à la fois
-- [ ] 1. Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods, une première fois : la liste arrive (plus vite
+- [x] 1. (18/12, « c'est plus rapide ») Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods, une première fois : la liste arrive (plus vite
       qu'avant ?). Pendant que Frogtend vérifie, « ⬇ Installer » est grisé avec « ⏳ Frogtend vérifie comment poser… ».
 - [ ] 2. Retour, puis rouvrir : les recommandés s'affichent TOUT DE SUITE avec « 🕘 Liste du JJ/MM à HHhMM… », puis
       la ligne s'efface sans que la liste saute ni que la sélection bouge.
