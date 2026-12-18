@@ -13,7 +13,7 @@
       la ligne s'efface sans que la liste saute ni que la sélection bouge.
 - [x] 3. (18/12) Onglet « Tous » : sans nombre tant qu'il n'a jamais été ouvert ; ouvert, la liste arrive ; sa largeur ne
       saute pas quand le nombre apparaît.
-- [ ] 4. « 📦 Packs » une deuxième fois : les packs s'affichent tout de suite (« 🕘 Les packs vus la dernière fois… »,
+- [x] 4. (18/12) « 📦 Packs » une deuxième fois : les packs s'affichent tout de suite (« 🕘 Les packs vus la dernière fois… »,
       boutons grisés), puis deviennent utilisables.
 - [ ] 5. Au canapé : même chose, la sélection reste sur la ligne quand la liste se met à jour ; un « Installer » grisé
       reste sélectionnable.
