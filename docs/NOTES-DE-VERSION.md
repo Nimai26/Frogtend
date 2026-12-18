@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.272.0 — ⌨ Options de lancement et 🧪 mode avancé
+
+- Nouveau réglage « 🧪 Mode avancé » dans ⚙ Réglages ▸ 👤 Mon profil, éteint par défaut : pour les connaisseurs. Allumé,
+  ⚙ Gérer le jeu d'un jeu PC propose « ⌨ Options de lancement » : des mots ajoutés au démarrage du jeu (par exemple
+  « -nomovies » pour passer les vidéos du début).
+- Les options valent pour tout le PC ; on voit qui les a posées, et chacun peut les retirer (une question est posée si
+  elle vient de quelqu'un d'autre).
+- Frogtend vérifie chaque option, à l'ajout et à chaque lancement, et ne la passe qu'au programme du jeu. Pour les
+  jeux lancés par Steam, Epic, Amazon, Ubisoft, Xbox ou GOG Galaxy, la fenêtre explique pourquoi ce n'est pas possible.
+- Au canapé, le clavier à la manette a maintenant les majuscules (⇧ Maj) et les signes = . : _ + / pour écrire une
+  option.
+- Si le jeu est protégé contre la triche (ou si Frogtend n'a pas pu le vérifier), il le dit avant l'ajout.
+- Rien de ce que tu tapes n'est envoyé à Firehouse ni écrit dans le journal.
+
 ## 0.271.0 — ⚡ « Trouver des mods » s'ouvre plus vite
 
 - La deuxième fois, la liste des mods (et les packs) s'affiche tout de suite : Frogtend garde la dernière liste vue,
