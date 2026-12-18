@@ -11,7 +11,7 @@
       qu'avant ?). Pendant que Frogtend vérifie, « ⬇ Installer » est grisé avec « ⏳ Frogtend vérifie comment poser… ».
 - [x] 2. (18/12 ; liste tout de suite, ligne de date pas vue : relecture trop rapide) Retour, puis rouvrir : les recommandés s'affichent TOUT DE SUITE avec « 🕘 Liste du JJ/MM à HHhMM… », puis
       la ligne s'efface sans que la liste saute ni que la sélection bouge.
-- [ ] 3. Onglet « Tous » : sans nombre tant qu'il n'a jamais été ouvert ; ouvert, la liste arrive ; sa largeur ne
+- [x] 3. (18/12) Onglet « Tous » : sans nombre tant qu'il n'a jamais été ouvert ; ouvert, la liste arrive ; sa largeur ne
       saute pas quand le nombre apparaît.
 - [ ] 4. « 📦 Packs » une deuxième fois : les packs s'affichent tout de suite (« 🕘 Les packs vus la dernière fois… »,
       boutons grisés), puis deviennent utilisables.
