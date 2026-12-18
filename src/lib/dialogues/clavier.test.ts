@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import Dialogues from './Dialogues.svelte';
 import { pile, saisir, confirmer } from './fenetres.svelte';
-import { autourDuCurseur, deplacerCurseur, disposition, effacerApres, effacerAvant, effacerUne, inserer, TOUCHE_DEPART, voisinTouche } from './clavier';
+import { autourDuCurseur, caractereTape, deplacerCurseur, disposition, effacerApres, effacerAvant, effacerUne, inserer, TOUCHE_DEPART, voisinTouche } from './clavier';
 import { appliquer, appuiStart, appuiY, arreterManette, demarrerManette, taodbox } from '$lib/taodbox/manette.svelte';
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -46,6 +46,27 @@ describe('la logique du clavier ABC', () => {
     const v3 = voisinTouche(t, v2.index, 'haut', v2.colonne);
     const v4 = voisinTouche(t, v3.index, 'haut', v3.colonne);
     expect(v4.index).toBe(i('è'));
+  });
+
+  it('relecture du 18/12 : la grille ÉTENDUE ajoute « ⇧ Maj » et = . : _ + / avant « Espace » ; la croix boucle sur 7 rangées', () => {
+    const e = disposition('Ajouter', true);
+    const rangee = (r: number) => e.filter((x) => x.rangee === r);
+    for (let r = 0; r < 7; r++) expect(rangee(r).reduce((n, x) => n + x.largeur, 0), `rangée ${r}`).toBe(10);
+    expect(rangee(5).map((x) => x.libelle).join(' ')).toBe('⇧ Maj = . : _ + /');
+    expect(rangee(6).map((x) => x.libelle).join(' ')).toBe('Espace ✓ Ajouter');
+    expect(e.find((x) => x.libelle === '_')?.nom).toBe('tiret bas');
+    expect(e.find((x) => x.libelle === '/')?.nom).toBe('barre oblique');
+    const i = (l: string) => e.findIndex((x) => x.libelle === l);
+    expect(voisinTouche(e, i('1'), 'haut').index).toBe(i('Espace'));
+    expect(voisinTouche(e, i('Espace'), 'haut').index).toBe(i('⇧ Maj'));
+    expect(voisinTouche(e, i('⇧ Maj'), 'haut').index).toBe(i("'"));
+    expect(voisinTouche(e, i('/'), 'droite').index).toBe(i('⇧ Maj'));
+    expect(e[TOUCHE_DEPART].libelle).toBe('a');
+    // La grille habituelle (recherche, renommer) ne change pas.
+    expect(disposition().some((x) => x.sorte === 'maj' || x.libelle === '=')).toBe(false);
+    expect(caractereTape('a', true)).toBe('A');
+    expect(caractereTape('=', true)).toBe('=');
+    expect(caractereTape('a', false)).toBe('a');
   });
 
   it('texte et curseur : insérer (max respecté), effacer avant / après, B efface toujours une lettre, curseur borné', () => {
@@ -102,6 +123,36 @@ describe('la fenêtre « saisir »', () => {
     expect(await r).toBe('café');
     await tick();
     expect(document.activeElement).toBe(origine);
+  });
+
+  it('relecture du 18/12 : la grille étendue tape majuscules (bascule ⇧ Maj, aria-pressed) et signes', async () => {
+    render(Dialogues);
+    const r = saisir('Option', { etendu: true, max: 64, libelleValider: 'Ajouter' });
+    await tick();
+    const maj = touche('Majuscules');
+    expect(maj.getAttribute('aria-pressed')).toBe('false');
+    await fireEvent.click(touche('tiret'));
+    await fireEvent.click(maj);
+    expect(maj.getAttribute('aria-pressed')).toBe('true');
+    // Les lettres s'affichent en majuscules.
+    expect(screen.getByRole('button', { name: 'D' })).toBeTruthy();
+    await fireEvent.click(touche('D'));
+    await fireEvent.click(touche('X'));
+    await fireEvent.click(maj);
+    await fireEvent.click(touche('égal'));
+    await fireEvent.click(touche('1'));
+    for (const n of ['point', 'deux-points', 'tiret bas', 'plus', 'barre oblique']) await fireEvent.click(touche(n));
+    expect(texte()).toBe('-DX=1.:_+/');
+    await fireEvent.click(touche('Ajouter'));
+    expect(await r).toBe('-DX=1.:_+/');
+  });
+
+  it('sans « etendu » (recherche, renommer un pack) : ni ⇧ Maj ni signes', async () => {
+    render(Dialogues);
+    void saisir('Chercher');
+    await tick();
+    expect(screen.queryByRole('button', { name: 'Majuscules' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'égal' })).toBeNull();
   });
 
   it('Échap annule (null) et rend le focus à l’origine', async () => {

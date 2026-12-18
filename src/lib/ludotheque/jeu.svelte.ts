@@ -5,7 +5,8 @@ import { listen } from '@tauri-apps/api/event';
 import { goto } from '$app/navigation';
 import { isTauri } from '@tauri-apps/api/core';
 import { api, duree, estErreurCoeur, taille, type ApercuNuage, type Candidat, type JeuPc, type EmulateurRecommande, type ModInstalle, type PatchsPs3, type VerificationFiger } from '$lib/api';
-import { attendreTouche, choisir, confirmer, fermerToast, informer, majProgres, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
+import { attendreTouche, choisir, confirmer, fermerToast, informer, majProgres, optionsLancement, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
+import { detailOptions, entreeOptionsVisible, phraseAntiTricheOption, phraseAvisOptions } from './optionsLancement';
 import { dossierDe, messageConfirmation } from '$lib/decompression/decompression';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { completerRetroArch, installerFirmwareSwitch, installerFirmwareVita, poserBios, reglerEmulateur } from '$lib/emulateurs/assistant.svelte';
@@ -146,6 +147,10 @@ export async function suivreParties() {
     const titre = tele.jeux[e.payload.jeu]?.titre ?? 'le jeu';
     toast(`🖼 « ${titre} » se lance sans effet d’image : ${e.payload.message}.`, 'alerte');
   });
+  // ZR1-d/e : une option de lancement écartée (pas sûre), le fichier abîmé, ou des options non appliquées (voie sans
+  // option, partie déjà lancée), dits une fois le jeu parti : une phrase COURTE (relecture du 18/12 : le jeu recouvre
+  // vite le toast), redite au retour de la partie. Le cœur n'envoie qu'un mot fixe (jamais la valeur d'une option).
+  await listen<{ jeu: number; avis: string }>('options-lancement', (e) => direAvisOptions(e.payload.jeu, e.payload.avis));
   // Le plein écran au lancement n'a pas pu être appliqué : le dire, avec la piste (l'autre façon).
   await listen<{ jeu: number; message: string }>('plein-ecran', (e) => {
     const titre = tele.jeux[e.payload.jeu]?.titre ?? 'le jeu';
@@ -188,6 +193,7 @@ export async function suivreParties() {
       const attente = abriApres ? attendreAbrisFinis(etat.profilOuvert?.id ?? '', e.payload.jeu) : undefined;
       const titre = tele.jeux[e.payload.jeu]?.titre ?? 'le jeu';
       toast(`🏁 Partie de « ${titre} » terminée (${duree(e.payload.secondes ?? 0)}).`);
+      redireAvisOptions(e.payload.jeu);
       await rechargerJeuxDuPc();
       await apresUnePartie({ jeu: e.payload.jeu, abriApres, attente });
     }
@@ -1851,7 +1857,7 @@ export async function gererJeu(id: number) {
   const j = tele.jeux[id];
   // Le jeu importé par une AUTRE personne de ce PC : elle seule le gère (✅ Seb 20/10).
   if (!j || j.d_un_autre) return;
-  type Action = 'jouerAvec' | 'autreVersion' | 'installer' | 'refaire' | 'lanceur' | 'version' | 'emulateur' | 'image' | 'etats' | 'effet' | 'patchs' | 'triches' | 'succes' | 'boutons' | 'commandes' | 'figer' | 'pleinEcran' | 'clavier' | 'abri' | 'parties' | 'delier' | 'retirer' | 'reglagesSwitch';
+  type Action = 'jouerAvec' | 'autreVersion' | 'installer' | 'refaire' | 'lanceur' | 'version' | 'emulateur' | 'image' | 'etats' | 'effet' | 'patchs' | 'triches' | 'succes' | 'boutons' | 'commandes' | 'figer' | 'pleinEcran' | 'clavier' | 'optionsLancement' | 'abri' | 'parties' | 'delier' | 'retirer' | 'reglagesSwitch';
   const options: { valeur: Action; libelle: string; detail?: string }[] = [];
   if (j.etat === 'telecharge' && !j.installation) options.push({ valeur: 'installer', libelle: '📦 Installer le jeu' });
   // 0.229.1 (MK8 Deluxe, 26/11) : un jeu d'émulateur pris pour un jeu PC (installation « aucune » sans lanceur) — la
@@ -1950,6 +1956,11 @@ export async function gererJeu(id: number) {
       libelle: '❄ Figer le jeu pendant le menu de Frogtend',
       detail: etat.profil.figer.includes(String(id)) ? 'oui (le jeu s’arrête pendant le menu)' : 'non (le jeu continue derrière le menu)',
     });
+    // ZR1-d/e (✅ Seb 18/12) : ses options de lancement (pour ce PC), au bureau ET au canapé ; le cœur dit si elles
+    // peuvent s'appliquer à ce jeu. S1 (relecture du 18/12) : l'entrée n'apparaît que si le jeu en a, si le mode avancé
+    // du profil est allumé (ou si leur fichier est abîmé) ; une lecture qui échoue : l'entrée, avec « ? ».
+    const opts = await api.optionsLancement(id).catch(() => null);
+    if (entreeOptionsVisible(opts)) options.push({ valeur: 'optionsLancement', libelle: '⌨ Options de lancement', detail: detailOptions(opts) });
   }
   if (j.installation && !deBoutique)
     options.push({ valeur: 'abri', libelle: '🛟 Mettre mes parties à l’abri', detail: 'une copie de ce qui a changé depuis l’installation' });
@@ -2015,9 +2026,54 @@ export async function gererJeu(id: number) {
   else if (c === 'figer') await choisirFiger(id);
   else if (c === 'pleinEcran') await choisirPleinEcran(id);
   else if (c === 'clavier') await choisirClavier(id);
+  else if (c === 'optionsLancement') await ouvrirOptionsLancement(id);
   else if (c === 'abri') await (deBoutique ? mettreALAbriSteam(id) : mettreALAbri(id));
   else if (c === 'delier') await delier(j);
   else if (c === 'retirer') await retirer(j);
+}
+
+/** ZR1-d/e (✅ Seb 18/12) : la fenêtre « ⌨ Options de lancement » d'un jeu PC (au bureau et au canapé). Le cœur dit si
+ * elles peuvent s'appliquer et si le mode avancé de la personne est allumé ; l'anti-triche du jeu (lu dans son dossier)
+ * est dit AVANT d'ajouter, sans bloquer. */
+export async function ouvrirOptionsLancement(id: number) {
+  const j = tele.jeux[id];
+  if (!j) return;
+  let liste;
+  try {
+    liste = await api.optionsLancement(id);
+  } catch (e) {
+    toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+    return;
+  }
+  // L2 : le risque croisé (détection locale ET Firehouse), comme pour Cheat Engine ; inconnu ou illisible : dit aussi.
+  const antiTriche = liste.mode_avance && liste.applicable ? phraseAntiTricheOption(await api.cheatengineRisque(id).catch(() => null)) : null;
+  await optionsLancement(`⌨ Options de lancement de « ${j.titre} »`, {
+    liste,
+    antiTriche,
+    canape: auCanape(),
+    retirer: (v) => api.optionsLancementRetirer(id, v),
+    ajouter: (v) => api.optionsLancementAjouter(id, v),
+    repartir: () => api.optionsLancementRepartir(id),
+  });
+}
+
+/** U3 : les avis des options de lancement de la partie en cours, par jeu, redits à son retour. */
+const avisOptionsEnAttente = new Map<number, string[]>();
+
+/** Dit un avis des options de lancement (toast « erreur », 6 s) et le garde pour le redire à la fin de la partie. */
+export function direAvisOptions(jeu: number, avis: string) {
+  const phrase = phraseAvisOptions(avis, tele.jeux[jeu]?.titre ?? 'le jeu', auCanape());
+  if (!phrase) return;
+  toast(phrase, 'erreur');
+  const deja = avisOptionsEnAttente.get(jeu) ?? [];
+  if (!deja.includes(phrase)) avisOptionsEnAttente.set(jeu, [...deja, phrase]);
+}
+
+/** Au retour de la partie : redit (une fois) les avis gardés pour ce jeu. */
+export function redireAvisOptions(jeu: number) {
+  const phrases = avisOptionsEnAttente.get(jeu);
+  avisOptionsEnAttente.delete(jeu);
+  for (const p of phrases ?? []) toast(p, 'erreur');
 }
 
 /** Défait le lien d'un jeu importé avec sa fiche de Firehouse (le jeu et ses fichiers ne bougent pas). */

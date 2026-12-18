@@ -5,7 +5,7 @@
   import { api, libelleCompte, type Compte } from '$lib/api';
   import { confirmer, demander, toast } from '$lib/dialogues/fenetres.svelte';
   import { motifDuRefus } from '$lib/dialogues/messages';
-  import { etat, sortirDuProfil } from '$lib/etat.svelte';
+  import { etat, reglerProfil, sortirDuProfil } from '$lib/etat.svelte';
   import { ludo, rechargerListe, rechargerPlateformes, synchroniser, viderLudotheque } from '$lib/ludotheque/ludotheque.svelte';
   import { rechargerJeuxDuPc } from '$lib/ludotheque/telechargements.svelte';
 
@@ -133,6 +133,18 @@
     </div>
   </section>
 
+  <!-- ZR1-e (✅ Seb 18/12) : le mode avancé, par personne, éteint d'office. Le cœur le relit avant tout ajout. -->
+  <section class="panel">
+    <header>🧪 Mode avancé</header>
+    <div class="corps">
+      <label class="choix">
+        <input type="checkbox" checked={etat.profil.avance?.actif === true} onchange={(e) => reglerProfil('avance.actif', e.currentTarget.checked)} />
+        <span>🧪 Mode avancé</span>
+      </label>
+      <p class="muted">Pour les connaisseurs. Éteint, Frogtend règle tout seul ; allumé, l’entrée ⌨ Options de lancement apparaît dans ⚙ Gérer de chaque jeu PC pour ajouter tes propres options.</p>
+    </div>
+  </section>
+
   <section class="panel">
     <header>⚠ Zone sensible</header>
     <div class="corps">
@@ -158,5 +170,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: calc(8 * var(--u));
+  }
+  .choix {
+    display: flex;
+    gap: calc(6 * var(--u));
+    align-items: center;
+    min-height: var(--cible-min);
+    cursor: pointer;
+  }
+  .muted {
+    margin: 0;
   }
 </style>

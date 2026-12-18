@@ -5,6 +5,7 @@
 import { deduireTypeToast, dureeToast, type TypeToast } from './messages';
 import { cochesInitiales, type EtapeFomodFenetre, type ReponseRappel } from './fomod';
 import { TOUCHE_DEPART } from './clavier';
+import type { ListeOptionsLancement } from '$lib/api';
 
 export interface OptionChoix<T = string> {
   valeur: T;
@@ -56,6 +57,10 @@ export type Dialogue =
       libelleValider: string;
       touche: number;
       colonne: number | null;
+      /** Relecture du 18/12 : la grille étendue (« ⇧ Maj » et = . : _ + /), pour une option de lancement. */
+      etendu: boolean;
+      /** La bascule « ⇧ Maj » est allumée (les lettres tapées en majuscules). */
+      majuscules: boolean;
       fermer: (r: string | null) => void;
     })
   | (Base & {
@@ -139,6 +144,24 @@ export type Dialogue =
       /** Pourquoi une touche n'est pas possible (`null` : acceptée). */
       verifier: (t: ToucheLue) => string | null;
       fermer: (r: ToucheLue | 'liste' | 'rien' | null) => void;
+    })
+  | (Base & {
+      /** ZR1-d/e (✅ Seb 18/12) : les OPTIONS DE LANCEMENT d'un jeu PC — la liste (valeur, qui l'a posée, date) avec
+       * « 🗑 Retirer » par ligne ; en tête, pourquoi elles ne s'appliquent pas ; mode avancé allumé : un champ et
+       * « ➕ Ajouter » (erreur dite AVANT l'envoi ; le cœur revalide), l'anti-triche du jeu dit avant (sans bloquer).
+       * `retirer` / `ajouter` rendent la liste relue par le cœur ; `refus` : ce qu'il a refusé ; `enCours` : un appel
+       * part (boutons `aria-disabled`, jamais `disabled` : le focus reste). Fermée par « Fermer » ou Échap. */
+      sorte: 'optionsLancement';
+      liste: ListeOptionsLancement;
+      antiTriche: string | null;
+      canape: boolean;
+      refus: string | null;
+      enCours: boolean;
+      retirer: (valeur: string) => Promise<ListeOptionsLancement>;
+      ajouter: (valeur: string) => Promise<ListeOptionsLancement>;
+      /** L1 : met le fichier abîmé de côté (gardé) et repart à neuf ; permis à tous. */
+      repartir: () => Promise<ListeOptionsLancement>;
+      fermer: (r: null) => void;
     })
   | (Base & {
       /** Lot C4c-3 : un travail qui bloque (lecture d'un compte GOG), une barre animée et un seul bouton « Annuler ».
@@ -277,10 +300,11 @@ export function demander(
 /** MS3b : saisir un texte au CLAVIER À LA MANETTE (au canapé : une recherche…). Disposition ABC, minuscules seulement ;
  * le clavier physique marche aussi (taper, Entrée valide, Échap annule). À la manette : la croix dans la grille (en
  * boucle), A tape, B efface une lettre puis, texte vide, ferme ; LB / RB déplacent le curseur ; Y : espace ; Start
- * valide. Rend le texte, ou `null` si la personne annule. */
+ * valide. `etendu` (relecture du 18/12) : la bascule « ⇧ Maj » et les signes = . : _ + / en plus. Rend le texte, ou
+ * `null` si la personne annule. */
 export function saisir(
   titre: string,
-  o: { message?: string; valeur?: string; max?: number; aide?: string; libelleValider?: string } = {},
+  o: { message?: string; valeur?: string; max?: number; aide?: string; libelleValider?: string; etendu?: boolean } = {},
 ): Promise<string | null> {
   const valeur = o.max !== undefined ? [...(o.valeur ?? '')].slice(0, o.max).join('') : (o.valeur ?? '');
   return ouvrir<string | null>((id, fermer) => ({
@@ -295,6 +319,8 @@ export function saisir(
     libelleValider: o.libelleValider ?? 'Valider',
     touche: TOUCHE_DEPART,
     colonne: null,
+    etendu: o.etendu ?? false,
+    majuscules: false,
     fermer,
   }));
 }
@@ -386,6 +412,35 @@ export function accord<T>(
 /** Les valeurs cochées d'une fenêtre « accord ». */
 export function valeursAccord(d: Extract<Dialogue, { sorte: 'accord' }>): unknown[] {
   return d.elements.filter((e) => e.coche === true).map((e) => e.valeur);
+}
+
+/** ZR1-d/e : la fenêtre des options de lancement d'un jeu (elle reste ouverte pendant les retraits et ajouts). Rend
+ * `null` à la fermeture. */
+export function optionsLancement(
+  titre: string,
+  o: {
+    liste: ListeOptionsLancement;
+    antiTriche?: string | null;
+    canape?: boolean;
+    retirer: (valeur: string) => Promise<ListeOptionsLancement>;
+    ajouter: (valeur: string) => Promise<ListeOptionsLancement>;
+    repartir: () => Promise<ListeOptionsLancement>;
+  },
+): Promise<null> {
+  return ouvrir<null>((id, fermer) => ({
+    id,
+    sorte: 'optionsLancement',
+    titre,
+    liste: o.liste,
+    antiTriche: o.antiTriche ?? null,
+    canape: o.canape ?? false,
+    refus: null,
+    enCours: false,
+    retirer: o.retirer,
+    ajouter: o.ajouter,
+    repartir: o.repartir,
+    fermer,
+  }));
 }
 
 /** Un message qu'il faut avoir lu : un seul bouton « OK ». */

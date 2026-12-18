@@ -22,6 +22,8 @@ pub mod packs_pc;
 pub mod trainers_pc;
 /// Lot 0.261.0 : les triches d'une table Cheat Engine ouverte, depuis le menu en jeu (canal `canal_ce`).
 pub mod tables_ce_menu;
+/// ZR1-d et ZR1-e (18/12) : les options de lancement d'un jeu PC (rangées pour le PC, mode avancé par profil).
+pub mod options_lancement;
 
 const ADRESSE_PAR_DEFAUT: &str = "https://jeux.hikari-no-sekai.fr";
 
@@ -3283,6 +3285,10 @@ pub async fn jeu_jouer(
     let avis = move |voie: &'static str| {
         if voie == "galaxy" {
             let _ = app_avis.emit("lancement-galaxy", serde_json::json!({ "jeu": id }));
+        } else if crate::options_lancement::est_avis(voie) {
+            // ZR1-d/e : une option de lancement écartée ou non appliquée, ou le fichier abîmé (un mot fixe que
+            // l'interface dit en une phrase courte, jamais la valeur), émis une fois le jeu parti.
+            let _ = app_avis.emit("options-lancement", serde_json::json!({ "jeu": id, "avis": voie }));
         }
     };
     // Attente des boutiques (30/11) : l'état de l'attente d'un jeu de boutique (fenêtre « Steam prépare le jeu… »).

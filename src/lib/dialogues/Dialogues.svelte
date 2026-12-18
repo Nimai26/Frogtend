@@ -6,8 +6,9 @@
   import { motifDuRefus } from './messages';
   import { tick } from 'svelte';
   import { elementChoisi, marquer, prendreLaFenetre, selectionner, taodbox, type CommandeFenetre } from '$lib/taodbox/manette.svelte';
-  import { autourDuCurseur, deplacerCurseur, disposition, effacerApres, effacerAvant, effacerUne, inserer, longueur, voisinTouche, type Saisie, type Touche } from './clavier';
+  import { autourDuCurseur, caractereTape, deplacerCurseur, disposition, effacerApres, effacerAvant, effacerUne, inserer, longueur, voisinTouche, type Saisie, type Touche } from './clavier';
   import { filtrerOptions, SEUIL_FILTRE } from './filtre';
+  import FenetreOptionsLancement from './FenetreOptionsLancement.svelte';
 
   // Texte en cours de saisie de la fenêtre « Demander », par identifiant de fenêtre.
   let saisies = $state<Record<number, string>>({});
@@ -74,7 +75,8 @@
   function appuyer(d: Clavier, t: Touche, i: number) {
     d.touche = i;
     d.colonne = null;
-    if (t.sorte === 'car') poser(d, inserer(d, t.car, d.max));
+    if (t.sorte === 'car') poser(d, inserer(d, caractereTape(t.car, d.majuscules), d.max));
+    else if (t.sorte === 'maj') d.majuscules = !d.majuscules;
     else if (t.sorte === 'espace') poser(d, inserer(d, ' ', d.max));
     else if (t.sorte === 'effacer') poser(d, effacerUne(d));
     else d.fermer(d.texte);
@@ -85,7 +87,7 @@
    * La touche choisie se lit au moment de la commande (`elementChoisi`), jamais par l'événement `focus`. */
   function manetteClavier(noeud: HTMLElement, d: Clavier) {
     const fenetre = noeud.closest('[role="dialog"]') ?? noeud;
-    const touches = disposition(d.libelleValider);
+    const touches = disposition(d.libelleValider, d.etendu);
     const rendre = prendreLaFenetre(fenetre, (c: CommandeFenetre) => {
       if (c === 'retour') {
         if (d.texte) poser(d, effacerUne(d));
@@ -149,7 +151,7 @@
       if (!taodbox.actif && fleches[e.key] && !Number.isNaN(indexTouche)) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        const v = voisinTouche(disposition(d.libelleValider), indexTouche, fleches[e.key], d.colonne);
+        const v = voisinTouche(disposition(d.libelleValider, d.etendu), indexTouche, fleches[e.key], d.colonne);
         d.touche = v.index;
         d.colonne = v.colonne;
         cible?.closest('.clavier')?.querySelector<HTMLElement>(`[data-touche="${v.index}"]`)?.focus();
@@ -365,16 +367,19 @@
             </p>
           {/if}
           <div class="grille-clavier" role="group" aria-label="Clavier">
-            {#each disposition(d.libelleValider) as t, i (i)}
+            {#each disposition(d.libelleValider, d.etendu) as t, i (i)}
+              <!-- Majuscules allumées : les lettres s'affichent (et se disent) en majuscules ; « ⇧ Maj » est une bascule
+                   (aria-pressed). -->
               <button
                 class="btn touche-clavier"
                 class:primary={t.sorte === 'valider'}
                 style:grid-column="span {t.largeur}"
                 tabindex={i === d.touche ? 0 : -1}
-                aria-label={t.nom}
+                aria-label={t.sorte === 'car' && t.nom && d.majuscules && t.car !== t.car.toUpperCase() ? `${t.nom} majuscule` : t.nom}
+                aria-pressed={t.sorte === 'maj' ? (d.majuscules ? 'true' : 'false') : undefined}
                 data-touche={i}
                 data-premier={taodbox.actif && i === d.touche ? '' : undefined}
-                onclick={() => appuyer(d, t, i)}>{t.libelle}</button
+                onclick={() => appuyer(d, t, i)}>{t.sorte === 'car' ? caractereTape(t.libelle, d.majuscules) : t.libelle}</button
               >
             {/each}
           </div>
@@ -387,6 +392,10 @@
       {#if d.sorte === 'touche'}
         <!-- Le focus va ICI (jamais sur « Annuler » : Entrée y serait prise pour annuler, alors qu'elle est lue). -->
         <p class="attente" tabindex="-1" data-premier aria-live="polite">{refusTouche[d.id] ?? '⌨ En attente d’une touche…'}</p>
+      {/if}
+
+      {#if d.sorte === 'optionsLancement'}
+        <FenetreOptionsLancement {d} />
       {/if}
 
       {#if d.sorte === 'choisir'}
@@ -589,6 +598,11 @@
           {#if d.copier}<button class="btn" onclick={() => d.copier?.action()}>{d.copier.libelle}</button>{/if}
           <button class="btn" onclick={annulerDessus}>Annuler</button>
           <button class="btn primary" data-valider onclick={() => d.fermer(true)}>{d.libelleValider}</button>
+        {:else if d.sorte === 'optionsLancement'}
+          <!-- ZR1-d/e : rien à valider (chaque ligne agit seule) : un seul bouton pour fermer. U1 (relecture du 18/12) :
+               il a le focus d'arrivée quand on ne peut rien ajouter (le premier `data-premier` du DOM l'emporte : celui
+               du contenu, s'il y en a un) ; jamais « 🗑 Retirer ». -->
+          <button class="btn" data-fermer-options data-premier onclick={annulerDessus}>Fermer</button>
         {:else if d.sorte === 'cestToi'}
           <!-- Lot S7 : « Décider plus tard » a le focus d'office (jamais une réponse pour quelqu'un d'autre par deux appuis). -->
           <button class="btn primary" onclick={() => d.fermer('oui')}>Oui, c’est moi</button>

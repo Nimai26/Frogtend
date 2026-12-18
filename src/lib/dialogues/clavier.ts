@@ -1,11 +1,13 @@
 // MS3b : le CLAVIER À LA MANETTE (fenêtre maison `saisir`). Disposition ABC (✅ Seb 15/12 : l'ordre alphabétique, pas
-// l'AZERTY), dix colonnes, minuscules seulement (une recherche n'en a pas besoin). Ici, la logique seule (disposition,
-// déplacement dans la grille, texte et curseur) : l'affichage est dans `Dialogues.svelte`.
+// l'AZERTY), dix colonnes, minuscules seulement (une recherche n'en a pas besoin). La disposition ÉTENDUE (relecture du
+// 18/12, options de lancement au canapé) ajoute une rangée : la bascule « ⇧ Maj » et les signes = . : _ + /. Ici, la
+// logique seule (disposition, déplacement dans la grille, texte et curseur) : l'affichage est dans `Dialogues.svelte`.
 
-/** Une touche de la grille : un caractère, ou l'une des trois commandes. `largeur` : en colonnes (sur dix). */
+/** Une touche de la grille : un caractère, ou l'une des commandes (`maj` : la bascule des majuscules, disposition
+ * étendue seulement). `largeur` : en colonnes (sur dix). */
 export type Touche =
   | { sorte: 'car'; car: string; libelle: string; nom?: string; rangee: number; colonne: number; largeur: number }
-  | { sorte: 'effacer' | 'espace' | 'valider'; libelle: string; nom: string; rangee: number; colonne: number; largeur: number };
+  | { sorte: 'effacer' | 'espace' | 'valider' | 'maj'; libelle: string; nom: string; rangee: number; colonne: number; largeur: number };
 
 /** Le nom dit au lecteur d'écran des caractères qui ne se lisent pas seuls. */
 const NOMS: Record<string, string> = {
@@ -19,14 +21,25 @@ const NOMS: Record<string, string> = {
   ù: 'u accent grave',
   "'": 'apostrophe',
   '-': 'tiret',
+  '=': 'égal',
+  '.': 'point',
+  ':': 'deux-points',
+  _: 'tiret bas',
+  '+': 'plus',
+  '/': 'barre oblique',
 };
 
 function rangeeDeCaracteres(rangee: number, cars: string[]): Touche[] {
   return cars.map((car, colonne) => ({ sorte: 'car', car, libelle: car, nom: NOMS[car], rangee, colonne, largeur: 1 }));
 }
 
-/** La grille, rangée après rangée (chaque rangée fait dix colonnes). `libelleValider` : le texte du bouton ✓. */
-export function disposition(libelleValider = 'Valider'): Touche[] {
+/** Les signes de la rangée étendue (après « ⇧ Maj »). */
+export const SIGNES_ETENDUS = ['=', '.', ':', '_', '+', '/'];
+
+/** La grille, rangée après rangée (chaque rangée fait dix colonnes). `libelleValider` : le texte du bouton ✓.
+ * `etendue` : une rangée de plus, avant « Espace » : « ⇧ Maj » (bascule) et les signes = . : _ + /. */
+export function disposition(libelleValider = 'Valider', etendue = false): Touche[] {
+  const derniere = etendue ? 6 : 5;
   return [
     ...rangeeDeCaracteres(0, [...'1234567890']),
     ...rangeeDeCaracteres(1, [...'abcdefghij']),
@@ -34,15 +47,24 @@ export function disposition(libelleValider = 'Valider'): Touche[] {
     ...rangeeDeCaracteres(3, [...'uvwxyzéèàç']),
     ...rangeeDeCaracteres(4, ["'", '-', 'ê', 'ô', 'î', 'ù']),
     { sorte: 'effacer', libelle: '⌫ Effacer', nom: 'Effacer', rangee: 4, colonne: 6, largeur: 4 },
-    { sorte: 'espace', libelle: 'Espace', nom: 'Espace', rangee: 5, colonne: 0, largeur: 6 },
-    { sorte: 'valider', libelle: `✓ ${libelleValider}`, nom: libelleValider, rangee: 5, colonne: 6, largeur: 4 },
+    ...(etendue
+      ? [
+          { sorte: 'maj', libelle: '⇧ Maj', nom: 'Majuscules', rangee: 5, colonne: 0, largeur: 4 } as Touche,
+          ...SIGNES_ETENDUS.map((car, k): Touche => ({ sorte: 'car', car, libelle: car, nom: NOMS[car], rangee: 5, colonne: 4 + k, largeur: 1 })),
+        ]
+      : []),
+    { sorte: 'espace', libelle: 'Espace', nom: 'Espace', rangee: derniere, colonne: 0, largeur: 6 },
+    { sorte: 'valider', libelle: `✓ ${libelleValider}`, nom: libelleValider, rangee: derniere, colonne: 6, largeur: 4 },
   ];
+}
+
+/** Le caractère tapé par une touche, majuscules allumées ou non (une lettre seulement change ; un signe reste). */
+export function caractereTape(car: string, majuscules: boolean): string {
+  return majuscules ? car.toUpperCase() : car;
 }
 
 /** La touche choisie à l'ouverture : « a ». */
 export const TOUCHE_DEPART = 10;
-
-const NB_RANGEES = 6;
 
 /** La croix dans la grille, en boucle. `colonneVisee` : la colonne d'où l'on vient (haut / bas d'une touche large ramène
  * à la même colonne) ; rend la touche d'arrivée et la colonne à retenir. */
@@ -61,7 +83,9 @@ export function voisinTouche(
   }
   // Haut / bas : la colonne retenue si la touche actuelle la couvre encore, sinon sa première colonne.
   const c = colonneVisee !== null && colonneVisee >= t.colonne && colonneVisee < t.colonne + t.largeur ? colonneVisee : t.colonne;
-  const r = (t.rangee + (d === 'bas' ? 1 : -1) + NB_RANGEES) % NB_RANGEES;
+  // Le nombre de rangées se lit dans la grille (6, ou 7 étendue).
+  const nbRangees = Math.max(...touches.map((x) => x.rangee)) + 1;
+  const r = (t.rangee + (d === 'bas' ? 1 : -1) + nbRangees) % nbRangees;
   const k = touches.findIndex((x) => x.rangee === r && c >= x.colonne && c < x.colonne + x.largeur);
   return { index: k < 0 ? i : k, colonne: c };
 }

@@ -423,6 +423,19 @@ fn demarrer_programme_gog(p: &crate::boutiques_pc::ProgrammeGog) -> std::io::Res
     Ok(c.spawn()?.id())
 }
 
+/// ZR1-d/e : le programme d'une tâche GOG directe avec les options de lancement du jeu, ajoutées APRÈS ses arguments
+/// (jetons revalidés : dans la ligne brute, rien d'autre ne peut entrer), et le NOMBRE d'options ajoutées. Une ligne
+/// aux guillemets non appariés (L5) ne reçoit rien : 0, la ligne d'origine intacte. Rien n'est lancé ici.
+fn programme_gog_avec_options(p: &crate::boutiques_pc::ProgrammeGog, options: &[String]) -> (crate::boutiques_pc::ProgrammeGog, usize) {
+    match crate::options_lancement::arguments_gog_avec_options(&p.arguments, options) {
+        Some(arguments) => {
+            let n = options.iter().filter(|o| crate::options_lancement::valider(o).is_ok()).count();
+            (crate::boutiques_pc::ProgrammeGog { arguments, ..p.clone() }, n)
+        }
+        None => (p.clone(), 0),
+    }
+}
+
 /// Le message d'un lancement GOG qui échoue. Les droits d'administrateur (740) ne sont jamais pris tout seuls : la
 /// personne peut passer par GOG Galaxy (une élévation sur accord attend une décision de Seb).
 fn erreur_programme_gog(e: &std::io::Error) -> Erreur {
@@ -454,6 +467,7 @@ async fn lancer_par_la_boutique(
     dossier: &Path,
     direct: Option<Result<crate::boutiques_pc::TacheGog, crate::boutiques_pc::MotifSecours>>,
     hors_galaxy: bool,
+    options: &[String],
     journal: &(dyn Fn(&str) + Sync),
     avis: &(dyn Fn(&'static str) + Sync),
     attente: &(dyn Fn(&'static str, u64) + Sync),
@@ -462,6 +476,13 @@ async fn lancer_par_la_boutique(
     reserver: &(dyn Fn() -> bool + Sync),
 ) -> Resultat<(u32, Option<&'static str>)> {
     let nom = nom_boutique(&b.source);
+    // ZR1-d/e : des options de lancement que cette voie ne peut pas recevoir (boutique, secours GOG) : dit, jamais
+    // ajouté à une adresse ni à une ligne qui n'est pas la nôtre. Le journal : des nombres seulement.
+    let options_non_appliquees = |pourquoi: &str| {
+        if !options.is_empty() {
+            journal(&format!("{} option(s) de lancement non appliquée(s) ({pourquoi})", options.len()));
+        }
+    };
     // UN relevé : le jeu déjà ouvert (jamais un programme de préparation pris pour lui).
     let releve = tokio::task::spawn_blocking(crate::lancement::releve_complet).await.unwrap_or_default();
     let deja = crate::lancement::du_dossier_dans(&releve, dossier);
@@ -474,6 +495,11 @@ async fn lancer_par_la_boutique(
         // Le rattrapage (✅ Seb 30/11) : la partie est suivie à partir de maintenant.
         crate::lancement::noter_depart(p);
         journal("partie rattrapée");
+        // ZR1-d/e : une partie déjà lancée ne reçoit pas d'option : le dire.
+        if !options.is_empty() {
+            options_non_appliquees("partie déjà lancée");
+            avis(crate::options_lancement::AVIS_DEJA_LANCEE);
+        }
         return Ok((p, None));
     }
     // L'heure du clic (secondes de Windows, comme les relevés) : seul un programme lancé ensuite est un signal.
@@ -511,14 +537,26 @@ async fn lancer_par_la_boutique(
         voie = Some(mot);
         match plan {
             PlanGog::Direct(t) => {
+                // ZR1-d/e : la seule voie de boutique qui reçoit les options de lancement — APRÈS les arguments de la
+                // tâche, jetons revalidés (la ligne est passée brute, `raw_arg`).
+                let (programme, posees) = programme_gog_avec_options(&t.programme, options);
                 // Lancé sans Galaxy : son processus est suivi DIRECTEMENT (daté dès son départ).
-                let pid = demarrer_programme_gog(&t.programme).map_err(|e| {
+                let pid = demarrer_programme_gog(&programme).map_err(|e| {
                     journal(&format!("lancement GOG direct (tâche {mot}) en échec, erreur Windows {}", e.raw_os_error().map(|n| n.to_string()).unwrap_or_else(|| "inconnue".into())));
                     erreur_programme_gog(&e)
                 })?;
                 crate::lancement::noter_depart(pid);
                 journal(&format!("GOG lancé directement (tâche {mot}), processus {pid}"));
+                // L6 : « ajoutée(s) » n'est écrit qu'une fois le jeu parti.
+                if posees > 0 {
+                    journal(&format!("{posees} option(s) de lancement ajoutée(s) à la tâche GOG"));
+                }
                 avis(mot);
+                // L5 : une ligne aux guillemets non appariés n'a rien reçu : le dire.
+                if !options.is_empty() && posees == 0 {
+                    options_non_appliquees("ligne GOG aux guillemets non appariés");
+                    avis(crate::options_lancement::AVIS_NON_APPLIQUEES);
+                }
                 return Ok((pid, voie));
             }
             PlanGog::Refus(m) => {
@@ -529,6 +567,10 @@ async fn lancer_par_la_boutique(
                 journal(&format!("GOG lancé par le registre{raison}"));
                 demarrer_programme_gog(&programme).map_err(|e| erreur_programme_gog(&e))?;
                 avis(mot);
+                if !options.is_empty() {
+                    options_non_appliquees("secours GOG par le registre");
+                    avis(crate::options_lancement::AVIS_NON_APPLIQUEES);
+                }
             }
             PlanGog::Galaxy { client, arguments: args, .. } => {
                 journal(&format!("GOG lancé par GOG Galaxy en secours{raison}"));
@@ -549,10 +591,19 @@ async fn lancer_par_la_boutique(
                 c.spawn().map_err(|_| Erreur::Disque("GOG Galaxy ne démarre pas.".into()))?;
                 // Dit tout de suite (avant l'attente du jeu, qui peut durer 3 minutes).
                 avis(mot);
+                if !options.is_empty() {
+                    options_non_appliquees("secours GOG Galaxy");
+                    avis(crate::options_lancement::AVIS_NON_APPLIQUEES);
+                }
             }
         }
     } else if let Some(adresse) = adresse {
         tauri_plugin_opener::open_url(&adresse, None::<&str>).map_err(|_| Erreur::Disque(format!("{nom} ne s'ouvre pas : est-il installé ?")))?;
+        // Une adresse de boutique (Steam, Epic, Ubisoft, Amazon, Xbox) ne reçoit jamais d'option.
+        if !options.is_empty() {
+            options_non_appliquees("lancé par la boutique");
+            avis(crate::options_lancement::AVIS_NON_APPLIQUEES);
+        }
     } else if b.source == "epic" {
         // Le manifeste d'Epic n'est plus là (jeu désinstallé par Epic, dossier resté) : le dire, jamais deviner.
         return Err(Erreur::Refus("Epic ne voit plus ce jeu installé : réinstalle-le ou répare-le depuis l'Epic Games Launcher.".into()));
@@ -1679,13 +1730,28 @@ impl Noyau {
             // « Arrêter d'attendre » (`arreter_attente_boutique`) : un drapeau pour ce jeu, tant que l'attente dure.
             let garde = self.commencer_attente_boutique(id)?;
             let reserver = || self.reserver_partie_boutique(id);
-            let (pid, voie) = lancer_par_la_boutique(b, Path::new(&i.dossier), direct, hors_galaxy, &journal, avis, attente, &garde.arret, rattraper, &reserver).await?;
+            // ZR1-d/e : les options du jeu, RELUES dans le fichier du PC à ce lancement (jamais reçues de l'interface).
+            // Seule la tâche directe GOG les reçoit ; toute autre voie le dit (`lancer_par_la_boutique`).
+            // L3 : leurs avis (fichier abîmé, options écartées) ne sont dits qu'une fois le lancement parti.
+            let (options, avis_options) = self.options_du_lancement(id, &i);
+            let (pid, voie) = lancer_par_la_boutique(b, Path::new(&i.dossier), direct, hors_galaxy, &options, &journal, avis, attente, &garde.arret, rattraper, &reserver).await?;
+            for a in avis_options {
+                avis(a);
+            }
             drop(garde);
             let reponse = self.annoncer(id, "debut").await;
             return Ok((pid, vec![PathBuf::from(&i.dossier)], reponse.is_some_and(|r| r["session"].is_object()), voie));
         }
+        // ZR1-d/e : les options de lancement ne valent que pour la voie NATIVE (le lanceur du jeu) ; leurs avis et la
+        // ligne du journal sont gardés et dits seulement une fois le jeu parti (jamais pour un lancement qui échoue).
+        let mut options_posees = 0usize;
+        let mut avis_options: Vec<&'static str> = Vec::new();
         let (lanceur, dossiers) = match (&i.lanceur, &i.fichier_du_jeu) {
-            (Some(l), _) => (l.clone(), vec![PathBuf::from(&i.dossier)]),
+            (Some(l), _) => {
+                let (lanceur, n, a) = self.lanceur_natif_de_la_partie(id, &j.plateforme, &i, l);
+                (options_posees, avis_options) = (n, a);
+                (lanceur, vec![PathBuf::from(&i.dossier)])
+            }
             (None, Some(f)) => {
                 let (programme, ligne) = emulateur.ok_or_else(|| {
                     Erreur::Reglage(format!(
@@ -1756,6 +1822,12 @@ impl Noyau {
             (None, None) => return Err(Erreur::Refus("Choisis d'abord ce qui lance le jeu.".into())),
         };
         let pid = demarrer(&lanceur)?;
+        if options_posees > 0 {
+            self.journaliser(&format!("jeu {id} : {options_posees} option(s) de lancement ajoutée(s) à la ligne du jeu"));
+        }
+        for a in avis_options {
+            avis(a);
+        }
         let reponse = self.annoncer(id, "debut").await;
         let carte_cedee = reponse.is_some_and(|r| r["session"].is_object());
         Ok((pid, dossiers, carte_cedee, None))
@@ -2684,6 +2756,26 @@ mod tests {
         assert!(matches!(&p, PlanGog::Refus(m) if m.contains("ne note plus ce jeu")));
         assert_eq!(p.voie(), ("refus", None));
         assert!(matches!(plan_gog(Err(MotifSecours::AucuneTache), true, jamais_g, || None), PlanGog::Refus(m) if m.contains("connecté au compte qui le possède")));
+    }
+
+    #[test]
+    fn la_tache_gog_directe_recoit_les_options_apres_ses_arguments() {
+        // ZR1-d/e : la ligne brute (`raw_arg`) de la tâche, construite sans rien lancer.
+        let p = crate::boutiques_pc::ProgrammeGog { exe: PathBuf::from(r"D:\J\Jeu.exe"), dossier_travail: PathBuf::from(r"D:\J"), arguments: "-launcher -x".into() };
+        let opts = vec!["-nomovies".to_string(), "-skipintro".to_string()];
+        let (a, n) = programme_gog_avec_options(&p, &opts);
+        assert_eq!((a.arguments.as_str(), n), ("-launcher -x -nomovies -skipintro", 2));
+        assert_eq!((a.exe, a.dossier_travail), (p.exe.clone(), p.dossier_travail.clone()), "le même programme, au même endroit");
+        // Rien de non sûr n'entre dans une ligne brute (guillemets, espaces, & : une option abîmée est écartée).
+        let douteuses = vec!["\" & calc".to_string(), "a b".to_string(), "%X%".to_string()];
+        assert_eq!(programme_gog_avec_options(&p, &douteuses), (p.clone(), 0));
+        // Sans option : la ligne d'origine, intacte.
+        assert_eq!(programme_gog_avec_options(&p, &[]), (p.clone(), 0));
+        // L5 : des guillemets non appariés : RIEN n'est ajouté (une option tomberait dans l'argument entre guillemets).
+        let impair = crate::boutiques_pc::ProgrammeGog { arguments: "-path \"D:\\J".into(), ..p.clone() };
+        assert_eq!(programme_gog_avec_options(&impair, &opts), (impair.clone(), 0));
+        let pair = crate::boutiques_pc::ProgrammeGog { arguments: "-path \"D:\\J x\"".into(), ..p.clone() };
+        assert_eq!(programme_gog_avec_options(&pair, &opts).0.arguments, "-path \"D:\\J x\" -nomovies -skipintro");
     }
 
     #[test]
@@ -3708,10 +3800,10 @@ mod tests {
         let avis = |_: &'static str| {};
         let oui = || true;
         let deja = || false;
-        let rattrape = lancer_par_la_boutique(&b, &jeu, None, false, &journal, &avis, &attente, &arret, true, &oui).await;
-        let refuse = lancer_par_la_boutique(&b, &jeu, None, false, &journal, &avis, &attente, &arret, false, &oui).await;
+        let rattrape = lancer_par_la_boutique(&b, &jeu, None, false, &[], &journal, &avis, &attente, &arret, true, &oui).await;
+        let refuse = lancer_par_la_boutique(&b, &jeu, None, false, &[], &journal, &avis, &attente, &arret, false, &oui).await;
         // m2 : déjà adopté par un autre appel (relu sous verrou) : refusé, jamais rattrapé deux fois.
-        let double = lancer_par_la_boutique(&b, &jeu, None, false, &journal, &avis, &attente, &arret, true, &deja).await;
+        let double = lancer_par_la_boutique(&b, &jeu, None, false, &[], &journal, &avis, &attente, &arret, true, &deja).await;
         let _ = jeu_p.kill();
         let _ = jeu_p.wait();
         assert_eq!(r, Ok(jeu_p.id()));
@@ -3720,7 +3812,7 @@ mod tests {
         assert!(matches!(refuse, Err(Erreur::Refus(ref m)) if m == "Ce jeu tourne déjà."), "{refuse:?}");
         assert!(matches!(double, Err(Erreur::Refus(ref m)) if m == "Ce jeu tourne déjà."), "{double:?}");
         // Le jeu fermé, une source inconnue : refusée AVANT tout lancement (rien n'est ouvert).
-        let rien = lancer_par_la_boutique(&b, &jeu, None, false, &journal, &avis, &attente, &arret, true, &oui).await;
+        let rien = lancer_par_la_boutique(&b, &jeu, None, false, &[], &journal, &avis, &attente, &arret, true, &oui).await;
         assert!(matches!(rien, Err(Erreur::Refus(_))), "{rien:?}");
     }
 }

@@ -1937,6 +1937,29 @@ export interface ReferenceManette {
 /** Peut-on figer un jeu pendant le menu ? (`aucun` : oui ; un anti-triche, ou `inconnu` — trop de fichiers pour le savoir — : non.) */
 export type VerificationFiger = { sorte: 'aucun' } | { sorte: 'anti_triche'; nom: string } | { sorte: 'inconnu' };
 
+/** ZR1-d/e : une option de lancement d'un jeu PC (rangée pour le PC ; `auteur` : le prénom, `null` pour Frogtend ou un
+ * profil qui n'est plus sur ce PC). `valide` faux : elle n'est pas sûre et sera ignorée au lancement. */
+export interface OptionLancement {
+  valeur: string;
+  origine: 'personne' | 'frogtend';
+  auteur: string | null;
+  de_moi: boolean;
+  /** Secondes depuis 1970. */
+  date: string;
+  valide: boolean;
+}
+
+/** ZR1-d/e : les options de lancement d'un jeu, si elles PEUVENT s'appliquer (sinon `motif`), et le mode avancé. */
+export interface ListeOptionsLancement {
+  options: OptionLancement[];
+  applicable: boolean;
+  motif: string | null;
+  mode_avance: boolean;
+  abime: boolean;
+  max: number;
+  longueur_max: number;
+}
+
 /** Une partie restaurée en double (dite UNE fois) : sa copie, et la partie en place, gardée. */
 export interface ConflitRestaure {
   cle: string;
@@ -2324,6 +2347,12 @@ export const api = {
     appeler<{ impossible: string | null; effets: { id: string; present: boolean }[] }>('effets_image', { programme, jeu: jeu ?? null }),
   pleinEcranSuggestion: (id: number) => appeler<string | null>('jeu_plein_ecran_suggestion', { id }),
   jeuAntiTriche: (id: number) => appeler<VerificationFiger>('jeu_anti_triche', { id }),
+  /** ZR1-d/e : les options de lancement d'un jeu PC (lister, ajouter en mode avancé, retirer). */
+  optionsLancement: (id: number) => appeler<ListeOptionsLancement>('options_lancement_lister', { id }),
+  optionsLancementAjouter: (id: number, valeur: string) => appeler<ListeOptionsLancement>('options_lancement_ajouter', { id, valeur }),
+  optionsLancementRetirer: (id: number, valeur: string) => appeler<ListeOptionsLancement>('options_lancement_retirer', { id, valeur }),
+  /** Met le fichier abîmé des options de ce PC de côté (gardé, jamais effacé) et repart à neuf ; permis à tous. */
+  optionsLancementRepartir: (id: number) => appeler<ListeOptionsLancement>('options_lancement_repartir', { id }),
   biosPoser: (plateforme: string, programme: string) => appeler<BilanBios>('bios_poser', { plateforme, programme }),
   firmwareServi: (plateforme: string) => appeler<BiosConseil | null>('firmware_servi', { plateforme }),
   rpcs3MicrologicielServi: (programme: string) => appeler<string>('rpcs3_micrologiciel_servi', { programme }),

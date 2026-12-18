@@ -133,6 +133,10 @@ export interface ReglagesProfil {
   /** Les mods Switch servis par Firehouse (✅ Seb 18/11, choix 1a) : une NOUVELLE RÉVISION d'un mod déjà installé se
    * télécharge TOUTE SEULE, sans redemander (la case « À l'avenir, mettre à jour tout seul » ; désactivable). */
   modsSwitch: { auto: boolean };
+  /** ZR1-e (✅ Seb 18/12) : le MODE AVANCÉ de la personne (éteint d'office) — Frogtend règle tout seul pour le novice ;
+   * allumé, on peut ajouter ses propres options de lancement aux jeux. Lu aussi par le cœur dans ce fichier
+   * (`options_lancement::mode_avance_allume`) : l'ajout y est refusé s'il est éteint. */
+  avance: { actif: boolean };
   ludotheque: {
     /** Largeur d'une jaquette dans la grille, en pixels (à l'échelle 1). */
     tailleJaquette: number;
@@ -225,6 +229,7 @@ export const DEFAUTS_PROFIL: ReglagesProfil = {
   parties: { abriApresPartie: true, rattrapage: true },
   envoisFirehouse: { auto: false },
   modsSwitch: { auto: false },
+  avance: { actif: false },
   ludotheque: {
     tailleJaquette: 170,
     visuel: 'jaquette',

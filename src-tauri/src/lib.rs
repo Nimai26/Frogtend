@@ -54,6 +54,7 @@ pub mod osd_manette;
 pub mod ludotheque;
 pub mod menu_jeu;
 pub mod noyau;
+pub mod options_lancement;
 pub mod partie;
 pub mod pilotage;
 pub mod mods;
@@ -980,6 +981,10 @@ pub fn run() {
             commandes::menu_jeu_action,
             commandes::menu_jeu_quitter,
             commandes::jeu_anti_triche,
+            commandes::options_lancement::options_lancement_lister,
+            commandes::options_lancement::options_lancement_ajouter,
+            commandes::options_lancement::options_lancement_retirer,
+            commandes::options_lancement::options_lancement_repartir,
             commandes::jeu_plein_ecran_suggestion,
             commandes::references_manette,
             commandes::profils_manette_emulateur,

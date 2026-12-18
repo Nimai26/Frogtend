@@ -56,7 +56,7 @@
 
   async function menuProfil() {
     const c = await choisir(`👤 ${profil?.nom}`, [
-      { valeur: 'profil', libelle: '👤 Mon profil', detail: 'nom, code PIN, jeton' },
+      { valeur: 'profil', libelle: '👤 Mon profil', detail: 'nom, code PIN, jeton, mode avancé' },
       { valeur: 'changer', libelle: '🔁 Changer de profil', detail: 'revenir à « Qui joue ? »' },
     ]);
     if (c === 'profil') goto('/reglages?rubrique=profil');
