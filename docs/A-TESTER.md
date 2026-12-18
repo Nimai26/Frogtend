@@ -15,7 +15,7 @@
       saute pas quand le nombre apparaît.
 - [x] 4. (18/12) « 📦 Packs » une deuxième fois : les packs s'affichent tout de suite (« 🕘 Les packs vus la dernière fois… »,
       boutons grisés), puis deviennent utilisables.
-- [ ] 5. Au canapé : même chose, la sélection reste sur la ligne quand la liste se met à jour ; un « Installer » grisé
+- [x] 5. (18/12) Au canapé : même chose, la sélection reste sur la ligne quand la liste se met à jour ; un « Installer » grisé
       reste sélectionnable.
 - [ ] 6. (facultatif) Réseau coupé puis rouvrir : la liste gardée avec « 📴 … Frogtend réessaie tout seul » ;
       réseau rebranché : elle se met à jour seule en moins d'une minute.
