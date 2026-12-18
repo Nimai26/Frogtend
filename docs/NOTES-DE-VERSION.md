@@ -1,5 +1,13 @@
 # Notes de version de Frogtend
 
+## 0.270.0 — 🧹 Plus de réglages en anglais à faire soi-même
+
+- « 📚 Trouver des mods » ne montre plus que ce que Frogtend pose d'un clic (ou, s'il est refusé, pourquoi, en
+  français). Fini les « réglages à faire » en anglais avec « 🔗 Voir la page » (« Bypass REDlauncher », « -nomovies »…) :
+  ils reviendront traduits, et faits par Frogtend après ton accord. Le lien PCGamingWiki reste en bas de la page.
+- Triches d'un jeu émulé : plus la phrase sur les tables Cheat Engine (qui ne le concerne pas), et le nombre de codes
+  s'écrit « 4 codes », ou rien s'il n'est pas connu (plus de « ? code(s) »).
+
 ## 0.269.0 — 🎯 Une seule page « Triches et mods »
 
 - Un seul bouton « 🎯 Triches et mods », partout (⚙ Gérer le jeu, le panneau — même hors partie —, la fiche, le

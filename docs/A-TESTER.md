@@ -6,6 +6,12 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧹 Plus de réglages en anglais (0.270.0, lot ZR1-c) — une étape à la fois
+- [ ] 1. Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods : plus de « Bypass REDlauncher or GOG Galaxy » ni de
+      « 🔗 Voir la page » ; le lien PCGamingWiki est toujours en bas.
+- [ ] 2. Super Mario World ▸ 🎯 Triches et mods : plus la phrase « Les tables Cheat Engine arrivent… », et plus de
+      « ? code(s) » (à la place : « 4 codes · … », ou seulement la source).
+
 ## 🎯 Une seule page « Triches et mods » (0.269.0, lots TM1 et TM2) — une étape à la fois
 - [x] 1. (17/12) Cyberpunk 2077 ▸ ⚙ Gérer le jeu : UNE seule entrée « 🎯 Triches et mods » (plus « 🧩 Mods » ni « 🧰 Triches et
       Cheat Engine »). Elle ouvre la page avec la barre 🧩 Installés · 📚 Trouver des mods · 📦 Packs · 🎯 Triches.
