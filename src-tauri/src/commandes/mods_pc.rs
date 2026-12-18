@@ -369,6 +369,11 @@ impl SavoirVu {
 /// de CETTE boutique ; `None` : la réponse de 1.65 (un jeu sans boutique, comme avant).
 pub async fn lire_savoir(relais: &nr::Relais<'_>, domaine: &str, racines: Option<crate::mods::Racines>, boutique: Option<&str>) -> Resultat<(nr::SavoirNexus, SavoirVu)> {
     let s = relais.savoir(domaine, boutique).await?;
+    vu_du_savoir(s, racines, boutique).await
+}
+
+/// Comme [`lire_savoir`], pour un savoir déjà reçu (CL-a : celui de la même ouverture, [`savoir_de_l_ouverture`]).
+pub async fn vu_du_savoir(s: nr::SavoirNexus, racines: Option<crate::mods::Racines>, boutique: Option<&str>) -> Resultat<(nr::SavoirNexus, SavoirVu)> {
     let mut vu = SavoirVu {
         etat: s.etat.clone(),
         sauvegardes: s.sauvegardes.clone().filter(|t| !t.trim().is_empty()),
@@ -411,14 +416,31 @@ pub(crate) async fn anti_triche_lu(relais: &nr::Relais<'_>, domaine: &str, bouti
 }
 
 /// Contrat 1.67 : l'anti-triche du jeu `id` d'après le savoir du jeu de Nexus RETENU pour ce profil (`Ok(None)` : aucun
-/// jeu retenu, ou mode simulé). Jamais gardé : relu à chaque fois, dans la session (le jeton) du profil actif.
+/// jeu retenu, ou mode simulé). Jamais gardé (règle de Frogtend : un verdict d'anti-triche périmé pourrait laisser poser
+/// un mod sur un jeu protégé) : relu à chaque fois, dans la session (le jeton) du profil actif.
 pub(crate) async fn anti_triche_du_jeu(noyau: &Noyau, id: i64) -> Resultat<Option<nr::AntiTriche>> {
-    anti_triche_du_domaine(noyau, id, None).await
+    anti_triche_du_domaine(noyau, id, None, false).await
+}
+
+/// CL-a (18/12) : le savoir d'un jeu de Nexus, gardé en MÉMOIRE seulement, [`SAVOIR_DUREE`] au plus, par profil et par
+/// jeton — pour que l'ÉCRAN d'une même ouverture (« 📚 Trouver des mods » : `mods_pc_savoir` ; bandeau anti-triche :
+/// `mods_risque`) ne le demande pas deux fois. ⚠ Règle de Frogtend (pas une clause du contrat ; voir « Jamais gardé »
+/// d'[`anti_triche_du_jeu`]) : l'anti-triche du savoir ne se garde JAMAIS durablement. Cette mémoire n'est ni sur le disque, ni longue (quelques secondes : la
+/// même ouverture), ni lue par la POSE, Cheat Engine ou les packs, qui relisent toujours le savoir chez Firehouse.
+static SAVOIRS_COURTS: crate::memoire_courte::MemoireCourte<nr::SavoirNexus> = crate::memoire_courte::MemoireCourte::nouvelle();
+const SAVOIR_DUREE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Le savoir de `domaine` (de `boutique`) pour l'écran de cette ouverture : celui reçu il y a moins de [`SAVOIR_DUREE`]
+/// par CETTE session, sinon relu.
+pub(crate) async fn savoir_de_l_ouverture(s: &crate::noyau::Session, relais: &nr::Relais<'_>, domaine: &str, boutique: Option<&str>) -> Resultat<nr::SavoirNexus> {
+    let cle = format!("savoir:{domaine}@{}", boutique.unwrap_or(""));
+    SAVOIRS_COURTS.obtenir(&crate::memoire_courte::place_de_session(s), &cle, SAVOIR_DUREE, || !s.est_perimee(), || relais.savoir(domaine, boutique)).await
 }
 
 /// Comme [`anti_triche_du_jeu`], mais d'après le savoir du domaine `domaine` quand il est donné (celui qui sera POSÉ :
-/// l'écran dit alors ce que la pose dira, Seb 08/12).
-pub(crate) async fn anti_triche_du_domaine(noyau: &Noyau, id: i64, domaine: Option<&str>) -> Resultat<Option<nr::AntiTriche>> {
+/// l'écran dit alors ce que la pose dira, Seb 08/12). `ecran` : pour l'écran seulement (`mods_risque`), le savoir de la
+/// même ouverture est repris ([`savoir_de_l_ouverture`], quelques secondes) ; sinon il est toujours relu.
+pub(crate) async fn anti_triche_du_domaine(noyau: &Noyau, id: i64, domaine: Option<&str>, ecran: bool) -> Resultat<Option<nr::AntiTriche>> {
     let s = noyau.session().await?;
     let domaine = match domaine {
         Some(d) => d.to_string(),
@@ -429,7 +451,13 @@ pub(crate) async fn anti_triche_du_domaine(noyau: &Noyau, id: i64, domaine: Opti
     };
     let j = noyau.jeu_visible(id).await?;
     let Ok(client) = client_relais(&s) else { return Ok(None) };
-    let a = anti_triche_lu(&nr::Relais::nouveau(client), &domaine, boutique_nexus(&j).as_deref()).await;
+    let relais = nr::Relais::nouveau(client);
+    let boutique = boutique_nexus(&j);
+    let a = if ecran {
+        savoir_de_l_ouverture(&s, &relais, &domaine, boutique.as_deref()).await.map(|x| x.anti_triche_servi().cloned())
+    } else {
+        anti_triche_lu(&relais, &domaine, boutique.as_deref()).await
+    };
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
@@ -500,7 +528,11 @@ pub async fn mods_pc_savoir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, do
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let (savoir_lu, vu) = lire_savoir(&relais, &domaine, racines_du_jeu(&j), boutique_nexus(&j).as_deref()).await?;
+    // CL-a : le savoir de la même ouverture (le bandeau anti-triche le lit aussi), jamais gardé au-delà de quelques
+    // secondes ni sur le disque (voir `SAVOIRS_COURTS`).
+    let boutique = boutique_nexus(&j);
+    let lu = savoir_de_l_ouverture(&s, &relais, &domaine, boutique.as_deref()).await?;
+    let (savoir_lu, vu) = vu_du_savoir(lu, racines_du_jeu(&j), boutique.as_deref()).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
@@ -529,26 +561,159 @@ pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, li
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let l = if liste == "tous" {
-        let v = match version_du_jeu(&s, &relais, &j, &domaine).await? {
-            Some(v) => v,
-            // C2 : sans version parce que le savoir est inconnu pour la boutique de ce jeu : on dit CELA, pas « version
-            // illisible » (le savoir est relu seulement dans ce cas, pour la phrase).
-            None if boutique_nexus(&j).is_some() => {
-                let (_, vu) = lire_savoir(&relais, &domaine, None, boutique_nexus(&j).as_deref()).await?;
-                return Err(Erreur::Refus(sans_version_pour(&vu)));
-            }
-            None => return Err(Erreur::Refus(SANS_VERSION.into())),
+    let lu = async {
+        let (l, version) = if liste == "tous" {
+            let v = match version_du_jeu(&s, &relais, &j, &domaine).await? {
+                Some(v) => v,
+                // C2 : sans version parce que le savoir est inconnu pour la boutique de ce jeu : on dit CELA, pas « version
+                // illisible » (le savoir est relu seulement dans ce cas, pour la phrase).
+                None if boutique_nexus(&j).is_some() => {
+                    let (_, vu) = lire_savoir(&relais, &domaine, None, boutique_nexus(&j).as_deref()).await?;
+                    return Err(Erreur::Refus(sans_version_pour(&vu)));
+                }
+                None => return Err(Erreur::Refus(SANS_VERSION.into())),
+            };
+            (relais.mods_tous(&domaine, offset, count, &nr::VersionJeu { boutique: None, affichee: None, exe: Some(v.clone()) }, q.as_deref(), tri.as_deref(), categorie.as_deref()).await?, Some(v))
+        } else {
+            (relais.mods_liste(&domaine, &liste, offset, count, q.as_deref(), tri.as_deref(), categorie.as_deref()).await?, None)
         };
-        relais.mods_tous(&domaine, offset, count, &nr::VersionJeu { boutique: None, affichee: None, exe: Some(v) }, q.as_deref(), tri.as_deref(), categorie.as_deref()).await?
-    } else {
-        relais.mods_liste(&domaine, &liste, offset, count, q.as_deref(), tri.as_deref(), categorie.as_deref()).await?
+        Ok::<_, Erreur>((l, version))
+    }
+    .await;
+    // La version de la clé : celle de la page reçue, sinon (échec) celle déjà retenue ; « tous » sans version connue n'a
+    // pas de clé (rien de gardé sous une version devinée).
+    let version = match &lu {
+        Ok((_, v)) => v.clone(),
+        Err(_) if liste == "tous" => version_retenue(&s.dossier, id, &domaine).flatten(),
+        Err(_) => None,
     };
-    // Jamais montré à un autre profil que celui qui l'a reçu.
+    let premiere = offset == 0 && q.as_deref().map(str::trim).unwrap_or("").is_empty() && (liste != "tous" || version.is_some());
+    let boutique = boutique_nexus(&j);
+    let cle = CleListe { liste: &liste, count, tri: tri.as_deref(), categorie: categorie.as_deref(), boutique: boutique.as_deref(), version_exe: version.as_deref() };
+    suite_de_la_page(&s, &domaine, premiere.then_some(&cle), lu.map(|(l, _)| l))
+}
+
+/// Lot CL (18/12) : ce que devient une page lue. Reçue : jamais rendue à une session remplacée (un autre profil) ; la
+/// PREMIÈRE page (`cle`, jamais une recherche) est gardée pour ce profil, pour s'afficher tout de suite à la prochaine
+/// ouverture (un disque plein n'empêche pas de la rendre ; une session remplacée n'écrit rien : `garder_fichier`).
+/// Refusée : un 401 (jeton refusé) ou un 404 (jeu inconnu ou caché à ce jeton) EFFACE la première page gardée — elle ne
+/// sera plus jamais montrée ; une réponse reçue mais inutilisable (illisible, Nexus coupé…) devient
+/// [`Erreur::Inutilisable`] : l'interface ne la prend jamais pour « hors ligne » ([`nr::panne_passagere`]). Le reste
+/// (réseau, 5xx, quota 429…) est rendu tel quel et ne touche pas à la page gardée.
+pub(crate) fn suite_de_la_page(s: &crate::noyau::Session, domaine: &str, cle: Option<&CleListe>, lu: Resultat<nr::ListeTous>) -> Resultat<nr::ListeTous> {
+    match lu {
+        Ok(l) => {
+            if s.est_perimee() {
+                return Err(Erreur::Perimee("Le profil a changé.".into()));
+            }
+            if let Some(c) = cle {
+                garder_premiere_page(s, domaine, c, &l, maintenant_ms());
+            }
+            Ok(l)
+        }
+        Err(e) => {
+            if let (Some(c), Erreur::JetonRefuse(_) | Erreur::Introuvable(_)) = (cle, &e) {
+                let _ = std::fs::remove_file(fichier_liste_gardee(&s.dossier, domaine, c));
+            }
+            Err(match e {
+                Erreur::Serveur(m) if !nr::panne_passagere(&Erreur::Serveur(m.clone())) => Erreur::Inutilisable(m),
+                e => e,
+            })
+        }
+    }
+}
+
+// --- CL-b (18/12) : les PREMIÈRES pages des listes de mods, gardées PAR PROFIL ---------------------------------------
+// `<profil>/mods-pc/listes/<domaine>/<empreinte de la clé>.json` = `{garde_le_ms, liste}` (la page telle que l'interface
+// l'a reçue). Seulement l'offset 0, jamais une recherche (`q`) ; la clé porte la liste, la taille de page, le tri, la
+// catégorie, la boutique de la copie et, pour « tous », la version du programme (une autre version = une autre clé).
+// Écrit seulement par la session qui a reçu la page (`garder_fichier` refuse une session remplacée), lu seulement par
+// le profil ouvert (`meme_profil`) : jamais ce qu'une personne a reçu n'est montré à une autre (un jeton admin peut
+// recevoir des mods adultes). Le SAVOIR (anti-triche compris) n'y est jamais : il est toujours relu.
+
+/// Au-delà, une page gardée n'est ni écrite ni lue (une page de 50 mods pèse quelques dizaines de Ko).
+const LISTE_GARDEE_MAX: usize = 4 * 1024 * 1024;
+
+/// Ce qui distingue une première page d'une autre.
+pub(crate) struct CleListe<'a> {
+    pub liste: &'a str,
+    pub count: u64,
+    pub tri: Option<&'a str>,
+    pub categorie: Option<&'a str>,
+    pub boutique: Option<&'a str>,
+    pub version_exe: Option<&'a str>,
+}
+
+pub(crate) fn maintenant_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Le fichier de la première page `cle` de `domaine` pour ce profil (le nom n'est qu'une empreinte : rien de ce qui
+/// vient de l'interface n'entre dans le chemin, sauf le domaine déjà vérifié).
+pub(crate) fn fichier_liste_gardee(dossier_profil: &std::path::Path, domaine: &str, cle: &CleListe) -> std::path::PathBuf {
+    use sha2::Digest;
+    let texte = serde_json::json!([cle.liste, cle.count, cle.tri, cle.categorie, cle.boutique, cle.version_exe]).to_string();
+    let e: String = sha2::Sha256::digest(texte.as_bytes()).iter().take(16).map(|o| format!("{o:02x}")).collect();
+    dossier_profil.join("mods-pc").join("listes").join(domaine).join(format!("{e}.json"))
+}
+
+/// Une première page gardée, telle que l'interface la reçoit.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ListeGardee {
+    pub liste: serde_json::Value,
+    /// Quand elle a été reçue (millisecondes depuis 1970) : l'écran dit « liste du JJ/MM à HHhMM ».
+    pub garde_le_ms: u64,
+}
+
+pub(crate) fn garder_premiere_page(s: &crate::noyau::Session, domaine: &str, cle: &CleListe, l: &nr::ListeTous, garde_le_ms: u64) {
+    let Ok(liste) = serde_json::to_value(l) else { return };
+    let Ok(octets) = serde_json::to_vec(&serde_json::json!({ "garde_le_ms": garde_le_ms, "liste": liste })) else { return };
+    if octets.len() > LISTE_GARDEE_MAX {
+        return;
+    }
+    let _ = s.garder_fichier(&fichier_liste_gardee(&s.dossier, domaine, cle), &octets);
+}
+
+/// La première page gardée (absente, trop grosse ou illisible : `None`).
+pub(crate) fn lire_premiere_page(dossier_profil: &std::path::Path, domaine: &str, cle: &CleListe) -> Option<ListeGardee> {
+    let f = fichier_liste_gardee(dossier_profil, domaine, cle);
+    if std::fs::metadata(&f).ok()?.len() as usize > LISTE_GARDEE_MAX {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).ok()?).ok()?;
+    let liste = v.get("liste")?.clone();
+    // Seulement une page complète (des mods en liste) : jamais un morceau pris pour une liste.
+    if !liste.get("mods").is_some_and(|m| m.is_array()) {
+        return None;
+    }
+    Some(ListeGardee { liste, garde_le_ms: v.get("garde_le_ms")?.as_u64()? })
+}
+
+/// 🧩 CL-b : la PREMIÈRE page gardée pour ce profil (rien n'est demandé à Firehouse), à montrer tout de suite pendant
+/// que `mods_pc_liste` la relit. `None` : rien de gardé, ou (« tous ») la version du programme pas encore lue depuis
+/// le démarrage (le savoir la donne). `profil` : celui pour qui l'interface la demande (un autre profil ouvert : refusé).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn mods_pc_liste_gardee(noyau: State<'_, Noyau>, id: i64, domaine: String, liste: String, count: u64, tri: Option<String>, categorie: Option<String>, profil: Option<String>) -> Resultat<Option<ListeGardee>> {
+    verifier_domaine_pc(&domaine)?;
+    let j = noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let version = if liste == "tous" {
+        match version_retenue(&s.dossier, id, &domaine) {
+            Some(Some(v)) => Some(v),
+            _ => return Ok(None),
+        }
+    } else {
+        None
+    };
+    let boutique = boutique_nexus(&j);
+    let cle = CleListe { liste: &liste, count, tri: tri.as_deref(), categorie: categorie.as_deref(), boutique: boutique.as_deref(), version_exe: version.as_deref() };
+    let g = lire_premiere_page(&s.dossier, &domaine, &cle);
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
-    Ok(l)
+    Ok(g)
 }
 
 /// 🧩 La fiche française d'un mod (`None` : inconnu). `profil` : celui pour qui l'interface la demande (refusé si le
@@ -2934,6 +3099,102 @@ mod tests {
 
     fn demande(t: &str) -> nr::Demande {
         nr::lire_demande(t.as_bytes(), None).unwrap()
+    }
+
+    // ---- CL-b : les premières pages gardées par profil ----
+
+    fn cle<'a>(liste: &'a str, version: Option<&'a str>) -> CleListe<'a> {
+        CleListe { liste, count: 50, tri: None, categorie: None, boutique: Some("epic"), version_exe: version }
+    }
+
+    /// Une page RÉELLE (recommandés de Cyberpunk, 04/12) gardée puis relue telle quelle, avec sa date.
+    #[test]
+    fn une_premiere_page_gardee_se_relit_telle_quelle() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path(), "seb");
+        let l: nr::ListeTous = serde_json::from_str(include_str!("../../fixtures/nexus162/mods-cyberpunk-recommandes-4415.json")).unwrap();
+        assert!(!l.mods.is_empty());
+        garder_premiere_page(&s, "cyberpunk2077", &cle("recommandes", None), &l, 1_797_000_000_000);
+        let g = lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes", None)).unwrap();
+        assert_eq!(g.garde_le_ms, 1_797_000_000_000);
+        assert_eq!(g.liste, serde_json::to_value(&l).unwrap(), "la page telle que l'interface l'avait reçue");
+        // Rangée dans le dossier du profil, sous le domaine.
+        let f = fichier_liste_gardee(d.path(), "cyberpunk2077", &cle("recommandes", None));
+        assert!(f.starts_with(d.path().join("mods-pc").join("listes").join("cyberpunk2077")) && f.is_file());
+    }
+
+    /// Lot CL : un 401 ou un 404 sur la PREMIÈRE page efface la page gardée ; une panne passagère (réseau, 5xx) ou un
+    /// quota (429 : `Refus`) la laisse ; une réponse inutilisable devient `Inutilisable` (jamais « hors ligne ») ; une
+    /// page suivante (sans clé) ne touche à rien.
+    #[test]
+    fn un_refus_definitif_efface_la_premiere_page_gardee_et_rien_d_autre() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path(), "seb");
+        let l: nr::ListeTous = serde_json::from_str(include_str!("../../fixtures/nexus162/mods-cyberpunk-recommandes-4415.json")).unwrap();
+        let c = cle("recommandes", None);
+        let gardee = || lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes", None)).is_some();
+        assert!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Ok(l.clone())).is_ok());
+        assert!(gardee(), "la première page reçue est gardée");
+        for e in [Erreur::Reseau("coupé".into()), Erreur::Serveur("Firehouse est occupé".into()), Erreur::Refus("quota".into())] {
+            assert_eq!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Err(e.clone())), Err(e));
+            assert!(gardee(), "une panne passagère ou un quota laisse la page gardée");
+        }
+        let r = suite_de_la_page(&s, "cyberpunk2077", Some(&c), Err(Erreur::Serveur(nr::REPONSE_ILLISIBLE.into())));
+        assert_eq!(r, Err(Erreur::Inutilisable(nr::REPONSE_ILLISIBLE.into())));
+        assert!(gardee());
+        // Une page suivante refusée (sans clé) : rien n'est effacé.
+        assert!(suite_de_la_page(&s, "cyberpunk2077", None, Err(Erreur::JetonRefuse("refusé".into()))).is_err());
+        assert!(gardee());
+        assert!(matches!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Err(Erreur::JetonRefuse("refusé".into()))), Err(Erreur::JetonRefuse(_))));
+        assert!(!gardee(), "un jeton refusé efface la première page gardée");
+        suite_de_la_page(&s, "cyberpunk2077", Some(&c), Ok(l)).unwrap();
+        assert!(matches!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Err(Erreur::Introuvable("absent".into()))), Err(Erreur::Introuvable(_))));
+        assert!(!gardee(), "un jeu inconnu ou caché efface la première page gardée");
+    }
+
+    /// Chaque morceau de la clé compte : une autre liste, taille, tri, catégorie, boutique ou version → un autre fichier.
+    #[test]
+    fn chaque_morceau_de_la_cle_change_le_fichier() {
+        let d = std::path::Path::new("p");
+        let base = fichier_liste_gardee(d, "x", &cle("tous", Some("2.31")));
+        let variantes = [
+            CleListe { liste: "essentiels", ..cle("tous", Some("2.31")) },
+            CleListe { count: 25, ..cle("tous", Some("2.31")) },
+            CleListe { tri: Some("maj"), ..cle("tous", Some("2.31")) },
+            CleListe { categorie: Some("visuels"), ..cle("tous", Some("2.31")) },
+            CleListe { boutique: Some("steam"), ..cle("tous", Some("2.31")) },
+            cle("tous", Some("2.3")),
+            cle("tous", None),
+        ];
+        for v in &variantes {
+            assert_ne!(fichier_liste_gardee(d, "x", v), base);
+        }
+        assert_ne!(fichier_liste_gardee(d, "y", &cle("tous", Some("2.31"))), base);
+        assert_eq!(fichier_liste_gardee(d, "x", &cle("tous", Some("2.31"))), base);
+    }
+
+    /// Jamais lue depuis un autre profil (un autre dossier) ; jamais écrite par une session remplacée ; un fichier abîmé
+    /// ou sans liste de mods : rien.
+    #[test]
+    fn une_page_gardee_reste_au_profil_qui_l_a_recue() {
+        let d = tempfile::tempdir().unwrap();
+        let (admin, mineur) = (d.path().join("admin"), d.path().join("mineur"));
+        let l: nr::ListeTous = serde_json::from_str(include_str!("../../fixtures/nexus162/mods-cyberpunk-recommandes-4415.json")).unwrap();
+        garder_premiere_page(&session(&admin, "admin"), "x", &cle("recommandes", None), &l, 1);
+        assert!(lire_premiere_page(&admin, "x", &cle("recommandes", None)).is_some());
+        assert!(lire_premiere_page(&mineur, "x", &cle("recommandes", None)).is_none());
+        // Session remplacée : rien n'est écrit.
+        let s = session(&mineur, "mineur");
+        s.perimer();
+        garder_premiere_page(&s, "x", &cle("recommandes", None), &l, 1);
+        assert!(lire_premiere_page(&mineur, "x", &cle("recommandes", None)).is_none());
+        // Abîmé, ou sans `mods` : rien.
+        let f = fichier_liste_gardee(&admin, "x", &cle("essentiels", None));
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, b"{pas du json").unwrap();
+        assert!(lire_premiere_page(&admin, "x", &cle("essentiels", None)).is_none());
+        std::fs::write(&f, br#"{"garde_le_ms": 1, "liste": {"total": 3}}"#).unwrap();
+        assert!(lire_premiere_page(&admin, "x", &cle("essentiels", None)).is_none());
     }
 
     #[test]

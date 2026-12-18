@@ -31,6 +31,7 @@ pub mod livret;
 pub mod manettes;
 pub mod manettes_sdl;
 pub mod medias;
+pub mod memoire_courte;
 pub mod locale;
 pub mod gratuits;
 pub mod gog_galaxy;
@@ -721,6 +722,7 @@ pub fn run() {
             commandes::mods_pc::mods_pc_jeu_nexus,
             commandes::mods_pc::mods_pc_savoir,
             commandes::mods_pc::mods_pc_liste,
+            commandes::mods_pc::mods_pc_liste_gardee,
             commandes::mods_pc::mods_pc_fiche,
             commandes::mods_pc::mods_pc_nom_mod,
             commandes::mods_pc::mods_pc_preparer,
@@ -732,6 +734,7 @@ pub fn run() {
             commandes::mods_pc::mods_pc_demander,
             commandes::mods_pc::mods_pc_demande,
             commandes::packs_pc::mods_pc_packs,
+            commandes::packs_pc::mods_pc_packs_gardes,
             commandes::packs_pc::mods_pc_pack,
             commandes::packs_pc::mods_pc_pack_garder_selection,
             commandes::packs_pc::mods_pc_pack_modifier,

@@ -24,6 +24,12 @@
 // partie de l'état de la source : il entre dans la clé des pages en route et dans celle de la mémoire de « Tous » (une
 // page filtrée ne se confond jamais avec une page sans filtre) ; le changer relit depuis la page 1 sans vider la
 // recherche ; changer d'onglet le garde. Un Firehouse d'avant 1.70 (`categories` absent) : aucun filtre, rien d'envoyé.
+// CL (18/12, Seb : « un cache en local et ne recharger qu'en cas de nouveauté ») : (a) les recommandés partent en même
+// temps que le savoir ; « Tous » (page 1 et relectures des verdicts) n'est lu que quand il s'affiche ; (b) la PREMIÈRE
+// page de chaque liste (jamais une recherche) est gardée par le cœur dans le dossier du PROFIL : à l'ouverture, elle
+// s'affiche tout de suite avec sa date, puis elle est relue ; identique, rien ne bouge ; différente, elle est remplacée
+// en gardant la sélection ; Firehouse injoignable, elle reste, marquée hors ligne. Tant qu'elle n'est pas relue, rien ne
+// s'installe depuis elle. Le savoir n'est JAMAIS servi depuis ce cache.
 import { api, estErreurCoeur, type CategorieModPc, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, PaginationServeur, SourceMods, VueMods } from '$lib/contenus/sourceMods';
@@ -38,6 +44,10 @@ import {
   ajouterPage,
   demandeSuivie,
   detailCandidat,
+  effaceListeGardee,
+  empreintePage,
+  firehouseInjoignable,
+  ligneListeGardee,
   domaineProposeParDemande,
   libelleCandidat,
   phraseSavoirBoutique,
@@ -80,12 +90,26 @@ interface EtatOnglet {
   /** 0.246.2 : la liste d'avant, laissée affichée pendant qu'une page refusée « trop tôt » attend (jamais de « Voir de
    * plus » dessus : elle n'est pas de ce tri ou de cette recherche). */
   provisoire?: boolean;
+  /** CL-b : la page affichée vient du cache du profil (reçue à cette heure, en ms), pas encore relue chez Firehouse :
+   * aucun « Installer » ni « Voir de plus » dessus, et ses verdicts « en cours » ne déclenchent aucune relecture. */
+  garde?: number;
+  /** CL-b : l'empreinte de la page gardée (la relecture identique ne change RIEN à l'écran). */
+  empreinte?: string;
+  /** CL-b : la relecture de la page gardée a échoué (Firehouse ne répond pas) : elle reste, marquée hors ligne, et elle
+   * est relue toute seule ([`RELECTURE_VERDICTS_MS`]). */
+  horsLigne?: boolean;
+  /** Lot CL : la relecture de la page gardée a été refusée sans que ce soit une panne (quota 429, réponse inutilisable) :
+   * elle reste, marquée, avec ce motif ; rien n'est relu tout seul. */
+  motifGarde?: string;
 }
 
 const vide = (): EtatOnglet => ({ mods: [], total: null, suivant: 0, derniere: null, erreur: null, aRelire: new Map(), lues: new Map() });
 
 /** 0.246.3 : dit après le motif d'une recherche ou d'un tri en échec (la liste affichée n'a pas été vidée). */
 export const LISTE_D_AVANT = 'La liste ci-dessous est celle d’avant, en attendant.';
+
+/** Lot CL (U5) : avant le retour du savoir, « Installer » attend (grisé) : ce qu'il désigne. */
+export const ATTENTE_SAVOIR = '⏳ Frogtend vérifie comment poser les mods de ce jeu…';
 
 /** Le message quand la version du jeu n'a pas pu être lue (la liste de tous les mods n'est pas demandée). */
 export const SANS_VERSION =
@@ -112,6 +136,12 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
    * l'écran près de « Changer de jeu Nexus » (jusqu'au prochain choix ou à la fermeture). */
   correspondanceEchec = $state<string | null>(null);
   private minuterieDemande: ReturnType<typeof setTimeout> | null = null;
+  /** CL-a : le savoir est revenu (lu ou en échec). Les recommandés partent EN MÊME TEMPS que lui : tant qu'il n'est pas
+   * là, rien ne s'installe (son refus ou son « Firehouse ne sait pas encore » n'est pas encore connu). */
+  savoirLu = $state(false);
+  /** CL-b : un autre jeu de Nexus vient d'être retenu (choisi, ou préparé par Firehouse) : rien n'est montré depuis le
+   * cache jusqu'à la prochaine ouverture, tout est relu. */
+  private sansCache = false;
   charge = $state(false);
   onglet = $state('recommandes');
   tri = $state('endorsements');
@@ -138,6 +168,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
    * cette liste (gardée, provisoire). `null` : rien. */
   erreurTous = $state<string | null>(null);
   private minuterieAttente: ReturnType<typeof setTimeout> | null = null;
+  /** Lot CL (U2) : la relecture automatique d'une page gardée HORS LIGNE, par onglet. */
+  private relancesHorsLigne = new Map<string, ReturnType<typeof setTimeout>>();
   /** 0.246.2 : les lectures en route (même page : une seule question, partagée). */
   private enVol = new Map<string, Promise<ListeModsPc>>();
   /** 0.246.2 : ce qui a été reçu pour « Tous » par recherche et tri (réaffiché au retour dans les 30 s). */
@@ -245,9 +277,20 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   nombre(o: string): number | null {
     return this.parOnglet[o]?.total ?? null;
   }
+  /** CL-b : la ligne discrète d'une liste gardée (sa date pendant la relecture ; hors ligne, qu'on ne peut pas
+   * installer) ; `null` : la liste affichée vient d'être lue chez Firehouse. */
+  get ligneGardee(): string | null {
+    const e = this.courant;
+    return e.garde === undefined ? null : ligneListeGardee(e.garde, !!e.horsLigne, e.motifGarde);
+  }
+  /** Lot CL (U5) : la ligne d'état au-dessus de la liste — celle de la liste gardée, sinon, tant que le savoir n'est pas
+   * revenu, que Frogtend vérifie comment poser (les « Installer » grisés la désignent) ; `null` : rien à dire. */
+  get ligneEtat(): string | null {
+    return this.ligneGardee ?? (this.savoirLu ? null : ATTENTE_SAVOIR);
+  }
   get encore(): number {
     const c = this.courant;
-    if (c.total === null || c.provisoire) return 0;
+    if (c.total === null || c.provisoire || c.garde !== undefined) return 0;
     return Math.max(0, c.total - c.suivant);
   }
   get auPlafond(): boolean {
@@ -317,6 +360,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   desactivee(m: ModNexusVu): boolean {
     if (this.bloque) return true;
     if (m.pose) return false;
+    // CL-a / CL-b : ni avant le retour du savoir, ni sur une liste gardée pas encore relue (ou hors ligne).
+    if (!this.savoirLu || this.courant.garde !== undefined) return true;
     return this.motifSansPose !== null || this.domaine === null || incompatibleCertain(m.mod.compatibilite);
   }
   brancher(v: VueMods) {
@@ -344,6 +389,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.demandeEnCours = false;
     this.erreurDemande = null;
     this.correspondanceEchec = null;
+    this.savoirLu = false;
+    this.sansCache = false;
     this.onglet = 'recommandes';
     this.tri = 'endorsements';
     this.q = '';
@@ -360,6 +407,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.minuterie = null;
     this.arreterAttente();
     this.arreterSuiviDemande();
+    for (const m of this.relancesHorsLigne.values()) clearTimeout(m);
+    this.relancesHorsLigne.clear();
     this.enVol.clear();
     this.memoire.clear();
     this.precedente = null;
@@ -439,14 +488,35 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
         return;
       }
       const d = j.domaine;
-      const [savoir, poses] = await Promise.all([api.modsPcSavoir(id, d).catch((e) => ({ erreur: motifDuRefus(e) })), api.modsInstalles(id).catch(() => [] as ModInstalle[])]);
+      this.savoirLu = false;
+      const lireSavoir = Promise.all([
+        Promise.resolve()
+          .then(() => api.modsPcSavoir(id, d))
+          .catch((e) => ({ erreur: motifDuRefus(e) })),
+        Promise.resolve()
+          .then(() => api.modsInstalles(id))
+          .catch(() => [] as ModInstalle[]),
+      ]).then(([savoir, poses]) => {
+        if (!this.vivante(g)) return;
+        this.savoir = 'erreur' in savoir ? null : savoir;
+        if ('erreur' in savoir) this.erreurJeu = savoir.erreur;
+        this.poses = poses;
+        this.savoirLu = true;
+      });
+      // CL-a (18/12) : les recommandés et les essentiels n'ont besoin ni du savoir ni de la version du jeu : leur page
+      // part EN MÊME TEMPS que le savoir (avant : l'un après l'autre). « Tous » a besoin de la version : après.
+      const lirePremiere = this.onglet === 'tous' ? lireSavoir.then(() => (this.vivante(g) ? this.lirePage(g, 'tous', 0) : 0)) : this.lirePage(g, this.onglet, 0);
+      // Lot CL (U5) : la liste se montre dès sa première page, sans attendre le savoir (« Installer » attend, grisé, avec
+      // « Frogtend vérifie comment poser… »).
+      void lirePremiere.then(() => {
+        if (this.vivante(g)) this.charge = true;
+      });
+      await Promise.all([lireSavoir, lirePremiere]);
       if (!this.vivante(g)) return;
-      this.savoir = 'erreur' in savoir ? null : savoir;
-      if ('erreur' in savoir) this.erreurJeu = savoir.erreur;
-      this.poses = poses;
-      await this.lirePage(g, this.onglet, 0);
-      // Le total de TOUS les mods (le sélecteur le dit) : la première page, gardée pour l'onglet « Tous ».
-      if (this.onglet !== 'tous' && this.savoir?.version_exe) void this.lirePage(g, 'tous', 0);
+      // CL-a : « Tous » n'est plus lu à l'ouverture (ni ses relectures) : seulement quand il s'affiche. Son nombre
+      // (« Tous (28 984) ») vient de sa page GARDÉE pour ce profil s'il y en a une (CL-b) ; sinon « Tous » sans nombre
+      // jusqu'à sa première lecture — jamais un nombre inventé.
+      if (this.onglet !== 'tous' && this.savoir?.version_exe && !this.sansCache) void this.montrerGardee(g, 'tous', d, this.paquet, this.tri, this.categorieEnvoyee);
     } catch (e) {
       if (this.vivante(g)) this.erreurJeu = motifDuRefus(e);
     } finally {
@@ -463,6 +533,11 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const tri = onglet === 'tous' ? this.tri : null;
     const categorie = this.categorieEnvoyee;
     const count = this.paquet;
+    // CL-b : une première page sans recherche, rien d'affiché encore : celle gardée pour ce profil s'affiche tout de
+    // suite (avec sa date), pendant que la relecture part EN MÊME TEMPS (jamais après : la question part tout de suite,
+    // comme avant). Une relecture revenue la première passe devant (la page gardée n'est alors pas montrée).
+    const e0 = this.parOnglet[onglet];
+    const gardee = offset === 0 && !q && !this.sansCache && e0.total === null && !e0.mods.length ? this.montrerGardee(g, onglet, d, count, tri, categorie) : null;
     if (onglet === this.onglet) this.enChargement = true;
     try {
       const l = await this.lire(d, onglet, offset, count, q, tri, categorie);
@@ -472,6 +547,28 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       else if (this.categoriesServies) this.oublierCategorie();
       this.verifierFiltre(categorie, l);
       const e = this.parOnglet[onglet];
+      // CL-b : la page gardée, relue IDENTIQUE : rien ne bouge à l'écran (ni la liste, ni l'ordre, ni le focus) ; elle
+      // devient simplement « lue » (date retirée, « Installer » permis, verdicts en cours relus comme d'habitude).
+      if (offset === 0 && e.garde !== undefined && e.empreinte === empreintePage(l)) {
+        e.garde = undefined;
+        e.empreinte = undefined;
+        e.horsLigne = false;
+        e.motifGarde = undefined;
+        e.erreur = null;
+        e.lues = new Map([[0, Date.now()]]);
+        e.aRelire = l.verifications_en_cours > 0 ? new Map([[0, count]]) : new Map();
+        if (onglet === 'tous') {
+          this.arreterAttente();
+          this.precedente = null;
+          this.erreurTous = null;
+        }
+        if (e.aRelire.size) this.planifierRelecture(g);
+        return l.mods.length;
+      }
+      // CL-b : la page gardée a changé : remplacée ; la ligne qui avait la sélection la garde (ou sa voisine).
+      const remplaceGardee = offset === 0 && e.garde !== undefined && onglet === this.onglet;
+      const choisie = remplaceGardee ? this.ligneChoisie() : '';
+      if (choisie) this.ordre = this.vue.ordreVisible();
       const { mods, ajoutes } = offset === 0 ? { mods: ajouterPage([], l.mods).mods, ajoutes: l.mods.length } : ajouterPage(e.mods, l.mods);
       const aRelire = offset === 0 ? new Map<number, number>() : new Map(e.aRelire);
       if (l.verifications_en_cours > 0) aRelire.set(offset, count);
@@ -487,8 +584,12 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
         if (offset === 0) this.erreurTous = null;
       }
       if (aRelire.size) this.planifierRelecture(g);
+      if (choisie) void this.rendreFocus(choisie);
       return ajoutes;
     } catch (x) {
+      // CL-b : la page gardée (lue sur le disque, rapide) est d'abord montrée si elle arrive : un échec de la relecture
+      // se juge ensuite (Firehouse injoignable : elle reste, hors ligne).
+      if (gardee) await gardee;
       if (!this.vivante(g)) return 0;
       if (onglet === 'tous' && estRelectureTropTot(x)) {
         // 0.246.2 : le cœur garde le rythme des 30 s : rien n'est vidé ni dit comme une erreur ; la liste affichée (ou
@@ -499,6 +600,24 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
         this.attendrePuisRelire(g, offset);
         return 0;
       }
+      // CL-b : la relecture d'une page gardée en échec. Un refus DÉFINITIF (jeton refusé, jeu inconnu ou caché à ce
+      // profil) : elle s'efface (le cœur a effacé son fichier), le motif est dit comme d'habitude, et le focus qui était
+      // dans la liste va à la ligne de secours (jamais perdu). Une panne passagère (réseau, 5xx) : elle reste, marquée
+      // hors ligne, et elle est relue toute seule. Tout autre refus (quota 429, réponse inutilisable) : elle reste,
+      // marquée, avec le motif ; rien n'est relu tout seul (le cœur ne rejoue pas ce refus).
+      const eg = this.parOnglet[onglet];
+      let focusARendre = false;
+      if (offset === 0 && eg.garde !== undefined) {
+        if (!effaceListeGardee(x)) {
+          eg.horsLigne = firehouseInjoignable(x);
+          eg.motifGarde = eg.horsLigne ? undefined : motifDuRefus(x);
+          if (eg.horsLigne) this.relancerHorsLigne(g, onglet);
+          return 0;
+        }
+        focusARendre = onglet === this.onglet && this.ligneChoisie() !== '';
+        if (focusARendre) this.ordre = this.vue.ordreVisible();
+        this.parOnglet[onglet] = vide();
+      }
       // 0.246.3 : la première page d'une recherche ou d'un tri de « Tous » en échec, alors qu'une liste était affichée :
       // cette liste reste (provisoire), le motif est dit au-dessus ; jamais une liste vidée.
       if (onglet === 'tous' && offset === 0 && this.precedente?.mods.length) {
@@ -507,10 +626,69 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
         return 0;
       }
       this.parOnglet[onglet] = { ...this.parOnglet[onglet], erreur: motifDuRefus(x) };
+      if (focusARendre) void this.rendreFocus('');
       return 0;
     } finally {
       if (this.vivante(g) && onglet === this.onglet) this.enChargement = false;
     }
+  }
+
+  /** La clé de la ligne de la liste qui a le focus (`''` : le focus n'est pas dans la liste de cette source). */
+  private ligneChoisie(): string {
+    const { conteneur } = this.vue.lieuDuFocus();
+    const a = document.activeElement as HTMLElement | null;
+    if (!conteneur || !a || !conteneur.contains(a)) return '';
+    return a.closest<HTMLElement>('li[data-cle]')?.dataset.cle ?? '';
+  }
+
+  /** Lot CL (U2) : une page gardée HORS LIGNE est relue toute seule après [`RELECTURE_VERDICTS_MS`] (une seule attente
+   * par onglet), tant qu'elle reste hors ligne ; jamais pendant une partie (l'attente reprend), plus rien en quittant la
+   * page (`fermer`). Relue identique : rien ne bouge ; changée : remplacée, la sélection gardée. */
+  private relancerHorsLigne(g: number, onglet: string) {
+    if (this.relancesHorsLigne.has(onglet) || !this.vivante(g)) return;
+    this.relancesHorsLigne.set(
+      onglet,
+      setTimeout(() => {
+        this.relancesHorsLigne.delete(onglet);
+        if (!this.vivante(g)) return;
+        const e = this.parOnglet[onglet];
+        if (!e || e.garde === undefined || !e.horsLigne) return;
+        if (lancementImpossible()) {
+          this.relancerHorsLigne(g, onglet);
+          return;
+        }
+        void this.lirePage(g, onglet, 0);
+      }, RELECTURE_VERDICTS_MS),
+    );
+  }
+
+  /** CL-b : la première page GARDÉE pour ce profil (rien n'est demandé à Firehouse), affichée tant que rien d'autre ne
+   * l'a été : sa date est dite, « Installer » et « Voir de plus » attendent sa relecture, et ses verdicts « en cours » ne
+   * valent jamais comme définitifs (aucune relecture n'est programmée d'après elle). Rien de gardé, une erreur, un autre
+   * profil : rien ne change. */
+  private async montrerGardee(g: number, onglet: string, d: string, count: number, tri: string | null, categorie: string | null) {
+    const r = await Promise.resolve()
+      .then(() => api.modsPcListeGardee(this.id, d, onglet, count, tri, categorie, etat.profilOuvert?.id ?? null))
+      .catch(() => null);
+    if (!r?.liste || !Array.isArray(r.liste.mods) || !this.vivante(g) || this.domaine !== d) return;
+    const e = this.parOnglet[onglet];
+    // Une vraie lecture est déjà arrivée : elle passe toujours devant.
+    if (e.total !== null || e.mods.length) return;
+    const l = r.liste;
+    if (l.categories?.length && !this.categoriesServies) this.categoriesServies = l.categories;
+    this.parOnglet[onglet] = {
+      mods: ajouterPage([], l.mods).mods,
+      total: l.total,
+      suivant: l.mods.length,
+      derniere: l,
+      erreur: null,
+      aRelire: new Map(),
+      lues: new Map(),
+      garde: r.garde_le_ms,
+      empreinte: empreintePage(l),
+    };
+    // La liste se montre tout de suite (sans attendre le savoir ni la relecture).
+    if (onglet === this.onglet) this.charge = true;
   }
 
   /** Relit, au plus toutes les 30 s, les pages de « Tous » dont des verdicts sont en cours ; s'arrête en quittant la page
@@ -532,7 +710,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       if (!this.vivante(g)) return;
       const e = this.parOnglet.tous;
       // La page attendue : la première (liste vide ou celle d'avant), ou la suivante de la liste affichée.
-      const page = e.provisoire || e.total === null ? 0 : offset === e.suivant ? offset : null;
+      // CL-b : une page gardée pas encore relue attend aussi sa première page.
+      const page = e.provisoire || e.garde !== undefined || e.total === null ? 0 : offset === e.suivant ? offset : null;
       if (page === null) {
         this.verificationEnAttente = false;
         return;
@@ -578,8 +757,9 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     if (this.q.trim()) this.oublierRecherche();
     this.onglet = o;
     const e = this.parOnglet[o];
-    // Déjà lu (sans recherche) : rien à redemander ; sinon la première page.
-    if (e && e.total !== null && !e.erreur) return;
+    // Déjà lu (sans recherche) : rien à redemander ; sinon la première page. CL-b : une page seulement GARDÉE (le nombre
+    // de « Tous », ou une relecture en échec) est relue.
+    if (e && e.total !== null && !e.erreur && (e.garde === undefined || (!e.horsLigne && !e.motifGarde && o !== 'tous'))) return;
     // 0.246.2 : « Tous » refusé « trop tôt » attend déjà sa relecture ; ou lu il y a moins de 30 s (avant une recherche
     // oubliée) : réaffiché, rien n'est redemandé.
     if (o === 'tous' && (this.minuterieAttente || this.reprendreTous())) return;
@@ -664,8 +844,10 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     const g = this.generation;
     void this.lirePage(g, this.onglet, 0);
     for (const o of aRecompter) void this.lirePage(g, o, 0);
-    // Le total de « Tous » pour ce type (le sélecteur le dit), comme à l'ouverture.
-    if (this.savoir?.version_exe && !this.reprendreTous()) void this.lirePage(g, 'tous', 0);
+    // Le total de « Tous » pour ce type, comme à l'ouverture : CL-a, jamais lu tant que « Tous » ne s'affiche pas ;
+    // reçu il y a moins de 30 s, ou gardé pour ce profil (CL-b), il est dit.
+    if (this.savoir?.version_exe && !this.reprendreTous() && !this.sansCache && this.domaine)
+      void this.montrerGardee(g, 'tous', this.domaine, this.paquet, this.tri, this.categorieEnvoyee);
   }
 
   /** Repart de la première page de « Tous » (recherche ou tri changés) : les réponses d'avant sont jetées. 0.246.2 : ce
@@ -742,6 +924,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
       this.savoir = null;
       this.oublierCategorie();
       this.charge = false;
+      // CL-b : un autre jeu de Nexus : tout est relu chez Firehouse (rien depuis le cache jusqu'à la réouverture).
+      this.sansCache = true;
       await this.lireTout(this.generation, j);
     } catch (e) {
       toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
@@ -821,6 +1005,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.erreurJeu = null;
     this.sansDomaine = false;
     this.charge = false;
+    // CL-b : les mods tout juste préparés par Firehouse : relus chez lui, jamais depuis le cache.
+    this.sansCache = true;
     await this.lireTout(g2);
     if (!this.vivante(g2)) return;
     // Le bouton « Demander » a disparu : la sélection va au premier mod (sinon « ← Retour »), au canapé comme au bureau.
@@ -898,6 +1084,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
         this.action = null;
         const poses = await api.modsInstalles(id).catch(() => null);
         if (o === this.ouverture && poses) this.poses = poses;
+        // CL-b : après une installation ou un retrait, une liste encore GARDÉE (pas relue, ou hors ligne) est relue.
+        if (o === this.ouverture && this.courant.garde !== undefined) void this.lirePage(this.generation, this.onglet, 0);
       }
     }
     if (o === this.ouverture) await this.rendreFocus(m.cle);

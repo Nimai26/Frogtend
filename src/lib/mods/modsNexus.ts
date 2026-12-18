@@ -61,6 +61,61 @@ export function estRelectureTropTot(e: unknown): boolean {
   return x.sorte === 'refus' && typeof x.motif === 'string' && x.motif.trim() === RELECTURE_TROP_TOT;
 }
 
+// --- CL-b (18/12) : les premières pages gardées par profil (affichées tout de suite, puis relues) ---
+
+/** L'empreinte d'une page de mods, pour savoir si la relecture a changé quelque chose : le texte JSON aux clés TRIÉES
+ * (la page gardée revient du cœur avec ses clés dans l'ordre alphabétique, la page lue dans l'ordre de la structure :
+ * seul le contenu compte). */
+export function empreintePage(l: unknown): string {
+  const trier = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(trier);
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      return Object.fromEntries(
+        Object.keys(o)
+          .sort()
+          .filter((k) => o[k] !== undefined)
+          .map((k) => [k, trier(o[k])]),
+      );
+    }
+    return v;
+  };
+  return JSON.stringify(trier(l));
+}
+
+/** « 18/12 à 14h05 » (heure du PC). */
+export function dateCourte(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)} à ${p(d.getHours())}h${p(d.getMinutes())}`;
+}
+
+/** La ligne discrète au-dessus d'une liste gardée : sa date, pendant la relecture ; hors ligne, que Frogtend réessaie
+ * seul et que rien ne s'installe ; relecture refusée (`motif` : quota, réponse inutilisable…), le motif puis la date. */
+export function ligneListeGardee(ms: number, horsLigne: boolean, motif?: string | null): string {
+  if (horsLigne)
+    return `📴 Firehouse ne répond pas : voici la liste du ${dateCourte(ms)}. Frogtend réessaie tout seul ; pour installer un mod, attends qu’il réponde.`;
+  if (motif) return `⚠ ${motif} Voici la liste du ${dateCourte(ms)}, en attendant : rien ne s’installe depuis elle.`;
+  return `🕘 Liste du ${dateCourte(ms)}, mise à jour en cours… Pour installer, attends un instant.`;
+}
+
+/** Une vraie panne passagère (réseau coupé, Firehouse ou Nexus qui ne répondent pas : 5xx) : la liste gardée reste,
+ * marquée hors ligne, et elle est relue toute seule. Le cœur rend `inutilisable` pour une réponse reçue mais illisible
+ * ou un refus qu'il ne rejoue pas seul (nexus_relais.rs, `panne_passagere`) : jamais « hors ligne ». */
+export function firehouseInjoignable(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const s = (e as { sorte?: unknown }).sorte;
+  return s === 'reseau' || s === 'serveur';
+}
+
+/** Un refus DÉFINITIF de la liste (jeton refusé, jeu inconnu ou caché à ce profil) : la liste gardée s'efface (le cœur
+ * a effacé son fichier). Tout autre échec (panne, quota 429, réponse inutilisable) la laisse affichée, marquée. */
+export function effaceListeGardee(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const s = (e as { sorte?: unknown }).sorte;
+  return s === 'jeton_refuse' || s === 'introuvable';
+}
+
 /** Ce que l'écran dit pendant qu'une page refusée « trop tôt » attend d'être relue (jamais une erreur). */
 export const VERIFICATION_EN_ATTENTE = '⏳ Firehouse vérifie encore la compatibilité de ces mods : la liste arrive dans quelques secondes.';
 

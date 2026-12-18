@@ -10811,9 +10811,11 @@ pub(crate) fn risque_a_la_pose(a: AvantSavoir, savoir: Resultat<Option<crate::ne
     Ok(a.avec(savoir?.as_ref()))
 }
 
-/// Le dossier du jeu et `/triche`, pour le risque d'un mod ou d'un pack PC.
-async fn avant_savoir(noyau: &Noyau, id: i64) -> Resultat<AvantSavoir> {
-    let (r, local, triche_lue) = risque_et_dossier(noyau, id).await?;
+/// Le dossier du jeu et `/triche`, pour le risque d'un mod ou d'un pack PC. `ecran` : seulement pour ce qui est MONTRÉ
+/// avant un geste (`mods_risque`, l'écran de Cheat Engine) — `/triche` de la même ouverture peut y être repris
+/// (`triches_de_l_ouverture`) ; la POSE (mod, pack, trainer, branchement de Cheat Engine) le relit TOUJOURS.
+async fn avant_savoir(noyau: &Noyau, id: i64, ecran: bool) -> Resultat<AvantSavoir> {
+    let (r, local, triche_lue) = risque_et_dossier(noyau, id, ecran).await?;
     // Seb, 08/12 (« A ») : un dossier de boutique trop grand pour être inspecté n'est plus un refus. `risque_de` le
     // note « inconnu » : la question « Risque de bannissement » se pose, sauf si le savoir de Firehouse dit « aucun ».
     let boutique = local.as_ref().is_some_and(|(_, b)| *b);
@@ -10831,11 +10833,14 @@ pub async fn mods_risque(noyau: State<'_, Noyau>, id: i64, domaine: Option<Strin
     if let Some(d) = &domaine {
         mods_pc::verifier_domaine_pc(d)?;
     }
-    let a = avant_savoir(&noyau, id).await?;
+    // CL-a : l'écran seulement (la pose relit `/triche`).
+    let a = avant_savoir(&noyau, id, true).await?;
     if let Some(r) = a.decide() {
         return Ok(r);
     }
-    let savoir = mods_pc::anti_triche_du_domaine(&noyau, id, domaine.as_deref()).await;
+    // CL-a : l'ÉCRAN (bandeau, question avant l'accord) reprend le savoir de la même ouverture (quelques secondes) ; la
+    // pose, elle, le relit toujours (`risque_a_la_pose`).
+    let savoir = mods_pc::anti_triche_du_domaine(&noyau, id, domaine.as_deref(), true).await;
     risque_a_l_ecran(a, savoir)
 }
 
@@ -10888,7 +10893,9 @@ pub(crate) fn risque_cheatengine_strict(a: AvantSavoir, savoir: Resultat<Option<
 /// Le risque de brancher Cheat Engine sur ce jeu (un jeu PC ; un jeu d'émulateur ne risque rien) : comme un mod, savoir
 /// du jeu de Nexus retenu compris (contrat 1.67). `strict` : une erreur de lecture du savoir remonte telle quelle.
 async fn risque_cheatengine_selon(noyau: &Noyau, id: i64, strict: bool) -> Resultat<RisqueTriche> {
-    let a = avant_savoir(noyau, id).await?;
+    // CL-a (décision du 18/12) : `strict` = le branchement (aucune question montrée) relit `/triche` ; l'écran seul
+    // (`cheatengine_risque`) peut reprendre celui de la même ouverture.
+    let a = avant_savoir(noyau, id, !strict).await?;
     // Déjà décidé sans le savoir (anti-triche trouvé) : il n'est pas lu.
     let savoir = if a.decide().is_some() { Ok(None) } else { mods_pc::anti_triche_du_jeu(noyau, id).await };
     if strict { risque_cheatengine_strict(a, savoir) } else { risque_cheatengine_de(a, savoir) }
@@ -10950,8 +10957,8 @@ pub(crate) fn refus_de_la_table(v: &Value, cle: &str) -> Option<String> {
 }
 
 /// Le risque de Cheat Engine, et ce qu'a dit le dossier du jeu (`None` : pas un jeu PC installé) avec « jeu de
-/// boutique » — pour les mods (contrat 1.67) — et si `/triche` a répondu.
-async fn risque_et_dossier(noyau: &Noyau, id: i64) -> Resultat<(RisqueTriche, Option<(crate::figer::Verification, bool)>, bool)> {
+/// boutique » — pour les mods (contrat 1.67) — et si `/triche` a répondu. `ecran` : voir [`avant_savoir`].
+async fn risque_et_dossier(noyau: &Noyau, id: i64, ecran: bool) -> Resultat<(RisqueTriche, Option<(crate::figer::Verification, bool)>, bool)> {
     let j = noyau.jeu_visible(id).await?;
     let Some(i) = j.installation.clone().filter(|i| i.fichier_du_jeu.is_none()) else { return Ok((RisqueTriche::default(), None, true)) };
     let boutique = i.boutique.is_some();
@@ -10959,9 +10966,12 @@ async fn risque_et_dossier(noyau: &Noyau, id: i64) -> Resultat<(RisqueTriche, Op
     let local = tauri::async_runtime::spawn_blocking(move || crate::figer::anti_triche(&dossier))
         .await
         .map_err(|_| Erreur::Disque("La recherche d'un anti-triche s'est arrêtée brutalement.".into()))?;
-    // Hors ligne ou Firehouse en panne : on ne sait pas ce qu'il dit (jamais « sans anti-triche »).
+    // Hors ligne ou Firehouse en panne : on ne sait pas ce qu'il dit (jamais « sans anti-triche »). CL-a : à l'ÉCRAN
+    // seulement, la réponse de la même ouverture (« 🎯 Triches et mods » la lit aussi pour ses mods proposés) est
+    // reprise ; jamais lue depuis la mémoire courte par la pose, qui la redemande toujours.
     let lu = match criteres_jeu_importe(noyau, id).await {
         Ok(c) => match noyau.session().await {
+            Ok(s) if ecran => triches_de_l_ouverture(&s, id, &c).await.ok().map(|v| v["en_ligne"].clone()),
             Ok(s) => triches_avec(&s.source, &c).await.ok().map(|v| v["en_ligne"].clone()),
             Err(_) => None,
         },
@@ -11026,11 +11036,24 @@ mod tests_triches_1_69 {
     }
 }
 
+/// CL-a (18/12) : `/triche` d'un jeu, gardé en MÉMOIRE seulement, [`TRICHES_DUREE`] au plus, par profil et par jeton
+/// (`memoire_courte::place_de_session`). À l'ouverture de « 🎯 Triches et mods », la page des mods (mods proposés), le
+/// bandeau anti-triche (`mods_risque` → `risque_et_dossier`) et l'onglet Triches posaient la même question : une seule
+/// part. Jamais lu par la POSE (mod, pack, trainer, branchement de Cheat Engine : `ecran` faux, `/triche` relu), ni par
+/// le refus d'une table Cheat Engine (`refus_servi`), relu à chaque ouverture de table.
+static TRICHES_COURTES: crate::memoire_courte::MemoireCourte<Value> = crate::memoire_courte::MemoireCourte::nouvelle();
+const TRICHES_DUREE: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn triches_de_l_ouverture(s: &crate::noyau::Session, id: i64, criteres: &OuChercher) -> Resultat<Value> {
+    TRICHES_COURTES.obtenir(&crate::memoire_courte::place_de_session(s), &format!("triche:{id}"), TRICHES_DUREE, || !s.est_perimee(), || triches_avec(&s.source, criteres)).await
+}
+
 /// Les triches et mods connus d'un jeu (contrat 13 ; jeu importé : la recherche du contrat 1.19).
 #[tauri::command]
 pub async fn jeu_triches(noyau: State<'_, Noyau>, id: i64) -> Resultat<Value> {
     let criteres = criteres_jeu_importe(&noyau, id).await?;
-    triches_avec(&noyau.session().await?.source, &criteres).await
+    let s = noyau.session().await?;
+    triches_de_l_ouverture(&s, id, &criteres).await
 }
 
 // --- 📁 Où sont mes parties (lot S1, 22/11) : les emplacements de parties d'un jeu PC, rangés PAR PROFIL
@@ -13686,7 +13709,7 @@ async fn abriter_tout_avant_mod(noyau: &Noyau, id: i64, steam: bool) -> Resultat
 /// Le savoir lu est celui du jeu de Nexus RETENU (comme l'écran) ; une erreur de lecture remonte telle quelle.
 /// Rend le risque retenu et « jeu de boutique » (un trainer fourni en même temps en dépend : [`refus_trainer`]).
 async fn risque_mod_steam(noyau: &Noyau, id: i64, accepte: bool) -> Resultat<(RisqueTriche, bool)> {
-    let a = avant_savoir(noyau, id).await?;
+    let a = avant_savoir(noyau, id, false).await?;
     let boutique = a.boutique;
     let r = match a.decide() {
         Some(r) => r,
@@ -13702,7 +13725,7 @@ async fn risque_mod_steam(noyau: &Noyau, id: i64, accepte: bool) -> Resultat<(Ri
 /// Le risque d'un mod (dossier du jeu, `/triche`, savoir DÉJÀ LU — `Err` : sa lecture a échoué, traitée par
 /// [`risque_a_la_pose_selon`]) et « jeu de boutique », SANS vérifier l'accord.
 async fn risque_mod_lu(noyau: &Noyau, id: i64, savoir: Resultat<Option<crate::nexus_relais::AntiTriche>>) -> Resultat<(RisqueTriche, bool)> {
-    let a = avant_savoir(noyau, id).await?;
+    let a = avant_savoir(noyau, id, false).await?;
     let boutique = a.boutique;
     Ok((risque_a_la_pose_selon(a, savoir)?, boutique))
 }
@@ -20741,6 +20764,47 @@ mod tests_moteurs {
             extraits: vec![],
         };
         n.registre().changer_installation(id, Some(&i)).unwrap();
+    }
+
+    /// CL-a (décision du 18/12) : `/triche` lu par l'ÉCRAN de « 🎯 Triches et mods » peut être repris par l'écran
+    /// (bandeau anti-triche) dans la même ouverture, mais JAMAIS par la pose : un mod posé redemande `/triche`.
+    #[tokio::test]
+    async fn la_pose_ne_reprend_jamais_triche_de_la_memoire_courte() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/plateformes");
+            t.status(200).json_body(json!({"ok": true, "plateformes": [{"nom": "Windows", "jeux": 1}]}));
+        });
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/catalogue");
+            t.status(200).json_body(json!({"ok": true, "suivante": null, "jeux": [{"id": 900, "titre": "Jeu", "plateforme": "Windows"}]}));
+        });
+        let triche = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/jeu/900/triche");
+            t.status(200).json_body(json!({"ok": true, "codes": [], "mods": [], "en_ligne": null}));
+        });
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(&d.path().join("app"), Box::new(CoffreMemoire::default())).unwrap();
+        let jeu = d.path().join("Jeux").join("Windows").join("Jeu").join("Jeu");
+        ecrire(&jeu, "Jeu.exe", b"exe");
+        installer(&n, 900, &jeu);
+        let p = n.creer_profil("Seb", None, Some("j")).unwrap().id;
+        n.ouvrir(&p, None, &Connexion { adresse: s.base_url(), simule: false }).await.unwrap();
+        n.synchroniser(|_, _| {}).await.unwrap();
+        // L'écran (`jeu_triches`) : une question.
+        let sess = n.session().await.unwrap();
+        let c = super::criteres_jeu_importe(&n, 900).await.unwrap();
+        super::triches_de_l_ouverture(&sess, 900, &c).await.unwrap();
+        triche.assert_hits(1);
+        // Le bandeau (`mods_risque`, écran) : repris, rien de redemandé.
+        super::avant_savoir(&n, 900, true).await.unwrap();
+        triche.assert_hits(1);
+        // La pose d'un mod : `/triche` toujours redemandé.
+        super::risque_mod_steam(&n, 900, true).await.unwrap();
+        triche.assert_hits(2);
+        // Le branchement de Cheat Engine (strict, aucune question montrée) aussi.
+        let _ = super::risque_cheatengine_selon(&n, 900, true).await;
+        triche.assert_hits(3);
     }
 
     /// Un Firehouse simulé : le jeu 900 (Windows) ; `/jeu/900/triche` rend `triche` ; les références RÉELLES (1.48).

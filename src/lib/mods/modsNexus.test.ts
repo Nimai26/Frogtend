@@ -28,7 +28,12 @@ import {
   raisonCommuneInconnue,
   raisonCompatDansFiche,
   citer,
+  dateCourte,
   deCiter,
+  empreintePage,
+  effaceListeGardee,
+  firehouseInjoignable,
+  ligneListeGardee,
   REPLI_INCONNU,
   repliDansLeParcours,
   texteAccordNexus,
@@ -368,5 +373,52 @@ describe('M2d : les demandes à Firehouse', () => {
     expect(t).toContain('L’année 2019 désigne le remake.');
     // Sans jeu_motif (réponses réelles actuelles) : rien de plus.
     expect(texteDomainePropose(dem(re4Pret), 'residentevil2').split('\n\n')).toHaveLength(2);
+  });
+});
+
+describe('CL-b : les premières pages gardées (fonctions pures)', () => {
+  it('l’empreinte ne dépend que du contenu, jamais de l’ordre des clés', () => {
+    const lue = copie(recommandes);
+    // La page gardée revient du cœur aux clés triées (serde_json::Value).
+    const gardee = JSON.parse(JSON.stringify(lue, (_k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().reverse().map((k) => [k, v[k]])) : v)));
+    expect(empreintePage(gardee)).toBe(empreintePage(lue));
+    const changee = copie(recommandes);
+    changee.mods[0].endorsements = (changee.mods[0].endorsements ?? 0) + 1;
+    expect(empreintePage(changee)).not.toBe(empreintePage(lue));
+    // L'ordre des mods compte (une liste réordonnée est différente).
+    const deux = copie(recommandes);
+    deux.mods.push({ ...deux.mods[0], mod_id: 999, nom: 'Autre' });
+    const inversee = copie(deux);
+    inversee.mods.reverse();
+    expect(empreintePage(inversee)).not.toBe(empreintePage(deux));
+  });
+
+  it('la date est dite à l’heure du PC, « JJ/MM à HHhMM » ; hors ligne, que rien ne s’installe', () => {
+    const ms = new Date(2026, 11, 7, 9, 5).getTime();
+    expect(dateCourte(ms)).toBe('07/12 à 09h05');
+    expect(ligneListeGardee(ms, false)).toBe('🕘 Liste du 07/12 à 09h05, mise à jour en cours… Pour installer, attends un instant.');
+    expect(ligneListeGardee(ms, true)).toBe(
+      '📴 Firehouse ne répond pas : voici la liste du 07/12 à 09h05. Frogtend réessaie tout seul ; pour installer un mod, attends qu’il réponde.',
+    );
+    // Lot CL : relecture refusée sans panne (quota…) : le motif, puis la date ; hors ligne passe devant.
+    expect(ligneListeGardee(ms, false, 'Nexus Mods a atteint sa limite.')).toBe(
+      '⚠ Nexus Mods a atteint sa limite. Voici la liste du 07/12 à 09h05, en attendant : rien ne s’installe depuis elle.',
+    );
+    expect(ligneListeGardee(ms, true, 'x')).toContain('📴');
+  });
+
+  it('lot CL : seuls un jeton refusé et un jeu inconnu ou caché effacent la liste gardée', () => {
+    expect(effaceListeGardee({ sorte: 'jeton_refuse', motif: 'x' })).toBe(true);
+    expect(effaceListeGardee({ sorte: 'introuvable', motif: 'x' })).toBe(true);
+    for (const s of ['reseau', 'serveur', 'refus', 'inutilisable', 'perimee']) expect(effaceListeGardee({ sorte: s, motif: 'x' })).toBe(false);
+    expect(effaceListeGardee(null)).toBe(false);
+  });
+
+  it('seuls le réseau coupé et un Firehouse en panne gardent la liste (la vraie forme d’erreur du cœur)', () => {
+    expect(firehouseInjoignable({ sorte: 'reseau', motif: 'x' })).toBe(true);
+    expect(firehouseInjoignable({ sorte: 'serveur', motif: 'x' })).toBe(true);
+    for (const s of ['jeton_refuse', 'introuvable', 'refus', 'inutilisable', 'perimee']) expect(firehouseInjoignable({ sorte: s, motif: 'x' })).toBe(false);
+    expect(firehouseInjoignable(null)).toBe(false);
+    expect(firehouseInjoignable('reseau')).toBe(false);
   });
 });

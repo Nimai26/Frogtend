@@ -55,7 +55,7 @@
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
   import { blocsFiche, libelleCompat, mentionsNexus, raisonCompatDansFiche, REPLI_ELEMENT_PACK, type ModNexusVu } from './modsNexus';
   import { ModsNexusJeu } from './modsNexus.svelte';
-  import { garderSelectionCommePack, PACKS_HORS_LIGNE, PacksJeu } from './packs.svelte';
+  import { CONSEILLE_PROVISOIRE, garderSelectionCommePack, PacksJeu } from './packs.svelte';
   import { lignePack, MOTIF_PREPARATION, TITRE_CONSEILLE, type PackLigne } from './packs';
 
   type Mode = ModePc;
@@ -83,6 +83,8 @@
   /** M2c : « Tous les mods » (servis par Firehouse), ouverte au premier passage sur ce mode. */
   const nx = new ModsNexusJeu();
   const idMotifNx = 'mods-nx-motif';
+  /** CL-b : la ligne « liste du JJ/MM à HHhMM » d'une liste gardée. */
+  const idGardeeNx = 'mods-nx-gardee';
   let mode = $state<Mode>('mes');
   /** MS2 : l'onglet d'ouverture est décidé (après la lecture de « Installés ») ; avant : « Chargement… ». */
   let modeDecide = $state(false);
@@ -160,6 +162,13 @@
         modeDecide = false;
       }
       if (!ok) mode = 'mes';
+      // CL-a (18/12) : sans onglet imposé, l'onglet d'ouverture attend « Installés » (dont `/triche`) ; « 📚 Trouver des
+      // mods » commence donc à lire DÈS MAINTENANT, en fond (sa liste gardée s'affiche tout de suite s'il est choisi).
+      // Jamais pour un jeu où Frogtend ne pose pas de mods ; jamais par-dessus un onglet choisi par la personne.
+      if (ok && !nxOuverte && !modeImpose && !choixFait) {
+        nx.ouvrir(j, titre, canape);
+        nxOuverte = true;
+      }
     });
   });
 
@@ -511,8 +520,9 @@
   <!-- MS3c : le pack conseillé, adapté à la copie. Hors ligne : en tête des Packs seulement (bouton grisé, motif en tête). -->
   {#if pk.carte && !(compacte && pk.horsLigne)}
     {@const c = pk.carte}
-    <!-- Hors ligne d'abord : le motif de la page (rien ne s'écrit chez Firehouse) ; puis la préparation. -->
-    {@const motif = pk.horsLigne ? idMotifPk : c.etat === 'en_preparation' ? 'pack-conseille-motif' : undefined}
+    <!-- Hors ligne ou liste gardée pas encore relue d'abord : dans les Packs, le motif de la page ; dans « Trouver des
+         mods » (lot CL, U1 : le motif des Packs n'y existe pas), celui de la carte ; puis la préparation. -->
+    {@const motif = pk.horsLigne || pk.provisoire ? (compacte ? 'pack-conseille-attente' : idMotifPk) : c.etat === 'en_preparation' ? 'pack-conseille-motif' : undefined}
     <section class="conseille" class:compacte aria-labelledby="pack-conseille-titre">
       <h2 class="sous-titre" id="pack-conseille-titre">{TITRE_CONSEILLE}</h2>
       <!-- Une région permanente : « ⏳ Firehouse prépare… » puis « ✅ Prêt… » est annoncé au lecteur d'écran. -->
@@ -525,12 +535,17 @@
           class="btn petit primary"
           data-conseille-installer
           aria-describedby={motif}
-          disabled={c.etat === 'en_preparation' || pk.sansAction}
-          aria-disabled={pk.bloque ? 'true' : undefined}
-          onclick={() => void pk.installerConseille(() => document.querySelector<HTMLElement>('[data-conseille-installer]'))}>⭐ Installer le pack conseillé</button
+          aria-disabled={c.etat === 'en_preparation' || pk.sansAction || pk.bloque ? 'true' : undefined}
+          onclick={() => {
+            // Lot CL (U5) : grisé mais focalisable (la manette ne le saute pas) ; le geste est refusé ici et par la source.
+            if (c.etat === 'en_preparation' || pk.sansAction || pk.bloque) return;
+            void pk.installerConseille(() => document.querySelector<HTMLElement>('[data-conseille-installer]'));
+          }}>⭐ Installer le pack conseillé</button
         >
       </div>
-      {#if c.etat === 'en_preparation'}<p class="muted" id="pack-conseille-motif">{MOTIF_PREPARATION}</p>{/if}
+      <!-- Dans « Trouver des mods » (compacte, jamais hors ligne) : sa propre ligne ; dans les Packs, celle de la page. -->
+      {#if compacte && pk.provisoire}<p class="muted" id="pack-conseille-attente">{CONSEILLE_PROVISOIRE}</p>
+      {:else if c.etat === 'en_preparation'}<p class="muted" id="pack-conseille-motif">{MOTIF_PREPARATION}</p>{/if}
     </section>
   {/if}
 {/snippet}
@@ -595,9 +610,11 @@
     data-sorte="commande"
     tabindex={c.tab(x, 'commande')}
     aria-label={`${x.pose ? '🗑 Retirer' : '⬇ Installer'} : ${x.nom}`}
-    aria-describedby={!x.pose && nx.motifSansPose ? idMotifNx : !x.pose && nx.desactivee(x) ? ident('etat', x) : undefined}
-    disabled={nx.desactivee(x)}
+    aria-describedby={!x.pose && nx.motifSansPose ? idMotifNx : !x.pose && nx.ligneEtat ? idGardeeNx : !x.pose && nx.desactivee(x) ? ident('etat', x) : undefined}
+    aria-disabled={nx.desactivee(x) ? 'true' : undefined}
     onclick={() => {
+      // Lot CL (U5) : grisé mais focalisable (la manette ne le saute pas) ; refusé ici (et par `agir`).
+      if (nx.desactivee(x)) return;
       c.garder([x.cle]);
       // MS2 (revue interface) : après, « Installés » est relu aussi (un prérequis posé, un mod retiré).
       void nx.agir(x).then(() => ms.relire());
@@ -686,6 +703,11 @@
       <div class="actions"><button class="btn petit" onclick={() => nx.choisirJeu()} disabled={nx.bloque}>🔎 Choisir le jeu sur Nexus Mods</button></div>
     {:else if nx.jeu?.etat === 'pret'}
       <p class="resume">🧩 Les mods de Nexus Mods{nx.jeu.nom ? ` pour ${nx.jeu.nom}` : ''}, préparés par Firehouse.</p>
+      <!-- CL-b : la liste gardée pour ce profil, affichée avant sa relecture : sa date (discrète) ; hors ligne, qu'on ne
+           peut pas installer ; avant le retour du savoir, que Frogtend vérifie comment poser (lot CL, U5). Les
+           « Installer » grisés désignent cette ligne. U3 : le paragraphe est TOUJOURS là (sa hauteur réservée, sa région
+           annoncée montée une fois) : seul son texte change, la liste ne saute pas. -->
+      <p class="muted ligne-reservee" id={idGardeeNx} role="status">{nx.ligneEtat ?? ''}</p>
       {#if nx.savoir?.etat === 'a_confirmer' && !nx.motifSansPose}
         <p class="muted">🤖 La façon de poser les mods de ce jeu a été préparée par l’IA, pas encore relue par un admin.</p>
       {/if}
@@ -729,9 +751,11 @@
     data-sorte="commande"
     tabindex={c.tab(x, 'commande')}
     aria-label={`📦 Installer ce pack : ${x.nom}`}
-    aria-describedby={pk.horsLigne ? idMotifPk : undefined}
-    disabled={pk.bloque || pk.sansAction}
+    aria-describedby={pk.ligneListe ? idMotifPk : undefined}
+    aria-disabled={pk.bloque || pk.sansAction ? 'true' : undefined}
     onclick={() => {
+      // Lot CL (U5) : grisé mais focalisable (la manette ne le saute pas) ; refusé ici (et par la source).
+      if (pk.bloque || pk.sansAction) return;
       c.garder([x.cle]);
       void pk.installer(x);
     }}
@@ -763,17 +787,23 @@
   {/if}
   <div class="actions" role="group" aria-label={`Ce que tu peux faire du pack « ${x.nom} »`}>
     <!-- Un seul bouton, dont le libellé change : le focus ne se perd jamais. -->
-    <button class="btn petit" data-contenu={x.cle} aria-expanded={!!pk.contenus[x.pack.id]} onclick={() => basculerContenu(x)} disabled={pk.bloque || (pk.sansAction && !pk.contenus[x.pack.id])}
+    <button class="btn petit" data-contenu={x.cle} aria-expanded={!!pk.contenus[x.pack.id]} onclick={() => {
+        if (!(pk.bloque || (pk.sansAction && !pk.contenus[x.pack.id]))) void basculerContenu(x);
+      }}
+      aria-disabled={pk.bloque || (pk.sansAction && !pk.contenus[x.pack.id]) ? 'true' : undefined}
+      aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}
       >📋 {pk.contenus[x.pack.id] ? 'Masquer le contenu' : 'Voir ce qu’il contient'}</button
     >
     {#if !x.pack.a_moi}
       <button
         class="btn petit"
         onclick={() => {
+          if (pk.bloque || pk.sansAction) return;
           c.garder([x.cle]);
           void pk.copier(x);
         }}
-        disabled={pk.bloque || pk.sansAction}>📋 Copier dans mes packs</button
+        aria-disabled={pk.bloque || pk.sansAction ? 'true' : undefined}
+        aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}>📋 Copier dans mes packs</button
       >
     {:else}
       {#if !canape}
@@ -781,10 +811,12 @@
         <button
           class="btn petit"
           onclick={() => {
+            if (pk.bloque || pk.sansAction) return;
             c.garder([x.cle]);
             void pk.renommer(x);
           }}
-          disabled={pk.bloque || pk.sansAction}>✏ Renommer</button
+          aria-disabled={pk.bloque || pk.sansAction ? 'true' : undefined}
+          aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}>✏ Renommer</button
         >
       {/if}
       <!-- MS1 (o, Seb 13/12) : un seul bouton dont le libellé dit ce qu'il FERA (« 👪 Partager avec la famille », puis
@@ -796,19 +828,23 @@
         data-partage={x.cle}
         aria-label={partage ? '🔒 Ne plus partager : ce pack est partagé avec la famille' : '👪 Partager avec la famille : ce pack est privé'}
         onclick={() => {
+          if (pk.bloque || pk.sansAction) return;
           c.garder([x.cle]);
           void partager(x);
         }}
-        disabled={pk.bloque || pk.sansAction}>{partage ? '🔒 Ne plus partager' : '👪 Partager avec la famille'}</button
+        aria-disabled={pk.bloque || pk.sansAction ? 'true' : undefined}
+        aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}>{partage ? '🔒 Ne plus partager' : '👪 Partager avec la famille'}</button
       >
       {#if x.pack.auteur.sorte === 'personne'}
         <button
           class="btn petit danger"
           onclick={() => {
+            if (pk.bloque || pk.sansAction) return;
             c.garder([x.cle]);
             void pk.supprimer(x);
           }}
-          disabled={pk.bloque || pk.sansAction}>🗑 Supprimer</button
+          aria-disabled={pk.bloque || pk.sansAction ? 'true' : undefined}
+          aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}>🗑 Supprimer</button
         >
       {/if}
     {/if}
@@ -818,8 +854,10 @@
 {#snippet etatPk()}
   <section class="etat" aria-label="Les packs de mods de ce jeu">
     <p class="resume">📦 Les packs de mods de ce jeu : choisis-en un, Frogtend installe tout ce qu’il faut.</p>
-    {#if pk.horsLigne}<p class="bord alerte" id={idMotifPk}>{PACKS_HORS_LIGNE}</p>{/if}
-    {#if pk.erreur && pk.packs.length}<p class="bord err">⚠ {pk.erreur}</p>{/if}
+    <!-- Lot CL (U3) : TOUJOURS là (hauteur réservée, région annoncée montée une fois) : seul son texte (et son cadre hors
+         ligne) change ; la liste ne saute pas. Hors ligne, gardée pendant sa relecture, ou gardée après un refus. -->
+    <p class={pk.horsLigne ? 'bord alerte ligne-reservee' : 'muted ligne-reservee'} id={idMotifPk} role="status">{pk.ligneListe ?? ''}</p>
+    {#if pk.erreur && pk.packs.length && !pk.provisoire}<p class="bord err">⚠ {pk.erreur}</p>{/if}
     <p class="muted">Un pack, c’est une liste de mods et d’outils gardée avec un nom. Avant d’installer, Frogtend dit tout ce qu’il va faire, avec la taille et la durée, et ne demande qu’un seul oui, sauf si un mod propose des options à choisir une fois.</p>
     {#if canape}<p class="muted">✏ Pour renommer un de tes packs, passe par l’écran du PC (il faut un clavier).</p>{/if}
   </section>
@@ -877,6 +915,14 @@
 {/if}
 
 <style>
+  /* Lot CL (U3) : une ligne d'état qui reste à sa place, vide ou non (la liste en dessous ne saute pas). */
+  .ligne-reservee {
+    min-height: 1lh;
+  }
+  /* Lot CL : l'onglet « 📚 Tous » garde sa largeur quand son nombre arrive (« 📚 Tous » puis « 📚 Tous (1 234) »). */
+  :global([role='tab'][data-onglet='tous']) {
+    min-width: calc(130 * var(--u));
+  }
   h2 {
     margin: 0;
     font-size: calc(17 * var(--u));

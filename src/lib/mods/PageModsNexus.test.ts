@@ -34,6 +34,8 @@ const simu = vi.hoisted(() => ({
 }));
 const f = vi.hoisted(() => ({
   liste: vi.fn(),
+  /** CL-b : la première page gardée pour ce profil (`null` d'office : rien de gardé). */
+  gardee: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
   jeuNexus: vi.fn(),
   savoir: vi.fn(),
   installer: vi.fn(async (..._a: unknown[]) => true),
@@ -65,6 +67,7 @@ vi.mock('$lib/api', () => ({
     modsPcJeuNexus: (...a: unknown[]) => f.jeuNexus(...a),
     modsPcSavoir: (...a: unknown[]) => f.savoir(...a),
     modsPcListe: (...a: unknown[]) => f.liste(...a),
+    modsPcListeGardee: (...a: unknown[]) => f.gardee(...a),
     modsPcDemande: (...a: unknown[]) => f.demande(...a),
     modsPcDemander: (...a: unknown[]) => f.demander(...a),
     modsRisque: (...a: unknown[]) => f.risque(...a),
@@ -102,10 +105,13 @@ vi.mock('$app/state', () => ({
 
 import PageTrichesEtMods from './PageTrichesEtMods.svelte';
 import { appliquer } from '$lib/taodbox/manette.svelte';
-import { ModsNexusJeu } from './modsNexus.svelte';
-import { estRelectureTropTot, RELECTURE_TROP_TOT } from './modsNexus';
+import { ATTENTE_SAVOIR, ModsNexusJeu } from './modsNexus.svelte';
+import { estRelectureTropTot, RELECTURE_TROP_TOT, RELECTURE_VERDICTS_MS } from './modsNexus';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+/** Lot CL (U5) : grisé = `disabled` ou `aria-disabled="true"` (focalisable, la manette ne le saute pas). */
+const grise = (b: HTMLElement) => (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true';
 
 /** Le texte du refus du cœur (nexus_relais.rs, `RELECTURE_TROP_TOT`). */
 const TROP_TOT_COEUR = 'La compatibilité de ces mods est encore en cours de vérification chez Firehouse : relis la page dans quelques secondes.';
@@ -152,6 +158,7 @@ beforeEach(() => {
   f.jeuTriches.mockImplementation(async () => ({ mods: structuredClone(simu.proposes) }));
   f.installerPropose.mockImplementation(async () => true);
   f.saisir.mockImplementation(async () => null);
+  f.gardee.mockImplementation(async () => null);
   f.risque.mockImplementation(async (..._a: unknown[]): Promise<unknown> => { throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' }; });
   f.liste.mockImplementation(async (_id: number, _d: string, liste: string) =>
     liste === 'tous' ? copie({ ...lecture1, total: 24713 }) : liste === 'recommandes' ? copie(recommandes) : page([]),
@@ -185,11 +192,10 @@ describe('« Tous les mods » au bureau', () => {
     const panneau = screen.getByRole('tabpanel');
     expect(sel.getAttribute('aria-controls')).toBe(panneau.id);
     expect(panneau.getAttribute('aria-labelledby')).toBe(sel.id);
-    expect(f.liste.mock.calls.map((c) => [c[2], c[3], c[4]])).toEqual([
-      ['recommandes', 0, 50],
-      ['tous', 0, 50],
-    ]);
-    expect(within(screen.getByRole('tablist', { name: 'Sortes de mods' })).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['⭐ Recommandés (3)', '🔧 Essentiels', `📚 Tous (${(24713).toLocaleString('fr-FR')})`]);
+    // CL-a (18/12) : « Tous » n'est plus lu à l'ouverture (seulement à son affichage) : sans page gardée, « 📚 Tous »
+    // sans nombre — jamais un nombre inventé.
+    expect(f.liste.mock.calls.map((c) => [c[2], c[3], c[4]])).toEqual([['recommandes', 0, 50]]);
+    expect(within(screen.getByRole('tablist', { name: 'Sortes de mods' })).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['⭐ Recommandés (3)', '🔧 Essentiels', '📚 Tous']);
     expect(noms()).toEqual(recommandes.mods.map((m) => m.nom));
     expect(screen.getByText(/préparée par l’IA, pas encore relue par un admin/)).toBeTruthy();
     // La vignette : taille fixe, décorative, servie par le cœur (jamais l'adresse de Nexus).
@@ -376,10 +382,10 @@ describe('« Tous les mods » au bureau', () => {
     const avantNx = f.modsInstalles.mock.calls.length;
     await fireEvent.click(propose());
     await attendre();
-    expect(nexus().disabled).toBe(true);
+    expect(grise(nexus())).toBe(true);
     finir2(true);
     await attendre();
-    expect(nexus().disabled).toBe(false);
+    expect(grise(nexus())).toBe(false);
     // ms relu (1) + nx relu (1) au moins.
     expect(f.modsInstalles.mock.calls.length).toBeGreaterThanOrEqual(avantNx + 2);
   });
@@ -390,7 +396,7 @@ describe('« Tous les mods » au bureau', () => {
     );
     await ouvrir();
     const b = within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
-    expect(b.disabled).toBe(true);
+    expect(grise(b)).toBe(true);
     expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toContain('⛔ Ne marche pas avec ta version');
     expect(lignes()[0].classList.contains('grise')).toBe(true);
   });
@@ -453,7 +459,7 @@ describe('« Tous les mods » au bureau', () => {
     simu.savoir = { etat: 'inconnu', refus: null, version_exe: null, sauvegardes: null };
     await ouvrir();
     const b = within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
-    expect(b.disabled).toBe(true);
+    expect(grise(b)).toBe(true);
     expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toContain('pas encore poser');
     // Sans version du jeu : « Tous » n'est pas demandé, et c'est dit.
     await fireEvent.click(screen.getByRole('tab', { name: /Tous/ }));
@@ -472,7 +478,8 @@ describe('« Tous les mods » au bureau', () => {
     await attendre();
     // C4 : le choix d'un candidat, seul cas dit à Firehouse.
     expect(f.jeuNexus).toHaveBeenLastCalledWith(12, 'xcom2', 'XCOM 2', false, true);
-    expect(f.liste.mock.calls.at(-2)?.slice(1, 3)).toEqual(['xcom2', 'recommandes']);
+    // CL-a : « Tous » n'est plus lu tant qu'il ne s'affiche pas : la dernière lecture est celle des recommandés.
+    expect(f.liste.mock.calls.at(-1)?.slice(1, 3)).toEqual(['xcom2', 'recommandes']);
   });
 
   it('contrat 1.66 : un candidat trouvé par le titre le dit, et le choix dit à Firehouse est annoncé en une ligne', async () => {
@@ -789,7 +796,7 @@ describe('M2d : avertissement de pose et demandes à Firehouse', () => {
     simu.savoir = { etat: 'verifie', refus: null, version_exe: '1.0', sauvegardes: null, avertissement_pose: null } satisfies SavoirModsPc;
     await ouvrir();
     expect(screen.queryByText(/poser les mods de ce jeu a été préparée par l’IA/)).toBeNull();
-    expect((within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(grise(within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }))).toBe(false);
   });
 
   it('un jeu sans jeu de Nexus connu : « 📨 Demander… » (accord simple), puis l’avancement ; jamais deux demandes', async () => {
@@ -858,7 +865,7 @@ describe('M2d : avertissement de pose et demandes à Firehouse', () => {
     expect(motif).toBeTruthy();
     expect(lignes().length).toBeGreaterThan(0);
     const b = within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
-    expect(b.disabled).toBe(true);
+    expect(grise(b)).toBe(true);
     expect(b.getAttribute('aria-describedby')).toBe(motif.id);
     expect(screen.queryByRole('button', { name: /Demander à Firehouse/ })).toBeNull();
   });
@@ -1066,6 +1073,9 @@ describe('0.246.2 : la garde des 30 s du cœur (tri, onglets, « Voir de plus »
     const s1 = new ModsNexusJeu();
     s1.ouvrir(12, 'Cyberpunk', false);
     await vi.advanceTimersByTimeAsync(0);
+    // CL-a : « Tous » n'est lu qu'à son affichage.
+    s1.changerOnglet('tous');
+    await vi.advanceTimersByTimeAsync(0);
     s1.fermer();
     await vi.advanceTimersByTimeAsync(5_000);
     const s = new ModsNexusJeu();
@@ -1203,7 +1213,8 @@ describe('0.246.3 : une recherche ou un tri en échec ne vide jamais la liste', 
     await fireEvent.keyDown(champ, { key: 'Enter' });
     await attendre();
     expect(noms()).toEqual(['liste', 'deux']);
-    const message = screen.getByRole('status');
+    // La ligne d'état de la liste gardée (lot CL) est aussi une région « status » (toujours rendue) : le message d'erreur.
+    const message = screen.getAllByRole('status').find((e) => e.classList.contains('err'))!;
     expect(message.textContent).toContain('Nexus Mods ne répond pas en ce moment');
     expect(message.textContent).toContain('celle d’avant');
     // Provisoire : jamais de « Voir de plus » sur elle.
@@ -1214,7 +1225,7 @@ describe('0.246.3 : une recherche ou un tri en échec ne vide jamais la liste', 
     await attendre();
     expect(f.liste.mock.calls.length).toBe(avant);
     expect(noms()).toEqual(['liste', 'deux']);
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getAllByRole('status').filter((e) => e.classList.contains('err'))).toHaveLength(0);
     expect(screen.getByRole('button', { name: /de plus/ })).toBeTruthy();
   });
 
@@ -1323,12 +1334,9 @@ describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
     f.choisir.mockImplementation(async () => 'apparence');
     await fireEvent.click(boutonType());
     await attendre();
-    // L'onglet affiché relu depuis la page 1 avec le type ; le total de « Tous » aussi.
+    // L'onglet affiché relu depuis la page 1 avec le type ; CL-a : « Tous » seulement quand il s'affichera.
     const apres = f.liste.mock.calls.filter((c) => c[7] === 'apparence').map((c) => [c[2], c[3], c[7]]);
-    expect(apres).toEqual([
-      ['recommandes', 0, 'apparence'],
-      ['tous', 0, 'apparence'],
-    ]);
+    expect(apres).toEqual([['recommandes', 0, 'apparence']]);
     expect(document.activeElement).toBe(boutonType('Personnages et tenues'));
     await fireEvent.click(screen.getByRole('tab', { name: /Essentiels/ }));
     await attendre();
@@ -1526,10 +1534,8 @@ describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
     appliquer('valider');
     await attendre();
     expect(f.choisir).toHaveBeenCalledTimes(1);
-    expect(f.liste.mock.calls.filter((c) => c[7] === 'outils').map((c) => c.slice(2))).toEqual([
-      ['recommandes', 0, 25, null, null, 'outils'],
-      ['tous', 0, 25, null, 'endorsements', 'outils'],
-    ]);
+    // CL-a : « Tous » n'est pas lu tant qu'il ne s'affiche pas (seulement les recommandés de ce type).
+    expect(f.liste.mock.calls.filter((c) => c[7] === 'outils').map((c) => c.slice(2))).toEqual([['recommandes', 0, 25, null, null, 'outils']]);
     // Les recommandés de ce type (le relevé sert une liste vide pour un type) : « Voir tous les types » reçoit la sélection.
     const voirTous = screen.getByRole('button', { name: 'Voir tous les types' });
     expect(document.activeElement).toBe(voirTous);
@@ -1546,5 +1552,258 @@ describe('MS3b : le filtre par type de mods (contrat 1.70 § 1)', () => {
     await attendre();
     expect(noms()).toEqual(tousApparence170.mods.map((m) => m.nom));
     expect(document.activeElement).toBe(boutonType('Personnages et tenues'));
+  });
+});
+
+describe('CL (18/12) : moins d’attente à l’ouverture de « 📚 Trouver des mods »', () => {
+  const garde = (l: ListeModsPc, ms = Date.UTC(2026, 11, 17, 13, 5)) => ({ liste: copie(l), garde_le_ms: ms });
+  /** La page gardée revient du cœur avec ses clés triées (serde_json::Value) : jamais un faux « différent ». */
+  const clesTriees = <T>(x: T): T => JSON.parse(JSON.stringify(x, (_k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v)));
+
+  it('CL-a : les recommandés partent EN MÊME TEMPS que le savoir ; « Installer » attend le savoir', async () => {
+    let savoirLu: (s: unknown) => void = () => {};
+    f.savoir.mockImplementation(() => new Promise((ok) => (savoirLu = ok)));
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    expect(f.liste.mock.calls.map((c) => c[2])).toEqual(['recommandes']);
+    expect(s.mods.length).toBe(recommandes.mods.length);
+    expect(s.desactivee(s.mods[0])).toBe(true);
+    savoirLu(structuredClone(simu.savoir));
+    await attendre();
+    expect(s.desactivee(s.mods[0])).toBe(false);
+    // CL-a : « Tous » (ni sa page 1, ni ses relectures) n'est pas lu tant qu'il ne s'affiche pas.
+    expect(f.liste.mock.calls.some((c) => c[2] === 'tous')).toBe(false);
+    expect(s.nombre('tous')).toBeNull();
+    s.changerOnglet('tous');
+    await attendre();
+    expect(f.liste.mock.calls.filter((c) => c[2] === 'tous')).toHaveLength(1);
+    expect(s.nombre('tous')).toBe(24713);
+    s.fermer();
+  });
+
+  it('CL-b : la page gardée s’affiche tout de suite avec sa date ; relue IDENTIQUE, rien ne bouge', async () => {
+    let relue: (l: ListeModsPc) => void = () => {};
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'recommandes' ? clesTriees(garde(recommandes as unknown as ListeModsPc)) : null));
+    f.liste.mockImplementation((_id: number, _d: string, liste: string) => (liste === 'recommandes' ? new Promise<ListeModsPc>((ok) => (relue = ok)) : Promise.resolve(page([]))));
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    // Demandée pour CE profil, cette liste, cette taille de page.
+    expect(f.gardee.mock.calls[0]).toEqual([12, 'cyberpunk2077', 'recommandes', 50, null, null, 'seb']);
+    expect(s.charge).toBe(true);
+    expect(s.mods.map((m) => m.nom)).toEqual(recommandes.mods.map((m) => m.nom));
+    expect(s.ligneGardee).toBe(`🕘 Liste du ${new Date(Date.UTC(2026, 11, 17, 13, 5)).getDate().toString().padStart(2, '0')}/12 à ${String(new Date(Date.UTC(2026, 11, 17, 13, 5)).getHours()).padStart(2, '0')}h05, mise à jour en cours… Pour installer, attends un instant.`);
+    // Rien ne s'installe depuis une page gardée pas encore relue.
+    expect(s.desactivee(s.mods[0])).toBe(true);
+    const avant = s.courant.mods;
+    relue(copie(recommandes) as unknown as ListeModsPc);
+    await attendre();
+    expect(s.courant.mods).toBe(avant);
+    expect(s.ligneGardee).toBeNull();
+    expect(s.desactivee(s.mods[0])).toBe(false);
+    s.fermer();
+  });
+
+  it('CL-b : relue DIFFÉRENTE, elle remplace la page gardée', async () => {
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'recommandes' ? garde(page([mod(1, { nom: 'Ancien' })])) : null));
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    expect(s.mods.map((m) => m.nom)).toEqual(recommandes.mods.map((m) => m.nom));
+    expect(s.ligneGardee).toBeNull();
+    s.fermer();
+  });
+
+  it('CL-b : Firehouse injoignable, la page gardée reste, marquée hors ligne, sans installation ; un autre refus l’efface', async () => {
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'recommandes' ? garde(page([mod(1, { nom: 'Gardé' })])) : null));
+    f.liste.mockImplementation(async () => {
+      throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    });
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    expect(s.mods.map((m) => m.nom)).toEqual(['Gardé']);
+    expect(s.ligneGardee).toContain('📴 Firehouse ne répond pas');
+    expect(s.desactivee(s.mods[0])).toBe(true);
+    expect(s.courant.erreur).toBeNull();
+    s.fermer();
+    f.liste.mockImplementation(async () => {
+      throw { sorte: 'jeton_refuse', motif: 'Ton jeton a été refusé.' };
+    });
+    const s2 = new ModsNexusJeu();
+    s2.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    expect(s2.mods).toEqual([]);
+    expect(s2.ligneGardee).toBeNull();
+    expect(s2.courant.erreur).toBe('Ton jeton a été refusé.');
+    s2.fermer();
+  });
+
+  it('CL-b : le nombre de « Tous » vient de sa page gardée (rien n’est lu) ; ouvert, il est relu', async () => {
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'tous' ? garde({ ...(copie(lecture1) as ListeModsPc), total: 28984 }) : null));
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    expect(f.gardee.mock.calls.find((c) => c[2] === 'tous')).toEqual([12, 'cyberpunk2077', 'tous', 50, 'endorsements', null, 'seb']);
+    expect(s.nombre('tous')).toBe(28984);
+    expect(f.liste.mock.calls.some((c) => c[2] === 'tous')).toBe(false);
+    s.changerOnglet('tous');
+    await attendre();
+    expect(f.liste.mock.calls.filter((c) => c[2] === 'tous')).toHaveLength(1);
+    expect(s.nombre('tous')).toBe(24713);
+    expect(s.ligneGardee).toBeNull();
+    s.fermer();
+  });
+
+  it('CL-b : un autre jeu de Nexus choisi : rien depuis le cache, tout est relu', async () => {
+    simu.jeu = { etat: 'a_choisir', domaine: null, nom: null, candidats: [{ domaine: 'xcom2', nom: 'XCOM 2', certitude: 'moyenne' }] };
+    f.choisir.mockImplementation(async (_t: unknown, options: unknown) => (options as { valeur: unknown }[])[0].valeur);
+    f.jeuNexus.mockImplementationOnce(async () => structuredClone(simu.jeu)).mockImplementationOnce(async () => ({ etat: 'pret', domaine: 'xcom2', nom: 'XCOM 2', candidats: [] }));
+    f.gardee.mockImplementation(async () => garde(page([mod(1, { nom: 'Gardé' })])));
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    await s.choisirJeu();
+    await attendre();
+    expect(f.gardee).not.toHaveBeenCalled();
+    expect(s.ligneGardee).toBeNull();
+    expect(f.liste.mock.calls.at(-1)?.slice(1, 3)).toEqual(['xcom2', 'recommandes']);
+    s.fermer();
+  });
+
+  it('CL-b : à l’écran, la date de la liste gardée est dite et les « Installer » grisés la désignent', async () => {
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'recommandes' ? garde(page([mod(1, { nom: 'Gardé' })])) : null));
+    f.liste.mockImplementation(async () => {
+      throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    });
+    await ouvrir();
+    expect(noms()).toEqual(['Gardé']);
+    const b = within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
+    expect(grise(b)).toBe(true);
+    expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toContain('📴 Firehouse ne répond pas');
+  });
+
+  it('lot CL (U2) : hors ligne, la page gardée est relue toute seule (jamais pendant une partie, plus rien une fois fermée)', async () => {
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'recommandes' ? garde(page([mod(1, { nom: 'Gardé' })])) : null));
+    f.liste.mockImplementation(async () => {
+      throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    });
+    vi.useFakeTimers();
+    const s = new ModsNexusJeu();
+    s.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    expect(s.ligneGardee).toContain('Frogtend réessaie tout seul');
+    const lus = () => f.liste.mock.calls.filter((c) => c[2] === 'recommandes').length;
+    expect(lus()).toBe(1);
+    // Pendant une partie : rien ne part, l'attente reprend.
+    simu.enPartie = true;
+    await vi.advanceTimersByTimeAsync(RELECTURE_VERDICTS_MS + 10);
+    expect(lus()).toBe(1);
+    simu.enPartie = false;
+    await vi.advanceTimersByTimeAsync(RELECTURE_VERDICTS_MS + 10);
+    expect(lus()).toBe(2);
+    expect(s.ligneGardee).toContain('📴');
+    // Firehouse revenu : la liste relue remplace la page gardée, plus rien n'est relu tout seul.
+    f.liste.mockImplementation(async () => page([mod(1, { nom: 'Gardé' }), mod(2, { nom: 'Nouveau' })]));
+    await vi.advanceTimersByTimeAsync(RELECTURE_VERDICTS_MS + 10);
+    expect(lus()).toBe(3);
+    expect(s.mods.map((m) => m.nom)).toEqual(['Gardé', 'Nouveau']);
+    expect(s.ligneGardee).toBeNull();
+    await vi.advanceTimersByTimeAsync(3 * RELECTURE_VERDICTS_MS);
+    expect(lus()).toBe(3);
+    // Fermée hors ligne : plus aucune relecture.
+    f.liste.mockImplementation(async () => {
+      throw { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
+    });
+    const s2 = new ModsNexusJeu();
+    s2.ouvrir(12, 'Cyberpunk', false);
+    await attendre();
+    const avant = lus();
+    s2.fermer();
+    await vi.advanceTimersByTimeAsync(3 * RELECTURE_VERDICTS_MS);
+    expect(lus()).toBe(avant);
+    s.fermer();
+  });
+
+  it('lot CL (I2) : un quota (429) ou une réponse inutilisable laissent la page gardée, marquée avec le motif, jamais « hors ligne » ni relue seule', async () => {
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'recommandes' ? garde(page([mod(1, { nom: 'Gardé' })])) : null));
+    for (const e of [
+      { sorte: 'refus', motif: 'Nexus Mods a atteint sa limite de questions : réessaie vers 17:00.' },
+      { sorte: 'inutilisable', motif: 'Firehouse a envoyé une réponse illisible.' },
+    ]) {
+      f.liste.mockReset();
+      f.liste.mockImplementation(async () => {
+        throw e;
+      });
+      vi.useFakeTimers();
+      const s = new ModsNexusJeu();
+      s.ouvrir(12, 'Cyberpunk', false);
+      await attendre();
+      expect(s.mods.map((m) => m.nom)).toEqual(['Gardé']);
+      expect(s.ligneGardee).not.toContain('📴');
+      expect(s.ligneGardee).toContain(e.motif);
+      expect(s.desactivee(s.mods[0])).toBe(true);
+      expect(s.courant.erreur).toBeNull();
+      await vi.advanceTimersByTimeAsync(3 * RELECTURE_VERDICTS_MS);
+      expect(f.liste.mock.calls.filter((c) => c[2] === 'recommandes')).toHaveLength(1);
+      s.fermer();
+      vi.useRealTimers();
+    }
+  });
+
+  it('lot CL (U5) : avant le retour du savoir, « Installer » reste focalisable (aria-disabled) et désigne « Frogtend vérifie comment poser… »', async () => {
+    let savoirLu: (s: unknown) => void = () => {};
+    f.savoir.mockImplementation(() => new Promise((ok) => (savoirLu = ok)));
+    await ouvrir();
+    const b = within(lignes()[0]).getByRole('button', { name: /^⬇ Installer/ }) as HTMLButtonElement;
+    expect(b.disabled).toBe(false);
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(b.getAttribute('aria-describedby')!)?.textContent).toBe(ATTENTE_SAVOIR);
+    // Le geste est refusé (rien ne s'installe).
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.installer).not.toHaveBeenCalled();
+    savoirLu(structuredClone(simu.savoir));
+    await attendre();
+    expect(grise(b)).toBe(false);
+    // U3 : la ligne reste à sa place, vide.
+    const ligne = document.getElementById('mods-nx-gardee');
+    expect(ligne).toBeTruthy();
+    expect(ligne?.textContent).toBe('');
+  });
+
+  it('lot CL (U4) : la page gardée remplacée par une liste différente où la ligne choisie n’est plus : le focus va à sa place', async () => {
+    let relue: (l: ListeModsPc) => void = () => {};
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'recommandes' ? garde(page([mod(1, { nom: 'Un' }), mod(2, { nom: 'Deux' })])) : null));
+    f.liste.mockImplementation((_id: number, _d: string, liste: string) => (liste === 'recommandes' ? new Promise<ListeModsPc>((ok) => (relue = ok)) : Promise.resolve(page([]))));
+    await ouvrir();
+    expect(noms()).toEqual(['Un', 'Deux']);
+    // La ligne choisie (« Un ») disparaît de la liste relue : le focus va à sa place (jamais perdu sur la page).
+    const un = lignes()[0];
+    (un.querySelector<HTMLElement>('[data-sorte="nom"]') ?? un).focus();
+    expect(document.activeElement?.closest('li[data-cle]')).toBe(un);
+    relue(page([mod(3, { nom: 'Trois' }), mod(2, { nom: 'Deux' })]));
+    await attendre();
+    expect(noms()).toEqual(['Trois', 'Deux']);
+    expect(document.activeElement?.closest('li[data-cle]')).toBeTruthy();
+  });
+
+  it('lot CL (U4) : la page gardée effacée (jeton refusé) : le focus qui y était va au secours, jamais perdu', async () => {
+    let relue: (l: ListeModsPc) => void = () => {};
+    let refuser: (e: unknown) => void = () => {};
+    f.gardee.mockImplementation(async (_id: unknown, _d: unknown, liste: unknown) => (liste === 'recommandes' ? garde(page([mod(1, { nom: 'Un' })])) : null));
+    f.liste.mockImplementation((_id: number, _d: string, liste: string) =>
+      liste === 'recommandes' ? new Promise<ListeModsPc>((ok, ko) => ((relue = ok), (refuser = ko))) : Promise.resolve(page([])),
+    );
+    await ouvrir();
+    const un = lignes()[0];
+    (un.querySelector<HTMLElement>('[data-sorte="nom"]') ?? un).focus();
+    void relue;
+    refuser({ sorte: 'jeton_refuse', motif: 'Ton jeton a été refusé.' });
+    await attendre();
+    expect(lignes()).toHaveLength(0);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.isConnected).toBe(true);
   });
 });

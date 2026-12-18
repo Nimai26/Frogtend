@@ -774,6 +774,13 @@ export interface PackCompletModsPc extends PackModsPc {
   preparation_trop_longue?: boolean;
 }
 
+/** CL-b : une première page de mods gardée pour ce profil (`mods_pc_liste_gardee`), telle qu'elle avait été reçue. */
+export interface ListeModsGardee {
+  liste: ListeModsPc;
+  /** Quand elle a été reçue (millisecondes depuis 1970). */
+  garde_le_ms: number;
+}
+
 /** M4a : la liste des packs d'un jeu (`hors_ligne` : celle gardée pour ce profil, Firehouse n'a pas répondu). MS3c :
  * `boutique` (celle de la copie, envoyée à Firehouse), `relire_dans_s` (le pack conseillé est en préparation : relire la
  * liste dans ce nombre de secondes), `preparation_trop_longue` (plus de relecture : le pack de base est montré). */
@@ -1607,6 +1614,9 @@ export interface ErreurCoeur {
     | 'plage'
     | 'serveur'
     | 'reseau'
+    /** Lot CL : Firehouse a répondu, mais sa réponse ne sert pas (illisible) ou dit un refus que Frogtend ne rejoue pas
+     * seul (Nexus coupé, clé refusée) : jamais « hors ligne » (listes de mods PC seulement). */
+    | 'inutilisable'
     | 'coffre'
     | 'pin'
     | 'profil'
@@ -2574,6 +2584,10 @@ export const api = {
   /** M2c : une page d'une liste de mods (`recommandes`, `essentiels`, `tous`). */
   modsPcListe: (id: number, domaine: string, liste: string, offset: number, count: number, q: string | null = null, tri: string | null = null, categorie: string | null = null) =>
     appeler<ListeModsPc>('mods_pc_liste', { id, domaine, liste, offset, count, q, tri, categorie }),
+  /** CL-b : la PREMIÈRE page gardée pour ce profil (rien n'est demandé à Firehouse) ; `null` : rien de gardé (ou, pour
+   * `tous`, la version du programme pas encore lue). `profil` : celui pour qui elle est lue (refusée sinon). */
+  modsPcListeGardee: (id: number, domaine: string, liste: string, count: number, tri: string | null, categorie: string | null, profil: string | null) =>
+    appeler<ListeModsGardee | null>('mods_pc_liste_gardee', { id, domaine, liste, count, tri, categorie, profil }),
   /** M2c : la fiche française d'un mod (`null` : inconnu). */
   /** `profil` : celui pour qui elle est lue (refusée si le profil ouvert a changé). */
   modsPcFiche: (id: number, domaine: string, modId: number, profil: string | null = null) => appeler<FicheModPc | null>('mods_pc_fiche', { id, domaine, modId, profil }),
@@ -2653,6 +2667,8 @@ export const api = {
   modsPcDemande: (id: number, profil: string | null = null) => appeler<DemandeModsPc | null>('mods_pc_demande', { id, profil }),
   /** M4a : les packs de ce jeu visibles par ce profil (⭐ Firehouse, les miens, ceux de la famille). */
   modsPcPacks: (id: number, domaine: string, profil: string | null = null) => appeler<PacksModsPc>('mods_pc_packs', { id, domaine, profil }),
+  /** CL-b : les packs GARDÉS pour ce profil (rien n'est demandé à Firehouse) ; `null` : rien de gardé. */
+  modsPcPacksGardes: (id: number, domaine: string, profil: string | null = null) => appeler<PacksModsPc | null>('mods_pc_packs_gardes', { id, domaine, profil }),
   /** M4a : un pack complet (ses éléments). */
   modsPcPack: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<PackCompletModsPc>('mods_pc_pack', { id, domaine, packId, profil }),
   /** M4a : garde comme pack les mods de Nexus posés par Frogtend dans ce jeu ; `choix_inconnus` : gardés sans leurs choix. */

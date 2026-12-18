@@ -551,7 +551,9 @@ describe('la page des mods d’un jeu PC, au bureau', () => {
     partieSimulee.enCours = false;
     await attendre();
     expect(f.modsVortexEtat.mock.calls.length).toBe(avant + 1);
-    expect(f.modsInstalles.mock.calls.length).toBe(2);
+    // « Installés » à l'ouverture puis après la partie ; CL-a : « Trouver des mods », ouvert en fond dès l'ouverture
+    // (sans onglet imposé), relit aussi ses mods posés après la partie.
+    expect(f.modsInstalles.mock.calls.length).toBe(3);
   });
 
   it('« Tout ranger de nouveau » : confirmation (danger), puis le cœur', async () => {

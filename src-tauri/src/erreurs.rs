@@ -31,6 +31,12 @@ pub enum Erreur {
     /// Pas de réseau, adresse injoignable, délai dépassé.
     #[error("{0}")]
     Reseau(String),
+    /// Lot CL (18/12) : Firehouse a RÉPONDU, mais sa réponse ne peut pas servir (illisible, pour un autre jeu) ou dit un
+    /// refus que Frogtend ne rejoue pas seul (clé Nexus refusée, Nexus coupé) — distinct de [`Erreur::Serveur`] (panne
+    /// passagère, 5xx) pour que l'interface ne dise jamais « hors ligne » et ne réessaie pas toute seule. Rendue
+    /// seulement par les listes de mods PC (`nexus_relais::panne_passagere` décide).
+    #[error("{0}")]
+    Inutilisable(String),
     /// Le coffre de Windows n'a pas pu lire ou écrire le jeton.
     #[error("{0}")]
     Coffre(String),
@@ -96,6 +102,7 @@ impl Serialize for Erreur {
             Erreur::Plage(_) => "plage",
             Erreur::Serveur(_) => "serveur",
             Erreur::Reseau(_) => "reseau",
+            Erreur::Inutilisable(_) => "inutilisable",
             Erreur::Coffre(_) => "coffre",
             Erreur::Pin(_) => "pin",
             Erreur::Profil(_) => "profil",
@@ -155,6 +162,8 @@ mod tests_forme {
         assert_eq!(v, serde_json::json!({"sorte": "plein", "motif": "plein", "manque_octets": 5}));
         let v = serde_json::to_value(Erreur::Plein { motif: "plein".into(), manque_octets: None }).unwrap();
         assert_eq!(v, serde_json::json!({"sorte": "plein", "motif": "plein"}));
+        let v = serde_json::to_value(Erreur::Inutilisable("illisible".into())).unwrap();
+        assert_eq!(v, serde_json::json!({"sorte": "inutilisable", "motif": "illisible"}));
     }
 
     #[test]

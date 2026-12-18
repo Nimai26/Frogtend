@@ -493,6 +493,11 @@ impl Noyau {
             crate::nexus_relais::DOSSIER_VIGNETTES,
             // Lot 0.261.0 : les noms français des tables Cheat Engine reçus par l'ancien jeton.
             crate::tables_ce::DOSSIER_NOMS,
+            // Lot CL : les premières pages de « Trouver des mods » et la liste des packs reçues par l'ancien jeton (un mod
+            // adulte n'est reçu que par un admin). Ces deux dossiers ne contiennent QUE ces listes ; le reste de
+            // `mods-pc` (retours, correspondances, candidats) n'est pas une réponse de Firehouse et reste.
+            "mods-pc/listes",
+            "mods-pc/packs",
         ];
         for sous in sous_dossiers {
             let d = dossier.join(sous);
@@ -3948,7 +3953,7 @@ mod tests {
         assert_eq!(n.profils.trouver(&id).unwrap().compte.as_deref(), Some("seb#admin"), "retenu aussi dans le profil");
         assert!(n.est_admin().await);
         let remplir = || {
-            for r in ["jaquettes/1-400-j1.img", "visuels/1/fond-1000-f1.img", "systemes/0123abcd/fond-1000-f1.img", "documents/1/documents.json", "documents/1/3.pdf", "derniere-sauvegarde.json", "mods-switch/01007EF00011E000.json", "contenus-switch-noms/010055D009F78000.json"] {
+            for r in ["jaquettes/1-400-j1.img", "visuels/1/fond-1000-f1.img", "systemes/0123abcd/fond-1000-f1.img", "documents/1/documents.json", "documents/1/3.pdf", "derniere-sauvegarde.json", "mods-switch/01007EF00011E000.json", "contenus-switch-noms/010055D009F78000.json", "mods-pc/listes/cyberpunk2077/0123.json", "mods-pc/packs/cyberpunk2077.json", "mods-pc/retours.json"] {
                 std::fs::create_dir_all(p.join(r).parent().unwrap()).unwrap();
                 std::fs::write(p.join(r), b"x").unwrap();
             }
@@ -3972,6 +3977,10 @@ mod tests {
         assert!(!p.join("systemes").exists(), "les images des systèmes reçues pour l'ancien compte partent aussi");
         assert!(!p.join("mods-switch").exists(), "la liste des mods Switch reçue par l'ancien jeton part aussi");
         assert!(!p.join(crate::noms_switch::DOSSIER_CACHE).exists(), "les noms des DLC et MAJ Switch reçus par l'ancien jeton partent aussi");
+        // Lot CL : les listes de mods et de packs PC gardées pour l'ancien jeton partent ; les retours de pose restent.
+        assert!(!p.join("mods-pc").join("listes").exists(), "les premières pages de « Trouver des mods » de l'ancien jeton partent");
+        assert!(!p.join("mods-pc").join("packs").exists(), "la liste des packs de l'ancien jeton part");
+        assert!(p.join("mods-pc").join("retours.json").exists(), "le reste de mods-pc n'est pas une réponse de Firehouse");
         assert!(!p.join("documents/1/documents.json").exists());
         assert!(p.join("documents/1/3.pdf").exists());
         assert!(vieille.verrou_vivant().is_err(), "une synchronisation en cours avec l'ancien jeton n'écrit plus rien");

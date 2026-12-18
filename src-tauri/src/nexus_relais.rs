@@ -52,6 +52,31 @@ pub fn est_nexus_muet(e: &Erreur) -> bool {
     matches!(e, Erreur::Serveur(m) if [NEXUS_MUET, "Nexus Mods ne répondait pas", "Nexus Mods n'a pas répondu"].iter().any(|d| m.starts_with(d)))
 }
 
+/// 502 `nexus_cle_refusee` : Seb doit agir dans Firehouse.
+pub const CLE_REFUSEE: &str = "Nexus Mods refuse la clé de Firehouse : Seb doit la vérifier dans Firehouse. Frogtend ne réessaie pas seul.";
+/// 503 `nexus_coupe` : un choix d'un admin.
+pub const NEXUS_COUPE: &str = "Nexus Mods est coupé dans Firehouse pour l'instant (choix d'un admin). Frogtend ne réessaie pas seul.";
+/// Une réponse 2xx du relais qui n'a pas la forme attendue.
+pub const REPONSE_ILLISIBLE: &str = "Firehouse a envoyé une réponse illisible.";
+/// Une page de mods reçue pour un autre jeu que celui demandé.
+pub const AUTRE_JEU: &str = "Firehouse a répondu pour un autre jeu.";
+
+/// Lot CL (18/12) : l'erreur est-elle une PANNE PASSAGÈRE (réseau coupé, Firehouse ou Nexus qui ne répondent pas :
+/// 5xx) ? Seulement alors une liste gardée est montrée « hors ligne » et relue toute seule plus tard. Une réponse REÇUE
+/// mais inutilisable (illisible, compressée abîmée ou trop grosse, pour un autre jeu) ou un refus que Frogtend ne doit
+/// pas rejouer seul (clé refusée, Premium perdu, Nexus coupé par un admin) n'en est pas une ; un 401, un 404 ou un 429
+/// (quota : `Refus`) non plus.
+pub fn panne_passagere(e: &Erreur) -> bool {
+    match e {
+        Erreur::Reseau(_) => true,
+        Erreur::Serveur(m) => {
+            ![REPONSE_ILLISIBLE, AUTRE_JEU, CLE_REFUSEE, NEXUS_COUPE, PREMIUM_REQUIS, crate::firehouse::GZIP_ILLISIBLE, crate::firehouse::GZIP_TROP_GROS]
+                .contains(&m.as_str())
+        }
+        _ => false,
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Les réponses (CONTRAT § 1.54, « Routes »). Un champ absent prend sa valeur par défaut : jamais un plantage.
 // ---------------------------------------------------------------------------------------------------------------
@@ -506,13 +531,9 @@ pub fn erreur_relais_question(statut: u16, corps: &[u8], reessayer_apres: Option
             }
             e
         }
-        502 if code == "nexus_cle_refusee" => Erreur::Serveur(
-            "Nexus Mods refuse la clé de Firehouse : Seb doit la vérifier dans Firehouse. Frogtend ne réessaie pas seul.".into(),
-        ),
+        502 if code == "nexus_cle_refusee" => Erreur::Serveur(CLE_REFUSEE.into()),
         502 if code == "premium_requis" => Erreur::Serveur(PREMIUM_REQUIS.into()),
-        503 if code == "nexus_coupe" => Erreur::Serveur(
-            "Nexus Mods est coupé dans Firehouse pour l'instant (choix d'un admin). Frogtend ne réessaie pas seul.".into(),
-        ),
+        503 if code == "nexus_coupe" => Erreur::Serveur(NEXUS_COUPE.into()),
         504 => {
             match question {
                 Some(q) => {
@@ -528,7 +549,7 @@ pub fn erreur_relais_question(statut: u16, corps: &[u8], reessayer_apres: Option
 }
 
 fn lire<T: serde::de::DeserializeOwned>(octets: &[u8]) -> Resultat<T> {
-    serde_json::from_slice(octets).map_err(|_| Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()))
+    serde_json::from_slice(octets).map_err(|_| Erreur::Serveur(REPONSE_ILLISIBLE.into()))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -616,6 +637,13 @@ impl<'a> Relais<'a> {
             None => (None, vec![]),
         };
         entetes.extend(en_plus.iter().cloned());
+        // CL-a (18/12) : les questions du relais rendent TOUTES du JSON (listes, savoir, packs, fiches, jeux, demandes…) :
+        // la compression est demandée (Firehouse ne compresse que sur demande, besoin 58) et le canal brut la défait
+        // (`degonfler`, plafonné). Le canal brut, lui, ne la demande JAMAIS de lui-même (`no_gzip`, test
+        // `entetes_du_canal_brut`) : les archives, les flux et les reprises `Range` ne passent pas par ici.
+        if !entetes.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept-encoding")) {
+            entetes.push(("accept-encoding", "gzip".into()));
+        }
         let b = self.client.brute(methode, &format!("/nexus{route}"), octets, &entetes).await?;
         if (200..300).contains(&b.statut) || passer.contains(&b.statut) {
             return Ok((b.statut, b.octets, b.reessayer_apres));
@@ -2079,11 +2107,11 @@ impl<'a> Relais<'a> {
         };
         let s: SavoirNexus = lire(&self.appeler(reqwest::Method::GET, &route, None).await?)?;
         if s.jeu.as_deref().is_some_and(|j| j != domaine) {
-            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+            return Err(Erreur::Serveur(AUTRE_JEU.into()));
         }
         match (boutique, s.boutique.as_deref()) {
             (Some(demandee), Some(recue)) if demandee != recue => {
-                return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+                return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
             }
             // C1 : un Firehouse d'avant 1.66 (boutique ignorée) : sa réponse ne vaut que pour Steam et GOG.
             (Some(demandee), None) if !reponse_sans_boutique_acceptee(demandee) => {
@@ -2121,11 +2149,11 @@ impl<'a> Relais<'a> {
         }
         let l: ListeTous = lire(&octets)?;
         if l.jeu.as_deref().is_some_and(|j| j != domaine) {
-            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+            return Err(Erreur::Serveur(AUTRE_JEU.into()));
         }
         if let (Some(d), Some(r)) = (demandee, l.categorie.as_deref()) {
             if d != r {
-                return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+                return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
             }
         }
         Ok(l)
@@ -2269,7 +2297,7 @@ impl<'a> Relais<'a> {
         let mut f: FicheNexus = lire(&o)?;
         (f.image, f.image_empreinte) = image_et_empreinte(f.image.take(), f.image_empreinte.take(), domaine, mod_id);
         if f.etat.is_none() {
-            return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+            return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
         }
         if f.jeu.as_deref().is_some_and(|j| j != domaine) || f.mod_id.is_some_and(|m| m != mod_id) {
             return Err(Erreur::Serveur("Firehouse a répondu pour un autre mod.".into()));
@@ -2308,7 +2336,7 @@ impl<'a> Relais<'a> {
         // Contrat 1.66 : un plan calculé pour une AUTRE boutique que celle demandée n'est jamais suivi.
         if let (Some(demandee), Some(recue)) = (version.boutique.as_deref(), v.get("boutique").and_then(Value::as_str)) {
             if demandee != recue {
-                return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+                return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
             }
         }
         match (statut, v["code"].as_str()) {
@@ -2319,10 +2347,10 @@ impl<'a> Relais<'a> {
             (409, Some("plan_change")) => {
                 let detail = v["detail"].as_str().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("le plan a changé").to_string();
                 // Le nouveau plan, de la forme d'un 200 (jeu, mod et fichier revérifiés) ; absent : illisible.
-                let nouveau = v.get("plan").filter(|p| p.is_object()).ok_or_else(|| Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()))?;
+                let nouveau = v.get("plan").filter(|p| p.is_object()).ok_or_else(|| Erreur::Serveur(REPONSE_ILLISIBLE.into()))?;
                 let nouveau = lire_plan(nouveau, domaine, mod_id, file_id)?;
                 if matches!(nouveau, ReponsePlan::PlanChange { .. }) {
-                    return Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into()));
+                    return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
                 }
                 return Ok(ReponsePlan::PlanChange { detail, nouveau: Box::new(nouveau) });
             }
@@ -2406,7 +2434,7 @@ impl<'a> Relais<'a> {
             400 => Err(Erreur::Refus(CORRESPONDANCE_INCOMPRISE.into())),
             _ => match v["etat"].as_str() {
                 Some(e @ ("proposee" | "etablie")) => Ok(e.to_string()),
-                _ => Err(Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into())),
+                _ => Err(Erreur::Serveur(REPONSE_ILLISIBLE.into())),
             },
         }
     }
@@ -2533,7 +2561,7 @@ pub struct Demande {
 
 /// Une réponse de demande lue et revérifiée (pur) : état connu, `pret` avec un domaine valable, le bon numéro.
 pub fn lire_demande(o: &[u8], attendu: Option<u64>) -> Resultat<Demande> {
-    let illisible = || Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into());
+    let illisible = || Erreur::Serveur(REPONSE_ILLISIBLE.into());
     let d: Demande = lire(o)?;
     if !ETATS_DEMANDE.contains(&d.etat.as_str()) || d.demande_id == 0 {
         return Err(illisible());
@@ -2561,7 +2589,7 @@ fn nettoyer_images(l: &mut ListeTous, domaine: &str) {
 
 /// Une réponse 200 de la route du plan → sa variante (pur ; vérifie jeu, mod et fichier).
 pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resultat<ReponsePlan> {
-    let illisible = || Erreur::Serveur("Firehouse a envoyé une réponse illisible.".into());
+    let illisible = || Erreur::Serveur(REPONSE_ILLISIBLE.into());
     let autre = || Erreur::Serveur("Firehouse a répondu pour un autre mod.".into());
     let etat = v["etat"].as_str().ok_or_else(illisible)?;
     // Présents et différents : jamais. Absents : seulement pour un arrêt (forme non montrée).
@@ -3261,7 +3289,7 @@ impl<'a> Relais<'a> {
         };
         let r: ReponseTrainers = lire(&o)?;
         if r.jeu != domaine {
-            return Err(Erreur::Serveur("Firehouse a répondu pour un autre jeu.".into()));
+            return Err(Erreur::Serveur(AUTRE_JEU.into()));
         }
         Ok(r)
     }
@@ -3358,6 +3386,83 @@ mod tests {
         assert_eq!(choisir_jeu(&[j("xcom2", "haute"), j("xcom2wotc", "haute")]), None);
         assert_eq!(choisir_jeu(&[j("xcom2-wotc", "haute")]), None);
         assert_eq!(choisir_jeu(&[]), None);
+    }
+
+    /// CL-a (18/12) : une question du relais (ici la liste des recommandés) DEMANDE la compression, et sa réponse gzip est
+    /// lue comme du JSON ordinaire ; une réponse non compressée (Firehouse d'avant) se lit toujours.
+    #[tokio::test]
+    async fn les_questions_du_relais_demandent_et_lisent_le_gzip() {
+        use std::io::Write;
+        let corps = json!({"jeu": "cyberpunk2077", "total": 1, "offset": 0, "count": 1, "verifications_en_cours": 0,
+            "mods": [{"mod_id": 107, "nom": "Cyber Engine Tweaks"}]});
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&serde_json::to_vec(&corps).unwrap()).unwrap();
+        let compresse = gz.finish().unwrap();
+        let s = MockServer::start();
+        let compressee = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "recommandes").header("accept-encoding", "gzip");
+            t.status(200).header("content-encoding", "gzip").header("content-type", "application/json").body(&compresse);
+        });
+        let claire = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "essentiels").header("accept-encoding", "gzip");
+            t.status(200).json_body(corps.clone());
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = relais(&c, &g);
+        let l = r.mods_liste("cyberpunk2077", "recommandes", 0, 25, None, None, None).await.unwrap();
+        assert_eq!((l.total, l.mods.len(), l.mods[0].mod_id), (1, 1, 107));
+        let l = r.mods_liste("cyberpunk2077", "essentiels", 0, 25, None, None, None).await.unwrap();
+        assert_eq!(l.mods[0].mod_id, 107);
+        compressee.assert();
+        claire.assert();
+    }
+
+    /// Lot CL (18/12) : ce qu'une vraie réponse du relais rend pour une liste de mods, et si c'est une PANNE PASSAGÈRE
+    /// (seul cas « hors ligne », relu tout seul) : 500, 502 et 504 oui ; réseau coupé oui ; 200 illisible, gzip abîmé,
+    /// 503 `nexus_coupe`, 502 `nexus_cle_refusee`, 401, 404 et 429 (quota) non.
+    #[tokio::test]
+    async fn seule_une_vraie_panne_est_passagere() {
+        let cas: [(u64, u16, Option<serde_json::Value>, Option<Vec<u8>>, bool); 10] = [
+            (0, 500, None, None, true),
+            (1, 502, None, None, true),
+            (2, 504, Some(json!({"ok": false, "code": "nexus_indisponible"})), None, true),
+            (3, 200, Some(json!("pas une liste")), None, false),
+            (4, 200, None, Some(vec![0x1f, 0x8b, 0, 1, 2]), false),
+            (5, 503, Some(json!({"ok": false, "code": "nexus_coupe"})), None, false),
+            (6, 502, Some(json!({"ok": false, "code": "nexus_cle_refusee"})), None, false),
+            (7, 401, None, None, false),
+            (8, 404, None, None, false),
+            (9, 429, Some(json!({"ok": false, "code": "nexus_quota"})), None, false),
+        ];
+        let s = MockServer::start();
+        for (liste, statut, json, brut, _) in &cas {
+            s.mock(|w, t| {
+                w.method(GET).path("/api/jeux/v1/nexus/cyberpunk2077/mods").query_param("liste", "recommandes").query_param("offset", liste.to_string());
+                let t = t.status(*statut);
+                match (json, brut) {
+                    (Some(j), _) => {
+                        t.json_body(j.clone());
+                    }
+                    (None, Some(b)) => {
+                        t.header("content-encoding", "gzip").body(b);
+                    }
+                    _ => {}
+                }
+            });
+        }
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        for (liste, statut, _, _, passagere) in &cas {
+            // Une garde neuve à chaque question : un 504 ou un 429 précédent ne refuse pas la suivante sur place.
+            let g = Mutex::new(Garde::default());
+            let e = relais(&c, &g).mods_liste("cyberpunk2077", "recommandes", *liste, 25, None, None, None).await.unwrap_err();
+            assert_eq!(panne_passagere(&e), *passagere, "cas {liste} ({statut}) : {e:?}");
+        }
+        // Réseau coupé (rien n'écoute) : passagère.
+        let c = Client::nouveau("http://127.0.0.1:9", "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let e = relais(&c, &g).mods_liste("cyberpunk2077", "recommandes", 0, 25, None, None, None).await.unwrap_err();
+        assert!(panne_passagere(&e), "{e:?}");
     }
 
     #[tokio::test]

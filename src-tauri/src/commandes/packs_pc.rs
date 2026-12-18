@@ -220,15 +220,18 @@ pub async fn packs_du_profil(dossier_profil: &std::path::Path, perimee: impl Fn(
             let (relire_dans_s, preparation_trop_longue) = suivre_preparation(&cle_preparation(dossier_profil, domaine, boutique), lu.en_preparation(), lu.reessayer_apres, std::time::Instant::now());
             Ok(PacksDuProfil { packs: lu.packs, hors_ligne: false, ecartes: lu.ecartes, relire_dans_s, preparation_trop_longue })
         }
-        // Seulement un réseau coupé ou un Firehouse qui ne répond pas (5xx) ; une réponse illisible n'est pas masquée.
-        Err(e @ Erreur::Reseau(_)) => match packs_gardes(dossier_profil, domaine, boutique) {
+        // Seulement un réseau coupé ou un Firehouse qui ne répond pas (5xx) ; une réponse illisible n'est pas masquée, ni
+        // un refus que Frogtend ne rejoue pas seul (Nexus coupé, clé refusée : lot CL, `nr::panne_passagere`).
+        Err(e) if nr::panne_passagere(&e) && !matches!(&e, Erreur::Serveur(m) if m == np::ILLISIBLE) => match packs_gardes(dossier_profil, domaine, boutique) {
             Some(l) => Ok(hors_ligne(l)),
             None => Err(e),
         },
-        Err(Erreur::Serveur(m)) if m != np::ILLISIBLE => match packs_gardes(dossier_profil, domaine, boutique) {
-            Some(l) => Ok(hors_ligne(l)),
-            None => Err(Erreur::Serveur(m)),
-        },
+        // Lot CL (18/12) : un 401 (jeton refusé) ou un 404 (jeu inconnu ou caché à ce jeton) efface la liste gardée :
+        // elle ne sera plus jamais montrée.
+        Err(e @ (Erreur::JetonRefuse(_) | Erreur::Introuvable(_))) => {
+            let _ = std::fs::remove_file(fichier_packs(dossier_profil, domaine, boutique));
+            Err(e)
+        }
         Err(e) => Err(e),
     }
 }
@@ -265,6 +268,29 @@ pub async fn mods_pc_packs(noyau: State<'_, Noyau>, id: i64, domaine: String, pr
     }
     let compte = compte_du_profil(&noyau, &s);
     Ok(PacksVus { packs: vus(lu.packs, compte.as_deref()), hors_ligne: lu.hors_ligne, boutique, relire_dans_s: lu.relire_dans_s, preparation_trop_longue: lu.preparation_trop_longue })
+}
+
+/// 📦 CL-b (18/12) : les packs GARDÉS pour ce profil et la boutique de la copie (rien n'est demandé à Firehouse), à
+/// montrer tout de suite pendant que `mods_pc_packs` relit la liste. `None` : rien de gardé. Jamais ceux d'un autre
+/// profil (`meme_profil`, dossier du profil ouvert). Aucune relecture programmée d'ici (`relire_dans_s: None`) : c'est
+/// la vraie lecture qui la décide.
+#[tauri::command]
+pub async fn mods_pc_packs_gardes(noyau: State<'_, Noyau>, id: i64, domaine: String, profil: Option<String>) -> Resultat<Option<PacksVus>> {
+    verifier_domaine_pc(&domaine)?;
+    let j = noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let boutique = boutique_nexus(&j);
+    Ok(packs_gardes_vus(&noyau, &s, &domaine, boutique))
+}
+
+fn packs_gardes_vus(noyau: &Noyau, s: &crate::noyau::Session, domaine: &str, boutique: Option<String>) -> Option<PacksVus> {
+    let l = packs_gardes(&s.dossier, domaine, np::boutique_sure(boutique.as_deref()))?;
+    if s.est_perimee() {
+        return None;
+    }
+    let compte = compte_du_profil(noyau, s);
+    Some(PacksVus { packs: vus(l, compte.as_deref()), hors_ligne: false, boutique, relire_dans_s: None, preparation_trop_longue: false })
 }
 
 /// 📦 Un pack complet (ses éléments, dans l'ordre de pose). MS3c : avec la boutique de la copie (le pack conseillé prêt
@@ -1284,6 +1310,40 @@ mod tests {
         });
         assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::JetonRefuse(_))));
         refus.assert();
+        // Lot CL : le 401 a effacé la liste gardée (elle n'est plus jamais montrée).
+        assert!(packs_gardes(d.path(), "skyrimspecialedition", None).is_none(), "un jeton refusé efface la liste gardée");
+    }
+
+    /// Lot CL (18/12) : un 404 efface la liste gardée ; Nexus coupé par un admin (503 `nexus_coupe`) n'est pas une panne
+    /// passagère : jamais « hors ligne », et la liste gardée reste.
+    #[tokio::test]
+    async fn un_404_efface_la_liste_gardee_et_nexus_coupe_n_est_pas_hors_ligne() {
+        use httpmock::prelude::*;
+        let d = tempfile::tempdir().unwrap();
+        let s = MockServer::start();
+        let mut liste = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
+            t.status(200).body(PACKS);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await.unwrap();
+        liste.delete();
+        let mut coupe = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
+            t.status(503).json_body(serde_json::json!({"ok": false, "code": "nexus_coupe"}));
+        });
+        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::Serveur(m)) if m == nr::NEXUS_COUPE));
+        assert_eq!(packs_gardes(d.path(), "skyrimspecialedition", None).unwrap().len(), 2, "la liste gardée reste");
+        coupe.delete();
+        let absent = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
+            t.status(404);
+        });
+        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::Introuvable(_))));
+        absent.assert();
+        assert!(packs_gardes(d.path(), "skyrimspecialedition", None).is_none(), "un 404 efface la liste gardée");
     }
 
     #[test]

@@ -634,6 +634,11 @@ impl Client {
 /// Le plafond d'une réponse brute décompressée (jamais une bombe de décompression).
 const PLAFOND_DEGONFLE: u64 = 256 * 1024 * 1024;
 
+/// Une réponse annoncée gzip qui ne se décompresse pas.
+pub const GZIP_ILLISIBLE: &str = "Firehouse a envoyé une réponse compressée illisible.";
+/// Une réponse gzip qui dépasse le plafond une fois décompressée.
+pub const GZIP_TROP_GROS: &str = "Firehouse a envoyé une réponse compressée trop grosse.";
+
 /// Décompresse une réponse gzip ; au-delà du plafond, une ERREUR (jamais une réponse coupée rendue comme entière).
 fn degonfler(octets: &[u8]) -> Resultat<Vec<u8>> {
     use std::io::Read;
@@ -641,9 +646,9 @@ fn degonfler(octets: &[u8]) -> Resultat<Vec<u8>> {
     flate2::read::GzDecoder::new(octets)
         .take(PLAFOND_DEGONFLE + 1)
         .read_to_end(&mut sortie)
-        .map_err(|_| Erreur::Serveur("Firehouse a envoyé une réponse compressée illisible.".into()))?;
+        .map_err(|_| Erreur::Serveur(GZIP_ILLISIBLE.into()))?;
     if sortie.len() as u64 > PLAFOND_DEGONFLE {
-        return Err(Erreur::Serveur("Firehouse a envoyé une réponse compressée trop grosse.".into()));
+        return Err(Erreur::Serveur(GZIP_TROP_GROS.into()));
     }
     Ok(sortie)
 }

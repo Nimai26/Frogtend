@@ -17,6 +17,8 @@ import type { PackModsPc } from '$lib/api';
 const simu = vi.hoisted(() => ({ enPartie: false, horsLigne: false, poses: [] as unknown[] }));
 const f = vi.hoisted(() => ({
   packs: vi.fn(),
+  /** CL-b : les packs gardés pour ce profil (`null` d'office : rien de gardé). */
+  gardes: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
   installer: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ poses: ['SkyUI'], deja: [], sautes: [], aActiver: [] })),
   copier: vi.fn(async (..._a: unknown[]) => ({ ...pack1.pack, id: '3', nom: 'Exemple (copie)', a_moi: true })),
   modifier: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ etat: 'fait', pack: pack1.pack })),
@@ -42,6 +44,7 @@ vi.mock('$lib/api', () => ({
     modsAnciensLire: async () => null,
     modsPcJeuNexus: async () => ({ etat: 'pret', domaine: 'skyrimspecialedition', nom: 'Skyrim Special Edition', candidats: [] }),
     modsPcPacks: (...a: unknown[]) => f.packs(...a),
+    modsPcPacksGardes: (...a: unknown[]) => f.gardes(...a),
     modsPcPack: (...a: unknown[]) => f.pack(...a),
     modsPcPackCopier: (...a: unknown[]) => f.copier(...a),
     modsPcPackModifier: (...a: unknown[]) => f.modifier(...a),
@@ -81,6 +84,11 @@ vi.mock('$app/state', () => ({
 }));
 
 import PageTrichesEtMods from './PageTrichesEtMods.svelte';
+import { CONSEILLE_PROVISOIRE } from './packs.svelte';
+import { RELECTURE_VERDICTS_MS } from './modsNexus';
+
+/** Lot CL (U5) : grisé = `disabled` ou `aria-disabled="true"` (focalisable, la manette ne le saute pas). */
+const grise = (b: HTMLElement) => (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true';
 
 Element.prototype.scrollIntoView = () => {};
 vi.spyOn(history, 'back').mockImplementation(() => {});
@@ -116,6 +124,7 @@ beforeEach(() => {
   simu.poses = [];
   for (const x of Object.values(f)) x.mockClear();
   f.packs.mockImplementation(async () => ({ packs: liste(), hors_ligne: simu.horsLigne }));
+  f.gardes.mockImplementation(async () => null);
   f.confirmer.mockImplementation(async () => true);
   f.demander.mockImplementation(async () => 'Mon pack');
   simu.horsLigne = false;
@@ -245,8 +254,120 @@ describe('« 📦 Packs » au bureau', () => {
     await ouvrir();
     expect(screen.getByText(/Firehouse ne répond pas : voici les packs vus la dernière fois/)).toBeTruthy();
     const b = screen.getByRole('button', { name: '📦 Installer ce pack : Le pack de Flip' }) as HTMLButtonElement;
-    expect(b.disabled).toBe(true);
+    expect(grise(b)).toBe(true);
     expect(b.getAttribute('aria-describedby')).toBe('mods-pk-motif');
+  });
+
+  it('CL-b : les packs gardés de ce profil s’affichent tout de suite, sans action (motif en tête), puis la liste relue les remplace', async () => {
+    let relue: (r: unknown) => void = () => {};
+    f.gardes.mockImplementation(async () => ({ packs: [famille], hors_ligne: false, boutique: null, relire_dans_s: null, preparation_trop_longue: false }));
+    f.packs.mockImplementation(() => new Promise((ok) => (relue = ok)));
+    await ouvrir();
+    expect(f.gardes).toHaveBeenCalledWith(12, 'skyrimspecialedition', 'seb');
+    expect(noms()).toEqual(['Le pack de Flip']);
+    expect(screen.getByText(/Les packs vus la dernière fois, mise à jour en cours/)).toBeTruthy();
+    const b = screen.getByRole('button', { name: '📦 Installer ce pack : Le pack de Flip' }) as HTMLButtonElement;
+    expect(grise(b)).toBe(true);
+    expect(b.getAttribute('aria-describedby')).toBe('mods-pk-motif');
+    relue({ packs: liste(), hors_ligne: false });
+    await attendre();
+    expect(noms()).toHaveLength(4);
+    expect(screen.queryByText(/Les packs vus la dernière fois/)).toBeNull();
+    expect(grise(screen.getByRole('button', { name: '📦 Installer ce pack : Le pack de Flip' }))).toBe(false);
+  });
+
+  it('CL-b : relue IDENTIQUE, la liste n’est pas réaffectée (rien ne bouge) ; un refus efface les packs gardés', async () => {
+    f.gardes.mockImplementation(async () => ({ packs: liste(), hors_ligne: false, boutique: null, relire_dans_s: null, preparation_trop_longue: false }));
+    await ouvrir();
+    const ligne = lignes()[0];
+    expect(screen.queryByText(/Les packs vus la dernière fois/)).toBeNull();
+    expect(lignes()[0]).toBe(ligne);
+    cleanup();
+    f.packs.mockImplementation(async () => {
+      throw { sorte: 'jeton_refuse', motif: 'Ton jeton a été refusé.' };
+    });
+    await ouvrir();
+    expect(lignes()).toHaveLength(0);
+  });
+
+  it('lot CL : la liste gardée est lue EN MÊME TEMPS que la vraie (jamais avant elle) ; une vraie réponse arrivée la première passe devant', async () => {
+    let gardesLus: (r: unknown) => void = () => {};
+    f.gardes.mockImplementation(() => new Promise((ok) => (gardesLus = ok)));
+    await ouvrir();
+    // Le cache n'a pas répondu : la vraie liste est déjà demandée, et montrée.
+    expect(f.packs).toHaveBeenCalled();
+    expect(noms()).toHaveLength(4);
+    // Le cache répond après : rien ne change (jamais une liste gardée par-dessus la vraie).
+    gardesLus({ packs: [famille], hors_ligne: false, boutique: null, relire_dans_s: null, preparation_trop_longue: false });
+    await attendre();
+    expect(noms()).toHaveLength(4);
+    expect(document.getElementById('mods-pk-motif')?.textContent).toBe('');
+  });
+
+  it('lot CL (U2, U3) : hors ligne, la liste est relue toute seule (jamais pendant une partie, plus rien une fois quittée) ; la ligne d’état reste à sa place', async () => {
+    vi.useFakeTimers();
+    simu.horsLigne = true;
+    await ouvrir();
+    const ligne = document.getElementById('mods-pk-motif');
+    expect(ligne?.textContent).toContain('Frogtend réessaie tout seul');
+    const lus = () => f.packs.mock.calls.length;
+    const avant = lus();
+    simu.enPartie = true;
+    await vi.advanceTimersByTimeAsync(RELECTURE_VERDICTS_MS + 10);
+    expect(lus()).toBe(avant);
+    simu.enPartie = false;
+    simu.horsLigne = false;
+    await vi.advanceTimersByTimeAsync(RELECTURE_VERDICTS_MS + 10);
+    expect(lus()).toBeGreaterThan(avant);
+    await attendre();
+    // Revenu en ligne : la MÊME ligne (jamais remontée), vide ; plus de relecture toute seule.
+    expect(document.getElementById('mods-pk-motif')).toBe(ligne);
+    expect(ligne?.textContent).toBe('');
+    const apres = lus();
+    await vi.advanceTimersByTimeAsync(3 * RELECTURE_VERDICTS_MS);
+    expect(lus()).toBe(apres);
+    // Quittée hors ligne : plus rien.
+    cleanup();
+    simu.horsLigne = true;
+    await ouvrir();
+    const n = lus();
+    cleanup();
+    await vi.advanceTimersByTimeAsync(3 * RELECTURE_VERDICTS_MS);
+    expect(lus()).toBe(n);
+    vi.useRealTimers();
+  });
+
+  it('lot CL (I2) : un quota (429) sur la relecture laisse les packs gardés, marqués avec le motif, sans action', async () => {
+    f.gardes.mockImplementation(async () => ({ packs: [famille], hors_ligne: false, boutique: null, relire_dans_s: null, preparation_trop_longue: false }));
+    f.packs.mockImplementation(async () => {
+      throw { sorte: 'refus', motif: 'Nexus Mods a atteint sa limite de questions : réessaie vers 17:00.' };
+    });
+    await ouvrir();
+    expect(noms()).toEqual(['Le pack de Flip']);
+    expect(document.getElementById('mods-pk-motif')?.textContent).toContain('réessaie vers 17:00');
+    expect(document.getElementById('mods-pk-motif')?.textContent).toContain('rien ne s’installe');
+    const b = screen.getByRole('button', { name: '📦 Installer ce pack : Le pack de Flip' }) as HTMLButtonElement;
+    expect(b.disabled).toBe(false);
+    expect(grise(b)).toBe(true);
+    expect(b.getAttribute('aria-describedby')).toBe('mods-pk-motif');
+    // Le geste est refusé (rien ne s'installe).
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.confirmer).not.toHaveBeenCalled();
+  });
+
+  it('lot CL (U4) : les packs gardés effacés (jeton refusé) : le focus qui y était n’est jamais perdu', async () => {
+    let refuser: (e: unknown) => void = () => {};
+    f.gardes.mockImplementation(async () => ({ packs: [famille], hors_ligne: false, boutique: null, relire_dans_s: null, preparation_trop_longue: false }));
+    f.packs.mockImplementation(() => new Promise((_ok, ko) => (refuser = ko)));
+    await ouvrir();
+    const l = lignes()[0];
+    (l.querySelector<HTMLElement>('[data-sorte="nom"]') ?? l).focus();
+    refuser({ sorte: 'jeton_refuse', motif: 'Ton jeton a été refusé.' });
+    await attendre();
+    expect(lignes()).toHaveLength(0);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.isConnected).toBe(true);
   });
 
   it('« 💾 Garder ma sélection comme pack » dans « Mes mods » : le nom se tape (proposé), privé, le refus montré', async () => {
@@ -318,7 +439,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     // Jamais le motif brut d'un retiré sur la carte (il est dit dans l'accord).
     expect(carte().textContent).not.toContain('SKSE64');
     expect(within(carte()).getAllByRole('button')).toHaveLength(1);
-    expect(bouton().disabled).toBe(false);
+    expect(grise(bouton())).toBe(false);
     bouton().focus();
     await fireEvent.click(bouton());
     await attendre();
@@ -352,7 +473,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     f.packs.mockImplementation(async () => (n++ < 2 ? vus(skyrimGogPrep, { relire_dans_s: 5 }) : vus(skyrimEpic)));
     await ouvrir();
     expect(carte().textContent).toContain('⏳ Firehouse prépare le pack pour ta copie…');
-    expect(bouton().disabled).toBe(true);
+    expect(grise(bouton())).toBe(true);
     expect(document.getElementById(bouton().getAttribute('aria-describedby')!)?.textContent).toContain('cette page se met à jour toute seule');
     const avant = f.packs.mock.calls.length;
     await vi.advanceTimersByTimeAsync(4_000);
@@ -362,7 +483,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     expect(f.packs.mock.calls.length).toBe(avant + 1);
     expect(f.packs.mock.calls.at(-1)).toEqual([12, 'skyrimspecialedition', 'seb']);
     expect(carte().textContent).toContain('✅ Prêt pour ta copie Epic Games.');
-    expect(bouton().disabled).toBe(false);
+    expect(grise(bouton())).toBe(false);
     // Toujours en préparation, puis la page quittée : la minuterie est arrêtée.
     n = 0;
     f.packs.mockImplementation(async () => vus(skyrimGogPrep, { relire_dans_s: 5 }));
@@ -382,12 +503,25 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
       expect(carte().textContent).toContain('Pack de base : ce qui ne marche pas sur ta copie sera sauté, avec la raison.');
       expect(carte().textContent).not.toContain('ce jeu ne sait pas encore poser');
       expect(carte().textContent).not.toContain('⏳');
-      expect(bouton().disabled).toBe(false);
+      expect(grise(bouton())).toBe(false);
       const lus = f.packs.mock.calls.length;
       await vi.advanceTimersByTimeAsync(30_000);
       expect(f.packs.mock.calls.length).toBe(lus);
       cleanup();
     }
+  });
+
+  it('lot CL (U1) : dans « Trouver des mods », la carte d’un pack conseillé GARDÉ (pas encore relu) est grisée et dit pourquoi', async () => {
+    f.gardes.mockImplementation(async () => vus(skyrimEpic));
+    f.packs.mockImplementation(() => new Promise(() => {}));
+    adresse.url = new URL('http://localhost/triches?jeu=12&titre=Skyrim');
+    render(PageTrichesEtMods);
+    await attendre();
+    await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
+    await attendre();
+    expect(bouton().disabled).toBe(false);
+    expect(grise(bouton())).toBe(true);
+    expect(document.getElementById(bouton().getAttribute('aria-describedby')!)?.textContent).toBe(CONSEILLE_PROVISOIRE);
   });
 
   it('sans pack conseillé, ou hors ligne : aucune carte dans les Recommandés ; hors ligne, la carte des Packs est grisée avec le motif', async () => {
@@ -401,7 +535,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     expect(screen.queryByRole('region', { name: '⭐ Pack conseillé pour ta copie' })).toBeNull();
     await fireEvent.click(screen.getByRole('tab', { name: '📦 Packs' }));
     await attendre();
-    expect(bouton().disabled).toBe(true);
+    expect(grise(bouton())).toBe(true);
     expect(bouton().getAttribute('aria-describedby')).toBe('mods-pk-motif');
   });
 
@@ -412,7 +546,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     await ouvrir();
     expect(carte().textContent).not.toContain('⏳');
     expect(carte().textContent).not.toContain('toute seule');
-    expect(bouton().disabled).toBe(true);
+    expect(grise(bouton())).toBe(true);
     expect(bouton().getAttribute('aria-describedby')).toBe('mods-pk-motif');
     cleanup();
     // En ligne, sans délai de relecture : le pack de base, installable.
@@ -420,7 +554,7 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     await ouvrir();
     expect(carte().textContent).toContain('Pack de base');
     expect(carte().textContent).not.toContain('toute seule');
-    expect(bouton().disabled).toBe(false);
+    expect(grise(bouton())).toBe(false);
     cleanup();
     // La relecture prévue échoue : plus rien ne se mettra à jour tout seul, le pack de base.
     let n = 0;

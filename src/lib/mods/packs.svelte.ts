@@ -10,6 +10,11 @@
 // est relue d'elle-même après `relire_dans_s` secondes (le cœur plafonne l'attente) — jamais pour un autre jeu ou un
 // autre profil : la minuterie est arrêtée à la fermeture, au changement de jeu ou de profil, et la relecture garde sa
 // génération (`lecture`).
+// CL-b (18/12) : à l'ouverture, les packs GARDÉS pour ce profil s'affichent tout de suite (`provisoire` : aucune action
+// dessus), puis la liste est relue ; identique, rien ne bouge ; différente, elle remplace la liste gardée.
+// Lot CL (revue) : la liste gardée est lue EN MÊME TEMPS que la vraie (jamais avant) ; hors ligne, la liste est relue
+// toute seule (`RELECTURE_VERDICTS_MS`, jamais pendant une partie) ; un refus qui n'est pas définitif (quota…) laisse la
+// liste gardée, marquée, avec son motif ; le focus qui était dans la liste n'est jamais perdu quand elle change.
 import { api, type PackCompletModsPc, type PackModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, SourceMods, VueMods } from '$lib/contenus/sourceMods';
@@ -21,12 +26,22 @@ import { seulementAuBureau } from '$lib/taodbox/canape';
 import { selectionner } from '$lib/taodbox/manette.svelte';
 import { tick } from 'svelte';
 import { installerPack } from './installPack';
+import { effaceListeGardee, RELECTURE_VERDICTS_MS } from './modsNexus';
 import { carteConseille, dansOngletPack, indexRecherchePacks, lignesPacks, nomProposeSelection, ONGLETS_PACKS, packConseille, pourquoiVidePacks, texteSelectionGardee, type PackLigne } from './packs';
 
 /** Firehouse n'a pas encore préparé les mods de ce jeu : pas de pack possible. */
 export const SANS_JEU_NEXUS = 'Firehouse n’a pas encore préparé les mods de ce jeu : les packs viendront avec eux (voir « 📚 Trouver des mods »).';
 /** Hors ligne : la liste gardée pour ce profil, sans action. */
-export const PACKS_HORS_LIGNE = '📴 Firehouse ne répond pas : voici les packs vus la dernière fois. Pour en installer un, attends que Firehouse réponde.';
+export const PACKS_HORS_LIGNE =
+  '📴 Firehouse ne répond pas : voici les packs vus la dernière fois. Frogtend réessaie tout seul ; pour en installer un, attends qu’il réponde.';
+/** CL-b : les packs gardés pour ce profil, affichés pendant leur relecture (aucune action dessus). */
+export const PACKS_PROVISOIRES = '🕘 Les packs vus la dernière fois, mise à jour en cours… Pour en installer un, attends un instant.';
+/** Lot CL (U1) : sur la carte du pack conseillé, tant que la liste affichée est celle gardée (pas encore relue). */
+export const CONSEILLE_PROVISOIRE = '⏳ Frogtend vérifie le pack auprès de Firehouse…';
+/** Lot CL : les packs gardés restés affichés après un refus qui n'est pas définitif (quota…) : le motif, puis ceci. */
+export function packsGardesApresRefus(motif: string): string {
+  return `⚠ ${motif} Voici les packs vus la dernière fois, en attendant : rien ne s’installe depuis eux.`;
+}
 /** Un pack modifié chez Firehouse entre la lecture et le geste. */
 export const PACK_CHANGE_ENTRE_TEMPS = 'Ce pack a changé chez Firehouse entre-temps : la liste est relue, recommence si besoin.';
 
@@ -42,6 +57,8 @@ export class PacksJeu implements SourceMods<PackLigne> {
   domaine = $state<string | null>(null);
   packs = $state<PackModsPc[]>([]);
   horsLigne = $state(false);
+  /** CL-b : la liste affichée est celle GARDÉE pour ce profil, pas encore relue chez Firehouse (aucune action dessus). */
+  provisoire = $state(false);
   /** Pourquoi il n'y a pas de liste (jeu pas préparé, erreur), ou `null`. */
   erreur = $state<string | null>(null);
   charge = $state(false);
@@ -65,6 +82,10 @@ export class PacksJeu implements SourceMods<PackLigne> {
   );
 
   private lecture = 0;
+  /** Lot CL : chaque lecture a son numéro ; la liste gardée ne s'affiche que si la vraie réponse de CETTE lecture (ou
+   * d'une plus récente) n'est pas encore arrivée. */
+  private demandes = 0;
+  private repondue = 0;
   /** MS3c : la relecture programmée d'un pack en préparation. */
   private minuterie: ReturnType<typeof setTimeout> | null = null;
   private ordre: string[] = [];
@@ -77,6 +98,13 @@ export class PacksJeu implements SourceMods<PackLigne> {
   get messageSansListe(): string | null {
     return this.charge && !this.packs.length && this.erreur ? this.erreur : null;
   }
+  /** Lot CL : la ligne au-dessus de la liste (`null` : rien à dire) — hors ligne, gardée pendant sa relecture, ou gardée
+   * après un refus qui n'est pas définitif. Le paragraphe qui la porte est TOUJOURS là (seul son texte change). */
+  get ligneListe(): string | null {
+    if (this.horsLigne) return PACKS_HORS_LIGNE;
+    if (!this.provisoire) return null;
+    return this.erreur && this.packs.length ? packsGardesApresRefus(this.erreur) : PACKS_PROVISOIRES;
+  }
   /** MS3c : une action en cours dans une AUTRE source de la même page (un mod qui s'installe depuis « Trouver des mods »,
    * où la carte du pack conseillé est aussi montrée) : une seule installation à la fois. Branchée par la page. */
   autreAction: () => boolean = () => false;
@@ -86,7 +114,7 @@ export class PacksJeu implements SourceMods<PackLigne> {
   }
   /** Rien ne s'écrit chez Firehouse hors ligne, ni sans jeu de Nexus. */
   get sansAction() {
-    return this.horsLigne || !this.domaine;
+    return this.horsLigne || this.provisoire || !this.domaine;
   }
   dansOnglet(x: PackLigne, o: string) {
     return dansOngletPack(x, o);
@@ -122,6 +150,7 @@ export class PacksJeu implements SourceMods<PackLigne> {
     this.domaine = domaine;
     this.packs = [];
     this.horsLigne = false;
+    this.provisoire = false;
     this.erreur = null;
     this.action = null;
     this.annonce = '';
@@ -140,6 +169,7 @@ export class PacksJeu implements SourceMods<PackLigne> {
     this.domaine = null;
     this.packs = [];
     this.horsLigne = false;
+    this.provisoire = false;
     this.erreur = null;
     this.action = null;
     this.contenus = {};
@@ -179,21 +209,89 @@ export class PacksJeu implements SourceMods<PackLigne> {
         this.packs = [];
         this.erreur = SANS_JEU_NEXUS;
       } else {
-        const r = await api.modsPcPacks(id, d, etat.profilOuvert?.id ?? null);
+        // CL-b : rien d'affiché encore : les packs gardés pour ce profil, tout de suite, lus EN MÊME TEMPS que la vraie
+        // liste (jamais avant elle) ; une vraie réponse arrivée la première passe devant.
+        const n = ++this.demandes;
+        const gardes = this.packs.length ? null : this.montrerGardes(g, id, d, n);
+        let r;
+        try {
+          r = await api.modsPcPacks(id, d, etat.profilOuvert?.id ?? null);
+        } catch (e) {
+          if (gardes) await gardes;
+          throw e;
+        } finally {
+          this.repondue = Math.max(this.repondue, n);
+        }
         if (!this.vivante(g)) return;
-        this.packs = r.packs;
+        // Identique à ce qui est affiché : rien n'est réaffecté (ni la liste, ni la sélection ne bougent). Changée : la
+        // ligne qui avait le focus le garde (ou sa voisine).
+        if (JSON.stringify(r.packs) !== JSON.stringify(this.packs)) {
+          const choisie = this.ligneChoisie();
+          if (choisie !== null) this.ordre = this.vue.ordreVisible();
+          this.packs = r.packs;
+          if (choisie !== null) void this.rendreFocus(choisie);
+        }
+        this.provisoire = false;
         this.horsLigne = r.hors_ligne;
         this.erreur = null;
         this.preparationTropLongue = !!r.preparation_trop_longue;
         this.relectureProgrammee = !r.hors_ligne && typeof r.relire_dans_s === 'number' && r.relire_dans_s > 0;
         if (this.relectureProgrammee) this.programmerRelecture(g, r.relire_dans_s as number);
+        // Lot CL (U2) : hors ligne, la liste est relue toute seule (le texte le dit).
+        else if (r.hors_ligne) this.relancerHorsLigne(g);
       }
     } catch (e) {
       if (!this.vivante(g)) return;
+      // CL-b : une liste gardée jamais confirmée ne reste pas derrière un refus DÉFINITIF (jeton refusé, jeu inconnu ou
+      // caché : le cœur a effacé son fichier) ; le focus qui y était va à la ligne de secours. Un autre refus (quota…) :
+      // elle reste, marquée, avec le motif (`ligneListe`). Le repli hors ligne, lui, est fait par le cœur.
+      if (this.provisoire && effaceListeGardee(e)) {
+        const choisie = this.ligneChoisie();
+        if (choisie !== null) this.ordre = this.vue.ordreVisible();
+        this.packs = [];
+        this.provisoire = false;
+        if (choisie !== null) void this.rendreFocus('');
+      }
       this.erreur = motifDuRefus(e);
       this.relectureProgrammee = false;
     }
     if (this.vivante(g)) this.charge = true;
+  }
+
+  /** Lot CL (U2) : hors ligne, la liste relue toute seule après [`RELECTURE_VERDICTS_MS`] ; pendant une partie, l'attente
+   * reprend ; plus rien en quittant ce jeu ou ce profil (`fermer`, `ouvrir` : `arreterRelecture`). */
+  private relancerHorsLigne(g: number) {
+    this.arreterRelecture();
+    this.minuterie = setTimeout(() => {
+      this.minuterie = null;
+      if (!this.vivante(g)) return;
+      if (lancementImpossible()) this.relancerHorsLigne(g);
+      else void this.lire(g);
+    }, RELECTURE_VERDICTS_MS);
+  }
+
+  /** La clé de la ligne de la liste qui a le focus (`''` : le focus est dans la liste, mais pas sur une ligne ; `null` :
+   * il n'est pas dans la liste de cette source). */
+  private ligneChoisie(): string | null {
+    const { conteneur } = this.vue.lieuDuFocus();
+    const a = document.activeElement as HTMLElement | null;
+    if (!conteneur || !a || !conteneur.contains(a)) return null;
+    return a.closest<HTMLElement>('li[data-cle]')?.dataset.cle ?? '';
+  }
+
+  /** CL-b : les packs gardés pour ce profil (rien n'est demandé à Firehouse), montrés en attendant la relecture ; rien de
+   * gardé, une erreur, un autre profil, ou la vraie réponse déjà arrivée (`n` : la lecture) : rien ne change. Le focus
+   * qui était dans la liste (vide) va à sa première ligne. */
+  private async montrerGardes(g: number, id: number, d: string, n: number) {
+    const r = await Promise.resolve()
+      .then(() => api.modsPcPacksGardes(id, d, etat.profilOuvert?.id ?? null))
+      .catch(() => null);
+    if (!r || !Array.isArray(r.packs) || !r.packs.length || !this.vivante(g) || this.packs.length || this.repondue >= n) return;
+    const choisie = this.ligneChoisie();
+    this.packs = r.packs;
+    this.provisoire = true;
+    this.charge = true;
+    if (choisie !== null) void this.rendreFocus('');
   }
 
   async relire() {
