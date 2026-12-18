@@ -303,11 +303,20 @@ export function lignesInstalles(l: ModPcVu[], passeDeplie: boolean, gardees: rea
 }
 
 /** MS2 : les mods proposés par Firehouse (contrat 1.19) pas encore posés, montrés dans « 📚 Trouver des mods » : d'un
- * clic, par leur page, ou refusés (le motif dit). Les liens « Sur Nexus Mods » (« Mod Manager Download ») n'y sont PAS
+ * clic, ou refusés (le motif dit) — ZR1-c : plus ceux qui n'ont qu'une page. Les liens « Sur Nexus Mods » (« Mod Manager Download ») n'y sont PAS
  * montrés (relevé q, Seb 13/12 : la vieille façon, le contraire du simple) — filtrés ici, à l'affichage seulement : la
  * liste reçue (`proposes`, `null` hors ligne) et la voie d'installation restent telles quelles. */
 export function lignesATrouver(l: ModPcVu[]): ModPcVu[] {
-  return l.filter((m) => m.sorte === 'propose' && commandePc(m) !== 'nexus');
+  return l.filter((m) => m.sorte === 'propose' && montreATrouver(m));
+}
+
+/** ZR1-c (Seb, 14/12 et 18/12 : « tout s'installe depuis Frogtend ») : une ligne proposée ne se montre que si Frogtend la
+ * pose d'un clic, ou si Firehouse dit en français pourquoi elle est refusée. Plus jamais un « réglage à faire » en
+ * anglais avec « 🔗 Voir la page » (Bypass REDlauncher, -nomovies…) : ces réglages reviendront traduits et faits par
+ * Frogtend (besoin 91). Le lien PCGamingWiki du pied de page reste, pour qui veut lire. */
+function montreATrouver(m: ModPcVu): boolean {
+  const c = commandePc(m);
+  return c === 'installer' || (c === null && !!m.propose?.refus);
 }
 
 /** MS2 : ce que la page doit savoir pour choisir son onglet d'ouverture. */

@@ -1136,7 +1136,7 @@ describe('MS2 : l’écran d’arrivée', () => {
     expect(choisi()).toBe('🧩 Installés');
   });
 
-  it('« Installés » ne montre que ce qui est dans le jeu ; les proposés (d’un clic, par leur page, refusés) sont dans « Trouver des mods », jamais les liens « Sur Nexus Mods »', async () => {
+  it('« Installés » ne montre que ce qui est dans le jeu ; les proposés (d’un clic, refusés) sont dans « Trouver des mods », jamais une simple page (ZR1-c) ni les liens « Sur Nexus Mods »', async () => {
     simu.proposes = [
       propose('Widescreen Fix'),
       propose('Page du mod', { fichiers: [], page: 'https://example.org/mod' }),
@@ -1149,10 +1149,12 @@ describe('MS2 : l’écran d’arrivée', () => {
     await fireEvent.click(screen.getByRole('tab', { name: '📚 Trouver des mods' }));
     await attendre();
     const r = proposes()!;
-    expect(within(r).getByRole('heading').textContent).toBe('⬇ Proposés par Firehouse (3)');
-    expect([...r.querySelectorAll('li strong')].map((x) => x.textContent)).toEqual(['Widescreen Fix', 'Page du mod', 'Refusé']);
+    expect(within(r).getByRole('heading').textContent).toBe('⬇ Proposés par Firehouse (2)');
+    expect([...r.querySelectorAll('li strong')].map((x) => x.textContent)).toEqual(['Widescreen Fix', 'Refusé']);
     expect(within(r).getByRole('button', { name: '⬇ Installer (2048 o) : Widescreen Fix' })).toBeTruthy();
-    expect(within(r).getByRole('button', { name: '🔗 Voir la page : Page du mod' })).toBeTruthy();
+    // ZR1-c : plus de « réglage à faire » en anglais avec « 🔗 Voir la page ».
+    expect(within(r).queryByRole('button', { name: /Voir la page/ })).toBeNull();
+    expect(document.body.textContent).not.toContain('Page du mod');
     // Un refus : son motif, aucun bouton.
     const refuse = [...r.querySelectorAll('li')].find((l) => l.textContent?.includes('Refusé'))!;
     expect(refuse.querySelector('button')).toBeNull();
@@ -1168,8 +1170,9 @@ describe('MS2 : l’écran d’arrivée', () => {
     });
     await fireEvent.click(b);
     await attendre();
-    expect([...proposes()!.querySelectorAll('li strong')].map((x) => x.textContent)).toEqual(['Page du mod', 'Refusé']);
-    expect(document.activeElement?.textContent).toBe('🔗 Voir la page');
+    expect([...proposes()!.querySelectorAll('li strong')].map((x) => x.textContent)).toEqual(['Refusé']);
+    // Plus aucun bouton dans la liste (le refus n'en a pas) : la sélection revient sur l'onglet, jamais perdue.
+    expect(document.activeElement?.getAttribute('data-tm')).toBe('trouver');
     f.installerModPropose.mockImplementation(async () => true);
   });
 

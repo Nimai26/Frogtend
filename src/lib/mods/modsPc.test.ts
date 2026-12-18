@@ -279,7 +279,7 @@ describe('MS2 « L’écran d’arrivée » (décision de Seb, 13/12)', () => {
     expect(l).toHaveLength(4);
   });
 
-  it('« Trouver des mods » : les proposés d’un clic, par leur page, refusés — jamais les liens « Sur Nexus Mods »', () => {
+  it('« Trouver des mods » : les proposés d’un clic, refusés — jamais une simple page (ZR1-c) ni les liens « Sur Nexus Mods »', () => {
     const l = modsPcVus(
       [pose({ mod_nom: 'Déjà posé' })],
       [
@@ -292,8 +292,10 @@ describe('MS2 « L’écran d’arrivée » (décision de Seb, 13/12)', () => {
       null,
     );
     const t = lignesATrouver(l);
-    expect(t.map((m) => m.nom)).toEqual(['Widescreen Fix', 'Page', 'Refusé']);
-    expect(t.map((m) => commandePc(m))).toEqual(['installer', 'page', null]);
+    expect(t.map((m) => m.nom)).toEqual(['Widescreen Fix', 'Refusé']);
+    expect(t.map((m) => commandePc(m))).toEqual(['installer', null]);
+    // ZR1-c : la ligne « Page » (un réglage à faire en anglais) existe toujours, mais n'est plus montrée.
+    expect(commandePc(l.find((m) => m.nom === 'Page')!)).toBe('page');
     expect(t.map((m) => detailPc(m)).join(' ')).not.toMatch(/Sur Nexus Mods|Mod Manager Download/);
     // Filtré à l'affichage seulement : la ligne « Sur Nexus » existe toujours (voie d'installation intacte).
     expect(commandePc(l.find((m) => m.nom === 'Sur Nexus')!)).toBe('nexus');
