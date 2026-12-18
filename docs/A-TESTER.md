@@ -6,6 +6,20 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⚡ « Trouver des mods » plus rapide (0.271.0, lot CL) — une étape à la fois
+- [ ] 1. Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods, une première fois : la liste arrive (plus vite
+      qu'avant ?). Pendant que Frogtend vérifie, « ⬇ Installer » est grisé avec « ⏳ Frogtend vérifie comment poser… ».
+- [ ] 2. Retour, puis rouvrir : les recommandés s'affichent TOUT DE SUITE avec « 🕘 Liste du JJ/MM à HHhMM… », puis
+      la ligne s'efface sans que la liste saute ni que la sélection bouge.
+- [ ] 3. Onglet « Tous » : sans nombre tant qu'il n'a jamais été ouvert ; ouvert, la liste arrive ; sa largeur ne
+      saute pas quand le nombre apparaît.
+- [ ] 4. « 📦 Packs » une deuxième fois : les packs s'affichent tout de suite (« 🕘 Les packs vus la dernière fois… »,
+      boutons grisés), puis deviennent utilisables.
+- [ ] 5. Au canapé : même chose, la sélection reste sur la ligne quand la liste se met à jour ; un « Installer » grisé
+      reste sélectionnable.
+- [ ] 6. (facultatif) Réseau coupé puis rouvrir : la liste gardée avec « 📴 … Frogtend réessaie tout seul » ;
+      réseau rebranché : elle se met à jour seule en moins d'une minute.
+
 ## 🧹 Plus de réglages en anglais (0.270.0, lot ZR1-c) — une étape à la fois
 - [x] 1. (18/12) Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods : plus de « Bypass REDlauncher or GOG Galaxy » ni de
       « 🔗 Voir la page » ; le lien PCGamingWiki est toujours en bas.

@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.271.0 — ⚡ « Trouver des mods » s'ouvre plus vite
+
+- La deuxième fois, la liste des mods (et les packs) s'affiche tout de suite : Frogtend garde la dernière liste vue,
+  la montre avec sa date (« 🕘 Liste du … »), puis vérifie auprès de Firehouse en fond — sans faire bouger la liste ni
+  ta sélection si rien n'a changé.
+- Même la première fois, c'est plus rapide : Frogtend pose ses questions à Firehouse en même temps, ne les pose plus en
+  double, les reçoit compressées, et ne charge « Tous » que quand tu l'ouvres.
+- Firehouse injoignable : la liste gardée reste visible, et Frogtend réessaie tout seul.
+- Pendant la vérification, « ⬇ Installer » est grisé avec la raison, et reste sélectionnable à la manette.
+- Chaque profil a sa propre liste gardée ; elle est effacée si le jeton change de compte ou si Firehouse la refuse.
+- Avant d'installer un mod, Frogtend relit toujours l'anti-triche chez Firehouse (jamais une réponse gardée).
+
 ## 0.270.0 — 🧹 Plus de réglages en anglais à faire soi-même
 
 - « 📚 Trouver des mods » ne montre plus que ce que Frogtend pose d'un clic (ou, s'il est refusé, pourquoi, en
