@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🧹 Plus de réglages en anglais (0.270.0, lot ZR1-c) — une étape à la fois
-- [ ] 1. Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods : plus de « Bypass REDlauncher or GOG Galaxy » ni de
+- [x] 1. (18/12) Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods : plus de « Bypass REDlauncher or GOG Galaxy » ni de
       « 🔗 Voir la page » ; le lien PCGamingWiki est toujours en bas.
 - [ ] 2. Super Mario World ▸ 🎯 Triches et mods : plus la phrase « Les tables Cheat Engine arrivent… », et plus de
       « ? code(s) » (à la place : « 4 codes · … », ou seulement la source).
