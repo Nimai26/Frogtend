@@ -1,5 +1,14 @@
 # Notes de version de Frogtend
 
+## 0.273.1 — 📦 Offres Amazon Prime : corrections après ton premier essai
+
+- Au canapé, la manette descend enfin jusqu'à « ✅ Déjà récupérés » ; Ⓐ l'ouvre, et la page suit la sélection.
+- Les vignettes ne sont plus rognées : les cartes ont le format large des images de Luna.
+- Plus de pastille « Autre boutique » fausse : la boutique n'est affichée que si Frogtend en est sûr (sur Luna, le
+  logo Epic ou GOG est dessiné dans l'image). Elle sera connue au moment de récupérer, dans la prochaine version.
+- La partie « en nuage » s'appelle « ☁ Offerts ce mois-ci, à jouer en nuage » : le catalogue complet des jeux Luna
+  viendra plus tard.
+
 ## 0.273.0 — 📦 Les offres Amazon Prime (Luna) dans Frogtend
 
 - Prime Gaming est devenu Luna : Frogtend lit maintenant la nouvelle page des jeux offerts, en coulisse, sans

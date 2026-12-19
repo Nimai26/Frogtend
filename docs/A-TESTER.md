@@ -6,6 +6,13 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📦 Offres Amazon Prime : corrections (0.273.1) — une étape à la fois
+- [ ] 1. « 🎁 Voir les offres » ▸ 🔄 Relire : les vignettes sont entières (format large), plus aucune pastille
+      « Autre boutique » ; la partie nuage s'appelle « ☁ Offerts ce mois-ci, à jouer en nuage », avec une ligne qui
+      annonce le catalogue complet plus tard.
+- [ ] 2. Au canapé : depuis « Arcadia Fallen », la croix vers le bas va sur « ✅ Déjà récupérés (6) » (la page défile) ;
+      Ⓐ l'ouvre ; bas entre dans ses cartes ; Ⓑ revient sur « 🎁 Offres Prime ».
+
 ## 📦 Les offres Amazon Prime (Luna) dans Frogtend (0.273.0, lot LU1) — une étape à la fois
 - [x] 1. (19/12) 🛒 Boutiques : le bloc s'appelle « 📦 Amazon Prime (Luna) » (plus de case « tout seul », plus de « code GOG,
       compte Epic à relier »). Clique « 🎁 Voir les offres » : une page s'ouvre, « ⏳ Frogtend lit les offres sur

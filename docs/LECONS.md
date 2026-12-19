@@ -466,3 +466,4 @@ Lancée depuis `d:\Frogtend` (lettre en minuscule, celle de VS Code), la suite a
 deux `Symbol` de contexte différents, et la liste des mods ne recevait plus la garde d'Échap de la coquille. Depuis
 `D:\Frogtend` (`cd /D/Frogtend`), tout passe. Ce n'est pas un défaut de l'application (un seul paquet en production),
 mais un test rouge se relance d'abord depuis `D:` avant toute autre piste.
+- **Au canapé, jamais `<details>/<summary>` (19/12, Luna 0.273.0)** : la croix de la manette n'atteint pas `<summary>` dans WebView2 (déjà noté dans PageModsPc, oublié pour Luna) → une section repliable = un bouton `aria-expanded` + zone `hidden`. Relire les pièges déjà écrits dans le code avant un nouvel écran Taodbox.
