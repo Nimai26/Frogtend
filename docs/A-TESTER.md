@@ -13,7 +13,7 @@
 - [~] 2. (19/12 ; 8 jeux sur 8 bien rangés, MAIS boutique « Autre boutique » partout au lieu d'Epic/GOG, et vignettes très rognées) La liste arrive en trois parties : « 🎁 À récupérer » (The Coma 2B), « ☁ À jouer en nuage » (Arcadia
       Fallen), « ✅ Déjà récupérés » repliée. Ouvre-la : il y a AUTANT de jeux que sur la page Luna (Abriss, Space
       Marine, Bloodshed, Werewolf, CLeM, WarBreeds…), avec leur vignette, leur titre et leur boutique (Epic, GOG).
-- [ ] 3. Le bloc des Boutiques dit « ✅ Connecté » et le même nombre de jeux à récupérer que la page. « Récupérer »
+- [x] 3. (19/12) Le bloc des Boutiques dit « ✅ Connecté » et le même nombre de jeux à récupérer que la page. « Récupérer »
       et « 🎁 Tout prendre » sont grisés avec « bientôt ».
 - [ ] 4. Échap : retour aux Boutiques, sélection sur « 🎁 Voir les offres ». Rouvre : la liste s'affiche TOUT DE SUITE
       (gardée), sans nouvelle lecture ; « 🔄 Relire » relance la lecture.
