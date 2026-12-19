@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.273.0 — 📦 Les offres Amazon Prime (Luna) dans Frogtend
+
+- Prime Gaming est devenu Luna : Frogtend lit maintenant la nouvelle page des jeux offerts, en coulisse, sans
+  t'afficher le site d'Amazon.
+- 🛒 Boutiques ▸ « 📦 Amazon Prime (Luna) » ▸ « 🎁 Voir les offres » : les jeux du mois rangés en trois parties
+  (🎁 à récupérer, ☁ à jouer en nuage, ✅ déjà récupérés), avec leur vignette et leur boutique (Amazon, Epic, GOG,
+  Legacy). La même page existe au canapé (« 🎁 Offres Prime » dans la barre).
+- La dernière liste est gardée pour ton profil : elle s'affiche tout de suite, même sans Internet, et n'est relue
+  d'elle-même qu'au-delà de 6 heures (« 🔄 Relire » pour forcer).
+- Après la connexion à Amazon, Frogtend voit enfin que tu es connecté.
+- Ce n'est que la lecture : « Récupérer » et « Tout prendre » arrivent dans la prochaine version. L'ancienne
+  récupération automatique de Prime Gaming (qui ne marchait plus) est arrêtée en attendant.
+- Ni le nom de ton compte Amazon ni celui de ton compte Epic ne sont lus ni écrits nulle part.
+
 ## 0.272.0 — ⌨ Options de lancement et 🧪 mode avancé
 
 - Nouveau réglage « 🧪 Mode avancé » dans ⚙ Réglages ▸ 👤 Mon profil, éteint par défaut : pour les connaisseurs. Allumé,

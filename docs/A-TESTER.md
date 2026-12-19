@@ -6,6 +6,20 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📦 Les offres Amazon Prime (Luna) dans Frogtend (0.273.0, lot LU1) — une étape à la fois
+- [ ] 1. 🛒 Boutiques : le bloc s'appelle « 📦 Amazon Prime (Luna) » (plus de case « tout seul », plus de « code GOG,
+      compte Epic à relier »). Clique « 🎁 Voir les offres » : une page s'ouvre, « ⏳ Frogtend lit les offres sur
+      Luna… » (moins d'une minute), SANS que la page d'Amazon s'affiche.
+- [ ] 2. La liste arrive en trois parties : « 🎁 À récupérer » (The Coma 2B), « ☁ À jouer en nuage » (Arcadia
+      Fallen), « ✅ Déjà récupérés » repliée. Ouvre-la : il y a AUTANT de jeux que sur la page Luna (Abriss, Space
+      Marine, Bloodshed, Werewolf, CLeM, WarBreeds…), avec leur vignette, leur titre et leur boutique (Epic, GOG).
+- [ ] 3. Le bloc des Boutiques dit « ✅ Connecté » et le même nombre de jeux à récupérer que la page. « Récupérer »
+      et « 🎁 Tout prendre » sont grisés avec « bientôt ».
+- [ ] 4. Échap : retour aux Boutiques, sélection sur « 🎁 Voir les offres ». Rouvre : la liste s'affiche TOUT DE SUITE
+      (gardée), sans nouvelle lecture ; « 🔄 Relire » relance la lecture.
+- [ ] 5. Au canapé : « 🎁 Offres Prime » dans la barre du haut ; la page se parcourt à la manette, Ⓐ ouvre « ✅ Déjà
+      récupérés », Ⓑ revient sur « 🎁 Offres Prime ».
+
 ## ⌨ Options de lancement et 🧪 mode avancé (0.272.0, lots ZR1-d et ZR1-e) — une étape à la fois
 - [x] 1. (19/12) ⚙ Réglages ▸ 👤 Mon profil : « 🧪 Mode avancé » est décoché, avec sa phrase. Sur un jeu PC sans option,
       ⚙ Gérer le jeu n'a PAS d'entrée « ⌨ Options de lancement ».
