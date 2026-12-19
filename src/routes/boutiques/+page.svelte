@@ -4,7 +4,8 @@
   import { onMount, tick } from 'svelte';
   import { adresseImageBoutique, adresseImageParUrl, duree, type JeuBoutique } from '$lib/api';
   import { galaxy, importerGalaxy, lireGalaxy, nomPlateforme, ouvrirDansGalaxy } from '$lib/boutiques/galaxy.svelte';
-  import { connexion, connexionEpic, verifierEpic, connexionPlaystation, gratuits, lireGratuits, obtenir, obtenirTout, recolterPsPlus, recuperer } from '$lib/boutiques/gratuits.svelte';
+  import { connexionEpic, verifierEpic, connexionPlaystation, gratuits, lireGratuits, obtenir, obtenirTout, recolterPsPlus, recuperer } from '$lib/boutiques/gratuits.svelte';
+  import BlocAmazonLuna from '$lib/boutiques/BlocAmazonLuna.svelte';
   import { etat, reglerProfil } from '$lib/etat.svelte';
   import { connecteASteam, connexionSteam, connexionSteamExpiree, importerSteam, importSteamEnCours, libelleCompteSecours, lireSteam, mettreAJourSteam, oublierSteam, ouvrirDansSteam, steam } from '$lib/boutiques/steam.svelte';
   import { boutiquesPc, lireEtatsPc, relireMaintenant } from '$lib/boutiques/boutiques-pc.svelte';
@@ -149,26 +150,9 @@
     </label>
 
     <!-- Lot C4a : GOG a son propre bloc « Mon compte GOG » (jeu offert + jeux du compte), plus bas. -->
-    {#each [{ b: 'prime' as const, nom: '📦 Prime Gaming', detail: 'les jeux offerts aux membres Amazon Prime', auto: 'Les récupérer tout seul (une fois par semaine). Les offres d’autres boutiques (code GOG, compte Epic à relier) s’ouvrent pour que tu finisses.' }] as o (o.b)}
-      <div class="tete psplus">
-        <h3>{o.nom}</h3>
-        <span class="muted">{o.detail}</span>
-        <span class="espace"></span>
-        {#if etat.profil.gratuits.connectes[o.b]}
-          <span class="tag ok">✅ Connecté</span>
-          <button class="btn petit" onclick={() => connexion(o.b)}>Changer de compte</button>
-        {:else}
-          <button class="btn" onclick={() => connexion(o.b)}>🔑 Se connecter</button>
-        {/if}
-        <button class="btn primary" onclick={() => recuperer(o.b)} disabled={gratuits.boutique !== null}>
-          {gratuits.boutique === o.b ? 'En cours…' : '🎁 Récupérer'}
-        </button>
-      </div>
-      <label class="auto">
-        <input type="checkbox" checked={etat.profil.gratuits[o.b]} onchange={(e) => reglerProfil(`gratuits.${o.b}`, e.currentTarget.checked)} />
-        {o.auto}
-      </label>
-    {/each}
+    <!-- Lot LU1 : Amazon Prime, lu sur Luna ; les offres sur leur PAGE à part (décision de Seb, 19/12). La case « tout
+         seul » est masquée jusqu'au lot LU2 (son réglage est gardé). -->
+    <BlocAmazonLuna />
 
     <!-- Seb 21/11 : le compte Steam AVEC les autres comptes (Epic, PS Plus, GOG, Prime), pas sous « Mes jeux installés ». -->
     <!-- Lot C3 : oublier le compte ET le déconnecter du navigateur du profil (pour en changer) ; les jeux restent. Le

@@ -165,7 +165,8 @@ export interface ReglagesProfil {
     /** GOG (jeu offert du moment) : le récupérer tout seul, une fois par jour. */
     gog: boolean;
     gogDernier: number;
-    /** Prime Gaming : récupérer tout seul les jeux offerts aux membres Prime, une fois par semaine. */
+    /** Amazon Prime : récupérer tout seul les jeux offerts aux membres Prime, une fois par semaine. Lot LU1 : gardé,
+     * mais sans effet (case masquée, passage neutralisé) jusqu'à la récupération sur Luna (lot LU2). */
     prime: boolean;
     primeDernier: number;
     /** Le compte de chaque boutique vu connecté (18/11) : vrai après une connexion repérée ou un passage réussi,

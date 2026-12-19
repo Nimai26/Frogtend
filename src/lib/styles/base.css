@@ -91,6 +91,12 @@ a {
 .btn.primary:hover:not(:disabled) {
   filter: brightness(1.08);
 }
+/* Un petit bouton (action secondaire d'une ligne : « Changer de compte », « Récupérer » d'une carte). La cible reste
+   assez grande pour le doigt et la manette (--cible-min). */
+.btn.petit {
+  padding: calc(5 * var(--u)) calc(10 * var(--u));
+  font-size: calc(12 * var(--u));
+}
 /* Le danger se dit par un liseré, jamais par un fond plein. */
 .btn.danger {
   border-color: var(--err);

@@ -398,15 +398,21 @@ fn origine_de_l_application(origine: Option<&str>) -> String {
 }
 
 /// `boutique://steam/<appid>` : la jaquette officielle d'un jeu Steam, en cache (images publiques de Steam).
-fn repondre_boutique(app: &tauri::AppHandle, chemin: &str) -> tauri::http::Response<Vec<u8>> {
+/// `boutique://image/<adresse encodée>[?largeur=<l>]` : une image publique d'un hôte autorisé, réduite à `l` pixels
+/// si une largeur PERMISE est demandée (lot LU1 ; toute autre largeur est refusée).
+fn repondre_boutique(app: &tauri::AppHandle, chemin: &str, parametres: Option<&str>) -> tauri::http::Response<Vec<u8>> {
     let cache = app.state::<noyau::Noyau>().dossier.join("images-boutiques");
     let mut morceaux = chemin.trim_matches('/').splitn(2, '/');
     let image = match (morceaux.next(), morceaux.next()) {
         (Some("steam"), Some(appid)) => tauri::async_runtime::block_on(boutiques::image_steam(&cache, appid)),
-        // « image/<adresse encodée> » : une image publique d'un hôte autorisé (GOG, Steam).
+        // « image/<adresse encodée> » : une image publique d'un hôte autorisé (GOG, Steam, Amazon).
         (Some("image"), Some(adresse)) => {
             let url = percent_decode(adresse);
-            tauri::async_runtime::block_on(boutiques::image_par_adresse(&cache, &url))
+            match boutiques::largeur_demandee(parametres) {
+                Ok(None) => tauri::async_runtime::block_on(boutiques::image_par_adresse(&cache, &url)),
+                Ok(Some(l)) => tauri::async_runtime::block_on(boutiques::image_reduite(&cache, &url, l)),
+                Err(()) => None,
+            }
         }
         _ => None,
     };
@@ -636,7 +642,8 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("boutique", |ctx, requete, repondeur| {
             let app = ctx.app_handle().clone();
             let chemin = requete.uri().path().to_string();
-            std::thread::spawn(move || repondeur.respond(repondre_boutique(&app, &chemin)));
+            let parametres = requete.uri().query().map(String::from);
+            std::thread::spawn(move || repondeur.respond(repondre_boutique(&app, &chemin, parametres.as_deref())));
         })
         .invoke_handler(tauri::generate_handler![
             infos_application,
@@ -872,6 +879,8 @@ pub fn run() {
             commandes::gratuits_psplus,
             commandes::gratuits_connexion,
             commandes::gratuits_recuperer,
+            commandes::gratuits_luna_lire,
+            commandes::gratuits_luna_gardee,
             commandes::abris_regler,
             commandes::dossier_contenu,
             commandes::dossier_deplacer_contenu,

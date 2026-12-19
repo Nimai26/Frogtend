@@ -441,7 +441,7 @@ pub fn lire_compte_steam(saisie: &str) -> Option<(bool, String)> {
     Some((!numerique, dernier.to_string()))
 }
 
-fn client() -> Resultat<reqwest::Client> {
+pub(crate) fn client() -> Resultat<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent("Frogtend")
         .timeout(std::time::Duration::from_secs(30))
@@ -1855,6 +1855,43 @@ pub fn image_autorisee(url: &str) -> bool {
         || url.starts_with("https://media.retroachievements.org/Badge/")
         // Les jaquettes des jeux du compte GOG (lot C4a), seulement sous la forme rendue par `image_gog`.
         || image_gog_permise(url)
+        // Les vignettes des offres d'Amazon Prime sur Luna (lot LU1), seulement sous leur forme stricte.
+        || image_luna_permise(url)
+}
+
+/// Une vignette d'offre d'Amazon Prime (relevé du 19/12 : `https://m.media-amazon.com/images/I/71BlCQMmcSL._FMwebp_.jpg`)
+/// : https, hôte EXACT `m.media-amazon.com`, chemin `/images/I/<id>[.<modificateurs>].(jpg|png|webp)`, sans paramètre
+/// ni ancre ; l'id de 5 à 40 lettres, chiffres, `+` ou `-`, les modificateurs de 1 à 80 lettres, chiffres, `_`, `-`
+/// ou `,`. L'adresse vient d'une page tierce : tout le reste est refusé.
+pub fn image_luna_permise(url: &str) -> bool {
+    let Some(fichier) = url.strip_prefix("https://m.media-amazon.com/images/I/") else { return false };
+    let Some((id, reste)) = fichier.split_once('.') else { return false };
+    let (modificateurs, ext) = match reste.rsplit_once('.') {
+        Some((m, e)) => (Some(m), e),
+        None => (None, reste),
+    };
+    ["jpg", "png", "webp"].contains(&ext)
+        && (5..=40).contains(&id.len())
+        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'-')
+        && modificateurs.is_none_or(|m| (1..=80).contains(&m.len()) && m.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c == b','))
+}
+
+/// Les largeurs permises pour une image réduite demandée par `boutique://image/…?largeur=` (lot LU1) : une liste
+/// courte, pour que le cache ne garde jamais des centaines de tailles d'une même image.
+pub const LARGEURS_PERMISES: [u32; 4] = [200, 300, 400, 600];
+
+/// La largeur demandée dans les paramètres d'une adresse `boutique:` : `Ok(None)` sans largeur (l'image entière),
+/// `Ok(Some(l))` pour une largeur permise, `Err(())` pour toute autre (refusée).
+pub fn largeur_demandee(parametres: Option<&str>) -> Result<Option<u32>, ()> {
+    let Some(p) = parametres.filter(|p| !p.is_empty()) else { return Ok(None) };
+    let mut largeur = None;
+    for (cle, valeur) in p.split('&').map(|x| x.split_once('=').unwrap_or((x, ""))) {
+        match cle {
+            "largeur" if largeur.is_none() => largeur = Some(valeur.parse::<u32>().ok().filter(|l| LARGEURS_PERMISES.contains(l)).ok_or(())?),
+            _ => return Err(()),
+        }
+    }
+    Ok(largeur)
 }
 
 /// Les hôtes d'images de la liste des jeux du compte GOG (« images-1.gog-statics.com »… ; lot C4a, forme supposée, pas
@@ -2683,6 +2720,54 @@ mod tests {
         assert!(!image_autorisee("http://images.gog.com/x.png"), "https seulement");
         assert!(image_autorisee("https://ubistatic3-a.akamaihd.net/orbit/uplay_launcher_3_0/assets/da1733d50f6fbcf5b344d23ebb1ed52c.jpg"));
         assert!(!image_autorisee("https://ubistatic3-a.akamaihd.net/autre/x.jpg"), "seulement les images du lanceur");
+    }
+
+    #[test]
+    fn les_vignettes_des_offres_luna_n_ont_que_leur_forme_stricte() {
+        // L'exemple réel du 19/12, et des variantes de la même forme.
+        for u in [
+            "https://m.media-amazon.com/images/I/71BlCQMmcSL._FMwebp_.jpg",
+            "https://m.media-amazon.com/images/I/71BlCQMmcSL.jpg",
+            "https://m.media-amazon.com/images/I/41+ab-CdEfL._SX300_QL70_.png",
+            "https://m.media-amazon.com/images/I/71BlCQMmcSL._AC_SX480,QL70_.webp",
+        ] {
+            assert!(image_luna_permise(u), "{u}");
+            assert!(image_autorisee(u), "la porte des images la laisse passer : {u}");
+        }
+        for piege in [
+            "",
+            "http://m.media-amazon.com/images/I/71BlCQMmcSL._FMwebp_.jpg",
+            "https://m.media-amazon.com.evil.example/images/I/71BlCQMmcSL.jpg",
+            "https://evil.example/images/I/71BlCQMmcSL.jpg",
+            "https://images-na.ssl-images-amazon.com/images/I/71BlCQMmcSL.jpg",
+            "https://m.media-amazon.com/images/G/71BlCQMmcSL.jpg",
+            "https://m.media-amazon.com/images/I/dossier/71BlCQMmcSL.jpg",
+            "https://m.media-amazon.com/images/I/../I/71BlCQMmcSL.jpg",
+            "https://m.media-amazon.com/images/I/71BlCQMmcSL..jpg",
+            "https://m.media-amazon.com/images/I/71BlCQMmcSL._FMwebp_.jpg?x=1",
+            "https://m.media-amazon.com/images/I/71BlCQMmcSL._FMwebp_.jpg#y",
+            "https://m.media-amazon.com/images/I/71BlCQMmcSL._FMwebp_.svg",
+            "https://m.media-amazon.com/images/I/71BlCQMmcSL",
+            "https://m.media-amazon.com/images/I/abc.jpg",
+            "https://m.media-amazon.com/images/I/71Bl%2FCQMmcSL.jpg",
+            "https://m.media-amazon.com:8443/images/I/71BlCQMmcSL.jpg",
+            "https://moi@m.media-amazon.com/images/I/71BlCQMmcSL.jpg",
+        ] {
+            assert!(!image_luna_permise(piege), "{piege}");
+            assert!(!image_autorisee(piege), "{piege}");
+        }
+    }
+
+    #[test]
+    fn seules_les_largeurs_permises_sont_acceptees() {
+        assert_eq!(largeur_demandee(None), Ok(None));
+        assert_eq!(largeur_demandee(Some("")), Ok(None));
+        for l in LARGEURS_PERMISES {
+            assert_eq!(largeur_demandee(Some(&format!("largeur={l}"))), Ok(Some(l)));
+        }
+        for refus in ["largeur=301", "largeur=0", "largeur=", "largeur=abc", "largeur=99999999999", "largeur=300&largeur=400", "autre=1", "largeur=300&x=1", "largeur"] {
+            assert_eq!(largeur_demandee(Some(refus)), Err(()), "{refus}");
+        }
     }
 
     #[test]

@@ -1693,13 +1693,45 @@ export interface JeuBoutique {
   dossier?: string | null;
 }
 
-/** Le bilan d'un passage sur GOG ou Prime Gaming. */
+/** Le bilan d'un passage sur GOG. */
 export interface Recolte {
   etat: 'faite' | 'connexion' | 'aucun' | 'pas_abonne' | 'erreur';
   obtenus: string[];
   deja: number;
   a_finir: number;
   motif?: string | null;
+}
+
+/** Une offre d'Amazon Prime lue sur Luna (lot LU1). */
+export interface OffreLuna {
+  titre: string;
+  /** La vignette (adresse m.media-amazon.com de forme stricte), ou rien. */
+  image: string | null;
+  boutique: 'amazon' | 'epic' | 'gog' | 'legacy' | 'luna' | 'inconnue';
+  etat: 'a_recuperer' | 'recupere' | 'jouer' | 'inconnu';
+  /** La fiche de l'offre sur Luna, ou rien. */
+  lien: string | null;
+  /** AAAA-MM-JJ, si la carte la montre. */
+  date_limite: string | null;
+}
+
+/** La dernière liste des offres lue pour le profil ouvert (gardée sous son dossier). */
+export interface ListeLuna {
+  /** Secondes depuis 1970. */
+  lu_le: number;
+  /** Abonné à Prime : vrai, faux, ou `null` si la page ne permettait pas de le dire. */
+  prime: boolean | null;
+  offres: OffreLuna[];
+}
+
+/** Le résultat d'une lecture des offres sur Luna. */
+export interface LectureLuna {
+  /** `connexion_ouverte` : la fenêtre de connexion à Amazon est encore ouverte, rien n'est lu. */
+  etat: 'lue' | 'pas_prime' | 'deconnecte' | 'page_changee' | 'hors_ligne' | 'delai' | 'connexion_ouverte';
+  /** La page a montré le repère d'un compte connecté (jamais deviné : faux quand on ne sait pas). */
+  connecte: boolean;
+  /** La liste gardée : la nouvelle si la lecture a réussi, sinon la dernière (ou rien). */
+  liste: ListeLuna | null;
 }
 
 /** Le bilan d'un passage sur les jeux PS Plus du mois. */
@@ -2415,7 +2447,11 @@ export const api = {
   /** Le vrai état du compte Epic du profil (page cachée) : vrai, faux, ou null si pas sûr. */
   gratuitsVerifierEpic: () => appeler<boolean | null>('gratuits_verifier_epic'),
   gratuitsConnexion: (boutique: 'gog' | 'prime') => appeler<void>('gratuits_connexion', { boutique }),
-  gratuitsRecuperer: (boutique: 'gog' | 'prime') => appeler<Recolte>('gratuits_recuperer', { boutique }),
+  gratuitsRecuperer: (boutique: 'gog') => appeler<Recolte>('gratuits_recuperer', { boutique }),
+  /** Lot LU1 : lit les offres d'Amazon Prime sur Luna (fenêtre cachée, lecture seule, 10 à 30 s). */
+  gratuitsLunaLire: () => appeler<LectureLuna>('gratuits_luna_lire'),
+  /** Lot LU1 : la dernière liste des offres gardée pour le profil ouvert (sans réseau). */
+  gratuitsLunaGardee: () => appeler<ListeLuna | null>('gratuits_luna_gardee'),
   gratuitsConnexionPlaystation: () => appeler<void>('gratuits_connexion_playstation'),
   gratuitsPsPlus: () => appeler<RecoltePsPlus>('gratuits_psplus'),
   gratuitsObtenirEpic: (slug: string) => appeler<{ etat: string; motif?: string }>('gratuits_obtenir_epic', { slug }),
@@ -2975,7 +3011,10 @@ export function adresseLogoDuJeu(id: number): string {
 export const adresseImageBoutique = (boutique: string, id: string) => `http://boutique.localhost/${boutique}/${encodeURIComponent(id)}`;
 
 /** Une image publique de boutique (GOG, Steam), servie et gardée en cache par le cœur. */
-export const adresseImageParUrl = (url: string) => `http://boutique.localhost/image/${encodeURIComponent(url)}`;
+export const adresseImageParUrl = (url: string, largeur?: LargeurImage) =>
+  `http://boutique.localhost/image/${encodeURIComponent(url)}${largeur ? `?largeur=${largeur}` : ''}`;
+/** Les largeurs d'image réduite que le cœur accepte (`boutiques::LARGEURS_PERMISES`). */
+export type LargeurImage = 200 | 300 | 400 | 600;
 
 /** L'adresse de la vidéo de fond d'un skin (servie par le cœur, gardée pour ce PC). */
 export const adresseFond = (skin: string) => `http://fond.localhost/${encodeURIComponent(skin)}`;

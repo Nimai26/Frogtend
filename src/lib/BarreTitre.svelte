@@ -77,7 +77,7 @@
   {#if profil}
     <nav aria-label="Navigation principale">
       {#each liens as l (l.href)}
-        <a class="lien" class:actif={chemin === l.href} href={l.href}>
+        <a class="lien" class:actif={chemin === l.href || (l.href === '/boutiques' && chemin.startsWith('/boutiques/'))} href={l.href}>
           {l.libelle}
           {#if l.href === '/telechargements' && enCours > 0}<span class="nombre">{enCours}</span>{/if}
         </a>

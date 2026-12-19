@@ -9808,13 +9808,23 @@ pub async fn import_ajouter(app: AppHandle, noyau: State<'_, Noyau>, jeux: Vec<c
 /// gestionnaire) : une fenêtre que Frogtend ferme lui-même (rouverte, remplacée) n'annonce jamais rien, et un drapeau
 /// resté levé ne touche jamais une autre fenêtre.
 static DRAPEAU_FENETRE_GOG: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = std::sync::Mutex::new(None);
+/// Le même drapeau pour la fenêtre `boutique-prime` de connexion à Amazon (lot LU1).
+static DRAPEAU_FENETRE_PRIME: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = std::sync::Mutex::new(None);
 
-/// Ferme une fenêtre de boutique (jeux offerts, connexion) PAR FROGTEND : pour GOG, sa fermeture n'est pas annoncée.
+/// Le drapeau de la fenêtre d'une boutique dont la fermeture s'annonce (GOG, Amazon) ; aucune pour les autres.
+fn drapeau_fenetre(boutique: &str) -> Option<&'static std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>> {
+    match boutique {
+        "gog" => Some(&DRAPEAU_FENETRE_GOG),
+        "prime" => Some(&DRAPEAU_FENETRE_PRIME),
+        _ => None,
+    }
+}
+
+/// Ferme une fenêtre de boutique (jeux offerts, connexion) PAR FROGTEND : pour GOG et Amazon, sa fermeture n'est pas
+/// annoncée.
 fn fermer_par_frogtend(boutique: &str, w: &tauri::WebviewWindow) {
-    if boutique == "gog" {
-        if let Some(d) = DRAPEAU_FENETRE_GOG.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            d.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
+    if let Some(d) = drapeau_fenetre(boutique).and_then(|d| d.lock().unwrap_or_else(|e| e.into_inner()).take()) {
+        d.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     let _ = w.close();
 }
@@ -9822,12 +9832,19 @@ fn fermer_par_frogtend(boutique: &str, w: &tauri::WebviewWindow) {
 /// Lot C4a : quand la PERSONNE ferme cette fenêtre de GOG (connexion, ou jeu offert qui demandait de se connecter),
 /// l'interface lit les jeux du compte (se connecter vaut accord), par l'événement `gratuits-ferme` {boutique, profil}.
 fn annoncer_fermeture_gog(app: &AppHandle, w: &tauri::WebviewWindow, profil: &str) {
+    annoncer_fermeture(app, w, profil, "gog");
+}
+
+/// La fermeture par la PERSONNE de la fenêtre de connexion d'une boutique (GOG, Amazon) : l'événement `gratuits-ferme`
+/// {boutique, profil} (Amazon, lot LU1 : l'interface relit alors les offres de Luna).
+fn annoncer_fermeture(app: &AppHandle, w: &tauri::WebviewWindow, profil: &str, boutique: &'static str) {
+    let Some(place) = drapeau_fenetre(boutique) else { return };
     let drapeau = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    *DRAPEAU_FENETRE_GOG.lock().unwrap_or_else(|e| e.into_inner()) = Some(drapeau.clone());
+    *place.lock().unwrap_or_else(|e| e.into_inner()) = Some(drapeau.clone());
     let (a, profil) = (app.clone(), profil.to_string());
     w.on_window_event(move |e| {
         if matches!(e, tauri::WindowEvent::Destroyed) && !drapeau.load(std::sync::atomic::Ordering::SeqCst) {
-            let _ = a.emit("gratuits-ferme", serde_json::json!({"boutique": "gog", "profil": profil}));
+            let _ = a.emit("gratuits-ferme", serde_json::json!({"boutique": boutique, "profil": profil}));
         }
     });
 }
@@ -9841,10 +9858,13 @@ fn refuser_pendant_lecture_gog(app: &AppHandle, boutique: &str) -> Resultat<()> 
     Ok(())
 }
 
-/// Se connecter à GOG ou à Prime Gaming, une fois : la page officielle s'ouvre (navigateur PROPRE AU PROFIL) ;
+/// Se connecter à GOG ou à Amazon (Luna), une fois : la page officielle s'ouvre (navigateur PROPRE AU PROFIL) ;
 /// Frogtend ne voit jamais le mot de passe.
 #[tauri::command]
 pub async fn gratuits_connexion(app: AppHandle, noyau: State<'_, Noyau>, boutique: String) -> Resultat<()> {
+    if boutique == "prime" {
+        return connexion_luna(&app, &noyau).await;
+    }
     let (page, _, _) = crate::gratuits::boutique_offerte(&boutique).ok_or_else(|| Erreur::Refus("Boutique inconnue.".into()))?;
     let p = profil_ouvert(&noyau).await?;
     refuser_pendant_lecture_gog(&app, &boutique)?;
@@ -9871,10 +9891,13 @@ pub async fn gratuits_connexion(app: AppHandle, noyau: State<'_, Noyau>, boutiqu
     Ok(())
 }
 
-/// Récupère les jeux offerts de GOG ou de Prime Gaming : la page officielle s'ouvre CACHÉE ; si ça bloque (connexion,
-/// offres à finir ailleurs, erreur), elle s'affiche et la personne finit (décision de Seb : B, sinon A).
+/// Récupère le jeu offert de GOG : la page officielle s'ouvre CACHÉE ; si ça bloque (connexion, erreur), elle s'affiche
+/// et la personne finit (décision de Seb : B, sinon A). Amazon : pas avant le lot LU2 (le script de 0.36.0 était périmé).
 #[tauri::command]
 pub async fn gratuits_recuperer(app: AppHandle, noyau: State<'_, Noyau>, boutique: String) -> Resultat<crate::gratuits::Recolte> {
+    if boutique == "prime" {
+        return Err(Erreur::Refus("La récupération des offres Amazon arrive bientôt dans Frogtend : pour l'instant, Frogtend les affiche seulement.".into()));
+    }
     let (_, page, script) = crate::gratuits::boutique_offerte(&boutique).ok_or_else(|| Erreur::Refus("Boutique inconnue.".into()))?;
     let p = profil_ouvert(&noyau).await?;
     let dossier = dossier_profil_de(&noyau, &p.id);
@@ -9924,6 +9947,272 @@ pub async fn gratuits_recuperer(app: AppHandle, noyau: State<'_, Noyau>, boutiqu
     }
     noyau.journaliser(&format!("jeux offerts {boutique} : {} obtenu(s), {} déjà, {} à finir, état {}", r.obtenus.len(), r.deja, r.a_finir, r.etat));
     Ok(r)
+}
+
+// ───────────────────────────── Amazon Prime (Luna) : les offres (lot LU1, lecture seule) ─────────────────────────────
+
+/// La fenêtre de connexion à Amazon (visible ; au bureau seulement, décision de Seb du 19/12).
+const FENETRE_PRIME: &str = "boutique-prime";
+/// La fenêtre CACHÉE qui lit les offres sur Luna (jamais montrée en LU1).
+const FENETRE_LUNA_LECTURE: &str = "boutique-prime-lecture";
+/// Le délai SANS NOUVELLE de la page Luna (chargement, puis chaque tour de défilement, puis chaque morceau).
+const DELAI_LUNA_SANS_NOUVELLE: std::time::Duration = std::time::Duration::from_secs(60);
+/// Le plafond d'une lecture entière (20 s pour la connexion, 15 s pour les premières cartes, 60 tours de 1,2 s au plus,
+/// puis 40 morceaux au plus : bien moins de 5 minutes).
+const DELAI_LUNA_PLAFOND: std::time::Duration = std::time::Duration::from_secs(300);
+/// Le verrou d'Amazon (Luna) : une seule opération à la fois, lecture des offres OU ouverture de la connexion
+/// (`gratuits::VerrouLuna`, pris par compare_exchange et rendu par sa garde).
+static VERROU_LUNA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Le motif montré quand une autre opération d'Amazon est en cours.
+const MOTIF_LUNA_OCCUPE: &str = "Frogtend lit déjà les offres sur Luna : attends la fin (moins d'une minute)";
+
+/// Se connecter à Amazon (Luna), une fois : la page officielle s'ouvre (navigateur PROPRE AU PROFIL) ; Frogtend ne
+/// voit jamais le mot de passe. Le script y tourne en mode connexion (il ne lit rien) : quand Luna montre un compte
+/// connecté, l'interface l'apprend par `gratuits-connecte` ({boutique: "prime", profil}) ; quand la personne ferme la
+/// fenêtre, par `gratuits-ferme` (l'interface relit alors les offres).
+async fn connexion_luna(app: &AppHandle, noyau: &Noyau) -> Resultat<()> {
+    let p = profil_ouvert(noyau).await?;
+    // Jamais pendant une lecture (même compte, même navigateur) ; le verrou couvre l'ouverture de la fenêtre.
+    let Some(_verrou) = crate::gratuits::VerrouLuna::prendre(&VERROU_LUNA) else { return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into())) };
+    if app.get_webview_window(FENETRE_LUNA_LECTURE).is_some() {
+        return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into()));
+    }
+    if let Some(w) = app.get_webview_window(FENETRE_PRIME) {
+        // Fermée par Frogtend (rouverte) : pas une fin de connexion à annoncer.
+        fermer_par_frogtend("prime", &w);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    let url = tauri::Url::parse(crate::gratuits::ENTREE_LUNA).map_err(|_| Erreur::Refus("Adresse invalide".into()))?;
+    let (a, profil) = (app.clone(), p.id.clone());
+    // Une remise n'est acceptée que si la DERNIÈRE page chargée est une page de Luna (là seulement tourne le script).
+    let sur_luna = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sur_luna_page = sur_luna.clone();
+    let w = tauri::WebviewWindowBuilder::new(app, FENETRE_PRIME, tauri::WebviewUrl::External(url))
+        .title("Connexion à Amazon — Frogtend")
+        .inner_size(1280.0, 860.0)
+        .center()
+        .data_directory(crate::gratuits::dossier_navigateur(&dossier_profil_de(noyau, &p.id)))
+        .on_new_window(crate::gratuits::fenetre_de_connexion)
+        .on_navigation(move |u| {
+            if let Some(r) = crate::gratuits::lire_remise_luna(u) {
+                if r == crate::gratuits::RemiseLuna::Connecte && sur_luna.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = a.emit("gratuits-connecte", serde_json::json!({"boutique": "prime", "profil": profil}));
+                }
+                return false;
+            }
+            crate::gratuits::site_d_identite(u)
+        })
+        .on_page_load(move |w, charge| {
+            let luna = crate::gratuits::page_luna(charge.url());
+            sur_luna_page.store(luna, std::sync::atomic::Ordering::SeqCst);
+            if matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) && luna {
+                let _ = w.eval(crate::gratuits::script_luna_connexion());
+            }
+        })
+        .build()
+        .map_err(|e| {
+            // L'erreur de Tauri va au journal, jamais à la personne (un motif en français).
+            noyau.journaliser(&format!("connexion Amazon (profil {}) : fenêtre impossible à ouvrir ({e})", p.id));
+            Erreur::Disque("La fenêtre de connexion à Amazon ne s'ouvre pas : réessaie dans un moment".into())
+        })?;
+    annoncer_fermeture(app, &w, &p.id, "prime");
+    let _ = w.set_focus();
+    Ok(())
+}
+
+/// Le résultat d'une lecture des offres de Luna.
+#[derive(Serialize)]
+pub struct LectureLuna {
+    /// `lue`, `pas_prime`, `deconnecte`, `page_changee`, `hors_ligne`, `delai`, ou `connexion_ouverte` (la fenêtre
+    /// de connexion à Amazon est encore ouverte : rien n'est lu).
+    pub etat: &'static str,
+    /// La page a montré le repère d'un compte connecté (vrai pour `lue` et `pas_prime` ; pour `page_changee`, seulement
+    /// si le script l'a vu). Jamais deviné.
+    pub connecte: bool,
+    /// La liste gardée pour CE profil : la nouvelle si la lecture a réussi, sinon la dernière (ou rien).
+    pub liste: Option<crate::gratuits::ListeLuna>,
+}
+
+/// La dernière liste des offres gardée pour le profil ouvert (affichée tout de suite, et hors ligne) ; jamais celle
+/// d'un autre profil.
+#[tauri::command]
+pub async fn gratuits_luna_gardee(noyau: State<'_, Noyau>) -> Resultat<Option<crate::gratuits::ListeLuna>> {
+    let p = profil_ouvert(&noyau).await?;
+    let d = dossier_profil_de(&noyau, &p.id);
+    Ok(tokio::task::spawn_blocking(move || crate::gratuits::lire_luna(&d)).await.ok().flatten())
+}
+
+/// Lit les offres d'Amazon Prime sur Luna (lot LU1, LECTURE SEULE) dans une fenêtre CACHÉE, avec le navigateur du
+/// profil ; la liste lue est gardée sous le dossier du profil. La page n'est jamais montrée (la connexion se fait par
+/// `gratuits_connexion("prime")`, au bureau). Le journal ne reçoit que des nombres et des identifiants.
+#[tauri::command]
+pub async fn gratuits_luna_lire(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<LectureLuna> {
+    let p = profil_ouvert(&noyau).await?;
+    let dossier = dossier_profil_de(&noyau, &p.id);
+    let gardee = || crate::gratuits::lire_luna(&dossier);
+    // La fenêtre de connexion encore ouverte : rien n'est lu (la personne finit ; sa fermeture relance la lecture).
+    if app.get_webview_window(FENETRE_PRIME).is_some() {
+        return Ok(LectureLuna { etat: "connexion_ouverte", connecte: false, liste: gardee() });
+    }
+    // Une seule lecture à la fois (et jamais pendant l'ouverture de la connexion) : verrou atomique, rendu par sa garde.
+    let Some(_verrou) = crate::gratuits::VerrouLuna::prendre(&VERROU_LUNA) else { return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into())) };
+    if app.get_webview_window(FENETRE_LUNA_LECTURE).is_some() {
+        return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into()));
+    }
+    // Un profil qui n'a jamais ouvert de page de boutique n'est pas connecté à Amazon : Luna n'est pas contacté.
+    if !crate::gratuits::dossier_navigateur(&dossier).is_dir() {
+        noyau.journaliser(&format!("offres Luna (profil {}) : pas de navigateur pour ce profil, donc pas connecté", p.id));
+        return Ok(LectureLuna { etat: "deconnecte", connecte: false, liste: gardee() });
+    }
+    // Hors ligne : on le sait AVANT d'ouvrir la fenêtre (jamais 60 s d'attente pour rien).
+    if !luna_joignable().await {
+        noyau.journaliser(&format!("offres Luna (profil {}) : Luna injoignable, pas de lecture", p.id));
+        return Ok(LectureLuna { etat: "hors_ligne", connecte: false, liste: gardee() });
+    }
+    let debut = std::time::Instant::now();
+    let (etat, connecte, nouvelle) = lire_offres_luna(&app, &noyau, &dossier, &p.id).await?;
+    noyau.journaliser(&format!("offres Luna (profil {}) : lecture finie en {} s, état {etat}", p.id, debut.elapsed().as_secs()));
+    let liste = match nouvelle {
+        Some(l) => {
+            // Une écriture impossible (disque plein, droits) est journalisée ; la liste lue est quand même montrée.
+            if let Err(e) = crate::gratuits::ecrire_luna(&dossier, &l) {
+                noyau.journaliser(&format!("offres Luna (profil {}) : liste lue mais pas gardée ({e})", p.id));
+            }
+            Some(l)
+        }
+        None => gardee(),
+    };
+    Ok(LectureLuna { etat, connecte, liste })
+}
+
+/// Luna répond-il (n'importe quelle réponse HTTP) ? Avant la lecture (hors ligne : pas de fenêtre), et après un délai
+/// dépassé (« hors ligne » ou « trop lent »).
+async fn luna_joignable() -> bool {
+    let Ok(c) = crate::boutiques::client() else { return false };
+    c.head(crate::gratuits::ENTREE_LUNA).timeout(std::time::Duration::from_secs(8)).send().await.is_ok()
+}
+
+/// La lecture elle-même : (état, repère de connexion vu, nouvelle liste si elle est complète). Rien n'est écrit ici.
+async fn lire_offres_luna(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, profil: &str) -> Resultat<(&'static str, bool, Option<crate::gratuits::ListeLuna>)> {
+    use crate::gratuits::{PageChargeeLuna, RemiseLuna, SuiteLuna};
+    let (envoi, reception) = std::sync::mpsc::channel::<RemiseLuna>();
+    let envoi = std::sync::Arc::new(std::sync::Mutex::new(envoi));
+    let (envoi_nav, envoi_page) = (envoi.clone(), envoi);
+    // Une remise n'est acceptée que si la DERNIÈRE page chargée est une page de Luna (là seulement tourne le script).
+    let sur_luna = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sur_luna_page = sur_luna.clone();
+    let page = tauri::Url::parse(crate::gratuits::ENTREE_LUNA).map_err(|_| Erreur::Refus("Adresse invalide".into()))?;
+    let w = tauri::WebviewWindowBuilder::new(app, FENETRE_LUNA_LECTURE, tauri::WebviewUrl::External(page))
+        .title("Luna — Frogtend")
+        .inner_size(1280.0, 900.0)
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .data_directory(crate::gratuits::dossier_navigateur(dossier))
+        .on_new_window(crate::gratuits::fenetre_d_automatisation)
+        .on_navigation(move |u| {
+            if let Some(r) = crate::gratuits::lire_remise_luna(u) {
+                if sur_luna.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = envoi_nav.lock().map(|e| e.send(r));
+                }
+                return false;
+            }
+            crate::gratuits::navigation_luna(u)
+        })
+        .on_page_load(move |w, charge| {
+            let sorte = crate::gratuits::page_chargee_luna(charge.url());
+            sur_luna_page.store(sorte == PageChargeeLuna::Luna, std::sync::atomic::Ordering::SeqCst);
+            if !matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) {
+                return;
+            }
+            let envoyer = |r: RemiseLuna| {
+                let _ = envoi_page.lock().map(|e| e.send(r));
+            };
+            match sorte {
+                PageChargeeLuna::Luna => {
+                    let _ = w.eval(crate::gratuits::SCRIPT_LUNA);
+                }
+                // Amazon demande de se connecter : jamais montré ici (la connexion se fait au bureau).
+                PageChargeeLuna::Connexion => envoyer(RemiseLuna::Absent("deconnecte".into())),
+                // Une autre page d'Amazon (ni Luna ni la connexion) : on s'arrête tout de suite.
+                PageChargeeLuna::HorsLuna => envoyer(RemiseLuna::Absent("hors-luna".into())),
+                PageChargeeLuna::Entree => {}
+            }
+        })
+        .build()
+        .map_err(|e| {
+            // L'erreur de Tauri va au journal, jamais à la personne (un motif en français).
+            noyau.journaliser(&format!("offres Luna (profil {profil}) : fenêtre de lecture impossible à ouvrir ({e})"));
+            Erreur::Disque("La lecture des offres de Luna ne démarre pas : réessaie dans un moment".into())
+        })?;
+    let page_js = w.clone();
+    let (app_progres, profil_progres) = (app.clone(), profil.to_string());
+    let suite = tauri::async_runtime::spawn_blocking(move || {
+        let jamais = std::sync::atomic::AtomicBool::new(false);
+        let fin = std::time::Instant::now() + DELAI_LUNA_PLAFOND;
+        let mut r = crate::gratuits::ReceptionLuna::default();
+        loop {
+            // Le délai repart à chaque nouvelle de la page, dans la limite du plafond.
+            let limite = fin.min(std::time::Instant::now() + DELAI_LUNA_SANS_NOUVELLE);
+            let remise = match attendre_ou_arret(&reception, limite, &jamais) {
+                Attendu::Recu(x) => x,
+                Attendu::Fin | Attendu::Arret => return (None, r.recus(), r.cartes()),
+            };
+            // Le nombre de cartes vues, pour la ligne d'attente de l'interface (un nombre seulement).
+            if let RemiseLuna::Progres(n) = &remise {
+                let _ = app_progres.emit("luna-progres", serde_json::json!({"profil": profil_progres, "cartes": n}));
+            }
+            match r.recevoir(remise) {
+                SuiteLuna::Demander(k) => {
+                    let _ = page_js.eval(&format!("window.__frogtendLuna && window.__frogtendLuna({k})"));
+                }
+                SuiteLuna::Attendre => {}
+                s => return (Some(s), r.recus(), r.cartes()),
+            }
+        }
+    })
+    .await;
+    let _ = w.close();
+    let (suite, recus, cartes) = suite.map_err(|_| Erreur::Disque("La lecture des offres de Luna s'est arrêtée brutalement".into()))?;
+    Ok(match suite {
+        Some(SuiteLuna::Fini(prime, offres)) => {
+            let (avant, apres) = cartes.unwrap_or((0, 0));
+            noyau.journaliser(&format!(
+                "offres Luna (profil {profil}) : {avant} carte(s) avant le défilement, {apres} après ; {} offre(s) en {recus} morceau(x) ({}), abonné à Prime : {}",
+                offres.len(),
+                crate::gratuits::bilan_luna(&offres),
+                prime.map_or("inconnu", |p| if p { "oui" } else { "non" })
+            ));
+            let lu_le = crate::noyau::maintenant().parse::<u64>().unwrap_or(0);
+            let etat = if prime == Some(false) { "pas_prime" } else { "lue" };
+            (etat, true, Some(crate::gratuits::ListeLuna { lu_le, prime, offres }))
+        }
+        Some(SuiteLuna::Absent(etape)) if etape == "deconnecte" => ("deconnecte", false, None),
+        Some(SuiteLuna::Absent(etape)) => {
+            noyau.journaliser(&format!("offres Luna (profil {profil}) : pas de liste ({etape})"));
+            ("page_changee", false, None)
+        }
+        Some(SuiteLuna::PageChangee { connecte, reperes }) => {
+            noyau.journaliser(&format!(
+                "offres Luna (profil {profil}) : page changée, aucune carte reconnue ; repère de connexion vu : {connecte} ; repères connus : {}",
+                crate::gratuits::diagnostic_luna(&reperes)
+            ));
+            ("page_changee", connecte, None)
+        }
+        Some(SuiteLuna::Echec(etape)) => {
+            noyau.journaliser(&format!("offres Luna (profil {profil}) : remise refusée par Frogtend ({etape}, {recus} morceau(x) reçu(s)) ; rien n'est écrit"));
+            ("page_changee", false, None)
+        }
+        Some(SuiteLuna::Demander(_) | SuiteLuna::Attendre) | None => {
+            let joignable = luna_joignable().await;
+            noyau.journaliser(&format!(
+                "offres Luna (profil {profil}) : la page s'est tue plus de {} s (ou plus de {} s en tout), {recus} morceau(x) reçu(s) ; Luna joignable : {joignable}",
+                DELAI_LUNA_SANS_NOUVELLE.as_secs(),
+                DELAI_LUNA_PLAFOND.as_secs()
+            ));
+            (if joignable { "delai" } else { "hors_ligne" }, false, None)
+        }
+    })
 }
 
 const FENETRE_PLAYSTATION: &str = "boutique-playstation";

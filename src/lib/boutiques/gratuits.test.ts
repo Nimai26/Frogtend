@@ -34,12 +34,12 @@ describe('messageObtention', () => {
     expect(connexionApres('captcha')).toBeNull();
   });
 
-  it('résume un passage sur GOG ou Prime Gaming', () => {
+  it('résume un passage sur GOG (lot LU1 : plus de « Prime Gaming »)', () => {
     const base = { obtenus: [], deja: 0, a_finir: 0 };
     expect(messageRecolte('gog', { ...base, etat: 'faite', obtenus: ['Beyond Good & Evil'] }).texte).toContain('Beyond Good & Evil');
     expect(messageRecolte('gog', { ...base, etat: 'aucun' }).texte).toContain('pas de jeu offert');
-    expect(messageRecolte('prime', { ...base, etat: 'faite', a_finir: 2 }).ton).toBe('alerte');
-    expect(messageRecolte('prime', { ...base, etat: 'pas_abonne' }).texte).toContain('pas abonné');
+    expect(messageRecolte('gog', { ...base, etat: 'faite', a_finir: 2 }).ton).toBe('alerte');
+    expect(messageRecolte('gog', { ...base, etat: 'pas_abonne' }).texte).not.toContain('Prime');
     expect(messageRecolte('gog', { ...base, etat: 'connexion' }).texte).toContain('Connecte-toi à GOG');
   });
 

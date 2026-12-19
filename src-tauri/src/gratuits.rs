@@ -202,21 +202,20 @@ pub fn lire_titre_psplus(titre: &str) -> Option<RecoltePsPlus> {
     Some(RecoltePsPlus::Erreur { motif: r.strip_prefix("ERREUR:").unwrap_or(r).to_string() })
 }
 
-/// GOG et Prime Gaming (Seb, 02/10 : « Prime Gaming, GOG — mêmes principes » qu'Epic) : la page officielle, cachée,
-/// avec la connexion propre au profil ; le script rend un bilan JSON par le titre.
+/// GOG (Seb, 02/10 : « mêmes principes » qu'Epic) : la page officielle, cachée, avec la connexion propre au profil ;
+/// le script rend un bilan JSON par le titre. Amazon Prime a sa propre voie depuis le lot LU1 (Luna, plus bas) : le
+/// script de 0.36.0 visait gaming.amazon.com en anglais et se taisait sur Luna.
 pub const SCRIPT_GOG: &str = include_str!("../ressources/gratuits/gog.js");
-pub const SCRIPT_PRIME: &str = include_str!("../ressources/gratuits/prime.js");
 
 /// (page de connexion, page de récupération, script) d'une boutique.
 pub fn boutique_offerte(b: &str) -> Option<(&'static str, &'static str, &'static str)> {
     match b {
         "gog" => Some(("https://www.gog.com/en", "https://www.gog.com/en", SCRIPT_GOG)),
-        "prime" => Some(("https://gaming.amazon.com/home", "https://gaming.amazon.com/home", SCRIPT_PRIME)),
         _ => None,
     }
 }
 
-/// Le bilan d'un passage sur GOG ou Prime Gaming.
+/// Le bilan d'un passage sur GOG.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Recolte {
     /// `faite`, `connexion`, `aucun` (pas de jeu offert en ce moment), `pas_abonne` (Prime), `erreur`.
@@ -392,18 +391,7 @@ pub fn numero_gog(s: &str) -> bool {
 /// d'une forme inattendue est refusé EN ENTIER (`None`) : un id qui n'est pas un numéro, un titre vide, un champ en trop
 /// ou en moins veulent dire que la page a changé — jamais une liste devinée.
 fn lire_morceau_gog(fragment: &str) -> Option<(usize, usize, Vec<JeuGogLu>)> {
-    let mut parts = fragment.splitn(3, '/');
-    let k: usize = parts.next()?.parse().ok()?;
-    let n: usize = parts.next()?.parse().ok()?;
-    if n == 0 || n > MORCEAUX_GOG_MAX || k >= n {
-        return None;
-    }
-    let brut = crate::boutiques::base64url(parts.next()?)?;
-    let v: Value = serde_json::from_slice(&brut).ok()?;
-    let l = v.as_array()?;
-    if l.len() > 100 {
-        return None;
-    }
+    let (k, n, l) = decouper_morceau(fragment, MORCEAUX_GOG_MAX, 100)?;
     let mut jeux = Vec::with_capacity(l.len());
     for j in l {
         let a = j.as_array().filter(|a| a.len() == 3)?;
@@ -413,6 +401,34 @@ fn lire_morceau_gog(fragment: &str) -> Option<(usize, usize, Vec<JeuGogLu>)> {
         jeux.push(JeuGogLu { id: id.to_string(), titre: titre.to_string(), image: image.to_string() });
     }
     Some((k, n, jeux))
+}
+
+/// Le découpage commun d'un morceau remis par une page (GOG, Luna) : `<k>/<n>/<JSON en base64url>`, le JSON étant une
+/// liste d'au plus `par_morceau` éléments ; `n` de 1 à `max_morceaux`, `k < n`. Toute autre forme : `None`.
+fn decouper_morceau(fragment: &str, max_morceaux: usize, par_morceau: usize) -> Option<(usize, usize, Vec<Value>)> {
+    let mut parts = fragment.splitn(3, '/');
+    let k: usize = parts.next()?.parse().ok()?;
+    let n: usize = parts.next()?.parse().ok()?;
+    if n == 0 || n > max_morceaux || k >= n {
+        return None;
+    }
+    let brut = crate::boutiques::base64url(parts.next()?)?;
+    let v: Value = serde_json::from_slice(&brut).ok()?;
+    let l = v.as_array()?;
+    if l.len() > par_morceau {
+        return None;
+    }
+    Some((k, n, l.clone()))
+}
+
+/// Une étape remise par une page, réduite à des caractères sûrs (lettres, chiffres, tirets), 60 au plus.
+fn etape_sure(fragment: &str) -> String {
+    let etape: String = fragment.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect();
+    if etape.is_empty() {
+        "sans-detail".into()
+    } else {
+        etape
+    }
 }
 
 /// Une navigation vers `https://frogtend.invalid/gog-compte#<userId>`, `…/gog-jeux#<k>/<n>/<données>` ou
@@ -600,8 +616,446 @@ pub fn site_d_identite(url: &tauri::Url) -> bool {
     ];
     const DOMAINES: [&str; 10] = ["epicgames.com", "playstation.com", "sony.com", "gog.com", "facebook.com", "xbox.com", "nintendo.com", "disney.com", "lego.com", "amazon.com"];
     // Amazon : ses sites nationaux (`*.amazon.<pays>`), jamais un « amazon » au milieu d'un autre domaine.
-    const AMAZON: [&str; 14] = ["fr", "de", "it", "es", "nl", "se", "pl", "ca", "co.uk", "co.jp", "com.au", "com.br", "com.be", "com.mx"];
-    EXACTS.contains(&h.as_str()) || DOMAINES.iter().any(|d| sous(d)) || AMAZON.iter().any(|p| sous(&format!("amazon.{p}")))
+    EXACTS.contains(&h.as_str()) || DOMAINES.iter().any(|d| sous(d)) || PAYS_AMAZON.iter().any(|p| sous(&format!("amazon.{p}")))
+}
+
+/// Les sites nationaux d'Amazon (`amazon.<pays>`), en plus d'`amazon.com`.
+const PAYS_AMAZON: [&str; 14] = ["fr", "de", "it", "es", "nl", "se", "pl", "ca", "co.uk", "co.jp", "com.au", "com.br", "com.be", "com.mx"];
+
+/// L'hôte (en minuscules, sans point final) d'une adresse https sans port ni identifiant ; sinon `None`.
+fn hote_https(url: &tauri::Url) -> Option<String> {
+    (url.scheme() == "https" && url.port().is_none() && url.username().is_empty() && url.password().is_none())
+        .then(|| url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()))
+        .flatten()
+}
+
+/// `amazon.com`, `amazon.<pays>` ou l'un de leurs sous-domaines (jamais « amazon » au milieu d'un autre domaine).
+fn hote_amazon(h: &str) -> bool {
+    std::iter::once("com").chain(PAYS_AMAZON).any(|p| {
+        let d = format!("amazon.{p}");
+        h == d || h.ends_with(&format!(".{d}"))
+    })
+}
+
+/// `luna.amazon.com` ou `luna.amazon.<pays>`, exactement.
+fn hote_luna(h: &str) -> bool {
+    std::iter::once("com").chain(PAYS_AMAZON).any(|p| h == format!("luna.amazon.{p}"))
+}
+
+// ───────────────────────────── Amazon Prime (Luna) : les offres (lot LU1, lecture seule) ─────────────────────────────
+
+/// Le script de la fenêtre CACHÉE qui lit les offres d'Amazon Prime sur Luna (lot LU1) : voir `lire_remise_luna`.
+pub const SCRIPT_LUNA: &str = include_str!("../ressources/gratuits/luna.js");
+
+/// L'adresse d'entrée : gaming.amazon.com redirige vers la page Luna du pays du compte (relevé avec Seb le 19/12 :
+/// `luna.amazon.fr`, liste « Récupérer des jeux »). Réglée ici seulement, jamais dans l'interface.
+pub const ENTREE_LUNA: &str = "https://gaming.amazon.com/home";
+
+/// Le plus grand nombre de morceaux accepté (25 offres par morceau : 1 000 offres, bien au-delà d'une vraie page).
+pub const MORCEAUX_LUNA_MAX: usize = 40;
+/// Le nombre d'offres d'un morceau (le même que `PAR_MORCEAU` de `luna.js`).
+pub const OFFRES_PAR_MORCEAU_LUNA: usize = 25;
+
+/// Le script de la fenêtre de CONNEXION à Amazon : le même, en mode connexion (il ne lit rien et dit seulement
+/// « connecté » quand Luna montre un compte connecté).
+pub fn script_luna_connexion() -> String {
+    format!("window.__frogtendMode = 'connexion';\n{SCRIPT_LUNA}")
+}
+
+/// Les boutiques d'une offre Luna (la pastille de la vignette).
+pub const BOUTIQUES_LUNA: [&str; 6] = ["amazon", "epic", "gog", "legacy", "luna", "inconnue"];
+/// Les états d'une offre Luna (le bouton de la carte).
+pub const ETATS_LUNA: [&str; 4] = ["a_recuperer", "recupere", "jouer", "inconnu"];
+
+/// Une offre d'Amazon Prime telle que Frogtend la garde : seulement ces champs, jamais un autre texte de la page.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct OffreLuna {
+    pub titre: String,
+    /// La vignette, seulement sous la forme stricte des images d'Amazon (`boutiques::image_autorisee`).
+    #[serde(default)]
+    pub image: Option<String>,
+    /// `amazon`, `epic`, `gog`, `legacy`, `luna` ou `inconnue`.
+    pub boutique: String,
+    /// `a_recuperer`, `recupere`, `jouer` (jeu Luna en nuage) ou `inconnu`.
+    pub etat: String,
+    /// La fiche de l'offre sur Luna (https, hôte Luna exact, sans paramètre).
+    #[serde(default)]
+    pub lien: Option<String>,
+    /// AAAA-MM-JJ, si la carte la montre.
+    #[serde(default)]
+    pub date_limite: Option<String>,
+}
+
+/// La dernière liste des offres lue pour un profil (`<profil>/gratuits/luna.json`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ListeLuna {
+    /// Quand elle a été lue (secondes depuis 1970).
+    pub lu_le: u64,
+    /// Abonné à Prime : vrai, faux, ou `None` si la page ne permettait pas de le dire.
+    #[serde(default)]
+    pub prime: Option<bool>,
+    #[serde(default)]
+    pub offres: Vec<OffreLuna>,
+}
+
+/// Une adresse de fiche d'offre : https, hôte Luna exact, sans identifiant ni port ; rendue sans paramètre ni ancre.
+pub fn lien_luna(brut: &str) -> Option<String> {
+    let u = tauri::Url::parse(brut.trim()).ok()?;
+    // L'adresse est RECONSTRUITE avec l'hôte nettoyé (minuscules, sans point final) : jamais l'hôte brut de la page.
+    let h = hote_https(&u).filter(|h| hote_luna(h))?;
+    let s = format!("https://{h}{}", u.path());
+    (s.len() <= 500).then_some(s)
+}
+
+/// Une date limite AAAA-MM-JJ plausible (mois 1-12, jour 1-31), sinon `None`.
+pub fn date_luna(brut: &str) -> Option<String> {
+    let b = brut.as_bytes();
+    let chiffres = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !chiffres(0..4) || !chiffres(5..7) || !chiffres(8..10) {
+        return None;
+    }
+    let (m, j): (u32, u32) = (brut[5..7].parse().ok()?, brut[8..10].parse().ok()?);
+    ((1..=12).contains(&m) && (1..=31).contains(&j)).then(|| brut.to_string())
+}
+
+/// Une offre remise par la page (`[titre, image, boutique, etat, lien, date]`, des textes). `None` : forme inattendue
+/// (le morceau entier est alors refusé). Une image, un lien ou une date d'une forme non permise sont seulement oubliés.
+fn offre_luna(v: &Value) -> Option<OffreLuna> {
+    let a = v.as_array().filter(|a| a.len() == 6)?;
+    let s: Vec<&str> = a.iter().map(Value::as_str).collect::<Option<_>>()?;
+    let titre = s[0].trim();
+    if titre.is_empty() || titre.chars().count() > 300 || !BOUTIQUES_LUNA.contains(&s[2]) || !ETATS_LUNA.contains(&s[3]) {
+        return None;
+    }
+    Some(OffreLuna {
+        titre: titre.to_string(),
+        image: Some(s[1].trim()).filter(|i| crate::boutiques::image_luna_permise(i)).map(String::from),
+        boutique: s[2].to_string(),
+        etat: s[3].to_string(),
+        lien: lien_luna(s[4]),
+        date_limite: date_luna(s[5]),
+    })
+}
+
+/// Ce que la page de Luna remet au cœur par une navigation (annulée) vers `https://frogtend.invalid/…`.
+#[derive(PartialEq)]
+pub enum RemiseLuna {
+    /// La page avance (le nombre de cartes vues) : le délai sans nouvelle repart de zéro.
+    Progres(usize),
+    /// La liste est prête : abonné à Prime (ou `None`), le nombre de morceaux, et le nombre de cartes vues avant et
+    /// après le défilement (pour le journal).
+    Entete { prime: Option<bool>, n: usize, cartes: (usize, usize) },
+    /// Le morceau `k` sur `n`.
+    Morceau { k: usize, n: usize, offres: Vec<OffreLuna> },
+    /// Pas de liste : l'étape (caractères sûrs).
+    Absent(String),
+    /// Aucune carte reconnue : le repère de connexion était-il présent (`c1`) ? Puis le relevé : nos repères CONNUS
+    /// (`REPERES_LUNA`) et leur nombre, rien d'autre.
+    PageChangee { connecte: bool, reperes: Vec<(String, u32)> },
+    /// Fenêtre de connexion : Luna montre un compte connecté.
+    Connecte,
+}
+
+impl std::fmt::Debug for RemiseLuna {
+    // D'un morceau, seulement sa place et sa taille : jamais un titre ni une adresse (journal, message d'un test).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RemiseLuna::Progres(n) => write!(f, "Progres({n})"),
+            RemiseLuna::Entete { prime, n, cartes } => write!(f, "Entete(prime {prime:?}, {n} morceau(x), cartes {} puis {})", cartes.0, cartes.1),
+            RemiseLuna::Morceau { k, n, offres } => write!(f, "Morceau({k}/{n}, {} offre(s))", offres.len()),
+            RemiseLuna::Absent(e) => write!(f, "Absent({e})"),
+            RemiseLuna::PageChangee { connecte, reperes } => write!(f, "PageChangee(connecté {connecte}, {})", diagnostic_luna(reperes)),
+            RemiseLuna::Connecte => f.write_str("Connecte"),
+        }
+    }
+}
+
+/// Le relevé de diagnostic en une ligne pour le journal : `nom:nombre, …` (des identifiants et des nombres seulement).
+pub fn diagnostic_luna(d: &[(String, u32)]) -> String {
+    if d.is_empty() {
+        return "aucun repère data-a-target".into();
+    }
+    d.iter().map(|(n, c)| format!("{n}:{c}")).collect::<Vec<_>>().join(", ")
+}
+
+/// Les seuls noms qu'un relevé de diagnostic peut contenir : les clés de `SEL` dans `luna.js` (nos repères connus),
+/// plus `total` (le nombre de tous les éléments `data-a-target`). Jamais un nom lu dans la page.
+pub const REPERES_LUNA: [&str; 11] = ["connecte", "connexion", "ongletJeux", "liste", "offre", "commentJouer", "titre", "fiche", "essaiPrime", "bandeau", "total"];
+
+/// Le relevé remis (`c<0|1>.` puis `[[nom, nombre], …]` en base64url) : (repère de connexion vu, relevé). Un nom qui
+/// n'est pas dans `REPERES_LUNA` fait rejeter tout le relevé. Une forme inattendue : pas connecté, relevé vide (la
+/// page a quand même changé).
+fn lire_diagnostic_luna(fragment: &str) -> (bool, Vec<(String, u32)>) {
+    let (connecte, reste) = match fragment.split_once('.') {
+        Some(("c1", r)) => (true, r),
+        Some(("c0", r)) => (false, r),
+        _ => return (false, Vec::new()),
+    };
+    let lu = || -> Option<Vec<(String, u32)>> {
+        let v: Value = serde_json::from_slice(&crate::boutiques::base64url(reste)?).ok()?;
+        let l = v.as_array().filter(|l| l.len() <= REPERES_LUNA.len())?;
+        l.iter()
+            .map(|x| {
+                let a = x.as_array().filter(|a| a.len() == 2)?;
+                let nom = a[0].as_str().filter(|n| REPERES_LUNA.contains(n))?;
+                let nombre = u32::try_from(a[1].as_u64()?).ok()?;
+                Some((nom.to_string(), nombre))
+            })
+            .collect()
+    };
+    (connecte, lu().unwrap_or_default())
+}
+
+/// Une navigation vers `https://frogtend.invalid/luna-…` : la remise de la page (que l'appelant ANNULE). Toute autre
+/// adresse : `None` (navigation ordinaire). Une remise de forme inattendue : `Absent` (jamais une valeur devinée).
+pub fn lire_remise_luna(url: &tauri::Url) -> Option<RemiseLuna> {
+    if url.scheme() != "https" || url.host_str() != Some("frogtend.invalid") || url.port().is_some() {
+        return None;
+    }
+    let fragment = url.fragment().unwrap_or("");
+    Some(match url.path() {
+        "/luna-progres" => RemiseLuna::Progres(fragment.parse().unwrap_or(0)),
+        "/luna-entete" => {
+            let parties: Vec<&str> = fragment.split('-').collect();
+            let lu = (parties.len() == 4).then_some(()).and_then(|_| {
+                let prime = match parties[0] {
+                    "1" => Some(true),
+                    "0" => Some(false),
+                    "x" => None,
+                    _ => return None,
+                };
+                let n: usize = parties[1].parse().ok().filter(|n| (1..=MORCEAUX_LUNA_MAX).contains(n))?;
+                let nombre = |t: &str| t.parse::<usize>().ok().filter(|c| *c <= 100_000);
+                Some(RemiseLuna::Entete { prime, n, cartes: (nombre(parties[2])?, nombre(parties[3])?) })
+            });
+            lu.unwrap_or_else(|| RemiseLuna::Absent("entete-de-forme-inattendue".into()))
+        }
+        "/luna-offres" => {
+            let lu = decouper_morceau(fragment, MORCEAUX_LUNA_MAX, OFFRES_PAR_MORCEAU_LUNA)
+                .and_then(|(k, n, l)| Some(RemiseLuna::Morceau { k, n, offres: l.iter().map(offre_luna).collect::<Option<_>>()? }));
+            lu.unwrap_or_else(|| RemiseLuna::Absent("morceau-de-forme-inattendue".into()))
+        }
+        "/luna-changee" => {
+            let (connecte, reperes) = lire_diagnostic_luna(fragment);
+            RemiseLuna::PageChangee { connecte, reperes }
+        }
+        "/luna-connecte" => RemiseLuna::Connecte,
+        _ => RemiseLuna::Absent(etape_sure(fragment)),
+    })
+}
+
+/// Où en est la réception d'une liste Luna (pur, testé) : l'en-tête d'abord, puis les morceaux 0 … n-1 DANS L'ORDRE.
+#[derive(Default)]
+pub struct ReceptionLuna {
+    entete: Option<(Option<bool>, usize)>,
+    recus: usize,
+    offres: Vec<OffreLuna>,
+    /// Le nombre de cartes vues avant et après le défilement (en-tête ; pour le journal).
+    cartes: Option<(usize, usize)>,
+}
+
+/// Ce que le cœur fait après une remise de Luna.
+#[derive(PartialEq)]
+pub enum SuiteLuna {
+    /// Demander à la page le morceau `k`.
+    Demander(usize),
+    /// Attendre la suite (la page avance).
+    Attendre,
+    /// Tout est reçu : (abonné à Prime, offres sans doublon).
+    Fini(Option<bool>, Vec<OffreLuna>),
+    /// La page dit pourquoi elle n'a rien (étape sûre).
+    Absent(String),
+    /// Aucune carte reconnue : (repère de connexion vu, relevé de diagnostic).
+    PageChangee { connecte: bool, reperes: Vec<(String, u32)> },
+    /// La remise ne suit pas le protocole : échec, rien n'est écrit.
+    Echec(String),
+}
+
+impl std::fmt::Debug for SuiteLuna {
+    // Écrit à la main : d'une liste finie, seulement des nombres, jamais un titre ni une adresse (journal, test).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SuiteLuna::Demander(k) => write!(f, "Demander({k})"),
+            SuiteLuna::Attendre => f.write_str("Attendre"),
+            SuiteLuna::Fini(prime, offres) => write!(f, "Fini(prime {prime:?}, {} offre(s) : {})", offres.len(), bilan_luna(offres)),
+            SuiteLuna::Absent(e) => write!(f, "Absent({e})"),
+            SuiteLuna::PageChangee { connecte, reperes } => write!(f, "PageChangee(connecté {connecte}, {})", diagnostic_luna(reperes)),
+            SuiteLuna::Echec(e) => write!(f, "Echec({e})"),
+        }
+    }
+}
+
+impl ReceptionLuna {
+    pub fn recevoir(&mut self, r: RemiseLuna) -> SuiteLuna {
+        match r {
+            RemiseLuna::Absent(e) => SuiteLuna::Absent(e),
+            RemiseLuna::PageChangee { connecte, reperes } => SuiteLuna::PageChangee { connecte, reperes },
+            // Une remise de la fenêtre de connexion n'a rien à faire ici.
+            RemiseLuna::Connecte => SuiteLuna::Attendre,
+            RemiseLuna::Progres(_) if self.recus == 0 => SuiteLuna::Attendre,
+            RemiseLuna::Progres(_) => SuiteLuna::Echec("page-rechargee-pendant-la-remise".into()),
+            RemiseLuna::Entete { prime, n, cartes } => match self.entete {
+                None => {
+                    self.entete = Some((prime, n));
+                    self.cartes = Some(cartes);
+                    SuiteLuna::Demander(0)
+                }
+                // La page s'est rechargée avant le premier morceau : son script redonne le même en-tête.
+                Some(e) if e == (prime, n) && self.recus == 0 => {
+                    self.cartes = Some(cartes);
+                    SuiteLuna::Demander(0)
+                }
+                Some(_) => SuiteLuna::Echec("page-rechargee-pendant-la-remise".into()),
+            },
+            RemiseLuna::Morceau { k, n, offres } => {
+                let Some((prime, attendu)) = self.entete else { return SuiteLuna::Echec("morceau-avant-l-entete".into()) };
+                if n != attendu {
+                    return SuiteLuna::Echec("nombre-de-morceaux-change".into());
+                }
+                if k != self.recus {
+                    return SuiteLuna::Echec("morceau-dans-le-desordre".into());
+                }
+                self.recus += 1;
+                for o in offres {
+                    if !self.offres.iter().any(|x| x.titre == o.titre && x.lien == o.lien) {
+                        self.offres.push(o);
+                    }
+                }
+                if self.recus == n {
+                    SuiteLuna::Fini(prime, std::mem::take(&mut self.offres))
+                } else {
+                    SuiteLuna::Demander(self.recus)
+                }
+            }
+        }
+    }
+
+    /// Le nombre de morceaux reçus (journal).
+    pub fn recus(&self) -> usize {
+        self.recus
+    }
+
+    /// Le nombre de cartes vues avant et après le défilement, si l'en-tête est arrivé (journal).
+    pub fn cartes(&self) -> Option<(usize, usize)> {
+        self.cartes
+    }
+}
+
+/// La fenêtre cachée de lecture des offres peut-elle aller à cette adresse ? HTTPS, port normal, sans identifiant, et
+/// un site d'Amazon (`amazon.com`, `amazon.<pays>` et leurs sous-domaines : Luna, gaming.amazon.com et les pages de
+/// connexion d'Amazon). Rien d'autre.
+pub fn navigation_luna(url: &tauri::Url) -> bool {
+    hote_https(url).is_some_and(|h| hote_amazon(&h))
+}
+
+/// Est-ce une page de Luna elle-même (seule origine où tourne le script) ?
+pub fn page_luna(url: &tauri::Url) -> bool {
+    hote_https(url).is_some_and(|h| hote_luna(&h))
+}
+
+/// Est-ce la page de connexion d'Amazon (`/ap/signin` d'un site Amazon) ? Dans la fenêtre cachée, elle veut dire « pas
+/// connecté » (la page ne serait jamais montrée).
+pub fn page_connexion_amazon(url: &tauri::Url) -> bool {
+    hote_https(url).is_some_and(|h| hote_amazon(&h)) && url.path().starts_with("/ap/")
+}
+
+/// Ce que la fenêtre CACHÉE fait d'une page chargée (pur, testé).
+#[derive(Debug, PartialEq)]
+pub enum PageChargeeLuna {
+    /// Une page de Luna : le script y tourne.
+    Luna,
+    /// L'adresse d'entrée (gaming.amazon.com, qui redirige vers Luna) : on attend la suite.
+    Entree,
+    /// La page de connexion d'Amazon : « pas connecté ».
+    Connexion,
+    /// Une autre page d'Amazon : « hors de Luna », tout de suite (jamais 60 s d'attente pour rien).
+    HorsLuna,
+}
+
+/// Le sort d'une page chargée dans la fenêtre cachée (seules les pages d'Amazon y arrivent : `navigation_luna`).
+pub fn page_chargee_luna(url: &tauri::Url) -> PageChargeeLuna {
+    let entree = tauri::Url::parse(ENTREE_LUNA).ok().and_then(|e| e.host_str().map(str::to_string));
+    if page_luna(url) {
+        PageChargeeLuna::Luna
+    } else if page_connexion_amazon(url) {
+        PageChargeeLuna::Connexion
+    } else if hote_https(url).is_some_and(|h| Some(h) == entree) {
+        PageChargeeLuna::Entree
+    } else {
+        PageChargeeLuna::HorsLuna
+    }
+}
+
+/// Le verrou d'Amazon (Luna) : une seule opération à la fois (lecture des offres OU ouverture de la connexion), pris
+/// par `compare_exchange`, rendu à la fin de la garde (même sur une erreur ou une panique).
+pub struct VerrouLuna(&'static std::sync::atomic::AtomicBool);
+
+impl VerrouLuna {
+    /// Prend le verrou ; `None` s'il est déjà pris.
+    pub fn prendre(drapeau: &'static std::sync::atomic::AtomicBool) -> Option<VerrouLuna> {
+        use std::sync::atomic::Ordering;
+        drapeau.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| VerrouLuna(drapeau))
+    }
+}
+
+impl Drop for VerrouLuna {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Le fichier de la dernière liste lue d'un profil.
+pub fn fichier_luna(dossier_profil: &Path) -> PathBuf {
+    dossier_profil.join("gratuits").join("luna.json")
+}
+
+/// La dernière liste lue pour CE profil (jamais celle d'un autre : elle est rangée sous son dossier). Relue avec les
+/// mêmes règles qu'à la remise (une image, un lien ou une date d'une forme non permise sont oubliés). `None` : pas
+/// encore lue, ou illisible.
+pub fn lire_luna(dossier_profil: &Path) -> Option<ListeLuna> {
+    let mut l: ListeLuna = serde_json::from_slice(&std::fs::read(fichier_luna(dossier_profil)).ok()?).ok()?;
+    // Les mêmes plafonds qu'à la remise : un titre de 300 caractères au plus, 1 000 offres au plus, sans doublon.
+    l.offres.retain(|o| {
+        let t = o.titre.trim();
+        !t.is_empty() && t.chars().count() <= 300 && BOUTIQUES_LUNA.contains(&o.boutique.as_str()) && ETATS_LUNA.contains(&o.etat.as_str())
+    });
+    for o in &mut l.offres {
+        o.titre = o.titre.trim().to_string();
+        o.image = o.image.take().filter(|i| crate::boutiques::image_luna_permise(i));
+        o.lien = o.lien.take().and_then(|x| lien_luna(&x));
+        o.date_limite = o.date_limite.take().and_then(|x| date_luna(&x));
+    }
+    let mut vues = std::collections::HashSet::new();
+    l.offres.retain(|o| vues.insert((o.titre.clone(), o.lien.clone())));
+    l.offres.truncate(MORCEAUX_LUNA_MAX * OFFRES_PAR_MORCEAU_LUNA);
+    Some(l)
+}
+
+/// Écrit la liste d'un profil par un fichier provisoire renommé ensuite (une coupure en pleine écriture ne laisse
+/// jamais un fichier à moitié écrit).
+pub fn ecrire_luna(dossier_profil: &Path, l: &ListeLuna) -> Resultat<()> {
+    let f = fichier_luna(dossier_profil);
+    let dossier = f.parent().ok_or_else(|| Erreur::Disque("Dossier du profil introuvable.".into()))?;
+    std::fs::create_dir_all(dossier)?;
+    let provisoire = dossier.join("luna.json.provisoire");
+    let octets = serde_json::to_vec_pretty(l).map_err(|_| Erreur::Disque("Liste des offres impossible à écrire.".into()))?;
+    {
+        // Écrit ET posé sur le disque avant le renommage (une coupure de courant ne laisse jamais un fichier vide).
+        use std::io::Write;
+        let mut fichier = std::fs::File::create(&provisoire)?;
+        fichier.write_all(&octets)?;
+        fichier.sync_all()?;
+    }
+    if let Err(e) = std::fs::rename(&provisoire, &f) {
+        let _ = std::fs::remove_file(&provisoire);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Le bilan d'une liste pour le journal : des nombres par état, jamais un titre.
+pub fn bilan_luna(offres: &[OffreLuna]) -> String {
+    ETATS_LUNA.iter().map(|e| format!("{e} {}", offres.iter().filter(|o| o.etat == *e).count())).collect::<Vec<_>>().join(", ")
 }
 
 /// Les fenêtres que la page d'une boutique ouvre elle-même dans une fenêtre de CONNEXION (connexion par Google, Apple,
@@ -945,8 +1399,8 @@ mod tests {
         assert_eq!(lire_titre_recolte("GOG.com"), None);
         // Les scripts n'agissent que sur la page officielle, et GOG passe par l'adresse officielle de récupération.
         assert!(SCRIPT_GOG.contains("location.hostname !== 'www.gog.com'") && SCRIPT_GOG.contains("'/giveaway/claim'"));
-        assert!(SCRIPT_PRIME.contains("location.hostname !== 'gaming.amazon.com'"));
-        assert!(boutique_offerte("prime").is_some() && boutique_offerte("epic").is_none());
+        // Lot LU1 : plus de script Prime périmé ; Amazon passe par Luna (`SCRIPT_LUNA`).
+        assert!(boutique_offerte("gog").is_some() && boutique_offerte("prime").is_none() && boutique_offerte("epic").is_none());
     }
 
     /// Encode en base64url sans remplissage (comme `gog-jeux.js`).
@@ -1109,6 +1563,343 @@ mod tests {
         // Le script n'agit que sur la page officielle et ne parle qu'à la boutique elle-même.
         assert!(SCRIPT_GOG_JEUX.contains("location.hostname !== 'www.gog.com'") && SCRIPT_GOG_JEUX.contains("credentials: 'same-origin'"));
         assert!(navigation_gog(&tauri::Url::parse(PAGE_GOG).unwrap()));
+    }
+
+    // ───── Lot LU1 : les offres d'Amazon Prime sur Luna ─────
+
+    const IMAGE_LUNA: &str = "https://m.media-amazon.com/images/I/71BlCQMmcSL._FMwebp_.jpg";
+
+    fn morceau_luna(k: usize, n: usize, offres: serde_json::Value) -> tauri::Url {
+        tauri::Url::parse(&format!("https://frogtend.invalid/luna-offres#{k}/{n}/{}", b64(offres.to_string().as_bytes()))).unwrap()
+    }
+
+    fn offre(titre: &str, etat: &str) -> OffreLuna {
+        OffreLuna { titre: titre.into(), image: None, boutique: "amazon".into(), etat: etat.into(), lien: None, date_limite: None }
+    }
+
+    #[test]
+    fn la_remise_de_luna_est_lue_strictement() {
+        let u = |s: &str| lire_remise_luna(&tauri::Url::parse(s).unwrap());
+        assert_eq!(u("https://frogtend.invalid/luna-progres#12"), Some(RemiseLuna::Progres(12)));
+        assert_eq!(u("https://frogtend.invalid/luna-progres#x"), Some(RemiseLuna::Progres(0)));
+        assert_eq!(u("https://frogtend.invalid/luna-entete#1-2-12-30"), Some(RemiseLuna::Entete { prime: Some(true), n: 2, cartes: (12, 30) }));
+        assert_eq!(u("https://frogtend.invalid/luna-entete#0-1-0-0"), Some(RemiseLuna::Entete { prime: Some(false), n: 1, cartes: (0, 0) }));
+        assert_eq!(u("https://frogtend.invalid/luna-entete#x-1-3-3"), Some(RemiseLuna::Entete { prime: None, n: 1, cartes: (3, 3) }));
+        let entete_refusee = Some(RemiseLuna::Absent("entete-de-forme-inattendue".into()));
+        for f in ["1-0-1-1", "2-1-1-1", "1-41-1-1", "1-2", "1", "", "1-x-1-1", "oui-1-1-1", "1-1-x-1", "1-1-1-200000", "1-1-1-1-1", "1-1--1"] {
+            assert_eq!(u(&format!("https://frogtend.invalid/luna-entete#{f}")), entete_refusee, "{f}");
+        }
+        // Un morceau juste : les trois états et les boutiques, titres accentués gardés, espaces retirés.
+        let m = lire_remise_luna(&morceau_luna(
+            0,
+            1,
+            json!([
+                [" Été éternel ", IMAGE_LUNA, "epic", "a_recuperer", "https://luna.amazon.fr/claims/ete-eternel/dp/AMZN1?ref=x#y", "2027-01-20"],
+                ["Arcadia Fallen", "", "luna", "jouer", "", ""],
+                ["Jeu pris", "", "gog", "recupere", "", ""],
+                ["Jeu Legacy", "", "legacy", "inconnu", "", ""]
+            ]),
+        ));
+        let Some(RemiseLuna::Morceau { k: 0, n: 1, offres }) = m else { panic!("{m:?}") };
+        assert_eq!(offres.len(), 4);
+        assert_eq!(offres[0].titre, "Été éternel");
+        assert_eq!(offres[0].image.as_deref(), Some(IMAGE_LUNA));
+        assert_eq!(offres[0].lien.as_deref(), Some("https://luna.amazon.fr/claims/ete-eternel/dp/AMZN1"), "sans paramètre ni ancre");
+        assert_eq!(offres[0].date_limite.as_deref(), Some("2027-01-20"));
+        assert_eq!((offres[1].boutique.as_str(), offres[1].etat.as_str(), offres[1].image.as_ref()), ("luna", "jouer", None));
+        // Une image, un lien ou une date hors forme sont seulement oubliés (l'offre reste).
+        let m = lire_remise_luna(&morceau_luna(
+            0,
+            1,
+            json!([["Jeu", "https://evil.example/images/I/71BlCQMmcSL.jpg", "amazon", "a_recuperer", "https://evil.example/claims/x", "20 janv. 2027"]]),
+        ));
+        let Some(RemiseLuna::Morceau { offres, .. }) = m else { panic!("{m:?}") };
+        assert_eq!((offres[0].image.as_ref(), offres[0].lien.as_ref(), offres[0].date_limite.as_ref()), (None, None, None));
+        // Une forme inattendue : tout le morceau est refusé (jamais une liste devinée).
+        let refuse = Some(RemiseLuna::Absent("morceau-de-forme-inattendue".into()));
+        assert_eq!(lire_remise_luna(&morceau_luna(0, 1, json!([["Jeu", "", "steam", "a_recuperer", "", ""]]))), refuse, "boutique inconnue");
+        assert_eq!(lire_remise_luna(&morceau_luna(0, 1, json!([["Jeu", "", "amazon", "achete", "", ""]]))), refuse, "état inconnu");
+        assert_eq!(lire_remise_luna(&morceau_luna(0, 1, json!([["  ", "", "amazon", "a_recuperer", "", ""]]))), refuse, "titre vide");
+        assert_eq!(lire_remise_luna(&morceau_luna(0, 1, json!([["Jeu", "", "amazon", "a_recuperer", ""]]))), refuse, "champ manquant");
+        assert_eq!(lire_remise_luna(&morceau_luna(0, 1, json!([["Jeu", "", "amazon", "a_recuperer", "", "", "compte"]]))), refuse, "champ en trop");
+        assert_eq!(lire_remise_luna(&morceau_luna(0, 1, json!([["Jeu", 3, "amazon", "a_recuperer", "", ""]]))), refuse, "pas un texte");
+        let trop: Vec<_> = (0..=OFFRES_PAR_MORCEAU_LUNA).map(|i| json!([format!("Jeu {i}"), "", "amazon", "a_recuperer", "", ""])).collect();
+        assert_eq!(lire_remise_luna(&morceau_luna(0, 1, json!(trop))), refuse, "trop d'offres dans un morceau");
+        assert_eq!(lire_remise_luna(&morceau_luna(1, 1, json!([]))), refuse, "k >= n");
+        assert_eq!(lire_remise_luna(&morceau_luna(0, MORCEAUX_LUNA_MAX + 1, json!([]))), refuse, "trop de morceaux");
+        assert_eq!(u("https://frogtend.invalid/luna-offres#0/1/%%%"), refuse, "pas du base64");
+        // Les étapes et la connexion.
+        assert_eq!(u("https://frogtend.invalid/luna-absent#deconnecte"), Some(RemiseLuna::Absent("deconnecte".into())));
+        assert_eq!(u("https://frogtend.invalid/luna-absent#<script>"), Some(RemiseLuna::Absent("3Cscript3E".into())));
+        assert_eq!(u("https://frogtend.invalid/luna-absent"), Some(RemiseLuna::Absent("sans-detail".into())));
+        assert_eq!(u("https://frogtend.invalid/luna-connecte#1"), Some(RemiseLuna::Connecte));
+        // Pas une remise : navigation ordinaire.
+        assert_eq!(u("https://luna.amazon.fr/luna-entete#1-1-1-1"), None);
+        assert_eq!(u("http://frogtend.invalid/luna-entete#1-1-1-1"), None);
+        assert_eq!(u("https://frogtend.invalid:8443/luna-entete#1-1-1-1"), None);
+        // Jamais un titre ni une adresse dans le journal (Debug).
+        let m = lire_remise_luna(&morceau_luna(0, 1, json!([["Secret de titre", IMAGE_LUNA, "amazon", "a_recuperer", "", ""]]))).unwrap();
+        let vu = format!("{m:?}");
+        assert!(!vu.contains("Secret") && !vu.contains("media-amazon") && vu.contains("1 offre"), "{vu}");
+    }
+
+    #[test]
+    fn une_page_luna_changee_ne_remet_que_des_noms_et_des_nombres() {
+        let changee = |c: &str, d: serde_json::Value| {
+            lire_remise_luna(&tauri::Url::parse(&format!("https://frogtend.invalid/luna-changee#{c}.{}", b64(d.to_string().as_bytes()))).unwrap())
+        };
+        let vide = |connecte| Some(RemiseLuna::PageChangee { connecte, reperes: vec![] });
+        assert_eq!(
+            changee("c1", json!([["liste", 0], ["connecte", 1], ["total", 7]])),
+            Some(RemiseLuna::PageChangee { connecte: true, reperes: vec![("liste".into(), 0), ("connecte".into(), 1), ("total".into(), 7)] })
+        );
+        // Sans « c1 », jamais « connecté ».
+        assert_eq!(changee("c0", json!([["total", 1]])), Some(RemiseLuna::PageChangee { connecte: false, reperes: vec![("total".into(), 1)] }));
+        assert_eq!(lire_remise_luna(&tauri::Url::parse(&format!("https://frogtend.invalid/luna-changee#{}", b64(b"[]"))).unwrap()), vide(false));
+        assert_eq!(changee("c2", json!([["total", 1]])), vide(false));
+        // Un nom INCONNU (même sûr : « offer-list-FGWP_FULL », un nom lu dans la page), un nombre qui n'en est pas un, trop
+        // d'entrées : relevé vide (la page a quand même changé).
+        assert_eq!(changee("c1", json!([["offer-list-FGWP_FULL", 1]])), vide(true));
+        assert_eq!(changee("c1", json!([["Bonjour Seb", 1]])), vide(true));
+        assert_eq!(changee("c1", json!([["liste", "1"]])), vide(true));
+        assert_eq!(changee("c1", json!([["liste", -1]])), vide(true));
+        let trop: Vec<_> = (0..=REPERES_LUNA.len()).map(|_| json!(["total", 1])).collect();
+        assert_eq!(changee("c1", json!(trop)), vide(true));
+        assert_eq!(lire_remise_luna(&tauri::Url::parse("https://frogtend.invalid/luna-changee#c1.%%%").unwrap()), vide(true));
+        // Les noms permis sont EXACTEMENT les clés de SEL dans luna.js (plus « total »).
+        let s = SCRIPT_LUNA.replace("\r\n", "\n");
+        let debut = s.find("const SEL = {").unwrap();
+        let fin = debut + s[debut..].find("\n  };").unwrap();
+        let cles: Vec<&str> = s[debut..fin]
+            .lines()
+            .filter_map(|l| l.strip_prefix("    ").and_then(|l| l.split_once(": ")).map(|(k, _)| k))
+            .filter(|k| k.chars().all(|c| c.is_ascii_alphanumeric()))
+            .collect();
+        assert_eq!([cles, vec!["total"]].concat(), REPERES_LUNA.to_vec());
+        assert_eq!(diagnostic_luna(&[("a".into(), 2), ("b-c".into(), 1)]), "a:2, b-c:1");
+        assert_eq!(diagnostic_luna(&[]), "aucun repère data-a-target");
+        // Le bilan du journal : des nombres par état, jamais un titre.
+        let b = bilan_luna(&[offre("Secret", "a_recuperer"), offre("Autre", "a_recuperer"), offre("X", "jouer")]);
+        assert_eq!(b, "a_recuperer 2, recupere 0, jouer 1, inconnu 0");
+    }
+
+    #[test]
+    fn la_liste_luna_est_recue_en_entier_et_dans_l_ordre() {
+        let m = |k, n, titres: &[&str]| RemiseLuna::Morceau { k, n, offres: titres.iter().map(|t| offre(t, "a_recuperer")).collect() };
+        // L'en-tête, puis les morceaux demandés un à un ; une offre en double n'est gardée qu'une fois.
+        let mut r = ReceptionLuna::default();
+        assert_eq!(r.recevoir(RemiseLuna::Progres(3)), SuiteLuna::Attendre);
+        assert_eq!(r.recevoir(RemiseLuna::Entete { prime: Some(true), n: 2, cartes: (2, 3) }), SuiteLuna::Demander(0));
+        assert_eq!(r.cartes(), Some((2, 3)), "les nombres de cartes pour le journal");
+        assert_eq!(r.recevoir(m(0, 2, &["A", "B"])), SuiteLuna::Demander(1));
+        assert_eq!(r.recevoir(m(1, 2, &["B", "C"])), SuiteLuna::Fini(Some(true), vec![offre("A", "a_recuperer"), offre("B", "a_recuperer"), offre("C", "a_recuperer")]));
+        // Pas abonné : un morceau vide.
+        let mut r = ReceptionLuna::default();
+        r.recevoir(RemiseLuna::Entete { prime: Some(false), n: 1, cartes: (0, 0) });
+        assert_eq!(r.recevoir(m(0, 1, &[])), SuiteLuna::Fini(Some(false), vec![]));
+        // La page dit pourquoi elle n'a rien, ou qu'elle a changé : remis tel quel.
+        assert_eq!(ReceptionLuna::default().recevoir(RemiseLuna::Absent("deconnecte".into())), SuiteLuna::Absent("deconnecte".into()));
+        assert_eq!(
+            ReceptionLuna::default().recevoir(RemiseLuna::PageChangee { connecte: true, reperes: vec![("total".into(), 1)] }),
+            SuiteLuna::PageChangee { connecte: true, reperes: vec![("total".into(), 1)] }
+        );
+        // Morceau avant l'en-tête, dans le désordre, nombre qui change : échec (rien n'est écrit).
+        assert_eq!(ReceptionLuna::default().recevoir(m(0, 1, &["A"])), SuiteLuna::Echec("morceau-avant-l-entete".into()));
+        let mut r = ReceptionLuna::default();
+        r.recevoir(RemiseLuna::Entete { prime: None, n: 3, cartes: (1, 1) });
+        assert_eq!(r.recevoir(m(1, 3, &["A"])), SuiteLuna::Echec("morceau-dans-le-desordre".into()));
+        let mut r = ReceptionLuna::default();
+        r.recevoir(RemiseLuna::Entete { prime: None, n: 3, cartes: (1, 1) });
+        assert_eq!(r.recevoir(m(0, 2, &["A"])), SuiteLuna::Echec("nombre-de-morceaux-change".into()));
+        // La page rechargée avant le premier morceau redonne le même en-tête : le morceau 0 est redemandé.
+        let mut r = ReceptionLuna::default();
+        r.recevoir(RemiseLuna::Entete { prime: Some(true), n: 1, cartes: (1, 1) });
+        assert_eq!(r.recevoir(RemiseLuna::Progres(5)), SuiteLuna::Attendre);
+        assert_eq!(r.recevoir(RemiseLuna::Entete { prime: Some(true), n: 1, cartes: (1, 1) }), SuiteLuna::Demander(0));
+        assert_eq!(r.recevoir(m(0, 1, &["A"])), SuiteLuna::Fini(Some(true), vec![offre("A", "a_recuperer")]));
+        // Rechargée APRÈS un morceau, ou un autre en-tête : échec clair (jamais deux listes mêlées).
+        let mut r = ReceptionLuna::default();
+        r.recevoir(RemiseLuna::Entete { prime: Some(true), n: 2, cartes: (1, 1) });
+        r.recevoir(m(0, 2, &["A"]));
+        assert_eq!(r.recevoir(RemiseLuna::Progres(5)), SuiteLuna::Echec("page-rechargee-pendant-la-remise".into()));
+        let mut r = ReceptionLuna::default();
+        r.recevoir(RemiseLuna::Entete { prime: Some(true), n: 2, cartes: (1, 1) });
+        assert_eq!(r.recevoir(RemiseLuna::Entete { prime: Some(true), n: 3, cartes: (1, 1) }), SuiteLuna::Echec("page-rechargee-pendant-la-remise".into()));
+        assert_eq!(r.recus(), 0);
+        // Le journal d'une suite : jamais un titre (Debug écrit à la main).
+        let vu = format!("{:?}", SuiteLuna::Fini(Some(true), vec![offre("Titre secret", "a_recuperer")]));
+        assert!(!vu.contains("secret") && vu.contains("1 offre"), "{vu}");
+    }
+
+    #[test]
+    fn le_verrou_luna_ne_laisse_passer_qu_une_operation_et_se_rend_seul() {
+        static DRAPEAU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let premier = VerrouLuna::prendre(&DRAPEAU);
+        assert!(premier.is_some());
+        assert!(VerrouLuna::prendre(&DRAPEAU).is_none(), "une seconde opération est refusée");
+        drop(premier);
+        let apres = VerrouLuna::prendre(&DRAPEAU);
+        assert!(apres.is_some(), "la garde rend le verrou");
+        // Rendu aussi quand l'opération panique.
+        let r = std::panic::catch_unwind(move || {
+            let _garde = apres;
+            panic!("essai");
+        });
+        assert!(r.is_err());
+        assert!(VerrouLuna::prendre(&DRAPEAU).is_some());
+        // Plusieurs fils en même temps : un seul l'obtient.
+        static COURSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let barriere = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let gagnants: usize = (0..8)
+            .map(|_| {
+                let b = barriere.clone();
+                std::thread::spawn(move || {
+                    b.wait();
+                    let g = VerrouLuna::prendre(&COURSE);
+                    let ok = g.is_some();
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    drop(g);
+                    usize::from(ok)
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .sum();
+        assert_eq!(gagnants, 1);
+    }
+
+    #[test]
+    fn une_page_chargee_hors_de_luna_s_arrete_tout_de_suite() {
+        let p = |s: &str| page_chargee_luna(&tauri::Url::parse(s).unwrap());
+        assert_eq!(p("https://luna.amazon.fr/claims/home"), PageChargeeLuna::Luna);
+        assert_eq!(p(ENTREE_LUNA), PageChargeeLuna::Entree);
+        assert_eq!(p("https://www.amazon.fr/ap/signin?x=1"), PageChargeeLuna::Connexion);
+        for u in ["https://www.amazon.fr/", "https://www.amazon.com/gp/video", "https://evil.luna.amazon.fr/"] {
+            assert_eq!(p(u), PageChargeeLuna::HorsLuna, "{u}");
+        }
+    }
+
+    #[test]
+    fn la_liste_luna_est_gardee_par_profil_et_ecrite_en_atomique() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("profils").join("seb"), d.path().join("profils").join("lea"));
+        assert_eq!(lire_luna(&a), None, "pas encore lue");
+        let l = ListeLuna {
+            lu_le: 1_797_000_000,
+            prime: Some(true),
+            offres: vec![OffreLuna { image: Some(IMAGE_LUNA.into()), lien: Some("https://luna.amazon.fr/claims/x".into()), date_limite: Some("2027-01-20".into()), ..offre("Jeu", "a_recuperer") }],
+        };
+        ecrire_luna(&a, &l).unwrap();
+        assert_eq!(fichier_luna(&a), a.join("gratuits").join("luna.json"));
+        assert_eq!(lire_luna(&a), Some(l.clone()));
+        assert!(!a.join("gratuits").join("luna.json.provisoire").exists(), "le fichier provisoire est renommé");
+        // Jamais la liste d'un autre profil.
+        assert_eq!(lire_luna(&b), None);
+        // Réécrite : remplacée en entier.
+        let l2 = ListeLuna { lu_le: 1_797_000_100, prime: None, offres: vec![] };
+        ecrire_luna(&a, &l2).unwrap();
+        assert_eq!(lire_luna(&a), Some(l2));
+        // Relue avec les mêmes règles que la remise : une image, un lien ou une date hors forme sont oubliés ; une offre
+        // d'une boutique ou d'un état inconnu est retirée.
+        std::fs::write(
+            fichier_luna(&a),
+            json!({"lu_le": 5, "prime": true, "offres": [
+                {"titre": "Jeu", "image": "https://evil.example/x.jpg", "boutique": "epic", "etat": "recupere", "lien": "javascript:alert(1)", "date_limite": "demain"},
+                {"titre": "Autre", "boutique": "steam", "etat": "recupere"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let relue = lire_luna(&a).unwrap();
+        assert_eq!(relue.offres.len(), 1);
+        assert_eq!((relue.offres[0].image.as_ref(), relue.offres[0].lien.as_ref(), relue.offres[0].date_limite.as_ref()), (None, None, None));
+        // Relue avec les plafonds et sans doublon : titre trop long retiré, doublon (titre et lien) gardé une fois, 1 000
+        // offres au plus.
+        let mut offres = vec![
+            json!({"titre": "x".repeat(301), "boutique": "amazon", "etat": "a_recuperer"}),
+            json!({"titre": " Jeu ", "boutique": "amazon", "etat": "a_recuperer", "lien": "https://luna.amazon.fr/claims/a"}),
+            json!({"titre": "Jeu", "boutique": "amazon", "etat": "a_recuperer", "lien": "https://luna.amazon.fr/claims/a"}),
+        ];
+        offres.extend((0..1200).map(|i| json!({"titre": format!("Jeu {i}"), "boutique": "amazon", "etat": "a_recuperer"})));
+        std::fs::write(fichier_luna(&a), json!({"lu_le": 5, "offres": offres}).to_string()).unwrap();
+        let relue = lire_luna(&a).unwrap();
+        assert_eq!(relue.offres.len(), MORCEAUX_LUNA_MAX * OFFRES_PAR_MORCEAU_LUNA);
+        assert_eq!(relue.offres.iter().filter(|o| o.titre == "Jeu").count(), 1);
+        assert!(relue.offres.iter().all(|o| o.titre.chars().count() <= 300));
+        // Illisible : rien (jamais une erreur qui bloque la page).
+        std::fs::write(fichier_luna(&a), b"{pas du json").unwrap();
+        assert_eq!(lire_luna(&a), None);
+    }
+
+    #[test]
+    fn les_liens_et_dates_luna_sont_stricts() {
+        assert_eq!(lien_luna("https://luna.amazon.fr/claims/jeu/dp/X?ref=1").as_deref(), Some("https://luna.amazon.fr/claims/jeu/dp/X"));
+        assert_eq!(lien_luna("https://LUNA.amazon.com/claims/home").as_deref(), Some("https://luna.amazon.com/claims/home"));
+        assert_eq!(lien_luna("https://luna.amazon.co.uk/claims/x").as_deref(), Some("https://luna.amazon.co.uk/claims/x"));
+        // L'hôte nettoyé : sans point final.
+        assert_eq!(lien_luna("https://luna.amazon.fr./claims/x").as_deref(), Some("https://luna.amazon.fr/claims/x"));
+        for piege in [
+            "",
+            "http://luna.amazon.fr/claims/x",
+            "https://luna.amazon.fr.evil.example/claims/x",
+            "https://evil.luna.amazon.fr/claims/x",
+            "https://gaming.amazon.com/home",
+            "https://luna.amazon.xyz/claims/x",
+            "https://moi@luna.amazon.fr/claims/x",
+            "https://luna.amazon.fr:8443/claims/x",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(lien_luna(piege), None, "{piege}");
+        }
+        assert_eq!(date_luna("2027-01-20").as_deref(), Some("2027-01-20"));
+        for piege in ["", "2027-1-20", "2027-13-01", "2027-00-10", "2027-01-32", "20 janv. 2027", "2027-01-20T00:00", "aaaa-bb-cc"] {
+            assert_eq!(date_luna(piege), None, "{piege}");
+        }
+    }
+
+    #[test]
+    fn la_fenetre_luna_ne_va_que_sur_les_sites_d_amazon() {
+        let ok = |s: &str| navigation_luna(&tauri::Url::parse(s).unwrap());
+        for u in [ENTREE_LUNA, "https://luna.amazon.fr/claims/home", "https://luna.amazon.com/claims/home", "https://www.amazon.fr/ap/signin?x=1", "https://www.amazon.com/ap/signin", "https://LUNA.AMAZON.DE/"] {
+            assert!(ok(u), "{u}");
+        }
+        for u in [
+            "http://luna.amazon.fr/claims/home",
+            "https://luna.amazon.fr:8443/",
+            "https://moi@luna.amazon.fr/",
+            "https://luna.amazon.fr.evil.example/",
+            "https://evilamazon.fr/",
+            "https://amazon.evil.com/",
+            "https://accounts.google.com/",
+            "https://frogtend.invalid/luna-entete#1-1",
+            "file:///C:/Windows/",
+        ] {
+            assert!(!ok(u), "{u}");
+        }
+        let luna = |s: &str| page_luna(&tauri::Url::parse(s).unwrap());
+        assert!(luna("https://luna.amazon.fr/claims/home") && luna("https://luna.amazon.com/"));
+        assert!(!luna(ENTREE_LUNA) && !luna("https://www.amazon.fr/") && !luna("https://evil.luna.amazon.fr/") && !luna("http://luna.amazon.fr/"));
+        let connexion = |s: &str| page_connexion_amazon(&tauri::Url::parse(s).unwrap());
+        assert!(connexion("https://www.amazon.fr/ap/signin?openid=1") && connexion("https://www.amazon.com/ap/mfa"));
+        assert!(!connexion("https://luna.amazon.fr/claims/home") && !connexion("https://evil.example/ap/signin"));
+    }
+
+    #[test]
+    fn le_script_luna_ne_clique_que_l_onglet_et_ne_lit_aucun_compte() {
+        let s = SCRIPT_LUNA.replace("\r\n", "\n");
+        // Un seul clic dans tout le script : l'onglet « Récupérez Des Jeux », jamais une offre.
+        assert_eq!(s.matches(".click()").count(), 1);
+        assert!(s.contains("o.click();") && s.contains("const interdit = (b) =>") && s.contains("if (!o || o.getAttribute('aria-selected') === 'true') return;"));
+        // Ni cookie, ni titre de la page, ni stockage ; la remise par navigation annulée.
+        for interdit in ["document.cookie", "document.title", "localStorage", "sessionStorage", "fetch("] {
+            assert!(!s.contains(interdit), "{interdit}");
+        }
+        assert!(s.contains("location.replace('https://frogtend.invalid/'"));
+        // Le compte connecté se reconnaît à la PRÉSENCE de son élément, jamais à son texte.
+        assert!(s.contains("!!document.querySelector(SEL.connecte)") && !s.contains("texte(document.querySelector(SEL.connecte))"));
+        assert!(script_luna_connexion().starts_with("window.__frogtendMode = 'connexion';") && script_luna_connexion().ends_with(SCRIPT_LUNA));
+        assert!(SCRIPT_LUNA.contains("PAR_MORCEAU = 25") && OFFRES_PAR_MORCEAU_LUNA == 25);
     }
 
     #[test]

@@ -155,10 +155,15 @@
   <section class="cx-block" id="offerts">
     <h2>🎁 Les jeux offerts</h2>
     <p>
-      Page <a href="/boutiques">Boutiques</a> : Epic (chaque semaine), GOG, Prime Gaming et PlayStation Plus (les jeux du
-      mois). Connecte-toi une fois à chaque boutique (🔑) ; Frogtend ne voit jamais ton mot de passe. Coche « tout seul »
-      pour qu’il les récupère à l’ouverture de ton profil. Il ne peut rien acheter : il clique seulement sur « Obtenir »
-      ou « Ajouter à la bibliothèque ».
+      Page <a href="/boutiques">Boutiques</a> : Epic (chaque semaine), GOG et PlayStation Plus (les jeux du mois).
+      Connecte-toi une fois à chaque boutique (🔑) ; Frogtend ne voit jamais ton mot de passe. Coche « tout seul » pour
+      qu’il les récupère à l’ouverture de ton profil. Il ne peut rien acheter : il clique seulement sur « Obtenir » ou
+      « Ajouter à la bibliothèque ».
+    </p>
+    <p>
+      Amazon Prime (Luna) : « 🎁 Voir les offres » montre les jeux offerts aux membres Prime (à récupérer, à jouer en
+      nuage, déjà récupérés), au bureau comme dans Taodbox. Pour l’instant, Frogtend les affiche seulement ; la connexion
+      à Amazon se fait une fois, au bureau.
     </p>
   </section>
 

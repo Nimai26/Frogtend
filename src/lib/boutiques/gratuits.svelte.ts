@@ -12,7 +12,7 @@ export const gratuits = $state<{
   liste: JeuOffert[];
   enCours: string | null;
   psplusEnCours: boolean;
-  boutique: 'gog' | 'prime' | null;
+  boutique: 'gog' | null;
   lectureGog: boolean;
   gogDeconnecte: boolean;
 }>({
@@ -27,7 +27,8 @@ export const gratuits = $state<{
   gogDeconnecte: false,
 });
 
-const NOMS = { gog: 'GOG', prime: 'Prime Gaming' } as const;
+// Amazon Prime a sa propre page depuis le lot LU1 (offres lues sur Luna : `luna.svelte.ts`).
+const NOMS = { gog: 'GOG' } as const;
 
 /** Les boutiques dont Frogtend retient si le compte est connecté (par profil). */
 export type BoutiqueOfferte = 'epic' | 'gog' | 'prime' | 'psplus';
@@ -48,8 +49,8 @@ export async function noterConnexion(b: BoutiqueOfferte, etatResultat: string, p
   if (v !== null && etat.profil.gratuits.connectes[b] !== v) await reglerProfil(`gratuits.connectes.${b}`, v);
 }
 
-/** Le message d'un passage sur GOG ou Prime Gaming (pur, testé). */
-export function messageRecolte(b: 'gog' | 'prime', r: Recolte): { texte: string; ton: 'ok' | 'alerte' | 'erreur' } {
+/** Le message d'un passage sur GOG (pur, testé). */
+export function messageRecolte(b: 'gog', r: Recolte): { texte: string; ton: 'ok' | 'alerte' | 'erreur' } {
   const n = NOMS[b];
   switch (r.etat) {
     case 'connexion':
@@ -57,7 +58,7 @@ export function messageRecolte(b: 'gog' | 'prime', r: Recolte): { texte: string;
     case 'aucun':
       return { texte: `${n} : pas de jeu offert en ce moment.`, ton: 'ok' };
     case 'pas_abonne':
-      return { texte: 'Prime Gaming : ce compte Amazon n’est pas abonné à Prime, rien à récupérer.', ton: 'alerte' };
+      return { texte: `${n} : ce compte n’a pas accès à cette offre, rien à récupérer.`, ton: 'alerte' };
     case 'erreur':
       return { texte: `⚠ ${n} : pas pu le faire tout seul (${r.motif ?? 'raison inconnue'}) : finis dans la fenêtre ouverte.`, ton: 'alerte' };
   }
@@ -69,7 +70,7 @@ export function messageRecolte(b: 'gog' | 'prime', r: Recolte): { texte: string;
   return { texte: `${n} : ${morceaux.join(' · ')}.`, ton: r.a_finir ? 'alerte' : 'ok' };
 }
 
-export async function connexion(b: 'gog' | 'prime') {
+export async function connexion(b: 'gog') {
   // Lot C5 : jamais pendant une lecture des jeux GOG (même compte, même navigateur), comme `recuperer`.
   if (b === 'gog' && gratuits.lectureGog) {
     toast('⏳ Frogtend lit tes jeux GOG : réessaie dans un moment.', 'alerte');
@@ -83,8 +84,8 @@ export async function connexion(b: 'gog' | 'prime') {
   }
 }
 
-/** Récupérer les jeux offerts de GOG ou de Prime Gaming. */
-export async function recuperer(b: 'gog' | 'prime', discret = false) {
+/** Récupérer le jeu offert de GOG. */
+export async function recuperer(b: 'gog', discret = false) {
   if (gratuits.boutique) return;
   if (b === 'gog' && gratuits.lectureGog) {
     if (!discret) toast('⏳ Frogtend lit tes jeux GOG : réessaie dans un moment.', 'alerte');
@@ -277,8 +278,6 @@ export async function gratuitsAuDemarrage() {
     await reglerProfil('gratuits.gogDernier', maintenant);
     await recuperer('gog', true);
   }
-  if (g.prime && maintenant - (g.primeDernier ?? 0) >= SEMAINE_S) {
-    await reglerProfil('gratuits.primeDernier', maintenant);
-    await recuperer('prime', true);
-  }
+  // Lot LU1 : le passage hebdomadaire d'Amazon Prime est NEUTRALISÉ (il relançait le script périmé de 0.36.0). Le
+  // réglage `gratuits.prime` est gardé tel quel (jamais effacé) : il reviendra avec la récupération, au lot LU2.
 }

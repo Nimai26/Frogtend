@@ -31,6 +31,7 @@
   import { adresseImageParUrl, adresseFondDuJeu, adresseLogoDuJeu } from '$lib/api';
   import { apresRepos, assezGrandPourUnFond, idDuFocus } from '$lib/taodbox/fond';
   import { consoleValide, oublierPlace, reprendrePlace, retenirPlace, selecteurCarte } from '$lib/taodbox/retour';
+  import { reprendreRetourLuna } from '$lib/boutiques/luna.svelte';
 
   let lanceParSunshine = $state(false);
   // Au retour d'un écran ouvert par « Gérer le jeu » (Réglages, Succès, Boutons) : la même console, la même carte.
@@ -278,12 +279,20 @@
     // Une console qui n'a plus de jeu sur ce PC : « Tout ».
     if (console_ !== null && consoleValide(place, consoles) === null) console_ = null;
     await tick();
-    selectionner(document.querySelector<HTMLElement>(selecteurCarte(place)) ?? document.querySelector<HTMLElement>('.taodbox .carte'));
+    // Au retour des offres Prime (lot LU1) : sur leur bouton de la barre.
+    const luna = reprendreRetourLuna('taodbox') ? document.querySelector<HTMLElement>('.taodbox [data-luna]') : null;
+    selectionner(luna ?? document.querySelector<HTMLElement>(selecteurCarte(place)) ?? document.querySelector<HTMLElement>('.taodbox .carte'));
   });
   onDestroy(() => {
     detruit = true;
     repos.annuler();
   });
+
+  /** « 🎁 Offres Prime » (lot LU1) : la console choisie est retenue pour le retour (le focus revient sur ce bouton). */
+  function ouvrirOffresLuna() {
+    retenirPlace({ id: -1, console: console_ });
+    void goto('/taodbox/luna');
+  }
 
   /** Le rappel des triches est affiché (3 s avant le lancement) ; la page a été quittée. */
   let rappelEnCours = false;
@@ -408,6 +417,8 @@
     <nav class="consoles" aria-label="Consoles">
       <button class="btn" data-tout class:choisie={console_ === null && !vueServeurs} onclick={() => choisirConsole(null)}>Tout</button>
       <button class="btn" class:choisie={vueServeurs} onclick={choisirServeurs}>🕹 Serveurs</button>
+      <!-- Lot LU1 : les offres d'Amazon Prime (Luna), la même page qu'au bureau. -->
+      <button class="btn" data-luna onclick={ouvrirOffresLuna}>🎁 Offres Prime</button>
       {#each consoles as c (c)}
         {@const logo = logoDe(c)}
         <button class="btn" class:choisie={console_ === c} class:avec-logo={logo} aria-label={nomAffiche(c)} title={nomAffiche(c)} onclick={() => choisirConsole(c)}>
