@@ -754,6 +754,8 @@ pub enum RemiseLuna {
     PageChangee { connecte: bool, reperes: Vec<(String, u32)> },
     /// Fenêtre de connexion : Luna montre un compte connecté.
     Connecte,
+    /// Le relevé des pastilles (diagnostic, jamais journalisé).
+    Releve(Vec<ReleveCarteLuna>),
 }
 
 impl std::fmt::Debug for RemiseLuna {
@@ -766,6 +768,7 @@ impl std::fmt::Debug for RemiseLuna {
             RemiseLuna::Absent(e) => write!(f, "Absent({e})"),
             RemiseLuna::PageChangee { connecte, reperes } => write!(f, "PageChangee(connecté {connecte}, {})", diagnostic_luna(reperes)),
             RemiseLuna::Connecte => f.write_str("Connecte"),
+            RemiseLuna::Releve(c) => write!(f, "Releve({} carte(s))", c.len()),
         }
     }
 }
@@ -840,6 +843,7 @@ pub fn lire_remise_luna(url: &tauri::Url) -> Option<RemiseLuna> {
             RemiseLuna::PageChangee { connecte, reperes }
         }
         "/luna-connecte" => RemiseLuna::Connecte,
+        "/luna-releve" => RemiseLuna::Releve(lire_releve_luna(fragment)),
         _ => RemiseLuna::Absent(etape_sure(fragment)),
     })
 }
@@ -852,6 +856,8 @@ pub struct ReceptionLuna {
     offres: Vec<OffreLuna>,
     /// Le nombre de cartes vues avant et après le défilement (en-tête ; pour le journal).
     cartes: Option<(usize, usize)>,
+    /// Le relevé des pastilles, s'il est arrivé avant le premier morceau.
+    releve: Option<Vec<ReleveCarteLuna>>,
 }
 
 /// Ce que le cœur fait après une remise de Luna.
@@ -892,6 +898,13 @@ impl ReceptionLuna {
             RemiseLuna::PageChangee { connecte, reperes } => SuiteLuna::PageChangee { connecte, reperes },
             // Une remise de la fenêtre de connexion n'a rien à faire ici.
             RemiseLuna::Connecte => SuiteLuna::Attendre,
+            // Le relevé (diagnostic) : gardé s'il arrive avant le premier morceau, jamais une cause d'échec.
+            RemiseLuna::Releve(c) => {
+                if self.recus == 0 && !c.is_empty() {
+                    self.releve = Some(c);
+                }
+                SuiteLuna::Attendre
+            }
             RemiseLuna::Progres(_) if self.recus == 0 => SuiteLuna::Attendre,
             RemiseLuna::Progres(_) => SuiteLuna::Echec("page-rechargee-pendant-la-remise".into()),
             RemiseLuna::Entete { prime, n, cartes } => match self.entete {
@@ -933,6 +946,11 @@ impl ReceptionLuna {
     /// Le nombre de morceaux reçus (journal).
     pub fn recus(&self) -> usize {
         self.recus
+    }
+
+    /// Le relevé des pastilles reçu (rendu une fois).
+    pub fn prendre_releve(&mut self) -> Option<Vec<ReleveCarteLuna>> {
+        self.releve.take()
     }
 
     /// Le nombre de cartes vues avant et après le défilement, si l'en-tête est arrivé (journal).
@@ -1034,11 +1052,16 @@ pub fn lire_luna(dossier_profil: &Path) -> Option<ListeLuna> {
 /// Écrit la liste d'un profil par un fichier provisoire renommé ensuite (une coupure en pleine écriture ne laisse
 /// jamais un fichier à moitié écrit).
 pub fn ecrire_luna(dossier_profil: &Path, l: &ListeLuna) -> Resultat<()> {
-    let f = fichier_luna(dossier_profil);
+    ecrire_json_atomique(&fichier_luna(dossier_profil), l)
+}
+
+/// Écrit un JSON par un fichier provisoire (`<nom>.provisoire`), posé sur le disque puis renommé.
+fn ecrire_json_atomique<T: Serialize>(f: &Path, valeur: &T) -> Resultat<()> {
     let dossier = f.parent().ok_or_else(|| Erreur::Disque("Dossier du profil introuvable.".into()))?;
     std::fs::create_dir_all(dossier)?;
-    let provisoire = dossier.join("luna.json.provisoire");
-    let octets = serde_json::to_vec_pretty(l).map_err(|_| Erreur::Disque("Liste des offres impossible à écrire.".into()))?;
+    let nom = f.file_name().and_then(|n| n.to_str()).ok_or_else(|| Erreur::Disque("Nom de fichier invalide.".into()))?;
+    let provisoire = dossier.join(format!("{nom}.provisoire"));
+    let octets = serde_json::to_vec_pretty(valeur).map_err(|_| Erreur::Disque("Fichier impossible à écrire.".into()))?;
     {
         // Écrit ET posé sur le disque avant le renommage (une coupure de courant ne laisse jamais un fichier vide).
         use std::io::Write;
@@ -1051,6 +1074,121 @@ pub fn ecrire_luna(dossier_profil: &Path, l: &ListeLuna) -> Resultat<()> {
         return Err(e.into());
     }
     Ok(())
+}
+
+// ───── Le relevé de diagnostic des pastilles (0.273.1) : `<profil>/gratuits/luna-releve.json`, jamais journalisé ─────
+
+/// Le plus grand nombre de cartes d'un relevé.
+pub const RELEVE_LUNA_CARTES_MAX: usize = 12;
+/// Le plus grand nombre d'éléments relevés par carte (et de jetons, de data-*).
+pub const RELEVE_LUNA_ELEMENTS_MAX: usize = 8;
+/// La plus grande longueur d'un champ du relevé (en caractères).
+pub const RELEVE_LUNA_CHAMP_MAX: usize = 80;
+
+/// Un élément de la carte qui pourrait porter la pastille de boutique (image, svg, fond CSS, aria-label).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ElementPastilleLuna {
+    pub balise: String,
+    /// Le nom du FICHIER de l'image (dernier segment du chemin, sans requête).
+    pub fichier: String,
+    pub alt: String,
+    pub aria_label: String,
+    pub title: String,
+    /// Le `<title>` d'un svg.
+    pub svg_titre: String,
+    /// Classes (`.nom`) et `data-*` (`nom=valeur`), 8 au plus.
+    pub jetons: Vec<String>,
+    /// La taille rendue, arrondie (`LxH`).
+    pub taille: String,
+}
+
+/// Le relevé d'une carte.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ReleveCarteLuna {
+    pub titre: String,
+    /// La boutique trouvée par le script.
+    pub boutique: String,
+    /// Le chemin du lien de la carte (sans requête).
+    pub lien: String,
+    /// `button`, ou le chemin du lien de l'action.
+    pub action: String,
+    /// Les `data-*` de la carte elle-même.
+    pub data: Vec<String>,
+    pub elements: Vec<ElementPastilleLuna>,
+}
+
+/// Le fichier écrit pour le diagnostic.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ReleveLuna {
+    pub lu_le: u64,
+    pub cartes: Vec<ReleveCarteLuna>,
+}
+
+/// Un champ du relevé : un texte, coupé à `RELEVE_LUNA_CHAMP_MAX` caractères, sans caractère de contrôle.
+fn champ_releve(v: &Value) -> Option<String> {
+    Some(v.as_str()?.chars().filter(|c| !c.is_control()).take(RELEVE_LUNA_CHAMP_MAX).collect())
+}
+
+/// Une liste de champs (8 au plus ; les suivants sont oubliés).
+fn champs_releve(v: &Value) -> Option<Vec<String>> {
+    v.as_array()?.iter().take(RELEVE_LUNA_ELEMENTS_MAX).map(champ_releve).collect()
+}
+
+/// Le relevé remis (base64url d'un JSON) : 12 cartes au plus, 8 éléments par carte, des champs de 80 caractères au
+/// plus. Une forme inattendue : relevé vide (la lecture des offres n'en souffre jamais).
+fn lire_releve_luna(fragment: &str) -> Vec<ReleveCarteLuna> {
+    let lu = || -> Option<Vec<ReleveCarteLuna>> {
+        let v: Value = serde_json::from_slice(&crate::boutiques::base64url(fragment)?).ok()?;
+        v.as_array()?
+            .iter()
+            .take(RELEVE_LUNA_CARTES_MAX)
+            .map(|c| {
+                let c = c.as_array().filter(|c| c.len() == 6)?;
+                let elements = c[5]
+                    .as_array()?
+                    .iter()
+                    .take(RELEVE_LUNA_ELEMENTS_MAX)
+                    .map(|e| {
+                        let e = e.as_array().filter(|e| e.len() == 8)?;
+                        Some(ElementPastilleLuna {
+                            balise: champ_releve(&e[0])?,
+                            fichier: champ_releve(&e[1])?,
+                            alt: champ_releve(&e[2])?,
+                            aria_label: champ_releve(&e[3])?,
+                            title: champ_releve(&e[4])?,
+                            svg_titre: champ_releve(&e[5])?,
+                            jetons: champs_releve(&e[6])?,
+                            taille: champ_releve(&e[7])?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(ReleveCarteLuna {
+                    titre: champ_releve(&c[0])?,
+                    boutique: champ_releve(&c[1])?,
+                    lien: champ_releve(&c[2])?,
+                    action: champ_releve(&c[3])?,
+                    data: champs_releve(&c[4])?,
+                    elements,
+                })
+            })
+            .collect()
+    };
+    lu().unwrap_or_default()
+}
+
+/// Le fichier du relevé d'un profil (diagnostic seulement : jamais montré dans l'interface).
+pub fn fichier_releve_luna(dossier_profil: &Path) -> PathBuf {
+    dossier_profil.join("gratuits").join("luna-releve.json")
+}
+
+/// Écrit le relevé (atomique, remplacé à chaque lecture) et rend la ligne du JOURNAL, qui ne dit que le nombre de
+/// cartes : jamais un champ du relevé.
+pub fn noter_releve_luna(dossier_profil: &Path, profil: &str, lu_le: u64, cartes: Vec<ReleveCarteLuna>) -> String {
+    let n = cartes.len();
+    match ecrire_json_atomique(&fichier_releve_luna(dossier_profil), &ReleveLuna { lu_le, cartes }) {
+        Ok(()) => format!("offres Luna (profil {profil}) : relevé des pastilles écrit ({n} carte(s))"),
+        Err(_) => format!("offres Luna (profil {profil}) : relevé des pastilles impossible à écrire ({n} carte(s))"),
+    }
 }
 
 /// Le bilan d'une liste pour le journal : des nombres par état, jamais un titre.
@@ -1729,6 +1867,51 @@ mod tests {
         // Le journal d'une suite : jamais un titre (Debug écrit à la main).
         let vu = format!("{:?}", SuiteLuna::Fini(Some(true), vec![offre("Titre secret", "a_recuperer")]));
         assert!(!vu.contains("secret") && vu.contains("1 offre"), "{vu}");
+    }
+
+    #[test]
+    fn le_releve_luna_est_borne_ecrit_dans_son_fichier_et_jamais_journalise() {
+        let releve = |v: serde_json::Value| lire_remise_luna(&tauri::Url::parse(&format!("https://frogtend.invalid/luna-releve#{}", b64(v.to_string().as_bytes()))).unwrap());
+        let long = "x".repeat(200);
+        let element = json!(["img", "epic-games-logo.svg", "", "", "", "", [".pastille", "data-boutique=epic", "a", "b", "c", "d", "e", "f", "g"], "40x40"]);
+        let carte = |t: &str| json!([t, "epic", "/claims/abriss/dp/X", "/claims/abriss", ["data-a-target=item-card"], vec![element.clone(); 10]]);
+        let mut cartes: Vec<_> = (0..14).map(|i| carte(&format!("Jeu secret {i}"))).collect();
+        cartes[0] = json!([long, "epic", "/a", "button", [], [element.clone()]]);
+        let Some(RemiseLuna::Releve(c)) = releve(json!(cartes)) else { panic!() };
+        // Borné : 12 cartes, 8 éléments par carte, 8 jetons, 80 caractères par champ.
+        assert_eq!(c.len(), RELEVE_LUNA_CARTES_MAX);
+        assert_eq!(c[1].elements.len(), RELEVE_LUNA_ELEMENTS_MAX);
+        assert_eq!(c[1].elements[0].jetons.len(), RELEVE_LUNA_ELEMENTS_MAX);
+        assert_eq!(c[0].titre.chars().count(), RELEVE_LUNA_CHAMP_MAX);
+        assert_eq!((c[1].elements[0].fichier.as_str(), c[1].lien.as_str(), c[1].action.as_str()), ("epic-games-logo.svg", "/claims/abriss/dp/X", "/claims/abriss"));
+        // Une forme inattendue : relevé vide, jamais un échec de la lecture.
+        assert_eq!(releve(json!([["trop court"]])), Some(RemiseLuna::Releve(vec![])));
+        assert_eq!(lire_remise_luna(&tauri::Url::parse("https://frogtend.invalid/luna-releve#%%%").unwrap()), Some(RemiseLuna::Releve(vec![])));
+        // Le Debug (journal, message d'un test) : un nombre seulement.
+        let vu = format!("{:?}", RemiseLuna::Releve(c.clone()));
+        assert!(!vu.contains("secret") && !vu.contains("epic") && vu.contains("12 carte"), "{vu}");
+        // Gardé par la réception avant le premier morceau, rendu une fois ; jamais une cause d'échec.
+        let mut r = ReceptionLuna::default();
+        assert_eq!(r.recevoir(RemiseLuna::Releve(c.clone())), SuiteLuna::Attendre);
+        assert_eq!(r.recevoir(RemiseLuna::Entete { prime: Some(true), n: 1, cartes: (1, 1) }), SuiteLuna::Demander(0));
+        assert_eq!(r.prendre_releve().map(|x| x.len()), Some(12));
+        assert_eq!(r.prendre_releve(), None);
+        // Écrit dans <profil>/gratuits/luna-releve.json (atomique) ; la ligne du journal ne contient aucun champ.
+        let d = tempfile::tempdir().unwrap();
+        let ligne = noter_releve_luna(d.path(), "seb", 7, c.clone());
+        assert_eq!(ligne, "offres Luna (profil seb) : relevé des pastilles écrit (12 carte(s))");
+        for interdit in ["secret", "epic", "claims", ".pastille", "data-boutique", "40x40"] {
+            assert!(!ligne.contains(interdit), "{interdit}");
+        }
+        let f = fichier_releve_luna(d.path());
+        assert_eq!(f, d.path().join("gratuits").join("luna-releve.json"));
+        let lu: ReleveLuna = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!((lu.lu_le, lu.cartes.len(), lu.cartes[1].titre.as_str()), (7, 12, "Jeu secret 1"));
+        assert!(!d.path().join("gratuits").join("luna-releve.json.provisoire").exists());
+        // Réécrit à chaque lecture.
+        noter_releve_luna(d.path(), "seb", 8, vec![]);
+        let lu: ReleveLuna = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!((lu.lu_le, lu.cartes.len()), (8, 0));
     }
 
     #[test]

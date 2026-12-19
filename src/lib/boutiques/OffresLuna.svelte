@@ -27,6 +27,8 @@
 
   let racine = $state<HTMLElement | null>(null);
   let boutonRelire = $state<HTMLButtonElement | null>(null);
+  /** « ✅ Déjà récupérés » : repliée par défaut. */
+  let recuperesOuverts = $state(false);
 
   // Seulement l'état du profil ouvert (jamais la liste lue pour un autre).
   const miens = $derived(luna.profil === (etat.profilOuvert?.id ?? null));
@@ -93,7 +95,7 @@
       {/key}
     </span>
     <span class="pastilles">
-      <span class="tag">{libelleBoutique(o.boutique)}</span>
+      {#if libelleBoutique(o.boutique)}<span class="tag">{libelleBoutique(o.boutique)}</span>{/if}
       {#if o.etat === 'recupere'}<span class="tag ok">✅ {libelleEtat(o.etat)}</span>{:else if o.etat === 'inconnu'}<span class="tag warn">{libelleEtat(o.etat)}</span>{/if}
     </span>
     <span class="nom" title={o.titre}>{o.titre}</span>
@@ -134,7 +136,10 @@
   </section>
 
   <section aria-labelledby="luna-nuage">
-    <h2 id="luna-nuage">☁ À jouer en nuage (Luna) ({sections.nuage.length})</h2>
+    <!-- LU1 ne lit que l'onglet « Récupérez des jeux » : seuls les jeux en nuage OFFERTS ce mois-ci y sont (le catalogue
+         complet, onglet « Jouer Maintenant », viendra dans un lot à part). -->
+    <h2 id="luna-nuage">☁ Offerts ce mois-ci, à jouer en nuage ({sections.nuage.length})</h2>
+    <p class="muted note">Le catalogue complet des jeux Luna en nuage arrivera dans une prochaine version.</p>
     {#if sections.nuage.length}
       <div class="grille">
         {#each sections.nuage as o, i (`${o.titre}|${o.lien ?? i}`)}{@render carte(o, false)}{/each}
@@ -144,17 +149,27 @@
     {/if}
   </section>
 
-  <!-- Repliée par défaut ; son en-tête est focalisable (A l'ouvre à la manette). -->
-  <details class="recuperes">
-    <summary tabindex="0">✅ Déjà récupérés ({sections.recuperes.length})</summary>
-    {#if sections.recuperes.length}
-      <div class="grille">
-        {#each sections.recuperes as o, i (`${o.titre}|${o.lien ?? i}`)}{@render carte(o, false)}{/each}
-      </div>
-    {:else}
-      <p class="muted">Aucun jeu récupéré dans cette liste.</p>
-    {/if}
-  </details>
+  <!-- Repliée par défaut. Un BOUTON (aria-expanded) et non <details> : au canapé, la croix de la manette n'atteint pas
+       <summary> (même constat que la page des mods, PageModsPc ; essai de Seb du 20/12 sur cette page : bloqué sur la
+       dernière carte, « Déjà récupérés » jamais atteint). A l'ouvre ; ses cartes entrent alors dans la navigation. -->
+  <section class="recuperes" aria-labelledby="luna-recuperes">
+    <h2>
+      <button class="btn" id="luna-recuperes" data-recuperes aria-expanded={recuperesOuverts} aria-controls="luna-recuperes-liste" onclick={() => (recuperesOuverts = !recuperesOuverts)}
+        >✅ Déjà récupérés ({sections.recuperes.length}) {recuperesOuverts ? '▴' : '▾'}</button
+      >
+    </h2>
+    <div id="luna-recuperes-liste" hidden={!recuperesOuverts}>
+      {#if recuperesOuverts}
+        {#if sections.recuperes.length}
+          <div class="grille">
+            {#each sections.recuperes as o, i (`${o.titre}|${o.lien ?? i}`)}{@render carte(o, false)}{/each}
+          </div>
+        {:else}
+          <p class="muted">Aucun jeu récupéré dans cette liste.</p>
+        {/if}
+      {/if}
+    </div>
+  </section>
 </div>
 
 <style>
@@ -216,17 +231,14 @@
     margin: 0 0 calc(8 * var(--u));
     font-size: calc(16 * var(--u));
   }
-  .recuperes > summary {
-    font-weight: 600;
+  .note {
+    margin: 0 0 calc(8 * var(--u));
   }
-  .recuperes[open] > .grille,
-  .recuperes[open] > p {
-    margin-top: calc(8 * var(--u));
-  }
-  /* La grille des boutiques (vignette 2/3, titre en ellipse). */
+  /* La grille des offres Luna : des vignettes en LARGEUR (16/9, comme les images de Luna ; 0.273.1), donc des cartes
+     plus larges et moins de colonnes que les autres grilles de Boutiques (qui gardent leur 2/3). */
   .grille {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(calc(150 * var(--u)), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(calc(260 * var(--u)), 1fr));
     gap: calc(14 * var(--u));
   }
   .carte {
@@ -245,7 +257,7 @@
   }
   .image {
     position: relative;
-    aspect-ratio: 2 / 3;
+    aspect-ratio: 16 / 9;
     border-radius: calc(6 * var(--u));
     overflow: hidden;
     background: color-mix(in srgb, var(--ink) 8%, transparent);
@@ -281,7 +293,7 @@
   }
   /* Au canapé : des cartes plus larges (lisibles à 3 m) ; le focus fort vient de la charte (base.css). */
   .canape .grille {
-    grid-template-columns: repeat(auto-fill, minmax(calc(190 * var(--u)), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(calc(320 * var(--u)), 1fr));
   }
   /* Au canapé, le titre entier sur deux lignes (pas d'infobulle à la manette) ; l'ellipse sur une ligne reste au bureau. */
   .canape .nom {

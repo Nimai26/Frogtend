@@ -53,9 +53,10 @@ export function sectionsLuna(l: ListeLuna | null): { aRecuperer: OffreLuna[]; nu
   };
 }
 
-/** La pastille de boutique d'une offre (texte, aucun logo copié d'Amazon). */
+/** La pastille de boutique d'une offre (texte, aucun logo copié d'Amazon). Une boutique pas sûre n'a AUCUNE pastille
+ * (« », plutôt qu'une pastille fausse : décision du 20/12, la pastille de Luna est dessinée dans l'image). */
 export function libelleBoutique(b: OffreLuna['boutique']): string {
-  return { amazon: 'Amazon', epic: 'Epic', gog: 'GOG', legacy: 'Legacy', luna: '☁ Luna', inconnue: 'Autre boutique' }[b] ?? 'Autre boutique';
+  return ({ amazon: 'Amazon', epic: 'Epic', gog: 'GOG', legacy: 'Legacy', luna: '☁ Luna' } as Record<string, string>)[b] ?? '';
 }
 
 /** L'état d'une offre, en mots simples. */

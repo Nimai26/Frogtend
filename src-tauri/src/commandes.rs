@@ -10156,7 +10156,7 @@ async fn lire_offres_luna(app: &AppHandle, noyau: &Noyau, dossier: &std::path::P
             let limite = fin.min(std::time::Instant::now() + DELAI_LUNA_SANS_NOUVELLE);
             let remise = match attendre_ou_arret(&reception, limite, &jamais) {
                 Attendu::Recu(x) => x,
-                Attendu::Fin | Attendu::Arret => return (None, r.recus(), r.cartes()),
+                Attendu::Fin | Attendu::Arret => return (None, r.recus(), r.cartes(), r.prendre_releve()),
             };
             // Le nombre de cartes vues, pour la ligne d'attente de l'interface (un nombre seulement).
             if let RemiseLuna::Progres(n) = &remise {
@@ -10167,13 +10167,18 @@ async fn lire_offres_luna(app: &AppHandle, noyau: &Noyau, dossier: &std::path::P
                     let _ = page_js.eval(&format!("window.__frogtendLuna && window.__frogtendLuna({k})"));
                 }
                 SuiteLuna::Attendre => {}
-                s => return (Some(s), r.recus(), r.cartes()),
+                s => return (Some(s), r.recus(), r.cartes(), r.prendre_releve()),
             }
         }
     })
     .await;
     let _ = w.close();
-    let (suite, recus, cartes) = suite.map_err(|_| Erreur::Disque("La lecture des offres de Luna s'est arrêtée brutalement".into()))?;
+    let (suite, recus, cartes, releve) = suite.map_err(|_| Erreur::Disque("La lecture des offres de Luna s'est arrêtée brutalement".into()))?;
+    // Le relevé des pastilles (diagnostic) : écrit dans luna-releve.json ; le journal n'en reçoit que le nombre de cartes.
+    if let Some(c) = releve {
+        let lu_le = crate::noyau::maintenant().parse::<u64>().unwrap_or(0);
+        noyau.journaliser(&crate::gratuits::noter_releve_luna(dossier, profil, lu_le, c));
+    }
     Ok(match suite {
         Some(SuiteLuna::Fini(prime, offres)) => {
             let (avant, apres) = cartes.unwrap_or((0, 0));

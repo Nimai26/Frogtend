@@ -92,11 +92,19 @@ describe('OffresLuna — au bureau', () => {
     fin({ etat: 'lue', connecte: true, liste: LISTE });
     await attendre();
     expect(screen.getByRole('heading', { name: '🎁 À récupérer (4, dont 1 à vérifier)' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: '☁ À jouer en nuage (Luna) (1)' })).toBeTruthy();
-    const details = container.querySelector('details.recuperes') as HTMLDetailsElement;
-    expect(details.open).toBe(false);
-    expect(details.querySelector('summary')!.textContent).toBe('✅ Déjà récupérés (1)');
-    expect(details.querySelector('summary')!.getAttribute('tabindex')).toBe('0');
+    expect(screen.getByRole('heading', { name: '☁ Offerts ce mois-ci, à jouer en nuage (1)' })).toBeTruthy();
+    expect(screen.getByText('Le catalogue complet des jeux Luna en nuage arrivera dans une prochaine version.')).toBeTruthy();
+    // « Déjà récupérés » : un BOUTON replié (aria-expanded), jamais <details> (la croix n'atteint pas <summary>).
+    expect(container.querySelector('details, summary')).toBeNull();
+    const deplier = screen.getByRole('button', { name: '✅ Déjà récupérés (1) ▾' });
+    expect(deplier.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('#luna-recuperes-liste')!.hasAttribute('hidden')).toBe(true);
+    expect(screen.queryByText('Pris')).toBeNull();
+    await fireEvent.click(deplier);
+    expect(deplier.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('#luna-recuperes-liste')!.hasAttribute('hidden')).toBe(false);
+    expect(screen.getAllByText('Pris').length).toBeGreaterThan(0);
+    await fireEvent.click(deplier);
     // La date limite la plus proche d'abord ; le focus sur son bouton.
     const premier = screen.getByRole('button', { name: 'Récupérer « Bientôt fini » (bientôt)' });
     expect(document.activeElement).toBe(premier);
@@ -109,6 +117,8 @@ describe('OffresLuna — au bureau', () => {
     lire.mockResolvedValue({ etat: 'lue', connecte: true, liste: LISTE });
     const { container } = render(OffresLuna);
     await attendre();
+    // « Déjà récupérés » dépliée : ses cartes aussi.
+    await fireEvent.click(screen.getByRole('button', { name: /^✅ Déjà récupérés/ }));
     const cartes = [...container.querySelectorAll<HTMLElement>('.carte')];
     expect(cartes).toHaveLength(6);
     for (const c of cartes) {
@@ -118,9 +128,21 @@ describe('OffresLuna — au bureau', () => {
       expect(c.querySelector('.nom')!.getAttribute('title')).toBe(c.querySelector('.nom')!.textContent);
     }
     expect([...container.querySelectorAll('.carte .tag:first-child')].map((t) => t.textContent)).toEqual(['Amazon', 'Epic', 'GOG', 'Legacy', '☁ Luna', 'GOG']);
+    // Les vignettes de Luna sont en largeur : la carte est en 16/9 (jamais rognée en 2/3).
+    expect(container.querySelector('.carte .image')).not.toBeNull();
     expect(container.querySelector('.carte img')!.getAttribute('src')).toBe(`http://boutique.localhost/image/${encodeURIComponent(IMAGE)}?largeur=400`);
     expect(screen.getByText('✅ Déjà récupéré')).toBeTruthy();
     expect(screen.getByText('État non reconnu').classList.contains('warn')).toBe(true);
+  });
+
+  it('une boutique pas sûre : AUCUNE pastille de boutique (jamais « Autre boutique »)', async () => {
+    lire.mockResolvedValue({ etat: 'lue', connecte: true, liste: { ...LISTE, offres: [o('Abriss', 'a_recuperer', { boutique: 'inconnue' }), o('Jeu Epic', 'a_recuperer', { boutique: 'epic' })] } });
+    const { container } = render(OffresLuna);
+    await attendre();
+    const [abriss, epic] = [...container.querySelectorAll<HTMLElement>('.carte')];
+    expect(abriss.querySelector('.pastilles .tag')).toBeNull();
+    expect(abriss.textContent).not.toContain('Autre boutique');
+    expect(epic.querySelector('.pastilles .tag')!.textContent).toBe('Epic');
   });
 
   it('les boutons de LU2 : présents, aria-disabled, focalisables, et disent « bientôt »', async () => {

@@ -19,6 +19,8 @@
 //   …/luna-changee#c<0|1>.<base64url> aucune carte reconnue : c1 si le repère de connexion est présent, puis le relevé
 //                                    de diagnostic, qui ne contient QUE les clés de SEL (nos repères connus) avec leur
 //                                    nombre, et le nombre total d'éléments `data-a-target` (jamais un nom de la page) ;
+//   …/luna-releve#<base64url>        juste avant l'en-tête : le relevé des pastilles de 12 cartes au plus (diagnostic,
+//                                    écrit par le cœur dans <profil>/gratuits/luna-releve.json, jamais journalisé) ;
 //   …/luna-connecte#1                (mode connexion seulement) la page montre un compte connecté.
 (function () {
   try {
@@ -189,23 +191,121 @@
       if (t && (e === t || t.contains(e))) continue;
       if (!e.children.length) l.push(texte(e));
       for (const a of ['alt', 'aria-label', 'title']) if (e.hasAttribute(a)) l.push(String(e.getAttribute(a) || ''));
+      // supposé (en attente du relevé) : le <title> d'un svg.
+      if (e.tagName.toLowerCase() === 'title' && e.closest('svg')) l.push(texte(e));
     }
     return l.map((x) => x.trim()).filter(Boolean);
   };
 
+  // ───── La pastille de boutique, hors texte (supposé, en attente du relevé luna-releve.json) ─────
+  /** Le nom du FICHIER d'une adresse d'image : son dernier segment, sans requête ni ancre (80 caractères au plus). */
+  const fichierDe = (src) => {
+    try {
+      const n = new URL(String(src || ''), location.href).pathname.split('/').pop() || '';
+      return decodeURIComponent(n).slice(0, 80);
+    } catch (e) {
+      return '';
+    }
+  };
+  /** L'adresse d'un fond CSS (`url(...)`), sinon « ». */
+  const fondDe = (e) => {
+    let f = '';
+    try {
+      f = String(getComputedStyle(e).backgroundImage || '');
+    } catch (x) {
+      f = '';
+    }
+    const m = /url\(\s*['"]?([^'")]+)['"]?\s*\)/.exec(f);
+    return m ? m[1] : '';
+  };
+  /** Les classes et les attributs data-* d'un élément, en jetons (8 au plus, 80 caractères chacun). */
+  const jetonsDe = (e) => {
+    const l = [...(e.classList || [])].map((x) => '.' + x);
+    for (const a of e.attributes || []) if (/^data-/.test(a.name)) l.push(a.name + '=' + String(a.value || ''));
+    return l.slice(0, 8).map((x) => x.slice(0, 80));
+  };
+  /** Les éléments de la carte qui peuvent porter la pastille : hors du titre et hors de l'image principale du jeu ;
+   * une image, un svg, un élément avec un fond CSS ou un aria-label. */
+  const elementsPastille = (c) => {
+    const t = c.querySelector(SEL.titre);
+    const v = vignetteDe(c);
+    return [...c.querySelectorAll('*')].filter((e) => {
+      if ((t && (e === t || t.contains(e))) || e === v) return false;
+      const b = e.tagName.toLowerCase();
+      return b === 'img' || b === 'svg' || e.hasAttribute('aria-label') || !!fondDe(e);
+    });
+  };
+  /** Les indices de boutique hors texte (supposés) : noms de fichiers d'image, classes et data-* des éléments de la
+   * pastille. */
+  const indicesCaches = (c) => {
+    const l = [];
+    for (const e of elementsPastille(c)) {
+      const src = e.tagName.toLowerCase() === 'img' ? e.currentSrc || e.getAttribute('src') || '' : fondDe(e);
+      if (src) l.push(fichierDe(src));
+      l.push(...jetonsDe(e));
+    }
+    return l.filter(Boolean);
+  };
+
   const boutiqueDe = (c, etat) => {
     const l = indices(c);
-    // La pastille de la vignette (relevé du 19/12 : EPIC GAMES, gog.com, une couronne pour un jeu Luna).
-    if (l.some((x) => /\bepic games\b/i.test(x) || /^epic$/i.test(x))) return 'epic';
-    if (l.some((x) => /\bgog(\.com)?\b/i.test(x))) return 'gog';
-    if (l.some((x) => /\blegacy games\b/i.test(x) || /^legacy$/i.test(x))) return 'legacy';
+    const caches = indicesCaches(c);
+    // La pastille de la vignette (relevé du 19/12 : EPIC GAMES, gog.com, une couronne pour un jeu Luna). Le
+    // 20/12, Seb a vu qu'elle est sans doute DESSINÉE DANS L'IMAGE : les indices hors texte ci-dessous sont
+    // supposés, et une boutique douteuse reste « inconnue » (aucune pastille plutôt qu'une pastille fausse).
+    if (l.some((x) => /\bepic games\b/i.test(x) || /^epic$/i.test(x)) || caches.some((x) => /epic/i.test(x))) return 'epic';
+    if (l.some((x) => /\bgog(\.com)?\b/i.test(x)) || caches.some((x) => /gog/i.test(x))) return 'gog';
+    if (l.some((x) => /\blegacy games\b/i.test(x) || /^legacy$/i.test(x)) || caches.some((x) => /legacy/i.test(x))) return 'legacy';
     if (etat === 'jouer') return 'luna';
-    // supposé : le texte de remplacement de la couronne.
+    // supposé : la couronne (texte de remplacement, nom de fichier ou classe). « luna » seul n'est lu que dans un
+    // texte ou un nom de fichier : le site entier a des classes « luna-… ».
     if (l.some((x) => /^(couronne|crown|luna)$/i.test(x))) return 'luna';
+    if (caches.some((x) => /crown|couronne/i.test(x) || /^luna[-_.]?(logo|crown|icon)?\.(svg|png|webp|jpe?g)$/i.test(x))) return 'luna';
     // relevé : l'action est un BOUTON pour une offre Amazon (un lien mène à une autre boutique).
     const o = c.querySelector(SEL.offre);
     if (o && o.tagName === 'BUTTON') return 'amazon';
     return 'inconnue';
+  };
+
+  // ───── Le relevé de diagnostic des pastilles (luna-releve.json, jamais dans le journal ni dans l'interface) ─────
+  /** Un texte court de la CARTE (80 caractères au plus). Un texte qui pourrait nommer un compte (« Envoyer dans votre
+   * bibliothèque … : <compte> », « account »…) est masqué en entier : il n'est jamais lu plus loin. */
+  const court = (t) => {
+    const x = String(t || '').replace(/\s+/g, ' ').trim();
+    if (/biblioth|library|compte|account|envoy|send to|connect|:/i.test(x)) return x ? '[masqué]' : '';
+    return x.slice(0, 80);
+  };
+  /** Le chemin d'une adresse (sans requête ni ancre, 80 caractères au plus). */
+  const cheminDe = (u) => {
+    try {
+      return u ? new URL(String(u), location.href).pathname.slice(0, 80) : '';
+    } catch (e) {
+      return '';
+    }
+  };
+  const tailleDe = (e) => {
+    try {
+      const r = e.getBoundingClientRect();
+      return Math.round(r.width) + 'x' + Math.round(r.height);
+    } catch (x) {
+      return '';
+    }
+  };
+  /** Le relevé d'une carte : [titre, boutique trouvée, chemin du lien, action (« button » ou chemin du lien), data-* de
+   * la carte, [[balise, fichier, alt, aria-label, title, <title> du svg, jetons, taille], …] (8 éléments au plus)]. */
+  const releveDe = (c, titre, boutique) => {
+    const o = c.querySelector(SEL.offre);
+    const action = o ? (o.tagName === 'BUTTON' ? 'button' : cheminDe(o.getAttribute('href'))) : '';
+    const data = [...c.attributes].filter((a) => /^data-/.test(a.name)).map((a) => court(a.name + '=' + a.value)).slice(0, 8);
+    const elements = elementsPastille(c)
+      .slice(0, 8)
+      .map((e) => {
+        const b = e.tagName.toLowerCase();
+        const src = b === 'img' ? e.currentSrc || e.getAttribute('src') || '' : fondDe(e);
+        const svg = b === 'svg' ? e.querySelector('title') : null;
+        return [b.slice(0, 20), src ? fichierDe(src) : '', court(e.getAttribute('alt')), court(e.getAttribute('aria-label')), court(e.getAttribute('title')), court(svg && svg.textContent), jetonsDe(e).map(court), tailleDe(e)];
+      });
+    return [court(titre), boutique, cheminDe(lienDe(c)), action, data, elements];
   };
 
   const imageDe = (c) => {
@@ -307,6 +407,8 @@
       const offres = [];
       const deja = new Set();
       const toutes = cartes();
+      // Le relevé des pastilles (12 cartes au plus) : le cœur l'écrit dans luna-releve.json, jamais dans le journal.
+      const releve = [];
       for (const c of toutes) {
         const titre = titreDe(c).slice(0, 300);
         if (!titre) continue;
@@ -316,6 +418,7 @@
         if (deja.has(cle)) continue;
         deja.add(cle);
         offres.push(o);
+        if (releve.length < 12) releve.push(releveDe(c, titre, o[2]));
       }
       // « Pas abonné » : seulement un appel à s'abonner DANS la liste ou dans son bandeau (jamais un lien de l'en-tête,
       // comme « Essayer Prime Video »), et jamais quand une offre est déjà récupérée (le compte l'est donc).
@@ -330,6 +433,10 @@
         if (!Number.isInteger(k) || k < 0 || k >= n) return;
         remettre('luna-offres', k + '/' + n + '/' + encoder(JSON.stringify(offres.slice(k * PAR_MORCEAU, (k + 1) * PAR_MORCEAU))));
       };
+      if (releve.length) {
+        await pause(400);
+        remettre('luna-releve', encoder(JSON.stringify(releve)));
+      }
       await pause(400);
       // L'en-tête dit aussi le nombre de cartes avant et après le défilement (le journal du cœur, des nombres seulement).
       remettre('luna-entete', prime + '-' + n + '-' + cartesAvant + '-' + toutes.length);

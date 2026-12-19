@@ -82,7 +82,7 @@ describe('les sections et les libellés', () => {
   });
 
   it('une pastille de boutique en texte, un état en mots simples', () => {
-    expect(['amazon', 'epic', 'gog', 'legacy', 'luna', 'inconnue'].map((b) => libelleBoutique(b as OffreLuna['boutique']))).toEqual(['Amazon', 'Epic', 'GOG', 'Legacy', '☁ Luna', 'Autre boutique']);
+    expect(['amazon', 'epic', 'gog', 'legacy', 'luna', 'inconnue'].map((b) => libelleBoutique(b as OffreLuna['boutique']))).toEqual(['Amazon', 'Epic', 'GOG', 'Legacy', '☁ Luna', '']);
     expect(libelleEtat('a_recuperer')).toBe('À récupérer');
     expect(libelleEtat('a_recuperer', 'epic')).toBe('À récupérer (sur ton compte Epic)');
     expect(libelleEtat('recupere')).toBe('Déjà récupéré');

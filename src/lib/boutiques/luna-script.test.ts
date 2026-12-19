@@ -289,6 +289,52 @@ describe('luna.js — la lecture des offres', () => {
     expect(morceau(remis, 0).offres).toEqual([]);
   });
 
+  it('pastille sans texte (supposé) : image sans alt, <title> de svg, fond CSS ; sinon boutique inconnue', async () => {
+    const cartes: Carte[] = [
+      { titre: 'Abriss', action: 'recuperer-lien', pastille: '<img src="https://exemple.invalid/x/epic-games-logo.svg?v=2">' },
+      { titre: 'Jeu GOG', action: 'recuperer-lien', pastille: '<svg><title>GOG.com</title></svg>' },
+      { titre: 'Couronne', action: 'recuperer-lien', pastille: '<span style="background-image: url(\'/i/crown.svg\')"></span>' },
+      // La pastille dessinée DANS l'image (relevé de Seb, 20/12) : rien à lire, donc « inconnue » (jamais deviné).
+      { titre: 'Mystère', action: 'recuperer-lien' },
+      // Un bouton d'offre : Amazon, comme avant.
+      { titre: 'Jeu Amazon', action: 'recuperer-bouton' },
+    ];
+    const { remis } = await lancer(page(cartes));
+    expect(morceau(remis, 0).offres.map((o) => [o[0], o[2]])).toEqual([
+      ['Abriss', 'epic'],
+      ['Jeu GOG', 'gog'],
+      ['Couronne', 'luna'],
+      ['Mystère', 'inconnue'],
+      ['Jeu Amazon', 'amazon'],
+    ]);
+  });
+
+  it('le relevé des pastilles : remis avant l’en-tête, borné, sans texte de compte ni requête', async () => {
+    const cartes: Carte[] = Array.from({ length: 14 }, (_, i) => ({
+      titre: `Jeu ${i + 1}`,
+      action: 'recuperer-lien' as const,
+      pastille: `<img class="badge" data-boutique="x" src="https://exemple.invalid/x/epic-games-logo.svg?jeton=secret"><span aria-label="Envoyer dans votre bibliothèque Epic Games Store : ${COMPTE_EPIC}"></span>`,
+    }));
+    const { remis } = await lancer(page(cartes));
+    const i = remis.findIndex((u) => u.includes('/luna-releve#'));
+    expect(i).toBeGreaterThan(-1);
+    expect(i).toBeLessThan(remis.findIndex((u) => u.includes('/luna-entete#')));
+    const r = decoder(remis[i].split('#')[1]) as [string, string, string, string, string[], unknown[][]][];
+    expect(r).toHaveLength(12);
+    const [titre, boutique, lien, action, , elements] = r[0];
+    expect([titre, boutique, lien, action]).toEqual(['Jeu 1', 'epic', '/claims/jeu-1/dp/AMZN1', '/claims/autre']);
+    // L'image principale du jeu n'est pas relevée ; la pastille l'est : nom du FICHIER seulement, classes et data-*.
+    expect(elements[0].slice(0, 2)).toEqual(['img', 'epic-games-logo.svg']);
+    expect(elements[0][6]).toEqual(['.badge', 'data-boutique=x']);
+    // Un aria-label qui pourrait nommer un compte est masqué en entier.
+    expect(elements[1][3]).toBe('[masqué]');
+    const tout = JSON.stringify(r);
+    expect(tout).not.toContain('jeton=secret');
+    expect(tout).not.toContain('71BlCQMmcSL');
+    for (const champ of tout.match(/"[^"]*"/g) ?? []) expect(champ.length).toBeLessThanOrEqual(82);
+    rienDuCompte(remis);
+  });
+
   it('mode connexion : dit seulement « connecté », sans lire ni cliquer', async () => {
     const { remis, clics } = await lancer(page(CARTES_FR), { mode: 'connexion' });
     expect(remis).toEqual(['https://frogtend.invalid/luna-connecte#1']);
