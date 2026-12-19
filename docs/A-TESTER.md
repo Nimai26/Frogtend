@@ -15,7 +15,7 @@
       Marine, Bloodshed, Werewolf, CLeM, WarBreeds…), avec leur vignette, leur titre et leur boutique (Epic, GOG).
 - [x] 3. (19/12) Le bloc des Boutiques dit « ✅ Connecté » et le même nombre de jeux à récupérer que la page. « Récupérer »
       et « 🎁 Tout prendre » sont grisés avec « bientôt ».
-- [ ] 4. Échap : retour aux Boutiques, sélection sur « 🎁 Voir les offres ». Rouvre : la liste s'affiche TOUT DE SUITE
+- [x] 4. (19/12) Échap : retour aux Boutiques, sélection sur « 🎁 Voir les offres ». Rouvre : la liste s'affiche TOUT DE SUITE
       (gardée), sans nouvelle lecture ; « 🔄 Relire » relance la lecture.
 - [ ] 5. Au canapé : « 🎁 Offres Prime » dans la barre du haut ; la page se parcourt à la manette, Ⓐ ouvre « ✅ Déjà
       récupérés », Ⓑ revient sur « 🎁 Offres Prime ».
