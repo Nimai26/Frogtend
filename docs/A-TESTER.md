@@ -9,17 +9,17 @@
 ## ⌨ Options de lancement et 🧪 mode avancé (0.272.0, lots ZR1-d et ZR1-e) — une étape à la fois
 - [x] 1. (19/12) ⚙ Réglages ▸ 👤 Mon profil : « 🧪 Mode avancé » est décoché, avec sa phrase. Sur un jeu PC sans option,
       ⚙ Gérer le jeu n'a PAS d'entrée « ⌨ Options de lancement ».
-- [ ] 2. Coche le mode avancé. Sur un jeu PC installé par Frogtend (un .exe) : ⚙ Gérer ▸ « ⌨ Options de lancement —
+- [—] 2. (19/12, passé par Seb : « on passe cette partie expert ») Coche le mode avancé. Sur un jeu PC installé par Frogtend (un .exe) : ⚙ Gérer ▸ « ⌨ Options de lancement —
       aucune ». La fenêtre explique ce que c'est, le curseur est dans le champ. Tape « -a b » : une erreur, une seule
       fois. Puis « -nomovies » ▸ ➕ Ajouter : la ligne « posée par toi » apparaît.
-- [ ] 3. ▶ Jouer : le jeu démarre avec l'option (Gestionnaire des tâches ▸ Détails ▸ colonne « Ligne de commande » : «
+- [—] 3. (19/12, passé par Seb : « on passe cette partie expert ») ▶ Jouer : le jeu démarre avec l'option (Gestionnaire des tâches ▸ Détails ▸ colonne « Ligne de commande » : «
       -nomovies » à la fin). Si le jeu est protégé contre la triche, la phrase anti-triche s'est affichée avant l'ajout.
-- [ ] 4. Un jeu Epic ou Steam : la fenêtre dit pourquoi les options ne s'appliquent pas, sans champ.
-- [ ] 5. Au canapé : Ⓨ sur le jeu ▸ ⚙ ▸ ⌨ Options de lancement : la sélection est sur « ⌨ Écrire à la manette »
+- [—] 4. (19/12, passé par Seb : « on passe cette partie expert ») Un jeu Epic ou Steam : la fenêtre dit pourquoi les options ne s'appliquent pas, sans champ.
+- [—] 5. (19/12, passé par Seb : « on passe cette partie expert ») Au canapé : Ⓨ sur le jeu ▸ ⚙ ▸ ⌨ Options de lancement : la sélection est sur « ⌨ Écrire à la manette »
       (jamais sur « 🗑 Retirer »). Écris « -DX11 » avec ⇧ Maj : il apparaît dans la liste. Retire-le à la manette : la
       sélection reste dans la fenêtre.
-- [ ] 6. Au canapé, une recherche de mods : le clavier n'a ni ⇧ Maj ni signes, comme avant.
-- [ ] 7. Retire « -nomovies », décoche le mode avancé : l'entrée disparaît de ⚙ Gérer.
+- [—] 6. (19/12, passé par Seb : « on passe cette partie expert ») Au canapé, une recherche de mods : le clavier n'a ni ⇧ Maj ni signes, comme avant.
+- [—] 7. (19/12, passé par Seb : « on passe cette partie expert ») Retire « -nomovies », décoche le mode avancé : l'entrée disparaît de ⚙ Gérer.
 
 ## ⚡ « Trouver des mods » plus rapide (0.271.0, lot CL) — une étape à la fois
 - [x] 1. (18/12, « c'est plus rapide ») Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ 📚 Trouver des mods, une première fois : la liste arrive (plus vite
