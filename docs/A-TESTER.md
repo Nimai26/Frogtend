@@ -17,7 +17,7 @@
       et « 🎁 Tout prendre » sont grisés avec « bientôt ».
 - [x] 4. (19/12) Échap : retour aux Boutiques, sélection sur « 🎁 Voir les offres ». Rouvre : la liste s'affiche TOUT DE SUITE
       (gardée), sans nouvelle lecture ; « 🔄 Relire » relance la lecture.
-- [ ] 5. Au canapé : « 🎁 Offres Prime » dans la barre du haut ; la page se parcourt à la manette, Ⓐ ouvre « ✅ Déjà
+- [~] 5. (19/12 ; BLOQUÉ : impossible de descendre sous la dernière carte « en nuage », ni croix ni sticks → « Déjà récupérés » inatteignable ; corrigé en 0.273.1) Au canapé : « 🎁 Offres Prime » dans la barre du haut ; la page se parcourt à la manette, Ⓐ ouvre « ✅ Déjà
       récupérés », Ⓑ revient sur « 🎁 Offres Prime ».
 
 ## ⌨ Options de lancement et 🧪 mode avancé (0.272.0, lots ZR1-d et ZR1-e) — une étape à la fois
