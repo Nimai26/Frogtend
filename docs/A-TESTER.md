@@ -7,10 +7,10 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 📦 Les offres Amazon Prime (Luna) dans Frogtend (0.273.0, lot LU1) — une étape à la fois
-- [ ] 1. 🛒 Boutiques : le bloc s'appelle « 📦 Amazon Prime (Luna) » (plus de case « tout seul », plus de « code GOG,
+- [x] 1. (19/12) 🛒 Boutiques : le bloc s'appelle « 📦 Amazon Prime (Luna) » (plus de case « tout seul », plus de « code GOG,
       compte Epic à relier »). Clique « 🎁 Voir les offres » : une page s'ouvre, « ⏳ Frogtend lit les offres sur
       Luna… » (moins d'une minute), SANS que la page d'Amazon s'affiche.
-- [ ] 2. La liste arrive en trois parties : « 🎁 À récupérer » (The Coma 2B), « ☁ À jouer en nuage » (Arcadia
+- [~] 2. (19/12 ; 8 jeux sur 8 bien rangés, MAIS boutique « Autre boutique » partout au lieu d'Epic/GOG, et vignettes très rognées) La liste arrive en trois parties : « 🎁 À récupérer » (The Coma 2B), « ☁ À jouer en nuage » (Arcadia
       Fallen), « ✅ Déjà récupérés » repliée. Ouvre-la : il y a AUTANT de jeux que sur la page Luna (Abriss, Space
       Marine, Bloodshed, Werewolf, CLeM, WarBreeds…), avec leur vignette, leur titre et leur boutique (Epic, GOG).
 - [ ] 3. Le bloc des Boutiques dit « ✅ Connecté » et le même nombre de jeux à récupérer que la page. « Récupérer »
