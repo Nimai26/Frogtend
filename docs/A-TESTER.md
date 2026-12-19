@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## ⌨ Options de lancement et 🧪 mode avancé (0.272.0, lots ZR1-d et ZR1-e) — une étape à la fois
-- [ ] 1. ⚙ Réglages ▸ 👤 Mon profil : « 🧪 Mode avancé » est décoché, avec sa phrase. Sur un jeu PC sans option,
+- [x] 1. (19/12) ⚙ Réglages ▸ 👤 Mon profil : « 🧪 Mode avancé » est décoché, avec sa phrase. Sur un jeu PC sans option,
       ⚙ Gérer le jeu n'a PAS d'entrée « ⌨ Options de lancement ».
 - [ ] 2. Coche le mode avancé. Sur un jeu PC installé par Frogtend (un .exe) : ⚙ Gérer ▸ « ⌨ Options de lancement —
       aucune ». La fenêtre explique ce que c'est, le curseur est dans le champ. Tape « -a b » : une erreur, une seule
