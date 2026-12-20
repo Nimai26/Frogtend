@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🎁 Récupérer une offre Amazon Prime (0.274.0, lot LU2a) — une étape à la fois
-- [ ] 1. « 🎁 Voir les offres » ▸ 🔄 Relire : chaque carte a sa pastille devinée en pointillés (« Epic ? », « GOG ? »,
+- [x] 1. (20/12 ; « Epic ? » et « 🎁 Récupérer » vus sur The Coma 2B ; aucune offre GOG à récupérer ce mois-ci, « bientôt » non vu) « 🎁 Voir les offres » ▸ 🔄 Relire : chaque carte a sa pastille devinée en pointillés (« Epic ? », « GOG ? »,
       « Amazon ? ») ; The Coma 2B a « 🎁 Récupérer » ; une offre GOG ou Legacy dit « bientôt » (un message au clic).
 - [ ] 2. (AVEC moi) « 🎁 Récupérer » sur The Coma 2B : « ⏳ Récupération… » (une minute et demie au plus), puis
       « ✅ Envoyé à Epic » et la carte passe dans « Déjà récupérés » ; ou un message clair si Luna demande autre chose.
