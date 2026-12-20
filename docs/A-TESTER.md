@@ -10,7 +10,7 @@
 - [x] 1. (20/12) « 🎁 Voir les offres » ▸ 🔄 Relire : les vignettes sont entières (format large), plus aucune pastille
       « Autre boutique » ; la partie nuage s'appelle « ☁ Offerts ce mois-ci, à jouer en nuage », avec une ligne qui
       annonce le catalogue complet plus tard.
-- [ ] 2. Au canapé : depuis « Arcadia Fallen », la croix vers le bas va sur « ✅ Déjà récupérés (6) » (la page défile) ;
+- [x] 2. (20/12) Au canapé : depuis « Arcadia Fallen », la croix vers le bas va sur « ✅ Déjà récupérés (6) » (la page défile) ;
       Ⓐ l'ouvre ; bas entre dans ses cartes ; Ⓑ revient sur « 🎁 Offres Prime ».
 
 ## 📦 Les offres Amazon Prime (Luna) dans Frogtend (0.273.0, lot LU1) — une étape à la fois
