@@ -9963,8 +9963,32 @@ const DELAI_LUNA_PLAFOND: std::time::Duration = std::time::Duration::from_secs(3
 /// Le verrou d'Amazon (Luna) : une seule opération à la fois, lecture des offres OU ouverture de la connexion
 /// (`gratuits::VerrouLuna`, pris par compare_exchange et rendu par sa garde).
 static VERROU_LUNA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Le motif montré quand une autre opération d'Amazon est en cours.
-const MOTIF_LUNA_OCCUPE: &str = "Frogtend lit déjà les offres sur Luna : attends la fin (moins d'une minute)";
+/// Le motif montré quand une autre opération d'Amazon est en cours (lecture des offres, connexion, ou récupération
+/// d'une offre : lot LU2a, même verrou).
+const MOTIF_LUNA_OCCUPE: &str = "Frogtend est déjà occupé sur Luna (lecture des offres ou récupération d'un jeu) : attends la fin (une minute et demie au plus)";
+/// Lot LU2a : la fenêtre CACHÉE qui récupère une offre (jamais montrée en LU2a).
+const FENETRE_LUNA_ACTION: &str = "boutique-prime-action";
+/// Lot LU2a : le plafond d'une récupération entière (lecture de la fiche, clic, relevé, fiche rechargée).
+const DELAI_LUNA_ACTION: std::time::Duration = std::time::Duration::from_secs(90);
+/// Lot LU2a : le drapeau d'annulation de LA récupération en cours.
+static ANNULATION_LUNA: crate::luna_action::AnnulationLuna = crate::luna_action::AnnulationLuna::new();
+
+/// Une fenêtre CACHÉE de Luna (lecture ou récupération) est-elle ouverte ?
+fn fenetre_luna_au_travail(app: &AppHandle) -> bool {
+    app.get_webview_window(FENETRE_LUNA_LECTURE).is_some() || app.get_webview_window(FENETRE_LUNA_ACTION).is_some()
+}
+
+/// Une fenêtre de Luna est-elle ouverte : lecture, récupération, ou connexion à Amazon (relecture M2) ?
+fn fenetre_luna_occupee(app: &AppHandle) -> bool {
+    fenetre_luna_au_travail(app) || app.get_webview_window(FENETRE_PRIME).is_some()
+}
+
+/// Ferme une fenêtre cachée de Luna pour de bon (relecture M3) : `destroy`, et `close` en secours.
+fn detruire_fenetre(w: &tauri::WebviewWindow) {
+    if w.destroy().is_err() {
+        let _ = w.close();
+    }
+}
 
 /// Se connecter à Amazon (Luna), une fois : la page officielle s'ouvre (navigateur PROPRE AU PROFIL) ; Frogtend ne
 /// voit jamais le mot de passe. Le script y tourne en mode connexion (il ne lit rien) : quand Luna montre un compte
@@ -9974,7 +9998,8 @@ async fn connexion_luna(app: &AppHandle, noyau: &Noyau) -> Resultat<()> {
     let p = profil_ouvert(noyau).await?;
     // Jamais pendant une lecture (même compte, même navigateur) ; le verrou couvre l'ouverture de la fenêtre.
     let Some(_verrou) = crate::gratuits::VerrouLuna::prendre(&VERROU_LUNA) else { return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into())) };
-    if app.get_webview_window(FENETRE_LUNA_LECTURE).is_some() {
+    // (Sa propre fenêtre de connexion, si elle est déjà ouverte, est fermée puis rouverte ci-dessous.)
+    if fenetre_luna_au_travail(app) {
         return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into()));
     }
     if let Some(w) = app.get_webview_window(FENETRE_PRIME) {
@@ -10056,7 +10081,11 @@ pub async fn gratuits_luna_lire(app: AppHandle, noyau: State<'_, Noyau>) -> Resu
     }
     // Une seule lecture à la fois (et jamais pendant l'ouverture de la connexion) : verrou atomique, rendu par sa garde.
     let Some(_verrou) = crate::gratuits::VerrouLuna::prendre(&VERROU_LUNA) else { return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into())) };
-    if app.get_webview_window(FENETRE_LUNA_LECTURE).is_some() {
+    // Relecture M2 : revérifiée APRÈS la prise du verrou (la connexion a pu s'ouvrir entre-temps).
+    if app.get_webview_window(FENETRE_PRIME).is_some() {
+        return Ok(LectureLuna { etat: "connexion_ouverte", connecte: false, liste: gardee() });
+    }
+    if fenetre_luna_occupee(&app) {
         return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into()));
     }
     // Un profil qui n'a jamais ouvert de page de boutique n'est pas connecté à Amazon : Luna n'est pas contacté.
@@ -10073,7 +10102,9 @@ pub async fn gratuits_luna_lire(app: AppHandle, noyau: State<'_, Noyau>) -> Resu
     let (etat, connecte, nouvelle) = lire_offres_luna(&app, &noyau, &dossier, &p.id).await?;
     noyau.journaliser(&format!("offres Luna (profil {}) : lecture finie en {} s, état {etat}", p.id, debut.elapsed().as_secs()));
     let liste = match nouvelle {
-        Some(l) => {
+        Some(mut l) => {
+            // Lot LU2a : les confirmations gardées (boutique lue sur la fiche, Epic pas relié) restent, même adresse.
+            crate::luna_action::reporter_confirmations(gardee().as_ref(), &mut l);
             // Une écriture impossible (disque plein, droits) est journalisée ; la liste lue est quand même montrée.
             if let Err(e) = crate::gratuits::ecrire_luna(&dossier, &l) {
                 noyau.journaliser(&format!("offres Luna (profil {}) : liste lue mais pas gardée ({e})", p.id));
@@ -10172,7 +10203,7 @@ async fn lire_offres_luna(app: &AppHandle, noyau: &Noyau, dossier: &std::path::P
         }
     })
     .await;
-    let _ = w.close();
+    detruire_fenetre(&w);
     let (suite, recus, cartes, releve) = suite.map_err(|_| Erreur::Disque("La lecture des offres de Luna s'est arrêtée brutalement".into()))?;
     // Le relevé des pastilles (diagnostic) : écrit dans luna-releve.json ; le journal n'en reçoit que le nombre de cartes.
     if let Some(c) = releve {
@@ -10218,6 +10249,207 @@ async fn lire_offres_luna(app: &AppHandle, noyau: &Noyau, dossier: &std::path::P
             (if joignable { "delai" } else { "hors_ligne" }, false, None)
         }
     })
+}
+
+// ───────────────────────────── Amazon Prime (Luna) : récupérer une offre (lot LU2a) ─────────────────────────────
+
+/// Le résultat d'une récupération d'offre Luna, remis à l'interface.
+#[derive(Serialize)]
+pub struct RecuperationLuna {
+    /// `recupere`, `deja_recupere`, `epic_non_relie`, `autre_boutique`, `expiree`, `deconnecte`, `page_changee`,
+    /// `etape_inconnue`, `delai`, `annule` ou `hors_ligne` (`luna_action::ResultatLuna::code`).
+    pub resultat: &'static str,
+    /// La boutique confirmée par la fiche, si elle a été lue.
+    pub boutique: Option<&'static str>,
+    /// Le nombre de clics faits (0 ou 1) : après un clic, l'interface ne dit jamais « rien n'a été fait » (relecture I2).
+    pub clics: u8,
+    /// La liste gardée du profil, mise à jour pour CETTE offre (ou telle quelle).
+    pub liste: Option<crate::gratuits::ListeLuna>,
+}
+
+/// Lot LU2a : récupère UNE offre d'Amazon Prime (Amazon, ou Epic dont le compte est déjà relié) dans une fenêtre
+/// CACHÉE (jamais montrée), avec le navigateur du profil et le même verrou que la lecture. `lien` doit désigner une
+/// offre de la liste GARDÉE du profil `profil` (jamais une adresse de l'interface ouverte telle quelle) ; la fenêtre
+/// ne peut aller QUE sur cette fiche. Un seul clic, sur la fiche, par la fonction `cliquer` du script ; le succès n'est
+/// dit que si la MÊME fiche, RECHARGÉE en mode contrôle, montre « Récupéré ». Journal : identifiants et nombres
+/// seulement (jamais le nonce).
+#[tauri::command]
+pub async fn gratuits_luna_recuperer(app: AppHandle, noyau: State<'_, Noyau>, profil: String, lien: String) -> Resultat<RecuperationLuna> {
+    use crate::luna_action::ResultatLuna;
+    let p = profil_ouvert(&noyau).await?;
+    if p.id != profil {
+        return Err(Erreur::Refus("Le profil ouvert a changé : rien n'a été récupéré".into()));
+    }
+    let dossier = dossier_profil_de(&noyau, &p.id);
+    let gardee = crate::luna_action::offre_a_recuperer_dans(crate::gratuits::lire_luna(&dossier), &lien).map_err(|m| Erreur::Refus(m.into()))?;
+    let (gardee, fiche) = gardee;
+    let item = crate::luna_action::item_de(&fiche);
+    let url = tauri::Url::parse(&fiche).map_err(|_| Erreur::Refus("Adresse invalide".into()))?;
+    let rendre = |r: ResultatLuna, boutique: Option<&'static str>, clics: u8, liste: Option<crate::gratuits::ListeLuna>| RecuperationLuna { resultat: r.code(), boutique, clics, liste };
+    let connexion_ouverte = || Erreur::Refus("Finis d'abord de te connecter à Amazon (ferme sa fenêtre), puis réessaie".into());
+    if app.get_webview_window(FENETRE_PRIME).is_some() {
+        return Err(connexion_ouverte());
+    }
+    // Une seule opération sur Luna à la fois (lecture, connexion ou récupération) : le même verrou.
+    let Some(_verrou) = crate::gratuits::VerrouLuna::prendre(&VERROU_LUNA) else { return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into())) };
+    // Relecture M2 : la fenêtre de connexion revérifiée APRÈS la prise du verrou.
+    if app.get_webview_window(FENETRE_PRIME).is_some() {
+        return Err(connexion_ouverte());
+    }
+    if fenetre_luna_occupee(&app) {
+        return Err(Erreur::Refus(MOTIF_LUNA_OCCUPE.into()));
+    }
+    if !crate::gratuits::dossier_navigateur(&dossier).is_dir() {
+        return Ok(rendre(ResultatLuna::Deconnecte, None, 0, Some(gardee)));
+    }
+    if !luna_joignable().await {
+        noyau.journaliser(&format!("récupération Luna (profil {}) : offre {item}, Luna injoignable, rien n'est fait", p.id));
+        return Ok(rendre(ResultatLuna::HorsLigne, None, 0, Some(gardee)));
+    }
+    let garde = ANNULATION_LUNA.ouvrir(&p.id);
+    let debut = std::time::Instant::now();
+    let (m, resultat, motif, fenetres) = recuperer_offre_luna(&app, &noyau, &dossier, &p.id, url, garde.drapeau()).await?;
+    drop(garde);
+    let boutique = m.boutique_confirmee();
+    // Le relevé (diagnostic du premier essai réel) : dans son fichier, jamais au journal.
+    let lu_le = crate::noyau::maintenant().parse::<u64>().unwrap_or(0);
+    noyau.journaliser(&crate::luna_action::ecrire_releve_recuperation(&dossier, &p.id, &crate::luna_action::ReleveRecuperationLuna::depuis(&m, resultat, motif, lu_le, fenetres)));
+    // La liste gardée, relue du disque et mise à jour pour CETTE offre seulement.
+    let mut liste = crate::gratuits::lire_luna(&dossier);
+    if let Some(l) = liste.as_mut() {
+        if crate::luna_action::noter_resultat_luna(l, &fiche, resultat, boutique) {
+            if let Err(e) = crate::gratuits::ecrire_luna(&dossier, l) {
+                noyau.journaliser(&format!("récupération Luna (profil {}) : offre {item}, liste pas mise à jour ({e})", p.id));
+            }
+        }
+    }
+    noyau.journaliser(&format!(
+        "récupération Luna (profil {}) : offre {item}, résultat {} ({motif}) en {} s ; boutique lue {} ; {} clic(s) ; {fenetres} fenêtre(s) refusée(s)",
+        p.id,
+        resultat.code(),
+        debut.elapsed().as_secs(),
+        boutique.unwrap_or("inconnue"),
+        m.clics()
+    ));
+    Ok(rendre(resultat, boutique, m.clics(), liste))
+}
+
+/// Lot LU2a : demande l'arrêt de la récupération en cours du profil `profil` (vrai drapeau, vu dans le quart de
+/// seconde ; relecture M4 : seulement celle de ce profil, et seulement s'il est le profil ouvert). `false` : rien en
+/// cours pour lui. Aucun bouton ne l'appelle encore (« Arrêter » viendra avec « Tout prendre », lot LU2b).
+#[tauri::command]
+pub async fn gratuits_luna_recuperation_annuler(noyau: State<'_, Noyau>, profil: String) -> Resultat<bool> {
+    let p = profil_ouvert(&noyau).await?;
+    if p.id != profil {
+        return Ok(false);
+    }
+    let fait = ANNULATION_LUNA.annuler(&p.id);
+    if fait {
+        noyau.journaliser(&format!("récupération Luna (profil {}) : arrêt demandé par la personne", p.id));
+    }
+    Ok(fait)
+}
+
+/// La récupération elle-même, dans la fenêtre cachée : (machine finie, résultat, motif, fenêtres refusées). Rien n'est
+/// écrit ici. La fenêtre est TOUJOURS détruite à la fin (jamais montrée en LU2a).
+async fn recuperer_offre_luna(
+    app: &AppHandle,
+    noyau: &Noyau,
+    dossier: &std::path::Path,
+    profil: &str,
+    url: tauri::Url,
+    arret: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Resultat<(crate::luna_action::ActionLuna, crate::luna_action::ResultatLuna, &'static str, u32)> {
+    use crate::luna_action::{ActionLuna, RemiseActionLuna, ResultatLuna, SuiteActionLuna};
+    use std::sync::atomic::Ordering;
+    let (envoi, reception) = std::sync::mpsc::channel::<RemiseActionLuna>();
+    let envoi = std::sync::Arc::new(std::sync::Mutex::new(envoi));
+    let (envoi_nav, envoi_page) = (envoi.clone(), envoi);
+    // Le nonce de CETTE récupération : écrit dans la fermeture du script, exigé dans chaque remise, jamais journalisé.
+    let nonce = crate::luna_action::nouveau_nonce();
+    let (nonce_nav, nonce_page, nonce_clic) = (nonce.clone(), nonce.clone(), nonce);
+    // La fiche ATTENDUE (relecture I1) : la seule page permise, la seule où le script est injecté.
+    let (attendue_nav, attendue_page) = (url.clone(), url.clone());
+    // Le mode du script de la PROCHAINE page chargée (`luna_action::mode_script`) : 0 = fiche, 1 = relevé (posé AVANT
+    // la demande de clic : une page chargée ensuite ne peut plus cliquer), 2 = contrôle (aucun clic).
+    let mode = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let mode_page = mode.clone();
+    // Une remise n'est acceptée que si la DERNIÈRE page chargée est la fiche attendue (`luna_action::accepter_remise`).
+    let sur_fiche = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sur_fiche_page = sur_fiche.clone();
+    let fenetres = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let fenetres_refus = fenetres.clone();
+    let w = tauri::WebviewWindowBuilder::new(app, FENETRE_LUNA_ACTION, tauri::WebviewUrl::External(url.clone()))
+        .title("Luna — Frogtend")
+        .inner_size(1280.0, 900.0)
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .data_directory(crate::gratuits::dossier_navigateur(dossier))
+        // Aucune nouvelle fenêtre, jamais (comptées pour le relevé).
+        .on_new_window(move |_, _| {
+            fenetres_refus.fetch_add(1, Ordering::SeqCst);
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_navigation(move |u| {
+            let (permise, remise) = crate::luna_action::decider_navigation(u, &attendue_nav, sur_fiche.load(Ordering::SeqCst), &nonce_nav);
+            if let Some(r) = remise {
+                let _ = envoi_nav.lock().map(|e| e.send(r));
+            }
+            permise
+        })
+        .on_page_load(move |w, charge| {
+            let fiche = crate::luna_action::est_la_fiche_attendue(charge.url(), &attendue_page);
+            sur_fiche_page.store(fiche, Ordering::SeqCst);
+            if !matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) {
+                return;
+            }
+            if fiche {
+                let m = crate::luna_action::mode_script(mode_page.load(Ordering::SeqCst));
+                let _ = w.eval(crate::luna_action::script_luna_action(m, &nonce_page));
+            } else {
+                // Une autre page que la fiche demandée (une autre offre, la page d'accueil…) : « page changée ».
+                let _ = envoi_page.lock().map(|e| e.send(RemiseActionLuna::Absent("hors-fiche".into())));
+            }
+        })
+        .build()
+        .map_err(|e| {
+            noyau.journaliser(&format!("récupération Luna (profil {profil}) : fenêtre impossible à ouvrir ({e})"));
+            Erreur::Disque("La récupération ne démarre pas : réessaie dans un moment".into())
+        })?;
+    let page = w.clone();
+    let fin = tauri::async_runtime::spawn_blocking(move || {
+        let limite = std::time::Instant::now() + DELAI_LUNA_ACTION;
+        let mut m = ActionLuna::default();
+        loop {
+            let suite = match attendre_ou_arret(&reception, limite, &arret) {
+                Attendu::Recu(r) => m.recevoir(r),
+                Attendu::Fin => m.arreter(ResultatLuna::Delai, "delai"),
+                Attendu::Arret => m.arreter(ResultatLuna::Annule, "annule"),
+            };
+            match suite {
+                SuiteActionLuna::Attendre => {}
+                SuiteActionLuna::Cliquer => {
+                    // Le mode « relevé » est posé AVANT la demande : une page chargée après ne peut plus cliquer.
+                    mode.store(1, Ordering::SeqCst);
+                    let _ = page.eval(format!("window.__frogtendLunaCliquer && window.__frogtendLunaCliquer('{nonce_clic}')"));
+                }
+                SuiteActionLuna::Controler => {
+                    mode.store(2, Ordering::SeqCst);
+                    if page.navigate(url.clone()).is_err() {
+                        if let SuiteActionLuna::Fini(r, motif) = m.arreter(ResultatLuna::EtapeInconnue, "controle-impossible") {
+                            return (m, r, motif);
+                        }
+                    }
+                }
+                SuiteActionLuna::Fini(r, motif) => return (m, r, motif),
+            }
+        }
+    })
+    .await;
+    detruire_fenetre(&w);
+    let (m, r, motif) = fin.map_err(|_| Erreur::Disque("La récupération s'est arrêtée brutalement".into()))?;
+    Ok((m, r, motif, fenetres.load(Ordering::SeqCst)))
 }
 
 const FENETRE_PLAYSTATION: &str = "boutique-playstation";

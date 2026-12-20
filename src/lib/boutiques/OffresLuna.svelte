@@ -1,8 +1,11 @@
 <script lang="ts">
-  // 📦 Les offres d'Amazon Prime sur Luna (lot LU1, lecture seule) : le MÊME composant au bureau (`/boutiques/luna`) et
-  // au canapé (`/taodbox/luna`, à la manette). Trois sections ; les boutons de la récupération (lot LU2) sont déjà là,
-  // désactivés (aria-disabled : ils gardent le focus et disent « bientôt ») ; la connexion à Amazon au BUREAU seulement
-  // (décision de Seb, 19/12). Une seule ligne `role="status"` ; la liste gardée reste affichée en dessous.
+  // 📦 Les offres d'Amazon Prime sur Luna : le MÊME composant au bureau (`/boutiques/luna`) et au canapé
+  // (`/taodbox/luna`, à la manette). Trois sections ; la connexion à Amazon au BUREAU seulement (décision de Seb,
+  // 19/12). Une seule ligne `role="status"` ; la liste gardée reste affichée en dessous. Lot LU2a : « 🎁 Récupérer »
+  // par carte pour les offres Amazon et Epic (le bouton reste sur place : « ⏳ Récupération… » en aria-disabled, puis
+  // l'état) ; GOG, Legacy, boutique inconnue et « Tout prendre » disent « bientôt » (aria-disabled : ils gardent le
+  // focus), comme une offre Epic au compte non relié (« 🎁 Sur Epic »). La récupération continue si l'on quitte la
+  // page (son état est dans le module).
   import { onMount, tick } from 'svelte';
   import { adresseImageParUrl, type OffreLuna } from '$lib/api';
   import { toast } from '$lib/dialogues/fenetres.svelte';
@@ -13,14 +16,23 @@
     compteARecuperer,
     connexionLuna,
     dateCourte,
-    libelleBoutique,
     libelleEtat,
     ligneEtatLuna,
     lireOffresLuna,
     luna,
     MESSAGE_BIENTOT,
+    ariaNonRecuperable,
+    boutiqueEffective,
+    messageNonRecuperable,
+    pastilleBoutique,
+    recuperable,
+    recupAnnoncee,
+    recuperationLunaEnCours,
+    recupererOffreLuna,
     relectureNecessaire,
     sectionsLuna,
+    texteNonRecuperable,
+    texteRecuperation,
   } from '$lib/boutiques/luna.svelte';
 
   let { canape = false }: { canape?: boolean } = $props();
@@ -37,7 +49,12 @@
   const enLecture = $derived(etatLu === 'lecture');
   const sections = $derived(sectionsLuna(liste));
   const compte = $derived(compteARecuperer(liste));
-  const ligne = $derived(ligneEtatLuna(etatLu, liste, canape, luna.motif, miens ? luna.cartes : null));
+  /** Lot LU2a : les récupérations de CE profil (jamais celles d'un autre) ; la dernière s'annonce dans la ligne d'état
+   * (`role="status"` : « ⏳ Récupération de « X »… », puis son résultat). */
+  const recup = $derived(miens ? luna.recup : {});
+  const clics = $derived(miens ? luna.recupClics : {});
+  const ligne = $derived(ligneEtatLuna(etatLu, liste, canape, luna.motif, miens ? luna.cartes : null, miens ? recupAnnoncee() : null));
+  const enRecuperation = $derived(miens && Object.values(luna.recup).includes('en_cours'));
 
   /** Au canapé, la sélection de la manette (marque visible même sans premier plan) ; au bureau, le focus. */
   function focaliser(e: HTMLElement | null | undefined) {
@@ -54,6 +71,10 @@
 
   async function relire() {
     if (enLecture) return;
+    if (enRecuperation) {
+      toast('⏳ Frogtend récupère une offre : attends la fin, puis relis.');
+      return;
+    }
     focaliser(boutonRelire);
     await lireOffresLuna();
     await tick();
@@ -65,13 +86,43 @@
     toast(MESSAGE_BIENTOT);
   }
 
+  /** « 🎁 Récupérer » d'une carte. Gardien : jamais pendant une lecture ni une autre récupération (aria-disabled, jamais
+   * `disabled` : le bouton garde le focus). Après un succès, la carte quitte « À récupérer » : le focus va sur le
+   * bouton « Récupérer » suivant, sinon sur « 🔄 Relire ». */
+  async function recuperer(o: OffreLuna, e: MouseEvent) {
+    const bouton = e.currentTarget as HTMLElement;
+    if (!recuperable(o)) {
+      toast(messageNonRecuperable(o));
+      return;
+    }
+    if (enLecture) {
+      toast('⏳ Frogtend lit les offres : attends la fin, puis réessaie.');
+      return;
+    }
+    if (enRecuperation || recuperationLunaEnCours()) {
+      if (recup[o.lien ?? ''] !== 'en_cours') toast('⏳ Frogtend récupère déjà une autre offre : attends la fin.');
+      return;
+    }
+    const avant = [...(racine?.querySelectorAll<HTMLElement>('[data-a-recuperer]') ?? [])];
+    const i = avant.indexOf(bouton);
+    const r = await recupererOffreLuna(o);
+    await tick();
+    // La page a été quittée pendant la récupération : rien à déplacer (elle remontrera l'état au retour).
+    if (!racine?.isConnected || (r !== 'recupere' && r !== 'deja_recupere')) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a !== bouton && a.isConnected) return;
+    const apres = [...racine.querySelectorAll<HTMLElement>('[data-a-recuperer]')];
+    focaliser(i >= 0 ? (apres[i] ?? boutonRelire) : (apres[0] ?? boutonRelire));
+  }
+
   onMount(async () => {
     await tick();
     focaliser(boutonRelire);
     // La liste gardée tout de suite (sans réseau) ; la relecture seulement si elle manque ou a plus de 6 h
     // (« 🔄 Relire » force toujours une lecture).
     await chargerListeLuna();
-    if (relectureNecessaire(miens ? luna.liste : null)) {
+    // Jamais de relecture pendant une récupération (revenue sur la page) : son état se remontre tel quel.
+    if (relectureNecessaire(miens ? luna.liste : null) && !enRecuperation) {
       await relire();
     } else {
       await tick();
@@ -95,16 +146,38 @@
       {/key}
     </span>
     <span class="pastilles">
-      {#if libelleBoutique(o.boutique)}<span class="tag">{libelleBoutique(o.boutique)}</span>{/if}
+      {#if pastilleBoutique(o)}
+        {@const pb = pastilleBoutique(o)!}
+        <span class="tag" class:suppose={pb.supposee} aria-hidden={pb.supposee ? 'true' : undefined}>{pb.texte}</span>
+        {#if pb.masque}<span class="texte-masque">{pb.masque}</span>{/if}
+      {/if}
       {#if o.etat === 'recupere'}<span class="tag ok">✅ {libelleEtat(o.etat)}</span>{:else if o.etat === 'inconnu'}<span class="tag warn">{libelleEtat(o.etat)}</span>{/if}
     </span>
     <span class="nom" title={o.titre}>{o.titre}</span>
     {#if o.etat === 'a_recuperer' || o.etat === 'jouer'}<span class="muted">{libelleEtat(o.etat, o.boutique)}</span>{/if}
     {#if o.date_limite && dateCourte(o.date_limite)}<span class="muted">⏳ jusqu’au {dateCourte(o.date_limite)}</span>{/if}
     {#if aRecuperer}
-      <button class="btn petit primary" data-a-recuperer aria-disabled="true" aria-label={`Récupérer « ${o.titre} » (bientôt)`} title="Bientôt" onclick={bientot}>
-        🎁 Récupérer <span class="bientot">bientôt</span>
-      </button>
+      {@const r = o.lien ? recup[o.lien] : undefined}
+      {#if o.epic_non_relie && r !== 'en_cours'}<p class="muted etat-recup">Ce jeu se récupère sur Epic</p>{/if}
+      {#if r && r !== 'en_cours' && r !== 'epic_non_relie'}
+        {@const t = texteRecuperation(r, boutiqueEffective(o), canape, o.lien ? (clics[o.lien] ?? 0) : 0)}
+        <p class="muted etat-recup" class:ok={t.ton === 'ok'} class:warn={t.ton === 'warn'}>{t.texte}</p>
+      {/if}
+      {#if recuperable(o)}
+        <button
+          class="btn petit primary"
+          data-a-recuperer
+          aria-disabled={r === 'en_cours' || enRecuperation || enLecture}
+          aria-label={r === 'en_cours' ? `Récupération de « ${o.titre} » en cours` : `Récupérer « ${o.titre} »`}
+          onclick={(e) => recuperer(o, e)}
+        >
+          {r === 'en_cours' ? '⏳ Récupération…' : '🎁 Récupérer'}
+        </button>
+      {:else}
+        <button class="btn petit primary" data-a-recuperer aria-disabled="true" aria-label={ariaNonRecuperable(o)} onclick={(e) => recuperer(o, e)}>
+          🎁 <span class="bientot">{texteNonRecuperable(o)}</span>
+        </button>
+      {/if}
     {/if}
   </article>
 {/snippet}
@@ -222,6 +295,16 @@
         opacity: 0.8;
       }
     }
+  }
+  /* Le résultat d'une récupération : une phrase entière (jamais dans une pastille), dans le ton du résultat. */
+  .etat-recup {
+    margin: 0;
+  }
+  .etat-recup.ok {
+    color: var(--ok-texte);
+  }
+  .etat-recup.warn {
+    color: var(--warn-texte);
   }
   .bientot {
     font-weight: 400;

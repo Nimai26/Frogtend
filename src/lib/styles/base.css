@@ -144,6 +144,26 @@ a {
   border-color: var(--err);
   background: color-mix(in srgb, var(--err) 15%, transparent);
 }
+/* Une étiquette SUPPOSÉE (un indice, pas une certitude : la boutique d'une offre Luna d'après son adresse, lot LU2a) :
+   neutre, contour en pointillés. */
+.tag.suppose {
+  border-style: dashed;
+  border-color: var(--line);
+  background: transparent;
+}
+/* Un texte lu par le lecteur d'écran mais invisible à l'écran (ex. : « Epic (boutique supposée d'après l'adresse) »
+   à la place de la pastille « Epic ? », elle-même cachée au lecteur d'écran). */
+.texte-masque {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 .pill {
   display: inline-flex;

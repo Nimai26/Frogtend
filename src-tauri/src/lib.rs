@@ -34,6 +34,7 @@ pub mod medias;
 pub mod memoire_courte;
 pub mod locale;
 pub mod gratuits;
+pub mod luna_action;
 pub mod gog_galaxy;
 pub mod gog_installeur;
 pub mod icones_lanceurs;
@@ -881,6 +882,8 @@ pub fn run() {
             commandes::gratuits_recuperer,
             commandes::gratuits_luna_lire,
             commandes::gratuits_luna_gardee,
+            commandes::gratuits_luna_recuperer,
+            commandes::gratuits_luna_recuperation_annuler,
             commandes::abris_regler,
             commandes::dossier_contenu,
             commandes::dossier_deplacer_contenu,

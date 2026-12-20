@@ -422,7 +422,7 @@ fn decouper_morceau(fragment: &str, max_morceaux: usize, par_morceau: usize) -> 
 }
 
 /// Une étape remise par une page, réduite à des caractères sûrs (lettres, chiffres, tirets), 60 au plus.
-fn etape_sure(fragment: &str) -> String {
+pub(crate) fn etape_sure(fragment: &str) -> String {
     let etape: String = fragment.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect();
     if etape.is_empty() {
         "sans-detail".into()
@@ -623,14 +623,14 @@ pub fn site_d_identite(url: &tauri::Url) -> bool {
 const PAYS_AMAZON: [&str; 14] = ["fr", "de", "it", "es", "nl", "se", "pl", "ca", "co.uk", "co.jp", "com.au", "com.br", "com.be", "com.mx"];
 
 /// L'hôte (en minuscules, sans point final) d'une adresse https sans port ni identifiant ; sinon `None`.
-fn hote_https(url: &tauri::Url) -> Option<String> {
+pub(crate) fn hote_https(url: &tauri::Url) -> Option<String> {
     (url.scheme() == "https" && url.port().is_none() && url.username().is_empty() && url.password().is_none())
         .then(|| url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()))
         .flatten()
 }
 
 /// `amazon.com`, `amazon.<pays>` ou l'un de leurs sous-domaines (jamais « amazon » au milieu d'un autre domaine).
-fn hote_amazon(h: &str) -> bool {
+pub(crate) fn hote_amazon(h: &str) -> bool {
     std::iter::once("com").chain(PAYS_AMAZON).any(|p| {
         let d = format!("amazon.{p}");
         h == d || h.ends_with(&format!(".{d}"))
@@ -638,7 +638,7 @@ fn hote_amazon(h: &str) -> bool {
 }
 
 /// `luna.amazon.com` ou `luna.amazon.<pays>`, exactement.
-fn hote_luna(h: &str) -> bool {
+pub(crate) fn hote_luna(h: &str) -> bool {
     std::iter::once("com").chain(PAYS_AMAZON).any(|p| h == format!("luna.amazon.{p}"))
 }
 
@@ -684,6 +684,18 @@ pub struct OffreLuna {
     /// AAAA-MM-JJ, si la carte la montre.
     #[serde(default)]
     pub date_limite: Option<String>,
+    /// Lot LU2a : la boutique SUPPOSÉE d'après la fin du nom de l'offre dans son adresse (`-epic`, `-gog`, `-aga` =
+    /// Amazon, `-legacy`), toujours recalculée depuis `lien` (jamais crue d'un fichier ni de la page). Un indice
+    /// seulement : la pastille « Epic ? » de l'interface, jamais une preuve.
+    #[serde(default)]
+    pub boutique_supposee: Option<String>,
+    /// Lot LU2a : la boutique CONFIRMÉE sur la fiche de l'offre au moment de la récupérer (`amazon`, `epic`, `gog`,
+    /// `legacy`), gardée dans la liste du profil (et reportée d'une lecture à la suivante, même adresse).
+    #[serde(default)]
+    pub boutique_confirmee: Option<String>,
+    /// Lot LU2a : la fiche a dit « compte Epic pas relié » (« Ce jeu se récupère sur Epic ») ; gardé dans la liste.
+    #[serde(default)]
+    pub epic_non_relie: bool,
 }
 
 /// La dernière liste des offres lue pour un profil (`<profil>/gratuits/luna.json`).
@@ -727,13 +739,17 @@ fn offre_luna(v: &Value) -> Option<OffreLuna> {
     if titre.is_empty() || titre.chars().count() > 300 || !BOUTIQUES_LUNA.contains(&s[2]) || !ETATS_LUNA.contains(&s[3]) {
         return None;
     }
+    let lien = lien_luna(s[4]);
     Some(OffreLuna {
         titre: titre.to_string(),
         image: Some(s[1].trim()).filter(|i| crate::boutiques::image_luna_permise(i)).map(String::from),
         boutique: s[2].to_string(),
         etat: s[3].to_string(),
-        lien: lien_luna(s[4]),
+        boutique_supposee: lien.as_deref().and_then(crate::luna_action::boutique_supposee_luna).map(String::from),
+        lien,
         date_limite: date_luna(s[5]),
+        boutique_confirmee: None,
+        epic_non_relie: false,
     })
 }
 
@@ -1042,6 +1058,13 @@ pub fn lire_luna(dossier_profil: &Path) -> Option<ListeLuna> {
         o.image = o.image.take().filter(|i| crate::boutiques::image_luna_permise(i));
         o.lien = o.lien.take().and_then(|x| lien_luna(&x));
         o.date_limite = o.date_limite.take().and_then(|x| date_luna(&x));
+        // Lot LU2a : la boutique supposée est RECALCULÉE depuis l'adresse (jamais crue du fichier) ; la boutique
+        // confirmée n'est gardée que si elle est l'une des quatre connues.
+        o.boutique_supposee = o.lien.as_deref().and_then(crate::luna_action::boutique_supposee_luna).map(String::from);
+        o.boutique_confirmee = o.boutique_confirmee.take().filter(|b| crate::luna_action::BOUTIQUES_CONFIRMEES.contains(&b.as_str()));
+        if o.boutique_confirmee.as_deref() != Some("epic") {
+            o.epic_non_relie = false;
+        }
     }
     let mut vues = std::collections::HashSet::new();
     l.offres.retain(|o| vues.insert((o.titre.clone(), o.lien.clone())));
@@ -1056,7 +1079,7 @@ pub fn ecrire_luna(dossier_profil: &Path, l: &ListeLuna) -> Resultat<()> {
 }
 
 /// Écrit un JSON par un fichier provisoire (`<nom>.provisoire`), posé sur le disque puis renommé.
-fn ecrire_json_atomique<T: Serialize>(f: &Path, valeur: &T) -> Resultat<()> {
+pub(crate) fn ecrire_json_atomique<T: Serialize>(f: &Path, valeur: &T) -> Resultat<()> {
     let dossier = f.parent().ok_or_else(|| Erreur::Disque("Dossier du profil introuvable.".into()))?;
     std::fs::create_dir_all(dossier)?;
     let nom = f.file_name().and_then(|n| n.to_str()).ok_or_else(|| Erreur::Disque("Nom de fichier invalide.".into()))?;
@@ -1712,7 +1735,7 @@ mod tests {
     }
 
     fn offre(titre: &str, etat: &str) -> OffreLuna {
-        OffreLuna { titre: titre.into(), image: None, boutique: "amazon".into(), etat: etat.into(), lien: None, date_limite: None }
+        OffreLuna { titre: titre.into(), image: None, boutique: "amazon".into(), etat: etat.into(), lien: None, date_limite: None, boutique_supposee: None, boutique_confirmee: None, epic_non_relie: false }
     }
 
     #[test]

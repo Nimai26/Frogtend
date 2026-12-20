@@ -1713,6 +1713,37 @@ export interface OffreLuna {
   lien: string | null;
   /** AAAA-MM-JJ, si la carte la montre. */
   date_limite: string | null;
+  /** Lot LU2a : la boutique SUPPOSÉE d'après l'adresse de l'offre (un indice, jamais une preuve). */
+  boutique_supposee?: 'amazon' | 'epic' | 'gog' | 'legacy' | null;
+  /** Lot LU2a : la boutique CONFIRMÉE sur la fiche de l'offre (au moment de la récupérer). */
+  boutique_confirmee?: 'amazon' | 'epic' | 'gog' | 'legacy' | null;
+  /** Lot LU2a : la fiche a dit « compte Epic pas relié » (le jeu se récupère sur Epic). */
+  epic_non_relie?: boolean;
+}
+
+/** Lot LU2a : le résultat d'une récupération d'offre Luna. */
+export type ResultatLuna =
+  | 'recupere'
+  | 'deja_recupere'
+  | 'epic_non_relie'
+  | 'autre_boutique'
+  | 'expiree'
+  | 'deconnecte'
+  | 'page_changee'
+  | 'etape_inconnue'
+  | 'delai'
+  | 'annule'
+  | 'hors_ligne';
+
+/** Lot LU2a : ce qu'une récupération a donné. */
+export interface RecuperationLuna {
+  resultat: ResultatLuna;
+  /** La boutique confirmée par la fiche, si elle a été lue. */
+  boutique: 'amazon' | 'epic' | 'gog' | 'legacy' | null;
+  /** Le nombre de clics faits sur « Obtenir le jeu » (0 ou 1) : après un clic, l'interface ne dit jamais « rien n'a été fait ». */
+  clics: number;
+  /** La liste gardée du profil, mise à jour pour cette offre (ou telle quelle). */
+  liste: ListeLuna | null;
 }
 
 /** La dernière liste des offres lue pour le profil ouvert (gardée sous son dossier). */
@@ -2452,6 +2483,10 @@ export const api = {
   gratuitsLunaLire: () => appeler<LectureLuna>('gratuits_luna_lire'),
   /** Lot LU1 : la dernière liste des offres gardée pour le profil ouvert (sans réseau). */
   gratuitsLunaGardee: () => appeler<ListeLuna | null>('gratuits_luna_gardee'),
+  /** Lot LU2a : récupère UNE offre de la liste gardée du profil (fenêtre cachée, 10 à 90 s). */
+  gratuitsLunaRecuperer: (profil: string, lien: string) => appeler<RecuperationLuna>('gratuits_luna_recuperer', { profil, lien }),
+  /** Lot LU2a : demande l'arrêt de la récupération en cours (`false` : rien en cours). */
+  gratuitsLunaRecuperationAnnuler: (profil: string) => appeler<boolean>('gratuits_luna_recuperation_annuler', { profil }),
   gratuitsConnexionPlaystation: () => appeler<void>('gratuits_connexion_playstation'),
   gratuitsPsPlus: () => appeler<RecoltePsPlus>('gratuits_psplus'),
   gratuitsObtenirEpic: (slug: string) => appeler<{ etat: string; motif?: string }>('gratuits_obtenir_epic', { slug }),

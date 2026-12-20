@@ -6,11 +6,11 @@
   import { goto } from '$app/navigation';
   import { onMount, tick } from 'svelte';
   import { etat } from '$lib/etat.svelte';
-  import { chargerListeLuna, connexionLuna, lectureLunaEnCours, luna, reprendreRetourLuna, resumeLuna } from '$lib/boutiques/luna.svelte';
+  import { chargerListeLuna, connexionLuna, lectureLunaEnCours, luna, recuperationLunaEnCours, reprendreRetourLuna, resumeLuna } from '$lib/boutiques/luna.svelte';
 
   let boutonOffres = $state<HTMLButtonElement | null>(null);
-  // Seulement la liste du profil ouvert (jamais celle d'un autre) ; une lecture en cours se dit.
-  const resume = $derived(resumeLuna(luna.profil === (etat.profilOuvert?.id ?? null) ? luna.liste : null, lectureLunaEnCours()));
+  // Seulement la liste du profil ouvert (jamais celle d'un autre) ; une lecture ou une récupération en cours se dit.
+  const resume = $derived(resumeLuna(luna.profil === (etat.profilOuvert?.id ?? null) ? luna.liste : null, lectureLunaEnCours(), recuperationLunaEnCours()));
 
   onMount(async () => {
     const revenu = reprendreRetourLuna('bureau');

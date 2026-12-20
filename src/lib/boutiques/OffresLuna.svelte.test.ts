@@ -5,9 +5,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import type { LectureLuna, ListeLuna, OffreLuna } from '$lib/api';
+import type { LectureLuna, ListeLuna, OffreLuna, RecuperationLuna } from '$lib/api';
 
-const { lire, gardee, connexion, toast, selectionner } = vi.hoisted(() => ({
+const { lire, gardee, connexion, toast, selectionner, recuperer } = vi.hoisted(() => ({
+  recuperer: vi.fn<(p: string, l: string) => Promise<RecuperationLuna>>(),
   lire: vi.fn<() => Promise<LectureLuna>>(),
   gardee: vi.fn<() => Promise<ListeLuna | null>>(),
   connexion: vi.fn<(b: string) => Promise<void>>(),
@@ -16,7 +17,12 @@ const { lire, gardee, connexion, toast, selectionner } = vi.hoisted(() => ({
 }));
 vi.mock('$lib/api', async (original) => ({
   ...(await original<typeof import('$lib/api')>()),
-  api: { gratuitsLunaLire: () => lire(), gratuitsLunaGardee: () => gardee(), gratuitsConnexion: (b: string) => connexion(b) },
+  api: {
+    gratuitsLunaLire: () => lire(),
+    gratuitsLunaGardee: () => gardee(),
+    gratuitsConnexion: (b: string) => connexion(b),
+    gratuitsLunaRecuperer: (p: string, l: string) => recuperer(p, l),
+  },
 }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' } } }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({ toast: (...a: unknown[]) => toast(...a) }));
@@ -29,7 +35,17 @@ import OffresLuna from './OffresLuna.svelte';
 import { luna } from '$lib/boutiques/luna.svelte';
 
 const IMAGE = 'https://m.media-amazon.com/images/I/71BlCQMmcSL._FMwebp_.jpg';
-const o = (titre: string, etat: OffreLuna['etat'], autre: Partial<OffreLuna> = {}): OffreLuna => ({ titre, image: null, boutique: 'amazon', etat, lien: null, date_limite: null, ...autre });
+const UUID = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+const lienDe = (titre: string) => `https://luna.amazon.fr/claims/${titre.toLowerCase().replace(/[^a-z0-9]+/g, '-')}/dp/amzn1.pg.item.${UUID}`;
+const o = (titre: string, etat: OffreLuna['etat'], autre: Partial<OffreLuna> = {}): OffreLuna => ({
+  titre,
+  image: null,
+  boutique: 'amazon',
+  etat,
+  lien: lienDe(titre),
+  date_limite: null,
+  ...autre,
+});
 const LISTE: ListeLuna = {
   lu_le: 1_797_000_000,
   prime: true,
@@ -62,6 +78,10 @@ beforeEach(() => {
   luna.liste = null;
   luna.etat = 'inconnu';
   luna.motif = null;
+  luna.recup = {};
+  luna.recupClics = {};
+  luna.derniere = null;
+  recuperer.mockReset();
   lire.mockReset();
   gardee.mockReset().mockResolvedValue(null);
   connexion.mockReset().mockResolvedValue();
@@ -106,7 +126,7 @@ describe('OffresLuna — au bureau', () => {
     expect(screen.getAllByText('Pris').length).toBeGreaterThan(0);
     await fireEvent.click(deplier);
     // La date limite la plus proche d'abord ; le focus sur son bouton.
-    const premier = screen.getByRole('button', { name: 'Récupérer « Bientôt fini » (bientôt)' });
+    const premier = screen.getByRole('button', { name: 'Récupérer « Bientôt fini »' });
     expect(document.activeElement).toBe(premier);
     expect(container.querySelector('.carte .muted:last-of-type')).toBeTruthy();
     expect(screen.getByText('⏳ jusqu’au', { exact: false }).textContent).toContain('20');
@@ -145,19 +165,25 @@ describe('OffresLuna — au bureau', () => {
     expect(epic.querySelector('.pastilles .tag')!.textContent).toBe('Epic');
   });
 
-  it('les boutons de LU2 : présents, aria-disabled, focalisables, et disent « bientôt »', async () => {
+  it('« Récupérer » actif pour Amazon et Epic ; GOG, Legacy et « Tout prendre » en aria-disabled qui disent « bientôt »', async () => {
     lire.mockResolvedValue({ etat: 'lue', connecte: true, liste: LISTE });
     render(OffresLuna);
     await attendre();
     const tout = screen.getByRole('button', { name: /Tout prendre/ });
     const recuperer = screen.getAllByRole('button', { name: /^Récupérer « / });
     expect(recuperer).toHaveLength(4);
-    for (const b of [tout, ...recuperer]) {
-      expect(b.getAttribute('aria-disabled')).toBe('true');
-      expect(b.hasAttribute('disabled')).toBe(false);
-    }
+    const actifs = recuperer.filter((b) => b.getAttribute('aria-disabled') === 'false').map((b) => b.getAttribute('aria-label'));
+    expect(actifs).toEqual(['Récupérer « Bientôt fini »', 'Récupérer « Sans date »']);
+    const gog = screen.getByRole('button', { name: 'Récupérer « Un titre vraiment très long qui ne tient pas sur la carte » (GOG, bientôt)' });
+    const legacy = screen.getByRole('button', { name: 'Récupérer « Douteux » (Legacy, bientôt)' });
+    for (const b of [tout, gog, legacy, ...recuperer]) expect(b.hasAttribute('disabled')).toBe(false);
+    for (const b of [tout, gog, legacy]) expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(gog.textContent).toContain('GOG : bientôt');
     await fireEvent.click(tout);
     expect(toast).toHaveBeenCalledWith(expect.stringContaining('Bientôt'));
+    await fireEvent.click(gog);
+    expect(toast).toHaveBeenLastCalledWith(expect.stringContaining('Les offres GOG arrivent'));
+    expect(screen.getAllByRole('button', { name: /^Récupérer « / })).toHaveLength(4);
   });
 
   it('sans carte à récupérer : le focus revient sur « 🔄 Relire »', async () => {
@@ -210,7 +236,7 @@ describe('OffresLuna — au bureau', () => {
     expect(lire).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: '🎁 À récupérer (4, dont 1 à vérifier)' })).toBeTruthy();
     // Le focus va sur la première carte à récupérer, comme après une lecture.
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Récupérer « Bientôt fini » (bientôt)' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Récupérer « Bientôt fini »' }));
     await fireEvent.click(screen.getByRole('button', { name: '🔄 Relire' }));
     await attendre();
     expect(lire).toHaveBeenCalledTimes(1);
@@ -263,7 +289,158 @@ describe('OffresLuna — au canapé', () => {
     const { container } = render(OffresLuna, { canape: true });
     await attendre();
     expect(selectionner).toHaveBeenCalled();
-    expect(selectionner.mock.calls.at(-1)![0].getAttribute('aria-label')).toBe('Récupérer « Bientôt fini » (bientôt)');
+    expect(selectionner.mock.calls.at(-1)![0].getAttribute('aria-label')).toBe('Récupérer « Bientôt fini »');
     expect(container.querySelector('.carte img')!.getAttribute('src')).toContain('?largeur=400');
+  });
+});
+
+describe('OffresLuna — récupérer une offre (lot LU2a)', () => {
+  const A = o('Jeu A', 'a_recuperer', { boutique: 'inconnue', boutique_supposee: 'epic' });
+  const B = o('Jeu B', 'a_recuperer', { boutique: 'inconnue', boutique_supposee: 'amazon' });
+  const C = o('Jeu C', 'a_recuperer', { boutique: 'inconnue', boutique_supposee: 'gog' });
+  const LISTE2: ListeLuna = { lu_le: Math.floor(Date.now() / 1000), prime: true, offres: [A, B, C] };
+
+  /** Une récupération qui ne finit que quand le test le dit. */
+  function recuperationEnAttente() {
+    let fin!: (r: RecuperationLuna) => void;
+    recuperer.mockReturnValue(new Promise((ok) => (fin = ok)));
+    return (r: RecuperationLuna) => fin(r);
+  }
+
+  it('la pastille : « Epic ? » en pointillés (supposée), pleine une fois confirmée ; rien sans indice', async () => {
+    const confirme = { ...B, titre: 'Jeu D', lien: lienDe('Jeu D'), boutique_confirmee: 'amazon' as const };
+    const sans = o('Jeu E', 'a_recuperer', { boutique: 'inconnue' });
+    gardee.mockResolvedValue({ ...LISTE2, offres: [A, confirme, sans] });
+    const { container } = render(OffresLuna);
+    await attendre();
+    const [a, d, e] = [...container.querySelectorAll<HTMLElement>('.carte')];
+    const pa = a.querySelector('.pastilles .tag')!;
+    expect(pa.textContent).toBe('Epic ?');
+    expect(pa.classList.contains('suppose')).toBe(true);
+    // « Epic ? » est caché au lecteur d'écran, qui lit le texte masqué à la place.
+    expect(pa.getAttribute('aria-hidden')).toBe('true');
+    expect(a.querySelector('.pastilles .texte-masque')!.textContent).toBe('Epic (boutique supposée d’après l’adresse)');
+    const pd = d.querySelector('.pastilles .tag')!;
+    expect(pd.textContent).toBe('Amazon');
+    expect(pd.classList.contains('suppose')).toBe(false);
+    expect(pd.hasAttribute('aria-hidden')).toBe(false);
+    expect(d.querySelector('.texte-masque')).toBeNull();
+    expect(e.querySelector('.pastilles .tag')).toBeNull();
+  });
+
+  it('« ⏳ Récupération… » sur place (aria-disabled, jamais disabled), puis la carte part et le focus va au suivant', async () => {
+    gardee.mockResolvedValue(LISTE2);
+    render(OffresLuna);
+    await attendre();
+    const bouton = screen.getByRole('button', { name: 'Récupérer « Jeu A »' });
+    bouton.focus();
+    const fin = recuperationEnAttente();
+    await fireEvent.click(bouton);
+    await attendre();
+    expect(recuperer).toHaveBeenCalledWith('seb', A.lien);
+    const enCours = screen.getByRole('button', { name: 'Récupération de « Jeu A » en cours' });
+    expect(enCours.textContent!.trim()).toBe('⏳ Récupération…');
+    expect(enCours.getAttribute('aria-disabled')).toBe('true');
+    expect(enCours.hasAttribute('disabled')).toBe(false);
+    // La ligne d'état l'annonce (role=status).
+    expect(screen.getByRole('status').textContent).toBe('⏳ Récupération de « Jeu A »… (une minute et demie au plus)');
+    // Les autres attendent (gardien) : un clic ne lance rien.
+    const autre = screen.getByRole('button', { name: 'Récupérer « Jeu B »' });
+    expect(autre.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(autre);
+    await fireEvent.click(enCours);
+    expect(recuperer).toHaveBeenCalledTimes(1);
+    // « Relire » attend aussi.
+    await fireEvent.click(screen.getByRole('button', { name: '🔄 Relire' }));
+    expect(lire).not.toHaveBeenCalled();
+    fin({ resultat: 'recupere', boutique: 'epic', clics: 1, liste: { ...LISTE2, offres: [{ ...A, etat: 'recupere', boutique_confirmee: 'epic' }, B, C] } });
+    await attendre();
+    expect(screen.queryByRole('button', { name: /« Jeu A »/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Récupérer « Jeu B »' }));
+    expect(toast).toHaveBeenCalledWith('✅ Envoyé à Epic : « Jeu A »');
+    expect(screen.getByRole('status').textContent).toBe('« Jeu A » : ✅ Envoyé à Epic');
+    expect(screen.getByRole('heading', { name: '🎁 À récupérer (2)' })).toBeTruthy();
+  });
+
+  it('la dernière carte récupérée : le focus va sur « 🔄 Relire »', async () => {
+    gardee.mockResolvedValue({ ...LISTE2, offres: [B] });
+    render(OffresLuna);
+    await attendre();
+    recuperer.mockResolvedValue({ resultat: 'recupere', boutique: 'amazon', clics: 1, liste: { ...LISTE2, offres: [{ ...B, etat: 'recupere' }] } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Récupérer « Jeu B »' }));
+    await attendre();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '🔄 Relire' }));
+    expect(toast).toHaveBeenCalledWith('✅ Récupéré : « Jeu B »');
+  });
+
+  it('les états par carte : Epic pas relié, étape inconnue, page changée (la carte reste, le bouton aussi)', async () => {
+    gardee.mockResolvedValue(LISTE2);
+    const { container } = render(OffresLuna);
+    await attendre();
+    recuperer.mockResolvedValueOnce({ resultat: 'epic_non_relie', boutique: 'epic', clics: 0, liste: { ...LISTE2, offres: [{ ...A, boutique_confirmee: 'epic', epic_non_relie: true }, B, C] } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Récupérer « Jeu A »' }));
+    await attendre();
+    const carteA = [...container.querySelectorAll<HTMLElement>('.carte')].find((c) => c.textContent!.includes('Jeu A'))!;
+    expect(carteA.textContent).toContain('Ce jeu se récupère sur Epic');
+    expect(carteA.querySelector('.pastilles .tag')!.textContent).toBe('Epic');
+    expect(carteA.querySelector('a[href]')).toBeNull();
+    // Epic non relié : le bouton devient « 🎁 Sur Epic » en aria-disabled ; un clic explique, rien ne part.
+    const surEpic = screen.getByRole('button', { name: 'Récupérer « Jeu A » (sur Epic, compte non relié)' });
+    expect(surEpic.getAttribute('aria-disabled')).toBe('true');
+    expect(surEpic.textContent!.replace(/\s+/g, ' ').trim()).toBe('🎁 Sur Epic');
+    await fireEvent.click(surEpic);
+    expect(toast).toHaveBeenLastCalledWith(expect.stringContaining('Frogtend ne relie jamais de compte'));
+    expect(recuperer).toHaveBeenCalledTimes(1);
+    // Après UN clic sans preuve : jamais « rien n'a été récupéré ».
+    recuperer.mockResolvedValueOnce({ resultat: 'etape_inconnue', boutique: 'amazon', clics: 1, liste: null });
+    await fireEvent.click(screen.getByRole('button', { name: 'Récupérer « Jeu B »' }));
+    await attendre();
+    const carteB = [...container.querySelectorAll<HTMLElement>('.carte')].find((c) => c.textContent!.includes('Jeu B'))!;
+    const etatB = carteB.querySelector('.etat-recup')!;
+    // Une phrase entière : un paragraphe, jamais une pastille.
+    expect(etatB.tagName).toBe('P');
+    expect(etatB.classList.contains('tag')).toBe(false);
+    expect(etatB.textContent).toBe('⚠ Frogtend a cliqué « Obtenir le jeu » mais n’a pas pu vérifier le résultat : relis les offres pour voir si le jeu est récupéré.');
+    expect(etatB.classList.contains('warn')).toBe(true);
+    expect(screen.getByRole('status').textContent).toContain('« Jeu B » : ⚠ Frogtend a cliqué « Obtenir le jeu »');
+    expect(screen.getByRole('button', { name: 'Récupérer « Jeu B »' }).getAttribute('aria-disabled')).toBe('false');
+    // Sans clic (page non reconnue) : « rien n'a été récupéré ».
+    recuperer.mockResolvedValueOnce({ resultat: 'page_changee', boutique: null, clics: 0, liste: null });
+    await fireEvent.click(screen.getByRole('button', { name: 'Récupérer « Jeu B »' }));
+    await attendre();
+    expect(carteB.querySelector('.etat-recup')!.textContent).toBe('⚠ Frogtend ne reconnaît pas la page de cette offre : rien n’a été récupéré.');
+    expect(container.querySelector('details, summary')).toBeNull();
+  });
+
+  it('la page quittée pendant la récupération (Ⓑ/Échap) : elle continue, et la page revenue la remontre', async () => {
+    gardee.mockResolvedValue(LISTE2);
+    const premiere = render(OffresLuna);
+    await attendre();
+    const fin = recuperationEnAttente();
+    await fireEvent.click(screen.getByRole('button', { name: 'Récupérer « Jeu B »' }));
+    await attendre();
+    premiere.unmount();
+    render(OffresLuna);
+    await attendre();
+    // Pas de relecture pendant la récupération ; l'état est remontré.
+    expect(lire).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Récupération de « Jeu B » en cours' }).getAttribute('aria-disabled')).toBe('true');
+    fin({ resultat: 'recupere', boutique: 'amazon', clics: 1, liste: { ...LISTE2, offres: [A, { ...B, etat: 'recupere' }, C] } });
+    await attendre();
+    expect(screen.queryByRole('button', { name: /« Jeu B »/ })).toBeNull();
+    expect(recuperer).toHaveBeenCalledTimes(1);
+  });
+
+  it('au canapé : la sélection passe par la manette après un succès', async () => {
+    gardee.mockResolvedValue(LISTE2);
+    render(OffresLuna, { canape: true });
+    await attendre();
+    recuperer.mockResolvedValue({ resultat: 'recupere', boutique: 'epic', clics: 1, liste: { ...LISTE2, offres: [{ ...A, etat: 'recupere' }, B, C] } });
+    selectionner.mockClear();
+    const a = screen.getByRole('button', { name: 'Récupérer « Jeu A »' });
+    a.focus();
+    await fireEvent.click(a);
+    await attendre();
+    expect(selectionner.mock.calls.at(-1)![0].getAttribute('aria-label')).toBe('Récupérer « Jeu B »');
   });
 });
