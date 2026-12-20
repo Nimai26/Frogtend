@@ -1,5 +1,10 @@
 # Notes de version de Frogtend
 
+## 0.274.1 — 🎁 Offres Prime : diagnostic du premier essai
+
+- Au premier essai, Frogtend a bien reconnu l'offre Epic et ton compte relié, mais un de ses garde-fous a refusé le
+  clic (rien n'a été récupéré). Le relevé (sans aucun nom de compte) dit maintenant LEQUEL, pour le corriger.
+
 ## 0.274.0 — 🎁 Récupérer les offres Amazon Prime d'un clic
 
 - Sur la page des offres, chaque jeu Amazon ou Epic a son bouton « 🎁 Récupérer » : Frogtend ouvre l'offre en
