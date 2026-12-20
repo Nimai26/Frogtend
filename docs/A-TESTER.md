@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎁 Récupérer une offre Amazon Prime (0.274.0, lot LU2a) — une étape à la fois
+- [ ] 1. « 🎁 Voir les offres » ▸ 🔄 Relire : chaque carte a sa pastille devinée en pointillés (« Epic ? », « GOG ? »,
+      « Amazon ? ») ; The Coma 2B a « 🎁 Récupérer » ; une offre GOG ou Legacy dit « bientôt » (un message au clic).
+- [ ] 2. (AVEC moi) « 🎁 Récupérer » sur The Coma 2B : « ⏳ Récupération… » (une minute et demie au plus), puis
+      « ✅ Envoyé à Epic » et la carte passe dans « Déjà récupérés » ; ou un message clair si Luna demande autre chose.
+      Puis je lis le relevé (sans nom de compte) et tu vérifies dans Epic que le jeu est dans ta bibliothèque.
+- [ ] 3. Au canapé : « 🎁 Offres Prime » ▸ la pastille et le bouton se voient et se choisissent à la manette ; après une
+      récupération, la sélection passe au bouton suivant (ou à « 🔄 Relire »).
+
 ## 📦 Offres Amazon Prime : corrections (0.273.1) — une étape à la fois
 - [x] 1. (20/12) « 🎁 Voir les offres » ▸ 🔄 Relire : les vignettes sont entières (format large), plus aucune pastille
       « Autre boutique » ; la partie nuage s'appelle « ☁ Offerts ce mois-ci, à jouer en nuage », avec une ligne qui

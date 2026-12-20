@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.274.0 — 🎁 Récupérer les offres Amazon Prime d'un clic
+
+- Sur la page des offres, chaque jeu Amazon ou Epic a son bouton « 🎁 Récupérer » : Frogtend ouvre l'offre en
+  coulisse, clique « Obtenir le jeu », puis recharge la page pour VÉRIFIER qu'il est bien récupéré.
+- Pour une offre Epic, il le fait seulement si ton compte Epic est déjà relié à Amazon (la carte dit alors « ✅ Envoyé
+  à Epic ») ; sinon : « 🎁 Sur Epic », et rien n'est tenté. Frogtend ne relie jamais un compte.
+- La boutique s'affiche maintenant : « Epic ? » en pointillés quand elle est devinée d'après l'adresse de l'offre,
+  « Epic » plein une fois vérifiée.
+- Sécurité : Frogtend ne clique que sur « Obtenir le jeu » / « Récupérer le jeu », jamais sur un bouton qui parle
+  d'achat, d'abonnement, d'essai Prime, de prix ou de liaison de compte, et une seule fois. Si Luna demande une étape
+  qu'il ne connaît pas, il s'arrête et le dit.
+- Pas encore : GOG et Legacy (bouton « bientôt »), « Tout prendre » et la récupération automatique chaque semaine.
+
 ## 0.273.1 — 📦 Offres Amazon Prime : corrections après ton premier essai
 
 - Au canapé, la manette descend enfin jusqu'à « ✅ Déjà récupérés » ; Ⓐ l'ouvre, et la page suit la sélection.
