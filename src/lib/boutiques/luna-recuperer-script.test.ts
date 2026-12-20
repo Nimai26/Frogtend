@@ -211,7 +211,7 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
       const cote = await lancer(page(`<div class="actions">${p}${BOUTON()}</div>`), { mode: 'fiche' });
       await cote.demander();
       expect(cote.clics, p).toHaveLength(0);
-      expect(cote.remis.at(-1), p).toBe('https://frogtend.invalid/luna-action-absent#refus-mot-interdit');
+      expect(cote.remis.at(-1), p).toMatch(/^https:\/\/frogtend\.invalid\/luna-action-absent#refus-mot-interdit-r\d+-n\d$/);
     }
   });
 

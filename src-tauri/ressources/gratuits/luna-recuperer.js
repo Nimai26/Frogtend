@@ -71,6 +71,8 @@
     'link', 'checkout', 'upgrade', 'start', 'add card',
   ];
   const RE_INTERDIT = new RegExp('(?:^|[^\\p{L}\\p{N}])(?:' + RACINES_INTERDITES.map((m) => m.replace(/ /g, '\\s+')).join('|') + ')', 'u');
+  // Chaque racine seule : pour dire au relevé LAQUELLE a bloqué (son NUMÉRO seulement, jamais le texte de la page).
+  const RE_RACINES = RACINES_INTERDITES.map((m) => new RegExp('(?:^|[^\\p{L}\\p{N}])(?:' + m.replace(/ /g, '\\s+') + ')', 'u'));
   // Un prix (« 9,99 € », « $4.99 », « £0 », « 9,99 EUR », « EUR 9,99 ») : interdit s'il n'est pas nul.
   const RE_PRIX = /(\d+(?:[.,]\d+)?)\s*(?:[€$£]|(?<![\p{L}])(?:eur|usd|gbp)(?![\p{L}]))|(?:[€$£]|(?<![\p{L}])(?:eur|usd|gbp)(?![\p{L}]))\s*(\d+(?:[.,]\d+)?)/gu;
   // Les états lus en texte (secours, français et anglais).
@@ -175,16 +177,22 @@
     }
     return morceaux.map(norm).filter(Boolean).join(' | ');
   };
+  /** Rend « » si rien n'est interdit, sinon un identifiant sûr de la cause (numéros seulement) : « r<racine>-n<niveau> »
+   * ou « prix-n<niveau> » (niveau 0 = le bouton, 1 = son parent…). */
   const motInterdit = (b) => {
-    for (const e of carteDe(b)) {
-      const t = toutCeQuIlDit(e);
-      if (RE_INTERDIT.test(t)) return true;
+    const l = carteDe(b);
+    for (let niv = 0; niv < l.length; niv++) {
+      const t = toutCeQuIlDit(l[niv]);
+      if (RE_INTERDIT.test(t)) {
+        const i = RE_RACINES.findIndex((r) => r.test(t));
+        return 'r' + i + '-n' + niv;
+      }
       for (const m of t.matchAll(RE_PRIX)) {
         const n = parseFloat(String(m[1] || m[2] || '0').replace(',', '.'));
-        if (!(n === 0)) return true;
+        if (!(n === 0)) return 'prix-n' + niv;
       }
     }
-    return false;
+    return '';
   };
 
   // ───── LE clic : une seule fonction, et le seul appel de clic du script ─────
@@ -200,12 +208,14 @@
     if (!b || DEJA.has(b)) return 'deja';
     const balise = String(b.tagName || '').toLowerCase();
     if (balise !== 'button' && balise !== 'a') return 'balise';
-    if (!zone().contains(b) || !horsEntete(b)) return 'zone';
+    if (!zone().contains(b)) return 'zone-main';
+    if (!horsEntete(b)) return 'zone-entete';
     if (!LIBELLES.includes(libelle(b))) return 'libelle';
     if (!visible(b) || !actif(b)) return 'inactif';
     const l = cibles();
     if (l.length !== 1 || l[0] !== b) return 'pas-unique';
-    if (motInterdit(b)) return 'mot-interdit';
+    const interdit = motInterdit(b);
+    if (interdit) return 'mot-interdit-' + interdit;
     DEJA.add(b);
     clicFait = true;
     b.click();

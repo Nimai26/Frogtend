@@ -440,11 +440,14 @@ pub struct ActionLuna {
     pub controle: Option<LectureFiche>,
     /// Le relevé d'après le clic.
     pub releve: Option<ReleveActionLuna>,
+    /// Pourquoi la page a refusé le clic (identifiant sûr remis par le script : « mot-interdit-r3-n1 »…), pour le
+    /// relevé seulement.
+    pub refus: Option<String>,
 }
 
 impl Default for ActionLuna {
     fn default() -> Self {
-        ActionLuna { phase: PhaseLuna::Lecture, clics: 0, lecture: None, controle: None, releve: None }
+        ActionLuna { phase: PhaseLuna::Lecture, clics: 0, lecture: None, controle: None, releve: None, refus: None }
     }
 }
 
@@ -483,7 +486,10 @@ impl ActionLuna {
         }
         match (self.phase, r) {
             (_, R::Absent(e)) if e == "deconnecte" => self.finir(ResultatLuna::Deconnecte, "deconnecte"),
-            (PhaseLuna::Clic, R::Absent(_)) => self.finir(ResultatLuna::PageChangee, "clic-refuse-par-la-page"),
+            (PhaseLuna::Clic, R::Absent(e)) => {
+                self.refus = Some(etape_sure(&e));
+                self.finir(ResultatLuna::PageChangee, "clic-refuse-par-la-page")
+            }
             (_, R::Absent(_)) => self.finir(ResultatLuna::PageChangee, "absent"),
             (PhaseLuna::Lecture, R::Etat(l)) => {
                 self.lecture = Some(l);
@@ -662,6 +668,9 @@ pub struct ReleveRecuperationLuna {
     pub lecture: Option<(String, String, bool)>,
     pub controle: Option<(String, String, bool)>,
     pub clics: u8,
+    /// Pourquoi la page a refusé le clic (identifiant sûr), s'il a été refusé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refus: Option<String>,
     /// Les nouvelles fenêtres que la page a voulu ouvrir (toutes refusées).
     pub fenetres_refusees: u32,
     pub releve: Option<ReleveActionLuna>,
@@ -677,6 +686,7 @@ impl ReleveRecuperationLuna {
             lecture: t(&m.lecture),
             controle: t(&m.controle),
             clics: m.clics,
+            refus: m.refus.clone(),
             fenetres_refusees,
             releve: m.releve.clone(),
         }
@@ -1026,8 +1036,11 @@ mod tests {
         // Le clic refusé par la page (bouton pas unique, mot interdit…) : page changée, aucun clic compté.
         let mut m = ActionLuna::default();
         m.recevoir(etat("amazon", "a_recuperer", false));
-        assert_eq!(m.recevoir(RemiseActionLuna::Absent("refus-mot-interdit".into())), Fini(PageChangee, "clic-refuse-par-la-page"));
+        assert_eq!(m.recevoir(RemiseActionLuna::Absent("refus-mot-interdit-r3-n1".into())), Fini(PageChangee, "clic-refuse-par-la-page"));
         assert_eq!(m.clics(), 0);
+        // La cause est gardée pour le relevé (identifiant sûr seulement).
+        assert_eq!(m.refus.as_deref(), Some("refus-mot-interdit-r3-n1"));
+        assert_eq!(ReleveRecuperationLuna::depuis(&m, PageChangee, "clic-refuse-par-la-page", 1, 0).refus.as_deref(), Some("refus-mot-interdit-r3-n1"));
         // Après le clic : une boîte, un champ ou un second bouton sans « Récupéré » = étape inconnue, rien de plus.
         for modif in [
             (|r: &mut ReleveActionLuna| r.dialogues = 1) as fn(&mut ReleveActionLuna),
