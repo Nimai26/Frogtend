@@ -1,5 +1,15 @@
 # Notes de version de Frogtend
 
+## 0.274.5 — 🎁 Offres Prime : la récupération marche
+
+- J'ai examiné moi-même la vraie page d'une offre (avec ton accord, sur une copie de la connexion de ton profil, sans
+  lire aucun nom de compte) : le bon bouton est celui du bloc « Obtenir le jeu » de la fiche ; l'autre était la carte
+  d'un carrousel en bas de page. Frogtend clique maintenant le bouton de ce bloc, et lui seul.
+- Essai réel : The Coma 2B: Catacomb a été récupéré, et la fiche rechargée le confirme.
+- Une offre déjà prise est reconnue d'après ce même bloc : Frogtend ne clique jamais deux fois.
+- Après le clic, Luna affiche une page de remerciement : Frogtend la reconnaît comme une preuve, puis revérifie en
+  rechargeant la fiche.
+
 ## 0.274.4 — 🎁 Offres Prime : la copie du bouton est reconnue
 
 - Ton essai a montré que la seconde copie du bouton « Obtenir le jeu » porte bien le titre de l'offre, mais avec un
