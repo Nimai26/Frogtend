@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.274.2 — 🎁 Offres Prime : deuxième diagnostic
+
+- Ton deuxième essai a montré pourquoi le clic était refusé : la page de l'offre contient PLUSIEURS boutons
+  « Obtenir le jeu », et Frogtend ne clique que s'il n'y en a qu'un (pour ne jamais prendre la mauvaise offre). Le
+  relevé dit maintenant combien il y en a et où ils sont (sur la même offre ou sur une autre), sans aucun texte de la
+  page, pour choisir le bon sans risque à la version suivante.
+
 ## 0.274.1 — 🎁 Offres Prime : diagnostic du premier essai
 
 - Au premier essai, Frogtend a bien reconnu l'offre Epic et ton compte relié, mais un de ses garde-fous a refusé le
