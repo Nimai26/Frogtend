@@ -527,7 +527,9 @@ impl ActionLuna {
                 self.controle = Some(l);
                 // La seule preuve : « Récupéré » ET plus aucun bouton « Obtenir » (le script ne dit « recupere » qu'à
                 // ces deux conditions), d'une fiche rechargée après UN clic.
-                if l.etat == "recupere" && self.clics == 1 {
+                // Et le relevé d'après le clic a vu « Récupéré » APPARAÎTRE dans la carte du bouton cliqué (relecture R1 du
+                // 21/12 : une marque d'une autre offre sur une page courte ne suffit plus).
+                if l.etat == "recupere" && self.clics == 1 && self.releve.as_ref().is_some_and(|r| r.succes) {
                     self.finir(ResultatLuna::Recupere, "prouve-par-le-controle")
                 } else {
                     self.finir(ResultatLuna::EtapeInconnue, "controle-sans-preuve")
@@ -999,6 +1001,17 @@ mod tests {
     }
 
     #[test]
+    fn un_controle_recupere_sans_marque_apparue_apres_le_clic_ne_prouve_rien() {
+        // Relecture R1 du 21/12 : plus de bouton, pas de « Récupéré » apparu dans la carte du bouton cliqué, puis un
+        // contrôle « recupere » (une marque d'une autre offre) : jamais « récupéré ».
+        let mut m = ActionLuna::default();
+        assert_eq!(m.recevoir(etat("epic", "a_recuperer", true)), SuiteActionLuna::Cliquer);
+        assert_eq!(m.recevoir(RemiseActionLuna::Clique), SuiteActionLuna::Attendre);
+        assert_eq!(m.recevoir(releve(|r| r.succes = false)), SuiteActionLuna::Controler);
+        assert_eq!(m.recevoir(controle("epic", "recupere")), SuiteActionLuna::Fini(ResultatLuna::EtapeInconnue, "controle-sans-preuve"));
+    }
+
+    #[test]
     fn la_machine_d_etat_ne_clique_qu_une_fois_et_ne_croit_que_le_controle() {
         use ResultatLuna::*;
         use SuiteActionLuna::*;
@@ -1246,7 +1259,7 @@ mod tests {
         assert!(debut < clic && clic < fin, "le clic est dans cliquer");
         // Ses garde-fous, dans cliquer.
         let corps = &s[debut..fin];
-        for garde in ["MODE !== 'fiche'", "!autorise", "clicFait", "DEJA.has(b)", "DEJA.add(b)", "LIBELLES.includes(libelle(b))", "l.length !== 1 || l[0] !== b", "motInterdit(b)", "horsEntete(b)", "visible(b)"] {
+        for garde in ["MODE !== 'fiche'", "!autorise", "clicFait", "DEJA.has(b)", "DEJA.add(b)", "LIBELLES.includes(libelle(b))", "choisir(cibles()) !== b", "motInterdit(b)", "horsEntete(b)", "visible(b)"] {
             assert!(corps.contains(garde), "{garde}");
         }
         // Ni cookie, ni requête, ni stockage, ni saisie, ni clavier simulé, ni titre de la page.

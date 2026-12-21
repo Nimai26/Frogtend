@@ -195,26 +195,86 @@
     return '';
   };
 
-  /** Pourquoi il n'y a pas UN seul bouton (diagnostic, chiffres et drapeaux seulement, jamais un texte de la page) :
-   * « refus-boutons-<n> » suivi, pour les 3 premiers, de « -c » et six drapeaux 0/1 : dans la zone principale, hors
-   * en-tête, actif, sans mot interdit autour, même carte que le premier (toujours 1 pour lui), carte reliée à une
-   * AUTRE offre (lien `/claims/` d'un autre nom). Aucun clic ici. */
-  const diagnosticBoutons = (l) => {
-    const n = Math.min(l.length, 9);
-    // Jamais atteint en pratique (la lecture relue juste avant exige au moins un bouton) : garde-fou seulement.
-    if (!l.length) return 'refus-boutons-0';
+  /** Le titre de l'offre : le texte du SEUL grand titre (`h1`) visible de la zone principale, 3 caractères au moins ;
+   * sinon « » (aucun titre sûr). */
+  const titreOffre = () => {
+    const h = [...zone().querySelectorAll('h1')].filter((e) => visible(e) && horsEntete(e));
+    const t = h.length === 1 ? norm(texte(h[0])) : '';
+    return t.length >= 3 ? t : '';
+  };
+  /** Dans la fenêtre (au moins un pixel visible sans défiler). */
+  const aLEcran = (b) => {
+    try {
+      const r = b.getBoundingClientRect();
+      return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+    } catch (e) {
+      return false;
+    }
+  };
+  /** La carte PROPRE d'un élément : les niveaux de `carteDe` qui ne contiennent aucun des `autres` (une copie porte le
+   * titre dans SA carte, jamais dans un bloc commun à la fiche et à un carrousel). */
+  const carteProprede = (e, autres) => carteDe(e).filter((x) => !autres.some((o) => o !== e && x.contains(o)));
+  /** La carte propre de `e` contient-elle un élément dont le texte est EXACTEMENT le titre de l'offre (relecture B2 du
+   * 21/12 : « Dune » n'est pas « Dune II », « Ark » n'est pas dans « Dark ») ? 500 éléments au plus par niveau. */
+  const porteLeTitre = (e, autres, titre) =>
+    !!titre && carteProprede(e, autres).some((x) => [x, ...[...x.querySelectorAll('*')].slice(0, 500)].some((y) => norm(texte(y)) === titre));
+  /** La même forme : même balise, même repère `data-a-target` et mêmes classes, sur le BOUTON lui-même (ses parents
+   * diffèrent forcément d'une carte à l'autre). */
+  const memeSignature = (a, b) =>
+    a.tagName === b.tagName && a.getAttribute('data-a-target') === b.getAttribute('data-a-target') && [...a.classList].sort().join(' ') === [...b.classList].sort().join(' ');
+  /** L'examen des boutons trouvés (3 au plus), sans aucun clic : pour chacun, neuf vérités, dans cet ordre : dans la
+   * zone principale, hors en-tête, actif, sans mot interdit autour, même carte que le premier (toujours vrai pour
+   * lui), carte reliée à une AUTRE offre (lien `/claims/` d'un autre nom), à l'écran, carte qui contient le titre de
+   * l'offre, même forme (balise, repère, classes du bouton) que le premier. */
+  const examiner = (l) => {
     const nom = (location.pathname.split('/')[2] || '').toLowerCase();
-    const premier = blocDe(l[0]);
+    const titre = titreOffre();
+    const premier = l[0] ? blocDe(l[0]) : null;
     const autreOffre = (b) =>
       carteDe(b).some((x) =>
         [...x.querySelectorAll('a[href*="/claims/"]')].slice(0, 50).some((a) => {
           const m = /\/claims\/([A-Za-z0-9-]{1,200})(?:\/|$)/.exec(a.getAttribute('href') || '');
-          return !!m && m[1].toLowerCase() !== nom;
+          return !!m && (!nom || m[1].toLowerCase() !== nom);
         }),
       );
-    const d = (v) => (v ? '1' : '0');
-    const parties = l.slice(0, 3).map((b) => '-c' + d(zone().contains(b)) + d(horsEntete(b)) + d(actif(b)) + d(!motInterdit(b)) + d(blocDe(b) === premier || premier.contains(b)) + d(autreOffre(b)));
-    return 'refus-boutons-' + n + parties.join('');
+    const avecTitre = (b) => porteLeTitre(b, l, titre);
+    return {
+      titre: !!titre,
+      boutons: l.slice(0, 3).map((b) => [
+        zone().contains(b),
+        horsEntete(b),
+        actif(b),
+        !motInterdit(b),
+        blocDe(b) === premier || premier.contains(b),
+        autreOffre(b),
+        aLEcran(b),
+        avecTitre(b),
+        memeSignature(b, l[0]),
+      ]),
+    };
+  };
+  /** LE bouton à cliquer parmi ceux trouvés, ou `null` (refus). Un seul : lui. Deux ou trois (la fiche répète le même
+   * bouton, relevé du 21/12) : seulement si CHACUN est dans la zone, hors en-tête, actif, sans mot interdit, sans
+   * lien vers une autre offre, de la même signature que le premier, et que sa carte contient le titre de l'offre ;
+   * alors celui qui est à l'écran s'il est seul à l'être, sinon le premier. Plus de trois : refus. */
+  const choisir = (l) => {
+    if (l.length === 1) return l[0];
+    if (l.length < 2 || l.length > 3) return null;
+    const ex = examiner(l);
+    const surs = ex.titre && ex.boutons.every(([z, e, a, m, , o, , t, g]) => z && e && a && m && !o && t && g);
+    if (!surs) return null;
+    const vus = l.filter(aLEcran);
+    return vus.length === 1 ? vus[0] : l[0];
+  };
+  /** Pourquoi aucun bouton n'a été choisi (diagnostic, chiffres et drapeaux seulement, jamais un texte de la page) :
+   * « refus-boutons-<n>-t<0|1> » (t : un titre d'offre sûr trouvé), puis, pour les 3 premiers, « -c » et les neuf
+   * vérités de `examiner` en 0/1. */
+  const diagnosticBoutons = (l) => {
+    const n = Math.min(l.length, 9);
+    // Jamais atteint en pratique (la lecture relue juste avant exige au moins un bouton) : garde-fou seulement.
+    if (!l.length) return 'refus-boutons-0';
+    const ex = examiner(l);
+    return 'refus-boutons-' + n + '-t' + (ex.titre ? '1' : '0') + ex.boutons.map((v) => '-c' + v.map((x) => (x ? '1' : '0')).join('')).join('');
   };
 
   // ───── LE clic : une seule fonction, et le seul appel de clic du script ─────
@@ -234,8 +294,7 @@
     if (!horsEntete(b)) return 'zone-entete';
     if (!LIBELLES.includes(libelle(b))) return 'libelle';
     if (!visible(b) || !actif(b)) return 'inactif';
-    const l = cibles();
-    if (l.length !== 1 || l[0] !== b) return 'pas-unique';
+    if (choisir(cibles()) !== b) return 'pas-unique';
     const interdit = motInterdit(b);
     if (interdit) return 'mot-interdit-' + interdit;
     DEJA.add(b);
@@ -266,6 +325,16 @@
     const v = [...new Set(l)].filter((e) => racine.contains(e) && horsEntete(e) && (visible(e) || e.tagName.toLowerCase() === 'svg' || visible(e.parentElement)));
     return v.filter((e) => !v.some((x) => x !== e && e.contains(x)));
   };
+  /** Sans bouton : « Récupéré » seulement si la zone porte 1 à 3 marques et que CHACUNE dit le titre de l'offre dans
+   * sa carte propre (la fiche répète son bouton, donc sa marque ; une marque d'une autre offre rend la lecture
+   * douteuse). Sans titre sûr : « inconnu », jamais un succès supposé (relecture I2 du 21/12). */
+  const marquesDeLOffre = () => {
+    const m = marques();
+    if (m.length < 1 || m.length > 3) return false;
+    const titre = titreOffre();
+    if (!titre) return false;
+    return m.every((x) => porteLeTitre(x, m, titre));
+  };
   const suffixe = () => (location.pathname.split('/')[2] || '').split('-').pop().toLowerCase();
   /** Une lecture : { boutique, etat, relie } (des états seulement). La marque « Récupéré » n'est cherchée que DANS LE
    * BLOC du bouton quand il y en a un ; sans bouton, il en faut UNE seule dans la zone (une offre « Récupéré » d'une
@@ -283,7 +352,7 @@
     const expiree = t.some((x) => RE_EXPIREE.test(x));
     let etat = 'inconnu';
     if (c.length > 0) etat = c.some((b) => marques(blocDe(b)).length > 0) ? 'inconnu' : 'a_recuperer';
-    else if (marques().length === 1) etat = 'recupere';
+    else if (marquesDeLOffre()) etat = 'recupere';
     else if (marques().length === 0 && expiree) etat = 'expiree';
     return { boutique, etat, relie: relie && boutique === 'epic' };
   };
@@ -332,10 +401,13 @@
   const plafond = (n) => Math.min(100000, n);
   /** Le relevé : la marque « Récupéré » est cherchée dans le BLOC du bouton relevé avant le clic (`bloc`), sinon (page
    * changée) il en faut une seule dans la zone. */
-  const releve = (avant, sig, bloc) => {
+  const releve = (avant, sig, bloc, marquesAvant) => {
     const apres = compter();
     const z = zone();
-    const succes = bloc && bloc.isConnected ? marques(bloc).length > 0 : marques().length === 1;
+    // Le succès : une marque « Récupéré » APPARUE dans la carte propre du bouton cliqué (plus qu'avant le clic ; une
+    // marque déjà là, d'une autre offre, ne prouve rien : relecture R1 du 21/12). Page changée (mode relevé) : JAMAIS
+    // un succès (la carte du bouton n'existe plus) ; le résultat sera « étape inconnue », à vérifier dans la boutique.
+    const succes = !!bloc && bloc.isConnected && marques(bloc).length > (marquesAvant || 0);
     return {
       cibles: plafond(cibles().length),
       boutons: plafond(actions().filter(visible).length),
@@ -378,11 +450,14 @@
         const lu = lireUneFois();
         if (!(lu.etat === 'a_recuperer' && (lu.boutique === 'amazon' || (lu.boutique === 'epic' && lu.relie)))) return absent('refus-conditions');
         const l = cibles();
-        if (l.length !== 1) return absent(diagnosticBoutons(l));
-        const b = l[0];
+        const b = choisir(l);
+        if (!b) return absent(diagnosticBoutons(l));
         const avant = compter();
         const sig = signature(b);
-        const bloc = blocDe(b);
+        // La carte PROPRE du bouton (sans autre copie) : c'est là que « Récupéré » doit apparaître.
+        const propre = carteProprede(b, l);
+        const bloc = propre[propre.length - 1];
+        const marquesAvant = bloc ? marques(bloc).length : 0;
         autorise = true;
         const refus = cliquer(b);
         autorise = false;
@@ -390,7 +465,7 @@
         remettre('luna-action-clique', '1');
         (async () => {
           await pause(5000);
-          remettre('luna-action-releve', encoder(JSON.stringify(releve(avant, sig, bloc))));
+          remettre('luna-action-releve', encoder(JSON.stringify(releve(avant, sig, bloc, marquesAvant))));
         })();
       } catch (e) {
         autorise = false;
