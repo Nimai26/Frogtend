@@ -1,5 +1,14 @@
 # Notes de version de Frogtend
 
+## 0.274.3 — 🎁 Offres Prime : la récupération devrait aboutir
+
+- La page d'une offre affiche deux fois son bouton « Obtenir le jeu » : Frogtend clique maintenant l'un des deux
+  (une seule fois), mais seulement si chacun porte exactement le titre de l'offre, n'est relié à aucune autre offre
+  et ne parle ni d'achat ni d'abonnement. Un bouton d'un autre jeu (une suite, une édition Deluxe, un carrousel)
+  est toujours refusé.
+- La vérification après le clic est plus stricte : « récupéré » seulement si chaque marque « Récupéré » de la page
+  porte le titre de l'offre ; sinon Frogtend dit qu'il ne sait pas, et tu vérifies dans Epic.
+
 ## 0.274.2 — 🎁 Offres Prime : deuxième diagnostic
 
 - Ton deuxième essai a montré pourquoi le clic était refusé : la page de l'offre contient PLUSIEURS boutons
