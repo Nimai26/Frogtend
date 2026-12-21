@@ -15,7 +15,7 @@
       la sélection arrive sur « Annuler », pas sur « Ajouter ».
 - [x] 3. (21/12, 0.275.1 : -skipStartScreen posée « proposée par Firehouse », -modded « laissée de côté » ; Cyberpunk lancé directement au menu, ligne relue : « bin\x64\Cyberpunk2077.exe -skipStartScreen ») Annuler : rien n'est ajouté. Recommence, coche une option, valide : elle apparaît dans la liste, « posée par
       Firehouse ». ▶ Jouer : le jeu démarre avec elle.
-- [ ] 4. Dans un mod qui demande une option (Cyberpunk : « Bypass REDlauncher or GOG Galaxy ») : l'accord du mod
+- [—] 4. (21/12 : PAS ESSAYABLE aujourd'hui — le seul « mod » servi avec options_liees, « Bypass REDlauncher or GOG Galaxy », est une consigne PCGamingWiki SANS fichier (fichiers: []), donc sans bouton Installer ; Frogtend lance déjà Cyberpunk sans le lanceur. À reprendre quand Firehouse servira un vrai mod à fichier avec options_liees ; couvert par les tests) Dans un mod qui demande une option (Cyberpunk : « Bypass REDlauncher or GOG Galaxy ») : l'accord du mod
       montre aussi l'option, avec une case, et ce qu'elle fait perdre. La sélection est sur « Annuler ».
 - [ ] 5. Au canapé : Ⓨ sur le jeu ▸ ⚙ ▸ ⌨ Options de lancement : la partie « Proposées par Firehouse » se lit en
       entier au stick droit, et l'accord se fait à la manette.
