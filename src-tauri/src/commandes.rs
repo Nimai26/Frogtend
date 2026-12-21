@@ -6951,8 +6951,12 @@ fn envoyer_bibliotheque_pc(donnees: std::path::PathBuf, s: std::sync::Arc<crate:
         }
         let dossier = s.dossier.clone();
         let versions = crate::commandes::mods_pc::versions_retenues(&dossier);
+        let dossier_exes = dossier.clone();
         let releve = tauri::async_runtime::spawn_blocking(move || {
-            let complements = crate::bibliotheque_pc::complements_du_pc(&cartes, &versions);
+            // ZR1-f1 : les programmes de jeu rangés par les Mods PC pour CE profil (Skyrim SE : SkyrimSE.exe, jamais le
+            // lanceur d'Epic).
+            let exes = crate::commandes::mods_pc::exes_retenus(&dossier_exes);
+            let complements = crate::bibliotheque_pc::complements_du_pc(&cartes, &versions, &exes);
             crate::bibliotheque_pc::Releve { pc: crate::bibliotheque_pc::nom_de_ce_pc(), cartes, complements, lectures }
         })
         .await;
@@ -11578,6 +11582,23 @@ const TRICHES_DUREE: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn triches_de_l_ouverture(s: &crate::noyau::Session, id: i64, criteres: &OuChercher) -> Resultat<Value> {
     TRICHES_COURTES.obtenir(&crate::memoire_courte::place_de_session(s), &format!("triche:{id}"), TRICHES_DUREE, || !s.est_perimee(), || triches_avec(&s.source, criteres)).await
+}
+
+/// ZR1-f1 : la réponse `/triche` d'un jeu pour ses OPTIONS DE LANCEMENT servies, et le numéro de la fiche lue (la
+/// source `firehouse:<fiche>` d'une option posée ; `None` : la recherche d'un jeu sans fiche). `ecran` : la réponse de
+/// la même ouverture est reprise (mémoire courte) ; la POSE relit toujours `/triche` (jamais la mémoire de l'écran).
+pub(crate) async fn triche_pour_les_options(noyau: &Noyau, id: i64, ecran: bool) -> Resultat<(Value, Option<i64>)> {
+    let criteres = criteres_jeu_importe(noyau, id).await?;
+    let fiche = match &criteres {
+        OuChercher::Fiche(f) | OuChercher::FicheSinon(f, _) => Some(*f),
+        OuChercher::Recherche(_) => None,
+    };
+    let s = noyau.session().await?;
+    let v = if ecran { triches_de_l_ouverture(&s, id, &criteres).await? } else { triches_avec(&s.source, &criteres).await? };
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    Ok((v, fiche))
 }
 
 /// Les triches et mods connus d'un jeu (contrat 13 ; jeu importé : la recherche du contrat 1.19).

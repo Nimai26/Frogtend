@@ -8,12 +8,25 @@
   // Focus d'arrivée (U1, relecture du 18/12) : JAMAIS « 🗑 Retirer » ; le champ (bureau) ou « ⌨ Écrire à la manette »
   // (canapé) si l'on peut ajouter, sinon « Fermer » (marqué dans `Dialogues.svelte`). Après un retrait, le focus va à
   // la ligne voisine, sinon au même bouton d'arrivée.
+  // ZR1-f1 (✅ Seb 21/12) : une section « Proposées par Firehouse » — titre, pourquoi et effets TOUJOURS visibles,
+  // l'argument et sa source, « ⭐ conseillée » / « au choix » en mots ; une ligne qui n'est pas pour cette copie ou cette
+  // version est grisée (classe du thème), jamais focalisable. « ✅ Ajouter au lancement… » ouvre UN SEUL accord à cases
+  // (conseillées pré-cochées, focus d'office sur « Annuler ») ; rien n'est ajouté sans le oui. Jamais d'arrivée sur ce
+  // bouton (le focus d'arrivée reste celui d'avant).
   import { tick } from 'svelte';
-  import { confirmer, saisir, type Dialogue } from './fenetres.svelte';
+  import { accord, confirmer, saisir, type Dialogue } from './fenetres.svelte';
   import { motifDuRefus } from './messages';
   import {
+    accordPropositions,
+    PHRASE_PROPOSITIONS_INJOIGNABLES,
     ajoutPossible,
     dateOption,
+    LIBELLE_AJOUTER_PROPOSEES,
+    libelleConseil,
+    libelleEtatProposition,
+    libelleSource,
+    propositionGrisee,
+    proposables,
     LIBELLE_REPARTIR,
     ligneApresRetrait,
     PHRASE_GARDEES,
@@ -32,6 +45,10 @@
 
   const l = $derived(d.liste);
   const enTete = $derived(phrasesEnTete(l));
+  const proposees = $derived(d.propositions?.propositions ?? []);
+  const aAjouter = $derived(proposables(d.propositions));
+  // La phrase d'une copie qui ne reçoit aucune option (Epic…), si l'en-tête ne la dit pas déjà.
+  const phraseCopie = $derived(d.propositions?.phrase && !enTete.includes(d.propositions.phrase) ? d.propositions.phrase : null);
   const peutAjouter = $derived(ajoutPossible(l));
   // L'erreur de la règle, dite pendant la saisie (avant tout envoi) ; rien tant que le champ est vide.
   const erreurSaisie = $derived(texte.trim() === '' ? null : verifierOption(texte.trim(), l.longueur_max));
@@ -60,6 +77,8 @@
     d.refus = null;
     try {
       d.liste = await d.retirer(o.valeur);
+      // ZR1-f1 : une option de Firehouse retirée redevient « laissée de côté » dans la section.
+      if (o.proposee_par_firehouse) d.propositions = await d.relirePropositions().catch(() => d.propositions);
     } catch (e) {
       d.refus = motifDuRefus(e);
     } finally {
@@ -114,6 +133,32 @@
     focaliser(suivant());
   }
 
+  /** ZR1-f1 : l'accord UNIQUE des options proposées, puis la pose des cochées par le cœur (qui revérifie tout) ; une
+   * décochée est notée « laissée de côté ». Annuler : rien. Le focus revient ensuite au bouton (ou à « Fermer »). */
+  async function ajouterProposees() {
+    if (d.enCours || !d.propositions) return;
+    const a = accordPropositions(d.titreJeu, d.propositions, d.antiTricheAccord);
+    const montrees = a.elements.map((e) => e.valeur);
+    const choisies = await accord<string>(a.titre, a);
+    if (choisies === null) {
+      await tick();
+      focaliser(conteneur?.querySelector<HTMLElement>('[data-ajouter-proposees]') ?? suivant());
+      return;
+    }
+    d.enCours = true;
+    d.refus = null;
+    try {
+      d.liste = await d.poser(montrees, choisies);
+    } catch (e) {
+      d.refus = motifDuRefus(e);
+    } finally {
+      d.propositions = await d.relirePropositions().catch(() => d.propositions);
+      d.enCours = false;
+    }
+    await tick();
+    focaliser(conteneur?.querySelector<HTMLElement>('[data-ajouter-proposees]') ?? suivant());
+  }
+
   /** L1 : met le fichier abîmé de côté (gardé, jamais effacé) et repart à neuf — permis à tous. */
   async function repartir() {
     if (d.enCours) return;
@@ -153,7 +198,7 @@
         <li class="ligne">
           <span class="textes">
             <code class="valeur">{o.valeur}</code>
-            <span class="muted">{quiAPose(o)}{dateOption(o.date) ? `, ${dateOption(o.date)}` : ''}</span>
+            <span class="muted">{quiAPose(o)}{!o.proposee_par_firehouse && dateOption(o.date) ? `, ${dateOption(o.date)}` : ''}</span>
             {#if !o.valide}<span class="alerte">⚠ pas sûre : ignorée au lancement, à retirer</span>{/if}
           </span>
           <button
@@ -167,6 +212,33 @@
       {/each}
     </ul>
     <p class="muted">{PHRASE_GARDEES}</p>
+  {/if}
+
+  {#if proposees.length}
+    <section class="proposees" aria-labelledby="titre-proposees-{d.id}">
+      <h3 class="sous-titre" id="titre-proposees-{d.id}">Proposées par Firehouse</h3>
+      {#if phraseCopie}<p class="en-tete">{phraseCopie}</p>{/if}
+      <ul class="lignes">
+        {#each proposees as x (x.argument)}
+          {@const etat = libelleEtatProposition(x)}
+          {@const source = libelleSource(x)}
+          <li class="ligne proposee" class:grisee={propositionGrisee(x)} data-proposition={x.argument}>
+            <span class="textes">
+              <span class="titre-proposee">{x.titre_fr}</span>
+              {#if x.pourquoi_fr}<span>{x.pourquoi_fr}</span>{/if}
+              {#each x.effets_fr as e, k (k)}<span class="effet">⚠ {e}</span>{/each}
+              <span class="muted"><code class="valeur">{x.argument}</code> · {libelleConseil(x)}{source ? ` · ${source}` : ''}</span>
+              {#if etat}<span class="etat">{etat}</span>{/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
+      {#if aAjouter.length}
+        <button class="btn" data-ajouter-proposees aria-disabled={d.enCours ? 'true' : undefined} onclick={ajouterProposees}>{LIBELLE_AJOUTER_PROPOSEES}</button>
+      {/if}
+    </section>
+  {:else if d.propositionsInjoignables && !d.propositions}
+    <p class="muted" data-propositions-injoignables>{PHRASE_PROPOSITIONS_INJOIGNABLES}</p>
   {/if}
 
   {#if l.applicable && !l.mode_avance}
@@ -242,6 +314,26 @@
   .valeur {
     font-family: var(--mono);
     font-weight: 600;
+  }
+  .proposees {
+    display: grid;
+    gap: calc(8 * var(--u));
+  }
+  .sous-titre {
+    margin: 0;
+    font-size: calc(14 * var(--u));
+  }
+  .titre-proposee {
+    font-weight: 600;
+  }
+  .effet {
+    color: var(--warn-texte);
+  }
+  /* ZR1-f1 : une proposition qui n'est pas pour cette copie ou cette version : estompée par la couleur du thème (le
+     motif est dit en mots, jamais par la couleur seule). */
+  .grisee,
+  .grisee .effet {
+    color: var(--dim);
   }
   .ajout {
     display: flex;

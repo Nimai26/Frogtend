@@ -5,7 +5,7 @@
 import { deduireTypeToast, dureeToast, type TypeToast } from './messages';
 import { cochesInitiales, type EtapeFomodFenetre, type ReponseRappel } from './fomod';
 import { TOUCHE_DEPART } from './clavier';
-import type { ListeOptionsLancement } from '$lib/api';
+import type { ListeOptionsLancement, PropositionsLancement } from '$lib/api';
 
 export interface OptionChoix<T = string> {
   valeur: T;
@@ -161,6 +161,18 @@ export type Dialogue =
       ajouter: (valeur: string) => Promise<ListeOptionsLancement>;
       /** L1 : met le fichier abîmé de côté (gardé) et repart à neuf ; permis à tous. */
       repartir: () => Promise<ListeOptionsLancement>;
+      /** ZR1-f1 : les options proposées par Firehouse (`null` : pas lues, Firehouse injoignable) et le titre du jeu (dit
+       * dans l'accord). */
+      propositions: PropositionsLancement | null;
+      titreJeu: string;
+      /** ZR1-f1 : l'anti-triche du jeu, dit DANS l'accord des propositions (`null` : rien à dire). */
+      antiTricheAccord: string | null;
+      /** ZR1-f1 : pose (après le oui) les cochées parmi les montrées ; rend la liste relue. */
+      poser: (proposees: string[], choisies: string[]) => Promise<ListeOptionsLancement>;
+      /** ZR1-f1 : relit les propositions (après une pose ou un retrait). */
+      relirePropositions: () => Promise<PropositionsLancement | null>;
+      /** Relecture I3 : Firehouse n'a pas répondu à temps (la section des propositions n'est pas montrée : dit). */
+      propositionsInjoignables: boolean;
       fermer: (r: null) => void;
     })
   | (Base & {
@@ -425,6 +437,12 @@ export function optionsLancement(
     retirer: (valeur: string) => Promise<ListeOptionsLancement>;
     ajouter: (valeur: string) => Promise<ListeOptionsLancement>;
     repartir: () => Promise<ListeOptionsLancement>;
+    propositions?: PropositionsLancement | null;
+    titreJeu?: string;
+    antiTricheAccord?: string | null;
+    poser?: (proposees: string[], choisies: string[]) => Promise<ListeOptionsLancement>;
+    relirePropositions?: () => Promise<PropositionsLancement | null>;
+    propositionsInjoignables?: boolean;
   },
 ): Promise<null> {
   return ouvrir<null>((id, fermer) => ({
@@ -439,6 +457,12 @@ export function optionsLancement(
     retirer: o.retirer,
     ajouter: o.ajouter,
     repartir: o.repartir,
+    propositions: o.propositions ?? null,
+    titreJeu: o.titreJeu ?? 'ce jeu',
+    antiTricheAccord: o.antiTricheAccord ?? null,
+    poser: o.poser ?? (async () => o.liste),
+    relirePropositions: o.relirePropositions ?? (async () => o.propositions ?? null),
+    propositionsInjoignables: o.propositionsInjoignables ?? false,
     fermer,
   }));
 }

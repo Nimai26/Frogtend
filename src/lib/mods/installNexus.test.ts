@@ -620,6 +620,18 @@ describe('installer un mod servi par Firehouse', () => {
     expect(f.toast.mock.calls.some((c) => String(c[0]).includes('posé'))).toBe(false);
     f.canape = false;
   });
+
+  it('ZR1-f1 : un plan qui n’a QUE l’avertissement `apres_pose` (contrat 1.63, Firehouse 4.115.1) : dit en alerte avant le oui, puis RÉPÉTÉ après la pose, « ✋ posé, à activer »', async () => {
+    const apres = { sorte: 'apres_pose', quand: 'installation', texte: 'Après la pose, il faudra aussi : ouvrir le jeu une fois pour qu’il crée son dossier de mods.' };
+    f.preparer.mockResolvedValue({ ...prep(3169, 17791), outils: [REFRAMEWORK], avertissements: [apres] });
+    f.plan.mockResolvedValue(planD3({ avertissements: [...AV_D3, apres], a_la_main: [] }));
+    expect(await installerModNexus(12, 'residentevil42023', { mod_id: 3169, nom: 'Skip Intro Movies' })).toBe(true);
+    expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain(apres.texte);
+    const [titre, texte] = f.informer.mock.calls.at(-1)!;
+    expect(titre).toBe('✋ « Skip Intro Movies » posé, à activer');
+    expect(texte).toContain(apres.texte);
+    expect(f.toast.mock.calls.some((c) => String(c[0]).includes('installé'))).toBe(false);
+  });
 });
 
 // M3b (contrat 1.63 lot 2) : un jeu confié à Fluffy Mod Manager (D4a, D4c réels).

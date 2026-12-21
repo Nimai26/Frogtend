@@ -4,9 +4,9 @@
 import { listen } from '@tauri-apps/api/event';
 import { goto } from '$app/navigation';
 import { isTauri } from '@tauri-apps/api/core';
-import { api, duree, estErreurCoeur, taille, type ApercuNuage, type Candidat, type JeuPc, type EmulateurRecommande, type ModInstalle, type PatchsPs3, type VerificationFiger } from '$lib/api';
-import { attendreTouche, choisir, confirmer, fermerToast, informer, majProgres, optionsLancement, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
-import { detailOptions, entreeOptionsVisible, phraseAntiTricheOption, phraseAvisOptions } from './optionsLancement';
+import { api, duree, estErreurCoeur, taille, type ApercuNuage, type Candidat, type JeuPc, type EmulateurRecommande, type ModInstalle, type PatchsPs3, type PropositionsLancement, type VerificationFiger } from '$lib/api';
+import { accord, attendreTouche, choisir, confirmer, fermerToast, informer, majProgres, optionsLancement, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
+import { detailOptions, elementsOptionsLiees, entreeOptionsVisible, phraseAntiTricheOption, phraseAvisOptions, proposables } from './optionsLancement';
 import { dossierDe, messageConfirmation } from '$lib/decompression/decompression';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { completerRetroArch, installerFirmwareSwitch, installerFirmwareVita, poserBios, reglerEmulateur } from '$lib/emulateurs/assistant.svelte';
@@ -400,9 +400,36 @@ export async function choisirLanceur(id: number): Promise<boolean> {
  * hors ligne n'est retenté qu'à la séance suivante). */
 const conseilsVus = new Set<string>();
 
+/** ZR1-f1 : le menu ⚙ Gérer attend les options proposées par Firehouse au plus ce temps (sinon, l'entrée suit les
+ * règles d'avant ; la fenêtre des options, elle, les relit). */
+const DELAI_PROPOSITIONS_MS = 2000;
+
 /** Une réponse attendue au plus `ms` : sinon `null` (le jeu ne doit jamais attendre le réseau pour démarrer). */
 function auPlus<T>(ms: number, p: Promise<T>): Promise<T | null> {
-  return Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), ms))]);
+  // Relecture M5 : la minuterie est annulée dès que la réponse gagne (rien ne traîne derrière).
+  let minuterie: ReturnType<typeof setTimeout> | undefined;
+  const delai = new Promise<null>((r) => (minuterie = setTimeout(() => r(null), ms)));
+  return Promise.race([p.catch(() => null), delai]).finally(() => clearTimeout(minuterie));
+}
+
+/** Relecture (délai de ⚙ Gérer) : les jeux dont les options proposées n'ont pas répondu à temps pendant cette séance,
+ * comme `conseilsVus` : ⚙ Gérer ne les redemande plus (un réseau muet ne coûte pas 2 s à chaque ouverture). La fenêtre
+ * des options, elle, les relit toujours (bornée), et une réponse efface la marque. */
+const propositionsMuettes = new Set<number>();
+
+/** Les options proposées par Firehouse pour ce jeu, attendues au plus `DELAI_PROPOSITIONS_MS` (`null` : pas de réponse
+ * à temps, retenu pour la séance). `relire` : redemander même après un échec de la séance. */
+async function propositionsBornees(id: number, relire = false): Promise<PropositionsLancement | null> {
+  if (!relire && propositionsMuettes.has(id)) return null;
+  const p = await auPlus(DELAI_PROPOSITIONS_MS, api.optionsLancementPropositions(id));
+  if (p) propositionsMuettes.delete(id);
+  else propositionsMuettes.add(id);
+  return p;
+}
+
+/** Pour les tests : oublie les échecs de la séance. */
+export function oublierPropositionsMuettes() {
+  propositionsMuettes.clear();
 }
 
 /**
@@ -1806,7 +1833,23 @@ export async function installerModPropose(id: number, m: ModJeu): Promise<boolea
   ]
     .filter(Boolean)
     .join('\n\n');
-  if (!(await confirmer(`🧩 Installer « ${m.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) return false;
+  // ZR1-f1 (point 6) : un mod qui demande aussi des options de lancement (`options_liees`, des ARGUMENTS) : une ligne
+  // par option dans le MÊME accord, avec une case (cochée seulement si l'option est conseillée) quand elle peut être
+  // ajoutée à cette copie ; sinon, le mod sera posé sans elle (dit). Rien n'est ajouté avant le oui, ni si la pose
+  // échoue.
+  // Relecture : l'accord n'attend jamais Firehouse plus de 2 s (sans réponse : le mod sera posé sans ses options, dit).
+  const liees = m.options_liees?.length ? elementsOptionsLiees(m.options_liees, await propositionsBornees(id, true)) : null;
+  let choisies: string[] = [];
+  if (liees?.elements.length) {
+    // Relecture I1 : comme `accordPropositions` — les pertes annoncées en alertes, l'anti-triche avec elles, et le focus
+    // d'office sur « Annuler » dès qu'une alerte est dite ou qu'une case est cochée d'office.
+    const antiTriche = ligneAntiTriche(a.ligne);
+    const alertes = liees.alertes.length ? [antiTriche, ...liees.alertes].filter(Boolean) : [];
+    const lignes = message.split('\n\n').filter((x) => !(alertes.length && antiTriche && x === antiTriche));
+    const r = await accord<string>(`🧩 Installer « ${m.nom} » ?`, { lignes, alertes, elements: liees.elements, libelleValider: '⬇ Télécharger et installer', focusAnnuler: liees.focusAnnuler });
+    if (r === null) return false;
+    choisies = r;
+  } else if (!(await confirmer(`🧩 Installer « ${m.nom} » ?`, { message, libelleValider: '⬇ Télécharger et installer' }))) return false;
   if (!(await proposerCopieAvantMod(id))) return false;
   try {
     const b = await avecAbriAvant(id, 'avant_mod', () => avecProgres(`Installation de « ${m.nom} » (ne ferme pas Frogtend)`, false, (suivi) => api.modInstaller(id, m.nom, f.nom, programme, suivi, risque)), {
@@ -1814,10 +1857,27 @@ export async function installerModPropose(id: number, m: ModJeu): Promise<boolea
     });
     if (b === undefined) return false;
     toast(`🧩 « ${m.nom} » installé : ${b.ajoutes} fichier(s) ajouté(s), ${b.remplaces} remplacé(s) (gardés de côté).`);
+    if (liees?.proposees.length) await poserOptionsLiees(id, liees.proposees, choisies, m.nom);
     return true;
   } catch (e) {
     toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
     return false;
+  }
+}
+
+/** ZR1-f1 (point 6) : après la pose d'un mod, ajoute les options qu'il demande et que la personne a cochées, par la
+ * MÊME commande que la fenêtre des options (le cœur revérifie ; une décochée est notée « laissée de côté »). Un refus :
+ * dit, le mod reste posé. */
+async function poserOptionsLiees(id: number, proposees: string[], choisies: string[], modLie: string) {
+  try {
+    // Relecture I2 : le mod qui les demande est rangé avec elles.
+    const l = await api.optionsLancementPoser(id, proposees, choisies, modLie);
+    // Le résultat relu, pas le retour : seules les options vraiment rangées sont annoncées.
+    const posees = choisies.filter((c) => l?.options.some((o) => o.valeur.toLowerCase() === c.toLowerCase()));
+    if (posees.length) toast(posees.length > 1 ? `⌨ ${posees.length} options ajoutées au démarrage du jeu.` : `⌨ Option ${posees[0]} ajoutée au démarrage du jeu.`);
+    else if (choisies.length) toast('Le mod est posé, mais l’option n’a pas pu être ajoutée.', 'erreur');
+  } catch (e) {
+    toast(`Le mod est posé, mais l’option n’a pas pu être ajoutée : ${motifDuRefus(e)}`, 'erreur');
   }
 }
 
@@ -1959,8 +2019,10 @@ export async function gererJeu(id: number) {
     // ZR1-d/e (✅ Seb 18/12) : ses options de lancement (pour ce PC), au bureau ET au canapé ; le cœur dit si elles
     // peuvent s'appliquer à ce jeu. S1 (relecture du 18/12) : l'entrée n'apparaît que si le jeu en a, si le mode avancé
     // du profil est allumé (ou si leur fichier est abîmé) ; une lecture qui échoue : l'entrée, avec « ? ».
-    const opts = await api.optionsLancement(id).catch(() => null);
-    if (entreeOptionsVisible(opts)) options.push({ valeur: 'optionsLancement', libelle: '⌨ Options de lancement', detail: detailOptions(opts) });
+    // ZR1-f1 : visible AUSSI quand Firehouse propose une option applicable à cette copie (« 1 proposée ») ; Firehouse
+    // injoignable ou lent (le menu n'attend jamais le réseau plus de 2 s) : l'entrée suit les règles d'avant.
+    const [opts, props] = await Promise.all([api.optionsLancement(id).catch(() => null), propositionsBornees(id)]);
+    if (entreeOptionsVisible(opts, props)) options.push({ valeur: 'optionsLancement', libelle: '⌨ Options de lancement', detail: detailOptions(opts, props) });
   }
   if (j.installation && !deBoutique)
     options.push({ valeur: 'abri', libelle: '🛟 Mettre mes parties à l’abri', detail: 'une copie de ce qui a changé depuis l’installation' });
@@ -2045,15 +2107,26 @@ export async function ouvrirOptionsLancement(id: number) {
     toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
     return;
   }
+  // ZR1-f1 : les options proposées par Firehouse, attendues au plus 2 s (relecture I2) ; sans réponse, la fenêtre
+  // s'ouvre sans elles et le dit (relecture I3).
+  const propositions = await propositionsBornees(id, true);
+  const aProposer = proposables(propositions).length > 0;
   // L2 : le risque croisé (détection locale ET Firehouse), comme pour Cheat Engine ; inconnu ou illisible : dit aussi.
-  const antiTriche = liste.mode_avance && liste.applicable ? phraseAntiTricheOption(await api.cheatengineRisque(id).catch(() => null)) : null;
+  // ZR1-f1 : lu aussi quand Firehouse propose des options (dit DANS l'accord).
+  const risque = (liste.mode_avance && liste.applicable) || aProposer ? phraseAntiTricheOption(await api.cheatengineRisque(id).catch(() => null)) : null;
   await optionsLancement(`⌨ Options de lancement de « ${j.titre} »`, {
     liste,
-    antiTriche,
+    antiTriche: liste.mode_avance && liste.applicable ? risque : null,
     canape: auCanape(),
     retirer: (v) => api.optionsLancementRetirer(id, v),
     ajouter: (v) => api.optionsLancementAjouter(id, v),
     repartir: () => api.optionsLancementRepartir(id),
+    propositions,
+    titreJeu: j.titre,
+    antiTricheAccord: aProposer ? risque : null,
+    poser: (proposees, choisies) => api.optionsLancementPoser(id, proposees, choisies),
+    relirePropositions: () => api.optionsLancementPropositions(id).catch(() => null),
+    propositionsInjoignables: propositions === null,
   });
 }
 

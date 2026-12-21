@@ -2010,6 +2010,40 @@ export interface OptionLancement {
   /** Secondes depuis 1970. */
   date: string;
   valide: boolean;
+  /** ZR1-f1 : une option de Frogtend proposée par Firehouse (posée après le oui de la personne). */
+  proposee_par_firehouse?: boolean;
+}
+
+/** ZR1-f1 : l'état d'une option proposée par Firehouse, sur ce PC (`options_lancement::EtatProposition`). */
+export type EtatProposition = 'a_proposer' | 'posee' | 'refusee' | 'pas_pour_ta_copie' | 'pas_pour_ta_version';
+
+/** ZR1-f1 : une option de lancement servie par Firehouse (contrat 1.74), relue par le cœur (règle stricte 1.62), et
+ * son état. Les textes viennent du `/triche` du profil ouvert (jamais du fichier du PC). */
+export interface PropositionLancement {
+  argument: string;
+  titre_fr: string;
+  pourquoi_fr: string;
+  effets_fr: string[];
+  conseille: boolean;
+  boutiques: string[];
+  version_jeu_min: string | null;
+  version_jeu_max: string | null;
+  source_nom: string | null;
+  source_url: string | null;
+  revision: number;
+  etat: EtatProposition;
+  /** `pas_pour_ta_copie` : le nom de la copie (« Epic Games ») ; `pas_pour_ta_version` : la version (« 1.2 »,
+   * « inconnue »). */
+  motif: string | null;
+  /** `posee` : la date de la pose (secondes depuis 1970). */
+  posee_le: string | null;
+}
+
+/** ZR1-f1 : les propositions de Firehouse pour un jeu (`phrase` : la copie ne reçoit aucune option, et pourquoi). */
+export interface PropositionsLancement {
+  propositions: PropositionLancement[];
+  phrase: string | null;
+  version: string | null;
 }
 
 /** ZR1-d/e : les options de lancement d'un jeu, si elles PEUVENT s'appliquer (sinon `motif`), et le mode avancé. */
@@ -2416,6 +2450,13 @@ export const api = {
   optionsLancementRetirer: (id: number, valeur: string) => appeler<ListeOptionsLancement>('options_lancement_retirer', { id, valeur }),
   /** Met le fichier abîmé des options de ce PC de côté (gardé, jamais effacé) et repart à neuf ; permis à tous. */
   optionsLancementRepartir: (id: number) => appeler<ListeOptionsLancement>('options_lancement_repartir', { id }),
+  /** ZR1-f1 : les options proposées par Firehouse pour ce jeu, avec leur état (rien n'est écrit). */
+  optionsLancementPropositions: (id: number) => appeler<PropositionsLancement>('options_lancement_propositions', { id }),
+  /** ZR1-f1 : après le oui, pose les options cochées (`choisies`) parmi celles montrées avec une case (`proposees`) ; le
+   * cœur revérifie tout (une décochée est notée refusée). */
+  /** `modLie` : le nom du mod qui a demandé ces options (rangé avec elles, relecture I2) ; rien : la fenêtre des options. */
+  optionsLancementPoser: (id: number, proposees: string[], choisies: string[], modLie: string | null = null) =>
+    appeler<ListeOptionsLancement>('options_lancement_poser', { id, proposees, choisies, modLie }),
   biosPoser: (plateforme: string, programme: string) => appeler<BilanBios>('bios_poser', { plateforme, programme }),
   firmwareServi: (plateforme: string) => appeler<BiosConseil | null>('firmware_servi', { plateforme }),
   rpcs3MicrologicielServi: (programme: string) => appeler<string>('rpcs3_micrologiciel_servi', { programme }),

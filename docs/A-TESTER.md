@@ -6,6 +6,22 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⌨ Options de lancement proposées par Firehouse (0.275.0, lot ZR1-f1) — une étape à la fois
+- [ ] 1. Fiche de Cyberpunk 2077 (ou d'Age of Empires IV) ▸ ⚙ Gérer le jeu : l'entrée « ⌨ Options de lancement » est
+      là, même sans mode avancé. Elle ouvre la fenêtre avec la partie « Proposées par Firehouse » : titre en
+      français, à quoi ça sert, ce qu'on perd, et « ⭐ conseillée » ou « au choix » écrit en mots.
+- [ ] 2. Si ta copie est Epic ou Steam : les options sont en gris avec la raison, sans bouton pour les ajouter. Si
+      c'est une copie GOG ou installée par Frogtend : « ✅ Ajouter au lancement… » ▸ une fenêtre d'accord à cases ;
+      la sélection arrive sur « Annuler », pas sur « Ajouter ».
+- [ ] 3. Annuler : rien n'est ajouté. Recommence, coche une option, valide : elle apparaît dans la liste, « posée par
+      Firehouse ». ▶ Jouer : le jeu démarre avec elle.
+- [ ] 4. Dans un mod qui demande une option (Cyberpunk : « Bypass REDlauncher or GOG Galaxy ») : l'accord du mod
+      montre aussi l'option, avec une case, et ce qu'elle fait perdre. La sélection est sur « Annuler ».
+- [ ] 5. Au canapé : Ⓨ sur le jeu ▸ ⚙ ▸ ⌨ Options de lancement : la partie « Proposées par Firehouse » se lit en
+      entier au stick droit, et l'accord se fait à la manette.
+- [ ] 6. Ouvre une fois « Trouver des mods » de Skyrim SE (Epic). Après la synchronisation suivante, la version de Skyrim SE (Epic) que voit Firehouse est 1.7.104.0 (je
+      peux le demander à Firehouse).
+
 ## 🎁 Récupérer une offre Amazon Prime (0.274.0, lot LU2a) — une étape à la fois
 - [x] 1. (20/12 ; « Epic ? » et « 🎁 Récupérer » vus sur The Coma 2B ; aucune offre GOG à récupérer ce mois-ci, « bientôt » non vu) « 🎁 Voir les offres » ▸ 🔄 Relire : chaque carte a sa pastille devinée en pointillés (« Epic ? », « GOG ? »,
       « Amazon ? ») ; The Coma 2B a « 🎁 Récupérer » ; une offre GOG ou Legacy dit « bientôt » (un message au clic).

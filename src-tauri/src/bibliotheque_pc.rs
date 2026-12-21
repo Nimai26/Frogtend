@@ -530,21 +530,48 @@ pub fn programme_sur(dossier: &Path, exe: &str) -> Option<PathBuf> {
 }
 
 /// Ce que Frogtend sait déjà, lu sans recherche coûteuse (lecture seule) : manifestes Epic installés (identifiants et
-/// version du programme lancé), catalogue Epic (identifiants des jeux possédés), versions lues par les Mods PC
-/// (`versions_mods` : id de jeu du PC → version, celles de CE profil). Les versions des Mods PC passent d'abord.
-pub fn complements_du_pc(cartes: &[(&str, Vec<JeuBoutique>)], versions_mods: &BTreeMap<i64, String>) -> Complements {
+/// version du programme du jeu), catalogue Epic (identifiants des jeux possédés), versions lues par les Mods PC
+/// (`versions_mods` : id de jeu du PC → version, celles de CE profil). `exes` (ZR1-f1) : les programmes de jeu résolus
+/// par les Mods PC pour CE profil (id du jeu du PC → racine et chemin RELATIFS), relus avant le lanceur d'Epic. Les
+/// versions des Mods PC passent d'abord.
+pub fn complements_du_pc(cartes: &[(&str, Vec<JeuBoutique>)], versions_mods: &BTreeMap<i64, String>, exes: &BTreeMap<i64, crate::commandes::mods_pc::ExeRetenu>) -> Complements {
+    let epic_installe = cartes.iter().filter(|(b, _)| *b == "epic").flat_map(|(_, l)| l.iter()).any(|j| j.installe);
+    let installes = if epic_installe { crate::boutiques::installes_epic_du_pc().unwrap_or_default() } else { vec![] };
+    complements_avec(cartes, versions_mods, exes, &installes, crate::boutiques_pc::identifiants_catalogue_epic_du_pc, &crate::mods::version_produit, &crate::mods::Racines::du_systeme)
+}
+
+/// La version du programme d'un jeu Epic installé : d'abord l'`exe` du savoir rangé pour ce jeu (ZR1-f1 : pour Skyrim SE,
+/// `SkyrimSE.exe` en 1.7.104.0), revérifié ; en repli seulement, le `launchExecutable` du manifeste (qui peut n'être
+/// qu'un lanceur : `SkyrimSELauncher.exe` en 1.0.0.0).
+fn version_epic(e: &crate::boutiques::JeuEpic, exes: &BTreeMap<i64, crate::commandes::mods_pc::ExeRetenu>, lire: &dyn Fn(&Path) -> Option<String>, racines: &dyn Fn(&Path) -> crate::mods::Racines) -> Option<String> {
+    let par_savoir = exes.get(&crate::ludotheque::id_boutique("epic", &e.app)).and_then(|x| crate::mods::version_par_exe(&racines(&e.dossier), &x.racine, &x.chemin, lire));
+    par_savoir.or_else(|| programme_sur(&e.dossier, &e.exe).and_then(|p| lire(&p)).filter(|v| !v.trim().is_empty()))
+}
+
+/// [`complements_du_pc`], ses lectures données (manifestes Epic, catalogue, lecteur de version, racines) : testable sans
+/// toucher au vrai PC.
+#[allow(clippy::too_many_arguments)]
+pub fn complements_avec(
+    cartes: &[(&str, Vec<JeuBoutique>)],
+    versions_mods: &BTreeMap<i64, String>,
+    exes: &BTreeMap<i64, crate::commandes::mods_pc::ExeRetenu>,
+    installes_epic: &[crate::boutiques::JeuEpic],
+    catalogue_epic: impl FnOnce() -> Option<BTreeMap<String, (String, String)>>,
+    lire: &dyn Fn(&Path) -> Option<String>,
+    racines: &dyn Fn(&Path) -> crate::mods::Racines,
+) -> Complements {
     let mut c = Complements::default();
     let epic: Vec<&JeuBoutique> = cartes.iter().filter(|(b, _)| *b == "epic").flat_map(|(_, l)| l.iter()).collect();
     if epic.iter().any(|j| j.installe) {
-        for e in crate::boutiques::installes_epic_du_pc().unwrap_or_default() {
+        for e in installes_epic {
             c.epic.insert(e.app.clone(), (e.namespace.clone(), e.item.clone()));
-            if let Some(v) = programme_sur(&e.dossier, &e.exe).and_then(|p| crate::mods::version_produit(&p)).filter(|v| !v.trim().is_empty()) {
+            if let Some(v) = version_epic(e, exes, lire, racines) {
                 c.versions.insert(("epic".into(), e.app.clone()), v);
             }
         }
     }
     if epic.iter().any(|j| !c.epic.contains_key(&cle_de("epic", &j.id))) {
-        for (app, ids) in crate::boutiques_pc::identifiants_catalogue_epic_du_pc().unwrap_or_default() {
+        for (app, ids) in catalogue_epic().unwrap_or_default() {
             c.epic.entry(app).or_insert(ids);
         }
     }
@@ -571,6 +598,47 @@ pub fn ajouter_versions_mods(c: &mut Complements, cartes: &[(&str, Vec<JeuBoutiq
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ZR1-f1 (défaut relevé par Firehouse le 21/12) : pour Skyrim SE chez Epic, le `launchExecutable` du manifeste est
+    /// `SkyrimSELauncher.exe` (1.0.0.0) ; le programme du jeu, `SkyrimSE.exe`, est en 1.7.104.0. Un FAUX manifeste, de
+    /// faux programmes et un faux lecteur de version (rien du vrai PC n'est lu) : la version envoyée est celle de l'exe
+    /// du savoir rangé ; sans lui, celle du lanceur (repli d'avant).
+    #[test]
+    fn la_version_epic_est_lue_sur_l_exe_du_savoir_avant_le_lanceur() {
+        let d = tempfile::tempdir().unwrap();
+        let jeu = d.path().join("SkyrimSE");
+        std::fs::create_dir_all(&jeu).unwrap();
+        std::fs::write(jeu.join("SkyrimSELauncher.exe"), b"MZ").unwrap();
+        std::fs::write(jeu.join("SkyrimSE.exe"), b"MZ").unwrap();
+        let manifeste = serde_json::json!({"AppName": "ac82db5035584c7f8a2c548d98c86b2c", "DisplayName": "Skyrim Special Edition", "AppCategories": ["games"], "MainGameAppName": "ac82db5035584c7f8a2c548d98c86b2c",
+            "bIsIncompleteInstall": false, "InstallLocation": jeu.to_string_lossy(), "LaunchExecutable": "SkyrimSELauncher.exe", "CatalogNamespace": "ns", "CatalogItemId": "it"});
+        let e = crate::boutiques::lire_manifeste_epic(&manifeste.to_string()).expect("le faux manifeste se lit");
+        assert_eq!(e.exe, "SkyrimSELauncher.exe");
+        let lire = |p: &Path| -> Option<String> {
+            match p.file_name()?.to_str()? {
+                "SkyrimSELauncher.exe" => Some("1.0.0.0".into()),
+                "SkyrimSE.exe" => Some("1.7.104.0".into()),
+                _ => None,
+            }
+        };
+        let racines = |j: &Path| crate::mods::Racines::seulement_jeu(j);
+        let cartes = vec![("epic", vec![carte("epic_ac82db5035584c7f8a2c548d98c86b2c", "Skyrim Special Edition", true)])];
+        let id = crate::ludotheque::id_boutique("epic", "ac82db5035584c7f8a2c548d98c86b2c");
+        let exes = BTreeMap::from([(id, crate::commandes::mods_pc::ExeRetenu { racine: "jeu".into(), chemin: "SkyrimSE.exe".into() })]);
+        let c = complements_avec(&cartes, &BTreeMap::new(), &exes, std::slice::from_ref(&e), || None, &lire, &racines);
+        assert_eq!(c.versions.get(&("epic".to_string(), "ac82db5035584c7f8a2c548d98c86b2c".to_string())).map(String::as_str), Some("1.7.104.0"));
+        // Sans exe rangé : le lanceur (repli).
+        let c = complements_avec(&cartes, &BTreeMap::new(), &BTreeMap::new(), std::slice::from_ref(&e), || None, &lire, &racines);
+        assert_eq!(c.versions.get(&("epic".to_string(), "ac82db5035584c7f8a2c548d98c86b2c".to_string())).map(String::as_str), Some("1.0.0.0"));
+        // Un exe rangé douteux (hors du jeu, absent, pas un .exe) : jamais lu, repli sur le lanceur.
+        for chemin in ["../SkyrimSE.exe", "Absent.exe", "SkyrimSE.dll", "C:/Windows/notepad.exe"] {
+            let exes = BTreeMap::from([(id, crate::commandes::mods_pc::ExeRetenu { racine: "jeu".into(), chemin: chemin.into() })]);
+            let c = complements_avec(&cartes, &BTreeMap::new(), &exes, std::slice::from_ref(&e), || None, &lire, &racines);
+            assert_eq!(c.versions.values().next().map(String::as_str), Some("1.0.0.0"), "{chemin}");
+        }
+        let exes = BTreeMap::from([(id, crate::commandes::mods_pc::ExeRetenu { racine: "appdata_local".into(), chemin: "SkyrimSE.exe".into() })]);
+        assert_eq!(complements_avec(&cartes, &BTreeMap::new(), &exes, std::slice::from_ref(&e), || None, &lire, &racines).versions.values().next().map(String::as_str), Some("1.0.0.0"));
+    }
 
     fn carte(id: &str, nom: &str, installe: bool) -> JeuBoutique {
         JeuBoutique {

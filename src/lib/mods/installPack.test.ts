@@ -367,6 +367,17 @@ describe('installer un pack', () => {
     expect((f.informer.mock.calls.at(-1)?.[1] as string) ?? '').toContain('⏭ Sauté');
   });
 
+  it('ZR1-f1 : un mod du pack dont le plan n’a que l’avertissement `apres_pose` : « à activer » dans le bilan, son texte RÉPÉTÉ', async () => {
+    const texte = 'Après la pose, il faudra aussi : ouvrir le menu MCM une fois.';
+    const avant = f.plan.getMockImplementation()!;
+    f.plan.mockImplementation(async (i: number, d: string, modId: number, fi: number, choix: string[] | null) =>
+      modId === 12604 ? pret('r12604', { avertissements: [{ sorte: 'apres_pose', quand: 'installation', texte }] }) : avant(i, d, modId, fi, choix),
+    );
+    const b = await installerPack(12, 'skyrimspecialedition', '1');
+    expect(b?.aActiver).toEqual([{ nom: 'SkyUI', gestes: [texte] }]);
+    expect((f.informer.mock.calls.at(-1)?.[1] as string) ?? '').toContain(texte);
+  });
+
   it('des choix déjà gardés dans le pack : aucune fenêtre de choix, rien à réenregistrer', async () => {
     f.packPlan.mockImplementation(async () => planVu({}, (l) => (l[1].choix = ['c81dad3db'])));
     await installerPack(12, 'skyrimspecialedition', '1');

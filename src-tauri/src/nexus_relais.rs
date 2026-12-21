@@ -2683,7 +2683,9 @@ pub struct AvertissementFh {
 
 /// Les sortes d'avertissement connues (contrat 1.63, choix validés par Frogtend le 04/12).
 /// M5a (§ J bis) : `version` (« pas encore essayé avec ta version » / « fait pour une version plus ancienne »).
-pub const SORTES_AVERTISSEMENT: [&str; 9] = ["antivirus", "administrateur", "verification_steam", "place", "registre", "dll_deposee", "exe_patche", "anti_triche", "version"];
+/// ZR1-f1 (contrat 1.63, Firehouse 4.115.1) : `apres_pose` (quand `installation`, « Après la pose, il faudra aussi : … »,
+/// un geste à la main qui ne tient pas dans `a_la_main`) — répété par l'interface APRÈS la pose.
+pub const SORTES_AVERTISSEMENT: [&str; 10] = ["antivirus", "administrateur", "verification_steam", "place", "registre", "dll_deposee", "exe_patche", "anti_triche", "version", "apres_pose"];
 
 /// Un outil du registre (`GET /nexus/outils`, exemple réel D1). `installation` et `commandes` restent brutes (actions
 /// analysées par [`analyser_actions`] ; commandes : lot suivant).
@@ -5464,6 +5466,7 @@ mod tests_trainers {
             assert!(SORTES_AVERTISSEMENT.contains(&a.sorte.as_str()), "{}", a.sorte);
         }
         assert!(SORTES_AVERTISSEMENT.contains(&"version"));
+        assert!(SORTES_AVERTISSEMENT.contains(&"apres_pose"), "ZR1-f1 : contrat 1.63, Firehouse 4.115.1");
     }
 
     #[test]

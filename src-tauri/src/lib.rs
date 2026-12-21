@@ -997,6 +997,8 @@ pub fn run() {
             commandes::options_lancement::options_lancement_ajouter,
             commandes::options_lancement::options_lancement_retirer,
             commandes::options_lancement::options_lancement_repartir,
+            commandes::options_lancement::options_lancement_propositions,
+            commandes::options_lancement::options_lancement_poser,
             commandes::jeu_plein_ecran_suggestion,
             commandes::references_manette,
             commandes::profils_manette_emulateur,

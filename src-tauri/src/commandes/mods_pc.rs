@@ -484,6 +484,72 @@ pub(crate) fn versions_retenues(dossier_profil: &std::path::Path) -> std::collec
         .collect()
 }
 
+/// ZR1-f1 (version durable, corrige Skyrim SE) : le fichier, dans le dossier du PROFIL, des programmes de jeu résolus
+/// par les Mods PC (`savoir.exe`) : id du jeu du PC → `{racine, chemin}` RELATIFS. Jamais la version (relue sur le
+/// programme à chaque fois : elle change avec les mises à jour du jeu).
+pub const FICHIER_EXES: &str = "programmes-des-jeux.json";
+/// Au-delà, le fichier n'est pas le nôtre (jamais lu en entier).
+const TAILLE_MAX_EXES: u64 = 1024 * 1024;
+
+/// Un programme de jeu rangé : sa racine (`jeu`, `documents_my_games`) et son chemin sous elle.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExeRetenu {
+    pub racine: String,
+    pub chemin: String,
+}
+
+/// Les programmes rangés pour CE profil (absent, illisible ou trop gros : aucun).
+pub fn exes_retenus(dossier_profil: &std::path::Path) -> std::collections::BTreeMap<i64, ExeRetenu> {
+    let f = dossier_profil.join(FICHIER_EXES);
+    if std::fs::metadata(&f).map(|m| !m.is_file() || m.len() > TAILLE_MAX_EXES).unwrap_or(true) {
+        return Default::default();
+    }
+    std::fs::read(&f).ok().and_then(|o| serde_json::from_slice(&o).ok()).unwrap_or_default()
+}
+
+/// Range le programme résolu d'un jeu pour CE profil (réécrit seulement s'il change ; par un provisoire neuf, puis
+/// renommé). Un chemin qui n'est pas sûr, ou sous `appdata_local`, n'est jamais rangé (`Ok(false)`). Rend vrai si le
+/// fichier a été réécrit ; `Err` : l'écriture a échoué.
+pub fn retenir_exe(dossier_profil: &std::path::Path, id: i64, racine: &str, chemin: &str) -> std::io::Result<bool> {
+    if racine == crate::mods::RACINE_APPDATA_LOCAL || crate::decompression::chemin_sur(chemin).as_deref() != Some(chemin) || !chemin.to_ascii_lowercase().ends_with(".exe") {
+        return Ok(false);
+    }
+    static VERROU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _v = VERROU.lock().unwrap_or_else(|e| e.into_inner());
+    let mut l = exes_retenus(dossier_profil);
+    let e = ExeRetenu { racine: racine.into(), chemin: chemin.into() };
+    if l.get(&id) == Some(&e) {
+        return Ok(false);
+    }
+    l.insert(id, e);
+    let texte = serde_json::to_vec_pretty(&l).map_err(std::io::Error::other)?;
+    std::fs::create_dir_all(dossier_profil)?;
+    crate::options_lancement::ecrire_par_provisoire(&dossier_profil.join(FICHIER_EXES), &texte)?;
+    Ok(true)
+}
+
+/// Range le programme d'un savoir DÈS qu'il est lu (relecture lancement ZR1-f1, I1 : même si sa version n'a pas pu être
+/// lue tout de suite ; elle sera relue sur lui plus tard). Un échec d'écriture est noté au journal des données de
+/// Frogtend (`<données>/profils/<id>` → `<données>`), avec le numéro du jeu seulement.
+pub(crate) fn retenir_exe_du_savoir(dossier_profil: &std::path::Path, id: i64, s: &nr::SavoirNexus) {
+    let Some((racine, chemin)) = crate::mods::exe_relatif_du_savoir(s) else { return };
+    if retenir_exe(dossier_profil, id, &racine, &chemin).is_err() {
+        if let Some(donnees) = dossier_profil.parent().filter(|p| p.file_name().is_some_and(|n| n == "profils")).and_then(|p| p.parent()) {
+            crate::noyau::journaliser_dans(donnees, &format!("jeu {id} : programme du jeu non rangé (écriture impossible)"));
+        }
+    }
+}
+
+/// ZR1-f1 : la version du programme d'un jeu de CE profil, relue sur le programme rangé (chemin revérifié), sinon celle
+/// lue par les Mods PC depuis le démarrage ; `None` : inconnue. Lit le disque : hors du fil de l'interface.
+pub fn version_durable(dossier_profil: &std::path::Path, j: &crate::jeux_pc::JeuPc) -> Option<String> {
+    let lue = exes_retenus(dossier_profil).get(&j.id).cloned().and_then(|e| {
+        let r = racines_du_jeu(j)?;
+        crate::mods::version_par_exe(&r, &e.racine, &e.chemin, &crate::mods::version_produit)
+    });
+    lue.or_else(|| VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&(dossier_profil.to_path_buf(), j.id)).and_then(|(_, v)| v.clone()))
+}
+
 fn version_retenue(dossier_profil: &std::path::Path, id: i64, domaine: &str) -> Option<Option<String>> {
     VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&(dossier_profil.to_path_buf(), id)).filter(|(d, _)| d == domaine).map(|(_, v)| v.clone())
 }
@@ -500,8 +566,9 @@ pub(crate) async fn version_du_jeu(s: &crate::noyau::Session, relais: &nr::Relai
     if let Some(v) = version_retenue(&s.dossier, j.id, domaine) {
         return Ok(v);
     }
-    let (_, vu) = lire_savoir(relais, domaine, racines_du_jeu(j), boutique_nexus(j).as_deref()).await?;
+    let (savoir, vu) = lire_savoir(relais, domaine, racines_du_jeu(j), boutique_nexus(j).as_deref()).await?;
     retenir_version(&s.dossier, j.id, domaine, vu.version_exe.clone());
+    retenir_exe_du_savoir(&s.dossier, j.id, &savoir);
     Ok(vu.version_exe)
 }
 
@@ -537,6 +604,7 @@ pub async fn mods_pc_savoir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, do
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     retenir_version(&s.dossier, id, &domaine, vu.version_exe.clone());
+    retenir_exe_du_savoir(&s.dossier, id, &savoir_lu);
     // U1 : le motif brut de Firehouse n'est ni montré ni journalisé (le journal ne dit que des identifiants) : le jeu, le
     // domaine et la boutique seulement.
     if vu.boutique_inconnue {
@@ -1353,6 +1421,7 @@ pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j), boutique_nexus(&j).as_deref()).await?;
     retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
+    retenir_exe_du_savoir(&s.dossier, id, &savoir_brut);
     let garde = garde_mods(&j);
     // M3b : jamais deux poseurs — le gestionnaire a changé alors que des mods sont posés par l'autre voie : refusé AVANT
     // tout accord et tout téléchargement (la pose le revérifie, dernier filet).
@@ -2099,6 +2168,7 @@ pub async fn mods_pc_poser(
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = crate::mods::Racines::du_systeme(&dossier);
     let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone()), boutique_nexus(&j).as_deref()).await?;
+    retenir_exe_du_savoir(&s.dossier, id, &savoir);
     // Tout jeu PC (Seb, 08/12) : anti-triche connu = accord exigé ; jeu de boutique en ligne ou inconnu = accord aussi.
     // Un élément de pack reprend le risque calculé UNE fois par `mods_pc_pack_debut` (même domaine ; le jeu est tenu
     // par le pack depuis) : ni le dossier du jeu ni `/triche` ne sont relus pour chaque élément.
@@ -2491,6 +2561,91 @@ mod tests {
     use super::*;
     use crate::nexus_relais::exemples_162 as ex;
     use httpmock::prelude::*;
+
+    /// ZR1-f1 : le programme d'un jeu se range par profil, RELATIF (jamais la version), et se relit ; un chemin douteux
+    /// n'est jamais rangé ; un fichier abîmé ne donne rien.
+    #[test]
+    fn le_programme_du_jeu_se_range_par_profil_jamais_sa_version() {
+        let d = tempfile::tempdir().unwrap();
+        let (seb, lea) = (d.path().join("seb"), d.path().join("lea"));
+        assert!(exes_retenus(&seb).is_empty());
+        assert!(retenir_exe(&seb, -5, "jeu", "bin/x64/SkyrimSE.exe").unwrap());
+        assert!(!retenir_exe(&seb, -5, "jeu", "bin/x64/SkyrimSE.exe").unwrap(), "inchangé : pas réécrit");
+        for (racine, chemin) in [("jeu", "../hors.exe"), ("appdata_local", "x.exe"), ("jeu", "x.dll"), ("jeu", "C:/Windows/x.exe"), ("jeu", "jeu.bat"), ("jeu", "jeu.lnk")] {
+            assert!(!retenir_exe(&seb, -6, racine, chemin).unwrap(), "{racine} {chemin}");
+        }
+        let l = exes_retenus(&seb);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[&-5], ExeRetenu { racine: "jeu".into(), chemin: "bin/x64/SkyrimSE.exe".into() });
+        assert!(exes_retenus(&lea).is_empty(), "par profil");
+        let texte = std::fs::read_to_string(seb.join(FICHIER_EXES)).unwrap();
+        assert!(!texte.contains("1.") && !texte.contains("version"), "jamais la version : {texte}");
+        assert!(!seb.join("programmes-des-jeux.json.tmp").exists());
+        std::fs::write(seb.join(FICHIER_EXES), b"abime").unwrap();
+        assert!(exes_retenus(&seb).is_empty());
+    }
+
+    /// ZR1-f1 (relecture lancement I1) : le programme du savoir est rangé DÈS sa lecture, même quand sa version n'a pas pu
+    /// être lue (programme absent à ce moment) ; un échec d'écriture est noté au journal (le numéro du jeu seulement).
+    #[test]
+    fn le_programme_du_savoir_est_range_des_sa_lecture_meme_sans_version() {
+        let d = tempfile::tempdir().unwrap();
+        let profil = d.path().join("profils").join("seb-1");
+        let savoir: nr::SavoirNexus = serde_json::from_str(ex::SAVOIR_CYBERPUNK_4415).unwrap();
+        // Aucun programme sur le disque : aucune version lisible, mais le chemin est rangé.
+        retenir_exe_du_savoir(&profil, -31613, &savoir);
+        assert_eq!(exes_retenus(&profil)[&-31613], ExeRetenu { racine: "jeu".into(), chemin: "bin/x64/Cyberpunk2077.exe".into() });
+        // Une écriture impossible (le provisoire est un dossier) : rien de rangé, une ligne au journal des données.
+        std::fs::create_dir_all(profil.join("programmes-des-jeux.json.tmp")).unwrap();
+        retenir_exe_du_savoir(&profil, -42, &savoir);
+        assert!(!exes_retenus(&profil).contains_key(&-42));
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("jeu -42 : programme du jeu non rangé (écriture impossible)"), "{journal}");
+        assert!(!journal.contains("Cyberpunk"), "jamais un chemin : {journal}");
+    }
+
+    /// ZR1-f1 : la version durable se relit sur le programme rangé (une DLL de Windows COPIÉE : seule lecture du dossier
+    /// système), sans rien de gardé en mémoire.
+    #[cfg(windows)]
+    #[test]
+    fn la_version_durable_se_relit_sur_le_programme_range() {
+        let d = tempfile::tempdir().unwrap();
+        let profil = d.path().join("profil");
+        let dossier = d.path().join("Jeux").join("Skyrim");
+        std::fs::create_dir_all(&dossier).unwrap();
+        let systeme = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32").join("kernel32.dll");
+        std::fs::copy(&systeme, dossier.join("SkyrimSE.exe")).unwrap();
+        let j = crate::jeux_pc::JeuPc {
+            id: -424242,
+            version: 0,
+            titre: "Skyrim".into(),
+            plateforme: "Windows".into(),
+            dossier: dossier.to_string_lossy().into(),
+            etat: crate::jeux_pc::Etat::Telecharge,
+            total: 0,
+            fichiers: vec![],
+            message: None,
+            ajoute_le: "1".into(),
+            ajoute_par: "seb".into(),
+            installation: Some(crate::jeux_pc::Installation {
+                dossier: dossier.to_string_lossy().into(),
+                methode: crate::installation::Methode::Aucune,
+                lanceur: None,
+                fichier_du_jeu: None,
+                installe_le: "1".into(),
+                versions: vec![],
+                boutique: Some(crate::jeux_pc::LancementBoutique { source: "epic".into(), cle: "ac82".into() }),
+                extraits: vec![],
+            }),
+            temps_jeu: 0,
+            derniere_partie: None,
+        };
+        assert_eq!(version_durable(&profil, &j), None, "rien de rangé : inconnue");
+        retenir_exe(&profil, j.id, "jeu", "SkyrimSE.exe").unwrap();
+        let v = version_durable(&profil, &j).expect("relue sur le programme");
+        // Comparée à la copie elle-même (l'original de System32 peut annoncer une autre révision par ses ressources MUI).
+        assert_eq!(Some(v), crate::mods::version_produit(&dossier.join("SkyrimSE.exe")));
+    }
 
     fn relais<'a>(c: &'a crate::firehouse::Client, g: &'a std::sync::Mutex<nr::Garde>) -> nr::Relais<'a> {
         nr::Relais::avec(c, g, || 1_795_618_800)

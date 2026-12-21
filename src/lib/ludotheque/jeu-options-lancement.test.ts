@@ -2,7 +2,7 @@
 // au bureau ET au canapé (le menu Y du jeu), avec son détail (« aucune » ou les options), et la fenêtre maison qu'elle
 // ouvre (anti-triche lu seulement quand on peut ajouter). Le profil : « 🧪 Mode avancé » éteint d'office.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { JeuPc, ListeOptionsLancement, RisqueTriche } from '$lib/api';
+import type { JeuPc, ListeOptionsLancement, PropositionLancement, PropositionsLancement, RisqueTriche } from '$lib/api';
 
 const f = vi.hoisted(() => ({
   choisir: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
@@ -13,6 +13,8 @@ const f = vi.hoisted(() => ({
   retirer: vi.fn(async (..._a: unknown[]) => null),
   ajouter: vi.fn(async (..._a: unknown[]) => null),
   repartir: vi.fn(async (..._a: unknown[]) => null),
+  propositions: vi.fn(async (_id: number): Promise<PropositionsLancement | null> => null),
+  poser: vi.fn(async (..._a: unknown[]) => null),
   canape: false,
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', async (orig) => ({
@@ -31,13 +33,15 @@ vi.mock('$lib/api', async (orig) => {
     optionsLancementRetirer: (...a: unknown[]) => f.retirer(...a),
     optionsLancementAjouter: (...a: unknown[]) => f.ajouter(...a),
     optionsLancementRepartir: (...a: unknown[]) => f.repartir(...a),
+    optionsLancementPropositions: (id: number) => f.propositions(id),
+    optionsLancementPoser: (...a: unknown[]) => f.poser(...a),
   };
   // Tout autre appel au cœur : une réponse vide.
   const api = new Proxy({} as Record<string, unknown>, { get: (_c, nom) => propres[nom as string] ?? (async () => null) });
   return { ...vrai, api };
 });
 
-import { direAvisOptions, gererJeu, ouvrirOptionsLancement, redireAvisOptions } from './jeu.svelte';
+import { direAvisOptions, gererJeu, oublierPropositionsMuettes, ouvrirOptionsLancement, redireAvisOptions } from './jeu.svelte';
 import { tele } from './telechargements.svelte';
 import { DEFAUTS_PROFIL, completer } from '$lib/reglages/reglages';
 
@@ -66,7 +70,9 @@ const entree = () => (f.choisir.mock.calls.at(-1)![1] as { valeur: string; libel
 beforeEach(() => {
   for (const x of Object.values(f)) if (typeof x === 'function') x.mockClear();
   f.canape = false;
+  oublierPropositionsMuettes();
   f.lister.mockImplementation(async () => null);
+  f.propositions.mockImplementation(async () => null);
   f.antiTriche.mockImplementation(async () => null);
   f.choisir.mockImplementation(async () => null);
   tele.jeux = { 1: jeu(1), 2: jeu(2, { lanceur: null, fichier_du_jeu: 'jeu.sfc' }), 3: jeu(3, { lanceur: null }, { source: 'epic', cle: 'a' }) };
@@ -176,5 +182,130 @@ describe('🧪 Mode avancé du profil', () => {
     expect(completer(DEFAUTS_PROFIL, {}).avance.actif).toBe(false);
     expect(completer(DEFAUTS_PROFIL, { avance: { actif: true } }).avance.actif).toBe(true);
     expect(completer(DEFAUTS_PROFIL, { avance: { actif: 'oui' } }).avance.actif).toBe(false);
+  });
+});
+
+// ZR1-f1 (✅ Seb 21/12) : l'entrée et la fenêtre avec les options PROPOSÉES par Firehouse (AoE IV, relevé réel du 21/12).
+const nomovies = (x: Partial<PropositionLancement> = {}): PropositionLancement => ({
+  argument: '-nomovies',
+  titre_fr: "Passer les vidéos d'introduction",
+  pourquoi_fr: 'Le jeu démarre directement sans les vidéos d’intro.',
+  effets_fr: [],
+  conseille: true,
+  boutiques: [],
+  version_jeu_min: null,
+  version_jeu_max: null,
+  source_nom: 'pcgamingwiki',
+  source_url: 'https://www.pcgamingwiki.com/wiki/Age_of_Empires_IV#Skip_intro_video',
+  revision: 1,
+  etat: 'a_proposer',
+  motif: null,
+  posee_le: null,
+  ...x,
+});
+
+describe('ZR1-f1 : ⌨ Options de lancement avec les propositions de Firehouse', () => {
+  it('l’entrée apparaît AUSSI s’il y a une proposition applicable, avec « 1 proposée » ; Epic (pas pour ta copie) : rien de plus', async () => {
+    f.lister.mockImplementation(async () => liste());
+    f.propositions.mockImplementation(async () => ({ propositions: [nomovies()], phrase: null, version: null }));
+    await gererJeu(1);
+    expect(entree()).toEqual({ valeur: 'optionsLancement', libelle: '⌨ Options de lancement', detail: '1 proposée' });
+    expect(f.propositions).toHaveBeenCalledWith(1);
+    f.propositions.mockImplementation(async () => ({ propositions: [nomovies({ etat: 'pas_pour_ta_copie', motif: 'Epic Games' })], phrase: 'Epic Games ne permet pas…', version: null }));
+    await gererJeu(1);
+    expect(entree()).toBeUndefined();
+    // Firehouse injoignable : les règles d'avant.
+    f.propositions.mockImplementation(async () => Promise.reject({ sorte: 'reseau', motif: 'x' }));
+    await gererJeu(1);
+    expect(entree()).toBeUndefined();
+  });
+
+  it('la fenêtre reçoit les propositions, le titre du jeu, l’anti-triche POUR l’accord (même mode avancé éteint), et pose par le cœur pour CE jeu', async () => {
+    f.lister.mockImplementation(async () => liste());
+    f.propositions.mockImplementation(async () => ({ propositions: [nomovies()], phrase: null, version: null }));
+    f.antiTriche.mockImplementation(async () => ({ anti_triche: 'BattlEye', en_ligne: null, inconnu: false }));
+    await ouvrirOptionsLancement(1);
+    const o = f.fenetre.mock.calls[0][1] as {
+      antiTriche: string | null;
+      antiTricheAccord: string | null;
+      titreJeu: string;
+      propositions: PropositionsLancement;
+      poser: (p: string[], c: string[]) => Promise<unknown>;
+      relirePropositions: () => Promise<unknown>;
+    };
+    expect(o.titreJeu).toBe('Jeu 1');
+    expect(o.propositions.propositions[0].argument).toBe('-nomovies');
+    expect(o.antiTriche).toBeNull();
+    expect(o.antiTricheAccord).toContain('BattlEye');
+    await o.poser(['-nomovies'], ['-nomovies']);
+    expect(f.poser).toHaveBeenCalledWith(1, ['-nomovies'], ['-nomovies']);
+    await o.relirePropositions();
+    expect(f.propositions).toHaveBeenCalledTimes(2);
+    // Rien à proposer : l'anti-triche n'est pas lu (comme avant).
+    f.fenetre.mockClear();
+    f.antiTriche.mockClear();
+    f.propositions.mockImplementation(async () => ({ propositions: [nomovies({ etat: 'posee' })], phrase: null, version: null }));
+    await ouvrirOptionsLancement(1);
+    expect(f.antiTriche).not.toHaveBeenCalled();
+    expect((f.fenetre.mock.calls[0][1] as { propositionsInjoignables: boolean }).propositionsInjoignables).toBe(false);
+  });
+
+  it('relecture M5 : une réponse à temps annule la minuterie (rien ne traîne derrière)', async () => {
+    vi.useFakeTimers();
+    try {
+      f.lister.mockImplementation(async () => liste());
+      f.propositions.mockImplementation(async () => ({ propositions: [nomovies()], phrase: null, version: null }));
+      await gererJeu(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('relecture I2/I3 : Firehouse muet, la fenêtre s’ouvre au bout de 2 s sans la section, et le sait', async () => {
+    vi.useFakeTimers();
+    try {
+      f.lister.mockImplementation(async () => liste());
+      f.propositions.mockImplementation(() => new Promise(() => {}));
+      const ouverte = ouvrirOptionsLancement(1);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(f.fenetre).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await ouverte;
+      const o = f.fenetre.mock.calls[0][1] as { propositions: unknown; propositionsInjoignables: boolean };
+      expect(o.propositions).toBeNull();
+      expect(o.propositionsInjoignables).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('relecture (délai de ⚙ Gérer) : un échec est retenu pour la séance ; la fenêtre, elle, relit, et une réponse efface la marque', async () => {
+    vi.useFakeTimers();
+    try {
+      f.lister.mockImplementation(async () => liste());
+      f.propositions.mockImplementation(() => new Promise(() => {}));
+      const g = gererJeu(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      await g;
+      expect(f.propositions).toHaveBeenCalledTimes(1);
+      // Deuxième ouverture : plus d'attente, Firehouse n'est pas redemandé.
+      await gererJeu(1);
+      expect(f.propositions).toHaveBeenCalledTimes(1);
+      // Un autre jeu, lui, est demandé.
+      tele.jeux[4] = jeu(4);
+      f.propositions.mockImplementation(async () => null);
+      await gererJeu(4);
+      expect(f.propositions).toHaveBeenCalledTimes(2);
+      // La fenêtre relit toujours ; sa réponse efface la marque : ⚙ Gérer redemande.
+      f.propositions.mockImplementation(async () => ({ propositions: [nomovies()], phrase: null, version: null }));
+      await ouvrirOptionsLancement(1);
+      expect(f.propositions).toHaveBeenCalledTimes(3);
+      await gererJeu(1);
+      expect(f.propositions).toHaveBeenCalledTimes(4);
+      expect(entree()?.detail).toBe('1 proposée');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

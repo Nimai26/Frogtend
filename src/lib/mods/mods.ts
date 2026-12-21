@@ -33,6 +33,9 @@ export interface ModJeu {
   fichiers?: FichierMod[];
   refus?: string | null;
   refus_detail?: string | null;
+  /** ZR1-f1 (contrat 1.74) : les ARGUMENTS de lancement que ce mod demande aussi (« -skipStartScreen », « -modded »),
+   * reliés aux `options_lancement[]` servies du jeu. */
+  options_liees?: string[];
 }
 
 /** Le fichier que Frogtend sait installer d'un clic (une archive zip ou 7z à extraire dans le jeu), sinon `null`. */

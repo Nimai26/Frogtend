@@ -1,6 +1,6 @@
 {
   "name": "frogtend",
-  "version": "0.274.5",
+  "version": "0.275.0",
   "description": "Frogtend — la ludothèque de la maison, servie par Firehouse",
   "type": "module",
   "private": true,

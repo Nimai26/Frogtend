@@ -4602,6 +4602,28 @@ pub fn version_exe_du_savoir(s: &crate::nexus_relais::SavoirNexus, racines: &Rac
     version_produit(&exe)
 }
 
+/// ZR1-f1 : `savoir.exe` résolu, RELATIF (nom de la racine, chemin sous elle), à ranger par profil pour relire plus tard
+/// la version du programme du jeu (jamais la version elle-même : elle change avec les mises à jour). `None` : absent,
+/// `null`, illisible.
+pub fn exe_relatif_du_savoir(s: &crate::nexus_relais::SavoirNexus) -> Option<(String, String)> {
+    exe_du_savoir(s)
+}
+
+/// ZR1-f1 : la version du programme du jeu d'après un `exe` RELATIF rangé (racine, chemin), chemin REVÉRIFIÉ : une racine
+/// connue (jamais `appdata_local`), une base sûre, un chemin sûr (sans « .. » ni absolu), un `.exe`, aucun lien sous la
+/// base, un fichier présent. `lire` : la lecture de la version (`version_produit` ; un faux dans les tests).
+pub fn version_par_exe(racines: &Racines, base: &str, chemin: &str, lire: &dyn Fn(&Path) -> Option<String>) -> Option<String> {
+    if base == RACINE_APPDATA_LOCAL || !chemin.to_ascii_lowercase().ends_with(".exe") || crate::decompression::chemin_sur(chemin).as_deref() != Some(chemin) {
+        return None;
+    }
+    let b = racines.base_sure(base).ok()?;
+    let exe = b.join(chemin);
+    if crate::garde::lien_entre(b, &exe) || !exe.is_file() {
+        return None;
+    }
+    lire(&exe).filter(|v| !v.trim().is_empty())
+}
+
 /// M5a : le programme du jeu d'après `savoir.exe` (base sûre, aucun lien sous elle), pour lire son en-tête PE (bits d'un
 /// trainer) ; `None` : absent, illisible ou pas un fichier.
 pub fn programme_du_jeu(s: &crate::nexus_relais::SavoirNexus, racines: &Racines) -> Option<PathBuf> {
@@ -6091,6 +6113,23 @@ mod tests {
         // Un fichier sans ressource de version.
         std::fs::write(jeu.join("bin/x64/vide.exe"), b"MZ").unwrap();
         assert_eq!(version_produit(&jeu.join("bin/x64/vide.exe")), None);
+    }
+
+    /// ZR1-f1 : la version relue sur un `exe` RELATIF rangé, chemin revérifié (faux lecteur : rien de Windows n'est lu).
+    #[test]
+    fn la_version_se_relit_sur_un_exe_range_reverifie() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, _my, racines) = bac_a_sable(d.path());
+        std::fs::create_dir_all(jeu.join("bin")).unwrap();
+        std::fs::write(jeu.join("bin/SkyrimSE.exe"), b"MZ").unwrap();
+        std::fs::write(jeu.join("bin/x.dll"), b"MZ").unwrap();
+        let lire = |_: &Path| Some("1.7.104.0".to_string());
+        assert_eq!(version_par_exe(&racines, "jeu", "bin/SkyrimSE.exe", &lire).as_deref(), Some("1.7.104.0"));
+        assert_eq!(version_par_exe(&racines, "jeu", "bin/SKYRIMSE.EXE", &lire).as_deref(), Some("1.7.104.0"), "casse de Windows");
+        for (base, chemin) in [("jeu", "../x.exe"), ("jeu", "bin/absent.exe"), ("jeu", "bin/x.dll"), ("appdata_local", "bin/SkyrimSE.exe"), ("inconnue", "bin/SkyrimSE.exe"), ("jeu", "C:/bin/SkyrimSE.exe"), ("jeu", "bin\\SkyrimSE.exe")] {
+            assert_eq!(version_par_exe(&racines, base, chemin, &lire), None, "{base} {chemin}");
+        }
+        assert_eq!(version_par_exe(&racines, "jeu", "bin/SkyrimSE.exe", &|_: &Path| Some("  ".into())), None, "version vide");
     }
 
     #[test]

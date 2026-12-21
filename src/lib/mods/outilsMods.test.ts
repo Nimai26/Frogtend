@@ -6,7 +6,11 @@ import planD3 from '../../../src-tauri/fixtures/nexus163/plan-re4-3169-17791-pre
 import type { ModInstalle, OutilModPc, PreparationModPc } from '$lib/api';
 import {
   accordOutil,
+  avertissementEnAlerte,
   avertissementsOutils,
+  gesteCompare,
+  gestesApresPose,
+  textesApresPose,
   bilanPose,
   detailOutil,
   ideeAvertissement,
@@ -47,7 +51,7 @@ const SKIP: ModInstalle = manifeste({ cle: 'bbbb', mod_nom: 'Skip Intro Movies',
 
 describe('les avertissements', () => {
   it('le texte de Firehouse SEUL quand il y en a un ; sinon la phrase courte de sa sorte ; inconnue : neutre', () => {
-    expect(Object.keys(PHRASES_AVERTISSEMENT).sort()).toEqual(['administrateur', 'anti_triche', 'antivirus', 'dll_deposee', 'exe_patche', 'place', 'registre', 'verification_steam']);
+    expect(Object.keys(PHRASES_AVERTISSEMENT).sort()).toEqual(['administrateur', 'anti_triche', 'antivirus', 'apres_pose', 'dll_deposee', 'exe_patche', 'place', 'registre', 'verification_steam']);
     const d3 = planD3.avertissements[0];
     expect(phraseAvertissement(d3)).toBe(d3.texte);
     expect(phraseAvertissement({ sorte: 'registre', quand: '', texte: '' })).toBe('⚙ Il écrit un réglage de Windows.');
@@ -165,5 +169,29 @@ describe('« Mes mods » : la section 🧰 Outils', () => {
     expect(texteReglagesLaisses(0)).toBeNull();
     expect(texteReglagesLaisses(1)).toContain('Un réglage d’outil');
     expect(texteReglagesLaisses(2)).toContain('2 réglages');
+  });
+});
+
+// ZR1-f1 (contrat 1.63, Firehouse 4.115.1) : l'avertissement `apres_pose`, connu, répété après la pose.
+describe('apres_pose', () => {
+  it('ses textes (quand « installation »), chacun une fois ; avec les gestes à la main ; toujours dit en alerte avant le oui', () => {
+    const a = { sorte: 'apres_pose', quand: 'installation', texte: 'Après la pose, il faudra aussi : activer le mod dans le menu du jeu.' };
+    expect(textesApresPose([a, a, { sorte: 'apres_pose', quand: 'lancement', texte: 'x' }, { sorte: 'place', quand: 'installation', texte: 'y' }])).toEqual([a.texte]);
+    expect(textesApresPose([{ sorte: 'apres_pose', quand: 'installation', texte: '' }])).toEqual([PHRASES_AVERTISSEMENT.apres_pose]);
+    expect(textesApresPose(null)).toEqual([]);
+    expect(gestesApresPose({ a_la_main: ['Cocher le mod dans Fluffy'], avertissements: [a] })).toEqual(['Cocher le mod dans Fluffy', a.texte]);
+    expect(gestesApresPose({ avertissements: [a] })).toEqual([a.texte]);
+    expect(gestesApresPose({ a_la_main: [], avertissements: [] })).toEqual([]);
+    expect(avertissementEnAlerte(a)).toBe(true);
+    expect(phraseAvertissement(a)).toBe(a.texte);
+  });
+
+  it('relecture M3 : un avertissement qui redit un geste déjà à la main (préfixe de Firehouse mis à part) n’est pas répété', () => {
+    const a = { sorte: 'apres_pose', quand: 'installation', texte: 'Après la pose, il faudra aussi : activer le mod dans le menu du jeu.' };
+    expect(gesteCompare(a.texte)).toBe('activer le mod dans le menu du jeu');
+    expect(gestesApresPose({ a_la_main: ['Activer le mod dans le menu du jeu'], avertissements: [a] })).toEqual(['Activer le mod dans le menu du jeu']);
+    expect(gestesApresPose({ a_la_main: ['activer le mod dans le menu du jeu.'], avertissements: [a] })).toEqual(['activer le mod dans le menu du jeu.']);
+    // Un autre geste reste dit.
+    expect(gestesApresPose({ a_la_main: ['Cocher le mod dans Fluffy'], avertissements: [a] })).toHaveLength(2);
   });
 });

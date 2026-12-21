@@ -572,7 +572,48 @@ export const PHRASES_AVERTISSEMENT: Record<string, string> = {
   exe_patche: '🛠 Le programme du jeu est modifié (l’original est gardé de côté).',
   // M3c (contrat 1.63 lot 3) : la sorte ajoutée à la liste commune.
   anti_triche: '🎮 Dans un jeu en ligne, l’anti-triche peut le refuser : à réserver au jeu hors ligne.',
+  // ZR1-f1 (contrat 1.63, Firehouse 4.115.1) : un geste à faire APRÈS la pose (son texte est répété après la pose).
+  apres_pose: '✋ Après la pose, il restera un geste à faire à la main.',
 };
+
+/** ZR1-f1 : les textes des avertissements `apres_pose` d'un plan (quand `installation`, « Après la pose, il faudra
+ * aussi : … »), chacun une fois, à RÉPÉTER après la pose (fenêtre « ✋ posé, à activer » et bilan d'un pack). Sans
+ * texte : la phrase courte de la sorte. */
+export function textesApresPose(l: readonly AvertissementModPc[] | null | undefined): string[] {
+  const r: string[] = [];
+  for (const a of l ?? []) {
+    if (a.sorte !== 'apres_pose' || (a.quand && a.quand !== 'installation')) continue;
+    const t = a.texte?.trim() || PHRASES_AVERTISSEMENT.apres_pose;
+    if (!r.includes(t)) r.push(t);
+  }
+  return r;
+}
+
+/** ZR1-f1 : ce qui reste à faire à la main après la pose d'un plan : ses gestes (`a_la_main`), puis ses avertissements
+ * `apres_pose`. Non vide : le mod est « ✋ posé, à activer », même sans geste. */
+export function gestesApresPose(plan: { a_la_main?: string[] | null; avertissements?: AvertissementModPc[] | null }): string[] {
+  const r = [...(plan.a_la_main ?? [])];
+  // Relecture M3 : un avertissement qui redit un geste déjà dans `a_la_main` (préfixe de Firehouse mis à part) n'est
+  // pas répété.
+  const vus = new Set(r.map(gesteCompare));
+  for (const t of textesApresPose(plan.avertissements)) {
+    const c = gesteCompare(t);
+    if (vus.has(c)) continue;
+    vus.add(c);
+    r.push(t);
+  }
+  return r;
+}
+
+/** Le texte d'un geste tel qu'on le compare : sans le préfixe « Après la pose, il faudra aussi : » de Firehouse, sans
+ * le point final ni les espaces, sans la casse. */
+export function gesteCompare(t: string): string {
+  return t
+    .trim()
+    .replace(/^après la pose, il faudra aussi\s*:\s*/i, '')
+    .replace(/[.\s]+$/, '')
+    .toLowerCase();
+}
 
 /** Lot LO (Seb, 15/12) : ce que fait l'opération dont on demande l'accord, dans la ligne du lanceur ouvert. */
 export type OperationLanceur = 'installation' | 'retrait' | 'remise';
@@ -636,7 +677,9 @@ export function ideeAvertissement(a: AvertissementModPc): string {
  * détail : une sorte à redemander, l'anti-triche, l'antivirus (et le fichier déposé, même idée), ou une sorte inconnue
  * de Frogtend qui porte un texte de Firehouse. */
 export function avertissementEnAlerte(a: AvertissementModPc): boolean {
-  if (SORTES_A_REDEMANDER.includes(a.sorte) || a.sorte === 'anti_triche' || ideeAvertissement(a) === 'antivirus') return true;
+  // ZR1-f1 : `apres_pose` (connue depuis le contrat 1.63 de Firehouse 4.115.1) reste dite en alerte avant le oui, comme
+  // quand elle était une sorte inconnue avec un texte.
+  if (SORTES_A_REDEMANDER.includes(a.sorte) || a.sorte === 'anti_triche' || a.sorte === 'apres_pose' || ideeAvertissement(a) === 'antivirus') return true;
   return !PHRASES_AVERTISSEMENT[a.sorte] && !!a.texte?.trim();
 }
 

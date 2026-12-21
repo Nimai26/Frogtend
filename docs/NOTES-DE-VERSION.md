@@ -1,5 +1,23 @@
 # Notes de version de Frogtend
 
+## 0.275.0 — ⌨ Les options de lancement proposées par Firehouse
+
+- Firehouse peut maintenant proposer des options de démarrage pour un jeu (par exemple « Passer les vidéos
+  d'introduction » sur Age of Empires IV, « Passer l'écran de démarrage » sur Cyberpunk 2077). Elles apparaissent
+  dans ⚙ Gérer le jeu ▸ « ⌨ Options de lancement », dans la partie « Proposées par Firehouse », avec ce qu'elles
+  font et ce qu'elles font perdre.
+- Rien n'est ajouté sans ton oui : une fenêtre d'accord, avec une case par option (cochées d'avance seulement si
+  Firehouse les conseille). Si tu refuses, Frogtend ne te redemande pas, sauf si Firehouse change l'option.
+- Une option qui ne vaut pas pour ta copie (un jeu Epic ou Steam, par exemple) ou pour ta version du jeu est
+  montrée en gris, avec la raison.
+- Quand un mod a besoin d'une option de démarrage, elle est demandée dans le même accord que le mod, et ajoutée
+  seulement si le mod s'est bien installé.
+- Si Firehouse ne répond pas, la fenêtre s'ouvre quand même au bout de 2 secondes et le dit.
+- La version de Skyrim SE sur Epic est maintenant la bonne (1.7.104.0, celle du jeu et non celle de son petit
+  lanceur) : Frogtend retient quel programme est le vrai jeu dès qu'il le lit.
+- Après la pose d'un mod, les gestes à faire ensuite (« Après la pose, il faudra aussi : … ») sont répétés dans la
+  fenêtre « ✋ posé, à activer », plus seulement avant le oui.
+
 ## 0.274.5 — 🎁 Offres Prime : la récupération marche
 
 - J'ai examiné moi-même la vraie page d'une offre (avec ton accord, sur une copie de la connexion de ton profil, sans

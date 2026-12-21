@@ -37,6 +37,7 @@ import {
   lireLanceur,
   accordOutil,
   bilanPose,
+  gestesApresPose,
   IDEE_PRESET,
   ideesDites,
   citer,
@@ -574,13 +575,15 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
     if (res.etat === 'pose') {
       p.poses.add(m.mod_id);
       // M4a : dans un pack, le bilan est dit à la fin (les gestes à la main y sont réunis).
+      // ZR1-f1 : les avertissements `apres_pose` sont répétés ici, avec les gestes (un plan qui n'a que cet
+      // avertissement : « posé, à activer » aussi).
+      const gestes = gestesApresPose(plan);
       if (p.pack) {
-        if (plan.a_la_main?.length) p.gestesPoses?.push({ nom: m.nom, gestes: plan.a_la_main });
+        if (gestes.length) p.gestesPoses?.push({ nom: m.nom, gestes });
         return true;
       }
       // M3a : un geste à la main restant : « posé, à activer », jamais « installé et actif » — dit dans une fenêtre
       // maison qui se ferme avec A à la manette (au canapé comme au bureau).
-      const gestes = plan.a_la_main ?? [];
       const confie = p.gestionnaire === 'fluffy';
       if (gestes.length) await informer(`✋ ${citer(m.nom)} posé, à activer`, bilanPose(m.nom, res.bilan, plan.compatibilite, gestes, auCanape(), confie));
       else toast(bilanPose(m.nom, res.bilan, plan.compatibilite, [], false, confie));

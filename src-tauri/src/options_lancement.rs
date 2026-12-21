@@ -87,13 +87,51 @@ pub enum Origine {
 pub struct OptionRangee {
     pub valeur: String,
     pub origine: Origine,
-    /// Pour une option de Frogtend : d'où elle vient (ZR1-f : le plan qui l'a proposée). Absent pour la personne.
+    /// Pour une option de Frogtend : d'où elle vient (ZR1-f1 : `firehouse:<fiche>`, l'option servie par Firehouse).
+    /// Absent pour la personne.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// L'identifiant du profil qui l'a posée (`frogtend` pour Frogtend).
     pub auteur: String,
     /// Secondes depuis 1970 (comme le reste des données de Frogtend).
     pub date: String,
+    /// ZR1-f1 : la RÉVISION de l'option servie que la personne a acceptée (contrat 1.74, un entier) ; absente pour une
+    /// option de la personne, et dans un fichier d'avant ZR1-f1 (relu tel quel).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+    /// ZR1-f1 (relecture lancement I2) : le mod qui a demandé cette option (`options_liees`), par son nom de pose ;
+    /// absent : posée depuis la fenêtre des options (et dans un fichier d'avant). Le retrait de l'option avec le mod
+    /// viendra plus tard (noté au PLAN).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_lie: Option<String>,
+}
+
+/// ZR1-f1 : une option de Firehouse RETIRÉE (après sa pose) ou REFUSÉE (laissée décochée dans l'accord) par la
+/// personne, avec la révision de ce « non » : elle n'est reproposée que si Firehouse en sert une révision PLUS HAUTE.
+/// Le fichier est commun au PC : ni titre ni effet ici (relus dans le `/triche` du profil ouvert), seulement
+/// l'argument, la révision, l'origine, la source et la date. L'ancienne forme (une [`OptionRangee`] complète, avec son
+/// `auteur`, sans révision) se relit telle quelle : les champs en trop sont ignorés, la révision absente vaut
+/// [`REVISION_D_AVANT`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Retrait {
+    pub valeur: String,
+    pub origine: Origine,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    pub date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+}
+
+/// La révision d'un retrait rangé avant ZR1-f1 (sans révision) : la première du contrat 1.74. Le « non » d'avant tient
+/// donc tant que Firehouse n'a rien changé à l'option (côté sûr : jamais reproposée sans changement).
+pub const REVISION_D_AVANT: u64 = 1;
+
+impl Retrait {
+    /// La révision de ce « non ».
+    pub fn revision_du_non(&self) -> u64 {
+        self.revision.unwrap_or(REVISION_D_AVANT)
+    }
 }
 
 /// Les options d'un jeu.
@@ -101,9 +139,15 @@ pub struct OptionRangee {
 pub struct OptionsDuJeu {
     #[serde(default)]
     pub options: Vec<OptionRangee>,
-    /// Les options de FROGTEND retirées par la personne : jamais reposées en silence.
+    /// Les options de FROGTEND retirées ou refusées par la personne : jamais reposées en silence, ni reproposées tant
+    /// que leur révision ne change pas.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub retirees: Vec<OptionRangee>,
+    pub retirees: Vec<Retrait>,
+}
+
+/// Deux options sont-elles la même (comparées SANS la casse, ZR1-f1 : « -SkipStartScreen » = « -skipstartscreen ») ?
+pub fn meme_option(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
 }
 
 /// Tout le fichier : les options par jeu (clé : [`cle_du_jeu`]).
@@ -202,10 +246,29 @@ fn ecrire(donnees: &Path, r: &Rangement) -> Resultat<()> {
     std::fs::create_dir_all(donnees)?;
     let f = fichier(donnees);
     let texte = serde_json::to_vec_pretty(r).map_err(|_| Erreur::Disque("Les options de lancement n'ont pas pu être écrites.".into()))?;
-    let provisoire = f.with_extension("json.tmp");
-    std::fs::write(&provisoire, texte)?;
-    std::fs::rename(&provisoire, &f)?;
+    ecrire_par_provisoire(&f, &texte)?;
     Ok(())
+}
+
+/// Écrit `f` par un fichier provisoire voisin (`<nom>.tmp`) puis renommé : jamais un fichier à moitié écrit. Le
+/// provisoire est créé NEUF (`create_new` : jamais en suivant un lien ou une jonction posé à sa place) ; un provisoire
+/// ordinaire laissé par un arrêt brutal est d'abord retiré, un provisoire qui est un lien est refusé (rien n'est écrit).
+pub(crate) fn ecrire_par_provisoire(f: &Path, octets: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let provisoire = f.with_extension(format!("{}.tmp", f.extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()));
+    match std::fs::symlink_metadata(&provisoire) {
+        Ok(m) if m.file_type().is_symlink() || !m.is_file() => return Err(std::io::Error::other("provisoire douteux")),
+        Ok(_) => std::fs::remove_file(&provisoire)?,
+        Err(_) => {}
+    }
+    let mut o = std::fs::OpenOptions::new().write(true).create_new(true).open(&provisoire)?;
+    let ecrit = o.write_all(octets).and_then(|_| o.sync_all());
+    drop(o);
+    if let Err(e) = ecrit {
+        let _ = std::fs::remove_file(&provisoire);
+        return Err(e);
+    }
+    std::fs::rename(&provisoire, f)
 }
 
 /// Change le fichier sous verrou : lu, changé par `changer`, réécrit seulement si `changer` réussit. Un fichier abîmé
@@ -285,7 +348,7 @@ pub fn pour_le_lancement(l: &Lecture, cle: &str, anciennes: &[String]) -> PourLe
     let mut p = PourLeLancement { abime: l.abime, ..Default::default() };
     let Some(o) = du_jeu(&l.rangement, cle, anciennes) else { return p };
     for x in &o.options {
-        if valider(&x.valeur).is_err() || p.valides.contains(&x.valeur) || p.valides.len() >= OPTIONS_MAX {
+        if valider(&x.valeur).is_err() || p.valides.iter().any(|v| meme_option(v, &x.valeur)) || p.valides.len() >= OPTIONS_MAX {
             p.ignorees += 1;
         } else {
             p.valides.push(x.valeur.clone());
@@ -299,27 +362,28 @@ pub fn pour_le_lancement(l: &Lecture, cle: &str, anciennes: &[String]) -> PourLe
 pub fn ajouter(r: &mut Rangement, cle: &str, anciennes: &[String], valeur: &str, auteur: &str, date: &str) -> Result<usize, String> {
     valider(valeur)?;
     let o = du_jeu_mut(r, cle, anciennes);
-    if o.options.iter().any(|x| x.valeur == valeur) {
+    if o.options.iter().any(|x| meme_option(&x.valeur, valeur)) {
         return Err("Cette option est déjà là.".into());
     }
     if o.options.len() >= OPTIONS_MAX {
         return Err(format!("Un jeu a au plus {OPTIONS_MAX} options de lancement : retires-en une d'abord."));
     }
-    o.options.push(OptionRangee { valeur: valeur.into(), origine: Origine::Personne, source: None, auteur: auteur.into(), date: date.into() });
+    o.options.push(OptionRangee { valeur: valeur.into(), origine: Origine::Personne, source: None, auteur: auteur.into(), date: date.into(), revision: None, mod_lie: None });
     Ok(o.options.len())
 }
 
-/// Retire une option (la première de cette valeur), qui que l'ait posée. Une option de Frogtend retirée est notée
-/// (`retirees`) : elle ne sera jamais reposée en silence. Rend le nombre d'options restantes ; refusée si elle n'est
+/// Retire une option (la première de cette valeur, comparée sans la casse), qui que l'ait posée. Une option de Frogtend
+/// retirée est notée (`retirees`, avec la révision acceptée) : elle ne sera jamais reposée en silence, ni reproposée
+/// tant que Firehouse n'en sert pas une révision plus haute. Rend le nombre d'options restantes ; refusée si elle n'est
 /// plus là.
 pub fn retirer(r: &mut Rangement, cle: &str, anciennes: &[String], valeur: &str, date: &str) -> Result<usize, String> {
     let o = du_jeu_mut(r, cle, anciennes);
-    let Some(k) = o.options.iter().position(|x| x.valeur == valeur) else {
+    let Some(k) = o.options.iter().position(|x| meme_option(&x.valeur, valeur)) else {
         return Err("Cette option n'est plus là : la liste a été relue.".into());
     };
     let x = o.options.remove(k);
-    if x.origine == Origine::Frogtend && !o.retirees.iter().any(|y| y.valeur == x.valeur) {
-        o.retirees.push(OptionRangee { date: date.into(), ..x });
+    if x.origine == Origine::Frogtend {
+        noter_non(o, &x.valeur, x.revision, x.source.as_deref(), date);
     }
     let n = o.options.len();
     if o.options.is_empty() && o.retirees.is_empty() {
@@ -328,20 +392,380 @@ pub fn retirer(r: &mut Rangement, cle: &str, anciennes: &[String], valeur: &str,
     Ok(n)
 }
 
-/// ZR1-f : pose une option PROPOSÉE PAR FROGTEND (d'après `source`). Jamais si la personne l'a déjà retirée (rendu :
-/// faux, rien n'est posé), ni si elle est déjà là ; refusée si elle n'est pas sûre ou si le jeu est plein.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn poser_frogtend(r: &mut Rangement, cle: &str, anciennes: &[String], valeur: &str, source: &str, date: &str) -> Result<bool, String> {
-    valider(valeur)?;
+/// Note un « non » (retrait ou refus) d'une option de Frogtend à cette révision : un « non » déjà là garde la plus
+/// haute des deux révisions (jamais un « non » affaibli).
+fn noter_non(o: &mut OptionsDuJeu, valeur: &str, revision: Option<u64>, source: Option<&str>, date: &str) {
+    if let Some(y) = o.retirees.iter_mut().find(|y| meme_option(&y.valeur, valeur)) {
+        let rev = revision.unwrap_or(REVISION_D_AVANT).max(y.revision_du_non());
+        y.revision = Some(rev);
+        y.date = date.into();
+        if let Some(s) = source {
+            y.source = Some(s.into());
+        }
+        return;
+    }
+    o.retirees.push(Retrait { valeur: valeur.into(), origine: Origine::Frogtend, source: source.map(String::from), date: date.into(), revision });
+}
+
+/// ZR1-f1 : une option servie par Firehouse laissée DÉCOCHÉE dans l'accord : notée refusée à cette révision (rien
+/// n'est posé). Elle reste refusée tant que Firehouse n'en sert pas une révision plus haute.
+pub fn refuser_frogtend(r: &mut Rangement, cle: &str, anciennes: &[String], valeur: &str, revision: u64, source: &str, date: &str) {
     let o = du_jeu_mut(r, cle, anciennes);
-    if o.retirees.iter().any(|x| x.valeur == valeur) || o.options.iter().any(|x| x.valeur == valeur) {
+    noter_non(o, valeur, Some(revision), Some(source), date);
+}
+
+/// ZR1-f1 : pose une option servie par Firehouse, APRÈS le oui de la personne dans l'accord (`source` :
+/// `firehouse:<fiche>`, `revision` : celle qu'elle a acceptée). Un « non » d'avant est levé (elle vient de cocher la
+/// case). Déjà là (sans la casse) : rien (rendu faux) ; refusée si elle n'est pas sûre (règle 1.62 ET règle du lancement)
+/// ou si le jeu est plein.
+pub fn poser_frogtend(r: &mut Rangement, cle: &str, anciennes: &[String], valeur: &str, revision: u64, source: &str, date: &str) -> Result<bool, String> {
+    valider(valeur)?;
+    if !argument_servi_valable(valeur) {
+        return Err("Cette option n'a pas la forme permise : rien n'est ajouté.".into());
+    }
+    let o = du_jeu_mut(r, cle, anciennes);
+    if o.options.iter().any(|x| meme_option(&x.valeur, valeur)) {
         return Ok(false);
     }
     if o.options.len() >= OPTIONS_MAX {
-        return Err(format!("Un jeu a au plus {OPTIONS_MAX} options de lancement."));
+        return Err(format!("Un jeu a au plus {OPTIONS_MAX} options de lancement : retires-en une d'abord."));
     }
-    o.options.push(OptionRangee { valeur: valeur.into(), origine: Origine::Frogtend, source: Some(source.into()), auteur: AUTEUR_FROGTEND.into(), date: date.into() });
+    o.retirees.retain(|x| !meme_option(&x.valeur, valeur));
+    o.options.push(OptionRangee {
+        valeur: valeur.into(),
+        origine: Origine::Frogtend,
+        source: Some(source.into()),
+        auteur: AUTEUR_FROGTEND.into(),
+        date: date.into(),
+        revision: Some(revision),
+        mod_lie: None,
+    });
     Ok(true)
+}
+
+// --- ZR1-f1 (✅ Seb 21/12) : les options SERVIES par Firehouse (contrat 1.74, `options_lancement[]` de `/triche`). ---
+
+/// Plafonds des textes d'une option servie (en caractères) : un texte plus long est COUPÉ (jamais refusé), un champ
+/// d'une autre forme refuse l'option entière.
+pub const TITRE_MAX: usize = 120;
+pub const POURQUOI_MAX: usize = 600;
+pub const EFFET_MAX: usize = 300;
+/// Au plus ce nombre d'effets par option (les suivants sont laissés).
+pub const EFFETS_MAX: usize = 8;
+const SOURCE_NOM_MAX: usize = 60;
+const URL_MAX: usize = 500;
+const VERSION_MAX: usize = 32;
+const BOUTIQUES_MAX: usize = 16;
+
+/// Une option de lancement servie par Firehouse, relue par la règle STRICTE 1.62. Les textes ne servent qu'à l'écran
+/// (relus à chaque ouverture dans le `/triche` du profil ouvert, jamais rangés dans le fichier du PC).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OptionServie {
+    pub argument: String,
+    pub titre_fr: String,
+    pub pourquoi_fr: String,
+    pub effets_fr: Vec<String>,
+    pub conseille: bool,
+    /// Les clés des boutiques (en minuscules) ; vide : toutes les copies.
+    pub boutiques: Vec<String>,
+    pub version_jeu_min: Option<String>,
+    pub version_jeu_max: Option<String>,
+    pub source_nom: Option<String>,
+    pub source_url: Option<String>,
+    pub revision: u64,
+}
+
+/// La règle 1.62 STRICTE d'un argument servi : `^(?:--?|\+)[A-Za-z0-9][A-Za-z0-9_.:=+\-]{0,62}$` — jamais « / », ni
+/// espace, ni guillemet. Décision ZR1-f1 : l'expression admet 65 caractères (« -- » + 63), mais une option rangée en
+/// fait au plus [`LONGUEUR_MAX`] = 64 (règle du lancement, relue à chaque partie) : côté sûr, un argument de 65
+/// caractères est REFUSÉ ici (jamais coupé, jamais rangé pour être ignoré ensuite).
+pub fn argument_servi_valable(a: &str) -> bool {
+    if a.len() > LONGUEUR_MAX || !a.is_ascii() {
+        return false;
+    }
+    let reste = a.strip_prefix("--").or_else(|| a.strip_prefix('-')).or_else(|| a.strip_prefix('+'));
+    let Some(reste) = reste else { return false };
+    let mut c = reste.chars();
+    match c.next() {
+        Some(p) if p.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    let suite = c.as_str();
+    suite.len() <= 62 && suite.chars().all(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '.' | ':' | '=' | '+' | '-'))
+}
+
+/// Un texte servi, propre (caractères de contrôle remplacés, blancs resserrés) et coupé à `plafond` caractères.
+/// `Err` : pas un texte.
+fn texte_servi(v: &serde_json::Value, plafond: usize) -> Result<String, ()> {
+    let s = v.as_str().ok_or(())?;
+    let t: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    Ok(t.chars().take(plafond).collect::<String>().trim_end().to_string())
+}
+
+/// Une borne de version servie : `null` ou absente = aucune ; sinon des chiffres et des points (« 1.6.1170 »), au plus
+/// [`VERSION_MAX`] caractères. `Err` : une autre forme (l'option est refusée).
+fn borne_servie(v: Option<&serde_json::Value>) -> Result<Option<String>, ()> {
+    match v {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(x) => {
+            let s = x.as_str().ok_or(())?.trim();
+            let bonne = !s.is_empty() && s.len() <= VERSION_MAX && s.chars().all(|c| c.is_ascii_digit() || c == '.') && s.chars().any(|c| c.is_ascii_digit());
+            bonne.then(|| Some(s.to_string())).ok_or(())
+        }
+    }
+}
+
+/// Une option servie, ou `None` si un de ses champs est hors règle (refusée EN ENTIER).
+fn option_servie(v: &serde_json::Value) -> Option<OptionServie> {
+    let o = v.as_object()?;
+    let argument = o.get("argument")?.as_str()?;
+    if !argument_servi_valable(argument) {
+        return None;
+    }
+    let titre_fr = texte_servi(o.get("titre_fr")?, TITRE_MAX).ok().filter(|t| !t.is_empty())?;
+    let pourquoi_fr = match o.get("pourquoi_fr") {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(x) => texte_servi(x, POURQUOI_MAX).ok()?,
+    };
+    let effets_fr = match o.get("effets_fr") {
+        None | Some(serde_json::Value::Null) => vec![],
+        Some(x) => {
+            let mut l = Vec::new();
+            for e in x.as_array()? {
+                let t = texte_servi(e, EFFET_MAX).ok()?;
+                if !t.is_empty() && l.len() < EFFETS_MAX {
+                    l.push(t);
+                }
+            }
+            l
+        }
+    };
+    let conseille = match o.get("conseille") {
+        None | Some(serde_json::Value::Null) => false,
+        Some(x) => x.as_bool()?,
+    };
+    let boutiques = match o.get("boutiques") {
+        None | Some(serde_json::Value::Null) => vec![],
+        Some(x) => {
+            let l = x.as_array()?;
+            if l.len() > BOUTIQUES_MAX {
+                return None;
+            }
+            let mut b = Vec::new();
+            for e in l {
+                let k = e.as_str()?.trim().to_ascii_lowercase();
+                if k.is_empty() || k.len() > 32 || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    return None;
+                }
+                b.push(k);
+            }
+            b
+        }
+    };
+    let version_jeu_min = borne_servie(o.get("version_jeu_min")).ok()?;
+    let version_jeu_max = borne_servie(o.get("version_jeu_max")).ok()?;
+    let (source_nom, source_url) = match o.get("source") {
+        None | Some(serde_json::Value::Null) => (None, None),
+        Some(x) => {
+            let s = x.as_object()?;
+            let nom = match s.get("nom") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(n) => Some(texte_servi(n, SOURCE_NOM_MAX).ok()?).filter(|n| !n.is_empty()),
+            };
+            let url = match s.get("url") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(u) => {
+                    let u = u.as_str()?;
+                    if !u.starts_with("https://") || u.len() > URL_MAX || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                        return None;
+                    }
+                    Some(u.to_string())
+                }
+            };
+            (nom, url)
+        }
+    };
+    let revision = o.get("revision")?.as_u64()?;
+    Some(OptionServie { argument: argument.into(), titre_fr, pourquoi_fr, effets_fr, conseille, boutiques, version_jeu_min, version_jeu_max, source_nom, source_url, revision })
+}
+
+/// ZR1-f1 : les options de lancement SERVIES dans une réponse `/triche` (`options_lancement[]` ; absent ou d'une autre
+/// forme : aucune). Règle stricte : une option dont un champ est hors règle est refusée EN ENTIER ; un doublon (sans la
+/// casse) est laissé ; au plus [`OPTIONS_MAX`] options, dans l'ordre servi.
+pub fn options_servies(triche: &serde_json::Value) -> Vec<OptionServie> {
+    let Some(l) = triche.get("options_lancement").and_then(|v| v.as_array()) else { return vec![] };
+    let mut r: Vec<OptionServie> = Vec::new();
+    for v in l {
+        if r.len() >= OPTIONS_MAX {
+            break;
+        }
+        let Some(o) = option_servie(v) else { continue };
+        if r.iter().any(|x| meme_option(&x.argument, &o.argument)) {
+            continue;
+        }
+        r.push(o);
+    }
+    r
+}
+
+/// Les nombres d'une version (« 1.7.104.0 » → [1, 7, 104]), sans les zéros de fin (« 1.7 » = « 1.7.0 »).
+fn nombres_version(v: &str) -> Vec<u64> {
+    let mut n: Vec<u64> = v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
+    while n.last() == Some(&0) {
+        n.pop();
+    }
+    n
+}
+
+/// La version du jeu est-elle dans les bornes (incluses, comparées NUMÉRIQUEMENT, comme `emulateurs::plus_recente`) ?
+/// Aucune borne : oui. Une borne posée et une version inconnue (ou sans chiffre) : NON (jamais proposée à l'aveugle).
+pub fn dans_les_bornes(version: Option<&str>, min: Option<&str>, max: Option<&str>) -> bool {
+    if min.is_none() && max.is_none() {
+        return true;
+    }
+    let Some(v) = version.filter(|v| v.chars().any(|c| c.is_ascii_digit())).map(nombres_version) else { return false };
+    min.is_none_or(|m| v >= nombres_version(m)) && max.is_none_or(|m| v <= nombres_version(m))
+}
+
+/// La copie de ce jeu se prête-t-elle aux boutiques servies ? Vide : toutes. Une copie Firehouse (sans boutique)
+/// n'accepte QUE la liste vide ; sinon la clé de sa boutique (en minuscules) doit y être (`xboxone` = `xbox`).
+pub fn copie_acceptee(boutiques: &[String], copie: Option<&str>) -> bool {
+    if boutiques.is_empty() {
+        return true;
+    }
+    let Some(c) = copie.map(str::to_ascii_lowercase) else { return false };
+    boutiques.iter().any(|b| *b == c || (c == "xboxone" && b == "xbox"))
+}
+
+/// Le nom de la copie d'un jeu, pour « Pas pour ta copie (…) » : sa boutique, ou Firehouse.
+pub fn nom_copie(copie: Option<&str>) -> String {
+    match copie {
+        Some(b) => crate::boutiques_pc::nom_boutique(b).to_string(),
+        None => "Firehouse".into(),
+    }
+}
+
+/// L'état d'une proposition pour ce jeu, sur ce PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EtatProposition {
+    /// À proposer dans l'accord.
+    APropose,
+    /// Déjà au démarrage du jeu.
+    Posee,
+    /// Refusée ou retirée par la personne, à cette révision (ou plus haute) : proposée décochée, jamais d'office.
+    Refusee,
+    /// Pas pour cette copie (boutique, voie de lancement) : `motif`.
+    PasPourTaCopie,
+    /// Pas pour cette version du jeu (ou version inconnue) : `motif`.
+    PasPourTaVersion,
+}
+
+/// Une proposition, telle que l'interface la montre.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Proposition {
+    #[serde(flatten)]
+    pub option: OptionServie,
+    pub etat: EtatProposition,
+    /// `pas_pour_ta_copie` : le nom de la copie (« Epic Games ») ; `pas_pour_ta_version` : la version lue (« 1.2 »), ou
+    /// « inconnue ».
+    pub motif: Option<String>,
+    /// `posee` : la date de la pose (secondes depuis 1970).
+    pub posee_le: Option<String>,
+}
+
+/// Les propositions de Firehouse pour un jeu.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Propositions {
+    pub propositions: Vec<Proposition>,
+    /// La copie ne reçoit AUCUNE option (Epic, Amazon, un .bat…) : pourquoi, en une phrase (rien n'est rangé).
+    pub phrase: Option<String>,
+    /// La version du jeu lue sur ce PC (pour les bornes), si elle est connue.
+    pub version: Option<String>,
+}
+
+/// ZR1-f1 : l'état de chaque option servie pour CE jeu. `copie` : la clé de boutique de la copie (`None` : une copie
+/// Firehouse) ; `applicable` : la copie peut-elle recevoir des options (voir [`applicabilite`]) ; `version` : celle du
+/// programme du jeu.
+pub fn propositions(servies: &[OptionServie], rangees: Option<&OptionsDuJeu>, copie: Option<&str>, applicable: &Result<(), String>, version: Option<&str>) -> Propositions {
+    let mut l = Vec::new();
+    for s in servies {
+        let posee = rangees.and_then(|o| o.options.iter().find(|x| meme_option(&x.valeur, &s.argument)));
+        let non = rangees.and_then(|o| o.retirees.iter().find(|x| meme_option(&x.valeur, &s.argument)));
+        let (etat, motif) = if posee.is_some() {
+            (EtatProposition::Posee, None)
+        } else if applicable.is_err() {
+            (EtatProposition::PasPourTaCopie, copie.map(|c| nom_copie(Some(c))))
+        } else if !copie_acceptee(&s.boutiques, copie) {
+            (EtatProposition::PasPourTaCopie, Some(nom_copie(copie)))
+        } else if !dans_les_bornes(version, s.version_jeu_min.as_deref(), s.version_jeu_max.as_deref()) {
+            (EtatProposition::PasPourTaVersion, Some(version.filter(|v| !v.trim().is_empty()).unwrap_or("inconnue").to_string()))
+        } else if non.is_some_and(|n| s.revision <= n.revision_du_non()) {
+            (EtatProposition::Refusee, None)
+        } else {
+            (EtatProposition::APropose, None)
+        };
+        l.push(Proposition { option: s.clone(), etat, motif, posee_le: posee.map(|p| p.date.clone()) });
+    }
+    Propositions { phrase: if servies.is_empty() { None } else { applicable.clone().err() }, version: version.map(String::from), propositions: l }
+}
+
+/// Au plus ce nombre d'options montrées dans un accord (deux fois [`OPTIONS_MAX`]) ; au-delà, la demande est refusée.
+pub const PROPOSEES_MAX: usize = 2 * OPTIONS_MAX;
+/// Un nom de mod lié fait au plus ce nombre de caractères.
+pub const MOD_LIE_MAX: usize = 200;
+/// Le motif d'une demande de pose qui ne correspond pas à un accord (trop d'options, plus de cochées que de montrées).
+pub const MOTIF_POSE_DOUTEUSE: &str = "Ces options ne correspondent pas à ce qui a été proposé : rien n'est ajouté.";
+
+/// Ce que l'accord a dit : la source (`firehouse:<fiche>`), les options montrées avec une case, les cochées, et le mod
+/// qui les a demandées (`options_liees`), s'il y en a un.
+#[derive(Debug, Clone, Copy)]
+pub struct DemandePose<'a> {
+    pub source: &'a str,
+    pub proposees: &'a [String],
+    pub choisies: &'a [String],
+    pub mod_lie: Option<&'a str>,
+}
+
+/// Ce que la pose a fait.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BilanPose {
+    pub posees: usize,
+    pub refusees: usize,
+    /// Demandées mais pas proposées (ou plus) : jamais posées.
+    pub ignorees: usize,
+}
+
+/// ZR1-f1 : après le oui de l'accord. `proposees` : les arguments MONTRÉS avec une case ; `choisies` : ceux cochés.
+/// Seule une option recalculée par le cœur à l'état `a_proposer` ou `refusee` ET montrée est touchée : cochée, elle est
+/// posée ; décochée, notée refusée à sa révision. Tout le reste (non proposé, déjà posé, pas pour cette copie ou
+/// version) n'est jamais posé.
+#[allow(clippy::too_many_arguments)]
+pub fn poser_les_choisies(r: &mut Rangement, cle: &str, anciennes: &[String], p: &Propositions, proposees: &[String], choisies: &[String], source: &str, date: &str, mod_lie: Option<&str>) -> Result<BilanPose, String> {
+    let mut b = BilanPose::default();
+    let touchables: Vec<&Proposition> = p
+        .propositions
+        .iter()
+        .filter(|x| matches!(x.etat, EtatProposition::APropose | EtatProposition::Refusee) && proposees.iter().any(|a| meme_option(a, &x.option.argument)))
+        .collect();
+    b.ignorees = choisies.iter().filter(|c| !touchables.iter().any(|x| meme_option(c, &x.option.argument))).count();
+    for x in touchables {
+        if choisies.iter().any(|c| meme_option(c, &x.option.argument)) {
+            if poser_frogtend(r, cle, anciennes, &x.option.argument, x.option.revision, source, date)? {
+                b.posees += 1;
+                if let Some(m) = mod_lie {
+                    if let Some(o) = du_jeu_mut(r, cle, anciennes).options.iter_mut().find(|o| meme_option(&o.valeur, &x.option.argument)) {
+                        o.mod_lie = Some(m.to_string());
+                    }
+                }
+            }
+        } else {
+            refuser_frogtend(r, cle, anciennes, &x.option.argument, x.option.revision, source, date);
+            b.refusees += 1;
+        }
+    }
+    Ok(b)
 }
 
 /// Le lanceur passe-t-il par un programme de Windows (`cmd.exe`, `explorer.exe`, ou tout programme sous
@@ -406,7 +830,12 @@ pub fn applicabilite(plateforme: &str, i: Option<&Installation>, gog_direct: &dy
 fn gog_direct_accepte(dossier: &Path, cle: &str) -> Result<(), String> {
     match crate::boutiques_pc::tache_jeu_gog(dossier, cle) {
         Ok(t) if !guillemets_equilibres(&t.programme.arguments) => Err(MOTIF_GUILLEMETS_GOG.into()),
-        Ok(_) => Ok(()),
+        // Le même contrôle que la voie native (relecture sécurité ZR1-f1, M2) : un vrai `.exe` DANS le dossier du jeu,
+        // jamais un `.bat`, `.cmd` ni `.lnk`, ni un programme de Windows.
+        Ok(t) => {
+            let l = Lanceur { programme: t.programme.exe.to_string_lossy().into(), arguments: vec![], dossier: String::new() };
+            voie_native("Windows", &l, dossier, systemroot().as_deref())
+        }
         Err(_) => Err("Ce jeu GOG se lance par GOG Galaxy (ou par Windows) : Frogtend ne peut pas y ajouter d'option.".into()),
     }
 }
@@ -468,6 +897,8 @@ pub struct OptionVue {
     pub date: String,
     /// Elle passe la règle de sûreté (sinon, elle est ignorée au lancement : à retirer).
     pub valide: bool,
+    /// ZR1-f1 : une option de Frogtend proposée par Firehouse (« posée par Frogtend (proposée par Firehouse, le JJ/MM) »).
+    pub proposee_par_firehouse: bool,
 }
 
 /// Les options d'un jeu pour l'interface.
@@ -500,6 +931,7 @@ pub fn vue(l: &Lecture, cle: &str, anciennes: &[String], moi: &str, noms: &dyn F
                     de_moi: x.origine == Origine::Personne && x.auteur == moi,
                     date: x.date.clone(),
                     valide: valider(&x.valeur).is_ok(),
+                    proposee_par_firehouse: x.origine == Origine::Frogtend && x.source.as_deref().is_some_and(|s| s.starts_with("firehouse:")),
                 })
                 .collect()
         })
@@ -570,6 +1002,65 @@ impl Noyau {
             self.journaliser("options de lancement : fichier abîmé mis de côté, un fichier neuf est écrit");
         }
         self.journaliser(&format!("jeu {id} : option de lancement retirée ({n} restante(s))"));
+        self.options_vues(id, &j, &moi.id).await
+    }
+
+    /// ZR1-f1 : les options SERVIES par Firehouse pour ce jeu (`triche` : la réponse `/triche` du profil ouvert), chacune
+    /// avec son état sur ce PC. `version` : celle du programme du jeu (bornes de version). Rien n'est écrit.
+    pub async fn options_lancement_propositions(&self, id: i64, triche: &serde_json::Value, version: Option<String>) -> Resultat<Propositions> {
+        let j = self.jeu_visible(id).await?;
+        Ok(self.propositions_du_jeu(id, &j, triche, version).await?.0)
+    }
+
+    async fn propositions_du_jeu(&self, id: i64, j: &JeuPc, triche: &serde_json::Value, version: Option<String>) -> Resultat<(Propositions, String, Vec<String>, bool)> {
+        let (cle, anciennes) = self.cles_options(id, j.installation.as_ref())?;
+        let (donnees, plateforme, installation) = (self.dossier.clone(), j.plateforme.clone(), j.installation.clone());
+        let (lecture, applicable) = tauri::async_runtime::spawn_blocking(move || {
+            let gog = |d: &Path, c: &str| gog_direct_accepte(d, c);
+            (lire(&donnees), applicabilite(&plateforme, installation.as_ref(), &gog, systemroot().as_deref()))
+        })
+        .await
+        .map_err(|_| Erreur::Disque("La lecture des options de lancement s'est arrêtée brutalement.".into()))?;
+        let copie = j.installation.as_ref().and_then(|i| i.boutique.as_ref()).map(|b| b.source.clone());
+        let p = propositions(&options_servies(triche), du_jeu(&lecture.rangement, &cle, &anciennes), copie.as_deref(), &applicable, version.as_deref());
+        Ok((p, cle, anciennes, lecture.abime))
+    }
+
+    /// ZR1-f1 : pose les options cochées dans l'accord (`choisies`, parmi `proposees` : celles montrées avec une case),
+    /// APRÈS le oui. Tout est recalculé ici d'après `triche` (relu par l'appelant, jamais la mémoire de l'écran) : une
+    /// option qui n'est plus proposée n'est jamais posée ; une option montrée et décochée est notée refusée à sa
+    /// révision. Une copie qui ne reçoit pas d'option (Epic, Amazon…) : refusée, RIEN n'est rangé. Pas de mode avancé
+    /// exigé (l'accord est le oui). `source` : `firehouse:<fiche>`. Le journal ne dit que des nombres.
+    pub async fn options_lancement_poser(&self, id: i64, triche: &serde_json::Value, version: Option<String>, d: &DemandePose<'_>) -> Resultat<ListeOptions> {
+        let DemandePose { source, proposees, choisies, mod_lie } = *d;
+        if proposees.len() > PROPOSEES_MAX || choisies.len() > proposees.len() {
+            return Err(Erreur::Refus(MOTIF_POSE_DOUTEUSE.into()));
+        }
+        let mod_lie = match mod_lie.map(str::trim) {
+            None => None,
+            Some(m) if !m.is_empty() && m.chars().count() <= MOD_LIE_MAX && !m.chars().any(char::is_control) => Some(m),
+            Some(_) => return Err(Erreur::Refus(MOTIF_POSE_DOUTEUSE.into())),
+        };
+        let j = self.jeu_visible(id).await?;
+        let moi = self.actif().await.ok_or_else(|| Erreur::Profil("Aucun profil n'est ouvert.".into()))?;
+        let (p, cle, anciennes, _) = self.propositions_du_jeu(id, &j, triche, version).await?;
+        if let Some(m) = &p.phrase {
+            return Err(Erreur::Refus(m.clone()));
+        }
+        // Rien de montré qui soit encore proposé : rien n'est écrit (ni fichier créé, ni fichier abîmé mis de côté).
+        let touchable = p.propositions.iter().any(|x| matches!(x.etat, EtatProposition::APropose | EtatProposition::Refusee) && proposees.iter().any(|a| meme_option(a, &x.option.argument)));
+        if !touchable {
+            if !choisies.is_empty() {
+                self.journaliser(&format!("jeu {id} : options de lancement de Firehouse, 0 ajoutée(s), {} écartée(s) (plus proposées)", choisies.len()));
+            }
+            return self.options_vues(id, &j, &moi.id).await;
+        }
+        let quand = crate::noyau::maintenant();
+        let (b, mis_de_cote) = modifier(&self.dossier, &quand, |r| poser_les_choisies(r, &cle, &anciennes, &p, proposees, choisies, source, &quand, mod_lie))?;
+        if mis_de_cote {
+            self.journaliser("options de lancement : fichier abîmé mis de côté, un fichier neuf est écrit");
+        }
+        self.journaliser(&format!("jeu {id} : options de lancement de Firehouse, {} ajoutée(s), {} refusée(s), {} écartée(s)", b.posees, b.refusees, b.ignorees));
         self.options_vues(id, &j, &moi.id).await
     }
 
@@ -701,17 +1192,24 @@ mod tests {
     }
 
     #[test]
-    fn une_option_de_frogtend_retiree_n_est_jamais_reposee() {
+    fn une_option_de_frogtend_retiree_n_est_jamais_reposee_en_silence() {
         let mut r = Rangement::default();
-        assert_eq!(poser_frogtend(&mut r, "boutique:gog:1", &[], "-nointro", "plan:firehouse", "1"), Ok(true));
-        assert_eq!(poser_frogtend(&mut r, "boutique:gog:1", &[], "-nointro", "plan:firehouse", "2"), Ok(false), "déjà là");
-        assert_eq!(r.jeux["boutique:gog:1"].options[0].origine, Origine::Frogtend);
-        retirer(&mut r, "boutique:gog:1", &[], "-nointro", "3").unwrap();
-        assert_eq!(r.jeux["boutique:gog:1"].retirees.len(), 1, "le retrait est retenu");
-        assert_eq!(poser_frogtend(&mut r, "boutique:gog:1", &[], "-nointro", "plan:firehouse", "4"), Ok(false), "jamais reposée en silence");
+        assert_eq!(poser_frogtend(&mut r, "boutique:gog:1", &[], "-nointro", 1, "firehouse:31613", "1"), Ok(true));
+        assert_eq!(poser_frogtend(&mut r, "boutique:gog:1", &[], "-NoIntro", 1, "firehouse:31613", "2"), Ok(false), "déjà là (sans la casse)");
+        let o = &r.jeux["boutique:gog:1"].options[0];
+        assert_eq!((o.origine, o.revision, o.source.as_deref()), (Origine::Frogtend, Some(1), Some("firehouse:31613")));
+        retirer(&mut r, "boutique:gog:1", &[], "-NOINTRO", "3").unwrap();
+        let n = &r.jeux["boutique:gog:1"].retirees[0];
+        assert_eq!((n.valeur.as_str(), n.revision_du_non()), ("-nointro", 1), "le retrait est retenu, avec la révision acceptée");
         assert!(r.jeux["boutique:gog:1"].options.is_empty());
+        // Jamais reposée en silence : seules les propositions (après un oui) la reposent ; à la même révision, elle est
+        // « refusée » (montrée décochée).
+        let servie = servie("-nointro", true, 1);
+        let p = propositions(std::slice::from_ref(&servie), r.jeux.get("boutique:gog:1"), Some("gog"), &Ok(()), None);
+        assert_eq!(p.propositions[0].etat, EtatProposition::Refusee);
         // La personne peut la remettre elle-même.
         assert_eq!(ajouter(&mut r, "boutique:gog:1", &[], "-nointro", "seb-1", "5"), Ok(1));
+        assert!(ajouter(&mut r, "boutique:gog:1", &[], "-NOINTRO", "seb-1", "5").unwrap_err().contains("déjà là"), "doublon sans la casse");
     }
 
     #[test]
@@ -730,8 +1228,8 @@ mod tests {
     fn au_lancement_une_option_douteuse_est_ignoree_et_comptee() {
         // Un fichier retouché à la main : une option non sûre, un doublon, et trop d'options.
         let mut r = Rangement::default();
-        let o = |v: &str| OptionRangee { valeur: v.into(), origine: Origine::Personne, source: None, auteur: "x".into(), date: "1".into() };
-        let mut liste = vec![o("-ok"), o("-a b"), o("& calc"), o("-ok")];
+        let o = |v: &str| OptionRangee { valeur: v.into(), origine: Origine::Personne, source: None, auteur: "x".into(), date: "1".into(), revision: None, mod_lie: None };
+        let mut liste = vec![o("-ok"), o("-a b"), o("& calc"), o("-OK")];
         liste.extend((1..=9).map(|k| o(&format!("-v{k}"))));
         r.jeux.insert("jeu:1".into(), OptionsDuJeu { options: liste, retirees: vec![] });
         let p = pour_le_lancement(&Lecture { rangement: r, abime: false }, "jeu:1", &[]);
@@ -1053,5 +1551,393 @@ mod tests {
         assert!(matches!(n.options_lancement_retirer(-77, "-nomovies").await, Err(Erreur::Introuvable(_))));
         assert!(matches!(n.options_lancement_repartir(-77).await, Err(Erreur::Introuvable(_))));
         assert!(!n.dossier.join(FICHIER).exists(), "rien d'écrit");
+    }
+
+    // --- ZR1-f1 : les options servies par Firehouse (contrat 1.74) ---
+
+    /// Le relevé RÉEL du 21/12 (lecture seule) : AoE IV 31497 (`-nomovies`, conseillée) et Cyberpunk 31613
+    /// (`-skipStartScreen` conseillée, `-modded` au choix ; le mod « Bypass REDlauncher » porte `options_liees`).
+    const AOE4: &str = include_str!("../../fixtures/contrat174/recherche-aoe4.json");
+    const CYBERPUNK: &str = include_str!("../../fixtures/contrat174/recherche-cyberpunk.json");
+
+    fn reel(t: &str) -> serde_json::Value {
+        serde_json::from_str(t).unwrap()
+    }
+
+    fn servie(argument: &str, conseille: bool, revision: u64) -> OptionServie {
+        OptionServie {
+            argument: argument.into(),
+            titre_fr: "Un titre".into(),
+            pourquoi_fr: String::new(),
+            effets_fr: vec![],
+            conseille,
+            boutiques: vec![],
+            version_jeu_min: None,
+            version_jeu_max: None,
+            source_nom: None,
+            source_url: None,
+            revision,
+        }
+    }
+
+    /// Une option servie en JSON (forme du contrat 1.74), `x` remplace ou ajoute des champs.
+    fn json_option(argument: &str, x: serde_json::Value) -> serde_json::Value {
+        let mut o = serde_json::json!({"argument": argument, "titre_fr": "Titre", "pourquoi_fr": "Pourquoi", "effets_fr": [], "conseille": true, "boutiques": [],
+            "version_jeu_min": null, "version_jeu_max": null, "source": {"nom": "pcgamingwiki", "url": "https://www.pcgamingwiki.com/wiki/X"}, "revision": 1});
+        for (k, v) in x.as_object().unwrap() {
+            o[k] = v.clone();
+        }
+        o
+    }
+
+    #[test]
+    fn les_options_servies_se_lisent_dans_les_releves_reels() {
+        let a = options_servies(&reel(AOE4));
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].argument.as_str(), a[0].conseille, a[0].revision), ("-nomovies", true, 1));
+        assert_eq!(a[0].titre_fr, "Passer les vidéos d'introduction");
+        assert!(a[0].pourquoi_fr.starts_with("Le jeu démarre directement"));
+        assert_eq!(a[0].source_nom.as_deref(), Some("pcgamingwiki"));
+        assert_eq!(a[0].source_url.as_deref(), Some("https://www.pcgamingwiki.com/wiki/Age_of_Empires_IV#Skip_intro_video"));
+        assert!(a[0].boutiques.is_empty() && a[0].version_jeu_min.is_none() && a[0].effets_fr.is_empty());
+        let c = options_servies(&reel(CYBERPUNK));
+        assert_eq!(c.iter().map(|o| (o.argument.as_str(), o.conseille)).collect::<Vec<_>>(), vec![("-skipStartScreen", true), ("-modded", false)]);
+        // Le mod porte une liste d'ARGUMENTS (ce sont eux que l'accord du mod relie aux options servies).
+        let v = reel(CYBERPUNK);
+        let m = v["mods"].as_array().unwrap().iter().find(|m| m["nom"] == "Bypass REDlauncher or GOG Galaxy").unwrap();
+        let liees: Vec<&str> = m["options_liees"].as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
+        assert!(liees.iter().all(|l| c.iter().any(|o| meme_option(&o.argument, l))), "{liees:?}");
+        // Champ absent, ou d'une autre forme : aucune.
+        assert!(options_servies(&serde_json::json!({"codes": []})).is_empty());
+        assert!(options_servies(&serde_json::json!({"options_lancement": {"argument": "-x"}})).is_empty());
+    }
+
+    #[test]
+    fn la_regle_stricte_1_62_et_le_plafond_de_64() {
+        for ok in ["-nomovies", "--skip", "+set", "-dx11", "-width=1920", "-a.b_c:d+e-f", "-x", &format!("-{}", "a".repeat(63))] {
+            assert!(argument_servi_valable(ok), "{ok}");
+        }
+        // L'expression admet « -- » + 63 caractères = 65 : refusé (côté sûr, plafond du lancement à 64).
+        assert!(!argument_servi_valable(&format!("--{}", "a".repeat(63))), "65 caractères");
+        assert!(argument_servi_valable(&format!("--{}", "a".repeat(62))), "64 caractères");
+        for non in ["nomovies", "/nosplash", "-a/b", "-a b", "- a", "---x", "-", "--", "+", "-_x", "-é", "-x\"", "-x&calc", "+-x", "-x\n", "", "-x%y", "-x;y"] {
+            assert!(!argument_servi_valable(non), "« {non:?} » doit être refusé");
+        }
+        // Tout argument servi valable passe aussi la règle du lancement (relue à chaque partie).
+        assert!(valider(&format!("--{}", "a".repeat(62))).is_ok());
+    }
+
+    #[test]
+    fn une_option_hors_regle_est_refusee_en_entier_et_les_autres_restent() {
+        let l = serde_json::json!({"options_lancement": [
+            json_option("-bon", serde_json::json!({})),
+            json_option("/nosplash", serde_json::json!({})),
+            json_option("-titre-vide", serde_json::json!({"titre_fr": "  "})),
+            json_option("-titre-nombre", serde_json::json!({"titre_fr": 3})),
+            json_option("-conseil-texte", serde_json::json!({"conseille": "oui"})),
+            json_option("-boutique-nombre", serde_json::json!({"boutiques": [3]})),
+            json_option("-boutique-chemin", serde_json::json!({"boutiques": ["../steam"]})),
+            json_option("-version-mots", serde_json::json!({"version_jeu_min": "1.2 beta"})),
+            json_option("-sans-revision", serde_json::json!({"revision": null})),
+            json_option("-revision-negative", serde_json::json!({"revision": -1})),
+            json_option("-url-http", serde_json::json!({"source": {"nom": "x", "url": "http://x"}})),
+            json_option("-effets-texte", serde_json::json!({"effets_fr": "un effet"})),
+            json_option("-effet-nombre", serde_json::json!({"effets_fr": ["ok", 2]})),
+            serde_json::json!("-pas-un-objet"),
+            json_option("-dernier", serde_json::json!({"boutiques": ["Steam", "GOG"], "version_jeu_min": "1.2", "effets_fr": ["Perte du DLC « Rewards »"]})),
+        ]});
+        let s = options_servies(&l);
+        assert_eq!(s.iter().map(|o| o.argument.as_str()).collect::<Vec<_>>(), vec!["-bon", "-dernier"]);
+        assert_eq!(s[1].boutiques, vec!["steam", "gog"], "en minuscules");
+        assert_eq!(s[1].effets_fr, vec!["Perte du DLC « Rewards »"]);
+        assert_eq!(s[1].version_jeu_min.as_deref(), Some("1.2"));
+    }
+
+    #[test]
+    fn au_plus_huit_options_doublons_sans_casse_et_textes_plafonnes() {
+        let mut l: Vec<serde_json::Value> = vec![json_option("-skipStartScreen", serde_json::json!({})), json_option("-SKIPSTARTSCREEN", serde_json::json!({}))];
+        l.extend((1..=10).map(|k| json_option(&format!("-o{k}"), serde_json::json!({}))));
+        let s = options_servies(&serde_json::json!({"options_lancement": l}));
+        assert_eq!(s.len(), OPTIONS_MAX);
+        assert_eq!(s[0].argument, "-skipStartScreen", "le premier servi est gardé, le doublon laissé");
+        assert_eq!(s[7].argument, "-o7", "dans l'ordre servi");
+        let long = serde_json::json!({"options_lancement": [json_option("-x", serde_json::json!({"titre_fr": "t".repeat(500), "pourquoi_fr": "p\u{0}q\n\nr".to_string() + &"p".repeat(900), "effets_fr": (0..12).map(|k| format!("effet {k}")).collect::<Vec<_>>()}))]});
+        let o = &options_servies(&long)[0];
+        assert_eq!(o.titre_fr.chars().count(), TITRE_MAX);
+        assert_eq!(o.pourquoi_fr.chars().count(), POURQUOI_MAX);
+        assert!(o.pourquoi_fr.starts_with("p q r"), "caractères de contrôle et sauts de ligne retirés : {}", &o.pourquoi_fr[..10]);
+        assert_eq!(o.effets_fr.len(), EFFETS_MAX);
+    }
+
+    #[test]
+    fn les_bornes_de_version_sont_numeriques_et_incluses() {
+        assert!(dans_les_bornes(None, None, None), "aucune borne : toujours");
+        assert!(dans_les_bornes(Some("1.7.104.0"), Some("1.6.1170"), Some("1.7.104")), "bornes incluses, zéros de fin ignorés");
+        assert!(dans_les_bornes(Some("1.10"), Some("1.9"), None), "numérique, jamais alphabétique");
+        assert!(!dans_les_bornes(Some("1.5"), Some("1.6"), None));
+        assert!(!dans_les_bornes(Some("2.0"), None, Some("1.7.104")));
+        assert!(dans_les_bornes(Some("1.6"), Some("1.6.0.0"), Some("1.6")));
+        // Une borne posée et une version inconnue : non proposée.
+        assert!(!dans_les_bornes(None, Some("1.0"), None));
+        assert!(!dans_les_bornes(Some("inconnue"), None, Some("9")));
+    }
+
+    #[test]
+    fn le_filtre_des_boutiques_et_la_copie_firehouse() {
+        let b = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(copie_acceptee(&[], None) && copie_acceptee(&[], Some("gog")));
+        assert!(!copie_acceptee(&b(&["steam"]), None), "une copie Firehouse n'accepte que []");
+        assert!(copie_acceptee(&b(&["gog", "steam"]), Some("GOG")));
+        assert!(!copie_acceptee(&b(&["steam"]), Some("gog")));
+        assert!(copie_acceptee(&b(&["xbox"]), Some("xboxone")));
+        assert_eq!(nom_copie(Some("epic")), "Epic Games");
+        assert_eq!(nom_copie(None), "Firehouse");
+    }
+
+    #[test]
+    fn les_etats_des_propositions() {
+        let mut gog = servie("-gog", true, 1);
+        gog.boutiques = vec!["gog".into()];
+        let mut bornee = servie("-bornee", false, 1);
+        bornee.version_jeu_min = Some("1.2".into());
+        let liste = vec![servie("-nomovies", true, 1), gog.clone(), bornee.clone()];
+        // Une copie Firehouse, version inconnue : -nomovies à proposer ; -gog pas pour cette copie ; -bornee pas pour
+        // cette version (inconnue).
+        let p = propositions(&liste, None, None, &Ok(()), None);
+        let etats: Vec<_> = p.propositions.iter().map(|x| (x.etat, x.motif.clone())).collect();
+        assert_eq!(etats, vec![(EtatProposition::APropose, None), (EtatProposition::PasPourTaCopie, Some("Firehouse".into())), (EtatProposition::PasPourTaVersion, Some("inconnue".into()))]);
+        assert!(p.phrase.is_none());
+        // Une copie GOG en 1.1 : -gog à proposer, -bornee pas pour la 1.1 ; en 1.2 : à proposer.
+        let p = propositions(&liste, None, Some("gog"), &Ok(()), Some("1.1"));
+        assert_eq!(p.propositions[1].etat, EtatProposition::APropose);
+        assert_eq!((p.propositions[2].etat, p.propositions[2].motif.as_deref()), (EtatProposition::PasPourTaVersion, Some("1.1")));
+        assert_eq!(propositions(&liste, None, Some("gog"), &Ok(()), Some("1.2")).propositions[2].etat, EtatProposition::APropose);
+        // Une copie Epic : rien pour elle, une phrase.
+        let motif = "Epic Games ne permet pas à Frogtend d'ajouter une option à ce jeu.".to_string();
+        let p = propositions(&liste, None, Some("epic"), &Err(motif.clone()), None);
+        assert!(p.propositions.iter().all(|x| x.etat == EtatProposition::PasPourTaCopie && x.motif.as_deref() == Some("Epic Games")));
+        assert_eq!(p.phrase, Some(motif.clone()));
+        assert!(propositions(&[], None, Some("epic"), &Err(motif), None).phrase.is_none(), "rien de servi : rien à dire");
+    }
+
+    #[test]
+    fn une_revision_plus_haute_fait_reproposer_un_refus_garde_sinon() {
+        let mut r = Rangement::default();
+        let c = options_servies(&reel(CYBERPUNK));
+        let p = propositions(&c, None, Some("gog"), &Ok(()), None);
+        // L'accord : les deux montrées, seule la conseillée cochée.
+        let b = poser_les_choisies(&mut r, "boutique:gog:1", &[], &p, &["-skipStartScreen".into(), "-modded".into()], &["-skipstartscreen".into()], "firehouse:31613", "100", None).unwrap();
+        assert_eq!(b, BilanPose { posees: 1, refusees: 1, ignorees: 0 });
+        let o = &r.jeux["boutique:gog:1"];
+        assert_eq!(o.options.iter().map(|x| (x.valeur.as_str(), x.revision)).collect::<Vec<_>>(), vec![("-skipStartScreen", Some(1))]);
+        assert_eq!(o.retirees.iter().map(|x| (x.valeur.as_str(), x.revision)).collect::<Vec<_>>(), vec![("-modded", Some(1))]);
+        // Relu : posée, refusée.
+        let p = propositions(&c, r.jeux.get("boutique:gog:1"), Some("gog"), &Ok(()), None);
+        assert_eq!(p.propositions.iter().map(|x| x.etat).collect::<Vec<_>>(), vec![EtatProposition::Posee, EtatProposition::Refusee]);
+        assert_eq!(p.propositions[0].posee_le.as_deref(), Some("100"));
+        // Même révision : le « non » tient. Révision 2 servie : reproposée.
+        let mut c2 = c.clone();
+        c2[1].revision = 2;
+        assert_eq!(propositions(&c2, r.jeux.get("boutique:gog:1"), Some("gog"), &Ok(()), None).propositions[1].etat, EtatProposition::APropose);
+        // Décochée de nouveau à la révision 2 : refusée à la 2 (jamais affaiblie).
+        let p2 = propositions(&c2, r.jeux.get("boutique:gog:1"), Some("gog"), &Ok(()), None);
+        poser_les_choisies(&mut r, "boutique:gog:1", &[], &p2, &["-modded".into()], &[], "firehouse:31613", "101", None).unwrap();
+        assert_eq!(r.jeux["boutique:gog:1"].retirees[0].revision, Some(2));
+        // Une option retirée après sa pose : refusée à la révision acceptée.
+        retirer(&mut r, "boutique:gog:1", &[], "-skipStartScreen", "102").unwrap();
+        let p = propositions(&c, r.jeux.get("boutique:gog:1"), Some("gog"), &Ok(()), None);
+        assert_eq!(p.propositions[0].etat, EtatProposition::Refusee);
+        // Une refusée recochée (la personne change d'avis) : posée, le « non » levé.
+        let b = poser_les_choisies(&mut r, "boutique:gog:1", &[], &p, &["-skipStartScreen".into()], &["-skipStartScreen".into()], "firehouse:31613", "103", None).unwrap();
+        assert_eq!(b.posees, 1);
+        assert!(!r.jeux["boutique:gog:1"].retirees.iter().any(|x| meme_option(&x.valeur, "-skipStartScreen")));
+    }
+
+    #[test]
+    fn la_pose_ne_touche_jamais_a_ce_qui_n_a_pas_ete_propose() {
+        let mut r = Rangement::default();
+        let mut liste = vec![servie("-nomovies", true, 1), servie("-gog", true, 1)];
+        liste[1].boutiques = vec!["gog".into()];
+        let p = propositions(&liste, None, None, &Ok(()), None);
+        // « -gog » n'est pas pour une copie Firehouse ; « -inconnue » jamais servie ; « -nomovies » cochée sans avoir été
+        // montrée.
+        let b = poser_les_choisies(&mut r, "jeu:1", &[], &p, &["-gog".into()], &["-gog".into(), "-inconnue".into(), "-nomovies".into()], "firehouse:1", "1", None).unwrap();
+        assert_eq!(b, BilanPose { posees: 0, refusees: 0, ignorees: 3 });
+        assert!(r.jeux.is_empty(), "rien de rangé");
+        // Plein (8 options de la personne) : refusé, dit.
+        for k in 1..=8 {
+            ajouter(&mut r, "jeu:1", &[], &format!("-p{k}"), "seb", "1").unwrap();
+        }
+        let e = poser_les_choisies(&mut r, "jeu:1", &[], &p, &["-nomovies".into()], &["-nomovies".into()], "firehouse:1", "1", None).unwrap_err();
+        assert!(e.contains("au plus 8"), "{e}");
+    }
+
+    #[test]
+    fn un_ancien_fichier_se_relit_et_ses_retraits_gardent_leur_non() {
+        // La forme d'avant ZR1-f1 : options sans révision ; un retrait complet (avec `auteur`), sans révision.
+        let ancien = br#"{"version":1,"jeux":{"boutique:gog:1":{"options":[{"valeur":"-dx11","origine":"personne","auteur":"seb-1","date":"5"}],
+            "retirees":[{"valeur":"-nointro","origine":"frogtend","source":"plan:firehouse","auteur":"frogtend","date":"6"}]}}}"#;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(fichier(d.path()), ancien).unwrap();
+        let l = lire(d.path());
+        assert!(!l.abime);
+        let o = &l.rangement.jeux["boutique:gog:1"];
+        assert_eq!((o.options[0].valeur.as_str(), o.options[0].revision), ("-dx11", None));
+        assert_eq!((o.retirees[0].valeur.as_str(), o.retirees[0].revision, o.retirees[0].revision_du_non()), ("-nointro", None, REVISION_D_AVANT));
+        // Côté sûr : le « non » d'avant tient à la révision 1, cède à la 2.
+        assert_eq!(propositions(&[servie("-NoIntro", true, 1)], Some(o), Some("gog"), &Ok(()), None).propositions[0].etat, EtatProposition::Refusee);
+        assert_eq!(propositions(&[servie("-nointro", true, 2)], Some(o), Some("gog"), &Ok(()), None).propositions[0].etat, EtatProposition::APropose);
+        // Réécrit : la nouvelle forme (sans `auteur` dans un retrait), et toujours relisible.
+        modifier(d.path(), "7", |r| {
+            refuser_frogtend(r, "boutique:gog:1", &[], "-modded", 1, "firehouse:31613", "7");
+            Ok(())
+        })
+        .unwrap();
+        let texte = std::fs::read_to_string(fichier(d.path())).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&texte).unwrap();
+        let retirees = v["jeux"]["boutique:gog:1"]["retirees"].as_array().unwrap();
+        assert!(retirees.iter().all(|x| x.get("auteur").is_none() && x.get("titre_fr").is_none()), "{texte}");
+        assert_eq!(retirees[1]["revision"], 1);
+        assert!(!texte.contains("Charger") && !texte.contains("titre"), "jamais un titre ni un effet dans le fichier du PC : {texte}");
+    }
+
+    #[tokio::test]
+    async fn par_le_noyau_proposer_puis_poser_apres_le_oui_sans_mode_avance() {
+        let (_d, n, _moi, i) = noyau_jeu_pc(|d| {
+            std::fs::write(d.join("dune.exe"), b"pas un vrai programme").unwrap();
+            Lanceur { programme: d.join("dune.exe").to_string_lossy().into(), arguments: vec![], dossier: d.to_string_lossy().into() }
+        })
+        .await;
+        let t = reel(CYBERPUNK);
+        let p = n.options_lancement_propositions(110, &t, None).await.unwrap();
+        assert_eq!(p.propositions.iter().map(|x| (x.option.argument.as_str(), x.etat)).collect::<Vec<_>>(), vec![("-skipStartScreen", EtatProposition::APropose), ("-modded", EtatProposition::APropose)]);
+        assert!(!n.dossier.join(FICHIER).exists(), "lister n'écrit rien");
+        // Le oui (mode avancé éteint : permis, l'accord est le oui) : la conseillée seule.
+        let l = n.options_lancement_poser(110, &t, None, &DemandePose { source: "firehouse:31613", proposees: &["-skipStartScreen".into(), "-modded".into()], choisies: &["-skipStartScreen".into()], mod_lie: None }).await.unwrap();
+        assert_eq!(l.options.len(), 1);
+        assert!(l.options[0].origine == Origine::Frogtend && l.options[0].proposee_par_firehouse && l.options[0].auteur.is_none());
+        // Au lancement : ajoutée après les arguments.
+        let (lancee, posees, _) = n.lanceur_natif_de_la_partie(110, "Windows", &i, i.lanceur.as_ref().unwrap());
+        assert_eq!((lancee.arguments, posees), (vec!["-skipStartScreen".to_string()], 1));
+        let p = n.options_lancement_propositions(110, &t, None).await.unwrap();
+        assert_eq!(p.propositions.iter().map(|x| x.etat).collect::<Vec<_>>(), vec![EtatProposition::Posee, EtatProposition::Refusee]);
+        // Le journal : des nombres seulement.
+        let journal = std::fs::read_to_string(n.dossier.join("journal.txt")).unwrap();
+        assert!(journal.contains("jeu 110 : options de lancement de Firehouse, 1 ajoutée(s), 1 refusée(s), 0 écartée(s)"), "{journal}");
+        assert!(!journal.contains("skipStartScreen") && !journal.contains("modded"), "{journal}");
+    }
+
+    #[tokio::test]
+    async fn par_le_noyau_une_copie_epic_ne_recoit_rien_et_rien_n_est_range() {
+        let (_d, n, _moi, i) = noyau_jeu_pc(|d| Lanceur { programme: d.join("dune.exe").to_string_lossy().into(), arguments: vec![], dossier: String::new() }).await;
+        let epic = Installation { lanceur: None, boutique: Some(LancementBoutique { source: "epic".into(), cle: "Eel".into() }), ..i };
+        n.registre().changer_installation(110, Some(&epic)).unwrap();
+        let t = reel(AOE4);
+        let p = n.options_lancement_propositions(110, &t, None).await.unwrap();
+        assert_eq!(p.propositions.len(), 1);
+        assert_eq!((p.propositions[0].etat, p.propositions[0].motif.as_deref()), (EtatProposition::PasPourTaCopie, Some("Epic Games")));
+        assert!(p.phrase.as_deref().is_some_and(|m| m.contains("Epic Games")));
+        let e = n.options_lancement_poser(110, &t, None, &DemandePose { source: "firehouse:31497", proposees: &["-nomovies".into()], choisies: &["-nomovies".into()], mod_lie: None }).await;
+        assert!(matches!(&e, Err(Erreur::Refus(m)) if m.contains("Epic Games")), "{e:?}");
+        assert!(!n.dossier.join(FICHIER).exists(), "rien n'est rangé pour une copie Epic");
+        // Rien de servi (ou plus rien de proposé) : la pose ne refuse rien mais n'écrit rien non plus.
+        let vide = serde_json::json!({"options_lancement": []});
+        assert!(n.options_lancement_propositions(110, &vide, None).await.unwrap().phrase.is_none());
+        let l = n.options_lancement_poser(110, &vide, None, &DemandePose { source: "firehouse:31497", proposees: &["-nomovies".into()], choisies: &["-nomovies".into()], mod_lie: None }).await.unwrap();
+        assert!(l.options.is_empty());
+        assert!(!n.dossier.join(FICHIER).exists(), "aucun fichier créé");
+    }
+
+    // --- Corrections après relecture (ZR1-f1) ---
+
+    #[tokio::test]
+    async fn par_le_noyau_une_demande_douteuse_est_refusee_sans_rien_ecrire() {
+        let (_d, n, _moi, _i) = noyau_jeu_pc(|d| Lanceur { programme: d.join("dune.exe").to_string_lossy().into(), arguments: vec![], dossier: d.to_string_lossy().into() }).await;
+        let t = reel(CYBERPUNK);
+        let dix_sept: Vec<String> = (0..=PROPOSEES_MAX).map(|k| format!("-o{k}")).collect();
+        let deux: Vec<String> = vec!["-skipStartScreen".into(), "-modded".into()];
+        for (proposees, choisies, mod_lie) in [
+            (dix_sept.clone(), vec![], None),
+            (vec!["-skipStartScreen".to_string()], deux.clone(), None),
+            (deux.clone(), vec![], Some("x\ny")),
+            (deux.clone(), vec![], Some("   ")),
+        ] {
+            let e = n.options_lancement_poser(110, &t, None, &DemandePose { source: "firehouse:31613", proposees: &proposees, choisies: &choisies, mod_lie }).await;
+            assert!(matches!(&e, Err(Erreur::Refus(m)) if m == MOTIF_POSE_DOUTEUSE), "{e:?}");
+        }
+        assert!(!n.dossier.join(FICHIER).exists(), "rien d'écrit");
+    }
+
+    #[tokio::test]
+    async fn par_le_noyau_une_option_bornee_n_est_posee_que_dans_ses_bornes() {
+        let (_d, n, _moi, _i) = noyau_jeu_pc(|d| Lanceur { programme: d.join("dune.exe").to_string_lossy().into(), arguments: vec![], dossier: d.to_string_lossy().into() }).await;
+        let t = serde_json::json!({"options_lancement": [json_option("-bornee", serde_json::json!({"version_jeu_min": "1.5", "version_jeu_max": "2.0"}))]});
+        let d = DemandePose { source: "firehouse:1", proposees: &["-bornee".to_string()], choisies: &["-bornee".to_string()], mod_lie: None };
+        for hors in [None, Some("1.4.9".to_string()), Some("2.0.1".to_string())] {
+            let p = n.options_lancement_propositions(110, &t, hors.clone()).await.unwrap();
+            assert_eq!(p.propositions[0].etat, EtatProposition::PasPourTaVersion, "{hors:?}");
+            assert!(n.options_lancement_poser(110, &t, hors.clone(), &d).await.unwrap().options.is_empty(), "jamais posée hors des bornes : {hors:?}");
+        }
+        assert!(!n.dossier.join(FICHIER).exists());
+        let l = n.options_lancement_poser(110, &t, Some("2.0".into()), &d).await.unwrap();
+        assert_eq!(l.options.iter().map(|o| o.valeur.as_str()).collect::<Vec<_>>(), vec!["-bornee"], "borne incluse");
+    }
+
+    #[tokio::test]
+    async fn par_le_noyau_l_option_demandee_par_un_mod_garde_son_mod() {
+        let (_d, n, _moi, _i) = noyau_jeu_pc(|d| Lanceur { programme: d.join("dune.exe").to_string_lossy().into(), arguments: vec![], dossier: d.to_string_lossy().into() }).await;
+        let t = reel(CYBERPUNK);
+        let d = DemandePose { source: "firehouse:31613", proposees: &["-skipStartScreen".to_string(), "-modded".to_string()], choisies: &["-skipStartScreen".to_string()], mod_lie: Some("Bypass REDlauncher or GOG Galaxy") };
+        n.options_lancement_poser(110, &t, None, &d).await.unwrap();
+        let r = lire(&n.dossier).rangement;
+        let o = &r.jeux["jeu:110"];
+        assert_eq!(o.options[0].mod_lie.as_deref(), Some("Bypass REDlauncher or GOG Galaxy"));
+        assert_eq!(o.retirees[0].valeur, "-modded", "la décochée est notée refusée");
+        // Un fichier d'avant (sans `mod_lie`) se relit ; une option sans mod n'écrit pas le champ.
+        let texte = std::fs::read_to_string(fichier(&n.dossier)).unwrap();
+        assert_eq!(texte.matches("mod_lie").count(), 1, "{texte}");
+        let ancien: OptionRangee = serde_json::from_str(r#"{"valeur":"-x","origine":"frogtend","auteur":"frogtend","date":"1"}"#).unwrap();
+        assert_eq!((ancien.mod_lie, ancien.revision), (None, None));
+    }
+
+    #[test]
+    fn retirer_a_la_revision_maximale_garde_le_non() {
+        let mut r = Rangement::default();
+        poser_frogtend(&mut r, "jeu:1", &[], "-x", u64::MAX, "firehouse:1", "1").unwrap();
+        retirer(&mut r, "jeu:1", &[], "-x", "2").unwrap();
+        assert_eq!(r.jeux["jeu:1"].retirees[0].revision, Some(u64::MAX));
+        refuser_frogtend(&mut r, "jeu:1", &[], "-x", 3, "firehouse:1", "3");
+        assert_eq!(r.jeux["jeu:1"].retirees[0].revision, Some(u64::MAX), "jamais affaibli");
+        let p = propositions(&[servie("-x", true, u64::MAX)], r.jeux.get("jeu:1"), None, &Ok(()), None);
+        assert_eq!(p.propositions[0].etat, EtatProposition::Refusee, "aucune révision ne dépasse u64::MAX : jamais reproposée");
+    }
+
+    #[test]
+    fn une_tache_gog_qui_n_est_pas_un_exe_ne_recoit_pas_d_option() {
+        let d = tempfile::tempdir().unwrap();
+        let info = |chemin: &str| format!(r#"{{"gameId":"77","playTasks":[{{"isPrimary":true,"category":"game","type":"FileTask","path":"{chemin}","arguments":""}}]}}"#);
+        for chemin in ["jeu.bat", "jeu.cmd", "jeu.lnk"] {
+            std::fs::write(d.path().join(chemin), b"x").unwrap();
+            std::fs::write(d.path().join("goggame-77.info"), info(chemin)).unwrap();
+            assert!(gog_direct_accepte(d.path(), "77").is_err(), "{chemin}");
+        }
+        std::fs::write(d.path().join("jeu.exe"), b"x").unwrap();
+        std::fs::write(d.path().join("goggame-77.info"), info("jeu.exe")).unwrap();
+        assert_eq!(gog_direct_accepte(d.path(), "77"), Ok(()));
+    }
+
+    #[test]
+    fn le_provisoire_est_cree_neuf_jamais_a_travers_autre_chose() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("x.json");
+        // Un provisoire ordinaire laissé par un arrêt brutal : retiré, puis l'écriture se fait.
+        std::fs::write(d.path().join("x.json.tmp"), b"ancien").unwrap();
+        ecrire_par_provisoire(&f, b"neuf").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"neuf");
+        assert!(!d.path().join("x.json.tmp").exists());
+        // Un provisoire qui n'est pas un fichier (dossier, jonction, lien) : refusé, rien n'est écrit.
+        std::fs::create_dir(d.path().join("x.json.tmp")).unwrap();
+        assert!(ecrire_par_provisoire(&f, b"autre").is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), b"neuf");
     }
 }
