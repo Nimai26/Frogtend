@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.274.4 — 🎁 Offres Prime : la copie du bouton est reconnue
+
+- Ton essai a montré que la seconde copie du bouton « Obtenir le jeu » porte bien le titre de l'offre, mais avec un
+  autre style : Frogtend ne compare plus le style, seulement la nature du bouton. Il clique celui qui est à l'écran,
+  une seule fois.
+
 ## 0.274.3 — 🎁 Offres Prime : la récupération devrait aboutir
 
 - La page d'une offre affiche deux fois son bouton « Obtenir le jeu » : Frogtend clique maintenant l'un des deux
