@@ -274,13 +274,35 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
     const deux = await lancer(page(BOUTON() + BOUTON()), { mode: 'fiche' });
     await deux.demander();
     expect(deux.clics).toHaveLength(0);
-    expect(deux.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-pas-unique');
+    // Le refus dit combien de boutons et, pour chacun, six drapeaux (zone, hors en-tête, actif, sans mot interdit,
+    // même carte, autre offre) : jamais un texte de la page.
+    expect(deux.remis.at(-1)).toMatch(/luna-action-absent#refus-boutons-2-c[01]{6}-c[01]{6}$/);
     const bandeau = await lancer(page(BOUTON()).replace('<div class="offre">', `<div role="banner">${BOUTON()}</div><div class="offre">`), { mode: 'fiche' });
     await bandeau.demander();
     expect(bandeau.clics).toHaveLength(0);
     const entete = await lancer(page('', { entete: BOUTON() }), { mode: 'fiche' });
     await entete.demander();
     expect(entete.clics).toHaveLength(0);
+  });
+
+  it('deux boutons dont un sur la carte d’une AUTRE offre : refus, zéro clic, drapeaux exacts', async () => {
+    const autre = `<aside><div class="carte"><a href="/claims/autre-jeu-aga/dp/amzn1.pg.item.${UUID}">Autre jeu</a>${BOUTON()}</div></aside>`;
+    const r = await lancer(page(BOUTON()).replace('</main>', autre + '</main>'), { mode: 'fiche' });
+    await r.demander();
+    expect(r.clics).toHaveLength(0);
+    // 1er : zone, hors en-tête, actif, sans mot interdit, même carte, pas d'autre offre ; 2e : autre carte, autre offre.
+    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-c111110-c111101');
+    // Jamais un texte de la page dans la remise.
+    expect(r.remis.join(' ')).not.toMatch(/autre-jeu|Autre jeu|Sébastien|SebEpic/);
+  });
+
+  it('un second bouton dans l’en-tête, désactivé, à côté d’un prix : quatre drapeaux à 0, zéro clic', async () => {
+    const r = await lancer(page(BOUTON(), { entete: `<div><span>9,99 €</span><button data-a-target="FGWPOffer" disabled>Obtenir le jeu</button></div>` }), { mode: 'fiche' });
+    await r.demander();
+    expect(r.clics).toHaveLength(0);
+    // L'ordre des boutons est celui de la page : l'en-tête d'abord (hors zone, en-tête, inactif, prix ; « même carte »
+    // vaut toujours 1 pour le premier), puis le bon bouton, sur une autre carte que lui.
+    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-c000010-c111100');
   });
 
   it('« Obtenir » ou « Get » seuls ne sont jamais des boutons cliquables', async () => {

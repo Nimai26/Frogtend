@@ -195,6 +195,28 @@
     return '';
   };
 
+  /** Pourquoi il n'y a pas UN seul bouton (diagnostic, chiffres et drapeaux seulement, jamais un texte de la page) :
+   * « refus-boutons-<n> » suivi, pour les 3 premiers, de « -c » et six drapeaux 0/1 : dans la zone principale, hors
+   * en-tête, actif, sans mot interdit autour, même carte que le premier (toujours 1 pour lui), carte reliée à une
+   * AUTRE offre (lien `/claims/` d'un autre nom). Aucun clic ici. */
+  const diagnosticBoutons = (l) => {
+    const n = Math.min(l.length, 9);
+    // Jamais atteint en pratique (la lecture relue juste avant exige au moins un bouton) : garde-fou seulement.
+    if (!l.length) return 'refus-boutons-0';
+    const nom = (location.pathname.split('/')[2] || '').toLowerCase();
+    const premier = blocDe(l[0]);
+    const autreOffre = (b) =>
+      carteDe(b).some((x) =>
+        [...x.querySelectorAll('a[href*="/claims/"]')].slice(0, 50).some((a) => {
+          const m = /\/claims\/([A-Za-z0-9-]{1,200})(?:\/|$)/.exec(a.getAttribute('href') || '');
+          return !!m && m[1].toLowerCase() !== nom;
+        }),
+      );
+    const d = (v) => (v ? '1' : '0');
+    const parties = l.slice(0, 3).map((b) => '-c' + d(zone().contains(b)) + d(horsEntete(b)) + d(actif(b)) + d(!motInterdit(b)) + d(blocDe(b) === premier || premier.contains(b)) + d(autreOffre(b)));
+    return 'refus-boutons-' + n + parties.join('');
+  };
+
   // ───── LE clic : une seule fonction, et le seul appel de clic du script ─────
   /** Jamais deux clics sur le même élément. */
   const DEJA = new WeakSet();
@@ -356,7 +378,7 @@
         const lu = lireUneFois();
         if (!(lu.etat === 'a_recuperer' && (lu.boutique === 'amazon' || (lu.boutique === 'epic' && lu.relie)))) return absent('refus-conditions');
         const l = cibles();
-        if (l.length !== 1) return absent('refus-pas-unique');
+        if (l.length !== 1) return absent(diagnosticBoutons(l));
         const b = l[0];
         const avant = compter();
         const sig = signature(b);
