@@ -316,8 +316,8 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
     const r = await lancer(page(BOUTON()).replace('</main>', autre + '</main>'), { mode: 'fiche' });
     await r.demander();
     expect(r.clics).toHaveLength(0);
-    // Neuf vérités : zone, hors en-tête, actif, sans mot interdit, même carte, AUTRE offre, à l'écran, titre, signature.
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c111110111-c111101101');
+    // Dix vérités : zone, hors en-tête, actif, sans mot interdit, même carte, AUTRE offre, à l'écran, titre, forme, classes.
+    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c1111101111-c1111011011');
     // Jamais un texte de la page dans la remise.
     expect(r.remis.join(' ')).not.toMatch(/autre-jeu|Autre jeu|Coma|Sébastien|SebEpic/);
   });
@@ -327,14 +327,14 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
     const r = await lancer(page(BOUTON()).replace('</main>', suite + '</main>'), { mode: 'fiche', url: fiche('the-coma-2b-aga') });
     await r.demander();
     expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t1-c\d{9}-c11110111\d$/);
+    expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t1-c\d{10}-c11110111\d\d$/);
   });
 
   it('une copie sur une carte SANS le titre de l’offre (un carrousel sans lien) : refus, zéro clic', async () => {
     const r = await lancer(page(BOUTON()).replace('</main>', `<div class="carrousel"><img alt=""><span>Un autre jeu</span>${BOUTON()}</div></main>`), { mode: 'fiche' });
     await r.demander();
     expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c111110111-c111100101');
+    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c1111101111-c1111001011');
   });
 
   it('pas de titre d’offre sûr (aucun h1, ou deux) : deux boutons refusés ; un seul reste cliqué', async () => {
@@ -342,11 +342,23 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
       const r = await lancer(html, { mode: 'fiche' });
       await r.demander();
       expect(r.clics).toHaveLength(0);
-      expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t0-c\d{9}-c\d{9}$/);
+      expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t0-c\d{10}-c\d{10}$/);
     }
     const seul = await lancer(page(BOUTON()).replace(/<\/?h1>/g, ''), { mode: 'fiche' });
     await seul.demander();
     expect(seul.clics).toHaveLength(1);
+  });
+
+  it('le relevé réel du 21/12 : une copie hors écran, au titre exact, même repère mais autre style : un clic, sur celui à l’écran', async () => {
+    const copie = `<div class="barre-collante" data-hors-ecran><span>The Coma 2B</span><button data-a-target="FGWPOffer" class="tw-button tw-button--small">Obtenir le jeu</button></div>`;
+    const cible: string[] = [];
+    const r = await lancer(page(BOUTON()).replace('</main>', copie + '</main>'), { mode: 'fiche' });
+    const note = (e: Event) => cible.push((e.target as HTMLElement).closest('.barre-collante') ? 'barre' : 'fiche');
+    document.addEventListener('click', note, true);
+    await r.demander();
+    document.removeEventListener('click', note, true);
+    expect(r.clics).toHaveLength(1);
+    expect(cible).toEqual(['fiche']);
   });
 
   it('copies de signatures différentes, ou plus de trois : refus, zéro clic', async () => {
@@ -354,11 +366,11 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
     const r = await lancer(page(BOUTON()).replace('</main>', `<div class="barre"><span>The Coma 2B</span>${autreForme}</div></main>`), { mode: 'fiche' });
     await r.demander();
     expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c111110111-c111100110');
+    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c1111101111-c1111001101');
     const quatre = await lancer(page(BOUTON().repeat(4)), { mode: 'fiche' });
     await quatre.demander();
     expect(quatre.clics).toHaveLength(0);
-    expect(quatre.remis.at(-1)).toMatch(/#refus-boutons-4-t1(-c\d{9}){3}$/);
+    expect(quatre.remis.at(-1)).toMatch(/#refus-boutons-4-t1(-c\d{10}){3}$/);
   });
 
   it('page courte, carrousel AVANT l’offre, sans lien : le titre d’un bloc commun ne compte pas (relecture B1)', async () => {
@@ -368,28 +380,28 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
     const r = await lancer(html, { mode: 'fiche' });
     await r.demander();
     expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t1-c\d{7}0\d-c\d{9}$/);
+    expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t1-c\d{7}0\d\d-c\d{10}$/);
   });
 
   it('une carte au titre VOISIN (« The Coma 2B Deluxe ») sans lien : refus (relecture B2)', async () => {
     const r = await lancer(page(BOUTON()).replace('</main>', `<div class="carte"><span>The Coma 2B Deluxe</span>${BOUTON()}</div></main>`), { mode: 'fiche' });
     await r.demander();
     expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c111110111-c111100101');
+    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c1111101111-c1111001011');
   });
 
   it('une seule condition manque à la 2e copie (désactivée, près de « S’abonner », hors de la zone) : refus, zéro clic (relecture I1)', async () => {
     const cas: [string, string, RegExp][] = [
-      ['inactive', page(BOUTON()).replace('</main>', `<div class="barre"><span>The Coma 2B</span><button data-a-target="FGWPOffer" class="tw-button" aria-disabled="true">Obtenir le jeu</button></div></main>`), /-c110\d{6}$/],
-      ['abonner', page(BOUTON()).replace('</main>', `<div class="barre"><span>The Coma 2B</span><span>S’abonner à Prime</span>${BOUTON()}</div></main>`), /-c1110\d{5}$/],
-      ['bandeau dans la zone', page(BOUTON()).replace('</main>', `<div role="navigation"><div class="barre"><span>The Coma 2B</span>${BOUTON()}</div></div></main>`), /-c10\d{7}$/],
-      ['hors zone', page(BOUTON()) + `<div class="apres"><div class="barre"><span>The Coma 2B</span>${BOUTON()}</div></div>`, /-c01\d{7}$/],
+      ['inactive', page(BOUTON()).replace('</main>', `<div class="barre"><span>The Coma 2B</span><button data-a-target="FGWPOffer" class="tw-button" aria-disabled="true">Obtenir le jeu</button></div></main>`), /-c110\d{7}$/],
+      ['abonner', page(BOUTON()).replace('</main>', `<div class="barre"><span>The Coma 2B</span><span>S’abonner à Prime</span>${BOUTON()}</div></main>`), /-c1110\d{6}$/],
+      ['bandeau dans la zone', page(BOUTON()).replace('</main>', `<div role="navigation"><div class="barre"><span>The Coma 2B</span>${BOUTON()}</div></div></main>`), /-c10\d{8}$/],
+      ['hors zone', page(BOUTON()) + `<div class="apres"><div class="barre"><span>The Coma 2B</span>${BOUTON()}</div></div>`, /-c01\d{8}$/],
     ];
     for (const [nom, html, fin] of cas) {
       const r = await lancer(html, { mode: 'fiche' });
       await r.demander();
       expect(r.clics, nom).toHaveLength(0);
-      expect(r.remis.at(-1), nom).toMatch(/#refus-boutons-2-t1-c111110111/);
+      expect(r.remis.at(-1), nom).toMatch(/#refus-boutons-2-t1-c1111101111/);
       expect(r.remis.at(-1), nom).toMatch(fin);
     }
   });
@@ -400,7 +412,7 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
     expect(r.clics).toHaveLength(0);
     // L'en-tête d'abord (hors zone, en-tête, inactif, prix ; « même carte » vaut toujours 1 pour le premier), puis le
     // bon bouton, sur une autre carte que lui.
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c000010101-c111100110');
+    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c0000101011-c1111001110');
   });
 
   it('« Obtenir » ou « Get » seuls ne sont jamais des boutons cliquables', async () => {

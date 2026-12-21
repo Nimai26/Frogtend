@@ -218,14 +218,15 @@
    * 21/12 : « Dune » n'est pas « Dune II », « Ark » n'est pas dans « Dark ») ? 500 éléments au plus par niveau. */
   const porteLeTitre = (e, autres, titre) =>
     !!titre && carteProprede(e, autres).some((x) => [x, ...[...x.querySelectorAll('*')].slice(0, 500)].some((y) => norm(texte(y)) === titre));
-  /** La même forme : même balise, même repère `data-a-target` et mêmes classes, sur le BOUTON lui-même (ses parents
-   * diffèrent forcément d'une carte à l'autre). */
-  const memeSignature = (a, b) =>
-    a.tagName === b.tagName && a.getAttribute('data-a-target') === b.getAttribute('data-a-target') && [...a.classList].sort().join(' ') === [...b.classList].sort().join(' ');
-  /** L'examen des boutons trouvés (3 au plus), sans aucun clic : pour chacun, neuf vérités, dans cet ordre : dans la
+  /** La même forme : même balise et même repère `data-a-target`, sur le BOUTON lui-même. Les classes ne comptent pas
+   * (relevé du 21/12 : la copie de la fiche, hors de l'écran, porte le titre exact mais un autre style). */
+  const memeSignature = (a, b) => a.tagName === b.tagName && a.getAttribute('data-a-target') === b.getAttribute('data-a-target');
+  /** Mêmes classes (diagnostic seulement). */
+  const memesClasses = (a, b) => [...a.classList].sort().join(' ') === [...b.classList].sort().join(' ');
+  /** L'examen des boutons trouvés (3 au plus), sans aucun clic : pour chacun, dix vérités, dans cet ordre : dans la
    * zone principale, hors en-tête, actif, sans mot interdit autour, même carte que le premier (toujours vrai pour
    * lui), carte reliée à une AUTRE offre (lien `/claims/` d'un autre nom), à l'écran, carte qui contient le titre de
-   * l'offre, même forme (balise, repère, classes du bouton) que le premier. */
+   * l'offre, même forme (balise, repère du bouton) que le premier ; puis (diagnostic seulement) mêmes classes. */
   const examiner = (l) => {
     const nom = (location.pathname.split('/')[2] || '').toLowerCase();
     const titre = titreOffre();
@@ -250,6 +251,7 @@
         aLEcran(b),
         avecTitre(b),
         memeSignature(b, l[0]),
+        memesClasses(b, l[0]),
       ]),
     };
   };
@@ -268,7 +270,7 @@
   };
   /** Pourquoi aucun bouton n'a été choisi (diagnostic, chiffres et drapeaux seulement, jamais un texte de la page) :
    * « refus-boutons-<n>-t<0|1> » (t : un titre d'offre sûr trouvé), puis, pour les 3 premiers, « -c » et les neuf
-   * vérités de `examiner` en 0/1. */
+   * dix vérités de `examiner` en 0/1. */
   const diagnosticBoutons = (l) => {
     const n = Math.min(l.length, 9);
     // Jamais atteint en pratique (la lecture relue juste avant exige au moins un bouton) : garde-fou seulement.
