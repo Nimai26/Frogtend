@@ -13,7 +13,7 @@
 - [x] 2. (21/12, 0.275.1, copie GOG de Cyberpunk : accord à cases, conseillée cochée d'avance, sélection sur Annuler ; Annuler n'ajoute rien) Si ta copie est Epic ou Steam : les options sont en gris avec la raison, sans bouton pour les ajouter. Si
       c'est une copie GOG ou installée par Frogtend : « ✅ Ajouter au lancement… » ▸ une fenêtre d'accord à cases ;
       la sélection arrive sur « Annuler », pas sur « Ajouter ».
-- [ ] 3. Annuler : rien n'est ajouté. Recommence, coche une option, valide : elle apparaît dans la liste, « posée par
+- [x] 3. (21/12, 0.275.1 : -skipStartScreen posée « proposée par Firehouse », -modded « laissée de côté » ; Cyberpunk lancé directement au menu, ligne relue : « bin\x64\Cyberpunk2077.exe -skipStartScreen ») Annuler : rien n'est ajouté. Recommence, coche une option, valide : elle apparaît dans la liste, « posée par
       Firehouse ». ▶ Jouer : le jeu démarre avec elle.
 - [ ] 4. Dans un mod qui demande une option (Cyberpunk : « Bypass REDlauncher or GOG Galaxy ») : l'accord du mod
       montre aussi l'option, avec une case, et ce qu'elle fait perdre. La sélection est sur « Annuler ».
