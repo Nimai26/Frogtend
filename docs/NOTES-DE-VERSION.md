@@ -1,5 +1,15 @@
 # Notes de version de Frogtend
 
+## 0.276.0 — ⚡ « Trouver des mods » ne retélécharge plus une liste inchangée
+
+- Quand tu rouvres « Trouver des mods », Frogtend demande d'abord à Firehouse si la liste a changé. Si rien n'a
+  bougé, il réaffiche celle qu'il a déjà, sans la retélécharger : c'est plus léger, surtout loin de la maison. La
+  liste affichée dit alors l'heure de cette vérification.
+- Même chose pour la liste des packs et pour les informations d'un jeu (où poser les mods, anti-triche) à
+  l'ouverture de l'écran. La pose d'un mod relit toujours tout, sans raccourci.
+- Sécurité : une liste reçue pour une personne ne peut plus rester rangée pour la personne suivante si l'on change
+  de profil au mauvais moment.
+
 ## 0.275.1 — ⌨ Options proposées par Firehouse : le bouton « Ajouter » revient
 
 - Ton essai sur Cyberpunk 2077 a montré que les options proposées par Firehouse s'affichaient sans bouton pour les

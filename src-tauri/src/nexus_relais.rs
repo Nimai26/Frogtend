@@ -553,6 +553,135 @@ fn lire<T: serde::de::DeserializeOwned>(octets: &[u8]) -> Resultat<T> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// ZR1-f2 (contrat 1.75) : ETag et 304 sur les listes de mods, les packs et le savoir (et le registre des outils, 1.63).
+// Règles de Frogtend : un ETag fait au plus `ETAG_MAX` caractères visibles (sinon il est ignoré : ni rangé, ni renvoyé) ;
+// `If-None-Match` ne part qu'avec un ETag rangé ; un 304 n'est accepté QUE si un ETag rangé est parti ET que la réponse
+// porte le MÊME (un ETag faible `W/"…"` vaut le fort, contrat 1.75 § 2 ; un 304 sans ETag est refusé). Tout autre 304 : la même question
+// repart UNE fois sans `If-None-Match` ; un second 304 est une réponse illisible (jamais de boucle).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Au plus ce nombre de caractères dans un ETag gardé (contrat 1.75 : 26 en usage, `"<24 hex>"`).
+pub const ETAG_MAX: usize = 200;
+
+/// Un ETag qu'on peut ranger et renvoyer : de 1 à [`ETAG_MAX`] caractères VISIBLES (ASCII 0x21 à 0x7E : ni espace, ni
+/// caractère de contrôle, ni retour à la ligne).
+pub fn etag_valable(e: &str) -> bool {
+    !e.is_empty() && e.len() <= ETAG_MAX && e.bytes().all(|o| (0x21..=0x7e).contains(&o))
+}
+
+/// Deux ETag désignent-ils la même réponse ? Comparés à la lettre, le préfixe faible `W/` mis à part (contrat 1.75 § 2 :
+/// un intermédiaire qui compresse peut l'ajouter).
+pub fn meme_etag(a: &str, b: &str) -> bool {
+    let fort = |e: &str| e.strip_prefix("W/").unwrap_or(e).to_string();
+    fort(a) == fort(b)
+}
+
+/// L'ETag d'une réponse, tel que Frogtend le juge. Jamais journalisé : son `Debug` le masque.
+#[derive(Clone, PartialEq)]
+pub enum EtagRecu {
+    /// Aucun en-tête `ETag`.
+    Absent,
+    /// Un ETag valable ([`etag_valable`]), tel quel (guillemets compris).
+    Valable(String),
+    /// Un en-tête `ETag` présent mais écarté (vide, trop long, caractère de contrôle, illisible) : jamais rangé.
+    Ecarte,
+}
+
+impl std::fmt::Debug for EtagRecu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            EtagRecu::Absent => "Absent",
+            EtagRecu::Valable(_) => "Valable(<masqué>)",
+            EtagRecu::Ecarte => "Ecarte",
+        })
+    }
+}
+
+impl EtagRecu {
+    /// L'ETag d'une réponse brute (pur).
+    pub fn de(b: &crate::firehouse::Brute) -> Self {
+        match b.etag.as_deref().map(str::trim) {
+            Some(e) if etag_valable(e) => EtagRecu::Valable(e.to_string()),
+            _ if b.etag_present => EtagRecu::Ecarte,
+            _ => EtagRecu::Absent,
+        }
+    }
+
+    /// L'ETag à ranger, s'il est valable.
+    pub fn a_ranger(&self) -> Option<String> {
+        match self {
+            EtagRecu::Valable(e) => Some(e.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Une réponse du relais : statut, corps, `Retry-After` et ETag (masqué dans son `Debug` : jamais journalisé).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReponseRelais {
+    pub statut: u16,
+    pub octets: Vec<u8>,
+    pub reessayer_apres: Option<u64>,
+    pub etag: EtagRecu,
+}
+
+impl ReponseRelais {
+    fn de(b: crate::firehouse::Brute) -> Self {
+        let etag = EtagRecu::de(&b);
+        ReponseRelais { statut: b.statut, octets: b.octets, reessayer_apres: b.reessayer_apres, etag }
+    }
+}
+
+/// Un 304 vaut-il « rien n'a changé » ? Règle stricte (contrat 1.75 § 2 : « 304 : corps vide, avec le même ETag ») :
+/// seulement si l'ETag rangé `si` (déjà jugé valable) est parti ET que la réponse porte un ETag valable identique (au
+/// `W/` près). Un 304 sans ETag, avec un ETag écarté ou un autre ETag : refusé. Pur.
+pub fn accepter_304(si: Option<&str>, recu: &EtagRecu) -> bool {
+    match (si, recu) {
+        (Some(s), EtagRecu::Valable(e)) => meme_etag(s, e),
+        _ => false,
+    }
+}
+
+/// Le cœur de la revalidation : `envoyer(Some(etag))` avec l'ETag rangé `si` s'il est valable (sinon `envoyer(None)`).
+/// Rend `None` quand le 304 est accepté ([`accepter_304`]) ; un 304 refusé fait repartir la question UNE fois sans
+/// `If-None-Match`, et un second 304 est une réponse illisible. Toute autre réponse est rendue telle quelle.
+pub async fn revalider<F, Fut>(si: Option<&str>, envoyer: F) -> Resultat<Option<ReponseRelais>>
+where
+    F: Fn(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Resultat<ReponseRelais>>,
+{
+    let si = si.map(str::trim).filter(|e| etag_valable(e));
+    let r = envoyer(si.map(String::from)).await?;
+    if r.statut != 304 {
+        return Ok(Some(r));
+    }
+    if accepter_304(si, &r.etag) {
+        return Ok(None);
+    }
+    let r = envoyer(None).await?;
+    if r.statut == 304 {
+        return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
+    }
+    Ok(Some(r))
+}
+
+/// Ce que rend une lecture revalidée : la valeur (reçue, ou celle gardée quand le 304 est accepté), l'ETag à ranger avec
+/// elle (`None` : rien à ranger, l'ETag gardé doit alors être oublié), et si c'est la valeur gardée. L'ETag n'est jamais
+/// journalisé : le `Debug` le masque.
+#[derive(Clone, PartialEq)]
+pub struct Revalidee<T> {
+    pub valeur: T,
+    pub etag: Option<String>,
+    pub inchangee: bool,
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Revalidee<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Revalidee").field("valeur", &self.valeur).field("etag", &self.etag.as_ref().map(|_| "<masqué>")).field("inchangee", &self.inchangee).finish()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Le client.
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -612,7 +741,21 @@ impl<'a> Relais<'a> {
     /// Le cœur des questions : rend (statut, corps, `Retry-After`) d'une réponse réussie OU d'un statut de `passer` (ni
     /// erreur, ni garde touchée : l'appelant le traite) ; tout autre statut est une erreur traduite.
     async fn appeler_brut_sauf(&self, methode: reqwest::Method, route: &str, corps: Option<&Value>, passer: &[u16]) -> Resultat<(u16, Vec<u8>, Option<u64>)> {
-        self.appeler_brut_entetes(methode, route, corps, passer, &[]).await
+        let r = self.appeler_brut_entetes(methode, route, corps, passer, &[]).await?;
+        Ok((r.statut, r.octets, r.reessayer_apres))
+    }
+
+    /// ZR1-f2 (contrat 1.75) : un `GET` du relais revalidé par l'ETag `si` ([`revalider`]) ; `None` : 304 accepté, ce
+    /// qui est gardé vaut. Un statut de `passer` est rendu comme par [`Relais::appeler_brut_entetes`].
+    pub(crate) async fn lire_revalide(&self, route: &str, passer: &[u16], si: Option<&str>) -> Resultat<Option<ReponseRelais>> {
+        let mut avec_304 = passer.to_vec();
+        avec_304.push(304);
+        let avec_304 = &avec_304;
+        revalider(si, |si: Option<String>| async move {
+            let entetes: Vec<(&str, String)> = si.map(|e| vec![("if-none-match", e)]).unwrap_or_default();
+            self.appeler_brut_entetes(reqwest::Method::GET, route, None, avec_304, &entetes).await
+        })
+        .await
     }
 
     /// M4a (contrat 1.64, packs) : une pause de `secondes` « secondes » du relais (raccourcies dans les tests).
@@ -622,8 +765,9 @@ impl<'a> Relais<'a> {
         }
     }
 
-    /// Comme `appeler_brut_sauf`, avec des en-têtes en plus (M4a : `If-Match` d'une modification de pack).
-    pub(crate) async fn appeler_brut_entetes(&self, methode: reqwest::Method, route: &str, corps: Option<&Value>, passer: &[u16], en_plus: &[(&str, String)]) -> Resultat<(u16, Vec<u8>, Option<u64>)> {
+    /// Comme `appeler_brut_sauf`, avec des en-têtes en plus (M4a : `If-Match` d'une modification de pack ; ZR1-f2 :
+    /// `If-None-Match`), en rendant aussi l'ETag reçu (contrat 1.75, [`EtagRecu`]).
+    pub(crate) async fn appeler_brut_entetes(&self, methode: reqwest::Method, route: &str, corps: Option<&Value>, passer: &[u16], en_plus: &[(&str, String)]) -> Resultat<ReponseRelais> {
         // `/etat` n'appelle jamais Nexus (contrat 1.54) : jamais retenu par la garde.
         let question = question_de_lecture(&methode, route);
         if route != "/etat" {
@@ -646,7 +790,7 @@ impl<'a> Relais<'a> {
         }
         let b = self.client.brute(methode, &format!("/nexus{route}"), octets, &entetes).await?;
         if (200..300).contains(&b.statut) || passer.contains(&b.statut) {
-            return Ok((b.statut, b.octets, b.reessayer_apres));
+            return Ok(ReponseRelais::de(b));
         }
         let maintenant = (self.horloge)();
         Err(erreur_relais_question(b.statut, &b.octets, b.reessayer_apres, &mut self.garde(), maintenant, question.as_deref()))
@@ -2098,45 +2242,72 @@ pub const COUNT_MAX: u64 = 50;
 impl<'a> Relais<'a> {
     /// `GET /nexus/{jeu}/savoir[?boutique=…]`. Contrat 1.66 : `boutique` (liste fermée, sinon refusé sur place) demande le
     /// savoir de CETTE boutique ; absente, la réponse de 1.65. Une réponse pour une autre boutique : illisible.
+    /// Toujours relu en entier (jamais `If-None-Match`) : c'est la lecture de la POSE, de Cheat Engine et des packs.
     pub async fn savoir(&self, domaine: &str, boutique: Option<&str>) -> Resultat<SavoirNexus> {
+        Ok(self.savoir_si(domaine, boutique, None).await?.valeur)
+    }
+
+    /// ZR1-f2 (contrat 1.75) : comme [`Relais::savoir`], revalidé par l'ETag du savoir `gardee` (celui de l'ÉCRAN, gardé
+    /// en mémoire seulement) : un 304 accepté ([`revalider`]) rend le savoir gardé tel quel.
+    pub async fn savoir_si(&self, domaine: &str, boutique: Option<&str>, gardee: Option<(&str, &SavoirNexus)>) -> Resultat<Revalidee<SavoirNexus>> {
         verifier_domaine(domaine)?;
         let route = match boutique {
             Some(b) if !boutique_du_contrat(b) => return Err(Erreur::Refus("Cette boutique n'est pas connue de Firehouse.".into())),
             Some(b) => format!("/{domaine}/savoir?boutique={b}"),
             None => format!("/{domaine}/savoir"),
         };
-        let s: SavoirNexus = lire(&self.appeler(reqwest::Method::GET, &route, None).await?)?;
-        if s.jeu.as_deref().is_some_and(|j| j != domaine) {
-            return Err(Erreur::Serveur(AUTRE_JEU.into()));
-        }
-        match (boutique, s.boutique.as_deref()) {
-            (Some(demandee), Some(recue)) if demandee != recue => {
-                return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
-            }
-            // C1 : un Firehouse d'avant 1.66 (boutique ignorée) : sa réponse ne vaut que pour Steam et GOG.
-            (Some(demandee), None) if !reponse_sans_boutique_acceptee(demandee) => {
-                return Ok(SavoirNexus {
-                    jeu: Some(domaine.to_string()),
-                    etat: "inconnu".into(),
-                    boutique: Some(demandee.to_string()),
-                    motif: Some(MOTIF_TROP_ANCIEN.into()),
-                    ..Default::default()
-                });
-            }
-            _ => {}
-        }
-        Ok(s)
+        let Some(r) = self.lire_revalide(&route, &[], gardee.map(|(e, _)| e)).await? else {
+            // Un 304 accepté : le savoir gardé repasse les MÊMES contrôles qu'un savoir reçu.
+            let (e, s) = gardee.ok_or_else(|| Erreur::Serveur(REPONSE_ILLISIBLE.into()))?;
+            return Ok(Revalidee { valeur: savoir_controle(domaine, boutique, s.clone())?, etag: Some(e.trim().to_string()), inchangee: true });
+        };
+        let etag = r.etag.a_ranger();
+        let valeur = savoir_controle(domaine, boutique, lire(&r.octets)?)?;
+        Ok(Revalidee { valeur, etag, inchangee: false })
     }
+}
 
+/// Le savoir reçu (200) ou gardé (304), revérifié : le bon jeu, la bonne boutique, un Firehouse d'avant 1.66 traité (C1).
+fn savoir_controle(domaine: &str, boutique: Option<&str>, s: SavoirNexus) -> Resultat<SavoirNexus> {
+    if s.jeu.as_deref().is_some_and(|j| j != domaine) {
+        return Err(Erreur::Serveur(AUTRE_JEU.into()));
+    }
+    match (boutique, s.boutique.as_deref()) {
+        (Some(demandee), Some(recue)) if demandee != recue => {
+            return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
+        }
+        // C1 : un Firehouse d'avant 1.66 (boutique ignorée) : sa réponse ne vaut que pour Steam et GOG.
+        (Some(demandee), None) if !reponse_sans_boutique_acceptee(demandee) => {
+            return Ok(SavoirNexus {
+                jeu: Some(domaine.to_string()),
+                etat: "inconnu".into(),
+                boutique: Some(demandee.to_string()),
+                motif: Some(MOTIF_TROP_ANCIEN.into()),
+                ..Default::default()
+            });
+        }
+        _ => {}
+    }
+    Ok(s)
+}
+
+impl<'a> Relais<'a> {
     /// Une page de `GET /nexus/{jeu}/mods?…` (paramètres déjà vérifiés). Contrat 1.70 § 1 : un 400 `corps_invalide` sur
     /// cette route est un filtre refusé par Firehouse ([`FILTRE_INCONNU`], jamais rejoué) ; les autres 400 sont traduits
     /// comme partout. Une réponse pour un autre jeu, ou filtrée sur une AUTRE catégorie que celle demandée : illisible.
     /// La catégorie absente de la réponse alors qu'elle était demandée : un Firehouse d'avant 1.70 (filtre ignoré), rendu
     /// tel quel (`categorie: None` le dit à l'interface).
-    async fn page_de_mods(&self, domaine: &str, p: &[String], categorie: Option<&str>) -> Resultat<ListeTous> {
+    ///
+    /// ZR1-f2 (contrat 1.75) : `gardee` (l'ETag et la première page gardés pour ce profil) revalide la page ; un 304
+    /// accepté ([`revalider`]) rend la page gardée (`inchangee`), après les MÊMES contrôles qu'une page reçue.
+    async fn page_de_mods(&self, domaine: &str, p: &[String], categorie: Option<&str>, gardee: Option<(&str, &ListeTous)>) -> Resultat<Revalidee<ListeTous>> {
         let route = format!("/{domaine}/mods?{}", p.join("&"));
-        let (statut, octets, ra) = self.appeler_brut_sauf(reqwest::Method::GET, &route, None, &[400]).await?;
         let demandee = categorie.map(str::trim).filter(|c| !c.is_empty());
+        let Some(r) = self.lire_revalide(&route, &[400], gardee.map(|(e, _)| e)).await? else {
+            let (e, l) = gardee.ok_or_else(|| Erreur::Serveur(REPONSE_ILLISIBLE.into()))?;
+            return Ok(Revalidee { valeur: page_controlee(domaine, demandee, l.clone())?, etag: Some(e.trim().to_string()), inchangee: true });
+        };
+        let (statut, octets, ra, etag) = (r.statut, r.octets, r.reessayer_apres, r.etag.a_ranger());
         if statut == 400 {
             let code = serde_json::from_slice::<Value>(&octets).ok().and_then(|v| v["code"].as_str().map(|c| c.trim().to_ascii_lowercase()));
             // Revue du contrat (15/12) : « filtre inconnu » seulement quand une catégorie est partie ; sinon le 400
@@ -2147,23 +2318,36 @@ impl<'a> Relais<'a> {
             let maintenant = (self.horloge)();
             return Err(erreur_relais_question(statut, &octets, ra, &mut self.garde(), maintenant, question_de_lecture(&reqwest::Method::GET, &route).as_deref()));
         }
-        let l: ListeTous = lire(&octets)?;
-        if l.jeu.as_deref().is_some_and(|j| j != domaine) {
-            return Err(Erreur::Serveur(AUTRE_JEU.into()));
-        }
-        if let (Some(d), Some(r)) = (demandee, l.categorie.as_deref()) {
-            if d != r {
-                return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
-            }
-        }
-        Ok(l)
+        Ok(Revalidee { valeur: page_controlee(domaine, demandee, lire(&octets)?)?, etag, inchangee: false })
     }
 
+}
+
+/// Une page reçue (200) ou gardée (304), revérifiée : le bon jeu, et la catégorie demandée si la réponse en dit une.
+fn page_controlee(domaine: &str, demandee: Option<&str>, l: ListeTous) -> Resultat<ListeTous> {
+    if l.jeu.as_deref().is_some_and(|j| j != domaine) {
+        return Err(Erreur::Serveur(AUTRE_JEU.into()));
+    }
+    if let (Some(d), Some(r)) = (demandee, l.categorie.as_deref()) {
+        if d != r {
+            return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
+        }
+    }
+    Ok(l)
+}
+
+impl<'a> Relais<'a> {
     /// `GET /nexus/{jeu}/mods?liste=tous&offset&count&version_affichee&version_exe&q&tri&categorie` (au moins une
     /// version ; `count` ramené à 1..=50 ; `tri` : `endorsements`, `downloads` ou `maj` ; `categorie` : une clé de
     /// [`CATEGORIES_MODS`], contrat 1.70 § 1, refusée sur place sinon).
     #[allow(clippy::too_many_arguments)]
     pub async fn mods_tous(&self, domaine: &str, offset: u64, count: u64, version: &VersionJeu, q: Option<&str>, tri: Option<&str>, categorie: Option<&str>) -> Resultat<ListeTous> {
+        Ok(self.mods_tous_si(domaine, offset, count, version, q, tri, categorie, None).await?.valeur)
+    }
+
+    /// ZR1-f2 : comme [`Relais::mods_tous`], revalidée par `gardee` (ETag et page gardés : voir `page_de_mods`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn mods_tous_si(&self, domaine: &str, offset: u64, count: u64, version: &VersionJeu, q: Option<&str>, tri: Option<&str>, categorie: Option<&str>, gardee: Option<(&str, &ListeTous)>) -> Resultat<Revalidee<ListeTous>> {
         verifier_domaine(domaine)?;
         let mut p = vec!["liste=tous".to_string(), format!("offset={offset}"), format!("count={}", count.clamp(1, COUNT_MAX))];
         let v = version.parametres();
@@ -2194,10 +2378,11 @@ impl<'a> Relais<'a> {
                 }
             }
         }
-        let mut l = self.page_de_mods(domaine, &p, categorie).await?;
+        let mut l = self.page_de_mods(domaine, &p, categorie, gardee).await?;
         let maintenant = (self.horloge)();
-        self.garde().relectures.insert(page, (maintenant, l.verifications_en_cours > 0));
-        nettoyer_images(&mut l, domaine);
+        self.garde().relectures.insert(page, (maintenant, l.valeur.verifications_en_cours > 0));
+        // Une page gardée repasse le même nettoyage qu'une page reçue (une règle durcie vaut aussi pour la mémoire).
+        nettoyer_images(&mut l.valeur, domaine);
         Ok(l)
     }
 
@@ -2206,6 +2391,12 @@ impl<'a> Relais<'a> {
     /// `liste` (`public` / `admin`) et `essentiel` ; images comme partout ([`image_et_empreinte`]).
     #[allow(clippy::too_many_arguments)]
     pub async fn mods_liste(&self, domaine: &str, liste: &str, offset: u64, count: u64, q: Option<&str>, tri: Option<&str>, categorie: Option<&str>) -> Resultat<ListeTous> {
+        Ok(self.mods_liste_si(domaine, liste, offset, count, q, tri, categorie, None).await?.valeur)
+    }
+
+    /// ZR1-f2 : comme [`Relais::mods_liste`], revalidée par `gardee` (ETag et page gardés : voir `page_de_mods`).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn mods_liste_si(&self, domaine: &str, liste: &str, offset: u64, count: u64, q: Option<&str>, tri: Option<&str>, categorie: Option<&str>, gardee: Option<(&str, &ListeTous)>) -> Resultat<Revalidee<ListeTous>> {
         verifier_domaine(domaine)?;
         if !LISTES.contains(&liste) {
             return Err(Erreur::Refus("Cette liste de mods n'existe pas.".into()));
@@ -2224,8 +2415,8 @@ impl<'a> Relais<'a> {
             p.push(format!("tri={t}"));
         }
         p.extend(parametre_categorie(categorie)?);
-        let mut l = self.page_de_mods(domaine, &p, categorie).await?;
-        nettoyer_images(&mut l, domaine);
+        let mut l = self.page_de_mods(domaine, &p, categorie, gardee).await?;
+        nettoyer_images(&mut l.valeur, domaine);
         Ok(l)
     }
 
@@ -2983,13 +3174,17 @@ pub enum EnvoiRetours {
 
 impl<'a> Relais<'a> {
     /// M3a : `GET /nexus/outils` (0 appel à Nexus). `si` : l'ETag gardé, renvoyé TEL QUEL dans `If-None-Match` → 304 =
-    /// le registre gardé vaut ([`ReponseOutils::Inchange`]).
+    /// le registre gardé vaut ([`ReponseOutils::Inchange`]). ZR1-f2 : même règle que les listes de mods ([`revalider`]) :
+    /// un 304 n'est accepté qu'avec un ETag valable parti et sans autre ETag en retour ; sinon relu une fois en entier.
     pub async fn outils(&self, si: Option<&str>) -> Resultat<ReponseOutils> {
-        let entetes: Vec<(&str, String)> = si.map(|e| vec![("if-none-match", e.to_string())]).unwrap_or_default();
-        let b = self.client.brute(reqwest::Method::GET, "/nexus/outils", None, &entetes).await?;
-        if b.statut == 304 {
+        let lu = revalider(si, |si: Option<String>| async move {
+            let entetes: Vec<(&str, String)> = si.map(|e| vec![("if-none-match", e)]).unwrap_or_default();
+            Ok(ReponseRelais::de(self.client.brute(reqwest::Method::GET, "/nexus/outils", None, &entetes).await?))
+        })
+        .await?;
+        let Some(b) = lu else {
             return Ok(ReponseOutils::Inchange);
-        }
+        };
         if !(200..300).contains(&b.statut) {
             let maintenant = (self.horloge)();
             return Err(match b.statut {
@@ -2998,7 +3193,7 @@ impl<'a> Relais<'a> {
             });
         }
         let r: RegistreOutils = lire(&b.octets)?;
-        Ok(ReponseOutils::Nouveau(r, b.etag))
+        Ok(ReponseOutils::Nouveau(r, b.etag.a_ranger()))
     }
 
     /// M3a : télécharge l'archive d'un outil (`GET /nexus/outils/{cle}/fichier`) dans `dossier`, sous un nom tiré de son
@@ -6380,5 +6575,427 @@ mod tests_170_categories {
         assert!(matches!(r.mods_tous("cyberpunk2077", 0, 2, &version(), None, None, Some("correctifs")).await, Err(Erreur::Serveur(_))));
         ancien.assert_hits(1);
         melange.assert_hits(1);
+    }
+}
+
+#[cfg(test)]
+mod tests_175 {
+    //! ZR1-f2 (contrat 1.75) : ETag et 304 des listes de mods, du savoir, des packs et du registre des outils. Les corps
+    //! sont des exemples réels déjà relevés (`fixtures/`) ; l'ETag a la forme du contrat (`"<24 hex>"`).
+    use super::exemples_170_categories::RECOMMANDES;
+    use super::*;
+    use httpmock::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const T0: u64 = 1_795_618_800;
+    fn horloge() -> u64 {
+        T0
+    }
+    const ETAG: &str = "\"0123456789abcdef01234567\"";
+    const AUTRE: &str = "\"fedcba9876543210fedcba98\"";
+    const ROUTE_RECO: &str = "/api/jeux/v1/nexus/cyberpunk2077/mods";
+
+    fn sans_inm(r: &HttpMockRequest) -> bool {
+        !r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case("if-none-match")))
+    }
+
+    fn reponse(statut: u16, etag: EtagRecu) -> ReponseRelais {
+        ReponseRelais { statut, octets: b"{}".to_vec(), reessayer_apres: None, etag }
+    }
+
+    fn brute(etag: Option<&str>, present: bool) -> crate::firehouse::Brute {
+        crate::firehouse::Brute {
+            statut: 200,
+            recu: None,
+            complet: false,
+            sha256: None,
+            modifie: None,
+            taille: None,
+            version_jeu: None,
+            code: None,
+            reessayer_apres: None,
+            type_contenu: None,
+            etag: etag.map(String::from),
+            etag_present: present,
+            octets: vec![],
+        }
+    }
+
+    #[test]
+    fn un_etag_fait_au_plus_200_caracteres_visibles() {
+        assert!(etag_valable(ETAG));
+        assert!(etag_valable("W/\"abc\""));
+        assert!(etag_valable(&"a".repeat(ETAG_MAX)), "200 caractères : permis");
+        assert!(!etag_valable(&"a".repeat(ETAG_MAX + 1)), "201 caractères : ignoré");
+        assert!(!etag_valable(""));
+        for e in ["\"a\tb\"", "\"a\nb\"", "\"a\u{7f}\"", "\"a b\"", "\"é\""] {
+            assert!(!etag_valable(e), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn un_etag_faible_vaut_le_fort() {
+        assert!(meme_etag(ETAG, ETAG));
+        assert!(meme_etag(&format!("W/{ETAG}"), ETAG));
+        assert!(meme_etag(ETAG, &format!("W/{ETAG}")));
+        assert!(!meme_etag(ETAG, AUTRE));
+        assert!(!meme_etag(ETAG, "0123456789abcdef01234567"), "comparés à la lettre, guillemets compris");
+    }
+
+    #[test]
+    fn l_etag_recu_est_juge() {
+        assert_eq!(EtagRecu::de(&brute(Some(ETAG), true)), EtagRecu::Valable(ETAG.into()));
+        assert_eq!(EtagRecu::de(&brute(None, false)), EtagRecu::Absent);
+        // Présent mais écarté par le canal (vide, plus de 200 octets, illisible), ou pas valable ici.
+        assert_eq!(EtagRecu::de(&brute(None, true)), EtagRecu::Ecarte);
+        assert_eq!(EtagRecu::de(&brute(Some("\"a\tb\""), true)), EtagRecu::Ecarte);
+        assert_eq!(EtagRecu::Ecarte.a_ranger(), None);
+        assert_eq!(EtagRecu::Valable(ETAG.into()).a_ranger().as_deref(), Some(ETAG));
+    }
+
+    #[test]
+    fn un_304_n_est_accepte_qu_avec_un_etag_range_identique() {
+        assert!(!accepter_304(Some(ETAG), &EtagRecu::Absent), "règle stricte : un 304 sans ETag est refusé");
+        assert!(accepter_304(Some(ETAG), &EtagRecu::Valable(ETAG.into())));
+        assert!(accepter_304(Some(ETAG), &EtagRecu::Valable(format!("W/{ETAG}"))));
+        assert!(!accepter_304(Some(ETAG), &EtagRecu::Valable(AUTRE.into())), "un autre ETag");
+        assert!(!accepter_304(Some(ETAG), &EtagRecu::Ecarte), "un ETag écarté");
+        assert!(!accepter_304(None, &EtagRecu::Absent), "aucun ETag rangé");
+        assert!(!accepter_304(None, &EtagRecu::Valable(ETAG.into())));
+    }
+
+    /// Le cœur, sur des réponses écrites d'avance : ce qui part (`If-None-Match` ou non), combien de fois, ce qui revient.
+    async fn derouler(si: Option<&str>, reponses: Vec<ReponseRelais>) -> (Resultat<Option<ReponseRelais>>, Vec<Option<String>>) {
+        let envoyes = std::sync::Mutex::new(Vec::new());
+        let n = AtomicUsize::new(0);
+        let r = revalider(si, |si| {
+            envoyes.lock().unwrap().push(si);
+            let i = n.fetch_add(1, Ordering::SeqCst);
+            let rep = reponses.get(i).cloned();
+            async move { rep.ok_or_else(|| Erreur::Serveur("question en trop".into())) }
+        })
+        .await;
+        (r, envoyes.into_inner().unwrap())
+    }
+
+    #[tokio::test]
+    async fn revalider_suit_la_regle_du_contrat() {
+        // 200 : pris tel quel, l'ETag rangé est parti.
+        let (r, e) = derouler(Some(ETAG), vec![reponse(200, EtagRecu::Valable(AUTRE.into()))]).await;
+        assert_eq!((r.unwrap().unwrap().statut, e), (200, vec![Some(ETAG.to_string())]));
+        // 304 au même ETag : accepté, une seule question.
+        let (r, e) = derouler(Some(ETAG), vec![reponse(304, EtagRecu::Valable(ETAG.into()))]).await;
+        assert_eq!((r.unwrap(), e.len()), (None, 1));
+        // 304 SANS ETag alors qu'un ETag rangé est parti : refusé (règle stricte), relu une fois sans If-None-Match.
+        let (r, e) = derouler(Some(ETAG), vec![reponse(304, EtagRecu::Absent), reponse(200, EtagRecu::Absent)]).await;
+        assert_eq!((r.unwrap().unwrap().statut, e), (200, vec![Some(ETAG.to_string()), None]));
+        // 304 sans ETag rangé : refusé, relu UNE fois sans If-None-Match.
+        let (r, e) = derouler(None, vec![reponse(304, EtagRecu::Absent), reponse(200, EtagRecu::Absent)]).await;
+        assert_eq!((r.unwrap().unwrap().statut, e), (200, vec![None, None]));
+        // 304 avec un autre ETag : relu sans If-None-Match.
+        let (r, e) = derouler(Some(ETAG), vec![reponse(304, EtagRecu::Valable(AUTRE.into())), reponse(200, EtagRecu::Valable(AUTRE.into()))]).await;
+        assert_eq!((r.unwrap().unwrap().statut, e), (200, vec![Some(ETAG.to_string()), None]));
+        // 304 avec un ETag écarté : relu aussi.
+        let (r, e) = derouler(Some(ETAG), vec![reponse(304, EtagRecu::Ecarte), reponse(200, EtagRecu::Absent)]).await;
+        assert_eq!((r.unwrap().unwrap().statut, e.len()), (200, 2));
+        // Deux 304 de suite : une réponse illisible, jamais une troisième question.
+        let (r, e) = derouler(None, vec![reponse(304, EtagRecu::Absent), reponse(304, EtagRecu::Absent), reponse(200, EtagRecu::Absent)]).await;
+        assert!(matches!(r, Err(Erreur::Serveur(m)) if m == REPONSE_ILLISIBLE));
+        assert_eq!(e.len(), 2);
+        // Un ETag rangé trop long (ou avec un caractère de contrôle) ne part jamais.
+        let long = format!("\"{}\"", "a".repeat(ETAG_MAX));
+        let (_, e) = derouler(Some(&long), vec![reponse(200, EtagRecu::Absent)]).await;
+        assert_eq!(e, vec![None]);
+        let (_, e) = derouler(Some("\"a\u{1}b\""), vec![reponse(200, EtagRecu::Absent)]).await;
+        assert_eq!(e, vec![None]);
+    }
+
+    fn page_gardee() -> ListeTous {
+        let mut l: ListeTous = serde_json::from_str(RECOMMANDES).unwrap();
+        l.total = 4242;
+        l
+    }
+
+    /// 200 avec ETag : rangé ; 304 au même ETag : la page gardée, telle quelle ; un ETag faible vaut le fort.
+    #[tokio::test]
+    async fn la_premiere_page_des_mods_se_revalide_par_son_etag() {
+        let s = MockServer::start();
+        let entiere = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).query_param("liste", "recommandes").matches(sans_inm);
+            t.status(200).header("ETag", ETAG).header("Cache-Control", "private, no-cache").body(RECOMMANDES);
+        });
+        let inchangee = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).query_param("liste", "recommandes").header("if-none-match", ETAG);
+            t.status(304).header("ETag", format!("W/{ETAG}"));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let lu = r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, None).await.unwrap();
+        assert_eq!((lu.etag.as_deref(), lu.inchangee), (Some(ETAG), false));
+        assert!(!lu.valeur.mods.is_empty());
+        let gardee = page_gardee();
+        let lu = r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, Some((ETAG, &gardee))).await.unwrap();
+        assert_eq!(lu, Revalidee { valeur: gardee.clone(), etag: Some(ETAG.into()), inchangee: true });
+        entiere.assert_hits(1);
+        inchangee.assert_hits(1);
+        // La lecture sans revalidation (celle d'aujourd'hui) n'envoie jamais If-None-Match.
+        r.mods_liste("cyberpunk2077", "recommandes", 0, 25, None, None, None).await.unwrap();
+        entiere.assert_hits(2);
+    }
+
+    /// Un 304 à un AUTRE ETag : la page gardée n'est pas prise ; relue une fois en entier, avec le nouvel ETag.
+    #[tokio::test]
+    async fn un_304_a_un_autre_etag_fait_relire_la_page() {
+        let s = MockServer::start();
+        let entiere = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).matches(sans_inm);
+            t.status(200).header("ETag", AUTRE).body(RECOMMANDES);
+        });
+        let autre = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).header("if-none-match", ETAG);
+            t.status(304).header("ETag", AUTRE);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let gardee = page_gardee();
+        let lu = r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, Some((ETAG, &gardee))).await.unwrap();
+        assert!(!lu.inchangee && lu.valeur != gardee);
+        assert_eq!(lu.etag.as_deref(), Some(AUTRE));
+        autre.assert_hits(1);
+        entiere.assert_hits(1);
+    }
+
+    /// Un 304 sans ETag rangé (aucun If-None-Match parti) : refusé, relu une fois, puis illisible — jamais en boucle.
+    #[tokio::test]
+    async fn un_304_sans_etag_range_est_refuse_et_relu_une_seule_fois() {
+        let s = MockServer::start();
+        let m = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).matches(sans_inm);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let e = r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, None).await.unwrap_err();
+        assert!(matches!(e, Erreur::Serveur(ref x) if x == REPONSE_ILLISIBLE), "{e:?}");
+        m.assert_hits(2);
+    }
+
+    /// Un ETag de plus de 200 caractères : ni rendu à ranger, ni renvoyé.
+    #[tokio::test]
+    async fn un_etag_trop_long_n_est_ni_range_ni_renvoye() {
+        let long = format!("\"{}\"", "a".repeat(ETAG_MAX));
+        let s = MockServer::start();
+        let m = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).matches(sans_inm);
+            t.status(200).header("ETag", long.clone()).body(RECOMMANDES);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let lu = r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, None).await.unwrap();
+        assert_eq!(lu.etag, None);
+        let gardee = page_gardee();
+        let lu = r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, Some((&long, &gardee))).await.unwrap();
+        assert!(!lu.inchangee);
+        m.assert_hits(2);
+        // Un 304 qui porte un ETag trop long (écarté par le canal) n'est jamais pris pour « inchangé » : relu.
+        let s2 = MockServer::start();
+        let entiere = s2.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).matches(sans_inm);
+            t.status(200).body(RECOMMANDES);
+        });
+        let ecarte = s2.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).header("if-none-match", ETAG);
+            t.status(304).header("ETag", format!("\"{}\"", "c".repeat(ETAG_MAX + 50)));
+        });
+        let c2 = Client::nouveau(&s2.base_url(), "j").unwrap();
+        let lu = Relais::avec(&c2, &g, horloge).mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, Some((ETAG, &gardee))).await.unwrap();
+        assert!(!lu.inchangee && lu.etag.is_none());
+        assert_eq!((ecarte.hits(), entiere.hits()), (1, 1));
+    }
+
+    /// « Tous » : la page gardée revalidée garde la règle des relectures (vérifications en cours) et n'est pas renettoyée.
+    #[tokio::test]
+    async fn la_page_tous_se_revalide_aussi() {
+        let s = MockServer::start();
+        let m = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).query_param("liste", "tous").header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let v = VersionJeu { boutique: None, affichee: None, exe: Some("2.31".into()) };
+        let mut gardee = page_gardee();
+        gardee.verifications_en_cours = 2;
+        let lu = r.mods_tous_si("cyberpunk2077", 0, 25, &v, None, None, None, Some((ETAG, &gardee))).await.unwrap();
+        assert_eq!(lu.valeur, gardee);
+        assert!(lu.inchangee);
+        m.assert_hits(1);
+        // Des vérifications en cours dans la page gardée : la même page relue tout de suite est refusée sur place.
+        assert!(matches!(r.mods_tous_si("cyberpunk2077", 0, 25, &v, None, None, None, Some((ETAG, &gardee))).await, Err(Erreur::Refus(x)) if x == RELECTURE_TROP_TOT));
+        m.assert_hits(1);
+    }
+
+    /// Le savoir : 304 au même ETag → le savoir gardé ; la lecture de la pose (`savoir`) n'envoie jamais If-None-Match.
+    #[tokio::test]
+    async fn le_savoir_se_revalide_seulement_quand_on_le_demande() {
+        let s = MockServer::start();
+        let entier = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir").matches(sans_inm);
+            t.status(200).header("ETag", ETAG).body(super::exemples_162::SAVOIR_XCOM2);
+        });
+        let inchange = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir").header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let lu = r.savoir_si("xcom2", None, None).await.unwrap();
+        assert_eq!((lu.etag.as_deref(), lu.inchangee), (Some(ETAG), false));
+        let mut garde = lu.valeur.clone();
+        garde.etat = "marque du savoir gardé".into();
+        let lu = r.savoir_si("xcom2", None, Some((ETAG, &garde))).await.unwrap();
+        assert_eq!((lu.valeur.etat.as_str(), lu.inchangee), ("marque du savoir gardé", true));
+        r.savoir("xcom2", None).await.unwrap();
+        entier.assert_hits(2);
+        inchange.assert_hits(1);
+    }
+
+    /// Un 304 sans ETag, alors qu'un ETag rangé est parti : refusé, la page relue en entier une fois.
+    #[tokio::test]
+    async fn un_304_sans_etag_apres_if_none_match_fait_relire() {
+        let s = MockServer::start();
+        let nu = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).header("if-none-match", ETAG);
+            t.status(304);
+        });
+        let entiere = s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).matches(sans_inm);
+            t.status(200).header("ETag", ETAG).body(RECOMMANDES);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let gardee = page_gardee();
+        let lu = Relais::avec(&c, &g, horloge).mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, Some((ETAG, &gardee))).await.unwrap();
+        assert!(!lu.inchangee && lu.valeur != gardee);
+        assert_eq!((nu.hits(), entiere.hits()), (1, 1));
+    }
+
+    /// Sur un 304, la page gardée repasse les MÊMES contrôles qu'une page reçue : le jeu, la catégorie, le nettoyage des
+    /// images (une image qui n'est pas servie par Firehouse pour ce mod est retirée).
+    #[tokio::test]
+    async fn un_304_recontrole_la_page_gardee() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path(ROUTE_RECO).header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let mut autre_jeu = page_gardee();
+        autre_jeu.jeu = Some("skyrimspecialedition".into());
+        assert!(matches!(r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, Some((ETAG, &autre_jeu))).await, Err(Erreur::Serveur(m)) if m == AUTRE_JEU));
+        let mut autre_categorie = page_gardee();
+        autre_categorie.categorie = Some("audio".into());
+        assert!(matches!(r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, Some("visuels"), Some((ETAG, &autre_categorie))).await, Err(Erreur::Serveur(m)) if m == REPONSE_ILLISIBLE));
+        let mut image = page_gardee();
+        image.mods[0].image = Some("https://cdn.exemple/image.webp".into());
+        image.mods[0].image_empreinte = Some("0123456789abcdef01234567".into());
+        let lu = r.mods_liste_si("cyberpunk2077", "recommandes", 0, 25, None, None, None, Some((ETAG, &image))).await.unwrap();
+        assert!(lu.inchangee);
+        assert_eq!((lu.valeur.mods[0].image.as_deref(), lu.valeur.mods[0].image_empreinte.as_deref()), (None, None));
+    }
+
+    /// Le savoir : un 304 refusé (sans ETag) fait relire ; un savoir gardé pour un autre jeu est refusé au 304.
+    #[tokio::test]
+    async fn le_savoir_recontrole_et_refuse_un_304_sans_etag() {
+        let s = MockServer::start();
+        let nu = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir").header("if-none-match", ETAG);
+            t.status(304);
+        });
+        let entier = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir").matches(sans_inm);
+            t.status(200).body(super::exemples_162::SAVOIR_XCOM2);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let garde = SavoirNexus { jeu: Some("xcom2".into()), etat: "marque du savoir gardé".into(), ..Default::default() };
+        let lu = r.savoir_si("xcom2", None, Some((ETAG, &garde))).await.unwrap();
+        assert!(!lu.inchangee && lu.valeur.etat != "marque du savoir gardé");
+        assert_eq!(lu.etag, None);
+        assert_eq!((nu.hits(), entier.hits()), (1, 1));
+        let s2 = MockServer::start();
+        s2.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir").header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c2 = Client::nouveau(&s2.base_url(), "j").unwrap();
+        let autre = SavoirNexus { jeu: Some("skyrimspecialedition".into()), ..Default::default() };
+        assert!(matches!(Relais::avec(&c2, &g, horloge).savoir_si("xcom2", None, Some((ETAG, &autre))).await, Err(Erreur::Serveur(m)) if m == AUTRE_JEU));
+    }
+
+    /// Le `Debug` d'une réponse ou d'une valeur revalidée ne montre jamais l'ETag (rien de lui ne finit au journal).
+    #[test]
+    fn le_debug_masque_l_etag() {
+        let r = reponse(200, EtagRecu::Valable(ETAG.into()));
+        let v = Revalidee { valeur: 1, etag: Some(ETAG.into()), inchangee: false };
+        for d in [format!("{r:?}"), format!("{v:?}")] {
+            assert!(!d.contains("0123456789abcdef") && d.contains("masqué"), "{d}");
+        }
+    }
+
+    /// `outils()` suit la même règle : un 304 à un autre ETag n'est plus pris pour « inchangé », un 304 sans ETag parti
+    /// non plus ; un ETag reçu trop long n'est pas rendu.
+    #[tokio::test]
+    async fn le_registre_des_outils_suit_la_meme_regle() {
+        let s = MockServer::start();
+        let entier = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils").matches(sans_inm);
+            t.status(200).header("ETag", AUTRE).body(super::exemples_163::REGISTRE_D1);
+        });
+        let autre = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils").header("if-none-match", ETAG);
+            t.status(304).header("ETag", AUTRE);
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        assert!(matches!(r.outils(Some(ETAG)).await.unwrap(), ReponseOutils::Nouveau(_, Some(ref e)) if e == AUTRE));
+        autre.assert_hits(1);
+        entier.assert_hits(1);
+        // Le même 304, cette fois au bon ETag : accepté.
+        let s2 = MockServer::start();
+        let bon = s2.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils").header("if-none-match", AUTRE);
+            t.status(304).header("ETag", AUTRE);
+        });
+        let c2 = Client::nouveau(&s2.base_url(), "j").unwrap();
+        assert_eq!(Relais::avec(&c2, &g, horloge).outils(Some(AUTRE)).await.unwrap(), ReponseOutils::Inchange);
+        bon.assert_hits(1);
+        // Un 304 alors qu'aucun ETag n'est parti : relu une fois, puis illisible.
+        let s3 = MockServer::start();
+        let nu = s3.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils");
+            t.status(304);
+        });
+        let c3 = Client::nouveau(&s3.base_url(), "j").unwrap();
+        assert!(Relais::avec(&c3, &g, horloge).outils(None).await.is_err());
+        nu.assert_hits(2);
+        // Un ETag reçu trop long : le registre est pris, l'ETag n'est pas rendu.
+        let s4 = MockServer::start();
+        s4.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/outils");
+            t.status(200).header("ETag", format!("\"{}\"", "b".repeat(ETAG_MAX))).body(super::exemples_163::REGISTRE_D1);
+        });
+        let c4 = Client::nouveau(&s4.base_url(), "j").unwrap();
+        assert!(matches!(Relais::avec(&c4, &g, horloge).outils(None).await.unwrap(), ReponseOutils::Nouveau(_, None)));
     }
 }

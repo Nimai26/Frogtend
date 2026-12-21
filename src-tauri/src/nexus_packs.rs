@@ -759,41 +759,40 @@ impl nr::Relais<'_> {
     /// Comme `appel_pack` ; `avec_preset` : un 400 `pack_invalide` est le refus du preset demandé (contrat 1.71 § 3),
     /// dit par notre phrase.
     async fn appel_pack_preset(&self, methode: reqwest::Method, route: &str, corps: Option<&Value>, en_plus: &[(&str, String)], passer_409: bool, avec_preset: bool) -> Resultat<(u16, Value, Option<u64>)> {
-        let (statut, o, ra) = self.appeler_brut_entetes(methode, route, corps, &[400, 403, 404, 409], en_plus).await?;
-        let v: Value = serde_json::from_slice(&o).unwrap_or(Value::Null);
-        // Un 202 (calcul en cours) peut venir sans corps : rendu tel quel, avant le contrôle du corps.
-        if statut == 202 {
-            return Ok((statut, v, ra));
-        }
-        if statut == 409 && passer_409 && v["code"].as_str() == Some("pack_change") {
-            return Ok((statut, v, ra));
-        }
-        if statut == 400 && avec_preset && v["code"].as_str() == Some("pack_invalide") {
-            return Err(Erreur::Refus(PRESET_PAS_PROPOSE.into()));
-        }
-        if let Some(e) = erreur_pack(statut, &o) {
-            return Err(e);
-        }
-        if v.is_null() {
-            return Err(Erreur::Serveur(ILLISIBLE.into()));
-        }
-        Ok((statut, v, ra))
+        let r = self.appeler_brut_entetes(methode, route, corps, &PASSER_PACK, en_plus).await?;
+        corps_de_pack(r.statut, &r.octets, r.reessayer_apres, passer_409, avec_preset)
     }
 
     /// `GET /nexus/{jeu}/packs[?boutique=…]` : les packs visibles par ce jeton (les miens, ceux partagés par la famille,
     /// ceux de Firehouse). MS3c (contrat 1.71 § 2) : avec la boutique de la copie, le pack conseillé porte `adapte` et
     /// `presets_au_choix` (la demande déclenche sa préparation). Rend aussi le `Retry-After` reçu (servi avec un pack
-    /// `en_preparation`, réponse Q7).
+    /// `en_preparation`, réponse Q7). Toujours relue en entier (jamais `If-None-Match`).
     pub async fn packs(&self, domaine: &str, boutique: Option<&str>) -> Resultat<PacksLus> {
+        Ok(self.packs_si(domaine, boutique, None).await?.valeur)
+    }
+
+    /// ZR1-f2 (contrat 1.75) : comme [`nr::Relais::packs`], revalidée par `gardee` (l'ETag et la liste gardés pour ce
+    /// profil et cette boutique) : un 304 accepté ([`nr::revalider`]) rend la liste gardée (`inchangee`). Contrat 1.75 § 3 :
+    /// une liste avec un pack `en_preparation` n'a pas d'ETag ; si elle en portait un, il n'est pas rendu (jamais rangé :
+    /// elle sera redemandée).
+    pub async fn packs_si(&self, domaine: &str, boutique: Option<&str>, gardee: Option<(&str, &[PackResume])>) -> Resultat<nr::Revalidee<PacksLus>> {
         verifier(domaine, None)?;
         let b = boutique_sure(boutique);
         let route = match b {
             Some(b) => format!("/{domaine}/packs?boutique={b}"),
             None => format!("/{domaine}/packs"),
         };
-        let (_, v, ra) = match self.appel_pack(reqwest::Method::GET, &route, None, &[], false).await {
+        let Some(r) = self.lire_revalide(&route, &PASSER_PACK, gardee.map(|(e, _)| e)).await? else {
+            // Un 304 accepté : la liste gardée repasse les MÊMES contrôles qu'une liste reçue (chaque `adapte`).
+            let (e, l) = gardee.ok_or_else(|| Erreur::Serveur(ILLISIBLE.into()))?;
+            for p in l {
+                verifier_adapte(b, p.adapte.as_ref())?;
+            }
+            return Ok(nr::Revalidee { valeur: PacksLus { packs: l.to_vec(), ecartes: 0, reessayer_apres: None }, etag: Some(e.trim().to_string()), inchangee: true });
+        };
+        let (_, v, ra) = match corps_de_pack(r.statut, &r.octets, r.reessayer_apres, false, false) {
             Err(Erreur::Introuvable(_)) => return Err(Erreur::Introuvable(PACKS_INCONNUS.into())),
-            r => r?,
+            lu => lu?,
         };
         // Jamais une liste préparée pour une autre boutique que celle demandée (l'écho, puis chaque `adapte`).
         verifier_boutique_servie(b, v.get("boutique"))?;
@@ -801,9 +800,39 @@ impl nr::Relais<'_> {
         for p in &packs {
             verifier_adapte(b, p.adapte.as_ref())?;
         }
-        Ok(PacksLus { packs, ecartes, reessayer_apres: ra })
+        let lus = PacksLus { packs, ecartes, reessayer_apres: ra };
+        let etag = if lus.en_preparation() { None } else { r.etag.a_ranger() };
+        Ok(nr::Revalidee { valeur: lus, etag, inchangee: false })
     }
+}
 
+/// Les statuts d'une question sur les packs traduits par [`corps_de_pack`] (et non par le relais).
+const PASSER_PACK: [u16; 4] = [400, 403, 404, 409];
+
+/// Une réponse sur les packs → (statut, corps lu, `Retry-After`) : 400, 403, 404 et 409 (sauf un 409 `pack_change` quand
+/// `passer_409`) deviennent l'erreur propre aux packs ; `avec_preset` : un 400 `pack_invalide` est le refus du preset.
+fn corps_de_pack(statut: u16, o: &[u8], ra: Option<u64>, passer_409: bool, avec_preset: bool) -> Resultat<(u16, Value, Option<u64>)> {
+    let v: Value = serde_json::from_slice(o).unwrap_or(Value::Null);
+    // Un 202 (calcul en cours) peut venir sans corps : rendu tel quel, avant le contrôle du corps.
+    if statut == 202 {
+        return Ok((statut, v, ra));
+    }
+    if statut == 409 && passer_409 && v["code"].as_str() == Some("pack_change") {
+        return Ok((statut, v, ra));
+    }
+    if statut == 400 && avec_preset && v["code"].as_str() == Some("pack_invalide") {
+        return Err(Erreur::Refus(PRESET_PAS_PROPOSE.into()));
+    }
+    if let Some(e) = erreur_pack(statut, o) {
+        return Err(e);
+    }
+    if v.is_null() {
+        return Err(Erreur::Serveur(ILLISIBLE.into()));
+    }
+    Ok((statut, v, ra))
+}
+
+impl nr::Relais<'_> {
     /// `GET /nexus/{jeu}/pack/{id}` : le pack complet (sans boutique : comme au 1.64).
     pub async fn pack(&self, domaine: &str, id: &str) -> Resultat<Pack> {
         Ok(self.pack_selon(domaine, id, None).await?.0)
@@ -1700,5 +1729,97 @@ mod tests {
         for m in [liste, un, copier] {
             m.assert();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_175 {
+    //! ZR1-f2 (contrat 1.75) : l'ETag de la liste des packs (exemples réels de `fixtures/nexus164` et `nexus171`).
+    use super::exemples_164::PACKS;
+    use super::exemples_171 as r171;
+    use super::*;
+    use httpmock::prelude::*;
+
+    const ETAG: &str = "\"0123456789abcdef01234567\"";
+    const ROUTE: &str = "/api/jeux/v1/nexus/skyrimspecialedition/packs";
+
+    fn sans_inm(r: &HttpMockRequest) -> bool {
+        !r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case("if-none-match")))
+    }
+
+    /// 200 avec ETag : rendu à ranger ; 304 au même ETag : la liste gardée, sans rien d'écarté ni de relecture.
+    #[tokio::test]
+    async fn la_liste_des_packs_se_revalide_par_son_etag() {
+        let s = MockServer::start();
+        let entiere = s.mock(|w, t| {
+            w.method(GET).path(ROUTE).matches(sans_inm);
+            t.status(200).header("ETag", ETAG).body(PACKS);
+        });
+        let inchangee = s.mock(|w, t| {
+            w.method(GET).path(ROUTE).header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let lu = r.packs_si("skyrimspecialedition", None, None).await.unwrap();
+        assert_eq!((lu.etag.as_deref(), lu.inchangee, lu.valeur.packs.len()), (Some(ETAG), false, 2));
+        let gardee = vec![lu.valeur.packs[0].clone()];
+        let lu = r.packs_si("skyrimspecialedition", None, Some((ETAG, &gardee))).await.unwrap();
+        assert_eq!(lu, nr::Revalidee { valeur: PacksLus { packs: gardee, ecartes: 0, reessayer_apres: None }, etag: Some(ETAG.into()), inchangee: true });
+        // La lecture d'aujourd'hui (`packs`) n'envoie jamais If-None-Match.
+        assert_eq!(r.packs("skyrimspecialedition", None).await.unwrap().packs.len(), 2);
+        entiere.assert_hits(2);
+        inchangee.assert_hits(1);
+    }
+
+    /// Contrat 1.75 § 3 : une liste avec un pack `en_preparation` n'est jamais rangée avec un ETag (même s'il en portait).
+    #[tokio::test]
+    async fn une_liste_en_preparation_n_a_pas_d_etag_a_ranger() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path(ROUTE).query_param("boutique", "gog");
+            t.status(200).header("Retry-After", "5").header("ETag", ETAG).body(r171::SK_GOG_PACKS_EN_PREPARATION);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let lu = r.packs_si("skyrimspecialedition", Some("gog"), None).await.unwrap();
+        assert!(lu.valeur.en_preparation());
+        assert_eq!((lu.etag, lu.valeur.reessayer_apres), (None, Some(5)));
+    }
+
+    /// Sur un 304, la liste gardée repasse les mêmes contrôles : un pack adapté à une AUTRE copie est refusé.
+    #[tokio::test]
+    async fn un_304_recontrole_les_packs_gardes() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path(ROUTE).query_param("boutique", "epic").header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let (mut l, _) = lire_packs(&serde_json::from_str(r171::SK_GOG_PACKS_EN_PREPARATION).unwrap()).unwrap();
+        assert_eq!(l[0].adapte.as_ref().unwrap().boutique.as_deref(), Some("gog"));
+        assert!(matches!(r.packs_si("skyrimspecialedition", Some("epic"), Some((ETAG, &l))).await, Err(Erreur::Serveur(m)) if m == ILLISIBLE));
+        // La même liste, adaptée à la copie demandée : acceptée.
+        l[0].adapte.as_mut().unwrap().boutique = Some("epic".into());
+        assert!(r.packs_si("skyrimspecialedition", Some("epic"), Some((ETAG, &l))).await.unwrap().inchangee);
+    }
+
+    /// Un 404 revalidé garde la phrase des packs inconnus (comme la lecture d'aujourd'hui).
+    #[tokio::test]
+    async fn un_404_revalide_reste_des_packs_inconnus() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path(ROUTE);
+            t.status(404).json_body(serde_json::json!({"ok": false, "code": "introuvable"}));
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let gardee: Vec<PackResume> = vec![];
+        assert!(matches!(r.packs_si("skyrimspecialedition", None, Some((ETAG, &gardee))).await, Err(Erreur::Introuvable(m)) if m == PACKS_INCONNUS));
     }
 }

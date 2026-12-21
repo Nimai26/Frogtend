@@ -72,6 +72,53 @@ impl<T: Clone> MemoireCourte<T> {
     }
 }
 
+/// Au plus ce nombre d'entrées dans une [`MemoireEtag`] (les plus anciennes partent d'abord).
+pub const ETAG_ENTREES_MAX: usize = 64;
+
+/// ZR1-f2 (contrat 1.75) : une mémoire de l'ETag d'une réponse et de cette réponse, rangés par (place de la session, clé)
+/// — en mémoire seulement, jamais sur le disque, chaque entrée au plus la durée donnée par l'appelant. Elle ne sert qu'à
+/// envoyer `If-None-Match` : la réponse gardée n'est rendue qu'après un 304 de Firehouse (rien n'a changé).
+pub struct MemoireEtag<T> {
+    cases: std::sync::Mutex<BTreeMap<(PathBuf, String), (Instant, String, T)>>,
+}
+
+impl<T: Clone> MemoireEtag<T> {
+    pub const fn nouvelle() -> Self {
+        MemoireEtag { cases: std::sync::Mutex::new(BTreeMap::new()) }
+    }
+
+    fn verrou(&self) -> std::sync::MutexGuard<'_, BTreeMap<(PathBuf, String), (Instant, String, T)>> {
+        self.cases.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// L'ETag et la réponse gardés pour cette place et cette clé, s'ils ont moins de `duree`.
+    pub fn lire(&self, place: &Path, cle: &str, duree: Duration) -> Option<(String, T)> {
+        let c = self.verrou();
+        let (t, e, v) = c.get(&(place.to_path_buf(), cle.to_string()))?;
+        (Instant::now().saturating_duration_since(*t) < duree).then(|| (e.clone(), v.clone()))
+    }
+
+    /// Range l'ETag `etag` et sa réponse (la plus ancienne entrée part au-delà de [`ETAG_ENTREES_MAX`]).
+    pub fn ranger(&self, place: &Path, cle: &str, etag: &str, v: &T) {
+        let mut c = self.verrou();
+        c.insert((place.to_path_buf(), cle.to_string()), (Instant::now(), etag.to_string(), v.clone()));
+        while c.len() > ETAG_ENTREES_MAX {
+            let Some(plus_vieille) = c.iter().min_by_key(|(_, (t, _, _))| *t).map(|(k, _)| k.clone()) else { break };
+            c.remove(&plus_vieille);
+        }
+    }
+
+    /// Oublie l'ETag de cette place et de cette clé.
+    pub fn oublier(&self, place: &Path, cle: &str) {
+        self.verrou().remove(&(place.to_path_buf(), cle.to_string()));
+    }
+
+    /// Oublie tout ce qui a été rangé sous ce dossier de profil (toutes ses places : tous ses jetons).
+    pub fn oublier_sous(&self, dossier: &Path) {
+        self.verrou().retain(|(place, _), _| !place.starts_with(dossier));
+    }
+}
+
 /// La place d'une session dans une mémoire courte : le dossier de son profil ET l'empreinte de son jeton (un autre jeton
 /// posé sur le même profil, peut-être d'un autre grade, ne relit jamais ce que l'ancien avait reçu). L'empreinte n'est
 /// qu'une clé en mémoire : jamais écrite, jamais journalisée.
@@ -183,5 +230,26 @@ mod tests {
         let (a, b) = tokio::join!(m.obtenir(d, "k", LONGTEMPS, || true, lire), m.obtenir(d, "k", LONGTEMPS, || true, lire));
         assert_eq!((a.unwrap(), b.unwrap()), (3, 3));
         assert_eq!(n.load(Ordering::SeqCst), 1);
+    }
+
+    /// ZR1-f2 : la mémoire des ETag rend ce qui a été rangé pour CETTE place, pas au-delà de sa durée, oublie sur demande
+    /// et ne dépasse jamais `ETAG_ENTREES_MAX` entrées (la plus ancienne part).
+    #[test]
+    fn la_memoire_des_etag_est_par_place_bornee_et_oubliable() {
+        let m = MemoireEtag::<u32>::nouvelle();
+        let (a, b) = (Path::new("admin#jeton-a"), Path::new("mineur#jeton-b"));
+        m.ranger(a, "savoir:x", "\"e1\"", &1);
+        assert_eq!(m.lire(a, "savoir:x", LONGTEMPS), Some(("\"e1\"".to_string(), 1)));
+        assert_eq!(m.lire(b, "savoir:x", LONGTEMPS), None, "jamais l'ETag d'une autre place");
+        assert_eq!(m.lire(a, "savoir:y", LONGTEMPS), None);
+        assert_eq!(m.lire(a, "savoir:x", Duration::ZERO), None, "trop vieux");
+        m.oublier(a, "savoir:x");
+        assert_eq!(m.lire(a, "savoir:x", LONGTEMPS), None);
+        for i in 0..(ETAG_ENTREES_MAX as u32 + 5) {
+            m.ranger(a, &format!("k{i}"), "\"e\"", &i);
+        }
+        assert_eq!(m.verrou().len(), ETAG_ENTREES_MAX);
+        assert_eq!(m.lire(a, "k0", LONGTEMPS), None, "la plus ancienne est partie");
+        assert!(m.lire(a, &format!("k{}", ETAG_ENTREES_MAX as u32 + 4), LONGTEMPS).is_some());
     }
 }

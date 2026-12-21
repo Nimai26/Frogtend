@@ -425,16 +425,66 @@ pub(crate) async fn anti_triche_du_jeu(noyau: &Noyau, id: i64) -> Resultat<Optio
 /// CL-a (18/12) : le savoir d'un jeu de Nexus, gardé en MÉMOIRE seulement, [`SAVOIR_DUREE`] au plus, par profil et par
 /// jeton — pour que l'ÉCRAN d'une même ouverture (« 📚 Trouver des mods » : `mods_pc_savoir` ; bandeau anti-triche :
 /// `mods_risque`) ne le demande pas deux fois. ⚠ Règle de Frogtend (pas une clause du contrat ; voir « Jamais gardé »
-/// d'[`anti_triche_du_jeu`]) : l'anti-triche du savoir ne se garde JAMAIS durablement. Cette mémoire n'est ni sur le disque, ni longue (quelques secondes : la
-/// même ouverture), ni lue par la POSE, Cheat Engine ou les packs, qui relisent toujours le savoir chez Firehouse.
+/// d'[`anti_triche_du_jeu`]) : l'anti-triche du savoir ne se garde JAMAIS durablement. Cette mémoire n'est ni sur le
+/// disque, ni longue (quelques secondes : la même ouverture), ni lue par la POSE, Cheat Engine ou les packs, qui relisent
+/// toujours le savoir chez Firehouse. ZR1-f2 : au-delà de ces secondes, l'écran relit le savoir avec l'ETag de
+/// [`SAVOIRS_ETAG`] (en mémoire, 1 h au plus) : le savoir gardé n'est rendu qu'après un 304 de Firehouse, c'est-à-dire
+/// quand Firehouse vient de dire qu'il n'a pas changé.
 static SAVOIRS_COURTS: crate::memoire_courte::MemoireCourte<nr::SavoirNexus> = crate::memoire_courte::MemoireCourte::nouvelle();
 const SAVOIR_DUREE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Le savoir de `domaine` (de `boutique`) pour l'écran de cette ouverture : celui reçu il y a moins de [`SAVOIR_DUREE`]
 /// par CETTE session, sinon relu.
+///
+/// ZR1-f2 (contrat 1.75) : relu avec l'ETag du dernier savoir reçu par l'ÉCRAN ([`SAVOIRS_ETAG`], en mémoire seulement) ;
+/// un 304 accepté rend ce savoir-là (Firehouse vient de dire qu'il n'a pas changé).
 pub(crate) async fn savoir_de_l_ouverture(s: &crate::noyau::Session, relais: &nr::Relais<'_>, domaine: &str, boutique: Option<&str>) -> Resultat<nr::SavoirNexus> {
     let cle = format!("savoir:{domaine}@{}", boutique.unwrap_or(""));
-    SAVOIRS_COURTS.obtenir(&crate::memoire_courte::place_de_session(s), &cle, SAVOIR_DUREE, || !s.est_perimee(), || relais.savoir(domaine, boutique)).await
+    let place = crate::memoire_courte::place_de_session(s);
+    SAVOIRS_COURTS.obtenir(&place, &cle, SAVOIR_DUREE, || !s.est_perimee(), || savoir_revalide(&place, &cle, || s.est_perimee(), relais, domaine, boutique)).await
+}
+
+/// ZR1-f2 (contrat 1.75) : l'ETag du savoir lu par l'ÉCRAN et ce savoir, par profil et par jeton (`place_de_session`),
+/// en MÉMOIRE seulement (jamais sur le disque, [`SAVOIR_ETAG_DUREE`] au plus). Ni la POSE, ni Cheat Engine, ni les packs
+/// ne le lisent : ils relisent toujours le savoir en entier ([`nr::Relais::savoir`], jamais `If-None-Match`).
+static SAVOIRS_ETAG: crate::memoire_courte::MemoireEtag<nr::SavoirNexus> = crate::memoire_courte::MemoireEtag::nouvelle();
+const SAVOIR_ETAG_DUREE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// ZR1-f2 : oublie les ETag de savoir gardés pour ce dossier de profil (tous ses jetons). Appelé par le noyau quand la
+/// session est remplacée (`installer_session` : ouverture, changement de jeton, reconnexion, fermeture).
+pub(crate) fn oublier_savoirs_etag(dossier_profil: &std::path::Path) {
+    SAVOIRS_ETAG.oublier_sous(dossier_profil);
+}
+
+/// Tests : un ETag de savoir est-il gardé pour cette place et cette clé ?
+#[cfg(test)]
+pub(crate) fn savoir_etag_garde(place: &std::path::Path, cle: &str) -> bool {
+    SAVOIRS_ETAG.lire(place, cle, SAVOIR_ETAG_DUREE).is_some()
+}
+
+/// Tests : range un ETag de savoir (comme le ferait une lecture de l'écran).
+#[cfg(test)]
+pub(crate) fn ranger_savoir_etag(place: &std::path::Path, cle: &str, etag: &str) {
+    SAVOIRS_ETAG.ranger(place, cle, etag, &nr::SavoirNexus::default());
+}
+
+/// Le savoir revalidé par l'ETag gardé pour `place`/`cle` ; l'ETag reçu est rangé (sauf session remplacée), ou l'ancien
+/// oublié quand la réponse n'en porte pas de valable ou que la lecture échoue.
+pub(crate) async fn savoir_revalide(place: &std::path::Path, cle: &str, perimee: impl Fn() -> bool, relais: &nr::Relais<'_>, domaine: &str, boutique: Option<&str>) -> Resultat<nr::SavoirNexus> {
+    let gardee = SAVOIRS_ETAG.lire(place, cle, SAVOIR_ETAG_DUREE);
+    match relais.savoir_si(domaine, boutique, gardee.as_ref().map(|(e, v)| (e.as_str(), v))).await {
+        Ok(r) => {
+            match (&r.etag, perimee()) {
+                (Some(e), false) => SAVOIRS_ETAG.ranger(place, cle, e, &r.valeur),
+                _ => SAVOIRS_ETAG.oublier(place, cle),
+            }
+            Ok(r.valeur)
+        }
+        Err(e) => {
+            SAVOIRS_ETAG.oublier(place, cle);
+            Err(e)
+        }
+    }
 }
 
 /// Comme [`anti_triche_du_jeu`], mais d'après le savoir du domaine `domaine` quand il est donné (celui qui sera POSÉ :
@@ -629,6 +679,13 @@ pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, li
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let boutique = boutique_nexus(&j);
+    // ZR1-f2 (contrat 1.75) : l'ETag et la première page gardés pour la MÊME clé que celle écrite plus bas
+    // ([`cle_de_page`]), pour revalider la page (304).
+    let gardee = |version: Option<&str>| -> Option<(String, nr::ListeTous)> {
+        let cle = cle_de_page(&liste, offset, q.as_deref(), count, tri.as_deref(), categorie.as_deref(), boutique.as_deref(), version)?;
+        lire_premiere_page_etag(&s.dossier, &domaine, &cle)
+    };
     let lu = async {
         let (l, version) = if liste == "tous" {
             let v = match version_du_jeu(&s, &relais, &j, &domaine).await? {
@@ -641,9 +698,13 @@ pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, li
                 }
                 None => return Err(Erreur::Refus(SANS_VERSION.into())),
             };
-            (relais.mods_tous(&domaine, offset, count, &nr::VersionJeu { boutique: None, affichee: None, exe: Some(v.clone()) }, q.as_deref(), tri.as_deref(), categorie.as_deref()).await?, Some(v))
+            let g = gardee(Some(&v));
+            let g = g.as_ref().map(|(e, l)| (e.as_str(), l));
+            (relais.mods_tous_si(&domaine, offset, count, &nr::VersionJeu { boutique: None, affichee: None, exe: Some(v.clone()) }, q.as_deref(), tri.as_deref(), categorie.as_deref(), g).await?, Some(v))
         } else {
-            (relais.mods_liste(&domaine, &liste, offset, count, q.as_deref(), tri.as_deref(), categorie.as_deref()).await?, None)
+            let g = gardee(None);
+            let g = g.as_ref().map(|(e, l)| (e.as_str(), l));
+            (relais.mods_liste_si(&domaine, &liste, offset, count, q.as_deref(), tri.as_deref(), categorie.as_deref(), g).await?, None)
         };
         Ok::<_, Erreur>((l, version))
     }
@@ -655,10 +716,17 @@ pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, li
         Err(_) if liste == "tous" => version_retenue(&s.dossier, id, &domaine).flatten(),
         Err(_) => None,
     };
-    let premiere = offset == 0 && q.as_deref().map(str::trim).unwrap_or("").is_empty() && (liste != "tous" || version.is_some());
-    let boutique = boutique_nexus(&j);
-    let cle = CleListe { liste: &liste, count, tri: tri.as_deref(), categorie: categorie.as_deref(), boutique: boutique.as_deref(), version_exe: version.as_deref() };
-    suite_de_la_page(&s, &domaine, premiere.then_some(&cle), lu.map(|(l, _)| l))
+    let cle = cle_de_page(&liste, offset, q.as_deref(), count, tri.as_deref(), categorie.as_deref(), boutique.as_deref(), version.as_deref());
+    suite_de_la_page(&s, &domaine, cle.as_ref(), lu.map(|(l, _)| (l.valeur, l.etag)))
+}
+
+/// La clé d'une PREMIÈRE page (pur) : l'offset 0, jamais une recherche (`q`), et, pour « tous », une version connue
+/// (rien n'est gardé sous une version devinée) ; sinon `None` (rien de gardé, rien de revalidé). La même fonction donne
+/// la clé lue (revalidation, page montrée d'abord) et la clé écrite.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cle_de_page<'a>(liste: &'a str, offset: u64, q: Option<&str>, count: u64, tri: Option<&'a str>, categorie: Option<&'a str>, boutique: Option<&'a str>, version: Option<&'a str>) -> Option<CleListe<'a>> {
+    let premiere = offset == 0 && q.map(str::trim).unwrap_or("").is_empty() && (liste != "tous" || version.is_some());
+    premiere.then_some(CleListe { liste, count, tri, categorie, boutique, version_exe: if liste == "tous" { version } else { None } })
 }
 
 /// Lot CL (18/12) : ce que devient une page lue. Reçue : jamais rendue à une session remplacée (un autre profil) ; la
@@ -668,14 +736,16 @@ pub async fn mods_pc_liste(noyau: State<'_, Noyau>, id: i64, domaine: String, li
 /// sera plus jamais montrée ; une réponse reçue mais inutilisable (illisible, Nexus coupé…) devient
 /// [`Erreur::Inutilisable`] : l'interface ne la prend jamais pour « hors ligne » ([`nr::panne_passagere`]). Le reste
 /// (réseau, 5xx, quota 429…) est rendu tel quel et ne touche pas à la page gardée.
-pub(crate) fn suite_de_la_page(s: &crate::noyau::Session, domaine: &str, cle: Option<&CleListe>, lu: Resultat<nr::ListeTous>) -> Resultat<nr::ListeTous> {
+/// ZR1-f2 (contrat 1.75) : la page reçue vient avec l'ETag à ranger à côté d'elle (`None` : aucun, l'ancien ETag de
+/// cette page est effacé avec elle).
+pub(crate) fn suite_de_la_page(s: &crate::noyau::Session, domaine: &str, cle: Option<&CleListe>, lu: Resultat<(nr::ListeTous, Option<String>)>) -> Resultat<nr::ListeTous> {
     match lu {
-        Ok(l) => {
+        Ok((l, etag)) => {
             if s.est_perimee() {
                 return Err(Erreur::Perimee("Le profil a changé.".into()));
             }
             if let Some(c) = cle {
-                garder_premiere_page(s, domaine, c, &l, maintenant_ms());
+                garder_premiere_page(s, domaine, c, &l, maintenant_ms(), etag.as_deref());
             }
             Ok(l)
         }
@@ -733,9 +803,12 @@ pub struct ListeGardee {
     pub garde_le_ms: u64,
 }
 
-pub(crate) fn garder_premiere_page(s: &crate::noyau::Session, domaine: &str, cle: &CleListe, l: &nr::ListeTous, garde_le_ms: u64) {
+/// ZR1-f2 (contrat 1.75) : la première page et son ETag (`{garde_le_ms, liste, etag}`) ; un ETag pas valable
+/// ([`nr::etag_valable`]) n'est jamais écrit.
+pub(crate) fn garder_premiere_page(s: &crate::noyau::Session, domaine: &str, cle: &CleListe, l: &nr::ListeTous, garde_le_ms: u64, etag: Option<&str>) {
     let Ok(liste) = serde_json::to_value(l) else { return };
-    let Ok(octets) = serde_json::to_vec(&serde_json::json!({ "garde_le_ms": garde_le_ms, "liste": liste })) else { return };
+    let etag = etag.filter(|e| nr::etag_valable(e));
+    let Ok(octets) = serde_json::to_vec(&serde_json::json!({ "garde_le_ms": garde_le_ms, "liste": liste, "etag": etag })) else { return };
     if octets.len() > LISTE_GARDEE_MAX {
         return;
     }
@@ -744,6 +817,11 @@ pub(crate) fn garder_premiere_page(s: &crate::noyau::Session, domaine: &str, cle
 
 /// La première page gardée (absente, trop grosse ou illisible : `None`).
 pub(crate) fn lire_premiere_page(dossier_profil: &std::path::Path, domaine: &str, cle: &CleListe) -> Option<ListeGardee> {
+    lire_page_et_etag(dossier_profil, domaine, cle).map(|(g, _)| g)
+}
+
+/// Le fichier de la première page, lu UNE fois : la page (telle que l'interface la reçoit) et son ETag s'il est valable.
+fn lire_page_et_etag(dossier_profil: &std::path::Path, domaine: &str, cle: &CleListe) -> Option<(ListeGardee, Option<String>)> {
     let f = fichier_liste_gardee(dossier_profil, domaine, cle);
     if std::fs::metadata(&f).ok()?.len() as usize > LISTE_GARDEE_MAX {
         return None;
@@ -754,7 +832,16 @@ pub(crate) fn lire_premiere_page(dossier_profil: &std::path::Path, domaine: &str
     if !liste.get("mods").is_some_and(|m| m.is_array()) {
         return None;
     }
-    Some(ListeGardee { liste, garde_le_ms: v.get("garde_le_ms")?.as_u64()? })
+    let etag = v.get("etag").and_then(|e| e.as_str()).filter(|e| nr::etag_valable(e)).map(String::from);
+    Some((ListeGardee { liste, garde_le_ms: v.get("garde_le_ms")?.as_u64()? }, etag))
+}
+
+/// ZR1-f2 (contrat 1.75) : l'ETag et la première page gardés, relue comme une page reçue, pour revalider la page. `None` :
+/// rien de gardé, pas d'ETag (une page d'avant ZR1-f2), un ETag pas valable, ou une page illisible — alors la page est
+/// relue en entier, sans `If-None-Match`.
+pub(crate) fn lire_premiere_page_etag(dossier_profil: &std::path::Path, domaine: &str, cle: &CleListe) -> Option<(String, nr::ListeTous)> {
+    let (g, etag) = lire_page_et_etag(dossier_profil, domaine, cle)?;
+    Some((etag?, serde_json::from_value(g.liste).ok()?))
 }
 
 /// 🧩 CL-b : la PREMIÈRE page gardée pour ce profil (rien n'est demandé à Firehouse), à montrer tout de suite pendant
@@ -776,7 +863,7 @@ pub async fn mods_pc_liste_gardee(noyau: State<'_, Noyau>, id: i64, domaine: Str
         None
     };
     let boutique = boutique_nexus(&j);
-    let cle = CleListe { liste: &liste, count, tri: tri.as_deref(), categorie: categorie.as_deref(), boutique: boutique.as_deref(), version_exe: version.as_deref() };
+    let Some(cle) = cle_de_page(&liste, 0, None, count, tri.as_deref(), categorie.as_deref(), boutique.as_deref(), version.as_deref()) else { return Ok(None) };
     let g = lire_premiere_page(&s.dossier, &domaine, &cle);
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
@@ -3269,7 +3356,7 @@ mod tests {
         let s = session(d.path(), "seb");
         let l: nr::ListeTous = serde_json::from_str(include_str!("../../fixtures/nexus162/mods-cyberpunk-recommandes-4415.json")).unwrap();
         assert!(!l.mods.is_empty());
-        garder_premiere_page(&s, "cyberpunk2077", &cle("recommandes", None), &l, 1_797_000_000_000);
+        garder_premiere_page(&s, "cyberpunk2077", &cle("recommandes", None), &l, 1_797_000_000_000, None);
         let g = lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes", None)).unwrap();
         assert_eq!(g.garde_le_ms, 1_797_000_000_000);
         assert_eq!(g.liste, serde_json::to_value(&l).unwrap(), "la page telle que l'interface l'avait reçue");
@@ -3288,7 +3375,7 @@ mod tests {
         let l: nr::ListeTous = serde_json::from_str(include_str!("../../fixtures/nexus162/mods-cyberpunk-recommandes-4415.json")).unwrap();
         let c = cle("recommandes", None);
         let gardee = || lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes", None)).is_some();
-        assert!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Ok(l.clone())).is_ok());
+        assert!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Ok((l.clone(), None))).is_ok());
         assert!(gardee(), "la première page reçue est gardée");
         for e in [Erreur::Reseau("coupé".into()), Erreur::Serveur("Firehouse est occupé".into()), Erreur::Refus("quota".into())] {
             assert_eq!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Err(e.clone())), Err(e));
@@ -3302,7 +3389,7 @@ mod tests {
         assert!(gardee());
         assert!(matches!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Err(Erreur::JetonRefuse("refusé".into()))), Err(Erreur::JetonRefuse(_))));
         assert!(!gardee(), "un jeton refusé efface la première page gardée");
-        suite_de_la_page(&s, "cyberpunk2077", Some(&c), Ok(l)).unwrap();
+        suite_de_la_page(&s, "cyberpunk2077", Some(&c), Ok((l, None))).unwrap();
         assert!(matches!(suite_de_la_page(&s, "cyberpunk2077", Some(&c), Err(Erreur::Introuvable("absent".into()))), Err(Erreur::Introuvable(_))));
         assert!(!gardee(), "un jeu inconnu ou caché efface la première page gardée");
     }
@@ -3335,13 +3422,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (admin, mineur) = (d.path().join("admin"), d.path().join("mineur"));
         let l: nr::ListeTous = serde_json::from_str(include_str!("../../fixtures/nexus162/mods-cyberpunk-recommandes-4415.json")).unwrap();
-        garder_premiere_page(&session(&admin, "admin"), "x", &cle("recommandes", None), &l, 1);
+        garder_premiere_page(&session(&admin, "admin"), "x", &cle("recommandes", None), &l, 1, None);
         assert!(lire_premiere_page(&admin, "x", &cle("recommandes", None)).is_some());
         assert!(lire_premiere_page(&mineur, "x", &cle("recommandes", None)).is_none());
         // Session remplacée : rien n'est écrit.
         let s = session(&mineur, "mineur");
         s.perimer();
-        garder_premiere_page(&s, "x", &cle("recommandes", None), &l, 1);
+        garder_premiere_page(&s, "x", &cle("recommandes", None), &l, 1, None);
         assert!(lire_premiere_page(&mineur, "x", &cle("recommandes", None)).is_none());
         // Abîmé, ou sans `mods` : rien.
         let f = fichier_liste_gardee(&admin, "x", &cle("essentiels", None));
@@ -4159,5 +4246,157 @@ mod tests_170 {
         assert_eq!((v.duree_min, v.duree_max, v.duree_s_min, v.duree_s_max), (1, 1, Some(0), Some(5)));
         let o: nr::OutilNexus = serde_json::from_value(serde_json::json!({"cle": "reshade"})).unwrap();
         assert_eq!(OutilVu::de(&o, None).duree_s_max, None);
+    }
+}
+
+#[cfg(test)]
+mod tests_175 {
+    //! ZR1-f2 (contrat 1.75) : l'ETag rangé avec la première page des mods, et celui du savoir de l'écran (en mémoire).
+    use super::*;
+    use httpmock::prelude::*;
+
+    const ETAG: &str = "\"0123456789abcdef01234567\"";
+
+    fn session(dossier: &std::path::Path) -> std::sync::Arc<crate::noyau::Session> {
+        crate::noyau::Session::nouvelle(
+            crate::profils::ProfilVisible { id: "seb".into(), nom: "seb".into(), protege: false },
+            dossier.to_path_buf(),
+            crate::source::Source::Simulee,
+            crate::ludotheque::Cache::en_memoire().unwrap(),
+        )
+    }
+
+    fn cle(liste: &str) -> CleListe<'_> {
+        CleListe { liste, count: 25, tri: None, categorie: None, boutique: Some("gog"), version_exe: None }
+    }
+
+    fn page() -> nr::ListeTous {
+        serde_json::from_str(include_str!("../../fixtures/nexus162/mods-cyberpunk-recommandes-4415.json")).unwrap()
+    }
+
+    fn sans_inm(r: &HttpMockRequest) -> bool {
+        !r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case("if-none-match")))
+    }
+
+    /// La page reçue avec son ETag se range et se relit TELLE QUELLE (la page d'un 304 est celle que l'écran avait).
+    #[test]
+    fn la_premiere_page_se_range_avec_son_etag() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        suite_de_la_page(&s, "cyberpunk2077", Some(&cle("recommandes")), Ok((page(), Some(ETAG.into())))).unwrap();
+        assert_eq!(lire_premiere_page_etag(d.path(), "cyberpunk2077", &cle("recommandes")), Some((ETAG.to_string(), page())));
+        // L'écran relit toujours la même page (sans l'ETag, qui ne lui est jamais montré).
+        let g = lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes")).unwrap();
+        assert_eq!(g.liste, serde_json::to_value(page()).unwrap());
+        assert!(serde_json::to_value(&g).unwrap().get("etag").is_none());
+        // Une page reçue sans ETag efface l'ancien.
+        suite_de_la_page(&s, "cyberpunk2077", Some(&cle("recommandes")), Ok((page(), None))).unwrap();
+        assert_eq!(lire_premiere_page_etag(d.path(), "cyberpunk2077", &cle("recommandes")), None);
+        assert!(lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes")).is_some());
+    }
+
+    #[test]
+    fn un_etag_pas_valable_n_est_jamais_range_avec_la_page() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        let long = format!("\"{}\"", "a".repeat(nr::ETAG_MAX));
+        garder_premiere_page(&s, "cyberpunk2077", &cle("recommandes"), &page(), 1, Some(&long));
+        let f = fichier_liste_gardee(d.path(), "cyberpunk2077", &cle("recommandes"));
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert!(v["etag"].is_null());
+        // Écrit à la main avec un caractère de contrôle : jamais relu comme ETag.
+        std::fs::write(&f, serde_json::to_vec(&serde_json::json!({"garde_le_ms": 1, "liste": page(), "etag": "\"a\u{1}b\""})).unwrap()).unwrap();
+        assert_eq!(lire_premiere_page_etag(d.path(), "cyberpunk2077", &cle("recommandes")), None);
+        // Une page d'avant ZR1-f2 (sans champ `etag`) : relue en entier, jamais revalidée.
+        std::fs::write(&f, serde_json::to_vec(&serde_json::json!({"garde_le_ms": 1, "liste": page()})).unwrap()).unwrap();
+        assert_eq!(lire_premiere_page_etag(d.path(), "cyberpunk2077", &cle("recommandes")), None);
+        assert!(lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes")).is_some());
+    }
+
+    /// Le savoir de l'écran : la 1re lecture range son ETag EN MÉMOIRE, la 2e l'envoie et le 304 rend le même savoir ;
+    /// une session remplacée ne range rien ; une erreur oublie l'ETag. Rien n'est écrit dans le dossier du profil.
+    #[tokio::test]
+    async fn le_savoir_de_l_ecran_se_revalide_en_memoire() {
+        let d = tempfile::tempdir().unwrap();
+        let s = MockServer::start();
+        let entier = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir").matches(sans_inm);
+            t.status(200).header("ETag", ETAG).body(include_str!("../../fixtures/nexus162/savoir-xcom2.json"));
+        });
+        let inchange = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir").header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let place = d.path().join("#jeton-test-175");
+        let a = savoir_revalide(&place, "savoir:xcom2@", || false, &r, "xcom2", None).await.unwrap();
+        let b = savoir_revalide(&place, "savoir:xcom2@", || false, &r, "xcom2", None).await.unwrap();
+        assert_eq!(a, b);
+        assert_eq!((entier.hits(), inchange.hits()), (1, 1));
+        // Une session remplacée : l'ETag reçu est oublié, la lecture suivante repart en entier.
+        let place2 = d.path().join("#jeton-test-175-perimee");
+        savoir_revalide(&place2, "savoir:xcom2@", || true, &r, "xcom2", None).await.unwrap();
+        savoir_revalide(&place2, "savoir:xcom2@", || false, &r, "xcom2", None).await.unwrap();
+        assert_eq!((entier.hits(), inchange.hits()), (3, 1));
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0, "rien sur le disque");
+    }
+    /// `savoir_revalide` : une lecture en échec OUBLIE l'ETag gardé ; un 200 sans ETag aussi.
+    #[tokio::test]
+    async fn le_savoir_oublie_son_etag_sur_une_erreur_ou_un_200_sans_etag() {
+        let d = tempfile::tempdir().unwrap();
+        let place = d.path().join("#jeton-test-175-oubli");
+        let c_err = MockServer::start();
+        c_err.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir");
+            t.status(503);
+        });
+        let c = crate::firehouse::Client::nouveau(&c_err.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        ranger_savoir_etag(&place, "savoir:xcom2@", ETAG);
+        assert!(savoir_etag_garde(&place, "savoir:xcom2@"));
+        assert!(savoir_revalide(&place, "savoir:xcom2@", || false, &r, "xcom2", None).await.is_err());
+        assert!(!savoir_etag_garde(&place, "savoir:xcom2@"), "une erreur oublie l'ETag");
+        // Un 200 sans ETag (Firehouse d'avant 1.75) : l'ETag gardé est oublié.
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/xcom2/savoir");
+            t.status(200).body(include_str!("../../fixtures/nexus162/savoir-xcom2.json"));
+        });
+        let c2 = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g2 = std::sync::Mutex::new(nr::Garde::default());
+        let r2 = nr::Relais::avec(&c2, &g2, || 1_795_618_800);
+        ranger_savoir_etag(&place, "savoir:xcom2@", ETAG);
+        savoir_revalide(&place, "savoir:xcom2@", || false, &r2, "xcom2", None).await.unwrap();
+        assert!(!savoir_etag_garde(&place, "savoir:xcom2@"), "un 200 sans ETag oublie l'ancien");
+    }
+
+    /// La clé LUE par `mods_pc_liste` (revalidation) et `mods_pc_liste_gardee` est la clé ÉCRITE : même fonction, même
+    /// fichier, y compris « tous » avec sa version ; jamais de clé pour une page suivante, une recherche, ou « tous » sans
+    /// version.
+    #[test]
+    fn la_cle_lue_est_la_cle_ecrite() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        let ecrite = cle_de_page("tous", 0, None, 25, Some("maj"), Some("visuels"), Some("gog"), Some("2.31")).unwrap();
+        assert_eq!((ecrite.liste, ecrite.version_exe, ecrite.boutique, ecrite.tri, ecrite.categorie), ("tous", Some("2.31"), Some("gog"), Some("maj"), Some("visuels")));
+        suite_de_la_page(&s, "cyberpunk2077", Some(&ecrite), Ok((page(), Some(ETAG.into())))).unwrap();
+        // La lecture de `mods_pc_liste` (offset 0, `q` vide ou blanc) et celle de `mods_pc_liste_gardee` (offset 0, sans q).
+        for lue in [cle_de_page("tous", 0, Some("  "), 25, Some("maj"), Some("visuels"), Some("gog"), Some("2.31")), cle_de_page("tous", 0, None, 25, Some("maj"), Some("visuels"), Some("gog"), Some("2.31"))] {
+            let lue = lue.unwrap();
+            assert_eq!(fichier_liste_gardee(d.path(), "cyberpunk2077", &lue), fichier_liste_gardee(d.path(), "cyberpunk2077", &ecrite));
+            assert_eq!(lire_premiere_page_etag(d.path(), "cyberpunk2077", &lue), Some((ETAG.to_string(), page())));
+        }
+        // Une autre version : une autre clé.
+        let autre = cle_de_page("tous", 0, None, 25, Some("maj"), Some("visuels"), Some("gog"), Some("2.4")).unwrap();
+        assert_ne!(fichier_liste_gardee(d.path(), "cyberpunk2077", &autre), fichier_liste_gardee(d.path(), "cyberpunk2077", &ecrite));
+        // Pas de clé : page suivante, recherche, « tous » sans version.
+        assert!(cle_de_page("tous", 25, None, 25, None, None, None, Some("2.31")).is_none());
+        assert!(cle_de_page("recommandes", 0, Some("cyber"), 25, None, None, None, None).is_none());
+        assert!(cle_de_page("tous", 0, None, 25, None, None, None, None).is_none());
+        // Une autre liste n'a jamais de version dans sa clé (lue comme écrite).
+        assert_eq!(cle_de_page("recommandes", 0, None, 25, None, None, Some("gog"), Some("2.31")).unwrap().version_exe, None);
     }
 }

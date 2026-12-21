@@ -412,6 +412,8 @@ impl Noyau {
         let ancienne = std::mem::replace(&mut *self.session.lock().await, nouvelle);
         if let Some(a) = ancienne {
             a.perimer();
+            // ZR1-f2 : les ETag de savoir gardés en mémoire pour l'ancienne session partent avec elle.
+            crate::commandes::mods_pc::oublier_savoirs_etag(&a.dossier);
         }
     }
 
@@ -2196,6 +2198,29 @@ mod tests {
     use serde_json::json;
 
     const SIMULE: Connexion = Connexion { adresse: String::new(), simule: true };
+
+    /// ZR1-f2 : remplacer la session (ouverture, changement de jeton, reconnexion, fermeture) vide les ETag de savoir
+    /// gardés en mémoire pour l'ANCIENNE session (tous ses jetons), et ceux d'un autre profil restent.
+    #[tokio::test]
+    async fn remplacer_la_session_vide_les_etag_de_savoir_de_l_ancienne() {
+        let (d, n) = noyau();
+        let dossier = d.path().join("profils").join("seb-175");
+        let autre = d.path().join("profils").join("lea-175");
+        let session = |dossier: &Path| Session::nouvelle(ProfilVisible { id: "seb".into(), nom: "seb".into(), protege: false }, dossier.to_path_buf(), Source::Simulee, Cache::en_memoire().unwrap());
+        n.installer_session(Some(session(&dossier))).await;
+        let (a, b, c) = (dossier.join("#jeton-aaa"), dossier.join("#jeton-bbb"), autre.join("#jeton-ccc"));
+        for p in [&a, &b, &c] {
+            crate::commandes::mods_pc::ranger_savoir_etag(p, "savoir:xcom2@", "\"e\"");
+        }
+        // Le changement de jeton (même dossier) passe par `installer_session`.
+        n.installer_session(Some(session(&dossier))).await;
+        assert!(!crate::commandes::mods_pc::savoir_etag_garde(&a, "savoir:xcom2@"));
+        assert!(!crate::commandes::mods_pc::savoir_etag_garde(&b, "savoir:xcom2@"));
+        assert!(crate::commandes::mods_pc::savoir_etag_garde(&c, "savoir:xcom2@"), "un autre profil garde les siens");
+        crate::commandes::mods_pc::ranger_savoir_etag(&a, "savoir:xcom2@", "\"e\"");
+        n.fermer().await;
+        assert!(!crate::commandes::mods_pc::savoir_etag_garde(&a, "savoir:xcom2@"), "la fermeture aussi");
+    }
 
     /// Lot A des jeux de boutique : un jeu Steam installé (avec son dossier) devient un jeu du PC lancé par Steam ;
     /// désinstallé, sa LIGNE seule part (le dossier n'est jamais touché) ; ses médias iraient dans les données de

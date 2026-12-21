@@ -48,22 +48,55 @@ fn fichiers_packs_du_jeu(dossier_profil: &std::path::Path, domaine: &str) -> Vec
     l
 }
 
-fn lire_liste_gardee(f: &std::path::Path) -> Option<Vec<np::PackResume>> {
+/// ZR1-f2 (contrat 1.75) : la liste gardée et son ETag. Le fichier est `{etag, packs}` ; l'ancienne forme (la liste
+/// nue, avant ZR1-f2) se relit toujours, sans ETag. Un ETag qui n'est pas valable ([`nr::etag_valable`]) est ignoré.
+/// `ecartes` : le nombre d'entrées illisibles écartées à la réception (redit au journal quand un 304 la confirme).
+/// L'ETag n'est jamais journalisé (le `Debug` le masque).
+#[derive(Clone, PartialEq, Default)]
+pub struct ListePacksGardee {
+    pub etag: Option<String>,
+    pub packs: Vec<np::PackResume>,
+    pub ecartes: usize,
+}
+
+impl std::fmt::Debug for ListePacksGardee {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ListePacksGardee").field("etag", &self.etag.as_ref().map(|_| "<masqué>")).field("packs", &self.packs).field("ecartes", &self.ecartes).finish()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct FichierPacks {
+    #[serde(default)]
+    etag: Option<String>,
+    packs: Vec<np::PackResume>,
+    #[serde(default)]
+    ecartes: usize,
+}
+
+fn lire_liste_gardee_etag(f: &std::path::Path) -> Option<ListePacksGardee> {
     if std::fs::metadata(f).map(|m| m.len()).unwrap_or(u64::MAX) > 4 * 1024 * 1024 {
         return None;
     }
-    serde_json::from_slice(&std::fs::read(f).ok()?).ok()
+    let o = std::fs::read(f).ok()?;
+    if let Ok(packs) = serde_json::from_slice::<Vec<np::PackResume>>(&o) {
+        return Some(ListePacksGardee { etag: None, packs, ecartes: 0 });
+    }
+    let l: FichierPacks = serde_json::from_slice(&o).ok()?;
+    Some(ListePacksGardee { etag: l.etag.filter(|e| nr::etag_valable(e)), packs: l.packs, ecartes: l.ecartes })
 }
 
-fn ecrire_liste_gardee(f: &std::path::Path, l: &[np::PackResume]) {
-    if let Some(p) = f.parent() {
-        let _ = std::fs::create_dir_all(p);
-    }
-    if let Ok(o) = serde_json::to_vec(l) {
-        let tmp = f.with_extension("json.tmp");
-        if std::fs::write(&tmp, o).is_ok() {
-            let _ = std::fs::rename(&tmp, f);
-        }
+fn lire_liste_gardee(f: &std::path::Path) -> Option<Vec<np::PackResume>> {
+    lire_liste_gardee_etag(f).map(|l| l.packs)
+}
+
+/// Écrit `{etag, packs, ecartes}` par [`crate::noyau::Session::garder_fichier`] : sous le verrou de la session, refusé à
+/// une session remplacée (jamais la liste reçue avec un jeton laissée pour un autre), écrit à côté sous un nom unique
+/// puis renommé. Un ETag pas valable n'est jamais écrit. Un échec (disque plein, session remplacée) n'écrit rien.
+fn ecrire_liste_gardee(s: &crate::noyau::Session, f: &std::path::Path, l: &ListePacksGardee) {
+    let etag = l.etag.as_deref().filter(|e| nr::etag_valable(e)).map(String::from);
+    if let Ok(o) = serde_json::to_vec(&FichierPacks { etag, packs: l.packs.clone(), ecartes: l.ecartes }) {
+        let _ = s.garder_fichier(f, &o);
     }
 }
 
@@ -72,15 +105,28 @@ pub fn packs_gardes(dossier_profil: &std::path::Path, domaine: &str, boutique: O
     lire_liste_gardee(&fichier_packs(dossier_profil, domaine, boutique))
 }
 
-/// Garde la liste reçue pour ce profil et cette boutique (écrite à côté puis renommée).
-pub fn garder_packs(dossier_profil: &std::path::Path, domaine: &str, boutique: Option<&str>, l: &[np::PackResume]) {
-    ecrire_liste_gardee(&fichier_packs(dossier_profil, domaine, boutique), l);
+/// Garde la liste reçue pour ce profil et cette boutique, sans ETag (jamais pour une session remplacée).
+pub fn garder_packs(s: &crate::noyau::Session, domaine: &str, boutique: Option<&str>, l: &[np::PackResume]) {
+    garder_packs_etag(s, domaine, boutique, &ListePacksGardee { etag: None, packs: l.to_vec(), ecartes: 0 });
+}
+
+/// ZR1-f2 : comme [`garder_packs`], avec l'ETag de la réponse (`None` : aucun, l'ancien est effacé) et le nombre
+/// d'entrées écartées.
+pub fn garder_packs_etag(s: &crate::noyau::Session, domaine: &str, boutique: Option<&str>, l: &ListePacksGardee) {
+    ecrire_liste_gardee(s, &fichier_packs(&s.dossier, domaine, boutique), l);
+}
+
+/// ZR1-f2 : la liste gardée pour ce profil, ce jeu et cette boutique, avec son ETag (absente ou illisible : `None`).
+pub fn packs_gardes_etag(dossier_profil: &std::path::Path, domaine: &str, boutique: Option<&str>) -> Option<ListePacksGardee> {
+    lire_liste_gardee_etag(&fichier_packs(dossier_profil, domaine, boutique))
 }
 
 /// Remplace (ou ajoute, ou retire avec `None`) un pack dans les listes gardées de ce profil pour ce jeu — celle sans
-/// boutique et celle de chaque boutique (un pack personnel est le même partout).
-pub fn majer_pack_garde(dossier_profil: &std::path::Path, domaine: &str, id: &str, p: Option<&np::PackResume>) {
-    for f in fichiers_packs_du_jeu(dossier_profil, domaine) {
+/// boutique et celle de chaque boutique (un pack personnel est le même partout). ZR1-f2 : la liste réécrite PERD son
+/// ETag (elle n'est plus celle que Firehouse a servie : un 304 ne doit jamais la confirmer).
+/// Écrit par la session (jamais pour une session remplacée, voir [`ecrire_liste_gardee`]).
+pub fn majer_pack_garde(s: &crate::noyau::Session, domaine: &str, id: &str, p: Option<&np::PackResume>) {
+    for f in fichiers_packs_du_jeu(&s.dossier, domaine) {
         let mut l = lire_liste_gardee(&f).unwrap_or_default();
         let place = l.iter().position(|x| x.id == id);
         match (place, p) {
@@ -91,7 +137,7 @@ pub fn majer_pack_garde(dossier_profil: &std::path::Path, domaine: &str, id: &st
             }
             (None, None) => continue,
         }
-        ecrire_liste_gardee(&f, &l);
+        ecrire_liste_gardee(s, &f, &ListePacksGardee { etag: None, packs: l, ecartes: 0 });
     }
 }
 
@@ -99,7 +145,7 @@ pub fn majer_pack_garde(dossier_profil: &std::path::Path, domaine: &str, id: &st
 /// remplacée). Rend l'erreur telle quelle.
 pub fn oublier_si_introuvable<T>(s: &crate::noyau::Session, domaine: &str, id: &str, r: Resultat<T>) -> Resultat<T> {
     if matches!(r, Err(Erreur::Introuvable(_))) && !s.est_perimee() {
-        majer_pack_garde(&s.dossier, domaine, id, None);
+        majer_pack_garde(s, domaine, id, None);
     }
     r
 }
@@ -207,16 +253,28 @@ pub fn suivre_preparation(cle: &str, en_preparation: bool, reessayer_apres: Opti
 /// La liste lue chez Firehouse (avec la boutique de la copie), sinon (réseau coupé, Firehouse qui ne répond pas) celle
 /// gardée pour CE profil et CETTE boutique. Rend aussi `relire_dans_s` et `preparation_trop_longue` (jamais hors ligne :
 /// une liste gardée `en_preparation` reste telle quelle, jamais prise pour `pret`, et n'est pas relue en boucle).
-pub async fn packs_du_profil(dossier_profil: &std::path::Path, perimee: impl Fn() -> bool, relais: &nr::Relais<'_>, domaine: &str, boutique: Option<&str>) -> Resultat<PacksDuProfil> {
+///
+/// ZR1-f2 : la liste reçue est écrite par la session (`garder_fichier` : sous son verrou, jamais pour une session
+/// remplacée) ; un 304 accepté rend la liste gardée et son nombre d'entrées écartées à sa réception.
+pub async fn packs_du_profil(s: &crate::noyau::Session, relais: &nr::Relais<'_>, domaine: &str, boutique: Option<&str>) -> Resultat<PacksDuProfil> {
+    let (dossier_profil, perimee) = (&s.dossier, || s.est_perimee());
     let boutique = np::boutique_sure(boutique);
     let hors_ligne = |l| PacksDuProfil { packs: l, hors_ligne: true, ecartes: 0, relire_dans_s: None, preparation_trop_longue: false };
-    match relais.packs(domaine, boutique).await {
-        Ok(lu) => {
-            // Une session remplacée en route : rien n'est gardé, rien n'est suivi (l'appelant refuse ensuite).
+    // ZR1-f2 (contrat 1.75) : la liste gardée revalidée par son ETag (304 accepté : elle vaut, telle quelle).
+    let gardee = packs_gardes_etag(dossier_profil, domaine, boutique);
+    let si = gardee.as_ref().and_then(|g| Some((g.etag.as_deref()?, &g.packs[..])));
+    match relais.packs_si(domaine, boutique, si).await {
+        Ok(r) => {
+            let mut lu = r.valeur;
+            if r.inchangee {
+                lu.ecartes = gardee.as_ref().map(|g| g.ecartes).unwrap_or(0);
+            }
+            // Une session remplacée en route : rien n'est gardé, rien n'est suivi (l'appelant refuse ensuite). L'écriture
+            // elle-même refuse aussi une session remplacée entre-temps (`garder_fichier`, sous verrou).
             if perimee() {
                 return Ok(PacksDuProfil { packs: lu.packs, hors_ligne: false, ecartes: lu.ecartes, relire_dans_s: None, preparation_trop_longue: false });
             }
-            garder_packs(dossier_profil, domaine, boutique, &lu.packs);
+            garder_packs_etag(s, domaine, boutique, &ListePacksGardee { etag: r.etag.clone(), packs: lu.packs.clone(), ecartes: lu.ecartes });
             let (relire_dans_s, preparation_trop_longue) = suivre_preparation(&cle_preparation(dossier_profil, domaine, boutique), lu.en_preparation(), lu.reessayer_apres, std::time::Instant::now());
             Ok(PacksDuProfil { packs: lu.packs, hors_ligne: false, ecartes: lu.ecartes, relire_dans_s, preparation_trop_longue })
         }
@@ -256,7 +314,7 @@ pub async fn mods_pc_packs(noyau: State<'_, Noyau>, id: i64, domaine: String, pr
     meme_profil(&s, &profil)?;
     let boutique = boutique_nexus(&j);
     let relais = nr::Relais::nouveau(client_relais(&s)?);
-    let lu = packs_du_profil(&s.dossier, || s.est_perimee(), &relais, &domaine, boutique.as_deref()).await?;
+    let lu = packs_du_profil(&s, &relais, &domaine, boutique.as_deref()).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
@@ -345,7 +403,7 @@ pub async fn mods_pc_pack_garder_selection(noyau: State<'_, Noyau>, id: i64, dom
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
-    majer_pack_garde(&s.dossier, &domaine, &p.resume.id, Some(&p.resume));
+    majer_pack_garde(&s, &domaine, &p.resume.id, Some(&p.resume));
     noyau.journaliser(&format!("pack {} de {domaine} créé ({} élément(s), {choix_inconnus} sans choix connus)", p.resume.id, elements.len()));
     let a_moi = np::a_moi(&p.resume, compte_du_profil(&noyau, &s).as_deref());
     Ok(SelectionGardee { pack: PackCompletVu::de(p, a_moi), choix_inconnus })
@@ -359,7 +417,7 @@ fn suivre_modification(s: &crate::noyau::Session, domaine: &str, m: &np::Modific
     let p = match m {
         np::Modification::Fait { pack } | np::Modification::PackChange { pack, .. } => pack,
     };
-    majer_pack_garde(&s.dossier, domaine, &p.resume.id, Some(&p.resume));
+    majer_pack_garde(&s, domaine, &p.resume.id, Some(&p.resume));
 }
 
 /// ✏ Renomme un pack ou 👪 change son partage (réservé à l'auteur ou à un admin). `revision` : celle lue (If-Match) ;
@@ -501,7 +559,7 @@ pub async fn mods_pc_pack_copier(noyau: State<'_, Noyau>, id: i64, domaine: Stri
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
-    majer_pack_garde(&s.dossier, &domaine, &p.resume.id, Some(&p.resume));
+    majer_pack_garde(&s, &domaine, &p.resume.id, Some(&p.resume));
     noyau.journaliser(&format!("pack {pack_id} de {domaine} copié en pack {}{}", p.resume.id, if preset.is_some() { " (avec un preset)" } else { "" }));
     let a_moi = np::a_moi(&p.resume, compte_du_profil(&noyau, &s).as_deref());
     Ok(PackCompletVu::de(p, a_moi))
@@ -518,7 +576,7 @@ pub async fn mods_pc_pack_supprimer(noyau: State<'_, Noyau>, id: i64, domaine: S
     let r = relais.pack_supprimer(&domaine, &pack_id).await;
     // Supprimé, ou déjà introuvable : il ne reste pas dans la liste gardée de ce profil.
     if (r.is_ok() || matches!(r, Err(Erreur::Introuvable(_)))) && !s.est_perimee() {
-        majer_pack_garde(&s.dossier, &domaine, &pack_id, None);
+        majer_pack_garde(&s, &domaine, &pack_id, None);
     }
     noyau.journaliser(&format!("pack {pack_id} de {domaine} : {}", if r.is_ok() { "supprimé" } else { "pas supprimé" }));
     r
@@ -694,7 +752,7 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
     let perimee = || s.est_perimee();
     let (pack, plan) = pack_et_plan(&relais, &domaine, &pack_id, &version, preset, &perimee).await.map_err(|e| {
         if matches!(e, Erreur::Introuvable(_)) && !s.est_perimee() {
-            majer_pack_garde(&s.dossier, &domaine, &pack_id, None);
+            majer_pack_garde(&s, &domaine, &pack_id, None);
         }
         e
     })?;
@@ -1247,6 +1305,23 @@ fn noter_retours_outils(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Sessio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une session de test sur ce dossier de profil.
+    pub(super) fn sess(dossier: &std::path::Path) -> std::sync::Arc<crate::noyau::Session> {
+        crate::noyau::Session::nouvelle(
+            crate::profils::ProfilVisible { id: "seb".into(), nom: "seb".into(), protege: false },
+            dossier.to_path_buf(),
+            crate::source::Source::Simulee,
+            crate::ludotheque::Cache::en_memoire().unwrap(),
+        )
+    }
+
+    /// Une session de test déjà remplacée (elle n'écrit plus rien).
+    pub(super) fn remplacee(dossier: &std::path::Path) -> std::sync::Arc<crate::noyau::Session> {
+        let s = sess(dossier);
+        s.perimer();
+        s
+    }
     use crate::nexus_packs::exemples_164::*;
 
     #[test]
@@ -1254,18 +1329,18 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (seb, flip) = (d.path().join("profils/seb"), d.path().join("profils/flip"));
         let (l, _) = np::lire_packs(&v(PACKS)).unwrap();
-        garder_packs(&seb, "skyrimspecialedition", None, &l);
+        garder_packs(&sess(&seb), "skyrimspecialedition", None, &l);
         assert_eq!(packs_gardes(&seb, "skyrimspecialedition", None).unwrap(), l);
         // Jamais la liste d'un autre profil, ni celle d'un autre jeu.
         assert!(packs_gardes(&flip, "skyrimspecialedition", None).is_none());
         assert!(packs_gardes(&seb, "cyberpunk2077", None).is_none());
         // Renommé, ajouté, retiré.
         let m = np::lire_pack(&v(MODIFIER)["pack"]).unwrap();
-        majer_pack_garde(&seb, "skyrimspecialedition", "1", Some(&m.resume));
+        majer_pack_garde(&sess(&seb), "skyrimspecialedition", "1", Some(&m.resume));
         assert_eq!(packs_gardes(&seb, "skyrimspecialedition", None).unwrap()[1].nom, "Exemple Skyrim (renommé)");
         let k = np::lire_pack(&v(COPIER)["pack"]).unwrap();
-        majer_pack_garde(&seb, "skyrimspecialedition", "3", Some(&k.resume));
-        majer_pack_garde(&seb, "skyrimspecialedition", "2", None);
+        majer_pack_garde(&sess(&seb), "skyrimspecialedition", "3", Some(&k.resume));
+        majer_pack_garde(&sess(&seb), "skyrimspecialedition", "2", None);
         let ids: Vec<String> = packs_gardes(&seb, "skyrimspecialedition", None).unwrap().into_iter().map(|p| p.id).collect();
         assert_eq!(ids, ["1", "3"]);
     }
@@ -1283,9 +1358,9 @@ mod tests {
         let g = std::sync::Mutex::new(nr::Garde::default());
         let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
         // Une session remplacée en route : rien n'est gardé.
-        let lu = packs_du_profil(d.path(), || true, &r, "skyrimspecialedition", None).await.unwrap();
+        let lu = packs_du_profil(&remplacee(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
         assert!(!lu.hors_ligne && lu.packs.len() == 2 && packs_gardes(d.path(), "skyrimspecialedition", None).is_none());
-        packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await.unwrap();
+        packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
         assert_eq!(packs_gardes(d.path(), "skyrimspecialedition", None).unwrap().len(), 2);
         liste.delete();
         // Firehouse ne répond plus (503) : la liste gardée de CE profil.
@@ -1293,24 +1368,24 @@ mod tests {
             w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
             t.status(503);
         });
-        let lu = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await.unwrap();
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
         assert!(lu.hors_ligne && lu.packs.len() == 2 && lu.relire_dans_s.is_none());
         // Sans liste gardée : l'erreur.
-        assert!(packs_du_profil(&d.path().join("autre"), || false, &r, "skyrimspecialedition", None).await.is_err());
+        assert!(packs_du_profil(&sess(&d.path().join("autre")), &r, "skyrimspecialedition", None).await.is_err());
         panne.delete();
         // Une réponse 200 illisible n'est jamais masquée par la liste gardée.
         let mut illisible = s.mock(|w, t| {
             w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
             t.status(200).body("{\"ok\": true}");
         });
-        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::Serveur(m)) if m == np::ILLISIBLE));
+        assert!(matches!(packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await, Err(Erreur::Serveur(m)) if m == np::ILLISIBLE));
         illisible.delete();
         // Un jeton refusé n'est jamais masqué par la liste gardée.
         let refus = s.mock(|w, t| {
             w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
             t.status(401);
         });
-        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::JetonRefuse(_))));
+        assert!(matches!(packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await, Err(Erreur::JetonRefuse(_))));
         refus.assert();
         // Lot CL : le 401 a effacé la liste gardée (elle n'est plus jamais montrée).
         assert!(packs_gardes(d.path(), "skyrimspecialedition", None).is_none(), "un jeton refusé efface la liste gardée");
@@ -1330,20 +1405,20 @@ mod tests {
         let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
         let g = std::sync::Mutex::new(nr::Garde::default());
         let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
-        packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await.unwrap();
+        packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
         liste.delete();
         let mut coupe = s.mock(|w, t| {
             w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
             t.status(503).json_body(serde_json::json!({"ok": false, "code": "nexus_coupe"}));
         });
-        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::Serveur(m)) if m == nr::NEXUS_COUPE));
+        assert!(matches!(packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await, Err(Erreur::Serveur(m)) if m == nr::NEXUS_COUPE));
         assert_eq!(packs_gardes(d.path(), "skyrimspecialedition", None).unwrap().len(), 2, "la liste gardée reste");
         coupe.delete();
         let absent = s.mock(|w, t| {
             w.method(GET).path("/api/jeux/v1/nexus/skyrimspecialedition/packs");
             t.status(404);
         });
-        assert!(matches!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", None).await, Err(Erreur::Introuvable(_))));
+        assert!(matches!(packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await, Err(Erreur::Introuvable(_))));
         absent.assert();
         assert!(packs_gardes(d.path(), "skyrimspecialedition", None).is_none(), "un 404 efface la liste gardée");
     }
@@ -1567,8 +1642,8 @@ mod tests {
         let seb = d.path().join("profils/seb");
         let (epic, _) = np::lire_packs(&v(r171::SK_EPIC_PACKS)).unwrap();
         let (base, _) = np::lire_packs(&v(PACKS)).unwrap();
-        garder_packs(&seb, "skyrimspecialedition", Some("epic"), &epic);
-        garder_packs(&seb, "skyrimspecialedition", None, &base);
+        garder_packs(&sess(&seb), "skyrimspecialedition", Some("epic"), &epic);
+        garder_packs(&sess(&seb), "skyrimspecialedition", None, &base);
         // Chaque boutique a sa liste (le conseillé adapté reste dans la sienne) ; une boutique jamais lue : rien.
         assert_eq!(packs_gardes(&seb, "skyrimspecialedition", Some("epic")).unwrap(), epic);
         assert_eq!(packs_gardes(&seb, "skyrimspecialedition", None).unwrap(), base);
@@ -1578,10 +1653,10 @@ mod tests {
         assert_eq!(packs_gardes(&seb, "skyrimspecialedition", Some("../x")).unwrap(), base);
         // Un pack personnel copié, puis supprimé : suivi dans TOUTES les listes du jeu (pas celles d'un autre jeu).
         let k = np::lire_pack(&v(COPIER)["pack"]).unwrap();
-        majer_pack_garde(&seb, "skyrimspecialedition", "3", Some(&k.resume));
+        majer_pack_garde(&sess(&seb), "skyrimspecialedition", "3", Some(&k.resume));
         assert!(packs_gardes(&seb, "skyrimspecialedition", Some("epic")).unwrap().iter().any(|p| p.id == "3"));
         assert!(packs_gardes(&seb, "skyrimspecialedition", None).unwrap().iter().any(|p| p.id == "3"));
-        majer_pack_garde(&seb, "skyrimspecialedition", "3", None);
+        majer_pack_garde(&sess(&seb), "skyrimspecialedition", "3", None);
         assert!(!packs_gardes(&seb, "skyrimspecialedition", Some("epic")).unwrap().iter().any(|p| p.id == "3"));
         assert!(!packs_gardes(&seb, "skyrimspecialedition", None).unwrap().iter().any(|p| p.id == "3"));
         // `adapte` et les presets survivent à la garde (relus tels quels hors ligne).
@@ -1631,7 +1706,7 @@ mod tests {
         let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
         let g = std::sync::Mutex::new(nr::Garde::default());
             let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
-        let lu = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", Some("gog")).await.unwrap();
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", Some("gog")).await.unwrap();
         assert_eq!((lu.hors_ligne, lu.relire_dans_s, lu.preparation_trop_longue), (false, Some(5), false));
         prep.delete();
         // Indisponible : le motif, rien à relire.
@@ -1639,22 +1714,22 @@ mod tests {
             w.method(GET).path(route).query_param("boutique", "gog");
             t.status(200).body(r171::SK_GOG_PACKS_INDISPONIBLE);
         });
-        let lu = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", Some("gog")).await.unwrap();
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", Some("gog")).await.unwrap();
         assert_eq!(lu.relire_dans_s, None);
         assert_eq!(lu.packs[0].adapte.as_ref().and_then(|a| a.motif.as_deref()), Some("ce jeu ne sait pas encore poser de mods sur cette copie"));
         ind.delete();
         // On regarde la liste gardée `en_preparation`, puis Firehouse ne répond plus : rendue TELLE QUELLE, sans relecture.
         let (l, _) = np::lire_packs(&v(r171::SK_GOG_PACKS_EN_PREPARATION)).unwrap();
-        garder_packs(d.path(), "skyrimspecialedition", Some("gog"), &l);
+        garder_packs(&sess(d.path()), "skyrimspecialedition", Some("gog"), &l);
         let panne = s.mock(|w, t| {
             w.method(GET).path(route);
             t.status(503);
         });
-        let lu = packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", Some("gog")).await.unwrap();
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", Some("gog")).await.unwrap();
         assert!(lu.hors_ligne && lu.relire_dans_s.is_none() && !lu.preparation_trop_longue);
         assert_eq!(lu.packs[0].adapte.as_ref().map(|a| a.etat.as_str()), Some("en_preparation"));
         // La liste d'une autre boutique n'est jamais rendue à sa place.
-        assert!(packs_du_profil(d.path(), || false, &r, "skyrimspecialedition", Some("epic")).await.is_err());
+        assert!(packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", Some("epic")).await.is_err());
         panne.assert_hits(2);
     }
 
@@ -1757,5 +1832,186 @@ mod tests {
         assert_eq!(serde_json::to_value(&vus[2]).unwrap()["remplace"]["nom"], "SkyUI");
         // Le preset (dernier élément du plan) n'est pas un élément du pack : ni choix, ni fichier épinglé.
         assert_eq!((vus[10].choix.clone(), vus[10].file_id_epingle), (None, None));
+    }
+}
+
+#[cfg(test)]
+mod tests_175 {
+    //! ZR1-f2 (contrat 1.75) : le fichier des packs `{etag, packs}` (l'ancienne forme se relit), son effacement par
+    //! `majer_pack_garde`, et la revalidation par `packs_du_profil` (exemples réels de `fixtures/nexus164`).
+    use super::tests::{remplacee, sess};
+    use super::*;
+    use crate::nexus_packs::exemples_164::*;
+    use httpmock::prelude::*;
+
+    const ETAG: &str = "\"0123456789abcdef01234567\"";
+    const ROUTE: &str = "/api/jeux/v1/nexus/skyrimspecialedition/packs";
+
+    fn liste() -> Vec<np::PackResume> {
+        np::lire_packs(&serde_json::from_str(PACKS).unwrap()).unwrap().0
+    }
+
+    fn sans_inm(r: &HttpMockRequest) -> bool {
+        !r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case("if-none-match")))
+    }
+
+    #[test]
+    fn l_ancienne_forme_du_fichier_des_packs_se_relit_sans_etag() {
+        let d = tempfile::tempdir().unwrap();
+        let f = fichier_packs(d.path(), "skyrimspecialedition", None);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, serde_json::to_vec(&liste()).unwrap()).unwrap();
+        assert_eq!(packs_gardes_etag(d.path(), "skyrimspecialedition", None), Some(ListePacksGardee { etag: None, packs: liste(), ecartes: 0 }));
+        assert_eq!(packs_gardes(d.path(), "skyrimspecialedition", None), Some(liste()));
+    }
+
+    #[test]
+    fn la_nouvelle_forme_garde_l_etag_et_refuse_un_etag_pas_valable() {
+        let d = tempfile::tempdir().unwrap();
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 0 });
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(fichier_packs(d.path(), "skyrimspecialedition", None)).unwrap()).unwrap();
+        assert_eq!(v["etag"], ETAG);
+        assert_eq!(v["packs"].as_array().unwrap().len(), 2);
+        assert_eq!(packs_gardes_etag(d.path(), "skyrimspecialedition", None).unwrap(), ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 0 });
+        // Un ETag trop long n'est jamais écrit ; un ETag pas valable déjà dans le fichier n'est pas relu.
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(format!("\"{}\"", "a".repeat(nr::ETAG_MAX))), packs: liste(), ecartes: 0 });
+        assert_eq!(packs_gardes_etag(d.path(), "skyrimspecialedition", None).unwrap().etag, None);
+        let f = fichier_packs(d.path(), "skyrimspecialedition", None);
+        let brut: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert!(brut["etag"].is_null(), "jamais écrit dans le fichier");
+        std::fs::write(&f, serde_json::to_vec(&serde_json::json!({"etag": "\"a\tb\"", "packs": liste()})).unwrap()).unwrap();
+        assert_eq!(packs_gardes_etag(d.path(), "skyrimspecialedition", None).unwrap(), ListePacksGardee { etag: None, packs: liste(), ecartes: 0 });
+    }
+
+    /// Un pack gardé modifié localement : la liste réécrite (sans boutique et par boutique) perd son ETag.
+    #[test]
+    fn majer_pack_garde_efface_l_etag() {
+        let d = tempfile::tempdir().unwrap();
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 0 });
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", Some("epic"), &ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 0 });
+        let m = np::lire_pack(&serde_json::from_str::<serde_json::Value>(MODIFIER).unwrap()["pack"]).unwrap();
+        majer_pack_garde(&sess(d.path()), "skyrimspecialedition", "1", Some(&m.resume));
+        for b in [None, Some("epic")] {
+            let g = packs_gardes_etag(d.path(), "skyrimspecialedition", b).unwrap();
+            assert_eq!(g.etag, None, "{b:?}");
+            assert_eq!(g.packs[1].nom, "Exemple Skyrim (renommé)");
+        }
+        // Un retrait aussi.
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 0 });
+        majer_pack_garde(&sess(d.path()), "skyrimspecialedition", "2", None);
+        assert_eq!(packs_gardes_etag(d.path(), "skyrimspecialedition", None).unwrap().etag, None);
+    }
+
+    /// `packs_du_profil` : la 1re lecture range l'ETag ; la 2e l'envoie, le 304 rend la liste gardée ; une liste
+    /// modifiée localement (ETag effacé) est relue en entier.
+    #[tokio::test]
+    async fn packs_du_profil_revalide_la_liste_gardee() {
+        let d = tempfile::tempdir().unwrap();
+        let s = MockServer::start();
+        let entiere = s.mock(|w, t| {
+            w.method(GET).path(ROUTE).matches(sans_inm);
+            t.status(200).header("ETag", ETAG).body(PACKS);
+        });
+        let inchangee = s.mock(|w, t| {
+            w.method(GET).path(ROUTE).header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
+        assert_eq!((lu.packs.len(), lu.hors_ligne), (2, false));
+        assert_eq!(packs_gardes_etag(d.path(), "skyrimspecialedition", None).unwrap().etag.as_deref(), Some(ETAG));
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
+        assert_eq!((lu.packs, lu.hors_ligne, lu.relire_dans_s), (liste(), false, None));
+        assert_eq!((entiere.hits(), inchangee.hits()), (1, 1));
+        majer_pack_garde(&sess(d.path()), "skyrimspecialedition", "2", None);
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
+        assert_eq!(lu.packs.len(), 2, "relue en entier");
+        assert_eq!((entiere.hits(), inchangee.hits()), (2, 1));
+        // Une session remplacée : l'ETag reçu n'est pas rangé (rien n'est écrit).
+        let autre = d.path().join("autre");
+        packs_du_profil(&remplacee(&autre), &r, "skyrimspecialedition", None).await.unwrap();
+        assert!(packs_gardes_etag(&autre, "skyrimspecialedition", None).is_none());
+    }
+    /// Une session remplacée AVANT l'écriture ne laisse rien sur le disque : ni la liste reçue, ni une mise à jour locale
+    /// (`majer_pack_garde`), ni fichier temporaire.
+    #[test]
+    fn une_session_remplacee_n_ecrit_jamais_le_fichier_des_packs() {
+        let d = tempfile::tempdir().unwrap();
+        garder_packs_etag(&remplacee(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 0 });
+        garder_packs(&remplacee(d.path()), "skyrimspecialedition", Some("epic"), &liste());
+        assert!(!d.path().join("mods-pc").exists(), "rien d'écrit");
+        // Une liste déjà gardée par la bonne session : une session remplacée ne la touche pas.
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 1 });
+        let avant = std::fs::read(fichier_packs(d.path(), "skyrimspecialedition", None)).unwrap();
+        majer_pack_garde(&remplacee(d.path()), "skyrimspecialedition", "2", None);
+        assert_eq!(std::fs::read(fichier_packs(d.path(), "skyrimspecialedition", None)).unwrap(), avant);
+        let noms: Vec<String> = std::fs::read_dir(d.path().join("mods-pc").join("packs")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(noms, ["skyrimspecialedition.json"], "aucun fichier temporaire");
+    }
+
+    /// Un 304 confirmé rend le nombre d'entrées écartées à la réception (le journal reste le même).
+    #[tokio::test]
+    async fn un_304_rend_les_entrees_ecartees_gardees() {
+        let d = tempfile::tempdir().unwrap();
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 3 });
+        let s = MockServer::start();
+        let m = s.mock(|w, t| {
+            w.method(GET).path(ROUTE).header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
+        assert_eq!((lu.packs, lu.ecartes, lu.hors_ligne), (liste(), 3, false));
+        m.assert_hits(1);
+        assert_eq!(packs_gardes_etag(d.path(), "skyrimspecialedition", None).unwrap().ecartes, 3);
+    }
+
+    /// Un 304 à un AUTRE ETag : la liste est relue en entier et rangée avec le nouvel ETag (jamais perdue).
+    #[tokio::test]
+    async fn packs_du_profil_relit_apres_un_304_a_un_autre_etag() {
+        const AUTRE: &str = "\"fedcba9876543210fedcba98\"";
+        let d = tempfile::tempdir().unwrap();
+        let vieille = vec![liste()[0].clone()];
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(ETAG.into()), packs: vieille, ecartes: 0 });
+        let s = MockServer::start();
+        let autre = s.mock(|w, t| {
+            w.method(GET).path(ROUTE).header("if-none-match", ETAG);
+            t.status(304).header("ETag", AUTRE);
+        });
+        let entiere = s.mock(|w, t| {
+            w.method(GET).path(ROUTE).matches(sans_inm);
+            t.status(200).header("ETag", AUTRE).body(PACKS);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let lu = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap();
+        assert_eq!((lu.packs.clone(), lu.hors_ligne), (liste(), false));
+        assert_eq!((autre.hits(), entiere.hits()), (1, 1));
+        assert_eq!(packs_gardes_etag(d.path(), "skyrimspecialedition", None).unwrap(), ListePacksGardee { etag: Some(AUTRE.into()), packs: liste(), ecartes: 0 });
+    }
+
+    /// Deux 304 de suite (le 2e sans If-None-Match) : une erreur, jamais « hors ligne » ; la liste gardée reste telle quelle.
+    #[tokio::test]
+    async fn deux_304_de_suite_rendent_une_erreur_et_gardent_la_liste() {
+        let d = tempfile::tempdir().unwrap();
+        garder_packs_etag(&sess(d.path()), "skyrimspecialedition", None, &ListePacksGardee { etag: Some(ETAG.into()), packs: liste(), ecartes: 0 });
+        let avant = std::fs::read(fichier_packs(d.path(), "skyrimspecialedition", None)).unwrap();
+        let s = MockServer::start();
+        let m = s.mock(|w, t| {
+            w.method(GET).path(ROUTE);
+            t.status(304);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let e = packs_du_profil(&sess(d.path()), &r, "skyrimspecialedition", None).await.unwrap_err();
+        assert!(matches!(e, Erreur::Serveur(ref x) if x == nr::REPONSE_ILLISIBLE), "{e:?}");
+        m.assert_hits(2);
+        assert_eq!(std::fs::read(fichier_packs(d.path(), "skyrimspecialedition", None)).unwrap(), avant, "ni perdue ni écrasée");
     }
 }

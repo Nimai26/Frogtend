@@ -6,6 +6,12 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⚡ Listes de mods non retéléchargées (0.276.0, lot ZR1-f2) — une étape à la fois
+- [ ] 1. Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ Trouver des mods : la liste s'affiche comme avant. Ferme, attends une
+      minute, rouvre : la même liste revient (vite), et la ligne « liste du JJ/MM à HHhMM » donne l'heure de la
+      réouverture.
+- [ ] 2. Change de joueur (un autre profil), puis reviens au tien : chacun voit sa propre liste, rien d'un autre.
+
 ## ⌨ Options de lancement proposées par Firehouse (0.275.0, lot ZR1-f1) — une étape à la fois
 - [x] 1. (21/12, 0.275.1 : entrée et bouton « ✅ Ajouter au lancement… » vus sans mode avancé ; 0.275.0 : entrée absente sans mode avancé ; avec, les 2 options visibles mais SANS bouton « Ajouter » : nom d'état différent entre cœur et interface → 0.275.1) Fiche de Cyberpunk 2077 (ou d'Age of Empires IV) ▸ ⚙ Gérer le jeu : l'entrée « ⌨ Options de lancement » est
       là, même sans mode avancé. Elle ouvre la fenêtre avec la partie « Proposées par Firehouse » : titre en
