@@ -19,7 +19,7 @@
       montre aussi l'option, avec une case, et ce qu'elle fait perdre. La sélection est sur « Annuler ».
 - [x] 5. (21/12, 0.275.1 : défilement au stick droit, sélection sur Fermer, accord et cases à la manette, Seb : « c'est tout bon ») Au canapé : Ⓨ sur le jeu ▸ ⚙ ▸ ⌨ Options de lancement : la partie « Proposées par Firehouse » se lit en
       entier au stick droit, et l'accord se fait à la manette.
-- [ ] 6. Ouvre une fois « Trouver des mods » de Skyrim SE (Epic). Après la synchronisation suivante, la version de Skyrim SE (Epic) que voit Firehouse est 1.7.104.0 (je
+- [x] 6. (21/12, 0.275.1 : SkyrimSE.exe retenu ; envoi de 20:04 ; Firehouse a reçu version_exe 1.7.104.0, plus de 1.0.0.0) Ouvre une fois « Trouver des mods » de Skyrim SE (Epic). Après la synchronisation suivante, la version de Skyrim SE (Epic) que voit Firehouse est 1.7.104.0 (je
       peux le demander à Firehouse).
 
 ## 🎁 Récupérer une offre Amazon Prime (0.274.0, lot LU2a) — une étape à la fois
