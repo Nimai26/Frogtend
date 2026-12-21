@@ -10,7 +10,7 @@
 - [x] 1. (21/12, 0.275.1 : entrée et bouton « ✅ Ajouter au lancement… » vus sans mode avancé ; 0.275.0 : entrée absente sans mode avancé ; avec, les 2 options visibles mais SANS bouton « Ajouter » : nom d'état différent entre cœur et interface → 0.275.1) Fiche de Cyberpunk 2077 (ou d'Age of Empires IV) ▸ ⚙ Gérer le jeu : l'entrée « ⌨ Options de lancement » est
       là, même sans mode avancé. Elle ouvre la fenêtre avec la partie « Proposées par Firehouse » : titre en
       français, à quoi ça sert, ce qu'on perd, et « ⭐ conseillée » ou « au choix » écrit en mots.
-- [ ] 2. Si ta copie est Epic ou Steam : les options sont en gris avec la raison, sans bouton pour les ajouter. Si
+- [x] 2. (21/12, 0.275.1, copie GOG de Cyberpunk : accord à cases, conseillée cochée d'avance, sélection sur Annuler ; Annuler n'ajoute rien) Si ta copie est Epic ou Steam : les options sont en gris avec la raison, sans bouton pour les ajouter. Si
       c'est une copie GOG ou installée par Frogtend : « ✅ Ajouter au lancement… » ▸ une fenêtre d'accord à cases ;
       la sélection arrive sur « Annuler », pas sur « Ajouter ».
 - [ ] 3. Annuler : rien n'est ajouté. Recommence, coche une option, valide : elle apparaît dans la liste, « posée par
