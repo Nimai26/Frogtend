@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## ⌨ Options de lancement proposées par Firehouse (0.275.0, lot ZR1-f1) — une étape à la fois
-- [ ] 1. Fiche de Cyberpunk 2077 (ou d'Age of Empires IV) ▸ ⚙ Gérer le jeu : l'entrée « ⌨ Options de lancement » est
+- [ ] 1. (21/12, 0.275.0 : entrée absente sans mode avancé ; avec, les 2 options visibles mais SANS bouton « Ajouter » : nom d'état différent entre cœur et interface → 0.275.1) Fiche de Cyberpunk 2077 (ou d'Age of Empires IV) ▸ ⚙ Gérer le jeu : l'entrée « ⌨ Options de lancement » est
       là, même sans mode avancé. Elle ouvre la fenêtre avec la partie « Proposées par Firehouse » : titre en
       français, à quoi ça sert, ce qu'on perd, et « ⭐ conseillée » ou « au choix » écrit en mots.
 - [ ] 2. Si ta copie est Epic ou Steam : les options sont en gris avec la raison, sans bouton pour les ajouter. Si

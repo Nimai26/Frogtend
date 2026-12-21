@@ -652,7 +652,7 @@ pub fn nom_copie(copie: Option<&str>) -> String {
 #[serde(rename_all = "snake_case")]
 pub enum EtatProposition {
     /// À proposer dans l'accord.
-    APropose,
+    AProposer,
     /// Déjà au démarrage du jeu.
     Posee,
     /// Refusée ou retirée par la personne, à cette révision (ou plus haute) : proposée décochée, jamais d'office.
@@ -705,7 +705,7 @@ pub fn propositions(servies: &[OptionServie], rangees: Option<&OptionsDuJeu>, co
         } else if non.is_some_and(|n| s.revision <= n.revision_du_non()) {
             (EtatProposition::Refusee, None)
         } else {
-            (EtatProposition::APropose, None)
+            (EtatProposition::AProposer, None)
         };
         l.push(Proposition { option: s.clone(), etat, motif, posee_le: posee.map(|p| p.date.clone()) });
     }
@@ -748,7 +748,7 @@ pub fn poser_les_choisies(r: &mut Rangement, cle: &str, anciennes: &[String], p:
     let touchables: Vec<&Proposition> = p
         .propositions
         .iter()
-        .filter(|x| matches!(x.etat, EtatProposition::APropose | EtatProposition::Refusee) && proposees.iter().any(|a| meme_option(a, &x.option.argument)))
+        .filter(|x| matches!(x.etat, EtatProposition::AProposer | EtatProposition::Refusee) && proposees.iter().any(|a| meme_option(a, &x.option.argument)))
         .collect();
     b.ignorees = choisies.iter().filter(|c| !touchables.iter().any(|x| meme_option(c, &x.option.argument))).count();
     for x in touchables {
@@ -1049,7 +1049,7 @@ impl Noyau {
             return Err(Erreur::Refus(m.clone()));
         }
         // Rien de montré qui soit encore proposé : rien n'est écrit (ni fichier créé, ni fichier abîmé mis de côté).
-        let touchable = p.propositions.iter().any(|x| matches!(x.etat, EtatProposition::APropose | EtatProposition::Refusee) && proposees.iter().any(|a| meme_option(a, &x.option.argument)));
+        let touchable = p.propositions.iter().any(|x| matches!(x.etat, EtatProposition::AProposer | EtatProposition::Refusee) && proposees.iter().any(|a| meme_option(a, &x.option.argument)));
         if !touchable {
             if !choisies.is_empty() {
                 self.journaliser(&format!("jeu {id} : options de lancement de Firehouse, 0 ajoutée(s), {} écartée(s) (plus proposées)", choisies.len()));
@@ -1698,6 +1698,22 @@ mod tests {
         assert_eq!(nom_copie(None), "Firehouse");
     }
 
+    /// 0.275.0, essai de Seb (21/12) : l'état « à proposer » partait en `a_propose` et l'interface attend `a_proposer` :
+    /// aucune option n'était proposée. Les noms envoyés doivent être EXACTEMENT ceux du type `EtatProposition` de
+    /// l'interface (src/lib/api.ts), relu ici pour que les deux côtés ne divergent plus.
+    #[test]
+    fn les_etats_envoyes_sont_ceux_de_l_interface() {
+        let api = include_str!("../../src/lib/api.ts");
+        let ligne = api.lines().find(|l| l.starts_with("export type EtatProposition =")).expect("type EtatProposition de l'interface");
+        let attendus: Vec<&str> = ligne.split('\'').skip(1).step_by(2).collect();
+        let envoyes: Vec<String> = [EtatProposition::AProposer, EtatProposition::Posee, EtatProposition::Refusee, EtatProposition::PasPourTaCopie, EtatProposition::PasPourTaVersion]
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap().as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(envoyes, attendus);
+        assert_eq!(envoyes[0], "a_proposer");
+    }
+
     #[test]
     fn les_etats_des_propositions() {
         let mut gog = servie("-gog", true, 1);
@@ -1709,13 +1725,13 @@ mod tests {
         // cette version (inconnue).
         let p = propositions(&liste, None, None, &Ok(()), None);
         let etats: Vec<_> = p.propositions.iter().map(|x| (x.etat, x.motif.clone())).collect();
-        assert_eq!(etats, vec![(EtatProposition::APropose, None), (EtatProposition::PasPourTaCopie, Some("Firehouse".into())), (EtatProposition::PasPourTaVersion, Some("inconnue".into()))]);
+        assert_eq!(etats, vec![(EtatProposition::AProposer, None), (EtatProposition::PasPourTaCopie, Some("Firehouse".into())), (EtatProposition::PasPourTaVersion, Some("inconnue".into()))]);
         assert!(p.phrase.is_none());
         // Une copie GOG en 1.1 : -gog à proposer, -bornee pas pour la 1.1 ; en 1.2 : à proposer.
         let p = propositions(&liste, None, Some("gog"), &Ok(()), Some("1.1"));
-        assert_eq!(p.propositions[1].etat, EtatProposition::APropose);
+        assert_eq!(p.propositions[1].etat, EtatProposition::AProposer);
         assert_eq!((p.propositions[2].etat, p.propositions[2].motif.as_deref()), (EtatProposition::PasPourTaVersion, Some("1.1")));
-        assert_eq!(propositions(&liste, None, Some("gog"), &Ok(()), Some("1.2")).propositions[2].etat, EtatProposition::APropose);
+        assert_eq!(propositions(&liste, None, Some("gog"), &Ok(()), Some("1.2")).propositions[2].etat, EtatProposition::AProposer);
         // Une copie Epic : rien pour elle, une phrase.
         let motif = "Epic Games ne permet pas à Frogtend d'ajouter une option à ce jeu.".to_string();
         let p = propositions(&liste, None, Some("epic"), &Err(motif.clone()), None);
@@ -1742,7 +1758,7 @@ mod tests {
         // Même révision : le « non » tient. Révision 2 servie : reproposée.
         let mut c2 = c.clone();
         c2[1].revision = 2;
-        assert_eq!(propositions(&c2, r.jeux.get("boutique:gog:1"), Some("gog"), &Ok(()), None).propositions[1].etat, EtatProposition::APropose);
+        assert_eq!(propositions(&c2, r.jeux.get("boutique:gog:1"), Some("gog"), &Ok(()), None).propositions[1].etat, EtatProposition::AProposer);
         // Décochée de nouveau à la révision 2 : refusée à la 2 (jamais affaiblie).
         let p2 = propositions(&c2, r.jeux.get("boutique:gog:1"), Some("gog"), &Ok(()), None);
         poser_les_choisies(&mut r, "boutique:gog:1", &[], &p2, &["-modded".into()], &[], "firehouse:31613", "101", None).unwrap();
@@ -1790,7 +1806,7 @@ mod tests {
         assert_eq!((o.retirees[0].valeur.as_str(), o.retirees[0].revision, o.retirees[0].revision_du_non()), ("-nointro", None, REVISION_D_AVANT));
         // Côté sûr : le « non » d'avant tient à la révision 1, cède à la 2.
         assert_eq!(propositions(&[servie("-NoIntro", true, 1)], Some(o), Some("gog"), &Ok(()), None).propositions[0].etat, EtatProposition::Refusee);
-        assert_eq!(propositions(&[servie("-nointro", true, 2)], Some(o), Some("gog"), &Ok(()), None).propositions[0].etat, EtatProposition::APropose);
+        assert_eq!(propositions(&[servie("-nointro", true, 2)], Some(o), Some("gog"), &Ok(()), None).propositions[0].etat, EtatProposition::AProposer);
         // Réécrit : la nouvelle forme (sans `auteur` dans un retrait), et toujours relisible.
         modifier(d.path(), "7", |r| {
             refuser_frogtend(r, "boutique:gog:1", &[], "-modded", 1, "firehouse:31613", "7");
@@ -1814,7 +1830,7 @@ mod tests {
         .await;
         let t = reel(CYBERPUNK);
         let p = n.options_lancement_propositions(110, &t, None).await.unwrap();
-        assert_eq!(p.propositions.iter().map(|x| (x.option.argument.as_str(), x.etat)).collect::<Vec<_>>(), vec![("-skipStartScreen", EtatProposition::APropose), ("-modded", EtatProposition::APropose)]);
+        assert_eq!(p.propositions.iter().map(|x| (x.option.argument.as_str(), x.etat)).collect::<Vec<_>>(), vec![("-skipStartScreen", EtatProposition::AProposer), ("-modded", EtatProposition::AProposer)]);
         assert!(!n.dossier.join(FICHIER).exists(), "lister n'écrit rien");
         // Le oui (mode avancé éteint : permis, l'accord est le oui) : la conseillée seule.
         let l = n.options_lancement_poser(110, &t, None, &DemandePose { source: "firehouse:31613", proposees: &["-skipStartScreen".into(), "-modded".into()], choisies: &["-skipStartScreen".into()], mod_lie: None }).await.unwrap();

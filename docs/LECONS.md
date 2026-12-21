@@ -467,3 +467,10 @@ deux `Symbol` de contexte différents, et la liste des mods ne recevait plus la 
 `D:\Frogtend` (`cd /D/Frogtend`), tout passe. Ce n'est pas un défaut de l'application (un seul paquet en production),
 mais un test rouge se relance d'abord depuis `D:` avant toute autre piste.
 - **Au canapé, jamais `<details>/<summary>` (19/12, Luna 0.273.0)** : la croix de la manette n'atteint pas `<summary>` dans WebView2 (déjà noté dans PageModsPc, oublié pour Luna) → une section repliable = un bouton `aria-expanded` + zone `hidden`. Relire les pièges déjà écrits dans le code avant un nouvel écran Taodbox.
+
+## Un nom d'état différent entre le cœur et l'interface (21/12/2026, 0.275.0)
+Les options proposées par Firehouse n'apparaissaient pas chez Seb : le cœur envoyait l'état `a_propose` (variante
+Rust `APropose` en `snake_case`), et l'interface attendait `a_proposer`. Les tests passaient des deux côtés, parce que
+chacun utilisait SON nom (fixtures TypeScript écrites à la main). Toute valeur de texte qui traverse de Rust vers
+l'interface (énumération, état) a un test Rust qui relit le type de `src/lib/api.ts` et compare les noms sérialisés
+(modèle : `les_etats_envoyes_sont_ceux_de_l_interface`, options_lancement.rs).

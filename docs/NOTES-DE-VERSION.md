@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.275.1 — ⌨ Options proposées par Firehouse : le bouton « Ajouter » revient
+
+- Ton essai sur Cyberpunk 2077 a montré que les options proposées par Firehouse s'affichaient sans bouton pour les
+  ajouter, et que l'entrée « ⌨ Options de lancement » restait cachée sans le mode avancé : le cœur et l'interface
+  ne donnaient pas le même nom à l'état « à proposer ». C'est corrigé, et un test vérifie désormais que les deux
+  côtés parlent pareil.
+
 ## 0.275.0 — ⌨ Les options de lancement proposées par Firehouse
 
 - Firehouse peut maintenant proposer des options de démarrage pour un jeu (par exemple « Passer les vidéos
