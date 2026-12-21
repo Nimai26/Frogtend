@@ -1,0 +1,74 @@
+{
+ "ok": true,
+ "codes": [],
+ "cheat_engine": [],
+ "options_lancement": [
+  {
+   "argument": "-nomovies",
+   "titre_fr": "Passer les vidéos d'introduction",
+   "pourquoi_fr": "Le jeu démarre directement sans les vidéos d'intro, vous gagnez du temps à chaque lancement.",
+   "effets_fr": [],
+   "conseille": true,
+   "boutiques": [],
+   "version_jeu_min": null,
+   "version_jeu_max": null,
+   "source": {
+    "nom": "pcgamingwiki",
+    "url": "https://www.pcgamingwiki.com/wiki/Age_of_Empires_IV#Skip_intro_video"
+   },
+   "revision": 1
+  }
+ ],
+ "reglages_conseilles": [],
+ "mods": [],
+ "page_mods": "https://www.pcgamingwiki.com/wiki/Age_of_Empires_IV",
+ "en_ligne": {
+  "online": "true",
+  "anticheat": null,
+  "source": "pcgamingwiki",
+  "lu_le": "2026-12-21T17:15:12",
+  "anticheats": null
+ },
+ "sauvegardes": [
+  {
+   "os": "Windows",
+   "chemin": "%USERPROFILE%\\Documents\\My Games\\Age of Empires IV\\Users\\<identifiant utilisateur>\\Savegames",
+   "nature": "dossier",
+   "steam_userdata": false,
+   "nuage": null,
+   "boutique": null,
+   "releve_sur": null,
+   "etiquettes": [
+    "save"
+   ]
+  }
+ ],
+ "configuration": [
+  {
+   "os": "Windows",
+   "chemin": "%USERPROFILE%\\Documents\\My Games\\Age of Empires IV",
+   "nature": "dossier",
+   "steam_userdata": false,
+   "nuage": null,
+   "boutique": null,
+   "releve_sur": null,
+   "etiquettes": [
+    "config"
+   ]
+  }
+ ],
+ "emplacements_source": {
+  "source": "ludusavi",
+  "reconnu_par": "steam_appid",
+  "source_url": "https://www.pcgamingwiki.com/wiki/Age_of_Empires_IV",
+  "lu_le": "2026-12-21T05:45:18",
+  "nom": "Age of Empires IV",
+  "indisponible": false,
+  "dossier_ecarte": null
+ },
+ "moteur": null,
+ "emplacements_moteur": null,
+ "patchs_rpcs3": null,
+ "maj_le": "2026-12-20T04:20:41",
+ "note": "Les tables Cheat Engine arrivent quand un admin en dépose une pour ce jeu."
+}
