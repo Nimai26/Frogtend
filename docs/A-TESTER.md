@@ -17,7 +17,7 @@
       Firehouse ». ▶ Jouer : le jeu démarre avec elle.
 - [—] 4. (21/12 : PAS ESSAYABLE aujourd'hui — le seul « mod » servi avec options_liees, « Bypass REDlauncher or GOG Galaxy », est une consigne PCGamingWiki SANS fichier (fichiers: []), donc sans bouton Installer ; Frogtend lance déjà Cyberpunk sans le lanceur. À reprendre quand Firehouse servira un vrai mod à fichier avec options_liees ; couvert par les tests) Dans un mod qui demande une option (Cyberpunk : « Bypass REDlauncher or GOG Galaxy ») : l'accord du mod
       montre aussi l'option, avec une case, et ce qu'elle fait perdre. La sélection est sur « Annuler ».
-- [ ] 5. Au canapé : Ⓨ sur le jeu ▸ ⚙ ▸ ⌨ Options de lancement : la partie « Proposées par Firehouse » se lit en
+- [x] 5. (21/12, 0.275.1 : défilement au stick droit, sélection sur Fermer, accord et cases à la manette, Seb : « c'est tout bon ») Au canapé : Ⓨ sur le jeu ▸ ⚙ ▸ ⌨ Options de lancement : la partie « Proposées par Firehouse » se lit en
       entier au stick droit, et l'accord se fait à la manette.
 - [ ] 6. Ouvre une fois « Trouver des mods » de Skyrim SE (Epic). Après la synchronisation suivante, la version de Skyrim SE (Epic) que voit Firehouse est 1.7.104.0 (je
       peux le demander à Firehouse).
