@@ -628,13 +628,14 @@ pub fn dans_les_bornes(version: Option<&str>, min: Option<&str>, max: Option<&st
     min.is_none_or(|m| v >= nombres_version(m)) && max.is_none_or(|m| v <= nombres_version(m))
 }
 
-/// La copie de ce jeu se prête-t-elle aux boutiques servies ? Vide : toutes. Une copie Firehouse (sans boutique)
-/// n'accepte QUE la liste vide ; sinon la clé de sa boutique (en minuscules) doit y être (`xboxone` = `xbox`).
+/// La copie de ce jeu se prête-t-elle aux boutiques servies ? Vide : toutes. Sinon la clé de sa boutique (en
+/// minuscules) doit y être (`xboxone` = `xbox`) ; une copie Firehouse (sans boutique) a la clé `firehouse` (contrat
+/// 1.74, règle 3, clé d'`origine` du 1.69 ; confirmé par Firehouse le 21/12).
 pub fn copie_acceptee(boutiques: &[String], copie: Option<&str>) -> bool {
     if boutiques.is_empty() {
         return true;
     }
-    let Some(c) = copie.map(str::to_ascii_lowercase) else { return false };
+    let c = copie.map_or_else(|| "firehouse".to_string(), str::to_ascii_lowercase);
     boutiques.iter().any(|b| *b == c || (c == "xboxone" && b == "xbox"))
 }
 
@@ -1686,7 +1687,10 @@ mod tests {
     fn le_filtre_des_boutiques_et_la_copie_firehouse() {
         let b = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert!(copie_acceptee(&[], None) && copie_acceptee(&[], Some("gog")));
-        assert!(!copie_acceptee(&b(&["steam"]), None), "une copie Firehouse n'accepte que []");
+        assert!(!copie_acceptee(&b(&["steam"]), None), "une copie Firehouse n'accepte pas une autre boutique");
+        assert!(copie_acceptee(&b(&["firehouse"]), None), "la clé firehouse vise les copies Firehouse");
+        assert!(copie_acceptee(&b(&["steam", "firehouse"]), None));
+        assert!(!copie_acceptee(&b(&["firehouse"]), Some("gog")), "la clé firehouse ne vaut pas pour une copie GOG");
         assert!(copie_acceptee(&b(&["gog", "steam"]), Some("GOG")));
         assert!(!copie_acceptee(&b(&["steam"]), Some("gog")));
         assert!(copie_acceptee(&b(&["xbox"]), Some("xboxone")));
