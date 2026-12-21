@@ -281,138 +281,125 @@ describe('luna-recuperer.js — un clic quand il le faut', () => {
     expect(entete.clics).toHaveLength(0);
   });
 
-  // La fiche réelle répète le bouton (relevé du 21/12 : deux boutons, zone, actifs, sans mot interdit, sur deux cartes,
-  // aucun relié à une autre offre) : un clic, UN SEUL, quand chaque copie est sûre et porte le titre de l'offre.
-  const BARRE = (o = '') => `<div class="barre"${o}><span>The Coma 2B</span>${BOUTON()}</div>`;
+  // Le relevé réel du 21/12 (fiche The Coma 2B, Edge caché sur une copie du profil) : le bouton de la fiche est
+  // `button[data-a-target=buy-box_call-to-action]` dans `[data-a-target=buy-box]` ; la « copie » est un lien d'une carte
+  // de carrousel (`learn-more-card`, `grid-carousel`) tout en bas ; une offre prise garde son bouton dans le bloc, avec
+  // des marques « Récupéré » ; après le clic, Luna remplace le bloc par une page de remerciement (`thank-you…`).
+  const ACHAT = (dedans: string, o = '') => `<div data-a-target="buy-box"${o}><h2 data-a-target="buy-box_title">The Coma 2B</h2>${dedans}</div>`;
+  const BOUTON_ACHAT = '<button data-a-target="buy-box_call-to-action" class="tw-interactive tw-button tw-button--full-width">Obtenir le jeu</button>';
+  const CARTE = (nom = 'the-coma-2b-aga', titre = 'The Coma 2B') =>
+    `<li class="grid-carousel__slide"><div data-a-target="item-card"><div data-a-target="learn-more-card" data-lien="/claims/${nom}/dp/x"><span>${titre}</span><div class="item-card-details"><a class="tw-interactive tw-button" href="/claims/${nom}/dp/amzn1.pg.item.${UUID}">Obtenir le jeu</a></div></div></div></li>`;
+  const CARROUSEL = (...cartes: string[]) => `<ul class="grid-carousel__content" data-hors-ecran>${cartes.join('')}</ul>`;
+  const MARQUE = '<span><svg class="tw-svg__asset--notificationsuccess"></svg></span>';
+  const fichePage = (achat: string, apres = '') => page(achat).replace('</main>', apres + '</main>');
 
-  it('le même bouton répété dans une barre au titre de l’offre : un seul clic, sur celui qui est à l’écran ; sur la même carte : refus', async () => {
-    // Deux copies sur la MÊME carte : aucune n'a de carte propre qui porte le titre (relecture B1) : refus.
-    const meme = await lancer(page(BOUTON() + BOUTON()), { mode: 'fiche' });
-    await meme.demander();
-    expect(meme.clics).toHaveLength(0);
-    // La barre est hors de l'écran : c'est le bouton de la fiche qui est cliqué, pas elle.
-    const barre = await lancer(page(BOUTON()).replace('</main>', BARRE(' data-hors-ecran') + '</main>'), { mode: 'fiche' });
-    await barre.demander();
-    expect(barre.clics).toHaveLength(1);
-    expect(document.querySelector('.barre button')!.matches(':focus')).toBe(false);
-    // Deux à l'écran : le premier de la page, une seule fois.
-    const deux = await lancer(page(BOUTON()).replace('</main>', BARRE() + '</main>'), { mode: 'fiche' });
-    await deux.demander();
-    expect(deux.clics).toHaveLength(1);
-  });
-
-  it('le bouton cliqué est bien celui à l’écran quand la copie à l’écran est la barre', async () => {
+  it('le cas réel : le bouton du bloc d’achat ET la carte de la même offre dans un carrousel : un clic, sur le bloc d’achat', async () => {
     const cible: string[] = [];
-    const r = await lancer(page('<div data-hors-ecran>' + BOUTON() + '</div>').replace('</main>', BARRE() + '</main>'), { mode: 'fiche' });
-    const note = (e: Event) => cible.push((e.target as HTMLElement).closest('.barre') ? 'barre' : 'fiche');
-    document.addEventListener('click', note, true);
-    await r.demander();
-    document.removeEventListener('click', note, true);
-    expect(cible).toEqual(['barre']);
-  });
-
-  it('deux boutons dont un sur la carte d’une AUTRE offre : refus, zéro clic, drapeaux exacts', async () => {
-    const autre = `<aside><div class="carte"><a href="/claims/autre-jeu-aga/dp/amzn1.pg.item.${UUID}">Autre jeu</a>${BOUTON()}</div></aside>`;
-    const r = await lancer(page(BOUTON()).replace('</main>', autre + '</main>'), { mode: 'fiche' });
-    await r.demander();
-    expect(r.clics).toHaveLength(0);
-    // Dix vérités : zone, hors en-tête, actif, sans mot interdit, même carte, AUTRE offre, à l'écran, titre, forme, classes.
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c1111101111-c1111011011');
-    // Jamais un texte de la page dans la remise.
-    expect(r.remis.join(' ')).not.toMatch(/autre-jeu|Autre jeu|Coma|Sébastien|SebEpic/);
-  });
-
-  it('une copie au même titre mais reliée à une AUTRE offre (une suite, une édition) : refus, zéro clic', async () => {
-    const suite = `<aside><div class="carte"><span>The Coma 2B</span><a href="/claims/the-coma-2b-deluxe-epic/dp/amzn1.pg.item.${UUID}">Voir</a>${BOUTON()}</div></aside>`;
-    const r = await lancer(page(BOUTON()).replace('</main>', suite + '</main>'), { mode: 'fiche', url: fiche('the-coma-2b-aga') });
-    await r.demander();
-    expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t1-c\d{10}-c11110111\d\d$/);
-  });
-
-  it('une copie sur une carte SANS le titre de l’offre (un carrousel sans lien) : refus, zéro clic', async () => {
-    const r = await lancer(page(BOUTON()).replace('</main>', `<div class="carrousel"><img alt=""><span>Un autre jeu</span>${BOUTON()}</div></main>`), { mode: 'fiche' });
-    await r.demander();
-    expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c1111101111-c1111001011');
-  });
-
-  it('pas de titre d’offre sûr (aucun h1, ou deux) : deux boutons refusés ; un seul reste cliqué', async () => {
-    for (const html of [page(BOUTON() + BOUTON()).replace(/<\/?h1>/g, ''), page(BOUTON() + BOUTON()).replace('<h1>', '<h1>Autre</h1><h1>')]) {
-      const r = await lancer(html, { mode: 'fiche' });
-      await r.demander();
-      expect(r.clics).toHaveLength(0);
-      expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t0-c\d{10}-c\d{10}$/);
-    }
-    const seul = await lancer(page(BOUTON()).replace(/<\/?h1>/g, ''), { mode: 'fiche' });
-    await seul.demander();
-    expect(seul.clics).toHaveLength(1);
-  });
-
-  it('le relevé réel du 21/12 : une copie hors écran, au titre exact, même repère mais autre style : un clic, sur celui à l’écran', async () => {
-    const copie = `<div class="barre-collante" data-hors-ecran><span>The Coma 2B</span><button data-a-target="FGWPOffer" class="tw-button tw-button--small">Obtenir le jeu</button></div>`;
-    const cible: string[] = [];
-    const r = await lancer(page(BOUTON()).replace('</main>', copie + '</main>'), { mode: 'fiche' });
-    const note = (e: Event) => cible.push((e.target as HTMLElement).closest('.barre-collante') ? 'barre' : 'fiche');
+    const r = await lancer(fichePage(ACHAT(BOUTON_ACHAT), CARROUSEL(CARTE(), CARTE('autre-jeu-epic', 'Autre jeu'))), { mode: 'fiche', url: fiche('the-coma-2b-aga') });
+    expect(r.remis[0]).toBe('https://frogtend.invalid/luna-action-etat#amazon-a_recuperer-0');
+    const note = (e: Event) => cible.push((e.target as HTMLElement).closest('[data-a-target="buy-box"]') ? 'achat' : 'carrousel');
     document.addEventListener('click', note, true);
     await r.demander();
     document.removeEventListener('click', note, true);
     expect(r.clics).toHaveLength(1);
-    expect(cible).toEqual(['fiche']);
+    expect(cible).toEqual(['achat']);
   });
 
-  it('copies de signatures différentes, ou plus de trois : refus, zéro clic', async () => {
-    const autreForme = '<button data-a-target="AutreChose" class="tw-button">Obtenir le jeu</button>';
-    const r = await lancer(page(BOUTON()).replace('</main>', `<div class="barre"><span>The Coma 2B</span>${autreForme}</div></main>`), { mode: 'fiche' });
+  it('un carrousel placé AVANT le bloc d’achat dans la page : toujours le bouton du bloc', async () => {
+    const cible: string[] = [];
+    const html = page(ACHAT(BOUTON_ACHAT)).replace('<main>', '<main>' + CARROUSEL(CARTE()));
+    const r = await lancer(html, { mode: 'fiche', url: fiche('the-coma-2b-aga') });
+    const note = (e: Event) => cible.push((e.target as HTMLElement).closest('[data-a-target="buy-box"]') ? 'achat' : 'carrousel');
+    document.addEventListener('click', note, true);
+    await r.demander();
+    document.removeEventListener('click', note, true);
+    expect(cible).toEqual(['achat']);
+  });
+
+  it('deux boutons DANS le bloc d’achat : refus, zéro clic, le diagnostic le dit (a2)', async () => {
+    const r = await lancer(fichePage(ACHAT(BOUTON_ACHAT + BOUTON_ACHAT)), { mode: 'fiche' });
+    // Deux boutons dans le bloc : la lecture ne dit pas « à récupérer ».
+    expect(r.remis[0]).toBe('https://frogtend.invalid/luna-action-etat#amazon-inconnu-0');
     await r.demander();
     expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c1111101111-c1111001101');
-    const quatre = await lancer(page(BOUTON().repeat(4)), { mode: 'fiche' });
-    await quatre.demander();
-    expect(quatre.clics).toHaveLength(0);
-    expect(quatre.remis.at(-1)).toMatch(/#refus-boutons-4-t1(-c\d{10}){3}$/);
   });
 
-  it('page courte, carrousel AVANT l’offre, sans lien : le titre d’un bloc commun ne compte pas (relecture B1)', async () => {
-    // Pas de longue description : `carteDe` remonte jusqu'au bloc commun qui contient le h1.
-    const html = `<header><span data-a-target="user-dropdown-first-name-text">${COMPTE_AMAZON}</span></header>
-  <main><div class="tout"><div class="une"><img alt="">${BOUTON()}</div><div class="offre"><h1>The Coma 2B</h1>${BOUTON()}</div></div></main>`;
-    const r = await lancer(html, { mode: 'fiche' });
+  it('un bloc d’achat SANS bouton et une carte de carrousel : jamais la carte (lecture « inconnu », zéro clic)', async () => {
+    const r = await lancer(fichePage(ACHAT('<p>Bientôt</p>'), CARROUSEL(CARTE())), { mode: 'fiche' });
+    expect(r.remis[0]).toBe('https://frogtend.invalid/luna-action-etat#amazon-inconnu-0');
     await r.demander();
     expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-t1-c\d{7}0\d\d-c\d{10}$/);
+    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-conditions');
   });
 
-  it('une carte au titre VOISIN (« The Coma 2B Deluxe ») sans lien : refus (relecture B2)', async () => {
-    const r = await lancer(page(BOUTON()).replace('</main>', `<div class="carte"><span>The Coma 2B Deluxe</span>${BOUTON()}</div></main>`), { mode: 'fiche' });
-    await r.demander();
-    expect(r.clics).toHaveLength(0);
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c1111101111-c1111001011');
+  it('une offre DÉJÀ prise (relevé Clem : bouton gardé + marques dans le bloc) : « recupere », jamais de clic', async () => {
+    const pris = fichePage(ACHAT(MARQUE + MARQUE + '<a data-a-target="ClaimStateViewDetailsAndInstructionsLink">Détails</a>' + BOUTON_ACHAT));
+    const c = await lancer(pris, { mode: 'controle' });
+    expect(c.remis).toEqual(['https://frogtend.invalid/luna-action-controle#amazon-recupere-0']);
+    const f = await lancer(pris, { mode: 'fiche' });
+    expect(f.remis[0]).toBe('https://frogtend.invalid/luna-action-etat#amazon-recupere-0');
+    await f.demander();
+    expect(f.clics).toHaveLength(0);
   });
 
-  it('une seule condition manque à la 2e copie (désactivée, près de « S’abonner », hors de la zone) : refus, zéro clic (relecture I1)', async () => {
-    const cas: [string, string, RegExp][] = [
-      ['inactive', page(BOUTON()).replace('</main>', `<div class="barre"><span>The Coma 2B</span><button data-a-target="FGWPOffer" class="tw-button" aria-disabled="true">Obtenir le jeu</button></div></main>`), /-c110\d{7}$/],
-      ['abonner', page(BOUTON()).replace('</main>', `<div class="barre"><span>The Coma 2B</span><span>S’abonner à Prime</span>${BOUTON()}</div></main>`), /-c1110\d{6}$/],
-      ['bandeau dans la zone', page(BOUTON()).replace('</main>', `<div role="navigation"><div class="barre"><span>The Coma 2B</span>${BOUTON()}</div></div></main>`), /-c10\d{8}$/],
-      ['hors zone', page(BOUTON()) + `<div class="apres"><div class="barre"><span>The Coma 2B</span>${BOUTON()}</div></div>`, /-c01\d{8}$/],
-    ];
-    for (const [nom, html, fin] of cas) {
+  it('une coche SANS repère ClaimState dans le bloc : « inconnu », zéro clic ; un bouton du bloc sans son repère : jamais cliqué', async () => {
+    const coche = await lancer(fichePage(ACHAT(MARQUE + BOUTON_ACHAT)), { mode: 'fiche' });
+    expect(coche.remis[0]).toBe('https://frogtend.invalid/luna-action-etat#amazon-inconnu-0');
+    await coche.demander();
+    expect(coche.clics).toHaveLength(0);
+    const sansRepere = await lancer(fichePage(ACHAT('<button class="tw-button">Obtenir le jeu</button>')), { mode: 'fiche' });
+    expect(sansRepere.remis[0]).toBe('https://frogtend.invalid/luna-action-etat#amazon-inconnu-0');
+    await sansRepere.demander();
+    expect(sansRepere.clics).toHaveLength(0);
+  });
+
+  it('pas de bloc d’achat (ou deux, ou un caché, ou dans l’en-tête) : la règle d’avant, un seul bouton dans la page', async () => {
+    for (const [nom, html] of [
+      ['sans bloc', page(BOUTON() + BOUTON())],
+      ['deux blocs', page(ACHAT(BOUTON_ACHAT) + ACHAT(BOUTON_ACHAT))],
+    ] as const) {
       const r = await lancer(html, { mode: 'fiche' });
       await r.demander();
       expect(r.clics, nom).toHaveLength(0);
-      expect(r.remis.at(-1), nom).toMatch(/#refus-boutons-2-t1-c1111101111/);
-      expect(r.remis.at(-1), nom).toMatch(fin);
+    }
+    const r = await lancer(page(BOUTON() + BOUTON()), { mode: 'fiche' });
+    await r.demander();
+    expect(r.remis.at(-1)).toMatch(/#refus-boutons-2-ax-t1(-c\d{10}){2}$/);
+    // Un bloc caché ne compte pas : la règle d'avant joue (un seul bouton VISIBLE dans la page : lui).
+    const cache = await lancer(fichePage(ACHAT(BOUTON_ACHAT, ' data-taille-nulle'), `<div class="barre">${BOUTON()}</div>`), { mode: 'fiche' });
+    await cache.demander();
+    expect(cache.clics).toHaveLength(1);
+    expect(cache.clics[0]).toContain('FGWPOffer');
+    const entete = await lancer(page(BOUTON(), { entete: ACHAT(BOUTON_ACHAT) }), { mode: 'fiche' });
+    await entete.demander();
+    expect(entete.clics).toHaveLength(0);
+  });
+
+  it('un mot interdit dans le bloc d’achat (« S’abonner », un prix) : refus, zéro clic', async () => {
+    for (const autour of ['<p>S’abonner à Prime</p>', '<p>9,99 €</p>']) {
+      const r = await lancer(fichePage(ACHAT(autour + BOUTON_ACHAT)), { mode: 'fiche' });
+      await r.demander();
+      expect(r.clics, autour).toHaveLength(0);
+      expect(r.remis.at(-1), autour).toMatch(/#refus-mot-interdit-/);
     }
   });
 
-  it('un second bouton dans l’en-tête, désactivé, à côté d’un prix : refus, zéro clic, drapeaux à 0', async () => {
-    const r = await lancer(page(BOUTON(), { entete: `<div><span>9,99 €</span><button data-a-target="FGWPOffer" disabled>Obtenir le jeu</button></div>` }), { mode: 'fiche' });
+  it('après le clic, Luna remplace le bloc par sa page de remerciement : succès ; déjà là avant : rien ne prouve', async () => {
+    const MERCI = '<div data-a-target="thank-you_header-image"><img alt=""></div><h3 data-a-target="detail-page-thank-you-summary-item-title">The Coma 2B</h3>';
+    const remplacer = () => setTimeout(() => (document.querySelector('[data-a-target="buy-box"]')!.outerHTML = MERCI), 0);
+    const ok = await lancer(fichePage(ACHAT(BOUTON_ACHAT)), { mode: 'fiche', apresClic: remplacer });
+    await ok.demander();
+    expect(ok.clics).toHaveLength(1);
+    expect(decoder(ok.remis.at(-1)!.split('/luna-action-releve#')[1])).toMatchObject({ succes: true, cibles: 0 });
+  });
+
+  it('une page de remerciement déjà présente avant le clic ne prouve rien', async () => {
+    const MERCI = '<div data-a-target="thank-you_header-image"><img alt=""></div>';
+    const retirer = () => setTimeout(() => document.querySelector('[data-a-target="buy-box"]')!.remove(), 0);
+    const r = await lancer(fichePage(ACHAT(BOUTON_ACHAT), `<section>${MERCI}</section>`), { mode: 'fiche', apresClic: retirer });
     await r.demander();
-    expect(r.clics).toHaveLength(0);
-    // L'en-tête d'abord (hors zone, en-tête, inactif, prix ; « même carte » vaut toujours 1 pour le premier), puis le
-    // bon bouton, sur une autre carte que lui.
-    expect(r.remis.at(-1)).toBe('https://frogtend.invalid/luna-action-absent#refus-boutons-2-t1-c0000101011-c1111001110');
+    expect(r.clics).toHaveLength(1);
+    expect(decoder(r.remis.at(-1)!.split('/luna-action-releve#')[1])).toMatchObject({ succes: false });
   });
 
   it('« Obtenir » ou « Get » seuls ne sont jamais des boutons cliquables', async () => {

@@ -195,6 +195,15 @@
     return '';
   };
 
+  /** Le BLOC D'ACHAT de la fiche (relevé réel du 21/12 : `[data-a-target="buy-box"]`, qui porte le titre de l'offre,
+   * son bouton `buy-box_call-to-action` et, une fois prise, ses marques « Récupéré » et `ClaimState…`) : le seul visible
+   * de la zone principale hors en-tête, sinon `null` (règle prudente d'avant : un seul bouton dans toute la page). */
+  const blocAchat = () => {
+    const l = [...zone().querySelectorAll('[data-a-target="buy-box"]')].filter((e) => visible(e) && horsEntete(e));
+    return l.length === 1 ? l[0] : null;
+  };
+  /** Le bouton du bloc d'achat porte son repère (relevé du 21/12) : `data-a-target="buy-box_call-to-action"`. */
+  const estLeBoutonDAchat = (b) => b.getAttribute('data-a-target') === 'buy-box_call-to-action';
   /** Le titre de l'offre : le texte du SEUL grand titre (`h1`) visible de la zone principale, 3 caractères au moins ;
    * sinon « » (aucun titre sûr). */
   const titreOffre = () => {
@@ -255,28 +264,27 @@
       ]),
     };
   };
-  /** LE bouton à cliquer parmi ceux trouvés, ou `null` (refus). Un seul : lui. Deux ou trois (la fiche répète le même
-   * bouton, relevé du 21/12) : seulement si CHACUN est dans la zone, hors en-tête, actif, sans mot interdit, sans
-   * lien vers une autre offre, de la même signature que le premier, et que sa carte contient le titre de l'offre ;
-   * alors celui qui est à l'écran s'il est seul à l'être, sinon le premier. Plus de trois : refus. */
+  /** LE bouton à cliquer parmi ceux trouvés, ou `null` (refus). Avec un bloc d'achat : le SEUL bouton trouvé dans ce
+   * bloc (les cartes d'un carrousel plus bas, `learn-more-card`, même au même titre, ne sont jamais prises : relevé du
+   * 21/12). Sans bloc d'achat : un seul bouton dans toute la page, sinon refus. */
   const choisir = (l) => {
-    if (l.length === 1) return l[0];
-    if (l.length < 2 || l.length > 3) return null;
-    const ex = examiner(l);
-    const surs = ex.titre && ex.boutons.every(([z, e, a, m, , o, , t, g]) => z && e && a && m && !o && t && g);
-    if (!surs) return null;
-    const vus = l.filter(aLEcran);
-    return vus.length === 1 ? vus[0] : l[0];
+    const achat = blocAchat();
+    if (achat) {
+      const dedans = l.filter((b) => achat.contains(b));
+      return dedans.length === 1 && estLeBoutonDAchat(dedans[0]) ? dedans[0] : null;
+    }
+    return l.length === 1 ? l[0] : null;
   };
   /** Pourquoi aucun bouton n'a été choisi (diagnostic, chiffres et drapeaux seulement, jamais un texte de la page) :
-   * « refus-boutons-<n>-t<0|1> » (t : un titre d'offre sûr trouvé), puis, pour les 3 premiers, « -c » et les neuf
-   * dix vérités de `examiner` en 0/1. */
+   * « refus-boutons-<n>-a<k|x>-t<0|1> » (a : boutons dans le bloc d'achat, x sans bloc ; t : un titre d'offre sûr
+   * trouvé), puis, pour les 3 premiers, « -c » et les dix vérités de `examiner` en 0/1. */
   const diagnosticBoutons = (l) => {
     const n = Math.min(l.length, 9);
     // Jamais atteint en pratique (la lecture relue juste avant exige au moins un bouton) : garde-fou seulement.
     if (!l.length) return 'refus-boutons-0';
     const ex = examiner(l);
-    return 'refus-boutons-' + n + '-t' + (ex.titre ? '1' : '0') + ex.boutons.map((v) => '-c' + v.map((x) => (x ? '1' : '0')).join('')).join('');
+    const achat = blocAchat();
+    return 'refus-boutons-' + n + '-a' + (achat ? l.filter((b) => achat.contains(b)).length : 'x') + '-t' + (ex.titre ? '1' : '0') + ex.boutons.map((v) => '-c' + v.map((x) => (x ? '1' : '0')).join('')).join('');
   };
 
   // ───── LE clic : une seule fonction, et le seul appel de clic du script ─────
@@ -353,7 +361,18 @@
     const c = cibles();
     const expiree = t.some((x) => RE_EXPIREE.test(x));
     let etat = 'inconnu';
-    if (c.length > 0) etat = c.some((b) => marques(blocDe(b)).length > 0) ? 'inconnu' : 'a_recuperer';
+    const achat = blocAchat();
+    if (achat) {
+      // Le bloc d'achat décide seul (relevé du 21/12) : une marque « Récupéré » dedans = déjà prise (son bouton y reste) ;
+      // sinon UN bouton dedans = à récupérer ; ni l'un ni l'autre : expirée si la page le dit, sinon inconnu.
+      const dedans = c.filter((b) => achat.contains(b));
+      // « Récupéré » : une marque ET un repère `ClaimState…` (relevés de Clem et de The Coma 2B une fois pris) ; une
+      // marque seule (une autre coche du bloc) : « inconnu », jamais « déjà pris » à tort ni un clic.
+      const pris = !!achat.querySelector('[data-a-target^="ClaimState"]');
+      if (marques(achat).length > 0) etat = pris ? 'recupere' : 'inconnu';
+      else if (dedans.length === 1 && estLeBoutonDAchat(dedans[0])) etat = 'a_recuperer';
+      else if (dedans.length === 0 && expiree) etat = 'expiree';
+    } else if (c.length > 0) etat = c.some((b) => marques(blocDe(b)).length > 0) ? 'inconnu' : 'a_recuperer';
     else if (marquesDeLOffre()) etat = 'recupere';
     else if (marques().length === 0 && expiree) etat = 'expiree';
     return { boutique, etat, relie: relie && boutique === 'epic' };
@@ -403,13 +422,17 @@
   const plafond = (n) => Math.min(100000, n);
   /** Le relevé : la marque « Récupéré » est cherchée dans le BLOC du bouton relevé avant le clic (`bloc`), sinon (page
    * changée) il en faut une seule dans la zone. */
-  const releve = (avant, sig, bloc, marquesAvant) => {
+  /** La page de remerciement de Luna après une récupération (relevé réel du 21/12 : le bloc d'achat est remplacé par
+   * `thank-you_header-image`, `detail-page-thank-you-summary-item-title`…) : ses repères visibles, hors en-tête. */
+  const merci = () => [...zone().querySelectorAll('[data-a-target^="thank-you"], [data-a-target^="detail-page-thank-you"]')].filter((e) => horsEntete(e) && (visible(e) || visible(e.parentElement))).length;
+  const releve = (avant, sig, bloc, marquesAvant, merciAvant) => {
     const apres = compter();
     const z = zone();
     // Le succès : une marque « Récupéré » APPARUE dans la carte propre du bouton cliqué (plus qu'avant le clic ; une
     // marque déjà là, d'une autre offre, ne prouve rien : relecture R1 du 21/12). Page changée (mode relevé) : JAMAIS
     // un succès (la carte du bouton n'existe plus) ; le résultat sera « étape inconnue », à vérifier dans la boutique.
-    const succes = !!bloc && bloc.isConnected && marques(bloc).length > (marquesAvant || 0);
+    // Ou la page de remerciement APPARUE après le clic (elle n'était pas là avant) : Luna remplace alors le bloc d'achat.
+    const succes = (!!bloc && bloc.isConnected && marques(bloc).length > (marquesAvant || 0)) || (merciAvant === 0 && merci() > 0);
     return {
       cibles: plafond(cibles().length),
       boutons: plafond(actions().filter(visible).length),
@@ -457,9 +480,11 @@
         const avant = compter();
         const sig = signature(b);
         // La carte PROPRE du bouton (sans autre copie) : c'est là que « Récupéré » doit apparaître.
+        const achat = blocAchat();
         const propre = carteProprede(b, l);
-        const bloc = propre[propre.length - 1];
+        const bloc = achat && achat.contains(b) ? achat : propre[propre.length - 1];
         const marquesAvant = bloc ? marques(bloc).length : 0;
+        const merciAvant = merci();
         autorise = true;
         const refus = cliquer(b);
         autorise = false;
@@ -467,7 +492,7 @@
         remettre('luna-action-clique', '1');
         (async () => {
           await pause(5000);
-          remettre('luna-action-releve', encoder(JSON.stringify(releve(avant, sig, bloc, marquesAvant))));
+          remettre('luna-action-releve', encoder(JSON.stringify(releve(avant, sig, bloc, marquesAvant, merciAvant))));
         })();
       } catch (e) {
         autorise = false;
