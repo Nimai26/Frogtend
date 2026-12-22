@@ -18,7 +18,7 @@
       vidéos reviennent.
 - [x] 5. (22/12, 0.277.2 : « Désactiver l'anti-aliasing TAA », au choix, source PCGamingWiki, « vérifié sur GOG v1.04 » ; rien appliqué) Cyberpunk 2077 ▸ ⚙ Gérer ▸ 🔧 : « Couper l'anticrénelage TAA » au choix (non coché d'avance). Rien à
       appliquer si tu n'en veux pas.
-- [ ] 6. Au canapé (Taodbox), sur Skyrim : Ⓨ ▸ « 🔧 Réglages conseillés » s'ouvre et se manie à la manette.
+- [x] 6. (22/12, 0.277.2 : « nickel », tout à la manette) Au canapé (Taodbox), sur Skyrim : Ⓨ ▸ « 🔧 Réglages conseillés » s'ouvre et se manie à la manette.
 
 ## ⚡ Listes de mods non retéléchargées (0.276.0, lot ZR1-f2) — une étape à la fois
 - [x] 1. (22/12, 0.276.0 : liste revenue, rapide. La ligne « liste du JJ/MM à HHhMM » n'apparaît que PENDANT une
