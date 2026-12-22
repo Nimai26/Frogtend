@@ -14,7 +14,7 @@
       Skyrim.ini (Mes documents ▸ My Games ▸ Skyrim Special Edition EPIC), sIntroSequence : absente → 0. Annuler
       d'abord : rien n'est changé.
 - [x] 3. (22/12, 0.277.2 : « 1 réglage appliqué, 1 laissé de côté » ; Skyrim.ini relu : une seule ligne sIntroSequence=0 ajoutée sous [General], CRLF gardé, reste identique ; copie d'avant rangée ; vidéos du début disparues en jeu) Appliquer le réglage conseillé, puis lancer Skyrim : les vidéos du début ne passent plus.
-- [ ] 4. Revenir dans la fenêtre : le réglage est « appliqué » ; « ↩ Remettre comme avant » ▸ relancer Skyrim : les
+- [x] 4. (22/12, 0.277.2 : « Remettre comme avant » ; Skyrim.ini relu IDENTIQUE à l'octet près à la copie d'avant, 1858 octets) Revenir dans la fenêtre : le réglage est « appliqué » ; « ↩ Remettre comme avant » ▸ relancer Skyrim : les
       vidéos reviennent.
 - [ ] 5. Cyberpunk 2077 ▸ ⚙ Gérer ▸ 🔧 : « Couper l'anticrénelage TAA » au choix (non coché d'avance). Rien à
       appliquer si tu n'en veux pas.
