@@ -13,7 +13,7 @@ Knight (carte -4164761619595859). Déjà présent avant l'essai, à NE PAS écra
 - [x] 1. (22/12 : trouvé par Seb) Batman: Arkham Knight ▸ 🎯 Triches et mods ▸ Trouver des mods : trouver un mod de costume (« Earth 2 Dark Knight
       Skin », mod 55, ou « The Batman 2022 New Suit Slot », mod 787).
 - [x] 2. (22/12 : Earth 2 Dark Knight Skin, « 8 fichiers ajoutés, 0 remplacé » ; relu : DLC\356474\Earth2Suit\BmGame\Config\BmGame.ini + 7 fichiers dans BmGame\CookedPCConsole, rien ailleurs) L'installer (accord de téléchargement) : Frogtend le pose dans DLC\356474\<NomDuDossier>\… (relu par l'agent).
-- [ ] 3. Lancer le jeu : le costume est proposé.
+- [x] 3. (22/12 : costume Earth 2 vu en jeu par Seb) Lancer le jeu : le costume est proposé.
 - [ ] 4. (selon le savoir) un mod ReShade (AGIAK, mod 33) : dxgi.dll / reshade-shaders dans Binaries\Win64 — l'existant doit
       être mis de côté et dit, jamais écrasé en silence.
 - [ ] 5. (si un mod en livre un) BmGame\Config\BmInput.ini à la racine du jeu, pas dans le DLC.
