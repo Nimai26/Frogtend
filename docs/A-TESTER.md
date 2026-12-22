@@ -11,7 +11,7 @@
       relecture ou si Firehouse ne répond pas : avec « rien n'a changé », elle s'efface aussitôt — l'étape la promettait à tort)
       Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ Trouver des mods : la liste s'affiche comme avant. Ferme, attends une
       minute, rouvre : la même liste revient, vite.
-- [ ] 2. Change de joueur (un autre profil), puis reviens au tien : chacun voit sa propre liste, rien d'un autre.
+- [—] 2. (22/12 : pas essayable, un seul profil sur le PC de Seb ; couvert par les tests) Change de joueur (un autre profil), puis reviens au tien : chacun voit sa propre liste, rien d'un autre.
 
 ## ⌨ Options de lancement proposées par Firehouse (0.275.0, lot ZR1-f1) — une étape à la fois
 - [x] 1. (21/12, 0.275.1 : entrée et bouton « ✅ Ajouter au lancement… » vus sans mode avancé ; 0.275.0 : entrée absente sans mode avancé ; avec, les 2 options visibles mais SANS bouton « Ajouter » : nom d'état différent entre cœur et interface → 0.275.1) Fiche de Cyberpunk 2077 (ou d'Age of Empires IV) ▸ ⚙ Gérer le jeu : l'entrée « ⌨ Options de lancement » est
