@@ -16,7 +16,7 @@
 - [x] 3. (22/12, 0.277.2 : « 1 réglage appliqué, 1 laissé de côté » ; Skyrim.ini relu : une seule ligne sIntroSequence=0 ajoutée sous [General], CRLF gardé, reste identique ; copie d'avant rangée ; vidéos du début disparues en jeu) Appliquer le réglage conseillé, puis lancer Skyrim : les vidéos du début ne passent plus.
 - [x] 4. (22/12, 0.277.2 : « Remettre comme avant » ; Skyrim.ini relu IDENTIQUE à l'octet près à la copie d'avant, 1858 octets) Revenir dans la fenêtre : le réglage est « appliqué » ; « ↩ Remettre comme avant » ▸ relancer Skyrim : les
       vidéos reviennent.
-- [ ] 5. Cyberpunk 2077 ▸ ⚙ Gérer ▸ 🔧 : « Couper l'anticrénelage TAA » au choix (non coché d'avance). Rien à
+- [x] 5. (22/12, 0.277.2 : « Désactiver l'anti-aliasing TAA », au choix, source PCGamingWiki, « vérifié sur GOG v1.04 » ; rien appliqué) Cyberpunk 2077 ▸ ⚙ Gérer ▸ 🔧 : « Couper l'anticrénelage TAA » au choix (non coché d'avance). Rien à
       appliquer si tu n'en veux pas.
 - [ ] 6. Au canapé (Taodbox), sur Skyrim : Ⓨ ▸ « 🔧 Réglages conseillés » s'ouvre et se manie à la manette.
 
