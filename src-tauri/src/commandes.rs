@@ -9367,31 +9367,248 @@ fn fenetre_epic(app: &AppHandle, dossier_profil: &std::path::Path, profil: &str,
 
 /// Se connecter à Epic, une fois : la page officielle s'ouvre ; Frogtend ne voit jamais le mot de passe.
 #[tauri::command]
-pub async fn gratuits_connexion_epic(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<()> {
+pub async fn gratuits_connexion_epic(app: AppHandle, noyau: State<'_, Noyau>, ouverture: Option<u64>) -> Resultat<()> {
     let p = profil_ouvert(&noyau).await?;
+    if DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(Erreur::Refus(MOTIF_DECONNEXION_EPIC_EN_COURS.into()));
+    }
     let w = fenetre_epic(&app, &dossier_profil_de(&noyau, &p.id), &p.id, "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fstore.epicgames.com%2Fen-US%2F")?;
+    // Lot LU2b-1 : l'interface apprend la fermeture (`gratuits-epic-fermee`, {profil, ouverture}) pour fermer son
+    // message et revérifier le compte (« Se souvenir de moi » ne s'efface que sur preuve). `ouverture` : le numéro
+    // donné par l'interface à CETTE fenêtre ; la fermeture d'une ancienne fenêtre porte l'ancien numéro.
+    let (annonce, profil) = (app.clone(), p.id.clone());
+    w.on_window_event(move |e| {
+        if matches!(e, tauri::WindowEvent::Destroyed) {
+            let _ = annonce.emit("gratuits-epic-fermee", serde_json::json!({"profil": profil, "ouverture": ouverture}));
+        }
+    });
     let _ = w.set_focus();
     Ok(())
 }
 
 const FENETRE_EPIC_VERIFICATION: &str = "boutique-epic-verification";
 
+/// Les adresses dont on demande les cookies au navigateur du profil (lot LU2b-1) : seulement ceux qu'il enverrait à
+/// Epic (le site, sa page de connexion, la boutique), jamais ceux des autres sites (Steam, GOG, PlayStation vivent dans
+/// le même navigateur) — jamais une adresse vide (qui rendrait TOUS les cookies). On garde l'union des réponses.
+const ADRESSES_COOKIES_EPIC: [&str; 3] = ["https://www.epicgames.com/", "https://www.epicgames.com/id/", "https://store.epicgames.com/"];
+
+/// Ce que la vérification du compte Epic rend à l'interface : connecté (vrai, faux, ou rien si pas sûr), et, quand il
+/// est connecté, si la connexion est RETENUE (« Se souvenir de moi » : vrai, faux, ou rien si illisible). Lot LU2b-1.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct VerificationEpic {
+    pub connecte: Option<bool>,
+    pub retenue: Option<bool>,
+}
+
+/// Lot LU2b-1 (Seb 22/12) : demande au gestionnaire de cookies de WebView2 les cookies d'Epic du navigateur du profil
+/// (fil principal, appelé par `with_webview` ; la réponse arrive plus tard, sans bloquer ce fil) et n'en lit QUE le
+/// nom et le domaine — jamais la valeur. Une demande par adresse d'Epic, une réponse par `envoi` ; une erreur laisse
+/// tomber son `envoi` (la réponse manque : « illisible »).
+#[cfg(windows)]
+fn demander_noms_cookies_epic(pw: &tauri::webview::PlatformWebview, envoi: std::sync::mpsc::Sender<Vec<(String, String)>>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
+    use webview2_com::{take_pwstr, GetCookiesCompletedHandler};
+    use windows_core_wv2::{Interface, HSTRING, PWSTR};
+    // SAFETY : appels COM sur le fil principal de la WebView (garanti par `with_webview`), sur des interfaces valides ;
+    // chaque chaîne rendue par WebView2 est libérée par `take_pwstr`.
+    unsafe {
+        let Ok(coeur) = pw.controller().CoreWebView2() else { return };
+        let Ok(c2) = coeur.cast::<ICoreWebView2_2>() else { return };
+        let Ok(gestionnaire) = c2.CookieManager() else { return };
+        for adresse in ADRESSES_COOKIES_EPIC {
+            let envoi = envoi.clone();
+            let fin = GetCookiesCompletedHandler::create(Box::new(move |resultat, liste| {
+                resultat?;
+                let mut lus = Vec::new();
+                if let Some(liste) = liste {
+                    let mut n = 0u32;
+                    liste.Count(&mut n)?;
+                    for i in 0..n {
+                        let c = liste.GetValueAtIndex(i)?;
+                        let mut nom = PWSTR::null();
+                        c.Name(&mut nom)?;
+                        let nom = take_pwstr(nom);
+                        let mut domaine = PWSTR::null();
+                        c.Domain(&mut domaine)?;
+                        lus.push((nom, take_pwstr(domaine)));
+                    }
+                }
+                let _ = envoi.send(lus);
+                Ok(())
+            }));
+            let _ = gestionnaire.GetCookies(&HSTRING::from(adresse), &fin);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn demander_noms_cookies_epic(_pw: &tauri::webview::PlatformWebview, _envoi: std::sync::mpsc::Sender<Vec<(String, String)>>) {}
+
+/// Lot LU2b-1 : les noms et domaines des cookies d'Epic du navigateur de cette fenêtre (union des adresses d'Epic), ou
+/// `None` si une réponse manque. La demande part sur le fil principal ; l'attente (5 s au plus en tout) se fait dans un
+/// fil à part. Rien n'est gardé ni journalisé.
+async fn lire_noms_cookies_epic(w: &tauri::WebviewWindow) -> Option<Vec<(String, String)>> {
+    let (envoi, reception) = std::sync::mpsc::channel::<Vec<(String, String)>>();
+    if w.with_webview(move |pw| demander_noms_cookies_epic(&pw, envoi)).is_err() {
+        return None;
+    }
+    let reponses = tauri::async_runtime::spawn_blocking(move || {
+        let fin = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut reponses = Vec::new();
+        while reponses.len() < ADRESSES_COOKIES_EPIC.len() {
+            let reste = fin.saturating_duration_since(std::time::Instant::now());
+            match reception.recv_timeout(reste) {
+                Ok(l) => reponses.push(l),
+                Err(_) => break, // délai dépassé, ou toutes les demandes tombées (canal fermé)
+            }
+        }
+        reponses
+    })
+    .await
+    .unwrap_or_default();
+    crate::boutiques::reunir_lectures_epic(reponses, ADRESSES_COOKIES_EPIC.len())
+}
+
+/// Lot LU2b-1 : « Se souvenir de moi » d'Epic dans le navigateur de cette fenêtre (présent, absent, illisible).
+async fn lire_se_souvenir_epic(w: &tauri::WebviewWindow) -> crate::boutiques::SeSouvenirEpic {
+    crate::boutiques::decider_se_souvenir_epic(lire_noms_cookies_epic(w).await)
+}
+
+/// Lot LU2b-1 (« Me reconnecter ») : efface ces cookies d'Epic par le gestionnaire de cookies de WebView2 (fil
+/// principal, appelé par `with_webview`), sans en lire aucune valeur : par nom et adresse (chaque adresse d'Epic et la
+/// racine de l'hôte du cookie), puis par nom, domaine et chemin « / », avec et sans point de tête. Un domaine qui n'est
+/// pas d'Epic est ignoré (deuxième garde après `cookies_epic_a_effacer`). N'attend pas : seule la RELECTURE prouve.
+#[cfg(windows)]
+fn effacer_cookies_epic_webview2(pw: &tauri::webview::PlatformWebview, cookies: &[(String, String)]) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
+    use windows_core_wv2::{Interface, HSTRING};
+    // SAFETY : appels COM sur le fil principal de la WebView (garanti par `with_webview`), sur des interfaces valides.
+    unsafe {
+        let Ok(coeur) = pw.controller().CoreWebView2() else { return };
+        let Ok(c2) = coeur.cast::<ICoreWebView2_2>() else { return };
+        let Ok(gestionnaire) = c2.CookieManager() else { return };
+        for (nom, domaine) in cookies {
+            if !crate::boutiques::domaine_epic(domaine) {
+                continue;
+            }
+            let nom = HSTRING::from(nom.as_str());
+            let hote = domaine.trim_start_matches('.');
+            let _ = gestionnaire.DeleteCookies(&nom, &HSTRING::from(format!("https://{hote}/")));
+            for adresse in ADRESSES_COOKIES_EPIC {
+                let _ = gestionnaire.DeleteCookies(&nom, &HSTRING::from(adresse));
+            }
+            let racine = HSTRING::from("/");
+            let _ = gestionnaire.DeleteCookiesWithDomainAndPath(&nom, &HSTRING::from(hote), &racine);
+            let _ = gestionnaire.DeleteCookiesWithDomainAndPath(&nom, &HSTRING::from(format!(".{hote}")), &racine);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn effacer_cookies_epic_webview2(_pw: &tauri::webview::PlatformWebview, _cookies: &[(String, String)]) {}
+
+/// Lot LU2b-1 (« Me reconnecter », Seb 22/12) : ferme la connexion à Epic dans le navigateur DU PROFIL SEULEMENT, pour
+/// que la page de connexion d'Epic montre vraiment son formulaire et la case « Se souvenir de moi ». N'efface que les
+/// cookies d'epicgames.com (Steam, GOG, Amazon, PlayStation restent connectés), jamais le dossier ni
+/// `clear_all_browsing_data`. Fenêtre CACHÉE sur `about:blank` (la boutique renouvellerait sa connexion), sous
+/// l'étiquette de la vérification (jamais les deux à la fois) ; jamais pendant la fenêtre de connexion. Vrai seulement
+/// PROUVÉ par relecture (3 passes au plus). Journal : des nombres seulement. `profil` : celui qui a cliqué (refus s'il
+/// n'est plus le profil ouvert). Un REFUS (`Err`) n'a rien effacé ; `Ok(false)` : effacement tenté, preuve absente.
+#[tauri::command]
+pub async fn gratuits_deconnecter_epic(app: AppHandle, noyau: State<'_, Noyau>, profil: String) -> Resultat<bool> {
+    let p = profil_ouvert(&noyau).await?;
+    if p.id != profil {
+        return Err(Erreur::Refus("Le profil a changé : rien n'a été touché.".into()));
+    }
+    if app.get_webview_window(FENETRE_EPIC).is_some() {
+        return Err(Erreur::Refus(MOTIF_FENETRE_EPIC_OUVERTE.into()));
+    }
+    // Pendant la déconnexion, ni connexion ni obtention Epic ne s'ouvrent (elles utiliseraient les cookies effacés).
+    if DECONNEXION_EPIC_EN_COURS.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err(Erreur::Refus(MOTIF_DECONNEXION_EPIC_EN_COURS.into()));
+    }
+    struct Fin;
+    impl Drop for Fin {
+        fn drop(&mut self) {
+            DECONNEXION_EPIC_EN_COURS.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _fin = Fin;
+    let dossier = dossier_profil_de(&noyau, &p.id);
+    // Pas de navigateur : rien à effacer (et ouvrir une fenêtre le CRÉERAIT).
+    if !crate::gratuits::dossier_navigateur(&dossier).is_dir() {
+        noyau.journaliser("déconnexion d'Epic : pas de navigateur pour ce profil, rien à effacer");
+        return Ok(true);
+    }
+    let vide = tauri::Url::parse("about:blank").map_err(|_| Erreur::Refus("Adresse invalide.".into()))?;
+    let w = tauri::WebviewWindowBuilder::new(&app, FENETRE_EPIC_VERIFICATION, tauri::WebviewUrl::External(vide))
+        .title("Epic Games — Frogtend")
+        .inner_size(400.0, 300.0)
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .data_directory(crate::gratuits::dossier_navigateur(&dossier))
+        .on_new_window(crate::gratuits::fenetre_d_automatisation)
+        .on_navigation(|u| u.as_str() == "about:blank")
+        .build()
+        .map_err(|_| Erreur::Refus(MOTIF_EPIC_OCCUPE.into()))?;
+    let mut navigateur = NavigateurEpicDuProfil { app: &app, w: &w };
+    let bilan = crate::boutiques::deconnecter_epic_par_passes(&mut navigateur).await;
+    let _ = w.close();
+    noyau.journaliser(&crate::boutiques::journal_deconnexion_epic(&bilan));
+    Ok(bilan.prouve)
+}
+
+/// Lot LU2b-1 : une déconnexion d'Epic efface les cookies en ce moment (connexion et obtention Epic refusent alors).
+static DECONNEXION_EPIC_EN_COURS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Le refus quand la fenêtre cachée d'Epic (vérification) est encore là : l'interface le reconnaît et réessaie une fois.
+pub const MOTIF_EPIC_OCCUPE: &str = "Frogtend vérifie ton compte Epic en ce moment : attends quelques secondes, puis réessaie.";
+pub const MOTIF_FENETRE_EPIC_OUVERTE: &str = "La fenêtre d'Epic est ouverte : ferme-la, puis réessaie.";
+pub const MOTIF_DECONNEXION_EPIC_EN_COURS: &str = "Frogtend ferme ta connexion à Epic en ce moment : réessaie dans quelques secondes.";
+
+/// Le navigateur du profil vu par les passes de déconnexion : la fenêtre cachée (lecture des noms seuls, effacement par
+/// le gestionnaire de cookies), la garde de la fenêtre d'Epic (connexion ET obtention portent `FENETRE_EPIC`), et la
+/// pause entre un effacement et sa relecture.
+struct NavigateurEpicDuProfil<'a> {
+    app: &'a AppHandle,
+    w: &'a tauri::WebviewWindow,
+}
+
+impl crate::boutiques::NavigateurEpic for NavigateurEpicDuProfil<'_> {
+    async fn lire(&mut self) -> Option<Vec<(String, String)>> {
+        lire_noms_cookies_epic(self.w).await
+    }
+    fn effacer(&mut self, cookies: Vec<(String, String)>) {
+        let _ = self.w.with_webview(move |pw| effacer_cookies_epic_webview2(&pw, &cookies));
+    }
+    fn fenetre_epic_ouverte(&self) -> bool {
+        self.app.get_webview_window(FENETRE_EPIC).is_some()
+    }
+    async fn attendre(&mut self) {
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    }
+}
+
 /// Le VRAI état du compte Epic du profil (Seb 20/11 : connecté le 18/11 avant que Frogtend sache le retenir, il voyait
 /// encore « Se connecter ») : la boutique s'ouvre CACHÉE avec le navigateur du profil, le script ne clique sur rien et
 /// dit seulement « connecté » ou « pas connecté ». Vrai / faux, ou None si la page n'a rien dit de sûr (30 s au plus)
 /// ou si une fenêtre d'Epic est déjà ouverte (la personne s'y connecte : on ne la dérange pas). La fenêtre n'est
-/// jamais montrée et se ferme toujours.
+/// jamais montrée et se ferme toujours. Lot LU2b-1 : connecté, on dit aussi si la connexion est retenue (« Se souvenir
+/// de moi », d'après le seul NOM du cookie `EPIC_SSO_RM`).
 #[tauri::command]
-pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<Option<bool>> {
+pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<VerificationEpic> {
+    let pas_sur = VerificationEpic { connecte: None, retenue: None };
     let p = profil_ouvert(&noyau).await?;
     if app.get_webview_window(FENETRE_EPIC).is_some() || app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_some() {
-        return Ok(None);
+        return Ok(pas_sur);
     }
     let dossier = dossier_profil_de(&noyau, &p.id);
     // Un profil qui n'a jamais ouvert de page de boutique n'a pas de navigateur : il n'est donc pas connecté à Epic, et
     // Epic n'est pas contacté sans un geste de la personne (revue du 20/11).
     if !crate::gratuits::dossier_navigateur(&dossier).is_dir() {
-        return Ok(None);
+        return Ok(pas_sur);
     }
     let (envoi, reception) = std::sync::mpsc::channel::<crate::gratuits::Obtention>();
     let envoi = std::sync::Mutex::new(envoi);
@@ -9417,18 +9634,168 @@ pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>) -> 
     let r = tauri::async_runtime::spawn_blocking(move || reception.recv_timeout(std::time::Duration::from_secs(30)).ok())
         .await
         .unwrap_or(None);
+    let lu = r.as_ref().and_then(crate::gratuits::compte_epic_vu);
+    // Lot LU2b-1 (Seb 22/12) : connecté, la connexion est-elle retenue (« Se souvenir de moi ») ? Lu AVANT de fermer la
+    // fenêtre, jamais pendant la fenêtre de connexion (la personne s'y connecte : on ne lit rien).
+    let souvenir = if lu == Some(true) && app.get_webview_window(FENETRE_EPIC).is_none() {
+        lire_se_souvenir_epic(&w).await
+    } else {
+        crate::boutiques::SeSouvenirEpic::Illisible
+    };
     let _ = w.close();
     // La fenêtre « Se connecter » ou une obtention s'est ouverte pendant l'attente : leur résultat, plus récent, compte.
-    let vu = if app.get_webview_window(FENETRE_EPIC).is_some() { None } else { r.as_ref().and_then(crate::gratuits::compte_epic_vu) };
-    noyau.journaliser(&format!(
-        "vérification du compte Epic : {}",
-        match vu {
-            Some(true) => "connecté",
-            Some(false) => "pas connecté",
-            None => "pas sûr (état connu gardé)",
+    let vu = if app.get_webview_window(FENETRE_EPIC).is_some() { None } else { lu };
+    let verification = verification_epic(vu, souvenir);
+    noyau.journaliser(&journal_verification_epic(vu, souvenir));
+    Ok(verification)
+}
+
+/// Lot LU2b-1 : la forme rendue à l'interface (pure, testée) : « retenue » ne vaut que pour un compte vu connecté.
+fn verification_epic(vu: Option<bool>, souvenir: crate::boutiques::SeSouvenirEpic) -> VerificationEpic {
+    VerificationEpic { connecte: vu, retenue: if vu == Some(true) { souvenir.retenue() } else { None } }
+}
+
+/// La ligne du journal (pure, testée) : un état, jamais un nom de cookie autre que la règle, ni une valeur.
+fn journal_verification_epic(vu: Option<bool>, souvenir: crate::boutiques::SeSouvenirEpic) -> String {
+    match vu {
+        Some(true) => format!("vérification du compte Epic : connecté (Se souvenir de moi : {})", souvenir.libelle()),
+        Some(false) => "vérification du compte Epic : pas connecté".into(),
+        None => "vérification du compte Epic : pas sûr (état connu gardé)".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests_epic_se_souvenir {
+    use super::{journal_verification_epic, verification_epic, VerificationEpic};
+    use crate::boutiques::SeSouvenirEpic::{Absent, Illisible, Present};
+
+    fn corps<'a>(source: &'a str, debut: &str) -> &'a str {
+        let d = source.find(debut).unwrap_or_else(|| panic!("{debut}"));
+        &source[d..d + source[d..].find("\n}\n").expect("fin de la fonction")]
+    }
+
+    #[test]
+    fn retenue_ne_vaut_que_pour_un_compte_connecte() {
+        assert_eq!(verification_epic(Some(true), Present), VerificationEpic { connecte: Some(true), retenue: Some(true) });
+        assert_eq!(verification_epic(Some(true), Absent), VerificationEpic { connecte: Some(true), retenue: Some(false) });
+        assert_eq!(verification_epic(Some(true), Illisible), VerificationEpic { connecte: Some(true), retenue: None });
+        for s in [Present, Absent, Illisible] {
+            assert_eq!(verification_epic(Some(false), s), VerificationEpic { connecte: Some(false), retenue: None });
+            assert_eq!(verification_epic(None, s), VerificationEpic { connecte: None, retenue: None });
         }
-    ));
-    Ok(vu)
+    }
+
+    #[test]
+    fn le_journal_ne_dit_qu_un_etat() {
+        assert_eq!(journal_verification_epic(Some(true), Present), "vérification du compte Epic : connecté (Se souvenir de moi : présent)");
+        assert_eq!(journal_verification_epic(Some(true), Absent), "vérification du compte Epic : connecté (Se souvenir de moi : absent)");
+        assert_eq!(journal_verification_epic(Some(true), Illisible), "vérification du compte Epic : connecté (Se souvenir de moi : illisible)");
+        assert_eq!(journal_verification_epic(Some(false), Absent), "vérification du compte Epic : pas connecté");
+        assert_eq!(journal_verification_epic(None, Present), "vérification du compte Epic : pas sûr (état connu gardé)");
+    }
+
+    /// La forme envoyée est celle que l'interface attend (`VerificationEpic` de `src/lib/api.ts`, leçon du 21/12).
+    #[test]
+    fn la_forme_envoyee_est_celle_de_l_interface() {
+        let api = include_str!("../../src/lib/api.ts").replace("\r\n", "\n");
+        let ligne = api.lines().find(|l| l.starts_with("export type VerificationEpic =")).expect("type VerificationEpic de l'interface");
+        assert!(ligne.contains("{ connecte: boolean | null; retenue: boolean | null }"), "{ligne}");
+        assert!(api.contains("appeler<VerificationEpic>('gratuits_verifier_epic')"));
+        let v = serde_json::to_value(verification_epic(Some(true), Absent)).unwrap();
+        assert_eq!(v, serde_json::json!({"connecte": true, "retenue": false}));
+        assert_eq!(serde_json::to_value(verification_epic(None, Illisible)).unwrap(), serde_json::json!({"connecte": null, "retenue": null}));
+    }
+
+    /// Exigence de sécurité (Seb 22/12) : la lecture ne touche qu'aux NOMS (et domaines) des cookies d'Epic — jamais
+    /// une valeur, jamais les cookies de tous les sites par tauri.
+    #[test]
+    fn la_lecture_ne_lit_que_les_noms_des_cookies_d_epic() {
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        let com = corps(&source, "#[cfg(windows)]\nfn demander_noms_cookies_epic(");
+        let attente = corps(&source, "async fn lire_noms_cookies_epic(");
+        let decision = corps(&source, "async fn lire_se_souvenir_epic(");
+        let effacement = corps(&source, "#[cfg(windows)]\nfn effacer_cookies_epic_webview2(");
+        let passes = corps(&source, "impl crate::boutiques::NavigateurEpic for NavigateurEpicDuProfil<'_> {");
+        let commande = corps(&source, "pub async fn gratuits_deconnecter_epic(");
+        for f in [com, attente, decision, effacement, passes, commande] {
+            // `GetValueAtIndex` (prendre le N-ième cookie de la liste) est permis ; aucun autre « Value ».
+            let f = f.replace("GetValueAtIndex", "");
+            for interdit in ["Value", ".value()", ".cookies()", "cookies_for_url", "println!", "eprintln!", "{:?}", "dbg!", "clear_all_browsing_data", "remove_dir"] {
+                assert!(!f.contains(interdit), "{interdit}");
+            }
+        }
+        for f in [com, attente, decision, effacement, passes] {
+            assert!(!f.contains("journaliser"), "seule la commande journalise (des nombres)");
+        }
+        // Seuls Name et Domain sont lus, sur les seuls cookies des adresses d'Epic (jamais une adresse vide).
+        assert!(com.contains("c.Name(&mut nom)?") && com.contains("c.Domain(&mut domaine)?"));
+        for autre in ["Path(", "Expires(", "IsHttpOnly(", "IsSecure(", "SameSite(", "IsSession("] {
+            assert!(!com.contains(autre), "aucun autre champ du cookie : {autre}");
+        }
+        assert!(com.contains("for adresse in ADRESSES_COOKIES_EPIC {") && com.contains("gestionnaire.GetCookies(&HSTRING::from(adresse), &fin)"));
+        assert_eq!(super::ADRESSES_COOKIES_EPIC, ["https://www.epicgames.com/", "https://www.epicgames.com/id/", "https://store.epicgames.com/"]);
+        assert!(super::ADRESSES_COOKIES_EPIC.iter().all(|a| !a.is_empty() && crate::boutiques::domaine_epic(&tauri::Url::parse(a).unwrap().host_str().unwrap().to_string())));
+        // L'attente est bornée (5 s en tout), hors du fil principal, et exige toutes les réponses.
+        assert!(attente.contains("spawn_blocking") && attente.contains("std::time::Duration::from_secs(5)") && attente.contains("recv_timeout(reste)"));
+        assert!(attente.contains("reunir_lectures_epic(reponses, ADRESSES_COOKIES_EPIC.len())"));
+        assert!(decision.contains("decider_se_souvenir_epic(lire_noms_cookies_epic(w).await)"));
+        // Jamais pendant la fenêtre de connexion ; toujours avant de fermer la fenêtre cachée.
+        let v = corps(&source, "pub async fn gratuits_verifier_epic(");
+        let lecture = v.find("lire_se_souvenir_epic(&w).await").expect("lecture branchée");
+        let garde = v.find("lu == Some(true) && app.get_webview_window(FENETRE_EPIC).is_none()").expect("garde de la fenêtre de connexion");
+        assert!(garde < lecture && lecture < v.find("let _ = w.close();").unwrap());
+    }
+
+    /// « Me reconnecter » : jamais pendant la fenêtre de connexion, fenêtre cachée sur about:blank avec le navigateur du
+    /// profil, seuls les cookies d'Epic effacés (double garde), preuve par relecture, 3 effacements au plus.
+    #[test]
+    fn la_deconnexion_d_epic_n_efface_que_epic_et_se_prouve() {
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        let commande = corps(&source, "pub async fn gratuits_deconnecter_epic(");
+        let profil = commande.find("if p.id != profil {").expect("le profil qui a cliqué");
+        let garde = commande.find("if app.get_webview_window(FENETRE_EPIC).is_some()").expect("garde de la fenêtre de connexion");
+        let drapeau = commande.find("DECONNEXION_EPIC_EN_COURS.swap(true").expect("drapeau de déconnexion");
+        let construction = commande.find("WebviewWindowBuilder::new(&app, FENETRE_EPIC_VERIFICATION").expect("fenêtre cachée");
+        let passes = commande.find("deconnecter_epic_par_passes(&mut navigateur).await").unwrap();
+        let fermeture = commande.find("let _ = w.close();").unwrap();
+        assert!(profil < garde && garde < drapeau && drapeau < construction && construction < passes && passes < fermeture);
+        for attendu in [".visible(false)", "about:blank", ".on_navigation(|u| u.as_str() == \"about:blank\")", "dossier_navigateur(&dossier)", "journal_deconnexion_epic(&bilan)", ".map_err(|_| Erreur::Refus(MOTIF_EPIC_OCCUPE.into()))"] {
+            assert!(commande.contains(attendu), "{attendu}");
+        }
+        // La garde de la fenêtre d'Epic est revérifiée avant CHAQUE effacement (passes testées dans boutiques.rs).
+        let n = corps(&source, "impl crate::boutiques::NavigateurEpic for NavigateurEpicDuProfil<'_> {");
+        assert!(n.contains("self.app.get_webview_window(FENETRE_EPIC).is_some()"));
+        assert!(n.contains("lire_noms_cookies_epic(self.w).await") && n.contains("effacer_cookies_epic_webview2(&pw, &cookies)"));
+        let e = corps(&source, "#[cfg(windows)]\nfn effacer_cookies_epic_webview2(");
+        assert!(e.contains("if !crate::boutiques::domaine_epic(domaine) {"), "deuxième garde du domaine");
+        // Aucune adresse vide n'est passée à DeleteCookies ; la racine de l'hôte a la forme https://{hote}/.
+        assert!(!e.contains("HSTRING::from(\"\")") && !e.contains("HSTRING::new()"));
+        assert!(e.contains("DeleteCookies(&nom, &HSTRING::from(format!(\"https://{hote}/\")))"));
+        assert!(e.contains("let hote = domaine.trim_start_matches('.');"));
+        for adresse in super::ADRESSES_COOKIES_EPIC {
+            assert!(adresse.starts_with("https://") && adresse.ends_with('/'));
+        }
+        // Pendant la déconnexion, connexion et obtention Epic refusent.
+        for f in ["pub async fn gratuits_connexion_epic(", "pub async fn gratuits_obtenir_epic("] {
+            let c = corps(&source, f);
+            let refus = c.find("if DECONNEXION_EPIC_EN_COURS.load(").unwrap_or_else(|| panic!("{f}"));
+            assert!(refus < c.find("FENETRE_EPIC").unwrap_or(usize::MAX).min(c.find("fenetre_epic(").unwrap_or(usize::MAX)), "{f} : refus avant toute fenêtre");
+        }
+        // La fenêtre de connexion annonce sa fermeture avec son numéro d'ouverture.
+        let c = corps(&source, "pub async fn gratuits_connexion_epic(");
+        assert!(c.contains("tauri::WindowEvent::Destroyed") && c.contains("\"gratuits-epic-fermee\"") && c.contains("\"ouverture\": ouverture"));
+    }
+
+    /// Les motifs que l'interface reconnaît sont les mêmes des deux côtés (leçon du 21/12).
+    #[test]
+    fn les_motifs_epic_sont_ceux_de_l_interface() {
+        let ts = include_str!("../../src/lib/boutiques/gratuits.svelte.ts").replace("\r\n", "\n");
+        let ts = ts.replace('’', "'");
+        assert!(ts.contains(&format!("export const MOTIF_EPIC_OCCUPE = \"{}\";", super::MOTIF_EPIC_OCCUPE)), "MOTIF_EPIC_OCCUPE");
+        let api = include_str!("../../src/lib/api.ts").replace("\r\n", "\n");
+        assert!(api.contains("appeler<boolean>('gratuits_deconnecter_epic', { profil })"));
+        assert!(api.contains("appeler<void>('gratuits_connexion_epic', { ouverture })"));
+    }
 }
 
 const FENETRE_STEAM: &str = "boutique-steam";
@@ -9525,6 +9892,10 @@ pub async fn gratuits_obtenir_epic(app: AppHandle, noyau: State<'_, Noyau>, slug
         return Err(Erreur::Refus("Jeu Epic invalide.".into()));
     }
     let p = profil_ouvert(&noyau).await?;
+    // Lot LU2b-1 : jamais pendant une déconnexion d'Epic (« Me reconnecter »).
+    if DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(Erreur::Refus(MOTIF_DECONNEXION_EPIC_EN_COURS.into()));
+    }
     let dossier = dossier_profil_de(&noyau, &p.id);
     let (envoi, reception) = std::sync::mpsc::channel::<crate::gratuits::Obtention>();
     let envoi = std::sync::Mutex::new(envoi);

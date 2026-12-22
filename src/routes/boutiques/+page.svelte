@@ -4,7 +4,23 @@
   import { onMount, tick } from 'svelte';
   import { adresseImageBoutique, adresseImageParUrl, duree, type JeuBoutique } from '$lib/api';
   import { galaxy, importerGalaxy, lireGalaxy, nomPlateforme, ouvrirDansGalaxy } from '$lib/boutiques/galaxy.svelte';
-  import { connexionEpic, verifierEpic, connexionPlaystation, gratuits, lireGratuits, obtenir, obtenirTout, recolterPsPlus, recuperer } from '$lib/boutiques/gratuits.svelte';
+  import {
+    connexionEpic,
+    epicExpireeDuProfil,
+    epicRetenueDuProfil,
+    PHRASE_EPIC_NON_RETENUE,
+    phraseAlerteEpic,
+    reconnecterEpic,
+    reconnexionEpicEnCours,
+    verifierEpic,
+    connexionPlaystation,
+    gratuits,
+    lireGratuits,
+    obtenir,
+    obtenirTout,
+    recolterPsPlus,
+    recuperer,
+  } from '$lib/boutiques/gratuits.svelte';
   import BlocAmazonLuna from '$lib/boutiques/BlocAmazonLuna.svelte';
   import { etat, reglerProfil } from '$lib/etat.svelte';
   import { connecteASteam, connexionSteam, connexionSteamExpiree, importerSteam, importSteamEnCours, libelleCompteSecours, lireSteam, mettreAJourSteam, oublierSteam, ouvrirDansSteam, steam } from '$lib/boutiques/steam.svelte';
@@ -41,6 +57,41 @@
     await tick();
     boutonAjouterGog?.focus();
   }
+
+  // Lot LU2b-1 : l'alerte Epic (connexion non retenue, ou expirée) du profil ouvert. Après « Me reconnecter », quand
+  // l'alerte disparaît, le focus va au bouton d'Epic encore là (« Changer de compte », sinon « Se connecter à Epic »),
+  // comme pour GOG : jamais un focus perdu au clavier ou à la manette.
+  const alerteEpic = $derived(phraseAlerteEpic(etat.profil.gratuits.connectes.epic, epicRetenueDuProfil(), epicExpireeDuProfil()));
+  const alerteNonRetenue = $derived(alerteEpic === PHRASE_EPIC_NON_RETENUE);
+  let boutonChangerEpic = $state<HTMLButtonElement | null>(null);
+  let boutonConnecterEpic = $state<HTMLButtonElement | null>(null);
+  // Pas un `$state` : l'effet ne dépend que du booléen `alerteNonRetenue`.
+  let focusApresAlerte = false;
+  async function meReconnecter() {
+    if (reconnexionEpicEnCours()) return;
+    focusApresAlerte = true;
+    try {
+      await reconnecterEpic();
+      await tick();
+    } finally {
+      // L'alerte n'a pas disparu pendant la reconnexion (annulée, refusée, autre profil) : plus de focus à déplacer plus
+      // tard, à l'improviste.
+      focusApresAlerte = false;
+    }
+  }
+  // Lot LU2b-1 : pendant « Me reconnecter », les boutons d'Epic attendent (aria-disabled : le focus reste au clavier
+  // et à la manette).
+  const epicAttend = $derived(reconnexionEpicEnCours());
+  function siEpicLibre(f: () => unknown) {
+    return () => {
+      if (!epicAttend) void f();
+    };
+  }
+  $effect(() => {
+    if (alerteNonRetenue || !focusApresAlerte) return;
+    focusApresAlerte = false;
+    void tick().then(() => (boutonChangerEpic ?? boutonConnecterEpic)?.focus());
+  });
 
   let filtre = $state('');
   let seulementInstalles = $state(false);
@@ -88,12 +139,20 @@
       <span class="espace"></span>
       {#if etat.profil.gratuits.connectes.epic}
         <span class="tag ok">✅ Connecté à Epic</span>
-        <button class="btn petit" onclick={connexionEpic}>Changer de compte</button>
+        <button class="btn petit" bind:this={boutonChangerEpic} aria-disabled={epicAttend} onclick={siEpicLibre(connexionEpic)}>Changer de compte</button>
       {:else}
-        <button class="btn" onclick={connexionEpic}>🔑 Se connecter à Epic</button>
+        <button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicAttend} onclick={siEpicLibre(connexionEpic)}>🔑 Se connecter à Epic</button>
       {/if}
-      <button class="btn primary" onclick={() => obtenirTout()} disabled={gratuits.enCours !== null}>🎁 Tout obtenir</button>
+      <button class="btn primary" onclick={siEpicLibre(() => obtenirTout())} disabled={gratuits.enCours !== null} aria-disabled={epicAttend}>🎁 Tout obtenir</button>
     </div>
+    <!-- Lot LU2b-1 (Seb 22/12) : connecté sans « Se souvenir de moi », la connexion ne tiendra que quelques heures ; ou la
+         session a expiré (le toast renvoie ici). -->
+    {#if alerteEpic}
+      <p class="ligne-epic alerte" role="status">
+        <span>{alerteEpic}</span>
+        {#if alerteNonRetenue}<button class="btn petit" aria-disabled={epicAttend} onclick={meReconnecter}>{epicAttend ? '⏳ Reconnexion…' : '🔑 Me reconnecter'}</button>{/if}
+      </p>
+    {/if}
     <label class="auto">
       <input
         type="checkbox"
@@ -402,6 +461,17 @@
     cursor: default;
   }
   .ligne-steam.alerte {
+    color: var(--warn-texte);
+  }
+  /* Lot LU2b-1 : la connexion Epic non retenue, sous la ligne « Connecté à Epic ». */
+  .ligne-epic {
+    display: flex;
+    align-items: center;
+    gap: calc(10 * var(--u));
+    flex-wrap: wrap;
+    margin: calc(8 * var(--u)) 0 0;
+  }
+  .ligne-epic.alerte {
     color: var(--warn-texte);
   }
   .secours > summary {

@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.278.0 — 🔑 Epic : Frogtend te dit si ta connexion va tenir
+
+- Ta connexion à Epic dans Frogtend se perdait avant le lendemain : c'est le cas quand la case « Se souvenir de moi »
+  n'est pas cochée (par exemple avec une connexion par Google). Frogtend regarde maintenant si Epic a retenu ta
+  connexion — il ne lit que le NOM d'un seul repère d'Epic, jamais son contenu ni rien d'un autre site.
+- Si elle n'est pas retenue, une phrase le dit sous « ✅ Connecté à Epic », avec un bouton « 🔑 Me reconnecter » :
+  après ton accord, Frogtend ferme ta connexion à Epic dans Frogtend seulement (tes autres boutiques restent
+  connectées), puis ouvre la page d'Epic pour que tu te reconnectes en cochant la case.
+- Pendant la connexion, un message rappelle de cocher « Se souvenir de moi » et que, si Epic t'envoie un code, c'est à
+  toi de le taper : Frogtend ne voit jamais ce code ni ton mot de passe.
+
 ## 0.277.2 — 🔧 Réglages conseillés : l'entrée revient pour les jeux de boutique
 
 - La trace de la 0.277.1 a trouvé la cause : pour un jeu de boutique relié à une fiche de Firehouse (ton Skyrim

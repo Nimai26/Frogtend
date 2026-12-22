@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔑 Connexion Epic retenue ou non (0.278.0, lot LU2b-1) — une étape à la fois
+- [ ] 1. 🛒 Boutiques, bloc Epic : « ✅ Connecté à Epic » SANS phrase « ⚠ … quelques heures » (ta connexion du 22/12
+      a la case cochée). L'agent lit au journal « Se souvenir de moi : présent ».
+- [ ] 2. (seulement si la phrase ⚠ apparaît) « 🔑 Me reconnecter » : une fenêtre de Frogtend demande ton accord
+      (« Annuler » d'abord : rien ne change), puis oui : la page de connexion d'Epic s'ouvre AVEC le formulaire et la
+      case « Se souvenir de moi » ; un message reste affiché pendant la connexion.
+- [ ] 3. (si l'étape 2 a eu lieu) Connexion faite, case cochée : la phrase ⚠ disparaît ; tes autres boutiques
+      (Steam, GOG, Amazon) sont toujours connectées.
+
 ## 🔑 Connexion Epic qui se perd (étude du 22/12) — une étape à la fois
 - [x] 1. (22/12 vers 17:25 : reconnecté par adresse + mot de passe Epic, « Se souvenir de moi » cochée, code reçu par SMS
       demandé par Epic ; journal 17:26 « vérification du compte Epic : connecté ») Se reconnecter sans Google.

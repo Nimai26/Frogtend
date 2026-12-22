@@ -875,6 +875,7 @@ pub fn run() {
             commandes::gratuits_liste,
             commandes::gratuits_connexion_epic,
             commandes::gratuits_verifier_epic,
+            commandes::gratuits_deconnecter_epic,
             commandes::boutique_steam_connexion,
             commandes::gratuits_obtenir_epic,
             commandes::gratuits_connexion_playstation,

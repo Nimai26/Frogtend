@@ -1781,6 +1781,10 @@ export interface JeuOffert {
   obtenu: boolean;
 }
 
+/** Lot LU2b-1 : la vérification du compte Epic du profil. `connecte` : vrai, faux, null si pas sûr ; `retenue` (connecté
+ * seulement) : la connexion a « Se souvenir de moi » (vrai), ne dure que quelques heures (faux), ou illisible (null). */
+export type VerificationEpic = { connecte: boolean | null; retenue: boolean | null };
+
 /** Le compte Steam du profil (jamais la clé : seulement si elle est enregistrée). */
 export interface EtatSteam {
   compte: string | null;
@@ -2600,9 +2604,14 @@ export const api = {
   /** `possedes` : le profil a accepté les jeux de ses comptes (lot B) ; un jeu offert déjà dans le compte Epic du
    * lanceur est alors « obtenu » sans clic. */
   gratuitsListe: (possedes = false) => appeler<JeuOffert[]>('gratuits_liste', { possedes }),
-  gratuitsConnexionEpic: () => appeler<void>('gratuits_connexion_epic'),
-  /** Le vrai état du compte Epic du profil (page cachée) : vrai, faux, ou null si pas sûr. */
-  gratuitsVerifierEpic: () => appeler<boolean | null>('gratuits_verifier_epic'),
+  /** `ouverture` (lot LU2b-1) : le numéro de cette fenêtre, rendu dans l'événement `gratuits-epic-fermee`. */
+  gratuitsConnexionEpic: (ouverture: number) => appeler<void>('gratuits_connexion_epic', { ouverture }),
+  /** Le vrai état du compte Epic du profil (page cachée) : connecté vrai, faux, ou null si pas sûr ; et, connecté, si
+   * la connexion est retenue (« Se souvenir de moi ») : vrai, faux, ou null si illisible (lot LU2b-1). */
+  gratuitsVerifierEpic: () => appeler<VerificationEpic>('gratuits_verifier_epic'),
+  /** Lot LU2b-1 (« Me reconnecter ») : ferme la connexion à Epic dans le navigateur du profil (seuls les cookies
+   * d'Epic) ; vrai seulement prouvé par relecture. */
+  gratuitsDeconnecterEpic: (profil: string) => appeler<boolean>('gratuits_deconnecter_epic', { profil }),
   gratuitsConnexion: (boutique: 'gog' | 'prime') => appeler<void>('gratuits_connexion', { boutique }),
   gratuitsRecuperer: (boutique: 'gog') => appeler<Recolte>('gratuits_recuperer', { boutique }),
   /** Lot LU1 : lit les offres d'Amazon Prime sur Luna (fenêtre cachée, lecture seule, 10 à 30 s). */

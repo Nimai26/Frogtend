@@ -527,6 +527,159 @@ pub fn domaine_gog(domaine: &str) -> bool {
     d == "gog.com" || d.ends_with(".gog.com")
 }
 
+/// Lot LU2b-1 (Seb 22/12) : un domaine de cookie appartient-il à Epic ? `epicgames.com` et ses sous-domaines, point de
+/// tête ou non, par suffixe EXACT : ni `evilepicgames.com`, ni `unrealengine.com`, ni `epicgames.dev`.
+pub fn domaine_epic(domaine: &str) -> bool {
+    let d = domaine.trim_start_matches('.').to_ascii_lowercase();
+    d == "epicgames.com" || d.ends_with(".epicgames.com")
+}
+
+/// Le cookie « Se souvenir de moi » d'Epic : sans lui, une connexion ne dure que quelques heures (environ 8 h).
+pub const COOKIE_EPIC_SE_SOUVENIR: &str = "EPIC_SSO_RM";
+
+/// Lot LU2b-1 : la connexion Epic du navigateur du profil est-elle RETENUE (« Se souvenir de moi ») ? Un simple état :
+/// rien d'autre n'est gardé (ni nom de compte, ni valeur de cookie).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeSouvenirEpic {
+    Present,
+    Absent,
+    /// Les cookies n'ont pas pu être lus (délai, erreur du navigateur) : on ne sait pas, rien d'inquiétant à dire.
+    Illisible,
+}
+
+impl SeSouvenirEpic {
+    /// Pour le journal : « présent », « absent » ou « illisible ».
+    pub fn libelle(self) -> &'static str {
+        match self {
+            SeSouvenirEpic::Present => "présent",
+            SeSouvenirEpic::Absent => "absent",
+            SeSouvenirEpic::Illisible => "illisible",
+        }
+    }
+
+    /// Pour l'interface : vrai = retenue, faux = quelques heures seulement, rien = on ne sait pas.
+    pub fn retenue(self) -> Option<bool> {
+        match self {
+            SeSouvenirEpic::Present => Some(true),
+            SeSouvenirEpic::Absent => Some(false),
+            SeSouvenirEpic::Illisible => None,
+        }
+    }
+}
+
+/// Décide « Se souvenir de moi » d'après les seuls NOMS et DOMAINES des cookies lus (jamais leurs valeurs) : présent
+/// s'il existe un cookie nommé EXACTEMENT `EPIC_SSO_RM` sur un domaine d'Epic ; sinon absent (liste vide comprise).
+pub fn se_souvenir_epic(noms_et_domaines: &[(String, String)]) -> SeSouvenirEpic {
+    if noms_et_domaines.iter().any(|(nom, domaine)| nom == COOKIE_EPIC_SE_SOUVENIR && domaine_epic(domaine)) {
+        SeSouvenirEpic::Present
+    } else {
+        SeSouvenirEpic::Absent
+    }
+}
+
+/// La décision complète, depuis la lecture : rien de lu (délai dépassé, canal fermé, une adresse sans réponse) =
+/// illisible ; sinon présent ou absent.
+pub fn decider_se_souvenir_epic(lus: Option<Vec<(String, String)>>) -> SeSouvenirEpic {
+    match lus {
+        Some(l) => se_souvenir_epic(&l),
+        None => SeSouvenirEpic::Illisible,
+    }
+}
+
+/// Lot LU2b-1 : l'UNION des réponses du navigateur, une par adresse d'Epic demandée. Il faut TOUTES les réponses : une
+/// réponse manquante (erreur, délai) rend la lecture illisible (`None`), jamais une union partielle qui dirait « absent »
+/// à tort. Seuls les cookies d'un domaine d'Epic sont gardés, sans doublon.
+pub fn reunir_lectures_epic(reponses: Vec<Vec<(String, String)>>, attendues: usize) -> Option<Vec<(String, String)>> {
+    if attendues == 0 || reponses.len() != attendues {
+        return None;
+    }
+    let mut union: Vec<(String, String)> = Vec::new();
+    for c in reponses.into_iter().flatten() {
+        if domaine_epic(&c.1) && !union.contains(&c) {
+            union.push(c);
+        }
+    }
+    Some(union)
+}
+
+/// Ce qu'on efface pour « Me reconnecter » (lot LU2b-1) : les SEULS cookies d'un domaine d'Epic ; Steam, GOG, Amazon,
+/// PlayStation (qui partagent le navigateur du profil) ne sont jamais touchés.
+pub fn cookies_epic_a_effacer(lus: &[(String, String)]) -> Vec<(String, String)> {
+    lus.iter().filter(|(_, d)| domaine_epic(d)).cloned().collect()
+}
+
+/// La preuve de la déconnexion d'Epic : une relecture COMPLÈTE (toutes les adresses ont répondu) sans plus aucun cookie
+/// d'Epic. Une relecture illisible ne prouve rien.
+pub fn deconnexion_epic_prouvee(relu: &Option<Vec<(String, String)>>) -> bool {
+    relu.as_ref().is_some_and(|l| !l.iter().any(|(_, d)| domaine_epic(d)))
+}
+
+/// Le NOMBRE de cookies d'Epic d'une relecture (jamais un nom ni une valeur) ; `None` si elle est illisible.
+pub fn nombre_cookies_epic(relu: &Option<Vec<(String, String)>>) -> Option<usize> {
+    relu.as_ref().map(|l| l.iter().filter(|(_, d)| domaine_epic(d)).count())
+}
+
+/// Le navigateur du profil vu par la déconnexion d'Epic (lot LU2b-1) : la vraie fenêtre cachée dans le programme, une
+/// imitation dans les tests. `lire` ne rend que des NOMS et DOMAINES (union des adresses d'Epic), `None` si illisible.
+pub(crate) trait NavigateurEpic {
+    async fn lire(&mut self) -> Option<Vec<(String, String)>>;
+    fn effacer(&mut self, cookies: Vec<(String, String)>);
+    /// La fenêtre de connexion ou d'obtention d'Epic est ouverte : on n'efface plus rien.
+    fn fenetre_epic_ouverte(&self) -> bool;
+    /// La pause entre un effacement et sa relecture (le navigateur n'attend pas la fin des effacements).
+    async fn attendre(&mut self);
+}
+
+/// Ce qu'a fait la déconnexion d'Epic : prouvée ou non, cookies d'Epic vus à la 1re lecture, restants à la dernière
+/// (`None` : illisible), et abandon parce qu'une fenêtre d'Epic s'est ouverte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BilanDeconnexionEpic {
+    pub prouve: bool,
+    pub vus: usize,
+    pub restants: Option<usize>,
+    pub abandon: bool,
+}
+
+/// Lot LU2b-1 : les passes de la déconnexion d'Epic. Toujours LIRE avant d'effacer, RELIRE avant de conclure, attendre
+/// entre un effacement et sa relecture ; 3 effacements au plus ; jamais d'effacement si une fenêtre d'Epic est ouverte
+/// (abandon : non prouvé, rien de plus effacé). Seuls les cookies d'Epic sont passés à `effacer`.
+pub(crate) async fn deconnecter_epic_par_passes<N: NavigateurEpic>(n: &mut N) -> BilanDeconnexionEpic {
+    let mut vus = None;
+    let mut restants = None;
+    for passe in 0..4 {
+        let relu = n.lire().await;
+        restants = nombre_cookies_epic(&relu);
+        if deconnexion_epic_prouvee(&relu) {
+            return BilanDeconnexionEpic { prouve: true, vus: vus.unwrap_or(0), restants, abandon: false };
+        }
+        let Some(lus) = relu else { break };
+        let a_effacer = cookies_epic_a_effacer(&lus);
+        vus.get_or_insert(a_effacer.len());
+        if passe == 3 {
+            break;
+        }
+        if n.fenetre_epic_ouverte() {
+            return BilanDeconnexionEpic { prouve: false, vus: vus.unwrap_or(0), restants, abandon: true };
+        }
+        n.effacer(a_effacer);
+        n.attendre().await;
+    }
+    BilanDeconnexionEpic { prouve: false, vus: vus.unwrap_or(0), restants, abandon: false }
+}
+
+/// La ligne du journal de la déconnexion d'Epic : des NOMBRES seulement.
+pub fn journal_deconnexion_epic(b: &BilanDeconnexionEpic) -> String {
+    let etat = if b.prouve {
+        "déconnecté d'Epic"
+    } else if b.abandon {
+        "PAS déconnecté d'Epic (une fenêtre d'Epic s'est ouverte : arrêt)"
+    } else {
+        "PAS déconnecté d'Epic"
+    };
+    let restants = b.restants.map_or("relecture illisible".to_string(), |n| format!("{n} restant(s)"));
+    format!("déconnexion d'Epic : navigateur {etat} ({} vu(s), {restants})", b.vus)
+}
+
 /// Un cookie qui porte la connexion Steam : `steamLoginSecure` (jeton court) ou `steamRefresh_*` (celui qui le
 /// renouvelle en silence — revue de l'expert du lancement, 21/11).
 pub fn cookie_de_connexion_steam(nom: &str) -> bool {
@@ -3764,6 +3917,194 @@ mod tests {
         for d in ["", ".", "evilgog.com", "gog.com.evil.fr", "epicgames.com", "gog-statics.com", "amazon.com", "playstation.com"] {
             assert!(!domaine_gog(d), "{d}");
         }
+    }
+
+    /// Lot LU2b-1 : seuls les cookies d'epicgames.com comptent pour « Se souvenir de moi ».
+    #[test]
+    fn seuls_les_domaines_d_epic_sont_reconnus() {
+        for d in [".epicgames.com", "epicgames.com", "www.epicgames.com", "store.epicgames.com", ".www.epicgames.com", "WWW.EPICGAMES.COM"] {
+            assert!(domaine_epic(d), "{d}");
+        }
+        for d in ["", ".", "evilepicgames.com", ".evilepicgames.com", "epicgames.com.evil.fr", "unrealengine.com", "epicgames.dev", "store.epicgames.dev", "steampowered.com"] {
+            assert!(!domaine_epic(d), "{d}");
+        }
+    }
+
+    #[test]
+    fn se_souvenir_de_moi_se_decide_au_nom_exact_sur_un_domaine_d_epic() {
+        let l = |v: &[(&str, &str)]| v.iter().map(|(n, d)| (n.to_string(), d.to_string())).collect::<Vec<_>>();
+        assert_eq!(se_souvenir_epic(&[]), SeSouvenirEpic::Absent, "liste vide = absent");
+        assert_eq!(se_souvenir_epic(&l(&[("EPIC_SSO", ".epicgames.com"), ("EPIC_SSO_RM", ".epicgames.com")])), SeSouvenirEpic::Present);
+        assert_eq!(se_souvenir_epic(&l(&[("EPIC_SSO_RM", "www.epicgames.com")])), SeSouvenirEpic::Present);
+        // Connecté sans « Se souvenir de moi » : seulement EPIC_SSO.
+        assert_eq!(se_souvenir_epic(&l(&[("EPIC_SSO", ".epicgames.com"), ("EPIC_SESSION_AP", "www.epicgames.com")])), SeSouvenirEpic::Absent);
+        // Nom à la casse exacte, jamais un « commence par » ni un « contient ».
+        for nom in ["epic_sso_rm", "Epic_Sso_Rm", "EPIC_SSO_RM2", "XEPIC_SSO_RM", " EPIC_SSO_RM"] {
+            assert_eq!(se_souvenir_epic(&l(&[(nom, ".epicgames.com")])), SeSouvenirEpic::Absent, "{nom}");
+        }
+        // Le bon nom sur un domaine qui n'est pas Epic ne compte pas.
+        for d in ["evilepicgames.com", "unrealengine.com", "epicgames.dev"] {
+            assert_eq!(se_souvenir_epic(&l(&[("EPIC_SSO_RM", d)])), SeSouvenirEpic::Absent, "{d}");
+        }
+        assert_eq!(SeSouvenirEpic::Present.retenue(), Some(true));
+        assert_eq!(SeSouvenirEpic::Absent.retenue(), Some(false));
+        assert_eq!(SeSouvenirEpic::Illisible.retenue(), None);
+        assert_eq!([SeSouvenirEpic::Present.libelle(), SeSouvenirEpic::Absent.libelle(), SeSouvenirEpic::Illisible.libelle()], ["présent", "absent", "illisible"]);
+        // Son Debug ne montre que l'état.
+        assert_eq!(format!("{:?}", SeSouvenirEpic::Absent), "Absent");
+    }
+
+    fn nd(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter().map(|(n, d)| (n.to_string(), d.to_string())).collect()
+    }
+
+    #[test]
+    fn la_decision_epic_rend_illisible_sans_lecture() {
+        assert_eq!(decider_se_souvenir_epic(None), SeSouvenirEpic::Illisible, "délai dépassé ou canal fermé");
+        assert_eq!(decider_se_souvenir_epic(Some(vec![])), SeSouvenirEpic::Absent);
+        assert_eq!(decider_se_souvenir_epic(Some(nd(&[("EPIC_SSO_RM", ".epicgames.com")]))), SeSouvenirEpic::Present);
+    }
+
+    #[test]
+    fn l_union_des_lectures_epic_exige_toutes_les_reponses() {
+        let www = nd(&[("EPIC_SSO", ".epicgames.com"), ("EPIC_SESSION_AP", "www.epicgames.com")]);
+        let id = nd(&[("EPIC_SSO", ".epicgames.com"), ("EPIC_SSO_RM", ".epicgames.com")]);
+        let store = nd(&[("EPIC_SSO", ".epicgames.com"), ("intrus", "evilepicgames.com")]);
+        let u = reunir_lectures_epic(vec![www.clone(), id.clone(), store.clone()], 3).expect("trois réponses");
+        assert_eq!(u, nd(&[("EPIC_SSO", ".epicgames.com"), ("EPIC_SESSION_AP", "www.epicgames.com"), ("EPIC_SSO_RM", ".epicgames.com")]), "sans doublon ni intrus");
+        assert_eq!(decider_se_souvenir_epic(Some(u)), SeSouvenirEpic::Present, "trouvé par la 2e adresse seulement");
+        // Une adresse sans réponse : illisible, jamais « absent ».
+        assert_eq!(reunir_lectures_epic(vec![www.clone(), store.clone()], 3), None);
+        assert_eq!(decider_se_souvenir_epic(reunir_lectures_epic(vec![www, store], 3)), SeSouvenirEpic::Illisible);
+        assert_eq!(reunir_lectures_epic(vec![], 0), None);
+        assert_eq!(reunir_lectures_epic(vec![vec![], vec![], vec![]], 3), Some(vec![]));
+    }
+
+    #[test]
+    fn l_effacement_ne_vise_que_les_cookies_d_epic_et_se_prouve_par_relecture() {
+        let lus = nd(&[
+            ("EPIC_SSO", ".epicgames.com"),
+            ("EPIC_SSO_RM", "www.epicgames.com"),
+            ("steamLoginSecure", "store.steampowered.com"),
+            ("gog-al", ".gog.com"),
+            ("session-token", ".amazon.com"),
+            ("ue", "unrealengine.com"),
+            ("faux", "evilepicgames.com"),
+        ]);
+        assert_eq!(cookies_epic_a_effacer(&lus), nd(&[("EPIC_SSO", ".epicgames.com"), ("EPIC_SSO_RM", "www.epicgames.com")]));
+        assert!(cookies_epic_a_effacer(&nd(&[("steamLoginSecure", "store.steampowered.com")])).is_empty());
+        // Preuve : relecture complète sans cookie d'Epic (les autres domaines ne comptent pas).
+        assert!(deconnexion_epic_prouvee(&Some(vec![])));
+        assert!(deconnexion_epic_prouvee(&Some(nd(&[("steamLoginSecure", "store.steampowered.com"), ("faux", "evilepicgames.com")]))));
+        assert!(!deconnexion_epic_prouvee(&Some(nd(&[("EPIC_SSO", ".epicgames.com")]))));
+        assert!(!deconnexion_epic_prouvee(&None), "illisible ne prouve rien");
+        // Journal : des nombres seulement.
+        assert_eq!(nombre_cookies_epic(&Some(lus)), Some(2));
+        assert_eq!(nombre_cookies_epic(&None), None);
+    }
+
+    /// Un navigateur imité pour les passes de la déconnexion d'Epic : un journal des gestes, des cookies qui partent
+    /// (ou pas) à l'effacement, une fenêtre d'Epic qui peut apparaître, une lecture qui peut être illisible.
+    struct NavigateurImite {
+        cookies: Vec<(String, String)>,
+        gestes: Vec<String>,
+        efface_vraiment: bool,
+        fenetre_apres_lectures: Option<usize>,
+        lectures: usize,
+        illisible: bool,
+    }
+
+    impl NavigateurImite {
+        fn new(cookies: Vec<(String, String)>) -> Self {
+            NavigateurImite { cookies, gestes: vec![], efface_vraiment: true, fenetre_apres_lectures: None, lectures: 0, illisible: false }
+        }
+    }
+
+    impl NavigateurEpic for NavigateurImite {
+        async fn lire(&mut self) -> Option<Vec<(String, String)>> {
+            self.lectures += 1;
+            self.gestes.push("lire".into());
+            if self.illisible {
+                None
+            } else {
+                Some(self.cookies.clone())
+            }
+        }
+        fn effacer(&mut self, cookies: Vec<(String, String)>) {
+            assert!(cookies.iter().all(|(_, d)| domaine_epic(d)), "seuls des cookies d'Epic à effacer : {cookies:?}");
+            self.gestes.push(format!("effacer {}", cookies.len()));
+            if self.efface_vraiment {
+                self.cookies.retain(|c| !cookies.contains(c));
+            }
+        }
+        fn fenetre_epic_ouverte(&self) -> bool {
+            self.fenetre_apres_lectures.is_some_and(|n| self.lectures >= n)
+        }
+        async fn attendre(&mut self) {
+            self.gestes.push("attendre".into());
+        }
+    }
+
+    fn melange_epic() -> Vec<(String, String)> {
+        nd(&[("EPIC_SSO", ".epicgames.com"), ("EPIC_SSO_RM", "www.epicgames.com"), ("steamLoginSecure", "store.steampowered.com"), ("gog-al", ".gog.com")])
+    }
+
+    #[tokio::test]
+    async fn la_deconnexion_epic_lit_efface_attend_puis_relit_avant_de_conclure() {
+        let mut n = NavigateurImite::new(melange_epic());
+        let b = deconnecter_epic_par_passes(&mut n).await;
+        assert_eq!(b, BilanDeconnexionEpic { prouve: true, vus: 2, restants: Some(0), abandon: false });
+        assert_eq!(n.gestes, ["lire", "effacer 2", "attendre", "lire"], "lecture avant effacement, attente, relecture avant de conclure");
+        // Les autres boutiques restent.
+        assert_eq!(n.cookies, nd(&[("steamLoginSecure", "store.steampowered.com"), ("gog-al", ".gog.com")]));
+        assert_eq!(journal_deconnexion_epic(&b), "déconnexion d'Epic : navigateur déconnecté d'Epic (2 vu(s), 0 restant(s))");
+    }
+
+    #[tokio::test]
+    async fn la_deconnexion_epic_deja_propre_n_efface_rien() {
+        let mut n = NavigateurImite::new(nd(&[("steamLoginSecure", "store.steampowered.com")]));
+        let b = deconnecter_epic_par_passes(&mut n).await;
+        assert!(b.prouve && b.vus == 0);
+        assert_eq!(n.gestes, ["lire"]);
+    }
+
+    #[tokio::test]
+    async fn la_deconnexion_epic_qui_n_efface_pas_s_arrete_apres_trois_effacements_sans_preuve() {
+        let mut n = NavigateurImite::new(melange_epic());
+        n.efface_vraiment = false;
+        let b = deconnecter_epic_par_passes(&mut n).await;
+        assert_eq!(b, BilanDeconnexionEpic { prouve: false, vus: 2, restants: Some(2), abandon: false });
+        assert_eq!(n.gestes, ["lire", "effacer 2", "attendre", "lire", "effacer 2", "attendre", "lire", "effacer 2", "attendre", "lire"]);
+        assert_eq!(journal_deconnexion_epic(&b), "déconnexion d'Epic : navigateur PAS déconnecté d'Epic (2 vu(s), 2 restant(s))");
+    }
+
+    #[tokio::test]
+    async fn la_deconnexion_epic_s_arrete_si_une_fenetre_d_epic_s_ouvre() {
+        // Ouverte dès le début : rien n'est effacé.
+        let mut n = NavigateurImite::new(melange_epic());
+        n.fenetre_apres_lectures = Some(0);
+        let b = deconnecter_epic_par_passes(&mut n).await;
+        assert_eq!(b, BilanDeconnexionEpic { prouve: false, vus: 2, restants: Some(2), abandon: true });
+        assert_eq!(n.gestes, ["lire"]);
+        // Ouverte après un 1er effacement : plus rien d'effacé ensuite.
+        let mut n = NavigateurImite::new(melange_epic());
+        n.efface_vraiment = false;
+        n.fenetre_apres_lectures = Some(2);
+        let b = deconnecter_epic_par_passes(&mut n).await;
+        assert!(!b.prouve && b.abandon);
+        assert_eq!(n.gestes, ["lire", "effacer 2", "attendre", "lire"]);
+        assert!(journal_deconnexion_epic(&b).contains("une fenêtre d'Epic s'est ouverte"));
+    }
+
+    #[tokio::test]
+    async fn la_deconnexion_epic_illisible_n_efface_rien_et_ne_prouve_rien() {
+        let mut n = NavigateurImite::new(melange_epic());
+        n.illisible = true;
+        let b = deconnecter_epic_par_passes(&mut n).await;
+        assert_eq!(b, BilanDeconnexionEpic { prouve: false, vus: 0, restants: None, abandon: false });
+        assert_eq!(n.gestes, ["lire"]);
+        assert_eq!(journal_deconnexion_epic(&b), "déconnexion d'Epic : navigateur PAS déconnecté d'Epic (0 vu(s), relecture illisible)");
+        assert!(!journal_deconnexion_epic(&b).contains("EPIC_"));
     }
 
     #[test]

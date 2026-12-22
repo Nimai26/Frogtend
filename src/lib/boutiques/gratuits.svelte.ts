@@ -3,7 +3,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { api, type JeuOffert, type Recolte, type RecoltePsPlus } from '$lib/api';
-import { toast } from '$lib/dialogues/fenetres.svelte';
+import { confirmer, fermerToast, toast } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { etat, reglerProfil } from '$lib/etat.svelte';
 import { toujoursLeMeme } from './jeu-boutique';
@@ -15,6 +15,9 @@ export const gratuits = $state<{
   boutique: 'gog' | null;
   lectureGog: boolean;
   gogDeconnecte: boolean;
+  epicRetenue: { profil: string; retenue: boolean | null } | null;
+  epicExpiree: string | null;
+  reconnexionEpic: string | null;
 }>({
   liste: [],
   enCours: null,
@@ -25,7 +28,50 @@ export const gratuits = $state<{
   lectureGog: false,
   // La dernière récupération GOG a trouvé le compte déconnecté (sa fenêtre s'est affichée pour se connecter).
   gogDeconnecte: false,
+  // Lot LU2b-1 (Seb 22/12) : la connexion Epic du profil est-elle retenue (« Se souvenir de moi ») ? Lu par la
+  // vérification ; en mémoire seulement (jamais sur le disque), et pour CE profil : un autre profil ne le voit jamais.
+  epicRetenue: null,
+  // Le profil dont la session Epic a été trouvée expirée (la page le dit, le toast y renvoie) ; en mémoire seulement.
+  epicExpiree: null,
+  // Lot LU2b-1 : « Me reconnecter » tourne pour ce profil (déconnexion du navigateur) : les boutons d'Epic attendent.
+  reconnexionEpic: null,
 });
+
+/** Ce que Frogtend conseille pour qu'Epic garde la connexion, et le code qu'Epic peut demander (lot LU2b-1). */
+export const CONSEIL_SE_SOUVENIR_EPIC =
+  'Sur la page d’Epic, coche la case « Se souvenir de moi » (« Remember me ») pour rester connecté. Si Epic te demande un code (reçu par SMS, e-mail ou dans une application), tape-le toi-même sur sa page : Frogtend ne voit jamais ce code, ni ton mot de passe.';
+
+/** La phrase près de « ✅ Connecté à Epic » quand la connexion n'est pas retenue (lot LU2b-1). */
+export const PHRASE_EPIC_NON_RETENUE =
+  '⚠ Epic ne gardera ta connexion que quelques heures, puis il faudra te reconnecter. Pour l’éviter, clique « Me reconnecter » et coche « Se souvenir de moi » (« Remember me ») sur la page d’Epic.';
+
+/** La phrase de la page quand la session Epic du profil a expiré (le toast y renvoie). */
+export const PHRASE_EPIC_EXPIREE =
+  '⚠ Ta connexion à Epic a expiré. Clique « Se connecter à Epic » (en général, un clic sur ton compte suffit) et coche « Se souvenir de moi » (« Remember me ») sur la page d’Epic, pour qu’elle dure.';
+
+/** Faut-il prévenir que la connexion Epic ne tiendra que quelques heures (pur, testé) ? Seulement si le compte est
+ * connecté ET que « Se souvenir de moi » est absent ; illisible (null) ou inconnu : rien d'inquiétant à dire. */
+export function alerteEpicNonRetenue(connecte: boolean, retenue: boolean | null | undefined): boolean {
+  return connecte && retenue === false;
+}
+
+/** La phrase d'alerte Epic de la page (pur, testé) : non retenue (connecté), ou expirée (pas connecté), sinon rien. */
+export function phraseAlerteEpic(connecte: boolean, retenue: boolean | null | undefined, expiree: boolean): string | null {
+  if (alerteEpicNonRetenue(connecte, retenue)) return PHRASE_EPIC_NON_RETENUE;
+  if (!connecte && expiree) return PHRASE_EPIC_EXPIREE;
+  return null;
+}
+
+/** « Se souvenir de moi » lu pour le profil OUVERT (null : pas lu, illisible, ou lu pour un autre profil). */
+export function epicRetenueDuProfil(): boolean | null {
+  const r = gratuits.epicRetenue;
+  return r && r.profil === etat.profilOuvert?.id ? r.retenue : null;
+}
+
+/** La session Epic du profil OUVERT a expiré (vue par la vérification, jusqu'à la prochaine connexion). */
+export function epicExpireeDuProfil(): boolean {
+  return !!etat.profilOuvert && gratuits.epicExpiree === etat.profilOuvert.id;
+}
 
 // Amazon Prime a sa propre page depuis le lot LU1 (offres lues sur Luna : `luna.svelte.ts`).
 const NOMS = { gog: 'GOG' } as const;
@@ -123,47 +169,198 @@ const epicVerifie = new Set<string>();
 /** Revérifie le VRAI état du compte Epic du profil ouvert (page cachée, aucun clic), une fois par ouverture de
  * Frogtend : « connecté » ne repose plus seulement sur un souvenir (Seb 20/11 : connecté avant que Frogtend sache le
  * retenir, il voyait encore « Se connecter »). Rien de sûr : l'état connu est gardé. */
-export async function verifierEpic() {
+export async function verifierEpic(o: { forcer?: boolean } = {}) {
   const profil = etat.profilOuvert?.id;
-  if (!isTauri() || etat.pc.firehouse.simule || !profil || epicVerifie.has(profil)) return;
+  // Lot LU2b-1 : ce qui a été lu pour un autre profil est oublié.
+  if (gratuits.epicRetenue && gratuits.epicRetenue.profil !== profil) gratuits.epicRetenue = null;
+  if (gratuits.epicExpiree !== null && gratuits.epicExpiree !== profil) gratuits.epicExpiree = null;
+  // Le message de connexion d'un autre profil ne reste pas à l'écran.
+  if (toastConnexionEpic !== null && toastConnexionEpic.profil !== profil) fermerMessageConnexionEpic();
+  // `forcer` : juste après la fenêtre de connexion, l'état se relit même si ce profil a déjà été vérifié.
+  if (!isTauri() || etat.pc.firehouse.simule || !profil || (!o.forcer && epicVerifie.has(profil))) return;
   const avant = etat.profil.gratuits.connectes.epic;
-  const vu = await api.gratuitsVerifierEpic().catch(() => null);
+  const r = await api.gratuitsVerifierEpic().catch(() => null);
+  const vu = r?.connecte ?? null;
   if (vu === null) return; // pas sûr, ou pas le moment : on réessaiera à la prochaine ouverture de la page
   // La personne se connecte (fenêtre ouverte) ou un jeu s'obtient pendant l'attente : leur résultat, plus récent, compte.
   if (arreterEcouteEpic !== null || gratuits.enCours !== null) return;
+  if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
   epicVerifie.add(profil);
+  gratuits.epicRetenue = { profil, retenue: vu ? (r?.retenue ?? null) : null };
+  if (vu) gratuits.epicExpiree = null;
   await noterConnexion('epic', vu ? 'connecte' : 'connexion', profil);
   // Seb 20/11 : une session Epic perdue se DIT (sinon les jeux offerts ne s'obtiennent plus, sans que la personne sache
-  // pourquoi). Epic se souvient du compte : un clic suffit en général.
-  if (sessionEpicPerdue(avant, vu) && toujoursLeMeme(profil, etat.profilOuvert?.id))
-    toast('🔑 Ta connexion à Epic a expiré : dans 🛒 Boutiques, clique « Se connecter à Epic » (en général, un clic sur ton compte suffit).', 'alerte');
+  // pourquoi). Epic se souvient du compte : un clic suffit en général. Lot LU2b-1 : le toast (court) renvoie à la phrase
+  // de la page, qui reste jusqu'à la prochaine connexion.
+  if (sessionEpicPerdue(avant, vu) && toujoursLeMeme(profil, etat.profilOuvert?.id)) {
+    gratuits.epicExpiree = profil;
+    toast(MESSAGE_SESSION_EPIC_PERDUE, 'alerte');
+  }
 }
+
+/** Le toast d'une session Epic perdue (lot LU2b-1) : court, il renvoie à la phrase de 🛒 Boutiques. */
+export const MESSAGE_SESSION_EPIC_PERDUE =
+  '🔑 Ta connexion à Epic a expiré : va dans 🛒 Boutiques, Frogtend t’y explique comment la reconnecter pour qu’elle dure.';
+
+/** Le message à l'ouverture de la fenêtre de connexion à Epic (lot LU2b-1) : il reste affiché jusqu'à la connexion ou
+ * la fermeture de la fenêtre. */
+export const MESSAGE_CONNEXION_EPIC = `🔑 Connecte-toi à Epic dans la fenêtre qui s’ouvre, puis ferme-la. ${CONSEIL_SE_SOUVENIR_EPIC}`;
+
+/** La fenêtre d'accord de « Me reconnecter » (lot LU2b-1). */
+export const ACCORD_RECONNEXION_EPIC =
+  'Frogtend va fermer ta connexion à Epic dans Frogtend, puis ouvrir la page de connexion d’Epic : coche « Se souvenir de moi » (« Remember me »). Tes autres boutiques (Steam, GOG, Amazon, PlayStation) restent connectées.';
+
+/** Quand la déconnexion d'Epic n'a pas pu être prouvée (lot LU2b-1) : la page s'ouvre quand même. */
+export const MESSAGE_DECONNEXION_EPIC_NON_PROUVEE =
+  '⚠ Frogtend n’a pas pu vérifier que ta connexion à Epic est fermée. La page d’Epic s’ouvre quand même : si elle ne montre pas le formulaire de connexion, déconnecte-toi en haut à droite de la page, puis reconnecte-toi en cochant « Se souvenir de moi ».';
 
 /** Vrai quand la vérification trouve déconnecté un compte Epic qui était connecté (pur, testé). */
 export function sessionEpicPerdue(avant: boolean, vu: boolean | null): boolean {
   return avant && vu === false;
 }
 
-/** L'écoute de la fenêtre de connexion à Epic (une seule à la fois). */
+/** Le refus du cœur quand sa fenêtre cachée d'Epic (vérification) est encore là : « Me reconnecter » réessaie alors
+ * une fois, après une courte attente. Le même texte que `MOTIF_EPIC_OCCUPE` de commandes.rs (test Rust). */
+export const MOTIF_EPIC_OCCUPE = "Frogtend vérifie ton compte Epic en ce moment : attends quelques secondes, puis réessaie.";
+
+/** Quand une obtention Epic tourne, ou que « Me reconnecter » est en cours (lot LU2b-1). */
+export const MESSAGE_OBTENTION_EPIC_EN_COURS = '⏳ Frogtend obtient un jeu Epic en ce moment : réessaie dans un moment.';
+export const MESSAGE_RECONNEXION_EPIC_EN_COURS = '⏳ Frogtend ferme ta connexion à Epic en ce moment : réessaie dans quelques secondes.';
+
+/** « Me reconnecter » est en cours pour le profil OUVERT : les boutons d'Epic attendent (aria-disabled). */
+export function reconnexionEpicEnCours(): boolean {
+  return gratuits.reconnexionEpic !== null && gratuits.reconnexionEpic === etat.profilOuvert?.id;
+}
+
+/** L'écoute de la fenêtre de connexion à Epic (une seule à la fois) : « connecté », et sa fermeture. */
 let arreterEcouteEpic: (() => void) | null = null;
+let arreterFermetureEpic: (() => void) | null = null;
+/** Le message de connexion affiché jusqu'à la connexion ou la fermeture de la fenêtre (lot LU2b-1), et son profil. */
+let toastConnexionEpic: { id: number; profil: string } | null = null;
+/** Le numéro de la DERNIÈRE fenêtre de connexion ouverte : la fermeture d'une ancienne (le cœur la ferme avant d'ouvrir
+ * la nouvelle) porte un autre numéro et ne compte pas. */
+let numeroOuvertureEpic = 0;
+/** La fenêtre de ce numéro s'est déjà fermée (avant même la fin de son ouverture) : pas de message orphelin. */
+let ouvertureEpicFermee: number | null = null;
+
+function fermerMessageConnexionEpic() {
+  if (toastConnexionEpic !== null) fermerToast(toastConnexionEpic.id);
+  toastConnexionEpic = null;
+}
+
+function arreterEcoutesEpic() {
+  arreterEcouteEpic?.();
+  arreterEcouteEpic = null;
+  arreterFermetureEpic?.();
+  arreterFermetureEpic = null;
+}
+
+const attendre = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Lot LU2b-1 : la fenêtre de connexion à Epic s'est fermée. Son message se ferme, puis le compte est REVÉRIFIÉ (même
+ * déjà vérifié) : « Se souvenir de moi » ne change que sur ce que le navigateur montre, jamais sur une supposition.
+ * `delai` : le temps que le cœur oublie la fenêtre fermée (sinon la vérification croirait la personne en train de se
+ * connecter). */
+export async function apresFermetureEpic(profil: string, delai = 800) {
+  arreterEcoutesEpic();
+  fermerMessageConnexionEpic();
+  await attendre(delai);
+  if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
+  await verifierEpic({ forcer: true });
+}
+
+/** La déconnexion par le cœur ; un refus « fenêtre cachée encore là » se réessaie UNE fois, après `delai`. */
+async function deconnecterEpicAvecReessai(profil: string, delai: number): Promise<boolean> {
+  try {
+    return await api.gratuitsDeconnecterEpic(profil);
+  } catch (e) {
+    if (motifDuRefus(e) !== MOTIF_EPIC_OCCUPE) throw e;
+    await attendre(delai);
+    if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) throw e;
+    return await api.gratuitsDeconnecterEpic(profil);
+  }
+}
+
+/** Lot LU2b-1 (« Me reconnecter ») : une connexion déjà ouverte renverrait Epic droit à la boutique, sans formulaire ni
+ * case « Se souvenir de moi ». Avec l'accord de la personne, Frogtend ferme donc d'abord la connexion à Epic dans le
+ * navigateur DU PROFIL (seuls les cookies d'Epic ; preuve par relecture), puis ouvre la page de connexion.
+ * - REFUS du cœur (rien effacé : fenêtre d'Epic ouverte, profil changé…) : le motif est dit, la page ne s'ouvre pas ;
+ * - effacement tenté mais NON PROUVÉ : il le dit, et ouvre quand même la page.
+ * Jamais pendant une obtention Epic. Rend vrai si la page de connexion a été demandée. */
+export async function reconnecterEpic(o: { delaiReessai?: number } = {}): Promise<boolean> {
+  const profil = etat.profilOuvert?.id;
+  if (!profil || gratuits.reconnexionEpic !== null) return false;
+  if (gratuits.enCours !== null) {
+    toast(MESSAGE_OBTENTION_EPIC_EN_COURS, 'alerte');
+    return false;
+  }
+  const oui = await confirmer('Me reconnecter à Epic', { message: ACCORD_RECONNEXION_EPIC, libelleValider: '🔑 Me reconnecter', libelleAnnuler: 'Annuler' });
+  if (!oui || !toujoursLeMeme(profil, etat.profilOuvert?.id) || gratuits.reconnexionEpic !== null) return false;
+  if (gratuits.enCours !== null) {
+    toast(MESSAGE_OBTENTION_EPIC_EN_COURS, 'alerte');
+    return false;
+  }
+  gratuits.reconnexionEpic = profil;
+  try {
+    let prouve: boolean;
+    try {
+      prouve = await deconnecterEpicAvecReessai(profil, o.delaiReessai ?? 2000);
+    } catch (e) {
+      if (toujoursLeMeme(profil, etat.profilOuvert?.id)) toast(`Impossible de fermer ta connexion à Epic : ${motifDuRefus(e)}`, 'erreur');
+      return false;
+    }
+    if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return false;
+    if (prouve) {
+      // Preuve faite : l'ancienne connexion (et ce qu'on en savait) n'existe plus.
+      if (gratuits.epicRetenue?.profil === profil) gratuits.epicRetenue = null;
+      await noterConnexion('epic', 'connexion', profil);
+    } else toast(MESSAGE_DECONNEXION_EPIC_NON_PROUVEE, 'alerte');
+  } finally {
+    gratuits.reconnexionEpic = null;
+  }
+  await ouvrirConnexionEpic();
+  return true;
+}
 
 export async function connexionEpic() {
+  // Lot LU2b-1 : pendant « Me reconnecter », la page de connexion s'ouvrira d'elle-même à la fin.
+  if (gratuits.reconnexionEpic !== null) {
+    toast(MESSAGE_RECONNEXION_EPIC_EN_COURS, 'alerte');
+    return;
+  }
+  await ouvrirConnexionEpic();
+}
+
+async function ouvrirConnexionEpic() {
+  const ouverture = ++numeroOuvertureEpic;
+  const profil = etat.profilOuvert?.id;
   try {
-    // La fenêtre dit quand la boutique montre le compte connecté (événement du cœur, pour CE profil seulement).
-    arreterEcouteEpic?.();
-    arreterEcouteEpic = null;
-    const profil = etat.profilOuvert?.id;
-    if (isTauri() && profil)
+    // La fenêtre dit quand la boutique montre le compte connecté, et quand elle se ferme (événements du cœur, pour CE
+    // profil et CETTE ouverture seulement).
+    arreterEcoutesEpic();
+    fermerMessageConnexionEpic();
+    if (isTauri() && profil) {
       arreterEcouteEpic = await listen<{ boutique: string; profil: string }>('gratuits-connecte', (e) => {
         if (e.payload.boutique !== 'epic' || e.payload.profil !== profil || etat.profilOuvert?.id !== profil) return;
         arreterEcouteEpic?.();
         arreterEcouteEpic = null;
+        fermerMessageConnexionEpic();
+        if (gratuits.epicExpiree === profil) gratuits.epicExpiree = null;
         void noterConnexion('epic', 'connecte', profil);
         toast('✅ Connecté à Epic : tu peux fermer la fenêtre.');
       });
-    await api.gratuitsConnexionEpic();
-    toast('🔑 Connecte-toi à Epic dans la fenêtre qui s’ouvre, puis ferme-la. Frogtend ne voit jamais ton mot de passe.');
+      arreterFermetureEpic = await listen<{ profil: string; ouverture: number | null }>('gratuits-epic-fermee', (e) => {
+        if (e.payload.profil !== profil || e.payload.ouverture !== ouverture || ouverture !== numeroOuvertureEpic) return;
+        ouvertureEpicFermee = ouverture;
+        void apresFermetureEpic(profil);
+      });
+    }
+    await api.gratuitsConnexionEpic(ouverture);
+    // Déjà fermée, une autre ouverture depuis, ou un autre profil : pas de message qui resterait seul.
+    if (ouvertureEpicFermee === ouverture || ouverture !== numeroOuvertureEpic || !profil || !toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
+    toastConnexionEpic = { id: toast(MESSAGE_CONNEXION_EPIC, undefined, { jusquaFermeture: true }), profil };
   } catch (e) {
+    if (ouverture === numeroOuvertureEpic) arreterEcoutesEpic();
     toast(`Impossible d’ouvrir Epic : ${motifDuRefus(e)}`, 'erreur');
   }
 }
@@ -227,6 +424,11 @@ export async function recolterPsPlus(discret = false) {
 
 /** Obtenir un jeu offert. Rend vrai si c'est fait (ou déjà fait). */
 export async function obtenir(j: JeuOffert, discret = false): Promise<boolean> {
+  // Lot LU2b-1 : jamais pendant « Me reconnecter » (le cœur refuse aussi).
+  if (gratuits.reconnexionEpic !== null) {
+    if (!discret) toast(MESSAGE_RECONNEXION_EPIC_EN_COURS, 'alerte');
+    return false;
+  }
   gratuits.enCours = j.slug;
   const profil = etat.profilOuvert?.id;
   try {
