@@ -10,7 +10,7 @@
 Contexte (22/12) : Seb confie l'essai à Frogtend ; copie STEAM dans D:\LaunchBox\Games\Steam\steamapps\common\Batman Arkham
 Knight (carte -4164761619595859). Déjà présent avant l'essai, à NE PAS écraser sans le dire : un ReShade dans Binaries\Win64
 (dxgi.dll, ReShade.ini, ReShadePreset.ini, reshade-shaders) ; le dossier DLC\356474\ existe (Content\).
-- [ ] 1. Batman: Arkham Knight ▸ 🎯 Triches et mods ▸ Trouver des mods : trouver un mod de costume (« Earth 2 Dark Knight
+- [x] 1. (22/12 : trouvé par Seb) Batman: Arkham Knight ▸ 🎯 Triches et mods ▸ Trouver des mods : trouver un mod de costume (« Earth 2 Dark Knight
       Skin », mod 55, ou « The Batman 2022 New Suit Slot », mod 787).
 - [ ] 2. L'installer (accord de téléchargement) : Frogtend le pose dans DLC\356474\<NomDuDossier>\… (relu par l'agent).
 - [ ] 3. Lancer le jeu : le costume est proposé.
