@@ -6,6 +6,12 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔑 Connexion Epic qui se perd (étude du 22/12) — une étape à la fois
+- [x] 1. (22/12 vers 17:25 : reconnecté par adresse + mot de passe Epic, « Se souvenir de moi » cochée, code reçu par SMS
+      demandé par Epic ; journal 17:26 « vérification du compte Epic : connecté ») Se reconnecter sans Google.
+- [ ] 2. Le 23/12 au soir ou plus tard (plus de 24 h après) : rouvrir Frogtend ; l'agent lit « vérification du compte Epic »
+      dans le journal. « connecté » = cause confirmée (connexion Google non retenue).
+
 ## 🦇 Essai du savoir d'Arkham Knight pour Firehouse (avenant 1.78, « dossier_englobant ») — une étape à la fois
 Contexte (22/12) : Seb confie l'essai à Frogtend ; copie STEAM dans D:\LaunchBox\Games\Steam\steamapps\common\Batman Arkham
 Knight (carte -4164761619595859). Déjà présent avant l'essai, à NE PAS écraser sans le dire : un ReShade dans Binaries\Win64
