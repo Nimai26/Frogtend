@@ -5,7 +5,7 @@
 import { deduireTypeToast, dureeToast, type TypeToast } from './messages';
 import { cochesInitiales, type EtapeFomodFenetre, type ReponseRappel } from './fomod';
 import { TOUCHE_DEPART } from './clavier';
-import type { ListeOptionsLancement, PropositionsLancement } from '$lib/api';
+import type { ListeOptionsLancement, PropositionsLancement, ReglagesConseilles } from '$lib/api';
 
 export interface OptionChoix<T = string> {
   valeur: T;
@@ -102,6 +102,8 @@ export type Dialogue =
       libelleValider: string;
       /** Le focus d'office va sur « Annuler » (des alertes à lire avant de dire oui), sinon sur Valider. */
       focusAnnuler: boolean;
+      /** ZR2 : le nom (lu par le lecteur d'écran) du groupe de cases ; d'office « Ce qui peut venir avec ». */
+      libelleGroupe: string;
       fermer: (r: unknown[] | null) => void;
     })
   | (Base & {
@@ -173,6 +175,30 @@ export type Dialogue =
       relirePropositions: () => Promise<PropositionsLancement | null>;
       /** Relecture I3 : Firehouse n'a pas répondu à temps (la section des propositions n'est pas montrée : dit). */
       propositionsInjoignables: boolean;
+      fermer: (r: null) => void;
+    })
+  | (Base & {
+      /** ZR2 (contrat 1.76, ✅ Seb 22/12) : les RÉGLAGES CONSEILLÉS d'un jeu PC — par ligne le titre, le pourquoi, les
+       * effets (toujours visibles), « ⭐ conseillé » / « au choix », la source en mots et l'état ; « ✅ Appliquer des
+       * réglages… » ouvre UN accord à cases ; « ↩ Remettre comme avant » par ligne appliquée (celle d'un autre profil :
+       * une question d'abord). `poser` / `retirer` rendent les réglages relus (`undefined` : l'abri des parties a été
+       * annulé, rien n'est fait). Fermée par « Fermer » ou Échap ; le focus d'arrivée est sur « Fermer ». */
+      sorte: 'reglagesConseilles';
+      reglages: ReglagesConseilles | null;
+      /** Firehouse n'a pas répondu à temps (dit en une ligne). */
+      injoignable: boolean;
+      titreJeu: string;
+      canape: boolean;
+      refus: string | null;
+      /** Ce que la dernière pose ou le dernier retrait a fait, en une phrase. */
+      info: string | null;
+      enCours: boolean;
+      /** `proposees` : les réglages montrés avec une case et la révision montrée (le oui porte sur ce contenu). */
+      poser: (proposees: [string, number][], choisies: string[]) => Promise<ReglagesConseilles | undefined>;
+      retirer: (cleReglage: string) => Promise<ReglagesConseilles | undefined>;
+      relire: () => Promise<ReglagesConseilles | null>;
+      /** Met de côté le fichier abîmé des réglages appliqués (renommé, jamais effacé). */
+      mettreDeCote: () => Promise<ReglagesConseilles | null>;
       fermer: (r: null) => void;
     })
   | (Base & {
@@ -404,7 +430,15 @@ export function choisirFomod(
  * elle valide, `null` si elle annule. */
 export function accord<T>(
   titre: string,
-  o: { lignes: string[]; alertes?: string[]; elements?: { valeur: T; libelle: string; detail?: string; coche: boolean | null }[]; detail?: string[]; libelleValider: string; focusAnnuler?: boolean },
+  o: {
+    lignes: string[];
+    alertes?: string[];
+    elements?: { valeur: T; libelle: string; detail?: string; coche: boolean | null }[];
+    detail?: string[];
+    libelleValider: string;
+    focusAnnuler?: boolean;
+    libelleGroupe?: string;
+  },
 ): Promise<T[] | null> {
   return ouvrir<T[] | null>((id, fermer) => ({
     id,
@@ -417,6 +451,7 @@ export function accord<T>(
     ouvert: false,
     libelleValider: o.libelleValider,
     focusAnnuler: o.focusAnnuler ?? false,
+    libelleGroupe: o.libelleGroupe ?? 'Ce qui peut venir avec',
     fermer: fermer as (r: unknown[] | null) => void,
   }));
 }
@@ -463,6 +498,40 @@ export function optionsLancement(
     poser: o.poser ?? (async () => o.liste),
     relirePropositions: o.relirePropositions ?? (async () => o.propositions ?? null),
     propositionsInjoignables: o.propositionsInjoignables ?? false,
+    fermer,
+  }));
+}
+
+/** ZR2 : la fenêtre des réglages conseillés d'un jeu (elle reste ouverte pendant les poses et retraits). Rend `null` à
+ * la fermeture. */
+export function reglagesConseilles(
+  titre: string,
+  o: {
+    reglages: ReglagesConseilles | null;
+    injoignable?: boolean;
+    titreJeu?: string;
+    canape?: boolean;
+    poser: (proposees: [string, number][], choisies: string[]) => Promise<ReglagesConseilles | undefined>;
+    retirer: (cleReglage: string) => Promise<ReglagesConseilles | undefined>;
+    relire: () => Promise<ReglagesConseilles | null>;
+    mettreDeCote?: () => Promise<ReglagesConseilles | null>;
+  },
+): Promise<null> {
+  return ouvrir<null>((id, fermer) => ({
+    id,
+    sorte: 'reglagesConseilles',
+    titre,
+    reglages: o.reglages,
+    injoignable: o.injoignable ?? false,
+    titreJeu: o.titreJeu ?? 'ce jeu',
+    canape: o.canape ?? false,
+    refus: null,
+    info: null,
+    enCours: false,
+    poser: o.poser,
+    retirer: o.retirer,
+    relire: o.relire,
+    mettreDeCote: o.mettreDeCote ?? (async () => o.reglages),
     fermer,
   }));
 }
@@ -588,6 +657,9 @@ export function fermerToast(id: number) {
 export function annulerDessus() {
   const d = pile.dialogues.at(-1);
   if (!d) return false;
+  // ZR2 : pendant une pose ou un retrait de réglages, la fenêtre reste ouverte (Échap, voile, « Fermer », B) : son bilan
+  // doit être lu.
+  if (d.sorte === 'reglagesConseilles' && d.enCours) return true;
   if (d.sorte === 'attente') {
     if (d.enArret || Date.now() - d.ouverteA < GRACE_ATTENTE_MS) return true;
     d.enArret = true;

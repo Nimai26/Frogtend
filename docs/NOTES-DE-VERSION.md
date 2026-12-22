@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.277.0 — 🔧 Les réglages conseillés d'un jeu
+
+- Firehouse peut maintenant conseiller des réglages pour un jeu PC, relevés sur les wikis de référence : par exemple
+  « Passer les vidéos d'introduction » sur Skyrim Special Edition, ou « Couper l'anticrénelage TAA » sur
+  Cyberpunk 2077. Ils sont dans ⚙ Gérer le jeu ▸ « 🔧 Réglages conseillés », au bureau comme au canapé, avec ce
+  qu'ils font et ce qu'ils changent.
+- Rien n'est modifié sans ton oui : une fenêtre d'accord, avec une case par réglage (cochée d'avance seulement si
+  Firehouse le conseille). « 📋 Voir le détail » montre le fichier touché et la valeur avant et après.
+- Frogtend garde une copie de chaque fichier avant d'y toucher, met tes parties à l'abri, et ne change que sa ligne.
+  « ↩ Remettre comme avant » défait un réglage, même si Firehouse ne le conseille plus ou ne répond pas. Si tu as
+  changé la valeur toi-même depuis, Frogtend n'y touche pas.
+- Un réglage impossible (fichier en lecture seule, ligne déjà réglée autrement par un mod, jeu jamais lancé) est
+  montré en gris avec la raison, et n'empêche jamais les autres.
+
 ## 0.276.0 — ⚡ « Trouver des mods » ne retélécharge plus une liste inchangée
 
 - Quand tu rouvres « Trouver des mods », Frogtend demande d'abord à Firehouse si la liste a changé. Si rien n'a

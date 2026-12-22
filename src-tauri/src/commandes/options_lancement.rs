@@ -33,7 +33,7 @@ pub async fn options_lancement_repartir(noyau: State<'_, Noyau>, id: i64) -> Res
 
 /// ZR1-f1 : la version du programme d'un jeu pour les bornes des options servies (rangée par les Mods PC pour le profil
 /// ouvert, relue sur le disque) ; `None` : inconnue.
-async fn version_pour_les_options(noyau: &Noyau, j: crate::jeux_pc::JeuPc) -> Option<String> {
+pub(crate) async fn version_pour_les_options(noyau: &Noyau, j: crate::jeux_pc::JeuPc) -> Option<String> {
     let s = noyau.session().await.ok()?;
     let d = s.dossier.clone();
     tauri::async_runtime::spawn_blocking(move || crate::commandes::mods_pc::version_durable(&d, &j)).await.ok().flatten()

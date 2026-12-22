@@ -9,6 +9,7 @@
   import { autourDuCurseur, caractereTape, deplacerCurseur, disposition, effacerApres, effacerAvant, effacerUne, inserer, longueur, voisinTouche, type Saisie, type Touche } from './clavier';
   import { filtrerOptions, SEUIL_FILTRE } from './filtre';
   import FenetreOptionsLancement from './FenetreOptionsLancement.svelte';
+  import FenetreReglagesConseilles from './FenetreReglagesConseilles.svelte';
 
   // Texte en cours de saisie de la fenêtre « Demander », par identifiant de fenêtre.
   let saisies = $state<Record<number, string>>({});
@@ -398,6 +399,10 @@
         <FenetreOptionsLancement {d} />
       {/if}
 
+      {#if d.sorte === 'reglagesConseilles'}
+        <FenetreReglagesConseilles {d} />
+      {/if}
+
       {#if d.sorte === 'choisir'}
         {#if d.case}
           {@const cas = d.case}
@@ -507,7 +512,7 @@
             </div>
           {/if}
           {#if d.elements.length}
-            <ul class="choix" role="group" aria-label="Ce qui peut venir avec">
+            <ul class="choix" role="group" aria-label={d.libelleGroupe}>
               {#each d.elements as e, i (i)}
                 <li>
                   {#if e.coche === null}
@@ -603,6 +608,10 @@
                il a le focus d'arrivée quand on ne peut rien ajouter (le premier `data-premier` du DOM l'emporte : celui
                du contenu, s'il y en a un) ; jamais « 🗑 Retirer ». -->
           <button class="btn" data-fermer-options data-premier onclick={annulerDessus}>Fermer</button>
+        {:else if d.sorte === 'reglagesConseilles'}
+          <!-- ZR2 : rien à valider (chaque bouton agit seul) ; « Fermer » a le focus d'arrivée (jamais « Appliquer » ni
+               « Remettre comme avant »). -->
+          <button class="btn" data-fermer-reglages data-premier aria-disabled={d.enCours ? 'true' : undefined} onclick={annulerDessus}>Fermer</button>
         {:else if d.sorte === 'cestToi'}
           <!-- Lot S7 : « Décider plus tard » a le focus d'office (jamais une réponse pour quelqu'un d'autre par deux appuis). -->
           <button class="btn primary" onclick={() => d.fermer('oui')}>Oui, c’est moi</button>

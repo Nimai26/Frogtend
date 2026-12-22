@@ -56,6 +56,7 @@ pub mod ludotheque;
 pub mod menu_jeu;
 pub mod noyau;
 pub mod options_lancement;
+pub mod reglages_conseilles;
 pub mod partie;
 pub mod pilotage;
 pub mod mods;
@@ -999,6 +1000,10 @@ pub fn run() {
             commandes::options_lancement::options_lancement_repartir,
             commandes::options_lancement::options_lancement_propositions,
             commandes::options_lancement::options_lancement_poser,
+            commandes::reglages_conseilles::reglages_conseilles,
+            commandes::reglages_conseilles::reglages_conseilles_poser,
+            commandes::reglages_conseilles::reglages_conseilles_retirer,
+            commandes::reglages_conseilles::reglages_conseilles_mettre_de_cote,
             commandes::jeu_plein_ecran_suggestion,
             commandes::references_manette,
             commandes::profils_manette_emulateur,

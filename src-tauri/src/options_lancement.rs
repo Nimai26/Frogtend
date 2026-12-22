@@ -496,7 +496,7 @@ pub fn argument_servi_valable(a: &str) -> bool {
 
 /// Un texte servi, propre (caractères de contrôle remplacés, blancs resserrés) et coupé à `plafond` caractères.
 /// `Err` : pas un texte.
-fn texte_servi(v: &serde_json::Value, plafond: usize) -> Result<String, ()> {
+pub(crate) fn texte_servi(v: &serde_json::Value, plafond: usize) -> Result<String, ()> {
     let s = v.as_str().ok_or(())?;
     let t: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -505,7 +505,7 @@ fn texte_servi(v: &serde_json::Value, plafond: usize) -> Result<String, ()> {
 
 /// Une borne de version servie : `null` ou absente = aucune ; sinon des chiffres et des points (« 1.6.1170 »), au plus
 /// [`VERSION_MAX`] caractères. `Err` : une autre forme (l'option est refusée).
-fn borne_servie(v: Option<&serde_json::Value>) -> Result<Option<String>, ()> {
+pub(crate) fn borne_servie(v: Option<&serde_json::Value>) -> Result<Option<String>, ()> {
     match v {
         None | Some(serde_json::Value::Null) => Ok(None),
         Some(x) => {

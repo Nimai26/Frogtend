@@ -6,6 +6,20 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔧 Réglages conseillés (0.277.0, lot ZR2) — une étape à la fois
+- [ ] 1. Fiche de Skyrim Special Edition (ta copie Epic) ▸ ⚙ Gérer le jeu : l'entrée « 🔧 Réglages conseillés » est là
+      (« 1 conseillé » ou proche). Elle ouvre une fenêtre avec « Passer les vidéos d'introduction » (⭐ conseillé) et
+      « Ne pas mettre le jeu en pause… » (au choix), en français, avec leurs effets.
+- [ ] 2. « ✅ Appliquer des réglages… » ▸ une fenêtre d'accord à cases, la sélection sur « Annuler » ; « 📋 Voir le détail » dit
+      Skyrim.ini (Mes documents ▸ My Games ▸ Skyrim Special Edition EPIC), sIntroSequence : absente → 0. Annuler
+      d'abord : rien n'est changé.
+- [ ] 3. Appliquer le réglage conseillé, puis lancer Skyrim : les vidéos du début ne passent plus.
+- [ ] 4. Revenir dans la fenêtre : le réglage est « appliqué » ; « ↩ Remettre comme avant » ▸ relancer Skyrim : les
+      vidéos reviennent.
+- [ ] 5. Cyberpunk 2077 ▸ ⚙ Gérer ▸ 🔧 : « Couper l'anticrénelage TAA » au choix (non coché d'avance). Rien à
+      appliquer si tu n'en veux pas.
+- [ ] 6. Au canapé (Taodbox), sur Skyrim : Ⓨ ▸ « 🔧 Réglages conseillés » s'ouvre et se manie à la manette.
+
 ## ⚡ Listes de mods non retéléchargées (0.276.0, lot ZR1-f2) — une étape à la fois
 - [x] 1. (22/12, 0.276.0 : liste revenue, rapide. La ligne « liste du JJ/MM à HHhMM » n'apparaît que PENDANT une
       relecture ou si Firehouse ne répond pas : avec « rien n'a changé », elle s'efface aussitôt — l'étape la promettait à tort)

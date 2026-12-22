@@ -2046,6 +2046,82 @@ export interface PropositionsLancement {
   version: string | null;
 }
 
+/** ZR2 (contrat 1.76) : l'état d'un réglage conseillé par Firehouse, sur ce PC (`reglages_conseilles::EtatReglage`, test
+ * croisé côté cœur : l'ordre et les noms doivent rester ceux-ci). */
+export type EtatReglage = 'a_proposer' | 'posee' | 'refusee' | 'pas_pour_ta_copie' | 'pas_pour_ta_version' | 'dossier_absent' | 'deja_ainsi' | 'change_depuis' | 'pas_encore_gere' | 'impossible';
+
+/** ZR2 : une ligne d'un réglage, telle que le détail de l'accord la montre (jamais un chemin `C:\`). */
+export interface LigneReglage {
+  /** Le nom du fichier (« Skyrim.ini »). */
+  fichier: string;
+  /** Où il est, en mots (« Mes documents ▸ My Games ▸ Skyrim Special Edition EPIC »). */
+  lieu: string;
+  section: string | null;
+  cle: string;
+  valeur: string;
+  /** La valeur aujourd'hui (`null` : ligne ou fichier absent). */
+  actuelle: string | null;
+  fichier_present: boolean;
+  dossier_present: boolean;
+  /** Dans « Mes documents » : vaut pour tout ce compte Windows. */
+  documents: boolean;
+  /** Le fichier ne peut pas être changé (lecture seule, illisible…) : pourquoi. */
+  probleme: string | null;
+}
+
+/** ZR2 : un réglage conseillé par Firehouse et son état. */
+export interface PropositionReglage {
+  cle_reglage: string;
+  titre_fr: string;
+  pourquoi_fr: string;
+  effets_fr: string[];
+  conseille: boolean;
+  verifie_sur: string | null;
+  source_nom: string | null;
+  revision: number;
+  etat: EtatReglage;
+  motif: string | null;
+  lignes: LigneReglage[];
+  posee_le: string | null;
+  /** Posé : le prénom de qui l'a posé (`null` : un profil qui n'est plus sur ce PC). */
+  auteur: string | null;
+  de_moi: boolean;
+  /** Posé, mais Firehouse ne le sert pas (plus conseillé, ou injoignable) : listé pour pouvoir le remettre comme avant. */
+  plus_servi: boolean;
+  /** Posé, et Firehouse en sert une version plus récente : « remets-le comme avant puis réapplique-le ». */
+  mise_a_jour: boolean;
+}
+
+/** ZR2 : ce qu'une pose ou un retrait a fait. */
+export interface BilanReglages {
+  posees: number;
+  refusees: number;
+  ecartees: number;
+  remises: number;
+  laissees: number;
+  /** Pose : cochés que Firehouse a changés depuis l'accord (écartés, à relire). */
+  changees: number;
+  /** Pose : cochés qui n'ont pas pu être appliqués (les autres l'ont été). */
+  impossibles: number;
+  /** Retrait : lignes gardées parce qu'un mod installé en a besoin. */
+  gardees_mod: number;
+}
+
+/** ZR2 : les réglages conseillés d'un jeu (`anti_triche` : la phrase à dire dans l'accord ; `abime` : le fichier des
+ * réglages posés est abîmé, rien n'est posé ni retiré). */
+export interface ReglagesConseilles {
+  propositions: PropositionReglage[];
+  anti_triche: string | null;
+  abime: boolean;
+  bilan: BilanReglages | null;
+  /** Firehouse n'a pas répondu : seuls les réglages appliqués sont listés. */
+  injoignable: boolean;
+  /** Firehouse a refusé le jeton de ce profil : seuls les réglages appliqués sont listés. */
+  jeton_refuse: boolean;
+  /** Pas de liste pour une autre raison qu'une panne du réseau (jeu inconnu de Firehouse, erreur sur ce PC) : pourquoi. */
+  motif_injoignable: string | null;
+}
+
 /** ZR1-d/e : les options de lancement d'un jeu, si elles PEUVENT s'appliquer (sinon `motif`), et le mode avancé. */
 export interface ListeOptionsLancement {
   options: OptionLancement[];
@@ -2457,6 +2533,15 @@ export const api = {
   /** `modLie` : le nom du mod qui a demandé ces options (rangé avec elles, relecture I2) ; rien : la fenêtre des options. */
   optionsLancementPoser: (id: number, proposees: string[], choisies: string[], modLie: string | null = null) =>
     appeler<ListeOptionsLancement>('options_lancement_poser', { id, proposees, choisies, modLie }),
+  /** ZR2 : les réglages conseillés par Firehouse pour ce jeu, avec leur état (rien n'est écrit). */
+  reglagesConseilles: (id: number, horsLigne = false) => appeler<ReglagesConseilles>('reglages_conseilles', { id, horsLigne }),
+  /** ZR2 : après le oui, pose les réglages cochés (`choisies`) parmi ceux montrés (`proposees`) ; le cœur relit tout
+   * (un décoché est noté « laissé de côté ») et met d'abord les parties à l'abri (`avant_reglage`). */
+  reglagesConseillesPoser: (id: number, proposees: [string, number][], choisies: string[]) => appeler<ReglagesConseilles>('reglages_conseilles_poser', { id, proposees, choisies }),
+  /** ZR2 : remet comme avant un réglage posé (chaque ligne seulement si sa valeur est encore celle de Frogtend). */
+  reglagesConseillesRetirer: (id: number, cleReglage: string) => appeler<ReglagesConseilles>('reglages_conseilles_retirer', { id, cleReglage }),
+  /** ZR2 : met de côté le fichier ABÎMÉ des réglages appliqués d'un jeu (renommé, jamais effacé), pour repartir à neuf. */
+  reglagesConseillesMettreDeCote: (id: number) => appeler<ReglagesConseilles>('reglages_conseilles_mettre_de_cote', { id }),
   biosPoser: (plateforme: string, programme: string) => appeler<BilanBios>('bios_poser', { plateforme, programme }),
   firmwareServi: (plateforme: string) => appeler<BiosConseil | null>('firmware_servi', { plateforme }),
   rpcs3MicrologicielServi: (programme: string) => appeler<string>('rpcs3_micrologiciel_servi', { programme }),

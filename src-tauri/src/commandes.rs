@@ -24,6 +24,7 @@ pub mod trainers_pc;
 pub mod tables_ce_menu;
 /// ZR1-d et ZR1-e (18/12) : les options de lancement d'un jeu PC (rangées pour le PC, mode avancé par profil).
 pub mod options_lancement;
+pub mod reglages_conseilles;
 
 const ADRESSE_PAR_DEFAUT: &str = "https://jeux.hikari-no-sekai.fr";
 
@@ -11042,14 +11043,14 @@ pub async fn cheatengine_sans_sauvegarde_lu(noyau: State<'_, Noyau>, id: i64) ->
 /// 25a) : titre, plateforme (toujours : sans elle, aucun mod), nom du fichier du jeu (jamais son chemin), numéro de
 /// série PS3. `None` : un jeu de Firehouse (sa fiche suffit). Lu avant de prendre la session (qui ne se garde pas).
 /// Où chercher les codes et mods d'un jeu : sa fiche chez Firehouse, ou la recherche du contrat 1.19 (jeu importé).
-enum OuChercher {
+pub(crate) enum OuChercher {
     Fiche(i64),
     Recherche(Vec<(&'static str, String)>),
     /// Contrat 1.69 : la fiche d'une carte de boutique, et la recherche d'avant si Firehouse répond 404 (fiche cachée).
     FicheSinon(i64, Vec<(&'static str, String)>),
 }
 
-async fn criteres_jeu_importe(noyau: &Noyau, id: i64) -> Resultat<OuChercher> {
+pub(crate) async fn criteres_jeu_importe(noyau: &Noyau, id: i64) -> Resultat<OuChercher> {
     let j = noyau.jeu_visible(id).await?;
     if !crate::import_local::est_importe(&j) {
         return Ok(OuChercher::Fiche(id));
@@ -11525,7 +11526,7 @@ pub async fn cheatengine_risque(noyau: State<'_, Noyau>, id: i64) -> Resultat<Ri
 }
 
 /// Les codes et mods d'un jeu : sa fiche chez Firehouse, ou la recherche pour un jeu importé (`criteres`).
-async fn triches_avec(source: &crate::source::Source, criteres: &OuChercher) -> Resultat<Value> {
+pub(crate) async fn triches_avec(source: &crate::source::Source, criteres: &OuChercher) -> Resultat<Value> {
     match criteres {
         OuChercher::Recherche(c) => source.triche_recherche(c).await,
         OuChercher::Fiche(f) => source.triches(*f).await,
@@ -13856,7 +13857,7 @@ pub async fn parties_abris(noyau: State<'_, Noyau>, id: i64) -> Resultat<Vec<cra
 // Firehouse (jamais d'une adresse envoyée par l'interface) ; installés dans le dossier du jeu après le oui. ---
 
 /// Un jeu du PC prêt à recevoir (ou perdre) un mod.
-struct PourMod {
+pub(crate) struct PourMod {
     j: crate::jeux_pc::JeuPc,
     /// Où le mod se pose : le dossier du jeu (chez Steam pour un jeu Steam).
     dossier: std::path::PathBuf,
@@ -13873,7 +13874,7 @@ struct PourMod {
 }
 
 /// Le dossier de Frogtend pour un jeu de boutique : dans ses données, JAMAIS chez la boutique ni par un lien.
-fn garde_hors_de_la_boutique(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path) -> Resultat<std::path::PathBuf> {
+pub(crate) fn garde_hors_de_la_boutique(j: &crate::jeux_pc::JeuPc, dossier: &std::path::Path) -> Resultat<std::path::PathBuf> {
     let garde = std::path::Path::new(&j.dossier).join("mods");
     if crate::garde::sous(&garde, dossier) || crate::garde::meme(&garde, dossier) || crate::garde::sous(dossier, &garde) {
         return Err(Erreur::Refus("Le dossier de Frogtend pour ce jeu est mal placé : rien n'est fait.".into()));
@@ -13949,7 +13950,7 @@ async fn jeu_pour_un_mod(noyau: &Noyau, id: i64) -> Resultat<PourMod> {
 
 /// `jeu_pour_un_mod` ; M4a : `occupe_par_le_pack` — le jeu est déjà occupé par la pose d'un PACK de ce profil
 /// (`packs_pc::pack_tenu`, vérifié par l'appelant) : cette occupation-là n'est pas un refus.
-async fn jeu_pour_un_mod_avec(noyau: &Noyau, id: i64, occupe_par_le_pack: bool) -> Resultat<PourMod> {
+pub(crate) async fn jeu_pour_un_mod_avec(noyau: &Noyau, id: i64, occupe_par_le_pack: bool) -> Resultat<PourMod> {
     let j = noyau.jeu_visible(id).await?;
     let i = j.installation.as_ref().ok_or_else(|| Erreur::Refus("Installe d'abord le jeu.".into()))?;
     let dossier = std::path::PathBuf::from(&i.dossier);

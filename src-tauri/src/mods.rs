@@ -649,7 +649,7 @@ pub fn dossier_mods(jeu: &Path) -> PathBuf {
 
 /// Un chemin relatif sûr, tel quel (jamais normalisé en silence) : sans `..`, lecteur, nom réservé ; jamais dans le
 /// dossier de Frogtend du jeu pour la racine `jeu`.
-fn chemin_relatif_sur(racine: &str, c: &str) -> bool {
+pub(crate) fn chemin_relatif_sur(racine: &str, c: &str) -> bool {
     crate::decompression::chemin_sur(c).as_deref() == Some(c) && !c.split('/').any(nom_reserve) && !(racine == RACINE_JEU && dans_frogtend(c))
 }
 
@@ -1152,12 +1152,32 @@ pub fn avec_code<T>(f: impl FnOnce() -> T) -> (T, Option<&'static str>) {
 /// une même clé déjà posée par un AUTRE mod avec une autre valeur : refusé (jamais deux mods qui se la disputent).
 pub(crate) fn verifier_ini_a_blanc(racines: &Racines, garde: &Path, ini: &[IniCible]) -> Resultat<()> {
     let deja = installes_dans(garde);
+    // ZR2 (contrat 1.76) : les clés tenues par les RÉGLAGES CONSEILLÉS posés dans ce jeu (aucune avant ZR2 : rien ne
+    // change pour une pose d'avant). Clé comparée sans la casse, comme le moteur des réglages conseillés.
+    // Le fichier des réglages posés ABÎMÉ : on ne sait plus quelles clés sont tenues ; un mod qui écrit dans un fichier
+    // de réglages est refusé (rien n'est écrasé sans le savoir).
+    let reglages = match crate::reglages_conseilles::cles_tenues(garde) {
+        Ok(r) => r,
+        Err(()) if !ini.is_empty() => {
+            return Err(code(
+                "activation_refusee",
+                Erreur::Refus("Le fichier des réglages conseillés appliqués à ce jeu est abîmé : mets-le de côté (⚙ Gérer ▸ 🔧 Réglages conseillés) pour poser ce mod. Rien n'est installé.".into()),
+            ));
+        }
+        Err(()) => Vec::new(),
+    };
     let mut courants: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     for i in ini {
         if deja.iter().flat_map(|m| m.ini.iter()).any(|x| meme_cle(x, &i.racine, &i.chemin, i.ic.section.as_deref(), &i.ic.cle) && x.valeur_posee != i.ic.valeur) {
             return Err(code(
                 "activation_refusee",
                 Erreur::Refus("Un autre mod de ce jeu a déjà réglé l'outil autrement : les deux ne peuvent pas aller ensemble. Rien n'est installé.".into()),
+            ));
+        }
+        if reglages.iter().any(|(b, c, s, k, v)| crate::reglages_conseilles::meme_cle(b, c, s.as_deref(), k, &i.racine, &i.chemin, i.ic.section.as_deref(), &i.ic.cle) && *v != i.ic.valeur) {
+            return Err(code(
+                "activation_refusee",
+                Erreur::Refus("Un réglage conseillé posé par Frogtend règle déjà autrement ce fichier du jeu : remets-le comme avant (⚙ Gérer ▸ 🔧 Réglages conseillés) pour poser ce mod. Rien n'est installé.".into()),
             ));
         }
         let b = racines.base_sure(&i.racine)?;

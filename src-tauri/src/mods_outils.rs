@@ -206,7 +206,7 @@ pub struct IniCalcul {
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
 /// Les lignes : (début, fin du texte sans fin de ligne, fin avec sa fin de ligne).
-fn lignes(o: &[u8]) -> Vec<(usize, usize, usize)> {
+pub(crate) fn lignes(o: &[u8]) -> Vec<(usize, usize, usize)> {
     let debut = if o.starts_with(BOM) { 3 } else { 0 };
     let mut l = Vec::new();
     let mut i = debut;
@@ -221,7 +221,7 @@ fn lignes(o: &[u8]) -> Vec<(usize, usize, usize)> {
 }
 
 /// La fin de ligne du fichier (la première rencontrée) ; sans ligne : CRLF (Windows, comme `mods_activation`).
-fn fin_de_ligne(o: &[u8]) -> &'static [u8] {
+pub(crate) fn fin_de_ligne(o: &[u8]) -> &'static [u8] {
     match o.iter().position(|b| *b == b'\n') {
         Some(i) if i > 0 && o[i - 1] == b'\r' => b"\r\n",
         Some(_) => b"\n",

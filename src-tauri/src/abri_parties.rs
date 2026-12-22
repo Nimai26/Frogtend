@@ -72,8 +72,11 @@ pub const DECLENCHEUR_AVANT_TRAINER: &str = "avant_trainer";
 /// modifie sa mémoire). Le jeu TOURNE déjà : seul déclencheur dont l'abri se fait pendant la partie (fichiers calmes
 /// depuis 60 s, copie revérifiée), comme la copie des parties avant une triche d'émulateur.
 pub const DECLENCHEUR_AVANT_CHEATENGINE: &str = "avant_cheatengine";
+/// ZR2 (contrat 1.76, déclencheur libre côté Frogtend) : les parties mises à l'abri AVANT de poser ou de remettre comme
+/// avant un RÉGLAGE CONSEILLÉ (une ligne d'un fichier de réglages du jeu, souvent rangé à côté de ses parties).
+pub const DECLENCHEUR_AVANT_REGLAGE: &str = "avant_reglage";
 /// La liste fermée des déclencheurs.
-pub const DECLENCHEURS: [&str; 11] = [
+pub const DECLENCHEURS: [&str; 12] = [
     DECLENCHEUR_MAIN,
     DECLENCHEUR_APRES_PARTIE,
     DECLENCHEUR_AVANT_RETRAIT,
@@ -85,6 +88,7 @@ pub const DECLENCHEURS: [&str; 11] = [
     DECLENCHEUR_RATTRAPAGE,
     DECLENCHEUR_AVANT_TRAINER,
     DECLENCHEUR_AVANT_CHEATENGINE,
+    DECLENCHEUR_AVANT_REGLAGE,
 ];
 
 /// Un déclencheur de la liste fermée.

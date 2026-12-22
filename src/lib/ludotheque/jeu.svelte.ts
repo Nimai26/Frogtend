@@ -4,9 +4,10 @@
 import { listen } from '@tauri-apps/api/event';
 import { goto } from '$app/navigation';
 import { isTauri } from '@tauri-apps/api/core';
-import { api, duree, estErreurCoeur, taille, type ApercuNuage, type Candidat, type JeuPc, type EmulateurRecommande, type ModInstalle, type PatchsPs3, type PropositionsLancement, type VerificationFiger } from '$lib/api';
-import { accord, attendreTouche, choisir, confirmer, fermerToast, informer, majProgres, optionsLancement, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
+import { api, duree, estErreurCoeur, taille, type ApercuNuage, type Candidat, type JeuPc, type EmulateurRecommande, type ModInstalle, type PatchsPs3, type PropositionsLancement, type ReglagesConseilles, type VerificationFiger } from '$lib/api';
+import { accord, attendreTouche, choisir, confirmer, fermerToast, informer, majProgres, optionsLancement, reglagesConseilles as fenetreReglages, toast, toastProgres } from '$lib/dialogues/fenetres.svelte';
 import { detailOptions, elementsOptionsLiees, entreeOptionsVisible, phraseAntiTricheOption, phraseAvisOptions, proposables } from './optionsLancement';
+import { detailReglages, entreeReglagesVisible } from './reglagesConseilles';
 import { dossierDe, messageConfirmation } from '$lib/decompression/decompression';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { completerRetroArch, installerFirmwareSwitch, installerFirmwareVita, poserBios, reglerEmulateur } from '$lib/emulateurs/assistant.svelte';
@@ -414,22 +415,55 @@ function auPlus<T>(ms: number, p: Promise<T>): Promise<T | null> {
 
 /** Relecture (délai de ⚙ Gérer) : les jeux dont les options proposées n'ont pas répondu à temps pendant cette séance,
  * comme `conseilsVus` : ⚙ Gérer ne les redemande plus (un réseau muet ne coûte pas 2 s à chaque ouverture). La fenêtre
- * des options, elle, les relit toujours (bornée), et une réponse efface la marque. */
-const propositionsMuettes = new Set<number>();
+ * des options, elle, les relit toujours (bornée), et une réponse efface la marque. Clé : profil + jeu (relecture ZR2 :
+ * l'échec d'un profil ne vaut pas pour un autre, qui a son propre jeton). */
+const propositionsMuettes = new Set<string>();
+/** ZR2 : de même pour les réglages conseillés (Firehouse muet pour ce profil et ce jeu : seulement les réglages déjà
+ * appliqués, lus sur ce PC, sans attendre le réseau). */
+const reglagesMuets = new Set<string>();
+
+/** La clé « profil + jeu » des marques de la séance. */
+function cleMuette(id: number): string {
+  return `${etat.profilOuvert?.id ?? ''}:${id}`;
+}
 
 /** Les options proposées par Firehouse pour ce jeu, attendues au plus `DELAI_PROPOSITIONS_MS` (`null` : pas de réponse
  * à temps, retenu pour la séance). `relire` : redemander même après un échec de la séance. */
 async function propositionsBornees(id: number, relire = false): Promise<PropositionsLancement | null> {
-  if (!relire && propositionsMuettes.has(id)) return null;
+  const cle = cleMuette(id);
+  if (!relire && propositionsMuettes.has(cle)) return null;
   const p = await auPlus(DELAI_PROPOSITIONS_MS, api.optionsLancementPropositions(id));
-  if (p) propositionsMuettes.delete(id);
-  else propositionsMuettes.add(id);
+  if (p) propositionsMuettes.delete(cle);
+  else propositionsMuettes.add(cle);
   return p;
+}
+
+/** ZR2 : les réglages conseillés d'un jeu PC, attendus au plus `DELAI_PROPOSITIONS_MS`. Firehouse muet (pas de réponse
+ * à temps, ou injoignable selon le cœur) : retenu pour la séance, et les réglages DÉJÀ APPLIQUÉS sont relus sur ce PC
+ * seulement (`horsLigne`, sans attendre le réseau) — un réglage appliqué reste toujours visible et retirable. `null` :
+ * même cette lecture a échoué (« ? »). `relire` : redemander Firehouse même après un échec de la séance. */
+async function reglagesBornes(id: number, relire = false): Promise<ReglagesConseilles | null> {
+  const cle = cleMuette(id);
+  const ici = () => api.reglagesConseilles(id, true).catch(() => null);
+  if (!relire && reglagesMuets.has(cle)) return ici();
+  const r = await auPlus(DELAI_PROPOSITIONS_MS, api.reglagesConseilles(id));
+  if (r && !r.injoignable) reglagesMuets.delete(cle);
+  else reglagesMuets.add(cle);
+  return r ?? ici();
+}
+
+/** ZR2 : ce que Firehouse propose pour ce jeu PC dans ⚙ Gérer — ses options de lancement (contrat 1.74) ET ses
+ * réglages conseillés (contrat 1.76) —, chacun borné À PART (en même temps : le menu n'attend jamais plus de 2 s ; une
+ * réponse de l'un n'efface jamais l'échec de l'autre). */
+async function firehouseBorne(id: number): Promise<{ options: PropositionsLancement | null; reglages: ReglagesConseilles | null }> {
+  const [options, reglages] = await Promise.all([propositionsBornees(id), reglagesBornes(id)]);
+  return { options, reglages };
 }
 
 /** Pour les tests : oublie les échecs de la séance. */
 export function oublierPropositionsMuettes() {
   propositionsMuettes.clear();
+  reglagesMuets.clear();
 }
 
 /**
@@ -1917,7 +1951,7 @@ export async function gererJeu(id: number) {
   const j = tele.jeux[id];
   // Le jeu importé par une AUTRE personne de ce PC : elle seule le gère (✅ Seb 20/10).
   if (!j || j.d_un_autre) return;
-  type Action = 'jouerAvec' | 'autreVersion' | 'installer' | 'refaire' | 'lanceur' | 'version' | 'emulateur' | 'image' | 'etats' | 'effet' | 'patchs' | 'triches' | 'succes' | 'boutons' | 'commandes' | 'figer' | 'pleinEcran' | 'clavier' | 'optionsLancement' | 'abri' | 'parties' | 'delier' | 'retirer' | 'reglagesSwitch';
+  type Action = 'jouerAvec' | 'autreVersion' | 'installer' | 'refaire' | 'lanceur' | 'version' | 'emulateur' | 'image' | 'etats' | 'effet' | 'patchs' | 'triches' | 'succes' | 'boutons' | 'commandes' | 'figer' | 'pleinEcran' | 'clavier' | 'optionsLancement' | 'reglagesConseilles' | 'abri' | 'parties' | 'delier' | 'retirer' | 'reglagesSwitch';
   const options: { valeur: Action; libelle: string; detail?: string }[] = [];
   if (j.etat === 'telecharge' && !j.installation) options.push({ valeur: 'installer', libelle: '📦 Installer le jeu' });
   // 0.229.1 (MK8 Deluxe, 26/11) : un jeu d'émulateur pris pour un jeu PC (installation « aucune » sans lanceur) — la
@@ -2021,8 +2055,13 @@ export async function gererJeu(id: number) {
     // du profil est allumé (ou si leur fichier est abîmé) ; une lecture qui échoue : l'entrée, avec « ? ».
     // ZR1-f1 : visible AUSSI quand Firehouse propose une option applicable à cette copie (« 1 proposée ») ; Firehouse
     // injoignable ou lent (le menu n'attend jamais le réseau plus de 2 s) : l'entrée suit les règles d'avant.
-    const [opts, props] = await Promise.all([api.optionsLancement(id).catch(() => null), propositionsBornees(id)]);
+    // ZR2 (✅ Seb 22/12) : ses réglages conseillés par Firehouse, juste dessous, lus dans la même attente bornée (au
+    // bureau ET au canapé, par ce même menu). Visible s'il y a un réglage proposable ou appliqué ; une lecture qui
+    // échoue : l'entrée, avec « ? ».
+    const [opts, fh] = await Promise.all([api.optionsLancement(id).catch(() => null), firehouseBorne(id)]);
+    const props = fh.options;
     if (entreeOptionsVisible(opts, props)) options.push({ valeur: 'optionsLancement', libelle: '⌨ Options de lancement', detail: detailOptions(opts, props) });
+    if (entreeReglagesVisible(fh.reglages)) options.push({ valeur: 'reglagesConseilles', libelle: '🔧 Réglages conseillés', detail: detailReglages(fh.reglages) });
   }
   if (j.installation && !deBoutique)
     options.push({ valeur: 'abri', libelle: '🛟 Mettre mes parties à l’abri', detail: 'une copie de ce qui a changé depuis l’installation' });
@@ -2089,6 +2128,7 @@ export async function gererJeu(id: number) {
   else if (c === 'pleinEcran') await choisirPleinEcran(id);
   else if (c === 'clavier') await choisirClavier(id);
   else if (c === 'optionsLancement') await ouvrirOptionsLancement(id);
+  else if (c === 'reglagesConseilles') await ouvrirReglagesConseilles(id);
   else if (c === 'abri') await (deBoutique ? mettreALAbriSteam(id) : mettreALAbri(id));
   else if (c === 'delier') await delier(j);
   else if (c === 'retirer') await retirer(j);
@@ -2127,6 +2167,30 @@ export async function ouvrirOptionsLancement(id: number) {
     poser: (proposees, choisies) => api.optionsLancementPoser(id, proposees, choisies),
     relirePropositions: () => api.optionsLancementPropositions(id).catch(() => null),
     propositionsInjoignables: propositions === null,
+  });
+}
+
+/** ZR2 (✅ Seb 22/12) : la fenêtre « 🔧 Réglages conseillés » d'un jeu PC (au bureau et au canapé). Les réglages sont
+ * relus (bornés) à l'ouverture ; sans réponse, la fenêtre s'ouvre et le dit. Appliquer ou remettre comme avant : les
+ * parties à l'abri d'abord (`avant_reglage`, « 🛟 Tes parties d'abord… ») ; seulement des réglages laissés de côté (rien
+ * de coché) : rien n'est écrit dans le jeu, donc pas d'abri. */
+export async function ouvrirReglagesConseilles(id: number) {
+  const j = tele.jeux[id];
+  if (!j) return;
+  // Relus à l'ouverture (bornés) ; Firehouse muet : les réglages déjà appliqués, lus sur ce PC (toujours retirables).
+  const reglages = await reglagesBornes(id, true);
+  await fenetreReglages(`🔧 Réglages conseillés de « ${j.titre} »`, {
+    reglages,
+    // `null` : même la lecture sur ce PC a échoué — « illisible », jamais « Firehouse ne répond pas ».
+    injoignable: reglages?.injoignable ?? false,
+    titreJeu: j.titre,
+    canape: auCanape(),
+    poser: (proposees, choisies) =>
+      choisies.length ? avecAbriAvant(id, 'avant_reglage', () => api.reglagesConseillesPoser(id, proposees, choisies), { jeuPc: true }) : api.reglagesConseillesPoser(id, proposees, choisies),
+    retirer: (cle) => avecAbriAvant(id, 'avant_reglage', () => api.reglagesConseillesRetirer(id, cle), { jeuPc: true }),
+    // Relire après un échec : Firehouse d'abord, sinon ce PC seul (jamais une liste vide quand des réglages sont posés).
+    relire: () => api.reglagesConseilles(id).catch(() => api.reglagesConseilles(id, true).catch(() => null)),
+    mettreDeCote: () => api.reglagesConseillesMettreDeCote(id),
   });
 }
 
