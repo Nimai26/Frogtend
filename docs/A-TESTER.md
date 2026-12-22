@@ -7,7 +7,7 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🔧 Réglages conseillés (0.277.0, lot ZR2) — une étape à la fois
-- [ ] 1. Fiche de Skyrim Special Edition (ta copie Epic) ▸ ⚙ Gérer le jeu : l'entrée « 🔧 Réglages conseillés » est là
+- [x] 1. (22/12, 0.277.2 : entrée « 1 conseillé », les 2 réglages en français, ⭐ conseillé / au choix, source PCGamingWiki ; en 0.277.0 l'entrée manquait : fiche de boutique servie sans réglage → contournement 0.277.2 + Firehouse 4.123.2) Fiche de Skyrim Special Edition (ta copie Epic) ▸ ⚙ Gérer le jeu : l'entrée « 🔧 Réglages conseillés » est là
       (« 1 conseillé » ou proche). Elle ouvre une fenêtre avec « Passer les vidéos d'introduction » (⭐ conseillé) et
       « Ne pas mettre le jeu en pause… » (au choix), en français, avec leurs effets.
 - [ ] 2. « ✅ Appliquer des réglages… » ▸ une fenêtre d'accord à cases, la sélection sur « Annuler » ; « 📋 Voir le détail » dit
