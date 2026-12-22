@@ -6,6 +6,19 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🦇 Essai du savoir d'Arkham Knight pour Firehouse (avenant 1.78, « dossier_englobant ») — une étape à la fois
+Contexte (22/12) : Seb confie l'essai à Frogtend ; copie STEAM dans D:\LaunchBox\Games\Steam\steamapps\common\Batman Arkham
+Knight (carte -4164761619595859). Déjà présent avant l'essai, à NE PAS écraser sans le dire : un ReShade dans Binaries\Win64
+(dxgi.dll, ReShade.ini, ReShadePreset.ini, reshade-shaders) ; le dossier DLC\356474\ existe (Content\).
+- [ ] 1. Batman: Arkham Knight ▸ 🎯 Triches et mods ▸ Trouver des mods : trouver un mod de costume (« Earth 2 Dark Knight
+      Skin », mod 55, ou « The Batman 2022 New Suit Slot », mod 787).
+- [ ] 2. L'installer (accord de téléchargement) : Frogtend le pose dans DLC\356474\<NomDuDossier>\… (relu par l'agent).
+- [ ] 3. Lancer le jeu : le costume est proposé.
+- [ ] 4. (selon le savoir) un mod ReShade (AGIAK, mod 33) : dxgi.dll / reshade-shaders dans Binaries\Win64 — l'existant doit
+      être mis de côté et dit, jamais écrasé en silence.
+- [ ] 5. (si un mod en livre un) BmGame\Config\BmInput.ini à la racine du jeu, pas dans le DLC.
+Retour à Firehouse : réussi / destination fausse / plante.
+
 ## 🔧 Réglages conseillés (0.277.0, lot ZR2) — une étape à la fois
 - [x] 1. (22/12, 0.277.2 : entrée « 1 conseillé », les 2 réglages en français, ⭐ conseillé / au choix, source PCGamingWiki ; en 0.277.0 l'entrée manquait : fiche de boutique servie sans réglage → contournement 0.277.2 + Firehouse 4.123.2) Fiche de Skyrim Special Edition (ta copie Epic) ▸ ⚙ Gérer le jeu : l'entrée « 🔧 Réglages conseillés » est là
       (« 1 conseillé » ou proche). Elle ouvre une fenêtre avec « Passer les vidéos d'introduction » (⭐ conseillé) et
