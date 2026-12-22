@@ -10,7 +10,7 @@
 - [x] 1. (22/12, 0.277.2 : entrée « 1 conseillé », les 2 réglages en français, ⭐ conseillé / au choix, source PCGamingWiki ; en 0.277.0 l'entrée manquait : fiche de boutique servie sans réglage → contournement 0.277.2 + Firehouse 4.123.2) Fiche de Skyrim Special Edition (ta copie Epic) ▸ ⚙ Gérer le jeu : l'entrée « 🔧 Réglages conseillés » est là
       (« 1 conseillé » ou proche). Elle ouvre une fenêtre avec « Passer les vidéos d'introduction » (⭐ conseillé) et
       « Ne pas mettre le jeu en pause… » (au choix), en français, avec leurs effets.
-- [ ] 2. « ✅ Appliquer des réglages… » ▸ une fenêtre d'accord à cases, la sélection sur « Annuler » ; « 📋 Voir le détail » dit
+- [x] 2. (22/12, 0.277.2 : accord conforme, détail exact ; après Annuler, Skyrim.ini inchangé — 1858 octets, date du 05/12, aucune des deux lignes — et aucun rangement créé) « ✅ Appliquer des réglages… » ▸ une fenêtre d'accord à cases, la sélection sur « Annuler » ; « 📋 Voir le détail » dit
       Skyrim.ini (Mes documents ▸ My Games ▸ Skyrim Special Edition EPIC), sIntroSequence : absente → 0. Annuler
       d'abord : rien n'est changé.
 - [ ] 3. Appliquer le réglage conseillé, puis lancer Skyrim : les vidéos du début ne passent plus.
