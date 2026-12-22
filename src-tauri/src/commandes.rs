@@ -11531,10 +11531,29 @@ pub(crate) async fn triches_avec(source: &crate::source::Source, criteres: &OuCh
         OuChercher::Recherche(c) => source.triche_recherche(c).await,
         OuChercher::Fiche(f) => source.triches(*f).await,
         OuChercher::FicheSinon(f, c) => match source.triches_ou_absente(*f).await? {
-            Some(v) => Ok(v),
+            Some(v) => Ok(completer_reglages(source, v, c).await),
             None => source.triche_recherche(c).await,
         },
     }
+}
+
+/// 0.277.2 (✅ Seb 22/12, défaut signalé à Firehouse) : la fiche d'une carte de boutique peut répondre SANS réglage
+/// conseillé alors que la recherche du même jeu en sert (Skyrim SE Epic, fiche 32143 : `reglages_conseilles: []`). On
+/// reprend alors SEULEMENT le `reglages_conseilles[]` de la recherche ; tout le reste de la fiche fait foi (contrat 1.69).
+/// La recherche qui échoue ou n'en a pas : la fiche telle quelle. Même chemin à l'écran et à la pose (`triche_relue`).
+async fn completer_reglages(source: &crate::source::Source, mut v: Value, c: &[(&'static str, String)]) -> Value {
+    let vide = |x: &Value| x.get("reglages_conseilles").and_then(Value::as_array).is_none_or(|a| a.is_empty());
+    if !vide(&v) || !v.is_object() {
+        return v;
+    }
+    if let Ok(r) = source.triche_recherche(c).await {
+        if !vide(&r) {
+            if let (Some(o), Some(x)) = (v.as_object_mut(), r.get("reglages_conseilles")) {
+                o.insert("reglages_conseilles".into(), x.clone());
+            }
+        }
+    }
+    v
 }
 
 #[cfg(test)]
@@ -11564,11 +11583,47 @@ mod tests_triches_1_69 {
         let c = vec![("titre", "Kingdom Come: Deliverance".to_string()), ("epic_appname", "Eel".to_string())];
         let v = triches_avec(&s, &OuChercher::FicheSinon(31850, c.clone())).await.unwrap();
         assert_eq!(v["cheat_engine"][0]["cle"], "ce_1");
-        recherche.assert_hits(0);
+        // 0.277.2 : la fiche n'a pas de réglage conseillé → la recherche est demandée pour eux seulement (elle n'en a
+        // pas non plus : la fiche reste telle quelle).
+        recherche.assert_hits(1);
+        assert!(v.get("reglages_conseilles").and_then(Value::as_array).is_none_or(|a| a.is_empty()));
         let v = triches_avec(&s, &OuChercher::FicheSinon(31851, c)).await.unwrap();
         assert_eq!(v["cheat_engine"][0]["cle"], "ce_9");
         fiche.assert_hits(1);
         cachee.assert_hits(1);
+        recherche.assert_hits(2);
+    }
+
+    /// 0.277.2 (essai réel de Seb, 22/12) : Skyrim SE Epic — la fiche répond 200 avec `reglages_conseilles: []`, la
+    /// recherche en sert 2 (relevé réel) : seuls ces réglages sont repris, le reste de la fiche ne bouge pas. Une fiche
+    /// qui a ses propres réglages ne demande jamais la recherche.
+    #[tokio::test]
+    async fn une_fiche_sans_reglages_les_prend_a_la_recherche() {
+        let skyrim: Value = serde_json::from_str(include_str!("../../fixtures/contrat176/recherche-skyrimse.json")).unwrap();
+        let m = MockServer::start();
+        let fiche = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/jeu/32143/triche");
+            t.status(200).json_body(serde_json::json!({"ok": true, "codes": [], "cheat_engine": [{"cle": "ce_fiche"}], "mods": [], "reglages_conseilles": []}));
+        });
+        let avec = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/jeu/32144/triche");
+            t.status(200).json_body(serde_json::json!({"ok": true, "codes": [], "mods": [], "reglages_conseilles": [{"cle_reglage": "propre"}]}));
+        });
+        let recherche = m.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/triche/recherche");
+            t.status(200).json_body(skyrim.clone());
+        });
+        let s = crate::source::Source::Firehouse(crate::firehouse::Client::nouveau(&m.base_url(), "j").unwrap());
+        let c = vec![("titre", "The Elder Scrolls V: Skyrim Special Edition".to_string()), ("epic_appname", "ac82".to_string())];
+        let v = triches_avec(&s, &OuChercher::FicheSinon(32143, c.clone())).await.unwrap();
+        assert_eq!(v["reglages_conseilles"], skyrim["reglages_conseilles"]);
+        assert_eq!(v["cheat_engine"][0]["cle"], "ce_fiche", "le reste de la fiche fait foi");
+        assert_eq!(v["mods"], serde_json::json!([]));
+        fiche.assert_hits(1);
+        recherche.assert_hits(1);
+        let v = triches_avec(&s, &OuChercher::FicheSinon(32144, c)).await.unwrap();
+        assert_eq!(v["reglages_conseilles"][0]["cle_reglage"], "propre");
+        avec.assert_hits(1);
         recherche.assert_hits(1);
     }
 }

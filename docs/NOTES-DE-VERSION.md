@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.277.2 — 🔧 Réglages conseillés : l'entrée revient pour les jeux de boutique
+
+- La trace de la 0.277.1 a trouvé la cause : pour un jeu de boutique relié à une fiche de Firehouse (ton Skyrim
+  Special Edition Epic), la fiche répondait sans aucun réglage, alors que Firehouse en a pour ce jeu. Frogtend va
+  maintenant chercher les réglages conseillés de ce jeu quand la fiche n'en donne pas ; le reste de la fiche ne change
+  pas. Firehouse est prévenu pour corriger sa fiche.
+
 ## 0.277.1 — 🔎 Réglages conseillés : une trace pour trouver pourquoi l'entrée manque
 
 - Ton essai sur Skyrim Special Edition (copie Epic) a montré que l'entrée « 🔧 Réglages conseillés » n'apparaît pas,
