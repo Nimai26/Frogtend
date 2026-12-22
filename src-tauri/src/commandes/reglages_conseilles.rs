@@ -86,8 +86,31 @@ pub async fn reglages_conseilles(noyau: State<'_, Noyau>, id: i64, hors_ligne: O
     if j.plateforme != "Windows" {
         return Ok(rc::Reglages::default());
     }
+    let debut = std::time::Instant::now();
+    // 0.277.1 (diagnostic, essai de Seb du 22/12 : entrée absente pour Skyrim Epic) : par où passe la lecture, et ce
+    // qu'elle donne — des nombres et des mots fixes seulement (ni chemin, ni clé, ni valeur, ni titre).
+    let route = match super::criteres_jeu_importe(&noyau, id).await {
+        Ok(super::OuChercher::Fiche(_)) => "fiche",
+        Ok(super::OuChercher::FicheSinon(..)) => "fiche_sinon_recherche",
+        Ok(super::OuChercher::Recherche(_)) => "recherche",
+        Err(_) => "criteres_en_erreur",
+    };
     let r = lecture_ecran(hors_ligne == Some(true), || async { super::triche_pour_les_options(&noyau, id, true).await.map(|(v, _)| v) }).await?;
-    calculer(&noyau, j, r).await
+    let bruts = match &r {
+        Reponse::Servie(v) => v.get("reglages_conseilles").and_then(Value::as_array).map_or(-1, |a| a.len() as i64),
+        Reponse::Injoignable { .. } => -2,
+    };
+    let x = calculer(&noyau, j, r).await;
+    let etats = match &x {
+        Ok(x) => x.propositions.iter().map(|p| p.etat.nom()).collect::<Vec<_>>().join(","),
+        Err(_) => "erreur".into(),
+    };
+    noyau.journaliser(&format!(
+        "réglages conseillés (lecture) : jeu {id}, hors ligne {}, route {route}, servis bruts {bruts}, états [{etats}], {} ms",
+        hors_ligne == Some(true),
+        debut.elapsed().as_millis()
+    ));
+    x
 }
 
 /// Le jeu prêt à être réglé : prêt chez sa boutique, occupé (ni partie ni autre pose pendant ce temps), fermé, ses

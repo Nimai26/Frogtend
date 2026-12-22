@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.277.1 — 🔎 Réglages conseillés : une trace pour trouver pourquoi l'entrée manque
+
+- Ton essai sur Skyrim Special Edition (copie Epic) a montré que l'entrée « 🔧 Réglages conseillés » n'apparaît pas,
+  alors que Firehouse sert bien ses deux réglages. Cette version note dans le journal de Frogtend, à chaque ouverture
+  de ⚙ Gérer, par où passe la lecture et ce qu'elle trouve (des nombres seulement), pour corriger la cause exacte.
+
 ## 0.277.0 — 🔧 Les réglages conseillés d'un jeu
 
 - Firehouse peut maintenant conseiller des réglages pour un jeu PC, relevés sur les wikis de référence : par exemple
