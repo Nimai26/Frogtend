@@ -7,9 +7,10 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## ⚡ Listes de mods non retéléchargées (0.276.0, lot ZR1-f2) — une étape à la fois
-- [ ] 1. Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ Trouver des mods : la liste s'affiche comme avant. Ferme, attends une
-      minute, rouvre : la même liste revient (vite), et la ligne « liste du JJ/MM à HHhMM » donne l'heure de la
-      réouverture.
+- [x] 1. (22/12, 0.276.0 : liste revenue, rapide. La ligne « liste du JJ/MM à HHhMM » n'apparaît que PENDANT une
+      relecture ou si Firehouse ne répond pas : avec « rien n'a changé », elle s'efface aussitôt — l'étape la promettait à tort)
+      Cyberpunk 2077 ▸ 🎯 Triches et mods ▸ Trouver des mods : la liste s'affiche comme avant. Ferme, attends une
+      minute, rouvre : la même liste revient, vite.
 - [ ] 2. Change de joueur (un autre profil), puis reviens au tien : chacun voit sa propre liste, rien d'un autre.
 
 ## ⌨ Options de lancement proposées par Firehouse (0.275.0, lot ZR1-f1) — une étape à la fois
