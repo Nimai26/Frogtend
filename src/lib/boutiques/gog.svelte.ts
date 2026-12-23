@@ -541,6 +541,13 @@ export async function gogAuDemarrage(profil: string | null | undefined = etat.pr
   await mettreAJourGog('discret');
 }
 
+/** Lot LU2b-4a : l'écoute des fenêtres de GOG, posée dès l'ouverture du profil (la relecture des jeux du compte part
+ * maintenant par la minuterie des jeux offerts, parfois plus tard : une fenêtre de jeu offert montrée au retour au
+ * bureau doit quand même faire relire les jeux à sa fermeture). */
+export function ecouterFenetresGog() {
+  void ecouterFermetures();
+}
+
 /** L'annonce du cœur « fenêtre de GOG fermée par la personne » (pure, testée) : vraie seulement pour le profil qui l'a
  * ouverte, s'il est toujours ouvert. */
 export function fermeturePourMoi(p: { boutique?: unknown; profil?: unknown } | null | undefined, ouvert: string | null | undefined): boolean {

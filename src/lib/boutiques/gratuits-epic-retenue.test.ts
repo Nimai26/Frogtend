@@ -326,7 +326,7 @@ describe('« Me reconnecter »', () => {
       expect(reconnexionEpicEnCours()).toBe(true);
       await connexionEpic();
       expect(toast).toHaveBeenCalledWith(MESSAGE_RECONNEXION_EPIC_EN_COURS, 'alerte');
-      expect(await obtenir({ boutique: 'epic', titre: 'X', slug: 'x', fin: '', image: null, obtenu: false })).toBe(false);
+      expect(await obtenir({ boutique: 'epic', titre: 'X', slug: 'x', fin: '', image: null, obtenu: false }, false)).toBe(false);
       return true;
     });
     connexionEpicApi.mockImplementation(async () => void ordre.push('connexion'));

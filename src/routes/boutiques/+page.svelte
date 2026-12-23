@@ -19,6 +19,8 @@
     obtenir,
     obtenirTout,
     recolterPsPlus,
+    phraseSuspendu,
+    reglerToutSeul,
     recuperer,
   } from '$lib/boutiques/gratuits.svelte';
   import BlocAmazonLuna from '$lib/boutiques/BlocAmazonLuna.svelte';
@@ -143,7 +145,7 @@
       {:else}
         <button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicAttend} onclick={siEpicLibre(connexionEpic)}>🔑 Se connecter à Epic</button>
       {/if}
-      <button class="btn primary" onclick={siEpicLibre(() => obtenirTout())} disabled={gratuits.enCours !== null} aria-disabled={epicAttend}>🎁 Tout obtenir</button>
+      <button class="btn primary" onclick={siEpicLibre(() => obtenirTout(false))} disabled={gratuits.enCours !== null} aria-disabled={epicAttend}>🎁 Tout obtenir</button>
     </div>
     <!-- Lot LU2b-1 (Seb 22/12) : connecté sans « Se souvenir de moi », la connexion ne tiendra que quelques heures ; ou la
          session a expiré (le toast renvoie ici). -->
@@ -157,10 +159,11 @@
       <input
         type="checkbox"
         checked={etat.profil.gratuits.auto}
-        onchange={(e) => reglerProfil('gratuits.auto', e.currentTarget.checked)}
+        onchange={(e) => reglerToutSeul('epic', e.currentTarget.checked)}
       />
-      Les obtenir tout seul (une fois par jour, à l’ouverture de mon profil). Si Epic demande une vérification, sa page s’ouvre.
+      Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Si Epic demande une vérification, sa page s’ouvre.
     </label>
+    {#if phraseSuspendu('epic')}<p class="ligne-epic alerte" role="status"><span>{phraseSuspendu('epic')}</span></p>{/if}
     {#if gratuits.liste.length}
       <div class="grille offerts">
         {#each gratuits.liste as j (j.slug)}
@@ -174,7 +177,7 @@
             {#if j.obtenu}
               <span class="tag ok">✅ Dans ta bibliothèque</span>
             {:else}
-              <button class="btn petit primary" onclick={() => obtenir(j)} disabled={gratuits.enCours !== null}>
+              <button class="btn petit primary" onclick={() => obtenir(j, false)} disabled={gratuits.enCours !== null}>
                 {gratuits.enCours === j.slug ? 'En cours…' : '🎁 Obtenir'}
               </button>
             {/if}
@@ -195,7 +198,7 @@
       {:else}
         <button class="btn" onclick={connexionPlaystation}>🔑 Se connecter à PlayStation</button>
       {/if}
-      <button class="btn primary" onclick={() => recolterPsPlus()} disabled={gratuits.psplusEnCours}>
+      <button class="btn primary" onclick={() => recolterPsPlus(false)} disabled={gratuits.psplusEnCours}>
         {gratuits.psplusEnCours ? 'En cours… (quelques minutes)' : '🎮 Ajouter les jeux du mois'}
       </button>
     </div>
@@ -203,10 +206,11 @@
       <input
         type="checkbox"
         checked={etat.profil.gratuits.psplus}
-        onchange={(e) => reglerProfil('gratuits.psplus', e.currentTarget.checked)}
+        onchange={(e) => reglerToutSeul('psplus', e.currentTarget.checked)}
       />
-      J’ai PS Plus : les ajouter tout seul (une fois par semaine, à l’ouverture de mon profil). Frogtend ne clique que sur « Ajouter à la bibliothèque » : il ne peut rien acheter.
+      J’ai PS Plus : les ajouter tout seul (une fois par semaine, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Frogtend ne clique que sur « Ajouter à la bibliothèque » : il ne peut rien acheter.
     </label>
+    {#if phraseSuspendu('psplus')}<p class="ligne-epic alerte" role="status"><span>{phraseSuspendu('psplus')}</span></p>{/if}
 
     <!-- Lot C4a : GOG a son propre bloc « Mon compte GOG » (jeu offert + jeux du compte), plus bas. -->
     <!-- Lot LU1 : Amazon Prime, lu sur Luna ; les offres sur leur PAGE à part (décision de Seb, 19/12). La case « tout
@@ -325,14 +329,15 @@
       <span>🎁 Jeu offert du moment</span>
       <span class="muted">ajouté à ton compte GOG</span>
       <span class="espace"></span>
-      <button class="btn primary" aria-disabled={gratuits.boutique !== null || gogOccupe()} onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog')}>
+      <button class="btn primary" aria-disabled={gratuits.boutique !== null || gogOccupe()} onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog', false)}>
         {gratuits.boutique === 'gog' ? 'En cours…' : '🎁 Récupérer'}
       </button>
     </div>
     <label class="auto">
-      <input type="checkbox" checked={etat.profil.gratuits.gog} onchange={(e) => reglerProfil('gratuits.gog', e.currentTarget.checked)} />
-      Les récupérer tout seul (une fois par jour). Note : GOG t’inscrit à sa lettre d’information quand tu prends un jeu offert ; Frogtend ne change pas tes réglages de compte.
+      <input type="checkbox" checked={etat.profil.gratuits.gog} onchange={(e) => reglerToutSeul('gog', e.currentTarget.checked)} />
+      Les récupérer tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Note : GOG t’inscrit à sa lettre d’information quand tu prends un jeu offert ; Frogtend ne change pas tes réglages de compte.
     </label>
+    {#if phraseSuspendu('gog')}<p class="ligne-epic alerte" role="status"><span>{phraseSuspendu('gog')}</span></p>{/if}
   </section>
 
   <section class="cx-block">

@@ -10,16 +10,25 @@ const { recuperer, reglages } = vi.hoisted(() => ({
 }));
 const profil = {
   boutiquesPc: { possedes: '' },
-  gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: true, gogDernier: 0, prime: true, primeDernier: 0, connectes: { epic: false, gog: false, prime: true, psplus: false } },
+  gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: true, gogDernier: 0, prime: true, primeDernier: 0, connectes: { epic: false, gog: false, prime: true, psplus: false }, essais: { epic: 0, psplus: 0, gog: 0 }, suspendus: { epic: false, psplus: false, gog: false } },
 };
-vi.mock('$lib/api', () => ({ api: { gratuitsRecuperer: (b: string) => recuperer(b), gratuitsListe: async () => [] } }));
+vi.mock('$lib/api', () => ({
+  api: { gratuitsRecuperer: (b: string) => recuperer(b), gratuitsListe: async () => [], passageOccupe: async () => null },
+}));
 vi.mock('$lib/etat.svelte', () => ({
   etat: { profil, pc: { firehouse: { simule: false } }, profilOuvert: { id: 'seb' } },
   reglerProfil: async (c: string, v: unknown) => void reglages.push([c, v]),
 }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({ toast: () => {} }));
 
-const { gratuitsAuDemarrage } = await import('$lib/boutiques/gratuits.svelte');
+const { arreterMinuterieGratuits, demarrerMinuterieGratuits, tourMaintenant } = await import('$lib/boutiques/gratuits.svelte');
+
+/** Lot LU2b-4a : l'ancien « à l'ouverture du profil » est le premier tour de la minuterie des passages. */
+async function gratuitsAuDemarrage() {
+  demarrerMinuterieGratuits('seb');
+  await tourMaintenant();
+  arreterMinuterieGratuits();
+}
 
 beforeEach(() => {
   recuperer.mockClear();

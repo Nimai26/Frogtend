@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.280.0 — ⏱ Jeux offerts : jamais pendant une partie
+
+- Les récupérations automatiques des jeux offerts (Epic, PlayStation Plus, GOG) ne partent plus seulement à
+  l'ouverture : Frogtend vérifie toutes les 30 minutes s'il y a quelque chose à faire, tant qu'il est ouvert.
+- Elles ne partent **jamais** pendant une partie lancée par Frogtend, ni dans Taodbox, ni pendant un jeu en plein
+  écran lancé ailleurs (Steam, Epic…) : Frogtend attend que tu reviennes au bureau. Aucune fenêtre de boutique ne
+  passe plus devant un jeu.
+- Un message arrivé pendant ta partie t'attend : il s'affiche à ton retour, précédé de « Pendant ta partie : ».
+- Un compte déconnecté n'ouvre plus de page de connexion toute seule : Frogtend te le dit une fois, la boutique se met
+  en pause, et tout reprend dès que tu te reconnectes.
+- Un passage qui échoue (pas de réseau…) n'est plus perdu pour la journée : il est réessayé quelques heures plus tard.
+- Si quelqu'un d'autre ouvre son profil pendant un passage, celui-ci s'arrête : rien ne se fait ni ne s'affiche sur le
+  compte de l'autre.
+
 ## 0.279.0 — 🎁 Offres Amazon Prime : « Tout prendre »
 
 - Sur la page des offres Amazon Prime (Luna), « 🎁 Tout prendre » récupère d'un coup les offres Amazon et Epic (compte

@@ -365,6 +365,9 @@ pub async fn profil_ouvrir(
     // Les accords « continuer sans abri » / « abri déjà fait » de l'autre profil ne valent plus (I3).
     oublier_accords_abri(&noyau);
     let p = noyau.ouvrir(&id, pin.as_deref(), &connexion(&app)).await?;
+    // Lot LU2b-4a : les pages de passage et de connexion du profil d'avant (son navigateur, son compte) se ferment,
+    // seulement une fois le code vérifié (un mauvais code ne ferme rien).
+    fermer_pages_de_passage(&app);
     drop(changement);
     // Les jeux déjà arrivés qu'il n'y avait rien à « installer » (ROM, images disque) deviennent prêts à jouer, en
     // arrière-plan (registre, et parties restaurées qui les attendaient).
@@ -400,6 +403,8 @@ pub async fn profil_fermer(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<
     mods_pc::refuser_si_mod_en_cours()?;
     let _changement = noyau.changer_de_profil(partie_suivie(&app), "change de profil")?;
     oublier_accords_abri(&noyau);
+    // Lot LU2b-4a : les pages de passage et de connexion du profil qui part se ferment.
+    fermer_pages_de_passage(&app);
     noyau.fermer().await;
     Ok(())
 }
@@ -4380,6 +4385,100 @@ fn suivre_manette_menu(app: &AppHandle, numero: u64) {
 /// Taodbox est-il ouvert (la fenêtre principale en plein écran) ?
 fn taodbox_actif(app: &AppHandle) -> bool {
     app.get_webview_window("main").and_then(|m| m.is_fullscreen().ok()).unwrap_or(false)
+}
+
+// ───────────────────────────── Lot LU2b-4a : la garde des passages programmés ─────────────────────────────
+
+/// Les repères de « la personne joue » lus à l'instant (`passages::Reperes`) : partie suivie, lancement en
+/// préparation, émulateur ouvert seul, partie de serveur, Taodbox, et le plein écran de Windows.
+fn reperes_passage(app: &AppHandle, noyau: &Noyau) -> crate::passages::Reperes {
+    crate::passages::Reperes {
+        partie: partie_suivie(app),
+        lancement: noyau.lancement_en_preparation(),
+        emulateur_seul: noyau.emulateur_seul_nom().is_some(),
+        serveur: crate::serveurs_minecraft::partie_en_cours(&noyau.dossier).is_some(),
+        taodbox: taodbox_actif(app),
+        plein_ecran: crate::passages::plein_ecran(&crate::passages::NotificationsWindows),
+    }
+}
+
+/// Un passage PROGRAMMÉ refuse de partir pendant un jeu, une préparation, Taodbox ou un plein écran ; un clic de la
+/// personne part toujours. Le motif (liste fermée) est reconnu par l'interface : rien n'est noté, on réessaie plus tard.
+fn refuser_si_programme_occupe(app: &AppHandle, noyau: &Noyau, programme: bool, quoi: &str) -> Resultat<()> {
+    crate::passages::garde_programme(programme, || reperes_passage(app, noyau)).map_err(|o| {
+        noyau.journaliser(&format!("passage programmé {quoi} : reporté ({})", o.code()));
+        Erreur::Refus(crate::passages::motif_de_report(o))
+    })
+}
+
+/// Le profil qui a lancé le passage doit être le profil ouvert (comme `gratuits_luna_recuperer`) : jamais le navigateur
+/// ni le compte d'un profil pour un autre.
+fn refuser_si_autre_profil(ouvert: &str, lanceur: &str, programme: bool) -> Resultat<()> {
+    if ouvert == lanceur {
+        Ok(())
+    } else {
+        Err(Erreur::Refus(crate::passages::refus_profil(programme)))
+    }
+}
+
+/// Une page de passage devrait se montrer (connexion, captcha, page à finir) : le profil puis la garde sont relus JUSTE
+/// AVANT `show()`. Une page qui ne se montre pas est FERMÉE (jamais gardée cachée) : pour GOG par
+/// `fermer_par_frogtend` (pas d'annonce « fermée par la personne »). Rend un refus « reporté » quand la page a été
+/// fermée pour un autre profil ou une partie ; Ok quand elle est montrée, ou fermée pour une connexion en programmé
+/// (l'interface le dit et suspend le passage).
+async fn montrer_ou_fermer_page(app: &AppHandle, noyau: &Noyau, w: &tauri::WebviewWindow, boutique_gog: bool, lanceur: &str, programme: bool, connexion: bool, quoi: &str) -> Resultat<()> {
+    use crate::passages::SortPage;
+    let ouvert = noyau.actif().await.map(|p| p.id);
+    let sort = crate::passages::sort_de_la_page(programme, lanceur, ouvert.as_deref(), connexion, || reperes_passage(app, noyau));
+    if sort == SortPage::Montrer {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    if boutique_gog {
+        fermer_par_frogtend("gog", w);
+    } else {
+        let _ = w.close();
+    }
+    let raison = match sort {
+        SortPage::FermerAutreProfil => "profil changé",
+        SortPage::FermerOccupe(o) => o.code(),
+        _ => "connexion demandée, passage programmé",
+    };
+    noyau.journaliser(&format!("page de passage {quoi} fermée sans être montrée ({raison})"));
+    crate::passages::refus_de_la_page(sort, programme).map_err(Erreur::Refus)
+}
+
+/// Lot LU2b-4a (N1) : une fenêtre de cette étiquette existe déjà (une page de connexion ouverte par un clic, une page
+/// montrée par un passage) : un passage PROGRAMMÉ n'y touche jamais et rend un « reporté » ; un clic la remplace.
+fn refuser_si_fenetre_ouverte(app: &AppHandle, noyau: &Noyau, etiquette: &str, programme: bool, quoi: &str) -> Resultat<()> {
+    crate::passages::garde_fenetre(programme, app.get_webview_window(etiquette).is_some()).map_err(|m| {
+        noyau.journaliser(&format!("passage programmé {quoi} : reporté (fenêtre déjà ouverte)"));
+        Erreur::Refus(m)
+    })
+}
+
+/// À l'ouverture ou à la fermeture d'un profil : les pages de passage et de connexion encore ouvertes (Epic, sa
+/// vérification, GOG, PlayStation) sont fermées. Elles tournent dans le navigateur du profil d'avant.
+fn fermer_pages_de_passage(app: &AppHandle) {
+    for e in PAGES_DE_PASSAGE {
+        if let Some(w) = app.get_webview_window(e) {
+            if e == FENETRE_GOG {
+                fermer_par_frogtend("gog", &w);
+            } else {
+                let _ = w.close();
+            }
+        }
+    }
+}
+
+/// Les étiquettes des pages de passage (et de connexion) des jeux offerts.
+const PAGES_DE_PASSAGE: [&str; 4] = [FENETRE_EPIC, FENETRE_EPIC_VERIFICATION, FENETRE_GOG, FENETRE_PLAYSTATION];
+
+/// La garde, demandée par l'interface avant chaque étape de la chaîne des passages : le code du motif, ou rien.
+#[tauri::command]
+pub fn passage_occupe(app: AppHandle, noyau: State<'_, Noyau>) -> Option<&'static str> {
+    crate::passages::occupe_pour_un_passage(reperes_passage(&app, &noyau)).map(|o| o.code())
 }
 
 /// Ouvre (ou montre) la fenêtre du menu en jeu par-dessus le jeu, et lui donne le premier plan.
@@ -9593,9 +9692,14 @@ impl crate::boutiques::NavigateurEpic for NavigateurEpicDuProfil<'_> {
 /// jamais montrée et se ferme toujours. Lot LU2b-1 : connecté, on dit aussi si la connexion est retenue (« Se souvenir
 /// de moi », d'après le seul NOM du cookie `EPIC_SSO_RM`).
 #[tauri::command]
-pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<VerificationEpic> {
+pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>, programme: bool) -> Resultat<VerificationEpic> {
     let pas_sur = VerificationEpic { connecte: None, retenue: None };
     let p = profil_ouvert(&noyau).await?;
+    // Lot LU2b-4a : programmée (ouverture du profil, minuterie), jamais pendant un jeu, Taodbox ou un plein écran : « pas
+    // sûr », l'état connu est gardé et la vérification se refait au tour suivant.
+    if refuser_si_programme_occupe(&app, &noyau, programme, "vérification Epic").is_err() {
+        return Ok(pas_sur);
+    }
     if app.get_webview_window(FENETRE_EPIC).is_some() || app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_some() {
         return Ok(pas_sur);
     }
@@ -9612,6 +9716,7 @@ pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>) -> 
         .title("Epic Games — Frogtend")
         .inner_size(1100.0, 800.0)
         .visible(false)
+        .focused(false)
         .data_directory(crate::gratuits::dossier_navigateur(&dossier))
         .on_new_window(crate::gratuits::fenetre_d_automatisation)
         .on_page_load(|w, charge| {
@@ -9697,7 +9802,7 @@ mod tests_epic_se_souvenir {
         let api = include_str!("../../src/lib/api.ts").replace("\r\n", "\n");
         let ligne = api.lines().find(|l| l.starts_with("export type VerificationEpic =")).expect("type VerificationEpic de l'interface");
         assert!(ligne.contains("{ connecte: boolean | null; retenue: boolean | null }"), "{ligne}");
-        assert!(api.contains("appeler<VerificationEpic>('gratuits_verifier_epic')"));
+        assert!(api.contains("appeler<VerificationEpic>('gratuits_verifier_epic', { programme })"));
         let v = serde_json::to_value(verification_epic(Some(true), Absent)).unwrap();
         assert_eq!(v, serde_json::json!({"connecte": true, "retenue": false}));
         assert_eq!(serde_json::to_value(verification_epic(None, Illisible)).unwrap(), serde_json::json!({"connecte": null, "retenue": null}));
@@ -9883,15 +9988,20 @@ pub async fn boutique_steam_connexion(app: AppHandle, noyau: State<'_, Noyau>) -
 /// « Get » puis « Place Order ». Si ça bloque (connexion, captcha, page changée), la fenêtre s'affiche : la personne
 /// finit elle-même (décision de Seb : B, sinon A).
 #[tauri::command]
-pub async fn gratuits_obtenir_epic(app: AppHandle, noyau: State<'_, Noyau>, slug: String) -> Resultat<crate::gratuits::Obtention> {
+pub async fn gratuits_obtenir_epic(app: AppHandle, noyau: State<'_, Noyau>, slug: String, profil: String, programme: bool) -> Resultat<crate::gratuits::Obtention> {
     if slug.is_empty() || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(Erreur::Refus("Jeu Epic invalide.".into()));
     }
     let p = profil_ouvert(&noyau).await?;
+    // Lot LU2b-4a : jamais pour un autre profil que celui qui a lancé ; un passage programmé ne part jamais pendant un
+    // jeu, Taodbox ou un plein écran.
+    refuser_si_autre_profil(&p.id, &profil, programme)?;
+    refuser_si_programme_occupe(&app, &noyau, programme, "Epic")?;
     // Lot LU2b-1 : jamais pendant une déconnexion d'Epic (« Me reconnecter »).
     if DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(Erreur::Refus(MOTIF_DECONNEXION_EPIC_EN_COURS.into()));
     }
+    refuser_si_fenetre_ouverte(&app, &noyau, FENETRE_EPIC, programme, "Epic")?;
     let dossier = dossier_profil_de(&noyau, &p.id);
     let (envoi, reception) = std::sync::mpsc::channel::<crate::gratuits::Obtention>();
     let envoi = std::sync::Mutex::new(envoi);
@@ -9908,6 +10018,7 @@ pub async fn gratuits_obtenir_epic(app: AppHandle, noyau: State<'_, Noyau>, slug
         .inner_size(1100.0, 800.0)
         .center()
         .visible(false)
+        .focused(false)
         .data_directory(crate::gratuits::dossier_navigateur(&dossier))
         .on_new_window(crate::gratuits::fenetre_d_automatisation)
         .on_page_load({
@@ -9950,7 +10061,7 @@ pub async fn gratuits_obtenir_epic(app: AppHandle, noyau: State<'_, Noyau>, slug
         };
         r = crate::gratuits::apres_controle(preuve);
     }
-    match &r {
+    let suite = match &r {
         crate::gratuits::Obtention::Obtenu | crate::gratuits::Obtention::Deja => {
             let _ = w.close();
             let mut o = crate::gratuits::lire_obtenus(&dossier);
@@ -9958,14 +10069,14 @@ pub async fn gratuits_obtenir_epic(app: AppHandle, noyau: State<'_, Noyau>, slug
                 o.jeux.push(("epic".into(), slug.clone(), crate::noyau::maintenant()));
             }
             crate::gratuits::ecrire_obtenus(&dossier, &o)?;
+            Ok(())
         }
-        _ => {
-            // On montre la page : la personne se connecte, résout le captcha, ou clique elle-même.
-            let _ = w.show();
-            let _ = w.set_focus();
-        }
-    }
+        // On montre la page : la personne se connecte, résout le captcha, ou clique elle-même. Lot LU2b-4a : jamais à
+        // un autre profil ; en programmé, jamais une page de connexion ni pendant un jeu (la page est fermée).
+        _ => montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, r == crate::gratuits::Obtention::Connexion, "Epic").await,
+    };
     noyau.journaliser(&format!("jeu offert Epic « {slug} » : {r:?}"));
+    suite?;
     Ok(r)
 }
 
@@ -10266,28 +10377,39 @@ pub async fn gratuits_connexion(app: AppHandle, noyau: State<'_, Noyau>, boutiqu
 /// Récupère le jeu offert de GOG : la page officielle s'ouvre CACHÉE ; si ça bloque (connexion, erreur), elle s'affiche
 /// et la personne finit (décision de Seb : B, sinon A). Amazon : pas avant le lot LU2 (le script de 0.36.0 était périmé).
 #[tauri::command]
-pub async fn gratuits_recuperer(app: AppHandle, noyau: State<'_, Noyau>, boutique: String) -> Resultat<crate::gratuits::Recolte> {
+pub async fn gratuits_recuperer(app: AppHandle, noyau: State<'_, Noyau>, boutique: String, profil: String, programme: bool) -> Resultat<crate::gratuits::Recolte> {
     if boutique == "prime" {
         return Err(Erreur::Refus("La récupération des offres Amazon arrive bientôt dans Frogtend : pour l'instant, Frogtend les affiche seulement.".into()));
     }
     let (_, page, script) = crate::gratuits::boutique_offerte(&boutique).ok_or_else(|| Erreur::Refus("Boutique inconnue.".into()))?;
+    // La seule boutique servie ici (`boutique_offerte`) : GOG. Une autre est refusée proprement (sa page n'aurait pas
+    // l'étiquette ni la fermeture de GOG).
+    if boutique != "gog" {
+        return Err(Erreur::Refus("Boutique inconnue.".into()));
+    }
     let p = profil_ouvert(&noyau).await?;
+    // Lot LU2b-4a : jamais pour un autre profil que celui qui a lancé ; un passage programmé ne part jamais pendant un
+    // jeu, Taodbox ou un plein écran.
+    refuser_si_autre_profil(&p.id, &profil, programme)?;
+    refuser_si_programme_occupe(&app, &noyau, programme, "GOG")?;
     let dossier = dossier_profil_de(&noyau, &p.id);
     refuser_pendant_lecture_gog(&app, &boutique)?;
-    let etiquette = format!("boutique-{boutique}");
+    let etiquette = FENETRE_GOG;
+    refuser_si_fenetre_ouverte(&app, &noyau, etiquette, programme, "GOG")?;
     let (envoi, reception) = std::sync::mpsc::channel::<crate::gratuits::Recolte>();
     let envoi = std::sync::Mutex::new(envoi);
-    if let Some(w) = app.get_webview_window(&etiquette) {
+    if let Some(w) = app.get_webview_window(etiquette) {
         // Fermée par Frogtend (la récupération prend la place) : pas une fin de connexion à annoncer.
         fermer_par_frogtend(&boutique, &w);
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
     let url = tauri::Url::parse(page).map_err(|_| Erreur::Refus("Adresse invalide.".into()))?;
-    let w = tauri::WebviewWindowBuilder::new(&app, &etiquette, tauri::WebviewUrl::External(url))
+    let w = tauri::WebviewWindowBuilder::new(&app, etiquette, tauri::WebviewUrl::External(url))
         .title("Jeux offerts — Frogtend")
         .inner_size(1280.0, 860.0)
         .center()
         .visible(false)
+        .focused(false)
         .data_directory(crate::gratuits::dossier_navigateur(&dossier))
         .on_new_window(crate::gratuits::fenetre_d_automatisation)
         .on_page_load(move |w, charge| {
@@ -10306,18 +10428,18 @@ pub async fn gratuits_recuperer(app: AppHandle, noyau: State<'_, Noyau>, boutiqu
         .await
         .map_err(|_| Erreur::Disque("L'attente s'est arrêtée brutalement.".into()))?
         .unwrap_or(crate::gratuits::Recolte { etat: "erreur".into(), motif: Some("aucune réponse de la page (délai dépassé)".into()), ..Default::default() });
-    if (r.etat == "faite" && r.a_finir == 0) || r.etat == "aucun" || r.etat == "pas_abonne" {
+    let suite = if (r.etat == "faite" && r.a_finir == 0) || r.etat == "aucun" || r.etat == "pas_abonne" {
         let _ = w.close();
+        Ok(())
     } else {
         // Lot C4a : la personne finit dans cette fenêtre (connexion à GOG, souvent) : à sa fermeture, les jeux du compte
         // GOG sont lus, comme après la fenêtre de connexion.
-        if boutique == "gog" {
-            annoncer_fermeture_gog(&app, &w, &p.id);
-        }
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+        annoncer_fermeture_gog(&app, &w, &p.id);
+        // Lot LU2b-4a : jamais à un autre profil ; en programmé, jamais une page de connexion ni pendant un jeu.
+        montrer_ou_fermer_page(&app, &noyau, &w, true, &profil, programme, r.etat == "connexion", "GOG").await
+    };
     noyau.journaliser(&format!("jeux offerts {boutique} : {} obtenu(s), {} déjà, {} à finir, état {}", r.obtenus.len(), r.deja, r.a_finir, r.etat));
+    suite?;
     Ok(r)
 }
 
@@ -10870,9 +10992,14 @@ pub async fn gratuits_connexion_playstation(app: AppHandle, noyau: State<'_, Noy
 /// clique que sur « Ajouter à la bibliothèque ». S'il faut se connecter ou si ça bloque, la fenêtre s'affiche.
 /// Rien n'entre dans la ludothèque de Frogtend (décision de Seb).
 #[tauri::command]
-pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>) -> Resultat<crate::gratuits::RecoltePsPlus> {
+pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>, profil: String, programme: bool) -> Resultat<crate::gratuits::RecoltePsPlus> {
     use crate::gratuits::RecoltePsPlus;
     let p = profil_ouvert(&noyau).await?;
+    // Lot LU2b-4a : jamais pour un autre profil que celui qui a lancé ; un passage programmé ne part jamais pendant un
+    // jeu, Taodbox ou un plein écran.
+    refuser_si_autre_profil(&p.id, &profil, programme)?;
+    refuser_si_programme_occupe(&app, &noyau, programme, "PS Plus")?;
+    refuser_si_fenetre_ouverte(&app, &noyau, FENETRE_PLAYSTATION, programme, "PS Plus")?;
     let dossier = dossier_profil_de(&noyau, &p.id);
     let (envoi, reception) = std::sync::mpsc::channel::<RecoltePsPlus>();
     let envoi = std::sync::Mutex::new(envoi);
@@ -10886,6 +11013,7 @@ pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>) -> Resulta
         .inner_size(1100.0, 800.0)
         .center()
         .visible(false)
+        .focused(false)
         .data_directory(crate::gratuits::dossier_navigateur(&dossier))
         .on_new_window(crate::gratuits::fenetre_d_automatisation)
         .on_page_load(|w, charge| {
@@ -10905,13 +11033,15 @@ pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>) -> Resulta
         .await
         .map_err(|_| Erreur::Disque("L'attente s'est arrêtée brutalement.".into()))?
         .unwrap_or(RecoltePsPlus::Erreur { motif: "aucune réponse du Store (délai dépassé)".into() });
-    if matches!(r, RecoltePsPlus::Faite { .. }) {
+    let suite = if matches!(r, RecoltePsPlus::Faite { .. }) {
         let _ = w.close();
+        Ok(())
     } else {
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+        // Lot LU2b-4a : jamais à un autre profil ; en programmé, jamais une page de connexion ni pendant un jeu.
+        montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, matches!(r, RecoltePsPlus::Connexion), "PS Plus").await
+    };
     noyau.journaliser(&format!("jeux PS Plus : {r:?}"));
+    suite?;
     Ok(r)
 }
 
@@ -22737,5 +22867,165 @@ mod tests_mods_epic {
         assert_eq!(super::garde_mods(&j), None, "une boutique pas encore acceptée");
         // Pas un jeu Epic : aucune version Epic relue (jamais les vrais dossiers d'Epic du PC).
         assert_eq!(super::version_epic(&j), None);
+    }
+}
+
+// Lot LU2b-4a : en FIN de fichier, pour que ses textes cherchés (« pub async fn gratuits_psplus( »…) ne passent pas avant
+// les vraies fonctions dans les tests de source des autres modules.
+#[cfg(test)]
+mod tests_passages_programmes {
+    fn corps<'a>(source: &'a str, debut: &str) -> &'a str {
+        let d = source.find(debut).unwrap_or_else(|| panic!("{debut}"));
+        &source[d..d + source[d..].find("\n}\n").expect("fin de la fonction")]
+    }
+
+    fn source() -> String {
+        include_str!("commandes.rs").replace("\r\n", "\n")
+    }
+
+    /// Les lignes exactes (et non un `contains` qui laisserait passer `… && false`).
+    fn a_la_ligne(c: &str, ligne: &str) -> bool {
+        c.lines().any(|l| l.trim() == ligne)
+    }
+
+    /// Les trois passages (Epic, GOG, PS Plus) : profil et `programme` obligatoires, profil puis garde AVANT toute
+    /// fenêtre, la page ne se montre que par `montrer_ou_fermer_page` (profil et garde relus juste avant `show()`), le
+    /// journal avant le refus éventuel.
+    #[test]
+    fn les_passages_sont_gardes_avant_la_fenetre_et_avant_show() {
+        let s = source();
+        for (f, quoi, montrer, etiquette) in [
+            ("pub async fn gratuits_obtenir_epic(app: AppHandle", "\"Epic\"", "_ => montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, r == crate::gratuits::Obtention::Connexion, \"Epic\").await,", "FENETRE_EPIC"),
+            ("pub async fn gratuits_recuperer(app: AppHandle", "\"GOG\"", "montrer_ou_fermer_page(&app, &noyau, &w, true, &profil, programme, r.etat == \"connexion\", \"GOG\").await", "etiquette"),
+            ("pub async fn gratuits_psplus(app: AppHandle", "\"PS Plus\"", "montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, matches!(r, RecoltePsPlus::Connexion), \"PS Plus\").await", "FENETRE_PLAYSTATION"),
+        ] {
+            let c = corps(&s, f);
+            let entete = c.lines().next().unwrap();
+            assert!(entete.contains("profil: String, programme: bool)"), "{f} : profil et programme obligatoires");
+            assert!(!c.contains("unwrap_or(false)") && !c.contains("Option<bool>"), "{f} : jamais de valeur par défaut");
+            let profil = c.find("refuser_si_autre_profil(&p.id, &profil, programme)?;").unwrap_or_else(|| panic!("{f} : profil"));
+            let garde = c.find(&format!("refuser_si_programme_occupe(&app, &noyau, programme, {quoi})?;")).unwrap_or_else(|| panic!("{f} : garde"));
+            let fenetre = c.find("WebviewWindowBuilder::new(").unwrap_or_else(|| panic!("{f} : fenêtre"));
+            assert!(profil < garde && garde < fenetre, "{f} : profil, garde, puis fenêtre");
+            // N1 : en programmé, une fenêtre déjà ouverte (connexion par un clic) n'est jamais fermée : refus d'abord.
+            let deja = format!("refuser_si_fenetre_ouverte(&app, &noyau, {etiquette}, programme, {quoi})?;");
+            assert!(a_la_ligne(c, &deja), "{f} : fenêtre déjà ouverte");
+            let deja = c.find(&deja).unwrap();
+            let fermeture = c.find("app.get_webview_window(").unwrap_or_else(|| panic!("{f} : fermeture de l'ancienne"));
+            assert!(garde < deja && deja < fermeture && fermeture < fenetre, "{f} : refus avant toute fermeture");
+            assert!(a_la_ligne(c, montrer), "{f} : montrée par la garde");
+            assert!(!c.contains("w.show()") && !c.contains("w.set_focus()"), "{f} : aucun show() direct");
+            let journal = c.rfind("noyau.journaliser(").expect("journal");
+            assert!(journal < c.find("suite?;").expect("refus rendu après le journal"), "{f} : le journal d'abord");
+            let b = &c[fenetre..];
+            let fin = b.find(".build()").expect("build");
+            assert!(b[..fin].contains(".visible(false)") && b[..fin].contains(".focused(false)"), "{f} : cachée et sans focus");
+        }
+        // GOG : une autre boutique est refusée proprement (plus de debug_assert).
+        let g = corps(&s, "pub async fn gratuits_recuperer(app: AppHandle");
+        assert!(g.contains("if boutique != \"gog\" {") && !g.contains("debug_assert"));
+        // C4a : une page GOG montrée puis fermée par la personne fait relire les jeux du compte.
+        let annonce = g.find("annoncer_fermeture_gog(&app, &w, &p.id);").expect("annonce de la fermeture GOG");
+        assert!(annonce < g.find("montrer_ou_fermer_page(").unwrap());
+        let d = corps(&s, "fn refuser_si_fenetre_ouverte(");
+        assert!(a_la_ligne(d, "crate::passages::garde_fenetre(programme, app.get_webview_window(etiquette).is_some()).map_err(|m| {"));
+        assert!(a_la_ligne(d, "Erreur::Refus(m)"));
+        // La vérification Epic : cachée, sans focus, et « pas sûr » en programmé pendant un jeu.
+        let v = corps(&s, "pub async fn gratuits_verifier_epic(app: AppHandle");
+        assert!(v.lines().next().unwrap().contains("programme: bool)"));
+        assert!(a_la_ligne(v, "if refuser_si_programme_occupe(&app, &noyau, programme, \"vérification Epic\").is_err() {"));
+        assert!(v.find("refuser_si_programme_occupe").unwrap() < v.find("WebviewWindowBuilder::new(").unwrap());
+        let b = &v[v.find("WebviewWindowBuilder::new(").unwrap()..];
+        assert!(b[..b.find(".build()").unwrap()].contains(".focused(false)"));
+        assert!(!v.contains(".show()") && !v.contains("set_focus"));
+    }
+
+    /// La garde du cœur : son corps exact (une mutation qui la désarme est vue), tous les repères, et la page qui ne se
+    /// montre QUE dans la branche « Montrer ».
+    #[test]
+    fn la_garde_et_le_sort_de_la_page() {
+        let s = source();
+        let g = corps(&s, "fn refuser_si_programme_occupe(");
+        assert!(a_la_ligne(g, "crate::passages::garde_programme(programme, || reperes_passage(app, noyau)).map_err(|o| {"));
+        assert!(a_la_ligne(g, "Erreur::Refus(crate::passages::motif_de_report(o))"));
+        let p = corps(&s, "fn refuser_si_autre_profil(");
+        assert!(a_la_ligne(p, "if ouvert == lanceur {") && a_la_ligne(p, "Err(Erreur::Refus(crate::passages::refus_profil(programme)))"));
+        let r = corps(&s, "fn reperes_passage(");
+        for l in [
+            "partie: partie_suivie(app),",
+            "lancement: noyau.lancement_en_preparation(),",
+            "emulateur_seul: noyau.emulateur_seul_nom().is_some(),",
+            "serveur: crate::serveurs_minecraft::partie_en_cours(&noyau.dossier).is_some(),",
+            "taodbox: taodbox_actif(app),",
+            "plein_ecran: crate::passages::plein_ecran(&crate::passages::NotificationsWindows),",
+        ] {
+            assert!(a_la_ligne(r, l), "{l}");
+        }
+        let o = corps(&s, "pub fn passage_occupe(");
+        assert!(a_la_ligne(o, "crate::passages::occupe_pour_un_passage(reperes_passage(&app, &noyau)).map(|o| o.code())"));
+        let m = corps(&s, "async fn montrer_ou_fermer_page(");
+        assert!(a_la_ligne(m, "let ouvert = noyau.actif().await.map(|p| p.id);"));
+        assert!(a_la_ligne(m, "let sort = crate::passages::sort_de_la_page(programme, lanceur, ouvert.as_deref(), connexion, || reperes_passage(app, noyau));"));
+        // Un seul show(), dans la branche « Montrer », avant tout le reste.
+        assert_eq!(m.matches("w.show()").count(), 1);
+        let montrer = m.find("if sort == SortPage::Montrer {").expect("branche Montrer");
+        let show = m.find("w.show()").unwrap();
+        let fermer = m.find("fermer_par_frogtend(\"gog\", w);").expect("fermeture GOG");
+        assert!(montrer < show && show < fermer && m[show..].contains("return Ok(());"));
+        assert!(m.contains("let _ = w.close();"));
+        assert!(a_la_ligne(m, "crate::passages::refus_de_la_page(sort, programme).map_err(Erreur::Refus)"));
+        // Plus de fenêtre gardée cachée.
+        assert!(!s.contains(&["FENETRES_", "REPORTEES"].concat()) && !s.contains(&["gratuits_montrer_", "reportees"].concat()));
+    }
+
+    /// À l'ouverture et à la fermeture d'un profil, les pages de passage du profil d'avant se ferment.
+    #[test]
+    fn les_pages_se_ferment_au_changement_de_profil() {
+        let s = source();
+        let o = corps(&s, "pub async fn profil_ouvrir(");
+        let f = o.find("fermer_pages_de_passage(&app);").expect("ouverture");
+        // M2 : APRÈS la vérification du code (un mauvais code ne ferme rien), avant la fin du changement de profil.
+        assert_eq!(o.matches("fermer_pages_de_passage(&app);").count(), 1);
+        assert!(o.find("let p = noyau.ouvrir(&id, pin.as_deref(), &connexion(&app)).await?;").unwrap() < f && f < o.find("drop(changement);").unwrap());
+        let x = corps(&s, "pub async fn profil_fermer(");
+        let f = x.find("fermer_pages_de_passage(&app);").expect("fermeture");
+        assert!(x.find("noyau.changer_de_profil(").unwrap() < f && f < x.find("noyau.fermer().await;").unwrap());
+        assert_eq!(super::PAGES_DE_PASSAGE, [super::FENETRE_EPIC, super::FENETRE_EPIC_VERIFICATION, super::FENETRE_GOG, super::FENETRE_PLAYSTATION]);
+        let p = corps(&s, "fn fermer_pages_de_passage(");
+        // GOG par `fermer_par_frogtend` (pas d'annonce « fermée par la personne »), les autres par close().
+        let lignes: Vec<&str> = p.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
+        assert_eq!(
+            &lignes[1..],
+            [
+                "for e in PAGES_DE_PASSAGE {",
+                "if let Some(w) = app.get_webview_window(e) {",
+                "if e == FENETRE_GOG {",
+                "fermer_par_frogtend(\"gog\", &w);",
+                "} else {",
+                "let _ = w.close();",
+                "}",
+                "}",
+                "}",
+            ]
+        );
+        // Le drapeau « fermée par Frogtend » est posé AVANT la fermeture (sinon l'annonce partirait).
+        let fpf = corps(&s, "fn fermer_par_frogtend(");
+        assert!(fpf.find("d.store(true, std::sync::atomic::Ordering::SeqCst);").unwrap() < fpf.find("let _ = w.close();").unwrap());
+    }
+
+    /// L'interface envoie le profil et `programme` aux mêmes commandes, sans valeur par défaut (leçon du 21/12).
+    #[test]
+    fn l_interface_passe_le_profil_et_programme() {
+        let api = include_str!("../../src/lib/api.ts").replace("\r\n", "\n");
+        for l in [
+            "gratuitsRecuperer: (boutique: 'gog', profil: string, programme: boolean) => appeler<Recolte>('gratuits_recuperer', { boutique, profil, programme }),",
+            "gratuitsPsPlus: (profil: string, programme: boolean) => appeler<RecoltePsPlus>('gratuits_psplus', { profil, programme }),",
+            "gratuitsObtenirEpic: (slug: string, profil: string, programme: boolean) => appeler<{ etat: string; motif?: string }>('gratuits_obtenir_epic', { slug, profil, programme }),",
+            "gratuitsVerifierEpic: (programme: boolean) => appeler<VerificationEpic>('gratuits_verifier_epic', { programme }),",
+            "passageOccupe: () => appeler<string | null>('passage_occupe'),",
+        ] {
+            assert!(api.lines().any(|x| x.trim() == l), "{l}");
+        }
+        assert!(!api.contains(&["gratuits_montrer_", "reportees"].concat()));
     }
 }

@@ -21,11 +21,11 @@
   import { traiterLiensNexus } from '$lib/mods/nexus.svelte';
   import ChoixProfil from '$lib/profils/ChoixProfil.svelte';
   import { auDemarrage } from '$lib/sauvegarde.svelte';
-  import { gratuitsAuDemarrage } from '$lib/boutiques/gratuits.svelte';
+  import { minuterieDuProfil, poserGardeInterface, suiviRetourAuBureau } from '$lib/boutiques/gratuits.svelte';
   import { boutiquesAuDemarrage } from '$lib/boutiques/boutiques-pc.svelte';
   import { arreterSuiviInstallations, demarrerSuiviInstallations, reglerPartieInstallations } from '$lib/boutiques/installations-boutiques.svelte';
   import { steamAuDemarrage } from '$lib/boutiques/steam.svelte';
-  import { gogAuDemarrage } from '$lib/boutiques/gog.svelte';
+  import { ecouterFenetresGog, gogAuDemarrage } from '$lib/boutiques/gog.svelte';
   import { emulateursAuDemarrage } from '$lib/emulateurs/majs.svelte';
   import { outilsAuDemarrage } from '$lib/emulateurs/outils.svelte';
   import { attendreQuestions, enFile } from '$lib/demarrage';
@@ -44,6 +44,8 @@
 
   /** La fenêtre du menu en jeu : seulement son contenu (ni barre, ni profils, ni suivis). */
   const estMenuJeu = isTauri() && getCurrentWindow().label === 'menu-jeu';
+  /** Le démarrage (profil, page Taodbox de `--taodbox`) est fini : la minuterie des jeux offerts peut partir. */
+  let demarrageFini = $state(false);
 
   onMount(async () => {
     if (estMenuJeu) {
@@ -59,6 +61,9 @@
     void ecouterAbrisAuto(() => etat.profilOuvert?.id, (jeu) => tele.jeux[jeu]?.titre ?? 'ce jeu');
     // Lancé en Taodbox (`--taodbox`, par exemple depuis Sunshine) : directement le mode canapé.
     if (isTauri() && (await api.taodboxLance().catch(() => false))) await goto('/taodbox');
+    // Lot LU2b-4a : les passages automatiques des jeux offerts n'attendent plus que la page de départ (Taodbox ou le
+    // bureau) : jamais un passage lancé avant que `--taodbox` ait pris sa page.
+    demarrageFini = true;
     // Vérification discrète : on ne propose que s'il y a une nouvelle version, jamais d'installation sans accord. La
     // première étape de la file des fenêtres du démarrage (les outils et les émulateurs l'attendent).
     void enFile(() => verifierMiseAJour(true));
@@ -95,19 +100,35 @@
       // Lot C2 (Seb 20/11) : les jeux Steam POSSÉDÉS du compte connecté par la page, relus à chaque ouverture, en
       // tâche de fond et sans message sauf nouveaux jeux ou connexion expirée.
       untrack(() => void steamAuDemarrage().catch(() => {}));
-      // Lot C4a : les jeux du compte GOG, relus APRÈS la récupération du jeu offert (jamais les deux en même temps :
-      // même compte, même fenêtre de GOG), discrètement, jamais pendant une partie.
-      // Le profil est pris MAINTENANT : si un autre est ouvert d'ici là, la lecture n'a pas lieu (et ne touche à rien).
-      untrack(() => {
-        const profil = etat.profilOuvert?.id;
-        void gratuitsAuDemarrage()
-          .catch(() => {})
-          .then(() => gogAuDemarrage(profil))
-          .catch(() => {});
-      });
+      // Les jeux offerts (Epic, PS Plus, GOG) et les jeux du compte GOG : par la minuterie des passages (effet
+      // suivant, lot LU2b-4a), jamais pendant une partie ni dans Taodbox.
+      untrack(() => ecouterFenetresGog());
     } else {
       arreterSuivi();
     }
+  });
+
+  // Lot LU2b-4a (Seb 23/12) : LA minuterie des jeux offerts du profil ouvert (un tour toutes les 30 min, une seule chaîne
+  // Epic → PS Plus → GOG → jeux du compte GOG), arrêtée au changement ou à la sortie du profil. Ne dépend que du NUMÉRO
+  // du profil. Les jeux du compte GOG sont relus APRÈS le jeu offert de GOG (même compte, même fenêtre de GOG).
+  // Le numéro seul (un renommage ou une protection du profil ne relance pas la minuterie).
+  const idProfilGratuits = $derived(etat.profilOuvert?.id ?? null);
+  $effect(() => {
+    if (estMenuJeu) return;
+    const fini = demarrageFini;
+    const profil = idProfilGratuits;
+    return untrack(() => minuterieDuProfil(fini, profil, { lireGog: (p) => gogAuDemarrage(p).catch(() => {}) })) ?? undefined;
+  });
+  // Ce que seule l'interface voit : Taodbox (par son URL, avant même le plein écran) et une partie, un lancement, un
+  // émulateur ouvert seul ou un serveur. Au RETOUR au bureau, les messages gardés se montrent et un tour part 2 min
+  // plus tard.
+  if (!estMenuJeu) poserGardeInterface(() => enTaodbox || lancementImpossible());
+  const retourAuBureau = suiviRetourAuBureau();
+  $effect(() => {
+    if (estMenuJeu) return;
+    const occupe = enTaodbox || lancementImpossible();
+    const ouvert = idProfilGratuits !== null;
+    untrack(() => retourAuBureau(occupe, ouvert));
   });
 
   // Seb 05/12 : les installations faites par Epic ou Steam, suivies pour le profil ouvert (une installation déjà en

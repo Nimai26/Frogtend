@@ -350,3 +350,8 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **Page des offres Prime coupée à gauche** (capture de Seb, 23/12, 0.279.0, skin de Noël) : le texte de la page
   `/boutiques/luna` déborde à gauche de la fenêtre (« es jeux offerts… », « iste lue… », « ien à récupérer… ») ; les
   boutons et la carte aussi sont collés au bord. Marge ou défilement horizontal de la page à vérifier.
+- **Restes de la relecture de LU2b-4a** (0.280.0, 23/12) : (M3) le drapeau global de fermeture GOG peut être pris par
+  la page d'un ancien profil (course étroite) ; (M4) au changement de profil, les pages de connexion Galaxy, ajout de
+  compte GOG, Prime et Steam ne sont pas fermées (pour Galaxy, lever aussi le drapeau d'arrêt de la lecture) ; (M6)
+  `verifierEpic({ programme? })` garde une option facultative ; (M7) une page Epic montrée (captcha) n'arrête pas la
+  chaîne : PS Plus ou GOG peuvent montrer leur page par-dessus.

@@ -58,6 +58,7 @@ pub mod noyau;
 pub mod options_lancement;
 pub mod reglages_conseilles;
 pub mod partie;
+pub mod passages;
 pub mod pilotage;
 pub mod mods;
 pub mod mods_vortex;
@@ -882,6 +883,7 @@ pub fn run() {
             commandes::gratuits_psplus,
             commandes::gratuits_connexion,
             commandes::gratuits_recuperer,
+            commandes::passage_occupe,
             commandes::gratuits_luna_lire,
             commandes::gratuits_luna_gardee,
             commandes::gratuits_luna_recuperer,

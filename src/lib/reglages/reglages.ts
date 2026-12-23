@@ -154,7 +154,7 @@ export interface ReglagesProfil {
   };
   /** Les jeux offerts des boutiques (lot 9). */
   gratuits: {
-    /** Les obtenir tout seul (vérification une fois par jour, à l'ouverture du profil). */
+    /** Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). */
     auto: boolean;
     /** Dernière vérification automatique (secondes depuis 1970). */
     derniere: number;
@@ -172,6 +172,12 @@ export interface ReglagesProfil {
     /** Le compte de chaque boutique vu connecté (18/11) : vrai après une connexion repérée ou un passage réussi,
      * faux quand un passage a demandé de se connecter. Il décide « 🔑 Se connecter » ou « ✅ Connecté ». */
     connectes: { epic: boolean; gog: boolean; prime: boolean; psplus: boolean };
+    /** Lot LU2b-4a : le dernier échec MUET d'un passage automatique (secondes depuis 1970 ; 0 : aucun). Gardé dans le
+     * profil : rouvrir Frogtend ne réessaie pas avant 6 h. */
+    essais: { epic: number; psplus: number; gog: number };
+    /** Lot LU2b-4a : le passage automatique de la boutique est suspendu (le compte a été trouvé déconnecté) jusqu'à
+     * une connexion repérée. Aucune page ne s'ouvre seule ; une phrase reste dans le bloc de 🛒 Boutiques. */
+    suspendus: { epic: boolean; psplus: boolean; gog: boolean };
   };
   /** L'import automatique (lot A, ✅ Seb 18/11) : les jeux INSTALLÉS des boutiques de ce PC entrent seuls dans la
    * ludothèque, relus à chaque ouverture du profil (coché d'office ; ⚙ Options ▸ Comptes). `possedes` (lot B, ✅ Seb
@@ -241,7 +247,7 @@ export const DEFAUTS_PROFIL: ReglagesProfil = {
     plateformesMasquees: [],
     fondsTaodbox: true,
   },
-  gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: false, gogDernier: 0, prime: false, primeDernier: 0, connectes: { epic: false, gog: false, prime: false, psplus: false } },
+  gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: false, gogDernier: 0, prime: false, primeDernier: 0, connectes: { epic: false, gog: false, prime: false, psplus: false }, essais: { epic: 0, psplus: 0, gog: 0 }, suspendus: { epic: false, psplus: false, gog: false } },
   boutiquesPc: { auto: true, possedes: '' },
   commandes: {},
   figer: [],

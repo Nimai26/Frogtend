@@ -2628,12 +2628,18 @@ export const api = {
   gratuitsConnexionEpic: (ouverture: number) => appeler<void>('gratuits_connexion_epic', { ouverture }),
   /** Le vrai état du compte Epic du profil (page cachée) : connecté vrai, faux, ou null si pas sûr ; et, connecté, si
    * la connexion est retenue (« Se souvenir de moi ») : vrai, faux, ou null si illisible (lot LU2b-1). */
-  gratuitsVerifierEpic: () => appeler<VerificationEpic>('gratuits_verifier_epic'),
+  /** `programme` (lot LU2b-4a), OBLIGATOIRE : vrai pour un passage automatique (« pas sûr » pendant un jeu). */
+  gratuitsVerifierEpic: (programme: boolean) => appeler<VerificationEpic>('gratuits_verifier_epic', { programme }),
   /** Lot LU2b-1 (« Me reconnecter ») : ferme la connexion à Epic dans le navigateur du profil (seuls les cookies
    * d'Epic) ; vrai seulement prouvé par relecture. */
   gratuitsDeconnecterEpic: (profil: string) => appeler<boolean>('gratuits_deconnecter_epic', { profil }),
   gratuitsConnexion: (boutique: 'gog' | 'prime') => appeler<void>('gratuits_connexion', { boutique }),
-  gratuitsRecuperer: (boutique: 'gog') => appeler<Recolte>('gratuits_recuperer', { boutique }),
+  /** `profil` : celui qui lance (refusé s'il n'est plus ouvert) ; `programme` (lot LU2b-4a), OBLIGATOIRE : vrai pour un
+   * passage automatique, refusé par le cœur pendant un jeu, Taodbox ou un plein écran. */
+  gratuitsRecuperer: (boutique: 'gog', profil: string, programme: boolean) => appeler<Recolte>('gratuits_recuperer', { boutique, profil, programme }),
+  /** Lot LU2b-4a : la garde des passages programmés (partie, lancement, émulateur seul, serveur, Taodbox, plein écran
+   * de Windows) : le code du motif, ou null si rien n'occupe l'écran. */
+  passageOccupe: () => appeler<string | null>('passage_occupe'),
   /** Lot LU1 : lit les offres d'Amazon Prime sur Luna (fenêtre cachée, lecture seule, 10 à 30 s). */
   gratuitsLunaLire: () => appeler<LectureLuna>('gratuits_luna_lire'),
   /** Lot LU1 : la dernière liste des offres gardée pour le profil ouvert (sans réseau). */
@@ -2645,8 +2651,10 @@ export const api = {
   /** Lot LU2b-2 : note au journal le début ou la fin d'un passage de « Tout prendre » (étape et compteurs seulement). */
   gratuitsLunaLotNoter: (profil: string, etape: EtapeLotLuna, compteurs: CompteursLotLuna) => appeler<void>('gratuits_luna_lot_noter', { profil, etape, compteurs }),
   gratuitsConnexionPlaystation: () => appeler<void>('gratuits_connexion_playstation'),
-  gratuitsPsPlus: () => appeler<RecoltePsPlus>('gratuits_psplus'),
-  gratuitsObtenirEpic: (slug: string) => appeler<{ etat: string; motif?: string }>('gratuits_obtenir_epic', { slug }),
+  /** `profil` et `programme` : comme `gratuitsRecuperer`. */
+  gratuitsPsPlus: (profil: string, programme: boolean) => appeler<RecoltePsPlus>('gratuits_psplus', { profil, programme }),
+  /** `profil` et `programme` : comme `gratuitsRecuperer`. */
+  gratuitsObtenirEpic: (slug: string, profil: string, programme: boolean) => appeler<{ etat: string; motif?: string }>('gratuits_obtenir_epic', { slug, profil, programme }),
   /** L'icône du lanceur d'une boutique installé sur ce PC (`data:image/png;base64,…`), `null` : la pastille garde son texte. */
   boutiqueIcone: (boutique: string) => appeler<string | null>('boutique_icone', { boutique }),
   galaxyEtat: () => appeler<{ galaxy_installe: boolean; nb_jeux: number; maj_le: string | null }>('boutique_galaxy_etat'),

@@ -6,8 +6,21 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## ⏱ Passages automatiques jamais pendant une partie (0.280.0, lot LU2b-4a) — une étape à la fois
+- [ ] 1. Mettre à jour et ouvrir Frogtend : 🛒 Boutiques, les textes d'Epic, PS Plus et GOG disent « quand Frogtend est
+      ouvert ; jamais pendant une partie ni dans Taodbox ». Les passages cochés partent toujours ~10 s après l'ouverture
+      (l'agent le lit au journal).
+- [ ] 2. Lancer un jeu par Frogtend et le laisser ouvert plus de 30 min : aucune fenêtre de boutique ne s'ouvre ni ne
+      passe devant le jeu ; à la sortie du jeu, un message éventuel commence par « Pendant ta partie : ».
+- [ ] 3. Lancer un jeu en plein écran HORS de Frogtend (Steam, Epic) : même chose (l'agent lit au journal le motif
+      « plein_ecran » ; à essayer aussi avec un jeu en fenêtre sans bordure, puis un jeu Game Pass).
+- [ ] 4. Démarrer Frogtend dans Taodbox : rien ne part tant qu'on est au canapé ; en revenant au bureau, les passages dus
+      partent environ 2 min après.
+- [ ] 5. (si un compte est déconnecté) Aucune page de connexion ne s'ouvre seule : un message une fois, une phrase dans
+      le bloc de la boutique ; après reconnexion, les passages reprennent.
+
 ## 🎁 « Tout prendre » des offres Amazon Prime (0.279.0, lot LU2b-2) — une étape à la fois
-- [ ] 1. 🛒 Boutiques ▸ 🎁 Voir les offres ▸ « 🎁 Tout prendre » : s'il n'y a rien à prendre, une phrase le dit (et
+- [x] 1. 🛒 Boutiques ▸ 🎁 Voir les offres ▸ « 🎁 Tout prendre » : s'il n'y a rien à prendre, une phrase le dit (et
       compte les offres GOG / Epic à relier) ; sinon une fenêtre annonce combien de jeux et combien de minutes.
       « Annuler » d'abord : rien ne part.
 - [ ] 2. (dès qu'une nouvelle offre Amazon ou Epic arrive) Oui : la progression « 1 sur N » s'affiche, le bouton devient
@@ -16,8 +29,8 @@
 - [ ] 3. (au canapé) Même chose dans Taodbox ▸ offres Amazon : la fenêtre d'annonce se pilote à la manette.
 
 ## 🔎 Trace de la connexion Epic (0.278.1) — une étape à la fois
-- [ ] 1. Mettre à jour, ouvrir 🛒 Boutiques (l'agent lit la ligne « vérification du compte Epic … [cookies Epic : …] »).
-- [ ] 2. Se connecter à Epic par « Se connecter à Epic » en cochant « Se souvenir de moi » ; rouvrir 🛒 Boutiques
+- [x] 1. Mettre à jour, ouvrir 🛒 Boutiques (l'agent lit la ligne « vérification du compte Epic … [cookies Epic : …] »).
+- [x] 2. Se connecter à Epic par « Se connecter à Epic » en cochant « Se souvenir de moi » ; rouvrir 🛒 Boutiques
       (nouvelle ligne au journal, connecté).
 - [ ] 3. Le lendemain : rouvrir 🛒 Boutiques ; l'agent compare les repères présents la veille et le lendemain.
 

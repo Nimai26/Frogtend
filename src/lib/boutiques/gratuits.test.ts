@@ -44,7 +44,18 @@ describe('messageObtention', () => {
   });
 
   it('résume un passage sur PS Plus', () => {
-    expect(messagePsPlus({ etat: 'faite', ajoutes: 2, deja: 1, vus: 5 }).texte).toContain('2 jeu(x) ajouté(s)');
+    expect(messagePsPlus({ etat: 'faite', ajoutes: 2, deja: 1, vus: 5 }).texte).toContain('2 jeux ajoutés');
+    // Lot LU2b-4a : le pluriel accordé (jamais « jeu(x) »).
+    expect(messagePsPlus({ etat: 'faite', ajoutes: 1, deja: 0, vus: 1 }).texte).toContain('1 jeu ajouté à');
+    expect(messagePsPlus({ etat: 'faite', ajoutes: 0, deja: 1, vus: 1 }).texte).toContain('le jeu du mois est déjà');
+    expect(messagePsPlus({ etat: 'faite', ajoutes: 0, deja: 2, vus: 2 }).texte).toContain('les 2 jeux du mois sont déjà');
+    expect(messagePsPlus({ etat: 'faite', ajoutes: 0, deja: 0, vus: 1 }).texte).toContain('1 jeu vu,');
+    expect(messageRecolte('gog', { etat: 'faite', obtenus: ['A'], deja: 0, a_finir: 1 }).texte).toContain('1 jeu récupéré : A · 1 offre d’autres');
+    expect(messageRecolte('gog', { etat: 'faite', obtenus: ['A', 'B'], deja: 0, a_finir: 2 }).texte).toContain('2 jeux récupérés : A, B · 2 offres d’autres');
+    expect(messageRecolte('gog', { etat: 'faite', obtenus: [], deja: 0, a_finir: 1 }).texte).toContain('1 offre d’autres');
+    for (const r of [messagePsPlus({ etat: 'faite', ajoutes: 3, deja: 0, vus: 3 }), messageRecolte('gog', { etat: 'faite', obtenus: ['A', 'B'], deja: 0, a_finir: 3 })]) {
+      expect(r.texte).not.toMatch(/\(s\)|\(x\)/);
+    }
     expect(messagePsPlus({ etat: 'faite', ajoutes: 0, deja: 3, vus: 5 }).texte).toContain('déjà dans ta bibliothèque');
     expect(messagePsPlus({ etat: 'faite', ajoutes: 0, deja: 0, vus: 5 }).ton).toBe('alerte');
     expect(messagePsPlus({ etat: 'connexion' }).texte).toContain('Connecte-toi');
