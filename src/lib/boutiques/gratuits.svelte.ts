@@ -481,5 +481,7 @@ export async function gratuitsAuDemarrage() {
     await recuperer('gog', true);
   }
   // Lot LU1 : le passage hebdomadaire d'Amazon Prime est NEUTRALISÉ (il relançait le script périmé de 0.36.0). Le
-  // réglage `gratuits.prime` est gardé tel quel (jamais effacé) : il reviendra avec la récupération, au lot LU2.
+  // réglage `gratuits.prime` est gardé tel quel (jamais effacé) mais n'est plus JAMAIS relu : il pourrait déjà valoir
+  // oui. Décision de Seb (22/12) : la récupération hebdomadaire des offres Luna (lot LU2b-4) aura une clé NEUVE,
+  // éteinte par défaut.
 }

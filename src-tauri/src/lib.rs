@@ -886,6 +886,7 @@ pub fn run() {
             commandes::gratuits_luna_gardee,
             commandes::gratuits_luna_recuperer,
             commandes::gratuits_luna_recuperation_annuler,
+            commandes::gratuits_luna_lot_noter,
             commandes::abris_regler,
             commandes::dossier_contenu,
             commandes::dossier_deplacer_contenu,

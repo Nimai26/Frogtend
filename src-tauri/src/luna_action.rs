@@ -157,7 +157,47 @@ pub fn decider_navigation(url: &tauri::Url, attendue: &tauri::Url, sur_fiche: bo
     match navigation_luna_action(url, attendue) {
         NavigationActionLuna::Permise => (true, None),
         NavigationActionLuna::Deconnecte => (false, Some(RemiseActionLuna::Absent("deconnecte".into()))),
-        NavigationActionLuna::Refusee => (false, Some(RemiseActionLuna::Absent("page-inattendue".into()))),
+        NavigationActionLuna::Refusee => (false, Some(RemiseActionLuna::Absent(format!("page-inattendue-{}", forme_adresse(url, attendue))))),
+    }
+}
+
+/// Lot LU2b-2 : la FORME d'une adresse refusée (ou d'une page chargée qui n'est pas la fiche), pour le relevé et le
+/// journal — un mot d'une liste FERMÉE, jamais l'adresse elle-même, ni le nom de l'offre, ni ses paramètres. Essai
+/// réel du 23/12 (Unrailed!, Epic) : la fiche rechargée en contrôle a fini « absent » sans qu'on sache pourquoi ; la
+/// prochaine trace dira si Luna l'a menée sous la fiche (page de remerciement ?), vers une autre page de Luna, vers
+/// Epic, ou vers une page vide. Ne décide RIEN (la navigation reste refusée).
+pub fn forme_adresse(url: &tauri::Url, attendue: &tauri::Url) -> &'static str {
+    if url.scheme() == "about" {
+        return "about";
+    }
+    if url.scheme() == "https" && url.host_str() == Some("frogtend.invalid") {
+        return "remise";
+    }
+    let Some(h) = hote_https(url) else { return "non-https" };
+    let p = url.path();
+    if hote_luna(&h) {
+        return if p == attendue.path() {
+            "luna-meme-chemin"
+        } else if chemin_fiche_luna(p) {
+            "luna-autre-fiche"
+        } else if p.starts_with(&format!("{}/", attendue.path())) {
+            "luna-sous-la-fiche"
+        } else if p.starts_with("/claims/") {
+            "luna-claims"
+        } else {
+            "luna-autre"
+        };
+    }
+    if hote_amazon(&h) {
+        return if p.starts_with("/ap/") { "amazon-ap" } else { "amazon" };
+    }
+    let de = |d: &str| h == d || h.ends_with(&format!(".{d}"));
+    if de("epicgames.com") {
+        "epic"
+    } else if de("gog.com") {
+        "gog"
+    } else {
+        "autre"
     }
 }
 
@@ -443,11 +483,25 @@ pub struct ActionLuna {
     /// Pourquoi la page a refusé le clic (identifiant sûr remis par le script : « mot-interdit-r3-n1 »…), pour le
     /// relevé seulement.
     pub refus: Option<String>,
+    /// Lot LU2b-2 : l'étape « absent » remise (identifiant sûr, `etape_sure`), QUELLE QUE SOIT la phase (lecture, clic,
+    /// relevé, contrôle), pour le relevé et le journal. Diagnostic seulement : ne change jamais la règle de preuve.
+    pub etape: Option<String>,
 }
 
 impl Default for ActionLuna {
     fn default() -> Self {
-        ActionLuna { phase: PhaseLuna::Lecture, clics: 0, lecture: None, controle: None, releve: None, refus: None }
+        ActionLuna { phase: PhaseLuna::Lecture, clics: 0, lecture: None, controle: None, releve: None, refus: None, etape: None }
+    }
+}
+
+/// Le motif d'une remise « absent » selon la phase où elle arrive (lot LU2b-2 : jamais un « absent » sans sa phase).
+fn motif_absent(phase: PhaseLuna) -> &'static str {
+    match phase {
+        PhaseLuna::Lecture => "absent-en-lecture",
+        PhaseLuna::Clic => "clic-refuse-par-la-page",
+        PhaseLuna::Releve => "absent-en-releve",
+        PhaseLuna::Controle => "absent-en-controle",
+        PhaseLuna::Finie => "absent",
     }
 }
 
@@ -485,12 +539,22 @@ impl ActionLuna {
             return SuiteActionLuna::Fini(ResultatLuna::PageChangee, "remise-apres-la-fin");
         }
         match (self.phase, r) {
-            (_, R::Absent(e)) if e == "deconnecte" => self.finir(ResultatLuna::Deconnecte, "deconnecte"),
-            (PhaseLuna::Clic, R::Absent(e)) => {
-                self.refus = Some(etape_sure(&e));
-                self.finir(ResultatLuna::PageChangee, "clic-refuse-par-la-page")
+            (_, R::Absent(e)) if e == "deconnecte" => {
+                self.etape = Some("deconnecte".into());
+                self.finir(ResultatLuna::Deconnecte, "deconnecte")
             }
-            (_, R::Absent(_)) => self.finir(ResultatLuna::PageChangee, "absent"),
+            (PhaseLuna::Clic, R::Absent(e)) => {
+                let e = etape_sure(&e);
+                self.refus = Some(e.clone());
+                self.etape = Some(e);
+                self.finir(ResultatLuna::PageChangee, motif_absent(PhaseLuna::Clic))
+            }
+            // Lot LU2b-2 (essai du 23/12) : l'étape est GARDÉE dans toutes les phases, et le motif dit la phase ; le
+            // résultat ne change pas (après un clic, `finir` en fait toujours une étape inconnue, « à vérifier »).
+            (phase, R::Absent(e)) => {
+                self.etape = Some(etape_sure(&e));
+                self.finir(ResultatLuna::PageChangee, motif_absent(phase))
+            }
             (PhaseLuna::Lecture, R::Etat(l)) => {
                 self.lecture = Some(l);
                 match (l.boutique, l.etat, l.relie) {
@@ -673,6 +737,9 @@ pub struct ReleveRecuperationLuna {
     /// Pourquoi la page a refusé le clic (identifiant sûr), s'il a été refusé.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refus: Option<String>,
+    /// Lot LU2b-2 : l'étape « absent » remise, quelle que soit la phase (identifiant sûr).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etape: Option<String>,
     /// Les nouvelles fenêtres que la page a voulu ouvrir (toutes refusées).
     pub fenetres_refusees: u32,
     pub releve: Option<ReleveActionLuna>,
@@ -689,6 +756,7 @@ impl ReleveRecuperationLuna {
             controle: t(&m.controle),
             clics: m.clics,
             refus: m.refus.clone(),
+            etape: m.etape.clone(),
             fenetres_refusees,
             releve: m.releve.clone(),
         }
@@ -701,6 +769,51 @@ pub fn ecrire_releve_recuperation(dossier_profil: &Path, profil: &str, r: &Relev
         Ok(()) => format!("récupération Luna (profil {profil}) : relevé écrit"),
         Err(_) => format!("récupération Luna (profil {profil}) : relevé impossible à écrire"),
     }
+}
+
+// ───────────────────────────── Lot LU2b-2 : « Tout prendre », le journal ─────────────────────────────
+
+/// Les compteurs d'un passage de « Tout prendre », remis par l'interface pour le JOURNAL : des nombres seulement
+/// (jamais un titre, un nom de compte ni une adresse ; chaque offre est déjà journalisée par son identifiant opaque).
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CompteursLotLuna {
+    pub offres: u32,
+    pub amazon: u32,
+    pub epic: u32,
+    pub recuperees: u32,
+    pub envoyees_epic: u32,
+    pub deja: u32,
+    pub a_verifier: u32,
+    /// Les offres Epic dont le compte Epic n'est pas relié à Amazon (comptées à part, relecture du 23/12).
+    pub epic_a_relier: u32,
+    pub a_la_main: u32,
+    pub echecs: u32,
+    pub non_tentees: u32,
+}
+
+/// Les étapes d'un passage, liste FERMÉE (`luna.svelte.ts`, `EtapeLotLuna`).
+pub const ETAPES_LOT_LUNA: [&str; 6] = ["debut", "termine", "arret-demande", "arret-signal", "arret-profil", "arret-occupe"];
+
+/// La ligne du journal d'un passage (pure, testée) ; `None` pour une étape hors de la liste fermée. Les nombres sont
+/// plafonnés (un passage en prend 10 au plus).
+pub fn ligne_journal_lot(profil: &str, etape: &str, c: &CompteursLotLuna) -> Option<String> {
+    let etape = ETAPES_LOT_LUNA.iter().find(|e| **e == etape)?;
+    let n = |x: u32| x.min(1000);
+    Some(format!(
+        "récupération Luna (profil {profil}) : « Tout prendre », {etape} ; {} offre(s) (amazon {}, epic {}) ; récupérées {}, envoyées à Epic {}, déjà prises {}, à vérifier {}, Epic à relier {}, à la main {}, échecs {}, pas essayées {}",
+        n(c.offres),
+        n(c.amazon),
+        n(c.epic),
+        n(c.recuperees),
+        n(c.envoyees_epic),
+        n(c.deja),
+        n(c.a_verifier),
+        n(c.epic_a_relier),
+        n(c.a_la_main),
+        n(c.echecs),
+        n(c.non_tentees)
+    ))
 }
 
 #[cfg(test)]
@@ -849,7 +962,7 @@ mod tests {
         assert_eq!(decider_navigation(&clic, &attendue, true, &NONCE_TEST.replace('0', "f")), (false, Some(RemiseActionLuna::Absent("nonce-absent-ou-faux".into()))));
         // Une navigation : permise vers la fiche, sinon annulée et transmise comme fin.
         assert_eq!(decider_navigation(&attendue, &attendue, false, NONCE_TEST), (true, None));
-        assert_eq!(decider_navigation(&url(&fiche("autre-aga")), &attendue, true, NONCE_TEST), (false, Some(RemiseActionLuna::Absent("page-inattendue".into()))));
+        assert_eq!(decider_navigation(&url(&fiche("autre-aga")), &attendue, true, NONCE_TEST), (false, Some(RemiseActionLuna::Absent("page-inattendue-luna-autre-fiche".into()))));
         assert_eq!(decider_navigation(&url("https://www.amazon.fr/ap/signin"), &attendue, true, NONCE_TEST), (false, Some(RemiseActionLuna::Absent("deconnecte".into()))));
         // Le nonce : 32 chiffres hexadécimaux, jamais deux fois le même.
         let (a, b) = (nouveau_nonce(), nouveau_nonce());
@@ -1300,5 +1413,135 @@ mod tests {
         assert!(s.contains("const LIBELLES = ['obtenir le jeu', 'recuperer le jeu', 'get game', 'claim game'];"));
         // La ligne du compte Epic : son DÉBUT suivi de « : » et d'un caractère, sans groupe capturant.
         assert!(s.contains("PREFIXE_EPIC.test(") && s.contains("library)\\s*:\\s*\\S/;") && s.contains("const PREFIXE_EPIC = /^(?:"));
+    }
+
+    // ───── Lot LU2b-2 ─────
+
+    /// Une machine arrivée en phase « contrôle » après UN clic dont le relevé a vu le succès (le cas de l'essai réel du
+    /// 23/12, Unrailed! sur Epic).
+    fn en_controle() -> ActionLuna {
+        let mut m = ActionLuna::default();
+        assert_eq!(m.recevoir(etat("epic", "a_recuperer", true)), SuiteActionLuna::Cliquer);
+        assert_eq!(m.recevoir(RemiseActionLuna::Clique), SuiteActionLuna::Attendre);
+        assert_eq!(m.recevoir(releve(|r| r.succes = true)), SuiteActionLuna::Controler);
+        assert_eq!(m.phase(), PhaseLuna::Controle);
+        m
+    }
+
+    #[test]
+    fn l_etape_absent_est_gardee_en_phase_controle_sans_changer_la_preuve() {
+        use ResultatLuna::*;
+        use SuiteActionLuna::*;
+        // Essai du 23/12 : la fiche rechargée remet « absent » ; l'étape est gardée, le motif dit la phase, et le
+        // résultat reste « étape inconnue » (cliqué sans preuve, « à vérifier »), jamais « récupéré ».
+        for etape in ["hors-fiche-luna-sous-la-fiche", "page-inattendue-epic", "erreur-script", "nonce-absent-ou-faux"] {
+            let mut m = en_controle();
+            assert_eq!(m.recevoir(RemiseActionLuna::Absent(etape.into())), Fini(EtapeInconnue, "absent-en-controle"), "{etape}");
+            assert_eq!(m.etape.as_deref(), Some(etape));
+            assert_eq!(m.refus, None, "« refus » reste celui du clic seulement");
+            let r = ReleveRecuperationLuna::depuis(&m, EtapeInconnue, "absent-en-controle", 1, 0);
+            assert_eq!((r.etape.as_deref(), r.motif.as_str(), r.clics), (Some(etape), "absent-en-controle", 1));
+        }
+        // Une étape de forme quelconque est réduite à des caractères sûrs.
+        let mut m = en_controle();
+        m.recevoir(RemiseActionLuna::Absent("<b>Seb Secret</b>".into()));
+        assert_eq!(m.etape.as_deref(), Some("bSebSecretb"));
+        // Les autres phases aussi : lecture, relevé (jamais un « absent » nu).
+        let mut m = ActionLuna::default();
+        assert_eq!(m.recevoir(RemiseActionLuna::Absent("erreur-script".into())), Fini(PageChangee, "absent-en-lecture"));
+        assert_eq!(m.etape.as_deref(), Some("erreur-script"));
+        let mut m = ActionLuna::default();
+        m.recevoir(etat("amazon", "a_recuperer", false));
+        m.recevoir(RemiseActionLuna::Clique);
+        assert_eq!(m.recevoir(RemiseActionLuna::Absent("hors-fiche-about".into())), Fini(EtapeInconnue, "absent-en-releve"));
+        assert_eq!(m.etape.as_deref(), Some("hors-fiche-about"));
+        // En phase clic : le refus ET l'étape.
+        let mut m = ActionLuna::default();
+        m.recevoir(etat("amazon", "a_recuperer", false));
+        assert_eq!(m.recevoir(RemiseActionLuna::Absent("refus-pas-unique".into())), Fini(PageChangee, "clic-refuse-par-la-page"));
+        assert_eq!((m.refus.as_deref(), m.etape.as_deref()), (Some("refus-pas-unique"), Some("refus-pas-unique")));
+        // Déconnecté : l'étape aussi.
+        let mut m = en_controle();
+        assert_eq!(m.recevoir(RemiseActionLuna::Absent("deconnecte".into())), Fini(EtapeInconnue, "deconnecte"));
+        assert_eq!(m.etape.as_deref(), Some("deconnecte"));
+        // Le succès prouvé ne garde aucune étape (et le relevé n'écrit pas la clé).
+        let mut m = en_controle();
+        assert_eq!(m.recevoir(controle("epic", "recupere")), Fini(Recupere, "prouve-par-le-controle"));
+        assert_eq!(m.etape, None);
+        let j = serde_json::to_value(ReleveRecuperationLuna::depuis(&m, Recupere, "prouve-par-le-controle", 1, 0)).unwrap();
+        assert!(j.get("etape").is_none());
+        // Un ancien relevé, sans la clé, se relit.
+        let ancien: ReleveRecuperationLuna = serde_json::from_value(json!({"lu_le": 1, "resultat": "recupere", "motif": "x", "lecture": null, "controle": null, "clics": 1, "fenetres_refusees": 0, "releve": null})).unwrap();
+        assert_eq!(ancien.etape, None);
+    }
+
+    #[test]
+    fn la_forme_d_une_adresse_refusee_ne_dit_jamais_l_adresse() {
+        let attendue = url(&fiche("unrailed-epic"));
+        let f = |s: &str| forme_adresse(&url(s), &attendue);
+        assert_eq!(f(&fiche("unrailed-epic")), "luna-meme-chemin");
+        assert_eq!(f(&fiche("autre-jeu-epic")), "luna-autre-fiche");
+        assert_eq!(f(&format!("{}/merci", fiche("unrailed-epic"))), "luna-sous-la-fiche");
+        assert_eq!(f("https://luna.amazon.fr/claims/home"), "luna-claims");
+        assert_eq!(f("https://luna.amazon.fr/"), "luna-autre");
+        assert_eq!(f("https://www.amazon.fr/ap/signin"), "amazon-ap");
+        assert_eq!(f("https://www.amazon.fr/gp/buy"), "amazon");
+        assert_eq!(f("https://store.epicgames.com/fr/p/unrailed"), "epic");
+        assert_eq!(f("https://www.gog.com/fr/redeem"), "gog");
+        assert_eq!(f("https://evilepicgames.com/"), "autre");
+        assert_eq!(f("https://frogtend.invalid/luna-action-controle#x"), "remise");
+        assert_eq!(f("about:blank"), "about");
+        assert_eq!(f("http://luna.amazon.fr/claims/home"), "non-https");
+        // Toujours une étape sûre, et jamais le nom de l'offre.
+        for u in [fiche("unrailed-epic"), fiche("autre-jeu-epic"), "https://store.epicgames.com/fr/p/unrailed".into()] {
+            let forme = f(&u);
+            assert_eq!(etape_sure(forme), forme);
+            assert!(!forme.contains("unrailed") && !forme.contains("autre-jeu"), "{forme}");
+        }
+        // La navigation refusée garde sa forme dans l'étape.
+        let (permise, remise) = decider_navigation(&url("https://store.epicgames.com/fr/p/unrailed"), &attendue, true, NONCE_TEST);
+        assert!(!permise);
+        assert_eq!(remise, Some(RemiseActionLuna::Absent("page-inattendue-epic".into())));
+    }
+
+    #[test]
+    fn la_trace_des_etapes_est_branchee_dans_la_commande() {
+        let s = include_str!("commandes.rs").replace("\r\n", "\n");
+        let r = corps(&s, "pub async fn gratuits_luna_recuperer(");
+        assert!(r.contains("m.etape.as_deref().map(|e| format!(\" ; étape {e}\"))") && r.contains("({motif}{etape})"), "l'étape au journal");
+        let f = corps(&s, "async fn recuperer_offre_luna(");
+        assert!(f.contains("crate::luna_action::forme_adresse(charge.url(), &attendue_page)") && f.contains("format!(\"hors-fiche-{forme}\")"));
+        let n = corps(&s, "pub async fn gratuits_luna_lot_noter(");
+        assert!(n.contains("if p.id != profil") && n.contains("crate::luna_action::ligne_journal_lot(&p.id, &etape, &compteurs)"));
+        assert!(include_str!("lib.rs").contains("commandes::gratuits_luna_lot_noter,"));
+    }
+
+    #[test]
+    fn le_journal_de_tout_prendre_n_a_que_des_nombres_et_une_etape_fermee() {
+        let c = CompteursLotLuna { offres: 3, amazon: 2, epic: 1, recuperees: 1, envoyees_epic: 1, a_verifier: 1, epic_a_relier: 2, ..Default::default() };
+        let l = ligne_journal_lot("seb", "arret-signal", &c).unwrap();
+        assert_eq!(
+            l,
+            "récupération Luna (profil seb) : « Tout prendre », arret-signal ; 3 offre(s) (amazon 2, epic 1) ; récupérées 1, envoyées à Epic 1, déjà prises 0, à vérifier 1, Epic à relier 2, à la main 0, échecs 0, pas essayées 0"
+        );
+        assert_eq!(ligne_journal_lot("seb", "Unrailed!", &c), None, "une étape hors liste n'est jamais écrite");
+        assert!(ligne_journal_lot("seb", "debut", &CompteursLotLuna { offres: u32::MAX, ..Default::default() }).unwrap().contains("; 1000 offre(s)"));
+        // Une clé inconnue (un titre glissé par erreur) : refusée par le cœur.
+        assert!(serde_json::from_value::<CompteursLotLuna>(json!({"offres": 1, "titre": "Unrailed!"})).is_err());
+        assert!(serde_json::from_value::<CompteursLotLuna>(json!({"offres": 1})).is_err(), "toutes les clés sont exigées");
+        // Les mêmes étapes et les mêmes clés que l'interface (leçon du 21/12 : un nom qui traverse se compare).
+        let api = include_str!("../../src/lib/api.ts").replace("\r\n", "\n");
+        let ligne = api.lines().find(|l| l.starts_with("export type EtapeLotLuna =")).expect("type EtapeLotLuna de l'interface");
+        let attendues: Vec<&str> = ligne.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(attendues, ETAPES_LOT_LUNA);
+        let debut = api.find("export interface CompteursLotLuna {").expect("interface CompteursLotLuna");
+        let bloc = &api[debut..debut + api[debut..].find("\n}").unwrap()];
+        let cles: Vec<&str> = bloc.lines().skip(1).filter_map(|l| l.trim().split_once(':').map(|(k, _)| k)).filter(|k| !k.starts_with('/') && !k.starts_with('*')).collect();
+        assert_eq!(cles, ["offres", "amazon", "epic", "recuperees", "envoyees_epic", "deja", "a_verifier", "epic_a_relier", "a_la_main", "echecs", "non_tentees"]);
+        let mut tout = json!({"offres": 0, "amazon": 0, "epic": 0, "recuperees": 0, "envoyees_epic": 0, "deja": 0, "a_verifier": 0, "epic_a_relier": 0, "a_la_main": 0, "echecs": 0, "non_tentees": 0});
+        assert!(serde_json::from_value::<CompteursLotLuna>(tout.clone()).is_ok());
+        // Les 11 clés exactes PLUS un titre : refusé (deny_unknown_fields), jamais un titre au journal.
+        tout["titre"] = json!("Unrailed!");
+        assert!(serde_json::from_value::<CompteursLotLuna>(tout).is_err());
     }
 }

@@ -1746,6 +1746,26 @@ export interface RecuperationLuna {
   liste: ListeLuna | null;
 }
 
+/** Lot LU2b-2 : l'étape d'un passage de « Tout prendre » notée au journal (liste fermée, la même que le cœur :
+ * `luna_action::ETAPES_LOT_LUNA`, comparée par un test Rust). */
+export type EtapeLotLuna = 'debut' | 'termine' | 'arret-demande' | 'arret-signal' | 'arret-profil' | 'arret-occupe';
+
+/** Lot LU2b-2 : les compteurs d'un passage de « Tout prendre » pour le journal (des nombres seulement ; les mêmes clés
+ * que `luna_action::CompteursLotLuna`, comparées par un test Rust). */
+export interface CompteursLotLuna {
+  offres: number;
+  amazon: number;
+  epic: number;
+  recuperees: number;
+  envoyees_epic: number;
+  deja: number;
+  a_verifier: number;
+  epic_a_relier: number;
+  a_la_main: number;
+  echecs: number;
+  non_tentees: number;
+}
+
 /** La dernière liste des offres lue pour le profil ouvert (gardée sous son dossier). */
 export interface ListeLuna {
   /** Secondes depuis 1970. */
@@ -2622,6 +2642,8 @@ export const api = {
   gratuitsLunaRecuperer: (profil: string, lien: string) => appeler<RecuperationLuna>('gratuits_luna_recuperer', { profil, lien }),
   /** Lot LU2a : demande l'arrêt de la récupération en cours (`false` : rien en cours). */
   gratuitsLunaRecuperationAnnuler: (profil: string) => appeler<boolean>('gratuits_luna_recuperation_annuler', { profil }),
+  /** Lot LU2b-2 : note au journal le début ou la fin d'un passage de « Tout prendre » (étape et compteurs seulement). */
+  gratuitsLunaLotNoter: (profil: string, etape: EtapeLotLuna, compteurs: CompteursLotLuna) => appeler<void>('gratuits_luna_lot_noter', { profil, etape, compteurs }),
   gratuitsConnexionPlaystation: () => appeler<void>('gratuits_connexion_playstation'),
   gratuitsPsPlus: () => appeler<RecoltePsPlus>('gratuits_psplus'),
   gratuitsObtenirEpic: (slug: string) => appeler<{ etat: string; motif?: string }>('gratuits_obtenir_epic', { slug }),

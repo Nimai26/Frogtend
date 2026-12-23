@@ -341,3 +341,9 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   le lanceur Epic se synchronise ; Frogtend ne contacte pas Epic pour ça. À cadrer avec LU2b-2 : soit dire après une
   récupération « il apparaîtra quand le lanceur Epic l'aura vu », soit ranger tout de suite une carte « possédé » (comme
   les jeux offerts Epic obtenus ? à vérifier dans `gratuits` ~9939).
+- **Interblocage rare des tests des moteurs de jeu** (livraison 0.279.0, 23/12) : dans la suite complète, 8 tests de
+  `commandes::tests_moteurs` et `tests_signalement_moteur` sont restés figés 2 h (jamais vu sur les 8 livraisons
+  d'avant) ; seuls, ils passent en 2,6 s (3 fois), et la suite relancée est passée. Piste : les tâches et
+  `spawn_blocking` sur le runtime global de Tauri (`SIGNALEMENTS_LANCES`, `attendre_signalements`) partagé avec les
+  autres tests. À chercher ; en attendant, `livrer` gagnerait une limite de temps par test. Journal gardé :
+  `D:\temp-tests-frogtend\livrer-0.279.0-fige.log`.

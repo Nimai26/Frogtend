@@ -10695,8 +10695,10 @@ pub async fn gratuits_luna_recuperer(app: AppHandle, noyau: State<'_, Noyau>, pr
             }
         }
     }
+    // Lot LU2b-2 : l'étape « absent » remise (identifiant sûr), quelle que soit la phase (essai du 23/12).
+    let etape = m.etape.as_deref().map(|e| format!(" ; étape {e}")).unwrap_or_default();
     noyau.journaliser(&format!(
-        "récupération Luna (profil {}) : offre {item}, résultat {} ({motif}) en {} s ; boutique lue {} ; {} clic(s) ; {fenetres} fenêtre(s) refusée(s)",
+        "récupération Luna (profil {}) : offre {item}, résultat {} ({motif}{etape}) en {} s ; boutique lue {} ; {} clic(s) ; {fenetres} fenêtre(s) refusée(s)",
         p.id,
         resultat.code(),
         debut.elapsed().as_secs(),
@@ -10708,7 +10710,7 @@ pub async fn gratuits_luna_recuperer(app: AppHandle, noyau: State<'_, Noyau>, pr
 
 /// Lot LU2a : demande l'arrêt de la récupération en cours du profil `profil` (vrai drapeau, vu dans le quart de
 /// seconde ; relecture M4 : seulement celle de ce profil, et seulement s'il est le profil ouvert). `false` : rien en
-/// cours pour lui. Aucun bouton ne l'appelle encore (« Arrêter » viendra avec « Tout prendre », lot LU2b).
+/// cours pour lui. Appelée par « ⏹ Arrêter » de « Tout prendre » (lot LU2b-2, `luna.svelte.ts`).
 #[tauri::command]
 pub async fn gratuits_luna_recuperation_annuler(noyau: State<'_, Noyau>, profil: String) -> Resultat<bool> {
     let p = profil_ouvert(&noyau).await?;
@@ -10720,6 +10722,20 @@ pub async fn gratuits_luna_recuperation_annuler(noyau: State<'_, Noyau>, profil:
         noyau.journaliser(&format!("récupération Luna (profil {}) : arrêt demandé par la personne", p.id));
     }
     Ok(fait)
+}
+
+/// Lot LU2b-2 : note au journal le début ou la fin d'un passage de « Tout prendre » (étape d'une liste fermée et
+/// compteurs seulement ; jamais un titre ni un nom de compte). Sans effet pour un autre profil que le profil ouvert.
+#[tauri::command]
+pub async fn gratuits_luna_lot_noter(noyau: State<'_, Noyau>, profil: String, etape: String, compteurs: crate::luna_action::CompteursLotLuna) -> Resultat<()> {
+    let p = profil_ouvert(&noyau).await?;
+    if p.id != profil {
+        return Ok(());
+    }
+    if let Some(l) = crate::luna_action::ligne_journal_lot(&p.id, &etape, &compteurs) {
+        noyau.journaliser(&l);
+    }
+    Ok(())
 }
 
 /// La récupération elle-même, dans la fenêtre cachée : (machine finie, résultat, motif, fenêtres refusées). Rien n'est
@@ -10780,8 +10796,10 @@ async fn recuperer_offre_luna(
                 let m = crate::luna_action::mode_script(mode_page.load(Ordering::SeqCst));
                 let _ = w.eval(crate::luna_action::script_luna_action(m, &nonce_page));
             } else {
-                // Une autre page que la fiche demandée (une autre offre, la page d'accueil…) : « page changée ».
-                let _ = envoi_page.lock().map(|e| e.send(RemiseActionLuna::Absent("hors-fiche".into())));
+                // Une autre page que la fiche demandée (une autre offre, la page d'accueil…) : « page changée ». Lot
+                // LU2b-2 : avec la FORME de la page (un mot d'une liste fermée, jamais son adresse), pour le relevé.
+                let forme = crate::luna_action::forme_adresse(charge.url(), &attendue_page);
+                let _ = envoi_page.lock().map(|e| e.send(RemiseActionLuna::Absent(format!("hors-fiche-{forme}"))));
             }
         })
         .build()

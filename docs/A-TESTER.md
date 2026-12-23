@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎁 « Tout prendre » des offres Amazon Prime (0.279.0, lot LU2b-2) — une étape à la fois
+- [ ] 1. 🛒 Boutiques ▸ 🎁 Voir les offres ▸ « 🎁 Tout prendre » : s'il n'y a rien à prendre, une phrase le dit (et
+      compte les offres GOG / Epic à relier) ; sinon une fenêtre annonce combien de jeux et combien de minutes.
+      « Annuler » d'abord : rien ne part.
+- [ ] 2. (dès qu'une nouvelle offre Amazon ou Epic arrive) Oui : la progression « 1 sur N » s'affiche, le bouton devient
+      « ⏹ Arrêter » ; à la fin, un bilan court en message et le détail sur la page. L'agent lit au journal le résultat
+      (et, pour une offre Epic, l'étape de la relecture de la fiche).
+- [ ] 3. (au canapé) Même chose dans Taodbox ▸ offres Amazon : la fenêtre d'annonce se pilote à la manette.
+
 ## 🔎 Trace de la connexion Epic (0.278.1) — une étape à la fois
 - [ ] 1. Mettre à jour, ouvrir 🛒 Boutiques (l'agent lit la ligne « vérification du compte Epic … [cookies Epic : …] »).
 - [ ] 2. Se connecter à Epic par « Se connecter à Epic » en cochant « Se souvenir de moi » ; rouvrir 🛒 Boutiques

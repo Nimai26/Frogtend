@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.279.0 — 🎁 Offres Amazon Prime : « Tout prendre »
+
+- Sur la page des offres Amazon Prime (Luna), « 🎁 Tout prendre » récupère d'un coup les offres Amazon et Epic (compte
+  Epic relié à Amazon). Frogtend annonce d'abord combien de jeux il va prendre et en combien de temps (10 au plus par
+  passage), et ne commence qu'après ton oui. Il les prend un par un, sans rien t'afficher.
+- « ⏹ Arrêter » l'arrête à tout moment. Frogtend s'arrête aussi tout seul au premier souci (page changée,
+  déconnexion, résultat qu'il n'a pas pu vérifier) : il n'enchaîne jamais sur l'offre suivante dans le doute.
+- À la fin, un bilan : récupérées, envoyées à Epic, à vérifier, offres GOG à faire à la main, offres Epic qui
+  attendent que tu relies ton compte Epic à Amazon.
+- Un jeu envoyé à Epic apparaîtra dans ta ludothèque quand le lanceur Epic l'aura vu.
+- Même page au canapé, à la manette.
+
 ## 0.278.1 — 🔎 Epic : une trace pour trouver pourquoi la connexion se perd
 
 - Ta connexion à Epic s'est encore perdue cette nuit, alors que tu avais coché « Se souvenir de moi » : la cause

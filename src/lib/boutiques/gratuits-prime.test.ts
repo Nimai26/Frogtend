@@ -1,6 +1,8 @@
 // Lot LU1 : le passage hebdomadaire d'Amazon Prime est NEUTRALISÉ à l'ouverture du profil (il relançait le script
 // périmé de 0.36.0) ; le réglage `gratuits.prime` est gardé tel quel, jamais effacé. Les autres passages ne changent pas.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 const { recuperer, reglages } = vi.hoisted(() => ({
   recuperer: vi.fn(async (_: string) => ({ etat: 'aucun', obtenus: [], deja: 0, a_finir: 0 })),
@@ -33,5 +35,33 @@ describe('gratuitsAuDemarrage (lot LU1)', () => {
     expect(recuperer.mock.calls.map((c) => c[0])).toEqual(['gog']);
     expect(reglages.some(([c]) => c.startsWith('gratuits.prime'))).toBe(false);
     expect(profil.gratuits.prime).toBe(true);
+  });
+
+  it('lot LU2b-2 : l’ancienne clé `gratuits.prime` (et `primeDernier`) n’est relue NULLE PART dans le code', () => {
+    // Elle pourrait déjà valoir oui : la récupération hebdomadaire (lot LU2b-4) aura une clé neuve (décision de Seb,
+    // 22/12). Seules sa déclaration et sa valeur par défaut (reglages.ts) la nomment ; les commentaires ne comptent pas.
+    const racine = resolve(process.cwd(), 'src');
+    const fichiers: string[] = [];
+    const parcourir = (d: string) => {
+      for (const n of readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, n.name);
+        if (n.isDirectory()) parcourir(p);
+        else if (/\.(ts|svelte)$/.test(n.name) && !/\.test\.ts$/.test(n.name) && !p.endsWith(join('reglages', 'reglages.ts'))) fichiers.push(p);
+      }
+    };
+    parcourir(racine);
+    expect(fichiers.length).toBeGreaterThan(100);
+    const fautifs = fichiers.filter((f) => {
+      const code = readFileSync(f, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .split('\n')
+        .map((l) => l.replace(/(^|[^:])\/\/.*$/, '$1'))
+        .join('\n');
+      return /gratuits\??\.prime\b|primeDernier|\bg\??\.prime\b|'gratuits\.prime/.test(code);
+    });
+    expect(fautifs).toEqual([]);
+    // La déclaration elle-même reste (le réglage n'est jamais effacé).
+    expect(readFileSync(join(racine, 'lib', 'reglages', 'reglages.ts'), 'utf8')).toContain('primeDernier: number;');
   });
 });

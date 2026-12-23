@@ -1,7 +1,7 @@
 // Lot LU2a : la récupération d'une offre Luna dans le module — la pastille supposée ou pleine, la boutique qui décide
-// du bouton, les offres que Frogtend sait récupérer (Amazon, Epic), les textes de chaque résultat (« Envoyé à Epic »,
-// jamais « dans ta bibliothèque »), l'état par offre gardé dans le module, une seule récupération à la fois, et rien
-// pour un autre profil.
+// du bouton, les offres que Frogtend sait récupérer (Amazon, Epic), les textes de chaque résultat (Epic : « Envoyé à
+// Epic : il apparaîtra… quand le lanceur Epic l'aura vu », jamais « bibliothèque »), l'état par offre gardé dans le
+// module, une seule récupération à la fois, et rien pour un autre profil.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ListeLuna, OffreLuna, RecuperationLuna } from '$lib/api';
 
@@ -127,8 +127,8 @@ describe('ce que Frogtend sait récupérer', () => {
 });
 
 describe('les textes des résultats', () => {
-  it('Epic : « Envoyé à Epic », jamais « bibliothèque » ; Amazon : « Récupéré » ; sans clic : « rien n’a été récupéré »', () => {
-    expect(texteRecuperation('recupere', 'epic')).toEqual({ texte: '✅ Envoyé à Epic', ton: 'ok' });
+  it('Epic : « Envoyé à Epic », et quand il apparaîtra, jamais « bibliothèque » ; Amazon : « Récupéré » ; sans clic : « rien n’a été récupéré »', () => {
+    expect(texteRecuperation('recupere', 'epic')).toEqual({ texte: '✅ Envoyé à Epic : il apparaîtra dans ta ludothèque quand le lanceur Epic l’aura vu.', ton: 'ok' });
     expect(texteRecuperation('recupere', 'amazon')).toEqual({ texte: '✅ Récupéré', ton: 'ok' });
     expect(texteRecuperation('etape_inconnue', 'epic').texte).toBe('⚠ Luna a demandé une étape que Frogtend ne connaît pas encore : rien n’a été récupéré.');
     expect(texteRecuperation('epic_non_relie', 'epic').texte).toBe('Ce jeu se récupère sur Epic');
@@ -136,6 +136,7 @@ describe('les textes des résultats', () => {
     expect(texteRecuperation('en_cours', null).texte).toBe('⏳ Récupération…');
     for (const r of ['recupere', 'deja_recupere', 'epic_non_relie', 'autre_boutique', 'expiree', 'deconnecte', 'page_changee', 'etape_inconnue', 'delai', 'annule', 'hors_ligne', 'erreur'] as const) {
       const t = texteRecuperation(r, 'epic').texte;
+      // Jamais « bibliothèque », succès compris (règle de LU2a : Frogtend ne la voit pas).
       expect(t, r).not.toMatch(/biblioth/i);
       expect(t.length, r).toBeGreaterThan(0);
       expect(t, r).not.toContain('rien n’a été fait');
@@ -147,7 +148,7 @@ describe('les textes des résultats', () => {
       expect(texteRecuperation(r, 'amazon', false, 1), r).toEqual({ texte: `⚠ ${TEXTE_CLIC_SANS_PREUVE}`, ton: 'warn' });
     }
     expect(TEXTE_CLIC_SANS_PREUVE).toBe('Frogtend a cliqué « Obtenir le jeu » mais n’a pas pu vérifier le résultat : relis les offres pour voir si le jeu est récupéré.');
-    expect(texteRecuperation('recupere', 'epic', false, 1).texte).toBe('✅ Envoyé à Epic');
+    expect(texteRecuperation('recupere', 'epic', false, 1).texte).toBe('✅ Envoyé à Epic : il apparaîtra dans ta ludothèque quand le lanceur Epic l’aura vu.');
     expect(texteRecuperation('etape_inconnue', 'amazon', false, 0).texte).toContain('rien n’a été récupéré');
   });
 });
@@ -203,7 +204,7 @@ describe('la récupération dans le module', () => {
     expect(await appel).toBe('recupere');
     expect(luna.recup[offre.lien!]).toBe('recupere');
     expect(luna.liste).toEqual(apres);
-    expect(toast).toHaveBeenCalledWith('✅ Envoyé à Epic : « Arcadia »');
+    expect(toast).toHaveBeenCalledWith('« Arcadia » : ✅ Envoyé à Epic : il apparaîtra dans ta ludothèque quand le lanceur Epic l’aura vu.');
     expect(recuperationLunaEnCours()).toBe(false);
   });
 

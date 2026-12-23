@@ -62,6 +62,9 @@ export const etat = $state<{
   skinApplique: string | null;
   /** Le skin appliqué a-t-il un fond vidéo à montrer ? */
   fondVideo: string | null;
+  /** Lot LU2b-2 : le nombre d'ouvertures et de fermetures de profil depuis le démarrage. Un travail long (« Tout
+   * prendre » de Luna) le relève au départ : un aller-retour A → B → A le change, même si le profil ouvert est redevenu A. */
+  ouvertures: number;
 }>({
   pret: false,
   pc: structuredClone(DEFAUTS_PC),
@@ -71,6 +74,7 @@ export const etat = $state<{
   skinFirehouse: null,
   skinApplique: null,
   fondVideo: null,
+  ouvertures: 0,
 });
 
 let magasinPc: Magasin | null = null;
@@ -165,6 +169,7 @@ export async function entrerDansProfil(profil: Profil) {
   oublierAbrisAuto();
   magasinProfil = await magasin(`profils/${profil.id}.json`);
   etat.profil = completer(DEFAUTS_PROFIL, await magasinProfil.lire());
+  etat.ouvertures++;
   etat.profilOuvert = profil;
   appliquerApparence();
 
@@ -196,6 +201,7 @@ export async function sortirDuProfil(): Promise<boolean> {
   oublierAbrisAuto();
   // Lot S3 : aucun message du profil qui part (un abri, un titre de jeu) ne reste à l'écran.
   pile.toasts = [];
+  etat.ouvertures++;
   etat.profilOuvert = null;
   etat.skinFirehouse = null;
   magasinProfil = null;

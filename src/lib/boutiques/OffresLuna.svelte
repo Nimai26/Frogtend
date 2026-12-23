@@ -3,36 +3,44 @@
   // (`/taodbox/luna`, à la manette). Trois sections ; la connexion à Amazon au BUREAU seulement (décision de Seb,
   // 19/12). Une seule ligne `role="status"` ; la liste gardée reste affichée en dessous. Lot LU2a : « 🎁 Récupérer »
   // par carte pour les offres Amazon et Epic (le bouton reste sur place : « ⏳ Récupération… » en aria-disabled, puis
-  // l'état) ; GOG, Legacy, boutique inconnue et « Tout prendre » disent « bientôt » (aria-disabled : ils gardent le
-  // focus), comme une offre Epic au compte non relié (« 🎁 Sur Epic »). La récupération continue si l'on quitte la
-  // page (son état est dans le module).
+  // l'état) ; GOG, Legacy et boutique inconnue disent « bientôt » (aria-disabled : ils gardent le focus), comme une
+  // offre Epic au compte non relié (« 🎁 Sur Epic »). La récupération continue si l'on quitte la page (son état est
+  // dans le module). Lot LU2b-2 : « 🎁 Tout prendre » (annonce chiffrée, puis les offres une par une) ; pendant le
+  // passage, le MÊME bouton devient « ⏹ Arrêter » (il garde le focus), les « Récupérer » des cartes et « 🔄 Relire »
+  // sont refusés (aria-disabled + gardien), la ligne d'état dit « ⏳ 2 sur 5 : « Titre »… » avec une barre, puis le bilan.
   import { onMount, tick } from 'svelte';
   import { adresseImageParUrl, type OffreLuna } from '$lib/api';
   import { toast } from '$lib/dialogues/fenetres.svelte';
   import { etat } from '$lib/etat.svelte';
   import { selectionner } from '$lib/taodbox/manette.svelte';
   import {
+    arreterToutPrendreLuna,
     chargerListeLuna,
     compteARecuperer,
     connexionLuna,
     dateCourte,
     libelleEtat,
     ligneEtatLuna,
+    ligneLot,
     lireOffresLuna,
     luna,
-    MESSAGE_BIENTOT,
     ariaNonRecuperable,
     boutiqueEffective,
     messageNonRecuperable,
     pastilleBoutique,
+    faitesLot,
+    progresLot,
+    texteBarreLot,
     recuperable,
     recupAnnoncee,
     recuperationLunaEnCours,
     recupererOffreLuna,
     relectureNecessaire,
     sectionsLuna,
+    selectionToutPrendre,
     texteNonRecuperable,
     texteRecuperation,
+    toutPrendreLuna,
   } from '$lib/boutiques/luna.svelte';
 
   let { canape = false }: { canape?: boolean } = $props();
@@ -53,8 +61,13 @@
    * (`role="status"` : « ⏳ Récupération de « X »… », puis son résultat). */
   const recup = $derived(miens ? luna.recup : {});
   const clics = $derived(miens ? luna.recupClics : {});
-  const ligne = $derived(ligneEtatLuna(etatLu, liste, canape, luna.motif, miens ? luna.cartes : null, miens ? recupAnnoncee() : null));
+  /** Lot LU2b-2 : le passage de « Tout prendre » de CE profil (en cours, ou fini avec son bilan). */
+  const lot = $derived(miens && luna.lot?.profil === (etat.profilOuvert?.id ?? null) ? luna.lot : null);
+  const lotEnCours = $derived(!!lot?.enCours);
+  const aPrendre = $derived(selectionToutPrendre(liste).offres.length);
+  const ligne = $derived(ligneEtatLuna(etatLu, liste, canape, luna.motif, miens ? luna.cartes : null, miens ? recupAnnoncee() : null, ligneLot(lot)));
   const enRecuperation = $derived(miens && Object.values(luna.recup).includes('en_cours'));
+  let boutonTout = $state<HTMLButtonElement | null>(null);
 
   /** Au canapé, la sélection de la manette (marque visible même sans premier plan) ; au bureau, le focus. */
   function focaliser(e: HTMLElement | null | undefined) {
@@ -71,6 +84,10 @@
 
   async function relire() {
     if (enLecture) return;
+    if (lotEnCours) {
+      toast('⏳ Frogtend prend les offres une par une : attends la fin (ou appuie sur « ⏹ Arrêter »), puis relis.');
+      return;
+    }
     if (enRecuperation) {
       toast('⏳ Frogtend récupère une offre : attends la fin, puis relis.');
       return;
@@ -82,8 +99,15 @@
     if (focusLibre()) focaliser(racine?.querySelector<HTMLElement>('[data-a-recuperer]') ?? boutonRelire);
   }
 
-  function bientot() {
-    toast(MESSAGE_BIENTOT);
+  /** Le bouton de tête : « 🎁 Tout prendre », ou « ⏹ Arrêter » pendant le passage (le MÊME élément : il garde le
+   * focus). Les gardiens sont dans le module (lecture, récupération, passage en cours, rien à prendre). */
+  function tout() {
+    if (lotEnCours) {
+      void arreterToutPrendreLuna();
+      return;
+    }
+    // La fenêtre d'annonce fermée (oui ou non) : le focus revient sur ce bouton.
+    void toutPrendreLuna(() => void tick().then(() => focaliser(boutonTout)));
   }
 
   /** « 🎁 Récupérer » d'une carte. Gardien : jamais pendant une lecture ni une autre récupération (aria-disabled, jamais
@@ -97,6 +121,11 @@
     }
     if (enLecture) {
       toast('⏳ Frogtend lit les offres : attends la fin, puis réessaie.');
+      return;
+    }
+    // Lot LU2b-2 : pendant « Tout prendre », la boucle a la main (le module refuse aussi).
+    if (lotEnCours) {
+      toast('⏳ Frogtend prend les offres une par une : attends la fin, ou appuie sur « ⏹ Arrêter ».');
       return;
     }
     if (enRecuperation || recuperationLunaEnCours()) {
@@ -115,18 +144,37 @@
     focaliser(i >= 0 ? (apres[i] ?? boutonRelire) : (apres[0] ?? boutonRelire));
   }
 
+  /** Lot LU2b-2 : pendant un passage, les cartes sont en aria-disabled : le focus va sur « ⏹ Arrêter », jamais sur elles. */
+  function focusDArrivee(): HTMLElement | null {
+    if (lotEnCours) return boutonTout;
+    return racine?.querySelector<HTMLElement>('[data-a-recuperer]') ?? boutonRelire;
+  }
+
+  // Lot LU2b-2 : une carte récupérée pendant le passage quitte « À récupérer » ; si le focus était dessus (il tombe sur
+  // le corps de la page, ou sur un élément détaché), il revient sur « ⏹ Arrêter ». Dépend d'un NOMBRE seulement (leçon
+  // du 28/10 : jamais d'un objet dérivé).
+  const faites = $derived(lot?.classes.length ?? 0);
+  $effect(() => {
+    void faites;
+    if (!lotEnCours) return;
+    void tick().then(() => {
+      const a = document.activeElement;
+      if (lotEnCours && (!a || a === document.body || !a.isConnected)) focaliser(boutonTout);
+    });
+  });
+
   onMount(async () => {
     await tick();
-    focaliser(boutonRelire);
+    focaliser(lotEnCours ? boutonTout : boutonRelire);
     // La liste gardée tout de suite (sans réseau) ; la relecture seulement si elle manque ou a plus de 6 h
     // (« 🔄 Relire » force toujours une lecture).
     await chargerListeLuna();
-    // Jamais de relecture pendant une récupération (revenue sur la page) : son état se remontre tel quel.
-    if (relectureNecessaire(miens ? luna.liste : null) && !enRecuperation) {
+    // Jamais de relecture pendant une récupération ni un passage (revenue sur la page) : son état se remontre tel quel.
+    if (relectureNecessaire(miens ? luna.liste : null) && !enRecuperation && !lotEnCours) {
       await relire();
     } else {
       await tick();
-      if (focusLibre()) focaliser(racine?.querySelector<HTMLElement>('[data-a-recuperer]') ?? boutonRelire);
+      if (focusLibre()) focaliser(focusDArrivee());
     }
   });
 </script>
@@ -167,7 +215,7 @@
         <button
           class="btn petit primary"
           data-a-recuperer
-          aria-disabled={r === 'en_cours' || enRecuperation || enLecture}
+          aria-disabled={r === 'en_cours' || enRecuperation || enLecture || lotEnCours}
           aria-label={r === 'en_cours' ? `Récupération de « ${o.titre} » en cours` : `Récupérer « ${o.titre} »`}
           onclick={(e) => recuperer(o, e)}
         >
@@ -185,13 +233,29 @@
 <div class="offres-luna" class:canape bind:this={racine}>
   <div class="tete">
     <!-- Garde le focus pendant la lecture (aria-disabled ; le gardien est dans relire). -->
-    <button class="btn" bind:this={boutonRelire} aria-disabled={enLecture} onclick={relire}>{enLecture ? '⏳ Lecture…' : '🔄 Relire'}</button>
-    <button class="btn primary" aria-disabled="true" title="Bientôt" onclick={bientot}>🎁 Tout prendre <span class="bientot">bientôt</span></button>
+    <button class="btn" bind:this={boutonRelire} aria-disabled={enLecture || lotEnCours} onclick={relire}>{enLecture ? '⏳ Lecture…' : '🔄 Relire'}</button>
+    <!-- Lot LU2b-2 : un SEUL bouton, « 🎁 Tout prendre » puis « ⏹ Arrêter » pendant le passage (jamais remplacé par un
+         autre élément : il garde le focus et la sélection de la manette). -->
+    <button
+      class="btn"
+      class:primary={!lotEnCours}
+      data-tout-prendre
+      bind:this={boutonTout}
+      aria-disabled={lotEnCours ? !!lot?.arret : enLecture || enRecuperation || aPrendre === 0}
+      onclick={tout}
+    >
+      {lotEnCours ? (lot?.arret ? '⏳ Arrêt…' : '⏹ Arrêter') : aPrendre ? `🎁 Tout prendre (${aPrendre})` : '🎁 Tout prendre'}
+    </button>
   </div>
 
-  <div class="ligne-etat" class:alerte={ligne.ton === 'alerte'}>
+  <div class="ligne-etat" class:alerte={ligne.ton === 'alerte'} class:ok={ligne.ton === 'ok'}>
     <p role="status">{ligne.texte}</p>
     {#if enLecture}<div class="bar indeterminee" aria-hidden="true"><span></span></div>{/if}
+    {#if lotEnCours && lot}
+      <div class="bar" role="progressbar" aria-label="Tout prendre" aria-valuemin="0" aria-valuemax={lot.offres.length} aria-valuenow={faitesLot(lot)} aria-valuetext={texteBarreLot(lot)}>
+        <span style="width: {progresLot(lot)}%"></span>
+      </div>
+    {/if}
     {#if ligne.connexion && !canape}<button class="btn" onclick={connexionLuna}>🔑 Se connecter</button>{/if}
   </div>
 
@@ -265,6 +329,10 @@
   }
   .ligne-etat.alerte p {
     color: var(--warn-texte);
+  }
+  /* Lot LU2b-2 : un bilan sans souci. */
+  .ligne-etat.ok p {
+    color: var(--ok-texte);
   }
   .ligne-etat .bar {
     flex: 1 1 100%;
