@@ -9470,11 +9470,6 @@ async fn lire_noms_cookies_epic(w: &tauri::WebviewWindow) -> Option<Vec<(String,
     crate::boutiques::reunir_lectures_epic(reponses, ADRESSES_COOKIES_EPIC.len())
 }
 
-/// Lot LU2b-1 : « Se souvenir de moi » d'Epic dans le navigateur de cette fenêtre (présent, absent, illisible).
-async fn lire_se_souvenir_epic(w: &tauri::WebviewWindow) -> crate::boutiques::SeSouvenirEpic {
-    crate::boutiques::decider_se_souvenir_epic(lire_noms_cookies_epic(w).await)
-}
-
 /// Lot LU2b-1 (« Me reconnecter ») : efface ces cookies d'Epic par le gestionnaire de cookies de WebView2 (fil
 /// principal, appelé par `with_webview`), sans en lire aucune valeur : par nom et adresse (chaque adresse d'Epic et la
 /// racine de l'hôte du cookie), puis par nom, domaine et chemin « / », avec et sans point de tête. Un domaine qui n'est
@@ -9637,8 +9632,10 @@ pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>) -> 
     let lu = r.as_ref().and_then(crate::gratuits::compte_epic_vu);
     // Lot LU2b-1 (Seb 22/12) : connecté, la connexion est-elle retenue (« Se souvenir de moi ») ? Lu AVANT de fermer la
     // fenêtre, jamais pendant la fenêtre de connexion (la personne s'y connecte : on ne lit rien).
-    let souvenir = if lu == Some(true) && app.get_webview_window(FENETRE_EPIC).is_none() {
-        lire_se_souvenir_epic(&w).await
+    // Trace 0.278.1 (Seb 23/12) : les noms sont lus aussi quand Epic dit « pas connecté », pour le journal seulement.
+    let noms = if lu.is_some() && app.get_webview_window(FENETRE_EPIC).is_none() { lire_noms_cookies_epic(&w).await } else { None };
+    let souvenir = if lu == Some(true) && noms.is_some() {
+        crate::boutiques::decider_se_souvenir_epic(noms.clone())
     } else {
         crate::boutiques::SeSouvenirEpic::Illisible
     };
@@ -9646,7 +9643,7 @@ pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>) -> 
     // La fenêtre « Se connecter » ou une obtention s'est ouverte pendant l'attente : leur résultat, plus récent, compte.
     let vu = if app.get_webview_window(FENETRE_EPIC).is_some() { None } else { lu };
     let verification = verification_epic(vu, souvenir);
-    noyau.journaliser(&journal_verification_epic(vu, souvenir));
+    noyau.journaliser(&format!("{} [{}]", journal_verification_epic(vu, souvenir), crate::boutiques::trace_cookies_epic(&noms)));
     Ok(verification)
 }
 
@@ -9713,18 +9710,17 @@ mod tests_epic_se_souvenir {
         let source = include_str!("commandes.rs").replace("\r\n", "\n");
         let com = corps(&source, "#[cfg(windows)]\nfn demander_noms_cookies_epic(");
         let attente = corps(&source, "async fn lire_noms_cookies_epic(");
-        let decision = corps(&source, "async fn lire_se_souvenir_epic(");
         let effacement = corps(&source, "#[cfg(windows)]\nfn effacer_cookies_epic_webview2(");
         let passes = corps(&source, "impl crate::boutiques::NavigateurEpic for NavigateurEpicDuProfil<'_> {");
         let commande = corps(&source, "pub async fn gratuits_deconnecter_epic(");
-        for f in [com, attente, decision, effacement, passes, commande] {
+        for f in [com, attente, effacement, passes, commande] {
             // `GetValueAtIndex` (prendre le N-ième cookie de la liste) est permis ; aucun autre « Value ».
             let f = f.replace("GetValueAtIndex", "");
             for interdit in ["Value", ".value()", ".cookies()", "cookies_for_url", "println!", "eprintln!", "{:?}", "dbg!", "clear_all_browsing_data", "remove_dir"] {
                 assert!(!f.contains(interdit), "{interdit}");
             }
         }
-        for f in [com, attente, decision, effacement, passes] {
+        for f in [com, attente, effacement, passes] {
             assert!(!f.contains("journaliser"), "seule la commande journalise (des nombres)");
         }
         // Seuls Name et Domain sont lus, sur les seuls cookies des adresses d'Epic (jamais une adresse vide).
@@ -9738,11 +9734,11 @@ mod tests_epic_se_souvenir {
         // L'attente est bornée (5 s en tout), hors du fil principal, et exige toutes les réponses.
         assert!(attente.contains("spawn_blocking") && attente.contains("std::time::Duration::from_secs(5)") && attente.contains("recv_timeout(reste)"));
         assert!(attente.contains("reunir_lectures_epic(reponses, ADRESSES_COOKIES_EPIC.len())"));
-        assert!(decision.contains("decider_se_souvenir_epic(lire_noms_cookies_epic(w).await)"));
+        assert!(corps(&source, "pub async fn gratuits_verifier_epic(").contains("crate::boutiques::decider_se_souvenir_epic(noms.clone())"));
         // Jamais pendant la fenêtre de connexion ; toujours avant de fermer la fenêtre cachée.
         let v = corps(&source, "pub async fn gratuits_verifier_epic(");
-        let lecture = v.find("lire_se_souvenir_epic(&w).await").expect("lecture branchée");
-        let garde = v.find("lu == Some(true) && app.get_webview_window(FENETRE_EPIC).is_none()").expect("garde de la fenêtre de connexion");
+        let lecture = v.find("lire_noms_cookies_epic(&w).await").expect("lecture branchée");
+        let garde = v.find("lu.is_some() && app.get_webview_window(FENETRE_EPIC).is_none()").expect("garde de la fenêtre de connexion");
         assert!(garde < lecture && lecture < v.find("let _ = w.close();").unwrap());
     }
 

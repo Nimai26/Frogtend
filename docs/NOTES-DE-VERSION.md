@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.278.1 — 🔎 Epic : une trace pour trouver pourquoi la connexion se perd
+
+- Ta connexion à Epic s'est encore perdue cette nuit, alors que tu avais coché « Se souvenir de moi » : la cause
+  supposée n'est donc pas la seule. À chaque vérification, Frogtend note maintenant dans son journal quels repères
+  connus d'Epic sont présents dans son navigateur (leur nom seulement, pris dans une courte liste ; jamais leur
+  contenu, ni rien d'un autre site), même quand Epic dit « pas connecté ».
+
 ## 0.278.0 — 🔑 Epic : Frogtend te dit si ta connexion va tenir
 
 - Ta connexion à Epic dans Frogtend se perdait avant le lendemain : c'est le cas quand la case « Se souvenir de moi »

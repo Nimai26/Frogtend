@@ -602,6 +602,26 @@ pub fn reunir_lectures_epic(reponses: Vec<Vec<(String, String)>>, attendues: usi
     Some(union)
 }
 
+/// Trace de diagnostic (0.278.1, Seb 23/12 : connexion perdue malgré « Se souvenir de moi ») : quels repères CONNUS
+/// d'Epic sont présents, par leur seul NOM pris dans une liste fermée ; les autres sont seulement comptés. Jamais une
+/// valeur, jamais un nom hors de la liste (un nom inconnu ne va jamais au journal).
+pub const REPERES_EPIC_CONNUS: [&str; 8] =
+    ["EPIC_SSO_RM", "EPIC_SSO", "EPIC_SSO_SESSION", "EPIC_SESSION_AP", "EPIC_BEARER_TOKEN", "EPIC_DEVICE", "EPIC_EG1", "REFRESH_EPIC_EG1"];
+
+pub fn trace_cookies_epic(lus: &Option<Vec<(String, String)>>) -> String {
+    let Some(l) = lus else { return "cookies Epic illisibles".into() };
+    let epic: Vec<&(String, String)> = l.iter().filter(|(_, d)| domaine_epic(d)).collect();
+    let mut presents: Vec<&str> = Vec::new();
+    for r in REPERES_EPIC_CONNUS {
+        if epic.iter().any(|(n, _)| n == r) {
+            presents.push(r);
+        }
+    }
+    let autres = epic.iter().filter(|(n, _)| !REPERES_EPIC_CONNUS.contains(&n.as_str())).count();
+    let liste = if presents.is_empty() { "aucun".to_string() } else { presents.join(", ") };
+    format!("cookies Epic : {} ; repères connus présents : {liste} ; autres : {autres}", epic.len())
+}
+
 /// Ce qu'on efface pour « Me reconnecter » (lot LU2b-1) : les SEULS cookies d'un domaine d'Epic ; Steam, GOG, Amazon,
 /// PlayStation (qui partagent le navigateur du profil) ne sont jamais touchés.
 pub fn cookies_epic_a_effacer(lus: &[(String, String)]) -> Vec<(String, String)> {
@@ -4318,5 +4338,24 @@ mod tests {
         let e = jeux_possedes_par_jeton_apres(&m.base_url(), jeton, id, std::time::Duration::from_millis(10)).await.unwrap_err();
         assert_eq!(e, Erreur::Refus(MOTIF_ATTENDRE.into()));
         toujours.assert_hits(2);
+    }
+}
+
+#[cfg(test)]
+mod tests_trace_cookies_epic {
+    use super::trace_cookies_epic;
+    #[test]
+    fn la_trace_epic_ne_nomme_que_les_reperes_connus() {
+        let l = vec![
+            ("EPIC_SSO".to_string(), ".epicgames.com".to_string()),
+            ("secretInconnu".to_string(), "www.epicgames.com".to_string()),
+            ("EPIC_SSO_RM".to_string(), "evilepicgames.com".to_string()),
+            ("steamLoginSecure".to_string(), "steamcommunity.com".to_string()),
+        ];
+        let t = trace_cookies_epic(&Some(l));
+        assert_eq!(t, "cookies Epic : 2 ; repères connus présents : EPIC_SSO ; autres : 1");
+        assert!(!t.contains("secretInconnu") && !t.contains("steam"));
+        assert_eq!(trace_cookies_epic(&None), "cookies Epic illisibles");
+        assert_eq!(trace_cookies_epic(&Some(vec![])), "cookies Epic : 0 ; repères connus présents : aucun ; autres : 0");
     }
 }

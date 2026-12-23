@@ -336,3 +336,8 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **Tests de délai fragiles sous charge (22/12)** : `abri_parties::tests_s3::le_calme_vient_apres_le_delai_sans_ecriture` (< 400 ms) et `commandes::tests_abri_auto::une_copie_lente_qui_avance_n_est_jamais_un_echec` (« bloqué 1 s ») rouges une fois quand la suite a pris 2× son temps (PC chargé), verts seuls et à la relance complète ; comme `lancement::tests::quitter_termine_un_emulateur_reste_en_vie_sans_fenetre`. À rendre indépendants de l'horloge.
 - **Toasts Epic en Taodbox** (relecture LU2b-1, 22/12) : `verifierEpic` tourne aussi à l'ouverture du profil (`+layout.svelte` ~103), donc le toast « session Epic perdue » peut sortir en Taodbox en renvoyant à « 🛒 Boutiques », que la manette n'atteint pas (déjà le cas avant LU2b-1). À traiter avec LU2b-4 (rien par-dessus Taodbox) : différer le toast, ou un texte propre au canapé.
 - **Passages automatiques Epic et GOG pendant une partie** (cadrage LU2b, 22/12) : ils ne vérifient pas qu'une partie est en cours ; à aligner sur la règle de LU2b-4.
+- **Jeu Epic récupéré par Luna absent de la ludothèque** (essai de Seb, 23/12, Unrailed!) : les jeux Epic possédés ne
+  sont lus que dans le cache du catalogue du lanceur Epic (`boutiques_pc::catalogue_epic`), mis à jour seulement quand
+  le lanceur Epic se synchronise ; Frogtend ne contacte pas Epic pour ça. À cadrer avec LU2b-2 : soit dire après une
+  récupération « il apparaîtra quand le lanceur Epic l'aura vu », soit ranger tout de suite une carte « possédé » (comme
+  les jeux offerts Epic obtenus ? à vérifier dans `gratuits` ~9939).

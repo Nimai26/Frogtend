@@ -6,6 +6,12 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔎 Trace de la connexion Epic (0.278.1) — une étape à la fois
+- [ ] 1. Mettre à jour, ouvrir 🛒 Boutiques (l'agent lit la ligne « vérification du compte Epic … [cookies Epic : …] »).
+- [ ] 2. Se connecter à Epic par « Se connecter à Epic » en cochant « Se souvenir de moi » ; rouvrir 🛒 Boutiques
+      (nouvelle ligne au journal, connecté).
+- [ ] 3. Le lendemain : rouvrir 🛒 Boutiques ; l'agent compare les repères présents la veille et le lendemain.
+
 ## 🔑 Connexion Epic retenue ou non (0.278.0, lot LU2b-1) — une étape à la fois
 - [ ] 1. 🛒 Boutiques, bloc Epic : « ✅ Connecté à Epic » SANS phrase « ⚠ … quelques heures » (ta connexion du 22/12
       a la case cochée). L'agent lit au journal « Se souvenir de moi : présent ».
