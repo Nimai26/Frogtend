@@ -350,6 +350,12 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **Page des offres Prime coupée à gauche** (capture de Seb, 23/12, 0.279.0, skin de Noël) : le texte de la page
   `/boutiques/luna` déborde à gauche de la fenêtre (« es jeux offerts… », « iste lue… », « ien à récupérer… ») ; les
   boutons et la carte aussi sont collés au bord. Marge ou défilement horizontal de la page à vérifier.
+  Même défaut sur 🛒 Boutiques (capture du 26/12, skin de Noël) : la ligne sous « Mes boutiques » commence par
+  « es jeux installés… ».
+- **Mise à jour des jeux Steam en panne** (capture de Seb, 26/12) : le journal répète depuis sa 26e ligne (mi-décembre)
+  « import Steam (connexion) : pas de jeton (connecte-statut-200-pas-json) » ; la page dit « Steam a changé sa
+  page ». La boutique répond 200 sans JSON alors que Steam se dit connecté : relever la nouvelle forme (documentation
+  et code de référence d'abord), après la 0.281.0. Les jeux Steam déjà là restent dans la ludothèque.
 - **Restes de la relecture de LU2b-4a** (0.280.0, 23/12) : (M3) le drapeau global de fermeture GOG peut être pris par
   la page d'un ancien profil (course étroite) ; (M4) au changement de profil, les pages de connexion Galaxy, ajout de
   compte GOG, Prime et Steam ne sont pas fermées (pour Galaxy, lever aussi le drapeau d'arrêt de la lecture) ; (M6)

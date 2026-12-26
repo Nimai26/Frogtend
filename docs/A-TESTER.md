@@ -7,9 +7,12 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## ⏱ Passages automatiques jamais pendant une partie (0.280.0, lot LU2b-4a) — une étape à la fois
-- [ ] 1. Mettre à jour et ouvrir Frogtend : 🛒 Boutiques, les textes d'Epic, PS Plus et GOG disent « quand Frogtend est
+- [x] 1. Mettre à jour et ouvrir Frogtend : 🛒 Boutiques, les textes d'Epic, PS Plus et GOG disent « quand Frogtend est
       ouvert ; jamais pendant une partie ni dans Taodbox ». Les passages cochés partent toujours ~10 s après l'ouverture
       (l'agent le lit au journal).
+      ✅ 26/12 (capture de Seb) : textes d'Epic et PS Plus justes ; le bloc Epic dit honnêtement « Se connecter à
+      Epic » (journal 20:19 : « pas connecté », Se souvenir de moi présent), mais AUCUNE phrase d'expiration ni de
+      pause → cause trouvée, corrigée en 0.281.0 ; le texte « sa page s'ouvre » est faux, retiré en 0.281.0.
 - [ ] 2. Lancer un jeu par Frogtend et le laisser ouvert plus de 30 min : aucune fenêtre de boutique ne s'ouvre ni ne
       passe devant le jeu ; à la sortie du jeu, un message éventuel commence par « Pendant ta partie : ».
 - [ ] 3. Lancer un jeu en plein écran HORS de Frogtend (Steam, Epic) : même chose (l'agent lit au journal le motif
