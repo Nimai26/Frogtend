@@ -6,6 +6,18 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔑 Epic : état honnête et « Confirmer mon compte Epic » (0.281.0) — une étape à la fois
+- [ ] 1. Mettre à jour, ouvrir 🛒 Boutiques sans se reconnecter à Epic : le bloc Epic dit que la connexion a expiré et
+      montre « 🔑 Confirmer mon compte Epic » (étiquette orange), « Changer de compte » caché ; une capture.
+- [ ] 2. Cliquer « 🔑 Confirmer mon compte Epic » : la page d'Epic s'ouvre ; cliquer « Continuer » (sans mot de passe,
+      normalement) ; Frogtend affiche « Connecté ». Si la case « Les obtenir tout seul » est cochée, le jeu offert de
+      la semaine est récupéré ~2 min après (l'agent le lit au journal).
+- [ ] 3. Pendant la vérification à l'ouverture de 🛒 Boutiques, cliquer « Obtenir » : le bouton dit « ⏳ Vérification
+      du compte… » puis « En cours… » ; aucune fenêtre ne clignote.
+- [ ] 4. Le lendemain d'une expiration (Frogtend ouvert, case cochée, au bureau) : l'agent lit au journal une ligne
+      « relevé de la confirmation Epic (profil …) : … » ; aucune fenêtre ne s'est montrée. Ce relevé sert à coder le
+      clic automatique (0.282.0).
+
 ## ⏱ Passages automatiques jamais pendant une partie (0.280.0, lot LU2b-4a) — une étape à la fois
 - [x] 1. Mettre à jour et ouvrir Frogtend : 🛒 Boutiques, les textes d'Epic, PS Plus et GOG disent « quand Frogtend est
       ouvert ; jamais pendant une partie ni dans Taodbox ». Les passages cochés partent toujours ~10 s après l'ouverture

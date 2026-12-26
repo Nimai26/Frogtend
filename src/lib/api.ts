@@ -1803,7 +1803,7 @@ export interface JeuOffert {
 
 /** Lot LU2b-1 : la vérification du compte Epic du profil. `connecte` : vrai, faux, null si pas sûr ; `retenue` (connecté
  * seulement) : la connexion a « Se souvenir de moi » (vrai), ne dure que quelques heures (faux), ou illisible (null). */
-export type VerificationEpic = { connecte: boolean | null; retenue: boolean | null };
+export type VerificationEpic = { connecte: boolean | null; retenue: boolean | null; confirmable: boolean };
 
 /** Le compte Steam du profil (jamais la clé : seulement si elle est enregistrée). */
 export interface EtatSteam {
@@ -2633,6 +2633,10 @@ export const api = {
   /** Lot LU2b-1 (« Me reconnecter ») : ferme la connexion à Epic dans le navigateur du profil (seuls les cookies
    * d'Epic) ; vrai seulement prouvé par relecture. */
   gratuitsDeconnecterEpic: (profil: string) => appeler<boolean>('gratuits_deconnecter_epic', { profil }),
+  // 0.281.0 : « Se souvenir de moi » d'Epic présent (noms de cookies seulement, Epic n'est pas contacté), ou null.
+  gratuitsEpicConfirmable: (profil: string, programme: boolean) => appeler<boolean | null>('gratuits_epic_confirmable', { profil, programme }),
+  // 0.281.0 : le relevé SANS CLIC de la page « Confirmez votre compte » d'Epic (programmé seulement).
+  gratuitsReleveConfirmationEpic: (profil: string) => appeler<void>('gratuits_releve_confirmation_epic', { profil }),
   gratuitsConnexion: (boutique: 'gog' | 'prime') => appeler<void>('gratuits_connexion', { boutique }),
   /** `profil` : celui qui lance (refusé s'il n'est plus ouvert) ; `programme` (lot LU2b-4a), OBLIGATOIRE : vrai pour un
    * passage automatique, refusé par le cœur pendant un jeu, Taodbox ou un plein écran. */

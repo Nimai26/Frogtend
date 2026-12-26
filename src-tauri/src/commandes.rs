@@ -458,6 +458,11 @@ pub async fn profil_supprimer(app: AppHandle, noyau: State<'_, Noyau>, id: Strin
     let actif = noyau.actif().await.is_some_and(|p| p.id == id);
     let _changement = if actif { Some(noyau.changer_de_profil(partie_suivie(&app), "supprime le profil")?) } else { None };
     let nom = noyau.profils.trouver(&id)?.nom;
+    // 0.281.0 (L2) : le profil ouvert est supprimé : ses pages de passage (son navigateur) se ferment d'abord (une
+    // WebView2 ouverte gênerait l'effacement, et un relevé en route écrirait dans un dossier disparu).
+    if actif {
+        fermer_pages_de_passage(&app);
+    }
     noyau.supprimer_profil(&id, pin.as_deref()).await?;
     app.state::<crate::nexus::Nexus>().oublier_profil(&id);
     // Sa connexion RetroAchievements ne reste pas dans les émulateurs.
@@ -4426,10 +4431,14 @@ fn refuser_si_autre_profil(ouvert: &str, lanceur: &str, programme: bool) -> Resu
 /// `fermer_par_frogtend` (pas d'annonce « fermée par la personne »). Rend un refus « reporté » quand la page a été
 /// fermée pour un autre profil ou une partie ; Ok quand elle est montrée, ou fermée pour une connexion en programmé
 /// (l'interface le dit et suspend le passage).
-async fn montrer_ou_fermer_page(app: &AppHandle, noyau: &Noyau, w: &tauri::WebviewWindow, boutique_gog: bool, lanceur: &str, programme: bool, connexion: bool, quoi: &str) -> Resultat<()> {
+/// `connexion_ailleurs` (Epic, 0.281.0) : l'interface ouvre elle-même la fenêtre de connexion, la page n'est jamais
+/// montrée pour une connexion (même sur un clic).
+#[allow(clippy::too_many_arguments)]
+async fn montrer_ou_fermer_page(app: &AppHandle, noyau: &Noyau, w: &tauri::WebviewWindow, boutique_gog: bool, lanceur: &str, programme: bool, connexion: bool, connexion_ailleurs: bool, quoi: &str) -> Resultat<()> {
     use crate::passages::SortPage;
     let ouvert = noyau.actif().await.map(|p| p.id);
     let sort = crate::passages::sort_de_la_page(programme, lanceur, ouvert.as_deref(), connexion, || reperes_passage(app, noyau));
+    let sort = crate::passages::connexion_ailleurs(sort, connexion, connexion_ailleurs);
     if sort == SortPage::Montrer {
         let _ = w.show();
         let _ = w.set_focus();
@@ -4443,6 +4452,7 @@ async fn montrer_ou_fermer_page(app: &AppHandle, noyau: &Noyau, w: &tauri::Webvi
     let raison = match sort {
         SortPage::FermerAutreProfil => "profil changé",
         SortPage::FermerOccupe(o) => o.code(),
+        _ if !programme => "connexion demandée, la fenêtre de connexion s'ouvre à la place",
         _ => "connexion demandée, passage programmé",
     };
     noyau.journaliser(&format!("page de passage {quoi} fermée sans être montrée ({raison})"));
@@ -4473,7 +4483,7 @@ fn fermer_pages_de_passage(app: &AppHandle) {
 }
 
 /// Les étiquettes des pages de passage (et de connexion) des jeux offerts.
-const PAGES_DE_PASSAGE: [&str; 4] = [FENETRE_EPIC, FENETRE_EPIC_VERIFICATION, FENETRE_GOG, FENETRE_PLAYSTATION];
+const PAGES_DE_PASSAGE: [&str; 5] = [FENETRE_EPIC, FENETRE_EPIC_VERIFICATION, FENETRE_EPIC_CONFIRMATION, FENETRE_GOG, FENETRE_PLAYSTATION];
 
 /// La garde, demandée par l'interface avant chaque étape de la chaîne des passages : le code du motif, ou rien.
 #[tauri::command]
@@ -9471,7 +9481,9 @@ pub async fn gratuits_connexion_epic(app: AppHandle, noyau: State<'_, Noyau>, ou
     if DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(Erreur::Refus(MOTIF_DECONNEXION_EPIC_EN_COURS.into()));
     }
-    let w = fenetre_epic(&app, &dossier_profil_de(&noyau, &p.id), &p.id, "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fstore.epicgames.com%2Fen-US%2F")?;
+    // 0.281.0 : la personne ouvre sa fenêtre pendant le relevé caché de la confirmation : elle gagne (il s'arrête).
+    fermer_releve_epic(&app);
+    let w = fenetre_epic(&app, &dossier_profil_de(&noyau, &p.id), &p.id, crate::epic_confirmation::ADRESSE_CONNEXION_EPIC)?;
     // Lot LU2b-1 : l'interface apprend la fermeture (`gratuits-epic-fermee`, {profil, ouverture}) pour fermer son
     // message et revérifier le compte (« Se souvenir de moi » ne s'efface que sur preuve). `ouverture` : le numéro
     // donné par l'interface à CETTE fenêtre ; la fermeture d'une ancienne fenêtre porte l'ancien numéro.
@@ -9492,12 +9504,63 @@ const FENETRE_EPIC_VERIFICATION: &str = "boutique-epic-verification";
 /// le même navigateur) — jamais une adresse vide (qui rendrait TOUS les cookies). On garde l'union des réponses.
 const ADRESSES_COOKIES_EPIC: [&str; 3] = ["https://www.epicgames.com/", "https://www.epicgames.com/id/", "https://store.epicgames.com/"];
 
+/// 0.281.0 (Seb 26/12) : la fenêtre CACHÉE du relevé de la page « Confirmez votre compte » d'Epic (aucun clic).
+const FENETRE_EPIC_CONFIRMATION: &str = "boutique-epic-confirmation";
+
+/// 0.281.0 : une fenêtre d'Epic est-elle ouverte (connexion ou obtention, vérification ou lecture des cookies, relevé),
+/// ou « Me reconnecter » efface-t-il les cookies ? Alors aucune autre fenêtre cachée d'Epic ne s'ouvre.
+/// L3 : le relevé compte DÈS qu'il a levé son drapeau (avant même sa fenêtre, créée après des lectures sur le disque).
+fn fenetre_epic_ouverte(app: &AppHandle) -> bool {
+    RELEVE_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) || fenetres_epic(app)
+}
+
+/// Les fenêtres d'Epic (et « Me reconnecter »), sans le drapeau du relevé : le relevé s'en sert après avoir levé le
+/// sien.
+fn fenetres_epic(app: &AppHandle) -> bool {
+    DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst)
+        || [FENETRE_EPIC, FENETRE_EPIC_VERIFICATION, FENETRE_EPIC_CONFIRMATION].iter().any(|e| app.get_webview_window(e).is_some())
+}
+
+/// L1 : relu à chaque tour d'attente (vérification, relevé) : le profil ouvert, et en programmé la garde « occupé ».
+async fn interruption_epic(app: &AppHandle, noyau: &Noyau, lanceur: &str, programme: bool) -> Option<crate::epic_confirmation::Interruption> {
+    let ouvert = noyau.actif().await.map(|p| p.id);
+    crate::epic_confirmation::interruption(programme, lanceur, ouvert.as_deref(), || reperes_passage(app, noyau))
+}
+
+/// Le refus « reporté » d'une attente interrompue (motif fermé, reconnu par l'interface : rien n'est compté).
+fn report_interruption(noyau: &Noyau, quoi: &str, i: crate::epic_confirmation::Interruption) -> Erreur {
+    use crate::epic_confirmation::Interruption;
+    let (raison, motif) = match i {
+        Interruption::AutreProfil => ("profil changé".to_string(), crate::passages::refus_profil(true)),
+        Interruption::Occupe(o) => (o.code().to_string(), crate::passages::motif_de_report(o)),
+    };
+    noyau.journaliser(&format!("{quoi} : reportée ({raison})"));
+    Erreur::Refus(motif)
+}
+
+/// 0.281.0 : le refus « reporté : fenêtre ouverte » (motif fermé, reconnu par l'interface : rien n'est compté).
+fn report_fenetre_epic(noyau: &Noyau, quoi: &str) -> Erreur {
+    noyau.journaliser(&format!("{quoi} : reportée (fenêtre Epic ouverte)"));
+    Erreur::Refus(format!("{}{}", crate::passages::PREFIXE_REPORT, crate::passages::MOTIF_FENETRE_OUVERTE))
+}
+
+/// 0.281.0 : la personne ouvre une fenêtre d'Epic (connexion, « Me reconnecter », un clic « Obtenir ») pendant le
+/// relevé caché : il est fermé (elle gagne ; le relevé s'arrête sans rien noter de plus).
+fn fermer_releve_epic(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(FENETRE_EPIC_CONFIRMATION) {
+        let _ = w.close();
+    }
+}
+
 /// Ce que la vérification du compte Epic rend à l'interface : connecté (vrai, faux, ou rien si pas sûr), et, quand il
 /// est connecté, si la connexion est RETENUE (« Se souvenir de moi » : vrai, faux, ou rien si illisible). Lot LU2b-1.
+/// 0.281.0 : `confirmable` = pas connecté ET « Se souvenir de moi » présent (noms de cookies seulement, jamais une
+/// valeur) : Epic demandera seulement de confirmer le compte (« Continuer »).
 #[derive(Debug, Serialize, PartialEq)]
 pub struct VerificationEpic {
     pub connecte: Option<bool>,
     pub retenue: Option<bool>,
+    pub confirmable: bool,
 }
 
 /// Lot LU2b-1 (Seb 22/12) : demande au gestionnaire de cookies de WebView2 les cookies d'Epic du navigateur du profil
@@ -9629,6 +9692,8 @@ pub async fn gratuits_deconnecter_epic(app: AppHandle, noyau: State<'_, Noyau>, 
         }
     }
     let _fin = Fin;
+    // 0.281.0 : la personne a cliqué : le relevé caché de la confirmation s'arrête (elle gagne).
+    fermer_releve_epic(&app);
     let dossier = dossier_profil_de(&noyau, &p.id);
     // Pas de navigateur : rien à effacer (et ouvrir une fenêtre le CRÉERAIT).
     if !crate::gratuits::dossier_navigateur(&dossier).is_dir() {
@@ -9687,21 +9752,20 @@ impl crate::boutiques::NavigateurEpic for NavigateurEpicDuProfil<'_> {
 
 /// Le VRAI état du compte Epic du profil (Seb 20/11 : connecté le 18/11 avant que Frogtend sache le retenir, il voyait
 /// encore « Se connecter ») : la boutique s'ouvre CACHÉE avec le navigateur du profil, le script ne clique sur rien et
-/// dit seulement « connecté » ou « pas connecté ». Vrai / faux, ou None si la page n'a rien dit de sûr (30 s au plus)
-/// ou si une fenêtre d'Epic est déjà ouverte (la personne s'y connecte : on ne la dérange pas). La fenêtre n'est
-/// jamais montrée et se ferme toujours. Lot LU2b-1 : connecté, on dit aussi si la connexion est retenue (« Se souvenir
-/// de moi », d'après le seul NOM du cookie `EPIC_SSO_RM`).
+/// dit seulement « connecté » ou « pas connecté ». Vrai / faux, ou None si la page n'a rien dit de sûr (30 s au plus).
+/// La fenêtre n'est jamais montrée et se ferme toujours. Lot LU2b-1 : connecté, on dit aussi si la connexion est
+/// retenue (« Se souvenir de moi », d'après le seul NOM du cookie `EPIC_SSO_RM`).
+/// 0.281.0 (constat du 26/12) : une fenêtre d'Epic déjà ouverte, ou qui s'ouvre pendant l'attente, donne un refus
+/// « reporté : fenêtre ouverte » (jamais « pas sûr », qui coûtait 6 h à l'interface) ; de même en programmé pendant un
+/// jeu, Taodbox ou un plein écran. Pas connecté : `confirmable` si « Se souvenir de moi » est là. Une connexion PROUVÉE
+/// (connecté + `EPIC_SSO`) rend l'épisode du relevé de la confirmation.
 #[tauri::command]
 pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>, programme: bool) -> Resultat<VerificationEpic> {
-    let pas_sur = VerificationEpic { connecte: None, retenue: None };
+    let pas_sur = VerificationEpic { connecte: None, retenue: None, confirmable: false };
     let p = profil_ouvert(&noyau).await?;
-    // Lot LU2b-4a : programmée (ouverture du profil, minuterie), jamais pendant un jeu, Taodbox ou un plein écran : « pas
-    // sûr », l'état connu est gardé et la vérification se refait au tour suivant.
-    if refuser_si_programme_occupe(&app, &noyau, programme, "vérification Epic").is_err() {
-        return Ok(pas_sur);
-    }
-    if app.get_webview_window(FENETRE_EPIC).is_some() || app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_some() {
-        return Ok(pas_sur);
+    refuser_si_programme_occupe(&app, &noyau, programme, "vérification Epic")?;
+    if fenetre_epic_ouverte(&app) {
+        return Err(report_fenetre_epic(&noyau, "vérification du compte Epic"));
     }
     let dossier = dossier_profil_de(&noyau, &p.id);
     // Un profil qui n'a jamais ouvert de page de boutique n'a pas de navigateur : il n'est donc pas connecté à Epic, et
@@ -9731,13 +9795,28 @@ pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>, pro
         })
         .build()
         .map_err(|e| Erreur::Disque(format!("La vérification d'Epic ne s'ouvre pas ({e}).")))?;
-    let r = tauri::async_runtime::spawn_blocking(move || reception.recv_timeout(std::time::Duration::from_secs(30)).ok())
-        .await
-        .unwrap_or(None);
+    // L1 (0.281.0) : pendant l'attente (30 s au plus), le profil et, en programmé, la garde « occupé » sont relus à
+    // chaque tour : une interruption ferme la page et REPORTE la vérification (rien n'est compté par l'interface).
+    let fin = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let r = loop {
+        if let Ok(r) = reception.try_recv() {
+            break Some(r);
+        }
+        if let Some(i) = interruption_epic(&app, &noyau, &p.id, programme).await {
+            let _ = w.close();
+            return Err(report_interruption(&noyau, "vérification du compte Epic", i));
+        }
+        if fin_d_attente_epic(app.get_webview_window(FENETRE_EPIC).is_some(), app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_none(), std::time::Instant::now() >= fin) {
+            break None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
+    // La page fermée par Frogtend pendant l'attente (changement de profil) : reportée aussi, jamais « pas sûr ».
+    let fermee = app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_none();
     let lu = r.as_ref().and_then(crate::gratuits::compte_epic_vu);
     // Lot LU2b-1 (Seb 22/12) : connecté, la connexion est-elle retenue (« Se souvenir de moi ») ? Lu AVANT de fermer la
     // fenêtre, jamais pendant la fenêtre de connexion (la personne s'y connecte : on ne lit rien).
-    // Trace 0.278.1 (Seb 23/12) : les noms sont lus aussi quand Epic dit « pas connecté », pour le journal seulement.
+    // Trace 0.278.1 (Seb 23/12) : les noms sont lus aussi quand Epic dit « pas connecté » (0.281.0 : « confirmable »).
     let noms = if lu.is_some() && app.get_webview_window(FENETRE_EPIC).is_none() { lire_noms_cookies_epic(&w).await } else { None };
     let souvenir = if lu == Some(true) && noms.is_some() {
         crate::boutiques::decider_se_souvenir_epic(noms.clone())
@@ -9745,30 +9824,243 @@ pub async fn gratuits_verifier_epic(app: AppHandle, noyau: State<'_, Noyau>, pro
         crate::boutiques::SeSouvenirEpic::Illisible
     };
     let _ = w.close();
-    // La fenêtre « Se connecter » ou une obtention s'est ouverte pendant l'attente : leur résultat, plus récent, compte.
-    let vu = if app.get_webview_window(FENETRE_EPIC).is_some() { None } else { lu };
-    let verification = verification_epic(vu, souvenir);
-    noyau.journaliser(&format!("{} [{}]", journal_verification_epic(vu, souvenir), crate::boutiques::trace_cookies_epic(&noms)));
+    // La fenêtre « Se connecter » ou une obtention s'est ouverte pendant l'attente : leur résultat, plus récent, compte ;
+    // la vérification est REPORTÉE (0.281.0), jamais « pas sûr ».
+    let Some(vu) = apres_attente_epic(fermee || app.get_webview_window(FENETRE_EPIC).is_some(), lu) else {
+        return Err(report_fenetre_epic(&noyau, "vérification du compte Epic"));
+    };
+    let (confirmable, rendu) = crate::epic_confirmation::apres_verification(&dossier, vu, &noms, secondes_maintenant());
+    if rendu {
+        noyau.journaliser(&format!("relevé de la confirmation Epic (profil {}) : épisode rendu (connexion prouvée)", p.id));
+    }
+    let verification = verification_epic(vu, souvenir, confirmable);
+    noyau.journaliser(&format!("{} [{}]", journal_verification_epic(vu, souvenir, confirmable), crate::boutiques::trace_cookies_epic(&noms)));
     Ok(verification)
 }
 
-/// Lot LU2b-1 : la forme rendue à l'interface (pure, testée) : « retenue » ne vaut que pour un compte vu connecté.
-fn verification_epic(vu: Option<bool>, souvenir: crate::boutiques::SeSouvenirEpic) -> VerificationEpic {
-    VerificationEpic { connecte: vu, retenue: if vu == Some(true) { souvenir.retenue() } else { None } }
+/// m-f (pure, testée) : l'attente de la vérification s'arrête quand la fenêtre d'Epic de la personne s'ouvre, quand la
+/// page cachée a été fermée, ou au bout des 30 s.
+fn fin_d_attente_epic(fenetre_personne: bool, fermee: bool, ecoulee: bool) -> bool {
+    fenetre_personne || fermee || ecoulee
+}
+
+/// 0.281.0 (pure, testée) : après l'attente, une fenêtre d'Epic APPARUE reporte la vérification (`None`) ; sinon ce que
+/// la page a dit (vrai, faux, ou rien de sûr).
+fn apres_attente_epic(fenetre_apparue: bool, lu: Option<bool>) -> Option<Option<bool>> {
+    if fenetre_apparue {
+        None
+    } else {
+        Some(lu)
+    }
+}
+
+/// Lot LU2b-1 : la forme rendue à l'interface (pure, testée) : « retenue » ne vaut que pour un compte vu connecté,
+/// « confirmable » que pour un compte vu PAS connecté (0.281.0).
+fn verification_epic(vu: Option<bool>, souvenir: crate::boutiques::SeSouvenirEpic, confirmable: bool) -> VerificationEpic {
+    VerificationEpic { connecte: vu, retenue: if vu == Some(true) { souvenir.retenue() } else { None }, confirmable: vu == Some(false) && confirmable }
 }
 
 /// La ligne du journal (pure, testée) : un état, jamais un nom de cookie autre que la règle, ni une valeur.
-fn journal_verification_epic(vu: Option<bool>, souvenir: crate::boutiques::SeSouvenirEpic) -> String {
+fn journal_verification_epic(vu: Option<bool>, souvenir: crate::boutiques::SeSouvenirEpic, confirmable: bool) -> String {
     match vu {
         Some(true) => format!("vérification du compte Epic : connecté (Se souvenir de moi : {})", souvenir.libelle()),
+        Some(false) if confirmable => "vérification du compte Epic : pas connecté, à confirmer (Se souvenir de moi : présent)".into(),
         Some(false) => "vérification du compte Epic : pas connecté".into(),
         None => "vérification du compte Epic : pas sûr (état connu gardé)".into(),
     }
 }
 
+/// 0.281.0 : « Se souvenir de moi » est-il présent dans le navigateur du profil ? Lu par les seuls NOMS des cookies
+/// d'Epic, dans une fenêtre CACHÉE sur `about:blank` : Epic n'est PAS contacté. Sert à savoir, après un passage qui
+/// a répondu « Connexion », si Epic demandera seulement de confirmer le compte. `None` : illisible.
+#[tauri::command]
+pub async fn gratuits_epic_confirmable(app: AppHandle, noyau: State<'_, Noyau>, profil: String, programme: bool) -> Resultat<Option<bool>> {
+    let p = profil_ouvert(&noyau).await?;
+    refuser_si_autre_profil(&p.id, &profil, programme)?;
+    refuser_si_programme_occupe(&app, &noyau, programme, "lecture Epic")?;
+    if fenetre_epic_ouverte(&app) {
+        return Err(report_fenetre_epic(&noyau, "lecture « Se souvenir de moi » d'Epic"));
+    }
+    let dossier = dossier_profil_de(&noyau, &p.id);
+    // Pas de navigateur : rien de retenu (et ouvrir une fenêtre le CRÉERAIT).
+    if !crate::gratuits::dossier_navigateur(&dossier).is_dir() {
+        return Ok(Some(false));
+    }
+    let vide = tauri::Url::parse("about:blank").map_err(|_| Erreur::Refus("Adresse invalide.".into()))?;
+    let w = tauri::WebviewWindowBuilder::new(&app, FENETRE_EPIC_VERIFICATION, tauri::WebviewUrl::External(vide))
+        .title("Epic Games — Frogtend")
+        .inner_size(400.0, 300.0)
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .data_directory(crate::gratuits::dossier_navigateur(&dossier))
+        .on_new_window(crate::gratuits::fenetre_d_automatisation)
+        .on_navigation(|u| u.as_str() == "about:blank")
+        .build()
+        .map_err(|_| report_fenetre_epic(&noyau, "lecture « Se souvenir de moi » d'Epic"))?;
+    let noms = lire_noms_cookies_epic(&w).await;
+    let _ = w.close();
+    let souvenir = crate::boutiques::decider_se_souvenir_epic(noms);
+    noyau.journaliser(&format!("lecture « Se souvenir de moi » d'Epic (profil {}) : {}", p.id, souvenir.libelle()));
+    Ok(souvenir.retenue())
+}
+
+/// 0.281.0 : un relevé de la confirmation tourne (jamais deux à la fois).
+static RELEVE_EPIC_EN_COURS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 0.281.0 (Seb 26/12) : RELEVÉ SANS CLIC de la page « Confirmez votre compte » d'Epic, pour coder le clic de 0.282.0
+/// sur du vrai. PROGRAMMÉ seulement (la personne, elle, a le bouton « Confirmer mon compte Epic », fenêtre visible) :
+/// profil, garde « occupé », aucune fenêtre d'Epic, puis le cœur décide (une fois par déconnexion, notée sur le disque
+/// AVANT d'ouvrir ; jamais deux à moins de 6 h). Fenêtre CACHÉE, jamais montrée, navigation limitée à epicgames.com,
+/// nouvelles fenêtres refusées, ouverte sur l'adresse de connexion habituelle ; le script constant ne rend que des
+/// codes d'une liste fermée. Puis la fenêtre se ferme ; UNE ligne au journal et le petit fichier du relevé.
+#[tauri::command]
+pub async fn gratuits_releve_confirmation_epic(app: AppHandle, noyau: State<'_, Noyau>, profil: String) -> Resultat<()> {
+    let p = profil_ouvert(&noyau).await?;
+    refuser_si_autre_profil(&p.id, &profil, true)?;
+    refuser_si_programme_occupe(&app, &noyau, true, "relevé Epic")?;
+    // L3 : le drapeau est levé AVANT la garde des fenêtres (une vérification ne passe plus entre les deux) ; la garde
+    // qui suit ne regarde que les fenêtres (jamais son propre drapeau).
+    if RELEVE_EPIC_EN_COURS.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err(report_fenetre_epic(&noyau, "relevé de la confirmation Epic"));
+    }
+    struct Fin;
+    impl Drop for Fin {
+        fn drop(&mut self) {
+            RELEVE_EPIC_EN_COURS.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _fin = Fin;
+    if fenetres_epic(&app) {
+        return Err(report_fenetre_epic(&noyau, "relevé de la confirmation Epic"));
+    }
+    let dossier = dossier_profil_de(&noyau, &p.id);
+    let debut = std::time::Instant::now();
+    let (issue, avant, visite) = releve_confirmation_epic(&app, &noyau, &p.id, &dossier).await;
+    let duree = debut.elapsed().as_millis();
+    noyau.journaliser(&crate::epic_confirmation::journal(&p.id, &issue, duree));
+    // L2 : jamais écrit chez un profil supprimé, fermé ou changé pendant le relevé (le dossier n'est jamais recréé).
+    let ouvert = noyau.actif().await.map(|o| o.id);
+    if visite && issue.ecrit_un_releve() && ouvert.as_deref() == Some(p.id.as_str()) && dossier.is_dir() {
+        let _ = crate::epic_confirmation::ecrire_releve(&dossier, &crate::epic_confirmation::FichierReleve::depuis(&issue, secondes_maintenant(), duree, avant));
+    }
+    Ok(())
+}
+
+/// L'attente du relevé, sur la vraie fenêtre : le titre reçu, le drapeau « hors d'Epic », les fenêtres, le profil et la
+/// garde « occupé » relus à chaque tour (`epic_confirmation::suivre_releve`, testée avec un faux).
+struct SuiviDuReleve<'a> {
+    app: &'a AppHandle,
+    noyau: &'a Noyau,
+    profil: &'a str,
+    // Dans un Mutex : le suivi est partagé à travers les `await` (il doit être Sync).
+    reception: std::sync::Mutex<std::sync::mpsc::Receiver<crate::epic_confirmation::RelevePage>>,
+    hors_epic: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    fin: std::time::Instant,
+}
+
+impl crate::epic_confirmation::SuiviReleve for SuiviDuReleve<'_> {
+    fn releve(&mut self) -> Option<crate::epic_confirmation::RelevePage> {
+        self.reception.lock().ok().and_then(|r| r.try_recv().ok())
+    }
+    fn hors_epic(&self) -> bool {
+        self.hors_epic.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn fenetre_de_la_personne(&self) -> bool {
+        self.app.get_webview_window(FENETRE_EPIC).is_some()
+    }
+    async fn interruption(&self) -> Option<crate::epic_confirmation::Interruption> {
+        interruption_epic(self.app, self.noyau, self.profil, true).await
+    }
+    fn fermee(&self) -> bool {
+        self.app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_none()
+    }
+    fn ecoulee(&self) -> bool {
+        std::time::Instant::now() >= self.fin
+    }
+    async fn attendre(&mut self) {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+/// Le relevé lui-même (profil, garde et drapeau sont faits par la commande). S-I1 : la fenêtre s'ouvre d'abord sur
+/// `about:blank` (Epic n'est pas contacté) ; le cœur y lit les NOMS des cookies et décide LUI-MÊME (`avant_visite`) ;
+/// puis la tentative est notée, et seulement alors la page d'Epic est demandée. Rend l'issue et les cookies de
+/// connexion présents avant la visite, et si la visite a eu lieu (tentative notée : seul cas qui écrit un relevé).
+async fn releve_confirmation_epic(app: &AppHandle, noyau: &Noyau, profil: &str, dossier: &std::path::Path) -> (crate::epic_confirmation::Issue, Vec<String>, bool) {
+    use crate::epic_confirmation::{self as ec, Issue};
+    let maintenant = secondes_maintenant();
+    if let Err(i) = ec::decider_releve(dossier, maintenant) {
+        return (i, Vec::new(), false);
+    }
+    let (Ok(vide), Ok(url)) = (tauri::Url::parse("about:blank"), tauri::Url::parse(ec::ADRESSE_CONNEXION_EPIC)) else { return (Issue::FenetreImpossible, Vec::new(), false) };
+    let hors_epic = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (envoi, reception) = std::sync::mpsc::channel::<ec::RelevePage>();
+    let envoi = std::sync::Mutex::new(envoi);
+    let w = tauri::WebviewWindowBuilder::new(app, FENETRE_EPIC_CONFIRMATION, tauri::WebviewUrl::External(vide))
+        .title("Epic Games — Frogtend")
+        .inner_size(1100.0, 800.0)
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .data_directory(crate::gratuits::dossier_navigateur(dossier))
+        .on_new_window(crate::gratuits::fenetre_d_automatisation)
+        .on_navigation({
+            let hors_epic = hors_epic.clone();
+            move |u| ec::naviguer(u, &hors_epic)
+        })
+        .on_page_load(|w, charge| {
+            if matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) && ec::injecter_sur(w.url().ok().as_ref()) {
+                let _ = w.eval(ec::SCRIPT_RELEVE);
+            }
+        })
+        .on_document_title_changed(move |w, titre| {
+            if let Some(r) = ec::titre_crois(w.url().ok().as_ref(), &titre) {
+                let _ = envoi.lock().map(|e| e.send(r));
+            }
+        })
+        .build();
+    let Ok(w) = w else { return (Issue::FenetreImpossible, Vec::new(), false) };
+    let issue = visiter_pour_le_releve(app, noyau, profil, dossier, &w, url, reception, hors_epic, maintenant).await;
+    let _ = w.close();
+    issue
+}
+
+/// La suite du relevé, la fenêtre cachée ouverte sur `about:blank` : la décision du cœur sur les noms des cookies, les
+/// fenêtres et le profil relus, la tentative notée, PUIS seulement la page d'Epic, et l'attente.
+#[allow(clippy::too_many_arguments)]
+async fn visiter_pour_le_releve(
+    app: &AppHandle,
+    noyau: &Noyau,
+    profil: &str,
+    dossier: &std::path::Path,
+    w: &tauri::WebviewWindow,
+    url: tauri::Url,
+    reception: std::sync::mpsc::Receiver<crate::epic_confirmation::RelevePage>,
+    hors_epic: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    maintenant: u64,
+) -> (crate::epic_confirmation::Issue, Vec<String>, bool) {
+    use crate::epic_confirmation::{self as ec, Issue};
+    let noms = lire_noms_cookies_epic(w).await;
+    // m-c / m-d : tout ce qui arrête AVANT la tentative notée (cookies, fenêtre fermée, fenêtre de la personne, partie,
+    // profil) ne consomme pas l'épisode et n'écrit aucun relevé (`visite` faux) ; décidé par `ec::preparer_visite`.
+    let fermee = app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_none();
+    let personne = app.get_webview_window(FENETRE_EPIC).is_some();
+    let interruption = interruption_epic(app, noyau, profil, true).await;
+    let avant = match ec::preparer_visite(dossier, maintenant, &noms, fermee, personne, interruption) {
+        Ok(avant) => avant,
+        Err(i) => return (i, Vec::new(), false),
+    };
+    if w.navigate(url).is_err() {
+        return (Issue::FenetreImpossible, avant, true);
+    }
+    let mut suivi = SuiviDuReleve { app, noyau, profil, reception: std::sync::Mutex::new(reception), hors_epic, fin: std::time::Instant::now() + std::time::Duration::from_secs(ec::ATTENTE_MAX_S) };
+    (ec::suivre_releve(&mut suivi).await, avant, true)
+}
+
 #[cfg(test)]
 mod tests_epic_se_souvenir {
-    use super::{journal_verification_epic, verification_epic, VerificationEpic};
+    use super::{apres_attente_epic, fin_d_attente_epic, garde_cachees_epic, journal_verification_epic, verification_epic, GardeCachees, VerificationEpic};
     use crate::boutiques::SeSouvenirEpic::{Absent, Illisible, Present};
 
     fn corps<'a>(source: &'a str, debut: &str) -> &'a str {
@@ -9776,24 +10068,253 @@ mod tests_epic_se_souvenir {
         &source[d..d + source[d..].find("\n}\n").expect("fin de la fonction")]
     }
 
+    /// Une ligne exacte (et non un `contains` qui laisserait passer `… && false`).
+    fn a_la_ligne(c: &str, ligne: &str) -> bool {
+        c.lines().any(|l| l.trim() == ligne)
+    }
+
     #[test]
     fn retenue_ne_vaut_que_pour_un_compte_connecte() {
-        assert_eq!(verification_epic(Some(true), Present), VerificationEpic { connecte: Some(true), retenue: Some(true) });
-        assert_eq!(verification_epic(Some(true), Absent), VerificationEpic { connecte: Some(true), retenue: Some(false) });
-        assert_eq!(verification_epic(Some(true), Illisible), VerificationEpic { connecte: Some(true), retenue: None });
+        assert_eq!(verification_epic(Some(true), Present, false), VerificationEpic { connecte: Some(true), retenue: Some(true), confirmable: false });
+        assert_eq!(verification_epic(Some(true), Absent, false), VerificationEpic { connecte: Some(true), retenue: Some(false), confirmable: false });
+        assert_eq!(verification_epic(Some(true), Illisible, false), VerificationEpic { connecte: Some(true), retenue: None, confirmable: false });
         for s in [Present, Absent, Illisible] {
-            assert_eq!(verification_epic(Some(false), s), VerificationEpic { connecte: Some(false), retenue: None });
-            assert_eq!(verification_epic(None, s), VerificationEpic { connecte: None, retenue: None });
+            assert_eq!(verification_epic(Some(false), s, false), VerificationEpic { connecte: Some(false), retenue: None, confirmable: false });
+            assert_eq!(verification_epic(None, s, false), VerificationEpic { connecte: None, retenue: None, confirmable: false });
         }
+    }
+
+    /// 0.281.0 : « confirmable » ne vaut que pour un compte vu PAS connecté.
+    #[test]
+    fn confirmable_ne_vaut_que_pour_un_compte_pas_connecte() {
+        assert_eq!(verification_epic(Some(false), Illisible, true), VerificationEpic { connecte: Some(false), retenue: None, confirmable: true });
+        assert!(!verification_epic(Some(true), Present, true).confirmable);
+        assert!(!verification_epic(None, Illisible, true).confirmable);
     }
 
     #[test]
     fn le_journal_ne_dit_qu_un_etat() {
-        assert_eq!(journal_verification_epic(Some(true), Present), "vérification du compte Epic : connecté (Se souvenir de moi : présent)");
-        assert_eq!(journal_verification_epic(Some(true), Absent), "vérification du compte Epic : connecté (Se souvenir de moi : absent)");
-        assert_eq!(journal_verification_epic(Some(true), Illisible), "vérification du compte Epic : connecté (Se souvenir de moi : illisible)");
-        assert_eq!(journal_verification_epic(Some(false), Absent), "vérification du compte Epic : pas connecté");
-        assert_eq!(journal_verification_epic(None, Present), "vérification du compte Epic : pas sûr (état connu gardé)");
+        assert_eq!(journal_verification_epic(Some(true), Present, false), "vérification du compte Epic : connecté (Se souvenir de moi : présent)");
+        assert_eq!(journal_verification_epic(Some(true), Absent, false), "vérification du compte Epic : connecté (Se souvenir de moi : absent)");
+        assert_eq!(journal_verification_epic(Some(true), Illisible, true), "vérification du compte Epic : connecté (Se souvenir de moi : illisible)");
+        assert_eq!(journal_verification_epic(Some(false), Absent, false), "vérification du compte Epic : pas connecté");
+        assert_eq!(journal_verification_epic(Some(false), Illisible, true), "vérification du compte Epic : pas connecté, à confirmer (Se souvenir de moi : présent)");
+        assert_eq!(journal_verification_epic(None, Present, true), "vérification du compte Epic : pas sûr (état connu gardé)");
+    }
+
+    /// 0.281.0 (constat du 26/12) : une fenêtre d'Epic apparue pendant l'attente REPORTE la vérification (jamais « pas
+    /// sûr ») ; sinon ce que la page a dit.
+    /// m-f : la fenêtre de la personne (comme la page fermée ou le délai) arrête l'attente, branchée dans la boucle.
+    #[test]
+    fn l_attente_de_la_verification_s_arrete_sur_la_fenetre_de_la_personne() {
+        assert!(!fin_d_attente_epic(false, false, false));
+        assert!(fin_d_attente_epic(true, false, false), "fenêtre de la personne");
+        assert!(fin_d_attente_epic(false, true, false), "page fermée");
+        assert!(fin_d_attente_epic(false, false, true), "délai");
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        let v = corps(&source, "pub async fn gratuits_verifier_epic(");
+        let boucle = &v[v.find("let r = loop {").unwrap()..v.find("let fermee =").unwrap()];
+        assert!(a_la_ligne(
+            boucle,
+            "if fin_d_attente_epic(app.get_webview_window(FENETRE_EPIC).is_some(), app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_none(), std::time::Instant::now() >= fin) {"
+        ));
+        assert!(boucle.find("fin_d_attente_epic(").unwrap() < boucle.find("break None;").unwrap());
+    }
+
+    #[test]
+    fn une_fenetre_apparue_reporte_la_verification() {
+        for lu in [Some(true), Some(false), None] {
+            assert_eq!(apres_attente_epic(true, lu), None, "{lu:?}");
+            assert_eq!(apres_attente_epic(false, lu), Some(lu));
+        }
+    }
+
+    /// 0.281.0 : une obtention devant la vérification cachée ou le relevé : programmé, reportée ; un clic, refusé pendant
+    /// la vérification, et le relevé fermé (la personne gagne).
+    #[test]
+    fn l_obtention_ne_part_pas_pendant_une_fenetre_cachee() {
+        for p in [true, false] {
+            assert_eq!(garde_cachees_epic(p, false, false), GardeCachees::Libre);
+        }
+        assert_eq!(garde_cachees_epic(true, true, false), GardeCachees::Reporter);
+        assert_eq!(garde_cachees_epic(true, false, true), GardeCachees::Reporter);
+        assert_eq!(garde_cachees_epic(true, true, true), GardeCachees::Reporter);
+        assert_eq!(garde_cachees_epic(false, true, false), GardeCachees::Occupe);
+        assert_eq!(garde_cachees_epic(false, true, true), GardeCachees::Occupe);
+        assert_eq!(garde_cachees_epic(false, false, true), GardeCachees::FermerReleve);
+    }
+
+    /// 0.281.0 : les refus croisés des fenêtres d'Epic (forme du source : une garde retirée est vue).
+    #[test]
+    fn les_fenetres_d_epic_se_refusent_entre_elles() {
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        let f = corps(&source, "fn fenetres_epic(");
+        assert!(f.contains("DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst)"));
+        assert!(f.contains("[FENETRE_EPIC, FENETRE_EPIC_VERIFICATION, FENETRE_EPIC_CONFIRMATION].iter().any(|e| app.get_webview_window(e).is_some())"));
+        // L3 : le drapeau du relevé compte comme une fenêtre ouverte (avant même sa fenêtre).
+        let o = corps(&source, "fn fenetre_epic_ouverte(");
+        assert!(a_la_ligne(o, "RELEVE_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) || fenetres_epic(app)"));
+        let r = corps(&source, "fn report_fenetre_epic(");
+        assert!(r.contains("crate::passages::PREFIXE_REPORT, crate::passages::MOTIF_FENETRE_OUVERTE"));
+        // Vérification, lecture « Se souvenir de moi », relevé : la garde AVANT toute fenêtre.
+        for c in ["pub async fn gratuits_verifier_epic(", "pub async fn gratuits_epic_confirmable(", "pub async fn gratuits_releve_confirmation_epic("] {
+            let b = corps(&source, c);
+            let garde = b.find("if fenetre_epic_ouverte(&app) {").or_else(|| b.find("if fenetres_epic(&app) {")).unwrap_or_else(|| panic!("{c}"));
+            let fenetre = b.find("WebviewWindowBuilder::new(").or_else(|| b.find("releve_confirmation_epic(&app, &noyau, &p.id, &dossier)")).unwrap_or_else(|| panic!("{c} : fenêtre"));
+            assert!(garde < fenetre, "{c} : garde avant la fenêtre");
+            assert!(b.find("refuser_si_programme_occupe(&app, &noyau, ").unwrap() < garde, "{c} : la garde « occupé » d'abord");
+        }
+        // La vérification reporte aussi quand une fenêtre apparaît pendant l'attente.
+        let v = corps(&source, "pub async fn gratuits_verifier_epic(");
+        assert!(v.contains("let Some(vu) = apres_attente_epic(fermee || app.get_webview_window(FENETRE_EPIC).is_some(), lu) else {"));
+        assert!(a_la_ligne(v, "let fermee = app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_none();"));
+        // R7 : l'épisode n'est rendu que sur ce que la page a VU (jamais une valeur forcée).
+        assert!(a_la_ligne(v, "let (confirmable, rendu) = crate::epic_confirmation::apres_verification(&dossier, vu, &noms, secondes_maintenant());"));
+        // L1 : le profil et la garde relus à chaque tour de l'attente, qui est bornée et ferme la page avant le report.
+        let attente = &v[v.find("let r = loop {").expect("boucle d'attente")..v.find("let fermee =").unwrap()];
+        assert!(attente.contains("if let Some(i) = interruption_epic(&app, &noyau, &p.id, programme).await {"));
+        assert!(attente.find("let _ = w.close();").unwrap() < attente.find("return Err(report_interruption(&noyau, \"vérification du compte Epic\", i));").unwrap());
+        assert!(attente.contains("std::time::Instant::now() >= fin") && v.contains("std::time::Duration::from_secs(30)"));
+        assert!(!v.contains("recv_timeout"));
+        assert!(!v.contains("return Ok(pas_sur);\n    }\n    if app.get_webview_window(FENETRE_EPIC)"));
+        // L'obtention : la garde des fenêtres cachées avant toute fenêtre ; la connexion et « Me reconnecter » ferment le
+        // relevé (la personne gagne).
+        let o = corps(&source, &["pub async fn gratuits_obtenir", "_epic("].concat());
+        assert!(o.find("garde_fenetres_cachees_epic(&app, &noyau, programme)?;").unwrap() < o.find("WebviewWindowBuilder::new(").unwrap());
+        let c = corps(&source, "pub async fn gratuits_connexion_epic(");
+        assert!(c.find("fermer_releve_epic(&app);").unwrap() < c.find("fenetre_epic(&app,").unwrap());
+        let d = corps(&source, "pub async fn gratuits_deconnecter_epic(");
+        assert!(d.find("fermer_releve_epic(&app);").unwrap() < d.find("WebviewWindowBuilder::new(").unwrap());
+        let g = corps(&source, &["fn garde_fenetres_cachees", "_epic("].concat());
+        assert!(g.contains("app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_some()") && g.contains("app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_some()"));
+        assert!(a_la_ligne(g, "let releve = app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_some() || RELEVE_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst);"));
+    }
+
+    /// S-I2 : la lecture « Se souvenir de moi » n'ouvre qu'une page vide CACHÉE (Epic n'est pas contacté), pour le seul
+    /// profil ouvert, et sous la garde « occupé » quand elle est programmée.
+    #[test]
+    fn la_lecture_se_souvenir_ne_contacte_pas_epic() {
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        let c = corps(&source, "pub async fn gratuits_epic_confirmable(");
+        assert!(c.lines().next().unwrap().ends_with("profil: String, programme: bool) -> Resultat<Option<bool>> {"));
+        let profil = c.find("refuser_si_autre_profil(&p.id, &profil, programme)?;").expect("profil");
+        let garde = c.find("refuser_si_programme_occupe(&app, &noyau, programme, \"lecture Epic\")?;").expect("garde « occupé » avec programme");
+        let fenetres = c.find("if fenetre_epic_ouverte(&app) {").expect("fenêtres d'Epic");
+        let builder = c.find("WebviewWindowBuilder::new(&app, FENETRE_EPIC_VERIFICATION, tauri::WebviewUrl::External(vide))").expect("fenêtre");
+        assert!(profil < garde && garde < fenetres && fenetres < builder);
+        assert!(a_la_ligne(c, "let vide = tauri::Url::parse(\"about:blank\").map_err(|_| Erreur::Refus(\"Adresse invalide.\".into()))?;"));
+        let b = &c[builder..c.find(".build()").unwrap()];
+        let lignes: Vec<&str> = b.lines().map(str::trim).collect();
+        for l in [".visible(false)", ".focused(false)", ".skip_taskbar(true)", ".on_navigation(|u| u.as_str() == \"about:blank\")", ".on_new_window(crate::gratuits::fenetre_d_automatisation)"] {
+            assert!(lignes.contains(&l), "{l}");
+        }
+        for interdit in ["on_page_load", "eval(", "navigate(", "show()", "set_focus", "ADRESSE_CONNEXION_EPIC", "epicgames"] {
+            assert!(!c.contains(interdit), "{interdit}");
+        }
+        assert_eq!(c.matches("WebviewWindowBuilder::new(").count(), 1);
+    }
+
+    /// R10 : dans les commandes du relevé et de la lecture, rien ne remplace le `profil` reçu avant sa garde.
+    #[test]
+    fn le_profil_recu_n_est_jamais_masque_avant_sa_garde() {
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        for f in ["pub async fn gratuits_epic_confirmable(", "pub async fn gratuits_releve_confirmation_epic("] {
+            let c = corps(&source, f);
+            let garde = c.find("refuser_si_autre_profil(&p.id, &profil, ").unwrap_or_else(|| panic!("{f}"));
+            for masque in ["let profil", "let mut profil", "profil =", "(profil", "profil:"] {
+                let avant = &c[c.find('{').unwrap()..garde];
+                assert!(!avant.contains(masque), "{f} : {masque}");
+            }
+        }
+    }
+
+    /// 0.281.0 : le relevé — programmé seulement, le drapeau levé AVANT la garde des fenêtres, la décision sur le disque
+    /// puis la fenêtre CACHÉE sur `about:blank`, la décision du cœur sur les noms des cookies, la tentative notée AVANT
+    /// d'aller chez Epic ; navigation, script et titre par les fonctions pures testées du module ; une seule règle de
+    /// nouvelles fenêtres (refusées) ; AUCUN clic ni imitation d'entrée (pas de SendInput ni de protocole DevTools).
+    #[test]
+    fn le_releve_ne_clique_jamais_et_ne_se_montre_jamais() {
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        let c = corps(&source, "pub async fn gratuits_releve_confirmation_epic(");
+        assert!(c.lines().next().unwrap().ends_with("profil: String) -> Resultat<()> {"), "aucun paramètre « programme » : programmé seulement");
+        let profil = c.find("refuser_si_autre_profil(&p.id, &profil, true)?;").expect("profil");
+        let garde = c.find("refuser_si_programme_occupe(&app, &noyau, true, \"relevé Epic\")?;").expect("garde");
+        let drapeau = c.find("if RELEVE_EPIC_EN_COURS.swap(true, std::sync::atomic::Ordering::SeqCst) {").expect("drapeau");
+        let fin = c.find("let _fin = Fin;").unwrap();
+        let fenetres = c.find("if fenetres_epic(&app) {").expect("fenêtres, sans son propre drapeau");
+        let releve = c.find("releve_confirmation_epic(&app, &noyau, &p.id, &dossier).await").unwrap();
+        assert!(profil < garde && garde < drapeau && drapeau < fin && fin < fenetres && fenetres < releve);
+        assert!(!c.contains("if fenetre_epic_ouverte(&app) {"), "la garde ne doit pas se voir elle-même");
+        // L2 : le fichier du relevé n'est écrit que pour le profil encore ouvert, dans un dossier qui existe.
+        assert!(a_la_ligne(c, "if visite && issue.ecrit_un_releve() && ouvert.as_deref() == Some(p.id.as_str()) && dossier.is_dir() {"));
+        assert!(c.find("let ouvert = noyau.actif().await.map(|o| o.id);").unwrap() > releve);
+        let r = corps(&source, "async fn releve_confirmation_epic(");
+        let decision = r.find("if let Err(i) = ec::decider_releve(dossier, maintenant) {").expect("décision");
+        let fenetre = r.find("WebviewWindowBuilder::new(app, FENETRE_EPIC_CONFIRMATION, tauri::WebviewUrl::External(vide))").expect("fenêtre sur about:blank");
+        assert!(decision < fenetre);
+        assert!(r.contains("tauri::Url::parse(\"about:blank\")"));
+        let b = &r[fenetre..r.find(".build();").unwrap()];
+        let lignes: Vec<&str> = b.lines().map(str::trim).collect();
+        for attendu in [
+            ".visible(false)",
+            ".focused(false)",
+            ".skip_taskbar(true)",
+            ".on_new_window(crate::gratuits::fenetre_d_automatisation)",
+            "move |u| ec::naviguer(u, &hors_epic)",
+            "if matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) && ec::injecter_sur(w.url().ok().as_ref()) {",
+            "let _ = w.eval(ec::SCRIPT_RELEVE);",
+            "if let Some(r) = ec::titre_crois(w.url().ok().as_ref(), &titre) {",
+        ] {
+            assert!(lignes.contains(&attendu), "{attendu}");
+        }
+        // R12 : une seule règle des nouvelles fenêtres.
+        assert_eq!(b.matches(".on_new_window(").count(), 1);
+        assert_eq!(b.matches(".on_navigation(").count(), 1);
+        assert!(r.contains("let _ = w.close();"));
+        // La visite : noms lus, décision du cœur, fenêtre de la personne et profil relus, tentative notée, PUIS Epic.
+        let v = corps(&source, "async fn visiter_pour_le_releve(");
+        let noms = v.find("let noms = lire_noms_cookies_epic(w).await;").expect("noms");
+        let fermee = v.find("let fermee = app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_none();").expect("fenêtre fermée");
+        let personne = v.find("let personne = app.get_webview_window(FENETRE_EPIC).is_some();").expect("fenêtre de la personne");
+        let inter = v.find("let interruption = interruption_epic(app, noyau, profil, true).await;").expect("profil et garde");
+        let prep = v.find("let avant = match ec::preparer_visite(dossier, maintenant, &noms, fermee, personne, interruption) {").expect("préparation");
+        let visite = v.find("if w.navigate(url).is_err() {").expect("visite");
+        let suivi = v.find("(ec::suivre_releve(&mut suivi).await, avant, true)").expect("suivi");
+        assert!(noms < fermee && fermee < personne && personne < inter && inter < prep && prep < visite && visite < suivi);
+        assert_eq!(v.matches("navigate(").count(), 1);
+        // m-c : un arrêt avant la tentative notée : pas de visite (aucun relevé écrit).
+        assert!(a_la_ligne(v, "Err(i) => return (i, Vec::new(), false),"));
+        assert!(!v.contains("noter_tentative"), "la tentative n'est notée que par preparer_visite");
+        // R4 / L1 : le suivi de la vraie fenêtre (la boucle est testée dans le module avec un faux).
+        let t = corps(&source, "impl crate::epic_confirmation::SuiviReleve for SuiviDuReleve<'_> {");
+        for l in [
+            "self.app.get_webview_window(FENETRE_EPIC).is_some()",
+            "interruption_epic(self.app, self.noyau, self.profil, true).await",
+            "self.app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_none()",
+            "self.hors_epic.load(std::sync::atomic::Ordering::SeqCst)",
+            "std::time::Instant::now() >= self.fin",
+            "self.reception.lock().ok().and_then(|r| r.try_recv().ok())",
+        ] {
+            assert!(a_la_ligne(t, l), "{l}");
+        }
+        assert!(v.contains("std::time::Duration::from_secs(ec::ATTENTE_MAX_S)"));
+        for f in [c, r, v, t] {
+            for interdit in ["SendInput", "CallDevToolsProtocolMethod", "show()", "set_focus", ".click", "dispatchEvent", "journaliser(&format!(\"{titre"] {
+                assert!(!f.contains(interdit), "interdit : {interdit}");
+            }
+        }
+        assert!(!corps(&source, "pub async fn gratuits_epic_confirmable(").contains("SendInput"));
+        // Le script injecté est la constante du module (aucune donnée ajoutée).
+        assert!(!r.contains("format!(\"{}{}\", ec::SCRIPT_RELEVE") && r.matches("SCRIPT_RELEVE").count() == 1);
+    }
+
+    /// L2 : supprimer le profil ouvert ferme d'abord ses pages de passage (son navigateur).
+    #[test]
+    fn supprimer_le_profil_ouvert_ferme_ses_pages() {
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        let c = corps(&source, "pub async fn profil_supprimer(");
+        let fermer = c.find("if actif {\n        fermer_pages_de_passage(&app);\n    }").expect("pages fermées quand le profil ouvert est supprimé");
+        assert!(c.find("let actif = ").unwrap() < fermer && fermer < c.find("noyau.supprimer_profil(&id, pin.as_deref()).await?;").unwrap());
     }
 
     /// La forme envoyée est celle que l'interface attend (`VerificationEpic` de `src/lib/api.ts`, leçon du 21/12).
@@ -9801,11 +10322,14 @@ mod tests_epic_se_souvenir {
     fn la_forme_envoyee_est_celle_de_l_interface() {
         let api = include_str!("../../src/lib/api.ts").replace("\r\n", "\n");
         let ligne = api.lines().find(|l| l.starts_with("export type VerificationEpic =")).expect("type VerificationEpic de l'interface");
-        assert!(ligne.contains("{ connecte: boolean | null; retenue: boolean | null }"), "{ligne}");
+        assert!(ligne.contains("{ connecte: boolean | null; retenue: boolean | null; confirmable: boolean }"), "{ligne}");
         assert!(api.contains("appeler<VerificationEpic>('gratuits_verifier_epic', { programme })"));
-        let v = serde_json::to_value(verification_epic(Some(true), Absent)).unwrap();
-        assert_eq!(v, serde_json::json!({"connecte": true, "retenue": false}));
-        assert_eq!(serde_json::to_value(verification_epic(None, Illisible)).unwrap(), serde_json::json!({"connecte": null, "retenue": null}));
+        assert!(api.contains("appeler<boolean | null>('gratuits_epic_confirmable', { profil, programme })"));
+        assert!(api.contains("appeler<void>('gratuits_releve_confirmation_epic', { profil })"));
+        let v = serde_json::to_value(verification_epic(Some(true), Absent, false)).unwrap();
+        assert_eq!(v, serde_json::json!({"connecte": true, "retenue": false, "confirmable": false}));
+        assert_eq!(serde_json::to_value(verification_epic(None, Illisible, false)).unwrap(), serde_json::json!({"connecte": null, "retenue": null, "confirmable": false}));
+        assert_eq!(serde_json::to_value(verification_epic(Some(false), Illisible, true)).unwrap(), serde_json::json!({"connecte": false, "retenue": null, "confirmable": true}));
     }
 
     /// Exigence de sécurité (Seb 22/12) : la lecture ne touche qu'aux NOMS (et domaines) des cookies d'Epic — jamais
@@ -9844,7 +10368,8 @@ mod tests_epic_se_souvenir {
         let v = corps(&source, "pub async fn gratuits_verifier_epic(");
         let lecture = v.find("lire_noms_cookies_epic(&w).await").expect("lecture branchée");
         let garde = v.find("lu.is_some() && app.get_webview_window(FENETRE_EPIC).is_none()").expect("garde de la fenêtre de connexion");
-        assert!(garde < lecture && lecture < v.find("let _ = w.close();").unwrap());
+        // (La fermeture d'une attente interrompue vient avant, dans la boucle : c'est la DERNIÈRE qui compte ici.)
+        assert!(garde < lecture && lecture < v.rfind("let _ = w.close();").unwrap());
     }
 
     /// « Me reconnecter » : jamais pendant la fenêtre de connexion, fenêtre cachée sur about:blank avec le navigateur du
@@ -9877,8 +10402,9 @@ mod tests_epic_se_souvenir {
             assert!(adresse.starts_with("https://") && adresse.ends_with('/'));
         }
         // Pendant la déconnexion, connexion et obtention Epic refusent.
-        for f in ["pub async fn gratuits_connexion_epic(", "pub async fn gratuits_obtenir_epic("] {
-            let c = corps(&source, f);
+        // (Le nom de l'obtention est coupé en deux : ce module vient AVANT la vraie fonction dans le fichier.)
+        for f in ["pub async fn gratuits_connexion_epic(".to_string(), ["pub async fn gratuits_obtenir", "_epic("].concat()] {
+            let c = corps(&source, &f);
             let refus = c.find("if DECONNEXION_EPIC_EN_COURS.load(").unwrap_or_else(|| panic!("{f}"));
             assert!(refus < c.find("FENETRE_EPIC").unwrap_or(usize::MAX).min(c.find("fenetre_epic(").unwrap_or(usize::MAX)), "{f} : refus avant toute fenêtre");
         }
@@ -9984,6 +10510,47 @@ pub async fn boutique_steam_connexion(app: AppHandle, noyau: State<'_, Noyau>) -
     Ok(())
 }
 
+/// 0.281.0 (constat du 26/12 : une obtention partait pendant la vérification cachée, qui disait alors « pas sûr ») : une
+/// obtention n'ouvre jamais sa fenêtre pendant la vérification (ou la lecture des cookies) ni pendant le relevé de la
+/// confirmation. Programmé : « reporté : fenêtre ouverte ». Un clic : refusé pendant la vérification (l'interface
+/// attend déjà sa fin), et le relevé caché est fermé (la personne gagne).
+fn garde_fenetres_cachees_epic(app: &AppHandle, noyau: &Noyau, programme: bool) -> Resultat<()> {
+    let verification = app.get_webview_window(FENETRE_EPIC_VERIFICATION).is_some();
+    // L3 : le relevé compte dès son drapeau (sa fenêtre vient après des lectures sur le disque).
+    let releve = app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_some() || RELEVE_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst);
+    match garde_cachees_epic(programme, verification, releve) {
+        GardeCachees::Libre => Ok(()),
+        GardeCachees::FermerReleve => {
+            fermer_releve_epic(app);
+            Ok(())
+        }
+        GardeCachees::Reporter => Err(report_fenetre_epic(noyau, "obtention Epic programmée")),
+        GardeCachees::Occupe => Err(Erreur::Refus(MOTIF_EPIC_OCCUPE.into())),
+    }
+}
+
+/// Ce que fait une obtention devant les fenêtres cachées d'Epic (liste fermée).
+#[derive(Debug, PartialEq, Eq)]
+enum GardeCachees {
+    Libre,
+    FermerReleve,
+    Reporter,
+    Occupe,
+}
+
+/// La décision (pure, testée).
+fn garde_cachees_epic(programme: bool, verification: bool, releve: bool) -> GardeCachees {
+    if !verification && !releve {
+        GardeCachees::Libre
+    } else if programme {
+        GardeCachees::Reporter
+    } else if verification {
+        GardeCachees::Occupe
+    } else {
+        GardeCachees::FermerReleve
+    }
+}
+
 /// Obtenir un jeu offert d'Epic, automatiquement : la page officielle s'ouvre CACHÉE, le script de Frogtend clique
 /// « Get » puis « Place Order ». Si ça bloque (connexion, captcha, page changée), la fenêtre s'affiche : la personne
 /// finit elle-même (décision de Seb : B, sinon A).
@@ -10001,6 +10568,7 @@ pub async fn gratuits_obtenir_epic(app: AppHandle, noyau: State<'_, Noyau>, slug
     if DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(Erreur::Refus(MOTIF_DECONNEXION_EPIC_EN_COURS.into()));
     }
+    garde_fenetres_cachees_epic(&app, &noyau, programme)?;
     refuser_si_fenetre_ouverte(&app, &noyau, FENETRE_EPIC, programme, "Epic")?;
     let dossier = dossier_profil_de(&noyau, &p.id);
     let (envoi, reception) = std::sync::mpsc::channel::<crate::gratuits::Obtention>();
@@ -10073,7 +10641,7 @@ pub async fn gratuits_obtenir_epic(app: AppHandle, noyau: State<'_, Noyau>, slug
         }
         // On montre la page : la personne se connecte, résout le captcha, ou clique elle-même. Lot LU2b-4a : jamais à
         // un autre profil ; en programmé, jamais une page de connexion ni pendant un jeu (la page est fermée).
-        _ => montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, r == crate::gratuits::Obtention::Connexion, "Epic").await,
+        _ => montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, r == crate::gratuits::Obtention::Connexion, true, "Epic").await,
     };
     noyau.journaliser(&format!("jeu offert Epic « {slug} » : {r:?}"));
     suite?;
@@ -10436,7 +11004,7 @@ pub async fn gratuits_recuperer(app: AppHandle, noyau: State<'_, Noyau>, boutiqu
         // GOG sont lus, comme après la fenêtre de connexion.
         annoncer_fermeture_gog(&app, &w, &p.id);
         // Lot LU2b-4a : jamais à un autre profil ; en programmé, jamais une page de connexion ni pendant un jeu.
-        montrer_ou_fermer_page(&app, &noyau, &w, true, &profil, programme, r.etat == "connexion", "GOG").await
+        montrer_ou_fermer_page(&app, &noyau, &w, true, &profil, programme, r.etat == "connexion", false, "GOG").await
     };
     noyau.journaliser(&format!("jeux offerts {boutique} : {} obtenu(s), {} déjà, {} à finir, état {}", r.obtenus.len(), r.deja, r.a_finir, r.etat));
     suite?;
@@ -11038,7 +11606,7 @@ pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>, profil: St
         Ok(())
     } else {
         // Lot LU2b-4a : jamais à un autre profil ; en programmé, jamais une page de connexion ni pendant un jeu.
-        montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, matches!(r, RecoltePsPlus::Connexion), "PS Plus").await
+        montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, matches!(r, RecoltePsPlus::Connexion), false, "PS Plus").await
     };
     noyau.journaliser(&format!("jeux PS Plus : {r:?}"));
     suite?;
@@ -22895,9 +23463,9 @@ mod tests_passages_programmes {
     fn les_passages_sont_gardes_avant_la_fenetre_et_avant_show() {
         let s = source();
         for (f, quoi, montrer, etiquette) in [
-            ("pub async fn gratuits_obtenir_epic(app: AppHandle", "\"Epic\"", "_ => montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, r == crate::gratuits::Obtention::Connexion, \"Epic\").await,", "FENETRE_EPIC"),
-            ("pub async fn gratuits_recuperer(app: AppHandle", "\"GOG\"", "montrer_ou_fermer_page(&app, &noyau, &w, true, &profil, programme, r.etat == \"connexion\", \"GOG\").await", "etiquette"),
-            ("pub async fn gratuits_psplus(app: AppHandle", "\"PS Plus\"", "montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, matches!(r, RecoltePsPlus::Connexion), \"PS Plus\").await", "FENETRE_PLAYSTATION"),
+            ("pub async fn gratuits_obtenir_epic(app: AppHandle", "\"Epic\"", "_ => montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, r == crate::gratuits::Obtention::Connexion, true, \"Epic\").await,", "FENETRE_EPIC"),
+            ("pub async fn gratuits_recuperer(app: AppHandle", "\"GOG\"", "montrer_ou_fermer_page(&app, &noyau, &w, true, &profil, programme, r.etat == \"connexion\", false, \"GOG\").await", "etiquette"),
+            ("pub async fn gratuits_psplus(app: AppHandle", "\"PS Plus\"", "montrer_ou_fermer_page(&app, &noyau, &w, false, &profil, programme, matches!(r, RecoltePsPlus::Connexion), false, \"PS Plus\").await", "FENETRE_PLAYSTATION"),
         ] {
             let c = corps(&s, f);
             let entete = c.lines().next().unwrap();
@@ -22930,10 +23498,11 @@ mod tests_passages_programmes {
         let d = corps(&s, "fn refuser_si_fenetre_ouverte(");
         assert!(a_la_ligne(d, "crate::passages::garde_fenetre(programme, app.get_webview_window(etiquette).is_some()).map_err(|m| {"));
         assert!(a_la_ligne(d, "Erreur::Refus(m)"));
-        // La vérification Epic : cachée, sans focus, et « pas sûr » en programmé pendant un jeu.
+        // La vérification Epic : cachée, sans focus, et « reportée » en programmé pendant un jeu (0.281.0 : jamais un
+        // « pas sûr », qui coûtait 6 h à l'interface).
         let v = corps(&s, "pub async fn gratuits_verifier_epic(app: AppHandle");
         assert!(v.lines().next().unwrap().contains("programme: bool)"));
-        assert!(a_la_ligne(v, "if refuser_si_programme_occupe(&app, &noyau, programme, \"vérification Epic\").is_err() {"));
+        assert!(a_la_ligne(v, "refuser_si_programme_occupe(&app, &noyau, programme, \"vérification Epic\")?;"));
         assert!(v.find("refuser_si_programme_occupe").unwrap() < v.find("WebviewWindowBuilder::new(").unwrap());
         let b = &v[v.find("WebviewWindowBuilder::new(").unwrap()..];
         assert!(b[..b.find(".build()").unwrap()].contains(".focused(false)"));
@@ -22966,6 +23535,9 @@ mod tests_passages_programmes {
         let m = corps(&s, "async fn montrer_ou_fermer_page(");
         assert!(a_la_ligne(m, "let ouvert = noyau.actif().await.map(|p| p.id);"));
         assert!(a_la_ligne(m, "let sort = crate::passages::sort_de_la_page(programme, lanceur, ouvert.as_deref(), connexion, || reperes_passage(app, noyau));"));
+        // 0.281.0 (I5) : Epic, une connexion ouverte ailleurs (par l'interface) : la page n'est jamais montrée pour elle.
+        assert!(a_la_ligne(m, "let sort = crate::passages::connexion_ailleurs(sort, connexion, connexion_ailleurs);"));
+        assert!(m.find("connexion_ailleurs(sort,").unwrap() < m.find("if sort == SortPage::Montrer {").unwrap());
         // Un seul show(), dans la branche « Montrer », avant tout le reste.
         assert_eq!(m.matches("w.show()").count(), 1);
         let montrer = m.find("if sort == SortPage::Montrer {").expect("branche Montrer");
@@ -22990,7 +23562,7 @@ mod tests_passages_programmes {
         let x = corps(&s, "pub async fn profil_fermer(");
         let f = x.find("fermer_pages_de_passage(&app);").expect("fermeture");
         assert!(x.find("noyau.changer_de_profil(").unwrap() < f && f < x.find("noyau.fermer().await;").unwrap());
-        assert_eq!(super::PAGES_DE_PASSAGE, [super::FENETRE_EPIC, super::FENETRE_EPIC_VERIFICATION, super::FENETRE_GOG, super::FENETRE_PLAYSTATION]);
+        assert_eq!(super::PAGES_DE_PASSAGE, [super::FENETRE_EPIC, super::FENETRE_EPIC_VERIFICATION, super::FENETRE_EPIC_CONFIRMATION, super::FENETRE_GOG, super::FENETRE_PLAYSTATION]);
         let p = corps(&s, "fn fermer_pages_de_passage(");
         // GOG par `fermer_par_frogtend` (pas d'annonce « fermée par la personne »), les autres par close().
         let lignes: Vec<&str> = p.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();

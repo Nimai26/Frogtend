@@ -1,5 +1,22 @@
 # Notes de version de Frogtend
 
+## 0.281.0 — 🔑 Epic : un état honnête et « Confirmer mon compte Epic »
+
+- Epic garde ta connexion environ 8 heures. Ensuite, il ne redemande pas ton mot de passe : il demande seulement de
+  confirmer ton compte (en général, un clic sur « Continuer »). Frogtend le dit maintenant clairement dans
+  🛒 Boutiques, une seule fois par expiration, et ne t'affiche plus jamais « connecté » à tort.
+- Nouveau bouton « 🔑 Confirmer mon compte Epic » : il ouvre la page d'Epic, tu cliques « Continuer », c'est tout.
+  Il apparaît aussi quand un « Obtenir » ou « Tout obtenir » tombe sur une connexion expirée.
+- Juste après ta confirmation, les jeux Epic en attente sont récupérés tout seuls (si la case « Les obtenir tout
+  seul » est cochée), sans attendre le lendemain.
+- Quand Frogtend vérifie ton compte (30 secondes au plus), le bouton le dit (« ⏳ Vérification du compte… ») et le
+  jeu demandé est obtenu juste après.
+- Corrigé : deux vérifications du compte Epic pouvaient se croiser ; l'une des deux bloquait alors les suivantes pour
+  6 heures et Frogtend ne disait pas que la connexion avait expiré (c'est ce qui s'était passé le 26/12).
+- Préparation du clic automatique sur « Continuer » (prochaine version) : à la prochaine expiration, Frogtend regarde
+  une fois, en coulisse, la forme de la page de confirmation d'Epic. Il ne clique sur rien, ne lit rien de ton
+  compte, et seulement si Epic se souvient de toi ; jamais pendant une partie ni dans Taodbox.
+
 ## 0.280.0 — ⏱ Jeux offerts : jamais pendant une partie
 
 - Les récupérations automatiques des jeux offerts (Epic, PlayStation Plus, GOG) ne partent plus seulement à

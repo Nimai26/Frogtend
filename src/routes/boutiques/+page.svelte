@@ -1,15 +1,17 @@
 <script lang="ts">
   // « Mes boutiques » (lot 9) : les jeux possédés sur les comptes de la personne (Steam d'abord). Ils restent dans son
   // Frogtend et ne remontent jamais dans Firehouse. Jouer et installer passent par la boutique elle-même.
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { adresseImageBoutique, adresseImageParUrl, duree, type JeuBoutique } from '$lib/api';
   import { galaxy, importerGalaxy, lireGalaxy, nomPlateforme, ouvrirDansGalaxy } from '$lib/boutiques/galaxy.svelte';
   import {
+    confirmerCompteEpic,
     connexionEpic,
-    epicExpireeDuProfil,
-    epicRetenueDuProfil,
+    etatEpicDuProfil,
+    lireConfirmableEpic,
+    phraseAttenteEpic,
     PHRASE_EPIC_NON_RETENUE,
-    phraseAlerteEpic,
+    verificationEpicEnCoursDuProfil,
     reconnecterEpic,
     reconnexionEpicEnCours,
     verifierEpic,
@@ -63,10 +65,13 @@
   // Lot LU2b-1 : l'alerte Epic (connexion non retenue, ou expirée) du profil ouvert. Après « Me reconnecter », quand
   // l'alerte disparaît, le focus va au bouton d'Epic encore là (« Changer de compte », sinon « Se connecter à Epic »),
   // comme pour GOG : jamais un focus perdu au clavier ou à la manette.
-  const alerteEpic = $derived(phraseAlerteEpic(etat.profil.gratuits.connectes.epic, epicRetenueDuProfil(), epicExpireeDuProfil()));
+  // 0.281.0 (Seb 26/12) : UN état (connecté, à confirmer, déconnecté, inconnu) et SA phrase, une seule ligne d'alerte.
+  const etatEpic = $derived(etatEpicDuProfil());
+  const alerteEpic = $derived(etatEpic.phrase);
   const alerteNonRetenue = $derived(alerteEpic === PHRASE_EPIC_NON_RETENUE);
   let boutonChangerEpic = $state<HTMLButtonElement | null>(null);
   let boutonConnecterEpic = $state<HTMLButtonElement | null>(null);
+  let boutonConfirmerEpic = $state<HTMLButtonElement | null>(null);
   // Pas un `$state` : l'effet ne dépend que du booléen `alerteNonRetenue`.
   let focusApresAlerte = false;
   async function meReconnecter() {
@@ -89,10 +94,42 @@
       if (!epicAttend) void f();
     };
   }
+  // 0.281.0 : un « Obtenir » ou « Tout obtenir » en route : « Tout obtenir » et « Obtenir » attendent (aria-disabled,
+  // jamais `disabled` qui ferait perdre le focus au clavier et à la manette).
+  const obtentionEnCours = $derived(gratuits.enCours !== null || gratuits.toutEpic);
+  function siObtentionLibre(f: () => unknown) {
+    return () => {
+      if (gratuits.enCours === null && !gratuits.toutEpic) void f();
+    };
+  }
+  // 0.281.0 (I1) : la vérification cachée (30 s au plus) se voit ; pendant elle, une obtention ou « Me reconnecter »,
+  // les boutons de connexion d'Epic attendent (« Confirmer », « Se connecter », « Changer de compte » fermeraient la page
+  // d'Epic en route).
+  const verificationEpic = $derived(verificationEpicEnCoursDuProfil());
+  const epicOccupe = $derived(epicAttend || obtentionEnCours || verificationEpic);
+  function siEpicInoccupe(f: () => unknown) {
+    return () => {
+      if (!epicOccupe) void f();
+    };
+  }
+  // La ligne annoncée : l'attente de la vérification d'abord (avec le jeu qui attend), sinon l'état d'Epic.
+  const titreEnAttente = $derived(gratuits.liste.find((j) => j.slug === gratuits.enCours)?.titre ?? null);
+  const attenteEpic = $derived(phraseAttenteEpic(verificationEpic, titreEnAttente));
+  const ligneEpic = $derived(attenteEpic ?? alerteEpic ?? '');
+  // 0.281.0 : le bouton d'Epic qui avait le focus disparaît (changement d'état) : le focus va au bouton qui le
+  // remplace, à la même place de l'en-tête. Lu AVANT la mise à jour de la page (`$effect.pre`), rien sur `onfocus`.
+  $effect.pre(() => {
+    void etatEpic.etat;
+    const actif = untrack(() => [boutonChangerEpic, boutonConfirmerEpic, boutonConnecterEpic].find((b) => b !== null && b === document.activeElement));
+    if (!actif) return;
+    void tick().then(() => {
+      if (!actif.isConnected) [boutonChangerEpic, boutonConfirmerEpic, boutonConnecterEpic].find((b) => b?.isConnected)?.focus();
+    });
+  });
   $effect(() => {
     if (alerteNonRetenue || !focusApresAlerte) return;
     focusApresAlerte = false;
-    void tick().then(() => (boutonChangerEpic ?? boutonConnecterEpic)?.focus());
+    void tick().then(() => [boutonChangerEpic, boutonConfirmerEpic, boutonConnecterEpic].find((b) => b?.isConnected)?.focus());
   });
 
   let filtre = $state('');
@@ -102,7 +139,9 @@
     lireGog();
     lireGalaxy();
     lireGratuits();
-    verifierEpic();
+    // 0.281.0 : un compte vu déconnecté : « Se souvenir de moi » est-il là (« Confirmer mon compte Epic ») ?
+    // La lecture passe la garde « occupé » du cœur (programme = vrai) : jamais une page cachée pendant une partie.
+    void verifierEpic().then(() => lireConfirmableEpic(true));
     lireEtatsPc();
   });
 
@@ -139,31 +178,36 @@
       <h2>🎁 Jeux offerts</h2>
       <span class="muted">Epic Games, cette semaine</span>
       <span class="espace"></span>
-      {#if etat.profil.gratuits.connectes.epic}
+      {#if etatEpic.etat === 'connecte'}
         <span class="tag ok">✅ Connecté à Epic</span>
-        <button class="btn petit" bind:this={boutonChangerEpic} aria-disabled={epicAttend} onclick={siEpicLibre(connexionEpic)}>Changer de compte</button>
+        <button class="btn petit" bind:this={boutonChangerEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>Changer de compte</button>
+      {:else if etatEpic.etat === 'a_confirmer'}
+        <!-- 0.281.0 : Epic se souvient du compte et demande seulement de le confirmer (« Continuer ») : la fenêtre
+             VISIBLE s'ouvre, la personne y clique elle-même ; « Changer de compte » n'est pas proposé (la page d'Epic
+             le propose déjà). -->
+        <span class="tag warn">🔑 Epic demande une confirmation</span>
+        <button class="btn primary" bind:this={boutonConfirmerEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(confirmerCompteEpic)}>🔑 Confirmer mon compte Epic</button>
       {:else}
-        <button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicAttend} onclick={siEpicLibre(connexionEpic)}>🔑 Se connecter à Epic</button>
+        <button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>🔑 Se connecter à Epic</button>
       {/if}
-      <button class="btn primary" onclick={siEpicLibre(() => obtenirTout(false))} disabled={gratuits.enCours !== null} aria-disabled={epicAttend}>🎁 Tout obtenir</button>
+      <button class="btn primary" onclick={siEpicLibre(siObtentionLibre(() => obtenirTout(false)))} aria-disabled={epicAttend || obtentionEnCours}>🎁 Tout obtenir</button>
     </div>
     <!-- Lot LU2b-1 (Seb 22/12) : connecté sans « Se souvenir de moi », la connexion ne tiendra que quelques heures ; ou la
-         session a expiré (le toast renvoie ici). -->
-    {#if alerteEpic}
-      <p class="ligne-epic alerte" role="status">
-        <span>{alerteEpic}</span>
-        {#if alerteNonRetenue}<button class="btn petit" aria-disabled={epicAttend} onclick={meReconnecter}>{epicAttend ? '⏳ Reconnexion…' : '🔑 Me reconnecter'}</button>{/if}
-      </p>
-    {/if}
+         connexion a expiré, ou Epic demande de confirmer le compte (0.281.0 : une seule ligne, une seule région
+         annoncée ; « Me reconnecter » hors de la région). -->
+    <!-- m2 : la région annoncée est TOUJOURS là (seul son contenu change : un lecteur d'écran l'annonce). -->
+    <div class="ligne-epic" class:alerte={!attenteEpic && !!alerteEpic} class:vide={!ligneEpic}>
+      <span role="status">{ligneEpic}</span>
+      {#if alerteNonRetenue && !attenteEpic}<button class="btn petit" aria-disabled={epicAttend} onclick={meReconnecter}>{epicAttend ? '⏳ Reconnexion…' : '🔑 Me reconnecter'}</button>{/if}
+    </div>
     <label class="auto">
       <input
         type="checkbox"
         checked={etat.profil.gratuits.auto}
         onchange={(e) => reglerToutSeul('epic', e.currentTarget.checked)}
       />
-      Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Si Epic demande une vérification, sa page s’ouvre.
+      Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Si ta connexion expire, aucune page ne s’ouvre toute seule. Si Epic demande de confirmer ton compte, Frogtend te le dit ici : un clic sur « Confirmer mon compte Epic » suffit en général.
     </label>
-    {#if phraseSuspendu('epic')}<p class="ligne-epic alerte" role="status"><span>{phraseSuspendu('epic')}</span></p>{/if}
     {#if gratuits.liste.length}
       <div class="grille offerts">
         {#each gratuits.liste as j (j.slug)}
@@ -177,8 +221,8 @@
             {#if j.obtenu}
               <span class="tag ok">✅ Dans ta bibliothèque</span>
             {:else}
-              <button class="btn petit primary" onclick={() => obtenir(j, false)} disabled={gratuits.enCours !== null}>
-                {gratuits.enCours === j.slug ? 'En cours…' : '🎁 Obtenir'}
+              <button class="btn petit primary" onclick={siObtentionLibre(() => obtenir(j, false))} aria-disabled={obtentionEnCours}>
+                {gratuits.enCours === j.slug ? (verificationEpic ? '⏳ Vérification du compte…' : 'En cours…') : '🎁 Obtenir'}
               </button>
             {/if}
           </div>
@@ -478,6 +522,9 @@
   }
   .ligne-epic.alerte {
     color: var(--warn-texte);
+  }
+  .ligne-epic.vide {
+    margin: 0;
   }
   .secours > summary {
     cursor: pointer;

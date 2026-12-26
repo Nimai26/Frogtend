@@ -352,6 +352,15 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   boutons et la carte aussi sont collés au bord. Marge ou défilement horizontal de la page à vérifier.
   Même défaut sur 🛒 Boutiques (capture du 26/12, skin de Noël) : la ligne sous « Mes boutiques » commence par
   « es jeux installés… ».
+- **Restes de la relecture de 0.281.0** (26/12) : (m5, ancien) le focus se perd quand « Obtenir » devient « ✅ Dans
+  ta bibliothèque » — le replier vers « Tout obtenir » ou la carte suivante ; (L2) `w.close()` est asynchrone :
+  `remove_dir_all` du profil supprimé peut encore buter sur le dossier WebView2 d'une page cachée (attendre la
+  fermeture) ; (m-e) course très courte entre relevé et vérification lancés au même instant sur deux fils (l'interface
+  les sérialise déjà) ; Taodbox : repère discret « Epic demande une confirmation : à faire au bureau » si le clic
+  automatique de 0.282.0 échoue ; la case « Les obtenir tout seul » n'existe pas au canapé (écart ancien, à trancher
+  par Seb).
+- **Test sensible à la charge** : `src/lib/mods/PageModsPc.test.ts` a eu 2 échecs dans un vitest complet lancé
+  pendant `cargo test` (26/12) ; seul, 74/74 trois fois. À rendre indépendant du temps.
 - **Mise à jour des jeux Steam en panne** (capture de Seb, 26/12) : le journal répète depuis sa 26e ligne (mi-décembre)
   « import Steam (connexion) : pas de jeton (connecte-statut-200-pas-json) » ; la page dit « Steam a changé sa
   page ». La boutique répond 200 sans JSON alors que Steam se dit connecté : relever la nouvelle forme (documentation

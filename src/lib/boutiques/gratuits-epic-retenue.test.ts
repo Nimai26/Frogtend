@@ -5,8 +5,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VerificationEpic } from '$lib/api';
 
-const { verifier, connexionEpicApi, deconnecter, toast, fermerToast, confirmer, regler, ecoutes, etatSimule } = vi.hoisted(() => ({
+const { verifier, connexionEpicApi, deconnecter, toast, fermerToast, confirmer, regler, ecoutes, etatSimule, confirmableApi, releveApi } = vi.hoisted(() => ({
   verifier: vi.fn<() => Promise<VerificationEpic>>(),
+  confirmableApi: vi.fn<(profil: string, programme: boolean) => Promise<boolean | null>>(),
+  releveApi: vi.fn<(profil: string) => Promise<void>>(),
   connexionEpicApi: vi.fn<(ouverture: number) => Promise<void>>(),
   deconnecter: vi.fn<(profil: string) => Promise<boolean>>(),
   toast: vi.fn<(...a: unknown[]) => number>(),
@@ -17,11 +19,17 @@ const { verifier, connexionEpicApi, deconnecter, toast, fermerToast, confirmer, 
   etatSimule: {
     profilOuvert: { id: 'seb' } as { id: string } | null,
     pc: { firehouse: { simule: false } },
-    profil: { gratuits: { connectes: { epic: true } as Record<string, boolean> } },
+    profil: { gratuits: { connectes: { epic: true } as Record<string, boolean>, suspendus: { epic: false } as Record<string, boolean>, auto: false } },
   },
 }));
 vi.mock('$lib/api', () => ({
-  api: { gratuitsVerifierEpic: () => verifier(), gratuitsConnexionEpic: (o: number) => connexionEpicApi(o), gratuitsDeconnecterEpic: (p: string) => deconnecter(p) },
+  api: {
+    gratuitsVerifierEpic: () => verifier(),
+    gratuitsConnexionEpic: (o: number) => connexionEpicApi(o),
+    gratuitsDeconnecterEpic: (p: string) => deconnecter(p),
+    gratuitsEpicConfirmable: (p: string, programme: boolean) => confirmableApi(p, programme),
+    gratuitsReleveConfirmationEpic: (p: string) => releveApi(p),
+  },
 }));
 vi.mock('$lib/etat.svelte', () => ({
   etat: etatSimule,
@@ -44,6 +52,14 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 import {
+  confirmerCompteEpic,
+  lireConfirmableEpic,
+  MESSAGE_CONFIRMATION_EPIC,
+  MESSAGE_EPIC_A_CONFIRMER,
+  oublierVerificationsEpic,
+  PHRASE_EPIC_A_CONFIRMER,
+  PREFIXE_GARDE,
+  SUFFIXE_REPRISE_EPIC,
   ACCORD_RECONNEXION_EPIC,
   alerteEpicNonRetenue,
   apresFermetureEpic,
@@ -61,7 +77,8 @@ import {
   MESSAGE_SESSION_EPIC_PERDUE,
   PHRASE_EPIC_EXPIREE,
   PHRASE_EPIC_NON_RETENUE,
-  phraseAlerteEpic,
+  etatEpic,
+  etatEpicDuProfil,
   reconnecterEpic,
   reconnexionEpicEnCours,
   verifierEpic,
@@ -94,8 +111,14 @@ beforeEach(() => {
   ecoutes.clear();
   gratuits.epicRetenue = null;
   gratuits.epicExpiree = null;
+  gratuits.epicConfirmable = null;
   gratuits.enCours = null;
   gratuits.reconnexionEpic = null;
+  confirmableApi.mockReset().mockResolvedValue(null);
+  releveApi.mockReset().mockResolvedValue(undefined);
+  etatSimule.profil.gratuits.suspendus.epic = false;
+  etatSimule.profil.gratuits.auto = false;
+  oublierVerificationsEpic();
 });
 
 describe('la phrase d’alerte Epic', () => {
@@ -109,13 +132,14 @@ describe('la phrase d’alerte Epic', () => {
   });
 
   it('non retenue, expirée, ou rien', () => {
-    expect(phraseAlerteEpic(true, false, false)).toBe(PHRASE_EPIC_NON_RETENUE);
-    expect(phraseAlerteEpic(true, true, false)).toBeNull();
-    expect(phraseAlerteEpic(true, null, false)).toBeNull();
-    expect(phraseAlerteEpic(false, null, true)).toBe(PHRASE_EPIC_EXPIREE);
-    expect(phraseAlerteEpic(false, null, false)).toBeNull();
+    const e = (connecte: boolean, retenue: boolean | null, vuDeconnecte: boolean) => etatEpic({ connecte, retenue, vuDeconnecte, confirmable: null, suspendu: false });
+    expect(e(true, false, false)).toEqual({ etat: 'connecte', phrase: PHRASE_EPIC_NON_RETENUE });
+    expect(e(true, true, false)).toEqual({ etat: 'connecte', phrase: null });
+    expect(e(true, null, false)).toEqual({ etat: 'connecte', phrase: null });
+    expect(e(false, null, true)).toEqual({ etat: 'deconnecte', phrase: PHRASE_EPIC_EXPIREE });
+    expect(e(false, null, false)).toEqual({ etat: 'inconnu', phrase: null });
     // Connecté de nouveau : l'expiration ne se dit plus.
-    expect(phraseAlerteEpic(true, true, true)).toBeNull();
+    expect(e(true, true, true)).toEqual({ etat: 'connecte', phrase: null });
   });
 
   it('la phrase est claire pour un novice : quelques heures, la case à cocher, le bouton', () => {
@@ -130,39 +154,39 @@ describe('la phrase d’alerte Epic', () => {
 describe('verifierEpic et « Se souvenir de moi »', () => {
   it('absent : l’alerte s’affiche pour ce profil, sans toast', async () => {
     nouveauProfil();
-    verifier.mockResolvedValue({ connecte: true, retenue: false });
+    verifier.mockResolvedValue({ connecte: true, retenue: false, confirmable: false });
     await verifierEpic();
     expect(epicRetenueDuProfil()).toBe(false);
-    expect(phraseAlerteEpic(true, epicRetenueDuProfil(), epicExpireeDuProfil())).toBe(PHRASE_EPIC_NON_RETENUE);
+    expect(etatEpicDuProfil().phrase).toBe(PHRASE_EPIC_NON_RETENUE);
     expect(toast).not.toHaveBeenCalled();
   });
 
   it('présent : pas d’alerte', async () => {
     nouveauProfil();
-    verifier.mockResolvedValue({ connecte: true, retenue: true });
+    verifier.mockResolvedValue({ connecte: true, retenue: true, confirmable: false });
     await verifierEpic();
     expect(epicRetenueDuProfil()).toBe(true);
-    expect(phraseAlerteEpic(true, epicRetenueDuProfil(), epicExpireeDuProfil())).toBeNull();
+    expect(etatEpicDuProfil().phrase).toBeNull();
     expect(toast).not.toHaveBeenCalled();
   });
 
   it('illisible : rien d’inquiétant, pas d’alerte', async () => {
     nouveauProfil();
-    verifier.mockResolvedValue({ connecte: true, retenue: null });
+    verifier.mockResolvedValue({ connecte: true, retenue: null, confirmable: false });
     await verifierEpic();
     expect(epicRetenueDuProfil()).toBeNull();
-    expect(phraseAlerteEpic(true, epicRetenueDuProfil(), epicExpireeDuProfil())).toBeNull();
+    expect(etatEpicDuProfil().phrase).toBeNull();
     expect(toast).not.toHaveBeenCalled();
   });
 
   it('un autre profil ne voit jamais l’état lu pour le premier, et l’état est oublié à sa vérification', async () => {
     const premier = nouveauProfil();
-    verifier.mockResolvedValue({ connecte: true, retenue: false });
+    verifier.mockResolvedValue({ connecte: true, retenue: false, confirmable: false });
     await verifierEpic();
     expect(gratuits.epicRetenue).toEqual({ profil: premier, retenue: false });
     nouveauProfil();
     expect(epicRetenueDuProfil()).toBeNull();
-    verifier.mockResolvedValue({ connecte: null, retenue: null });
+    verifier.mockResolvedValue({ connecte: null, retenue: null, confirmable: false });
     await verifierEpic();
     expect(gratuits.epicRetenue).toBeNull();
   });
@@ -173,7 +197,7 @@ describe('verifierEpic et « Se souvenir de moi »', () => {
     verifier.mockReturnValue(attente.p);
     const v = verifierEpic();
     const second = nouveauProfil();
-    attente.resoudre({ connecte: true, retenue: false });
+    attente.resoudre({ connecte: true, retenue: false, confirmable: false });
     await v;
     expect(gratuits.epicRetenue).toBeNull();
     expect(regler).not.toHaveBeenCalled();
@@ -183,7 +207,7 @@ describe('verifierEpic et « Se souvenir de moi »', () => {
 
   it('pas sûr : rien n’est noté', async () => {
     nouveauProfil();
-    verifier.mockResolvedValue({ connecte: null, retenue: null });
+    verifier.mockResolvedValue({ connecte: null, retenue: null, confirmable: false });
     await verifierEpic();
     expect(gratuits.epicRetenue).toBeNull();
     expect(regler).not.toHaveBeenCalled();
@@ -191,13 +215,13 @@ describe('verifierEpic et « Se souvenir de moi »', () => {
 
   it('session perdue : toast court qui renvoie à la page, et la page dit quoi faire', async () => {
     nouveauProfil(true);
-    verifier.mockResolvedValue({ connecte: false, retenue: null });
+    verifier.mockResolvedValue({ connecte: false, retenue: null, confirmable: false });
     await verifierEpic();
     expect(toast).toHaveBeenCalledWith(MESSAGE_SESSION_EPIC_PERDUE, 'alerte');
     expect(MESSAGE_SESSION_EPIC_PERDUE).toContain('🛒 Boutiques');
     expect(regler).toHaveBeenCalledWith('gratuits.connectes.epic', false);
     expect(epicExpireeDuProfil()).toBe(true);
-    expect(phraseAlerteEpic(false, epicRetenueDuProfil(), epicExpireeDuProfil())).toBe(PHRASE_EPIC_EXPIREE);
+    expect(etatEpicDuProfil()).toEqual({ etat: 'deconnecte', phrase: PHRASE_EPIC_EXPIREE });
     // Un autre profil ne voit pas l'expiration du premier.
     nouveauProfil(false);
     expect(epicExpireeDuProfil()).toBe(false);
@@ -214,7 +238,7 @@ describe('les messages de connexion à Epic', () => {
 
   it('le message reste jusqu’à la connexion ; à la fermeture de la fenêtre, le compte est revérifié (même déjà vérifié)', async () => {
     const id = nouveauProfil();
-    verifier.mockResolvedValue({ connecte: true, retenue: false });
+    verifier.mockResolvedValue({ connecte: true, retenue: false, confirmable: false });
     await verifierEpic();
     await connexionEpic();
     expect(toast).toHaveBeenCalledWith(MESSAGE_CONNEXION_EPIC, undefined, { jusquaFermeture: true });
@@ -223,7 +247,7 @@ describe('les messages de connexion à Epic', () => {
     expect(fermerToast).toHaveBeenCalledWith(42);
     expect(epicRetenueDuProfil()).toBe(false);
     // La fenêtre se ferme : revérification forcée, l'état suit ce que le navigateur montre.
-    verifier.mockResolvedValue({ connecte: true, retenue: true });
+    verifier.mockResolvedValue({ connecte: true, retenue: true, confirmable: false });
     await apresFermetureEpic(id, 0);
     expect(verifier).toHaveBeenCalledTimes(2);
     expect(epicRetenueDuProfil()).toBe(true);
@@ -284,7 +308,7 @@ describe('les messages de connexion à Epic', () => {
     nouveauProfil();
     await connexionEpic();
     nouveauProfil();
-    verifier.mockResolvedValue({ connecte: null, retenue: null });
+    verifier.mockResolvedValue({ connecte: null, retenue: null, confirmable: false });
     await verifierEpic();
     expect(fermerToast).toHaveBeenCalledWith(42);
   });
@@ -316,7 +340,7 @@ describe('« Me reconnecter »', () => {
 
   it('accepté et prouvé : déconnexion du profil qui a cliqué, puis la page de connexion ; l’ancien état est oublié', async () => {
     const id = nouveauProfil();
-    verifier.mockResolvedValue({ connecte: true, retenue: false });
+    verifier.mockResolvedValue({ connecte: true, retenue: false, confirmable: false });
     await verifierEpic();
     confirmer.mockResolvedValue(true);
     const ordre: string[] = [];
@@ -393,5 +417,113 @@ describe('« Me reconnecter »', () => {
     expect(connexionEpicApi).not.toHaveBeenCalled();
     expect(regler).not.toHaveBeenCalled();
     expect(gratuits.reconnexionEpic).toBeNull();
+  });
+});
+
+// ───────────────────────────── 0.281.0 (Seb 26/12) ─────────────────────────────
+
+describe('etatEpic (pur) : un état, une phrase', () => {
+  const base = { connecte: false, retenue: null, vuDeconnecte: true, confirmable: null as boolean | null, suspendu: false };
+  it('à confirmer seulement si vu déconnecté ET « Se souvenir de moi » présent', () => {
+    expect(etatEpic({ ...base, confirmable: true })).toEqual({ etat: 'a_confirmer', phrase: PHRASE_EPIC_A_CONFIRMER });
+    expect(etatEpic({ ...base, confirmable: false }).etat).toBe('deconnecte');
+    expect(etatEpic({ ...base, confirmable: null }).etat).toBe('deconnecte');
+    expect(etatEpic({ ...base, vuDeconnecte: false, confirmable: true })).toEqual({ etat: 'inconnu', phrase: null });
+    expect(etatEpic({ ...base, connecte: true, confirmable: true }).etat).toBe('connecte');
+  });
+  it('la reprise des jeux offerts se dit à la fin de LA phrase (plus de seconde ligne)', () => {
+    expect(etatEpic({ ...base, confirmable: true, suspendu: true }).phrase).toBe(`${PHRASE_EPIC_A_CONFIRMER} ${SUFFIXE_REPRISE_EPIC}`);
+    expect(etatEpic({ ...base, suspendu: true }).phrase).toBe(`${PHRASE_EPIC_EXPIREE} ${SUFFIXE_REPRISE_EPIC}`);
+    expect(etatEpic({ ...base, connecte: true, retenue: false, suspendu: true }).phrase).toBe(PHRASE_EPIC_NON_RETENUE);
+  });
+  it('des phrases pour un novice : jamais « session », « Continuer » et « Continue », plus de « un clic suffit » faux', () => {
+    for (const t of [PHRASE_EPIC_A_CONFIRMER, MESSAGE_CONFIRMATION_EPIC, MESSAGE_EPIC_A_CONFIRMER, PHRASE_EPIC_EXPIREE, SUFFIXE_REPRISE_EPIC]) {
+      expect(t.toLowerCase()).not.toContain('session');
+      expect(t).not.toContain('switch-account');
+    }
+    expect(PHRASE_EPIC_A_CONFIRMER).toContain('« Continuer » (« Continue »)');
+    expect(PHRASE_EPIC_A_CONFIRMER).toContain('« Confirmer mon compte Epic »');
+    expect(PHRASE_EPIC_A_CONFIRMER).toContain('sans mot de passe');
+    expect(MESSAGE_CONFIRMATION_EPIC).toContain('Frogtend ne voit jamais ni l’un ni l’autre');
+    expect(PHRASE_EPIC_EXPIREE).not.toContain('un clic sur ton compte suffit');
+    expect(PREFIXE_GARDE).not.toContain('Pendant ta partie');
+  });
+});
+
+describe('« Confirmable » appris de la vérification et de la lecture des cookies', () => {
+  it('la vérification « pas connecté, confirmable » : état « à confirmer » et son message (un seul)', async () => {
+    nouveauProfil(true);
+    verifier.mockResolvedValue({ connecte: false, retenue: null, confirmable: true });
+    await verifierEpic();
+    expect(etatEpicDuProfil()).toEqual({ etat: 'a_confirmer', phrase: PHRASE_EPIC_A_CONFIRMER });
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(MESSAGE_EPIC_A_CONFIRMER, 'alerte');
+    // Un autre profil ne voit pas « à confirmer ».
+    nouveauProfil(false);
+    expect(etatEpicDuProfil().etat).toBe('inconnu');
+  });
+
+  it('un compte jamais connecté (ni connu, ni retenu) n’est pas dit « expiré »', async () => {
+    nouveauProfil(false);
+    verifier.mockResolvedValue({ connecte: false, retenue: null, confirmable: false });
+    await verifierEpic();
+    expect(etatEpicDuProfil()).toEqual({ etat: 'inconnu', phrase: null });
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('lireConfirmableEpic : seulement un compte vu déconnecté, une fois, et jamais pour un autre profil', async () => {
+    const id = nouveauProfil(false);
+    await lireConfirmableEpic(false);
+    expect(confirmableApi).not.toHaveBeenCalled();
+    gratuits.epicExpiree = id;
+    confirmableApi.mockResolvedValue(true);
+    await lireConfirmableEpic(false);
+    expect(confirmableApi).toHaveBeenCalledWith(id, false);
+    expect(etatEpicDuProfil().etat).toBe('a_confirmer');
+    await lireConfirmableEpic(false);
+    expect(confirmableApi).toHaveBeenCalledTimes(1);
+    // Un changement de profil pendant la lecture : rien n'est noté.
+    const autre = nouveauProfil(false);
+    gratuits.epicExpiree = autre;
+    const attente = differee<boolean | null>();
+    confirmableApi.mockReturnValue(attente.p);
+    const l = lireConfirmableEpic(false);
+    nouveauProfil(false);
+    attente.resoudre(true);
+    await l;
+    expect(gratuits.epicConfirmable?.profil).not.toBe(autre);
+  });
+
+  it('une connexion vue oublie « à confirmer » et l’expiration', async () => {
+    const id = nouveauProfil(false);
+    gratuits.epicExpiree = id;
+    gratuits.epicConfirmable = { profil: id, valeur: true };
+    await (await import('./gratuits.svelte')).noterConnexion('epic', 'obtenu', id);
+    expect(gratuits.epicExpiree).toBeNull();
+    expect(gratuits.epicConfirmable).toBeNull();
+    expect(etatEpicDuProfil().etat).toBe('connecte');
+  });
+});
+
+describe('« 🔑 Confirmer mon compte Epic »', () => {
+  it('ouvre la fenêtre VISIBLE de connexion, avec le message de confirmation ; jamais le relevé ni « Me reconnecter »', async () => {
+    const id = nouveauProfil(false);
+    await confirmerCompteEpic();
+    expect(connexionEpicApi).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(MESSAGE_CONFIRMATION_EPIC, undefined, { jusquaFermeture: true });
+    expect(releveApi).not.toHaveBeenCalled();
+    expect(deconnecter).not.toHaveBeenCalled();
+    expect(confirmer).not.toHaveBeenCalled();
+    // La réussite passe par le chemin de la connexion.
+    ecoutes.get('gratuits-connecte')?.({ payload: { boutique: 'epic', profil: id } });
+    expect(fermerToast).toHaveBeenCalledWith(42);
+  });
+
+  it('pendant « Me reconnecter » : refus clair, rien d’ouvert', async () => {
+    const id = nouveauProfil(false);
+    gratuits.reconnexionEpic = id;
+    await confirmerCompteEpic();
+    expect(connexionEpicApi).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(MESSAGE_RECONNEXION_EPIC_EN_COURS, 'alerte');
   });
 });

@@ -138,6 +138,17 @@ pub enum SortPage {
     FermerOccupe(Occupation),
 }
 
+/// 0.281.0 (Epic, un clic qui tombe sur « Connexion ») : l'interface ouvre elle-même la VRAIE fenêtre de connexion ;
+/// la page du jeu n'est donc pas montrée (elle se montrait puis se refermait 300 ms plus tard : elle clignotait). Pur,
+/// testé : seule une page qui devait se montrer pour une connexion devient « fermée pour une connexion ».
+pub fn connexion_ailleurs(sort: SortPage, connexion: bool, ailleurs: bool) -> SortPage {
+    if connexion && ailleurs && sort == SortPage::Montrer {
+        SortPage::FermerConnexion
+    } else {
+        sort
+    }
+}
+
 /// Le sort de la page (pur, testé). Le profil d'abord (dans les deux modes), puis, en programmé seulement, la connexion,
 /// puis la garde (lue en dernier, juste avant le `show()`).
 /// Ce que rend la commande selon le sort de sa page (pur, testé) : montrée, ou fermée pour une connexion en programmé
@@ -322,6 +333,16 @@ mod tests {
         assert_eq!(garde_fenetre(true, false), Ok(()));
         assert_eq!(garde_fenetre(false, true), Ok(()));
         assert_eq!(garde_fenetre(false, false), Ok(()));
+    }
+
+    #[test]
+    fn une_connexion_ouverte_ailleurs_ne_montre_pas_la_page() {
+        assert_eq!(connexion_ailleurs(SortPage::Montrer, true, true), SortPage::FermerConnexion);
+        assert_eq!(connexion_ailleurs(SortPage::Montrer, true, false), SortPage::Montrer, "GOG, PS Plus : la page se montre");
+        assert_eq!(connexion_ailleurs(SortPage::Montrer, false, true), SortPage::Montrer, "un captcha se montre toujours");
+        assert_eq!(connexion_ailleurs(SortPage::FermerAutreProfil, true, true), SortPage::FermerAutreProfil);
+        assert_eq!(connexion_ailleurs(SortPage::FermerOccupe(Occupation::Partie), true, true), SortPage::FermerOccupe(Occupation::Partie));
+        assert_eq!(refus_de_la_page(connexion_ailleurs(SortPage::Montrer, true, true), false), Ok(()), "un clic : rien de refusé");
     }
 
     #[test]

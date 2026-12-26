@@ -2,7 +2,7 @@
 // (connexion, captcha, page changée), la page de la boutique s'affiche et on finit soi-même. Epic pour commencer.
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { api, type JeuOffert, type Recolte, type RecoltePsPlus } from '$lib/api';
+import { api, type JeuOffert, type Recolte, type RecoltePsPlus, type VerificationEpic } from '$lib/api';
 import { confirmer, fermerToast, toast } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus, type TypeToast } from '$lib/dialogues/messages';
 import { etat, reglerProfil } from '$lib/etat.svelte';
@@ -18,7 +18,10 @@ export const gratuits = $state<{
   gogDeconnecte: boolean;
   epicRetenue: { profil: string; retenue: boolean | null } | null;
   epicExpiree: string | null;
+  epicConfirmable: { profil: string; valeur: boolean | null } | null;
   reconnexionEpic: string | null;
+  verificationEpic: string | null;
+  toutEpic: boolean;
 }>({
   liste: [],
   enCours: null,
@@ -34,8 +37,17 @@ export const gratuits = $state<{
   epicRetenue: null,
   // Le profil dont la session Epic a été trouvée expirée (la page le dit, le toast y renvoie) ; en mémoire seulement.
   epicExpiree: null,
+  // 0.281.0 (Seb 26/12) : compte vu déconnecté, « Se souvenir de moi » est-il là (Epic demandera seulement de confirmer
+  // le compte, « Continuer ») ? Lu par le cœur (noms de cookies seulement) ; en mémoire, pour CE profil seulement.
+  epicConfirmable: null,
   // Lot LU2b-1 : « Me reconnecter » tourne pour ce profil (déconnexion du navigateur) : les boutons d'Epic attendent.
   reconnexionEpic: null,
+  // 0.281.0 : la page cachée de la vérification (ou la lecture de « Se souvenir de moi ») tourne pour ce profil (30 s au
+  // plus) : la page le dit, et les boutons d'Epic attendent.
+  verificationEpic: null,
+  // 0.281.0 : « Tout obtenir » d'Epic tourne (un clic ou le passage automatique) : un `$state`, pour que les boutons ne
+  // clignotent pas entre deux jeux.
+  toutEpic: false,
 });
 
 /** Ce que Frogtend conseille pour qu'Epic garde la connexion, et le code qu'Epic peut demander (lot LU2b-1). */
@@ -46,9 +58,25 @@ export const CONSEIL_SE_SOUVENIR_EPIC =
 export const PHRASE_EPIC_NON_RETENUE =
   '⚠ Epic ne gardera ta connexion que quelques heures, puis il faudra te reconnecter. Pour l’éviter, clique « Me reconnecter » et coche « Se souvenir de moi » (« Remember me ») sur la page d’Epic.';
 
-/** La phrase de la page quand la session Epic du profil a expiré (le toast y renvoie). */
+/** La phrase de la page quand la connexion Epic du profil a expiré et qu'Epic ne se souvient pas du compte (il faudra
+ * se reconnecter vraiment). */
 export const PHRASE_EPIC_EXPIREE =
-  '⚠ Ta connexion à Epic a expiré. Clique « Se connecter à Epic » (en général, un clic sur ton compte suffit) et coche « Se souvenir de moi » (« Remember me ») sur la page d’Epic, pour qu’elle dure.';
+  '⚠ Ta connexion à Epic a expiré. Clique « Se connecter à Epic », reconnecte-toi et coche « Se souvenir de moi » (« Remember me ») sur la page d’Epic, pour qu’elle dure.';
+
+/** 0.281.0 (Seb 26/12) : la phrase quand Epic se souvient du compte et demande seulement de le confirmer. */
+export const PHRASE_EPIC_A_CONFIRMER =
+  '⚠ Epic demande de confirmer que c’est bien toi. C’est en général un clic sur « Continuer » (« Continue »), sans mot de passe : clique « Confirmer mon compte Epic ».';
+
+/** La fin de la phrase quand les jeux offerts attendent la reconnexion (case « tout seul » cochée). */
+export const SUFFIXE_REPRISE_EPIC = 'Les jeux offerts reprendront tout seuls juste après.';
+
+/** Le message gardé à l'écran pendant que la fenêtre de confirmation est ouverte (0.281.0). */
+export const MESSAGE_CONFIRMATION_EPIC =
+  '🔑 Sur la page d’Epic, clique « Continuer » (« Continue »), puis ferme la fenêtre. Si Epic te demande ton mot de passe ou un code, tape-le toi-même : Frogtend ne voit jamais ni l’un ni l’autre.';
+
+/** Le toast quand Epic demande de confirmer le compte (0.281.0) : court, il renvoie au bouton de 🛒 Boutiques. */
+export const MESSAGE_EPIC_A_CONFIRMER =
+  '🔑 Epic demande de confirmer ton compte : va dans 🛒 Boutiques et clique « Confirmer mon compte Epic » (en général un clic, sans mot de passe).';
 
 /** Faut-il prévenir que la connexion Epic ne tiendra que quelques heures (pur, testé) ? Seulement si le compte est
  * connecté ET que « Se souvenir de moi » est absent ; illisible (null) ou inconnu : rien d'inquiétant à dire. */
@@ -56,11 +84,68 @@ export function alerteEpicNonRetenue(connecte: boolean, retenue: boolean | null 
   return connecte && retenue === false;
 }
 
-/** La phrase d'alerte Epic de la page (pur, testé) : non retenue (connecté), ou expirée (pas connecté), sinon rien. */
-export function phraseAlerteEpic(connecte: boolean, retenue: boolean | null | undefined, expiree: boolean): string | null {
-  if (alerteEpicNonRetenue(connecte, retenue)) return PHRASE_EPIC_NON_RETENUE;
-  if (!connecte && expiree) return PHRASE_EPIC_EXPIREE;
-  return null;
+/** L'état du compte Epic tel que la page le montre (0.281.0) : un seul à la fois. */
+export type EtatEpic = 'connecte' | 'a_confirmer' | 'deconnecte' | 'inconnu';
+
+/** Ce que l'état se calcule (tout pour le profil ouvert). */
+export interface EntreesEtatEpic {
+  /** Le compte est retenu connecté (réglage du profil). */
+  connecte: boolean;
+  /** « Se souvenir de moi » lu (connecté seulement). */
+  retenue: boolean | null | undefined;
+  /** Le compte a été VU déconnecté (vérification, passage « Connexion », ou passage automatique suspendu). */
+  vuDeconnecte: boolean;
+  /** « Se souvenir de moi » présent alors que le compte n'est pas connecté (null : pas lu). */
+  confirmable: boolean | null;
+  /** Le passage automatique d'Epic attend une reconnexion (case « tout seul » cochée). */
+  suspendu: boolean;
+}
+
+/** L'état du compte Epic et SA phrase, unique (pur, testé, 0.281.0) : les deux chemins vers « déconnecté » (la
+ * vérification, un passage « Connexion ») mènent ici, et la page n'a plus qu'une ligne d'alerte. */
+export function etatEpic(e: EntreesEtatEpic): { etat: EtatEpic; phrase: string | null } {
+  if (e.connecte) return { etat: 'connecte', phrase: alerteEpicNonRetenue(true, e.retenue) ? PHRASE_EPIC_NON_RETENUE : null };
+  const suite = e.suspendu ? ` ${SUFFIXE_REPRISE_EPIC}` : '';
+  if (e.vuDeconnecte && e.confirmable === true) return { etat: 'a_confirmer', phrase: `${PHRASE_EPIC_A_CONFIRMER}${suite}` };
+  if (e.vuDeconnecte) return { etat: 'deconnecte', phrase: `${PHRASE_EPIC_EXPIREE}${suite}` };
+  return { etat: 'inconnu', phrase: null };
+}
+
+/** « Se souvenir de moi » lu (compte déconnecté) pour le profil OUVERT, ou null. */
+export function epicConfirmableDuProfil(): boolean | null {
+  const c = gratuits.epicConfirmable;
+  return c && c.profil === etat.profilOuvert?.id ? c.valeur : null;
+}
+
+/** Le compte Epic du profil OUVERT a-t-il été vu déconnecté (vérification, passage « Connexion », suspension) ? */
+export function epicVuDeconnecte(): boolean {
+  const id = etat.profilOuvert?.id;
+  return !!id && (gratuits.epicExpiree === id || !!etat.profil.gratuits.suspendus?.epic);
+}
+
+/** 0.281.0 : la vérification cachée du compte Epic (ou la lecture de « Se souvenir de moi ») tourne pour le profil
+ * OUVERT. */
+export function verificationEpicEnCoursDuProfil(): boolean {
+  return gratuits.verificationEpic !== null && gratuits.verificationEpic === etat.profilOuvert?.id;
+}
+
+/** 0.281.0 : la ligne de la page pendant l'attente de la vérification (pur, testé) : le jeu qui attend, s'il y en a un. */
+export function phraseAttenteEpic(verification: boolean, titre: string | null): string | null {
+  if (!verification) return null;
+  return titre
+    ? `⏳ Frogtend vérifie ton compte Epic (30 secondes au plus), puis il obtient « ${titre} » tout seul.`
+    : '⏳ Frogtend vérifie ton compte Epic (30 secondes au plus).';
+}
+
+/** L'état Epic du profil OUVERT (0.281.0). */
+export function etatEpicDuProfil(): { etat: EtatEpic; phrase: string | null } {
+  return etatEpic({
+    connecte: etat.profil.gratuits.connectes.epic,
+    retenue: epicRetenueDuProfil(),
+    vuDeconnecte: epicVuDeconnecte(),
+    confirmable: epicConfirmableDuProfil(),
+    suspendu: phraseSuspendu('epic') !== null,
+  });
 }
 
 /** « Se souvenir de moi » lu pour le profil OUVERT (null : pas lu, illisible, ou lu pour un autre profil). */
@@ -91,9 +176,22 @@ export function connexionApres(etatResultat: string): boolean | null {
 /** Retient, pour le profil ouvert, ce qu'un résultat dit du compte de la boutique. `profil` : celui d'AVANT l'attente ;
  * un autre profil ouvert entre-temps ne reçoit rien (revue des experts, 18/11). */
 export async function noterConnexion(b: BoutiqueOfferte, etatResultat: string, profil: string | null | undefined) {
-  if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
+  if (!profil || !toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
   const v = connexionApres(etatResultat);
-  if (v !== null && etat.profil.gratuits.connectes[b] !== v) await reglerProfil(`gratuits.connectes.${b}`, v);
+  const avant = etat.profil.gratuits.connectes[b];
+  // 0.281.0 : le compte avait été VU déconnecté (vérification, passage « Connexion », suspension) : une connexion vue
+  // maintenant est une RECONNEXION.
+  const reconnexion = b === 'epic' && v === true && avant === false && epicVuDeconnecte();
+  if (v !== null && avant !== v) await reglerProfil(`gratuits.connectes.${b}`, v);
+  // 0.281.0 : Epic vu connecté : l'expiration, « à confirmer » et son message sont oubliés ; après une reconnexion, les
+  // jeux offerts en attente partent au prochain tour court (une fois par reconnexion, pas de boucle).
+  if (b === 'epic' && v === true && toujoursLeMeme(profil, etat.profilOuvert?.id)) {
+    if (gratuits.epicExpiree === profil) gratuits.epicExpiree = null;
+    if (gratuits.epicConfirmable?.profil === profil) gratuits.epicConfirmable = null;
+    expirationsDites.delete(profil);
+    relevesDemandes.delete(profil);
+    if (reconnexion) relancerApresReconnexion(profil);
+  }
   // Lot LU2b-4a : un passage automatique suspendu (compte trouvé déconnecté) reprend dès qu'une connexion est repérée.
   if (v === true && b !== 'prime' && etat.profil.gratuits.suspendus?.[b] && toujoursLeMeme(profil, etat.profilOuvert?.id)) {
     await reglerProfil(`gratuits.suspendus.${b}`, false);
@@ -233,44 +331,133 @@ const epicVerifie = new Set<string>();
  * illisible) ne se réessaie pas avant 6 h : 4 pages cachées par jour au plus, jamais une boucle. */
 const verificationsEpic = new Map<string, number>();
 
+/** 0.281.0 : la vérification Epic en route (une seule à la fois : 🛒 Boutiques et la minuterie ne lancent plus deux
+ * pages cachées en même temps, constat du 26/12). */
+let verificationEpicEnCours: Promise<void> | null = null;
+
+/** Attend la fin de la vérification Epic en route, s'il y en a une (une obtention ne part jamais pendant elle). Un
+ * rejet de la vérification ne remonte jamais à l'obtention qui attend. */
+export async function attendreVerificationEpic() {
+  while (verificationEpicEnCours) await verificationEpicEnCours.catch(() => {});
+}
+
+/** 0.281.0 (I4) : une lecture cachée d'Epic (vérification, « Se souvenir de moi ») devient LA lecture en route : une
+ * obtention l'attend, une autre vérification aussi. */
+async function seuleLectureEpic(v: Promise<void>) {
+  verificationEpicEnCours = v;
+  try {
+    await v;
+  } finally {
+    if (verificationEpicEnCours === v) verificationEpicEnCours = null;
+  }
+}
+
 /** Revérifie le VRAI état du compte Epic du profil ouvert (page cachée, aucun clic), une fois par ouverture de
  * Frogtend : « connecté » ne repose plus seulement sur un souvenir (Seb 20/11 : connecté avant que Frogtend sache le
- * retenir, il voyait encore « Se connecter »). Rien de sûr : l'état connu est gardé. */
+ * retenir, il voyait encore « Se connecter »). Rien de sûr : l'état connu est gardé.
+ * 0.281.0 (constat du 26/12) : une seule à la fois (une 2e attend la 1re et en prend le résultat ; `forcer` la refait
+ * ensuite) ; jamais pendant une obtention ; un « reporté » du cœur (fenêtre d'Epic ouverte, partie) ne compte pas dans
+ * les 6 h ; un résultat sûr n'est plus jeté parce qu'une obtention a commencé. */
 export async function verifierEpic(o: { forcer?: boolean; programme?: boolean } = {}) {
+  while (verificationEpicEnCours) {
+    await verificationEpicEnCours.catch(() => {});
+    if (!o.forcer) return;
+  }
+  await seuleLectureEpic(verifierEpicMaintenant(o));
+}
+
+async function verifierEpicMaintenant(o: { forcer?: boolean; programme?: boolean }) {
   const profil = etat.profilOuvert?.id;
   // Lot LU2b-1 : ce qui a été lu pour un autre profil est oublié.
   if (gratuits.epicRetenue && gratuits.epicRetenue.profil !== profil) gratuits.epicRetenue = null;
   if (gratuits.epicExpiree !== null && gratuits.epicExpiree !== profil) gratuits.epicExpiree = null;
+  if (gratuits.epicConfirmable && gratuits.epicConfirmable.profil !== profil) gratuits.epicConfirmable = null;
   // Le message de connexion d'un autre profil ne reste pas à l'écran.
   if (toastConnexionEpic !== null && toastConnexionEpic.profil !== profil) fermerMessageConnexionEpic();
   // `forcer` : juste après la fenêtre de connexion, l'état se relit même si ce profil a déjà été vérifié.
   if (!isTauri() || etat.pc.firehouse.simule || !profil || (!o.forcer && epicVerifie.has(profil))) return;
+  // 0.281.0 : une obtention (ou « Me reconnecter ») en route : son résultat dira l'état ; rien n'est compté.
+  if (gratuits.enCours !== null || gratuits.toutEpic || gratuits.reconnexionEpic !== null) return;
   if (o.programme) {
     const derniere = verificationsEpic.get(profil);
     const t = Date.now();
     if (derniere !== undefined && derniere <= t && t - derniere < REESSAI_S * 1000) return;
-    verificationsEpic.set(profil, t);
   }
   const avant = etat.profil.gratuits.connectes.epic;
-  // Lot LU2b-4a : programmée (chaîne des passages), le cœur répond « pas sûr » pendant un jeu, Taodbox ou un plein écran.
-  const r = await api.gratuitsVerifierEpic(o.programme === true).catch(() => null);
+  let r: VerificationEpic | null;
+  gratuits.verificationEpic = profil;
+  try {
+    r = await api.gratuitsVerifierEpic(o.programme === true);
+  } catch (e) {
+    // « Reporté » (une fenêtre d'Epic ouverte, une partie, Taodbox) : rien n'est compté, on réessaiera.
+    if (motifReport(e) !== null) return;
+    r = null;
+  } finally {
+    if (gratuits.verificationEpic === profil) gratuits.verificationEpic = null;
+  }
   const vu = r?.connecte ?? null;
-  if (vu === null) return; // pas sûr, ou pas le moment : on réessaiera à la prochaine ouverture de la page
-  // La personne se connecte (fenêtre ouverte) ou un jeu s'obtient pendant l'attente : leur résultat, plus récent, compte.
-  if (arreterEcouteEpic !== null || gratuits.enCours !== null) return;
+  if (vu === null) {
+    // Un vrai « pas sûr » (page muette, réseau) : en programmé, pas de nouvel essai avant 6 h (jamais une boucle).
+    if (o.programme && toujoursLeMeme(profil, etat.profilOuvert?.id)) verificationsEpic.set(profil, Date.now());
+    return;
+  }
+  // La personne se connecte (fenêtre ouverte) pendant l'attente : son résultat, plus récent, compte.
+  if (arreterEcouteEpic !== null) return;
   if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
   epicVerifie.add(profil);
   gratuits.epicRetenue = { profil, retenue: vu ? (r?.retenue ?? null) : null };
-  if (vu) gratuits.epicExpiree = null;
+  if (vu) {
+    gratuits.epicExpiree = null;
+    gratuits.epicConfirmable = null;
+  } else {
+    const confirmable = r?.confirmable === true;
+    gratuits.epicConfirmable = { profil, valeur: confirmable };
+    // « Expirée » seulement pour un compte qui l'a été : connu connecté, déjà vu déconnecté, ou dont Epic se souvient.
+    if (avant || confirmable || gratuits.epicExpiree === profil || etat.profil.gratuits.suspendus?.epic) gratuits.epicExpiree = profil;
+  }
   await noterConnexion('epic', vu ? 'connecte' : 'connexion', profil);
   // Seb 20/11 : une session Epic perdue se DIT (sinon les jeux offerts ne s'obtiennent plus, sans que la personne sache
-  // pourquoi). Epic se souvient du compte : un clic suffit en général. Lot LU2b-1 : le toast (court) renvoie à la phrase
-  // de la page, qui reste jusqu'à la prochaine connexion.
-  if (sessionEpicPerdue(avant, vu) && toujoursLeMeme(profil, etat.profilOuvert?.id)) {
-    gratuits.epicExpiree = profil;
-    // Lot LU2b-4a (IDEES:337) : jamais par-dessus une partie ni dans Taodbox (le toast renvoie à 🛒 Boutiques, au bureau).
-    toastAuBureau(profil, MESSAGE_SESSION_EPIC_PERDUE, 'alerte');
+  // pourquoi). Lot LU2b-1 : le toast (court) renvoie à la phrase de la page, qui reste jusqu'à la prochaine connexion.
+  // 0.281.0 : UN seul message par expiration (celui du passage suspendu ne s'y ajoute plus).
+  if (sessionEpicPerdue(avant, vu) && toujoursLeMeme(profil, etat.profilOuvert?.id)) direExpirationEpic(profil, MESSAGE_SESSION_EPIC_PERDUE);
+}
+
+/** 0.281.0 : les profils dont l'expiration d'Epic a déjà été dite (un seul message par expiration, quel que soit le
+ * chemin : vérification ou passage suspendu) ; oublié à la prochaine connexion vue. */
+const expirationsDites = new Set<string>();
+
+/** Dit l'expiration d'Epic UNE fois (au bureau seulement, jamais par-dessus une partie). « À confirmer » : le message du
+ * bouton « Confirmer mon compte Epic ». */
+function direExpirationEpic(profil: string, texte: string) {
+  if (expirationsDites.has(profil)) return;
+  expirationsDites.add(profil);
+  toastAuBureau(profil, epicConfirmableDuProfil() === true ? MESSAGE_EPIC_A_CONFIRMER : texte, 'alerte');
+}
+
+/** 0.281.0 : « Se souvenir de moi » est-il là, pour un compte Epic vu déconnecté du profil ouvert ? Le cœur ne lit que
+ * les NOMS des cookies du navigateur du profil (Epic n'est pas contacté). Une fois suffit (jusqu'à la connexion).
+ * I4 : la lecture ouvre une page cachée : elle passe par la même attente que la vérification (une obtention l'attend).
+ * `programme` : la garde « occupé » du cœur s'applique (chaîne, et ouverture de 🛒 Boutiques). */
+export async function lireConfirmableEpic(programme: boolean) {
+  const profil = etat.profilOuvert?.id;
+  if (!isTauri() || etat.pc.firehouse.simule || !profil) return;
+  if (etat.profil.gratuits.connectes.epic || !epicVuDeconnecte() || epicConfirmableDuProfil() !== null) return;
+  if (gratuits.enCours !== null || gratuits.toutEpic || gratuits.reconnexionEpic !== null || arreterEcouteEpic !== null || verificationEpicEnCours) return;
+  await seuleLectureEpic(lireConfirmableMaintenant(profil, programme));
+}
+
+async function lireConfirmableMaintenant(profil: string, programme: boolean) {
+  let v: boolean | null;
+  gratuits.verificationEpic = profil;
+  try {
+    v = await api.gratuitsEpicConfirmable(profil, programme);
+  } catch {
+    return;
+  } finally {
+    if (gratuits.verificationEpic === profil) gratuits.verificationEpic = null;
   }
+  if (!toujoursLeMeme(profil, etat.profilOuvert?.id) || etat.profil.gratuits.connectes.epic) return;
+  gratuits.epicConfirmable = { profil, valeur: v };
 }
 
 /** Le toast d'une session Epic perdue (lot LU2b-1) : court, il renvoie à la phrase de 🛒 Boutiques. */
@@ -397,16 +584,37 @@ export async function reconnecterEpic(o: { delaiReessai?: number } = {}): Promis
   return true;
 }
 
+/** 0.281.0 (I1) : une obtention Epic en route (un clic ou « Tout obtenir ») : la fenêtre de connexion fermerait sa page
+ * (et elle, la fenêtre de connexion) : refusé, avec le message de l'obtention. Rend vrai si refusé. */
+function refuserSiObtentionEpic(): boolean {
+  if (gratuits.enCours === null && !gratuits.toutEpic) return false;
+  toast(MESSAGE_OBTENTION_EPIC_EN_COURS, 'alerte');
+  return true;
+}
+
 export async function connexionEpic() {
   // Lot LU2b-1 : pendant « Me reconnecter », la page de connexion s'ouvrira d'elle-même à la fin.
   if (gratuits.reconnexionEpic !== null) {
     toast(MESSAGE_RECONNEXION_EPIC_EN_COURS, 'alerte');
     return;
   }
+  if (refuserSiObtentionEpic()) return;
   await ouvrirConnexionEpic();
 }
 
-async function ouvrirConnexionEpic() {
+/** 0.281.0 : « 🔑 Confirmer mon compte Epic » — la fenêtre VISIBLE de connexion d'Epic (Epic y montre « Confirmez
+ * votre compte »), où la personne clique elle-même « Continuer » : aucun script de clic, et jamais « Me reconnecter »
+ * (qui EFFACE la connexion). La réussite passe par le chemin de la connexion (« connecté », fermeture, revérification). */
+export async function confirmerCompteEpic() {
+  if (gratuits.reconnexionEpic !== null) {
+    toast(MESSAGE_RECONNEXION_EPIC_EN_COURS, 'alerte');
+    return;
+  }
+  if (refuserSiObtentionEpic()) return;
+  await ouvrirConnexionEpic(MESSAGE_CONFIRMATION_EPIC);
+}
+
+async function ouvrirConnexionEpic(message: string = MESSAGE_CONNEXION_EPIC) {
   const ouverture = ++numeroOuvertureEpic;
   const profil = etat.profilOuvert?.id;
   try {
@@ -420,7 +628,7 @@ async function ouvrirConnexionEpic() {
         arreterEcouteEpic?.();
         arreterEcouteEpic = null;
         fermerMessageConnexionEpic();
-        if (gratuits.epicExpiree === profil) gratuits.epicExpiree = null;
+        // m9 : `noterConnexion` oublie lui-même l'expiration, APRÈS avoir reconnu une reconnexion (la relance en dépend).
         void noterConnexion('epic', 'connecte', profil);
         toast('✅ Connecté à Epic : tu peux fermer la fenêtre.');
       });
@@ -433,7 +641,7 @@ async function ouvrirConnexionEpic() {
     await api.gratuitsConnexionEpic(ouverture);
     // Déjà fermée, une autre ouverture depuis, ou un autre profil : pas de message qui resterait seul.
     if (ouvertureEpicFermee === ouverture || ouverture !== numeroOuvertureEpic || !profil || !toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
-    toastConnexionEpic = { id: toast(MESSAGE_CONNEXION_EPIC, undefined, { jusquaFermeture: true }), profil };
+    toastConnexionEpic = { id: toast(message, undefined, { jusquaFermeture: true }), profil };
   } catch (e) {
     if (ouverture === numeroOuvertureEpic) arreterEcoutesEpic();
     toast(`Impossible d’ouvrir Epic : ${motifDuRefus(e)}`, 'erreur');
@@ -508,14 +716,12 @@ export async function recolterPsPlus(discret: boolean): Promise<IssuePassage> {
   }
 }
 
-/** « Tout obtenir » d'Epic tourne (un clic ou le passage automatique) : un second attend. */
-let toutEpicEnCours = false;
 /** Le message quand « Tout obtenir » d'Epic tourne déjà. */
 export const MESSAGE_TOUT_EPIC_EN_COURS = '⏳ Frogtend obtient déjà les jeux offerts d’Epic : attends la fin, puis réessaie.';
 
 /** Obtenir un jeu offert. Rend vrai si c'est fait (ou déjà fait). */
 export async function obtenir(j: JeuOffert, discret: boolean): Promise<boolean> {
-  if (toutEpicEnCours) {
+  if (gratuits.toutEpic) {
     if (!discret) toast(MESSAGE_TOUT_EPIC_EN_COURS, 'alerte');
     return false;
   }
@@ -539,12 +745,31 @@ async function obtenirUn(j: JeuOffert, discret: boolean, profil: string): Promis
   const dire = parleur(discret, profil);
   gratuits.enCours = j.slug;
   try {
+    // 0.281.0 (constat du 26/12) : une vérification cachée en route : l'obtention attend sa fin (jamais les deux pages
+    // d'Epic à la fois, la vérification disait alors « pas sûr »).
+    await attendreVerificationEpic();
+    if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
     const r = await api.gratuitsObtenirEpic(j.slug, profil, discret);
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
+    const avant = etat.profil.gratuits.connectes.epic;
     await noterConnexion('epic', r.etat, profil);
     const issue = issueObtention(r.etat);
     if (issue === 'fait') j.obtenu = true;
+    // 0.281.0 : « Connexion » fait passer Epic à « expiré » (la page le dit, comme après une vérification).
+    // m-b : la même règle que la vérification : « expirée » seulement pour un compte qui l'a été (connu connecté, déjà
+    // vu déconnecté, ou passage suspendu) ; un compte JAMAIS connecté reste « inconnu » (« Se connecter à Epic »).
+    // (Epic se souvient du compte : posé après la lecture de « Se souvenir de moi », `apresConnexionDemandee`.)
+    if (issue === 'connexion' && toujoursLeMeme(profil, etat.profilOuvert?.id)) {
+      if (avant || gratuits.epicExpiree === profil || etat.profil.gratuits.suspendus?.epic) gratuits.epicExpiree = profil;
+      if (gratuits.epicRetenue?.profil === profil) gratuits.epicRetenue = null;
+    }
     if (discret && issue === 'connexion') return issue;
+    // 0.281.0 : un clic qui tombe sur « Connexion » ouvre directement la fenêtre de connexion VISIBLE (Epic y montre
+    // la confirmation du compte, ou son formulaire) : la personne y clique elle-même. Le cœur a fermé la page du jeu.
+    if (issue === 'connexion') {
+      await apresConnexionDemandee(profil);
+      return issue;
+    }
     const m = messageObtention(j.titre, r);
     if (!discret || m.ton !== 'ok') dire(m.texte, m.ton);
     return issue;
@@ -559,6 +784,42 @@ async function obtenirUn(j: JeuOffert, discret: boolean, profil: string): Promis
   }
 }
 
+/** 0.281.0 : un clic tombé sur « Connexion ». I2 : « Se souvenir de moi » est relu tout de suite (le compte était vu
+ * connecté : rien n'était lu), pour ouvrir la bonne fenêtre avec le bon message. L4 : la fenêtre ne s'ouvre qu'au bureau
+ * libre (jamais devant un jeu qui démarre) ; sinon le message attend le retour au bureau. */
+async function apresConnexionDemandee(profil: string, delaiReessai = 500) {
+  let v: boolean | null = null;
+  try {
+    v = await api.gratuitsEpicConfirmable(profil, false);
+  } catch (e) {
+    // La page du jeu tout juste fermée peut encore compter comme ouverte : une seule nouvelle lecture.
+    if (motifReport(e) === 'fenetre_ouverte') {
+      await attendre(delaiReessai);
+      v = await api.gratuitsEpicConfirmable(profil, false).catch(() => null);
+    }
+  }
+  if (!toujoursLeMeme(profil, etat.profilOuvert?.id) || etat.profil.gratuits.connectes.epic) return;
+  gratuits.epicConfirmable = { profil, valeur: v };
+  const confirmer = v === true;
+  // Epic se souvient du compte : il l'a donc déjà été (« à confirmer »).
+  if (confirmer) gratuits.epicExpiree = profil;
+  const code = await api.passageOccupe().catch(() => 'illisible');
+  if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
+  if (connexionRefuseeAuClic(auCanape(), code)) {
+    toastAuBureau(profil, confirmer ? MESSAGE_EPIC_A_CONFIRMER : MESSAGE_SESSION_EPIC_PERDUE, 'alerte');
+    return;
+  }
+  void ouvrirConnexionEpic(confirmer ? MESSAGE_CONFIRMATION_EPIC : MESSAGE_CONNEXION_EPIC);
+}
+
+/** m-a (pur, testé) : après un CLIC tombé sur « Connexion », la fenêtre de connexion n'est refusée que pendant une
+ * partie, un lancement ou Taodbox (l'écran est pris). Un serveur, un émulateur ouvert seul, un plein écran (la personne
+ * clique : elle est au bureau) ou une garde illisible ne la refusent pas. */
+export const OCCUPATIONS_SANS_CONNEXION = ['partie', 'lancement', 'taodbox'] as const;
+export function connexionRefuseeAuClic(canape: boolean, code: string | null): boolean {
+  return canape || (OCCUPATIONS_SANS_CONNEXION as readonly string[]).includes(code ?? '');
+}
+
 /** Un clic sur « Tout obtenir » quand la liste d'Epic n'a pas pu être lue. */
 export const MESSAGE_LISTE_EPIC_ILLISIBLE = '⚠ La liste des jeux offerts d’Epic n’a pas pu être lue (connexion à Internet ?) : réessaie plus tard.';
 
@@ -571,7 +832,7 @@ export function bilanEpic(n: number): string {
  * (et, en automatique, la garde) est revérifié avant CHAQUE jeu : jamais un jeu pris sur le compte d'un autre profil.
  * Rend l'issue du passage (`fait` : tout est à toi, ou rien à prendre). */
 export async function obtenirTout(discret: boolean): Promise<IssuePassage> {
-  if (toutEpicEnCours) {
+  if (gratuits.toutEpic) {
     if (!discret) toast(MESSAGE_TOUT_EPIC_EN_COURS, 'alerte');
     return 'reporte';
   }
@@ -579,7 +840,7 @@ export async function obtenirTout(discret: boolean): Promise<IssuePassage> {
   if (!profil) return 'reporte';
   // Un « Obtenir » cliqué tourne : le passage automatique attend (jamais sa page coupée).
   if (discret && gratuits.enCours !== null) return 'reporte';
-  toutEpicEnCours = true;
+  gratuits.toutEpic = true;
   let n = 0;
   const bilan = () => {
     if (n && discret) toastAuBureau(profil, bilanEpic(n));
@@ -605,7 +866,7 @@ export async function obtenirTout(discret: boolean): Promise<IssuePassage> {
     if (!n && !discret) toast('Rien de nouveau : tous les jeux offerts sont déjà à toi.');
     return 'fait';
   } finally {
-    toutEpicEnCours = false;
+    gratuits.toutEpic = false;
   }
 }
 
@@ -668,7 +929,9 @@ export const MESSAGES_SUSPENDU: Record<BoutiquePassage, string> = {
   gog: '🔑 Ta connexion à GOG a expiré : Frogtend ne récupère plus le jeu offert tout seul. Va dans 🛒 Boutiques pour te reconnecter.',
 };
 
-/** La phrase qui RESTE dans le bloc de la boutique tant que son passage automatique est suspendu. */
+/** La phrase qui RESTE dans le bloc de la boutique tant que son passage automatique est suspendu. 0.281.0 : celle d'Epic
+ * n'est plus affichée (l'état d'Epic a sa phrase unique, `etatEpic`) ; seule compte sa présence (« reprendront tout
+ * seuls juste après », via `phraseSuspendu('epic')`). */
 export const PHRASES_SUSPENDU: Record<BoutiquePassage, string> = {
   epic: '⚠ Frogtend n’obtient plus les jeux offerts tout seul : ta connexion à Epic a expiré. Clique « Se connecter à Epic » : ça reprendra ensuite.',
   psplus: '⚠ Frogtend n’ajoute plus les jeux du mois tout seul : ta connexion au PlayStation Store a expiré. Clique « Se connecter à PlayStation », puis « Ajouter les jeux du mois » : ça reprendra ensuite.',
@@ -743,8 +1006,9 @@ export function bureauLibre(): boolean {
 /** Les messages gardés pendant une partie ou Taodbox, montrés au retour au bureau (au profil qui les a reçus). */
 const toastsEnAttente: { profil: string; texte: string; ton?: TypeToast }[] = [];
 const PLAFOND_TOASTS_EN_ATTENTE = 20;
-/** Le début d'un message gardé, montré au retour. */
-export const PREFIXE_GARDE = 'Pendant ta partie : ';
+/** Le début d'un message gardé, montré au retour. 0.281.0 : juste aussi après Taodbox sans partie (l'interface ne sait
+ * pas toujours si la personne jouait). */
+export const PREFIXE_GARDE = 'Gardé pour ton retour au bureau : ';
 
 /** Un message d'un passage automatique : jamais par-dessus une partie ni dans Taodbox (il attend le retour au bureau),
  * et jamais à un autre profil que `profil`, celui qui a lancé le passage (ni montré, ni gardé). */
@@ -758,7 +1022,7 @@ export function toastAuBureau(profil: string | null | undefined, texte: string, 
 }
 
 /** Montre les messages en attente (seulement ceux du profil ouvert ; ceux d'un autre sont oubliés), précédés de
- * « Pendant ta partie : » ; une alerte reste jusqu'à ce qu'on la ferme. */
+ * `PREFIXE_GARDE` ; une alerte reste jusqu'à ce qu'on la ferme. */
 export function montrerToastsEnAttente() {
   if (!bureauLibre()) return;
   const ouvert = etat.profilOuvert?.id;
@@ -815,6 +1079,44 @@ function tic(m: Minuterie) {
     return;
   }
   void tourGratuits(m);
+}
+
+/** 0.281.0 (Seb 26/12) : après une RECONNEXION à Epic (déconnecté → connecté), les jeux offerts en attente partent au
+ * prochain tour court (2 min, comme le retour au bureau), seulement si la case « tout seul » d'Epic est cochée et pour
+ * la minuterie de CE profil. Un seul tour planifié (il remplace le précédent) : jamais une boucle. Rend vrai si planifié. */
+export function relancerApresReconnexion(profil: string): boolean {
+  const m = minuterie;
+  if (!m || m.profil !== profil || !toujoursLeMeme(profil, etat.profilOuvert?.id) || !etat.profil.gratuits.auto) return false;
+  planifierTour(m, DELAI_REPRISE_MS);
+  return true;
+}
+
+/** 0.281.0 : les profils dont le relevé de la confirmation Epic a déjà été demandé au cœur pendant cette ouverture
+ * (le cœur garde, lui, la règle « une fois par déconnexion » sur le disque) ; oublié à la prochaine connexion vue. */
+const relevesDemandes = new Set<string>();
+
+/** 0.281.0 : l'étape « confirmation Epic » de la chaîne (RELEVÉ SANS CLIC de la page, pour coder le clic de 0.282.0 sur
+ * du vrai) : seulement case « tout seul » cochée, compte vu déconnecté, « Se souvenir de moi » présent, bureau libre,
+ * rien d'autre d'Epic en route. Rend faux si le bureau n'est plus libre (la chaîne s'arrête). */
+async function etapeConfirmationEpic(m: Minuterie, libre: () => Promise<boolean>): Promise<boolean> {
+  const g = etat.profil.gratuits;
+  if (!g.auto || g.connectes.epic || !epicVuDeconnecte() || relevesDemandes.has(m.profil)) return true;
+  // L3 : jamais pendant une vérification cachée (ou une lecture de « Se souvenir de moi ») en route.
+  if (gratuits.enCours !== null || gratuits.toutEpic || gratuits.reconnexionEpic !== null || arreterEcouteEpic !== null || verificationEpicEnCours) return true;
+  if (epicConfirmableDuProfil() === null) {
+    if (!(await libre())) return false;
+    await lireConfirmableEpic(true);
+  }
+  if (epicConfirmableDuProfil() !== true || etat.profil.gratuits.connectes.epic) return true;
+  if (!(await libre())) return false;
+  try {
+    await api.gratuitsReleveConfirmationEpic(m.profil);
+    relevesDemandes.add(m.profil);
+  } catch (e) {
+    // « Reporté » (une fenêtre d'Epic, une partie) : on réessaiera au tour suivant ; tout autre refus : pas cette fois.
+    if (motifReport(e) === null) relevesDemandes.add(m.profil);
+  }
+  return true;
 }
 
 function planifierTour(m: Minuterie, delai: number) {
@@ -890,12 +1192,16 @@ async function chaineGratuits(m: Minuterie): Promise<void> {
   montrerToastsEnAttente();
   // Un profil déjà connecté à Epic : sa session est revérifiée (une fois par ouverture ; « pas sûr » : pas avant 6 h).
   if (etat.profil.gratuits.connectes.epic) await verifierEpic({ programme: true });
+  // 0.281.0 : Epic vu déconnecté, « Se souvenir de moi » présent : relevé SANS CLIC de la page de confirmation.
+  if (!vivante() || !(await etapeConfirmationEpic(m, libre))) return;
   for (const p of PASSAGES) {
     const g = etat.profil.gratuits;
     if (!p.actif(g) || g.suspendus?.[p.cle]) continue;
     if (!passageDu(Math.floor(Date.now() / 1000), p.fait(g), g.essais?.[p.cle], p.periode)) continue;
     if (!(await libre())) return;
-    const issue = await p.lancer();
+    // 0.281.0 (un seul message par expiration) : Epic vient d'être vu déconnecté (vérification de ce tour, ou passage
+    // « Connexion ») : son passage n'ouvre pas une page de plus pour le redire, il est suspendu tout de suite.
+    const issue = p.cle === 'epic' && !g.connectes.epic && gratuits.epicExpiree === m.profil ? 'connexion' : await p.lancer();
     const fin = Math.floor(Date.now() / 1000);
     if (issue === 'reporte') return;
     // Le profil a changé pendant le passage : rien n'est noté (jamais dans les réglages d'un autre).
@@ -907,7 +1213,8 @@ async function chaineGratuits(m: Minuterie): Promise<void> {
       // Suspendu jusqu'à une connexion repérée (`noterConnexion`) : un message une seule fois (une boutique suspendue
       // est sautée plus haut), et une phrase qui reste dans son bloc de 🛒 Boutiques.
       await reglerProfil(`gratuits.suspendus.${p.cle}`, true);
-      toastAuBureau(m.profil, MESSAGES_SUSPENDU[p.cle], 'alerte');
+      if (p.cle === 'epic') direExpirationEpic(m.profil, MESSAGES_SUSPENDU.epic);
+      else toastAuBureau(m.profil, MESSAGES_SUSPENDU[p.cle], 'alerte');
     } else {
       // Un échec muet (réseau, liste illisible) : gardé dans le profil (une réouverture de Frogtend ne réessaie pas
       // aussitôt), et la chaîne s'arrête (hors ligne, les suivants échoueraient aussi).
@@ -925,8 +1232,12 @@ async function chaineGratuits(m: Minuterie): Promise<void> {
   }
 }
 
-/** Les vérifications Epic oubliées (tests). */
+/** Les vérifications Epic oubliées, et l'écoute d'une fenêtre de connexion (tests). */
 export function oublierVerificationsEpic() {
   verificationsEpic.clear();
   epicVerifie.clear();
+  expirationsDites.clear();
+  relevesDemandes.clear();
+  arreterEcoutesEpic();
+  toastConnexionEpic = null;
 }

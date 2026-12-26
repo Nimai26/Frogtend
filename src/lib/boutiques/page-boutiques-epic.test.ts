@@ -1,0 +1,87 @@
+// 0.281.0 (Seb 26/12) : le bloc Epic de 🛒 Boutiques (src/routes/boutiques/+page.svelte), lu dans le source : un seul
+// état et sa phrase (une seule région annoncée), le bouton « 🔑 Confirmer mon compte Epic » à la place de « Se connecter »
+// dans l'état « à confirmer » (sans « Changer de compte »), aria-disabled au lieu de disabled, la phrase juste de la case.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const PAGE = readFileSync(resolve(process.cwd(), 'src/routes/boutiques/+page.svelte'), 'utf8').replace(/\r\n/g, '\n');
+const debut = PAGE.indexOf('<h2>🎁 Jeux offerts</h2>');
+const BLOC = PAGE.slice(debut, PAGE.indexOf('<div class="tete psplus">', debut));
+const lignes = BLOC.split('\n').map((l) => l.trim());
+
+describe('le bloc Epic de 🛒 Boutiques', () => {
+  it('un état calculé par etatEpicDuProfil, et ses trois branches dans l’ordre', () => {
+    expect(PAGE).toContain('const etatEpic = $derived(etatEpicDuProfil());');
+    expect(PAGE).toContain('const alerteEpic = $derived(etatEpic.phrase);');
+    const connecte = BLOC.indexOf("{#if etatEpic.etat === 'connecte'}");
+    const confirmer = BLOC.indexOf("{:else if etatEpic.etat === 'a_confirmer'}");
+    const sinon = BLOC.indexOf('{:else}', confirmer);
+    const fin = BLOC.indexOf('{/if}', sinon);
+    expect(connecte >= 0 && connecte < confirmer && confirmer < sinon && sinon < fin).toBe(true);
+    const brancheConfirmer = BLOC.slice(confirmer, sinon);
+    expect(brancheConfirmer).toContain(
+      '<button class="btn primary" bind:this={boutonConfirmerEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(confirmerCompteEpic)}>🔑 Confirmer mon compte Epic</button>',
+    );
+    expect(brancheConfirmer).toContain('<span class="tag warn">🔑 Epic demande une confirmation</span>');
+    // « Changer de compte » n'est que dans la branche « connecté » ; « Se connecter » que dans la dernière.
+    expect(BLOC.slice(connecte, confirmer)).toContain('>Changer de compte</button>');
+    expect(brancheConfirmer).not.toContain('>Changer de compte</button>');
+    expect(brancheConfirmer).not.toContain('Se connecter à Epic');
+    expect(brancheConfirmer).not.toContain('meReconnecter');
+    expect(BLOC.slice(sinon, fin)).toContain('🔑 Se connecter à Epic');
+    // I1 : les trois boutons de connexion attendent pendant une obtention, une vérification ou « Me reconnecter ».
+    expect(BLOC).toContain('<button class="btn petit" bind:this={boutonChangerEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>Changer de compte</button>');
+    expect(BLOC).toContain('<button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>🔑 Se connecter à Epic</button>');
+    expect(PAGE).toContain('const epicOccupe = $derived(epicAttend || obtentionEnCours || verificationEpic);');
+    expect(PAGE).toContain('if (!epicOccupe) void f();');
+    expect(BLOC).not.toContain('siEpicLibre(connexionEpic)');
+  });
+
+  it('une seule ligne annoncée (role=status), toujours présente, et plus de seconde ligne de suspension pour Epic', () => {
+    expect(BLOC.match(/role="status"/g)?.length).toBe(1);
+    expect(BLOC).toContain('<span role="status">{ligneEpic}</span>');
+    // m2 : jamais créée dans un {#if} (seul son contenu change).
+    const avant = BLOC.slice(0, BLOC.indexOf('<span role="status">'));
+    expect(avant.lastIndexOf('{#if') < avant.lastIndexOf('{/if}')).toBe(true);
+    expect(PAGE).toContain("const ligneEpic = $derived(attenteEpic ?? alerteEpic ?? '');");
+    expect(PAGE).toContain('const attenteEpic = $derived(phraseAttenteEpic(verificationEpic, titreEnAttente));');
+    expect(BLOC).not.toContain("phraseSuspendu('epic')");
+    // « Me reconnecter » hors de la région annoncée.
+    const statut = lignes.find((l) => l.includes('role="status"'))!;
+    expect(statut).not.toContain('Me reconnecter');
+  });
+
+  it('aria-disabled, jamais disabled, sur « Tout obtenir » et « Obtenir » ; un gardien empêche le clic', () => {
+    expect(BLOC).not.toMatch(/\sdisabled=/);
+    expect(BLOC).toContain('onclick={siEpicLibre(siObtentionLibre(() => obtenirTout(false)))} aria-disabled={epicAttend || obtentionEnCours}>🎁 Tout obtenir</button>');
+    expect(BLOC).toContain('onclick={siObtentionLibre(() => obtenir(j, false))} aria-disabled={obtentionEnCours}>');
+    expect(PAGE).toContain('if (gratuits.enCours === null && !gratuits.toutEpic) void f();');
+    expect(PAGE).toContain('const obtentionEnCours = $derived(gratuits.enCours !== null || gratuits.toutEpic);');
+    // L'attente de la vérification se voit sur le bouton du jeu qui attend.
+    expect(BLOC).toContain("{gratuits.enCours === j.slug ? (verificationEpic ? '⏳ Vérification du compte…' : 'En cours…') : '🎁 Obtenir'}");
+  });
+
+  it('le focus suit le bouton qui remplace celui qui disparaît ; rien sur onfocus ; pas de modale native ; aucune couleur en dur', () => {
+    expect(PAGE).toContain('$effect.pre(() => {');
+    expect(PAGE).toContain('if (!actif.isConnected) [boutonChangerEpic, boutonConfirmerEpic, boutonConnecterEpic].find((b) => b?.isConnected)?.focus();');
+    // m3 : après « Me reconnecter », « Confirmer » compte aussi.
+    expect(PAGE).toContain('void tick().then(() => [boutonChangerEpic, boutonConfirmerEpic, boutonConnecterEpic].find((b) => b?.isConnected)?.focus());');
+    expect(PAGE).not.toMatch(/\bonfocus(in)?=/i);
+    expect(PAGE).not.toMatch(/\b(alert|window\.confirm|prompt)\(/);
+    expect(BLOC).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i);
+  });
+
+  it('la case « tout seul » dit vrai : elle ne confirme rien toute seule (0.281.0) ; la phrase fausse a disparu', () => {
+    expect(BLOC).toContain('Si Epic demande de confirmer ton compte, Frogtend te le dit ici : un clic sur « Confirmer mon compte Epic » suffit en général.');
+    expect(BLOC).not.toContain('Cette case couvre aussi la confirmation');
+    expect(BLOC).not.toContain('Si Epic demande une vérification, sa page s’ouvre');
+    expect(BLOC.toLowerCase()).not.toContain('session');
+  });
+
+  it('à l’ouverture de la page : la vérification, puis « Se souvenir de moi » si le compte est vu déconnecté (jamais le relevé)', () => {
+    // La lecture passe la garde « occupé » du cœur (programme = vrai).
+    expect(PAGE).toContain('void verifierEpic().then(() => lireConfirmableEpic(true));');
+    expect(PAGE).not.toContain('Releve');
+  });
+});

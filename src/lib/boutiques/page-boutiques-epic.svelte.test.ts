@@ -1,0 +1,189 @@
+// 0.281.0 (relecture UI, I1 / m7) : le bloc Epic de 🛒 Boutiques MONTÉ (vrai DOM) — pendant une obtention Epic, une
+// vérification cachée ou « Me reconnecter », « Se connecter », « Confirmer mon compte Epic » et « Changer de compte »
+// attendent (aria-disabled, et un clic ne fait rien) ; la ligne annoncée (role=status) est toujours là et dit l'attente.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
+
+const { f } = vi.hoisted(() => ({
+  f: {
+    connexion: vi.fn(async (_o: number) => {}),
+    verifier: vi.fn(async (_p: boolean): Promise<unknown> => ({ connecte: null, retenue: null, confirmable: false })),
+    confirmable: vi.fn(async (_p: string, _q: boolean): Promise<boolean | null> => null),
+    toast: vi.fn(),
+  },
+}));
+const gratuitsProfil = $state({
+  auto: true,
+  psplus: false,
+  gog: false,
+  connectes: { epic: false, gog: false, prime: false, psplus: false } as Record<string, boolean>,
+  suspendus: { epic: false, psplus: false, gog: false } as Record<string, boolean>,
+  essais: {} as Record<string, number>,
+});
+
+vi.mock('$lib/api', async (original) => ({
+  ...(await original<typeof import('$lib/api')>()),
+  api: {
+    gratuitsListe: async () => [{ boutique: 'epic', slug: 'jeu-a', titre: 'Jeu A', fin: '2026-12-31', image: null, obtenu: false }],
+    gratuitsConnexionEpic: (o: number) => f.connexion(o),
+    gratuitsVerifierEpic: (p: boolean) => f.verifier(p),
+    gratuitsEpicConfirmable: (p: string, q: boolean) => f.confirmable(p, q),
+    passageOccupe: async () => null,
+  },
+}));
+vi.mock('$lib/etat.svelte', () => ({
+  etat: {
+    profilOuvert: { id: 'seb' },
+    pc: { firehouse: { simule: false } },
+    profil: {
+      get gratuits() {
+        return gratuitsProfil;
+      },
+      boutiquesPc: { auto: false },
+    },
+  },
+  reglerProfil: vi.fn(async () => {}),
+}));
+vi.mock('$lib/dialogues/fenetres.svelte', () => ({ toast: (...a: unknown[]) => f.toast(...a), fermerToast: () => {}, confirmer: async () => false, informer: async () => {} }));
+vi.mock('@tauri-apps/api/core', async (original) => ({ ...(await original<typeof import('@tauri-apps/api/core')>()), isTauri: () => true }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
+vi.mock('$lib/taodbox/canape', () => ({ auCanape: () => false }));
+// Les autres blocs de la page : vides (ce test ne regarde que le bloc Epic).
+vi.mock('$lib/boutiques/BlocAmazonLuna.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/boutiques/galaxy.svelte', () => ({ galaxy: { jeux: [], installe: false, enCours: false }, importerGalaxy: vi.fn(), lireGalaxy: vi.fn(), nomPlateforme: () => '', ouvrirDansGalaxy: vi.fn() }));
+vi.mock('$lib/boutiques/steam.svelte', () => ({
+  steam: { jeux: [], etat: null, oubliEnCours: false, connexionEnCours: false, alerte: null, erreur: null, erreurProfil: null },
+  connecteASteam: () => false,
+  connexionSteam: vi.fn(),
+  connexionSteamExpiree: () => false,
+  importerSteam: vi.fn(),
+  importSteamEnCours: () => false,
+  libelleCompteSecours: () => '',
+  lireSteam: vi.fn(),
+  mettreAJourSteam: vi.fn(),
+  oublierSteam: vi.fn(),
+  ouvrirDansSteam: vi.fn(),
+}));
+vi.mock('$lib/boutiques/boutiques-pc.svelte', () => ({ boutiquesPc: { enCours: false, etats: [], erreur: null }, lireEtatsPc: vi.fn(), relireMaintenant: vi.fn() }));
+vi.mock('$lib/boutiques/gog.svelte', () => ({
+  gog: { etat: null, connexionEnCours: false, oubliEnCours: false, ajoutEnCours: false, erreur: null, erreurProfil: null },
+  ajouterCompteGog: vi.fn(),
+  connecteAGog: () => false,
+  connexionGog: vi.fn(),
+  connexionGogExpiree: () => false,
+  gogOccupe: () => false,
+  importGogEnCours: () => false,
+  comptesGogAffiches: () => [],
+  etatLectureCompteGog: () => null,
+  ligneCompteGog: () => '',
+  nombreDeJeux: () => '',
+  lireGog: vi.fn(),
+  listeGogPartielle: () => false,
+  MESSAGE_GALAXY_AUTRE_COMPTE: '',
+  MESSAGE_GOG_PARTIEL: '',
+  mettreAJourGog: vi.fn(),
+  oublierCompteGog: vi.fn(),
+}));
+
+import Page from '../../routes/boutiques/+page.svelte';
+// Le MÊME module que la page (`$lib/...`) : un chemin relatif peut en charger une 2e instance (casse du lecteur).
+import { gratuits, oublierVerificationsEpic } from '$lib/boutiques/gratuits.svelte';
+
+async function attendre() {
+  for (let i = 0; i < 8; i++) {
+    await tick();
+    await Promise.resolve();
+  }
+}
+
+const bouton = (nom: RegExp) => screen.getByRole('button', { name: nom });
+
+beforeEach(() => {
+  oublierVerificationsEpic();
+  Object.assign(gratuits, { enCours: null, toutEpic: false, verificationEpic: null, reconnexionEpic: null, epicExpiree: null, epicConfirmable: null, epicRetenue: null });
+  gratuitsProfil.connectes.epic = false;
+  f.connexion.mockClear();
+  f.toast.mockClear();
+  f.verifier.mockReset().mockResolvedValue({ connecte: null, retenue: null, confirmable: false });
+  f.confirmable.mockReset().mockResolvedValue(null);
+});
+afterEach(() => cleanup());
+
+describe('le bloc Epic monté (I1)', () => {
+  it('pendant une obtention : « Se connecter à Epic » attend (aria-disabled) et un clic ne fait rien ; libre ensuite', async () => {
+    render(Page);
+    await attendre();
+    const se = bouton(/Se connecter à Epic/);
+    expect(se.getAttribute('aria-disabled')).toBe('false');
+    gratuits.enCours = 'jeu-a';
+    await attendre();
+    expect(se.getAttribute('aria-disabled')).toBe('true');
+    expect(bouton(/Tout obtenir/).getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(se);
+    await attendre();
+    expect(f.connexion).not.toHaveBeenCalled();
+    gratuits.enCours = null;
+    gratuits.toutEpic = true;
+    await attendre();
+    expect(se.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(se);
+    gratuits.toutEpic = false;
+    await attendre();
+    expect(f.connexion).not.toHaveBeenCalled();
+    expect(se.getAttribute('aria-disabled')).toBe('false');
+    await fireEvent.click(se);
+    await attendre();
+    expect(f.connexion).toHaveBeenCalledTimes(1);
+  });
+
+  it('« Confirmer mon compte Epic » et « Changer de compte » attendent aussi ; jamais `disabled` (le focus reste)', async () => {
+    gratuits.epicExpiree = 'seb';
+    gratuits.epicConfirmable = { profil: 'seb', valeur: true };
+    render(Page);
+    await attendre();
+    const confirmer = bouton(/Confirmer mon compte Epic/);
+    confirmer.focus();
+    gratuits.enCours = 'jeu-a';
+    await attendre();
+    expect(confirmer.getAttribute('aria-disabled')).toBe('true');
+    expect(confirmer.hasAttribute('disabled')).toBe(false);
+    expect(document.activeElement).toBe(confirmer);
+    await fireEvent.click(confirmer);
+    await attendre();
+    expect(f.connexion).not.toHaveBeenCalled();
+    gratuits.enCours = null;
+    gratuits.epicExpiree = null;
+    gratuits.epicConfirmable = null;
+    gratuitsProfil.connectes.epic = true;
+    gratuits.reconnexionEpic = 'seb';
+    await attendre();
+    const changer = bouton(/Changer de compte/);
+    expect(changer.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(changer);
+    await attendre();
+    expect(f.connexion).not.toHaveBeenCalled();
+  });
+
+  it('pendant la vérification cachée : les boutons attendent, et la ligne annoncée (toujours là) le dit', async () => {
+    render(Page);
+    await attendre();
+    const statut = screen.getByRole('status');
+    expect(statut.textContent).toBe('');
+    gratuits.verificationEpic = 'seb';
+    gratuits.enCours = 'jeu-a';
+    await attendre();
+    expect(screen.getByRole('status')).toBe(statut);
+    expect(statut.textContent).toBe('⏳ Frogtend vérifie ton compte Epic (30 secondes au plus), puis il obtient « Jeu A » tout seul.');
+    expect(bouton(/Vérification du compte/).getAttribute('aria-disabled')).toBe('true');
+    expect(bouton(/Se connecter à Epic/).getAttribute('aria-disabled')).toBe('true');
+    gratuits.verificationEpic = null;
+    await attendre();
+    expect(bouton(/En cours/)).toBeTruthy();
+    gratuits.enCours = null;
+    gratuits.epicExpiree = 'seb';
+    await attendre();
+    expect(screen.getByRole('status')).toBe(statut);
+    expect(statut.textContent).toContain('Ta connexion à Epic a expiré');
+  });
+});

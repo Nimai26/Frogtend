@@ -34,6 +34,7 @@ pub mod medias;
 pub mod memoire_courte;
 pub mod locale;
 pub mod gratuits;
+pub mod epic_confirmation;
 pub mod luna_action;
 pub mod gog_galaxy;
 pub mod gog_installeur;
@@ -877,6 +878,8 @@ pub fn run() {
             commandes::gratuits_connexion_epic,
             commandes::gratuits_verifier_epic,
             commandes::gratuits_deconnecter_epic,
+            commandes::gratuits_epic_confirmable,
+            commandes::gratuits_releve_confirmation_epic,
             commandes::boutique_steam_connexion,
             commandes::gratuits_obtenir_epic,
             commandes::gratuits_connexion_playstation,
