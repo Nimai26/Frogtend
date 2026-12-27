@@ -101,7 +101,18 @@ const bouton = (nom: RegExp) => screen.getByRole('button', { name: nom });
 
 beforeEach(() => {
   oublierVerificationsEpic();
-  Object.assign(gratuits, { enCours: null, toutEpic: false, verificationEpic: null, reconnexionEpic: null, epicExpiree: null, epicConfirmable: null, epicRetenue: null });
+  Object.assign(gratuits, {
+    enCours: null,
+    toutEpic: false,
+    verificationEpic: null,
+    reconnexionEpic: null,
+    epicExpiree: null,
+    epicConfirmable: null,
+    epicRetenue: null,
+    confirmationEpic: null,
+    causeConfirmationEpic: null,
+    reussiteConfirmationEpic: null,
+  });
   gratuitsProfil.connectes.epic = false;
   f.connexion.mockClear();
   f.toast.mockClear();
@@ -185,5 +196,97 @@ describe('le bloc Epic monté (I1)', () => {
     await attendre();
     expect(screen.getByRole('status')).toBe(statut);
     expect(statut.textContent).toContain('Ta connexion à Epic a expiré');
+  });
+});
+
+describe('0.282.0 : la confirmation automatique du compte, montée', () => {
+  it('pendant elle : la ligne ⏳ dans la région annoncée, et les boutons d’Epic attendent (aria-disabled, un clic ne fait rien)', async () => {
+    gratuits.epicExpiree = 'seb';
+    gratuits.epicConfirmable = { profil: 'seb', valeur: true };
+    render(Page);
+    await attendre();
+    const statut = screen.getByRole('status');
+    gratuits.confirmationEpic = 'seb';
+    await attendre();
+    expect(screen.getByRole('status')).toBe(statut);
+    expect(statut.textContent).toBe('⏳ Frogtend confirme ton compte Epic (une minute et demie au plus).');
+    for (const nom of [/Confirmer mon compte Epic/, /Tout obtenir/, /Obtenir$/]) {
+      const b = bouton(nom);
+      expect(b.getAttribute('aria-disabled'), String(nom)).toBe('true');
+      expect(b.hasAttribute('disabled')).toBe(false);
+      await fireEvent.click(b);
+    }
+    await attendre();
+    expect(f.connexion).not.toHaveBeenCalled();
+    // Un autre profil : rien ne se dit, rien n'attend.
+    gratuits.confirmationEpic = 'flip';
+    await attendre();
+    expect(statut.textContent).not.toContain('⏳');
+    expect(bouton(/Confirmer mon compte Epic/).getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it('U1 : les boutons des trois états attendent aussi (« Se connecter », « Changer de compte ») ; « Me reconnecter » n’est pas montré', async () => {
+    gratuits.confirmationEpic = 'seb';
+    render(Page);
+    await attendre();
+    // Déconnecté (aucun état vu) : « Se connecter ».
+    const connecter = bouton(/Se connecter à Epic/);
+    expect(connecter.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(connecter);
+    // Connecté sans « Se souvenir de moi » : « Changer de compte » ; « Me reconnecter » caché pendant la confirmation.
+    gratuitsProfil.connectes.epic = true;
+    gratuits.epicRetenue = { profil: 'seb', retenue: false };
+    await attendre();
+    const changer = bouton(/Changer de compte/);
+    expect(changer.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(changer);
+    expect(screen.queryByRole('button', { name: /Me reconnecter/ })).toBe(null);
+    await attendre();
+    expect(f.connexion).not.toHaveBeenCalled();
+    // La confirmation finie : tout est libre, et « Me reconnecter » revient (libre).
+    gratuits.confirmationEpic = null;
+    await attendre();
+    expect(bouton(/Changer de compte/).getAttribute('aria-disabled')).toBe('false');
+    expect(bouton(/Me reconnecter/).getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it('U1 : le focus sur « Confirmer », la confirmation réussit : le focus passe à « Changer de compte »', async () => {
+    gratuits.epicExpiree = 'seb';
+    gratuits.epicConfirmable = { profil: 'seb', valeur: true };
+    render(Page);
+    await attendre();
+    bouton(/Confirmer mon compte Epic/).focus();
+    gratuits.confirmationEpic = 'seb';
+    await attendre();
+    expect(document.activeElement?.textContent).toContain('Confirmer mon compte Epic');
+    gratuits.confirmationEpic = null;
+    gratuitsProfil.connectes.epic = true;
+    gratuits.epicConfirmable = null;
+    gratuits.epicExpiree = null;
+    gratuits.reussiteConfirmationEpic = { profil: 'seb', quand: Date.now() };
+    await attendre();
+    expect(document.activeElement).toBe(bouton(/Changer de compte/));
+  });
+
+  it('après un échec : la phrase de sa cause ; après une réussite : la ligne discrète, hors de la région annoncée', async () => {
+    gratuits.epicExpiree = 'seb';
+    gratuits.epicConfirmable = { profil: 'seb', valeur: true };
+    gratuits.causeConfirmationEpic = { profil: 'seb', cause: 'plusieurs_comptes' };
+    render(Page);
+    await attendre();
+    expect(screen.getByRole('status').textContent).toBe('⚠ Epic propose plusieurs comptes. Clique « Confirmer mon compte Epic », puis clique sur le tien (sans mot de passe).');
+    gratuits.causeConfirmationEpic = null;
+    gratuits.epicExpiree = null;
+    gratuits.epicConfirmable = null;
+    gratuitsProfil.connectes.epic = true;
+    gratuits.reussiteConfirmationEpic = { profil: 'seb', quand: Date.now() };
+    await attendre();
+    const ligne = screen.getByText(/Frogtend l’a fait tout seul\.$/);
+    expect(ligne.textContent).toMatch(/^Epic a demandé de confirmer ton compte aujourd’hui à \d{1,2} h \d{2} : Frogtend l’a fait tout seul\.$/);
+    expect(ligne.closest('[role="status"]')).toBe(null);
+    // Celle d'un autre profil : jamais montrée.
+    gratuits.reussiteConfirmationEpic = { profil: 'flip', quand: Date.now() };
+    await attendre();
+    expect(screen.queryByText(/Frogtend l’a fait tout seul/)).toBe(null);
   });
 });

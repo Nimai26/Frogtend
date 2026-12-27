@@ -1,5 +1,19 @@
 # Notes de version de Frogtend
 
+## 0.282.0 — 🔑 Epic : la confirmation du compte se fait toute seule
+
+- Quand Epic demande de confirmer ton compte (environ toutes les 8 heures), Frogtend le fait maintenant tout seul,
+  si la case « Les obtenir tout seul » d'Epic est cochée : il ouvre la page d'Epic en coulisse, attend qu'elle soit
+  chargée, marque une courte pause, puis clique sur ta carte de compte. Rien ne s'affiche à l'écran.
+- Il ne clique que sur la page exacte qu'Epic montre d'habitude (« Ravis de vous retrouver », une seule carte de
+  compte). Il ne lit jamais ni ton nom ni ton adresse, et ne tape jamais rien.
+- Au moindre doute (mot de passe ou captcha demandé, plusieurs comptes, page différente), il ne clique pas et te le
+  dit une seule fois ; le bouton « 🔑 Confirmer mon compte Epic » reste là. Après deux essais sans succès, il arrête
+  de le faire tout seul jusqu'à ce que tu te sois reconnecté toi-même une fois.
+- Une réussite ne fait pas de message : une petite ligne grise dans le bloc Epic de 🛒 Boutiques le dit, et les jeux
+  offerts en attente partent juste après.
+- Jamais pendant une partie ni dans Taodbox. Pendant l'essai (une minute et demie au plus), 🛒 Boutiques l'indique.
+
 ## 0.281.0 — 🔑 Epic : un état honnête et « Confirmer mon compte Epic »
 
 - Epic garde ta connexion environ 8 heures. Ensuite, il ne redemande pas ton mot de passe : il demande seulement de

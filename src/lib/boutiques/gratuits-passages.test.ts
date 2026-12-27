@@ -39,7 +39,7 @@ const { appels, reglages, toasts, profil, etatSimule, occupeCoeur, reponses, sur
       gog: async (): Promise<unknown> => ({ etat: 'aucun', obtenus: [], deja: 0, a_finir: 0 }),
       verifier: async (): Promise<unknown> => ({ connecte: null, retenue: null }),
       confirmable: async (): Promise<boolean | null> => null,
-      releve: async (): Promise<void> => undefined,
+      confirmer: async (): Promise<string> => 'non_tente',
     },
   };
 });
@@ -70,9 +70,9 @@ vi.mock('$lib/api', () => ({
       appels.push(`confirmable:${profil}:${programme}`);
       return reponses.confirmable();
     },
-    gratuitsReleveConfirmationEpic: async (profil: string) => {
-      appels.push(`releve:${profil}`);
-      return reponses.releve();
+    gratuitsConfirmerEpic: async (profil: string) => {
+      appels.push(`confirmer:${profil}`);
+      return reponses.confirmer();
     },
     gratuitsConnexionEpic: async (ouverture: number) => {
       appels.push(`connexion-epic:${ouverture}`);
@@ -114,6 +114,16 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 import {
+  causeConfirmationEpicDuProfil,
+  confirmationEpicEnCoursDuProfil,
+  ISSUES_CONFIRMATION_EPIC,
+  lireIssueConfirmationEpic,
+  MESSAGES_ECHEC_CONFIRMATION_EPIC,
+  PHRASE_CONFIRMATION_EPIC_EN_COURS,
+  PHRASES_ECHEC_CONFIRMATION_EPIC,
+  phraseReussiteConfirmationEpic,
+  PREFIXE_ECHEC_CONFIRMATION_EPIC,
+  reussiteConfirmationEpicDuProfil,
   attendreVerificationEpic,
   confirmerCompteEpic,
   connexionEpic,
@@ -223,7 +233,10 @@ beforeEach(() => {
   gratuits.reconnexionEpic = null;
   ecoutes.clear();
   reponses.confirmable = async () => null;
-  reponses.releve = async () => undefined;
+  reponses.confirmer = async () => 'non_tente';
+  gratuits.confirmationEpic = null;
+  gratuits.causeConfirmationEpic = null;
+  gratuits.reussiteConfirmationEpic = null;
 });
 afterEach(() => {
   arreterMinuterieGratuits();
@@ -1277,7 +1290,7 @@ describe('un passage « Connexion » : état expiré, un seul message', () => {
     await vider();
     expect(appels.some((a) => a.startsWith('connexion-epic:'))).toBe(true);
     expect(toasts).toEqual([[MESSAGE_CONFIRMATION_EPIC, undefined, { jusquaFermeture: true }]]);
-    expect(appels.some((a) => a.startsWith('releve:'))).toBe(false);
+    expect(appels.some((a) => a.startsWith('confirmer:'))).toBe(false);
   });
 
   it('I2 : connecté (rien de lu), un clic qui tombe sur « Connexion » avec un compte dont Epic se souvient : « à confirmer »', async () => {
@@ -1381,7 +1394,7 @@ describe('un passage « Connexion » : état expiré, un seul message', () => {
   });
 });
 
-describe('le relevé sans clic de la confirmation (chaîne programmée seulement)', () => {
+describe('la confirmation automatique (chaîne programmée seulement)', () => {
   /** Le compte vu déconnecté par un passage, case « tout seul » cochée (le cas du 26/12). */
   function deconnecte() {
     gratuits.epicExpiree = 'seb';
@@ -1389,16 +1402,16 @@ describe('le relevé sans clic de la confirmation (chaîne programmée seulement
     Object.assign(profil.gratuits, { psplus: false, gog: false });
   }
 
-  it('« Se souvenir de moi » lu (sans contacter Epic), puis UN relevé ; jamais deux pendant l’ouverture', async () => {
+  it('« Se souvenir de moi » lu (sans contacter Epic), puis UNE confirmation ; jamais deux pendant l’ouverture', async () => {
     deconnecte();
     reponses.confirmable = async () => true;
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(appels.filter((a) => /^(confirmable|releve|garde)/.test(a))).toEqual(['garde', 'garde', 'confirmable:seb:true', 'garde', 'releve:seb']);
+    expect(appels.filter((a) => /^(confirmable|confirmer|garde)/.test(a))).toEqual(['garde', 'garde', 'confirmable:seb:true', 'garde', 'confirmer:seb']);
     expect(etatEpicDuProfil().etat).toBe('a_confirmer');
     appels.length = 0;
     await tourMaintenant();
-    expect(appels.filter((a) => /^(confirmable|releve)/.test(a))).toEqual([]);
+    expect(appels.filter((a) => /^(confirmable|confirmer)/.test(a))).toEqual([]);
   });
 
   it('jamais si la case « tout seul » est décochée, si Epic ne se souvient pas, ou si le compte est connecté', async () => {
@@ -1407,18 +1420,18 @@ describe('le relevé sans clic de la confirmation (chaîne programmée seulement
     reponses.confirmable = async () => true;
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(appels.filter((a) => /^(confirmable|releve)/.test(a))).toEqual([]);
+    expect(appels.filter((a) => /^(confirmable|confirmer)/.test(a))).toEqual([]);
     profil.gratuits.auto = true;
     reponses.confirmable = async () => false;
     await tourMaintenant();
-    expect(appels.filter((a) => /^(confirmable|releve)/.test(a))).toEqual(['confirmable:seb:true']);
+    expect(appels.filter((a) => /^(confirmable|confirmer)/.test(a))).toEqual(['confirmable:seb:true']);
     appels.length = 0;
     gratuits.epicConfirmable = { profil: 'seb', valeur: true };
     profil.gratuits.connectes.epic = true;
     profil.gratuits.suspendus.epic = false;
     gratuits.epicExpiree = null;
     await tourMaintenant();
-    expect(appels.filter((a) => /^(confirmable|releve)/.test(a))).toEqual([]);
+    expect(appels.filter((a) => /^(confirmable|confirmer)/.test(a))).toEqual([]);
   });
 
   it('jamais pendant une partie ou dans Taodbox (la garde avant chaque appel), ni pendant une obtention', async () => {
@@ -1427,7 +1440,7 @@ describe('le relevé sans clic de la confirmation (chaîne programmée seulement
     occupeInterface = true;
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(appels.filter((a) => /^(confirmable|releve)/.test(a))).toEqual([]);
+    expect(appels.filter((a) => /^(confirmable|confirmer)/.test(a))).toEqual([]);
     occupeInterface = false;
     // La garde du cœur dit « occupé » entre la lecture et le relevé : pas de relevé.
     let n = 0;
@@ -1435,31 +1448,310 @@ describe('le relevé sans clic de la confirmation (chaîne programmée seulement
       if (++n === 3) occupeCoeur.code = 'partie';
     };
     await tourMaintenant();
-    expect(appels.filter((a) => /^(confirmable|releve)/.test(a))).toEqual(['confirmable:seb:true']);
+    expect(appels.filter((a) => /^(confirmable|confirmer)/.test(a))).toEqual(['confirmable:seb:true']);
     occupeCoeur.pendant = null;
     occupeCoeur.code = null;
     gratuits.enCours = 'un-jeu';
     appels.length = 0;
     await tourMaintenant();
-    expect(appels.filter((a) => /^(confirmable|releve)/.test(a))).toEqual([]);
+    expect(appels.filter((a) => /^(confirmable|confirmer)/.test(a))).toEqual([]);
   });
 
   it('un « reporté » du cœur : réessayé au tour suivant ; un autre refus : pas cette fois', async () => {
     deconnecte();
     gratuits.epicConfirmable = { profil: 'seb', valeur: true };
-    reponses.releve = async () => {
+    reponses.confirmer = async () => {
       throw REPORT_FENETRE;
     };
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
     await tourMaintenant();
-    expect(appels.filter((a) => a.startsWith('releve:'))).toEqual(['releve:seb', 'releve:seb']);
-    reponses.releve = async () => {
+    expect(appels.filter((a) => a.startsWith('confirmer:'))).toEqual(['confirmer:seb', 'confirmer:seb']);
+    reponses.confirmer = async () => {
       throw { sorte: 'disque', motif: 'x' };
     };
     await tourMaintenant();
     await tourMaintenant();
-    expect(appels.filter((a) => a.startsWith('releve:'))).toEqual(['releve:seb', 'releve:seb', 'releve:seb']);
+    expect(appels.filter((a) => a.startsWith('confirmer:'))).toEqual(['confirmer:seb', 'confirmer:seb', 'confirmer:seb']);
+  });
+});
+
+describe('0.282.0 : l’issue de la confirmation automatique', () => {
+  /** Le compte vu déconnecté par un passage, case « tout seul » cochée, Epic qui se souvient du compte. */
+  function aConfirmer() {
+    gratuits.epicExpiree = 'seb';
+    profil.gratuits.suspendus.epic = true;
+    gratuits.epicConfirmable = { profil: 'seb', valeur: true };
+    Object.assign(profil.gratuits, { psplus: false, gog: false });
+  }
+  const confirmations = () => appels.filter((a) => a.startsWith('confirmer:'));
+
+  it('la liste fermée et les textes : un code inconnu compte comme « page inconnue », jamais comme une réussite', () => {
+    expect([...ISSUES_CONFIRMATION_EPIC]).toEqual([
+      'confirme',
+      'defi',
+      'page_inconnue',
+      'plusieurs_comptes',
+      'delai',
+      'reporte',
+      'non_tente',
+      'coupe',
+      'interrompu',
+      'a_verifier',
+      'sans_souvenir',
+      'deja_connecte',
+    ]);
+    for (const c of ISSUES_CONFIRMATION_EPIC) expect(lireIssueConfirmationEpic(c)).toBe(c);
+    for (const v of ['confirmé', '', null, undefined, 1, { k: 'confirme' }, 'CONFIRME']) expect(lireIssueConfirmationEpic(v)).toBe('page_inconnue');
+    expect(PHRASE_CONFIRMATION_EPIC_EN_COURS).toBe('⏳ Frogtend confirme ton compte Epic (une minute et demie au plus).');
+    expect(PREFIXE_ECHEC_CONFIRMATION_EPIC).toBe('⚠ Frogtend n’a pas pu confirmer ton compte tout seul.');
+    expect(MESSAGES_ECHEC_CONFIRMATION_EPIC.coupe).toBe(
+      '🔑 Frogtend n’a pas pu confirmer ton compte Epic tout seul, deux fois de suite : il attend que tu le fasses toi-même une fois. Va dans 🛒 Boutiques et clique « Confirmer mon compte Epic ».',
+    );
+    expect(PHRASES_ECHEC_CONFIRMATION_EPIC.coupe).toBe(
+      '⚠ Frogtend ne confirme plus ton compte Epic tout seul (deux essais sans succès). Clique « Confirmer mon compte Epic » ; si Epic demande ton mot de passe ou un code, tape-le toi-même : Frogtend ne voit jamais ni l’un ni l’autre. Ensuite, il le refera tout seul.',
+    );
+    expect(PHRASES_ECHEC_CONFIRMATION_EPIC.page_inconnue).toBe(`${PREFIXE_ECHEC_CONFIRMATION_EPIC} Epic demande de confirmer que c’est bien toi. En général, c’est un clic sur ton compte (ou sur « Continuer »), sans mot de passe : clique « Confirmer mon compte Epic ».`);
+    expect(PHRASES_ECHEC_CONFIRMATION_EPIC.delai).toBe(PHRASES_ECHEC_CONFIRMATION_EPIC.page_inconnue);
+    for (const t of [...Object.values(MESSAGES_ECHEC_CONFIRMATION_EPIC), ...Object.values(PHRASES_ECHEC_CONFIRMATION_EPIC)]) {
+      expect(t).toContain('« Confirmer mon compte Epic »');
+      expect(t.toLowerCase()).not.toContain('session');
+      expect(t).not.toContain("'");
+    }
+    for (const t of Object.values(MESSAGES_ECHEC_CONFIRMATION_EPIC)) expect(t.startsWith('🔑 ')).toBe(true);
+  });
+
+  it('la ligne de la réussite : aujourd’hui, hier, sinon la date', () => {
+    const quand = new Date(2026, 11, 27, 14, 2).getTime();
+    expect(phraseReussiteConfirmationEpic(quand, new Date(2026, 11, 27, 23, 59).getTime())).toBe('Epic a demandé de confirmer ton compte aujourd’hui à 14 h 02 : Frogtend l’a fait tout seul.');
+    expect(phraseReussiteConfirmationEpic(quand, new Date(2026, 11, 28, 0, 1).getTime())).toBe('Epic a demandé de confirmer ton compte hier à 14 h 02 : Frogtend l’a fait tout seul.');
+    expect(phraseReussiteConfirmationEpic(new Date(2026, 11, 26, 9, 5).getTime(), new Date(2026, 11, 28, 10).getTime())).toBe('Epic a demandé de confirmer ton compte le 26/12 à 9 h 05 : Frogtend l’a fait tout seul.');
+  });
+
+  it('réussie : AUCUN message, la ligne discrète, le compte noté connecté, la suspension levée et les jeux relancés', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'confirme';
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(confirmations()).toEqual(['confirmer:seb']);
+    // Aucun message de la confirmation (seul celui du jeu obtenu ensuite, dans le même tour : la suspension est levée).
+    expect(toasts).toEqual([['🎁 1 jeu offert obtenu sur Epic.', undefined]]);
+    expect(appels).toContain('epic:jeu-a:seb:true');
+    expect(profil.gratuits.connectes.epic).toBe(true);
+    expect(profil.gratuits.suspendus.epic).toBe(false);
+    expect(gratuits.epicExpiree).toBe(null);
+    expect(reussiteConfirmationEpicDuProfil()).toMatch(/^Epic a demandé de confirmer ton compte aujourd’hui à \d{1,2} h \d{2} : Frogtend l’a fait tout seul\.$/);
+    expect(etatEpicDuProfil()).toEqual({ etat: 'connecte', phrase: null });
+    // Vu déconnecté plus tard : la ligne disparaît ; un autre profil ne la voit jamais.
+    etatSimule.profilOuvert = { id: 'flip' };
+    expect(reussiteConfirmationEpicDuProfil()).toBe(null);
+  });
+
+  it('ratée (chaque cause) : UN message au bureau qui reste jusqu’à ce qu’on le ferme, la phrase de sa cause, jamais redemandée', async () => {
+    for (const cause of ['defi', 'page_inconnue', 'plusieurs_comptes', 'delai', 'coupe'] as const) {
+      oublierVerificationsEpic();
+      toasts.length = 0;
+      appels.length = 0;
+      gratuits.causeConfirmationEpic = null;
+      aConfirmer();
+      reponses.confirmer = async () => cause;
+      demarrerMinuterieGratuits('seb');
+      await tourMaintenant();
+      expect(confirmations(), cause).toEqual(['confirmer:seb']);
+      expect(toasts, cause).toEqual([[MESSAGES_ECHEC_CONFIRMATION_EPIC[cause], 'alerte', { jusquaFermeture: true }]]);
+      expect(causeConfirmationEpicDuProfil()).toBe(cause);
+      expect(etatEpicDuProfil()).toEqual({ etat: 'a_confirmer', phrase: `${PHRASES_ECHEC_CONFIRMATION_EPIC[cause]} ${SUFFIXE_REPRISE_EPIC}` });
+      await tourMaintenant();
+      expect(confirmations(), cause).toEqual(['confirmer:seb']);
+      expect(toasts.length, cause).toBe(1);
+    }
+  });
+
+  it('B1 : vu déconnecté par la vérification, case cochée : AUCUN message avant la tentative, puis UN seul (celui de l’échec)', async () => {
+    profil.gratuits.connectes.epic = true;
+    Object.assign(profil.gratuits, { psplus: false, gog: false });
+    reponses.verifier = async () => ({ connecte: false, retenue: null, confirmable: true });
+    let vusPendant: unknown[][] = [];
+    let enCours: boolean | null = null;
+    reponses.confirmer = async () => {
+      vusPendant = toasts.map((t) => [...t]);
+      enCours = confirmationEpicEnCoursDuProfil();
+      return 'defi';
+    };
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(vusPendant).toEqual([]);
+    expect(enCours).toBe(true);
+    expect(confirmationEpicEnCoursDuProfil()).toBe(false);
+    expect(toasts).toEqual([[MESSAGES_ECHEC_CONFIRMATION_EPIC.defi, 'alerte', { jusquaFermeture: true }]]);
+    // Le passage d'Epic suspendu ensuite ne redit rien.
+    expect(profil.gratuits.suspendus.epic).toBe(true);
+  });
+
+  it('B1 : case décochée, le message de 0.281.0 tout de suite (rien n’est tenté)', async () => {
+    profil.gratuits.connectes.epic = true;
+    profil.gratuits.auto = false;
+    reponses.verifier = async () => ({ connecte: false, retenue: null, confirmable: true });
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(confirmations()).toEqual([]);
+    expect(toasts).toEqual([[MESSAGE_EPIC_A_CONFIRMER, 'alerte']]);
+  });
+
+  it('« reporte » : rien de noté ni de dit, réessayé au tour suivant ; « non_tente » : le message tu se dit (une fois), pas avant 6 h', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'reporte';
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(toasts).toEqual([]);
+    expect(causeConfirmationEpicDuProfil()).toBe(null);
+    reponses.confirmer = async () => 'non_tente';
+    await tourMaintenant();
+    expect(confirmations()).toEqual(['confirmer:seb', 'confirmer:seb']);
+    expect(toasts).toEqual([[MESSAGE_EPIC_A_CONFIRMER, 'alerte']]);
+    expect(causeConfirmationEpicDuProfil()).toBe(null);
+    await tourMaintenant();
+    expect(confirmations().length).toBe(2);
+    vi.setSystemTime(T0 + REESSAI_S * 1000 + 1000);
+    await tourMaintenant();
+    expect(confirmations().length).toBe(3);
+    expect(toasts.length).toBe(1);
+  });
+
+  it('le profil change pendant la confirmation : rien n’est noté ni dit pour celui qui arrive', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => {
+      etatSimule.profilOuvert = { id: 'flip' };
+      return 'defi';
+    };
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(toasts).toEqual([]);
+    expect(gratuits.causeConfirmationEpic).toBe(null);
+    expect(gratuits.reussiteConfirmationEpic).toBe(null);
+  });
+
+  it('T01 : une expiration déjà dite : un échec ensuite ne redit rien (sa phrase seulement)', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'non_tente';
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(toasts).toEqual([[MESSAGE_EPIC_A_CONFIRMER, 'alerte']]);
+    vi.setSystemTime(T0 + REESSAI_S * 1000 + 1000);
+    reponses.confirmer = async () => 'defi';
+    await tourMaintenant();
+    expect(confirmations()).toEqual(['confirmer:seb', 'confirmer:seb']);
+    expect(toasts.length).toBe(1);
+    expect(causeConfirmationEpicDuProfil()).toBe('defi');
+  });
+
+  it('T06 : un refus du cœur qui n’est pas « reporté » : plus jamais redemandé pendant l’ouverture, même après 6 h', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => {
+      throw { sorte: 'disque', motif: 'x' };
+    };
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    vi.setSystemTime(T0 + REESSAI_S * 1000 + 1000);
+    await tourMaintenant();
+    expect(confirmations()).toEqual(['confirmer:seb']);
+  });
+
+  it('U1 : un échec pendant une partie : rien montré ; au retour au bureau, montré avec PREFIXE_GARDE, jusqu’à ce qu’on le ferme', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => {
+      occupeInterface = true;
+      return 'plusieurs_comptes';
+    };
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(toasts).toEqual([]);
+    expect(nombreToastsEnAttente()).toBe(1);
+    occupeInterface = false;
+    montrerToastsEnAttente();
+    expect(toasts).toEqual([[`${PREFIXE_GARDE}${MESSAGES_ECHEC_CONFIRMATION_EPIC.plusieurs_comptes}`, 'alerte', { jusquaFermeture: true }]]);
+  });
+
+  it('« interrompu » (après le clic) : traité comme « non_tente » (le message tu se dit, pas avant 6 h)', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'interrompu';
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    await tourMaintenant();
+    expect(confirmations()).toEqual(['confirmer:seb']);
+    expect(toasts).toEqual([[MESSAGE_EPIC_A_CONFIRMER, 'alerte']]);
+    expect(causeConfirmationEpicDuProfil()).toBe(null);
+    vi.setSystemTime(T0 + REESSAI_S * 1000 + 1000);
+    await tourMaintenant();
+    expect(confirmations().length).toBe(2);
+  });
+
+  it('L1 : « a_verifier » (cookies apparus, boutique muette) : rien dit ni compté ; la vérification dit « connecté » : c’est la réussite', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'a_verifier';
+    reponses.verifier = async () => ({ connecte: true, retenue: true, confirmable: false });
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(appels.filter((a) => /^(confirmer|verifier)/.test(a))).toEqual(['confirmer:seb', 'verifier:true']);
+    expect(toasts.filter((t) => String(t[0]).includes('compte'))).toEqual([]);
+    expect(causeConfirmationEpicDuProfil()).toBe(null);
+    expect(profil.gratuits.connectes.epic).toBe(true);
+    expect(reussiteConfirmationEpicDuProfil()).toMatch(/Frogtend l’a fait tout seul\.$/);
+  });
+
+  it('L1 : « a_verifier » et la vérification ne dit pas « connecté » : un vrai clic a eu lieu, UN message, celui de « delai »', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'a_verifier';
+    reponses.verifier = async () => ({ connecte: null, retenue: null, confirmable: false });
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(appels).toContain('verifier:true');
+    expect(toasts).toEqual([[MESSAGES_ECHEC_CONFIRMATION_EPIC.delai, 'alerte', { jusquaFermeture: true }]]);
+    expect(causeConfirmationEpicDuProfil()).toBe('delai');
+    expect(etatEpicDuProfil()).toEqual({ etat: 'a_confirmer', phrase: `${PHRASES_ECHEC_CONFIRMATION_EPIC.delai} ${SUFFIXE_REPRISE_EPIC}` });
+    expect(reussiteConfirmationEpicDuProfil()).toBe(null);
+    // L'épisode est pris : jamais redemandé, jamais redit.
+    await tourMaintenant();
+    expect(confirmations()).toEqual(['confirmer:seb']);
+    expect(toasts.length).toBe(1);
+  });
+
+  it('u3 : « sans_souvenir » : plus « à confirmer », le message de l’expiration (jamais « sans mot de passe »)', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'sans_souvenir';
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(gratuits.epicConfirmable).toEqual({ profil: 'seb', valeur: false });
+    expect(toasts).toEqual([[MESSAGE_SESSION_EPIC_PERDUE, 'alerte']]);
+    expect(String(toasts[0][0])).not.toContain('sans mot de passe');
+    expect(etatEpicDuProfil().etat).toBe('deconnecte');
+  });
+
+  it('u3 : « deja_connecte » : la vérification forcée, aucun message', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'deja_connecte';
+    reponses.verifier = async () => ({ connecte: true, retenue: true, confirmable: false });
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(appels.filter((a) => /^(confirmer|verifier)/.test(a))).toEqual(['confirmer:seb', 'verifier:true']);
+    expect(toasts.filter((t) => String(t[0]).includes('confirmer'))).toEqual([]);
+    expect(profil.gratuits.connectes.epic).toBe(true);
+    expect(reussiteConfirmationEpicDuProfil()).toBe(null);
+  });
+
+  it('une connexion vue ensuite oublie la cause et la tentative (la prochaine déconnexion repart de zéro)', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'delai';
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(causeConfirmationEpicDuProfil()).toBe('delai');
+    await noterConnexion('epic', 'connecte', 'seb');
+    expect(causeConfirmationEpicDuProfil()).toBe(null);
+    await noterConnexion('epic', 'connexion', 'seb');
+    aConfirmer();
+    appels.length = 0;
+    await tourMaintenant();
+    expect(confirmations()).toEqual(['confirmer:seb']);
   });
 });
 
@@ -1586,7 +1878,7 @@ describe('0.281.0, corrections des relectures : boutons, attentes et états', ()
     await expect(attendreVerificationEpic()).resolves.toBeUndefined();
   });
 
-  it('L3 : la chaîne ne demande jamais le relevé pendant une vérification en route', async () => {
+  it('L3 : la chaîne ne demande jamais la confirmation pendant une vérification en route', async () => {
     gratuits.epicExpiree = 'seb';
     profil.gratuits.suspendus.epic = true;
     Object.assign(profil.gratuits, { psplus: false, gog: false });
@@ -1597,11 +1889,11 @@ describe('0.281.0, corrections des relectures : boutons, attentes et états', ()
     await vider();
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(appels.some((a) => a.startsWith('releve:'))).toBe(false);
+    expect(appels.some((a) => a.startsWith('confirmer:'))).toBe(false);
     finir({ connecte: null, retenue: null, confirmable: false });
     await v;
     await tourMaintenant();
-    expect(appels.filter((a) => a.startsWith('releve:'))).toEqual(['releve:seb']);
+    expect(appels.filter((a) => a.startsWith('confirmer:'))).toEqual(['confirmer:seb']);
   });
 
   it('T3 : « Se souvenir de moi » lu pour un autre profil ne vaut rien pour le profil ouvert', () => {
@@ -1628,7 +1920,7 @@ describe('0.281.0, corrections des relectures : boutons, attentes et états', ()
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
     expect(n).toBe(2);
-    expect(appels.some((a) => a.startsWith('releve:'))).toBe(false);
+    expect(appels.some((a) => a.startsWith('confirmer:'))).toBe(false);
     expect(passages()).toEqual([]);
   });
 

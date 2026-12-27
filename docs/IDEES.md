@@ -347,6 +347,9 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   `spawn_blocking` sur le runtime global de Tauri (`SIGNALEMENTS_LANCES`, `attendre_signalements`) partagé avec les
   autres tests. À chercher ; en attendant, `livrer` gagnerait une limite de temps par test. Journal gardé :
   `D:\temp-tests-frogtend\livrer-0.279.0-fige.log`.
+  **Revu le 27/12 (livraison 0.282.0)** : mêmes tests figés (moteurs + signalement), binaire de test coupé puis
+  livraison relancée ; journal `D:\temp-tests-frogtend\livrer-0.282.0-fige.log`. Deux fois en 4 livraisons : à
+  traiter dans un prochain lot (après Steam).
 - **Page des offres Prime coupée à gauche** (capture de Seb, 23/12, 0.279.0, skin de Noël) : le texte de la page
   `/boutiques/luna` déborde à gauche de la fenêtre (« es jeux offerts… », « iste lue… », « ien à récupérer… ») ; les
   boutons et la carte aussi sont collés au bord. Marge ou défilement horizontal de la page à vérifier.

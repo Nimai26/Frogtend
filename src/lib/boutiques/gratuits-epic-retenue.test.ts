@@ -441,7 +441,9 @@ describe('etatEpic (pur) : un état, une phrase', () => {
       expect(t.toLowerCase()).not.toContain('session');
       expect(t).not.toContain('switch-account');
     }
-    expect(PHRASE_EPIC_A_CONFIRMER).toContain('« Continuer » (« Continue »)');
+    // 0.282.0 : la page vue chez Seb est un CHOIX DE COMPTE (« clique sur ton compte »), « Continuer » reste possible.
+    expect(PHRASE_EPIC_A_CONFIRMER).toContain('un clic sur ton compte (ou sur « Continuer »)');
+    expect(MESSAGE_CONFIRMATION_EPIC).toContain('clique sur ton compte (ou sur « Continuer »)');
     expect(PHRASE_EPIC_A_CONFIRMER).toContain('« Confirmer mon compte Epic »');
     expect(PHRASE_EPIC_A_CONFIRMER).toContain('sans mot de passe');
     expect(MESSAGE_CONFIRMATION_EPIC).toContain('Frogtend ne voit jamais ni l’un ni l’autre');

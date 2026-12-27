@@ -2635,8 +2635,9 @@ export const api = {
   gratuitsDeconnecterEpic: (profil: string) => appeler<boolean>('gratuits_deconnecter_epic', { profil }),
   // 0.281.0 : « Se souvenir de moi » d'Epic présent (noms de cookies seulement, Epic n'est pas contacté), ou null.
   gratuitsEpicConfirmable: (profil: string, programme: boolean) => appeler<boolean | null>('gratuits_epic_confirmable', { profil, programme }),
-  // 0.281.0 : le relevé SANS CLIC de la page « Confirmez votre compte » d'Epic (programmé seulement).
-  gratuitsReleveConfirmationEpic: (profil: string) => appeler<void>('gratuits_releve_confirmation_epic', { profil }),
+  // 0.282.0 : la confirmation AUTOMATIQUE du compte Epic (« Ravis de vous retrouver », un clic sur la carte du compte ;
+  // programmée seulement). Rend un code de `ISSUES_CONFIRMATION_EPIC` (gratuits.svelte.ts).
+  gratuitsConfirmerEpic: (profil: string) => appeler<string>('gratuits_confirmer_epic', { profil }),
   gratuitsConnexion: (boutique: 'gog' | 'prime') => appeler<void>('gratuits_connexion', { boutique }),
   /** `profil` : celui qui lance (refusé s'il n'est plus ouvert) ; `programme` (lot LU2b-4a), OBLIGATOIRE : vrai pour un
    * passage automatique, refusé par le cœur pendant un jeu, Taodbox ou un plein écran. */

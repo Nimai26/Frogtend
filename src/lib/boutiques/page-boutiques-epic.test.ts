@@ -33,7 +33,9 @@ describe('le bloc Epic de 🛒 Boutiques', () => {
     // I1 : les trois boutons de connexion attendent pendant une obtention, une vérification ou « Me reconnecter ».
     expect(BLOC).toContain('<button class="btn petit" bind:this={boutonChangerEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>Changer de compte</button>');
     expect(BLOC).toContain('<button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>🔑 Se connecter à Epic</button>');
-    expect(PAGE).toContain('const epicOccupe = $derived(epicAttend || obtentionEnCours || verificationEpic);');
+    // 0.282.0 : et pendant la confirmation automatique.
+    expect(PAGE).toContain('const epicOccupe = $derived(epicAttend || obtentionEnCours || verificationEpic || confirmationEpic);');
+    expect(PAGE).toContain('const confirmationEpic = $derived(confirmationEpicEnCoursDuProfil());');
     expect(PAGE).toContain('if (!epicOccupe) void f();');
     expect(BLOC).not.toContain('siEpicLibre(connexionEpic)');
   });
@@ -45,7 +47,7 @@ describe('le bloc Epic de 🛒 Boutiques', () => {
     const avant = BLOC.slice(0, BLOC.indexOf('<span role="status">'));
     expect(avant.lastIndexOf('{#if') < avant.lastIndexOf('{/if}')).toBe(true);
     expect(PAGE).toContain("const ligneEpic = $derived(attenteEpic ?? alerteEpic ?? '');");
-    expect(PAGE).toContain('const attenteEpic = $derived(phraseAttenteEpic(verificationEpic, titreEnAttente));');
+    expect(PAGE).toContain('const attenteEpic = $derived(confirmationEpic ? PHRASE_CONFIRMATION_EPIC_EN_COURS : phraseAttenteEpic(verificationEpic, titreEnAttente));');
     expect(BLOC).not.toContain("phraseSuspendu('epic')");
     // « Me reconnecter » hors de la région annoncée.
     const statut = lignes.find((l) => l.includes('role="status"'))!;
@@ -54,8 +56,11 @@ describe('le bloc Epic de 🛒 Boutiques', () => {
 
   it('aria-disabled, jamais disabled, sur « Tout obtenir » et « Obtenir » ; un gardien empêche le clic', () => {
     expect(BLOC).not.toMatch(/\sdisabled=/);
-    expect(BLOC).toContain('onclick={siEpicLibre(siObtentionLibre(() => obtenirTout(false)))} aria-disabled={epicAttend || obtentionEnCours}>🎁 Tout obtenir</button>');
-    expect(BLOC).toContain('onclick={siObtentionLibre(() => obtenir(j, false))} aria-disabled={obtentionEnCours}>');
+    expect(BLOC).toContain('onclick={siEpicLibre(siObtentionLibre(siPasDeConfirmation(() => obtenirTout(false))))} aria-disabled={epicAttend || obtentionEnCours || confirmationEpic}>🎁 Tout obtenir</button>');
+    expect(BLOC).toContain('onclick={siObtentionLibre(siPasDeConfirmation(() => obtenir(j, false)))} aria-disabled={obtentionEnCours || confirmationEpic}>');
+    // 0.282.0 : « Me reconnecter » attend aussi la confirmation automatique.
+    expect(BLOC).toContain('aria-disabled={epicAttend || confirmationEpic} onclick={siPasDeConfirmation(meReconnecter)}>');
+    expect(PAGE).toContain('if (!confirmationEpic) void f();');
     expect(PAGE).toContain('if (gratuits.enCours === null && !gratuits.toutEpic) void f();');
     expect(PAGE).toContain('const obtentionEnCours = $derived(gratuits.enCours !== null || gratuits.toutEpic);');
     // L'attente de la vérification se voit sur le bouton du jeu qui attend.
@@ -72,8 +77,11 @@ describe('le bloc Epic de 🛒 Boutiques', () => {
     expect(BLOC).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i);
   });
 
-  it('la case « tout seul » dit vrai : elle ne confirme rien toute seule (0.281.0) ; la phrase fausse a disparu', () => {
-    expect(BLOC).toContain('Si Epic demande de confirmer ton compte, Frogtend te le dit ici : un clic sur « Confirmer mon compte Epic » suffit en général.');
+  it('la case « tout seul » dit vrai : 0.282.0, elle couvre aussi la confirmation du compte ; la phrase fausse a disparu', () => {
+    expect(BLOC).toContain(
+      'Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Si Epic demande de confirmer ton compte, Frogtend le fait aussi tout seul, sans mot de passe ; s’il n’y arrive pas, il te le dit. Si ta connexion expire, aucune page ne s’affiche toute seule.',
+    );
+    expect(BLOC).not.toContain('Frogtend te le dit ici');
     expect(BLOC).not.toContain('Cette case couvre aussi la confirmation');
     expect(BLOC).not.toContain('Si Epic demande une vérification, sa page s’ouvre');
     expect(BLOC.toLowerCase()).not.toContain('session');
@@ -83,5 +91,13 @@ describe('le bloc Epic de 🛒 Boutiques', () => {
     // La lecture passe la garde « occupé » du cœur (programme = vrai).
     expect(PAGE).toContain('void verifierEpic().then(() => lireConfirmableEpic(true));');
     expect(PAGE).not.toContain('Releve');
+    expect(PAGE).not.toContain('gratuitsConfirmerEpic');
+  });
+
+  it('0.282.0 : la réussite de la confirmation automatique, une ligne discrète (sans région annoncée), connecté et sans alerte', () => {
+    expect(PAGE).toContain("const reussiteEpic = $derived(etatEpic.etat === 'connecte' && !alerteEpic ? reussiteConfirmationEpicDuProfil() : null);");
+    const l = lignes.find((x) => x.includes('{reussiteEpic}'))!;
+    expect(l).toBe('{#if reussiteEpic}<p class="muted">{reussiteEpic}</p>{/if}');
+    expect(BLOC.indexOf('{#if reussiteEpic}')).toBeGreaterThan(BLOC.indexOf('<div class="ligne-epic"'));
   });
 });

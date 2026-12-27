@@ -5,12 +5,15 @@
   import { adresseImageBoutique, adresseImageParUrl, duree, type JeuBoutique } from '$lib/api';
   import { galaxy, importerGalaxy, lireGalaxy, nomPlateforme, ouvrirDansGalaxy } from '$lib/boutiques/galaxy.svelte';
   import {
+    confirmationEpicEnCoursDuProfil,
     confirmerCompteEpic,
     connexionEpic,
     etatEpicDuProfil,
     lireConfirmableEpic,
     phraseAttenteEpic,
+    PHRASE_CONFIRMATION_EPIC_EN_COURS,
     PHRASE_EPIC_NON_RETENUE,
+    reussiteConfirmationEpicDuProfil,
     verificationEpicEnCoursDuProfil,
     reconnecterEpic,
     reconnexionEpicEnCours,
@@ -106,15 +109,26 @@
   // les boutons de connexion d'Epic attendent (« Confirmer », « Se connecter », « Changer de compte » fermeraient la page
   // d'Epic en route).
   const verificationEpic = $derived(verificationEpicEnCoursDuProfil());
-  const epicOccupe = $derived(epicAttend || obtentionEnCours || verificationEpic);
+  // 0.282.0 : la confirmation automatique du compte (une minute au plus) se voit ; pendant elle, les boutons d'Epic
+  // attendent aussi (ils fermeraient sa page cachée).
+  const confirmationEpic = $derived(confirmationEpicEnCoursDuProfil());
+  const epicOccupe = $derived(epicAttend || obtentionEnCours || verificationEpic || confirmationEpic);
+  function siPasDeConfirmation(f: () => unknown) {
+    return () => {
+      if (!confirmationEpic) void f();
+    };
+  }
   function siEpicInoccupe(f: () => unknown) {
     return () => {
       if (!epicOccupe) void f();
     };
   }
-  // La ligne annoncée : l'attente de la vérification d'abord (avec le jeu qui attend), sinon l'état d'Epic.
+  // La ligne annoncée : la confirmation automatique ou l'attente de la vérification d'abord (avec le jeu qui attend),
+  // sinon l'état d'Epic.
   const titreEnAttente = $derived(gratuits.liste.find((j) => j.slug === gratuits.enCours)?.titre ?? null);
-  const attenteEpic = $derived(phraseAttenteEpic(verificationEpic, titreEnAttente));
+  const attenteEpic = $derived(confirmationEpic ? PHRASE_CONFIRMATION_EPIC_EN_COURS : phraseAttenteEpic(verificationEpic, titreEnAttente));
+  // 0.282.0 : la réussite de la confirmation automatique : une ligne discrète (aucun message, pas de région annoncée).
+  const reussiteEpic = $derived(etatEpic.etat === 'connecte' && !alerteEpic ? reussiteConfirmationEpicDuProfil() : null);
   const ligneEpic = $derived(attenteEpic ?? alerteEpic ?? '');
   // 0.281.0 : le bouton d'Epic qui avait le focus disparaît (changement d'état) : le focus va au bouton qui le
   // remplace, à la même place de l'en-tête. Lu AVANT la mise à jour de la page (`$effect.pre`), rien sur `onfocus`.
@@ -182,7 +196,7 @@
         <span class="tag ok">✅ Connecté à Epic</span>
         <button class="btn petit" bind:this={boutonChangerEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>Changer de compte</button>
       {:else if etatEpic.etat === 'a_confirmer'}
-        <!-- 0.281.0 : Epic se souvient du compte et demande seulement de le confirmer (« Continuer ») : la fenêtre
+        <!-- 0.281.0 : Epic se souvient du compte et demande seulement de le confirmer (un clic sur le compte, ou « Continuer ») : la fenêtre
              VISIBLE s'ouvre, la personne y clique elle-même ; « Changer de compte » n'est pas proposé (la page d'Epic
              le propose déjà). -->
         <span class="tag warn">🔑 Epic demande une confirmation</span>
@@ -190,7 +204,7 @@
       {:else}
         <button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>🔑 Se connecter à Epic</button>
       {/if}
-      <button class="btn primary" onclick={siEpicLibre(siObtentionLibre(() => obtenirTout(false)))} aria-disabled={epicAttend || obtentionEnCours}>🎁 Tout obtenir</button>
+      <button class="btn primary" onclick={siEpicLibre(siObtentionLibre(siPasDeConfirmation(() => obtenirTout(false))))} aria-disabled={epicAttend || obtentionEnCours || confirmationEpic}>🎁 Tout obtenir</button>
     </div>
     <!-- Lot LU2b-1 (Seb 22/12) : connecté sans « Se souvenir de moi », la connexion ne tiendra que quelques heures ; ou la
          connexion a expiré, ou Epic demande de confirmer le compte (0.281.0 : une seule ligne, une seule région
@@ -198,15 +212,16 @@
     <!-- m2 : la région annoncée est TOUJOURS là (seul son contenu change : un lecteur d'écran l'annonce). -->
     <div class="ligne-epic" class:alerte={!attenteEpic && !!alerteEpic} class:vide={!ligneEpic}>
       <span role="status">{ligneEpic}</span>
-      {#if alerteNonRetenue && !attenteEpic}<button class="btn petit" aria-disabled={epicAttend} onclick={meReconnecter}>{epicAttend ? '⏳ Reconnexion…' : '🔑 Me reconnecter'}</button>{/if}
+      {#if alerteNonRetenue && !attenteEpic}<button class="btn petit" aria-disabled={epicAttend || confirmationEpic} onclick={siPasDeConfirmation(meReconnecter)}>{epicAttend ? '⏳ Reconnexion…' : '🔑 Me reconnecter'}</button>{/if}
     </div>
+    {#if reussiteEpic}<p class="muted">{reussiteEpic}</p>{/if}
     <label class="auto">
       <input
         type="checkbox"
         checked={etat.profil.gratuits.auto}
         onchange={(e) => reglerToutSeul('epic', e.currentTarget.checked)}
       />
-      Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Si ta connexion expire, aucune page ne s’ouvre toute seule. Si Epic demande de confirmer ton compte, Frogtend te le dit ici : un clic sur « Confirmer mon compte Epic » suffit en général.
+      Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Si Epic demande de confirmer ton compte, Frogtend le fait aussi tout seul, sans mot de passe ; s’il n’y arrive pas, il te le dit. Si ta connexion expire, aucune page ne s’affiche toute seule.
     </label>
     {#if gratuits.liste.length}
       <div class="grille offerts">
@@ -221,7 +236,7 @@
             {#if j.obtenu}
               <span class="tag ok">✅ Dans ta bibliothèque</span>
             {:else}
-              <button class="btn petit primary" onclick={siObtentionLibre(() => obtenir(j, false))} aria-disabled={obtentionEnCours}>
+              <button class="btn petit primary" onclick={siObtentionLibre(siPasDeConfirmation(() => obtenir(j, false)))} aria-disabled={obtentionEnCours || confirmationEpic}>
                 {gratuits.enCours === j.slug ? (verificationEpic ? '⏳ Vérification du compte…' : 'En cours…') : '🎁 Obtenir'}
               </button>
             {/if}

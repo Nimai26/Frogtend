@@ -9506,6 +9506,9 @@ const ADRESSES_COOKIES_EPIC: [&str; 3] = ["https://www.epicgames.com/", "https:/
 
 /// 0.281.0 (Seb 26/12) : la fenêtre CACHÉE du relevé de la page « Confirmez votre compte » d'Epic (aucun clic).
 const FENETRE_EPIC_CONFIRMATION: &str = "boutique-epic-confirmation";
+/// Relecture l6 : le plafond de l'attente de la fermeture RÉELLE de la fenêtre de confirmation (3 s), et son pas.
+const ATTENTE_FERMETURE_EPIC_MS: u64 = 3000;
+const PAS_FERMETURE_EPIC_MS: u64 = 50;
 
 /// 0.281.0 : une fenêtre d'Epic est-elle ouverte (connexion ou obtention, vérification ou lecture des cookies, relevé),
 /// ou « Me reconnecter » efface-t-il les cookies ? Alors aucune autre fenêtre cachée d'Epic ne s'ouvre.
@@ -9905,24 +9908,32 @@ pub async fn gratuits_epic_confirmable(app: AppHandle, noyau: State<'_, Noyau>, 
     Ok(souvenir.retenue())
 }
 
-/// 0.281.0 : un relevé de la confirmation tourne (jamais deux à la fois).
+/// 0.281.0 : une confirmation (0.282.0 ; le relevé de 0.281.0) tourne (jamais deux à la fois).
 static RELEVE_EPIC_EN_COURS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// 0.281.0 (Seb 26/12) : RELEVÉ SANS CLIC de la page « Confirmez votre compte » d'Epic, pour coder le clic de 0.282.0
-/// sur du vrai. PROGRAMMÉ seulement (la personne, elle, a le bouton « Confirmer mon compte Epic », fenêtre visible) :
-/// profil, garde « occupé », aucune fenêtre d'Epic, puis le cœur décide (une fois par déconnexion, notée sur le disque
-/// AVANT d'ouvrir ; jamais deux à moins de 6 h). Fenêtre CACHÉE, jamais montrée, navigation limitée à epicgames.com,
-/// nouvelles fenêtres refusées, ouverte sur l'adresse de connexion habituelle ; le script constant ne rend que des
-/// codes d'une liste fermée. Puis la fenêtre se ferme ; UNE ligne au journal et le petit fichier du relevé.
+/// 0.282.0 : la fenêtre d'Epic de la PERSONNE (connexion, obtention) est ouverte, ou « Me reconnecter » efface les
+/// cookies : elle gagne toujours sur la confirmation automatique.
+fn fenetre_de_la_personne_epic(app: &AppHandle) -> bool {
+    DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) || app.get_webview_window(FENETRE_EPIC).is_some()
+}
+
+/// 0.282.0 (Seb 27/12) : la CONFIRMATION AUTOMATIQUE du compte Epic (« Ravis de vous retrouver »). PROGRAMMÉE
+/// seulement (la personne, elle, a le bouton « Confirmer mon compte Epic », fenêtre visible) : profil, garde
+/// « occupé », drapeau levé, aucune fenêtre d'Epic, puis le cœur décide (`decider_releve` : une fois par déconnexion,
+/// jamais deux visites à moins de 6 h, coupée après deux échecs de suite). Fenêtre CACHÉE, jamais montrée ni mise au
+/// premier plan, navigation limitée à epicgames.com, nouvelles fenêtres refusées. Le relevé V2 regarde ; le cœur décide
+/// de cliquer (`cliquable`), attend une pause naturelle par tranches (arrêts relus), note le clic, puis injecte UNE fois
+/// `SCRIPT_CLIC` (un seul `element.click()`, refusé dans la page si elle a changé). Preuve : les deux cookies de
+/// connexion APPARUS et la boutique « connecté ». Rend l'issue de la liste fermée `ISSUES_INTERFACE`.
 #[tauri::command]
-pub async fn gratuits_releve_confirmation_epic(app: AppHandle, noyau: State<'_, Noyau>, profil: String) -> Resultat<()> {
+pub async fn gratuits_confirmer_epic(app: AppHandle, noyau: State<'_, Noyau>, profil: String) -> Resultat<String> {
     let p = profil_ouvert(&noyau).await?;
     refuser_si_autre_profil(&p.id, &profil, true)?;
-    refuser_si_programme_occupe(&app, &noyau, true, "relevé Epic")?;
+    refuser_si_programme_occupe(&app, &noyau, true, "confirmation Epic")?;
     // L3 : le drapeau est levé AVANT la garde des fenêtres (une vérification ne passe plus entre les deux) ; la garde
     // qui suit ne regarde que les fenêtres (jamais son propre drapeau).
     if RELEVE_EPIC_EN_COURS.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return Err(report_fenetre_epic(&noyau, "relevé de la confirmation Epic"));
+        return Err(report_fenetre_epic(&noyau, "confirmation Epic"));
     }
     struct Fin;
     impl Drop for Fin {
@@ -9932,42 +9943,60 @@ pub async fn gratuits_releve_confirmation_epic(app: AppHandle, noyau: State<'_, 
     }
     let _fin = Fin;
     if fenetres_epic(&app) {
-        return Err(report_fenetre_epic(&noyau, "relevé de la confirmation Epic"));
+        return Err(report_fenetre_epic(&noyau, "confirmation Epic"));
     }
     let dossier = dossier_profil_de(&noyau, &p.id);
     let debut = std::time::Instant::now();
-    let (issue, avant, visite) = releve_confirmation_epic(&app, &noyau, &p.id, &dossier).await;
+    let bilan = confirmation_epic(&app, &noyau, &p.id, &dossier).await;
     let duree = debut.elapsed().as_millis();
-    noyau.journaliser(&crate::epic_confirmation::journal(&p.id, &issue, duree));
-    // L2 : jamais écrit chez un profil supprimé, fermé ou changé pendant le relevé (le dossier n'est jamais recréé).
-    let ouvert = noyau.actif().await.map(|o| o.id);
-    if visite && issue.ecrit_un_releve() && ouvert.as_deref() == Some(p.id.as_str()) && dossier.is_dir() {
-        let _ = crate::epic_confirmation::ecrire_releve(&dossier, &crate::epic_confirmation::FichierReleve::depuis(&issue, secondes_maintenant(), duree, avant));
+    if let Some(r) = &bilan.releve {
+        noyau.journaliser(&crate::epic_confirmation::journal(&p.id, &crate::epic_confirmation::Issue::Releve(r.clone()), bilan.duree_releve_ms));
     }
-    Ok(())
+    noyau.journaliser(&crate::epic_confirmation::journal(&p.id, &bilan.issue, duree));
+    // L2 : jamais écrit chez un profil supprimé, fermé ou changé pendant la confirmation (le dossier n'est jamais
+    // recréé).
+    let ouvert = noyau.actif().await.map(|o| o.id);
+    if ouvert.as_deref() == Some(p.id.as_str()) && dossier.is_dir() {
+        if bilan.visite && bilan.issue.ecrit_un_releve() {
+            let _ = crate::epic_confirmation::ecrire_releve(&dossier, &crate::epic_confirmation::FichierReleve::depuis(&bilan, secondes_maintenant(), duree));
+        }
+        let _ = crate::epic_confirmation::noter_apres(&dossier, &bilan.issue);
+    }
+    Ok(bilan.issue.pour_interface().to_string())
 }
 
-/// L'attente du relevé, sur la vraie fenêtre : le titre reçu, le drapeau « hors d'Epic », les fenêtres, le profil et la
-/// garde « occupé » relus à chaque tour (`epic_confirmation::suivre_releve`, testée avec un faux).
-struct SuiviDuReleve<'a> {
+/// Les attentes de la confirmation, sur la vraie fenêtre : les titres reçus (relevé, retour du clic, boutique), le
+/// drapeau « hors d'Epic », la fenêtre de la personne, le profil et la garde « occupé » relus à chaque tour, l'adresse
+/// de la page, l'échéance (jamais au-delà du plafond de la tentative). Testées avec un faux dans `epic_confirmation`.
+struct SuiviDeLaConfirmation<'a> {
     app: &'a AppHandle,
     noyau: &'a Noyau,
     profil: &'a str,
-    // Dans un Mutex : le suivi est partagé à travers les `await` (il doit être Sync).
-    reception: std::sync::Mutex<std::sync::mpsc::Receiver<crate::epic_confirmation::RelevePage>>,
+    w: &'a tauri::WebviewWindow,
+    // Dans des Mutex : le suivi est partagé à travers les `await` (il doit être Sync).
+    releves: std::sync::Mutex<std::sync::mpsc::Receiver<crate::epic_confirmation::RelevePage>>,
+    clics: std::sync::Mutex<std::sync::mpsc::Receiver<crate::epic_confirmation::RetourClic>>,
+    boutique: std::sync::Mutex<std::sync::mpsc::Receiver<bool>>,
     hors_epic: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    plafond: std::time::Instant,
     fin: std::time::Instant,
 }
 
-impl crate::epic_confirmation::SuiviReleve for SuiviDuReleve<'_> {
+impl crate::epic_confirmation::SuiviReleve for SuiviDeLaConfirmation<'_> {
     fn releve(&mut self) -> Option<crate::epic_confirmation::RelevePage> {
-        self.reception.lock().ok().and_then(|r| r.try_recv().ok())
+        self.releves.lock().ok().and_then(|r| r.try_recv().ok())
+    }
+    fn clic(&mut self) -> Option<crate::epic_confirmation::RetourClic> {
+        self.clics.lock().ok().and_then(|r| r.try_recv().ok())
+    }
+    fn boutique(&mut self) -> Option<bool> {
+        self.boutique.lock().ok().and_then(|r| r.try_recv().ok())
     }
     fn hors_epic(&self) -> bool {
         self.hors_epic.load(std::sync::atomic::Ordering::SeqCst)
     }
     fn fenetre_de_la_personne(&self) -> bool {
-        self.app.get_webview_window(FENETRE_EPIC).is_some()
+        fenetre_de_la_personne_epic(self.app)
     }
     async fn interruption(&self) -> Option<crate::epic_confirmation::Interruption> {
         interruption_epic(self.app, self.noyau, self.profil, true).await
@@ -9975,28 +10004,38 @@ impl crate::epic_confirmation::SuiviReleve for SuiviDuReleve<'_> {
     fn fermee(&self) -> bool {
         self.app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_none()
     }
+    fn adresse_de_clic(&self) -> bool {
+        self.w.url().ok().is_some_and(|u| crate::epic_confirmation::adresse_de_clic(&u))
+    }
     fn ecoulee(&self) -> bool {
         std::time::Instant::now() >= self.fin
     }
+    fn echeance(&mut self, secondes: u64) {
+        self.fin = (std::time::Instant::now() + std::time::Duration::from_secs(secondes)).min(self.plafond);
+    }
     async fn attendre(&mut self) {
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(crate::epic_confirmation::TRANCHE_MS)).await;
     }
 }
 
-/// Le relevé lui-même (profil, garde et drapeau sont faits par la commande). S-I1 : la fenêtre s'ouvre d'abord sur
-/// `about:blank` (Epic n'est pas contacté) ; le cœur y lit les NOMS des cookies et décide LUI-MÊME (`avant_visite`) ;
-/// puis la tentative est notée, et seulement alors la page d'Epic est demandée. Rend l'issue et les cookies de
-/// connexion présents avant la visite, et si la visite a eu lieu (tentative notée : seul cas qui écrit un relevé).
-async fn releve_confirmation_epic(app: &AppHandle, noyau: &Noyau, profil: &str, dossier: &std::path::Path) -> (crate::epic_confirmation::Issue, Vec<String>, bool) {
-    use crate::epic_confirmation::{self as ec, Issue};
+/// La confirmation elle-même (profil, garde et drapeau sont faits par la commande). S-I1 : la fenêtre CACHÉE s'ouvre
+/// d'abord sur `about:blank` (Epic n'est pas contacté) ; la phase (avant / après le clic) est gardée par le cœur,
+/// jamais décidée par la page. Le script du clic n'est JAMAIS injecté au chargement d'une page (`script_a_injecter`) :
+/// seulement par `visiter_et_confirmer`, une fois. La fenêtre se ferme toujours.
+async fn confirmation_epic(app: &AppHandle, noyau: &Noyau, profil: &str, dossier: &std::path::Path) -> crate::epic_confirmation::Bilan {
+    use crate::epic_confirmation::{self as ec, Bilan, Injection, Issue, TitreConfirmation};
+    use std::sync::atomic::Ordering;
     let maintenant = secondes_maintenant();
     if let Err(i) = ec::decider_releve(dossier, maintenant) {
-        return (i, Vec::new(), false);
+        return Bilan::sans_visite(i);
     }
-    let (Ok(vide), Ok(url)) = (tauri::Url::parse("about:blank"), tauri::Url::parse(ec::ADRESSE_CONNEXION_EPIC)) else { return (Issue::FenetreImpossible, Vec::new(), false) };
+    let (Ok(vide), Ok(url)) = (tauri::Url::parse("about:blank"), tauri::Url::parse(ec::ADRESSE_CONNEXION_EPIC)) else { return Bilan::sans_visite(Issue::FenetreImpossible) };
     let hors_epic = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (envoi, reception) = std::sync::mpsc::channel::<ec::RelevePage>();
-    let envoi = std::sync::Mutex::new(envoi);
+    let phase = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(ec::PHASE_AVANT));
+    let (envoi_releve, releves) = std::sync::mpsc::channel::<ec::RelevePage>();
+    let (envoi_clic, clics) = std::sync::mpsc::channel::<ec::RetourClic>();
+    let (envoi_boutique, boutique) = std::sync::mpsc::channel::<bool>();
+    let envois = std::sync::Mutex::new((envoi_releve, envoi_clic, envoi_boutique));
     let w = tauri::WebviewWindowBuilder::new(app, FENETRE_EPIC_CONFIRMATION, tauri::WebviewUrl::External(vide))
         .title("Epic Games — Frogtend")
         .inner_size(1100.0, 800.0)
@@ -10009,53 +10048,132 @@ async fn releve_confirmation_epic(app: &AppHandle, noyau: &Noyau, profil: &str, 
             let hors_epic = hors_epic.clone();
             move |u| ec::naviguer(u, &hors_epic)
         })
-        .on_page_load(|w, charge| {
-            if matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) && ec::injecter_sur(w.url().ok().as_ref()) {
-                let _ = w.eval(ec::SCRIPT_RELEVE);
+        .on_page_load({
+            let phase = phase.clone();
+            move |w, charge| {
+                if !matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) {
+                    return;
+                }
+                match ec::script_a_injecter(phase.load(Ordering::SeqCst), w.url().ok().as_ref()) {
+                    Some(Injection::Releve) => {
+                        let _ = w.eval(ec::SCRIPT_RELEVE);
+                    }
+                    Some(Injection::Verification) => {
+                        let _ = w.eval(crate::gratuits::script_epic_verification());
+                    }
+                    None => {}
+                }
             }
         })
-        .on_document_title_changed(move |w, titre| {
-            if let Some(r) = ec::titre_crois(w.url().ok().as_ref(), &titre) {
-                let _ = envoi.lock().map(|e| e.send(r));
+        .on_document_title_changed({
+            let phase = phase.clone();
+            move |w, titre| {
+                let Ok(e) = envois.lock() else { return };
+                match ec::titre_de_la_confirmation(w.url().ok().as_ref(), &titre, phase.load(Ordering::SeqCst)) {
+                    Some(TitreConfirmation::Releve(r)) => {
+                        let _ = e.0.send(r);
+                    }
+                    Some(TitreConfirmation::Clic(c)) => {
+                        let _ = e.1.send(c);
+                    }
+                    Some(TitreConfirmation::Boutique(v)) => {
+                        let _ = e.2.send(v);
+                    }
+                    None => {}
+                }
             }
         })
         .build();
-    let Ok(w) = w else { return (Issue::FenetreImpossible, Vec::new(), false) };
-    let issue = visiter_pour_le_releve(app, noyau, profil, dossier, &w, url, reception, hors_epic, maintenant).await;
+    let Ok(w) = w else { return Bilan::sans_visite(Issue::FenetreImpossible) };
+    let debut = std::time::Instant::now();
+    let mut suivi = SuiviDeLaConfirmation {
+        app,
+        noyau,
+        profil,
+        w: &w,
+        releves: std::sync::Mutex::new(releves),
+        clics: std::sync::Mutex::new(clics),
+        boutique: std::sync::Mutex::new(boutique),
+        hors_epic,
+        plafond: debut + std::time::Duration::from_secs(ec::TENTATIVE_MAX_S),
+        fin: debut,
+    };
+    let bilan = visiter_et_confirmer(&mut suivi, dossier, url, &phase, maintenant).await;
     let _ = w.close();
-    issue
+    // Relecture l6 : la fermeture est asynchrone ; on attend qu'elle soit RÉELLE (3 s au plus), sinon l'obtention qui
+    // suit une confirmation réussie serait reportée d'un tour par la garde des fenêtres cachées.
+    let fin = std::time::Instant::now() + std::time::Duration::from_millis(ATTENTE_FERMETURE_EPIC_MS);
+    while app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_some() && std::time::Instant::now() < fin {
+        tokio::time::sleep(std::time::Duration::from_millis(PAS_FERMETURE_EPIC_MS)).await;
+    }
+    bilan
 }
 
-/// La suite du relevé, la fenêtre cachée ouverte sur `about:blank` : la décision du cœur sur les noms des cookies, les
-/// fenêtres et le profil relus, la tentative notée, PUIS seulement la page d'Epic, et l'attente.
-#[allow(clippy::too_many_arguments)]
-async fn visiter_pour_le_releve(
-    app: &AppHandle,
-    noyau: &Noyau,
-    profil: &str,
+/// La suite de la confirmation, la fenêtre cachée ouverte sur `about:blank`, dans l'ordre : la décision du cœur sur
+/// les noms des cookies (les deux cookies de connexion ABSENTS), les fenêtres et le profil relus, la visite datée, PUIS
+/// seulement la page d'Epic ; le relevé (45 s au plus) ; la décision de cliquer ; la pause naturelle (2,5 à 4,5 s, par
+/// tranches de 250 ms, arrêts relus) ; le clic NOTÉ (l'épisode est pris ici, et seulement ici) ; UNE injection du
+/// script du clic ; l'attente après le clic (30 s au plus, le premier défi l'arrête) ; la relecture des noms des
+/// cookies et la preuve.
+async fn visiter_et_confirmer(
+    s: &mut SuiviDeLaConfirmation<'_>,
     dossier: &std::path::Path,
-    w: &tauri::WebviewWindow,
     url: tauri::Url,
-    reception: std::sync::mpsc::Receiver<crate::epic_confirmation::RelevePage>,
-    hors_epic: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    phase: &std::sync::atomic::AtomicU8,
     maintenant: u64,
-) -> (crate::epic_confirmation::Issue, Vec<String>, bool) {
-    use crate::epic_confirmation::{self as ec, Issue};
-    let noms = lire_noms_cookies_epic(w).await;
-    // m-c / m-d : tout ce qui arrête AVANT la tentative notée (cookies, fenêtre fermée, fenêtre de la personne, partie,
-    // profil) ne consomme pas l'épisode et n'écrit aucun relevé (`visite` faux) ; décidé par `ec::preparer_visite`.
-    let fermee = app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_none();
-    let personne = app.get_webview_window(FENETRE_EPIC).is_some();
-    let interruption = interruption_epic(app, noyau, profil, true).await;
+) -> crate::epic_confirmation::Bilan {
+    use crate::epic_confirmation::{self as ec, ApresClic, Bilan, Issue, SuiviReleve};
+    let noms = lire_noms_cookies_epic(s.w).await;
+    // m-c / m-d : tout ce qui arrête AVANT la visite datée (cookies, fenêtre fermée, fenêtre de la personne, partie,
+    // profil) ne note rien et n'écrit aucun relevé ; décidé par `ec::preparer_visite`.
+    let fermee = s.fermee();
+    let personne = s.fenetre_de_la_personne();
+    let interruption = s.interruption().await;
     let avant = match ec::preparer_visite(dossier, maintenant, &noms, fermee, personne, interruption) {
         Ok(avant) => avant,
-        Err(i) => return (i, Vec::new(), false),
+        Err(i) => return Bilan::sans_visite(i),
     };
-    if w.navigate(url).is_err() {
-        return (Issue::FenetreImpossible, avant, true);
+    let mut bilan = Bilan { avant, visite: true, ..Bilan::sans_visite(Issue::FenetreImpossible) };
+    if s.w.navigate(url).is_err() {
+        return bilan;
     }
-    let mut suivi = SuiviDuReleve { app, noyau, profil, reception: std::sync::Mutex::new(reception), hors_epic, fin: std::time::Instant::now() + std::time::Duration::from_secs(ec::ATTENTE_MAX_S) };
-    (ec::suivre_releve(&mut suivi).await, avant, true)
+    let debut = std::time::Instant::now();
+    s.echeance(ec::ATTENTE_MAX_S);
+    let r = match ec::suivre_releve(s).await {
+        Issue::Releve(r) => r,
+        i => return Bilan { issue: i, ..bilan },
+    };
+    bilan.duree_releve_ms = debut.elapsed().as_millis();
+    bilan.releve = Some(r.clone());
+    if let Err(raison) = ec::cliquable(&r) {
+        return Bilan { issue: Issue::PasDeClic(raison), ..bilan };
+    }
+    if let Err(i) = ec::attendre_le_delai(s, ec::tranches(ec::delai_humain_ms(rand::random::<u64>()))).await {
+        return Bilan { issue: i, ..bilan };
+    }
+    // Le clic est NOTÉ avant l'injection : un plantage juste après compte comme fait (jamais deux clics).
+    if let Err(i) = ec::noter_clic(dossier) {
+        return Bilan { issue: i, ..bilan };
+    }
+    phase.store(ec::PHASE_APRES, std::sync::atomic::Ordering::SeqCst);
+    if s.w.eval(ec::SCRIPT_CLIC).is_err() {
+        return Bilan { issue: Issue::ClicNonInjecte, ..bilan };
+    }
+    bilan.clic = true;
+    s.echeance(ec::APRES_CLIC_MAX_S);
+    let (vu, hors_epic) = match ec::suivre_apres_clic(s).await {
+        ApresClic::Defi(d) => return Bilan { issue: Issue::DefiApresClic(d), ..bilan },
+        ApresClic::Refuse(k) => return Bilan { issue: Issue::ClicRefuse(k), ..bilan },
+        ApresClic::Interrompu(i) => return Bilan { issue: ec::interrompu_apres_clic(&i), ..bilan },
+        ApresClic::Boutique(v) => (Some(v), false),
+        ApresClic::Muet => (None, false),
+        ApresClic::HorsEpic => (None, true),
+    };
+    // Les noms relus seulement si la personne n'a pas ouvert sa fenêtre entre-temps (on ne lit rien pendant qu'elle
+    // se connecte).
+    let apres = if s.fenetre_de_la_personne() { None } else { lire_noms_cookies_epic(s.w).await };
+    bilan.apres = ec::connexion_avant(&apres);
+    Bilan { issue: ec::issue_apres_clic(vu, hors_epic, &bilan.avant, &apres), ..bilan }
 }
 
 #[cfg(test)]
@@ -10156,11 +10274,11 @@ mod tests_epic_se_souvenir {
         assert!(a_la_ligne(o, "RELEVE_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) || fenetres_epic(app)"));
         let r = corps(&source, "fn report_fenetre_epic(");
         assert!(r.contains("crate::passages::PREFIXE_REPORT, crate::passages::MOTIF_FENETRE_OUVERTE"));
-        // Vérification, lecture « Se souvenir de moi », relevé : la garde AVANT toute fenêtre.
-        for c in ["pub async fn gratuits_verifier_epic(", "pub async fn gratuits_epic_confirmable(", "pub async fn gratuits_releve_confirmation_epic("] {
+        // Vérification, lecture « Se souvenir de moi », confirmation : la garde AVANT toute fenêtre.
+        for c in ["pub async fn gratuits_verifier_epic(", "pub async fn gratuits_epic_confirmable(", "pub async fn gratuits_confirmer_epic("] {
             let b = corps(&source, c);
             let garde = b.find("if fenetre_epic_ouverte(&app) {").or_else(|| b.find("if fenetres_epic(&app) {")).unwrap_or_else(|| panic!("{c}"));
-            let fenetre = b.find("WebviewWindowBuilder::new(").or_else(|| b.find("releve_confirmation_epic(&app, &noyau, &p.id, &dossier)")).unwrap_or_else(|| panic!("{c} : fenêtre"));
+            let fenetre = b.find("WebviewWindowBuilder::new(").or_else(|| b.find("confirmation_epic(&app, &noyau, &p.id, &dossier)")).unwrap_or_else(|| panic!("{c} : fenêtre"));
             assert!(garde < fenetre, "{c} : garde avant la fenêtre");
             assert!(b.find("refuser_si_programme_occupe(&app, &noyau, ").unwrap() < garde, "{c} : la garde « occupé » d'abord");
         }
@@ -10214,11 +10332,11 @@ mod tests_epic_se_souvenir {
         assert_eq!(c.matches("WebviewWindowBuilder::new(").count(), 1);
     }
 
-    /// R10 : dans les commandes du relevé et de la lecture, rien ne remplace le `profil` reçu avant sa garde.
+    /// R10 : dans les commandes de la confirmation et de la lecture, rien ne remplace le `profil` reçu avant sa garde.
     #[test]
     fn le_profil_recu_n_est_jamais_masque_avant_sa_garde() {
         let source = include_str!("commandes.rs").replace("\r\n", "\n");
-        for f in ["pub async fn gratuits_epic_confirmable(", "pub async fn gratuits_releve_confirmation_epic("] {
+        for f in ["pub async fn gratuits_epic_confirmable(", "pub async fn gratuits_confirmer_epic("] {
             let c = corps(&source, f);
             let garde = c.find("refuser_si_autre_profil(&p.id, &profil, ").unwrap_or_else(|| panic!("{f}"));
             for masque in ["let profil", "let mut profil", "profil =", "(profil", "profil:"] {
@@ -10228,31 +10346,37 @@ mod tests_epic_se_souvenir {
         }
     }
 
-    /// 0.281.0 : le relevé — programmé seulement, le drapeau levé AVANT la garde des fenêtres, la décision sur le disque
-    /// puis la fenêtre CACHÉE sur `about:blank`, la décision du cœur sur les noms des cookies, la tentative notée AVANT
-    /// d'aller chez Epic ; navigation, script et titre par les fonctions pures testées du module ; une seule règle de
-    /// nouvelles fenêtres (refusées) ; AUCUN clic ni imitation d'entrée (pas de SendInput ni de protocole DevTools).
+    /// 0.282.0 : la confirmation — programmée seulement, le drapeau levé AVANT la garde des fenêtres, la décision sur le
+    /// disque puis la fenêtre CACHÉE sur `about:blank`, la décision du cœur sur les noms des cookies, la visite datée
+    /// AVANT d'aller chez Epic, le relevé, la décision de cliquer, la pause, le clic NOTÉ avant l'UNIQUE injection du
+    /// script du clic, la preuve ; navigation, scripts et titres par les fonctions pures testées du module ; une seule
+    /// règle de nouvelles fenêtres (refusées) ; ni SendInput, ni protocole DevTools, ni fenêtre montrée.
     #[test]
-    fn le_releve_ne_clique_jamais_et_ne_se_montre_jamais() {
+    fn la_confirmation_ne_clique_qu_une_fois_et_ne_se_montre_jamais() {
         let source = include_str!("commandes.rs").replace("\r\n", "\n");
-        let c = corps(&source, "pub async fn gratuits_releve_confirmation_epic(");
-        assert!(c.lines().next().unwrap().ends_with("profil: String) -> Resultat<()> {"), "aucun paramètre « programme » : programmé seulement");
+        let c = corps(&source, "pub async fn gratuits_confirmer_epic(");
+        assert!(c.lines().next().unwrap().ends_with("profil: String) -> Resultat<String> {"), "aucun paramètre « programme » : programmé seulement");
         let profil = c.find("refuser_si_autre_profil(&p.id, &profil, true)?;").expect("profil");
-        let garde = c.find("refuser_si_programme_occupe(&app, &noyau, true, \"relevé Epic\")?;").expect("garde");
+        let garde = c.find("refuser_si_programme_occupe(&app, &noyau, true, \"confirmation Epic\")?;").expect("garde");
         let drapeau = c.find("if RELEVE_EPIC_EN_COURS.swap(true, std::sync::atomic::Ordering::SeqCst) {").expect("drapeau");
         let fin = c.find("let _fin = Fin;").unwrap();
         let fenetres = c.find("if fenetres_epic(&app) {").expect("fenêtres, sans son propre drapeau");
-        let releve = c.find("releve_confirmation_epic(&app, &noyau, &p.id, &dossier).await").unwrap();
-        assert!(profil < garde && garde < drapeau && drapeau < fin && fin < fenetres && fenetres < releve);
+        let conf = c.find("let bilan = confirmation_epic(&app, &noyau, &p.id, &dossier).await;").unwrap();
+        assert!(profil < garde && garde < drapeau && drapeau < fin && fin < fenetres && fenetres < conf);
         assert!(!c.contains("if fenetre_epic_ouverte(&app) {"), "la garde ne doit pas se voir elle-même");
-        // L2 : le fichier du relevé n'est écrit que pour le profil encore ouvert, dans un dossier qui existe.
-        assert!(a_la_ligne(c, "if visite && issue.ecrit_un_releve() && ouvert.as_deref() == Some(p.id.as_str()) && dossier.is_dir() {"));
-        assert!(c.find("let ouvert = noyau.actif().await.map(|o| o.id);").unwrap() > releve);
-        let r = corps(&source, "async fn releve_confirmation_epic(");
+        // L2 : le fichier du relevé et le compteur ne s'écrivent que pour le profil encore ouvert, dans un dossier qui
+        // existe ; l'interface reçoit le code de la liste fermée.
+        let l2 = c.find("if ouvert.as_deref() == Some(p.id.as_str()) && dossier.is_dir() {").expect("L2");
+        assert!(c.find("let ouvert = noyau.actif().await.map(|o| o.id);").unwrap() > conf);
+        assert!(l2 < c.find("if bilan.visite && bilan.issue.ecrit_un_releve() {").unwrap());
+        assert!(l2 < c.find("let _ = crate::epic_confirmation::noter_apres(&dossier, &bilan.issue);").unwrap());
+        assert!(a_la_ligne(c, "Ok(bilan.issue.pour_interface().to_string())"));
+        let r = corps(&source, "async fn confirmation_epic(");
         let decision = r.find("if let Err(i) = ec::decider_releve(dossier, maintenant) {").expect("décision");
         let fenetre = r.find("WebviewWindowBuilder::new(app, FENETRE_EPIC_CONFIRMATION, tauri::WebviewUrl::External(vide))").expect("fenêtre sur about:blank");
         assert!(decision < fenetre);
         assert!(r.contains("tauri::Url::parse(\"about:blank\")"));
+        assert!(a_la_ligne(r, "let phase = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(ec::PHASE_AVANT));"));
         let b = &r[fenetre..r.find(".build();").unwrap()];
         let lignes: Vec<&str> = b.lines().map(str::trim).collect();
         for attendu in [
@@ -10261,51 +10385,140 @@ mod tests_epic_se_souvenir {
             ".skip_taskbar(true)",
             ".on_new_window(crate::gratuits::fenetre_d_automatisation)",
             "move |u| ec::naviguer(u, &hors_epic)",
-            "if matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) && ec::injecter_sur(w.url().ok().as_ref()) {",
+            "match ec::script_a_injecter(phase.load(Ordering::SeqCst), w.url().ok().as_ref()) {",
             "let _ = w.eval(ec::SCRIPT_RELEVE);",
-            "if let Some(r) = ec::titre_crois(w.url().ok().as_ref(), &titre) {",
+            "let _ = w.eval(crate::gratuits::script_epic_verification());",
+            "match ec::titre_de_la_confirmation(w.url().ok().as_ref(), &titre, phase.load(Ordering::SeqCst)) {",
         ] {
             assert!(lignes.contains(&attendu), "{attendu}");
         }
-        // R12 : une seule règle des nouvelles fenêtres.
+        // R12 : une seule règle des nouvelles fenêtres, une seule de la navigation ; le clic n'est JAMAIS injecté au
+        // chargement d'une page.
         assert_eq!(b.matches(".on_new_window(").count(), 1);
         assert_eq!(b.matches(".on_navigation(").count(), 1);
+        assert!(!b.contains("SCRIPT_CLIC"));
+        // Relecture I1 : exactement UNE règle de visibilité et de focus, et jamais « vrai » (une ligne ajoutée est vue).
+        assert_eq!(b.matches(".visible(").count(), 1);
+        assert_eq!(b.matches(".focused(").count(), 1);
+        for f in [r, corps(&source, "async fn visiter_et_confirmer("), corps(&source, "pub async fn gratuits_confirmer_epic(")] {
+            for interdit in ["visible(true)", "focused(true)", ".show(", "set_focus(", "always_on_top", "set_visible", "unminimize", "maximize"] {
+                assert!(!f.contains(interdit), "interdit : {interdit}");
+            }
+        }
+        // Relecture l6 : la fermeture attendue pour de vrai.
+        assert!(a_la_ligne(r, "while app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_some() && std::time::Instant::now() < fin {"));
         assert!(r.contains("let _ = w.close();"));
-        // La visite : noms lus, décision du cœur, fenêtre de la personne et profil relus, tentative notée, PUIS Epic.
-        let v = corps(&source, "async fn visiter_pour_le_releve(");
-        let noms = v.find("let noms = lire_noms_cookies_epic(w).await;").expect("noms");
-        let fermee = v.find("let fermee = app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_none();").expect("fenêtre fermée");
-        let personne = v.find("let personne = app.get_webview_window(FENETRE_EPIC).is_some();").expect("fenêtre de la personne");
-        let inter = v.find("let interruption = interruption_epic(app, noyau, profil, true).await;").expect("profil et garde");
-        let prep = v.find("let avant = match ec::preparer_visite(dossier, maintenant, &noms, fermee, personne, interruption) {").expect("préparation");
-        let visite = v.find("if w.navigate(url).is_err() {").expect("visite");
-        let suivi = v.find("(ec::suivre_releve(&mut suivi).await, avant, true)").expect("suivi");
-        assert!(noms < fermee && fermee < personne && personne < inter && inter < prep && prep < visite && visite < suivi);
+        // Contre-relecture R7 : la valeur de l'attente épinglée (3 s au plus, par pas de 50 ms), et son emploi.
+        assert_eq!((super::ATTENTE_FERMETURE_EPIC_MS, super::PAS_FERMETURE_EPIC_MS), (3000, 50));
+        assert!(a_la_ligne(r, "let fin = std::time::Instant::now() + std::time::Duration::from_millis(ATTENTE_FERMETURE_EPIC_MS);"));
+        assert!(a_la_ligne(r, "tokio::time::sleep(std::time::Duration::from_millis(PAS_FERMETURE_EPIC_MS)).await;"));
+        assert!(r.contains("plafond: debut + std::time::Duration::from_secs(ec::TENTATIVE_MAX_S),"));
+        // La visite, dans l'ordre.
+        let v = corps(&source, "async fn visiter_et_confirmer(");
+        let ordre = [
+            "let noms = lire_noms_cookies_epic(s.w).await;",
+            "let fermee = s.fermee();",
+            "let personne = s.fenetre_de_la_personne();",
+            "let interruption = s.interruption().await;",
+            "let avant = match ec::preparer_visite(dossier, maintenant, &noms, fermee, personne, interruption) {",
+            "if s.w.navigate(url).is_err() {",
+            "s.echeance(ec::ATTENTE_MAX_S);",
+            "let r = match ec::suivre_releve(s).await {",
+            "if let Err(raison) = ec::cliquable(&r) {",
+            "if let Err(i) = ec::attendre_le_delai(s, ec::tranches(ec::delai_humain_ms(rand::random::<u64>()))).await {",
+            "if let Err(i) = ec::noter_clic(dossier) {",
+            "phase.store(ec::PHASE_APRES, std::sync::atomic::Ordering::SeqCst);",
+            "if s.w.eval(ec::SCRIPT_CLIC).is_err() {",
+            "bilan.clic = true;",
+            "s.echeance(ec::APRES_CLIC_MAX_S);",
+            "let (vu, hors_epic) = match ec::suivre_apres_clic(s).await {",
+            "let apres = if s.fenetre_de_la_personne() { None } else { lire_noms_cookies_epic(s.w).await };",
+            "Bilan { issue: ec::issue_apres_clic(vu, hors_epic, &bilan.avant, &apres), ..bilan }",
+        ];
+        let mut avant = 0;
+        for l in ordre {
+            let i = v.find(l).unwrap_or_else(|| panic!("{l}"));
+            assert!(i >= avant, "hors d'ordre : {l}");
+            assert!(a_la_ligne(v, l), "ligne exacte : {l}");
+            avant = i;
+        }
         assert_eq!(v.matches("navigate(").count(), 1);
-        // m-c : un arrêt avant la tentative notée : pas de visite (aucun relevé écrit).
-        assert!(a_la_ligne(v, "Err(i) => return (i, Vec::new(), false),"));
-        assert!(!v.contains("noter_tentative"), "la tentative n'est notée que par preparer_visite");
-        // R4 / L1 : le suivi de la vraie fenêtre (la boucle est testée dans le module avec un faux).
-        let t = corps(&source, "impl crate::epic_confirmation::SuiviReleve for SuiviDuReleve<'_> {");
+        assert_eq!(v.matches("eval(").count(), 1, "UNE injection du clic");
+        assert_eq!(source.matches("ec::SCRIPT_CLIC").count(), 4, "le clic : sa seule injection (et trois fois dans ce test)");
+        // Relecture I1 (R03) : dans TOUT le code du cœur, une seule ligne de code (hors chaînes des tests) nomme
+        // `SCRIPT_CLIC` hors de son module, et c'est son injection ; aucun `eval(` du module ne le prend.
+        let racine = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut usages = Vec::new();
+        let mut pile = vec![racine.clone()];
+        while let Some(d) = pile.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    pile.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let texte = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+                    let module = p.file_name().is_some_and(|n| n == "epic_confirmation.rs");
+                    for l in texte.lines().filter(|l| l.contains("SCRIPT_CLIC")) {
+                        if module {
+                            assert!(!l.contains("eval("), "{l}");
+                        } else if !l.contains('"') && !l.trim_start().starts_with("//") {
+                            usages.push(l.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(usages, ["if s.w.eval(ec::SCRIPT_CLIC).is_err() {"]);
+        assert!(!corps(&source, "fn fenetre_epic(").contains("SCRIPT_CLIC"), "jamais dans la fenêtre de la personne");
+        // Relecture l1 et l5 : une interruption APRÈS le clic a son code (jamais « reporté ») ; une injection ratée aussi.
+        assert!(a_la_ligne(v, "ApresClic::Interrompu(i) => return Bilan { issue: ec::interrompu_apres_clic(&i), ..bilan },"));
+        assert!(a_la_ligne(v, "return Bilan { issue: Issue::ClicNonInjecte, ..bilan };"));
+        assert!(a_la_ligne(v, "ApresClic::HorsEpic => (None, true),"));
+        // Un défi après le clic ferme tout de suite (aucun second clic).
+        assert!(a_la_ligne(v, "ApresClic::Defi(d) => return Bilan { issue: Issue::DefiApresClic(d), ..bilan },"));
+        // m-c : un arrêt avant la visite datée : pas de visite (aucun relevé écrit).
+        assert!(a_la_ligne(v, "Err(i) => return Bilan::sans_visite(i),"));
+        // R4 / L1 : le suivi de la vraie fenêtre (les boucles sont testées dans le module avec un faux).
+        let t = corps(&source, "impl crate::epic_confirmation::SuiviReleve for SuiviDeLaConfirmation<'_> {");
         for l in [
-            "self.app.get_webview_window(FENETRE_EPIC).is_some()",
+            "fenetre_de_la_personne_epic(self.app)",
             "interruption_epic(self.app, self.noyau, self.profil, true).await",
             "self.app.get_webview_window(FENETRE_EPIC_CONFIRMATION).is_none()",
             "self.hors_epic.load(std::sync::atomic::Ordering::SeqCst)",
             "std::time::Instant::now() >= self.fin",
-            "self.reception.lock().ok().and_then(|r| r.try_recv().ok())",
+            "self.w.url().ok().is_some_and(|u| crate::epic_confirmation::adresse_de_clic(&u))",
+            "self.fin = (std::time::Instant::now() + std::time::Duration::from_secs(secondes)).min(self.plafond);",
+            "tokio::time::sleep(std::time::Duration::from_millis(crate::epic_confirmation::TRANCHE_MS)).await;",
         ] {
             assert!(a_la_ligne(t, l), "{l}");
         }
-        assert!(v.contains("std::time::Duration::from_secs(ec::ATTENTE_MAX_S)"));
-        for f in [c, r, v, t] {
-            for interdit in ["SendInput", "CallDevToolsProtocolMethod", "show()", "set_focus", ".click", "dispatchEvent", "journaliser(&format!(\"{titre"] {
+        let p = corps(&source, "fn fenetre_de_la_personne_epic(");
+        assert!(a_la_ligne(p, "DECONNEXION_EPIC_EN_COURS.load(std::sync::atomic::Ordering::SeqCst) || app.get_webview_window(FENETRE_EPIC).is_some()"));
+        let suivi = corps(&source, "struct SuiviDeLaConfirmation<'a> {");
+        for f in [c, r, v, t, p, suivi] {
+            for interdit in [
+                "SendInput",
+                "CallDevToolsProtocolMethod",
+                "DevTools",
+                "show()",
+                "set_focus",
+                ".click",
+                "dispatchEvent",
+                "MouseEvent",
+                "KeyboardEvent",
+                "user_agent",
+                "initialization_script",
+                "journaliser(&format!(\"{titre",
+                "{titre}",
+                "{:?}",
+            ] {
                 assert!(!f.contains(interdit), "interdit : {interdit}");
             }
         }
         assert!(!corps(&source, "pub async fn gratuits_epic_confirmable(").contains("SendInput"));
-        // Le script injecté est la constante du module (aucune donnée ajoutée).
-        assert!(!r.contains("format!(\"{}{}\", ec::SCRIPT_RELEVE") && r.matches("SCRIPT_RELEVE").count() == 1);
+        // Les scripts injectés sont les constantes du module (aucune donnée ajoutée).
+        assert!(!r.contains("format!(") && r.matches("SCRIPT_RELEVE").count() == 1);
+        assert!(!v.contains("format!("));
     }
 
     /// L2 : supprimer le profil ouvert ferme d'abord ses pages de passage (son navigateur).
@@ -10325,7 +10538,7 @@ mod tests_epic_se_souvenir {
         assert!(ligne.contains("{ connecte: boolean | null; retenue: boolean | null; confirmable: boolean }"), "{ligne}");
         assert!(api.contains("appeler<VerificationEpic>('gratuits_verifier_epic', { programme })"));
         assert!(api.contains("appeler<boolean | null>('gratuits_epic_confirmable', { profil, programme })"));
-        assert!(api.contains("appeler<void>('gratuits_releve_confirmation_epic', { profil })"));
+        assert!(api.contains("appeler<string>('gratuits_confirmer_epic', { profil })"));
         let v = serde_json::to_value(verification_epic(Some(true), Absent, false)).unwrap();
         assert_eq!(v, serde_json::json!({"connecte": true, "retenue": false, "confirmable": false}));
         assert_eq!(serde_json::to_value(verification_epic(None, Illisible, false)).unwrap(), serde_json::json!({"connecte": null, "retenue": null, "confirmable": false}));

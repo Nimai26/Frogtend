@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔑 Epic : confirmation automatique du compte (0.282.0) — une étape à la fois
+- [ ] 1. Mettre à jour Frogtend ; laisser la case « Les obtenir tout seul » d'Epic cochée ; 🛒 Boutiques : le texte
+      de la case dit que Frogtend confirme aussi le compte tout seul.
+- [ ] 2. À la prochaine expiration d'Epic (~8 h après la dernière connexion), Frogtend ouvert au bureau, sans jouer :
+      aucune fenêtre ne s'affiche ; l'agent lit au journal « confirmation Epic … » (le résultat) ; si c'est réussi,
+      le bloc Epic dit « Connecté » avec la ligne grise « Epic a demandé de confirmer ton compte … : Frogtend l'a
+      fait tout seul. », sans message.
+- [ ] 3. Si ça n'a pas marché : un seul message qui reste jusqu'à ce qu'on le ferme, et le bouton « Confirmer mon
+      compte Epic » ; le dire à l'agent, qui lira le relevé (codes seulement) pour corriger.
+
 ## 🔑 Epic : état honnête et « Confirmer mon compte Epic » (0.281.0) — une étape à la fois
 - [x] 1. Mettre à jour, ouvrir 🛒 Boutiques sans se reconnecter à Epic : le bloc Epic dit que la connexion a expiré et
       montre « 🔑 Confirmer mon compte Epic » (étiquette orange), « Changer de compte » caché ; une capture.
