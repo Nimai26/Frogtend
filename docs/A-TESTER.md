@@ -16,9 +16,13 @@
       la semaine est récupéré ~2 min après (l'agent le lit au journal).
 - [ ] 3. Pendant la vérification à l'ouverture de 🛒 Boutiques, cliquer « Obtenir » : le bouton dit « ⏳ Vérification
       du compte… » puis « En cours… » ; aucune fenêtre ne clignote.
-- [ ] 4. Le lendemain d'une expiration (Frogtend ouvert, case cochée, au bureau) : l'agent lit au journal une ligne
+- [x] 4. Le lendemain d'une expiration (Frogtend ouvert, case cochée, au bureau) : l'agent lit au journal une ligne
       « relevé de la confirmation Epic (profil …) : … » ; aucune fenêtre ne s'est montrée. Ce relevé sert à coder le
       clic automatique (0.282.0).
+      ✅ 27/12 09:16 (case cochée, 2e redémarrage) : relevé fait, rien de montré : hôte www, chemin id_login (PAS
+      /id/login/switch-account), requête oui, boutons « Continuer » 0, défis aucun, langue fr, stable en 1688 ms.
+      Au 1er redémarrage il avait été sauté : Epic n'était pas encore « en pause » (case décochée jusque-là) ; le
+      passage « Connexion » de 09:11 l'a mis en pause, le relevé est parti au tour suivant.
 
 ## ⏱ Passages automatiques jamais pendant une partie (0.280.0, lot LU2b-4a) — une étape à la fois
 - [x] 1. Mettre à jour et ouvrir Frogtend : 🛒 Boutiques, les textes d'Epic, PS Plus et GOG disent « quand Frogtend est
