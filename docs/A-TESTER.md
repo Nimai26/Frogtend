@@ -7,8 +7,10 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🔑 Epic : état honnête et « Confirmer mon compte Epic » (0.281.0) — une étape à la fois
-- [ ] 1. Mettre à jour, ouvrir 🛒 Boutiques sans se reconnecter à Epic : le bloc Epic dit que la connexion a expiré et
+- [x] 1. Mettre à jour, ouvrir 🛒 Boutiques sans se reconnecter à Epic : le bloc Epic dit que la connexion a expiré et
       montre « 🔑 Confirmer mon compte Epic » (étiquette orange), « Changer de compte » caché ; une capture.
+      ✅ 27/12 (capture de Seb) : étiquette « Epic demande une confirmation », phrase d'avertissement, bouton
+      « Confirmer mon compte Epic », « Changer de compte » caché ; page plus coupée à gauche à cette taille de fenêtre.
 - [ ] 2. Cliquer « 🔑 Confirmer mon compte Epic » : la page d'Epic s'ouvre ; cliquer « Continuer » (sans mot de passe,
       normalement) ; Frogtend affiche « Connecté ». Si la case « Les obtenir tout seul » est cochée, le jeu offert de
       la semaine est récupéré ~2 min après (l'agent le lit au journal).
