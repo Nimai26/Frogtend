@@ -368,6 +368,11 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   « import Steam (connexion) : pas de jeton (connecte-statut-200-pas-json) » ; la page dit « Steam a changé sa
   page ». La boutique répond 200 sans JSON alors que Steam se dit connecté : relever la nouvelle forme (documentation
   et code de référence d'abord), après la 0.281.0. Les jeux Steam déjà là restent dans la ludothèque.
+  **Cadrage du 27/12** : depuis début décembre, Steam ne donne plus `webapi_token` aux pages (`ajaxgetasyncconfig`
+  rend de l'HTML) ; correctif des projets libres : le jeton JWT du cookie `steamLoginSecure` (store.steampowered.com).
+  **Seb (27/12, formulaire)** : OUI, Frogtend peut relire la valeur de CE SEUL cookie, en mémoire seulement (jamais
+  écrite, affichée ni journalisée), comme en 0.215 (décision C2). Non vérifié : que `GetOwnedGames` accepte ce
+  jeton (premier essai réel avec Seb). Cadrage : `scratchpad/cadrage-steam-panne.md`. → lot 0.283.0.
 - **Restes de la relecture de LU2b-4a** (0.280.0, 23/12) : (M3) le drapeau global de fermeture GOG peut être pris par
   la page d'un ancien profil (course étroite) ; (M4) au changement de profil, les pages de connexion Galaxy, ajout de
   compte GOG, Prime et Steam ne sont pas fermées (pour Galaxy, lever aussi le drapeau d'arrêt de la lecture) ; (M6)
