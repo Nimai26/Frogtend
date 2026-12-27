@@ -7925,12 +7925,16 @@ async fn menage_avant_import(noyau: &Noyau, profil: &str) -> Resultat<()> {
 
 const FENETRE_STEAM_JETON: &str = "boutique-steam-jeton";
 
-/// Le jeton d'accès Steam du compte connecté dans le navigateur DU PROFIL (lot C2) : une fenêtre CACHÉE, sans focus,
-/// ouvre la vraie boutique ; son script (`steam-jeton.js`) y lit le jeton et le remet par une navigation vers
-/// frogtend.invalid, interceptée et annulée (0.215.2). Sans jeton, l'étape remise choisit le message (lot C3 :
-/// « reconnecte-toi », page changée ou réponse inhabituelle). Le jeton ne vit qu'en mémoire : jamais écrit, journalisé
-/// ni rendu, jamais dans un titre.
-async fn lire_jeton_steam(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path) -> Resultat<String> {
+/// Le jeton d'accès Steam du compte connecté dans le navigateur DU PROFIL (lot C2, 0.283.0 « C2 bis ») : une fenêtre
+/// CACHÉE, sans focus, ouvre la vraie boutique (Steam y renouvelle seul sa connexion) ; son script constant
+/// (`steam-jeton.js`) ne remet que l'état du compte affiché, par une navigation vers frogtend.invalid interceptée et
+/// annulée. Puis le cœur lit la VALEUR du SEUL cookie `steamLoginSecure` du SEUL domaine `store.steampowered.com`
+/// (décision de Seb du 27/12, comme en 0.215), en mémoire seulement, et en tire le jeton
+/// (`crate::boutiques::jeton_du_cookie_steam` : steamid rangé, forme JWT, `sub`, `exp`). Le journal n'écrit que des
+/// codes d'étape fermés ; cookie et jeton ne sont jamais écrits, journalisés, rendus ni mis dans un titre.
+async fn lire_jeton_steam(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, steamid: &str) -> Resultat<crate::boutiques::JetonSteam> {
+    use crate::boutiques::EtapeSteam;
+    use crate::gratuits::EtatPageSteam;
     // Un profil sans navigateur ne s'est jamais connecté par la page : sa connexion ne vaut pas.
     if !crate::gratuits::dossier_navigateur(dossier).is_dir() {
         return Err(Erreur::Refus(crate::boutiques::MOTIF_RECONNECTER.into()));
@@ -7948,13 +7952,10 @@ async fn lire_jeton_steam(app: &AppHandle, noyau: &Noyau, dossier: &std::path::P
     if app.get_webview_window(FENETRE_STEAM_JETON).is_some() {
         return Err(Erreur::Refus("La lecture de ton compte Steam est déjà en cours : attends qu'elle finisse.".into()));
     }
-    // La VRAIE page de la boutique : son jeton (`data-store_user_config`) est lu PAR LA PAGE et remis au cœur par une
-    // navigation vers frogtend.invalid, interceptée et ANNULÉE ici (0.215.2, Seb 20/11 : demandé par le cœur avec les
-    // cookies, Steam répondait 302). Le jeton n'est jamais chargé, ni écrit, ni journalisé, ni mis dans un titre.
-    let (envoi, reception) = std::sync::mpsc::channel::<crate::gratuits::RemiseSteam>();
+    let (envoi, reception) = std::sync::mpsc::channel::<EtatPageSteam>();
     let envoi = std::sync::Mutex::new(envoi);
     let boutique = tauri::Url::parse("https://store.steampowered.com/").map_err(|_| Erreur::Refus("Adresse Steam invalide.".into()))?;
-    let w = tauri::WebviewWindowBuilder::new(app, FENETRE_STEAM_JETON, tauri::WebviewUrl::External(boutique))
+    let w = tauri::WebviewWindowBuilder::new(app, FENETRE_STEAM_JETON, tauri::WebviewUrl::External(boutique.clone()))
         .title("Steam — Frogtend")
         .inner_size(1000.0, 700.0)
         .visible(false)
@@ -7963,8 +7964,8 @@ async fn lire_jeton_steam(app: &AppHandle, noyau: &Noyau, dossier: &std::path::P
         .data_directory(crate::gratuits::dossier_navigateur(dossier))
         .on_new_window(crate::gratuits::fenetre_d_automatisation)
         .on_navigation(move |u| {
-            if let Some(r) = crate::gratuits::lire_remise_steam(u) {
-                let _ = envoi.lock().map(|e| e.send(r));
+            if let Some(etat) = crate::gratuits::lire_remise_steam(u) {
+                let _ = envoi.lock().map(|e| e.send(etat));
                 return false;
             }
             crate::gratuits::navigation_steam(u)
@@ -7976,21 +7977,39 @@ async fn lire_jeton_steam(app: &AppHandle, noyau: &Noyau, dossier: &std::path::P
         })
         .build()
         .map_err(|e| Erreur::Disque(format!("La lecture de ton compte Steam ne s'ouvre pas ({e}).")))?;
-    let r = tauri::async_runtime::spawn_blocking(move || reception.recv_timeout(std::time::Duration::from_secs(30)).ok()).await.ok().flatten();
+    let etat = tauri::async_runtime::spawn_blocking(move || reception.recv_timeout(std::time::Duration::from_secs(30)).ok()).await.ok().flatten();
+    let resultat = match etat {
+        None => Err(EtapeSteam::PagePasChargee),
+        // La page dit le compte déconnecté : le cookie n'est même pas lu.
+        Some(EtatPageSteam::Deconnecte) => Err(EtapeSteam::Deconnecte),
+        Some(etat) => {
+            // Un instant pour que la boutique finisse de renouveler sa connexion, puis le SEUL cookie du jeton, lu dans un
+            // fil à part (sous Windows, cette lecture se bloque sur le fil principal — documentation de tauri 2.12),
+            // 10 s au plus (I2, relecture : jamais d'attente sans fin, la fenêtre se ferme quoi qu'il arrive).
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let w2 = w.clone();
+            let lu = tokio::time::timeout(std::time::Duration::from_secs(10), tauri::async_runtime::spawn_blocking(move || {
+                w2.cookies_for_url(boutique).map(|lus| crate::boutiques::valeur_du_jeton(&lus, |c| c.name(), |c| c.domain(), |c| c.value()))
+            }))
+            .await;
+            let maintenant = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let cookie = match lu {
+                Ok(Ok(Ok(Some(valeur)))) => crate::boutiques::jeton_du_cookie_steam(&valeur, steamid, maintenant),
+                Ok(Ok(Ok(None))) => Err(EtapeSteam::CookieAbsent),
+                _ => Err(EtapeSteam::CookiesIllisibles),
+            };
+            crate::gratuits::jeton_selon_la_page(etat, cookie)
+        }
+    };
     let _ = w.close();
-    match r {
-        Some(crate::gratuits::RemiseSteam::Jeton(j)) => {
-            noyau.journaliser("import Steam (connexion) : jeton lu par la page");
-            Ok(j)
+    match resultat {
+        Ok(jeton) => {
+            noyau.journaliser("import Steam (connexion) : jeton lu (cookie)");
+            Ok(jeton)
         }
-        Some(crate::gratuits::RemiseSteam::Absent(etape)) => {
-            noyau.journaliser(&format!("import Steam (connexion) : pas de jeton ({etape})"));
-            // Lot C3 : « reconnecte-toi » seulement quand c'est le bon conseil (page changée, maintenance : autre message).
-            Err(crate::gratuits::erreur_sans_jeton_steam(&etape))
-        }
-        None => {
-            noyau.journaliser("import Steam (connexion) : la boutique n'a rien remis en 30 s");
-            Err(Erreur::Reseau("Steam n'a pas répondu à temps : réessaie dans un moment.".into()))
+        Err(etape) => {
+            noyau.journaliser(&format!("import Steam (connexion) : pas de jeton ({})", etape.code()));
+            Err(crate::gratuits::erreur_sans_jeton_steam(etape))
         }
     }
 }
@@ -8012,7 +8031,7 @@ pub async fn boutique_steam_importer_connecte(app: AppHandle, noyau: State<'_, N
     menage_avant_import(&noyau, &p.id).await?;
     let jeux = match importer_par_jeton(&app, &noyau, &dossier, &steamid).await {
         Ok(j) => j,
-        Err(Erreur::Refus(m)) if m == crate::boutiques::MOTIF_RECONNECTER => {
+        Err(e) if crate::boutiques::connexion_a_refaire(&e) => {
             noyau.journaliser(&format!("import Steam (connexion) : connexion expirée pour le profil {}", p.id));
             return Ok(ImportSteam { reconnecter: true, ..Default::default() });
         }
@@ -8033,17 +8052,14 @@ pub async fn boutique_steam_importer_connecte(app: AppHandle, noyau: State<'_, N
     Ok(ImportSteam { reconnecter: false, total, nouveaux_installes: compter_installes(&l, &nouveaux), nouveaux: nouveaux.len() })
 }
 
-/// Le jeton lu, vérifié, puis la liste demandée à Steam ; le jeton est oublié en sortant (jamais écrit ni journalisé).
+/// Le jeton lu et vérifié (`lire_jeton_steam`), puis la liste demandée à Steam (`GetOwnedGames`, inchangé) ; le jeton est
+/// oublié en sortant (jamais écrit ni journalisé). Le journal n'écrit que le code de l'étape.
 async fn importer_par_jeton(app: &AppHandle, noyau: &Noyau, dossier: &std::path::Path, steamid: &str) -> Resultat<Vec<crate::boutiques::JeuBoutique>> {
-    let jeton = lire_jeton_steam(app, noyau, dossier).await?;
-    let maintenant = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if let Err(e) = crate::boutiques::verifier_jeton_steam(&jeton, steamid, maintenant) {
-        noyau.journaliser("import Steam (connexion) : jeton refusé par Frogtend (autre compte, expiré ou illisible)");
-        return Err(e);
-    }
-    let r = crate::boutiques::jeux_possedes_par_jeton(crate::boutiques::API_STEAM, &jeton, steamid).await;
-    if r.is_err() {
-        noyau.journaliser("import Steam (connexion) : la liste des jeux a été refusée par Steam");
+    let jeton = lire_jeton_steam(app, noyau, dossier, steamid).await?;
+    let r = crate::boutiques::jeux_possedes_par_jeton(crate::boutiques::API_STEAM, jeton.secret(), steamid).await;
+    drop(jeton);
+    if let Err(e) = &r {
+        noyau.journaliser(&format!("import Steam (connexion) : pas de liste ({})", crate::boutiques::etape_de_la_liste(e).code()));
     }
     r
 }
@@ -10583,6 +10599,95 @@ mod tests_epic_se_souvenir {
         let garde = v.find("lu.is_some() && app.get_webview_window(FENETRE_EPIC).is_none()").expect("garde de la fenêtre de connexion");
         // (La fermeture d'une attente interrompue vient avant, dans la boucle : c'est la DERNIÈRE qui compte ici.)
         assert!(garde < lecture && lecture < v.rfind("let _ = w.close();").unwrap());
+    }
+
+    /// 0.283.0 (« C2 bis », décision de Seb du 27/12, relecture de sécurité) : la lecture du jeton Steam ne relit la
+    /// VALEUR que du seul cookie `steamLoginSecure` de la seule boutique, bornée dans le temps, la fenêtre cachée se
+    /// ferme toujours, et le journal n'écrit que trois lignes connues.
+    #[test]
+    fn le_jeton_steam_ne_lit_que_la_valeur_de_steam_login_secure() {
+        let source = include_str!("commandes.rs").replace("\r\n", "\n");
+        let lecture = corps(&source, "async fn lire_jeton_steam(");
+        let import = corps(&source, "async fn importer_par_jeton(");
+        let commande = corps(&source, "pub async fn boutique_steam_importer_connecte(");
+        // Le code de production seul (chaque `#[cfg(test)]` retiré jusqu'à la fin de son bloc) : UNE `.value()` en tout,
+        // sur le cookie choisi par la fonction pure `valeur_du_jeton` (nom et domaine exacts, testée dans boutiques.rs).
+        let mut production = source.clone();
+        while let Some(d) = production.find("#[cfg(test)]") {
+            let f = d + production[d..].find("\n}\n").map_or(production.len() - d, |i| i + 3);
+            production.replace_range(d..f, "");
+        }
+        assert_eq!(production.matches(".value()").count(), 1);
+        assert_eq!(lecture.matches(".value()").count(), 1);
+        let ligne = lecture.lines().find(|l| l.contains(".value()")).unwrap().trim();
+        assert_eq!(ligne, "w2.cookies_for_url(boutique).map(|lus| crate::boutiques::valeur_du_jeton(&lus, |c| c.name(), |c| c.domain(), |c| c.value()))");
+        assert_eq!(lecture.matches("cookies_for_url").count(), 1);
+        assert!(lecture.contains("crate::boutiques::jeton_du_cookie_steam(&valeur, steamid, maintenant)"));
+        assert!(a_la_ligne(lecture, "Ok(Ok(Ok(None))) => Err(EtapeSteam::CookieAbsent),"));
+        assert_eq!(lecture.matches("valeur").count(), 3, "valeur_du_jeton, puis la valeur ne sert qu'à tirer le jeton");
+        assert!(lecture.contains("Ok(Ok(Ok(Some(valeur)))) => crate::boutiques::jeton_du_cookie_steam(&valeur, steamid, maintenant),"));
+        for interdit in [
+            "name_value", "value_trimmed", "Cookie::value", "print!(", "eprint!(", "emit", "error!(", "\"{c}\"", ".cookies()", "{c:", "{c}",
+        ] {
+            assert!(!lecture.contains(interdit), "{interdit}");
+        }
+        for f in [lecture, import] {
+            for interdit in ["{:?}", "{e:?}", "println!", "eprintln!", "dbg!", "trace!", "debug!", "info!", "warn!", "log::", "fs::write", "set_title", "emit"] {
+                assert!(!f.contains(interdit), "{interdit}");
+            }
+        }
+        // Le journal : ces trois lignes, mot pour mot, et aucune autre.
+        let mut lignes: Vec<&str> = lecture.lines().chain(import.lines()).filter(|l| l.contains("journaliser")).map(str::trim).collect();
+        lignes.sort();
+        assert_eq!(
+            lignes,
+            [
+                r#"noyau.journaliser("import Steam (connexion) : jeton lu (cookie)");"#,
+                r#"noyau.journaliser(&format!("import Steam (connexion) : pas de jeton ({})", etape.code()));"#,
+                r#"noyau.journaliser(&format!("import Steam (connexion) : pas de liste ({})", crate::boutiques::etape_de_la_liste(e).code()));"#,
+            ]
+        );
+        // I2 : les cookies sont lus hors du fil asynchrone, 10 s au plus.
+        let i = lecture.find("let lu = tokio::time::timeout(std::time::Duration::from_secs(10), tauri::async_runtime::spawn_blocking(move || {\n").expect("lecture bornée");
+        let suite: Vec<&str> = lecture[i..].lines().take(2).collect();
+        assert!(suite[1].trim().starts_with("w2.cookies_for_url(boutique)"), "{suite:?}");
+        // La page : attendue 30 s au plus ; déconnectée, le cookie n'est jamais lu.
+        assert!(a_la_ligne(lecture, "let etat = tauri::async_runtime::spawn_blocking(move || reception.recv_timeout(std::time::Duration::from_secs(30)).ok()).await.ok().flatten();"));
+        let deconnecte = "Some(EtatPageSteam::Deconnecte) => Err(EtapeSteam::Deconnecte),";
+        assert!(a_la_ligne(lecture, deconnecte));
+        assert!(lecture.find(deconnecte).unwrap() < lecture.find("cookies_for_url").unwrap());
+        assert!(a_la_ligne(lecture, "None => Err(EtapeSteam::PagePasChargee),"));
+        // La fenêtre cachée se ferme TOUJOURS : un seul `close`, et aucune sortie anticipée entre sa création et lui.
+        assert_eq!(lecture.matches(".close()").count(), 1);
+        let ouverte = r#".map_err(|e| Erreur::Disque(format!("La lecture de ton compte Steam ne s'ouvre pas ({e}).")))?;"#;
+        let d = lecture.find(ouverte).expect("création de la fenêtre") + ouverte.len();
+        let f = lecture.find("    let _ = w.close();\n").expect("fermeture");
+        let entre = &lecture[d..f];
+        for sortie in ["?", "return", "break", "continue", "panic!", "unwrap()", ".expect(", "unreachable!", "todo!", "std::process::exit"] {
+            assert!(!entre.contains(sortie), "sortie anticipée possible : {sortie}");
+        }
+        // L'import : le jeton ne part qu'à `GetOwnedGames`, par `secret()`, une seule fois ; l'erreur rendue est celle de
+        // Steam, telle quelle (jamais un steamid ajouté).
+        assert_eq!(import.matches(".secret()").count(), 1);
+        assert!(import.contains("jeux_possedes_par_jeton(crate::boutiques::API_STEAM, jeton.secret(), steamid)"));
+        assert!(!lecture.contains(".secret()"));
+        assert_eq!(import.matches("format!(").count(), 1);
+        assert!(!import.contains("map_err") && import.trim_end().ends_with("    r"));
+        // La commande ne dit « reconnecte-toi » que par la garde pure `connexion_a_refaire` (testée dans boutiques.rs).
+        assert!(a_la_ligne(commande, "Err(e) if crate::boutiques::connexion_a_refaire(&e) => {"));
+        assert!(!commande.contains("MOTIF_"));
+        assert_eq!(commande.matches("reconnecter: true").count(), 1);
+        // Le script de la boutique : constant, ni requête, ni lecture de cookie, ni jeton de la page.
+        let script = crate::gratuits::SCRIPT_STEAM_JETON;
+        for interdit in ["fetch", "ajaxgetasyncconfig", "document.cookie", "document.title", "webapi_token", "XMLHttpRequest", "Image", "sendBeacon", "Beacon", "navigator", "document[", "window[", "open(", "WebSocket", "postMessage"] {
+            assert!(!script.contains(interdit), "{interdit}");
+        }
+        assert!(!script.to_lowercase().contains("cookie"));
+        // Le code mort de l'ancienne demande du jeton par le cœur a disparu.
+        let boutiques = include_str!("boutiques.rs");
+        for mort in ["fn jeton_par_cookies", "ajaxgetasyncconfig", "fn cookies_de_la_boutique_steam", "struct CookiesSteam", "fn resume_cookies_steam("] {
+            assert!(!boutiques.contains(mort), "{mort}");
+        }
     }
 
     /// « Me reconnecter » : jamais pendant la fenêtre de connexion, fenêtre cachée sur about:blank avec le navigateur du

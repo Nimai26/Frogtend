@@ -452,7 +452,24 @@ pub(crate) fn client() -> Resultat<reqwest::Client> {
 /// Une requête à l'API Steam : la réponse lue (200), ou le code d'un autre statut. Les erreurs ne contiennent JAMAIS
 /// l'adresse (elle porte la clé ou le jeton).
 async fn requete(base: &str, chemin: &str, parametres: &[(&str, &str)]) -> Resultat<Result<Value, u16>> {
-    let r = client()?
+    requete_par(client()?, base, chemin, parametres).await
+}
+
+/// Le client de la requête qui porte le JETON du cookie (0.283.0) : aucune redirection suivie (le jeton ne part jamais
+/// ailleurs) et HTTPS seulement (hors tests : le faux serveur des tests parle en HTTP local).
+fn client_du_jeton() -> Resultat<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent("Frogtend")
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(!cfg!(test))
+        .build()
+        .map_err(|_| Erreur::Reseau("Connexion impossible.".into()))
+}
+
+/// `requete`, avec ce client.
+async fn requete_par(client: reqwest::Client, base: &str, chemin: &str, parametres: &[(&str, &str)]) -> Resultat<Result<Value, u16>> {
+    let r = client
         .get(format!("{base}{chemin}"))
         .query(parametres)
         .send()
@@ -507,9 +524,6 @@ pub async fn jeux_possedes(base: &str, cle: &str, steamid: &str) -> Resultat<Vec
 /// Le refus quand la connexion du profil à Steam ne vaut plus (pas de jeton, jeton refusé ou expiré) : l'interface le
 /// reconnaît pour dire « reconnecte-toi » sans alarmer.
 pub const MOTIF_RECONNECTER: &str = "Steam ne te reconnaît plus : reconnecte-toi à Steam dans 🛒 Boutiques.";
-
-/// La boutique Steam, où elle donne le jeton d'accès du compte connecté (`/pointssummary/ajaxgetasyncconfig`).
-pub const BOUTIQUE_STEAM: &str = "https://store.steampowered.com";
 
 /// Lot C3 (« Oublier ma connexion Steam ») : un domaine de cookie appartient-il à Steam ? Suffixe EXACT
 /// (`steampowered.com`, `steamcommunity.com` et leurs sous-domaines, point de tête ou non), jamais un « contient » :
@@ -726,94 +740,152 @@ pub fn resume_cookies_steam_restants(cookies: &[CookieSansValeur]) -> String {
     format!("{} cookie(s) Steam, dont {connexion} de connexion", steam.len())
 }
 
-/// L'en-tête `Cookie` formé des seuls cookies de la boutique Steam du navigateur du profil. Il ne vit qu'en mémoire, le
-/// temps de lire le jeton ; son `Debug` ne montre RIEN (journal, erreur).
-pub struct CookiesSteam(String);
+/// 0.283.0 (lot « C2 bis ») : le SEUL cookie dont Frogtend relit la valeur, sur le SEUL domaine où il le relit (décision
+/// de Seb du 27/12). Depuis décembre 2026, Steam ne donne plus `webapi_token` aux pages : le jeton d'accès est le JWT
+/// porté par ce cookie de la boutique. Il ne vit qu'en mémoire : jamais écrit, affiché ni journalisé.
+pub const COOKIE_JETON_STEAM: &str = "steamLoginSecure";
+/// Le domaine EXACT du cookie retenu (le `domain()` du cookie lu a déjà perdu son point de tête) : ni `steampowered.com`,
+/// ni `steamcommunity.com`, ni `evilsteampowered.com`.
+pub const DOMAINE_COOKIE_JETON_STEAM: &str = "store.steampowered.com";
 
-impl std::fmt::Debug for CookiesSteam {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("CookiesSteam(<cachés>)")
-    }
+/// Ce cookie (nom, domaine) est-il celui du jeton de la boutique ? Le nom exact, le domaine exact ; rien d'autre.
+pub fn cookie_du_jeton_steam(nom: &str, domaine: Option<&str>) -> bool {
+    nom == COOKIE_JETON_STEAM && domaine.is_some_and(|d| d.eq_ignore_ascii_case(DOMAINE_COOKIE_JETON_STEAM))
 }
 
-/// Forme l'en-tête `Cookie` à partir des cookies lus (nom, valeur, domaine) : seulement ceux du domaine EXACT
-/// `store.steampowered.com` (avec ou sans point de tête), aux noms et valeurs sûrs (jamais « ; », espace ni saut de
-/// ligne). `None` sans le cookie de connexion `steamLoginSecure` : la personne n'est pas (ou plus) connectée.
-pub fn cookies_de_la_boutique_steam(cookies: &[(String, String, Option<String>)]) -> Option<CookiesSteam> {
-    let sur = |t: &str| !t.is_empty() && t.len() <= 4096 && t.bytes().all(|c| c.is_ascii_graphic() && c != b';' && c != b',');
-    let gardes: Vec<&(String, String, Option<String>)> = cookies
-        .iter()
-        .filter(|(n, v, d)| {
-            d.as_deref().is_some_and(|d| d.trim_start_matches('.').eq_ignore_ascii_case("store.steampowered.com")) && sur(n) && !n.contains('=') && sur(v)
-        })
-        .collect();
-    if !gardes.iter().any(|(n, _, _)| n == "steamLoginSecure") {
-        return None;
-    }
-    Some(CookiesSteam(gardes.iter().map(|(n, v, _)| format!("{n}={v}")).collect::<Vec<_>>().join("; ")))
+/// La VALEUR du cookie du jeton, parmi les cookies lus (fonction pure, testée) : le premier dont le nom et le domaine
+/// sont ceux de `cookie_du_jeton_steam`. `valeur` n'est appelée QUE sur ce cookie-là : aucune autre valeur n'est lue.
+pub fn valeur_du_jeton<C>(cookies: &[C], nom: impl Fn(&C) -> &str, domaine: impl Fn(&C) -> Option<&str>, valeur: impl Fn(&C) -> &str) -> Option<String> {
+    cookies.iter().find(|c| cookie_du_jeton_steam(nom(c), domaine(c))).map(|c| valeur(c).to_string())
 }
 
-/// Lot C2 : le jeton d'accès (`webapi_token`) du compte connecté, demandé à la boutique Steam DEPUIS LE CŒUR avec les
-/// cookies du profil (jamais par une page : un titre de page finit dans l'historique du navigateur, sur le disque).
-/// Aucune redirection n'est suivie (les cookies ne partent jamais ailleurs). Pas de jeton, redirection vers la
-/// connexion, 401 ou 403 : `MOTIF_RECONNECTER`. Les erreurs ne contiennent jamais l'adresse, les cookies ni le jeton.
-pub async fn jeton_par_cookies(base: &str, cookies: &CookiesSteam) -> Resultat<String> {
-    jeton_par_cookies_etape(base, cookies).await.0
+/// Les étapes d'un import Steam par la connexion (0.283.0) : une liste FERMÉE. Le journal n'écrit que leur code
+/// (`code`), jamais une valeur venue de la page, du cookie ou de Steam ; `crate::gratuits::erreur_sans_jeton_steam`
+/// choisit le message de chacune.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EtapeSteam {
+    /// La boutique n'a rien remis en 30 s (page pas chargée, réseau coupé).
+    PagePasChargee,
+    /// La page dit le compte déconnecté.
+    Deconnecte,
+    /// La page n'a plus sa configuration (maintenance, vérification, page changée) et le cookie n'a rien donné.
+    SansConfiguration,
+    /// Le navigateur du profil n'a pas rendu ses cookies.
+    CookiesIllisibles,
+    /// Pas de `steamLoginSecure` sur la boutique (ou vide) : la connexion est perdue.
+    CookieAbsent,
+    /// Le cookie n'a pas la forme `<steamid>%7C%7C<jwt>`, ou son JWT est illisible : Steam a changé quelque chose.
+    CookieFormeInattendue,
+    /// Le cookie (ou son JWT) est celui d'un autre compte que celui rangé.
+    JetonAutreCompte,
+    /// Le JWT est expiré : Steam ne l'a pas renouvelé.
+    JetonExpire,
+    /// La page dit le compte connecté (Steam vient donc de renouveler le cookie), mais son JWT paraît expiré : c'est
+    /// l'horloge du PC qui est décalée, pas la connexion qui est perdue.
+    HorlogeDecalee,
+    /// Steam refuse ce jeton pour la liste des jeux (401 ou 403 sur `GetOwnedGames`).
+    ListeRefusee,
+    /// La liste n'a pas pu être lue pour une autre raison (réseau, 429, 5xx, réponse vide).
+    ListeIndisponible,
 }
 
-/// Comme `jeton_par_cookies`, avec l'ÉTAPE atteinte, pour le journal (0.215.1) : un statut ou un mot, JAMAIS une valeur
-/// (ni cookie, ni jeton, ni adresse).
-pub async fn jeton_par_cookies_etape(base: &str, cookies: &CookiesSteam) -> (Resultat<String>, String) {
-    let client = match reqwest::Client::builder()
-        .user_agent("Frogtend")
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return (Err(Erreur::Reseau("Connexion impossible.".into())), "client impossible".into()),
-    };
-    let r = match client.get(format!("{base}/pointssummary/ajaxgetasyncconfig")).header(reqwest::header::COOKIE, cookies.0.as_str()).send().await {
-        Ok(r) => r,
-        Err(e) => return (Err(Erreur::Reseau(format!("Steam ne répond pas ({}).", e.without_url()))), "pas de réponse".into()),
-    };
-    let illisible = || Erreur::Serveur("Steam a changé sa page : Frogtend ne sait plus y lire tes jeux. En attendant, la clé d'API (🛟 Secours) reste possible.".into());
-    let statut = r.status().as_u16();
-    match statut {
-        200 => {}
-        300..=399 | 401 | 403 => return (Err(Erreur::Refus(MOTIF_RECONNECTER.into())), format!("statut {statut} (refus ou renvoi vers la connexion)")),
-        c => return (Err(erreur_de_statut(c, MOTIF_RECONNECTER)), format!("statut {c}")),
-    }
-    let v: Value = match r.json().await {
-        Ok(v) => v,
-        Err(_) => return (Err(illisible()), "statut 200, réponse pas en JSON".into()),
-    };
-    if !v.is_object() {
-        return (Err(illisible()), "statut 200, réponse inattendue".into());
-    }
-    match &v["data"]["webapi_token"] {
-        Value::String(j) if crate::gratuits::forme_de_jwt(j) => (Ok(j.clone()), "jeton reçu".into()),
-        Value::String(j) if !j.is_empty() => (Err(illisible()), "statut 200, jeton de forme inattendue".into()),
-        Value::String(_) | Value::Null => {
-            (Err(Erreur::Refus(MOTIF_RECONNECTER.into())), format!("statut 200, pas de jeton (success = {})", v["success"]))
+impl EtapeSteam {
+    /// Toutes les étapes (pour les tests : chacune a un code et un message).
+    pub const TOUTES: [EtapeSteam; 11] = [
+        EtapeSteam::PagePasChargee,
+        EtapeSteam::Deconnecte,
+        EtapeSteam::SansConfiguration,
+        EtapeSteam::CookiesIllisibles,
+        EtapeSteam::CookieAbsent,
+        EtapeSteam::CookieFormeInattendue,
+        EtapeSteam::JetonAutreCompte,
+        EtapeSteam::JetonExpire,
+        EtapeSteam::HorlogeDecalee,
+        EtapeSteam::ListeRefusee,
+        EtapeSteam::ListeIndisponible,
+    ];
+
+    /// Le code écrit au journal : des lettres et des tirets, fixés ici.
+    pub const fn code(self) -> &'static str {
+        match self {
+            EtapeSteam::PagePasChargee => "page-pas-chargee",
+            EtapeSteam::Deconnecte => "deconnecte",
+            EtapeSteam::SansConfiguration => "sans-configuration",
+            EtapeSteam::CookiesIllisibles => "cookies-illisibles",
+            EtapeSteam::CookieAbsent => "cookie-absent",
+            EtapeSteam::CookieFormeInattendue => "cookie-forme-inattendue",
+            EtapeSteam::JetonAutreCompte => "jeton-autre-compte",
+            EtapeSteam::JetonExpire => "jeton-expire",
+            EtapeSteam::HorlogeDecalee => "horloge-decalee",
+            EtapeSteam::ListeRefusee => "liste-refusee",
+            EtapeSteam::ListeIndisponible => "liste-indisponible",
         }
-        _ => (Err(illisible()), "statut 200, jeton de type inattendu".into()),
     }
 }
 
-/// Le résumé des cookies lus, pour le journal (0.215.1) : leur NOMBRE par domaine et la présence du cookie de connexion,
-/// jamais une valeur ni un autre nom.
-pub fn resume_cookies_steam(cookies: &[(String, String, Option<String>)], page_chargee: bool) -> String {
-    let boutique = |d: &Option<String>| d.as_deref().is_some_and(|d| d.trim_start_matches('.').eq_ignore_ascii_case("store.steampowered.com"));
-    let de_la_boutique = cookies.iter().filter(|(_, _, d)| boutique(d)).count();
-    let connexion = cookies.iter().any(|(n, _, d)| n == "steamLoginSecure" && boutique(d));
-    format!(
-        "boutique {}, {} cookie(s) lu(s) dont {} de la boutique, cookie de connexion {}",
-        if page_chargee { "chargée" } else { "PAS chargée en 20 s" },
-        cookies.len(),
-        de_la_boutique,
-        if connexion { "présent" } else { "ABSENT" }
-    )
+/// Le jeton d'accès Steam tiré du cookie : il ne vit qu'en mémoire, le temps de demander la liste. Son `Debug` ne
+/// montre RIEN (journal, erreur, test qui échoue).
+#[derive(PartialEq)]
+pub struct JetonSteam(String);
+
+impl JetonSteam {
+    /// Le jeton lui-même, pour la seule requête `GetOwnedGames`.
+    pub fn secret(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for JetonSteam {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JetonSteam(<caché>)")
+    }
+}
+
+/// 0.283.0 : le jeton d'accès tiré de la VALEUR du cookie `steamLoginSecure` de la boutique (fonction pure, testée).
+/// Forme attendue : `<steamid>%7C%7C<jwt>` (ou `||`). Seul `%7C%7C` / `%7c%7c` est décodé ; il faut exactement deux
+/// morceaux, à gauche le `steamid` RANGÉ (17 chiffres), à droite la forme d'un JWT ; le JWT passe ensuite par la même
+/// vérification que l'ancien jeton de la page (`verifier_jeton_steam` : `sub`, `exp`). L'erreur n'est qu'une étape
+/// fermée : jamais la valeur, ni un morceau.
+pub fn jeton_du_cookie_steam(valeur: &str, steamid: &str, maintenant: u64) -> Result<JetonSteam, EtapeSteam> {
+    if valeur.is_empty() {
+        return Err(EtapeSteam::CookieAbsent);
+    }
+    if valeur.len() > 8300 {
+        return Err(EtapeSteam::CookieFormeInattendue);
+    }
+    let decodee = valeur.replace("%7C%7C", "||").replace("%7c%7c", "||");
+    let morceaux: Vec<&str> = decodee.split("||").collect();
+    let [gauche, droite] = morceaux[..] else {
+        return Err(EtapeSteam::CookieFormeInattendue);
+    };
+    if !crate::gratuits::steamid_valide(steamid) || !crate::gratuits::steamid_valide(gauche) || !crate::gratuits::forme_de_jwt(droite) {
+        return Err(EtapeSteam::CookieFormeInattendue);
+    }
+    if gauche != steamid {
+        return Err(EtapeSteam::JetonAutreCompte);
+    }
+    // Un jeton tiré du cookie doit dire quand il expire (`exp` entier) : sans cela, sa forme est inattendue.
+    controle_jeton_steam(droite, steamid, maintenant, true)?;
+    Ok(JetonSteam(droite.to_string()))
+}
+
+/// L'étape d'une liste de jeux qui n'a pas pu être lue : Steam refuse le jeton (401, 403) ou autre chose.
+pub fn etape_de_la_liste(e: &Erreur) -> EtapeSteam {
+    match e {
+        Erreur::Refus(m) if m == MOTIF_LISTE_STEAM_REFUSEE => EtapeSteam::ListeRefusee,
+        _ => EtapeSteam::ListeIndisponible,
+    }
+}
+
+/// 0.283.0 : Steam refuse la liste des jeux avec le jeton du cookie (401 ou 403), alors que ce jeton est celui du bon
+/// compte et pas expiré : se reconnecter n'y changerait rien (pas de « reconnecte-toi » à tort).
+pub const MOTIF_LISTE_STEAM_REFUSEE: &str =
+    "Steam refuse pour l'instant de donner la liste de tes jeux à Frogtend. Tes jeux restent dans ta ludothèque ; réessaie plus tard.";
+
+/// L'import doit-il dire « reconnecte-toi » (drapeau `reconnecter` de l'interface) ? Seulement pour le motif exact de
+/// la connexion perdue : jamais pour une liste refusée, une horloge décalée ou une page changée (fonction pure, testée).
+pub fn connexion_a_refaire(e: &Erreur) -> bool {
+    matches!(e, Erreur::Refus(m) if m == MOTIF_RECONNECTER)
 }
 
 /// Lot C2 : les jeux possédés avec le JETON d'accès du compte connecté par la page (`access_token`, à la place de la
@@ -826,38 +898,48 @@ pub async fn jeux_possedes_par_jeton(base: &str, jeton: &str, steamid: &str) -> 
 async fn jeux_possedes_par_jeton_apres(base: &str, jeton: &str, steamid: &str, attente: std::time::Duration) -> Resultat<Vec<JeuBoutique>> {
     let parametres =
         [("access_token", jeton), ("steamid", steamid), ("include_appinfo", "1"), ("include_played_free_games", "1"), ("format", "json")];
-    let mut r = requete(base, "/IPlayerService/GetOwnedGames/v1/", &parametres).await?;
+    let mut r = requete_par(client_du_jeton()?, base, "/IPlayerService/GetOwnedGames/v1/", &parametres).await?;
     if r == Err(429) {
         tokio::time::sleep(attente).await;
-        r = requete(base, "/IPlayerService/GetOwnedGames/v1/", &parametres).await?;
+        r = requete_par(client_du_jeton()?, base, "/IPlayerService/GetOwnedGames/v1/", &parametres).await?;
     }
-    let v = r.map_err(|c| erreur_de_statut(c, MOTIF_RECONNECTER))?;
+    // 0.283.0 : un 401 ou un 403 ici refuse le JETON (bon compte, pas expiré : déjà vérifié), pas la connexion :
+    // jamais « reconnecte-toi » à tort.
+    let v = r.map_err(|c| erreur_de_statut(c, MOTIF_LISTE_STEAM_REFUSEE))?;
     lire_jeux_possedes(&v, "Steam n'a pas rendu la liste de tes jeux : réessaie dans un moment (ou reconnecte-toi à Steam).")
 }
 
 /// Le JWT de Steam vaut-il pour CE compte ? La charge (2ᵉ morceau, base64url) est lue SANS vérifier la signature (Steam
 /// la vérifie lui-même) : son `sub` doit être le `steamid` rangé (et valide) ; un `exp` passé (secondes) le dit
-/// expiré. Le jeton n'apparaît jamais dans le message.
+/// expiré. Le jeton n'apparaît jamais dans le message (`crate::gratuits::erreur_sans_jeton_steam`).
 pub fn verifier_jeton_steam(jeton: &str, steamid: &str, maintenant: u64) -> Resultat<()> {
-    let autre = || Erreur::Refus("Le compte Steam ouvert n'est pas celui connecté à Frogtend : reconnecte-toi avec le bon compte.".into());
+    controle_jeton_steam(jeton, steamid, maintenant, false).map_err(crate::gratuits::erreur_sans_jeton_steam)
+}
+
+/// La vérification de `verifier_jeton_steam`, en étape fermée : forme ou charge illisible, autre compte, expiré.
+/// `exp_obligatoire` (jeton du cookie) : un `exp` absent ou qui n'est pas un entier rend la forme inattendue.
+fn controle_jeton_steam(jeton: &str, steamid: &str, maintenant: u64, exp_obligatoire: bool) -> Result<(), EtapeSteam> {
     if !crate::gratuits::forme_de_jwt(jeton) || !crate::gratuits::steamid_valide(steamid) {
-        return Err(Erreur::Refus("Steam a rendu une réponse inattendue : réessaie dans un moment.".into()));
+        return Err(EtapeSteam::CookieFormeInattendue);
     }
     let charge = jeton.split('.').nth(1).and_then(base64url).and_then(|o| serde_json::from_slice::<Value>(&o).ok());
     let Some(charge) = charge.filter(Value::is_object) else {
-        return Err(Erreur::Refus("Steam a rendu une réponse inattendue : réessaie dans un moment.".into()));
+        return Err(EtapeSteam::CookieFormeInattendue);
     };
     // `sub` est un texte chez Steam ; un nombre est accepté s'il dit la même chose.
     let sub = match &charge["sub"] {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
-        _ => return Err(autre()),
+        _ => return Err(EtapeSteam::JetonAutreCompte),
     };
     if sub != steamid {
-        return Err(autre());
+        return Err(EtapeSteam::JetonAutreCompte);
+    }
+    if exp_obligatoire && charge["exp"].as_u64().is_none() {
+        return Err(EtapeSteam::CookieFormeInattendue);
     }
     if charge["exp"].as_u64().is_some_and(|e| e <= maintenant) {
-        return Err(Erreur::Refus(MOTIF_RECONNECTER.into()));
+        return Err(EtapeSteam::JetonExpire);
     }
     Ok(())
 }
@@ -3901,19 +3983,6 @@ mod tests {
         s
     }
 
-    #[test]
-    fn le_resume_des_cookies_ne_montre_aucune_valeur() {
-        let l = vec![
-            ("steamLoginSecure".to_string(), "SECRET123".to_string(), Some("store.steampowered.com".to_string())),
-            ("browserid".to_string(), "AUTRE456".to_string(), Some(".store.steampowered.com".to_string())),
-            ("steamLoginSecure".to_string(), "SECRET789".to_string(), Some("steamcommunity.com".to_string())),
-        ];
-        let r = resume_cookies_steam(&l, true);
-        assert_eq!(r, "boutique chargée, 3 cookie(s) lu(s) dont 2 de la boutique, cookie de connexion présent");
-        assert!(!r.contains("SECRET") && !r.contains("AUTRE") && !r.contains("browserid"));
-        assert!(resume_cookies_steam(&l[1..], false).ends_with("cookie de connexion ABSENT"));
-    }
-
     fn ck(nom: &str, domaine: &str) -> CookieSansValeur {
         CookieSansValeur { nom: nom.into(), domaine: domaine.into(), chemin: "/".into() }
     }
@@ -4166,8 +4235,10 @@ mod tests {
         // Un autre compte : refusé, avec un message clair, jamais le jeton.
         let e = format!("{:?}", verifier_jeton_steam(&bon, b, maintenant).unwrap_err());
         assert!(e.contains("n'est pas celui connecté") && !e.contains(&bon), "{e}");
-        // `sub` en nombre : accepté s'il dit le même compte ; absent : refusé.
+        // `sub` en nombre : accepté s'il dit le même compte ; un autre nombre ou absent : refusé.
         assert!(verifier_jeton_steam(&jwt(json!({"sub": 76561197960287930u64})), a, maintenant).is_ok());
+        let e = format!("{:?}", verifier_jeton_steam(&jwt(json!({"sub": 76561198000000000u64})), a, maintenant).unwrap_err());
+        assert!(e.contains("n'est pas celui connecté"), "{e}");
         assert!(verifier_jeton_steam(&jwt(json!({"aud": ["web:store"]})), a, maintenant).is_err());
         // Expiré : « reconnecte-toi ».
         let vieux = jwt(json!({"sub": a, "exp": maintenant - 1}));
@@ -4199,16 +4270,49 @@ mod tests {
         assert!(l.iter().all(|x| !x.installe));
         j.assert();
 
-        // Jeton refusé (401, 403) : « reconnecte-toi », sans le jeton.
+        // Jeton refusé (401, 403) : un message à part, JAMAIS « reconnecte-toi » (0.283.0), sans le jeton ; une seule demande.
         for code in [401, 403] {
             let m = MockServer::start();
-            m.mock(|w, t| {
+            let refus = m.mock(|w, t| {
                 w.method(GET).path("/IPlayerService/GetOwnedGames/v1/");
                 t.status(code);
             });
             let e = jeux_possedes_par_jeton(&m.base_url(), jeton, id).await.unwrap_err();
-            assert_eq!(e, Erreur::Refus(MOTIF_RECONNECTER.into()));
+            assert_eq!(e, Erreur::Refus(MOTIF_LISTE_STEAM_REFUSEE.into()));
+            assert_ne!(e, Erreur::Refus(MOTIF_RECONNECTER.into()));
+            assert_eq!(etape_de_la_liste(&e), EtapeSteam::ListeRefusee);
+            assert!(!format!("{e:?}").contains("JETON"));
+            refus.assert_hits(1);
         }
+        // Une erreur de Steam (500) : une autre étape que le refus.
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/IPlayerService/GetOwnedGames/v1/");
+            t.status(500);
+        });
+        assert_eq!(etape_de_la_liste(&jeux_possedes_par_jeton(&m.base_url(), jeton, id).await.unwrap_err()), EtapeSteam::ListeIndisponible);
+        // M4 : un 200 qui n'est pas du JSON : illisible, sans le jeton ni l'adresse.
+        let m = MockServer::start();
+        m.mock(|w, t| {
+            w.method(GET).path("/IPlayerService/GetOwnedGames/v1/");
+            t.status(200).body("<!DOCTYPE html><html>page du compte</html>");
+        });
+        // Le message est FIXE : rien de l'erreur de reqwest n'y est recopié (ni adresse, ni jeton, ni détail du décodage).
+        let e = jeux_possedes_par_jeton(&m.base_url(), jeton, id).await.unwrap_err();
+        assert_eq!(e, Erreur::Serveur("Réponse de Steam illisible.".into()));
+        // Une redirection n'est JAMAIS suivie : le jeton ne part pas ailleurs.
+        let m = MockServer::start();
+        let ailleurs = m.mock(|w, t| {
+            w.method(GET).path("/ailleurs");
+            t.status(200).json_body(json!({"response": {"games": []}}));
+        });
+        m.mock(|w, t| {
+            w.method(GET).path("/IPlayerService/GetOwnedGames/v1/");
+            t.status(302).header("Location", "/ailleurs");
+        });
+        let e = format!("{:?}", jeux_possedes_par_jeton(&m.base_url(), jeton, id).await.unwrap_err());
+        assert!(!e.contains("JETON") && !e.contains("access_token"), "{e}");
+        ailleurs.assert_hits(0);
         // Pas de liste : un message clair ; un compte sans jeu : une liste vide.
         let m = MockServer::start();
         m.mock(|w, t| {
@@ -4232,72 +4336,213 @@ mod tests {
         (n.into(), v.into(), d.map(String::from))
     }
 
-    #[test]
-    fn seuls_les_cookies_de_la_boutique_steam_partent_et_jamais_dans_un_journal() {
-        let l = [
-            cookie("steamLoginSecure", "76561197960287930%7C%7CeyJ.SECRET", Some("store.steampowered.com")),
-            cookie("sessionid", "abc123", Some(".store.steampowered.com")),
-            cookie("steamCountry", "FR%7Cx", Some("steampowered.com")),
-            cookie("steamLoginSecure", "AUTRE", Some("steamcommunity.com")),
-            cookie("browserid", "1", None),
-            cookie("mauvais", "a;b", Some("store.steampowered.com")),
-            cookie("espace", "a b", Some("store.steampowered.com")),
-        ];
-        let c = cookies_de_la_boutique_steam(&l).unwrap();
-        assert_eq!(c.0, "steamLoginSecure=76561197960287930%7C%7CeyJ.SECRET; sessionid=abc123");
-        assert_eq!(format!("{c:?}"), "CookiesSteam(<cachés>)");
-        // Sans cookie de connexion de la boutique : pas connecté.
-        assert!(cookies_de_la_boutique_steam(&l[1..]).is_none());
-        assert!(cookies_de_la_boutique_steam(&[]).is_none());
-        assert!(cookies_de_la_boutique_steam(&[cookie("steamLoginSecure", "", Some("store.steampowered.com"))]).is_none());
+    /// Le JWT d'un cookie de la boutique (forme réelle de la charge, valeurs inventées).
+    fn jwt_boutique(sub: &str, exp: u64) -> String {
+        jwt(json!({"iss": "r:0F1B", "sub": sub, "aud": ["web", "web:store"], "exp": exp, "nbf": 1, "iat": 1, "per": 0}))
     }
 
-    #[tokio::test]
-    async fn le_jeton_se_demande_avec_les_cookies_et_ne_se_montre_jamais() {
-        let jwt = "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiI3NjU2MTE5Nzk2MDI4NzkzMCJ9.c2lnbmF0dXJl";
-        let cookies = CookiesSteam("steamLoginSecure=SECRET-COOKIE; sessionid=s".into());
-        let m = MockServer::start();
-        let j = m.mock(|w, t| {
-            w.method(GET).path("/pointssummary/ajaxgetasyncconfig").header("cookie", "steamLoginSecure=SECRET-COOKIE; sessionid=s");
-            t.status(200).json_body(json!({"success": 1, "data": {"webapi_token": jwt}}));
-        });
-        assert_eq!(jeton_par_cookies(&m.base_url(), &cookies).await.unwrap(), jwt);
-        j.assert();
-        // Les réponses qui disent « pas connecté » : reconnecter.
-        let reconnecter = Erreur::Refus(MOTIF_RECONNECTER.into());
-        for (code, corps) in [(200, json!({"success": 1, "data": {}})), (200, json!({"success": 1, "data": {"webapi_token": ""}})), (200, json!({"success": 21})), (401, json!({})), (403, json!({}))] {
-            let m = MockServer::start();
-            m.mock(|w, t| {
-                w.method(GET).path("/pointssummary/ajaxgetasyncconfig");
-                t.status(code).json_body(corps.clone());
-            });
-            assert_eq!(jeton_par_cookies(&m.base_url(), &cookies).await.unwrap_err(), reconnecter, "{code} {corps}");
+    #[test]
+    fn seul_le_cookie_steam_login_secure_de_la_boutique_est_retenu() {
+        // Le domaine lu a déjà perdu son point de tête (`cookie::Cookie::domain`).
+        assert!(cookie_du_jeton_steam("steamLoginSecure", Some("store.steampowered.com")));
+        assert!(cookie_du_jeton_steam("steamLoginSecure", Some("STORE.steampowered.com")));
+        for (nom, domaine) in [
+            ("steamLoginSecure", Some("steamcommunity.com")),
+            ("steamLoginSecure", Some("steampowered.com")),
+            ("steamLoginSecure", Some("evilsteampowered.com")),
+            ("steamLoginSecure", Some(".evilsteampowered.com")),
+            ("steamLoginSecure", Some("store.steampowered.com.evil.com")),
+            ("steamLoginSecure", Some("login.steampowered.com")),
+            ("steamLoginSecure", Some("evilstore.steampowered.com")),
+            ("steamLoginSecure", Some("")),
+            ("steamLoginSecure", None),
+            ("steamloginsecure", Some("store.steampowered.com")),
+            ("steamRefresh_steam", Some("store.steampowered.com")),
+            ("sessionid", Some("store.steampowered.com")),
+            ("steamLoginSecure2", Some("store.steampowered.com")),
+        ] {
+            assert!(!cookie_du_jeton_steam(nom, domaine), "{nom} {domaine:?}");
         }
-        // Une redirection (vers la connexion) n'est JAMAIS suivie : les cookies ne partent pas ailleurs.
-        let m = MockServer::start();
-        let ailleurs = m.mock(|w, t| {
-            w.method(GET).path("/login");
-            t.status(200).json_body(json!({"success": 1, "data": {"webapi_token": jwt}}));
+        // Dans une liste réelle : seule la valeur du bon cookie serait prise.
+        let l = [
+            cookie("steamLoginSecure", "AUTRE-COMMUNAUTE", Some("steamcommunity.com")),
+            cookie("sessionid", "abc", Some("store.steampowered.com")),
+            cookie("steamLoginSecure", "LA-BONNE", Some("store.steampowered.com")),
+        ];
+        let pris = l.iter().find(|(n, _, d)| cookie_du_jeton_steam(n, d.as_deref())).map(|(_, v, _)| v.as_str());
+        assert_eq!(pris, Some("LA-BONNE"));
+    }
+
+    #[test]
+    fn seule_la_valeur_du_bon_cookie_est_lue() {
+        let l = [
+            cookie("steamLoginSecure", "AUTRE-COMMUNAUTE", Some("steamcommunity.com")),
+            cookie("steamLoginSecure", "AUTRE-RACINE", Some("steampowered.com")),
+            cookie("sessionid", "SESSION", Some("store.steampowered.com")),
+            cookie("steamRefresh_steam", "RAFRAICHI", Some("store.steampowered.com")),
+            cookie("steamLoginSecure", "LA-BONNE", Some("store.steampowered.com")),
+            cookie("steamLoginSecure", "UNE-SECONDE", Some("store.steampowered.com")),
+            cookie("steamLoginSecure", "SANS-DOMAINE", None),
+        ];
+        // La fonction `valeur` n'est appelée que sur le cookie retenu : aucune autre valeur n'est jamais lue.
+        let lues = std::cell::RefCell::new(Vec::new());
+        let v = valeur_du_jeton(&l, |c| c.0.as_str(), |c| c.2.as_deref(), |c| {
+            lues.borrow_mut().push(c.1.clone());
+            c.1.as_str()
         });
-        m.mock(|w, t| {
-            w.method(GET).path("/pointssummary/ajaxgetasyncconfig");
-            t.status(302).header("Location", "/login");
+        assert_eq!(v.as_deref(), Some("LA-BONNE"));
+        assert_eq!(*lues.borrow(), ["LA-BONNE"]);
+        // Sans le bon cookie : rien, et aucune valeur lue.
+        lues.borrow_mut().clear();
+        let sans = valeur_du_jeton(&l[..4], |c| c.0.as_str(), |c| c.2.as_deref(), |c| {
+            lues.borrow_mut().push(c.1.clone());
+            c.1.as_str()
         });
-        assert_eq!(jeton_par_cookies(&m.base_url(), &cookies).await.unwrap_err(), reconnecter);
-        ailleurs.assert_hits(0);
-        // Page changée : illisible, sans cookie ni jeton dans le message.
-        for corps in ["<html>page</html>", r#"{"success":1,"data":{"webapi_token":"pas un jwt"}}"#, "[1,2]"] {
-            let m = MockServer::start();
-            m.mock(|w, t| {
-                w.method(GET).path("/pointssummary/ajaxgetasyncconfig");
-                t.status(200).body(corps);
-            });
-            let e = format!("{:?}", jeton_par_cookies(&m.base_url(), &cookies).await.unwrap_err());
-            assert!(e.contains("Steam a changé sa page") && !e.contains("SECRET"), "{e}");
+        assert_eq!(sans, None);
+        assert!(lues.borrow().is_empty());
+        let vide: [(String, String, Option<String>); 0] = [];
+        assert_eq!(valeur_du_jeton(&vide, |c| c.0.as_str(), |c| c.2.as_deref(), |c| c.1.as_str()), None);
+    }
+
+    #[test]
+    fn seule_la_connexion_perdue_dit_reconnecte_toi() {
+        assert!(connexion_a_refaire(&Erreur::Refus(MOTIF_RECONNECTER.into())));
+        for e in [
+            Erreur::Refus(MOTIF_LISTE_STEAM_REFUSEE.into()),
+            Erreur::Refus(crate::gratuits::MOTIF_HORLOGE_DECALEE.into()),
+            Erreur::Refus(MOTIF_ATTENDRE.into()),
+            Erreur::Serveur(MOTIF_RECONNECTER.into()),
+            Erreur::Reseau(MOTIF_RECONNECTER.into()),
+            Erreur::Refus(format!("{MOTIF_RECONNECTER} ")),
+        ] {
+            assert!(!connexion_a_refaire(&e), "{e:?}");
         }
-        // Réseau coupé : ni l'adresse, ni les cookies.
-        let e = format!("{:?}", jeton_par_cookies("http://127.0.0.1:9", &cookies).await.unwrap_err());
-        assert!(!e.contains("SECRET") && !e.contains("ajaxgetasyncconfig"), "{e}");
+        // Le nouveau message de liste refusée (I4) : ni « reconnecte », ni promesse de mise à jour.
+        assert_eq!(MOTIF_LISTE_STEAM_REFUSEE, "Steam refuse pour l'instant de donner la liste de tes jeux à Frogtend. Tes jeux restent dans ta ludothèque ; réessaie plus tard.");
+    }
+
+    #[test]
+    fn le_jeton_ne_part_qu_en_https_sans_redirection() {
+        assert!(API.starts_with("https://") && API_STEAM.starts_with("https://"));
+        assert_eq!(API_STEAM, "https://api.steampowered.com");
+        let source = include_str!("boutiques.rs").replace("\r\n", "\n");
+        let d = source.find("fn client_du_jeton() -> Resultat<reqwest::Client> {").unwrap();
+        let client = &source[d..d + source[d..].find("\n}\n").unwrap()];
+        assert!(client.lines().any(|l| l.trim() == ".redirect(reqwest::redirect::Policy::none())"));
+        assert!(client.lines().any(|l| l.trim() == ".https_only(!cfg!(test))"));
+        let d = source.find("async fn jeux_possedes_par_jeton_apres(").unwrap();
+        let liste = &source[d..d + source[d..].find("\n}\n").unwrap()];
+        assert_eq!(liste.matches("requete_par(client_du_jeton()?, base,").count(), 2);
+        assert!(!liste.contains("requete(") && !liste.contains("client()"));
+    }
+
+    #[test]
+    fn le_jeton_se_tire_du_cookie_de_la_boutique() {
+        let (a, b) = ("76561197960287930", "76561198000000000");
+        let maintenant = 1_800_000_000;
+        let bon = jwt_boutique(a, maintenant + 3600);
+        for valeur in [format!("{a}%7C%7C{bon}"), format!("{a}%7c%7c{bon}"), format!("{a}||{bon}")] {
+            assert_eq!(jeton_du_cookie_steam(&valeur, a, maintenant).unwrap().secret(), bon);
+        }
+        let forme = Err(EtapeSteam::CookieFormeInattendue);
+        // Valeur vide : pas de connexion.
+        assert_eq!(jeton_du_cookie_steam("", a, maintenant), Err(EtapeSteam::CookieAbsent));
+        // Sans séparateur, séparateur à moitié décodé, triple séparateur, morceau vide : forme inattendue.
+        assert_eq!(jeton_du_cookie_steam(&bon, a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}%7C{bon}"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}%7C%7c{bon}"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{bon}||{bon}"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}|||{bon}"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("||{bon}"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{bon}||{a}"), a, maintenant), forme);
+        // Steamid de 16 chiffres, ou pas un steamid : forme inattendue ; trop long : forme inattendue.
+        assert_eq!(jeton_du_cookie_steam(&format!("{}||{bon}", &a[1..]), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("1234567890123456X||{bon}"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", "x".repeat(9000)), a, maintenant), forme);
+        // JWT mal formé ou à la charge illisible : forme inattendue.
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||pas-un-jwt"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||aaa.!!!.ccc"), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||aaa.{}.ccc", en_base64url(b"[1,2]")), a, maintenant), forme);
+        // Le cookie d'un autre compte (à gauche), ou un JWT d'un autre compte (`sub`) : autre compte.
+        assert_eq!(jeton_du_cookie_steam(&format!("{b}||{}", jwt_boutique(b, maintenant + 3600)), a, maintenant), Err(EtapeSteam::JetonAutreCompte));
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt_boutique(b, maintenant + 3600)), a, maintenant), Err(EtapeSteam::JetonAutreCompte));
+        // À gauche un autre compte que celui rangé, même si le JWT dit le bon : autre compte.
+        assert_eq!(jeton_du_cookie_steam(&format!("{b}||{bon}"), a, maintenant), Err(EtapeSteam::JetonAutreCompte));
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt(json!({"aud": ["web:store"]}))), a, maintenant), Err(EtapeSteam::JetonAutreCompte));
+        // Expiré (exp = maintenant compris) : expiré ; un instant avant : valable.
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt_boutique(a, maintenant)), a, maintenant), Err(EtapeSteam::JetonExpire));
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt_boutique(a, maintenant - 1)), a, maintenant), Err(EtapeSteam::JetonExpire));
+        assert!(jeton_du_cookie_steam(&format!("{a}||{}", jwt_boutique(a, maintenant + 1)), a, maintenant).is_ok());
+        // M1 : sans `exp` entier (absent, texte, décimal, négatif), la forme est inattendue.
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt(json!({"sub": a}))), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt(json!({"sub": a, "exp": "1900000000"}))), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt(json!({"sub": a, "exp": 1900000000.5}))), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt(json!({"sub": a, "exp": -1}))), a, maintenant), forme);
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt(json!({"sub": a, "exp": null}))), a, maintenant), forme);
+        // M2 : un `sub` numérique d'un autre compte : autre compte ; le même en nombre : valable.
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{}", jwt(json!({"sub": 76561198000000000u64, "exp": maintenant + 60}))), a, maintenant), Err(EtapeSteam::JetonAutreCompte));
+        assert!(jeton_du_cookie_steam(&format!("{a}||{}", jwt(json!({"sub": 76561197960287930u64, "exp": maintenant + 60}))), a, maintenant).is_ok());
+        // Un steamid rangé douteux : jamais accepté.
+        assert_eq!(jeton_du_cookie_steam(&format!("{a}||{bon}"), "123", maintenant), forme);
+    }
+
+    #[test]
+    fn ni_le_cookie_ni_le_jeton_ne_se_montrent_jamais() {
+        let a = "76561197960287930";
+        let maintenant = 1_800_000_000;
+        let secret = jwt(json!({"sub": a, "exp": maintenant + 3600, "marque": "SECRETJETON"}));
+        let marque = secret.split('.').nth(1).unwrap().to_string();
+        let ok = jeton_du_cookie_steam(&format!("{a}%7C%7C{secret}"), a, maintenant).unwrap();
+        assert_eq!(format!("{ok:?}"), "JetonSteam(<caché>)");
+        assert_eq!(format!("{:?}", Ok::<_, EtapeSteam>(ok)), "Ok(JetonSteam(<caché>))");
+        // Chaque refus : une étape fermée, et son message, sans rien de la valeur.
+        let b = "76561198000000000";
+        for valeur in [
+            format!("{b}%7C%7C{secret}"),
+            format!("{a}%7C%7C{}", jwt(json!({"sub": a, "exp": 1, "marque": "SECRETJETON"}))),
+            format!("{a}%7C%7C{secret}%7C%7C{secret}"),
+            format!("SECRETJETON%7C%7C{secret}"),
+        ] {
+            let e = jeton_du_cookie_steam(&valeur, a, maintenant).unwrap_err();
+            for texte in [format!("{e:?}"), e.code().to_string(), format!("{:?}", crate::gratuits::erreur_sans_jeton_steam(e))] {
+                assert!(!texte.contains("SECRET") && !texte.contains(&marque) && !texte.contains(b) && !texte.contains(a), "{texte}");
+            }
+        }
+    }
+
+    #[test]
+    fn la_page_et_le_cookie_choisissent_ensemble_l_etape() {
+        use crate::gratuits::{jeton_selon_la_page, EtatPageSteam as P};
+        let j = || Ok(JetonSteam("aaa.bbb.ccc".into()));
+        // Déconnecté selon la page : jamais de jeton, même si un cookie traîne.
+        assert_eq!(jeton_selon_la_page(P::Deconnecte, j()), Err(EtapeSteam::Deconnecte));
+        assert_eq!(jeton_selon_la_page(P::Connecte, j()), j());
+        assert_eq!(jeton_selon_la_page(P::SansConfiguration, j()), j());
+        for e in EtapeSteam::TOUTES {
+            // Connecté selon la page (I3) : jamais « reconnecte-toi » ; pas de cookie : page changée ; expiré : horloge.
+            let connecte = match e {
+                EtapeSteam::CookieAbsent => EtapeSteam::CookieFormeInattendue,
+                EtapeSteam::JetonExpire => EtapeSteam::HorlogeDecalee,
+                autre => autre,
+            };
+            assert_eq!(jeton_selon_la_page(P::Connecte, Err(e)), Err(connecte), "{e:?}");
+            // (`Deconnecte` ne vient jamais du cookie : seule la page le dit.)
+            if e != EtapeSteam::Deconnecte {
+                assert!(!crate::boutiques::connexion_a_refaire(&crate::gratuits::erreur_sans_jeton_steam(connecte)), "{e:?}");
+            }
+            assert_eq!(jeton_selon_la_page(P::Deconnecte, Err(e)), Err(EtapeSteam::Deconnecte));
+            let attendu = if matches!(e, EtapeSteam::CookieAbsent | EtapeSteam::CookieFormeInattendue) { EtapeSteam::SansConfiguration } else { e };
+            assert_eq!(jeton_selon_la_page(P::SansConfiguration, Err(e)), Err(attendu), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn la_liste_refusee_a_son_etape() {
+        assert_eq!(etape_de_la_liste(&Erreur::Refus(MOTIF_LISTE_STEAM_REFUSEE.into())), EtapeSteam::ListeRefusee);
+        assert_eq!(etape_de_la_liste(&Erreur::Refus(MOTIF_RECONNECTER.into())), EtapeSteam::ListeIndisponible);
+        assert_eq!(etape_de_la_liste(&Erreur::Refus(MOTIF_ATTENDRE.into())), EtapeSteam::ListeIndisponible);
+        assert_eq!(etape_de_la_liste(&Erreur::Reseau("x".into())), EtapeSteam::ListeIndisponible);
     }
 
     #[test]

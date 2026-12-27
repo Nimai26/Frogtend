@@ -1,5 +1,15 @@
 # Notes de version de Frogtend
 
+## 0.283.0 — 🎮 Steam : la mise à jour de tes jeux remarche
+
+- Depuis la mi-décembre, « Mettre à jour mes jeux Steam » échouait (« Steam a changé sa page ») : Steam a cessé de
+  donner à ses pages le laissez-passer qui permettait de lire ta liste de jeux. Frogtend le reprend maintenant dans
+  ta connexion à Steam (un seul cookie, gardé en mémoire, jamais écrit ni affiché). Ni mot de passe ni clé d'API.
+- Les nouveaux jeux de ton compte Steam entrent de nouveau dans ta ludothèque. Ceux qui y étaient déjà n'ont jamais
+  bougé.
+- Si Steam refusait quand même de donner la liste, Frogtend le dit clairement, sans te demander de te reconnecter
+  pour rien.
+
 ## 0.282.0 — 🔑 Epic : la confirmation du compte se fait toute seule
 
 - Quand Epic demande de confirmer ton compte (environ toutes les 8 heures), Frogtend le fait maintenant tout seul,

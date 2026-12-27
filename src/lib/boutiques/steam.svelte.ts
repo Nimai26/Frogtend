@@ -107,7 +107,7 @@ async function importerConnecte(mode: ModeImportSteam, profil: string | null): P
   steam.enCours = true;
   steam.profilImport = profil;
   const attente = aLaMain
-    ? toast(mode === 'connexion' ? '✅ Connecté à Steam. ⏳ Lecture de tes jeux…' : '⏳ Lecture de tes jeux Steam… (jusqu’à une minute)', undefined, { jusquaFermeture: true })
+    ? toast(mode === 'connexion' ? '✅ Connecté à Steam. ⏳ Lecture de tes jeux…' : '⏳ Lecture de tes jeux Steam… (jusqu’à deux minutes)', undefined, { jusquaFermeture: true })
     : null;
   try {
     const r = await api.steamImporterConnecte();

@@ -240,24 +240,18 @@ pub fn lire_titre_recolte(titre: &str) -> Option<Recolte> {
 /// et son `steamid` (jamais le jeton de la page).
 pub const SCRIPT_STEAM: &str = include_str!("../ressources/gratuits/steam.js");
 
-/// Le script de la fenêtre cachée qui lit le jeton d'accès Steam (lot C2, 0.215.2) : voir `lire_remise_steam`.
+/// Le script de la fenêtre cachée ouverte sur la boutique (lot C2, 0.283.0) : CONSTANT, il ne remet que l'état du
+/// compte que la page affiche (voir `lire_remise_steam`). Plus de `fetch`, plus de jeton lu dans la page : le jeton vient
+/// du cookie `steamLoginSecure`, lu par le cœur (`crate::boutiques::jeton_du_cookie_steam`).
 pub const SCRIPT_STEAM_JETON: &str = include_str!("../ressources/gratuits/steam-jeton.js");
 
-/// Ce que la page de la boutique remet au cœur par une navigation (annulée) vers `https://frogtend.invalid/…`.
-#[derive(PartialEq)]
-pub enum RemiseSteam {
-    Jeton(String),
-    /// Pas de jeton : l'étape, en quelques mots sûrs (lettres, chiffres, tirets), pour le journal.
-    Absent(String),
-}
-
-impl std::fmt::Debug for RemiseSteam {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            RemiseSteam::Jeton(_) => f.write_str("Jeton(<caché>)"),
-            RemiseSteam::Absent(e) => write!(f, "Absent({e})"),
-        }
-    }
+/// Ce que la page de la boutique dit du compte (0.283.0) : une liste FERMÉE, jamais un texte venu de la page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EtatPageSteam {
+    Connecte,
+    Deconnecte,
+    /// La page n'a pas sa configuration (maintenance, vérification, page changée), ou une remise inconnue.
+    SansConfiguration,
 }
 
 /// Lot C3 : la page de Steam dit que le compte est connecté, mais Frogtend n'y trouve plus le jeton.
@@ -267,39 +261,67 @@ pub const MOTIF_PAGE_STEAM_CHANGEE: &str =
 pub const MOTIF_STEAM_INHABITUEL: &str =
     "Steam ne répond pas comme d'habitude (maintenance ou page changée) : réessaie plus tard. Tes jeux restent dans ta ludothèque.";
 
-/// L'erreur d'un import Steam SANS jeton, d'après l'étape remise par la page (`steam-jeton.js`, pur, testé) :
-/// « reconnecte-toi » seulement quand la page dit le compte déconnecté (ou que Steam refuse) ; la page dit le compte
-/// connecté et répond normalement mais sans jeton : la page a changé ; plus de configuration du tout : réponse inhabituelle.
-pub fn erreur_sans_jeton_steam(etape: &str) -> crate::erreurs::Erreur {
+/// I3 (relecture 0.283.0) : la page dit le compte connecté, mais le jeton du cookie paraît expiré.
+pub const MOTIF_HORLOGE_DECALEE: &str =
+    "L'horloge de ton PC semble décalée : Frogtend ne peut pas lire tes jeux Steam. Remets ton PC à l'heure, puis réessaie.";
+
+/// L'erreur d'un import Steam sans jeton (ou sans liste), d'après son étape FERMÉE (0.283.0, pur, testé) :
+/// « reconnecte-toi » seulement quand la connexion est vraiment perdue (page déconnectée, cookie absent, jeton
+/// expiré) ; page ou cookie de forme inattendue : Steam a changé quelque chose ; liste refusée avec un jeton valable :
+/// un message à part, jamais « reconnecte-toi ».
+pub fn erreur_sans_jeton_steam(etape: crate::boutiques::EtapeSteam) -> crate::erreurs::Erreur {
+    use crate::boutiques::{EtapeSteam as E, MOTIF_LISTE_STEAM_REFUSEE, MOTIF_RECONNECTER};
     use crate::erreurs::Erreur;
-    if etape.ends_with("-erreur-reseau") {
-        return Erreur::Reseau("Steam n'a pas répondu : vérifie ta connexion à Internet, puis réessaie.".into());
+    match etape {
+        E::PagePasChargee => Erreur::Reseau("Steam n'a pas répondu à temps : vérifie ta connexion à Internet, puis réessaie.".into()),
+        E::Deconnecte | E::CookieAbsent | E::JetonExpire => Erreur::Refus(MOTIF_RECONNECTER.into()),
+        E::SansConfiguration => Erreur::Serveur(MOTIF_STEAM_INHABITUEL.into()),
+        E::CookiesIllisibles => Erreur::Disque("Frogtend n'a pas pu lire ta connexion à Steam : réessaie dans un moment.".into()),
+        E::CookieFormeInattendue => Erreur::Serveur(MOTIF_PAGE_STEAM_CHANGEE.into()),
+        E::HorlogeDecalee => Erreur::Refus(MOTIF_HORLOGE_DECALEE.into()),
+        E::JetonAutreCompte => {
+            Erreur::Refus("Le compte Steam ouvert n'est pas celui connecté à Frogtend : reconnecte-toi avec le bon compte.".into())
+        }
+        E::ListeRefusee => Erreur::Refus(MOTIF_LISTE_STEAM_REFUSEE.into()),
+        E::ListeIndisponible => Erreur::Reseau("Steam n'a pas rendu la liste de tes jeux : réessaie dans un moment.".into()),
     }
-    // Steam répond normalement (succès 1, ou pas du JSON), SANS redirection : la page a changé. Un succès 21 (« non
-    // connecté » chez Steam) ou une redirection : « reconnecte-toi » reste le bon conseil.
-    if etape == "connecte-statut-200-success-1" || etape == "connecte-statut-200-pas-json" {
-        return Erreur::Serveur(MOTIF_PAGE_STEAM_CHANGEE.into());
-    }
-    if etape.starts_with("sans-configuration") {
-        return Erreur::Serveur(MOTIF_STEAM_INHABITUEL.into());
-    }
-    Erreur::Refus(crate::boutiques::MOTIF_RECONNECTER.into())
 }
 
-/// Une navigation vers `https://frogtend.invalid/steam-jeton#<jwt>` ou `…/steam-absent#<étape>` : la remise de la page
-/// (que l'appelant ANNULE). Toute autre adresse : None (navigation ordinaire). Un jeton sans la forme d'un JWT : Absent.
-pub fn lire_remise_steam(url: &tauri::Url) -> Option<RemiseSteam> {
+/// Le jeton selon ce que la page a dit (0.283.0, pur, testé) : déconnecté, on s'arrête (le cookie n'est même pas lu
+/// par l'appelant) ; page sans configuration, le cookie est essayé quand même (le jeton ne dépend plus de la page), mais
+/// son absence ou sa forme inattendue disent « réponse inhabituelle ». Connecté (I3, relecture) : la page dit la
+/// connexion bonne, donc jamais « reconnecte-toi » : pas de cookie, c'est que Steam a changé quelque chose ; un jeton
+/// expiré, que l'horloge du PC est décalée.
+pub fn jeton_selon_la_page(
+    etat: EtatPageSteam,
+    cookie: Result<crate::boutiques::JetonSteam, crate::boutiques::EtapeSteam>,
+) -> Result<crate::boutiques::JetonSteam, crate::boutiques::EtapeSteam> {
+    use crate::boutiques::EtapeSteam as E;
+    match etat {
+        EtatPageSteam::Deconnecte => Err(E::Deconnecte),
+        EtatPageSteam::Connecte => cookie.map_err(|e| match e {
+            E::CookieAbsent => E::CookieFormeInattendue,
+            E::JetonExpire => E::HorlogeDecalee,
+            autre => autre,
+        }),
+        EtatPageSteam::SansConfiguration => cookie.map_err(|e| match e {
+            E::CookieAbsent | E::CookieFormeInattendue => E::SansConfiguration,
+            autre => autre,
+        }),
+    }
+}
+
+/// Une navigation vers `https://frogtend.invalid/…` : la remise de la page (que l'appelant ANNULE). Seule
+/// `…/steam-etat#connecte` ou `#deconnecte` dit un état ; toute autre remise vers frogtend.invalid vaut
+/// `SansConfiguration` (rien de la page n'est gardé). Toute autre adresse : None (navigation ordinaire).
+pub fn lire_remise_steam(url: &tauri::Url) -> Option<EtatPageSteam> {
     if url.scheme() != "https" || url.host_str() != Some("frogtend.invalid") {
         return None;
     }
-    let fragment = url.fragment().unwrap_or("");
-    Some(match url.path() {
-        "/steam-jeton" if forme_de_jwt(fragment) => RemiseSteam::Jeton(fragment.to_string()),
-        "/steam-jeton" => RemiseSteam::Absent("jeton-de-forme-inattendue".into()),
-        _ => {
-            let etape: String = fragment.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect();
-            RemiseSteam::Absent(if etape.is_empty() { "sans-detail".into() } else { etape })
-        }
+    Some(match (url.path(), url.fragment()) {
+        ("/steam-etat", Some("connecte")) => EtatPageSteam::Connecte,
+        ("/steam-etat", Some("deconnecte")) => EtatPageSteam::Deconnecte,
+        _ => EtatPageSteam::SansConfiguration,
     })
 }
 
@@ -1403,36 +1425,93 @@ mod tests {
     }
 
     #[test]
-    fn l_etape_sans_jeton_donne_le_bon_message() {
+    fn chaque_etape_steam_donne_le_bon_message() {
+        use crate::boutiques::{EtapeSteam as E, MOTIF_LISTE_STEAM_REFUSEE, MOTIF_RECONNECTER};
         use crate::erreurs::Erreur;
-        let reco = Erreur::Refus(crate::boutiques::MOTIF_RECONNECTER.into());
-        assert_eq!(erreur_sans_jeton_steam("deconnecte-statut-302-redirige-pas-json"), reco);
-        assert_eq!(erreur_sans_jeton_steam("deconnecte-statut-200-success-21"), reco);
-        assert_eq!(erreur_sans_jeton_steam("connecte-statut-401-pas-json"), reco);
-        assert_eq!(erreur_sans_jeton_steam("jeton-de-forme-inattendue"), reco);
-        assert_eq!(erreur_sans_jeton_steam("sans-detail"), reco);
-        assert_eq!(erreur_sans_jeton_steam("connecte-statut-200-success-1"), Erreur::Serveur(MOTIF_PAGE_STEAM_CHANGEE.into()));
-        assert_eq!(erreur_sans_jeton_steam("connecte-statut-200-pas-json"), Erreur::Serveur(MOTIF_PAGE_STEAM_CHANGEE.into()));
-        assert_eq!(erreur_sans_jeton_steam("connecte-statut-200-success-21"), reco);
-        assert_eq!(erreur_sans_jeton_steam("connecte-statut-200-redirige-pas-json"), reco);
-        assert_eq!(erreur_sans_jeton_steam("sans-configuration-statut-200-pas-json"), Erreur::Serveur(MOTIF_STEAM_INHABITUEL.into()));
-        assert!(matches!(erreur_sans_jeton_steam("connecte-erreur-reseau"), Erreur::Reseau(_)));
-        assert!(matches!(erreur_sans_jeton_steam("sans-configuration-erreur-reseau"), Erreur::Reseau(_)));
+        let reco = Erreur::Refus(MOTIF_RECONNECTER.into());
+        // « Reconnecte-toi » seulement quand la connexion est vraiment perdue.
+        assert_eq!(erreur_sans_jeton_steam(E::Deconnecte), reco);
+        assert_eq!(erreur_sans_jeton_steam(E::CookieAbsent), reco);
+        assert_eq!(erreur_sans_jeton_steam(E::JetonExpire), reco);
+        assert_eq!(erreur_sans_jeton_steam(E::CookieFormeInattendue), Erreur::Serveur(MOTIF_PAGE_STEAM_CHANGEE.into()));
+        assert_eq!(erreur_sans_jeton_steam(E::SansConfiguration), Erreur::Serveur(MOTIF_STEAM_INHABITUEL.into()));
+        assert_eq!(erreur_sans_jeton_steam(E::ListeRefusee), Erreur::Refus(MOTIF_LISTE_STEAM_REFUSEE.into()));
+        assert!(matches!(erreur_sans_jeton_steam(E::PagePasChargee), Erreur::Reseau(_)));
+        assert!(matches!(erreur_sans_jeton_steam(E::ListeIndisponible), Erreur::Reseau(_)));
+        assert!(matches!(erreur_sans_jeton_steam(E::CookiesIllisibles), Erreur::Disque(_)));
+        assert!(matches!(erreur_sans_jeton_steam(E::JetonAutreCompte), Erreur::Refus(m) if m.contains("n'est pas celui connecté")));
+        assert_eq!(erreur_sans_jeton_steam(E::HorlogeDecalee), Erreur::Refus(MOTIF_HORLOGE_DECALEE.into()));
+        assert!(!MOTIF_HORLOGE_DECALEE.contains("reconnecte") && MOTIF_HORLOGE_DECALEE.contains("horloge"));
+        // Seules ces trois étapes disent « reconnecte-toi » (et déclenchent le drapeau `reconnecter` de l'interface).
+        for e in E::TOUTES {
+            let reconnecter = crate::boutiques::connexion_a_refaire(&erreur_sans_jeton_steam(e));
+            assert_eq!(reconnecter, matches!(e, E::Deconnecte | E::CookieAbsent | E::JetonExpire), "{e:?}");
+        }
+        // Aucun message rendu ne contient un steamid, une adresse ni un jeton.
+        for e in E::TOUTES {
+            let m = format!("{:?}", erreur_sans_jeton_steam(e));
+            assert!(!m.contains("7656119") && !m.contains("http") && !m.contains("access_token") && !m.contains("eyJ"), "{m}");
+        }
+        // La liste refusée avec un jeton valable ne dit JAMAIS « reconnecte-toi » (ni l'interface ne le croit).
+        assert!(!MOTIF_LISTE_STEAM_REFUSEE.contains("reconnecte"));
+        assert_ne!(erreur_sans_jeton_steam(E::ListeRefusee), reco);
+        // Chaque étape a un code sûr et distinct (le seul texte écrit au journal).
+        let codes: Vec<&str> = E::TOUTES.iter().map(|e| e.code()).collect();
+        for c in &codes {
+            assert!(!c.is_empty() && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'), "{c}");
+        }
+        let mut uniques = codes.clone();
+        uniques.sort();
+        uniques.dedup();
+        assert_eq!(uniques.len(), codes.len());
+        assert_eq!(
+            codes,
+            [
+                "page-pas-chargee",
+                "deconnecte",
+                "sans-configuration",
+                "cookies-illisibles",
+                "cookie-absent",
+                "cookie-forme-inattendue",
+                "jeton-autre-compte",
+                "jeton-expire",
+                "horloge-decalee",
+                "liste-refusee",
+                "liste-indisponible"
+            ]
+        );
     }
 
     #[test]
-    fn la_remise_de_la_page_steam_se_lit_et_ne_montre_jamais_le_jeton() {
+    fn la_remise_de_la_page_steam_ne_dit_qu_un_etat_ferme() {
         let u = |s: &str| tauri::Url::parse(s).unwrap();
-        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid/steam-jeton#aaa.bbb.ccc")), Some(RemiseSteam::Jeton("aaa.bbb.ccc".into())));
-        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid/steam-jeton#pas-un-jwt")), Some(RemiseSteam::Absent("jeton-de-forme-inattendue".into())));
-        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid/steam-absent#statut-302-redirige-pas-json")), Some(RemiseSteam::Absent("statut-302-redirige-pas-json".into())));
-        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid/steam-absent#<script>")), Some(RemiseSteam::Absent("3Cscript3E".into())));
-        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid/steam-absent")), Some(RemiseSteam::Absent("sans-detail".into())));
+        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid/steam-etat#connecte")), Some(EtatPageSteam::Connecte));
+        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid/steam-etat#deconnecte")), Some(EtatPageSteam::Deconnecte));
+        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid/steam-etat#sans-configuration")), Some(EtatPageSteam::SansConfiguration));
+        // Toute autre remise vers frogtend.invalid (ancien jeton, texte, rien) : interceptée, sans rien garder.
+        for autre in [
+            "https://frogtend.invalid/steam-jeton#aaa.bbb.ccc",
+            "https://frogtend.invalid/steam-absent#connecte-statut-200-pas-json",
+            "https://frogtend.invalid/steam-etat#<script>",
+            "https://frogtend.invalid/steam-etat#Connecte",
+            "https://frogtend.invalid/steam-etat",
+            "https://frogtend.invalid/autre#connecte",
+        ] {
+            assert_eq!(lire_remise_steam(&u(autre)), Some(EtatPageSteam::SansConfiguration), "{autre}");
+        }
         // Une autre adresse : navigation ordinaire (jamais prise pour une remise).
-        assert_eq!(lire_remise_steam(&u("https://store.steampowered.com/steam-jeton#aaa.bbb.ccc")), None);
-        assert_eq!(lire_remise_steam(&u("http://frogtend.invalid/steam-jeton#aaa.bbb.ccc")), None);
-        assert_eq!(format!("{:?}", RemiseSteam::Jeton("aaa.bbb.ccc".into())), "Jeton(<caché>)");
-        assert!(SCRIPT_STEAM_JETON.contains("location.replace") && !SCRIPT_STEAM_JETON.contains("document.cookie") && !SCRIPT_STEAM_JETON.contains("document.title"));
+        assert_eq!(lire_remise_steam(&u("https://store.steampowered.com/steam-etat#connecte")), None);
+        assert_eq!(lire_remise_steam(&u("http://frogtend.invalid/steam-etat#connecte")), None);
+        assert_eq!(lire_remise_steam(&u("https://frogtend.invalid.evil.com/steam-etat#connecte")), None);
+    }
+
+    #[test]
+    fn le_script_de_la_boutique_steam_ne_remet_que_l_etat_du_compte() {
+        let s = SCRIPT_STEAM_JETON;
+        assert!(s.contains("location.replace") && s.contains("'steam-etat'") && s.contains("data-userinfo"));
+        for interdit in ["fetch", "ajaxgetasyncconfig", "document.cookie", "document.title", "webapi_token", "store_user_config", "XMLHttpRequest", "steam-jeton#", "steam-absent"] {
+            assert!(!s.contains(interdit), "{interdit}");
+        }
     }
 
     #[test]
