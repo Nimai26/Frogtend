@@ -11,9 +11,13 @@
       montre « 🔑 Confirmer mon compte Epic » (étiquette orange), « Changer de compte » caché ; une capture.
       ✅ 27/12 (capture de Seb) : étiquette « Epic demande une confirmation », phrase d'avertissement, bouton
       « Confirmer mon compte Epic », « Changer de compte » caché ; page plus coupée à gauche à cette taille de fenêtre.
-- [ ] 2. Cliquer « 🔑 Confirmer mon compte Epic » : la page d'Epic s'ouvre ; cliquer « Continuer » (sans mot de passe,
+- [x] 2. Cliquer « 🔑 Confirmer mon compte Epic » : la page d'Epic s'ouvre ; cliquer « Continuer » (sans mot de passe,
       normalement) ; Frogtend affiche « Connecté ». Si la case « Les obtenir tout seul » est cochée, le jeu offert de
       la semaine est récupéré ~2 min après (l'agent le lit au journal).
+      ✅ 27/12 : la page d'Epic n'est PAS « Confirmez votre compte / Continuer » mais « Ravis de vous retrouver » :
+      une carte du compte retenu (avec une flèche), « Utiliser un autre compte », « Gérer les comptes ». Un clic sur
+      la carte → connecté sans mot de passe ; Frogtend dit « Connecté » ; journal : épisode du relevé rendu (connexion
+      prouvée), puis passage Epic 105 s après (« Deja » : UNBEATABLE déjà possédé).
 - [ ] 3. Pendant la vérification à l'ouverture de 🛒 Boutiques, cliquer « Obtenir » : le bouton dit « ⏳ Vérification
       du compte… » puis « En cours… » ; aucune fenêtre ne clignote.
 - [x] 4. Le lendemain d'une expiration (Frogtend ouvert, case cochée, au bureau) : l'agent lit au journal une ligne
