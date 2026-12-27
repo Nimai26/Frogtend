@@ -9967,6 +9967,10 @@ pub async fn gratuits_confirmer_epic(app: AppHandle, noyau: State<'_, Noyau>, pr
     let duree = debut.elapsed().as_millis();
     if let Some(r) = &bilan.releve {
         noyau.journaliser(&crate::epic_confirmation::journal(&p.id, &crate::epic_confirmation::Issue::Releve(r.clone()), bilan.duree_releve_ms));
+        // 0.284.0 : la structure du conteneur (codes seulement), sur sa propre ligne.
+        if let Some(l) = crate::epic_confirmation::journal_structure(&p.id, r) {
+            noyau.journaliser(&l);
+        }
     }
     noyau.journaliser(&crate::epic_confirmation::journal(&p.id, &bilan.issue, duree));
     // L2 : jamais écrit chez un profil supprimé, fermé ou changé pendant la confirmation (le dossier n'est jamais

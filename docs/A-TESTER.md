@@ -6,6 +6,12 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔑 Epic : relevé de la vraie page de confirmation (0.284.0) — une étape à la fois
+- [ ] 1. Mettre à jour Frogtend, laisser la case « Les obtenir tout seul » d'Epic cochée et Frogtend ouvert au
+      bureau. À la prochaine expiration d'Epic (~8 h après la dernière confirmation) : le message « Epic demande de
+      confirmer ton compte… il n'a rien touché » (voulu : aucun clic dans cette version) ; puis « Confirmer mon compte
+      Epic ». L'agent lit au journal « structure de la confirmation Epic … » (codes seulement) pour la 0.285.0.
+
 ## 🎮 Steam : la mise à jour des jeux remarche (0.283.0) — une étape à la fois
 - [x] 1. Mettre à jour Frogtend, puis 🛒 Boutiques ▸ « 🔄 Mettre à jour mes jeux Steam » : plus de ligne orange
       « Steam a changé sa page » ; le nombre de jeux Steam s'affiche (l'agent lit au journal « jeton lu (cookie) » ou

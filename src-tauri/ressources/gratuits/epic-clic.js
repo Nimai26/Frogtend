@@ -23,7 +23,7 @@
   const signatureIdentique = signature(page) === vue;
   // La carte est à part : ni « autre compte », ni « gérer », ni l'un dans l'autre, et AVANT « autre compte ».
   const aPart = (c) => !!c && !!page.autre && !mele(c, page.autre) && !page.gerer.some((g) => mele(c, g)) && suit(c, page.autre);
-  const ok = page.titre !== null && page.autres.length === 1 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));
+  const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));
   if (!ok) {
     rendre(page.defis.length ? 'defi' : signatureIdentique ? 'refus' : 'change', page.defis);
     return;

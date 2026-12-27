@@ -84,6 +84,44 @@ export function squelette(src: string): string {
   return o;
 }
 
+/** 0.284.0 (relecture de sécurité I2) : les interdits renforcés (le même contrôle que `interdits_renforces` du cœur ;
+ * liste vide = sain) : partout, espaces retirés, ni mise en page, ni texte CSS, ni navigation, ni envoi de formulaire ;
+ * « :: » seulement dans les constantes XPath ; `getComputedStyle(` toujours à UN argument, un nom simple. */
+export function interditsRenforces(src: string): string[] {
+  const fautes: string[] = [];
+  const colle = src.replace(/\s+/g, '');
+  for (const i of [
+    'offset',
+    'clientWidth',
+    'clientHeight',
+    'clientTop',
+    'clientLeft',
+    'scroll',
+    'getBoundingClientRect',
+    'getClientRects',
+    'getPropertyValue',
+    '.content',
+    'history',
+    'reload',
+    '.submit',
+    'submit(',
+    'location.assign',
+    'location.replace',
+    'location.href=',
+  ]) {
+    if (colle.includes(i)) fautes.push(i);
+  }
+  for (const l of src.split('\n')) {
+    const t = l.trimStart();
+    if (l.includes('::') && !(t.startsWith('const X_') || t.startsWith('const CLIQUABLE'))) fautes.push(`« :: » hors XPath : ${t}`);
+  }
+  for (const m of colle.matchAll(/getComputedStyle\(/g)) {
+    const suite = colle.slice(m.index! + 'getComputedStyle('.length);
+    if (!/^[A-Za-z0-9_]+\)/.test(suite)) fautes.push(`getComputedStyle à plusieurs arguments : ${suite.slice(0, 30)}`);
+  }
+  return fautes;
+}
+
 /** Les interdits communs du relevé et du clic (source collée, comme le cœur). */
 export const INTERDITS_COMMUNS = [
   'textContent',

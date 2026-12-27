@@ -139,6 +139,7 @@ import {
   PHRASE_EPIC_A_CONFIRMER,
   PHRASE_EPIC_EXPIREE,
   relancerApresReconnexion,
+  relancerApresVerification,
   SUFFIXE_REPRISE_EPIC,
   arreterMinuterieGratuits,
   bilanEpic,
@@ -1788,6 +1789,127 @@ describe('les jeux offerts en attente partent juste après une reconnexion', () 
     expect(relancerApresReconnexion('seb')).toBe(true);
     arreterMinuterieGratuits();
     expect(relancerApresReconnexion('seb')).toBe(false);
+  });
+});
+
+describe('0.284.0 : la confirmation part 2 min après la vérification qui voit Epic « à confirmer »', () => {
+  const confirmations = () => appels.filter((a) => a.startsWith('confirmer:'));
+  /** Le premier tour passe sans rien savoir d'Epic (l'étape « confirmation » n'a rien à faire), puis la vérification de
+   * 🛒 Boutiques voit le compte « pas connecté, à confirmer » (le constat du 27/12). */
+  async function premierTourPuisVerification(o: { confirmable?: boolean } = {}) {
+    Object.assign(profil.gratuits, { psplus: false, gog: false, derniere: S0 });
+    demarrerMinuterieGratuits('seb');
+    await vi.advanceTimersByTimeAsync(DELAI_PREMIER_TOUR_MS);
+    await vider();
+    expect(confirmations()).toEqual([]);
+    reponses.verifier = async () => ({ connecte: false, retenue: null, confirmable: o.confirmable ?? true });
+    await verifierEpic();
+    appels.length = 0;
+  }
+
+  it('UN tour 2 min après la vérification confirme le compte ; ensuite rien jusqu’au tic suivant (jamais une boucle)', async () => {
+    reponses.confirmer = async () => 'page_inconnue';
+    await premierTourPuisVerification();
+    await vi.advanceTimersByTimeAsync(DELAI_REPRISE_MS - 1);
+    await vider();
+    expect(appels).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await vider();
+    expect(confirmations()).toEqual(['confirmer:seb']);
+    // Une nouvelle vérification « à confirmer » après la tentative ne replanifie rien (déjà tentée pendant cette
+    // ouverture) ; plus aucun tour jusqu'au tic suivant (30 min après le démarrage).
+    await verifierEpic({ forcer: true });
+    expect(relancerApresVerification('seb')).toBe(false);
+    appels.length = 0;
+    await vi.advanceTimersByTimeAsync(PERIODE_TOUR_MS - DELAI_PREMIER_TOUR_MS - DELAI_REPRISE_MS - 1000);
+    await vider();
+    expect(appels).toEqual([]);
+  });
+
+  it('rien si Epic ne se souvient pas du compte (pas « à confirmer »)', async () => {
+    await premierTourPuisVerification({ confirmable: false });
+    await vi.advanceTimersByTimeAsync(DELAI_REPRISE_MS);
+    await vider();
+    expect(appels).toEqual([]);
+  });
+
+  it('rien si la case « tout seul » d’Epic est décochée', async () => {
+    profil.gratuits.auto = false;
+    await premierTourPuisVerification();
+    await vi.advanceTimersByTimeAsync(DELAI_REPRISE_MS);
+    await vider();
+    expect(appels).toEqual([]);
+    expect(relancerApresVerification('seb')).toBe(false);
+  });
+
+  it('relecture M4 : une vérification DE la chaîne (programmée) ne planifie rien : la confirmation suit dans le même tour', async () => {
+    Object.assign(profil.gratuits, { psplus: false, gog: false, derniere: S0 });
+    profil.gratuits.connectes.epic = true;
+    reponses.verifier = async () => ({ connecte: false, retenue: null, confirmable: true });
+    reponses.confirmer = async () => 'page_inconnue';
+    demarrerMinuterieGratuits('seb');
+    await vi.advanceTimersByTimeAsync(DELAI_PREMIER_TOUR_MS);
+    await vider();
+    expect(appels.filter((a) => a.startsWith('verifier:') || a.startsWith('confirmer:'))).toEqual(['verifier:true', 'confirmer:seb']);
+    appels.length = 0;
+    await vi.advanceTimersByTimeAsync(DELAI_REPRISE_MS + 60_000);
+    await vider();
+    expect(appels).toEqual([]);
+    expect(relancerApresVerification('flip', false)).toBe(false);
+    expect(relancerApresVerification('seb', true)).toBe(false);
+  });
+
+  it('relecture M4 : une vérification de 🛒 Boutiques qui finit PENDANT une chaîne : un tour 2 min après la fin de la chaîne', async () => {
+    Object.assign(profil.gratuits, { psplus: false, gog: true, gogDernier: 0, derniere: S0 });
+    let finirGog: (v: unknown) => void = () => {};
+    reponses.gog = () => new Promise((r) => (finirGog = r));
+    reponses.confirmer = async () => 'page_inconnue';
+    demarrerMinuterieGratuits('seb');
+    await vi.advanceTimersByTimeAsync(DELAI_PREMIER_TOUR_MS);
+    await vider();
+    expect(appels).toContain('gog:seb:true');
+    // La chaîne attend GOG ; la vérification de 🛒 Boutiques voit Epic « à confirmer » pendant ce temps.
+    reponses.verifier = async () => ({ connecte: false, retenue: null, confirmable: true });
+    await verifierEpic();
+    appels.length = 0;
+    await vi.advanceTimersByTimeAsync(DELAI_REPRISE_MS);
+    await vider();
+    expect(confirmations()).toEqual([]);
+    finirGog({ etat: 'aucun', obtenus: [], deja: 0, a_finir: 0 });
+    await vider();
+    await vi.advanceTimersByTimeAsync(DELAI_REPRISE_MS - 1);
+    await vider();
+    expect(confirmations()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await vider();
+    expect(confirmations()).toEqual(['confirmer:seb']);
+  });
+
+  it('relecture M5 : une vérification qui voit le compte CONNECTÉ ne planifie rien, même « confirmable »', async () => {
+    Object.assign(profil.gratuits, { psplus: false, gog: false, derniere: S0 });
+    demarrerMinuterieGratuits('seb');
+    await vi.advanceTimersByTimeAsync(DELAI_PREMIER_TOUR_MS);
+    await vider();
+    reponses.verifier = async () => ({ connecte: true, retenue: true, confirmable: true });
+    await verifierEpic();
+    appels.length = 0;
+    await vi.advanceTimersByTimeAsync(DELAI_REPRISE_MS);
+    await vider();
+    expect(appels).toEqual([]);
+  });
+
+  it('jamais pour un autre profil, ni sans minuterie ; un seul tour planifié même appelé deux fois', async () => {
+    demarrerMinuterieGratuits('seb');
+    expect(relancerApresVerification('flip')).toBe(false);
+    expect(relancerApresVerification('seb')).toBe(true);
+    expect(relancerApresVerification('seb')).toBe(true);
+    Object.assign(profil.gratuits, { psplus: false, gog: false, derniere: S0 });
+    appels.length = 0;
+    await vi.advanceTimersByTimeAsync(DELAI_REPRISE_MS);
+    await vider();
+    expect(appels.filter((a) => a === 'garde').length).toBe(1);
+    arreterMinuterieGratuits();
+    expect(relancerApresVerification('seb')).toBe(false);
   });
 });
 

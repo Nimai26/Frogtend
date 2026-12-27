@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.284.0 — 🔑 Epic : Frogtend apprend la vraie page de confirmation
+
+- Le premier essai réel de la confirmation automatique (27/12) n'a rien cliqué : la page d'Epic n'a pas la forme que
+  Frogtend attendait. Il s'est arrêté sans rien toucher et t'a dit d'utiliser « Confirmer mon compte Epic » : c'était
+  le bon comportement.
+- À la prochaine demande d'Epic, Frogtend relève la FORME de la page (quels éléments, lesquels sont cliquables), sans
+  jamais lire ton nom ni ton adresse. C'est ce relevé qui permettra de faire marcher le clic à la version suivante.
+- En attendant, Frogtend ne clique sur rien : il te renvoie au bouton « Confirmer mon compte Epic », comme ce soir.
+  Les gardes du futur clic sont aussi renforcées (jamais un « Continuer… », jamais un bouton d'envoi).
+- Quand Frogtend découvre qu'Epic demande une confirmation, il s'en occupe 2 minutes plus tard, au lieu d'attendre
+  une demi-heure.
+
 ## 0.283.0 — 🎮 Steam : la mise à jour de tes jeux remarche
 
 - Depuis la mi-décembre, « Mettre à jour mes jeux Steam » échouait (« Steam a changé sa page ») : Steam a cessé de

@@ -3,9 +3,11 @@
 // SIMULÉE qui imite la page vue chez Seb, toujours APRÈS le relevé dans le même document (comme le cœur) : il clique UNE
 // fois sur la carte, jamais sur « Utiliser un autre compte » ni sur « Gérer les comptes », et refuse au moindre doute.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CLIC, INTERDITS_COMMUNS, monter, pageEpic, SCRIPT_CLIC, SCRIPT_RELEVE, squelette } from './epic-confirmation-factice';
+import { CLIC, INTERDITS_COMMUNS, interditsRenforces, monter, pageEpic, SCRIPT_CLIC, SCRIPT_RELEVE, squelette } from './epic-confirmation-factice';
 
 const PREFIXE = 'FROGTEND-CLIC:';
+/** 0.284.0 : l'adresse vue chez Seb le 27/12 au soir (la même page que /id/login). */
+const SWITCH = 'https://www.epicgames.com/id/login/switch-account?redirectUrl=https%3A%2F%2Fstore.epicgames.com%2Fen-US%2F';
 
 /** Les clics reçus, par identifiant d'élément (écouteurs posés sur la page). */
 let recus: string[] = [];
@@ -15,8 +17,8 @@ function ecouter() {
 }
 
 /** Monte la page, lance le relevé (3,5 s : page stable), puis, après `avant` (une page qui change), le clic. */
-async function cliquer(html: string, o: { releve?: boolean; avant?: () => void; lang?: string } = {}): Promise<{ k: string; d: string[] } | null> {
-  monter(html, { lang: o.lang });
+async function cliquer(html: string, o: { releve?: boolean; avant?: () => void; lang?: string; url?: string } = {}): Promise<{ k: string; d: string[] } | null> {
+  monter(html, { lang: o.lang, url: o.url });
   ecouter();
   if (o.releve !== false) {
     new Function(SCRIPT_RELEVE)();
@@ -59,6 +61,28 @@ describe('epic-clic.js : il clique sur la carte, une fois', () => {
   it('en anglais (non vérifié chez Seb) : la même forme, le même clic', async () => {
     expect(await cliquer(pageEpic({ titre: 'Welcome back', autre: 'Use another account' }), { lang: 'en' })).toEqual({ k: 'clique', d: [] });
     expect(recus).toEqual(['carte0']);
+  });
+
+  it('0.284.0 : à /id/login/switch-account (la même page vue chez Seb), la carte bouton : UN clic, sur la carte', async () => {
+    expect(await cliquer(pageEpic(), { url: SWITCH })).toEqual({ k: 'clique', d: [] });
+    expect(clics).toHaveBeenCalledTimes(1);
+    expect(recus).toEqual(['carte0']);
+  });
+
+  it('0.284.0 : à switch-account, un « Continuer » présent : refus, aucun clic (ni sur lui, ni sur la carte)', async () => {
+    expect(await cliquer(pageEpic({ dansLaBoite: '<button id="continuer" type="submit">Continuer</button>' }), { url: SWITCH })).toEqual({ k: 'refus', d: [] });
+    expect(clics).not.toHaveBeenCalled();
+    expect(recus).toEqual([]);
+  });
+
+  it('0.284.0 : une carte en div cliquable (ni bouton, ni rôle) : refus, aucun clic (la forme n’est pas élargie)', async () => {
+    const html = pageEpic({ cartes: 0 }).replace(
+      '<div class="comptes"></div>',
+      '<div class="comptes"><div id="carteDiv" tabindex="0" style="cursor: pointer"><img alt=""><div><p>Seb</p><p>s***@exemple.fr</p></div><svg viewBox="0 0 8 8"></svg></div></div>',
+    );
+    expect(await cliquer(html, { url: SWITCH })).toEqual({ k: 'refus', d: [] });
+    expect(clics).not.toHaveBeenCalled();
+    expect(recus).toEqual([]);
   });
 
   it('une deuxième injection dans le même document : aucun second clic', async () => {
@@ -230,6 +254,60 @@ describe('relecture de sécurité (B1, I3, M3, M4) : jamais autre chose que la c
   });
 });
 
+// 0.284.0 (relecture de sécurité I1 e) : les scénarios S1 à S4 du relecteur. La vraie carte de Seb est un div (k = 0
+// mesuré le 27/12) : un k = 1 sur cette page vient forcément d'un AUTRE élément. Chaque scénario est relevé ici ; ses
+// codes sont repris mot pour mot par le test Rust `les_scenarios_s1_a_s4_de_la_relecture`, qui éprouve la décision du
+// cœur garde LEVÉE : S2 refusé par « gérer » (d), S3 et S4 par « Continuer » (c) ; S1 n'est couvert QUE par la garde
+// `FORME_CARTE_VERIFIEE` (aucun clic en 0.284.0).
+describe('relecture de sécurité I1 : les scénarios S1 à S4 (switch-account, vraie carte en div)', () => {
+  const carteDiv = '<div id="vraie" tabindex="0" style="cursor: pointer"><img alt=""><div><p>Seb</p><p>s***@exemple.fr</p></div><svg viewBox="0 0 8 8"></svg></div>';
+  const avec = (intrus: string, o: { sansGerer?: boolean } = {}) => {
+    const html = pageEpic({ cartes: 0 }).replace('<div class="comptes"></div>', `<div class="comptes">${carteDiv}${intrus}</div>`);
+    return o.sansGerer ? html.replace('<a id="gerer" href="/id/manage">Gérer les comptes</a>', '') : html;
+  };
+  const relevePuisClic = async (html: string) => {
+    const k = await cliquer(html, { url: SWITCH });
+    // Le relevé a été écrasé par le titre du clic : on relit la signature posée par le relevé (mêmes codes).
+    return { clic: k, sig: JSON.parse(String((window as unknown as Record<string, unknown>).__frogtendSignature)) };
+  };
+
+  it('S1 « Retour » en lien à icône : relevé k = 1, ct a, b 0, g vrai — couvert SEULEMENT par la garde du cœur', async () => {
+    monter(avec('<a id="retour" href="/id/login"><svg viewBox="0 0 8 8"></svg><span>Retour</span><span></span></a>'), { url: SWITCH });
+    new Function(SCRIPT_RELEVE)();
+    await vi.advanceTimersByTimeAsync(4000);
+    const r = JSON.parse(document.title.slice('FROGTEND-RELEVE:'.length));
+    expect(r).toMatchObject({ c: 'id_login_switch_account', b: 0, k: 1, ct: 'a', cr: ['svg', 'id'], g: true, a: 1, cn: true });
+    // Le script du clic, seul, cliquerait : c'est le cœur qui ne l'injecte jamais (`carte_non_verifiee`, testé en Rust).
+  });
+
+  it('S2 « Gérer vos comptes » à icône, sans le vrai « Gérer les comptes » : g faux, refusé (d), aucun clic', async () => {
+    const { clic, sig } = await relevePuisClic(avec('<button id="gerer3"><svg viewBox="0 0 8 8"></svg><span>Gérer</span><span>vos comptes</span></button>', { sansGerer: true }));
+    expect(sig).toMatchObject({ c: 'id_login_switch_account', k: 1, ct: 'button', g: false });
+    expect(clic).toEqual({ k: 'refus', d: [] });
+    expect(clics).not.toHaveBeenCalled();
+    expect(recus).toEqual([]);
+  });
+
+  it('S3 « Continuer → » d’envoi à icône : compté comme « Continuer » (c), plus une carte ; aucun clic', async () => {
+    monter(avec('<button id="cont" type="submit"><span>Continuer</span><span>→</span><svg viewBox="0 0 8 8"></svg></button>'), { url: SWITCH });
+    new Function(SCRIPT_RELEVE)();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(JSON.parse(document.title.slice('FROGTEND-RELEVE:'.length))).toMatchObject({ b: 1, r: ['id', 'submit'], k: 0, ct: 'aucune', g: true });
+    expect((await relevePuisClic(avec('<button id="cont" type="submit"><span>Continuer</span><span>→</span><svg viewBox="0 0 8 8"></svg></button>'))).clic).toEqual({ k: 'refus', d: [] });
+    expect(clics).not.toHaveBeenCalled();
+  });
+
+  it('S4 « Continuer en tant que Seb » à icône : compté comme « Continuer » (c), plus une carte ; aucun clic', async () => {
+    const intrus = '<button id="cont2"><span>Continuer en tant que Seb</span><span></span><svg viewBox="0 0 8 8"></svg></button>';
+    monter(avec(intrus), { url: SWITCH });
+    new Function(SCRIPT_RELEVE)();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(JSON.parse(document.title.slice('FROGTEND-RELEVE:'.length))).toMatchObject({ b: 1, r: ['id'], k: 0, ct: 'aucune', g: true });
+    expect((await relevePuisClic(avec(intrus))).clic).toEqual({ k: 'refus', d: [] });
+    expect(clics).not.toHaveBeenCalled();
+  });
+});
+
 describe('epic-clic.js : après le clic, 10 s d’observation', () => {
   it('un mot de passe demandé juste après le clic : « défi », rendu une seule fois, sans second clic', async () => {
     monter(pageEpic());
@@ -270,12 +348,14 @@ describe('epic-clic.js : seulement des formes permises (source)', () => {
     expect(SCRIPT_CLIC.indexOf('  if (!ok) {')).toBeGreaterThan(0);
     expect(SCRIPT_CLIC.indexOf('  if (!ok) {')).toBeLessThan(SCRIPT_CLIC.indexOf('  carte.click();'));
     expect(SCRIPT_CLIC).toContain(
-      "const ok = page.titre !== null && page.autres.length === 1 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));",
+      "const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));",
     );
   });
 
   it('aucun texte lu, aucune action fabriquée, aucune navigation ; le titre ne porte que FROGTEND-CLIC', () => {
     for (const interdit of INTERDITS_COMMUNS) expect(SCRIPT_CLIC.includes(interdit), interdit).toBe(false);
+    // 0.284.0 (relecture I2) : les interdits renforcés valent aussi pour le clic.
+    expect(interditsRenforces(SCRIPT_CLIC)).toEqual([]);
     // Le bout du clic ne touche jamais à l'adresse (la reconnaissance ne fait que LIRE l'hôte et le chemin).
     expect(CLIC.includes('location')).toBe(false);
     expect(SCRIPT_CLIC.split('document.title =').length - 1).toBe(1);

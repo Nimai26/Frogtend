@@ -231,8 +231,17 @@ pub const BALISES_CARTE: [&str; 4] = ["button", "a", "role", "aucune"];
 pub const REPERES_CARTE: [&str; 3] = ["svg", "id", "testid"];
 /// Le plus grand nombre compté (boutons « Continuer », cartes, « autre compte » ; les scripts plafonnent aussi).
 pub const BOUTONS_MAX: u8 = 9;
-/// La borne du titre rendu (au-delà : refusé). Le relevé le plus long tient dessous (testé).
-pub const TITRE_MAX: usize = 400;
+/// La borne du titre rendu (au-delà : refusé). Le relevé le plus long (structure pleine comprise) tient dessous (testé).
+pub const TITRE_MAX: usize = 2600;
+/// 0.284.0 : la structure du conteneur (codes seulement) : les balises et les rôles (listes fermées, les mêmes que
+/// epic-releve.js), le nombre de nœuds décrits, le plafond du compte, la profondeur la plus grande.
+pub const BALISES_NOEUD: [&str; 17] = ["div", "span", "p", "button", "a", "img", "svg", "li", "ul", "section", "h1", "h2", "h3", "h4", "h5", "h6", "autre"];
+pub const ROLES_NOEUD: [&str; 7] = ["button", "link", "listitem", "option", "menuitem", "autre", "-"];
+pub const NOEUDS_MAX: usize = 40;
+pub const NOEUDS_COMPTES_MAX: u8 = 99;
+pub const PROFONDEUR_MAX: u8 = 8;
+/// La borne d'un nœud (le plus long en compte 47 : testé).
+pub const NOEUD_MAX: usize = 60;
 
 /// Ce que le script a vu (codes et nombres seulement). Les champs de 0.282.0 sont `default` : un fichier de relevé de
 /// 0.281.0 se relit encore (le titre, lui, les exige : chaque code est vérifié dans sa liste).
@@ -284,6 +293,13 @@ pub struct RelevePage {
     /// Le document est complet.
     #[serde(default)]
     pub rs: bool,
+    /// 0.284.0 : la STRUCTURE du conteneur entre le titre et « autre compte » (`noeud_valide` : codes seulement, 40 au
+    /// plus).
+    #[serde(default)]
+    pub st: Vec<String>,
+    /// 0.284.0 : le nombre de nœuds de cette structure (plafonné à 99 ; au-delà de 40, seuls les 40 premiers sont décrits).
+    #[serde(default)]
+    pub sn: u8,
 }
 
 fn dans(liste: &[&str], v: &str) -> bool {
@@ -292,6 +308,33 @@ fn dans(liste: &[&str], v: &str) -> bool {
 
 fn sans_doublon_dans(liste: &[&str], l: &[String]) -> bool {
     l.len() <= liste.len() && l.iter().all(|v| dans(liste, v)) && l.iter().enumerate().all(|(i, v)| !l[..i].contains(v))
+}
+
+/// 0.284.0 : un nœud de la structure est-il EXACTEMENT de la forme attendue (pur, testé) ?
+/// « d<1-8>:<balise>,r<rôle>,t<0|1>,p<0|1>,s<0|1>,i<0|1>,e<0-9>,l<0|1>,x<0|1>,n<0|1>,o<0|1> », balise et rôle dans leurs
+/// listes fermées. Tout le reste (un texte, une classe, un champ de plus ou de moins) est refusé.
+pub fn noeud_valide(s: &str) -> bool {
+    if s.len() > NOEUD_MAX {
+        return false;
+    }
+    let Some((d, reste)) = s.split_once(':') else { return false };
+    let profondeur_ok = d.strip_prefix('d').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=PROFONDEUR_MAX).contains(&n) && d.len() == 2);
+    let champs: Vec<&str> = reste.split(',').collect();
+    if !profondeur_ok || champs.len() != 11 || !dans(&BALISES_NOEUD, champs[0]) {
+        return false;
+    }
+    if !champs[1].strip_prefix('r').is_some_and(|r| dans(&ROLES_NOEUD, r)) {
+        return false;
+    }
+    let bit = |c: &str, l: char| c.len() == 2 && c.starts_with(l) && (c.ends_with('0') || c.ends_with('1'));
+    let enfants = champs[6].len() == 2 && champs[6].starts_with('e') && champs[6].as_bytes()[1].is_ascii_digit();
+    enfants && [(2, 't'), (3, 'p'), (4, 's'), (5, 'i'), (7, 'l'), (8, 'x'), (9, 'n'), (10, 'o')].iter().all(|&(i, l)| bit(champs[i], l))
+}
+
+/// 0.284.0 : la structure reçue est-elle saine (pure, testée) : 40 nœuds au plus, chacun valide, et un compte (99 au plus)
+/// jamais plus petit que le nombre de nœuds décrits.
+pub fn structure_valide(st: &[String], sn: u8) -> bool {
+    st.len() <= NOEUDS_MAX && sn <= NOEUDS_COMPTES_MAX && usize::from(sn) >= st.len() && st.iter().all(|n| noeud_valide(n))
 }
 
 /// Lit le titre rendu par le relevé (pur, testé) : `None` si ce n'est pas un relevé, s'il dépasse la borne, ou si un
@@ -312,7 +355,8 @@ pub fn lire_titre_releve(titre: &str) -> Option<RelevePage> {
         && r.k <= BOUTONS_MAX
         && r.a <= BOUTONS_MAX
         && dans(&BALISES_CARTE, &r.ct)
-        && sans_doublon_dans(&REPERES_CARTE, &r.cr);
+        && sans_doublon_dans(&REPERES_CARTE, &r.cr)
+        && structure_valide(&r.st, r.sn);
     ok.then_some(r)
 }
 
@@ -340,9 +384,8 @@ pub fn lire_titre_clic(titre: &str) -> Option<RetourClic> {
 }
 
 /// Les raisons de ne PAS cliquer (liste fermée, pour le journal et le fichier du relevé).
-pub const PAS_DE_CLIC: [&str; 16] = [
+pub const PAS_DE_CLIC: [&str; 17] = [
     "hote",
-    "continuer_non_gere",
     "chemin",
     "prefixe",
     "defi",
@@ -357,20 +400,34 @@ pub const PAS_DE_CLIC: [&str; 16] = [
     "signature",
     "adresse",
     "page_changee",
+    "sans_gerer",
+    "carte_non_verifiee",
 ];
 
-/// La décision de cliquer (pure, testée), sur la page EXACTE vue chez Seb : hôte www, chemin `/id/login` sans préfixe de
-/// langue, aucun défi, le titre de la liste fermée dans la langue du document, une page stable et complète, un seul
-/// « autre compte », le conteneur, exactement UNE carte (deux comptes retenus : Frogtend ne choisit pas). `Err` : la
+/// 0.284.0 (relecture de sécurité I1) : la FORME de la vraie carte de Seb n'est pas encore connue (un div, k = 0 mesuré
+/// le 27/12) : tout k = 1 d'aujourd'hui ne peut être qu'un AUTRE élément (« Retour », « Gérer… », « Continuer → »).
+/// Tant que cette constante est fausse, AUCUN clic ne part (`carte_non_verifiee`), ni sur /id/login ni sur
+/// switch-account ; le relevé et sa structure s'écrivent quand même. Elle ne passera à vrai qu'avec la forme relevée
+/// (0.285.0), testée.
+pub const FORME_CARTE_VERIFIEE: bool = false;
+
+/// La décision de cliquer (pure, testée), sur la page EXACTE vue chez Seb : hôte www, chemin `/id/login` (ou, 0.284.0,
+/// `/id/login/switch-account` : la même page vue chez Seb le 27/12 au soir, mêmes gardes) sans préfixe de langue, aucun
+/// défi, aucun « Continuer », le titre de la liste fermée dans la langue du document, une page stable et complète, un seul
+/// « autre compte », « Gérer les comptes » reconnu (0.284.0, relecture I1 d), le conteneur, exactement UNE carte (deux
+/// comptes retenus : Frogtend ne choisit pas), et la forme de la carte vérifiée (`FORME_CARTE_VERIFIEE`). `Err` : la
 /// raison (`PAS_DE_CLIC`).
 pub fn cliquable(r: &RelevePage) -> Result<(), &'static str> {
+    cliquable_selon(r, FORME_CARTE_VERIFIEE)
+}
+
+/// La décision (pure, testée), la garde de la forme de la carte en paramètre (les tests la lèvent pour éprouver toutes
+/// les autres gardes) ; elle passe en DERNIER, pour que la cause relevée reste la plus parlante.
+pub fn cliquable_selon(r: &RelevePage, forme_carte_verifiee: bool) -> Result<(), &'static str> {
     if r.h != "www" {
         return Err("hote");
     }
-    if r.c == "id_login_switch_account" {
-        return Err("continuer_non_gere");
-    }
-    if r.c != "id_login" {
+    if r.c != "id_login" && r.c != "id_login_switch_account" {
         return Err("chemin");
     }
     if r.pl {
@@ -395,6 +452,10 @@ pub fn cliquable(r: &RelevePage) -> Result<(), &'static str> {
     if r.a != 1 {
         return Err("autre_compte");
     }
+    // Relecture I1 d : « Gérer les comptes » reconnu, comme chez Seb (un « Gérer vos comptes » à icône ne passe pas).
+    if !r.g {
+        return Err("sans_gerer");
+    }
     if !r.cn {
         return Err("conteneur");
     }
@@ -408,6 +469,9 @@ pub fn cliquable(r: &RelevePage) -> Result<(), &'static str> {
     // par le script lui-même.
     if !dans(&BALISES_CARTE[..3], &r.ct) || !r.cr.iter().any(|c| c == "svg") {
         return Err("signature");
+    }
+    if !forme_carte_verifiee {
+        return Err("carte_non_verifiee");
     }
     Ok(())
 }
@@ -427,9 +491,10 @@ pub fn tranches(ms: u64) -> u32 {
     u32::try_from(ms.div_ceil(TRANCHE_MS)).unwrap_or(u32::MAX)
 }
 
-/// L'adresse où le clic est permis (pure, testée) : `https`, hôte `www.epicgames.com` exact, chemin `/id/login` exact.
+/// L'adresse où le clic est permis (pure, testée) : `https`, hôte `www.epicgames.com` exact, chemin `/id/login` ou
+/// (0.284.0) `/id/login/switch-account` exact.
 pub fn adresse_de_clic(u: &tauri::Url) -> bool {
-    u.scheme() == "https" && u.host_str() == Some("www.epicgames.com") && u.path() == "/id/login"
+    u.scheme() == "https" && u.host_str() == Some("www.epicgames.com") && (u.path() == "/id/login" || u.path() == "/id/login/switch-account")
 }
 
 /// Une navigation permise dans la fenêtre de la confirmation (pure, testée) : `https` sur epicgames.com ou un de ses
@@ -1122,6 +1187,22 @@ pub fn journal(profil: &str, issue: &Issue, duree_ms: u128) -> String {
     }
 }
 
+/// 0.284.0 : la ligne DÉDIÉE du journal à la structure du conteneur (pure, testée), quand le conteneur a été trouvé :
+/// l'identifiant du profil, le nombre de nœuds décrits et comptés, puis chaque nœud (codes revalidés : un nœud hors de
+/// sa forme ne s'écrit jamais, remplacé par « ? »).
+pub fn journal_structure(profil: &str, r: &RelevePage) -> Option<String> {
+    if !r.cn {
+        return None;
+    }
+    let noeuds: Vec<&str> = r.st.iter().take(NOEUDS_MAX).map(|n| if noeud_valide(n) { n.as_str() } else { "?" }).collect();
+    Some(format!(
+        "structure de la confirmation Epic (profil {profil}) : nœuds décrits {}, comptés {}, {}",
+        noeuds.len(),
+        r.sn.min(NOEUDS_COMPTES_MAX),
+        if noeuds.is_empty() { "aucun".to_string() } else { noeuds.join(" ; ") }
+    ))
+}
+
 /// Le fichier du relevé (diagnostic seulement : jamais montré ; remplacé à chaque visite).
 pub fn fichier_releve(dossier_profil: &Path) -> PathBuf {
     dossier_profil.join("gratuits").join("epic-confirmation-releve.json")
@@ -1211,6 +1292,8 @@ mod tests {
             cr: vec!["svg".into()],
             v: false,
             rs: true,
+            st: vec![],
+            sn: 0,
         }
     }
 
@@ -1592,12 +1675,19 @@ mod tests {
         let u = |s: &str| tauri::Url::parse(s).unwrap();
         assert!(adresse_de_clic(&u(ADRESSE_CONNEXION_EPIC)));
         assert!(adresse_de_clic(&u("https://www.epicgames.com/id/login")));
+        // 0.284.0 : la page « switch-account » (vue chez Seb le 27/12 au soir).
+        assert!(adresse_de_clic(&u("https://www.epicgames.com/id/login/switch-account")));
+        assert!(adresse_de_clic(&u("https://www.epicgames.com/id/login/switch-account?redirectUrl=x")));
         for non in [
             "http://www.epicgames.com/id/login",
             "https://store.epicgames.com/id/login",
             "https://epicgames.com/id/login",
             "https://www.epicgames.com.evil.com/id/login",
-            "https://www.epicgames.com/id/login/switch-account",
+            "https://www.epicgames.com/id/login/switch-account/",
+            "https://www.epicgames.com/id/login/switch-accountx",
+            "https://store.epicgames.com/id/login/switch-account",
+            "http://www.epicgames.com/id/login/switch-account",
+            "https://www.epicgames.com/fr/id/login/switch-account",
             "https://www.epicgames.com/fr/id/login",
             "https://www.epicgames.com/id/login/",
             "https://www.epicgames.com/id/loginx",
@@ -1608,13 +1698,28 @@ mod tests {
 
     #[test]
     fn la_decision_de_cliquer_seulement_sur_la_page_vue_chez_seb() {
+        // 0.284.0 : la garde de la forme de la carte LEVÉE (paramètre), pour éprouver toutes les autres gardes.
+        let cliquable = |r: &RelevePage| cliquable_selon(r, true);
         assert_eq!(cliquable(&page()), Ok(()));
         let en = RelevePage { t: "en".into(), l: "en".into(), ..page() };
         assert_eq!(cliquable(&en), Ok(()), "en anglais : la même forme (non vérifié chez Seb)");
         let cas: Vec<(RelevePage, &str)> = vec![
             (RelevePage { h: "epic".into(), ..page() }, "hote"),
             (RelevePage { h: "store".into(), ..page() }, "hote"),
-            (RelevePage { c: "id_login_switch_account".into(), ..page() }, "continuer_non_gere"),
+            // 0.284.0 : switch-account a les MÊMES gardes que /id/login (un « Continuer » y est toujours refusé).
+            (RelevePage { c: "id_login_switch_account".into(), b: 1, ..page() }, "continuer"),
+            (RelevePage { c: "id_login_switch_account".into(), b: 1, r: vec!["submit".into()], k: 0, ct: "aucune".into(), cr: vec![], ..page() }, "continuer"),
+            (RelevePage { c: "id_login_switch_account".into(), pl: true, ..page() }, "prefixe"),
+            (RelevePage { c: "id_login_switch_account".into(), d: vec!["mdp".into()], ..page() }, "defi"),
+            (RelevePage { c: "id_login_switch_account".into(), h: "store".into(), ..page() }, "hote"),
+            (RelevePage { c: "id_login_switch_account".into(), k: 0, ct: "aucune".into(), cr: vec![], ..page() }, "sans_carte"),
+            (RelevePage { c: "id_login_switch_account".into(), k: 2, ..page() }, "plusieurs_comptes"),
+            (RelevePage { c: "id_login_switch_account".into(), t: "aucun".into(), ..page() }, "titre"),
+            (RelevePage { c: "id_login_switch_account".into(), s: false, ..page() }, "instable"),
+            (RelevePage { c: "id_login_switch_account".into(), a: 2, ..page() }, "autre_compte"),
+            (RelevePage { c: "id_login_switch_account".into(), cn: false, ..page() }, "conteneur"),
+            (RelevePage { c: "id_login_switch_account".into(), cr: vec![], ..page() }, "signature"),
+            (RelevePage { c: "id_autre".into(), ..page() }, "chemin"),
             (RelevePage { c: "id_login_mfa".into(), ..page() }, "chemin"),
             (RelevePage { c: "autre".into(), ..page() }, "chemin"),
             (RelevePage { pl: true, ..page() }, "prefixe"),
@@ -1642,8 +1747,52 @@ mod tests {
             assert_eq!(cliquable(&r), Err(attendu), "{r:?}");
             assert!(PAS_DE_CLIC.contains(&attendu));
         }
-        // La visibilité de la page cachée et « gérer » ne décident pas (relevés seulement).
-        assert_eq!(cliquable(&RelevePage { v: true, g: false, ..page() }), Ok(()));
+        // La visibilité de la page cachée ne décide pas (relevée seulement) ; « gérer » absent : refus (relecture I1 d).
+        assert_eq!(cliquable(&RelevePage { v: true, ..page() }), Ok(()));
+        assert_eq!(cliquable(&RelevePage { g: false, ..page() }), Err("sans_gerer"));
+        assert_eq!(cliquable(&RelevePage { c: "id_login_switch_account".into(), g: false, ..page() }), Err("sans_gerer"));
+        // 0.284.0 : switch-account, la même page vue chez Seb (carte bouton, aucun « Continuer ») : le clic part ; la
+        // structure relevée ne décide jamais.
+        assert_eq!(cliquable(&RelevePage { c: "id_login_switch_account".into(), ..page() }), Ok(()));
+        let st = vec!["d1:div,r-,t1,p1,s1,i0,e3,l0,x0,n0,o0".to_string()];
+        assert_eq!(cliquable(&RelevePage { c: "id_login_switch_account".into(), st, sn: 1, ..page() }), Ok(()));
+        assert!(!PAS_DE_CLIC.contains(&"continuer_non_gere"));
+        // Relecture I1 : en 0.284.0, AUCUN clic ne part (la forme de la vraie carte n'est pas connue), sur les deux pages ;
+        // la garde passe en dernier (une page sans carte garde sa cause « sans_carte »).
+        assert!(!FORME_CARTE_VERIFIEE);
+        for c in ["id_login", "id_login_switch_account"] {
+            assert_eq!(super::cliquable(&RelevePage { c: c.into(), ..page() }), Err("carte_non_verifiee"));
+        }
+        assert_eq!(super::cliquable(&RelevePage { k: 0, ct: "aucune".into(), cr: vec![], ..page() }), Err("sans_carte"));
+        assert_eq!(super::cliquable(&RelevePage { b: 1, ..page() }), Err("continuer"));
+        assert_eq!(cliquable_selon(&page(), false), Err("carte_non_verifiee"));
+        for c in ["carte_non_verifiee", "sans_gerer"] {
+            assert!(PAS_DE_CLIC.contains(&c));
+            // Même message que « page inconnue » (rien n'a été touché ; renvoi au bouton « Confirmer mon compte Epic »).
+            assert_eq!(Issue::PasDeClic(c).pour_interface(), "page_inconnue");
+            assert_eq!(Issue::PasDeClic(c).cause(), c);
+        }
+    }
+
+    /// 0.284.0 (relecture de sécurité I1 e) : les scénarios S1 à S4, tels que le relevé les rend (codes repris mot pour mot
+    /// du test jsdom « les scénarios S1 à S4 », epic-clic-script.test.ts), sur switch-account avec la vraie carte en div.
+    /// Garde LEVÉE : S2 refusé par « gérer » (d), S3 et S4 par « Continuer » (c) ; S1 n'est couvert que par la garde.
+    #[test]
+    fn les_scenarios_s1_a_s4_de_la_relecture() {
+        let sw = || RelevePage { c: "id_login_switch_account".into(), ..page() };
+        let s1 = RelevePage { b: 0, k: 1, ct: "a".into(), cr: vec!["svg".into(), "id".into()], g: true, ..sw() };
+        let s2 = RelevePage { k: 1, ct: "button".into(), cr: vec!["svg".into(), "id".into()], g: false, ..sw() };
+        let s3 = RelevePage { b: 1, r: vec!["id".into(), "submit".into()], k: 0, ct: "aucune".into(), cr: vec![], ..sw() };
+        let s4 = RelevePage { b: 1, r: vec!["id".into()], k: 0, ct: "aucune".into(), cr: vec![], ..sw() };
+        assert_eq!(cliquable_selon(&s2, true), Err("sans_gerer"));
+        assert_eq!(cliquable_selon(&s3, true), Err("continuer"));
+        assert_eq!(cliquable_selon(&s4, true), Err("continuer"));
+        // S1 : un « Retour » à icône a la forme d'une carte ; seule la garde de la forme l'arrête (documenté).
+        assert_eq!(cliquable_selon(&s1, true), Ok(()));
+        for s in [&s1, &s2, &s3, &s4] {
+            assert!(cliquable(s).is_err(), "{s:?}");
+        }
+        assert_eq!(cliquable(&s1), Err("carte_non_verifiee"));
     }
 
     #[test]
@@ -1969,6 +2118,14 @@ mod tests {
             modifie("cr", serde_json::json!(["svg", "svg"])),
             modifie("b", (-1).into()),
             modifie("nom", "Seb".into()),
+            // 0.284.0 : la structure : jamais un texte, une classe, un champ de trop, un nœud trop profond, trop de nœuds.
+            modifie("st", serde_json::json!(["Seb"])),
+            modifie("st", serde_json::json!(["d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0,Seb"])),
+            modifie("st", serde_json::json!(["d1:carte,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0"])),
+            modifie("st", serde_json::json!(["d9:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0"])),
+            modifie("st", serde_json::json!(vec!["d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0"; NOEUDS_MAX + 1])),
+            modifie("st", serde_json::json!("d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0")),
+            modifie("sn", 100.into()),
             r#"{"h":"www","c":"id_login","pl":false,"q":false,"b":0,"r":[],"d":[],"l":"fr","s":true}"#.to_string(),
             "pas du json".to_string(),
         ] {
@@ -2004,11 +2161,100 @@ mod tests {
             cr: tout(&REPERES_CARTE),
             v: false,
             rs: false,
+            st: vec![noeud_le_plus_long(); NOEUDS_MAX],
+            sn: NOEUDS_COMPTES_MAX,
         };
         let json = serde_json::to_string(&max).unwrap();
         assert!(json.len() < TITRE_MAX, "{} caractères", json.len());
         assert_eq!(lire_titre_releve(&titre(&json)), Some(max));
-        assert_eq!(TITRE_MAX, 400);
+        assert_eq!(TITRE_MAX, 2600);
+    }
+
+    /// Le nœud le plus long possible (balise et rôle les plus longs, profondeur 8, tous les bits à 1, 9 enfants).
+    fn noeud_le_plus_long() -> String {
+        let plus_long = |l: &[&str]| l.iter().max_by_key(|c| c.len()).unwrap().to_string();
+        format!("d{PROFONDEUR_MAX}:{},r{},t1,p1,s1,i1,e9,l1,x1,n1,o1", plus_long(&BALISES_NOEUD), plus_long(&ROLES_NOEUD))
+    }
+
+    /// 0.284.0 : un nœud de la structure n'a qu'UNE forme : codes des listes fermées, bits, profondeur 1 à 8.
+    #[test]
+    fn un_noeud_de_la_structure_n_a_qu_une_forme() {
+        let n = noeud_le_plus_long();
+        assert!(noeud_valide(&n), "{n}");
+        assert_eq!(n.len(), 47);
+        assert!(n.len() <= NOEUD_MAX);
+        for b in BALISES_NOEUD {
+            for r in ROLES_NOEUD {
+                let n = format!("d1:{b},r{r},t0,p1,s0,i1,e0,l1,x0,n1,o0");
+                assert!(noeud_valide(&n), "{n}");
+            }
+        }
+        for d in 1..=8 {
+            assert!(noeud_valide(&format!("d{d}:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0")));
+        }
+        for e in 0..=9 {
+            assert!(noeud_valide(&format!("d1:div,r-,t0,p0,s0,i0,e{e},l0,x0,n0,o0")));
+        }
+        for faux in [
+            "",
+            "d0:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d9:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d10:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d+1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "x1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:DIV,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:carte-compte,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:div,rbutton2,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:div,-,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:div,r-,t2,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:div,r-,p0,t0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:div,r-,t0,p0,s0,i0,e10,l0,x0,n0,o0",
+            "d1:div,r-,t0,p0,s0,i0,ex,l0,x0,n0,o0",
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0",
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0,",
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0,Seb",
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,oSeb",
+            // Relecture M1 : un bit qui commence par sa lettre et finit par 0 ou 1, mais porte autre chose entre les deux.
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,oSeb1",
+            "d1:div,r-,t0,p0,s0,i0,e0,lSeb0,x0,n0,o0",
+            "d1:div,r-,tSeb1,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0 ",
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0:n0,o0",
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0é",
+            "d1:div,r-,t0,p0,s0,i0,e٣,l0,x0,n0,o0",
+        ] {
+            assert!(!noeud_valide(faux), "{faux}");
+        }
+        assert!(!noeud_valide(&format!("d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0{}", "0".repeat(NOEUD_MAX))));
+        // La structure : 40 nœuds au plus, chacun valide, un compte entre leur nombre et 99.
+        let un = "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0".to_string();
+        assert!(structure_valide(&[], 0));
+        assert!(structure_valide(&vec![un.clone(); NOEUDS_MAX], NOEUDS_COMPTES_MAX));
+        assert!(structure_valide(&vec![un.clone(); 3], 3));
+        assert!(!structure_valide(&vec![un.clone(); NOEUDS_MAX + 1], NOEUDS_COMPTES_MAX));
+        assert!(!structure_valide(&vec![un.clone(); 3], 2), "un compte plus petit que les nœuds décrits");
+        assert!(!structure_valide(&[], NOEUDS_COMPTES_MAX + 1));
+        assert!(!structure_valide(&[un, "Seb".into()], 2));
+    }
+
+    /// 0.284.0 : la ligne dédiée à la structure (quand le conteneur existe) : profil, nombres, codes seulement.
+    #[test]
+    fn la_ligne_de_la_structure_ne_dit_que_des_codes() {
+        let st = vec!["d1:div,r-,t0,p0,s1,i0,e1,l0,x0,n0,o0".to_string(), "d2:div,r-,t1,p1,s1,i1,e4,l0,x0,n0,o0".to_string()];
+        let r = RelevePage { k: 0, ct: "aucune".into(), cr: vec![], st, sn: 2, ..page() };
+        assert_eq!(
+            journal_structure("p1", &r).as_deref(),
+            Some("structure de la confirmation Epic (profil p1) : nœuds décrits 2, comptés 2, d1:div,r-,t0,p0,s1,i0,e1,l0,x0,n0,o0 ; d2:div,r-,t1,p1,s1,i1,e4,l0,x0,n0,o0")
+        );
+        assert_eq!(journal_structure("p1", &page()).as_deref(), Some("structure de la confirmation Epic (profil p1) : nœuds décrits 0, comptés 0, aucun"));
+        assert_eq!(journal_structure("p1", &RelevePage { cn: false, ..page() }), None, "sans conteneur : aucune ligne");
+        // Un nœud hors de sa forme (jamais arrivé jusque-là : le titre est refusé) ne s'écrirait jamais.
+        let r = RelevePage { st: vec!["Seb s***@exemple.fr".into()], sn: 1, ..page() };
+        assert_eq!(journal_structure("p1", &r).as_deref(), Some("structure de la confirmation Epic (profil p1) : nœuds décrits 1, comptés 1, ?"));
+        let r = RelevePage { st: vec!["d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o0".into(); NOEUDS_MAX + 5], sn: 200, ..page() };
+        let l = journal_structure("p1", &r).unwrap();
+        assert!(l.starts_with(&format!("structure de la confirmation Epic (profil p1) : nœuds décrits {NOEUDS_MAX}, comptés {NOEUDS_COMPTES_MAX}, ")), "{l}");
     }
 
     #[test]
@@ -2081,10 +2327,11 @@ mod tests {
     #[test]
     fn le_fichier_du_releve() {
         let d = tempfile::tempdir().unwrap();
+        let structure = RelevePage { st: vec!["d1:div,r-,t1,p1,s1,i0,e3,l0,x0,n0,o0".into()], sn: 1, ..page() };
         let b = Bilan {
             issue: Issue::SansPreuve { vu: Some(false), apparus: vec![] },
             visite: true,
-            releve: Some(page()),
+            releve: Some(structure.clone()),
             duree_releve_ms: 3600,
             avant: vec![],
             clic: true,
@@ -2098,7 +2345,7 @@ mod tests {
                 lu_le: 5,
                 issue: "sans_preuve".into(),
                 duree_ms: 12_000,
-                page: Some(page()),
+                page: Some(structure),
                 avant: vec![],
                 interface: "delai".into(),
                 cause: "pas_connecte".into(),
@@ -2111,7 +2358,12 @@ mod tests {
         // Le fichier de 0.281.0 se relit (champs nouveaux à leur valeur par défaut, page sans ses repères V2).
         let ancien = r#"{"lu_le":1,"issue":"releve","duree_ms":1688,"page":{"h":"www","c":"id_login","pl":false,"q":true,"b":0,"r":[],"d":[],"l":"fr","s":true},"avant":[]}"#;
         let lu: FichierReleve = serde_json::from_str(ancien).unwrap();
-        assert_eq!((lu.interface.as_str(), lu.clic, lu.page.unwrap().k), ("", false, 0));
+        let page_lue = lu.page.unwrap();
+        assert_eq!((lu.interface.as_str(), lu.clic, page_lue.k, page_lue.st.len(), page_lue.sn), ("", false, 0, 0, 0));
+        // Le fichier de 0.282.0 (sans la structure) se relit aussi.
+        let v282 = r#"{"lu_le":1,"issue":"pas_de_clic","duree_ms":1688,"page":{"h":"www","c":"id_login_switch_account","pl":false,"q":true,"b":0,"r":[],"d":[],"l":"fr","s":true,"t":"fr","k":0,"a":1,"g":true,"cn":true,"ct":"aucune","cr":[],"v":true,"rs":true},"avant":[],"interface":"page_inconnue","cause":"continuer_non_gere"}"#;
+        let lu: FichierReleve = serde_json::from_str(v282).unwrap();
+        assert_eq!(lu.page.map(|p| (p.st, p.sn)), Some((vec![], 0)));
         assert_eq!(fichier_releve(d.path()), d.path().join("gratuits").join("epic-confirmation-releve.json"));
     }
 
@@ -2193,11 +2445,28 @@ mod tests {
             }
             assert_eq!(s.matches("document.title =").count(), 1);
         }
-        // Le relevé : aucun clic, son seul titre, une fois par page, ses plafonds.
-        assert!(!SCRIPT_RELEVE.contains("click"));
+        // Le relevé : aucun clic, son seul titre, une fois par page, ses plafonds. 0.284.0 : le mot n'y apparaît qu'UNE
+        // fois, dans la présence de l'attribut « onclick » de la structure (jamais un appel).
+        assert_eq!(SCRIPT_RELEVE.matches("click").count(), 1);
+        assert!(releve.contains("    ',o' + bit(e.hasAttribute('onclick'));\n"));
         assert!(SCRIPT_RELEVE.contains("document.title = 'FROGTEND-RELEVE:' + JSON.stringify(r);"));
         assert!(releve.contains("if (window.__frogtendReleve) return;") && releve.contains("const PLAFOND_MS = 25000;") && releve.contains("const CALME_MS = 1500;") && releve.contains("const DEBUT_MIN_MS = 3000;"));
         assert!(releve.contains("observateur.observe(document.documentElement, { childList: true, subtree: true });"), "les attributs ne comptent pas");
+        // 0.284.0 : la structure, mêmes plafonds et mêmes listes fermées que le cœur, mot pour mot.
+        assert!(releve.contains(&format!("  const NOEUDS_MAX = {NOEUDS_MAX};\n")));
+        assert!(releve.contains(&format!("  const NOEUDS_COMPTES_MAX = {NOEUDS_COMPTES_MAX};\n")));
+        assert!(releve.contains(&format!("  const PROFONDEUR_MAX = {PROFONDEUR_MAX};\n")));
+        let liste_js = |l: &[&str]| l.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(", ");
+        assert!(releve.contains(&format!("  const BALISES = [{}];\n", liste_js(&BALISES_NOEUD[..BALISES_NOEUD.len() - 1]))));
+        assert!(releve.contains(&format!("  const ROLES = [{}];\n", liste_js(&ROLES_NOEUD[..ROLES_NOEUD.len() - 2]))));
+        assert!(releve.contains("      if (e.parentElement.closest('svg')) continue;\n"), "jamais l'intérieur d'un svg");
+        assert!(releve.contains("      if (d > PROFONDEUR_MAX) continue;\n"));
+        assert!(releve.contains("      if (st.length < NOEUDS_MAX) st.push(codeNoeud(e, d));\n"));
+        // Le rôle comparé par des sélecteurs constants (jamais lu), et seules des PRÉSENCES d'attributs.
+        assert!(releve.contains("    const r = ROLES.find((x) => e.matches('[role=\"' + x + '\"]'));\n"));
+        for a in ["'aria-label'", "'data-testid'", "'id'", "'onclick'", "'tabindex'", "'role'"] {
+            assert!(releve.contains(&format!("e.hasAttribute({a})")), "{a}");
+        }
         // Les titres en ÉGALITÉ, sans casse, FR et EN ; « autre compte » en égalité.
         assert!(reco.contains("const X_TITRE_FR = '//h1[' + NET + \"='ravis de vous retrouver']\";"));
         assert!(reco.contains("const X_TITRE_EN = '//h1[' + NET + \"='welcome back']\";"));
@@ -2205,7 +2474,10 @@ mod tests {
         assert!(reco.contains("translate(translate(., '\u{a0}', ' '), '\" + MAJ + \"', '\" + MIN + \"'))"));
         let xpath: Vec<&str> = reco.lines().filter(|l| ["const X_", "const NET", "const CLIQUABLE", "const MAJ", "const MIN"].iter().any(|d| l.trim_start().starts_with(d))).collect();
         assert!(xpath.len() >= 7, "{xpath:?}");
-        assert!(xpath.iter().all(|l| !l.contains("contains(") && !l.contains("starts-with(")), "jamais « contient » dans un XPath");
+        assert!(xpath.iter().all(|l| !l.contains("contains(")), "jamais « contient » dans un XPath");
+        // 0.284.0 (relecture I1 c) : « commence par » seulement pour « Continuer » (un refus de plus, jamais un clic).
+        assert_eq!(xpath.iter().filter(|l| l.contains("starts-with(")).count(), 1);
+        assert!(xpath.iter().any(|l| l.trim_start().starts_with("const X_CONTINUER") && l.contains("starts-with(")));
         // Le défi Talon et le champ de saisie.
         assert!(reco.contains("d.push('talon');") && reco.contains("d.push('saisie');"));
         // Le clic : un seul `.click(`, sur la seule `carte`, juste après sa seule affectation, après `if (!ok) {`.
@@ -2217,7 +2489,7 @@ mod tests {
         assert_eq!(SCRIPT_CLIC.matches("const carte").count(), 1);
         assert!(SCRIPT_CLIC.find("  if (!ok) {").unwrap() < SCRIPT_CLIC.find("  carte.click();").unwrap());
         assert!(SCRIPT_CLIC.contains(
-            "const ok = page.titre !== null && page.autres.length === 1 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));"
+            "const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));"
         ));
         assert!(clic.contains("if (window.__frogtendClic) return;") && clic.contains("if (!window.__frogtendReleve || typeof vue !== 'string') {"));
         assert!(clic.contains("document.title = 'FROGTEND-CLIC:' + JSON.stringify({ k: k, d: d });"));
@@ -2244,7 +2516,7 @@ mod tests {
                 "const X_TITRE_EN = '//h1[' + NET + \"='welcome back']\";",
                 "const X_AUTRE = '//' + CLIQUABLE + '[' + NET + \"='utiliser un autre compte' or \" + NET + \"='use another account']\";",
                 "const X_GERER = '//' + CLIQUABLE + '[' + NET + \"='gérer les comptes' or \" + NET + \"='manage accounts']\";",
-                "const X_CONTINUER = \"//*[self::button or @role='button'][not(self::a)][\" + NET + \"='continuer' or \" + NET + \"='continue']\";",
+                "const X_CONTINUER = '//' + CLIQUABLE + '[starts-with(' + NET + \", 'continu')]\";",
             ]
         );
         assert!(reco.contains("  const CLIQUABLE = \"*[self::button or self::a or @role='button' or @role='link']\";"));
@@ -2279,6 +2551,13 @@ mod tests {
                 assert!(permis || !interdits.contains(&nom.as_str()), "propriété interdite : .{nom}");
             }
         }
+        // 0.284.0 (relecture de sécurité I2) : ni mise en page, ni texte CSS, ni navigation, ni envoi de formulaire, sous
+        // aucune forme (les espaces retirés avant de chercher : « f.submit .call » est vu).
+        for s in [SCRIPT_RELEVE, SCRIPT_CLIC] {
+            assert_eq!(interdits_renforces(s), Vec::<String>::new());
+        }
+        assert!(reco.contains("    // Relecture I1 c : tout bouton d'envoi (attribut type=\"submit\" écrit) du conteneur compte comme un « Continuer », sauf\n"));
+        assert!(reco.contains("      for (const e of conteneur.querySelectorAll('[type=\"submit\" i]')) {\n"));
         // Relecture I1 (J05) : « click » n'apparaît qu'UNE fois dans le code du clic (hors chaînes et commentaires), et
         // jamais dans celui du relevé ; un espace avant la parenthèse ne change rien.
         assert_eq!(squelette(SCRIPT_CLIC).matches("click").count(), 1);
@@ -2306,6 +2585,63 @@ mod tests {
         }
         assert!(!page_epic(&u("about:blank")), "le script ne va que sur une page d'Epic");
         assert!(page_epic(&u("https://www.epicgames.com/id/login")));
+    }
+
+    /// 0.284.0 (relecture de sécurité I2) : les interdits renforcés d'un script de la confirmation (liste vide = sain) :
+    /// - partout, espaces retirés : offset, clientWidth/Height/Top/Left, scroll, getBoundingClientRect, getClientRects,
+    ///   getPropertyValue, .content, history, reload, .submit, submit(, location.assign, location.replace,
+    ///   location.href= ;
+    /// - « :: » seulement dans les constantes XPath (`self::…`), jamais ailleurs (un pseudo-élément CSS) ;
+    /// - `getComputedStyle(` toujours avec UN seul argument, un nom simple (jamais un pseudo-élément).
+    fn interdits_renforces(s: &str) -> Vec<String> {
+        let mut fautes = Vec::new();
+        let colle: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+        for i in [
+            "offset", "clientWidth", "clientHeight", "clientTop", "clientLeft", "scroll", "getBoundingClientRect", "getClientRects", "getPropertyValue", ".content",
+            "history", "reload", ".submit", "submit(", "location.assign", "location.replace", "location.href=",
+        ] {
+            if colle.contains(i) {
+                fautes.push(i.to_string());
+            }
+        }
+        for l in s.lines() {
+            let t = l.trim_start();
+            if l.contains("::") && !(t.starts_with("const X_") || t.starts_with("const CLIQUABLE")) {
+                fautes.push(format!("« :: » hors XPath : {t}"));
+            }
+        }
+        for (i, _) in colle.match_indices("getComputedStyle(") {
+            let suite = &colle[i + "getComputedStyle(".len()..];
+            let nom: String = suite.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+            if nom.is_empty() || !suite[nom.len()..].starts_with(')') {
+                fautes.push(format!("getComputedStyle à plusieurs arguments : {}", &suite[..suite.len().min(30)]));
+            }
+        }
+        fautes
+    }
+
+    #[test]
+    fn les_interdits_renforces_voient_les_canaux_de_la_relecture() {
+        for (mutant, attendu) in [
+            ("const x = e.offsetWidth > 180;", "offset"),
+            ("const x = e.clientHeight;", "clientHeight"),
+            ("e.scrollIntoView();", "scroll"),
+            ("e.getBoundingClientRect();", "getBoundingClientRect"),
+            ("e.getClientRects();", "getClientRects"),
+            ("s.getPropertyValue('x');", "getPropertyValue"),
+            ("window.getComputedStyle(e).content.length;", ".content"),
+            ("if (f) f.submit .call(f);", ".submit"),
+            ("f\n  .submit();", ".submit"),
+            ("history.back();", "history"),
+            ("location.reload();", "reload"),
+            ("location.href = 'x';", "location.href="),
+            ("location . assign('x');", "location.assign"),
+        ] {
+            assert!(interdits_renforces(mutant).contains(&attendu.to_string()), "{mutant}");
+        }
+        assert_eq!(interdits_renforces("const x = window.getComputedStyle(e, '::before');").len(), 2);
+        assert_eq!(interdits_renforces("  const CLIQUABLE = \"*[self::button]\";\n  const s = window.getComputedStyle(n);"), Vec::<String>::new());
+        assert_eq!(interdits_renforces("  r.push('submit'); b.matches('[type=\"submit\" i]');"), Vec::<String>::new());
     }
 
     /// Le code sans ses commentaires, ses chaînes ni ses expressions régulières (remplacées par des marques vides).

@@ -23,8 +23,11 @@
   const X_TITRE_EN = '//h1[' + NET + "='welcome back']";
   const X_AUTRE = '//' + CLIQUABLE + '[' + NET + "='utiliser un autre compte' or " + NET + "='use another account']";
   const X_GERER = '//' + CLIQUABLE + '[' + NET + "='gérer les comptes' or " + NET + "='manage accounts']";
-  // « Continuer » (la page « switch-account » des sources libres, jamais vue chez Seb) : relevée, jamais cliquée.
-  const X_CONTINUER = "//*[self::button or @role='button'][not(self::a)][" + NET + "='continuer' or " + NET + "='continue']";
+  // « Continuer » (la page « switch-account » des sources libres, jamais vue chez Seb) : relevé, jamais cliqué. 0.284.0
+  // (relecture de sécurité I1 c) : TOUT cliquable dont le libellé normalisé COMMENCE par « continu » (« Continuer → »,
+  // « Continuer en tant que… », « Continue ») ; le moteur compare lui-même, aucun texte n'est lu. Les boutons d'envoi
+  // du conteneur s'y ajoutent (dans reconnaitre).
+  const X_CONTINUER = '//' + CLIQUABLE + '[starts-with(' + NET + ", 'continu')]";
 
   // Les nœuds d'un XPath CONSTANT (jamais construit avec une donnée de la page), dans l'ordre du document.
   const noeuds = (x) => {
@@ -140,6 +143,13 @@
     const autre = autres.length === 1 ? autres.at(0) : null;
     const conteneur = titre && autre ? conteneurDe(titre, autre) : null;
     const continuer = noeuds(X_CONTINUER).filter(visible);
+    // Relecture I1 c : tout bouton d'envoi (attribut type="submit" écrit) du conteneur compte comme un « Continuer », sauf
+    // « autre compte » et « gérer » eux-mêmes (déjà reconnus, jamais cliqués).
+    if (conteneur) {
+      for (const e of conteneur.querySelectorAll('[type="submit" i]')) {
+        if (visible(e) && !continuer.includes(e) && !mele(e, autre) && !gerer.some((g) => mele(e, g))) continuer.push(e);
+      }
+    }
     let cartes = [];
     if (conteneur) {
       cartes = [...conteneur.querySelectorAll('button, a[href], [role="button"], [role="link"]')].filter(

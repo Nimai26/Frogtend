@@ -522,6 +522,9 @@ async function verifierEpicMaintenant(o: { forcer?: boolean; programme?: boolean
     if (avant || confirmable || gratuits.epicExpiree === profil || etat.profil.gratuits.suspendus?.epic) gratuits.epicExpiree = profil;
   }
   await noterConnexion('epic', vu ? 'connecte' : 'connexion', profil);
+  // 0.284.0 : « pas connecté, à confirmer » : la confirmation automatique n'attend pas le tic suivant (30 min). Une
+  // vérification PROGRAMMÉE vient de la chaîne (son étape « confirmation » suit aussitôt) : rien à planifier.
+  if (!vu && r?.confirmable === true) relancerApresVerification(profil, o.programme === true);
   // Seb 20/11 : une session Epic perdue se DIT (sinon les jeux offerts ne s'obtiennent plus, sans que la personne sache
   // pourquoi). Lot LU2b-1 : le toast (court) renvoie à la phrase de la page, qui reste jusqu'à la prochaine connexion.
   // 0.281.0 : UN seul message par expiration (celui du passage suspendu ne s'y ajoute plus).
@@ -1202,6 +1205,25 @@ export function relancerApresReconnexion(profil: string): boolean {
   if (!m || m.profil !== profil || !toujoursLeMeme(profil, etat.profilOuvert?.id) || !etat.profil.gratuits.auto) return false;
   planifierTour(m, DELAI_REPRISE_MS);
   return true;
+}
+
+/** 0.284.0 (constat du 27/12) : au démarrage, l'étape « confirmation » passait AVANT que la vérification cachée ait vu
+ * Epic déconnecté, et le clic n'était retenté qu'au tic suivant (30 min). Une vérification qui conclut « pas connecté, à
+ * confirmer » planifie donc UN tour court (2 min), seulement case « tout seul » d'Epic cochée, pour la minuterie de CE
+ * profil, et si la confirmation n'a pas déjà été tentée pendant cette ouverture. Un seul tour planifié (il remplace le
+ * précédent) : jamais une boucle (la vérification ne se refait pas d'elle-même). Rend vrai si planifié.
+ * Relecture M4 : une vérification qui vient de la chaîne (`depuisLaChaine`) ne planifie rien (l'étape suit dans la même
+ * chaîne) ; une autre (🛒 Boutiques) qui finit PENDANT une chaîne ne coupe pas celle-ci : le tour part 2 min après sa fin
+ * (`apresChaine`, le même mécanisme que pour un tour qui l'a trouvée en route). */
+export function relancerApresVerification(profil: string, depuisLaChaine = false): boolean {
+  if (depuisLaChaine || confirmationsTentees.has(profil)) return false;
+  const m = minuterie;
+  if (chaine && m && m.profil === profil && toujoursLeMeme(profil, etat.profilOuvert?.id) && etat.profil.gratuits.auto) {
+    m.apresChaine = true;
+    return true;
+  }
+  if (chaine) return false;
+  return relancerApresReconnexion(profil);
 }
 
 /** 0.282.0 : les profils dont la confirmation automatique a été tentée pendant cette ouverture, et la date (ms) avant
