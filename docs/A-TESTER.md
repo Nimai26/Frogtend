@@ -17,7 +17,8 @@
       « Steam a changé sa page » ; le nombre de jeux Steam s'affiche (l'agent lit au journal « jeton lu (cookie) » ou
       le code d'échec : `liste-refusee` = Steam refuse ce laissez-passer → plan B).
       ✅ 27/12 : « jeton lu (cookie) », 142 jeux lus, ligne verte.
-- [ ] 2. Le lendemain (plus de 24 h après), ouvrir Frogtend : la mise à jour Steam marche encore toute seule.
+- [x] 2. Le lendemain (plus de 24 h après), ouvrir Frogtend : la mise à jour Steam marche encore toute seule.
+      ✅ 28/12 15:08 (21 h après, au redémarrage de la 0.284.0) : « jeton lu (cookie) », 142 jeux, tout seul.
 
 ## 🔑 Epic : confirmation automatique du compte (0.282.0) — une étape à la fois
 - [x] 1. Mettre à jour Frogtend ; laisser la case « Les obtenir tout seul » d'Epic cochée ; 🛒 Boutiques : le texte
