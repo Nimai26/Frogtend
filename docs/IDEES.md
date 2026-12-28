@@ -378,3 +378,10 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   compte GOG, Prime et Steam ne sont pas fermées (pour Galaxy, lever aussi le drapeau d'arrêt de la lecture) ; (M6)
   `verifierEpic({ programme? })` garde une option facultative ; (M7) une page Epic montrée (captcha) n'arrête pas la
   chaîne : PS Plus ou GOG peuvent montrer leur page par-dessus.
+- **Jeu offert Epic déjà pris, montré « Obtenir »** (Seb, 28/12, Monument Valley 3) : pris la veille, mais tant que la
+  connexion Epic était expirée la carte disait « Obtenir » et le passage de 10:21 a tenté de le récupérer
+  (« Connexion ») ; « Dans ta bibliothèque » n'est revenu qu'une fois reconnecté. Croiser avec la ludothèque Epic déjà
+  importée (même déconnecté) avant de proposer « Obtenir » ou de compter le jeu comme « à récupérer ».
+- **« Sign in » suffit à reconnecter Epic** (Seb, 28/12 15:10) : la fenêtre « Confirmer mon compte Epic » s'est ouverte
+  sur la boutique (anglais, « Sign in ») ; un clic sur « Sign in » a reconnecté sans repasser par la carte (Epic se
+  souvient du compte). Piste pour la 0.285.0, à comparer avec le relevé de structure de la carte.
