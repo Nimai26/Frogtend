@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.286.1 — 🎮 PS Plus : plus de « Connecté » à tort
+
+- Après « Ajouter » sous un jeu PS Plus, Frogtend pouvait afficher « Connecté à PlayStation » alors que tu ne l'étais
+  pas (la barre du Store se dessine tard). Il attend maintenant cette barre avant de juger, et une fiche sans bouton
+  ne compte plus comme une connexion. Le message dit alors « Es-tu connecté ? » et te renvoie à « Se connecter à
+  PlayStation ».
+
 ## 0.286.0 — 🎁 Les jeux offerts viennent de Firehouse
 
 - La liste des jeux offerts (Epic, GOG, PS Plus) est maintenant relevée par Firehouse toutes les deux heures (et à

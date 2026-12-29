@@ -47,6 +47,22 @@ describe('psplus.js', () => {
     expect(titre).toBe('FROGTEND:PSPLUS:2:AJOUTE');
   });
 
+  it('0.286.1 : la barre du Store dessinée tard avec « Se connecter » donne CONNEXION, sans aucun clic', async () => {
+    dom.reconfigure({ url: CONCEPT });
+    document.title = 'PlayStation Store';
+    document.body.innerHTML = page(['Ajouter à la bibliothèque']);
+    cliques = [];
+    for (const b of document.querySelectorAll<HTMLElement>('button')) b.addEventListener('click', () => cliques.push(b.textContent ?? ''));
+    delete fenetre.__frogtend;
+    fenetre.__frogtendPsPlusRang = 0;
+    new Function(SCRIPT)();
+    await vi.advanceTimersByTimeAsync(4000);
+    document.body.insertAdjacentHTML('afterbegin', '<button data-qa="web-toolbar#signin-button">Se connecter</button>');
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(document.title).toBe('FROGTEND:PSPLUS:0:CONNEXION');
+    expect(cliques).toEqual([]);
+  });
+
   it('un bouton « Acheter », « Ajouter au panier », un prix ou un abonnement n’est JAMAIS cliqué', async () => {
     for (const b of [
       'Acheter',

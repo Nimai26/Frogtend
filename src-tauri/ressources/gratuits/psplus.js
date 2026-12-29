@@ -49,6 +49,9 @@
   (async () => {
     try {
       await pause(2500);
+      // 0.286.1 (essai de Seb, 29/12) : la barre du Store se dessine tard ; « pas de bouton Se connecter » avant qu'elle
+      // existe ne prouvait rien. On attend la barre (10 s au plus) avant de juger la connexion.
+      await attendre(() => document.querySelector('[data-qa^="web-toolbar"]'), 10000).catch(() => null);
       if (!connecte()) return dire('CONNEXION');
       const bouton = await attendre(() => {
         const l = actions();

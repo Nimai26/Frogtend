@@ -10,10 +10,14 @@
 - [x] 1. Mettre à jour Frogtend, ouvrir 🛒 Boutiques : Epic montre le jeu offert du jour (ou « Pas de jeu offert Epic
       en ce moment ») et, à part, « À venir » (jeu mystère) ; PS Plus montre les jeux du mois avec leur jaquette.
       ✅ 29/12 : The Survivalists + « À venir » Mystery Game 15 ; PS Plus Tony Hawk 3+4, Dragon Ball Xenoverse 2, Amnesia.
-- [ ] 2. PS Plus : cliquer « 🎮 Ajouter » sous UN jeu (connecté à PlayStation) : la carte dit « ✅ Dans ta
+- [x] 2. PS Plus : cliquer « 🎮 Ajouter » sous UN jeu (connecté à PlayStation) : la carte dit « ✅ Dans ta
       bibliothèque » ; l'agent vérifie au journal qu'une seule fiche a été ouverte.
-- [ ] 3. Bloc Amazon Prime : la question « Partager avec Firehouse… » ; répondre « Oui, partager », puis « 🔄 Relire » :
+      ✅ 29/12 18:51 (après connexion PlayStation) : « ajoutes: 1, vus: 1 ». ❌ d'abord : « Connecté » à tort sans
+      connexion (barre du Store dessinée tard) → corrigé en 0.286.1.
+- [x] 3. Bloc Amazon Prime : la question « Partager avec Firehouse… » ; répondre « Oui, partager », puis « 🔄 Relire » :
       l'agent vérifie au journal l'envoi (nombres seulement) et Firehouse ce qu'il a gardé.
+      ✅ 29/12 18:53 : « 6 offre(s) envoyée(s), HTTP 200 (6 reçues, 6 gardées) » ; relecture 20 s après : pas d'envoi (heure).
+      NB : « 🔄 Relire » est sur la page « 🎁 Voir les offres », pas dans le bloc.
 
 ## 🔑 Epic : le clic automatique pour de vrai (0.285.0) — une étape à la fois
 - [ ] 1. Mettre à jour Frogtend, case « Les obtenir tout seul » d'Epic cochée, Frogtend ouvert au bureau sans jouer.

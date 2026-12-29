@@ -898,12 +898,19 @@ export async function connexionPlaystation() {
 }
 
 /** Le message d'un passage sur PS Plus. */
+/** Ce qu'un bilan PS Plus dit du compte : « faite » ne vaut connexion que si au moins une fiche a montré son bouton
+ * (ajouté ou déjà là) ; sinon « inconnu » (l'état connu est gardé). */
+export function etatConnexionPsPlus(r: RecoltePsPlus): string {
+  if (r.etat === 'faite' && r.ajoutes + r.deja === 0) return 'inconnu';
+  return r.etat;
+}
+
 export function messagePsPlus(r: RecoltePsPlus): { texte: string; ton: 'ok' | 'alerte' | 'erreur' } {
   switch (r.etat) {
     case 'faite':
       if (r.ajoutes) return { texte: `🎮 PS Plus : ${nJeux(r.ajoutes)} ${r.ajoutes > 1 ? 'ajoutés' : 'ajouté'} à ta bibliothèque PlayStation (${r.deja} déjà dedans).`, ton: 'ok' };
       if (r.deja) return { texte: `✅ PS Plus : rien de nouveau, ${r.deja > 1 ? `les ${r.deja} jeux du mois sont déjà` : 'le jeu du mois est déjà'} dans ta bibliothèque.`, ton: 'ok' };
-      return { texte: `⚠ PS Plus : ${nJeux(r.vus)} ${r.vus > 1 ? 'vus' : 'vu'}, aucun bouton « Ajouter à la bibliothèque » trouvé. Regarde le Store toi-même.`, ton: 'alerte' };
+      return { texte: `⚠ PS Plus : ${nJeux(r.vus)} ${r.vus > 1 ? 'vus' : 'vu'}, aucun bouton « Ajouter à la bibliothèque » trouvé. Es-tu connecté ? Clique « Se connecter à PlayStation », puis réessaie.`, ton: 'alerte' };
     case 'connexion':
       return { texte: '🔑 Connecte-toi au PlayStation Store dans la fenêtre ouverte, puis réessaie.', ton: 'alerte' };
     case 'aucun':
@@ -931,7 +938,9 @@ export async function recolterPsPlus(discret: boolean, concept: string | null = 
       const avant = gratuits.psplusDansBibliotheque?.profil === profil ? gratuits.psplusDansBibliotheque.concepts : [];
       gratuits.psplusDansBibliotheque = { profil, concepts: [...new Set([...avant, concept])] };
     }
-    await noterConnexion('psplus', r.etat, profil);
+    // 0.286.1 (essai de Seb, 29/12) : une fiche vue SANS aucun bouton d'ajout ni « déjà » ne prouve PAS la connexion
+    // (la page d'un compte déconnecté n'a pas ce bouton) : l'état connu est gardé.
+    await noterConnexion('psplus', etatConnexionPsPlus(r), profil);
     const issue = issuePsPlus(r);
     if (discret && issue === 'connexion') return issue;
     const m = messagePsPlus(r);

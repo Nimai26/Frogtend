@@ -11,7 +11,7 @@ vi.mock('$lib/api', () => ({ api: { gratuitsPsPlus: async (...a: unknown[]) => (
 vi.mock('$lib/etat.svelte', () => ({ etat: etatSimule, reglerProfil: async () => {} }));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({ toast: () => {}, confirmer: async () => false, fermerToast: () => {} }));
 
-const { gratuits, psplusDansBibliotheque, recolterPsPlus } = await import('./gratuits.svelte');
+const { etatConnexionPsPlus, gratuits, messagePsPlus, psplusDansBibliotheque, recolterPsPlus } = await import('./gratuits.svelte');
 
 beforeEach(() => {
   appels.length = 0;
@@ -41,6 +41,14 @@ describe('PS Plus jeu par jeu', () => {
       await recolterPsPlus(false, '217012');
       expect(psplusDansBibliotheque('217012'), JSON.stringify(r)).toBe(false);
     }
+  });
+
+  it('0.286.1 : une fiche vue sans aucun bouton ne prouve PAS la connexion (essai de Seb, 29/12)', () => {
+    expect(etatConnexionPsPlus({ etat: 'faite', ajoutes: 0, deja: 0, vus: 1 } as never)).toBe('inconnu');
+    expect(etatConnexionPsPlus({ etat: 'faite', ajoutes: 1, deja: 0, vus: 1 } as never)).toBe('faite');
+    expect(etatConnexionPsPlus({ etat: 'faite', ajoutes: 0, deja: 2, vus: 2 } as never)).toBe('faite');
+    expect(etatConnexionPsPlus({ etat: 'connexion' } as never)).toBe('connexion');
+    expect(messagePsPlus({ etat: 'faite', ajoutes: 0, deja: 0, vus: 1 } as never).texte).toContain('Es-tu connecté ?');
   });
 
   it('un passage en cours : un second clic ne part pas, et les boutons sont aria-disabled (jamais disabled)', async () => {
