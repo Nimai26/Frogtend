@@ -2,7 +2,7 @@
 // (connexion, captcha, page changée), la page de la boutique s'affiche et on finit soi-même. Epic pour commencer.
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { api, type JeuOffert, type Recolte, type RecoltePsPlus, type VerificationEpic } from '$lib/api';
+import { api, type JeuOffert, type OffreGratuite, type OffresVues, type Recolte, type RecoltePsPlus, type VerificationEpic } from '$lib/api';
 import { confirmer, fermerToast, toast } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus, type TypeToast } from '$lib/dialogues/messages';
 import { etat, reglerProfil } from '$lib/etat.svelte';
@@ -11,8 +11,12 @@ import { toujoursLeMeme } from './jeu-boutique';
 
 export const gratuits = $state<{
   liste: JeuOffert[];
+  offres: OffresVues | null;
+  erreurListe: unknown;
   enCours: string | null;
   psplusEnCours: boolean;
+  psplusConcept: string | null;
+  psplusDansBibliotheque: { profil: string; concepts: string[] } | null;
   boutique: 'gog' | null;
   lectureGog: boolean;
   gogDeconnecte: boolean;
@@ -27,8 +31,16 @@ export const gratuits = $state<{
   reussiteConfirmationEpic: { profil: string; quand: number } | null;
 }>({
   liste: [],
+  // 0.286.0 (contrat 1.81) : toute la liste de Firehouse gardée pour le profil (Epic à venir, PS Plus, GOG).
+  offres: null,
+  // 0.286.0 : l'erreur de la dernière lecture quand AUCUNE liste n'a pu être montrée (null : lue).
+  erreurListe: null,
   enCours: null,
   psplusEnCours: false,
+  // 0.286.0 (Seb 29/12 « avoir les deux ») : le jeu PS Plus ajouté seul en ce moment, et ceux que le bilan a dits
+  // « dans ta bibliothèque » (en mémoire, pour CE profil seulement).
+  psplusConcept: null,
+  psplusDansBibliotheque: null,
   boutique: null,
   // Lot C4a : une lecture des jeux du compte GOG tourne (`gog.svelte.ts`) : jamais de récupération GOG en même temps
   // (même compte, même navigateur). Ici plutôt que dans `gog.svelte.ts`, qui importe ce module (pas d'import circulaire).
@@ -415,7 +427,7 @@ export function issueRecolte(r: Recolte): IssuePassage {
 
 /** L'issue d'un passage PS Plus (pur, testé) : une erreur montre la page. */
 export function issuePsPlus(r: RecoltePsPlus): IssuePassage {
-  if (r.etat === 'faite') return 'fait';
+  if (r.etat === 'faite' || r.etat === 'aucun') return 'fait';
   return r.etat === 'connexion' ? 'connexion' : 'montre';
 }
 
@@ -431,17 +443,96 @@ function parleur(discret: boolean, profil: string): (texte: string, ton?: TypeTo
   return discret ? (texte, ton) => toastAuBureau(profil, texte, ton) : (texte, ton) => toast(texte, ton);
 }
 
-/** Relit la liste des jeux offerts d'Epic ; rend faux si elle n'a pas pu être lue (liste vidée). */
+/** Relit la liste des jeux offerts (Firehouse, contrat 1.81) ; rend faux si elle n'a pas pu être lue (liste vidée). */
 export async function lireGratuits(): Promise<boolean> {
   // Le compte Epic du lanceur n'est reconnu comme celui du profil que s'il a accepté « les jeux de mes comptes »
   // (lot B) : un autre membre de la famille, avec SON compte Epic, ne voit jamais « obtenu » à tort.
+  let lue: boolean;
   try {
     gratuits.liste = await api.gratuitsListe(etat.profil.boutiquesPc.possedes === 'oui');
-    return true;
-  } catch {
+    gratuits.erreurListe = null;
+    lue = true;
+  } catch (e) {
     gratuits.liste = [];
-    return false;
+    gratuits.erreurListe = e ?? 'inconnue';
+    lue = false;
   }
+  // 0.286.0 : la liste gardée entière (aucun réseau : `gratuits_liste` vient de la relire).
+  try {
+    gratuits.offres = (await api.gratuitsOffres?.()) ?? null;
+  } catch {
+    gratuits.offres = null;
+  }
+  return lue;
+}
+
+/** 0.286.0 : les offres d'Epic à venir ou mystère, montrées à part (« à venir »), sans bouton (pur, testé). */
+export function offresEpicAVenir(o: OffreGratuite[]): OffreGratuite[] {
+  return o.filter((x) => x.boutique === 'epic' && (x.a_venir || x.type === 'mystere'));
+}
+
+/** 0.286.0 : les jeux PS Plus du mois (essential, en cours) de la liste de Firehouse (pur, testé). */
+export function jeuxDuMoisPsPlus(o: OffreGratuite[]): OffreGratuite[] {
+  return o.filter((x) => x.boutique === 'psplus' && x.abonnement === 'essential' && !x.a_venir);
+}
+
+/** 0.286.0 : l'offre GOG de la liste de Firehouse, s'il y en a une en cours (pur, testé). */
+export function offresGog(o: OffreGratuite[]): OffreGratuite[] {
+  return o.filter((x) => x.boutique === 'gog' && !x.a_venir);
+}
+
+/** « jusqu’au 5 janvier », « jusqu’au 5 janvier environ » (`fin_approx`), « à partir du 30 décembre » (à venir), ou
+ * vide (pur, testé). */
+export function phraseDateOffre(o: Pick<OffreGratuite, 'debut' | 'fin' | 'fin_approx' | 'a_venir'>): string {
+  const jour = (d: string) => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', timeZone: 'Europe/Paris' });
+  if (o.a_venir && o.debut && !Number.isNaN(new Date(o.debut).getTime())) return `à partir du ${jour(o.debut)}`;
+  if (!o.fin || Number.isNaN(new Date(o.fin).getTime())) return '';
+  return `jusqu’au ${jour(o.fin)}${o.fin_approx ? ' environ' : ''}`;
+}
+
+/** La phrase sous les jeux offerts d'Epic quand il n'y en a aucun à récupérer (pur, testé) : la liste est lue mais vide
+ * (normal, pendant le coffre par exemple), le jeton est refusé, la route n'existe pas encore, ou Firehouse est injoignable
+ * sans aucune liste gardée. Null : il y a des jeux à montrer. */
+export function phraseListeEpic(nombre: number, offres: OffresVues | null, erreur: unknown): string | null {
+  if (nombre > 0) return null;
+  if (erreur === null || erreur === undefined) return offres ? 'Pas de jeu offert Epic en ce moment.' : 'Aucun jeu offert lu pour l’instant.';
+  const sorte = typeof erreur === 'object' ? (erreur as { sorte?: unknown }).sorte : undefined;
+  if (sorte === 'jeton_refuse') return `🔑 ${motifDuRefus(erreur)}`;
+  if (sorte === 'refus') return `⛔ Firehouse refuse cette liste à ton profil (${motifDuRefus(erreur)}).`;
+  if (sorte === 'introuvable') return 'Firehouse ne propose pas encore cette liste.';
+  if (sorte === 'reseau') return 'Firehouse ne répond pas, et aucune liste n’a encore été reçue (connexion à Internet ?).';
+  return `La liste de Firehouse n’a pas encore pu être reçue : ${motifDuRefus(erreur)}`;
+}
+
+const NOMS_BOUTIQUES: Record<string, string> = { epic: 'Epic', gog: 'GOG', psplus: 'PS Plus', prime: 'Prime' };
+
+/** Les sources en panne chez Firehouse dont les offres datent d'un relevé précédent : « Liste Epic du 28 décembre » (pur,
+ * testé). Une source jamais relevée (Prime avant le premier envoi) n'est pas une panne à dire. */
+export function sourcesEnPanne(v: OffresVues | null): string[] {
+  if (!v) return [];
+  return Object.entries(v.sources)
+    .filter(([b, s]) => b in NOMS_BOUTIQUES && s.ok === false && !!s.releve_le && !Number.isNaN(new Date(s.releve_le).getTime()))
+    .map(([b, s]) => `⚠ Liste ${NOMS_BOUTIQUES[b]} du ${new Date(s.releve_le as string).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', timeZone: 'Europe/Paris' })} (Firehouse n’a pas pu la relire depuis).`);
+}
+
+/** Le jeu PS Plus (concept) a-t-il été vu « dans ta bibliothèque » pour le profil ouvert ? */
+export function psplusDansBibliotheque(concept: string | null): boolean {
+  const d = gratuits.psplusDansBibliotheque;
+  return !!concept && !!d && d.profil === etat.profilOuvert?.id && d.concepts.includes(concept);
+}
+
+/** 0.286.0 (relecture de sécurité) : le OUI ou le NON de la personne du profil au partage de la liste Prime. */
+export async function reglerPartagePrime(v: 'oui' | 'non') {
+  await reglerProfil('gratuits.partagePrime', v);
+}
+
+/** « Liste du 29 décembre à 17:18 » quand la dernière lecture a échoué (hors ligne), sinon null (pur, testé). */
+export function phraseListeDu(v: OffresVues | null): string | null {
+  if (!v || !v.echec || !v.recue_le) return null;
+  const d = new Date(v.recue_le * 1000);
+  const jour = d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', timeZone: 'Europe/Paris' });
+  const heure = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' });
+  return `Liste du ${jour} à ${heure} (Firehouse ne répond pas pour l’instant).`;
 }
 
 /** Les profils dont le compte Epic a déjà été revérifié depuis l'ouverture de Frogtend (une fois suffit). */
@@ -815,6 +906,8 @@ export function messagePsPlus(r: RecoltePsPlus): { texte: string; ton: 'ok' | 'a
       return { texte: `⚠ PS Plus : ${nJeux(r.vus)} ${r.vus > 1 ? 'vus' : 'vu'}, aucun bouton « Ajouter à la bibliothèque » trouvé. Regarde le Store toi-même.`, ton: 'alerte' };
     case 'connexion':
       return { texte: '🔑 Connecte-toi au PlayStation Store dans la fenêtre ouverte, puis réessaie.', ton: 'alerte' };
+    case 'aucun':
+      return { texte: 'ℹ PS Plus : aucun jeu du mois dans la liste pour l’instant. Réessaie plus tard.', ton: 'alerte' };
     default:
       return { texte: `⚠ PS Plus n’a pas pu être fait tout seul (${r.motif}) : finis dans la fenêtre ouverte.`, ton: 'alerte' };
   }
@@ -822,15 +915,22 @@ export function messagePsPlus(r: RecoltePsPlus): { texte: string; ton: 'ok' | 'a
 
 /** Ajouter les jeux PS Plus du mois à la bibliothèque PlayStation (rien n'entre dans la ludothèque). `discret` : le
  * passage automatique (lot LU2b-4a, comme `recuperer`). Rend l'issue du passage. */
-export async function recolterPsPlus(discret: boolean): Promise<IssuePassage> {
+export async function recolterPsPlus(discret: boolean, concept: string | null = null): Promise<IssuePassage> {
   if (gratuits.psplusEnCours) return 'reporte';
   const profil = etat.profilOuvert?.id;
   if (!profil) return 'reporte';
   const dire = parleur(discret, profil);
   gratuits.psplusEnCours = true;
+  gratuits.psplusConcept = concept;
   try {
-    const r = await api.gratuitsPsPlus(profil, discret);
+    // 0.286.0 : `concept` : le bouton « Ajouter » d'UN jeu (le cœur revérifie qu'il est dans la liste de Firehouse).
+    const r = concept === null ? await api.gratuitsPsPlus(profil, discret) : await api.gratuitsPsPlus(profil, discret, concept);
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
+    // Un seul jeu, ajouté ou déjà là : sa carte dit « Dans ta bibliothèque ».
+    if (concept !== null && r.etat === 'faite' && r.ajoutes + r.deja >= 1) {
+      const avant = gratuits.psplusDansBibliotheque?.profil === profil ? gratuits.psplusDansBibliotheque.concepts : [];
+      gratuits.psplusDansBibliotheque = { profil, concepts: [...new Set([...avant, concept])] };
+    }
     await noterConnexion('psplus', r.etat, profil);
     const issue = issuePsPlus(r);
     if (discret && issue === 'connexion') return issue;
@@ -845,6 +945,7 @@ export async function recolterPsPlus(discret: boolean): Promise<IssuePassage> {
     return 'echec';
   } finally {
     gratuits.psplusEnCours = false;
+    gratuits.psplusConcept = null;
   }
 }
 
@@ -953,7 +1054,7 @@ export function connexionRefuseeAuClic(canape: boolean, code: string | null): bo
 }
 
 /** Un clic sur « Tout obtenir » quand la liste d'Epic n'a pas pu être lue. */
-export const MESSAGE_LISTE_EPIC_ILLISIBLE = '⚠ La liste des jeux offerts d’Epic n’a pas pu être lue (connexion à Internet ?) : réessaie plus tard.';
+export const MESSAGE_LISTE_EPIC_ILLISIBLE = '⚠ La liste des jeux offerts n’a pas pu être reçue de Firehouse : réessaie plus tard.';
 
 /** « 1 jeu offert obtenu », « 2 jeux offerts obtenus » (pur, testé). */
 export function bilanEpic(n: number): string {
@@ -1075,6 +1176,8 @@ const CASES_TOUT_SEUL: Record<BoutiquePassage, 'auto' | 'psplus' | 'gog'> = { ep
 
 /** La phrase de suspension pour le profil ouvert, ou null : seulement si la case « tout seul » est cochée. */
 export function phraseSuspendu(b: BoutiquePassage): string | null {
+  // 0.286.0 (Seb 29/12) : l'ajout automatique PS Plus est repoussé après la bêta : jamais de phrase de suspension.
+  if (b === 'psplus') return null;
   const g = etat.profil.gratuits;
   return g[CASES_TOUT_SEUL[b]] && g.suspendus?.[b] ? PHRASES_SUSPENDU[b] : null;
 }
@@ -1096,7 +1199,9 @@ const PASSAGES: {
   lancer: () => Promise<IssuePassage>;
 }[] = [
   { cle: 'epic', actif: (g) => g.auto, fait: (g) => g.derniere, reglage: 'gratuits.derniere', periode: JOUR_S, lancer: () => obtenirTout(true) },
-  { cle: 'psplus', actif: (g) => g.psplus, fait: (g) => g.psplusDernier, reglage: 'gratuits.psplusDernier', periode: SEMAINE_S, lancer: () => recolterPsPlus(true) },
+  // 0.286.0 (Seb 29/12) : l'ajout automatique PS Plus est repoussé après la bêta. Le réglage `gratuits.psplus` est
+  // IGNORÉ (jamais effacé) ; seul le bouton « Ajouter les jeux du mois » reste.
+  { cle: 'psplus', actif: () => false, fait: (g) => g.psplusDernier, reglage: 'gratuits.psplusDernier', periode: SEMAINE_S, lancer: () => recolterPsPlus(true) },
   { cle: 'gog', actif: (g) => g.gog, fait: (g) => g.gogDernier, reglage: 'gratuits.gogDernier', periode: JOUR_S, lancer: () => recuperer('gog', true) },
 ];
 

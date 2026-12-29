@@ -6,6 +6,14 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎁 Jeux offerts servis par Firehouse (0.286.0) — une étape à la fois
+- [ ] 1. Mettre à jour Frogtend, ouvrir 🛒 Boutiques : Epic montre le jeu offert du jour (ou « Pas de jeu offert Epic
+      en ce moment ») et, à part, « À venir » (jeu mystère) ; PS Plus montre les jeux du mois avec leur jaquette.
+- [ ] 2. PS Plus : cliquer « 🎮 Ajouter » sous UN jeu (connecté à PlayStation) : la carte dit « ✅ Dans ta
+      bibliothèque » ; l'agent vérifie au journal qu'une seule fiche a été ouverte.
+- [ ] 3. Bloc Amazon Prime : la question « Partager avec Firehouse… » ; répondre « Oui, partager », puis « 🔄 Relire » :
+      l'agent vérifie au journal l'envoi (nombres seulement) et Firehouse ce qu'il a gardé.
+
 ## 🔑 Epic : le clic automatique pour de vrai (0.285.0) — une étape à la fois
 - [ ] 1. Mettre à jour Frogtend, case « Les obtenir tout seul » d'Epic cochée, Frogtend ouvert au bureau sans jouer.
       À la prochaine expiration d'Epic (~8 h après la dernière confirmation) : AUCUNE fenêtre, aucun message ; le bloc

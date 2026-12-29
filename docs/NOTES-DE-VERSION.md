@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.286.0 — 🎁 Les jeux offerts viennent de Firehouse
+
+- La liste des jeux offerts (Epic, GOG, PS Plus) est maintenant relevée par Firehouse toutes les deux heures (et à
+  17 h 05 pendant les fêtes) : plus fiable, et elle reste affichée hors ligne (« liste du … »). Les jeux mystère et
+  les offres à venir d'Epic s'affichent à part.
+- PS Plus : Frogtend lisait par erreur une page de promotions PAYANTES (aucun achat n'était possible : il ne clique que
+  sur « Ajouter à la bibliothèque »). Il montre maintenant les VRAIS jeux du mois, avec « Ajouter les jeux du mois »
+  ET un bouton « Ajouter » sous chaque jeu. L'ajout automatique est retiré jusqu'après la bêta.
+- Amazon Prime (Luna) : une question te demande si tu veux partager avec Firehouse la liste des offres Prime (titres,
+  images, dates, liens ; rien de ton compte), pour toute la famille. Sans ton oui, rien n'est envoyé.
+- Des messages plus justes quand il n'y a rien à afficher (« Pas de jeu offert Epic en ce moment »).
+- Les versions de Frogtend se construisent maintenant deux fois plus vite.
+
 ## 0.285.0 — 🔑 Epic : Frogtend confirme ton compte tout seul, pour de vrai
 
 - Grâce au relevé du 29/12, Frogtend connaît maintenant la vraie carte de ton compte sur la page « Ravis de vous

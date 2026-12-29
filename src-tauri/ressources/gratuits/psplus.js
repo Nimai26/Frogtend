@@ -1,27 +1,23 @@
-// Frogtend — ajouter les jeux PS Plus du mois à la bibliothèque PlayStation de la personne (demande de Seb, 02/10 :
-// optionnel par profil ; ces jeux ne vont PAS dans la ludothèque). Page OFFICIELLE du PlayStation Store, connexion
-// propre au profil. Règle de sûreté : le script ne clique QUE sur « Ajouter à la bibliothèque » (jamais sur un prix,
-// un panier ou un abonnement) : il ne peut rien acheter.
-// Déroulé : la page de la catégorie PS Plus donne la liste des jeux ; le script les visite un par un (la file vit
-// dans sessionStorage, le script est réinjecté à chaque page). Résultat par le TITRE de la page :
-// « FROGTEND:CONNEXION », « FROGTEND:PSPLUS:<ajoutés>:<déjà>:<vus> », « FROGTEND:ERREUR:<motif> ».
+// Frogtend — ajouter UN jeu PS Plus du mois à la bibliothèque PlayStation de la personne (ces jeux ne vont PAS dans la
+// ludothèque). 0.286.0 : la liste des jeux vient de Firehouse (offres « essential ») ; le CŒUR ouvre les pages une par
+// une (`https://store.playstation.com/fr-fr/concept/<chiffres>`) et injecte ce script avec le rang de la page
+// (`window.__frogtendPsPlusRang`). Le script ne lit aucune liste dans la page et ne navigue jamais.
+// Règle de sûreté : le SEUL clic est sur le bouton dont le texte est EXACTEMENT « Ajouter à la bibliothèque » (ou
+// « Add to library ») ; jamais un prix, « Acheter », « Ajouter au panier » ni un abonnement : il ne peut rien acheter.
+// Résultat par le TITRE de la page : « FROGTEND:PSPLUS:<rang>:AJOUTE|DEJA|RIEN|CONNEXION|ERREUR:<motif> ».
 (function () {
-  if (window.__frogtend || location.hostname !== 'store.playstation.com') return;
+  if (window.__frogtend || location.protocol !== 'https:' || location.hostname !== 'store.playstation.com') return;
+  if (!/^\/fr-fr\/concept\/\d+\/?$/.test(location.pathname)) return;
+  const rang = window.__frogtendPsPlusRang;
+  if (typeof rang !== 'number' || !Number.isInteger(rang) || rang < 0) return;
   window.__frogtend = true;
-  const CLE = 'frogtend-psplus';
-  const MAX_JEUX = 30;
+  // La page de départ : revérifiée juste avant le clic (une navigation interne du Store ne fait jamais cliquer ailleurs).
+  const chemin = location.pathname;
+  const memePage = () => location.protocol === 'https:' && location.hostname === 'store.playstation.com' && location.pathname === chemin;
   const dire = (m) => {
-    document.title = 'FROGTEND:' + m;
+    document.title = 'FROGTEND:PSPLUS:' + rang + ':' + m;
   };
-  const texte = (e) => ((e && (e.innerText || e.textContent)) || '').trim().toLowerCase();
-  const lireEtat = () => {
-    try {
-      return JSON.parse(sessionStorage.getItem(CLE) || 'null');
-    } catch (e) {
-      return null;
-    }
-  };
-  const ecrireEtat = (e) => sessionStorage.setItem(CLE, JSON.stringify(e));
+  const texte = (e) => ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const attendre = (f, ms) =>
     new Promise((ok, ko) => {
       const debut = Date.now();
@@ -45,54 +41,28 @@
   const connecte = () => !document.querySelector('[data-qa="web-toolbar#signin-button"]');
   // Les boutons d'action de la page d'un jeu (zone d'achat officielle « mfeCtaMain »).
   const actions = () => [...document.querySelectorAll('[data-qa^="mfeCtaMain"] button, [data-qa^="mfeCtaMain"] a')];
-  const estAjout = (b) => /ajouter à la bibliothèque|add to library/.test(texte(b));
+  // La SEULE condition de clic : le texte EXACT du bouton d'ajout gratuit (jamais une partie d'un texte plus long).
+  const AJOUTS = ['ajouter à la bibliothèque', 'add to library'];
+  const estAjout = (b) => AJOUTS.includes(texte(b));
   const estDeja = (b) => /dans la bibliothèque|in library|télécharger|download|^jouer$|^play$|acheté|purchased/.test(texte(b));
-  const suivant = (e) => {
-    e.i++;
-    ecrireEtat(e);
-    if (e.i < e.file.length) location.href = e.file[e.i];
-    else {
-      sessionStorage.removeItem(CLE);
-      dire(`PSPLUS:${e.ajoutes}:${e.deja}:${e.file.length}`);
-    }
-  };
 
   (async () => {
     try {
-      let e = lireEtat();
-      if (!e) {
-        // 1) La liste : les jeux de la catégorie PS Plus.
-        await pause(3000);
-        if (!connecte()) return dire('CONNEXION');
-        const liens = await attendre(() => {
-          const l = [...document.querySelectorAll('main a[href*="/product/"], main a[href*="/concept/"]')];
-          return l.length ? l : null;
-        }, 30000);
-        const file = [...new Set(liens.map((a) => a.href.split('?')[0]))].slice(0, MAX_JEUX);
-        e = { file, i: -1, ajoutes: 0, deja: 0 };
-        return suivant(e);
-      }
-      // 2) Un jeu de la file.
       await pause(2500);
-      if (!connecte()) {
-        sessionStorage.removeItem(CLE);
-        return dire('CONNEXION');
-      }
+      if (!connecte()) return dire('CONNEXION');
       const bouton = await attendre(() => {
         const l = actions();
         return l.find(estAjout) || l.find(estDeja) || null;
       }, 12000).catch(() => null);
+      if (bouton && estAjout(bouton) && !memePage()) return dire('RIEN');
       if (bouton && estAjout(bouton)) {
         bouton.click();
         await attendre(() => !actions().some(estAjout) || actions().some(estDeja), 15000).catch(() => {});
-        if (!actions().some(estAjout)) e.ajoutes++;
-      } else if (bouton) {
-        e.deja++;
+        return dire(actions().some(estAjout) ? 'RIEN' : 'AJOUTE');
       }
-      suivant(e);
+      dire(bouton ? 'DEJA' : 'RIEN');
     } catch (err) {
-      sessionStorage.removeItem(CLE);
-      dire('ERREUR:' + ((err && err.message) || err));
+      dire('ERREUR:' + String((err && err.message) || err).slice(0, 100));
     }
   })();
 })();

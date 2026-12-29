@@ -178,6 +178,10 @@ export interface ReglagesProfil {
     /** Lot LU2b-4a : le passage automatique de la boutique est suspendu (le compte a été trouvé déconnecté) jusqu'à
      * une connexion repérée. Aucune page ne s'ouvre seule ; une phrase reste dans le bloc de 🛒 Boutiques. */
     suspendus: { epic: boolean; psplus: boolean; gog: boolean };
+    /** 0.286.0 (relecture de sécurité) : la personne accepte-t-elle de partager avec Firehouse la liste des offres Prime
+     * lue sur Luna (titres, images, dates, liens ; rien de son compte) ? `''` jamais demandé (aucun envoi), `'oui'`,
+     * `'non'`. Lu aussi par le cœur (`offres_gratuites::partage_prime_accepte`). */
+    partagePrime: '' | 'oui' | 'non';
   };
   /** L'import automatique (lot A, ✅ Seb 18/11) : les jeux INSTALLÉS des boutiques de ce PC entrent seuls dans la
    * ludothèque, relus à chaque ouverture du profil (coché d'office ; ⚙ Options ▸ Comptes). `possedes` (lot B, ✅ Seb
@@ -247,7 +251,7 @@ export const DEFAUTS_PROFIL: ReglagesProfil = {
     plateformesMasquees: [],
     fondsTaodbox: true,
   },
-  gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: false, gogDernier: 0, prime: false, primeDernier: 0, connectes: { epic: false, gog: false, prime: false, psplus: false }, essais: { epic: 0, psplus: 0, gog: 0 }, suspendus: { epic: false, psplus: false, gog: false } },
+  gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: false, gogDernier: 0, prime: false, primeDernier: 0, connectes: { epic: false, gog: false, prime: false, psplus: false }, essais: { epic: 0, psplus: 0, gog: 0 }, suspendus: { epic: false, psplus: false, gog: false }, partagePrime: '' },
   boutiquesPc: { auto: true, possedes: '' },
   commandes: {},
   figer: [],

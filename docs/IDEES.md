@@ -394,3 +394,5 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   bibliothèque ») et jamais lancé chez Seb (`psplus: false`, `psplusDernier: 0`). À FAIRE dans la prochaine version :
   retirer bouton + case PS Plus jusqu'au contrat 1.81 (source publique `playstation.com/fr-fr/ps-plus/whats-new/`, bloc
   `monthly-games`, servie par Firehouse, `abonnement = essential`) ; ne jamais ouvrir une fiche hors de cette liste.
+- **Question du partage Prime au canapé** (0.286.0) : posée seulement au bureau (🛒 Boutiques), pas sur
+  `/boutiques/luna` dans Taodbox ; sans « oui », rien ne part. À ajouter au canapé.

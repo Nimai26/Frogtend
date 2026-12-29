@@ -9432,16 +9432,71 @@ pub struct Offert {
     pub obtenu: bool,
 }
 
-/// Les jeux offerts en ce moment (Epic : liste publique, sans compte).
+/// 0.286.0 : relit la liste des jeux offerts chez Firehouse (contrat 1.81, ETag), gardée pour le profil de la session ;
+/// hors ligne ou sur une erreur, la dernière gardée (marquée `echec`). Mode simulé : la gardée seulement. Le journal ne
+/// reçoit que des nombres.
+async fn relire_offres_gratuites(noyau: &Noyau) -> Resultat<crate::offres_gratuites::ListeGardee> {
+    let s = noyau.session().await?;
+    let maintenant = crate::noyau::maintenant().parse::<u64>().unwrap_or(0);
+    let lecture = match &s.source {
+        crate::source::Source::Firehouse(c) => crate::offres_gratuites::relire(&s.dossier, || s.est_perimee(), c, maintenant).await,
+        crate::source::Source::Simulee => crate::offres_gratuites::Lecture { liste: crate::offres_gratuites::lire_gardee(&s.dossier), ecartees: 0, erreur: None },
+    };
+    if lecture.ecartees > 0 {
+        noyau.journaliser(&format!("jeux offerts : {} offre(s) de Firehouse écartée(s) (forme non permise)", lecture.ecartees));
+    }
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé pendant la lecture des jeux offerts.".into()));
+    }
+    match (lecture.liste, lecture.erreur) {
+        (Some(l), e) => {
+            if let Some(e) = e {
+                noyau.journaliser(&format!("jeux offerts : Firehouse pas lu ({}), dernière liste gardée montrée", nature_erreur(&e)));
+            }
+            Ok(l)
+        }
+        // 404 : la route n'existe pas chez ce Firehouse (le texte commun parle d'un jeu).
+        (None, Some(Erreur::Introuvable(_))) => Err(Erreur::Introuvable("Firehouse ne propose pas encore cette liste.".into())),
+        (None, Some(e)) => Err(e),
+        (None, None) => Err(Erreur::Introuvable("Aucune liste de jeux offerts pour l'instant.".into())),
+    }
+}
+
+/// La nature d'une erreur, pour le journal (jamais son texte, qui pourrait citer une adresse).
+fn nature_erreur(e: &Erreur) -> &'static str {
+    match e {
+        Erreur::Reseau(_) => "réseau",
+        Erreur::Serveur(_) => "serveur",
+        Erreur::JetonRefuse(_) => "jeton refusé",
+        Erreur::Introuvable(_) => "introuvable",
+        _ => "autre",
+    }
+}
+
+/// Les jeux offerts d'Epic en ce moment, d'après la liste de Firehouse (0.286.0 : Frogtend ne lit plus Epic lui-même).
+/// La possession par le catalogue du lanceur n'est JAMAIS utilisée pendant le coffre des fêtes (`coffre`, ou espace de
+/// noms nul) : seulement les « obtenus » gardés sur le disque.
 #[tauri::command]
 pub async fn gratuits_liste(noyau: State<'_, Noyau>, possedes: Option<bool>) -> Resultat<Vec<Offert>> {
     let p = profil_ouvert(&noyau).await?;
     let obtenus = crate::gratuits::lire_obtenus(&dossier_profil_de(&noyau, &p.id));
-    let l = crate::gratuits::offerts_epic().await?;
+    let liste = relire_offres_gratuites(&noyau).await?;
+    let l: Vec<crate::gratuits::JeuOffert> = crate::offres_gratuites::offres_epic(&liste.offres, &crate::gratuits::maintenant_iso())
+        .into_iter()
+        .map(|(o, ns)| crate::gratuits::JeuOffert {
+            boutique: "epic".into(),
+            titre: o.titre,
+            slug: o.ids.epic_slug.unwrap_or_default(),
+            fin: o.fin.unwrap_or_default(),
+            image: None,
+            namespace: ns.unwrap_or_default(),
+            jaquette: o.jaquette,
+        })
+        .collect();
     // Un jeu déjà dans le compte Epic de CE PC (catalogue du lanceur, lecture seule) : « obtenu » sans rien cliquer
     // (Seb 19/11). Ce compte est celui du LANCEUR : seulement si le profil a accepté « les jeux de mes comptes » (lot B),
     // sinon un autre membre de la famille verrait « obtenu » pour un jeu qu'il n'a pas.
-    let possedes = if possedes.unwrap_or(false) {
+    let possedes = if possedes.unwrap_or(false) && l.iter().any(|j| !j.namespace.is_empty()) {
         tokio::task::spawn_blocking(|| crate::boutiques_pc::espaces_possedes_epic(crate::boutiques_pc::catalogue_epic().as_deref())).await.ok().flatten().unwrap_or_default()
     } else {
         Default::default()
@@ -9454,6 +9509,40 @@ pub async fn gratuits_liste(noyau: State<'_, Noyau>, possedes: Option<bool>) -> 
             Offert { jeu: j, obtenu }
         })
         .collect())
+}
+
+/// 0.286.0 : la liste des jeux offerts telle que l'interface l'affiche (toutes les boutiques), lue dans la liste GARDÉE
+/// du profil (aucun réseau : `gratuits_liste` vient de la relire). Les offres finies sont enlevées.
+#[derive(Serialize)]
+pub struct OffresVues {
+    pub offres: Vec<crate::offres_gratuites::OffreGratuite>,
+    pub releve_le: Option<String>,
+    /// Quand Firehouse l'a servie (secondes depuis 1970).
+    pub recue_le: u64,
+    /// La dernière lecture a échoué : « liste du <date> ».
+    pub echec: bool,
+    pub sources: std::collections::BTreeMap<String, crate::offres_gratuites::SourceOffres>,
+}
+
+#[tauri::command]
+pub async fn gratuits_offres(noyau: State<'_, Noyau>) -> Resultat<Option<OffresVues>> {
+    let s = noyau.session().await?;
+    let Some(l) = crate::offres_gratuites::lire_gardee(&s.dossier) else { return Ok(None) };
+    let maintenant = crate::gratuits::maintenant_iso();
+    let offres = l.offres.into_iter().filter(|o| crate::offres_gratuites::en_vigueur(o, &maintenant)).collect();
+    if s.est_perimee() {
+        return Ok(None);
+    }
+    Ok(Some(OffresVues { offres, releve_le: l.releve_le, recue_le: l.recue_le, echec: l.echec, sources: l.sources }))
+}
+
+/// 0.286.0 : une jaquette d'offre (`boutique.localhost/offre/<clé>`), servie par Firehouse avec le jeton, gardée pour le
+/// profil de la session. `None` : clé invalide, absente, mode simulé ou profil changé.
+pub async fn jaquette_offre(noyau: &Noyau, cle: &str) -> Option<Vec<u8>> {
+    let s = noyau.session().await.ok()?;
+    let crate::source::Source::Firehouse(c) = &s.source else { return None };
+    let o = crate::offres_gratuites::jaquette(&s.dossier, || s.est_perimee(), c, cle).await.ok().flatten()?;
+    (!s.est_perimee()).then_some(o)
 }
 
 const FENETRE_EPIC: &str = "boutique-epic";
@@ -11552,6 +11641,27 @@ pub async fn gratuits_luna_lire(app: AppHandle, noyau: State<'_, Noyau>) -> Resu
             if let Err(e) = crate::gratuits::ecrire_luna(&dossier, &l) {
                 noyau.journaliser(&format!("offres Luna (profil {}) : liste lue mais pas gardée ({e})", p.id));
             }
+            // 0.286.0 (contrat 1.81, accord de Seb du 29/12) : la liste lue part chez Firehouse, à part (un échec ne
+            // bloque rien et ne se réessaie pas) ; seulement après une lecture `lue` avec l'abonnement Prime vu.
+            // Relecture de sécurité 0.286.0 : seulement avec le OUI de la personne de CE profil (réglage
+            // `gratuits.partagePrime`), et jamais sous le jeton d'un autre profil (session relue, puis revérifiée juste
+            // avant l'envoi).
+            let accord = crate::offres_gratuites::partage_prime_accepte(&noyau.dossier, &p.id);
+            if etat == "lue" && l.prime == Some(true) && !l.offres.is_empty() {
+                match noyau.session().await {
+                    Ok(s) if s.profil.id == p.id && !s.est_perimee() => {
+                        let (donnees, liste) = (noyau.dossier.clone(), l.clone());
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let crate::source::Source::Firehouse(c) = &s.source else { return };
+                            let maintenant = crate::noyau::maintenant().parse::<u64>().unwrap_or(0);
+                            let e = crate::offres_gratuites::envoyer_prime(&donnees, c, accord, || s.est_perimee(), etat, &liste, maintenant).await;
+                            app.state::<Noyau>().journaliser(&crate::offres_gratuites::journal_prime(&e));
+                        });
+                    }
+                    _ => noyau.journaliser("offres Prime : pas d'envoi à Firehouse (profil changé pendant la lecture)"),
+                }
+            }
             Some(l)
         }
         None => gardee(),
@@ -11937,12 +12047,17 @@ pub async fn gratuits_connexion_playstation(app: AppHandle, noyau: State<'_, Noy
     Ok(())
 }
 
-/// Ajouter les jeux PS Plus du mois à la bibliothèque PlayStation du profil : le Store s'ouvre CACHÉ, le script ne
-/// clique que sur « Ajouter à la bibliothèque ». S'il faut se connecter ou si ça bloque, la fenêtre s'affiche.
+/// Ajouter les jeux PS Plus du mois à la bibliothèque PlayStation du profil. 0.286.0 (alerte de Firehouse du 29/12) :
+/// la file vient de la liste de Firehouse GARDÉE pour le profil, et seulement les offres `psplus` + `essential` + pas
+/// `a_venir`, à l'adresse exacte `https://store.playstation.com/fr-fr/concept/<chiffres>` (`file_psplus`) ; jamais une
+/// page de catégorie. Le cœur ouvre ces pages CACHÉES une par une ; le script n'est injecté que sur la page attendue et
+/// ne clique que sur « Ajouter à la bibliothèque ». S'il faut se connecter ou si ça bloque, la fenêtre s'affiche.
 /// Rien n'entre dans la ludothèque de Frogtend (décision de Seb).
 #[tauri::command]
-pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>, profil: String, programme: bool) -> Resultat<crate::gratuits::RecoltePsPlus> {
-    use crate::gratuits::RecoltePsPlus;
+/// `concept` (0.286.0, Seb 29/12 « avoir les deux ») : le bouton « Ajouter » d'UN jeu : la file n'a que ce concept, et
+/// seulement s'il est dans la liste de Firehouse (`psplus` + `essential` + pas `a_venir`) ; sinon rien ne s'ouvre.
+pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>, concept: Option<String>, profil: String, programme: bool) -> Resultat<crate::gratuits::RecoltePsPlus> {
+    use crate::gratuits::{PagePsPlus, RecoltePsPlus};
     let p = profil_ouvert(&noyau).await?;
     // Lot LU2b-4a : jamais pour un autre profil que celui qui a lancé ; un passage programmé ne part jamais pendant un
     // jeu, Taodbox ou un plein écran.
@@ -11950,14 +12065,22 @@ pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>, profil: St
     refuser_si_programme_occupe(&app, &noyau, programme, "PS Plus")?;
     refuser_si_fenetre_ouverte(&app, &noyau, FENETRE_PLAYSTATION, programme, "PS Plus")?;
     let dossier = dossier_profil_de(&noyau, &p.id);
-    let (envoi, reception) = std::sync::mpsc::channel::<RecoltePsPlus>();
+    let file = crate::offres_gratuites::lire_gardee(&dossier).map(|l| crate::offres_gratuites::file_psplus(&l.offres, &crate::gratuits::maintenant_iso())).unwrap_or_default();
+    let file = crate::offres_gratuites::file_d_un_concept(file, concept.as_deref());
+    if file.is_empty() {
+        noyau.journaliser("jeux PS Plus : aucun jeu du mois dans la liste de Firehouse, aucune page ouverte");
+        return Ok(RecoltePsPlus::Aucun);
+    }
+    let premiere = tauri::Url::parse(&file[0]).map_err(|_| Erreur::Refus("Adresse PlayStation invalide.".into()))?;
+    let (envoi, reception) = std::sync::mpsc::channel::<(usize, PagePsPlus)>();
     let envoi = std::sync::Mutex::new(envoi);
+    // La page attendue (rang, adresse) : le script n'est injecté QUE sur elle.
+    let attendue = std::sync::Arc::new(std::sync::Mutex::new((0usize, file[0].clone())));
     if let Some(w) = app.get_webview_window(FENETRE_PLAYSTATION) {
         let _ = w.close();
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
-    let url = tauri::Url::parse(crate::gratuits::PAGE_PSPLUS).map_err(|_| Erreur::Refus("Adresse PlayStation invalide.".into()))?;
-    let w = tauri::WebviewWindowBuilder::new(&app, FENETRE_PLAYSTATION, tauri::WebviewUrl::External(url))
+    let w = tauri::WebviewWindowBuilder::new(&app, FENETRE_PLAYSTATION, tauri::WebviewUrl::External(premiere))
         .title("PlayStation Store — Frogtend")
         .inner_size(1100.0, 800.0)
         .center()
@@ -11965,23 +12088,60 @@ pub async fn gratuits_psplus(app: AppHandle, noyau: State<'_, Noyau>, profil: St
         .focused(false)
         .data_directory(crate::gratuits::dossier_navigateur(&dossier))
         .on_new_window(crate::gratuits::fenetre_d_automatisation)
-        .on_page_load(|w, charge| {
-            if matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) {
-                let _ = w.eval(crate::gratuits::SCRIPT_PSPLUS);
+        .on_page_load({
+            let attendue = attendue.clone();
+            move |w, charge| {
+                if matches!(charge.event(), tauri::webview::PageLoadEvent::Finished) {
+                    let (rang, adresse) = attendue.lock().map(|a| a.clone()).unwrap_or((usize::MAX, String::new()));
+                    if crate::gratuits::page_psplus_attendue(charge.url(), &adresse) {
+                        let _ = w.eval(crate::gratuits::script_psplus(rang));
+                    }
+                }
             }
         })
         .on_document_title_changed(move |_, titre| {
-            if let Some(r) = crate::gratuits::lire_titre_psplus(&titre) {
+            if let Some(r) = crate::gratuits::lire_titre_page_psplus(&titre) {
                 let _ = envoi.lock().map(|e| e.send(r));
             }
         })
         .build()
         .map_err(|e| Erreur::Disque(format!("La fenêtre de PlayStation ne s'ouvre pas ({e}).")))?;
-    // Jusqu'à 30 jeux visités, quelques secondes chacun.
-    let r = tauri::async_runtime::spawn_blocking(move || reception.recv_timeout(std::time::Duration::from_secs(600)))
-        .await
-        .map_err(|_| Erreur::Disque("L'attente s'est arrêtée brutalement.".into()))?
-        .unwrap_or(RecoltePsPlus::Erreur { motif: "aucune réponse du Store (délai dépassé)".into() });
+    // Une page à la fois (10 au plus), une minute chacune au plus.
+    let page = w.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        let (mut ajoutes, mut deja) = (0u32, 0u32);
+        for (i, adresse) in file.iter().enumerate() {
+            if i > 0 {
+                if let Ok(mut a) = attendue.lock() {
+                    *a = (i, adresse.clone());
+                }
+                let Ok(u) = tauri::Url::parse(adresse) else { return RecoltePsPlus::Erreur { motif: "adresse PlayStation invalide".into() } };
+                if page.navigate(u).is_err() {
+                    return RecoltePsPlus::Erreur { motif: "page du Store impossible à ouvrir".into() };
+                }
+            }
+            let limite = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let resultat = loop {
+                let reste = limite.saturating_duration_since(std::time::Instant::now());
+                match reception.recv_timeout(reste) {
+                    Ok((rang, r)) if rang == i => break r,
+                    // Le résultat en retard d'une page précédente : ignoré.
+                    Ok(_) => continue,
+                    Err(_) => return RecoltePsPlus::Erreur { motif: "aucune réponse du Store (délai dépassé)".into() },
+                }
+            };
+            match resultat {
+                PagePsPlus::Ajoute => ajoutes += 1,
+                PagePsPlus::Deja => deja += 1,
+                PagePsPlus::Rien => {}
+                PagePsPlus::Connexion => return RecoltePsPlus::Connexion,
+                PagePsPlus::Erreur(motif) => return RecoltePsPlus::Erreur { motif },
+            }
+        }
+        RecoltePsPlus::Faite { ajoutes, deja, vus: file.len() as u32 }
+    })
+    .await
+    .map_err(|_| Erreur::Disque("L'attente s'est arrêtée brutalement.".into()))?;
     let suite = if matches!(r, RecoltePsPlus::Faite { .. }) {
         let _ = w.close();
         Ok(())
@@ -23972,7 +24132,7 @@ mod tests_passages_programmes {
         let api = include_str!("../../src/lib/api.ts").replace("\r\n", "\n");
         for l in [
             "gratuitsRecuperer: (boutique: 'gog', profil: string, programme: boolean) => appeler<Recolte>('gratuits_recuperer', { boutique, profil, programme }),",
-            "gratuitsPsPlus: (profil: string, programme: boolean) => appeler<RecoltePsPlus>('gratuits_psplus', { profil, programme }),",
+            "gratuitsPsPlus: (profil: string, programme: boolean, concept: string | null = null) => appeler<RecoltePsPlus>('gratuits_psplus', { profil, programme, concept }),",
             "gratuitsObtenirEpic: (slug: string, profil: string, programme: boolean) => appeler<{ etat: string; motif?: string }>('gratuits_obtenir_epic', { slug, profil, programme }),",
             "gratuitsVerifierEpic: (programme: boolean) => appeler<VerificationEpic>('gratuits_verifier_epic', { programme }),",
             "passageOccupe: () => appeler<string | null>('passage_occupe'),",

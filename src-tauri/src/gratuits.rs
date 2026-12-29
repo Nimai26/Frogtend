@@ -1,19 +1,19 @@
 //! Les jeux offerts (lot 9). Décision de Seb (02/10) : on essaie d'abord de les **obtenir automatiquement** ; si ça
 //! bloque (connexion, captcha, page changée), la fenêtre de la boutique s'affiche et la personne finit elle-même.
 //!
-//! **Epic** (relevé le 02/10) :
-//! - liste PUBLIQUE, sans compte : `store-site-backend-static.ak.epicgames.com/freeGamesPromotions` →
-//!   `data.Catalog.searchStore.elements[]` : `title`, `price.totalPrice.discountPrice` (0 = gratuit),
-//!   `promotions.promotionalOffers[0].promotionalOffers[]{startDate, endDate}`, `catalogNs.mappings[].pageSlug`,
-//!   `productSlug`, `keyImages[]{type, url}` ;
+//! **Epic** :
+//! - la liste vient de Firehouse depuis 0.286.0 (contrat 1.81, `offres_gratuites`) : Frogtend ne lit plus
+//!   `freeGamesPromotions` lui-même ;
 //! - obtention : la page officielle `store.epicgames.com/en-US/p/<slug>` dans une fenêtre de Frogtend (stockage du
 //!   navigateur PROPRE AU PROFIL : chacun son compte Epic), et le script `ressources/gratuits/epic.js`, qui rend son
 //!   résultat par le titre de la page. Méthode inspirée de vogler/free-games-claimer (AGPL : rien n'est copié).
 //!
-//! **PlayStation Plus** (demande de Seb, 02/10 : optionnel par profil, jamais dans la ludothèque) : la liste des jeux
-//! du mois n'est lisible que sur le Store connecté. La page de la catégorie PS Plus s'ouvre CACHÉE (connexion Sony
-//! propre au profil), le script `ressources/gratuits/psplus.js` visite chaque jeu et ne clique QUE sur « Ajouter à la
-//! bibliothèque » (il ne peut rien acheter).
+//! **PlayStation Plus** (demande de Seb, 02/10 : jamais dans la ludothèque) : depuis 0.286.0, la liste des jeux du mois
+//! vient de Firehouse (offres `essential`) ; le cœur ouvre, CACHÉES (connexion Sony propre au profil), seulement les
+//! pages `store.playstation.com/fr-fr/concept/<chiffres>` de cette liste, une par une ; le script
+//! `ressources/gratuits/psplus.js` ne clique QUE sur le bouton au texte exact « Ajouter à la bibliothèque » (il ne peut
+//! rien acheter) et ne lit aucune liste dans la page. L'ancienne page de catégorie (2 603 promotions PAYANTES, alerte de
+//! Firehouse du 29/12) n'est plus jamais ouverte.
 
 use crate::erreurs::{Erreur, Resultat};
 use serde::{Deserialize, Serialize};
@@ -22,80 +22,26 @@ use std::path::{Path, PathBuf};
 
 pub const SCRIPT_EPIC: &str = include_str!("../ressources/gratuits/epic.js");
 pub const SCRIPT_PSPLUS: &str = include_str!("../ressources/gratuits/psplus.js");
-/// La catégorie « nouveautés PS Plus » du Store (lien de la page officielle playstation.com/fr-fr/ps-plus/whats-new/,
-/// relevé le 02/10).
-pub const PAGE_PSPLUS: &str = "https://store.playstation.com/fr-fr/category/b3915b25-f581-43dd-95dd-a4ec50dbabe6/1";
 pub const CONNEXION_PLAYSTATION: &str = "https://store.playstation.com/fr-fr/pages/latest";
-pub const LISTE_EPIC: &str = "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=FR&allowCountries=FR";
 
-/// Un jeu offert en ce moment.
+/// Un jeu offert en ce moment (Epic, d'après la liste de Firehouse).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct JeuOffert {
     pub boutique: String,
     pub titre: String,
     /// Le nom de la page (Epic : `/p/<slug>`).
     pub slug: String,
-    /// Fin de l'offre (texte ISO).
+    /// Fin de l'offre (texte ISO ; vide si inconnue).
     pub fin: String,
     pub image: Option<String>,
     /// L'espace de noms Epic du jeu (le même que dans le catalogue du lanceur : un jeu offert déjà possédé y est
-    /// reconnu sans rien cliquer, Seb 19/11). Vide s'il manque.
+    /// reconnu sans rien cliquer, Seb 19/11). Vide s'il manque, et TOUJOURS vide pendant le coffre des fêtes (contrat
+    /// 1.81 : l'espace de noms servi est alors celui du coffre, jamais celui du jeu).
     #[serde(default)]
     pub namespace: String,
-}
-
-/// Les jeux GRATUITS en ce moment dans la réponse publique d'Epic (`now` : date ISO, pour comparer).
-pub fn lire_offerts_epic(v: &Value, now: &str) -> Vec<JeuOffert> {
-    let mut l = Vec::new();
-    for e in v["data"]["Catalog"]["searchStore"]["elements"].as_array().cloned().unwrap_or_default() {
-        if e["price"]["totalPrice"]["discountPrice"].as_i64() != Some(0) {
-            continue;
-        }
-        let offres = e["promotions"]["promotionalOffers"].as_array().cloned().unwrap_or_default();
-        let Some(o) = offres.iter().flat_map(|x| x["promotionalOffers"].as_array().cloned().unwrap_or_default()).find(|o| {
-            let (d, f) = (o["startDate"].as_str().unwrap_or(""), o["endDate"].as_str().unwrap_or(""));
-            !d.is_empty() && d <= now && now < f
-        }) else {
-            continue;
-        };
-        let slug = e["catalogNs"]["mappings"]
-            .as_array()
-            .and_then(|m| m.iter().find_map(|x| x["pageSlug"].as_str().map(String::from)))
-            .or_else(|| e["productSlug"].as_str().map(|s| s.trim_end_matches("/home").to_string()))
-            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-        let Some(slug) = slug else { continue };
-        let image = e["keyImages"].as_array().and_then(|k| {
-            k.iter()
-                .find(|i| i["type"] == "OfferImageTall")
-                .or_else(|| k.first())
-                .and_then(|i| i["url"].as_str().map(String::from))
-        });
-        l.push(JeuOffert {
-            boutique: "epic".into(),
-            titre: e["title"].as_str().unwrap_or("?").into(),
-            slug,
-            fin: o["endDate"].as_str().unwrap_or("").into(),
-            image,
-            namespace: e["namespace"].as_str().filter(|n| !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("").into(),
-        });
-    }
-    l
-}
-
-pub async fn offerts_epic() -> Resultat<Vec<JeuOffert>> {
-    let v: Value = reqwest::Client::builder()
-        .user_agent("Frogtend")
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|_| Erreur::Reseau("Connexion impossible.".into()))?
-        .get(LISTE_EPIC)
-        .send()
-        .await
-        .map_err(|e| Erreur::Reseau(format!("Epic ne répond pas ({e}).")))?
-        .json()
-        .await
-        .map_err(|_| Erreur::Serveur("Réponse d'Epic illisible.".into()))?;
-    Ok(lire_offerts_epic(&v, &maintenant_iso()))
+    /// 0.286.0 : la clé de la jaquette servie par Firehouse (`offres_gratuites::jaquette`).
+    #[serde(default)]
+    pub jaquette: Option<String>,
 }
 
 /// L'heure UTC au format ISO (comparable aux dates d'Epic).
@@ -186,20 +132,49 @@ pub enum RecoltePsPlus {
     Faite { ajoutes: u32, deja: u32, vus: u32 },
     Connexion,
     Erreur { motif: String },
+    /// 0.286.0 : la liste de Firehouse n'a aucun jeu du mois à ajouter (aucune page n'est ouverte).
+    Aucun,
 }
 
-pub fn lire_titre_psplus(titre: &str) -> Option<RecoltePsPlus> {
-    let r = titre.strip_prefix("FROGTEND:")?;
-    if r == "CONNEXION" {
-        return Some(RecoltePsPlus::Connexion);
-    }
-    if let Some(n) = r.strip_prefix("PSPLUS:") {
-        let v: Vec<u32> = n.split(':').filter_map(|x| x.parse().ok()).collect();
-        if let [ajoutes, deja, vus] = v[..] {
-            return Some(RecoltePsPlus::Faite { ajoutes, deja, vus });
-        }
-    }
-    Some(RecoltePsPlus::Erreur { motif: r.strip_prefix("ERREUR:").unwrap_or(r).to_string() })
+/// 0.286.0 : ce que le script dit d'UNE page de jeu (titre « FROGTEND:PSPLUS:<rang>:<résultat> »).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PagePsPlus {
+    /// Le bouton « Ajouter à la bibliothèque » a été cliqué, et il a disparu.
+    Ajoute,
+    /// Déjà dans la bibliothèque.
+    Deja,
+    /// Aucun bouton reconnu (rien n'est cliqué).
+    Rien,
+    Connexion,
+    Erreur(String),
+}
+
+/// Lit le titre posé par le script sur une page de jeu : (rang de la page dans la file, résultat).
+pub fn lire_titre_page_psplus(titre: &str) -> Option<(usize, PagePsPlus)> {
+    let r = titre.strip_prefix("FROGTEND:PSPLUS:")?;
+    let (rang, suite) = r.split_once(':')?;
+    let rang = rang.parse::<usize>().ok().filter(|_| rang.bytes().all(|b| b.is_ascii_digit()))?;
+    let page = match suite {
+        "AJOUTE" => PagePsPlus::Ajoute,
+        "DEJA" => PagePsPlus::Deja,
+        "RIEN" => PagePsPlus::Rien,
+        "CONNEXION" => PagePsPlus::Connexion,
+        _ => PagePsPlus::Erreur(suite.strip_prefix("ERREUR:").unwrap_or(suite).chars().take(120).collect()),
+    };
+    Some((rang, page))
+}
+
+/// La page chargée est-elle EXACTEMENT celle de la file (https, Store officiel, même concept) ? Sinon le script n'y est
+/// jamais injecté (une redirection vers une autre page du Store ne reçoit rien).
+pub fn page_psplus_attendue(url: &tauri::Url, attendue: &str) -> bool {
+    let Ok(a) = tauri::Url::parse(attendue) else { return false };
+    url.scheme() == "https" && url.port().is_none() && url.host_str() == Some("store.playstation.com") && a.host_str() == Some("store.playstation.com") && url.path().trim_end_matches('/') == a.path()
+}
+
+/// Le script d'une page de la file : son rang d'abord (le résultat le porte : un résultat en retard d'une page
+/// précédente est ignoré).
+pub fn script_psplus(rang: usize) -> String {
+    format!("window.__frogtendPsPlusRang = {rang};\n{SCRIPT_PSPLUS}")
 }
 
 /// GOG (Seb, 02/10 : « mêmes principes » qu'Epic) : la page officielle, cachée, avec la connexion propre au profil ;
@@ -1523,29 +1498,6 @@ mod tests {
     }
 
     #[test]
-    fn seuls_les_jeux_gratuits_en_ce_moment_sont_retenus() {
-        let v = json!({"data": {"Catalog": {"searchStore": {"elements": [
-            {"title": "System Shock 2", "price": {"totalPrice": {"discountPrice": 0}},
-             "promotions": {"promotionalOffers": [{"promotionalOffers": [{"startDate": "2026-10-01T15:00:00.000Z", "endDate": "2026-10-08T15:00:00.000Z"}]}]},
-             "namespace": "02d659f31e1c43a78c43fd9fd9edc089",
-             "catalogNs": {"mappings": [{"pageSlug": "system-shock-2-25th-anniversary-remaster-cb94d9"}]},
-             "keyImages": [{"type": "Thumbnail", "url": "a"}, {"type": "OfferImageTall", "url": "b"}]},
-            {"title": "Payant", "price": {"totalPrice": {"discountPrice": 1999}}},
-            {"title": "À venir", "price": {"totalPrice": {"discountPrice": 0}},
-             "promotions": {"promotionalOffers": [], "upcomingPromotionalOffers": [{}]}},
-            {"title": "Slug douteux", "price": {"totalPrice": {"discountPrice": 0}},
-             "promotions": {"promotionalOffers": [{"promotionalOffers": [{"startDate": "2026-10-01T15:00:00.000Z", "endDate": "2026-10-08T15:00:00.000Z"}]}]},
-             "catalogNs": {"mappings": [{"pageSlug": "../../evil"}]}}
-        ]}}}});
-        let l = lire_offerts_epic(&v, "2026-10-02T03:00:00.000Z");
-        assert_eq!(l.len(), 1);
-        assert_eq!(l[0].slug, "system-shock-2-25th-anniversary-remaster-cb94d9");
-        assert_eq!(l[0].image.as_deref(), Some("b"));
-        assert_eq!(l[0].namespace, "02d659f31e1c43a78c43fd9fd9edc089", "l'espace de noms, pour reconnaître un jeu déjà possédé");
-        assert!(lire_offerts_epic(&v, "2026-10-09T00:00:00.000Z").is_empty(), "offre terminée");
-    }
-
-    #[test]
     fn obtenu_seulement_avec_la_preuve_d_epic() {
         assert_eq!(apres_controle(Some(Obtention::Deja)), Obtention::Obtenu);
         assert!(matches!(apres_controle(None), Obtention::Erreur(_)));
@@ -1614,20 +1566,55 @@ mod tests {
 
     #[test]
     fn le_bilan_ps_plus_se_lit_dans_le_titre() {
-        assert_eq!(lire_titre_psplus("FROGTEND:PSPLUS:2:3:7"), Some(RecoltePsPlus::Faite { ajoutes: 2, deja: 3, vus: 7 }));
-        assert_eq!(lire_titre_psplus("FROGTEND:CONNEXION"), Some(RecoltePsPlus::Connexion));
-        assert_eq!(lire_titre_psplus("FROGTEND:ERREUR:délai dépassé"), Some(RecoltePsPlus::Erreur { motif: "délai dépassé".into() }));
-        assert_eq!(lire_titre_psplus("FROGTEND:PSPLUS:x"), Some(RecoltePsPlus::Erreur { motif: "PSPLUS:x".into() }));
-        assert_eq!(lire_titre_psplus("PlayStation Store"), None);
+        assert_eq!(lire_titre_page_psplus("FROGTEND:PSPLUS:2:AJOUTE"), Some((2, PagePsPlus::Ajoute)));
+        assert_eq!(lire_titre_page_psplus("FROGTEND:PSPLUS:0:DEJA"), Some((0, PagePsPlus::Deja)));
+        assert_eq!(lire_titre_page_psplus("FROGTEND:PSPLUS:0:RIEN"), Some((0, PagePsPlus::Rien)));
+        assert_eq!(lire_titre_page_psplus("FROGTEND:PSPLUS:1:CONNEXION"), Some((1, PagePsPlus::Connexion)));
+        assert_eq!(lire_titre_page_psplus("FROGTEND:PSPLUS:1:ERREUR:délai dépassé"), Some((1, PagePsPlus::Erreur("délai dépassé".into()))));
+        assert_eq!(lire_titre_page_psplus("FROGTEND:PSPLUS:+1:AJOUTE"), None);
+        assert_eq!(lire_titre_page_psplus("FROGTEND:PSPLUS:2:3:7"), Some((2, PagePsPlus::Erreur("3:7".into()))));
+        assert_eq!(lire_titre_page_psplus("FROGTEND:CONNEXION"), None);
+        assert_eq!(lire_titre_page_psplus("PlayStation Store"), None);
+        // Le bilan rendu à l'interface (noms d'états lus par `RecoltePsPlus` de src/lib/api.ts).
+        assert_eq!(serde_json::to_value(RecoltePsPlus::Aucun).unwrap(), json!({"etat": "aucun"}));
+        let api = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/api.ts")).unwrap();
+        for e in ["'faite'", "'connexion'", "'erreur'", "'aucun'"] {
+            assert!(api.contains(&format!("etat: {e}")), "{e}");
+        }
+    }
+
+    #[test]
+    fn seule_la_page_du_concept_attendu_recoit_le_script() {
+        let a = "https://store.playstation.com/fr-fr/concept/217012";
+        let u = |s: &str| tauri::Url::parse(s).unwrap();
+        assert!(page_psplus_attendue(&u(a), a));
+        assert!(page_psplus_attendue(&u("https://store.playstation.com/fr-fr/concept/217012/?x=1"), a));
+        for autre in [
+            "https://store.playstation.com/fr-fr/concept/2170120",
+            "https://store.playstation.com/fr-fr/category/b3915b25-f581-43dd-95dd-a4ec50dbabe6/1",
+            "https://store.playstation.com/fr-fr/product/EP0001-CUSA00001_00-X",
+            "http://store.playstation.com/fr-fr/concept/217012",
+            "https://store.playstation.com.evil.net/fr-fr/concept/217012",
+            "https://store.playstation.com:444/fr-fr/concept/217012",
+            "https://my.account.sony.com/fr-fr/concept/217012",
+        ] {
+            assert!(!page_psplus_attendue(&u(autre), a), "{autre}");
+        }
+        assert!(script_psplus(3).starts_with("window.__frogtendPsPlusRang = 3;\n") && script_psplus(3).ends_with(SCRIPT_PSPLUS));
     }
 
     #[test]
     fn le_script_ps_plus_ne_peut_rien_acheter() {
-        // Un seul clic dans tout le script, sur « Ajouter à la bibliothèque », et seulement sur le Store officiel.
-        assert!(SCRIPT_PSPLUS.contains("location.hostname !== 'store.playstation.com'"));
-        assert_eq!(SCRIPT_PSPLUS.matches(".click()").count(), 1);
-        assert!(SCRIPT_PSPLUS.replace("\r\n", "\n").contains("if (bouton && estAjout(bouton)) {\n        bouton.click();"));
-        assert!(PAGE_PSPLUS.starts_with("https://store.playstation.com/"));
+        // Un seul clic dans tout le script, sur « Ajouter à la bibliothèque » (texte EXACT), et seulement sur une page
+        // de concept du Store officiel ; aucune liste lue dans la page, aucune navigation (la file est au cœur).
+        let s = SCRIPT_PSPLUS.replace("\r\n", "\n");
+        assert!(s.contains("location.hostname !== 'store.playstation.com'"));
+        assert_eq!(s.matches(".click()").count(), 1);
+        assert!(s.contains("if (bouton && estAjout(bouton)) {\n        bouton.click();"));
+        assert!(s.contains("const estAjout = (b) => AJOUTS.includes(texte(b));"));
+        for interdit in ["location.href =", "location.assign", "sessionStorage", "/product/", "category", "b3915b25"] {
+            assert!(!s.contains(interdit), "{interdit}");
+        }
     }
 
     #[test]
@@ -2192,17 +2179,5 @@ mod tests {
         let m = maintenant_iso();
         assert_eq!(m.len(), 24);
         assert!(m.starts_with("20") && m.ends_with(".000Z") && m.as_bytes()[10] == b'T');
-    }
-}
-
-#[cfg(test)]
-mod essais {
-    /// La vraie liste publique d'Epic (lecture seule, sans compte).
-    #[tokio::test]
-    #[ignore]
-    async fn essai_offerts_epic() {
-        for j in super::offerts_epic().await.unwrap() {
-            println!("{} | {} | fin {} | image {}", j.titre, j.slug, j.fin, j.image.is_some());
-        }
     }
 }

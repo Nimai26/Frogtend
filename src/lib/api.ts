@@ -1789,16 +1789,50 @@ export interface LectureLuna {
 export type RecoltePsPlus =
   | { etat: 'faite'; ajoutes: number; deja: number; vus: number }
   | { etat: 'connexion' }
-  | { etat: 'erreur'; motif: string };
+  | { etat: 'erreur'; motif: string }
+  /** 0.286.0 : la liste de Firehouse n'a aucun jeu du mois à ajouter (aucune page ouverte). */
+  | { etat: 'aucun' };
 
-/** Un jeu offert en ce moment (lot 9). */
+/** Un jeu offert en ce moment (lot 9 ; Epic, d'après la liste de Firehouse depuis 0.286.0). */
 export interface JeuOffert {
   boutique: string;
   titre: string;
   slug: string;
   fin: string;
   image: string | null;
+  /** 0.286.0 : la clé de la jaquette servie par Firehouse (`adresseJaquetteOffre`). */
+  jaquette?: string | null;
   obtenu: boolean;
+}
+
+/** 0.286.0 (contrat 1.81) : une offre de la liste de Firehouse, revalidée par le cœur. */
+export interface OffreGratuite {
+  boutique: 'epic' | 'gog' | 'psplus' | 'prime';
+  titre: string;
+  ids: { epic_slug: string | null; epic_namespace: string | null; gog_slug: string | null; ps_concept_id: string | null };
+  url: string | null;
+  debut: string | null;
+  fin: string | null;
+  fin_approx: boolean;
+  /** La clé de la jaquette (24 hexadécimaux). */
+  jaquette: string | null;
+  type: 'jeu' | 'dlc' | 'mystere';
+  recuperation: 'compte' | 'luna' | 'code' | null;
+  boutique_cible: string | null;
+  abonnement: string | null;
+  plateformes: string[];
+  a_venir: boolean;
+  coffre: boolean;
+}
+
+/** 0.286.0 : la liste gardée pour le profil ; `echec` : la dernière lecture a échoué (« liste du <date> »). */
+export interface OffresVues {
+  offres: OffreGratuite[];
+  releve_le: string | null;
+  /** Secondes depuis 1970. */
+  recue_le: number;
+  echec: boolean;
+  sources: Record<string, { ok: boolean; erreur: string | null; releve_le: string | null }>;
 }
 
 /** Lot LU2b-1 : la vérification du compte Epic du profil. `connecte` : vrai, faux, null si pas sûr ; `retenue` (connecté
@@ -2624,6 +2658,7 @@ export const api = {
   /** `possedes` : le profil a accepté les jeux de ses comptes (lot B) ; un jeu offert déjà dans le compte Epic du
    * lanceur est alors « obtenu » sans clic. */
   gratuitsListe: (possedes = false) => appeler<JeuOffert[]>('gratuits_liste', { possedes }),
+  gratuitsOffres: () => appeler<OffresVues | null>('gratuits_offres'),
   /** `ouverture` (lot LU2b-1) : le numéro de cette fenêtre, rendu dans l'événement `gratuits-epic-fermee`. */
   gratuitsConnexionEpic: (ouverture: number) => appeler<void>('gratuits_connexion_epic', { ouverture }),
   /** Le vrai état du compte Epic du profil (page cachée) : connecté vrai, faux, ou null si pas sûr ; et, connecté, si
@@ -2657,7 +2692,7 @@ export const api = {
   gratuitsLunaLotNoter: (profil: string, etape: EtapeLotLuna, compteurs: CompteursLotLuna) => appeler<void>('gratuits_luna_lot_noter', { profil, etape, compteurs }),
   gratuitsConnexionPlaystation: () => appeler<void>('gratuits_connexion_playstation'),
   /** `profil` et `programme` : comme `gratuitsRecuperer`. */
-  gratuitsPsPlus: (profil: string, programme: boolean) => appeler<RecoltePsPlus>('gratuits_psplus', { profil, programme }),
+  gratuitsPsPlus: (profil: string, programme: boolean, concept: string | null = null) => appeler<RecoltePsPlus>('gratuits_psplus', { profil, programme, concept }),
   /** `profil` et `programme` : comme `gratuitsRecuperer`. */
   gratuitsObtenirEpic: (slug: string, profil: string, programme: boolean) => appeler<{ etat: string; motif?: string }>('gratuits_obtenir_epic', { slug, profil, programme }),
   /** L'icône du lanceur d'une boutique installé sur ce PC (`data:image/png;base64,…`), `null` : la pastille garde son texte. */
@@ -3214,6 +3249,9 @@ export function adresseLogoDuJeu(id: number): string {
 
 /** La jaquette officielle d'un jeu de boutique (servie et gardée en cache par le cœur). */
 export const adresseImageBoutique = (boutique: string, id: string) => `http://boutique.localhost/${boutique}/${encodeURIComponent(id)}`;
+
+/** 0.286.0 : la jaquette d'un jeu offert, servie par Firehouse (avec le jeton du profil ouvert). */
+export const adresseJaquetteOffre = (cle: string) => `http://boutique.localhost/offre/${encodeURIComponent(cle)}`;
 
 /** Une image publique de boutique (GOG, Steam), servie et gardée en cache par le cœur. */
 export const adresseImageParUrl = (url: string, largeur?: LargeurImage) =>

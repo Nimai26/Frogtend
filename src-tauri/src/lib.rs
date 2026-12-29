@@ -34,6 +34,7 @@ pub mod medias;
 pub mod memoire_courte;
 pub mod locale;
 pub mod gratuits;
+pub mod offres_gratuites;
 pub mod epic_confirmation;
 pub mod luna_action;
 pub mod gog_galaxy;
@@ -407,6 +408,20 @@ fn origine_de_l_application(origine: Option<&str>) -> String {
 fn repondre_boutique(app: &tauri::AppHandle, chemin: &str, parametres: Option<&str>) -> tauri::http::Response<Vec<u8>> {
     let cache = app.state::<noyau::Noyau>().dossier.join("images-boutiques");
     let mut morceaux = chemin.trim_matches('/').splitn(2, '/');
+    // 0.286.0 : « offre/<clé> » : la jaquette d'un jeu offert, servie par Firehouse avec le jeton du profil OUVERT
+    // (gardée pour ce profil) : jamais gardée par le navigateur, dont le cache est commun à tous les profils.
+    if let Some(cle) = chemin.trim_matches('/').strip_prefix("offre/") {
+        let noyau = app.state::<noyau::Noyau>();
+        return match tauri::async_runtime::block_on(commandes::jaquette_offre(&noyau, cle)) {
+            Some(octets) => tauri::http::Response::builder()
+                .status(200)
+                .header("Content-Type", type_d_image(&octets))
+                .header("Cache-Control", "no-store")
+                .body(octets)
+                .unwrap(),
+            None => reponse_vide(404),
+        };
+    }
     let image = match (morceaux.next(), morceaux.next()) {
         (Some("steam"), Some(appid)) => tauri::async_runtime::block_on(boutiques::image_steam(&cache, appid)),
         // « image/<adresse encodée> » : une image publique d'un hôte autorisé (GOG, Steam, Amazon).
@@ -875,6 +890,7 @@ pub fn run() {
             commandes::boutique_fiche,
             commandes::nuage_steam_abriter,
             commandes::gratuits_liste,
+            commandes::gratuits_offres,
             commandes::gratuits_connexion_epic,
             commandes::gratuits_verifier_epic,
             commandes::gratuits_deconnecter_epic,

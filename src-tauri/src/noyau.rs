@@ -500,6 +500,8 @@ impl Noyau {
             // `mods-pc` (retours, correspondances, candidats) n'est pas une réponse de Firehouse et reste.
             "mods-pc/listes",
             "mods-pc/packs",
+            // 0.286.0 : les jaquettes des jeux offerts reçues par l'ancien jeton (contrat 1.81).
+            "gratuits/jaquettes",
         ];
         for sous in sous_dossiers {
             let d = dossier.join(sous);
@@ -519,6 +521,9 @@ impl Noyau {
         // SV4 : les recettes reçues par l'ancien jeton.
         let _ = std::fs::remove_file(crate::serveurs::fichier_recettes(dossier));
         crate::serveurs::oublier_compte(dossier);
+        // 0.286.0 : la liste des jeux offerts reçue par l'ancien jeton (contrat 1.81). La liste Luna du profil et ses
+        // « obtenus » ne sont PAS des réponses de Firehouse : ils restent.
+        let _ = std::fs::remove_file(crate::offres_gratuites::fichier(dossier));
         self.journaliser(&format!("profil {id} : jeton d'un autre compte Firehouse, ce qui avait été reçu est oublié"));
         Ok(())
     }
@@ -3978,7 +3983,7 @@ mod tests {
         assert_eq!(n.profils.trouver(&id).unwrap().compte.as_deref(), Some("seb#admin"), "retenu aussi dans le profil");
         assert!(n.est_admin().await);
         let remplir = || {
-            for r in ["jaquettes/1-400-j1.img", "visuels/1/fond-1000-f1.img", "systemes/0123abcd/fond-1000-f1.img", "documents/1/documents.json", "documents/1/3.pdf", "derniere-sauvegarde.json", "mods-switch/01007EF00011E000.json", "contenus-switch-noms/010055D009F78000.json", "mods-pc/listes/cyberpunk2077/0123.json", "mods-pc/packs/cyberpunk2077.json", "mods-pc/retours.json"] {
+            for r in ["jaquettes/1-400-j1.img", "visuels/1/fond-1000-f1.img", "systemes/0123abcd/fond-1000-f1.img", "documents/1/documents.json", "documents/1/3.pdf", "derniere-sauvegarde.json", "mods-switch/01007EF00011E000.json", "contenus-switch-noms/010055D009F78000.json", "mods-pc/listes/cyberpunk2077/0123.json", "mods-pc/packs/cyberpunk2077.json", "mods-pc/retours.json", "gratuits/offres.json", "gratuits/jaquettes/3f2a0123456789abcdef0123", "gratuits/luna.json", "gratuits/obtenus.json"] {
                 std::fs::create_dir_all(p.join(r).parent().unwrap()).unwrap();
                 std::fs::write(p.join(r), b"x").unwrap();
             }
@@ -4006,6 +4011,9 @@ mod tests {
         assert!(!p.join("mods-pc").join("listes").exists(), "les premières pages de « Trouver des mods » de l'ancien jeton partent");
         assert!(!p.join("mods-pc").join("packs").exists(), "la liste des packs de l'ancien jeton part");
         assert!(p.join("mods-pc").join("retours.json").exists(), "le reste de mods-pc n'est pas une réponse de Firehouse");
+        // 0.286.0 : la liste des jeux offerts et ses jaquettes partent ; la liste Luna et les obtenus du profil restent.
+        assert!(!p.join("gratuits/offres.json").exists() && !p.join("gratuits/jaquettes").exists());
+        assert!(p.join("gratuits/luna.json").exists() && p.join("gratuits/obtenus.json").exists());
         assert!(!p.join("documents/1/documents.json").exists());
         assert!(p.join("documents/1/3.pdf").exists());
         assert!(vieille.verrou_vivant().is_err(), "une synchronisation en cours avec l'ancien jeton n'écrit plus rien");

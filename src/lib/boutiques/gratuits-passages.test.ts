@@ -428,7 +428,7 @@ describe('le profil et « programmé » transmis au cœur (C3/A1)', () => {
   it('la chaîne passe le profil de la minuterie et true', async () => {
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true', 'gog:seb:true']);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
   });
   it('sans profil ouvert : rien ne part', async () => {
     etatSimule.profilOuvert = null;
@@ -514,15 +514,14 @@ describe('« Tout obtenir » d’Epic (I1)', () => {
 });
 
 describe('la chaîne des passages', () => {
-  it('Epic, PS Plus, GOG l’un après l’autre, puis les jeux du compte GOG ; dates notées après', async () => {
+  it('Epic puis GOG l’un après l’autre (PS Plus automatique repoussé, 0.286.0), puis les jeux du compte GOG ; dates notées après', async () => {
     demarrerMinuterieGratuits('seb', { lireGog });
     await tourMaintenant();
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true', 'gog:seb:true']);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
     expect(appels.at(-1)).toBe('lireGog');
     expect(lireGog).toHaveBeenCalledWith('seb');
     expect(dates()).toEqual([
       ['gratuits.derniere', S0],
-      ['gratuits.psplusDernier', S0],
       ['gratuits.gogDernier', S0],
     ]);
   });
@@ -535,8 +534,6 @@ describe('la chaîne des passages', () => {
       'garde',
       'epic:jeu-a:seb:true',
       'garde',
-      'psplus:seb:true',
-      'garde',
       'gog:seb:true',
       'garde',
       'lireGog',
@@ -545,14 +542,14 @@ describe('la chaîne des passages', () => {
 
   it('la date est notée APRÈS le passage, jamais avant', async () => {
     let noteAvant = false;
-    reponses.psplus = async () => {
-      noteAvant = reglages.some(([c]) => c === 'gratuits.psplusDernier');
-      return { etat: 'faite', ajoutes: 1, deja: 0, vus: 1 };
+    reponses.gog = async () => {
+      noteAvant = reglages.some(([c]) => c === 'gratuits.gogDernier');
+      return { etat: 'faite', obtenus: ['X'], deja: 0, a_finir: 0 };
     };
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
     expect(noteAvant).toBe(false);
-    expect(reglages).toContainEqual(['gratuits.psplusDernier', S0]);
+    expect(reglages).toContainEqual(['gratuits.gogDernier', S0]);
   });
 
   it('une page montrée (erreur GOG) : la date est notée, pas de nouvelle fenêtre avant un jour (I3 b)', async () => {
@@ -569,16 +566,15 @@ describe('la chaîne des passages', () => {
     expect(passages()).toEqual([]);
   });
 
-  it('PS Plus en erreur : la semaine normale, jamais 6 h', async () => {
-    reponses.psplus = async () => ({ etat: 'erreur', motif: 'x' });
+  it('0.286.0 (Seb 29/12) : PS Plus n’est jamais lancé tout seul, même la case cochée ; le réglage est gardé', async () => {
+    profil.gratuits.psplus = true;
+    profil.gratuits.suspendus.psplus = true;
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(dates()).toContainEqual(['gratuits.psplusDernier', S0]);
-    appels.length = 0;
-    vi.setSystemTime(T0 + 2 * JOUR_S * 1000);
-    Object.assign(profil.gratuits, { derniere: S0 + 2 * JOUR_S, gogDernier: S0 + 2 * JOUR_S });
-    await tourMaintenant();
-    expect(passages()).toEqual([]);
+    expect(passages().filter((a) => a.startsWith('psplus:'))).toEqual([]);
+    expect(reglages.map(([c]) => c).filter((c) => c.includes('psplus'))).toEqual([]);
+    expect(profil.gratuits.psplus).toBe(true);
+    expect(phraseSuspendu('psplus')).toBeNull();
   });
 
   it('un compte déconnecté (GOG) : aucune date, suspendu, un seul message, jamais « fenêtre ouverte » (I3 a)', async () => {
@@ -610,15 +606,15 @@ describe('la chaîne des passages', () => {
     expect(passages()).toContain('gog:seb:true');
   });
 
-  it('Epic et PS Plus déconnectés : suspendus aussi, chacun son message', async () => {
+  it('Epic et GOG déconnectés : suspendus aussi, chacun son message', async () => {
     reponses.epic = async () => ({ etat: 'connexion' });
-    reponses.psplus = async () => ({ etat: 'connexion' });
+    reponses.gog = async () => ({ etat: 'connexion', obtenus: [], deja: 0, a_finir: 0 });
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(profil.gratuits.suspendus).toMatchObject({ epic: true, psplus: true, gog: false });
+    expect(profil.gratuits.suspendus).toMatchObject({ epic: true, psplus: false, gog: true });
     expect(toasts).toEqual([
       [MESSAGES_SUSPENDU.epic, 'alerte'],
-      [MESSAGES_SUSPENDU.psplus, 'alerte'],
+      [MESSAGES_SUSPENDU.gog, 'alerte'],
     ]);
     // Une connexion vue pour un autre profil ne lève rien.
     etatSimule.profilOuvert = { id: 'flip' };
@@ -627,26 +623,26 @@ describe('la chaîne des passages', () => {
   });
 
   it('un échec muet : gardé dans le profil, la chaîne s’arrête, pas de nouvel essai avant 6 h (I3 c)', async () => {
-    reponses.psplus = async () => {
+    reponses.gog = async () => {
       throw { sorte: 'disque', motif: 'réseau' };
     };
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true']);
-    expect(reglages).toContainEqual(['gratuits.essais.psplus', S0]);
-    expect(reglages.map(([c]) => c)).not.toContain('gratuits.psplusDernier');
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
+    expect(reglages).toContainEqual(['gratuits.essais.gog', S0]);
+    expect(reglages.map(([c]) => c)).not.toContain('gratuits.gogDernier');
     appels.length = 0;
     vi.setSystemTime(T0 + (REESSAI_S - 60) * 1000);
     await tourMaintenant();
-    expect(passages()).toEqual(['gog:seb:true']);
+    expect(passages()).toEqual([]);
     appels.length = 0;
-    reponses.psplus = async () => ({ etat: 'faite', ajoutes: 0, deja: 2, vus: 2 });
+    reponses.gog = async () => ({ etat: 'aucun', obtenus: [], deja: 0, a_finir: 0 });
     const t = T0 + REESSAI_S * 1000;
     vi.setSystemTime(t);
     await tourMaintenant();
-    expect(passages()).toEqual(['psplus:seb:true']);
+    expect(passages()).toEqual(['gog:seb:true']);
     // Réussi : l'échec gardé est effacé.
-    expect(reglages).toContainEqual(['gratuits.essais.psplus', 0]);
+    expect(reglages).toContainEqual(['gratuits.essais.gog', 0]);
   });
 
   it('une liste Epic illisible : échec gardé, la chaîne s’arrête (I3 d)', async () => {
@@ -726,14 +722,14 @@ describe('la chaîne des passages', () => {
   });
 
   it('un profil changé pendant un passage : rien n’est noté dans les réglages de l’autre, la chaîne s’arrête', async () => {
-    reponses.psplus = async () => {
+    reponses.gog = async () => {
       etatSimule.profilOuvert = { id: 'flip' };
-      return { etat: 'connexion' };
+      return { etat: 'connexion', obtenus: [], deja: 0, a_finir: 0 };
     };
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
     expect(dates()).toEqual([['gratuits.derniere', S0]]);
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true']);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
     // Seul le bilan d'Epic (dit à seb, avant le changement) ; rien pour flip.
     expect(toasts).toEqual([[bilanEpic(1), undefined]]);
     expect(nombreToastsEnAttente()).toBe(0);
@@ -784,14 +780,14 @@ describe('la chaîne des passages', () => {
 
 describe('les profils et l’état relus au bon moment (M11, I1, T23, T26)', () => {
   it('le profil change pendant l’écriture d’un réglage du passage : la date n’est pas notée chez l’autre', async () => {
-    // Le passage PS Plus se finit normalement, mais le profil change pendant `noterConnexion` (après la réponse).
+    // Le passage GOG se finit normalement, mais le profil change pendant `noterConnexion` (après la réponse).
     surReglage.f = (c) => {
-      if (c === 'gratuits.connectes.psplus') etatSimule.profilOuvert = { id: 'flip' };
+      if (c === 'gratuits.connectes.gog') etatSimule.profilOuvert = { id: 'flip' };
     };
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
     expect(dates()).toEqual([['gratuits.derniere', S0]]);
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true']);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
   });
   it('« Tout obtenir » : le profil change entre deux jeux (pendant l’écriture du premier) : le jeu 2 n’est jamais demandé', async () => {
     reponses.liste = [
@@ -848,7 +844,7 @@ describe('la minuterie', () => {
     expect(passages()).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     await vider();
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true', 'gog:seb:true']);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
     appels.length = 0;
     await vi.advanceTimersByTimeAsync(PERIODE_TOUR_MS - DELAI_PREMIER_TOUR_MS);
     await vider();
@@ -864,7 +860,7 @@ describe('la minuterie', () => {
     demarrerMinuterieGratuits('seb');
     await vi.advanceTimersByTimeAsync(DELAI_PREMIER_TOUR_MS);
     await vider();
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true', 'gog:seb:true']);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
     expect(vi.getTimerCount()).toBe(1);
     arreterMinuterieGratuits();
     expect(profilDeLaMinuterie()).toBeNull();
@@ -930,7 +926,7 @@ describe('la minuterie', () => {
     expect(passages()).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     await vider();
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true', 'gog:seb:true']);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
   });
 
   it('une seule chaîne : un tour pendant qu’une autre tourne ne relance rien en parallèle', async () => {
@@ -945,7 +941,7 @@ describe('la minuterie', () => {
     finir();
     await premier;
     await second;
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true', 'gog:seb:true']);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
   });
 });
 
@@ -1037,13 +1033,13 @@ describe('contre-relecture : fenêtres déjà ouvertes, clics et profils (N1, M1
   });
   it('N1 : la fenêtre de la boutique est déjà ouverte (refus « fenetre_ouverte » du cœur) : rien noté, rien dit', async () => {
     expect(motifReport({ sorte: 'refus', motif: 'passage-reporte:fenetre_ouverte' })).toBe('fenetre_ouverte');
-    reponses.psplus = async () => {
+    reponses.gog = async () => {
       throw { sorte: 'refus', motif: 'passage-reporte:fenetre_ouverte' };
     };
     demarrerMinuterieGratuits('seb');
     await tourMaintenant();
-    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'psplus:seb:true']);
-    expect(reglages.map(([c]) => c).filter((c) => c.includes('psplus'))).toEqual([]);
+    expect(passages()).toEqual(['epic:jeu-a:seb:true', 'gog:seb:true']);
+    expect(reglages.map(([c]) => c).filter((c) => c.includes('gog'))).toEqual([]);
     expect(toasts).toEqual([[bilanEpic(1), undefined]]);
   });
   it('M1 : un clic sur « Tout obtenir » avec une liste illisible le dit', async () => {

@@ -2,7 +2,7 @@
   // « Mes boutiques » (lot 9) : les jeux possédés sur les comptes de la personne (Steam d'abord). Ils restent dans son
   // Frogtend et ne remontent jamais dans Firehouse. Jouer et installer passent par la boutique elle-même.
   import { onMount, tick, untrack } from 'svelte';
-  import { adresseImageBoutique, adresseImageParUrl, duree, type JeuBoutique } from '$lib/api';
+  import { adresseImageBoutique, adresseImageParUrl, adresseJaquetteOffre, duree, type JeuBoutique, type OffreGratuite } from '$lib/api';
   import { galaxy, importerGalaxy, lireGalaxy, nomPlateforme, ouvrirDansGalaxy } from '$lib/boutiques/galaxy.svelte';
   import {
     confirmationEpicEnCoursDuProfil,
@@ -21,6 +21,14 @@
     connexionPlaystation,
     gratuits,
     lireGratuits,
+    jeuxDuMoisPsPlus,
+    offresEpicAVenir,
+    offresGog,
+    phraseDateOffre,
+    phraseListeDu,
+    phraseListeEpic,
+    psplusDansBibliotheque,
+    sourcesEnPanne,
     obtenir,
     obtenirTout,
     recolterPsPlus,
@@ -28,6 +36,14 @@
     reglerToutSeul,
     recuperer,
   } from '$lib/boutiques/gratuits.svelte';
+  // 0.286.0 (contrat 1.81) : la liste de Firehouse, gardée pour le profil (Epic à venir, PS Plus, GOG).
+  const offresVues = $derived(gratuits.offres?.offres ?? []);
+  const aVenirEpic = $derived(offresEpicAVenir(offresVues));
+  const moisPsPlus = $derived(jeuxDuMoisPsPlus(offresVues));
+  const offreGog = $derived(offresGog(offresVues));
+  const listeDu = $derived(phraseListeDu(gratuits.offres));
+  const pannes = $derived(sourcesEnPanne(gratuits.offres));
+  const sansJeuEpic = $derived(phraseListeEpic(gratuits.liste.length, gratuits.offres, gratuits.erreurListe));
   import BlocAmazonLuna from '$lib/boutiques/BlocAmazonLuna.svelte';
   import { etat, reglerProfil } from '$lib/etat.svelte';
   import { connecteASteam, connexionSteam, connexionSteamExpiree, importerSteam, importSteamEnCours, libelleCompteSecours, lireSteam, mettreAJourSteam, oublierSteam, ouvrirDansSteam, steam } from '$lib/boutiques/steam.svelte';
@@ -181,6 +197,28 @@
   );
 </script>
 
+{#snippet psplusAction(o: OffreGratuite)}
+  {#if psplusDansBibliotheque(o.ids.ps_concept_id)}
+    <span class="tag ok">✅ Dans ta bibliothèque</span>
+  {:else if o.ids.ps_concept_id}
+    <button class="btn petit primary" aria-disabled={gratuits.psplusEnCours} onclick={() => o.ids.ps_concept_id && recolterPsPlus(false, o.ids.ps_concept_id)}>
+      {gratuits.psplusEnCours && gratuits.psplusConcept === o.ids.ps_concept_id ? 'En cours…' : '🎮 Ajouter'}
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet carteOffre(o: OffreGratuite, action?: import('svelte').Snippet<[OffreGratuite]>)}
+  <div class="carte">
+    <span class="image">
+      <span class="remplacement">{o.titre}</span>
+      {#if o.jaquette}<img src={adresseJaquetteOffre(o.jaquette)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).hidden = true)} />{/if}
+    </span>
+    <span class="nom">{o.titre}</span>
+    {#if phraseDateOffre(o)}<span class="muted">{phraseDateOffre(o)}</span>{/if}
+    {#if action}{@render action(o)}{/if}
+  </div>
+{/snippet}
+
 <div class="boutiques">
   <header>
     <h1>🛒 Mes boutiques</h1>
@@ -229,10 +267,11 @@
           <div class="carte">
             <span class="image">
               <span class="remplacement">{j.titre}</span>
-              {#if j.image}<img src={adresseImageParUrl(j.image)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).hidden = true)} />{/if}
+              {#if j.jaquette}<img src={adresseJaquetteOffre(j.jaquette)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).hidden = true)} />
+              {:else if j.image}<img src={adresseImageParUrl(j.image)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLElement).hidden = true)} />{/if}
             </span>
             <span class="nom">{j.titre}</span>
-            <span class="muted">jusqu’au {new Date(j.fin).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</span>
+            {#if phraseDateOffre({ debut: null, fin: j.fin || null, fin_approx: false, a_venir: false })}<span class="muted">{phraseDateOffre({ debut: null, fin: j.fin || null, fin_approx: false, a_venir: false })}</span>{/if}
             {#if j.obtenu}
               <span class="tag ok">✅ Dans ta bibliothèque</span>
             {:else}
@@ -243,8 +282,17 @@
           </div>
         {/each}
       </div>
-    {:else}
-      <p class="muted">Aucun jeu offert lu pour l’instant (connexion à Internet ?).</p>
+    {:else if sansJeuEpic}
+      <p class="muted">{sansJeuEpic}</p>
+    {/if}
+    {#if listeDu}<p class="muted">{listeDu}</p>{/if}
+    {#each pannes as p (p)}<p class="muted">{p}</p>{/each}
+    {#if aVenirEpic.length}
+      <!-- 0.286.0 : les offres à venir et les jeux mystère, à part et sans bouton (rien ne se récupère avant le début). -->
+      <h3 class="a-venir">À venir sur Epic</h3>
+      <div class="grille offerts">
+        {#each aVenirEpic as o, i (i)}{@render carteOffre(o)}{/each}
+      </div>
     {/if}
 
     <div class="tete psplus">
@@ -257,19 +305,25 @@
       {:else}
         <button class="btn" onclick={connexionPlaystation}>🔑 Se connecter à PlayStation</button>
       {/if}
-      <button class="btn primary" onclick={() => recolterPsPlus(false)} disabled={gratuits.psplusEnCours}>
+      <!-- Le bouton garde le focus pendant l'ajout (aria-disabled, jamais disabled ; le gardien est dans recolterPsPlus). -->
+      <button class="btn primary" onclick={() => recolterPsPlus(false)} aria-disabled={gratuits.psplusEnCours}>
         {gratuits.psplusEnCours ? 'En cours… (quelques minutes)' : '🎮 Ajouter les jeux du mois'}
       </button>
     </div>
-    <label class="auto">
-      <input
-        type="checkbox"
-        checked={etat.profil.gratuits.psplus}
-        onchange={(e) => reglerToutSeul('psplus', e.currentTarget.checked)}
-      />
-      J’ai PS Plus : les ajouter tout seul (une fois par semaine, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Frogtend ne clique que sur « Ajouter à la bibliothèque » : il ne peut rien acheter.
-    </label>
-    {#if phraseSuspendu('psplus')}<p class="ligne-epic alerte" role="status"><span>{phraseSuspendu('psplus')}</span></p>{/if}
+    <!-- 0.286.0 (Seb 29/12) : l'ajout automatique est repoussé après la bêta (la case est retirée, son réglage gardé). La
+         liste vient de Firehouse ; Frogtend n'ouvre que la page de chacun de ces jeux. -->
+    <p class="muted">Frogtend ouvre seulement la page de chacun des jeux du mois ci-dessous et ne clique que sur « Ajouter à la bibliothèque » : il ne peut rien acheter. Il faut l’abonnement PS Plus.</p>
+    {#if moisPsPlus.length}
+      <div class="grille offerts">
+        {#each moisPsPlus as o, i (i)}
+          <!-- 0.286.0 (Seb 29/12 « avoir les deux ») : « Ajouter » pour CE jeu seulement (même commande, file d'un seul
+               concept revérifié par le cœur). aria-disabled pendant un passage, le gardien est dans recolterPsPlus. -->
+          {@render carteOffre(o, psplusAction)}
+        {/each}
+      </div>
+    {:else}
+      <p class="muted">Aucun jeu du mois lu pour l’instant.</p>
+    {/if}
 
     <!-- Lot C4a : GOG a son propre bloc « Mon compte GOG » (jeu offert + jeux du compte), plus bas. -->
     <!-- Lot LU1 : Amazon Prime, lu sur Luna ; les offres sur leur PAGE à part (décision de Seb, 19/12). La case « tout
@@ -341,6 +395,12 @@
         <button class="btn petit" aria-disabled={gogOccupe()} onclick={connexionGog}>Me reconnecter</button>
       {/if}
     </div>
+    {#if offreGog.length}
+      <!-- 0.286.0 : le jeu offert par GOG, d'après la liste de Firehouse (la récupération ne change pas). -->
+      <div class="grille offerts">
+        {#each offreGog as o, i (i)}{@render carteOffre(o)}{/each}
+      </div>
+    {/if}
     {#if comptesGog.length}
       <!-- Lot C4b (Seb 22/11 : « les deux comptes ») : chaque compte, son pseudo (jamais son numéro), ses jeux, et
            « Oublier ». Les boutons gardent le focus quand ils attendent (aria-disabled ; le gardien est dans
@@ -602,6 +662,9 @@
   }
   .psplus h3 {
     margin: 0;
+  }
+  .a-venir {
+    margin: 0.75rem 0 0.25rem;
   }
   .grille {
     display: grid;
