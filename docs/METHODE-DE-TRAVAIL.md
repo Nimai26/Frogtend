@@ -59,6 +59,14 @@ Ce que tu fais de leur réponse : chaque bloquant corrigé avant de livrer ; cha
 8. Version, notes de version lisibles par Seb, commit ciblé (jamais « tout ajouter »), suivi coché dans le même commit.
 9. Compte rendu à Seb en trois parties honnêtes : fait, vérifié (et comment), PAS vérifié. Jamais « ça devrait marcher ».
 
+**Deux niveaux de rigueur (Seb, 29/12 : une version prenait 1 h 30 ; Firehouse, bien plus grand, sort en ~20 min).**
+- **Chaîne complète** (experts avant et après, banc de mutations, contre-relecture) SEULEMENT pour : sécurité, comptes
+  des boutiques, clics automatiques sur une page de compte, effacements, sauvegardes de parties.
+- **Le reste** (interface, textes, lancement, petites corrections) : pendant le travail, seuls les tests de la partie
+  touchée (`cargo test --lib <module>`, `npx vitest run <fichier>`) ; la suite complète UNE fois, à la livraison ;
+  10 mutations au plus ; une seule relecture d'expert, pas de second tour si les corrections sont simples.
+- Viser 20 à 30 minutes par version ordinaire.
+
 ## 5. Les leçons : ne jamais payer deux fois la même erreur
 `docs/LECONS.md` : chaque erreur qui a coûté du temps, chaque correction de Seb, y entre LE JOUR MÊME, au format :
 ## 03/10 — Une ROM renommée n'est plus reconnue
