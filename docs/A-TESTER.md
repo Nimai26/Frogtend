@@ -7,8 +7,10 @@
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
 ## 🛒 Une carte par boutique (0.287.0) — une étape à la fois
-- [ ] 1. Mettre à jour Frogtend, ouvrir 🛒 Boutiques : une carte par boutique, dans l'ordre Epic Games, PlayStation
+- [x] 1. Mettre à jour Frogtend, ouvrir 🛒 Boutiques : une carte par boutique, dans l'ordre Epic Games, PlayStation
       Plus, Amazon Prime, Steam, GOG, puis « Mes jeux installés ». Rien ne déborde à gauche.
+      ✅ 29/12 20:00 (Seb). Les jeux PS Plus ajoutés AVANT la 0.287.0 restent « Ajouter » (jamais enregistrés) : un
+      clic sur « Ajouter » de chacun les enregistre (étape 2).
 - [ ] 2. PS Plus : cliquer « 🎮 Ajouter » sous Amnesia : « déjà dans ta bibliothèque » ; fermer et rouvrir Frogtend :
       Amnesia et Dragon Ball restent « ✅ Dans ta bibliothèque ».
 - [ ] 3. Taodbox (manette) : « 🛒 Boutiques » dans la barre ; les cartes Epic, PS Plus, Amazon Prime, GOG ; la croix
