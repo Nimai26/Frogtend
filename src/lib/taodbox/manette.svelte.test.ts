@@ -668,3 +668,31 @@ describe('une ligne réglée à gauche / droite sans l’événement focus (lot 
     }
   });
 });
+
+describe('A sur une case à cocher (0.287.1, essai de Seb du 29/12)', () => {
+  it('A coche puis décoche la case (et son onchange part), comme la souris', () => {
+    document.body.innerHTML = '<label><input id="c" type="checkbox" /> Les obtenir tout seul</label>';
+    const c = document.getElementById('c') as HTMLInputElement;
+    const vus: boolean[] = [];
+    c.addEventListener('change', () => vus.push(c.checked));
+    c.focus();
+    appliquer('valider');
+    expect(c.checked).toBe(true);
+    appliquer('valider');
+    expect(c.checked).toBe(false);
+    expect(vus).toEqual([true, false]);
+  });
+
+  it('un champ de texte reçoit toujours Entrée (jamais un clic)', () => {
+    document.body.innerHTML = '<input id="t" type="text" />';
+    const t = document.getElementById('t') as HTMLInputElement;
+    const touches: string[] = [];
+    let clics = 0;
+    t.addEventListener('keydown', (e) => touches.push(e.key));
+    t.addEventListener('click', () => clics++);
+    t.focus();
+    appliquer('valider');
+    expect(touches).toEqual(['Enter']);
+    expect(clics).toBe(0);
+  });
+});

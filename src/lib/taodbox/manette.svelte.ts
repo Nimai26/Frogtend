@@ -214,6 +214,11 @@ function filtrerDoublons(e: KeyboardEvent) {
   parLeClavier = [...recents(parLeClavier, t), { c, t }];
 }
 
+/** Une case à cocher ou un bouton radio (pur, testé) : A les clique au lieu d'envoyer Entrée. */
+export function estCaseACocher(e: Element): boolean {
+  return e.tagName === 'INPUT' && ['checkbox', 'radio'].includes((e as HTMLInputElement).type);
+}
+
 /** A : valider l'élément qui a le focus. */
 function valider() {
   const l = visibles();
@@ -229,7 +234,10 @@ function valider() {
     return;
   }
   if (e !== document.activeElement) selectionner(e);
-  if (e.tagName === 'INPUT' || e.tagName === 'SELECT') touche('Enter');
+  // 0.287.1 (essai de Seb, 29/12 : la case « tout seul » de 🛒 Boutiques ne changeait pas) : une case à cocher ou un
+  // bouton radio ne réagit pas à Entrée : A les clique (comme la souris) ; les autres champs reçoivent Entrée.
+  if (estCaseACocher(e)) e.click();
+  else if (e.tagName === 'INPUT' || e.tagName === 'SELECT') touche('Enter');
   else e.click();
 }
 

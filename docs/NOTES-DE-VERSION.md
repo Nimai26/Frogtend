@@ -1,5 +1,11 @@
 # Notes de version de Frogtend
 
+## 0.287.1 — 🎮 Le bouton A coche les cases au canapé
+
+- Dans Taodbox, le bouton A de la manette ne cochait ni ne décochait une case (par exemple « Les obtenir tout seul »
+  sur la page 🛒 Boutiques). Il la coche ou la décoche maintenant, comme un clic de souris. Vaut pour toutes les cases
+  du canapé.
+
 ## 0.287.0 — 🛒 Une carte par boutique, au bureau et au canapé
 
 - La page 🛒 Boutiques est rangée en **une carte par boutique** : Epic Games, PlayStation Plus, Amazon Prime, Steam,

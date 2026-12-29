@@ -20,6 +20,7 @@
       B encore revient sur « 🛒 Boutiques » de la barre.
       ✅ 29/12 (Seb) : « Tout fonctionne ».
 - [ ] 4. Taodbox : cocher puis décocher « tout seul » d'Epic à la manette ; au bureau, la case a suivi.
+      ❌ 29/12 (Seb) : A ne changeait pas la case (il envoyait Entrée) → corrigé en 0.287.1 : refaire cette étape.
 
 ## 🎁 Jeux offerts servis par Firehouse (0.286.0) — une étape à la fois
 - [x] 1. Mettre à jour Frogtend, ouvrir 🛒 Boutiques : Epic montre le jeu offert du jour (ou « Pas de jeu offert Epic
