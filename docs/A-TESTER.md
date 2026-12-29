@@ -11,8 +11,10 @@
       Plus, Amazon Prime, Steam, GOG, puis « Mes jeux installés ». Rien ne déborde à gauche.
       ✅ 29/12 20:00 (Seb). Les jeux PS Plus ajoutés AVANT la 0.287.0 restent « Ajouter » (jamais enregistrés) : un
       clic sur « Ajouter » de chacun les enregistre (étape 2).
-- [ ] 2. PS Plus : cliquer « 🎮 Ajouter » sous Amnesia : « déjà dans ta bibliothèque » ; fermer et rouvrir Frogtend :
+- [x] 2. PS Plus : cliquer « 🎮 Ajouter » sous Amnesia : « déjà dans ta bibliothèque » ; fermer et rouvrir Frogtend :
       Amnesia et Dragon Ball restent « ✅ Dans ta bibliothèque ».
+      ✅ 29/12 (Seb) : « rien de nouveau, déjà dans ta bibliothèque » ; profil : psplusBiblio = 2 jeux ; gardés après
+      fermeture et réouverture.
 - [ ] 3. Taodbox (manette) : « 🛒 Boutiques » dans la barre ; les cartes Epic, PS Plus, Amazon Prime, GOG ; la croix
       atteint chaque bouton et chaque case ; « 🎁 Voir les offres Prime » ouvre la page Prime, B revient sur ce bouton,
       B encore revient sur « 🛒 Boutiques » de la barre.
