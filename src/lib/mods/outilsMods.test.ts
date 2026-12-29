@@ -15,6 +15,8 @@ import {
   detailOutil,
   ideeAvertissement,
   dureeOutils,
+  ideeConstruction,
+  ligneConstruction,
   ligneOutil,
   motifOutilUtilise,
   phraseAvertissement,
@@ -193,5 +195,28 @@ describe('apres_pose', () => {
     expect(gestesApresPose({ a_la_main: ['activer le mod dans le menu du jeu.'], avertissements: [a] })).toEqual(['activer le mod dans le menu du jeu.']);
     // Un autre geste reste dit.
     expect(gestesApresPose({ a_la_main: ['Cocher le mod dans Fluffy'], avertissements: [a] })).toHaveLength(2);
+  });
+});
+
+describe('lot 1.77 : un outil lancé pendant la pose (BodySlide) est dit avant le oui', () => {
+  const construction = { outil: 'BodySlide and Outfit Studio', duree_max_s: 600, copies_octets: 12 * 1024 * 1024 };
+
+  it('l’accord dit la fenêtre, la durée maximale et la place des copies, même quand l’outil est déjà annoncé', () => {
+    const t = texteAccordOutils('Tenue', { outils: [], avertissements: [], a_la_main: [], construction }, new Set(), false)!;
+    expect(t).toContain('une fenêtre « BodySlide and Outfit Studio » va s’ouvrir quelques instants sur l’écran du PC ; n’y touche pas');
+    expect(t).toContain('au bout de 10 min');
+    expect(t).toContain('12 Mo');
+    expect(t).toContain('Rien n’est encore téléchargé sur ton PC.');
+    expect(ligneConstruction({ ...construction, duree_max_s: 45, copies_octets: null })).toContain('au bout de 45 s');
+    expect(ligneConstruction({ ...construction, copies_octets: null })).not.toMatch(/null|NaN|undefined/);
+  });
+
+  it('déjà dit dans ce parcours (un pack) : pas redemandé', () => {
+    const dites = new Set([ideeConstruction(construction)]);
+    expect(texteAccordOutils('Tenue 2', { outils: [], avertissements: [], a_la_main: [], construction }, new Set(), false, dites)).toBeNull();
+  });
+
+  it('sans outil à lancer, rien de nouveau : pas de question', () => {
+    expect(texteAccordOutils('Tenue', { outils: [], avertissements: [], a_la_main: [], construction: null }, new Set(), false)).toBeNull();
   });
 });

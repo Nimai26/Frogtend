@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import vraie from '../../../src-tauri/fixtures/simule/triche-ultimate-spider-man.json';
-import { adresseWeb, avertissements, chiffresMod, fichierInstallable, pageNexus, pourcentMod, raisonSansClic, type ModJeu, type ProgresMod } from './mods';
+import { adresseWeb, avertissements, chiffresMod, ETAPE_MOD, PENDANT_OUTIL, fichierInstallable, pageNexus, pourcentMod, raisonSansClic, type ModJeu, type ProgresMod } from './mods';
 
 const mods = (vraie as { mods: ModJeu[] }).mods;
 const mod = (nom: string) => mods.find((m) => m.nom === nom)!;
@@ -88,5 +88,13 @@ describe('progression d’un mod (lot 0.82.3)', () => {
     expect(pourcentMod(p({ faits: 5, total: 0 }))).toBe(0);
     for (const x of [p({}), p({ debit: 0, total: 10 }), p({ etape: 'decompression', faits: 3, total: 9, debit: 1 })])
       expect(chiffresMod(x)).not.toMatch(/NaN|Infinity/);
+  });
+});
+
+describe('lot 1.77 : l’étape « outil »', () => {
+  it('se dit sans chiffres : la fenêtre de l’outil est ouverte', () => {
+    const x: ProgresMod = { suivi: 1, etape: 'outil', faits: 0, total: 1, debit: 0 };
+    expect(chiffresMod(x)).toBe(PENDANT_OUTIL);
+    expect(ETAPE_MOD.outil).toBe('Construction par l’outil');
   });
 });

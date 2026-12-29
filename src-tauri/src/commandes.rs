@@ -16177,7 +16177,13 @@ pub async fn mods_installes(app: AppHandle, noyau: State<'_, Noyau>, id: i64) ->
         // le jeu peut être écrit À L'INSTANT (sinon elle attend : le retrait la fait aussi, après ses vérifications).
         let echecs = dossier
             .filter(|d| reprise_permise(&j, d, occupe))
-            .map(|d| crate::mods::reprendre_mises_a_jour_abandonnees(&crate::mods::Racines::du_systeme(&d), &garde))
+            .map(|d| {
+                let r = crate::mods::Racines::du_systeme(&d);
+                let mut e = crate::mods::reprendre_mises_a_jour_abandonnees(&r, &garde);
+                // Lot 1.77 (I1) : une construction interrompue (coupure, jeu ouvert juste après) est défaite aussi.
+                e.extend(crate::mods::reprendre_constructions_abandonnees(&r, &garde));
+                e
+            })
             .unwrap_or_default();
         let (actuel, actuel_epic) = (buildid_steam(&j), version_epic(&j));
         let mut l: Vec<ModInstalleVu> = crate::mods::installes_dans(&garde)
@@ -16328,7 +16334,9 @@ pub async fn mod_desinstaller(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     // M3a : le code d'un refus noté là où il se produit (retour de pose) ; une mise à jour d'outil abandonnée par une
     // coupure est remise d'abord.
     let (r, code, echecs) = tauri::async_runtime::spawn_blocking(move || {
-        let echecs = crate::mods::reprendre_mises_a_jour_abandonnees(&crate::mods::Racines::du_systeme(&d), &g);
+        let mut echecs = crate::mods::reprendre_mises_a_jour_abandonnees(&crate::mods::Racines::du_systeme(&d), &g);
+        // Lot 1.77 (I1) : une construction interrompue est défaite avant le retrait.
+        echecs.extend(crate::mods::reprendre_constructions_abandonnees(&crate::mods::Racines::du_systeme(&d), &g));
         let (r, code) = crate::mods::avec_code(|| crate::mods::desinstaller_dans(&d, &g, &c, apres_maj));
         (r, code, echecs)
     })

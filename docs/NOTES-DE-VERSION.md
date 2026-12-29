@@ -1,5 +1,21 @@
 # Notes de version de Frogtend
 
+## 0.288.0 — 🧰 Frogtend lance lui-même BodySlide, et installe UE4SS (contrat 1.77)
+
+- **Encore éteint** : ces deux outils ne seront proposés qu'après un essai fait avec Seb (Firehouse les ouvre ensuite).
+- **BodySlide** (corps et tenues des mods de Skyrim) : après la pose d'un mod qui le demande, Frogtend règle BodySlide
+  puis le lance tout seul (une fenêtre s'ouvre quelques instants sur l'écran du PC : n'y touche pas). Il vérifie dans
+  le journal de BodySlide que tout a été construit. Au moindre doute, il défait ce que BodySlide a fait et dit
+  « posé, à activer », jamais « réussi ». L'accord dit d'avance la fenêtre, la durée maximale et la place des copies.
+- Les fichiers que BodySlide réécrit sont copiés avant ; au retrait du mod, les originaux reviennent. Un retrait qui
+  ferait revenir un mauvais fichier (un autre mod a reconstruit par-dessus) est refusé, avec la raison.
+- Frogtend ne lance BodySlide que s'il est exactement celui qu'il a posé (empreinte vérifiée juste avant), sans aucun
+  autre programme ajouté dans son dossier, jamais avec les droits administrateur, et jamais si Frogtend lui-même tourne
+  en administrateur. Une coupure de courant pendant la construction est rattrapée à la prochaine opération sur les mods.
+- **UE4SS pour Palworld** : Frogtend sait l'installer à sa place (dossier du programme du jeu), et refuse s'il y a
+  déjà un UE4SS ou un fichier du même nom qui ne vient pas de lui.
+- Nouveau réglage typé « valeur XML » (fichier de réglage d'un outil), avec copie avant et remise au retrait.
+
 ## 0.287.1 — 🎮 Le bouton A coche les cases au canapé
 
 - Dans Taodbox, le bouton A de la manette ne cochait ni ne décochait une case (par exemple « Les obtenir tout seul »

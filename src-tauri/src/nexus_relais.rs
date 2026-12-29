@@ -2013,6 +2013,11 @@ pub enum ActionPlan {
     /// M5a (contrat 1.63 lot 4a, exemples réels `trainer_1`/`trainer_2`) : un programme d'un outil lancé À CÔTÉ du jeu
     /// (un trainer). Jamais exécuté par la pose d'un mod : seulement par le lancement « avec le trainer ».
     OutilACote(OutilACote),
+    /// Lot 1.77 : lancer une COMMANDE d'un outil du plan (liste fermée du registre) après la pose du mod ; ses
+    /// paramètres sont revérifiés contre la commande par la pose (et dès le plan, contre le registre).
+    ExecuterOutil(crate::mods_outils::ExecuterOutil),
+    /// Lot 1.77 : une valeur écrite dans un fichier XML d'outil (`Config.xml` de BodySlide).
+    XmlValeur(crate::mods_xml::XmlValeur),
 }
 
 /// M5a : l'action `outil_a_cote` (forme RÉELLE du § J) : `programme {base: "outil", outil: <cle>, chemin}`,
@@ -2071,9 +2076,9 @@ impl OutilACote {
 
 /// Les actions d'un plan, analysées UNE À UNE : seules `installer_prerequis`, `poser_mod`, `activer`, (M3a, contrat
 /// 1.63 lot 1) `installer_outil` et `ini_cle`, (M3b, lot 2) `deposer_archive` et (M5a, lot 4a) `outil_a_cote` (un
-/// trainer : refusé dans la pose d'un mod, exécuté seulement par le lancement avec le trainer) sont acceptées ; toute autre
-/// (`argument_lancement` : aucun savoir réel n'en porte ; `executer_outil`… : lots suivants ; inconnue) fait refuser le
-/// mod (pas de forme supposée).
+/// trainer : refusé dans la pose d'un mod, exécuté seulement par le lancement avec le trainer), (lot 1.77)
+/// `executer_outil` et `xml_valeur` sont acceptées ; toute autre (`argument_lancement` : aucun savoir réel n'en porte ;
+/// inconnue) fait refuser le mod (pas de forme supposée).
 pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
     let illisible = || Erreur::Refus("Le plan de pose de ce mod est illisible : rien n'est installé.".into());
     let mut r = Vec::new();
@@ -2115,6 +2120,9 @@ pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
             }
             // M5a : `outil_a_cote` (forme réelle du § J) ; lu ici, exécuté seulement par le lancement avec le trainer.
             Some("outil_a_cote") => r.push(ActionPlan::OutilACote(OutilACote::depuis(a)?)),
+            // Lot 1.77 : lues strictement ici ; revérifiées contre le registre par la pose.
+            Some("executer_outil") => r.push(ActionPlan::ExecuterOutil(crate::mods_outils::ExecuterOutil::depuis(a)?)),
+            Some("xml_valeur") => r.push(ActionPlan::XmlValeur(crate::mods_xml::XmlValeur::depuis(a)?)),
             Some(autre) => {
                 // Le nom de l'action seulement s'il est court et sûr (jamais un texte arbitraire).
                 let nom = if autre.len() <= 40 && autre.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { format!(" (« {autre} »)") } else { String::new() };
@@ -2924,6 +2932,40 @@ pub struct OutilNexus {
     /// trainer.
     #[serde(default, deserialize_with = "nul_par_defaut", skip_serializing_if = "Option::is_none")]
     pub trainer: Option<TrainerOutil>,
+    /// Lot 1.77 : le DOSSIER de l'outil dans le jeu (`{racine, chemin}`, racine nommée du savoir de base `jeu`) —
+    /// obligatoire pour un outil de portée `jeu` qui a des `commandes` ; `programme.chemin` et `journal.chemin` y sont
+    /// relatifs.
+    #[serde(default, deserialize_with = "nul_par_defaut", skip_serializing_if = "Option::is_none")]
+    pub dossier: Option<LieuOutil>,
+    /// Avenant UE4SS : les fichiers qui DOIVENT être dans l'archive de l'outil (sinon refus).
+    #[serde(default, deserialize_with = "nul_par_defaut", skip_serializing_if = "Vec::is_empty")]
+    pub requis: Vec<String>,
+    /// Avenant UE4SS : un fichier ou dossier déjà là qui ne vient pas de Frogtend fait refuser la pose (« déjà un
+    /// <nom> dans ce jeu »).
+    #[serde(default, deserialize_with = "nul_par_defaut", skip_serializing_if = "Vec::is_empty")]
+    pub refuser_si_present: Vec<LieuOutil>,
+}
+
+/// Lot 1.77 : un `{racine, chemin}` d'un outil (racine nommée du savoir, chemin relatif sûr).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LieuOutil {
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub racine: String,
+    #[serde(default, deserialize_with = "nul_par_defaut")]
+    pub chemin: String,
+}
+
+impl LieuOutil {
+    /// Une forme qu'on peut croire : un nom de racine court, un chemin relatif sûr (sans « .. », lecteur ni nom réservé).
+    pub fn sain(&self) -> bool {
+        (1..=64).contains(&self.racine.len())
+            && self.racine.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && !self.chemin.is_empty()
+            && !self.chemin.ends_with('/')
+            && !self.chemin.contains(['\\', ':'])
+            && crate::decompression::chemin_sur(&self.chemin).as_deref() == Some(self.chemin.as_str())
+            && !self.chemin.split('/').any(|s| s == ".." || s == "." || crate::mods::nom_reserve(s))
+    }
 }
 
 /// M5a : la plage de versions du jeu qu'un trainer couvre (`{texte: "v2.0-v2.5", min, max, ouverte}`).
@@ -3025,6 +3067,34 @@ impl OutilNexus {
             && self.requiert.iter().all(|r| cle_requise_sure(r) && *r != self.cle)
             // M5a : un trainer (`trainer_<n>`) n'est sain qu'avec son objet `trainer` valable et sa portée `pc`.
             && (!self.cle.starts_with("trainer_") || (crate::mods_outils::cle_trainer_sure(&self.cle) && self.portee == "pc" && self.trainer.as_ref().is_some_and(TrainerOutil::valable)))
+            // Lot 1.77 : chaque commande se lit strictement ; un outil de portée `jeu` qui en a dit son dossier.
+            && self.commandes_lues().is_ok()
+            && (self.commandes.is_empty() || self.portee != "jeu" || self.dossier.as_ref().is_some_and(LieuOutil::sain))
+            && self.dossier.as_ref().is_none_or(LieuOutil::sain)
+            // Avenant UE4SS : des fichiers requis et des lieux interdits de forme sûre.
+            && self.requis.len() <= 32
+            && self.requis.iter().all(|r| crate::mods_outils::fichier_relatif_sur(r))
+            && self.refuser_si_present.len() <= 16
+            && self.refuser_si_present.iter().all(LieuOutil::sain)
+    }
+
+    /// Lot 1.77 : les commandes de l'outil, lues strictement (une seule illisible : l'outil entier n'est pas sain).
+    pub fn commandes_lues(&self) -> Resultat<Vec<crate::mods_outils::Commande>> {
+        if self.commandes.len() > 16 {
+            return Err(crate::mods_outils::commande_hors_regles());
+        }
+        let l: Vec<crate::mods_outils::Commande> = self.commandes.iter().map(crate::mods_outils::Commande::depuis).collect::<Resultat<_>>()?;
+        for (i, c) in l.iter().enumerate() {
+            if l[..i].iter().any(|d| d.nom == c.nom) {
+                return Err(crate::mods_outils::commande_hors_regles());
+            }
+        }
+        Ok(l)
+    }
+
+    /// Lot 1.77 : la commande `nom` de cet outil, lue strictement.
+    pub fn commande(&self, nom: &str) -> Option<crate::mods_outils::Commande> {
+        self.commandes_lues().ok()?.into_iter().find(|c| c.nom == nom)
     }
 
     /// M5a : ce trainer sain (clé `trainer_<n>`, objet valable), ou `None`.

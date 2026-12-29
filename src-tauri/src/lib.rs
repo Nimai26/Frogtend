@@ -77,6 +77,8 @@ pub mod sept_z;
 pub mod lecteur_rar;
 pub mod mods_activation;
 pub mod mods_outils;
+pub mod mods_xml;
+pub mod mods_construction;
 pub mod retours_pose;
 pub mod registre;
 pub mod reconciliation;

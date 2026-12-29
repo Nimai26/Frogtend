@@ -7,6 +7,7 @@ import {
   taille,
   type AvertissementModPc,
   type CompatibiliteModPc,
+  type ConstructionModPc,
   type DemandeModsPc,
   type FicheModPc,
   type ListeModsPc,
@@ -786,7 +787,7 @@ export function accordOutil(o: OutilModPc): string {
  * `null` : rien de nouveau, pas de question. Une mise à jour d'outil se demande à part (`texteMiseAJourOutil`). */
 export function texteAccordOutils(
   nom: string,
-  plan: Pick<PlanPretModPc, 'outils' | 'avertissements' | 'a_la_main' | 'reglages' | 'preset'>,
+  plan: Pick<PlanPretModPc, 'outils' | 'avertissements' | 'a_la_main' | 'reglages' | 'preset' | 'construction'>,
   annonces: Set<string>,
   canape: boolean,
   dejaDites: Set<string> = new Set(),
@@ -800,7 +801,10 @@ export function texteAccordOutils(
   // ont été annoncés ; seuls un outil nouveau, un exe modifié, un réglage de Windows, l'administrateur (pas encore
   // dits) ou des gestes à la main en rouvrent une.
   const importants = avPlan.filter((a) => SORTES_A_REDEMANDER.includes(a.sorte) && !dejaDites.has(ideeAvertissement(a)));
-  if (!nouveaux.length && !importants.length && !gestes.length) return null;
+  // Lot 1.77 : un outil lancé pendant la pose est TOUJOURS dit avant le oui (une fenêtre va s'ouvrir sur l'écran du PC).
+  // Dite une fois par parcours (un pack ne la redemande pas à chaque mod).
+  const construction = plan.construction && !dejaDites.has(ideeConstruction(plan.construction)) ? plan.construction : null;
+  if (!nouveaux.length && !importants.length && !gestes.length && !construction) return null;
   const l: string[] = [];
   if (nouveaux.length) {
     l.push(`Pour que ${citer(nom)} marche, Frogtend installe aussi :`);
@@ -812,9 +816,32 @@ export function texteAccordOutils(
   // M3c : un preset : Frogtend le choisit lui-même (un seul à la fois par jeu) — pas redit s'il l'a été au premier accord.
   if (plan.preset && !dejaDites.has(IDEE_PRESET)) l.push(LIGNE_PRESET);
   else if ((plan.reglages ?? 0) > 0 && (plan.outils ?? []).length) l.push('⚙ Frogtend active lui-même le réglage de l’outil qui permet au mod de marcher ; il le remet comme avant au retrait.');
+  if (construction) l.push(ligneConstruction(construction));
   l.push(...texteGestes(gestes, canape));
   l.push('Rien n’est encore téléchargé sur ton PC.');
   return l.join('\n\n');
+}
+
+/** Lot 1.77 : l'« idée » de la ligne d'un outil lancé pendant la pose (dite une seule fois par parcours). */
+export function ideeConstruction(c: ConstructionModPc): string {
+  return `construction:${c.outil}`;
+}
+
+/** Lot 1.77 : la durée dite simplement (« 10 min », « 45 s »). */
+function dureeMax(s: number): string {
+  if (s >= 60) return `${Math.ceil(s / 60)} min`;
+  return `${Math.max(1, Math.round(s))} s`;
+}
+
+/** Lot 1.77 : ce que l'accord dit de l'outil lancé pendant la pose (fenêtre, durée maximale, place des copies). */
+export function ligneConstruction(c: ConstructionModPc): string {
+  const l = [
+    `🪟 Pendant l’installation, une fenêtre « ${c.outil} » va s’ouvrir quelques instants sur l’écran du PC ; n’y touche pas.`,
+    `Si elle n’a pas fini au bout de ${dureeMax(c.duree_max_s)}, Frogtend l’arrête et défait ce qu’elle a fait.`,
+  ];
+  if (c.copies_octets && c.copies_octets > 0) l.push(`Avant, Frogtend garde une copie des fichiers qu’elle peut réécrire (${taille(c.copies_octets)} sur ton disque), pour les remettre au retrait du mod.`);
+  else l.push('Avant, Frogtend garde une copie des fichiers qu’elle peut réécrire, pour les remettre au retrait du mod.');
+  return l.join(' ');
 }
 
 /** M3c : l'« idée » de la ligne du preset, notée quand elle a été dite (jamais deux fois). */

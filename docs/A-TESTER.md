@@ -6,6 +6,14 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧰 BodySlide et UE4SS (0.288.0) — essai AVEC l'agent, quand Firehouse les aura ouverts
+- [ ] 1. (Firehouse ouvre `bodyslide` et `ue4ss_palworld` pour l'essai.) Skyrim SE : poser un mod de corps (CBBE)
+      puis une tenue qui demande BodySlide : l'accord annonce la fenêtre BodySlide, la durée maximale, la place des
+      copies ; dire oui ; une fenêtre BodySlide s'ouvre puis se ferme ; le mod est « installé » (pas « à activer »).
+      L'agent lit le journal (codes seulement) et Log_BS.txt.
+- [ ] 2. Retirer la tenue : les .nif d'avant reviennent (l'agent compare les empreintes).
+- [ ] 3. Palworld : poser un mod qui exige UE4SS : UE4SS s'installe dans Pal/Binaries/Win64 ; le mod marche en jeu.
+
 ## 🛒 Une carte par boutique (0.287.0) — une étape à la fois
 - [x] 1. Mettre à jour Frogtend, ouvrir 🛒 Boutiques : une carte par boutique, dans l'ordre Epic Games, PlayStation
       Plus, Amazon Prime, Steam, GOG, puis « Mes jeux installés ». Rien ne déborde à gauche.

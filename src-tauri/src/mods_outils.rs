@@ -553,6 +553,508 @@ pub fn verifier_dll_proxy(jeu: &std::path::Path, noms: &[String], de_frogtend: &
     Ok(())
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Lot 1.77 (29/12, forme définitive envoyée à Firehouse) : la COMMANDE d'un outil (contrat 1.63 + 1.77) et l'action
+// `executer_outil {commande, parametres}`. Tout est lu STRICTEMENT : un champ inconnu, une valeur hors liste, un
+// paramètre manquant ou en trop fait refuser le plan EN ENTIER (avant tout téléchargement). Rien ici n'exécute quoi
+// que ce soit : la construction des arguments et le verdict du journal sont purs.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Le délai maximal d'une commande d'outil (secondes) : au-delà, le plan est refusé.
+pub const DELAI_COMMANDE_MAX_S: u64 = 900;
+
+/// Les extensions qu'un outil a le droit de RÉÉCRIRE (liste fermée du lot 1.77 : BodySlide).
+pub const EXTENSIONS_REECRIT: [&str; 2] = [".nif", ".tri"];
+
+/// Au plus ce nombre d'arguments, de valeurs par paramètre, de dossiers réécrits, de fichiers « écrits aussi ».
+const ARGUMENTS_MAX: usize = 32;
+const VALEURS_MAX: usize = 64;
+const LISTE_MAX: usize = 16;
+
+/// Le refus commun d'une commande ou d'une action d'outil qui sort des règles.
+pub fn commande_hors_regles() -> Erreur {
+    Erreur::Refus("Firehouse décrit l'outil à lancer d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into())
+}
+
+/// Un argument de la commande (liste fermée).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum ArgumentCommande {
+    /// Un texte fixe (une ligne, au plus 128 caractères, sans caractère de contrôle ni guillemet).
+    Litteral(String),
+    /// Le programme du jeu (`savoir.exe`, chemin absolu) ; absent : refus.
+    ExeDuJeu,
+    /// Une valeur choisie par le plan, parmi une liste fermée.
+    Parametre { nom: String, valeurs: Vec<String> },
+    /// Le chemin absolu de la racine nommée `data` du savoir ; absente : refus.
+    DossierData,
+}
+
+/// La forme d'une ligne du journal (lot 1.77, accepté par Firehouse le 29/12).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub enum FormeLigne {
+    /// La ligne entière est comparée (défaut si absent).
+    Brute,
+    /// Le logger wxWidgets de BodySlide : `[hh:mm:ss][n]<TAB>` en tête (absent : la ligne ne compte pas), puis un
+    /// éventuel `fichier(ligne): `.
+    HorodateWx,
+}
+
+/// Le journal de la commande : relatif au dossier de l'outil, effacé avant le lancement.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JournalCommande {
+    pub chemin: String,
+    pub succes: String,
+    pub echec: Vec<String>,
+    pub forme: FormeLigne,
+}
+
+/// Les fichiers qu'un outil a le droit de réécrire : sous ces dossiers (relatifs au jeu, finissant par « / »), avec ces
+/// extensions (minuscules, avec le point).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReecritCommande {
+    pub sous: Vec<String>,
+    pub extensions: Vec<String>,
+}
+
+impl ReecritCommande {
+    /// Ce chemin (relatif au jeu, séparateur « / ») peut-il être réécrit ou créé par l'outil ? Casse ignorée.
+    pub fn couvre(&self, rel: &str) -> bool {
+        let bas = rel.to_lowercase();
+        self.sous.iter().any(|s| bas.starts_with(&s.to_lowercase()) && bas.len() > s.len()) && self.extensions.iter().any(|e| bas.ends_with(e.as_str()))
+    }
+}
+
+/// Une commande d'outil du registre, revérifiée.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Commande {
+    pub nom: String,
+    /// Relatif au dossier de l'outil (un `.exe`).
+    pub programme: String,
+    /// La version minimale du programme (`ProductVersion`), ex. `6.1.0`.
+    pub version_min: Option<String>,
+    pub arguments: Vec<ArgumentCommande>,
+    pub codes_succes: Vec<i64>,
+    pub delai_max_s: u64,
+    pub journal: JournalCommande,
+    pub reecrit: Option<ReecritCommande>,
+    /// Les fichiers (relatifs au dossier de l'outil) que l'outil peut modifier ; le journal y est implicite.
+    pub ecrit_aussi: Vec<String>,
+}
+
+/// Un nom court et sûr (commande, paramètre) : `[a-z0-9_]`, 1 à 64 caractères.
+pub fn nom_court_sur(n: &str) -> bool {
+    (1..=64).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Un texte d'argument sûr : une ligne, 1 à 128 caractères, sans caractère de contrôle ni guillemet.
+pub fn texte_argument_sur(t: &str) -> bool {
+    !t.is_empty() && t.chars().count() <= 128 && !t.chars().any(|c| c.is_control() || c == '"')
+}
+
+/// Une phrase du journal : une ligne, 1 à 256 caractères, sans caractère de contrôle (la tabulation non plus).
+fn phrase_sure(t: &str) -> bool {
+    !t.is_empty() && t.chars().count() <= 256 && !t.chars().any(char::is_control)
+}
+
+/// Un fichier relatif sûr (jamais un dossier, jamais `..`, jamais absolu ni lecteur, aucun nom réservé).
+pub fn fichier_relatif_sur(c: &str) -> bool {
+    !c.is_empty() && c.len() <= 260 && !c.ends_with('/') && !c.contains(['\\', ':']) && crate::decompression::chemin_sur(c).as_deref() == Some(c) && !c.split('/').any(|s| s == ".." || s == "." || crate::mods::nom_reserve(s))
+}
+
+/// Une version de la forme `6.1.0` : 1 à 4 nombres séparés par des points.
+pub fn version_lisible(v: &str) -> Option<Vec<u64>> {
+    let parties: Vec<&str> = v.split('.').collect();
+    if parties.is_empty() || parties.len() > 4 {
+        return None;
+    }
+    parties.iter().map(|p| if (1..=9).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()) { p.parse().ok() } else { None }).collect()
+}
+
+/// La version LUE dans le programme (`ProductVersion` : « 6.2.0 », « v6.2.0.0 », « 6, 2, 0 ») est-elle au moins `min` ?
+/// Illisible : `false` (rien n'est lancé).
+pub fn version_suffisante(lue: Option<&str>, min: &str) -> bool {
+    let Some(min) = version_lisible(min) else { return false };
+    let Some(lue) = lue else { return false };
+    let t = lue.trim().trim_start_matches(['v', 'V']).replace(", ", ".").replace(',', ".");
+    // Seulement le début numérique (« 6.2.0 beta » → 6.2.0).
+    let debut: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let debut = debut.trim_end_matches('.');
+    let parties: Vec<&str> = debut.split('.').take(4).collect();
+    let Some(lue) = parties.iter().map(|p| if (1..=9).contains(&p.len()) { p.parse::<u64>().ok() } else { None }).collect::<Option<Vec<u64>>>() else { return false };
+    let n = lue.len().max(min.len());
+    let a = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
+    for i in 0..n {
+        if a(&lue, i) != a(&min, i) {
+            return a(&lue, i) > a(&min, i);
+        }
+    }
+    true
+}
+
+impl Commande {
+    /// Lit et revérifie une commande du registre (forme 1.63 + 1.77). Refus (plan entier) : un champ inconnu, un
+    /// programme qui n'est pas un `.exe` relatif sûr, un argument d'une autre forme, un délai hors de 1 à 900 s, une
+    /// commande SANS journal (le code de sortie ne prouve rien : pas encore géré), `fenetre_visible` autre que `true`,
+    /// un retrait autre que `supprimer_poses`, une réécriture hors de la liste fermée. `verification` (1.63) est acceptée
+    /// mais ignorée dans ce lot : la réussite se lit dans le journal.
+    pub fn depuis(v: &Value) -> Resultat<Self> {
+        let refus = commande_hors_regles;
+        let o = v.as_object().ok_or_else(refus)?;
+        const CLES: [&str; 12] = ["nom", "programme", "version_min", "arguments", "codes_succes", "delai_max_s", "journal", "reecrit", "ecrit_aussi", "fenetre_visible", "retrait", "verification"];
+        if o.keys().any(|k| !CLES.contains(&k.as_str())) {
+            return Err(refus());
+        }
+        let nom = o.get("nom").and_then(Value::as_str).filter(|n| nom_court_sur(n)).ok_or_else(refus)?;
+        let p = o.get("programme").and_then(Value::as_object).ok_or_else(refus)?;
+        if p.keys().any(|k| k != "chemin") {
+            return Err(refus());
+        }
+        let programme = p.get("chemin").and_then(Value::as_str).filter(|c| crate::nexus_relais::programme_relatif_sur(c)).ok_or_else(refus)?;
+        let version_min = match o.get("version_min") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if version_lisible(s).is_some() => Some(s.clone()),
+            Some(_) => return Err(refus()),
+        };
+        let mut arguments = Vec::new();
+        let liste = o.get("arguments").and_then(Value::as_array).filter(|l| l.len() <= ARGUMENTS_MAX).ok_or_else(refus)?;
+        for a in liste {
+            let a = a.as_object().ok_or_else(refus)?;
+            let seule = |k: &str| a.len() == 1 && a.contains_key(k);
+            let arg = if seule("litteral") {
+                ArgumentCommande::Litteral(a["litteral"].as_str().filter(|t| texte_argument_sur(t)).ok_or_else(refus)?.to_string())
+            } else if seule("exe_du_jeu") && a["exe_du_jeu"] == Value::Bool(true) {
+                ArgumentCommande::ExeDuJeu
+            } else if seule("dossier_data") && a["dossier_data"] == Value::Bool(true) {
+                ArgumentCommande::DossierData
+            } else if a.len() == 2 && a.contains_key("parametre") && a.contains_key("valeurs") {
+                let nom = a["parametre"].as_str().filter(|n| nom_court_sur(n)).ok_or_else(refus)?;
+                let valeurs: Vec<String> = a["valeurs"]
+                    .as_array()
+                    // Firehouse 4.157.0 : une liste VIDE est valable (aucune fiche ne la remplit encore) — toute valeur
+                    // demandée par un plan est alors refusée.
+                    .filter(|l| l.len() <= VALEURS_MAX)
+                    .ok_or_else(refus)?
+                    .iter()
+                    .map(|x| x.as_str().filter(|t| texte_argument_sur(t)).map(String::from).ok_or_else(refus))
+                    .collect::<Resultat<_>>()?;
+                ArgumentCommande::Parametre { nom: nom.into(), valeurs }
+            } else {
+                return Err(refus());
+            };
+            arguments.push(arg);
+        }
+        // Un même paramètre déclaré deux fois avec des listes différentes : laquelle croire ? Aucune.
+        for (i, a) in arguments.iter().enumerate() {
+            if let ArgumentCommande::Parametre { nom, valeurs } = a {
+                if arguments[..i].iter().any(|b| matches!(b, ArgumentCommande::Parametre { nom: n2, valeurs: v2 } if n2 == nom && v2 != valeurs)) {
+                    return Err(refus());
+                }
+            }
+        }
+        let codes_succes: Vec<i64> = o
+            .get("codes_succes")
+            .and_then(Value::as_array)
+            .filter(|l| (1..=16).contains(&l.len()))
+            .ok_or_else(refus)?
+            .iter()
+            .map(|c| c.as_i64().filter(|c| (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(c)).ok_or_else(refus))
+            .collect::<Resultat<_>>()?;
+        let delai_max_s = o.get("delai_max_s").and_then(Value::as_u64).filter(|d| (1..=DELAI_COMMANDE_MAX_S).contains(d)).ok_or_else(refus)?;
+        let journal = match o.get("journal") {
+            None | Some(Value::Null) => return Err(pas_encore_gere("un outil dont la réussite ne se lit pas dans son journal")),
+            Some(j) => lire_journal(j)?,
+        };
+        let reecrit = match o.get("reecrit") {
+            None | Some(Value::Null) => None,
+            Some(r) => Some(lire_reecrit(r)?),
+        };
+        let ecrit_aussi: Vec<String> = match o.get("ecrit_aussi") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(l)) if l.len() <= LISTE_MAX => l.iter().map(|x| x.as_str().filter(|c| fichier_relatif_sur(c)).map(String::from).ok_or_else(refus)).collect::<Resultat<_>>()?,
+            Some(_) => return Err(refus()),
+        };
+        if o.get("fenetre_visible") != Some(&Value::Bool(true)) {
+            return Err(refus());
+        }
+        match o.get("retrait") {
+            Some(Value::String(r)) if r == "supprimer_poses" => {}
+            Some(Value::String(_)) | Some(Value::Object(_)) => return Err(pas_encore_gere("un outil qui se retire autrement")),
+            _ => return Err(refus()),
+        }
+        // `verification` (1.63) : acceptée seulement si c'est un objet (ou null) ; ignorée dans ce lot (le journal fait foi).
+        if !matches!(o.get("verification"), None | Some(Value::Null) | Some(Value::Object(_))) {
+            return Err(refus());
+        }
+        // N2 : ce que l'outil réécrit lui-même (`ecrit_aussi`, journal) n'est jamais un programme, ni le programme lancé
+        // (son empreinte serait « adoptée » à chaque lancement).
+        let programme_ou_lui = |c: &str| crate::mods::est_un_programme(c) || c.eq_ignore_ascii_case(programme);
+        if ecrit_aussi.iter().any(|c| programme_ou_lui(c)) || programme_ou_lui(&journal.chemin) {
+            return Err(refus());
+        }
+        Ok(Commande { nom: nom.into(), programme: programme.into(), version_min, arguments, codes_succes, delai_max_s, journal, reecrit, ecrit_aussi })
+    }
+
+    /// Les paramètres que la commande attend (sans doublon), avec leurs valeurs permises.
+    pub fn parametres(&self) -> Vec<(&str, &[String])> {
+        let mut r: Vec<(&str, &[String])> = Vec::new();
+        for a in &self.arguments {
+            if let ArgumentCommande::Parametre { nom, valeurs } = a {
+                if !r.iter().any(|(n, _)| n == nom) {
+                    r.push((nom.as_str(), valeurs.as_slice()));
+                }
+            }
+        }
+        r
+    }
+}
+
+fn lire_journal(j: &Value) -> Resultat<JournalCommande> {
+    let refus = commande_hors_regles;
+    let o = j.as_object().ok_or_else(refus)?;
+    if o.keys().any(|k| !["racine", "chemin", "efface_avant", "succes", "echec", "forme_ligne"].contains(&k.as_str())) {
+        return Err(refus());
+    }
+    if o.get("racine").and_then(Value::as_str) != Some("outil") {
+        return Err(refus());
+    }
+    // S1 : un journal est un texte (`.txt` ou `.log`), jamais un autre fichier que l'outil « mettrait de côté ».
+    let chemin = o
+        .get("chemin")
+        .and_then(Value::as_str)
+        .filter(|c| fichier_relatif_sur(c) && [".txt", ".log"].iter().any(|x| c.to_ascii_lowercase().ends_with(x)))
+        .ok_or_else(refus)?;
+    // `efface_avant: true` seulement : un journal non effacé pourrait dire la réussite d'un AUTRE passage.
+    if o.get("efface_avant") != Some(&Value::Bool(true)) {
+        return Err(pas_encore_gere("un journal d'outil qui n'est pas effacé avant le lancement"));
+    }
+    let succes = o.get("succes").and_then(Value::as_str).filter(|t| phrase_sure(t)).ok_or_else(refus)?;
+    let echec: Vec<String> = match o.get("echec") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(l)) if l.len() <= LISTE_MAX => l.iter().map(|x| x.as_str().filter(|t| phrase_sure(t)).map(String::from).ok_or_else(refus)).collect::<Resultat<_>>()?,
+        Some(_) => return Err(refus()),
+    };
+    let forme = match o.get("forme_ligne") {
+        None | Some(Value::Null) => FormeLigne::Brute,
+        Some(Value::String(f)) if f == "brute" => FormeLigne::Brute,
+        Some(Value::String(f)) if f == "horodate_wx" => FormeLigne::HorodateWx,
+        Some(_) => return Err(refus()),
+    };
+    // Une phrase de réussite qui commence par une phrase d'échec ne peut jamais réussir : forme incohérente, refusée.
+    if echec.iter().any(|e| succes.starts_with(e.as_str())) {
+        return Err(refus());
+    }
+    Ok(JournalCommande { chemin: chemin.into(), succes: succes.into(), echec, forme })
+}
+
+fn lire_reecrit(r: &Value) -> Resultat<ReecritCommande> {
+    let refus = commande_hors_regles;
+    let o = r.as_object().ok_or_else(refus)?;
+    if o.keys().any(|k| !["racine", "sous", "extensions"].contains(&k.as_str())) || o.get("racine").and_then(Value::as_str) != Some("jeu") {
+        return Err(refus());
+    }
+    let sous: Vec<String> = o
+        .get("sous")
+        .and_then(Value::as_array)
+        .filter(|l| (1..=LISTE_MAX).contains(&l.len()))
+        .ok_or_else(refus)?
+        .iter()
+        .map(|x| {
+            let s = x.as_str().ok_or_else(refus)?;
+            let sans = s.strip_suffix('/').filter(|d| !d.is_empty()).ok_or_else(refus)?;
+            // Jamais le dossier de Frogtend du jeu, jamais `..`, jamais absolu.
+            (crate::mods::chemin_relatif_sur(crate::mods::RACINE_JEU, sans) && !sans.contains(['\\', ':'])).then(|| s.to_string()).ok_or_else(refus)
+        })
+        .collect::<Resultat<_>>()?;
+    let extensions: Vec<String> = o
+        .get("extensions")
+        .and_then(Value::as_array)
+        .filter(|l| (1..=EXTENSIONS_REECRIT.len()).contains(&l.len()))
+        .ok_or_else(refus)?
+        .iter()
+        .map(|x| x.as_str().map(str::to_ascii_lowercase).filter(|e| EXTENSIONS_REECRIT.contains(&e.as_str())).ok_or_else(refus))
+        .collect::<Resultat<_>>()?;
+    Ok(ReecritCommande { sous, extensions })
+}
+
+/// L'action de plan `executer_outil {commande, parametres}` (forme lue seule : sa commande est revérifiée contre le
+/// registre par [`verifier_parametres`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExecuterOutil {
+    /// L'outil qui porte la commande (`cle`, plan réel de Firehouse 4.157.0) ; absent : l'outil exigé qui la porte.
+    pub cle: Option<String>,
+    pub commande: String,
+    pub parametres: std::collections::BTreeMap<String, String>,
+}
+
+impl ExecuterOutil {
+    /// Lit l'action ; tout champ inconnu, une commande ou un paramètre de forme non sûre : refus.
+    pub fn depuis(a: &Value) -> Resultat<Self> {
+        let refus = commande_hors_regles;
+        let o = a.as_object().ok_or_else(refus)?;
+        if o.keys().any(|k| !["action", "cle", "commande", "parametres"].contains(&k.as_str())) {
+            return Err(refus());
+        }
+        let cle = match o.get("cle") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(c)) if cle_outil_sure(c) => Some(c.clone()),
+            Some(_) => return Err(refus()),
+        };
+        let commande = o.get("commande").and_then(Value::as_str).filter(|c| nom_court_sur(c)).ok_or_else(refus)?;
+        let mut parametres = std::collections::BTreeMap::new();
+        match o.get("parametres") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(p)) if p.len() <= ARGUMENTS_MAX => {
+                for (k, v) in p {
+                    let v = v.as_str().filter(|t| texte_argument_sur(t)).ok_or_else(refus)?;
+                    if !nom_court_sur(k) {
+                        return Err(refus());
+                    }
+                    parametres.insert(k.clone(), v.to_string());
+                }
+            }
+            Some(_) => return Err(refus()),
+        }
+        Ok(ExecuterOutil { cle, commande: commande.into(), parametres })
+    }
+}
+
+/// Les paramètres de l'action valent-ils pour cette commande ? Chacun attendu présent, avec une valeur de SA liste ;
+/// aucun en trop. Sinon : refus du plan entier.
+pub fn verifier_parametres(c: &Commande, e: &ExecuterOutil) -> Resultat<()> {
+    if c.nom != e.commande {
+        return Err(commande_hors_regles());
+    }
+    let attendus = c.parametres();
+    if attendus.len() != e.parametres.len() {
+        return Err(commande_hors_regles());
+    }
+    for (nom, valeurs) in attendus {
+        match e.parametres.get(nom) {
+            Some(v) if valeurs.contains(v) => {}
+            _ => return Err(commande_hors_regles()),
+        }
+    }
+    Ok(())
+}
+
+/// Les arguments à passer au programme, dans l'ordre de la commande (pur). `exe_du_jeu` et `dossier_data` : des
+/// chemins ABSOLUS déjà résolus par l'appelant ; absents quand la commande les demande : refus.
+pub fn construire_arguments(c: &Commande, e: &ExecuterOutil, exe_du_jeu: Option<&std::path::Path>, dossier_data: Option<&std::path::Path>) -> Resultat<Vec<std::ffi::OsString>> {
+    verifier_parametres(c, e)?;
+    let mut r = Vec::with_capacity(c.arguments.len());
+    for a in &c.arguments {
+        match a {
+            ArgumentCommande::Litteral(t) => r.push(t.into()),
+            ArgumentCommande::Parametre { nom, .. } => r.push(e.parametres.get(nom).ok_or_else(commande_hors_regles)?.into()),
+            ArgumentCommande::ExeDuJeu => {
+                let p = exe_du_jeu.filter(|p| p.is_absolute()).ok_or_else(|| Erreur::Refus("Firehouse ne dit pas quel est le programme de ce jeu : l'outil n'est pas lancé.".into()))?;
+                r.push(p.as_os_str().to_owned());
+            }
+            ArgumentCommande::DossierData => {
+                let p = dossier_data.filter(|p| p.is_absolute()).ok_or_else(|| Erreur::Refus("Le dossier des données de ce jeu est introuvable : l'outil n'est pas lancé.".into()))?;
+                r.push(p.as_os_str().to_owned());
+            }
+        }
+    }
+    Ok(r)
+}
+
+/// Ce que dit le journal d'un outil.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VerdictJournal {
+    /// La ligne de réussite exacte est là, et aucune ligne d'échec.
+    Reussi,
+    /// Une ligne commence par une phrase d'échec.
+    Echec,
+    /// Ni réussite ni échec dit : la ligne de réussite manque.
+    Absent,
+}
+
+/// Le message d'une ligne selon sa forme (`\r` final retiré) ; `None` : la ligne ne compte pas (préfixe absent).
+pub fn message_de_ligne(l: &str, forme: FormeLigne) -> Option<&str> {
+    let l = l.strip_suffix('\r').unwrap_or(l);
+    match forme {
+        FormeLigne::Brute => Some(l),
+        FormeLigne::HorodateWx => {
+            // `[hh:mm:ss]` : exactement 2 chiffres, « : », 2 chiffres, « : », 2 chiffres.
+            let b = l.as_bytes();
+            let horodate = b.len() >= 10
+                && b[0] == b'['
+                && b[1].is_ascii_digit()
+                && b[2].is_ascii_digit()
+                && b[3] == b':'
+                && b[4].is_ascii_digit()
+                && b[5].is_ascii_digit()
+                && b[6] == b':'
+                && b[7].is_ascii_digit()
+                && b[8].is_ascii_digit()
+                && b[9] == b']';
+            if !horodate {
+                return None;
+            }
+            // `[n]` : un ou plusieurs chiffres, puis une tabulation.
+            let reste = l[10..].strip_prefix('[')?;
+            let fin = reste.find(']')?;
+            if fin == 0 || !reste[..fin].bytes().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            let reste = reste[fin + 1..].strip_prefix('\t')?;
+            // Un éventuel `fichier(ligne): ` (`[^\t:]*\(\d+\): `).
+            if let Some(k) = reste.find("): ") {
+                let avant = &reste[..k];
+                if let Some(o) = avant.rfind('(') {
+                    let (fichier, chiffres) = (&avant[..o], &avant[o + 1..]);
+                    if !chiffres.is_empty() && chiffres.bytes().all(|c| c.is_ascii_digit()) && !fichier.contains(['\t', ':']) {
+                        return Some(&reste[k + 3..]);
+                    }
+                }
+            }
+            Some(reste)
+        }
+    }
+}
+
+/// Le verdict d'un journal (pur) : une ligne d'échec (message qui COMMENCE par une phrase d'échec) l'emporte toujours ;
+/// sinon la réussite exige le message EXACT. Fins de ligne CRLF ou LF.
+pub fn verdict_journal(texte: &str, j: &JournalCommande) -> VerdictJournal {
+    let mut reussi = false;
+    for l in texte.split('\n') {
+        let Some(m) = message_de_ligne(l, j.forme) else { continue };
+        if j.echec.iter().any(|e| m.starts_with(e.as_str())) {
+            return VerdictJournal::Echec;
+        }
+        reussi |= m == j.succes;
+    }
+    if reussi {
+        VerdictJournal::Reussi
+    } else {
+        VerdictJournal::Absent
+    }
+}
+
+/// Avenant UE4SS (29/12) : les DLL « proxy » cherchées dans la racine CIBLE de la règle qui les pose (ex.
+/// `Binaries/Win64/dwmapi.dll`) — `cibles` : les chemins (relatifs au jeu) des fichiers que l'outil pose. Une DLL qu'aucune
+/// règle ne pose est cherchée à la racine du jeu (comme avant). Déjà là sans venir de Frogtend (`de_frogtend` : chemins
+/// relatifs au jeu, casse ignorée) : refus, jamais remplacée.
+pub fn verifier_dll_proxy_cibles(jeu: &std::path::Path, noms: &[String], cibles: &[String], de_frogtend: &[String]) -> Resultat<()> {
+    for n in noms {
+        if !nom_dll_sur(n) {
+            return Err(Erreur::Refus("Firehouse décrit cet outil d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into()));
+        }
+        let mut lieux: Vec<String> = cibles.iter().filter(|c| c.rsplit('/').next().is_some_and(|x| x.eq_ignore_ascii_case(n))).cloned().collect();
+        if lieux.is_empty() {
+            lieux.push(n.clone());
+        }
+        for l in lieux {
+            let present = std::fs::symlink_metadata(jeu.join(&l)).is_ok();
+            if present && !de_frogtend.iter().any(|f| f.eq_ignore_ascii_case(&l)) {
+                return Err(crate::mods::code("chargeur_en_conflit", Erreur::Refus(CHARGEUR_EN_CONFLIT.into())));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Une date ISO 8601 (UTC, `+00:00`) depuis des secondes Unix : `2026-12-04T06:00:00+00:00`.
 pub fn iso_utc(s: u64) -> String {
     let jours = (s / 86_400) as i64;
@@ -952,6 +1454,165 @@ mod tests {
         for c in ["reshade_fx:sweetfx", "reshade_fx_Sweet", "reshade_fx_a-b", "reshade_fx_a b", "reshade_fx_../x"] {
             assert!(!cle_outil_sure(c), "{c}");
         }
+    }
+
+    /// Lot 1.77 : la commande BodySlide telle que Firehouse la servira (valeurs réelles reçues le 29/12).
+    pub(crate) fn commande_bodyslide() -> Value {
+        json!({
+            "nom": "bodyslide_build",
+            "programme": {"chemin": "BodySlide.exe"},
+            "version_min": "6.1.0",
+            "arguments": [{"litteral": "--groupbuild"}, {"parametre": "groupes", "valeurs": ["CBBE", "3BA"]},
+                          {"litteral": "-t"}, {"dossier_data": true},
+                          {"litteral": "-p"}, {"parametre": "preset", "valeurs": ["CBBE Curvy", "CBBE Slim"]},
+                          {"litteral": "-q"}],
+            "codes_succes": [0], "delai_max_s": 600,
+            "journal": {"racine": "outil", "chemin": "Log_BS.txt", "efface_avant": true, "forme_ligne": "horodate_wx",
+                        "succes": "All command-line build sets processed successfully!",
+                        "echec": ["Failed to build", "Failed to load", "Failed to write TRI", "Failed to create TRI", "Preset '"]},
+            "reecrit": {"racine": "jeu", "sous": ["Data/meshes/"], "extensions": [".nif", ".tri"]},
+            "ecrit_aussi": ["BuildSelection.xml", "BodySlide.xml", "Config.xml"],
+            "fenetre_visible": true,
+            "retrait": "supprimer_poses"
+        })
+    }
+
+    fn action_bodyslide() -> Value {
+        json!({"action": "executer_outil", "commande": "bodyslide_build", "parametres": {"groupes": "CBBE", "preset": "CBBE Curvy"}})
+    }
+
+    #[test]
+    fn la_commande_bodyslide_se_lit_strictement() {
+        let c = Commande::depuis(&commande_bodyslide()).unwrap();
+        assert_eq!((c.nom.as_str(), c.programme.as_str(), c.version_min.as_deref(), c.delai_max_s), ("bodyslide_build", "BodySlide.exe", Some("6.1.0"), 600));
+        assert_eq!(c.journal.forme, FormeLigne::HorodateWx);
+        assert_eq!(c.parametres().iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["groupes", "preset"]);
+        assert!(c.reecrit.as_ref().unwrap().couvre("Data/meshes/actors/character/body.nif") && c.reecrit.as_ref().unwrap().couvre("data/MESHES/a.TRI"));
+        assert!(!c.reecrit.as_ref().unwrap().couvre("Data/meshes/a.dds") && !c.reecrit.as_ref().unwrap().couvre("Data/textures/a.nif"));
+        // `verification` (1.63) acceptée, ignorée.
+        let mut v = commande_bodyslide();
+        v["verification"] = json!({"fichier": {"racine": "jeu", "chemin": "x.dll"}, "product_name": "ReShade"});
+        Commande::depuis(&v).unwrap();
+        // Chaque écart : refus (plan entier).
+        let ecarts: Vec<(&str, Value)> = vec![
+            ("fenetre_visible", json!(false)),
+            ("retrait", json!({"commande": "x"})),
+            ("retrait", json!("autre")),
+            ("delai_max_s", json!(0)),
+            ("delai_max_s", json!(901)),
+            ("programme", json!({"chemin": "../BodySlide.exe"})),
+            ("programme", json!({"chemin": "C:/BodySlide.exe"})),
+            ("programme", json!({"chemin": "BodySlide.bat"})),
+            ("programme", json!({"chemin": "BodySlide.exe", "admin": true})),
+            ("version_min", json!("six")),
+            ("codes_succes", json!([])),
+            ("codes_succes", json!(["0"])),
+            ("arguments", json!([{"litteral": "a\"b"}])),
+            ("arguments", json!([{"litteral": "a\nb"}])),
+            ("arguments", json!([{"litteral": "x".repeat(129)}])),
+            ("arguments", json!([{"exe_du_jeu": false}])),
+            ("arguments", json!([{"litteral": "a", "exe_du_jeu": true}])),
+            ("arguments", json!([{"parametre": "g", "valeurs": ["a"]}, {"parametre": "g", "valeurs": ["b"]}])),
+            ("arguments", json!([{"commande_libre": "rm -rf"}])),
+            ("journal", json!(null)),
+            ("reecrit", json!({"racine": "jeu", "sous": ["Data/meshes"], "extensions": [".nif"]})),
+            ("reecrit", json!({"racine": "jeu", "sous": ["../meshes/"], "extensions": [".nif"]})),
+            ("reecrit", json!({"racine": "jeu", "sous": ["Frogtend/"], "extensions": [".nif"]})),
+            ("reecrit", json!({"racine": "jeu", "sous": ["Data/meshes/"], "extensions": [".dll"]})),
+            ("reecrit", json!({"racine": "outil", "sous": ["Data/meshes/"], "extensions": [".nif"]})),
+            ("ecrit_aussi", json!(["../x.xml"])),
+            ("ecrit_aussi", json!(["dossier/"])),
+            ("ecrit_aussi", json!(["version.dll"])),
+            ("ecrit_aussi", json!(["plugins/x.asi"])),
+            ("ecrit_aussi", json!(["BodySlide x64.EXE"])),
+            ("admin", json!(true)),
+        ];
+        // Firehouse 4.157.0 : une liste de valeurs VIDE est lisible (toute valeur demandée sera refusée).
+        let mut v = commande_bodyslide();
+        v["arguments"] = json!([{"parametre": "g", "valeurs": []}]);
+        assert_eq!(Commande::depuis(&v).unwrap().parametres(), [("g", &[][..])]);
+        for (k, val) in ecarts {
+            let mut v = commande_bodyslide();
+            v[k] = val.clone();
+            assert!(Commande::depuis(&v).is_err(), "{k} = {val}");
+        }
+        for (k, val) in [("efface_avant", json!(false)), ("forme_ligne", json!("autre")), ("racine", json!("jeu")), ("chemin", json!("../Log.txt")), ("chemin", json!("BodySlide.exe")), ("chemin", json!("Config.xml")), ("succes", json!("")), ("echec", json!(["a\tb"])), ("succes", json!("Failed to build all"))] {
+            let mut v = commande_bodyslide();
+            v["journal"][k] = val.clone();
+            assert!(Commande::depuis(&v).is_err(), "journal.{k} = {val}");
+        }
+        // Sans `forme_ligne` : brute.
+        let mut v = commande_bodyslide();
+        v["journal"].as_object_mut().unwrap().remove("forme_ligne");
+        assert_eq!(Commande::depuis(&v).unwrap().journal.forme, FormeLigne::Brute);
+    }
+
+    #[test]
+    fn les_parametres_de_l_action_sont_ceux_de_la_commande() {
+        let c = Commande::depuis(&commande_bodyslide()).unwrap();
+        let e = ExecuterOutil::depuis(&action_bodyslide()).unwrap();
+        verifier_parametres(&c, &e).unwrap();
+        let d = std::path::Path::new(if cfg!(windows) { r"C:\Jeu\Data" } else { "/jeu/Data" });
+        let a = construire_arguments(&c, &e, None, Some(d)).unwrap();
+        let attendus: Vec<std::ffi::OsString> = ["--groupbuild", "CBBE", "-t"].iter().map(|s| (*s).into()).chain([d.as_os_str().to_owned()]).chain(["-p", "CBBE Curvy", "-q"].iter().map(|s| (*s).into())).collect();
+        assert_eq!(a, attendus);
+        // Le dossier des données absent : refus.
+        assert!(construire_arguments(&c, &e, None, None).is_err());
+        // Une valeur hors liste, un paramètre manquant, un paramètre en trop, une autre commande : refus.
+        for p in [json!({"groupes": "CBBE", "preset": "Autre"}), json!({"groupes": "CBBE"}), json!({"groupes": "CBBE", "preset": "CBBE Curvy", "trimorphs": "oui"})] {
+            let mut a = action_bodyslide();
+            a["parametres"] = p.clone();
+            assert!(verifier_parametres(&c, &ExecuterOutil::depuis(&a).unwrap()).is_err(), "{p}");
+        }
+        let mut a = action_bodyslide();
+        a["commande"] = "autre".into();
+        assert!(verifier_parametres(&c, &ExecuterOutil::depuis(&a).unwrap()).is_err());
+        // Une forme non sûre : refus dès la lecture.
+        for (k, v) in [("commande", json!("Body Slide")), ("parametres", json!({"groupes": 3})), ("parametres", json!({"Groupes": "CBBE"})), ("parametres", json!({"groupes": "a\"b"})), ("arguments", json!(["-x"]))] {
+            let mut a = action_bodyslide();
+            a[k] = v.clone();
+            assert!(ExecuterOutil::depuis(&a).is_err(), "{k} = {v}");
+        }
+    }
+
+    #[test]
+    fn le_verdict_du_journal_lit_les_lignes_exactes() {
+        let c = Commande::depuis(&commande_bodyslide()).unwrap();
+        let j = &c.journal;
+        let ok = "[20:45:12][3]\tBodySlideAppBuild.cpp(1513): All command-line build sets processed successfully!";
+        // Préfixe avec fichier(ligne), CRLF.
+        assert_eq!(verdict_journal(&format!("[20:45:10][3]\tStarting\r\n{ok}\r\n"), j), VerdictJournal::Reussi);
+        // Préfixe sans fichier(ligne).
+        assert_eq!(verdict_journal("[20:45:12][3]\tAll command-line build sets processed successfully!\n", j), VerdictJournal::Reussi);
+        // Une ligne sans préfixe ne compte pas en `horodate_wx`.
+        assert_eq!(verdict_journal("All command-line build sets processed successfully!\n", j), VerdictJournal::Absent);
+        // Pas exacte (un mot en plus) : absente.
+        assert_eq!(verdict_journal("[20:45:12][3]\tAll command-line build sets processed successfully! (2)\n", j), VerdictJournal::Absent);
+        // Un échec l'emporte, même avec la réussite.
+        assert_eq!(verdict_journal(&format!("[20:45:11][1]\tBodySlideAppBuild.cpp(900): Failed to build 'Tenue'\n{ok}\n"), j), VerdictJournal::Echec);
+        assert_eq!(verdict_journal("[20:45:11][1]\tPreset 'CBBE Curvy' not available.\n", j), VerdictJournal::Echec);
+        assert_eq!(verdict_journal(&format!("[20:45:11][1]\tApplying preset CBBE Curvy\n{ok}"), j), VerdictJournal::Reussi);
+        // Une phrase d'échec SANS préfixe ne compte pas non plus.
+        assert_eq!(verdict_journal(&format!("Failed to build\n{ok}"), j), VerdictJournal::Reussi);
+        // Préfixes abîmés : la ligne ne compte pas.
+        for l in ["[2:45:12][3]\tAll command-line build sets processed successfully!", "[20:45:12][]\tAll command-line build sets processed successfully!", "[20:45:12][3] All command-line build sets processed successfully!"] {
+            assert_eq!(message_de_ligne(l, FormeLigne::HorodateWx), None, "{l}");
+        }
+        // Un « (12): » précédé d'un « : » n'est pas un fichier(ligne) : le message garde tout.
+        assert_eq!(message_de_ligne("[20:45:12][3]\tC:x(12): y", FormeLigne::HorodateWx), Some("C:x(12): y"));
+        // Forme brute : ligne entière, `\r` final retiré.
+        let mut brute = j.clone();
+        brute.forme = FormeLigne::Brute;
+        assert_eq!(verdict_journal("All command-line build sets processed successfully!\r\n", &brute), VerdictJournal::Reussi);
+        assert_eq!(verdict_journal(ok, &brute), VerdictJournal::Absent);
+    }
+
+    #[test]
+    fn la_version_minimale() {
+        for (lue, attendu) in [(Some("6.2.0"), true), (Some("6.1.0"), true), (Some("6.1"), true), (Some("v6.2.0.0"), true), (Some("6, 1, 0, 0"), true), (Some("6.0.9"), false), (Some("5.99"), false), (Some("abc"), false), (None, false), (Some(""), false)] {
+            assert_eq!(version_suffisante(lue, "6.1.0"), attendu, "{lue:?}");
+        }
+        assert!(!version_suffisante(Some("6.2.0"), "x"));
     }
 
     #[test]

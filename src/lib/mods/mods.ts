@@ -114,7 +114,9 @@ export interface ProgresMod {
     // M2c : le fichier préparé chez Firehouse (en octets, reçus de Nexus par Firehouse), puis les lignes qui allument le
     // mod dans le jeu (comptées, jamais montrées : pas de nom de fichier technique).
     | 'obtention'
-    | 'activation';
+    | 'activation'
+    // Lot 1.77 : l'outil (BodySlide) construit les fichiers du mod — une fenêtre s'ouvre sur l'écran du PC.
+    | 'outil';
   faits: number;
   total: number;
   /** Octets par seconde (0 : inconnu). */
@@ -141,12 +143,16 @@ export const ETAPE_MOD: Record<ProgresMod['etape'], string> = {
   reconnaissance: 'Reconnaissance sur Nexus Mods',
   obtention: 'Préparation chez Firehouse',
   activation: 'Allumage dans le jeu',
+  outil: 'Construction par l’outil',
 };
 
 /** Les étapes sans rien à compter (un programme travaille) : une phrase et une barre animée, jamais « 0 o ». */
 export function etapeSansCompte(etape: ProgresMod['etape']): boolean {
-  return etape === 'installation' || etape === 'retrait_ancien' || etape === 'verification_finale';
+  return etape === 'installation' || etape === 'retrait_ancien' || etape === 'verification_finale' || etape === 'outil';
 }
+
+/** Lot 1.77 : pendant que l'outil construit, une fenêtre est ouverte sur l'écran du PC. */
+export const PENDANT_OUTIL = 'une fenêtre de l’outil est ouverte sur l’écran du PC : n’y touche pas';
 
 /** Pendant l'installeur de GOG, rien à compter : une phrase, jamais « 0 o ». */
 export const PENDANT_INSTALLATION = 'ça peut prendre quelques minutes';
@@ -161,6 +167,7 @@ export function pourcentMod(p: ProgresMod): number {
  * pendant la pose, « 12 fichiers sur 30 » (« 0 fichier sur 2 014 », nombres à la française). Jamais « NaN » ni
  * « Infinity ». */
 export function chiffresMod(p: ProgresMod, approx = false): string {
+  if (p.etape === 'outil') return PENDANT_OUTIL;
   if (etapeSansCompte(p.etape)) return PENDANT_INSTALLATION;
   // M2c : l'allumage est instantané ; rien à chiffrer (jamais un nom de fichier technique).
   if (p.etape === 'activation') return '';

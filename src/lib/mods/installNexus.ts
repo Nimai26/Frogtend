@@ -40,6 +40,7 @@ import {
   gestesApresPose,
   IDEE_PRESET,
   ideesDites,
+  ideeConstruction,
   citer,
   deCiter,
   estRepli,
@@ -157,6 +158,8 @@ export async function accepterOutils(p: Parcours, nom: string, plan: PlanPretMod
   for (const o of outils) p.outilsAnnonces.add(o.cle);
   if (texte) for (const i of ideesDites(outils, plan.avertissements ?? [])) p.ideesDites.add(i);
   if (texte && plan.preset) p.ideesDites.add(IDEE_PRESET);
+  // Lot 1.77 : l'outil lancé pendant la pose, dit une fois pour tout le parcours (un pack ne le redemande pas).
+  if (texte && plan.construction) p.ideesDites.add(ideeConstruction(plan.construction));
   if (texte) for (const g of plan.a_la_main ?? []) p.gestesDits.add(g);
   const maj: string[] = [];
   for (const o of outils.filter((x) => x.etat === 'mise_a_jour')) {
@@ -579,12 +582,19 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
       // avertissement : « posé, à activer » aussi).
       const gestes = gestesApresPose(plan);
       if (p.pack) {
-        if (gestes.length) p.gestesPoses?.push({ nom: m.nom, gestes });
+        // Lot 1.77 : une construction qui n'a pas abouti est dite avec les gestes, dans le bilan du pack.
+        const tous = res.construction ? [res.construction, ...gestes] : gestes;
+        if (tous.length) p.gestesPoses?.push({ nom: m.nom, gestes: tous });
         return true;
       }
       // M3a : un geste à la main restant : « posé, à activer », jamais « installé et actif » — dit dans une fenêtre
       // maison qui se ferme avec A à la manette (au canapé comme au bureau).
       const confie = p.gestionnaire === 'fluffy';
+      // Lot 1.77 : la construction par l'outil n'a pas abouti — dit dans une fenêtre maison (A la ferme au canapé).
+      if (res.construction) {
+        await informer(`✋ ${citer(m.nom)} posé, à activer`, [res.construction, ...gestes].join('\n\n'));
+        return true;
+      }
       if (gestes.length) await informer(`✋ ${citer(m.nom)} posé, à activer`, bilanPose(m.nom, res.bilan, plan.compatibilite, gestes, auCanape(), confie));
       else toast(bilanPose(m.nom, res.bilan, plan.compatibilite, [], false, confie));
       return true;

@@ -24,7 +24,7 @@ pub const EVENEMENTS: [&str; 8] = ["pose_ok", "pose_echec", "retrait_ok", "retra
 pub const EVENEMENTS_LANCEMENT: [&str; 2] = ["lancement_ok", "lancement_plante"];
 
 /// Les codes (liste fermée du contrat 1.63 et de son amendement).
-pub const CODES: [&str; 20] = [
+pub const CODES: [&str; 24] = [
     "non_couvert",
     "ne_jamais_ecraser",
     "activation_refusee",
@@ -45,6 +45,11 @@ pub const CODES: [&str; 20] = [
     "chargeur_en_conflit",
     "restaure_par_la_boutique",
     "ligne_disparue",
+    // Lot 1.77 : la construction par l'outil (BodySlide) n'a pas abouti (le mod reste posé, « à activer »).
+    "outil_echec",
+    "outil_delai",
+    "outil_hors_liste",
+    "outil_version",
 ];
 
 /// Au plus ce nombre de retours gardés (les plus anciens partent d'abord) : jamais une file sans fin.

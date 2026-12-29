@@ -544,7 +544,7 @@ pub fn lancer_dans_un_job(exe: &Path, dossier: &Path) -> Resultat<Box<dyn Proces
 
 /// Relance le fil (suspendu à la création) du processus `pid`, le seul qu'il ait.
 #[cfg(windows)]
-fn relancer_fil_principal(pid: u32) -> bool {
+pub(crate) fn relancer_fil_principal(pid: u32) -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
     use windows::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};

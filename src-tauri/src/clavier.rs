@@ -401,6 +401,18 @@ pub fn pid_au_premier_plan() -> u32 {
     windows_impl::pid_au_premier_plan()
 }
 
+/// Lot 1.77 : Frogtend lui-même tourne-t-il en administrateur ? (Illisible : « oui », par prudence.)
+pub fn frogtend_eleve() -> bool {
+    #[cfg(windows)]
+    {
+        windows_impl::eleve(std::process::id())
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 #[cfg(windows)]
 mod windows_impl {
     use super::{Frappe, ENFONCEES};

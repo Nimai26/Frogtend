@@ -548,7 +548,30 @@ pub struct Manifeste {
     /// reçue avec le jeton d'un admin).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fiche_fr: Option<FicheCourte>,
+    /// Lot 1.77 : les valeurs écrites par `xml_valeur` (texte d'avant ou « absent », valeur posée) ; retirées une à une,
+    /// jamais en remettant le fichier entier.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub xml: Vec<crate::mods_xml::XmlPosee>,
+    /// Lot 1.77 : les fichiers RÉÉCRITS par la construction d'un outil (BodySlide) pour ce mod : l'original est copié dans
+    /// le travail du mod, remis au retrait seulement si le fichier vaut encore `sha_apres`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reecrits: Vec<crate::mods_construction::Reecrit>,
+    /// Lot 1.77 : une construction en cours (la clé de l'outil), notée AVANT le lancement et retirée à la fin ; trouvée
+    /// après une coupure : tout ce que l'outil a fait est défait depuis les copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub construction_en_cours: Option<String>,
+    /// Lot 1.77 (B1) : la défaite d'une construction est restée INCOMPLÈTE (des fichiers n'ont pas pu être remis) : son
+    /// état est gardé (`construction/etat-laisse.json`, avec ses copies) et le retrait est refusé.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub construction_laissee: bool,
+    /// Lot 1.77 (I4) : un OUTIL — ses fichiers qu'il réécrit lui-même à chaque lancement (journal, `ecrit_aussi` ;
+    /// relatifs au jeu) : leur empreinte n'est jamais prise pour un changement de la personne.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fichiers_libres: Vec<String>,
 }
+
+/// Lot 1.77 (B1) : un mod dont la construction n'a pas pu être entièrement défaite.
+pub const CONSTRUCTION_LAISSEE: &str = "Des fichiers construits par l'outil pour ce mod n'ont pas pu être remis comme avant : Frogtend ne retire pas ce mod (leurs copies sont gardées). Ferme ce qui les utilise, puis réessaie plus tard.";
 
 /// Le plafond de chaque texte de [`FicheCourte`] (en caractères) : une fiche de Firehouse tient bien en dessous.
 pub const PLAFOND_FICHE_COURTE: usize = 1500;
@@ -689,6 +712,17 @@ fn manifeste_sain(m: &Manifeste, nom_fichier: &str) -> bool {
         // M3b : un outil de portée `pc` porte son dossier résolu (absolu) ; un dépôt, une archive de forme sûre.
         && m.dossier_outil.as_deref().is_none_or(|d| std::path::Path::new(d).is_absolute())
         && m.archive_deposee.as_ref().is_none_or(depot_sain)
+        // Lot 1.77 : les valeurs XML (fichier sûr d'une base de pose, forme saine), les fichiers réécrits (copie sous
+        // `construction/copies/<n>`), la construction en cours (une clé d'outil sûre).
+        && m.xml.iter().all(|x| pose_sure(&x.racine, &x.chemin) && x.saine())
+        && m.reecrits.iter().all(|r| {
+            let hexa = |h: &str| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
+            pose_sure(&r.racine, &r.chemin) && hexa(&r.sha_avant) && hexa(&r.sha_apres) && r.copie.strip_prefix("construction/copies/").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        && m.construction_en_cours.as_deref().is_none_or(crate::mods_outils::cle_outil_sure)
+        && m.fichiers_libres.len() <= 64
+        && m.fichiers_libres.iter().all(|f| chemin_relatif_sur(RACINE_JEU, f) && profondeur_sure(RACINE_JEU, f))
+        && (m.fichiers_libres.is_empty() || m.outil.is_some())
 }
 
 /// M3b : un dépôt noté qu'on peut croire : clé d'outil sûre, dossier absolu, racine et chemin relatifs sûrs (le chemin sous
@@ -810,7 +844,8 @@ fn a_garder(travail: &Path) -> bool {
     std::fs::read_dir(travail).is_ok_and(|l| {
         l.flatten().any(|e| {
             let n = e.file_name().to_string_lossy().to_string();
-            n.starts_with("remplaces") || n.starts_with("gardes") || n == "activation"
+            // Lot 1.77 : les copies d'une construction et celles des réglages XML laissés.
+            n.starts_with("remplaces") || n.starts_with("gardes") || n == "activation" || n == "construction" || n == "xml"
         })
     })
 }
@@ -1811,6 +1846,13 @@ pub struct Retrait {
     /// M3b : un mod déposé chez un outil — son archive n'y était déjà plus.
     #[serde(default)]
     pub archive_absente: bool,
+    /// Lot 1.77 : des fichiers réécrits par l'outil (BodySlide) qui ont changé depuis : laissés tels quels, « à
+    /// reconstruire » (leur original reste à l'abri dans le travail du mod).
+    #[serde(default)]
+    pub a_reconstruire: usize,
+    /// Lot 1.77 : des valeurs XML écrites par Frogtend qui n'ont pas pu être remises (changées ou disparues).
+    #[serde(default)]
+    pub xml_laissees: usize,
 }
 
 /// `desinstaller`, d'après le dossier de garde ; `apres_maj` : la boutique a mis le jeu à jour depuis la pose, donc un
@@ -1896,7 +1938,52 @@ pub fn requis_par_un_illisible(garde: &Path, cle_outil: &str) -> bool {
 /// `desinstaller_racines` ; `outil_quand_meme` (M3a : défaire une pose d'outil de cette opération, ou le remplacer par sa
 /// mise à jour acceptée) : le retrait d'un outil exigé par un mod passe.
 fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_maj: bool, outil_quand_meme: bool) -> Resultat<Retrait> {
-    let m = installes_dans(garde).into_iter().find(|m| m.cle == cle).ok_or_else(|| Erreur::Introuvable("Ce mod n'est pas installé dans ce jeu.".into()))?;
+    let introuvable = || Erreur::Introuvable("Ce mod n'est pas installé dans ce jeu.".into());
+    let mut m = installes_dans(garde).into_iter().find(|m| m.cle == cle).ok_or_else(introuvable)?;
+    // Lot 1.77 : une construction interrompue de ce mod est défaite d'abord (depuis ses copies) ; illisible : rien n'est
+    // retiré (on ne sait pas ce que l'outil a fait).
+    if m.construction_en_cours.is_some() {
+        let Some(etat) = crate::mods_construction::lire_etat(&garde.join(&m.cle)) else {
+            return Err(Erreur::Refus("Une construction de l'outil a été interrompue pour ce mod, et Frogtend ne sait plus ce qu'elle a fait : rien n'est retiré.".into()));
+        };
+        let mut fin = FinConstruction::default();
+        defaire_construction(racines, garde, &m.cle, &etat, &[], &mut fin);
+        m = installes_dans(garde).into_iter().find(|m| m.cle == cle).ok_or_else(introuvable)?;
+        if m.construction_en_cours.is_some() {
+            return Err(Erreur::Disque("La construction interrompue de ce mod n'a pas pu être défaite : rien n'est retiré.".into()));
+        }
+    }
+    // Lot 1.77 (B1) : une défaite restée incomplète — des fichiers construits n'ont pas pu être remis : jamais retiré
+    // (le lien entre les copies et les fichiers est gardé).
+    if m.construction_laissee {
+        // N1 : un nouvel essai de la défaite d'abord (les fichiers ont pu être libérés depuis) ; toujours incomplète :
+        // refus, copies gardées.
+        let mut echecs = Vec::new();
+        if !reessayer_construction_laissee(racines, garde, &m, &mut echecs) {
+            return Err(Erreur::Refus(CONSTRUCTION_LAISSEE.into()));
+        }
+        m = installes_dans(garde).into_iter().find(|m| m.cle == cle).ok_or_else(introuvable)?;
+    }
+    // Lot 1.77 (règle de pile) : un fichier de ce mod que la construction d'un AUTRE mod a réécrit (et qui vaut encore ce
+    // qu'elle a écrit), ou un fichier réécrit par ce mod qu'un AUTRE mod a reconstruit par-dessus : cet autre mod part
+    // d'abord.
+    for o in installes_dans(garde).into_iter().filter(|o| o.cle != m.cle) {
+        for r in &o.reecrits {
+            let a_nous = m.fichiers.iter().any(|p| p.racine == r.racine && p.chemin.eq_ignore_ascii_case(&r.chemin));
+            let par_dessus = m.reecrits.iter().any(|q| q.racine == r.racine && q.chemin.eq_ignore_ascii_case(&r.chemin) && r.sha_avant == q.sha_apres);
+            if a_nous || par_dessus {
+                let f = racines.base_sure(&r.racine)?.join(&r.chemin);
+                if f.is_file() && crate::sauvegarde::empreinte(&f).is_ok_and(|s| s == r.sha_apres) {
+                    return Err(Erreur::Refus(format!("« {} » a reconstruit des fichiers de ce mod : retire-le d'abord. Rien n'est retiré.", o.mod_nom.trim())));
+                }
+            }
+        }
+    }
+    // Lot 1.77 (I4) : un OUTIL — ses fichiers qu'il réécrit lui-même (journal, `ecrit_aussi`) ou qu'un mod a réglés
+    // (`xml_valeur`) ne sont jamais pris pour des fichiers changés par la personne.
+    if m.outil.is_some() {
+        m = actualiser_fichiers_libres(racines, garde, &m)?;
+    }
     // M3b : un mod DÉPOSÉ chez un outil (Fluffy) ne se retire que par `desinstaller_depot` (après le oui de la personne),
     // jamais par ce chemin (il oublierait l'archive déposée).
     if m.archive_deposee.is_some() {
@@ -1958,6 +2045,37 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     // M3a (tout ou rien) : le retrait des clés `ini_cle` calculé À BLANC ici (fichiers lus, sans lien, ni partagés, ni en
     // lecture seule), AVANT de défaire l'activation ; il est appliqué plus bas, tel quel.
     let retrait_ini = preparer_retrait_ini(racines, garde, &m)?;
+    // Lot 1.77 (tout ou rien) : les réécrits et les valeurs XML calculés À BLANC ici, appliqués plus bas.
+    let travail_m = garde.join(&m.cle);
+    let mut reecrits_a_remettre: Vec<(PathBuf, PathBuf, crate::mods_construction::Reecrit)> = Vec::new();
+    let mut a_reconstruire = 0usize;
+    let mut laissees_note: Vec<crate::mods_construction::Reecrit> = Vec::new();
+    for r in &m.reecrits {
+        let b = racines.base_sure(&r.racine)?;
+        let f = b.join(&r.chemin);
+        if crate::garde::lien_entre(b, &f) || crate::garde::est_un_lien(&f) {
+            return Err(Erreur::Refus("Un dossier du jeu passe par un lien : Frogtend n'y touche pas.".into()));
+        }
+        let copie = travail_m.join(&r.copie);
+        let actuel = if f.is_file() { Some(crate::sauvegarde::empreinte(&f)?) } else { None };
+        match actuel {
+            Some(a) if a == r.sha_avant => {}
+            Some(a) if a == r.sha_apres => {
+                if crate::sauvegarde::empreinte(&copie).ok().as_deref() != Some(r.sha_avant.as_str()) {
+                    return Err(Erreur::Disque(format!("L'original de {} n'est plus à l'abri : rien n'est retiré.", r.chemin)));
+                }
+                if std::fs::metadata(&f).is_ok_and(|x| x.permissions().readonly()) {
+                    return Err(code("lecture_seule", Erreur::Refus(format!("Un fichier de ce mod est en lecture seule ({}) : rien n'est retiré. Retire la lecture seule, puis réessaie.", r.chemin))));
+                }
+                reecrits_a_remettre.push((copie, f, r.clone()));
+            }
+            _ => {
+                a_reconstruire += 1;
+                laissees_note.push(r.clone());
+            }
+        }
+    }
+    let (xml_a_ecrire, xml_laissees) = preparer_retrait_xml(racines, garde, &m)?;
     // M2c (tout ou rien) : un fichier posé en lecture seule ne pourrait être ni retiré ni remplacé par son original : le
     // retrait est refusé ICI, avant de toucher à l'activation.
     for p in &m.fichiers {
@@ -1974,7 +2092,14 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     for p in &m.fichiers {
         let dest = racines.base_sure(&p.racine)?.join(&p.chemin);
         let lisible = dest.is_file() && !std::fs::metadata(&dest).is_ok_and(|x| crate::nuage_steam::en_ligne_seulement(&x));
-        let actuel = if lisible { Some(crate::sauvegarde::empreinte(&dest)?) } else { None };
+        // Lot 1.77 (I2) : un fichier du mod que sa construction a réécrit vaudra, une fois son original remis plus bas,
+        // l'empreinte d'AVANT la construction (jamais celle lue maintenant).
+        let remis_avant = reecrits_a_remettre.iter().find(|(_, _, r)| r.racine == p.racine && r.chemin.eq_ignore_ascii_case(&p.chemin)).map(|(_, _, r)| r.sha_avant.clone());
+        let actuel = match remis_avant {
+            Some(sha) => Some(sha),
+            None if lisible => Some(crate::sauvegarde::empreinte(&dest)?),
+            None => None,
+        };
         if p.sorte == "remplace" {
             if let Some(a) = actuel.as_deref() {
                 let deja_remis = p.sha256_origine.as_deref() == Some(a);
@@ -2004,6 +2129,27 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     // encore exigée par un autre mod reste). Une ligne disparue ou changée : rien n'y est touché, c'est dit.
     appliquer_retrait_ini(&retrait_ini, &garde.join(&m.cle))?;
     let ini_laissees = retrait_ini.laissees;
+    // Lot 1.77 : les valeurs XML, puis les originaux des fichiers réécrits (AVANT les fichiers du mod : un fichier du mod
+    // réécrit retrouve ainsi l'empreinte d'avant sa construction, déjà prise pour « actuelle » plus haut).
+    for (f, o) in &xml_a_ecrire {
+        match o {
+            Some(o) => ecrire_a_la_place(f, o)?,
+            None => std::fs::remove_file(f)?,
+        }
+    }
+    for (copie, f, r) in &reecrits_a_remettre {
+        poser_fichier(copie, f)?;
+        if crate::sauvegarde::empreinte(f)? != r.sha_avant {
+            return Err(Erreur::Disque(format!("L'original de {} n'a pas pu être remis : le retrait s'arrête.", r.chemin)));
+        }
+    }
+    // I3 : les réécrits « à reconstruire » gardent leur note (chemin, copie, empreintes) à côté de leurs copies, AVANT que
+    // le manifeste parte : jamais une copie orpheline.
+    if !laissees_note.is_empty() {
+        let dc = crate::mods_construction::dossier_construction(&travail_m);
+        std::fs::create_dir_all(&dc)?;
+        std::fs::write(dc.join("laissees.json"), serde_json::to_vec_pretty(&laissees_note).map_err(|e| Erreur::Disque(e.to_string()))?)?;
+    }
     // 4. Les fichiers. Les originaux remis (leur copie peut alors être effacée) ; tout autre original reste à l'abri.
     let mut remis: Vec<PathBuf> = Vec::new();
     let mut originaux_restants = false;
@@ -2075,10 +2221,18 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     if !ini_garde {
         let _ = std::fs::remove_dir_all(travail.join("ini"));
     }
-    if !originaux_restants && gardes.is_empty() && !activation_laissee && !ini_garde {
+    // Lot 1.77 : les copies d'avant des XML restent quand une valeur n'a pas pu être remise ; celles des réécrits
+    // « à reconstruire » restent toujours.
+    if xml_laissees == 0 {
+        let _ = std::fs::remove_dir_all(travail.join("xml"));
+    }
+    if a_reconstruire == 0 {
+        let _ = std::fs::remove_dir_all(crate::mods_construction::dossier_construction(&travail));
+    }
+    if !originaux_restants && gardes.is_empty() && !activation_laissee && !ini_garde && xml_laissees == 0 && a_reconstruire == 0 {
         let _ = std::fs::remove_dir_all(&travail);
     }
-    Ok(Retrait { gardes, gardes_racines, laisses_a_la_boutique: laisses, laisses_en_ligne, activation_laissee, lignes_absentes, ini_laissees, ..Default::default() })
+    Ok(Retrait { gardes, gardes_racines, laisses_a_la_boutique: laisses, laisses_en_ligne, activation_laissee, lignes_absentes, ini_laissees, a_reconstruire, xml_laissees, ..Default::default() })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2737,6 +2891,13 @@ pub struct SuiviPose {
     pub echecs_defaite: Vec<String>,
     /// M3c : un refus dû à un état de ce PC (un autre preset déjà choisi), pas au plan : aucun retour de pose.
     pub pas_de_retour: bool,
+    /// Lot 1.77 : la construction par l'outil (BodySlide) n'a pas abouti — le mod est posé, « à activer » : `outil_echec`,
+    /// `outil_delai`, `outil_hors_liste` ou `outil_version` (retour de pose `pose_ok` avec ce code).
+    pub code_outil: Option<&'static str>,
+    /// Lot 1.77 : une précision sur la construction (`eleve`, `jeu_ouvert`, `trop_de_fichiers`, `outil_modifie`).
+    pub detail_outil: Option<&'static str>,
+    /// Lot 1.77 (S5) : les écarts que la défaite de la construction n'a pas pu remettre.
+    pub laisses_outil: usize,
 }
 
 /// Les `mod_id` des mods de Nexus de ce domaine posés par Frogtend dans ce dossier de garde (manifestes lus).
@@ -3664,7 +3825,9 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &cra
         None => return Err(crate::mods_outils::pas_encore_gere("un outil sans installation décrite")),
         _ => return Err(crate::mods_outils::pas_encore_gere("une installation d'outil en plusieurs étapes")),
     };
-    if regles.regles.iter().any(|r| r.vers_racine != RACINE_JEU) {
+    // Avenant UE4SS (29/12) : une règle vers le dossier du jeu ou vers une racine NOMMÉE du savoir de base `jeu`
+    // (`ue_binaires` = `{projet}/Binaries/Win64`) ; toute autre base : pas encore géré.
+    if regles.regles.iter().any(|r| r.vers_racine != RACINE_JEU && racine_nommee(&sv.racines, &r.vers_racine).map(|x| x.base != RACINE_JEU).unwrap_or(true)) {
         return Err(crate::mods_outils::pas_encore_gere("un outil posé hors du dossier du jeu"));
     }
     let archive = f.archive.clone().ok_or_else(|| Erreur::Refus(format!("L'archive de « {} » n'est pas sur le PC : rien n'est installé.", o.nom)))?;
@@ -3673,10 +3836,33 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &cra
         return Err(code("sha_different", Erreur::Conflit("L'archive de l'outil n'est pas celle que Firehouse annonce : rien n'est installé. Réessaie.".into())));
     }
     let de_frogtend: Vec<String> = installes_dans(garde).into_iter().flat_map(|m| m.fichiers).filter(|p| p.racine == RACINE_JEU).map(|p| p.chemin).collect();
-    crate::mods_outils::verifier_dll_proxy(&racines.jeu, &o.dll_proxy, &de_frogtend)?;
     // Un outil n'AJOUTE que des fichiers : jamais un fichier déjà dans le jeu (sauf ceux de sa version posée, retirés
     // avant par sa mise à jour), jamais un fichier protégé par le savoir.
-    let cibles = plan_regles(&lister(&archive)?, &[], &regles)?;
+    let entrees = lister(&archive)?;
+    let cibles = plan_regles(&entrees, &sv.racines, &regles)?;
+    // Avenant UE4SS : les fichiers que l'archive DOIT contenir (sinon : ce n'est pas l'outil annoncé).
+    if o.requis.iter().any(|r| !entrees.iter().any(|e| e.chemin.eq_ignore_ascii_case(r))) {
+        return Err(Erreur::Refus(format!("L'archive de « {} » ne contient pas ce que Firehouse annonce : rien n'est installé.", o.nom.trim())));
+    }
+    // Avenant UE4SS : un autre exemplaire de l'outil déjà là (posé à la main ou par un autre gestionnaire) — jamais
+    // remplacé ni doublé. Un lieu illisible : refus.
+    for l in &o.refuser_si_present {
+        let lieu = serde_json::json!({"racine": l.racine, "chemin": l.chemin});
+        let Some((base, rel)) = lieu_du_savoir(&sv.racines, &lieu) else {
+            return Err(Erreur::Refus("Firehouse décrit cet outil d'une façon que Frogtend ne sait pas vérifier : rien n'est installé.".into()));
+        };
+        let racine = racines.base_sure(&base)?;
+        let present = std::fs::symlink_metadata(racine.join(&rel)).is_ok();
+        let prefixe = format!("{}/", rel.to_lowercase());
+        // S9 : « de nous » = seulement les fichiers posés par CET outil (jamais ceux d'un autre mod ou outil).
+        let siens_ici: Vec<String> = outil_pose(garde, &o.cle).map(|m| m.fichiers.into_iter().filter(|p| p.racine == RACINE_JEU).map(|p| p.chemin).collect()).unwrap_or_default();
+        let de_nous = base == RACINE_JEU && siens_ici.iter().any(|f| f.eq_ignore_ascii_case(&rel) || f.to_lowercase().starts_with(&prefixe));
+        if present && !de_nous {
+            return Err(code("chargeur_en_conflit", Erreur::Refus(format!("Il y a déjà un « {} » dans ce jeu, installé sans Frogtend : Frogtend n'en pose pas un deuxième. Rien n'est installé.", o.nom.trim()))));
+        }
+    }
+    let chemins_cibles: Vec<String> = cibles.iter().filter(|c| c.racine == RACINE_JEU).map(|c| c.chemin.clone()).collect();
+    crate::mods_outils::verifier_dll_proxy_cibles(&racines.jeu, &o.dll_proxy, &chemins_cibles, &de_frogtend)?;
     verifier_ne_jamais_ecraser(&cibles, interdits)?;
     let siens: Vec<String> = outil_pose(garde, &o.cle).map(|m| m.fichiers.into_iter().map(|p| p.chemin.to_lowercase()).collect()).unwrap_or_default();
     for c in &cibles {
@@ -3745,6 +3931,7 @@ fn poser_outil(
     ini_herite: &[crate::mods_outils::IniPosee],
     d: &DemandeNexus,
     interdits: &[(String, String)],
+    racines_savoir: &[RacineSavoir],
     progres: &(dyn Fn(&'static str, u64, u64) + Sync),
 ) -> Resultat<Bilan> {
     let infos = InfosPose {
@@ -3775,7 +3962,7 @@ fn poser_outil(
         ..Default::default()
     };
     let controles = Controles { ne_jamais_ecraser: interdits.to_vec(), seulement_des_ajouts: true, ..Default::default() };
-    installer_regles_controlees(racines, garde, archive, DECOMPRESSE_MAX, &[], regles, None, &infos, &controles, progres)
+    installer_regles_controlees(racines, garde, archive, DECOMPRESSE_MAX, racines_savoir, regles, None, &infos, &controles, progres)
 }
 
 /// M3a : l'ancien outil retiré pour sa mise à jour : ses fichiers et son manifeste sont COPIÉS sur le disque, dans
@@ -3798,6 +3985,8 @@ fn lire_manifeste_plafonne(f: &Path) -> Resultat<Manifeste> {
 /// version). Seulement un outil dont tous les fichiers ont été AJOUTÉS par Frogtend dans le dossier du jeu et sont
 /// intacts (sinon : refusé, rien n'est touché). Un retrait qui échoue en route : l'outil est remis depuis la garde.
 fn retirer_pour_mise_a_jour(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<AncienOutil> {
+    // Lot 1.77 (I4) : les fichiers que l'outil réécrit lui-même, ou qu'un mod a réglés, ne bloquent pas sa mise à jour.
+    let m = &actualiser_fichiers_libres(racines, garde, m)?;
     let refus = || Erreur::Refus("L'outil déjà posé a été modifié depuis : Frogtend ne le met pas à jour. Rien n'est installé.".into());
     for p in &m.fichiers {
         if p.sorte != "ajoute" || p.racine != RACINE_JEU {
@@ -4023,9 +4212,26 @@ pub fn installer_plan_nexus_complet(
     suivi: &mut SuiviPose,
     progres: &(dyn Fn(&'static str, u64, u64) + Sync),
 ) -> Resultat<Bilan> {
+    installer_plan_nexus_avec_lanceur(racines, garde, archive, savoir, plan, d, suivi, &crate::mods_construction::LanceurReel, progres)
+}
+
+/// Lot 1.77 : `installer_plan_nexus_complet`, avec le lanceur de l'outil à lancer (`executer_outil`) — simulé dans les
+/// tests, jamais un vrai programme.
+#[allow(clippy::too_many_arguments)]
+pub fn installer_plan_nexus_avec_lanceur(
+    racines: &Racines,
+    garde: &Path,
+    archive: &Path,
+    savoir: &crate::nexus_relais::SavoirNexus,
+    plan: &crate::nexus_relais::PlanNexus,
+    d: &DemandeNexus,
+    suivi: &mut SuiviPose,
+    lanceur: &dyn crate::mods_construction::LanceurOutil,
+    progres: &(dyn Fn(&'static str, u64, u64) + Sync),
+) -> Resultat<Bilan> {
     // M3b : une seule opération à la fois touche aux outils du PC (pose, dépôt, retrait), tous jeux confondus.
     let _verrou = VERROU_OUTILS_PC.lock().unwrap_or_else(|e| e.into_inner());
-    let (r, code) = avec_code(|| installer_plan_nexus_interne(racines, garde, archive, savoir, plan, d, suivi, progres));
+    let (r, code) = avec_code(|| installer_plan_nexus_interne(racines, garde, archive, savoir, plan, d, suivi, lanceur, progres));
     if r.is_err() {
         suivi.code = code;
     }
@@ -4041,11 +4247,14 @@ fn installer_plan_nexus_interne(
     plan: &crate::nexus_relais::PlanNexus,
     d: &DemandeNexus,
     suivi: &mut SuiviPose,
+    lanceur: &dyn crate::mods_construction::LanceurOutil,
     progres: &(dyn Fn(&'static str, u64, u64) + Sync),
 ) -> Resultat<Bilan> {
     use crate::nexus_relais::ActionPlan;
     // Une mise à jour d'outil abandonnée par une coupure : remise d'abord (ses échecs sont dits au journal).
     suivi.echecs_defaite.extend(reprendre_mises_a_jour_abandonnees(racines, garde));
+    // Lot 1.77 : une construction (BodySlide) interrompue par une coupure : défaite d'abord, depuis ses copies.
+    suivi.echecs_defaite.extend(reprendre_constructions_abandonnees(racines, garde));
     // M3b : de même pour les outils installés pour tout le PC (Fluffy), chacun dans son dossier.
     if let Some(op) = &d.outils_pc {
         suivi.echecs_defaite.extend(reprendre_mises_a_jour_pc_sans_verrou(op));
@@ -4104,6 +4313,8 @@ fn installer_plan_nexus_interne(
     let mut manquants: Vec<String> = Vec::new();
     let mut outils_requis: Vec<String> = Vec::new();
     let mut ini: Vec<IniCible> = Vec::new();
+    let mut a_lancer: Vec<&crate::mods_outils::ExecuterOutil> = Vec::new();
+    let mut xmls: Vec<&crate::mods_xml::XmlValeur> = Vec::new();
     for a in &actions {
         match a {
             ActionPlan::InstallerPrerequis { mod_id, facultatif, .. } => {
@@ -4125,7 +4336,13 @@ fn installer_plan_nexus_interne(
             ActionPlan::DeposerArchive { vers_racine, vers } => deposes.push((vers_racine.as_str(), vers.as_str())),
             // M5a : un trainer ne passe jamais par la pose d'un mod (son lancement est à part).
             ActionPlan::OutilACote(_) => return Err(crate::mods_outils::pas_encore_gere("un programme à lancer à côté du jeu dans un mod")),
+            // Lot 1.77 : un outil à lancer pendant la pose (BodySlide), et ses réglages XML.
+            ActionPlan::ExecuterOutil(x) => a_lancer.push(x),
+            ActionPlan::XmlValeur(x) => xmls.push(x),
         }
+    }
+    if a_lancer.len() > 1 {
+        return Err(crate::mods_outils::pas_encore_gere("plusieurs outils à lancer pour un même mod"));
     }
     if !manquants.is_empty() {
         return Err(code("prerequis_refuse", Erreur::Refus(format!("Ce mod a besoin d'abord de : {}. Pose-le{} avant : rien n'est installé.", manquants.join(", "), if manquants.len() > 1 { "s" } else { "" }))));
@@ -4134,7 +4351,7 @@ fn installer_plan_nexus_interne(
     // le dépôt de l'archive) ; sous Frogtend, rien n'est déposé chez un outil.
     match gestionnaire {
         Gestionnaire::Fluffy => {
-            if !poses.is_empty() || !ini.is_empty() || !valeurs.is_empty() {
+            if !poses.is_empty() || !ini.is_empty() || !valeurs.is_empty() || !a_lancer.is_empty() || !xmls.is_empty() {
                 return Err(Erreur::Refus("Les mods de ce jeu passent par Fluffy Mod Manager : Frogtend ne pose rien lui-même dans le jeu. Rien n'est installé.".into()));
             }
             if deposes.len() != 1 {
@@ -4185,6 +4402,42 @@ fn installer_plan_nexus_interne(
                 suivi.outil_en_echec = Some(f.outil.cle.clone());
                 return Err(code("non_couvert", Erreur::Refus(format!("« {} » a besoin d'un autre outil que ce mod n'installe pas : rien n'est installé.", f.outil.nom.trim()))));
             }
+        }
+    }
+    // Lot 1.77 : l'outil à lancer et ses réglages XML, résolus AVANT de rien toucher (commande du registre, paramètres de
+    // sa liste, dossier de l'outil, programme du jeu, dossier des données ; place des copies). Tout écart : plan refusé.
+    let construction = match a_lancer.first() {
+        Some(x) => Some(resoudre_construction(racines, garde, d, savoir, &sv, x, &outils_requis)?),
+        None => None,
+    };
+    let xml_prevues = resoudre_xml(garde, &xmls, construction.as_ref(), d, &outils_requis, &sv)?;
+    // S2 : un mod ne pose jamais de programme (`.dll`, `.exe`, `.asi`) dans le dossier d'un outil que Frogtend lance.
+    if let Some(regles) = regles {
+        let dossiers: Vec<String> = d
+            .outils
+            .iter()
+            .filter(|f| !f.outil.commandes.is_empty())
+            .filter_map(|f| f.outil.dossier.as_ref())
+            .filter_map(|l| lieu_du_savoir(&sv.racines, &serde_json::json!({"racine": l.racine, "chemin": l.chemin})))
+            .filter(|(b, _)| b == RACINE_JEU)
+            .map(|(_, c)| format!("{}/", c.to_lowercase()))
+            .collect();
+        if !dossiers.is_empty() {
+            let cibles = plan_regles(&lister_plafonne(archive, plafond_du_plan(plan))?, &sv.racines, regles)?;
+            if cibles.iter().any(|c| c.racine == RACINE_JEU && est_un_programme(&c.chemin) && dossiers.iter().any(|p| c.chemin.to_lowercase().starts_with(p))) {
+                return Err(Erreur::Refus("Ce mod voudrait poser un programme dans le dossier d'un outil que Frogtend lance : rien n'est installé.".into()));
+            }
+        }
+    }
+    if let Some(r) = construction.as_ref().and_then(|c| c.commande.reecrit.as_ref()) {
+        let (mut octets, _) = crate::mods_construction::estimer_copies(&racines.jeu, r)?;
+        // Les .nif/.tri que le mod lui-même va poser sous les dossiers réécrits seront copiés aussi.
+        if let Some(regles) = regles {
+            let cibles = plan_regles(&lister_plafonne(archive, plafond_du_plan(plan))?, &sv.racines, regles)?;
+            octets = cibles.iter().filter(|c| c.racine == RACINE_JEU && r.couvre(&c.chemin)).fold(octets, |o, c| o.saturating_add(c.entree.taille));
+        }
+        if octets > crate::mods_construction::COPIES_MAX_OCTETS {
+            return Err(Erreur::Refus(format!("{} Rien n'est installé.", crate::mods_construction::TROP_A_PROTEGER)));
         }
     }
     // 6. L'activation : seulement si le savoir en a une (une valeur sans fichier d'activation : refusée).
@@ -4319,7 +4572,7 @@ fn installer_plan_nexus_interne(
                 }
             }
         }
-        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, d, &sv.ne_jamais_ecraser, progres) {
+        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, d, &sv.ne_jamais_ecraser, &sv.racines, progres) {
             suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
             suivi.outil_en_echec = Some(o.cle.clone());
             return Err(e);
@@ -4349,7 +4602,7 @@ fn installer_plan_nexus_interne(
         outil: None,
         outils_requis,
         ini,
-        a_activer,
+        a_activer: a_activer.clone(),
         dossier_outil: None,
         ini_herite: Vec::new(),
         choix: d.choix.clone().filter(|c| !c.is_empty()),
@@ -4390,6 +4643,21 @@ fn installer_plan_nexus_interne(
         (None, Some(regles), _) => installer_regles_controlees(racines, garde, archive, plafond, &sv.racines, regles, activation.as_ref(), &infos, &controles, progres),
         _ => Err(Erreur::Refus(SANS_DOSSIER_OUTILS.into())),
     };
+    // Lot 1.77 : les réglages XML (notés au manifeste AVANT d'être écrits) ; un échec : le mod retiré, tout défait.
+    let r = r.and_then(|b| {
+        if xml_prevues.is_empty() {
+            return Ok(b);
+        }
+        match poser_xml(racines, garde, &infos.cle, &xml_prevues) {
+            Ok(()) => Ok(b),
+            Err(e) => {
+                if desinstaller_racines_avec(racines, garde, &infos.cle, false, true).is_err() {
+                    suivi.echecs_defaite.push("xml retrait".into());
+                }
+                Err(e)
+            }
+        }
+    });
     match r {
         Ok(b) => {
             suivi.outils_poses.extend(poses_ici.into_iter().map(|(c, _)| c));
@@ -4397,12 +4665,712 @@ fn installer_plan_nexus_interne(
             for a in &anciens {
                 let _ = std::fs::remove_dir_all(&a.dossier);
             }
+            // Lot 1.77 : la construction, en dernier (le mod et ses outils sont posés). Elle n'aboutit pas : tout ce que
+            // l'outil a fait est défait, le mod reste posé « à activer » (le geste dit à la personne), avec son code.
+            if let Some(c) = &construction {
+                progres("outil", 0, 1);
+                let fin = construire(racines, garde, &infos.cle, c, &a_activer, lanceur);
+                suivi.code_outil = fin.code;
+                suivi.detail_outil = fin.detail;
+                suivi.laisses_outil = fin.laisses;
+                suivi.echecs_defaite.extend(fin.echecs);
+                progres("outil", 1, 1);
+            }
             Ok(b)
         }
         Err(e) => {
             suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
             Err(e)
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lot 1.77 : l'outil lancé pendant la pose (BodySlide) et les réglages XML (`xml_valeur`). Tout est résolu AVANT de
+// toucher à quoi que ce soit ; l'outil est lancé EN DERNIER, dans un Job Windows avec délai ; ce qu'il a fait est comparé
+// à un instantané, et tout ce qui sort de la liste fait défaire sa construction depuis les copies.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Lot 1.77 : le retrait des valeurs XML d'un mod, calculé À BLANC (rien n'est écrit) : (fichier, octets à écrire —
+/// `None` : le fichier, créé par Frogtend et inchangé, est retiré) et le nombre de valeurs laissées (changées depuis, ou
+/// disparues). Une valeur posée telle quelle par un AUTRE mod encore là reste (sa note fait foi). Les notes d'un même
+/// fichier sont défaites dans l'ordre inverse de leur pose.
+fn preparer_retrait_xml(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<(Vec<(PathBuf, Option<Vec<u8>>)>, usize)> {
+    use crate::mods_xml::XmlRetrait;
+    let autres: Vec<crate::mods_xml::XmlPosee> = installes_dans(garde).into_iter().filter(|o| o.cle != m.cle).flat_map(|o| o.xml).collect();
+    let mut fichiers: Vec<(String, Option<Option<Vec<u8>>>)> = Vec::new();
+    let mut laissees = 0usize;
+    for p in m.xml.iter().rev() {
+        if p.racine != RACINE_JEU {
+            return Err(Erreur::Refus("Une valeur notée par ce mod est dans un dossier inconnu : rien n'est retiré.".into()));
+        }
+        if autres.iter().any(|q| q.chemin.eq_ignore_ascii_case(&p.chemin) && q.element == p.element && q.valeur_posee == p.valeur_posee) {
+            continue;
+        }
+        let k = match fichiers.iter().position(|(c, _)| c.eq_ignore_ascii_case(&p.chemin)) {
+            Some(k) => k,
+            None => {
+                let lu = lire_xml_cible(&racines.jeu, &p.chemin)?;
+                fichiers.push((p.chemin.clone(), Some(lu)));
+                fichiers.len() - 1
+            }
+        };
+        // `Some(None)` : le fichier n'existe pas (ou sera retiré).
+        let actuel: Option<Vec<u8>> = fichiers[k].1.clone().flatten();
+        match crate::mods_xml::xml_retirer(actuel.as_deref(), p) {
+            XmlRetrait::Ecrire(o) => fichiers[k].1 = Some(Some(o)),
+            XmlRetrait::Supprimer => fichiers[k].1 = Some(None),
+            XmlRetrait::Rien => {}
+            XmlRetrait::Disparue | XmlRetrait::Changee => laissees += 1,
+        }
+    }
+    let mut r = Vec::new();
+    for (c, apres) in fichiers {
+        let f = racines.jeu.join(&c);
+        let avant = lire_xml_cible(&racines.jeu, &c)?;
+        match apres.flatten() {
+            Some(o) if avant.as_deref() != Some(o.as_slice()) => r.push((f, Some(o))),
+            Some(_) => {}
+            None if avant.is_some() => r.push((f, None)),
+            None => {}
+        }
+    }
+    Ok((r, laissees))
+}
+
+/// Lot 1.77 : ce que l'accord dit de la construction d'un plan (pur, AVANT tout téléchargement) : l'outil exigé par ce
+/// plan qui porte la commande (clé de l'action si elle est dite), commande du registre, paramètres de SA liste. `None` :
+/// le plan ne lance aucun outil. Tout écart : refus du plan entier (rien n'est téléchargé).
+pub fn construction_annoncee(actions: &[crate::nexus_relais::ActionPlan], outils: &[&crate::nexus_relais::OutilNexus]) -> Resultat<Option<(String, crate::mods_outils::Commande)>> {
+    use crate::nexus_relais::ActionPlan;
+    let hors = crate::mods_outils::commande_hors_regles;
+    let lances: Vec<&crate::mods_outils::ExecuterOutil> = actions.iter().filter_map(|a| if let ActionPlan::ExecuterOutil(x) = a { Some(x) } else { None }).collect();
+    let x = match lances.as_slice() {
+        [] => return Ok(None),
+        [x] => *x,
+        _ => return Err(crate::mods_outils::pas_encore_gere("plusieurs outils à lancer pour un même mod")),
+    };
+    let exiges: Vec<&String> = actions.iter().filter_map(|a| if let ActionPlan::InstallerOutil(c) = a { Some(c) } else { None }).collect();
+    let candidats: Vec<&&crate::nexus_relais::OutilNexus> =
+        outils.iter().filter(|o| exiges.contains(&&o.cle) && x.cle.as_ref().is_none_or(|c| *c == o.cle) && o.sain() && o.commande(&x.commande).is_some()).collect();
+    let [o] = candidats.as_slice() else { return Err(hors()) };
+    if o.portee != "jeu" || o.dossier.is_none() {
+        return Err(crate::mods_outils::pas_encore_gere("un outil pour tout le PC lancé pendant la pose"));
+    }
+    let c = o.commande(&x.commande).ok_or_else(hors)?;
+    crate::mods_outils::verifier_parametres(&c, x)?;
+    Ok(Some((o.nom.trim().chars().take(200).collect(), c)))
+}
+
+/// Lot 1.77 (I4) : le manifeste d'un OUTIL dont les fichiers « libres » (ceux qu'il réécrit lui-même — `fichiers_libres`
+/// — ou qu'un mod posé a réglés par `xml_valeur`) prennent leur empreinte ACTUELLE pour empreinte de pose (réécrit sur le
+/// disque, puis rendu). Seulement des fichiers ajoutés, ordinaires, sans lien ; rien d'autre ne change.
+fn actualiser_fichiers_libres(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<Manifeste> {
+    let regles: Vec<String> = installes_dans(garde).into_iter().filter(|o| o.cle != m.cle).flat_map(|o| o.xml).map(|x| x.chemin).collect();
+    let libre = |c: &str| m.fichiers_libres.iter().chain(regles.iter()).any(|f| f.eq_ignore_ascii_case(c));
+    let mut n = m.clone();
+    let mut change = false;
+    // N2 : jamais l'empreinte d'un programme adoptée (un programme changé reste un écart).
+    for p in n.fichiers.iter_mut().filter(|p| p.sorte == "ajoute" && p.racine == RACINE_JEU && libre(&p.chemin) && !est_un_programme(&p.chemin)) {
+        let f = racines.jeu.join(&p.chemin);
+        if crate::garde::lien_entre(&racines.jeu, &f) || !std::fs::symlink_metadata(&f).is_ok_and(|x| x.is_file()) {
+            continue;
+        }
+        let sha = crate::sauvegarde::empreinte(&f)?;
+        if sha != p.sha256_pose {
+            p.sha256_pose = sha;
+            change = true;
+        }
+    }
+    if change {
+        ecrire_manifeste(garde, &n)?;
+    }
+    Ok(n)
+}
+
+/// Lot 1.77 : la construction résolue avant de rien toucher.
+#[derive(Debug, Clone)]
+pub(crate) struct ConstructionPrevue {
+    pub cle_outil: String,
+    pub nom_outil: String,
+    pub commande: crate::mods_outils::Commande,
+    pub action: crate::mods_outils::ExecuterOutil,
+    /// Le dossier de l'outil, relatif au jeu (`Data/CalienteTools/BodySlide`).
+    pub dossier_rel: String,
+    pub exe_jeu: Option<PathBuf>,
+    pub dossier_data: Option<PathBuf>,
+}
+
+impl ConstructionPrevue {
+    /// Le journal de l'outil, relatif au jeu.
+    pub fn journal_rel(&self) -> String {
+        format!("{}/{}", self.dossier_rel, self.commande.journal.chemin)
+    }
+
+    /// Le programme de l'outil, relatif au jeu.
+    pub fn programme_rel(&self) -> String {
+        format!("{}/{}", self.dossier_rel, self.commande.programme)
+    }
+
+    /// Ce que l'outil a le droit de toucher.
+    pub fn permis(&self) -> crate::mods_construction::Permis {
+        let mut fichiers = vec![self.journal_rel()];
+        fichiers.extend(self.commande.ecrit_aussi.iter().map(|f| format!("{}/{f}", self.dossier_rel)));
+        crate::mods_construction::Permis { dossier_outil: self.dossier_rel.clone(), fichiers_outil: fichiers, reecrit: self.commande.reecrit.clone() }
+    }
+}
+
+/// Le nom de la racine du savoir qui désigne le dossier des données du jeu (`-t <dossier_data>` de BodySlide).
+pub const RACINE_DATA: &str = "data";
+
+/// Lot 1.77 : la construction d'un plan — l'outil EXIGÉ par ce plan (`installer_outil`) qui porte la commande nommée
+/// (un seul : sinon refus), de portée `jeu`, avec un dossier dans le jeu ; paramètres de sa liste ; programme `.exe`
+/// sûr ; arguments constructibles (programme du jeu, dossier des données). Tout écart : le plan entier est refusé.
+pub(crate) fn resoudre_construction(
+    racines: &Racines,
+    garde: &Path,
+    d: &DemandeNexus,
+    savoir: &crate::nexus_relais::SavoirNexus,
+    sv: &SavoirVerifie,
+    x: &crate::mods_outils::ExecuterOutil,
+    outils_requis: &[String],
+) -> Resultat<ConstructionPrevue> {
+    let hors = crate::mods_outils::commande_hors_regles;
+    let candidats: Vec<&OutilFourni> = d
+        .outils
+        .iter()
+        .filter(|f| outils_requis.contains(&f.outil.cle) && x.cle.as_ref().is_none_or(|c| *c == f.outil.cle) && f.outil.sain() && f.outil.commande(&x.commande).is_some())
+        .collect();
+    let [f] = candidats.as_slice() else { return Err(hors()) };
+    let o = &f.outil;
+    if o.portee != "jeu" {
+        return Err(crate::mods_outils::pas_encore_gere("un outil pour tout le PC lancé pendant la pose"));
+    }
+    let c = o.commande(&x.commande).ok_or_else(hors)?;
+    crate::mods_outils::verifier_parametres(&c, x)?;
+    let l = o.dossier.as_ref().ok_or_else(hors)?;
+    let (base, dossier_rel) = lieu_du_savoir(&sv.racines, &serde_json::json!({"racine": l.racine, "chemin": l.chemin})).ok_or_else(hors)?;
+    if base != RACINE_JEU {
+        return Err(hors());
+    }
+    let prevue = ConstructionPrevue {
+        cle_outil: o.cle.clone(),
+        nom_outil: o.nom.trim().chars().take(200).collect(),
+        commande: c,
+        action: x.clone(),
+        dossier_rel,
+        exe_jeu: programme_du_jeu(savoir, racines),
+        dossier_data: racine_nommee(&sv.racines, RACINE_DATA).ok().filter(|r| r.base == RACINE_JEU).map(|r| racines.jeu.join(&r.chemin)),
+    };
+    let sur = |p: &str| chemin_relatif_sur(RACINE_JEU, p) && profondeur_sure(RACINE_JEU, p);
+    if !prevue.programme_rel().to_ascii_lowercase().ends_with(".exe") || !sur(&prevue.programme_rel()) || !sur(&prevue.journal_rel()) || !prevue.permis().fichiers_outil.iter().all(|f| sur(f)) {
+        return Err(hors());
+    }
+    // S1 : les fichiers que l'outil réécrit lui-même (journal, `ecrit_aussi`) ne sont jamais à un mod posé par Frogtend
+    // (seulement à l'outil lui-même) ni protégés par le savoir.
+    let cle_outil_m = crate::mods_outils::cle_manifeste_outil(&o.cle);
+    let a_un_mod = |rel: &str| installes_dans(garde).into_iter().filter(|m| m.cle != cle_outil_m).any(|m| m.fichiers.iter().any(|p| p.racine == RACINE_JEU && p.chemin.eq_ignore_ascii_case(rel)));
+    let protege = |rel: &str| sv.ne_jamais_ecraser.iter().any(|(b, c)| b == RACINE_JEU && c.eq_ignore_ascii_case(rel));
+    if prevue.permis().fichiers_outil.iter().any(|f| a_un_mod(f) || protege(f)) {
+        return Err(hors());
+    }
+    crate::mods_outils::construire_arguments(&prevue.commande, &prevue.action, prevue.exe_jeu.as_deref(), prevue.dossier_data.as_deref())?;
+    Ok(prevue)
+}
+
+/// Lot 1.77 (S10) : la construction et les réglages XML d'un plan, résolus depuis le savoir et le registre AVANT tout
+/// téléchargement (dossier de l'outil, programme du jeu, dossier des données, outil des `xml_valeur`). Rien n'est lu
+/// d'autre que le savoir, le registre et les manifestes ; rien n'est écrit.
+pub fn verifier_construction_avant(racines: &Racines, garde: &Path, savoir: &crate::nexus_relais::SavoirNexus, actions: &[crate::nexus_relais::ActionPlan], outils: &[&crate::nexus_relais::OutilNexus]) -> Resultat<()> {
+    use crate::nexus_relais::ActionPlan;
+    let lances: Vec<&crate::mods_outils::ExecuterOutil> = actions.iter().filter_map(|a| if let ActionPlan::ExecuterOutil(x) = a { Some(x) } else { None }).collect();
+    let xmls: Vec<&crate::mods_xml::XmlValeur> = actions.iter().filter_map(|a| if let ActionPlan::XmlValeur(x) = a { Some(x) } else { None }).collect();
+    if lances.is_empty() && xmls.is_empty() {
+        return Ok(());
+    }
+    if lances.len() > 1 {
+        return Err(crate::mods_outils::pas_encore_gere("plusieurs outils à lancer pour un même mod"));
+    }
+    let sv = verifier_savoir(savoir)?;
+    let requis: Vec<String> = actions.iter().filter_map(|a| if let ActionPlan::InstallerOutil(c) = a { Some(c.clone()) } else { None }).collect();
+    let d = DemandeNexus { outils: outils.iter().map(|o| OutilFourni { outil: (*o).clone(), archive: None }).collect(), ..Default::default() };
+    let c = match lances.first() {
+        Some(x) => Some(resoudre_construction(racines, garde, &d, savoir, &sv, x, &requis)?),
+        None => None,
+    };
+    resoudre_xml(garde, &xmls, c.as_ref(), &d, &requis, &sv)?;
+    Ok(())
+}
+
+/// Le plafond de décompression d'un plan (sa taille annoncée, sinon celui de toujours).
+fn plafond_du_plan(plan: &crate::nexus_relais::PlanNexus) -> u64 {
+    plan.taille_decompressee.unwrap_or(DECOMPRESSE_MAX)
+}
+
+/// Lot 1.77 : une valeur XML à poser, son fichier résolu (relatif au jeu).
+#[derive(Debug, Clone)]
+pub(crate) struct XmlPrevue {
+    pub x: crate::mods_xml::XmlValeur,
+    pub rel: String,
+}
+
+/// Lot 1.77 : les cibles des `xml_valeur` d'un plan. Racine `outil` : le dossier du SEUL outil exigé par ce plan qui a
+/// un dossier (aucun, ou plusieurs : refus ; règle de Firehouse 4.157.0) ; racine `jeu` : le dossier du jeu. Deux valeurs pour
+/// un même élément, ou un autre mod qui y a posé une AUTRE valeur : refus.
+pub(crate) fn resoudre_xml(
+    garde: &Path,
+    xs: &[&crate::mods_xml::XmlValeur],
+    construction: Option<&ConstructionPrevue>,
+    d: &DemandeNexus,
+    outils_requis: &[String],
+    sv: &SavoirVerifie,
+) -> Resultat<Vec<XmlPrevue>> {
+    let hors = crate::mods_outils::commande_hors_regles;
+    let mut r: Vec<XmlPrevue> = Vec::new();
+    let deja = installes_dans(garde);
+    for x in xs {
+        let rel = if x.racine == "jeu" {
+            x.chemin.clone()
+        } else {
+            let avec: Vec<&OutilFourni> = d.outils.iter().filter(|f| outils_requis.contains(&f.outil.cle) && f.outil.dossier.is_some()).collect();
+            let [f] = avec.as_slice() else { return Err(hors()) };
+            if !f.outil.sain() || f.outil.portee != "jeu" || construction.is_some_and(|c| c.cle_outil != f.outil.cle) {
+                return Err(hors());
+            }
+            let l = f.outil.dossier.as_ref().ok_or_else(hors)?;
+            let dossier = match lieu_du_savoir(&sv.racines, &serde_json::json!({"racine": l.racine, "chemin": l.chemin})) {
+                Some((b, c)) if b == RACINE_JEU => c,
+                _ => return Err(hors()),
+            };
+            format!("{dossier}/{}", x.chemin)
+        };
+        if !chemin_relatif_sur(RACINE_JEU, &rel) || !profondeur_sure(RACINE_JEU, &rel) {
+            return Err(hors());
+        }
+        let element = x.element.join("/");
+        if r.iter().any(|p| p.rel.eq_ignore_ascii_case(&rel) && p.x.element.join("/") == element) {
+            return Err(hors());
+        }
+        if deja.iter().flat_map(|m| m.xml.iter()).any(|q| q.chemin.eq_ignore_ascii_case(&rel) && q.element == element && q.valeur_posee != x.valeur) {
+            return Err(Erreur::Refus("Un autre mod a déjà réglé l'outil autrement : retire-le d'abord. Rien n'est installé.".into()));
+        }
+        r.push(XmlPrevue { x: (*x).clone(), rel });
+    }
+    Ok(r)
+}
+
+/// Le fichier XML visé, lu (absent : `None`) ; jamais un lien, un fichier « en ligne seulement », démesuré ou en lecture
+/// seule.
+fn lire_xml_cible(jeu: &Path, rel: &str) -> Resultat<Option<Vec<u8>>> {
+    let f = jeu.join(rel);
+    if crate::garde::lien_entre(jeu, &f) || crate::garde::est_un_lien(&f) {
+        return Err(Erreur::Refus("Le fichier de réglages de l'outil passe par un lien : Frogtend n'y touche pas.".into()));
+    }
+    match std::fs::symlink_metadata(&f) {
+        Err(_) => Ok(None),
+        Ok(m) if !m.is_file() || crate::nuage_steam::en_ligne_seulement(&m) || m.len() > crate::mods_xml::FICHIER_XML_MAX => {
+            Err(Erreur::Refus("Le fichier de réglages de l'outil n'a pas la forme attendue : Frogtend n'y touche pas.".into()))
+        }
+        Ok(m) if m.permissions().readonly() => Err(code("lecture_seule", Erreur::Refus("Le fichier de réglages de l'outil est en lecture seule : Frogtend n'y touche pas.".into()))),
+        Ok(_) => Ok(Some(std::fs::read(&f)?)),
+    }
+}
+
+/// Écrit des octets à la place d'un fichier (nom provisoire puis renommé). Jamais un dossier créé (S6) : un dossier
+/// parent absent est un refus.
+fn ecrire_a_la_place(f: &Path, o: &[u8]) -> Resultat<()> {
+    if !f.parent().is_some_and(Path::is_dir) {
+        return Err(Erreur::Refus("Le dossier du fichier de réglages de l'outil n'existe pas : Frogtend n'y écrit rien.".into()));
+    }
+    let tmp = PathBuf::from(format!("{}.frogtend-tmp", f.to_string_lossy()));
+    std::fs::write(&tmp, o)?;
+    std::fs::rename(&tmp, f).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    Ok(())
+}
+
+/// Le fichier XML a changé depuis sa lecture : rien n'est écrit (comme pour `ini_cle`).
+pub const XML_CHANGE: &str = "Le fichier de réglages de l'outil a changé pendant l'installation : Frogtend n'y écrit rien. Réessaie.";
+
+/// Lot 1.77 : pose les valeurs XML d'un mod déjà posé (manifeste `cle`). Chaque valeur est NOTÉE au manifeste avant
+/// d'être écrite (une coupure : le retrait la retrouve) ; le fichier d'avant est copié dans `<travail>/xml/avant-<n>`,
+/// et relu juste avant l'écriture (changé depuis : refus). Une valeur déjà posée telle quelle par un autre mod : rien
+/// n'est écrit, la note reprend celle de l'autre (le dernier retiré remet le texte d'origine).
+pub(crate) fn poser_xml(racines: &Racines, garde: &Path, cle: &str, prevues: &[XmlPrevue]) -> Resultat<()> {
+    let fm = garde.join(format!("{cle}.json"));
+    let mut m = lire_manifeste_plafonne(&fm)?;
+    let copies = garde.join(cle).join("xml");
+    for (n, p) in prevues.iter().enumerate() {
+        let element = p.x.element.join("/");
+        let avant = lire_xml_cible(&racines.jeu, &p.rel)?;
+        let autre = installes_dans(garde).into_iter().filter(|o| o.cle != cle).flat_map(|o| o.xml).find(|q| q.chemin.eq_ignore_ascii_case(&p.rel) && q.element == element && q.valeur_posee == p.x.valeur);
+        let calc = crate::mods_xml::xml_calculer(avant.as_deref(), &p.x)?;
+        let note = match (autre, &calc.octets) {
+            // Déjà là, posée par un autre mod : sa note fait foi.
+            (Some(q), None) => crate::mods_xml::XmlPosee { chemin: p.rel.clone(), ..q },
+            _ => crate::mods_xml::XmlPosee {
+                racine: RACINE_JEU.into(),
+                chemin: p.rel.clone(),
+                element,
+                valeur_posee: p.x.valeur.clone(),
+                brut_avant: calc.brut_avant.clone(),
+                auto_fermant: calc.auto_fermant.clone(),
+                niveau_cree: calc.niveau_cree,
+            },
+        };
+        if let Some(a) = &avant {
+            std::fs::create_dir_all(&copies)?;
+            std::fs::write(copies.join(format!("avant-{n}")), a)?;
+        }
+        m.xml.push(note);
+        ecrire_manifeste(garde, &m)?;
+        if let Some(o) = &calc.octets {
+            let f = racines.jeu.join(&p.rel);
+            if lire_xml_cible(&racines.jeu, &p.rel)? != avant {
+                return Err(Erreur::Conflit(XML_CHANGE.into()));
+            }
+            ecrire_a_la_place(&f, o)?;
+            if std::fs::read(&f)? != *o {
+                return Err(Erreur::Disque("Le réglage de l'outil n'a pas pu être écrit : rien n'est installé.".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ce que la construction a donné.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct FinConstruction {
+    /// `None` : réussie.
+    pub code: Option<&'static str>,
+    /// Une précision pour le message : `eleve`, `jeu_ouvert`, `trop_de_fichiers`, `outil_modifie`.
+    pub detail: Option<&'static str>,
+    /// Les écarts que la défaite n'a pas pu remettre (0 : tout est défait).
+    pub laisses: usize,
+    /// Ce qui n'a pas pu être défait (journalisé : codes et nombres seulement).
+    pub echecs: Vec<String>,
+}
+
+/// Le geste à la main quand la construction n'a pas abouti (le plan n'en dit pas).
+pub fn geste_construire(nom: &str) -> String {
+    format!("Lancer {nom} et construire les fichiers du mod")
+}
+
+/// Au plus ce nombre de fichiers construits notés au manifeste d'un mod : au-delà, la construction est défaite.
+pub const CONSTRUITS_MAX: usize = 20_000;
+
+/// Les extensions de programme jamais acceptées dans le dossier d'un outil lancé par Frogtend (hors celles de l'outil).
+pub const EXTENSIONS_PROGRAMME: [&str; 3] = [".dll", ".exe", ".asi"];
+
+pub(crate) fn est_un_programme(rel: &str) -> bool {
+    let bas = rel.to_ascii_lowercase();
+    EXTENSIONS_PROGRAMME.iter().any(|x| bas.ends_with(x))
+}
+
+/// Modifie le manifeste `cle` (relu, plafonné) et le réécrit.
+fn modifier_manifeste(garde: &Path, cle: &str, f: impl FnOnce(&mut Manifeste)) -> Resultat<()> {
+    let mut m = lire_manifeste_plafonne(&garde.join(format!("{cle}.json")))?;
+    f(&mut m);
+    ecrire_manifeste(garde, &m)
+}
+
+fn maintenant_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Lot 1.77 (S2) : l'outil à lancer est-il EXACTEMENT celui que Frogtend a posé ? Son programme noté au manifeste de
+/// l'outil et inchangé ; aucun autre programme (`.dll`, `.exe`, `.asi`) dans son dossier (sous-dossiers compris) que
+/// ceux de l'outil, inchangés.
+fn outil_intact(racines: &Racines, garde: &Path, c: &ConstructionPrevue) -> bool {
+    let jeu = &racines.jeu;
+    let Some(m) = outil_pose(garde, &c.cle_outil).filter(|m| m.etat == "installe") else { return false };
+    let a_lui = |rel: &str| m.fichiers.iter().find(|p| p.racine == RACINE_JEU && p.chemin.eq_ignore_ascii_case(rel));
+    let intact = |rel: &str| a_lui(rel).is_some_and(|p| crate::sauvegarde::empreinte(&jeu.join(rel)).is_ok_and(|s| s == p.sha256_pose));
+    if !intact(&c.programme_rel()) {
+        return false;
+    }
+    let prefixe = format!("{}/", c.dossier_rel.to_lowercase());
+    if !m.fichiers.iter().any(|p| p.chemin.to_lowercase().starts_with(&prefixe)) {
+        return false;
+    }
+    let Ok(i) = crate::mods_construction::prendre_instantane(jeu, std::slice::from_ref(&c.dossier_rel)) else { return false };
+    i.fichiers.keys().filter(|rel| est_un_programme(rel)).all(|rel| intact(rel))
+}
+
+/// Lot 1.77 : lance l'outil pour le mod `cle` (déjà posé, avec ses outils) et note ce qu'il a fait. Refus de lancer
+/// (le mod reste posé, « à activer ») : Frogtend en administrateur, outil modifié ou accompagné d'un autre programme,
+/// version trop ancienne. Sinon : instantané et copies (hors du jeu, dans le travail du mod), ancien journal mis de
+/// côté, marque `construction_en_cours` ET gestes à la main dans la même écriture, lancement (Job Windows, délai) ; puis
+/// le verdict (code de sortie ET ligne de réussite du journal) et le bilan. Réussie : les fichiers neufs et réécrits
+/// notés au manifeste du mod, ceux de l'outil au sien. Sinon : tout ce que l'outil a fait est défait depuis les copies.
+/// Le jeu ouvert juste après : rien n'est touché, la marque reste (défaite à la prochaine opération, jeu fermé).
+pub(crate) fn construire(racines: &Racines, garde: &Path, cle: &str, c: &ConstructionPrevue, a_activer: &[String], lanceur: &dyn crate::mods_construction::LanceurOutil) -> FinConstruction {
+    use crate::mods_construction as mc;
+    let jeu = &racines.jeu;
+    let travail = garde.join(cle);
+    let mut fin = FinConstruction::default();
+    let gestes = if a_activer.is_empty() { vec![geste_construire(&c.nom_outil)] } else { a_activer.to_vec() };
+    // Pas lancé : le mod reste posé, à activer à la main.
+    let pas_lance = |code: &'static str, detail: Option<&'static str>, fin: &mut FinConstruction| {
+        if modifier_manifeste(garde, cle, |m| m.a_activer = gestes.clone()).is_err() {
+            fin.echecs.push("outil manifeste".into());
+        }
+        fin.code = Some(code);
+        fin.detail = detail;
+    };
+    if lanceur.frogtend_eleve() {
+        pas_lance("outil_echec", Some("eleve"), &mut fin);
+        return fin;
+    }
+    let programme = jeu.join(c.programme_rel());
+    if crate::garde::lien_entre(jeu, &programme) || !programme.is_file() || !outil_intact(racines, garde, c) {
+        pas_lance("outil_echec", Some("outil_modifie"), &mut fin);
+        return fin;
+    }
+    if let Some(min) = &c.commande.version_min {
+        if !crate::mods_outils::version_suffisante(lanceur.version(&programme).as_deref(), min) {
+            pas_lance("outil_version", None, &mut fin);
+            return fin;
+        }
+    }
+    let Ok(arguments) = crate::mods_outils::construire_arguments(&c.commande, &c.action, c.exe_jeu.as_deref(), c.dossier_data.as_deref()) else {
+        pas_lance("outil_echec", None, &mut fin);
+        return fin;
+    };
+    let journal = c.journal_rel();
+    let dc = mc::dossier_construction(&travail);
+    let mut etat = match mc::preparer(jeu, &travail, &c.cle_outil, c.permis(), c.commande.delai_max_s, maintenant_s()) {
+        Ok(e) => e,
+        Err(_) => {
+            pas_lance("outil_echec", None, &mut fin);
+            return fin;
+        }
+    };
+    // N4 : l'état dit d'avance qu'un ancien journal sera mis de côté (une coupure pendant le déplacement : la reprise le
+    // remet), puis la marque, les gestes et l'état AVANT de rien déplacer ni lancer.
+    etat.journal_avant = std::fs::symlink_metadata(jeu.join(&journal)).is_ok();
+    etat.debut_s = maintenant_s();
+    let marque = mc::ecrire_etat(&travail, &etat).and_then(|_| {
+        modifier_manifeste(garde, cle, |m| {
+            m.construction_en_cours = Some(c.cle_outil.clone());
+            m.a_activer = gestes.clone();
+        })
+    });
+    if marque.is_err() {
+        let mut f2 = FinConstruction::default();
+        defaire_construction(racines, garde, cle, &etat, &gestes, &mut f2);
+        fin.echecs.extend(f2.echecs);
+        fin.laisses = f2.laisses;
+        fin.code = Some("outil_echec");
+        return fin;
+    }
+    // S1 : l'ancien journal mis de côté APRÈS les copies et la marque (remis si la construction est défaite).
+    match mc::deplacer_journal(jeu, &travail, &journal) {
+        Ok(x) if x == etat.journal_avant => {}
+        Ok(x) => {
+            etat.journal_avant = x;
+            if mc::ecrire_etat(&travail, &etat).is_err() {
+                fin.echecs.push("outil etat".into());
+            }
+        }
+        Err(_) => {
+            fin.code = Some("outil_echec");
+            defaire_construction(racines, garde, cle, &etat, &gestes, &mut fin);
+            return fin;
+        }
+    }
+    // N3 : l'outil revérifié JUSTE avant le lancement (la préparation a pu durer des minutes).
+    if crate::garde::lien_entre(jeu, &programme) || !programme.is_file() || !outil_intact(racines, garde, c) {
+        fin.code = Some("outil_echec");
+        defaire_construction(racines, garde, cle, &etat, &gestes, &mut fin);
+        fin.detail = Some("outil_modifie");
+        return fin;
+    }
+    let dossier = jeu.join(&c.dossier_rel);
+    let sortie = lanceur.lancer(&programme, &arguments, &dossier, std::time::Duration::from_secs(c.commande.delai_max_s));
+    // S5 : la fenêtre se ferme à la fin RÉELLE du lancement (plus la marge).
+    etat.fin_s = Some(maintenant_s().max(etat.debut_s));
+    if mc::ecrire_etat(&travail, &etat).is_err() {
+        fin.echecs.push("outil etat".into());
+    }
+    if lanceur.jeu_ouvert(jeu) {
+        // Le jeu tourne : rien n'est touché maintenant (ni défait, ni noté).
+        fin.code = Some("outil_echec");
+        fin.detail = Some("jeu_ouvert");
+        return fin;
+    }
+    let verdict = mc::lire_journal(jeu, &journal).map(|t| crate::mods_outils::verdict_journal(&t, &c.commande.journal)).unwrap_or(crate::mods_outils::VerdictJournal::Absent);
+    let bilan = mc::bilan(jeu, &etat);
+    let mut code = match (&sortie, &bilan) {
+        (_, Err(_)) => Some("outil_echec"),
+        (_, Ok(b)) if b.hors_liste > 0 => Some("outil_hors_liste"),
+        (mc::FinOutil::Delai, _) => Some("outil_delai"),
+        (mc::FinOutil::Code(x), _) if c.commande.codes_succes.contains(x) && verdict == crate::mods_outils::VerdictJournal::Reussi => None,
+        _ => Some("outil_echec"),
+    };
+    if code.is_none() && bilan.as_ref().is_ok_and(|b| b.nouveaux.len() + b.reecrits.len() > CONSTRUITS_MAX) {
+        code = Some("outil_hors_liste");
+        fin.detail = Some("trop_de_fichiers");
+    }
+    match (code, bilan) {
+        (None, Ok(b)) => {
+            let ecrit = modifier_manifeste(garde, cle, |m| {
+                for (rel, sha) in &b.nouveaux {
+                    m.fichiers.push(Pose { chemin: rel.clone(), sorte: "ajoute".into(), sha256_pose: sha.clone(), sha256_origine: None, racine: RACINE_JEU.into() });
+                }
+                for d in &b.dossiers {
+                    if !m.dossiers.iter().any(|x| x.eq_ignore_ascii_case(d)) {
+                        m.dossiers.push(d.clone());
+                    }
+                }
+                m.reecrits.extend(b.reecrits.iter().cloned());
+                // Les gestes du plan servaient de repli si la construction n'aboutissait pas : elle a abouti.
+                m.a_activer.clear();
+                m.construction_en_cours = None;
+            });
+            if ecrit.is_err() {
+                // Le manifeste ne dit pas ce que l'outil a fait : défait (rien de non noté ne reste).
+                fin.code = Some("outil_echec");
+                defaire_construction(racines, garde, cle, &etat, &gestes, &mut fin);
+                return fin;
+            }
+            // I4 : les fichiers que l'outil a créés pour lui-même (journal, `ecrit_aussi`) sont notés à SON manifeste (ils
+            // partent avec lui) ; tous ses fichiers de commande y sont « libres ».
+            let libres = etat.permis.fichiers_outil.clone();
+            let outil_note = modifier_manifeste(garde, &crate::mods_outils::cle_manifeste_outil(&c.cle_outil), |m| {
+                for rel in &b.crees_outil {
+                    if !m.fichiers.iter().any(|p| p.chemin.eq_ignore_ascii_case(rel)) {
+                        if let Ok(sha) = crate::sauvegarde::empreinte(&jeu.join(rel)) {
+                            m.fichiers.push(Pose { chemin: rel.clone(), sorte: "ajoute".into(), sha256_pose: sha, sha256_origine: None, racine: RACINE_JEU.into() });
+                        }
+                    }
+                }
+                for l in &libres {
+                    if !m.fichiers_libres.iter().any(|x| x.eq_ignore_ascii_case(l)) {
+                        m.fichiers_libres.push(l.clone());
+                    }
+                }
+            });
+            if outil_note.is_err() {
+                fin.echecs.push("outil manifeste".into());
+            }
+            let _ = std::fs::remove_file(dc.join("etat.json"));
+            let _ = std::fs::remove_file(dc.join("journal-avant"));
+            // Les copies des fichiers NON réécrits partent (celles des réécrits servent au retrait).
+            for k in etat.copies.iter().filter(|k| !b.reecrits.iter().any(|r| r.copie == format!("construction/{}", k.copie))) {
+                let _ = std::fs::remove_file(dc.join(&k.copie));
+            }
+            if b.reecrits.is_empty() {
+                let _ = std::fs::remove_dir_all(&dc);
+            }
+            fin
+        }
+        (code, _) => {
+            fin.code = code.or(Some("outil_echec"));
+            defaire_construction(racines, garde, cle, &etat, &gestes, &mut fin);
+            fin
+        }
+    }
+}
+
+/// Défait une construction (depuis ses copies), puis retire la marque et note les gestes à la main. Incomplète (B1) :
+/// l'état est GARDÉ sous `etat-laisse.json` avec toutes ses copies, le manifeste marqué `construction_laissee` (retrait
+/// refusé) ; jamais une copie effacée.
+fn defaire_construction(racines: &Racines, garde: &Path, cle: &str, etat: &crate::mods_construction::EtatConstruction, gestes: &[String], fin: &mut FinConstruction) {
+    use crate::mods_construction as mc;
+    let travail = garde.join(cle);
+    let dc = mc::dossier_construction(&travail);
+    let d = mc::defaire(&racines.jeu, &travail, etat);
+    fin.laisses = d.laisses;
+    let complete = d.complete();
+    if !complete {
+        fin.echecs.push(format!("{} construction laisses {}", etat.outil, d.laisses));
+        // L'état gardé AVANT de toucher au manifeste (jamais le lien copie → fichier perdu).
+        let garde_etat = mc::ecrire_etat(&travail, etat).and_then(|_| Ok(std::fs::rename(dc.join("etat.json"), dc.join(mc::ETAT_LAISSE))?));
+        if garde_etat.is_err() {
+            fin.echecs.push(format!("{} construction etat", etat.outil));
+        }
+    }
+    if modifier_manifeste(garde, cle, |m| {
+        m.construction_en_cours = None;
+        m.construction_laissee |= !complete;
+        if m.a_activer.is_empty() {
+            m.a_activer = gestes.to_vec();
+        }
+    })
+    .is_err()
+    {
+        fin.echecs.push("outil manifeste".into());
+    }
+    if complete {
+        let _ = std::fs::remove_dir_all(&dc);
+    }
+}
+
+/// Lot 1.77 : les constructions interrompues (coupure, jeu ouvert juste après) : défaites depuis leurs copies, la marque
+/// retirée, le mod « à activer ». Un état illisible : rien n'est touché (la marque reste, c'est dit au journal).
+pub fn reprendre_constructions_abandonnees(racines: &Racines, garde: &Path) -> Vec<String> {
+    let mut echecs = Vec::new();
+    for m in installes_dans(garde).into_iter().filter(|m| m.construction_en_cours.is_some()) {
+        let outil = m.construction_en_cours.clone().unwrap_or_default();
+        let Some(etat) = crate::mods_construction::lire_etat(&garde.join(&m.cle)) else {
+            echecs.push(format!("{outil} construction illisible"));
+            continue;
+        };
+        let nom = outil_pose(garde, &outil).map(|o| o.mod_nom).unwrap_or_else(|| outil.clone());
+        let mut fin = FinConstruction::default();
+        defaire_construction(racines, garde, &m.cle, &etat, &[geste_construire(&nom)], &mut fin);
+        echecs.extend(fin.echecs);
+    }
+    // N1 : une défaite restée incomplète est réessayée (son état gardé, revalidé).
+    for m in installes_dans(garde).into_iter().filter(|m| m.construction_laissee && m.construction_en_cours.is_none()) {
+        reessayer_construction_laissee(racines, garde, &m, &mut echecs);
+    }
+    // N4 : une construction coupée AVANT sa marque (rien n'a été lancé) : ses copies seules, sans état ni note.
+    for m in installes_dans(garde).into_iter().filter(|m| !m.construction_laissee && m.construction_en_cours.is_none()) {
+        nettoyer_construction_sans_etat(garde, &m, &mut echecs);
+    }
+    echecs
+}
+
+/// N1 : relit l'état gardé d'une défaite incomplète (`etat-laisse.json`, revalidé par `etat_sain`), relance la défaite ;
+/// COMPLÈTE : la marque `construction_laissee` retirée, le travail nettoyé (rend `true`). Sinon rien ne change (la
+/// marque reste, les copies et l'état sont gardés).
+fn reessayer_construction_laissee(racines: &Racines, garde: &Path, m: &Manifeste, echecs: &mut Vec<String>) -> bool {
+    use crate::mods_construction as mc;
+    let travail = garde.join(&m.cle);
+    let Some(etat) = mc::lire_etat_laisse(&travail) else {
+        echecs.push("construction laissee illisible".into());
+        return false;
+    };
+    let d = mc::defaire(&racines.jeu, &travail, &etat);
+    if !d.complete() {
+        echecs.push(format!("{} construction laisses {}", etat.outil, d.laisses));
+        return false;
+    }
+    if modifier_manifeste(garde, &m.cle, |x| x.construction_laissee = false).is_err() {
+        echecs.push("outil manifeste".into());
+        return false;
+    }
+    let _ = std::fs::remove_dir_all(mc::dossier_construction(&travail));
+    true
+}
+
+/// N4 : le `construction/` d'un mod sans marque, sans état, sans ancien journal mis de côté, sans note de fichiers
+/// laissés, et dont aucun fichier réécrit ne renvoie à une copie : une préparation coupée avant la marque (l'outil n'a
+/// jamais été lancé, les copies sont celles de fichiers jamais touchés) — retiré, pour ne pas bloquer la suite.
+fn nettoyer_construction_sans_etat(garde: &Path, m: &Manifeste, echecs: &mut Vec<String>) {
+    use crate::mods_construction as mc;
+    let dc = mc::dossier_construction(&garde.join(&m.cle));
+    if crate::garde::lien_entre(garde, &dc) || !std::fs::symlink_metadata(&dc).is_ok_and(|x| x.is_dir()) || !m.reecrits.is_empty() {
+        return;
+    }
+    if ["etat.json", mc::ETAT_LAISSE, "journal-avant", "laissees.json"].iter().any(|n| std::fs::symlink_metadata(dc.join(n)).is_ok()) {
+        return;
+    }
+    if std::fs::remove_dir_all(&dc).is_err() {
+        echecs.push("construction sans etat".into());
     }
 }
 
@@ -4437,6 +5405,8 @@ fn installer_outils_seuls_interne(
     progres: &(dyn Fn(&'static str, u64, u64) + Sync),
 ) -> Resultat<()> {
     suivi.echecs_defaite.extend(reprendre_mises_a_jour_abandonnees(racines, garde));
+    // Lot 1.77 (I1) : une construction interrompue est défaite avant de toucher aux outils.
+    suivi.echecs_defaite.extend(reprendre_constructions_abandonnees(racines, garde));
     if !crate::nexus_relais::domaine_valable(&d.domaine) {
         return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
     }
@@ -4584,7 +5554,7 @@ fn installer_outils_seuls_interne(
                 }
             }
         }
-        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, d, &sv.ne_jamais_ecraser, progres) {
+        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, d, &sv.ne_jamais_ecraser, &sv.racines, progres) {
             suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
             suivi.outil_en_echec = Some(o.cle.clone());
             return Err(e);
@@ -6494,10 +7464,10 @@ mod tests {
         let mut p = plan_re4_v();
         p["actions"].as_array_mut().unwrap().push(serde_json::json!({"action": "deposer_archive", "vers_racine": "jeu", "vers": "x/"}));
         assert!(pose(&savoir_re4(), &serde_json::from_value(p).unwrap(), &demande_re4(&a, fourni())).unwrap_err().to_string().contains("confié à un gestionnaire"));
-        // Une action du 1.63 pas encore servie (executer_outil) : pas encore gérée.
+        // Lot 1.77 : une commande qu'aucun outil exigé ne porte (le registre ne la décrit pas) : refus, rien n'est installé.
         let mut p = plan_re4_v();
         p["actions"].as_array_mut().unwrap().push(serde_json::json!({"action": "executer_outil", "commande": "reshade_installer"}));
-        assert!(pose(&savoir_re4(), &serde_json::from_value(p).unwrap(), &demande_re4(&a, fourni())).unwrap_err().to_string().contains("pas encore gérée"));
+        assert_eq!(pose(&savoir_re4(), &serde_json::from_value(p).unwrap(), &demande_re4(&a, fourni())).unwrap_err().to_string(), crate::mods_outils::commande_hors_regles().to_string());
         // Une clé d'outil de forme non sûre.
         let mut p = plan_re4_v();
         p["actions"][0]["cle"] = "../reframework".into();
@@ -8212,5 +9182,706 @@ mod tests {
         assert_eq!(t.chars().count(), PLAFOND_FICHE_COURTE);
         assert!(t.ends_with('…'));
         assert_eq!(texte_de_fiche("court", 5).as_deref(), Some("court"));
+    }
+}
+
+/// Lot 1.77 + avenant UE4SS : la pose avec un outil lancé (BodySlide, simulé) et les outils posés dans une racine nommée
+/// (UE4SS). Tout se passe dans un bac à sable ; aucun vrai programme n'est lancé.
+#[cfg(test)]
+mod tests_177 {
+    use super::*;
+    use crate::mods_construction::tests::FauxOutil;
+    use crate::mods_construction::FinOutil;
+    use std::io::Write;
+
+    const REGISTRE: &str = include_str!("../fixtures/nexus177/registre-outils-4.157.0.json");
+
+    fn outil_reel(cle: &str) -> Value {
+        serde_json::from_str::<Value>(REGISTRE).unwrap()[cle].clone()
+    }
+
+    fn zip_de(f: &Path, fichiers: &[(&str, &[u8])]) {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(f).unwrap());
+        for (nom, c) in fichiers {
+            z.start_file(*nom, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(c).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    fn sept_de(f: &Path, fichiers: &[(&str, &[u8])]) {
+        let mut w = sevenz_rust::SevenZWriter::create(f).unwrap();
+        for (nom, c) in fichiers {
+            let mut e = sevenz_rust::SevenZArchiveEntry::new();
+            e.name = nom.to_string();
+            e.has_stream = true;
+            w.push_archive_entry(e, Some(*c)).unwrap();
+        }
+        w.finish().unwrap();
+    }
+
+    /// L'outil du registre réel, avec l'empreinte et la taille de l'archive fabriquée.
+    fn fourni(mut v: Value, archive: &Path) -> OutilFourni {
+        v["fichier"]["sha256"] = crate::sauvegarde::empreinte(archive).unwrap().into();
+        v["fichier"]["taille_octets"] = std::fs::metadata(archive).unwrap().len().into();
+        OutilFourni { outil: serde_json::from_value(v).unwrap(), archive: Some(archive.to_path_buf()) }
+    }
+
+    fn savoir(jeu: &str, exe: &str, racines: Value) -> crate::nexus_relais::SavoirNexus {
+        serde_json::from_value(serde_json::json!({
+            "ok": true, "jeu": jeu, "etat": "verifie", "revision": "t-177", "version_jeu_visee": null,
+            "exe": {"racine": "jeu", "chemin": exe}, "gestionnaire": "frogtend", "api_graphique": null,
+            "racines": racines, "bases_connues": ["jeu", "documents_my_games", "appdata_local"],
+            "activation": {"format": "aucun"}, "arguments_lancement": [],
+            "ne_jamais_ecraser": [{"racine": "jeu", "chemin": exe}], "sauvegardes": ""
+        }))
+        .unwrap()
+    }
+
+    fn plan(jeu: &str, mod_id: u64, actions: Value, fichiers: u64) -> crate::nexus_relais::PlanNexus {
+        serde_json::from_value(serde_json::json!({
+            "ok": true, "jeu": jeu, "mod_id": mod_id, "file_id": 1, "etat": "pret", "etat_savoir": "verifie",
+            "revision_savoir": "t-177", "revision_plan": "p177", "taille_decompressee": 100000, "actions": actions,
+            "fomod": null, "fichiers": fichiers, "fichiers_couverts": fichiers, "avertissements": [], "a_la_main": []
+        }))
+        .unwrap()
+    }
+
+    fn demande(jeu: &str, mod_id: u64, archive: &Path, outils: Vec<OutilFourni>) -> DemandeNexus {
+        DemandeNexus {
+            domaine: jeu.into(),
+            mod_id,
+            file_id: 1,
+            mod_nom: "Tenue de test".into(),
+            fichier: "mod.zip".into(),
+            sha256_archive: crate::sauvegarde::empreinte(archive).unwrap(),
+            quand: "2026-12-29T10:00:00+01:00".into(),
+            revision_plan_acceptee: Some("p177".into()),
+            outils,
+            ..Default::default()
+        }
+    }
+
+    const CONFIG: &[u8] = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<Config>\r\n    <TargetGame>-1</TargetGame>\r\n</Config>\r\n";
+    const JOURNAL_OK: &str = "[12:00:00][1]\tBodySlide started\r\n[12:00:09][1]\tAll command-line build sets processed successfully!\r\n";
+
+    /// Skyrim SE dans un bac à sable, BodySlide (7z fabriqué) et un mod de tenue (zip) avec son plan réel.
+    struct Bac {
+        _d: tempfile::TempDir,
+        jeu: PathBuf,
+        racines: Racines,
+        garde: PathBuf,
+        archive: PathBuf,
+        sv: crate::nexus_relais::SavoirNexus,
+        outil: OutilFourni,
+    }
+
+    fn bac_skyrim(valeurs: bool) -> Bac {
+        let d = tempfile::tempdir_in("D:/temp-tests-frogtend").unwrap_or_else(|_| tempfile::tempdir().unwrap());
+        let jeu = d.path().join("Skyrim Special Edition");
+        std::fs::create_dir_all(jeu.join("Data/meshes/actors/character")).unwrap();
+        std::fs::write(jeu.join("SkyrimSE.exe"), b"MZ skyrim").unwrap();
+        std::fs::write(jeu.join("Data/meshes/actors/character/body.nif"), b"corps d'origine").unwrap();
+        let ta = d.path().join("BodySlide.7z");
+        sept_de(
+            &ta,
+            &[
+                ("CalienteTools/BodySlide/BodySlide.exe", b"MZ bodyslide"),
+                ("CalienteTools/BodySlide/OutfitStudio.exe", b"MZ outfit"),
+                ("CalienteTools/BodySlide/Config.xml", CONFIG),
+                ("FOMod/info.xml", b"<fomod/>"),
+            ],
+        );
+        let mut v = outil_reel("bodyslide");
+        if valeurs {
+            v["commandes"][0]["arguments"][1]["valeurs"] = serde_json::json!(["CBBE,CBBE Bodies"]);
+            v["commandes"][0]["arguments"][5]["valeurs"] = serde_json::json!(["CBBE Curvy"]);
+        }
+        let outil = fourni(v, &ta);
+        let archive = d.path().join("mod.zip");
+        zip_de(&archive, &[("CalienteTools/BodySlide/SliderSets/Robe.osp", b"<SliderSetInfo/>")]);
+        let racines = Racines::seulement_jeu(&jeu);
+        let garde = dossier_mods(&jeu);
+        let sv = savoir("skyrimspecialedition", "SkyrimSE.exe", serde_json::json!([{"nom": "data", "base": "jeu", "chemin": "Data"}]));
+        Bac { _d: d, jeu, racines, garde, archive, sv, outil }
+    }
+
+    fn actions_bodyslide(groupes: &str) -> Value {
+        serde_json::json!([
+            {"action": "installer_outil", "cle": "bodyslide"},
+            {"action": "xml_valeur", "racine": "outil", "chemin": "Config.xml", "element": "Config/TargetGame", "valeur": "4", "si_absent": "refuser"},
+            {"action": "poser_mod", "regles": [{"depuis": "CalienteTools/", "vers_racine": "data", "vers": "CalienteTools/"}], "ignorer": []},
+            {"action": "executer_outil", "cle": "bodyslide", "commande": "bodyslide_build", "parametres": {"groupes": groupes, "preset": "CBBE Curvy"}}
+        ])
+    }
+
+    fn faux(jeu: &Path, journal: &str) -> FauxOutil {
+        let mut f = FauxOutil::nouveau(jeu);
+        f.ecrit = vec![
+            ("Data/meshes/actors/character/body.nif".into(), b"corps construit".to_vec()),
+            ("Data/meshes/armor/robe/robe_0.nif".into(), b"robe 0".to_vec()),
+            ("Data/CalienteTools/BodySlide/BuildSelection.xml".into(), b"<x/>".to_vec()),
+        ];
+        f.journal = Some(("Data/CalienteTools/BodySlide/Log_BS.txt".into(), journal.into()));
+        f
+    }
+
+    fn poser(b: &Bac, actions: Value, lanceur: &FauxOutil, suivi: &mut SuiviPose) -> Resultat<Bilan> {
+        let p = plan("skyrimspecialedition", 1000, actions, 1);
+        let dm = demande("skyrimspecialedition", 1000, &b.archive, vec![b.outil.clone()]);
+        installer_plan_nexus_avec_lanceur(&b.racines, &b.garde, &b.archive, &b.sv, &p, &dm, suivi, lanceur, &|_, _, _| {})
+    }
+
+    #[test]
+    fn le_registre_reel_4_157_0_se_lit_sans_refus() {
+        for cle in ["bodyslide", "ue4ss_palworld"] {
+            let o: crate::nexus_relais::OutilNexus = serde_json::from_value(outil_reel(cle)).unwrap();
+            assert!(o.sain(), "{cle}");
+            assert!(crate::mods_outils::cle_outil_sure(cle));
+        }
+        let o: crate::nexus_relais::OutilNexus = serde_json::from_value(outil_reel("bodyslide")).unwrap();
+        let c = o.commande("bodyslide_build").unwrap();
+        assert_eq!((c.delai_max_s, c.version_min.as_deref(), c.ecrit_aussi.len()), (600, Some("6.1.0"), 2));
+        assert_eq!(o.dossier.as_ref().map(|l| (l.racine.as_str(), l.chemin.as_str())), Some(("data", "CalienteTools/BodySlide")));
+        // Les listes de valeurs sont VIDES aujourd'hui : toute valeur demandée est refusée.
+        let x = crate::mods_outils::ExecuterOutil::depuis(&serde_json::json!({"action": "executer_outil", "cle": "bodyslide", "commande": "bodyslide_build", "parametres": {"groupes": "CBBE", "preset": "CBBE Curvy"}})).unwrap();
+        assert_eq!(x.cle.as_deref(), Some("bodyslide"));
+        assert!(crate::mods_outils::verifier_parametres(&c, &x).is_err());
+        let u: crate::nexus_relais::OutilNexus = serde_json::from_value(outil_reel("ue4ss_palworld")).unwrap();
+        assert_eq!((u.requis.len(), u.refuser_si_present.len(), u.dll_proxy.clone()), (2, 1, vec!["dwmapi.dll".to_string()]));
+        assert_eq!(crate::nexus_relais::avertissements_lus(&u.avertissements).len(), 2);
+    }
+
+    #[test]
+    fn bodyslide_construit_le_mod_puis_tout_se_retire() {
+        let b = bac_skyrim(true);
+        let f = faux(&b.jeu, JOURNAL_OK);
+        let mut suivi = SuiviPose::default();
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+        assert_eq!(suivi.code_outil, None, "{suivi:?}");
+        assert_eq!(suivi.outils_poses, ["bodyslide"]);
+        // Le réglage XML posé avant le lancement ; l'outil lancé avec ses arguments, chacun tel quel.
+        let config = b.jeu.join("Data/CalienteTools/BodySlide/Config.xml");
+        assert!(String::from_utf8(std::fs::read(&config).unwrap()).unwrap().contains("<TargetGame>4</TargetGame>"));
+        let recu = f.recu.lock().unwrap().clone();
+        assert_eq!(recu.len(), 1);
+        assert_eq!(recu[0].0, b.jeu.join("Data/CalienteTools/BodySlide/BodySlide.exe"));
+        let data = b.jeu.join("Data");
+        let attendu: Vec<std::ffi::OsString> = vec!["--groupbuild".into(), "CBBE,CBBE Bodies".into(), "-t".into(), data.into_os_string(), "-p".into(), "CBBE Curvy".into(), "-q".into()];
+        assert_eq!(recu[0].1, attendu);
+        assert_eq!(recu[0].2, b.jeu.join("Data/CalienteTools/BodySlide"));
+        // Le manifeste dit ce que l'outil a fait.
+        let cle = cle_nexus("skyrimspecialedition", 1000, 1);
+        let m = installes_dans(&b.garde).into_iter().find(|m| m.cle == cle).unwrap();
+        assert_eq!((m.reecrits.len(), m.xml.len(), m.construction_en_cours.clone()), (1, 1, None));
+        assert!(m.fichiers.iter().any(|p| p.chemin == "Data/meshes/armor/robe/robe_0.nif"));
+        assert!(m.a_activer.is_empty());
+        assert_eq!(std::fs::read(b.jeu.join("Data/meshes/actors/character/body.nif")).unwrap(), b"corps construit");
+        // Le retrait : l'original remis, la sortie neuve retirée, le réglage remis à l'octet près.
+        let r = desinstaller_racines(&b.racines, &b.garde, &cle, false).unwrap();
+        assert_eq!((r.a_reconstruire, r.xml_laissees), (0, 0));
+        assert_eq!(std::fs::read(b.jeu.join("Data/meshes/actors/character/body.nif")).unwrap(), b"corps d'origine");
+        assert!(!b.jeu.join("Data/meshes/armor").exists());
+        assert_eq!(std::fs::read(&config).unwrap(), CONFIG);
+        assert!(!b.garde.join(&cle).exists());
+    }
+
+    #[test]
+    fn une_construction_qui_n_aboutit_pas_est_defaite_et_le_mod_reste_a_activer() {
+        let cas: [(&str, FinOutil, Option<&str>, bool, &str); 4] = [
+            ("journal d'échec", FinOutil::Code(0), Some("6.2.0"), false, "outil_echec"),
+            ("délai", FinOutil::Delai, Some("6.2.0"), false, "outil_delai"),
+            ("hors liste", FinOutil::Code(0), Some("6.2.0"), true, "outil_hors_liste"),
+            ("version", FinOutil::Code(0), Some("6.0.0"), false, "outil_version"),
+        ];
+        for (nom, fin, version, hors, code) in cas {
+            let b = bac_skyrim(true);
+            let journal = if nom == "journal d'échec" { "[12:00:00][1]\tFailed to build 'Robe'\r\n[12:00:09][1]\tAll command-line build sets processed successfully!\r\n" } else { JOURNAL_OK };
+            let mut f = faux(&b.jeu, journal);
+            f.fin = fin;
+            f.version = version.map(String::from);
+            if hors {
+                f.ecrit.push(("Data/meshes/armor/robe/robe.dds".into(), b"texture".to_vec()));
+            }
+            let mut suivi = SuiviPose::default();
+            poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+            assert_eq!(suivi.code_outil, Some(code), "{nom}");
+            assert_eq!(f.recu.lock().unwrap().is_empty(), nom == "version", "{nom}");
+            assert_eq!(std::fs::read(b.jeu.join("Data/meshes/actors/character/body.nif")).unwrap(), b"corps d'origine", "{nom}");
+            assert!(!b.jeu.join("Data/meshes/armor").exists(), "{nom}");
+            let m = installes_dans(&b.garde).into_iter().find(|m| m.outil.is_none()).unwrap();
+            assert_eq!(m.a_activer, [geste_construire("BodySlide and Outfit Studio")], "{nom}");
+            assert!(m.construction_en_cours.is_none() && m.reecrits.is_empty(), "{nom}");
+            // Le mod se retire ensuite proprement.
+            desinstaller_racines(&b.racines, &b.garde, &m.cle, false).unwrap();
+            assert_eq!(std::fs::read(b.jeu.join("Data/CalienteTools/BodySlide/Config.xml")).unwrap(), CONFIG, "{nom}");
+        }
+    }
+
+    #[test]
+    fn le_jeu_ouvert_apres_la_construction_laisse_la_marque_puis_la_reprise_defait() {
+        let b = bac_skyrim(true);
+        let mut f = faux(&b.jeu, JOURNAL_OK);
+        f.jeu_ouvert_apres = true;
+        let mut suivi = SuiviPose::default();
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+        assert_eq!(suivi.code_outil, Some("outil_echec"));
+        let m = installes_dans(&b.garde).into_iter().find(|m| m.outil.is_none()).unwrap();
+        assert_eq!(m.construction_en_cours.as_deref(), Some("bodyslide"));
+        // Rien n'est touché tant que le jeu tourne ; la reprise (jeu fermé) défait depuis les copies.
+        assert_eq!(std::fs::read(b.jeu.join("Data/meshes/actors/character/body.nif")).unwrap(), b"corps construit");
+        assert!(reprendre_constructions_abandonnees(&b.racines, &b.garde).is_empty());
+        assert_eq!(std::fs::read(b.jeu.join("Data/meshes/actors/character/body.nif")).unwrap(), b"corps d'origine");
+        assert!(!b.jeu.join("Data/meshes/armor").exists());
+        let m = installes_dans(&b.garde).into_iter().find(|m| m.outil.is_none()).unwrap();
+        assert!(m.construction_en_cours.is_none() && !m.a_activer.is_empty());
+    }
+
+    #[test]
+    fn les_refus_avant_de_rien_toucher() {
+        // Le registre réel (listes vides) : la valeur demandée n'est pas dans la liste — rien n'est installé.
+        let b = bac_skyrim(false);
+        let f = faux(&b.jeu, JOURNAL_OK);
+        let e = poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut SuiviPose::default()).unwrap_err();
+        assert_eq!(e.to_string(), crate::mods_outils::commande_hors_regles().to_string());
+        assert!(f.recu.lock().unwrap().is_empty());
+        assert!(installes_dans(&b.garde).is_empty());
+        assert!(!b.jeu.join("Data/CalienteTools").exists());
+        // Une valeur hors liste, une commande inconnue, un paramètre en trop, une autre clé d'outil : refus.
+        let b = bac_skyrim(true);
+        let mut autres = Vec::new();
+        autres.push(actions_bodyslide("UUNP"));
+        let mut a = actions_bodyslide("CBBE,CBBE Bodies");
+        a[3]["commande"] = "bodyslide_autre".into();
+        autres.push(a);
+        let mut a = actions_bodyslide("CBBE,CBBE Bodies");
+        a[3]["parametres"]["tri"] = "oui".into();
+        autres.push(a);
+        let mut a = actions_bodyslide("CBBE,CBBE Bodies");
+        a[3]["cle"] = "reshade".into();
+        autres.push(a);
+        // Deux lancements dans un plan.
+        let mut a = actions_bodyslide("CBBE,CBBE Bodies");
+        let x = a[3].clone();
+        a.as_array_mut().unwrap().push(x);
+        autres.push(a);
+        for a in autres {
+            assert!(poser(&b, a.clone(), &f, &mut SuiviPose::default()).is_err(), "{a}");
+        }
+        assert!(f.recu.lock().unwrap().is_empty());
+        assert!(installes_dans(&b.garde).is_empty());
+        assert!(!b.jeu.join("Data/CalienteTools").exists());
+        // Le réglage XML d'un élément absent avec `refuser` : le mod et l'outil sont défaits.
+        let mut a = actions_bodyslide("CBBE,CBBE Bodies");
+        a[1]["element"] = "Config/Absent".into();
+        assert!(poser(&b, a, &f, &mut SuiviPose::default()).is_err());
+        assert!(installes_dans(&b.garde).is_empty());
+        assert!(f.recu.lock().unwrap().is_empty());
+        assert!(!b.jeu.join("Data/CalienteTools/BodySlide/BodySlide.exe").exists());
+    }
+
+    /// Palworld dans un bac à sable, UE4SS (zip fabriqué, structure réelle) et un mod Lua.
+    fn bac_palworld(d: &Path, requis_complets: bool) -> (PathBuf, Racines, PathBuf, crate::nexus_relais::SavoirNexus, OutilFourni) {
+        let jeu = d.join("Palworld");
+        std::fs::create_dir_all(jeu.join("Pal/Binaries/Win64")).unwrap();
+        std::fs::write(jeu.join("Pal/Binaries/Win64/Palworld-Win64-Shipping.exe"), b"MZ pal").unwrap();
+        let ta = d.join("UE4SS-Palworld.zip");
+        let mut l: Vec<(&str, &[u8])> = vec![("dwmapi.dll", b"proxy"), ("ue4ss/UE4SS-settings.ini", b"[General]"), ("ue4ss/Mods/mods.txt", b"BPModLoaderMod : 1")];
+        if requis_complets {
+            l.push(("ue4ss/UE4SS.dll", b"ue4ss"));
+        }
+        zip_de(&ta, &l);
+        let outil = fourni(outil_reel("ue4ss_palworld"), &ta);
+        let archive = d.join("mod.zip");
+        zip_de(&archive, &[("MonMod/Scripts/main.lua", b"print('ok')")]);
+        let sv = savoir(
+            "palworld",
+            "Pal/Binaries/Win64/Palworld-Win64-Shipping.exe",
+            serde_json::json!([
+                {"nom": "ue_binaires", "base": "jeu", "chemin": "Pal/Binaries/Win64"},
+                {"nom": "ue4ss_racine", "base": "jeu", "chemin": "Pal/Binaries/Win64/ue4ss"},
+                {"nom": "ue4ss_mods", "base": "jeu", "chemin": "Pal/Binaries/Win64/ue4ss/Mods"}
+            ]),
+        );
+        (jeu.clone(), Racines::seulement_jeu(&jeu), archive, sv, outil)
+    }
+
+    fn poser_palworld(jeu: &Path, racines: &Racines, archive: &Path, sv: &crate::nexus_relais::SavoirNexus, outil: OutilFourni) -> Resultat<Bilan> {
+        let actions = serde_json::json!([
+            {"action": "installer_outil", "cle": "ue4ss_palworld"},
+            {"action": "poser_mod", "regles": [{"depuis": "MonMod/", "vers_racine": "ue4ss_mods", "vers": "MonMod/"}], "ignorer": []}
+        ]);
+        let p = plan("palworld", 2000, actions, 1);
+        let dm = demande("palworld", 2000, archive, vec![outil]);
+        let f = FauxOutil::nouveau(jeu);
+        installer_plan_nexus_avec_lanceur(racines, &dossier_mods(jeu), archive, sv, &p, &dm, &mut SuiviPose::default(), &f, &|_, _, _| {})
+    }
+
+    #[test]
+    fn ue4ss_se_pose_dans_ses_racines_nommees_et_se_retire() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, archive, sv, outil) = bac_palworld(d.path(), true);
+        poser_palworld(&jeu, &racines, &archive, &sv, outil).unwrap();
+        let w = jeu.join("Pal/Binaries/Win64");
+        assert!(w.join("dwmapi.dll").is_file() && w.join("ue4ss/UE4SS.dll").is_file() && w.join("ue4ss/Mods/mods.txt").is_file());
+        assert!(w.join("ue4ss/Mods/MonMod/Scripts/main.lua").is_file());
+        assert!(!jeu.join("dwmapi.dll").exists());
+        let garde = dossier_mods(&jeu);
+        let cle = cle_nexus("palworld", 2000, 1);
+        desinstaller_racines(&racines, &garde, &cle, false).unwrap();
+        desinstaller_racines(&racines, &garde, &crate::mods_outils::cle_manifeste_outil("ue4ss_palworld"), false).unwrap();
+        assert!(!w.join("dwmapi.dll").exists() && !w.join("ue4ss").exists());
+        assert!(w.join("Palworld-Win64-Shipping.exe").is_file());
+    }
+
+    #[test]
+    fn ue4ss_refuse_un_autre_exemplaire_une_dll_deja_la_ou_une_archive_incomplete() {
+        // Un UE4SS posé à la main (Mods/NativeMods/UE4SS).
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, archive, sv, outil) = bac_palworld(d.path(), true);
+        std::fs::create_dir_all(jeu.join("Mods/NativeMods/UE4SS")).unwrap();
+        let e = poser_palworld(&jeu, &racines, &archive, &sv, outil).unwrap_err();
+        assert!(e.to_string().contains("déjà un « UE4SS pour Palworld »"), "{e}");
+        assert!(!jeu.join("Pal/Binaries/Win64/dwmapi.dll").exists());
+        // Une dwmapi.dll déjà dans la racine CIBLE (un autre chargeur).
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, archive, sv, outil) = bac_palworld(d.path(), true);
+        std::fs::write(jeu.join("Pal/Binaries/Win64/dwmapi.dll"), b"autre").unwrap();
+        assert_eq!(poser_palworld(&jeu, &racines, &archive, &sv, outil).unwrap_err().to_string(), crate::mods_outils::CHARGEUR_EN_CONFLIT);
+        assert_eq!(std::fs::read(jeu.join("Pal/Binaries/Win64/dwmapi.dll")).unwrap(), b"autre");
+        // Une archive sans `ue4ss/UE4SS.dll` (requis).
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, archive, sv, outil) = bac_palworld(d.path(), false);
+        assert!(poser_palworld(&jeu, &racines, &archive, &sv, outil).unwrap_err().to_string().contains("ne contient pas"));
+        assert!(installes_dans(&dossier_mods(&jeu)).is_empty());
+    }
+
+    // ---- Relectures du lot 1.77 (B1, S1-S11, I1-I4) ----
+
+    fn poser_autre(b: &Bac, mod_id: u64, archive: &Path, actions: Value, fichiers: u64, lanceur: &FauxOutil, suivi: &mut SuiviPose) -> Resultat<Bilan> {
+        let p = plan("skyrimspecialedition", mod_id, actions, fichiers);
+        let dm = demande("skyrimspecialedition", mod_id, archive, vec![b.outil.clone()]);
+        installer_plan_nexus_avec_lanceur(&b.racines, &b.garde, archive, &b.sv, &p, &dm, suivi, lanceur, &|_, _, _| {})
+    }
+
+    fn manifeste(b: &Bac, mod_id: u64) -> Manifeste {
+        let cle = cle_nexus("skyrimspecialedition", mod_id, 1);
+        installes_dans(&b.garde).into_iter().find(|m| m.cle == cle).unwrap()
+    }
+
+    const BODY: &str = "Data/meshes/actors/character/body.nif";
+
+    #[test]
+    fn b1_une_defaite_incomplete_garde_son_etat_et_refuse_le_retrait() {
+        let b = bac_skyrim(true);
+        let mut f = faux(&b.jeu, JOURNAL_OK);
+        // L'outil supprime un fichier sans copie : hors liste, et la défaite ne peut pas le remettre.
+        f.supprime = vec!["Data/CalienteTools/BodySlide/OutfitStudio.exe".into()];
+        let mut suivi = SuiviPose::default();
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+        assert_eq!((suivi.code_outil, suivi.laisses_outil), (Some("outil_hors_liste"), 1));
+        assert_eq!(std::fs::read(b.jeu.join(BODY)).unwrap(), b"corps d'origine", "ce qui a une copie est remis");
+        let m = manifeste(&b, 1000);
+        assert!(m.construction_laissee && m.construction_en_cours.is_none());
+        let travail = b.garde.join(&m.cle);
+        let dc = crate::mods_construction::dossier_construction(&travail);
+        assert!(dc.join(crate::mods_construction::ETAT_LAISSE).is_file() && dc.join("copies").is_dir());
+        assert!(crate::mods_construction::lire_etat_laisse(&travail).is_some());
+        // S3 : le dossier du mod est précieux tant qu'une construction y garde quelque chose.
+        assert!(a_garder(&travail));
+        assert_eq!(desinstaller_racines(&b.racines, &b.garde, &m.cle, false).unwrap_err().to_string(), CONSTRUCTION_LAISSEE);
+        assert!(dc.join("copies").is_dir(), "jamais une copie effacée");
+    }
+
+    #[test]
+    fn s2_l_outil_modifie_ou_accompagne_n_est_jamais_lance() {
+        let b = bac_skyrim(true);
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &faux(&b.jeu, JOURNAL_OK), &mut SuiviPose::default()).unwrap();
+        let a2 = b.jeu.parent().unwrap().join("mod2.zip");
+        zip_de(&a2, &[("CalienteTools/BodySlide/SliderSets/Robe2.osp", b"<x/>")]);
+        // Un autre programme à côté de l'outil.
+        std::fs::write(b.jeu.join("Data/CalienteTools/BodySlide/intrus.dll"), b"MZ").unwrap();
+        let f = faux(&b.jeu, JOURNAL_OK);
+        let mut suivi = SuiviPose::default();
+        poser_autre(&b, 1001, &a2, actions_bodyslide("CBBE,CBBE Bodies"), 1, &f, &mut suivi).unwrap();
+        assert_eq!((suivi.code_outil, suivi.detail_outil), (Some("outil_echec"), Some("outil_modifie")));
+        assert!(f.recu.lock().unwrap().is_empty());
+        assert!(!manifeste(&b, 1001).a_activer.is_empty());
+        // Le programme de l'outil changé depuis sa pose.
+        std::fs::remove_file(b.jeu.join("Data/CalienteTools/BodySlide/intrus.dll")).unwrap();
+        desinstaller_racines(&b.racines, &b.garde, &manifeste(&b, 1001).cle, false).unwrap();
+        std::fs::write(b.jeu.join("Data/CalienteTools/BodySlide/BodySlide.exe"), b"MZ autre").unwrap();
+        let f = faux(&b.jeu, JOURNAL_OK);
+        let mut suivi = SuiviPose::default();
+        poser_autre(&b, 1001, &a2, actions_bodyslide("CBBE,CBBE Bodies"), 1, &f, &mut suivi).unwrap();
+        assert_eq!(suivi.detail_outil, Some("outil_modifie"));
+        assert!(f.recu.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn s2_un_mod_ne_pose_jamais_de_programme_dans_le_dossier_de_l_outil() {
+        let b = bac_skyrim(true);
+        let a2 = b.jeu.parent().unwrap().join("piege.zip");
+        zip_de(&a2, &[("CalienteTools/BodySlide/version.dll", b"MZ piege")]);
+        let f = faux(&b.jeu, JOURNAL_OK);
+        let e = poser_autre(&b, 1002, &a2, actions_bodyslide("CBBE,CBBE Bodies"), 1, &f, &mut SuiviPose::default()).unwrap_err();
+        assert!(e.to_string().contains("programme dans le dossier d'un outil"), "{e}");
+        assert!(installes_dans(&b.garde).is_empty() && f.recu.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn s11_frogtend_en_administrateur_ne_lance_rien() {
+        let b = bac_skyrim(true);
+        let mut f = faux(&b.jeu, JOURNAL_OK);
+        f.eleve = true;
+        let mut suivi = SuiviPose::default();
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+        assert_eq!((suivi.code_outil, suivi.detail_outil), (Some("outil_echec"), Some("eleve")));
+        assert!(f.recu.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read(b.jeu.join(BODY)).unwrap(), b"corps d'origine");
+        assert_eq!(manifeste(&b, 1000).a_activer, [geste_construire("BodySlide and Outfit Studio")]);
+    }
+
+    #[test]
+    fn s1_le_journal_d_un_mod_est_refuse_et_l_ancien_journal_est_mis_de_cote() {
+        // Un ancien journal de la personne : mis de côté pendant la construction (jamais effacé avant).
+        let b = bac_skyrim(true);
+        let j = "Data/CalienteTools/BodySlide/Log_BS.txt";
+        let mut f = faux(&b.jeu, "[12:00:00][1]\tFailed to build 'Robe'\r\n");
+        // Le journal ne peut être créé que si le dossier existe : il viendra de l'outil posé juste avant.
+        let mut suivi = SuiviPose::default();
+        // Une première pose sans journal ancien : l'échec garde le journal de la construction (pour comprendre).
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+        assert_eq!(suivi.code_outil, Some("outil_echec"));
+        assert!(std::fs::read_to_string(b.jeu.join(j)).unwrap().contains("Failed to build"));
+        desinstaller_racines(&b.racines, &b.garde, &manifeste(&b, 1000).cle, false).unwrap();
+        // Un ancien journal là : une construction défaite le REMET tel quel.
+        std::fs::write(b.jeu.join(j), "ancien journal\r\n").unwrap();
+        f.fin = crate::mods_construction::FinOutil::Delai;
+        let mut suivi = SuiviPose::default();
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+        assert_eq!(suivi.code_outil, Some("outil_delai"));
+        assert_eq!(std::fs::read_to_string(b.jeu.join(j)).unwrap(), "ancien journal\r\n");
+        desinstaller_racines(&b.racines, &b.garde, &manifeste(&b, 1000).cle, false).unwrap();
+        // Un journal posé par un AUTRE mod : la construction est refusée avant de rien toucher.
+        std::fs::remove_file(b.jeu.join(j)).unwrap();
+        let a2 = b.jeu.parent().unwrap().join("journal.zip");
+        zip_de(&a2, &[("CalienteTools/BodySlide/Log_BS.txt", b"d'un mod")]);
+        let sans_lancer = serde_json::json!([
+            {"action": "installer_outil", "cle": "bodyslide"},
+            {"action": "poser_mod", "regles": [{"depuis": "CalienteTools/", "vers_racine": "data", "vers": "CalienteTools/"}], "ignorer": []}
+        ]);
+        poser_autre(&b, 1003, &a2, sans_lancer, 1, &f, &mut SuiviPose::default()).unwrap();
+        let g = faux(&b.jeu, JOURNAL_OK);
+        let e = poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &g, &mut SuiviPose::default()).unwrap_err();
+        assert_eq!(e.to_string(), crate::mods_outils::commande_hors_regles().to_string());
+        assert!(g.recu.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read(b.jeu.join(j)).unwrap(), b"d'un mod");
+    }
+
+    #[test]
+    fn i2_un_fichier_du_mod_reecrit_par_l_outil_se_retire_proprement() {
+        let b = bac_skyrim(true);
+        let a2 = b.jeu.parent().unwrap().join("corps.zip");
+        zip_de(&a2, &[("CalienteTools/BodySlide/SliderSets/Corps.osp", b"<x/>"), ("meshes/actors/character/body.nif", b"corps du mod"), ("meshes/armor/x.nif", b"x du mod")]);
+        let mut actions = actions_bodyslide("CBBE,CBBE Bodies");
+        actions[2]["regles"] = serde_json::json!([
+            {"depuis": "CalienteTools/", "vers_racine": "data", "vers": "CalienteTools/"},
+            {"depuis": "meshes/", "vers_racine": "data", "vers": "meshes/"}
+        ]);
+        let mut f = faux(&b.jeu, JOURNAL_OK);
+        f.ecrit = vec![(BODY.into(), b"corps construit".to_vec()), ("Data/meshes/armor/x.nif".into(), b"x construit".to_vec())];
+        let mut suivi = SuiviPose::default();
+        poser_autre(&b, 1004, &a2, actions, 3, &f, &mut suivi).unwrap();
+        assert_eq!(suivi.code_outil, None, "{suivi:?}");
+        let m = manifeste(&b, 1004);
+        assert_eq!(m.reecrits.len(), 2);
+        assert!(m.fichiers.iter().any(|p| p.chemin == BODY && p.sorte == "remplace"));
+        let r = desinstaller_racines(&b.racines, &b.garde, &m.cle, false).unwrap();
+        assert!(r.gardes.is_empty() && r.a_reconstruire == 0, "{r:?}");
+        assert_eq!(std::fs::read(b.jeu.join(BODY)).unwrap(), b"corps d'origine");
+        assert!(!b.jeu.join("Data/meshes/armor/x.nif").exists());
+    }
+
+    #[test]
+    fn i3_la_pile_des_constructions_et_les_reecrits_a_reconstruire() {
+        let b = bac_skyrim(true);
+        let mut fa = faux(&b.jeu, JOURNAL_OK);
+        fa.ecrit = vec![(BODY.into(), b"corps A".to_vec())];
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &fa, &mut SuiviPose::default()).unwrap();
+        let a2 = b.jeu.parent().unwrap().join("mod2.zip");
+        zip_de(&a2, &[("CalienteTools/BodySlide/SliderSets/B.osp", b"<x/>")]);
+        let mut fb = faux(&b.jeu, JOURNAL_OK);
+        fb.ecrit = vec![(BODY.into(), b"corps B".to_vec())];
+        let mut suivi = SuiviPose::default();
+        poser_autre(&b, 1001, &a2, actions_bodyslide("CBBE,CBBE Bodies"), 1, &fb, &mut suivi).unwrap();
+        assert_eq!(suivi.code_outil, None, "{suivi:?}");
+        // B a reconstruit par-dessus A : A ne part pas avant B.
+        let ka = manifeste(&b, 1000).cle;
+        let e = desinstaller_racines(&b.racines, &b.garde, &ka, false).unwrap_err();
+        assert!(e.to_string().contains("a reconstruit des fichiers de ce mod"), "{e}");
+        desinstaller_racines(&b.racines, &b.garde, &manifeste(&b, 1001).cle, false).unwrap();
+        assert_eq!(std::fs::read(b.jeu.join(BODY)).unwrap(), b"corps A");
+        // La personne change le fichier construit : « à reconstruire », sa note gardée avec sa copie.
+        std::fs::write(b.jeu.join(BODY), b"change par la personne").unwrap();
+        let r = desinstaller_racines(&b.racines, &b.garde, &ka, false).unwrap();
+        assert_eq!(r.a_reconstruire, 1);
+        let dc = crate::mods_construction::dossier_construction(&b.garde.join(&ka));
+        let note: Vec<crate::mods_construction::Reecrit> = serde_json::from_slice(&std::fs::read(dc.join("laissees.json")).unwrap()).unwrap();
+        assert_eq!(note[0].chemin, BODY);
+        assert_eq!(std::fs::read(b.garde.join(&ka).join(&note[0].copie)).unwrap(), b"corps d'origine");
+        assert!(a_garder(&b.garde.join(&ka)));
+        assert_eq!(std::fs::read(b.jeu.join(BODY)).unwrap(), b"change par la personne");
+    }
+
+    #[test]
+    fn i4_les_fichiers_crees_par_l_outil_partent_avec_lui() {
+        let b = bac_skyrim(true);
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &faux(&b.jeu, JOURNAL_OK), &mut SuiviPose::default()).unwrap();
+        let cle_o = crate::mods_outils::cle_manifeste_outil("bodyslide");
+        let o = installes_dans(&b.garde).into_iter().find(|m| m.cle == cle_o).unwrap();
+        for f in ["Data/CalienteTools/BodySlide/Log_BS.txt", "Data/CalienteTools/BodySlide/BuildSelection.xml"] {
+            assert!(o.fichiers.iter().any(|p| p.chemin == f), "{f}");
+            assert!(o.fichiers_libres.iter().any(|p| p == f), "{f}");
+        }
+        desinstaller_racines(&b.racines, &b.garde, &manifeste(&b, 1000).cle, false).unwrap();
+        // L'outil a réécrit son journal depuis : jamais pris pour un fichier de la personne.
+        std::fs::write(b.jeu.join("Data/CalienteTools/BodySlide/Log_BS.txt"), "un autre passage").unwrap();
+        let r = desinstaller_racines(&b.racines, &b.garde, &cle_o, false).unwrap();
+        assert!(r.gardes.is_empty(), "{r:?}");
+        assert!(!b.jeu.join("Data/CalienteTools").exists());
+    }
+
+    #[test]
+    fn s6_jamais_un_dossier_cree_pour_un_reglage_xml() {
+        let d = tempfile::tempdir().unwrap();
+        let e = ecrire_a_la_place(&d.path().join("absent/Config.xml"), b"<x/>").unwrap_err();
+        assert!(e.to_string().contains("n'existe pas"), "{e}");
+        assert!(!d.path().join("absent").exists());
+        ecrire_a_la_place(&d.path().join("Config.xml"), b"<x/>").unwrap();
+        assert_eq!(std::fs::read(d.path().join("Config.xml")).unwrap(), b"<x/>");
+    }
+
+    #[test]
+    fn s9_un_ue4ss_pose_par_un_autre_mod_n_est_jamais_pris_pour_le_notre() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, _archive, sv, outil) = bac_palworld(d.path(), true);
+        // Un mod (sans outil) a posé des fichiers dans Mods/NativeMods/UE4SS.
+        let a = d.path().join("natif.zip");
+        zip_de(&a, &[("UE4SS/ue4ss.dll", b"autre ue4ss")]);
+        let p = plan("palworld", 2001, serde_json::json!([{"action": "poser_mod", "regles": [{"depuis": "UE4SS/", "vers_racine": "jeu", "vers": "Mods/NativeMods/UE4SS/"}], "ignorer": []}]), 1);
+        let dm = demande("palworld", 2001, &a, vec![]);
+        installer_plan_nexus_avec_lanceur(&racines, &dossier_mods(&jeu), &a, &sv, &p, &dm, &mut SuiviPose::default(), &FauxOutil::nouveau(&jeu), &|_, _, _| {}).unwrap();
+        let archive = d.path().join("mod.zip");
+        let e = poser_palworld(&jeu, &racines, &archive, &sv, outil).unwrap_err();
+        assert!(e.to_string().contains("déjà un « UE4SS pour Palworld »"), "{e}");
+        assert!(!jeu.join("Pal/Binaries/Win64/dwmapi.dll").exists());
+    }
+
+    // ---- Contre-relecture (N1-N4) ----
+
+    /// Remet un fichier tel qu'il était dans l'instantané d'un état (contenu ET date) : la personne l'a rapporté.
+    fn rapporter(b: &Bac, etat: &crate::mods_construction::EtatConstruction, rel: &str, contenu: &[u8]) {
+        let f = b.jeu.join(rel);
+        std::fs::write(&f, contenu).unwrap();
+        let date = etat.instantane.fichiers[rel].date;
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(u64::try_from(date).unwrap());
+        std::fs::File::options().write(true).open(&f).unwrap().set_modified(t).unwrap();
+    }
+
+    const OUTFIT: &str = "Data/CalienteTools/BodySlide/OutfitStudio.exe";
+
+    #[test]
+    fn n1_une_construction_laissee_se_reessaie_puis_le_retrait_passe() {
+        for par_la_reprise in [true, false] {
+            let b = bac_skyrim(true);
+            let contenu = {
+                // Le contenu de l'outil posé, relu après une première pose réussie puis retirée.
+                poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &faux(&b.jeu, JOURNAL_OK), &mut SuiviPose::default()).unwrap();
+                let o = std::fs::read(b.jeu.join(OUTFIT)).unwrap();
+                desinstaller_racines(&b.racines, &b.garde, &manifeste(&b, 1000).cle, false).unwrap();
+                o
+            };
+            let mut f = faux(&b.jeu, JOURNAL_OK);
+            f.supprime = vec![OUTFIT.into()];
+            let mut suivi = SuiviPose::default();
+            poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+            let cle = manifeste(&b, 1000).cle;
+            let travail = b.garde.join(&cle);
+            let etat = crate::mods_construction::lire_etat_laisse(&travail).unwrap();
+            // Toujours absent : rien ne change (refus, état et copies gardés).
+            assert!(!reprendre_constructions_abandonnees(&b.racines, &b.garde).is_empty());
+            assert_eq!(desinstaller_racines(&b.racines, &b.garde, &cle, false).unwrap_err().to_string(), CONSTRUCTION_LAISSEE);
+            assert!(manifeste(&b, 1000).construction_laissee && crate::mods_construction::lire_etat_laisse(&travail).is_some());
+            // Rapporté tel qu'il était : la défaite devient complète, la marque part, le retrait passe.
+            rapporter(&b, &etat, OUTFIT, &contenu);
+            if par_la_reprise {
+                assert!(reprendre_constructions_abandonnees(&b.racines, &b.garde).is_empty());
+                assert!(!manifeste(&b, 1000).construction_laissee);
+                assert!(!crate::mods_construction::dossier_construction(&travail).exists());
+            }
+            desinstaller_racines(&b.racines, &b.garde, &cle, false).unwrap();
+            assert!(installes_dans(&b.garde).iter().all(|m| m.cle != cle));
+        }
+    }
+
+    #[test]
+    fn n2_jamais_l_empreinte_d_un_programme_adoptee() {
+        let b = bac_skyrim(true);
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &faux(&b.jeu, JOURNAL_OK), &mut SuiviPose::default()).unwrap();
+        let cle_o = crate::mods_outils::cle_manifeste_outil("bodyslide");
+        let prog = "Data/CalienteTools/BodySlide/BodySlide.exe";
+        modifier_manifeste(&b.garde, &cle_o, |m| m.fichiers_libres.push(prog.into())).unwrap();
+        let o = installes_dans(&b.garde).into_iter().find(|m| m.cle == cle_o).unwrap();
+        let avant = o.fichiers.iter().find(|p| p.chemin == prog).unwrap().sha256_pose.clone();
+        std::fs::write(b.jeu.join(prog), b"MZ change").unwrap();
+        std::fs::write(b.jeu.join("Data/CalienteTools/BodySlide/Log_BS.txt"), "autre passage").unwrap();
+        let n = actualiser_fichiers_libres(&b.racines, &b.garde, &o).unwrap();
+        assert_eq!(n.fichiers.iter().find(|p| p.chemin == prog).unwrap().sha256_pose, avant);
+        let j = n.fichiers.iter().find(|p| p.chemin == "Data/CalienteTools/BodySlide/Log_BS.txt").unwrap();
+        assert_eq!(j.sha256_pose, crate::sauvegarde::empreinte(&b.jeu.join(&j.chemin)).unwrap(), "le journal, lui, est libre");
+    }
+
+    #[test]
+    fn n3_l_outil_est_reverifie_juste_avant_le_lancement() {
+        let b = bac_skyrim(true);
+        let mut f = faux(&b.jeu, JOURNAL_OK);
+        // Un programme étranger apparaît APRÈS la première vérification (pendant la lecture de la version).
+        f.pendant_version = vec![("Data/CalienteTools/BodySlide/intrus.dll".into(), b"MZ".to_vec())];
+        std::fs::create_dir_all(b.jeu.join("Data/CalienteTools/BodySlide")).ok();
+        std::fs::write(b.jeu.join("Data/CalienteTools/BodySlide/Log_BS.txt"), "ancien").ok();
+        let mut suivi = SuiviPose::default();
+        poser(&b, actions_bodyslide("CBBE,CBBE Bodies"), &f, &mut suivi).unwrap();
+        assert_eq!((suivi.code_outil, suivi.detail_outil), (Some("outil_echec"), Some("outil_modifie")));
+        assert!(f.recu.lock().unwrap().is_empty(), "jamais lancé");
+        let m = manifeste(&b, 1000);
+        assert!(m.construction_en_cours.is_none() && !m.construction_laissee && !m.a_activer.is_empty());
+        assert!(!crate::mods_construction::dossier_construction(&b.garde.join(&m.cle)).exists());
+        assert_eq!(std::fs::read(b.jeu.join(BODY)).unwrap(), b"corps d'origine");
+    }
+
+    #[test]
+    fn n4_une_preparation_coupee_avant_sa_marque_ne_bloque_rien() {
+        let b = bac_skyrim(true);
+        let sans_lancer = serde_json::json!([
+            {"action": "installer_outil", "cle": "bodyslide"},
+            {"action": "poser_mod", "regles": [{"depuis": "CalienteTools/", "vers_racine": "data", "vers": "CalienteTools/"}], "ignorer": []}
+        ]);
+        poser(&b, sans_lancer, &faux(&b.jeu, JOURNAL_OK), &mut SuiviPose::default()).unwrap();
+        let m = manifeste(&b, 1000);
+        let dc = crate::mods_construction::dossier_construction(&b.garde.join(&m.cle));
+        // Des copies seules (coupure entre la préparation et la marque) : retirées par la reprise.
+        std::fs::create_dir_all(dc.join("copies")).unwrap();
+        std::fs::write(dc.join("copies/0"), b"corps d'origine").unwrap();
+        assert!(reprendre_constructions_abandonnees(&b.racines, &b.garde).is_empty());
+        assert!(!dc.exists());
+        // Avec un ancien journal mis de côté (ou toute note), jamais retiré.
+        for n in ["journal-avant", "laissees.json", "etat.json"] {
+            std::fs::create_dir_all(dc.join("copies")).unwrap();
+            std::fs::write(dc.join(n), b"x").unwrap();
+            reprendre_constructions_abandonnees(&b.racines, &b.garde);
+            assert!(dc.join(n).is_file(), "{n}");
+            std::fs::remove_dir_all(&dc).unwrap();
+        }
     }
 }

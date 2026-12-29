@@ -327,7 +327,9 @@ pub fn processus_du_dossier(dossier: &Path) -> Vec<u32> {
     if dossier.parent().is_none() || dossier.as_os_str().is_empty() {
         return vec![];
     }
-    du_dossier_dans(&releve_complet(), dossier)
+    // Lot 1.77 : un outil que Frogtend fait tourner après une pose (BodySlide, sous Data/) n'est jamais pris pour le jeu.
+    let outils = crate::mods_construction::pids_outils();
+    du_dossier_dans(&releve_complet(), dossier).into_iter().filter(|p| !outils.contains(p)).collect()
 }
 
 /// Attente des boutiques (30/11) : un processus vu dans UN relevé — son numéro, son parent noté, son heure de démarrage

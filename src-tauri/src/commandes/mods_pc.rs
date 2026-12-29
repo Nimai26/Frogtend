@@ -1664,6 +1664,15 @@ pub enum PlanVu {
         /// ici : `deja_pose` toujours faux).
         #[serde(flatten)]
         p170: Vu170,
+        /// Lot 1.77 : l'outil lancé pendant la pose (BodySlide), dit dans l'accord ; `None` : aucun (rempli par
+        /// `completer_outils`, la place des copies par `mods_pc_plan`).
+        construction: Option<ConstructionVu>,
+        /// Lot 1.77 : l'action `executer_outil` du plan (au plus une : sinon arrêt).
+        #[serde(skip)]
+        a_lancer: Option<crate::mods_outils::ExecuterOutil>,
+        /// Lot 1.77 : les actions `xml_valeur` du plan.
+        #[serde(skip)]
+        xmls: Vec<crate::mods_xml::XmlValeur>,
     },
     /// Des choix à faire (installateur du mod) : `fomod` complet, à cocher, puis redemander avec TOUS les choix.
     AChoisir { fomod: nr::Fomod },
@@ -1675,6 +1684,20 @@ pub enum PlanVu {
     ChoixInvalide { detail: String },
     /// 409 `plan_change` : le nouveau plan (relire, redemander l'accord si ses actions diffèrent).
     PlanChange { detail: String, nouveau: Box<PlanVu> },
+}
+
+/// Lot 1.77 : ce que l'accord dit de l'outil lancé pendant la pose.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ConstructionVu {
+    /// Le nom de l'outil (« BodySlide and Outfit Studio »).
+    pub outil: String,
+    /// La durée maximale (secondes) : au-delà, l'outil est arrêté et ce qu'il a fait est défait.
+    pub duree_max_s: u64,
+    /// La place des copies des fichiers que l'outil peut réécrire (octets) ; `None` : pas encore estimée.
+    pub copies_octets: Option<u64>,
+    /// Les fichiers que l'outil peut réécrire (pour estimer la place des copies).
+    #[serde(skip)]
+    pub reecrit: Option<crate::mods_outils::ReecritCommande>,
 }
 
 /// Les états d'un plan arrêté que l'écran distingue (contrat 1.62, route 4).
@@ -1727,6 +1750,12 @@ pub fn vu_du_plan(r: nr::ReponsePlan) -> PlanVu {
                 }
             }
             let reglages = actions.iter().filter(|a| matches!(a, nr::ActionPlan::IniCle(_))).count();
+            let lances: Vec<&crate::mods_outils::ExecuterOutil> = actions.iter().filter_map(|a| if let nr::ActionPlan::ExecuterOutil(x) = a { Some(x) } else { None }).collect();
+            if lances.len() > 1 {
+                return PlanVu::Arret { message: crate::mods_outils::pas_encore_gere("plusieurs outils à lancer pour un même mod").to_string(), cause: "refuse".into() };
+            }
+            let a_lancer = lances.first().map(|x| (*x).clone());
+            let xmls: Vec<crate::mods_xml::XmlValeur> = actions.iter().filter_map(|a| if let nr::ActionPlan::XmlValeur(x) = a { Some(x.clone()) } else { None }).collect();
             PlanVu::Pret {
                 revision_plan,
                 taille_decompressee: p.taille_decompressee,
@@ -1740,6 +1769,9 @@ pub fn vu_du_plan(r: nr::ReponsePlan) -> PlanVu {
                 reglages,
                 preset: p.preset_reshade.as_ref().is_some_and(|x| !x.is_null()),
                 p170: Vu170::de(&p.p170, &[]),
+                construction: None,
+                a_lancer,
+                xmls,
             }
         }
         nr::ReponsePlan::AChoisir(p) => match p.fomod {
@@ -1823,8 +1855,87 @@ pub async fn mods_pc_plan(
             _ => vu,
         }
     };
+    // Lot 1.77 : un plan qui lance un outil (ou règle un XML) — résolu depuis le savoir et le registre (S10), puis la
+    // place des copies estimée (lecture seule) ; un écart, ou trop à copier : arrêt, avant l'accord et tout téléchargement.
+    let vu = if plan_construit(&vu) {
+        match (racines_du_jeu(&j), garde.clone()) {
+            (Some(racines), Some(g)) => {
+                let registre = garder_401(registre_outils(&s, &relais).await)?;
+                let savoir = garder_401(lire_savoir(&relais, &domaine, None, boutique_nexus(&j).as_deref()).await)?.map(|(x, _)| x);
+                match (registre, savoir) {
+                    (Some(registre), Some(savoir)) => tauri::async_runtime::spawn_blocking(move || construction_avant_l_accord(vu, &racines, &g, &savoir, &registre))
+                        .await
+                        .map_err(|_| Erreur::Disque("L'estimation de la place s'est arrêtée brutalement.".into()))?,
+                    _ => PlanVu::Arret { message: "Firehouse ne répond pas assez pour vérifier l'outil que ce mod lance : réessaie plus tard. Rien n'est installé.".into(), cause: "autre".into() },
+                }
+            }
+            _ => PlanVu::Arret { message: "Le dossier du jeu est introuvable : Frogtend ne peut pas vérifier l'outil que ce mod lance. Rien n'est installé.".into(), cause: "autre".into() },
+        }
+    } else {
+        vu
+    };
     noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : plan {}", journal_plan(&vu)));
     Ok(vu)
+}
+
+/// Lot 1.77 : un plan prêt (ou celui d'un 409) lance-t-il un outil ou règle-t-il un XML ?
+fn plan_construit(vu: &PlanVu) -> bool {
+    match vu {
+        PlanVu::Pret { construction, a_lancer, xmls, .. } => construction.is_some() || a_lancer.is_some() || !xmls.is_empty(),
+        PlanVu::PlanChange { nouveau, .. } => plan_construit(nouveau),
+        _ => false,
+    }
+}
+
+/// Lot 1.77 (S10) : la construction d'un plan vu, vérifiée avant l'accord (savoir, registre, manifestes), puis la place
+/// des copies estimée ; un 409 imbriqué aussi.
+pub fn construction_avant_l_accord(vu: PlanVu, racines: &crate::mods::Racines, garde: &std::path::Path, savoir: &nr::SavoirNexus, registre: &nr::RegistreOutils) -> PlanVu {
+    match vu {
+        PlanVu::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(construction_avant_l_accord(*nouveau, racines, garde, savoir, registre)) },
+        PlanVu::Pret { ref outils_cles, ref a_lancer, ref xmls, .. } => {
+            let decrits: Vec<&nr::OutilNexus> = outils_cles.iter().filter_map(|c| registre.outil(c)).collect();
+            let mut actions: Vec<nr::ActionPlan> = outils_cles.iter().cloned().map(nr::ActionPlan::InstallerOutil).collect();
+            actions.extend(a_lancer.iter().cloned().map(nr::ActionPlan::ExecuterOutil));
+            actions.extend(xmls.iter().cloned().map(nr::ActionPlan::XmlValeur));
+            if let Err(e) = crate::mods::verifier_construction_avant(racines, garde, savoir, &actions, &decrits) {
+                return PlanVu::Arret { message: e.to_string(), cause: "illisible".into() };
+            }
+            estimer_construction(vu, &racines.jeu)
+        }
+        autre => autre,
+    }
+}
+
+/// Lot 1.77 (S10) : `mods::verifier_construction_avant` sur le registre du profil (lu seulement si le plan lance un outil
+/// ou règle un XML).
+async fn verifier_construction_du_plan(s: &crate::noyau::Session, relais: &nr::Relais<'_>, plan: &nr::PlanNexus, racines: &crate::mods::Racines, garde: &std::path::Path, savoir: &nr::SavoirNexus) -> Resultat<()> {
+    let actions = nr::analyser_actions(&plan.actions)?;
+    if !actions.iter().any(|a| matches!(a, nr::ActionPlan::ExecuterOutil(_) | nr::ActionPlan::XmlValeur(_))) {
+        return Ok(());
+    }
+    let registre = registre_outils(s, relais).await?;
+    let decrits: Vec<&nr::OutilNexus> = cles_d_outils_du_plan(plan).iter().filter_map(|c| registre.outil(c)).collect();
+    crate::mods::verifier_construction_avant(racines, garde, savoir, &actions, &decrits)
+}
+
+/// Lot 1.77 : la place des copies (octets) d'une construction annoncée ; au-delà du plafond : arrêt (rien n'est
+/// téléchargé). Une lecture impossible (lien, trop de fichiers) : arrêt prudent.
+pub fn estimer_construction(vu: PlanVu, jeu: &std::path::Path) -> PlanVu {
+    let PlanVu::Pret { construction: Some(c), .. } = &vu else { return vu };
+    let Some(r) = c.reecrit.clone() else { return vu };
+    match crate::mods_construction::estimer_copies(jeu, &r) {
+        Ok((o, _)) if o > crate::mods_construction::COPIES_MAX_OCTETS => {
+            PlanVu::Arret { message: format!("{} Rien n'est installé.", crate::mods_construction::TROP_A_PROTEGER), cause: "refuse".into() }
+        }
+        Ok((o, _)) => match vu {
+            PlanVu::Pret { construction: Some(mut c), revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages, preset, p170, a_lancer, xmls } => {
+                c.copies_octets = Some(o);
+                PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages, preset, p170, construction: Some(c), a_lancer, xmls }
+            }
+            autre => autre,
+        },
+        Err(e) => PlanVu::Arret { message: format!("{e} Rien n'est installé."), cause: "refuse".into() },
+    }
 }
 
 /// M3c : une lecture facultative : son résultat, ou `None` sur une erreur — SAUF un jeton refusé (401), qui remonte
@@ -1876,7 +1987,9 @@ fn journal_plan(p: &PlanVu) -> String {
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(tag = "etat", rename_all = "snake_case")]
 pub enum ResultatPose {
-    Pose { bilan: crate::mods::Bilan },
+    /// Lot 1.77 : `construction` — la construction par l'outil (BodySlide) n'a pas abouti : ce qu'il faut dire (le mod est
+    /// posé, « à activer » ; tout ce que l'outil avait fait est défait). `None` : rien à dire.
+    Pose { bilan: crate::mods::Bilan, construction: Option<String> },
     PlanChange { plan: Box<PlanVu> },
 }
 
@@ -2055,6 +2168,9 @@ pub async fn outils_pour_la_pose(
         return Ok((Vec::new(), Vec::new()));
     }
     let registre = registre_outils(s, relais).await?;
+    // Lot 1.77 : l'outil à lancer revérifié contre le registre du moment, AVANT tout téléchargement.
+    let decrits: Vec<&nr::OutilNexus> = cles.iter().filter_map(|c| registre.outil(c)).collect();
+    crate::mods::construction_annoncee(&nr::analyser_actions(&plan.actions)?, &decrits)?;
     let (mut fournis, mut archives) = (Vec::new(), Vec::new());
     for c in &cles {
         let o = registre.outil(c).ok_or_else(|| Erreur::Refus("Ce mod demande un outil que Firehouse ne décrit pas (ou plus) : rien n'est installé.".into()))?;
@@ -2091,8 +2207,12 @@ pub async fn outils_pour_la_pose(
 /// inconnu du registre, ou de portée `pc` (pas encore géré) : ARRÊT, rien n'est téléchargé.
 pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde: Option<&std::path::Path>, garde_pc: Option<&std::path::Path>) -> PlanVu {
     match vu {
-        PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils_cles, avertissements, a_la_main, reglages, preset, p170, .. } => {
+        PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils_cles, avertissements, a_la_main, reglages, preset, p170, a_lancer, xmls, .. } => {
+            if a_lancer.is_some() && outils_cles.is_empty() {
+                return PlanVu::Arret { message: crate::mods_outils::commande_hors_regles().to_string(), cause: "illisible".into() };
+            }
             let mut outils = Vec::new();
+            let mut construction = None;
             if !outils_cles.is_empty() {
                 let Some(r) = registre else {
                     return PlanVu::Arret {
@@ -2112,8 +2232,18 @@ pub fn completer_outils(vu: PlanVu, registre: Option<&nr::RegistreOutils>, garde
                         Some(o) => outils.push(OutilVu::de(o, garde)),
                     }
                 }
+                // Lot 1.77 : l'outil à lancer, revérifié contre le registre (commande, paramètres de sa liste) AVANT tout
+                // téléchargement ; un écart : arrêt.
+                let decrits: Vec<&nr::OutilNexus> = outils_cles.iter().filter_map(|c| r.outil(c)).collect();
+                let mut vues: Vec<nr::ActionPlan> = outils_cles.iter().cloned().map(nr::ActionPlan::InstallerOutil).collect();
+                vues.extend(a_lancer.iter().cloned().map(nr::ActionPlan::ExecuterOutil));
+                match crate::mods::construction_annoncee(&vues, &decrits) {
+                    Ok(Some((nom, c))) => construction = Some(ConstructionVu { outil: nom, duree_max_s: c.delai_max_s, copies_octets: None, reecrit: c.reecrit.clone() }),
+                    Ok(None) => {}
+                    Err(e) => return PlanVu::Arret { message: e.to_string(), cause: "illisible".into() },
+                }
             }
-            PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages, preset, p170 }
+            PlanVu::Pret { revision_plan, taille_decompressee, prerequis, compatibilite, signature, outils, outils_cles, avertissements, a_la_main, reglages, preset, p170, construction, a_lancer, xmls }
         }
         PlanVu::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(completer_outils(*nouveau, registre, garde, garde_pc)) },
         autre => autre,
@@ -2156,12 +2286,16 @@ fn noter_retours_pose(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Session>
         le,
     };
     // Le code noté là où le refus s'est produit ; à défaut, le repli (`inconnu`).
-    let code = r.as_ref().err().map(|e| suivi.code.unwrap_or_else(|| crate::retours_pose::code_de(e)).to_string());
+    // Lot 1.77 : une pose réussie dont la construction par l'outil n'a pas abouti : `pose_ok` avec le code de l'outil.
+    let code = match r {
+        Err(e) => Some(suivi.code.unwrap_or_else(|| crate::retours_pose::code_de(e)).to_string()),
+        Ok(_) => suivi.code_outil.map(String::from),
+    };
     for c in &suivi.outils_poses {
         let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { outil: Some(c.clone()), evenement: "outil_pose_ok".into(), ..base.clone() });
     }
     if let Some(c) = &suivi.outil_en_echec {
-        let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { outil: Some(c.clone()), evenement: "outil_pose_echec".into(), code: code.clone(), ..base.clone() });
+        let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { outil: Some(c.clone()), evenement: "outil_pose_echec".into(), code: code.clone().filter(|_| r.is_err()), ..base.clone() });
     }
     let evenement = if r.is_ok() { "pose_ok" } else { "pose_echec" };
     let _ = crate::retours_pose::ajouter(&s.dossier, nr::Retour { mod_id: Some(mod_id), file_id: Some(file_id), evenement: evenement.into(), code, ..base });
@@ -2305,6 +2439,12 @@ pub async fn mods_pc_poser(
     let op = outils_pc(&app).ok();
     // Un trainer exigé par le plan, dans un jeu à anti-triche : refusé (Seb, 08/12), dit tel quel, rien n'est posé.
     let trainer_refuse = refus_trainer(&risque);
+    // Lot 1.77 (S10) : la construction et les réglages XML résolus depuis le savoir et le registre AVANT de télécharger
+    // le moindre outil.
+    if let Err(e) = verifier_construction_du_plan(&s, &relais, &plan, &racines, &garde, &savoir).await {
+        noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outil à lancer hors règles)"));
+        return Err(e);
+    }
     let (outils, archives_outils) = match outils_pour_la_pose(&s, &relais, &plan, &garde, op.as_ref(), &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres, trainer_refuse.as_deref()).await {
         Ok(x) => x,
         Err(e) => {
@@ -2325,6 +2465,10 @@ pub async fn mods_pc_poser(
     let fiche = relais.fiche(&domaine, mod_id).await.ok().flatten();
     let fiche_fr = fiche.as_ref().and_then(crate::mods::FicheCourte::de);
     let noms_prerequis = fiche.and_then(|f| f.prerequis).map(|p| p.nexus.into_iter().map(|x| (x.mod_id, x.nom)).collect()).unwrap_or_default();
+    // Lot 1.77 : le nom de l'outil lancé pendant la pose (pour dire une construction qui n'aboutit pas).
+    let decrits: Vec<&nr::OutilNexus> = outils.iter().map(|f| &f.outil).collect();
+    let nom_construction = crate::mods::construction_annoncee(&nr::analyser_actions(&plan.actions).unwrap_or_default(), &decrits).ok().flatten().map(|(n, _)| n).unwrap_or_else(|| "l'outil".into());
+    drop(decrits);
     // À partir d'ici, tout échec est un retour de pose (`pose_echec` avec son code).
     let mut suivi_pose = crate::mods::SuiviPose::default();
     // Le code d'un refus noté ICI (occupation, jeu ouvert, abri), avant la pose elle-même.
@@ -2410,10 +2554,11 @@ pub async fn mods_pc_poser(
     }
     match &r {
         Ok(b) => noyau.journaliser(&format!(
-            "mod nexus {domaine}/{mod_id}/{file_id} posé, jeu {id}, révision {revision_plan} ({} ajouté(s), {} remplacé(s) — originaux à l'abri ; {} outil(s) posé(s))",
+            "mod nexus {domaine}/{mod_id}/{file_id} posé, jeu {id}, révision {revision_plan} ({} ajouté(s), {} remplacé(s) — originaux à l'abri ; {} outil(s) posé(s){})",
             b.ajoutes,
             b.remplaces,
-            suivi_pose.outils_poses.len()
+            suivi_pose.outils_poses.len(),
+            suivi_pose.code_outil.map(|c| format!(" ; construction : {c}{}, {} laissé(s)", suivi_pose.detail_outil.map(|d| format!(" ({d})")).unwrap_or_default(), suivi_pose.laisses_outil)).unwrap_or_default()
         )),
         Err(e) => noyau.journaliser(&format!(
             "mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (code {})",
@@ -2431,7 +2576,37 @@ pub async fn mods_pc_poser(
     if !suivi_pose.pas_de_retour {
         noter_retours_pose(&app, &s, &domaine, mod_id, file_id, &plan, vu.version_exe.clone(), &r, &suivi_pose);
     }
-    r.map(|bilan| ResultatPose::Pose { bilan })
+    let construction = suivi_pose.code_outil.map(|c| message_construction(c, &nom_construction, suivi_pose.detail_outil, suivi_pose.laisses_outil));
+    r.map(|bilan| ResultatPose::Pose { bilan, construction })
+}
+
+/// Lot 1.77 : la construction par l'outil n'a pas abouti — dit en français simple (jamais un code ni un chemin).
+/// `detail` : `eleve`, `jeu_ouvert`, `trop_de_fichiers`, `outil_modifie` ; `laisses` : les écarts que la défaite n'a pas
+/// pu remettre (S5 : jamais « tout est défait » alors).
+pub fn message_construction(code: &str, outil: &str, detail: Option<&str>, laisses: usize) -> String {
+    let fin = format!("Le mod est posé, mais il reste à lancer « {outil} » et à construire ses fichiers.");
+    let pas_lance = |pourquoi: String| format!("{pourquoi} {fin}");
+    match (code, detail) {
+        (_, Some("eleve")) => return pas_lance(format!("Frogtend tourne en administrateur : par prudence, il ne lance pas « {outil} » (qui aurait les mêmes droits). Relance Frogtend normalement pour la prochaine fois.")),
+        (_, Some("outil_modifie")) => return pas_lance(format!("« {outil} » a changé depuis que Frogtend l'a posé (ou un autre programme est à côté de lui) : Frogtend ne le lance pas.")),
+        (_, Some("jeu_ouvert")) => {
+            return format!("Le jeu a été ouvert pendant que « {outil} » travaillait : Frogtend ne touche à rien tant qu'il tourne. Ferme le jeu : ce que « {outil} » a fait sera défait à la prochaine visite des mods de ce jeu. {fin}")
+        }
+        ("outil_version", _) => return pas_lance(format!("La version de « {outil} » posée dans ce jeu est trop ancienne : Frogtend ne la lance pas.")),
+        _ => {}
+    }
+    let pourquoi = match (code, detail) {
+        (_, Some("trop_de_fichiers")) => format!("« {outil} » a construit beaucoup trop de fichiers."),
+        ("outil_delai", _) => format!("« {outil} » a mis trop de temps : Frogtend l'a arrêté."),
+        ("outil_hors_liste", _) => format!("« {outil} » a touché à des fichiers qu'il ne devait pas toucher."),
+        _ => format!("« {outil} » n'a pas réussi à construire les fichiers du mod."),
+    };
+    let defait = if laisses == 0 {
+        "Tout ce qu'il avait fait est défait.".to_string()
+    } else {
+        format!("Frogtend a défait ce qu'il pouvait, mais certains fichiers ({laisses}) n'ont pas pu être remis comme avant : leurs copies sont gardées, et ce mod ne pourra être retiré qu'une fois remis.")
+    };
+    format!("{pourquoi} {defait} {fin}")
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2790,8 +2965,9 @@ mod tests {
     #[test]
     fn un_plan_pret_se_lit_avec_ses_prerequis_et_sa_signature() {
         match vu_du_plan(plan_de(ex::PLAN_PREREQUIS)) {
-            PlanVu::Pret { revision_plan, prerequis, compatibilite, signature, taille_decompressee, outils, outils_cles, avertissements, a_la_main, reglages, preset, p170 } => {
+            PlanVu::Pret { revision_plan, prerequis, compatibilite, signature, taille_decompressee, outils, outils_cles, avertissements, a_la_main, reglages, preset, p170, construction, a_lancer, xmls } => {
                 assert_eq!(revision_plan, "7d73287e");
+                assert!(construction.is_none() && a_lancer.is_none() && xmls.is_empty());
                 // M3a : un plan 1.62 n'a ni outil, ni avertissement, ni geste à la main, ni réglage (ni preset : M3c).
                 assert!(outils.is_empty() && outils_cles.is_empty() && avertissements.is_empty() && a_la_main.is_empty() && reglages == 0 && !preset);
                 // MS3a : un plan d'avant 1.70 : aucune de ses clés (comportement d'avant gardé).
@@ -4398,5 +4574,98 @@ mod tests_175 {
         assert!(cle_de_page("tous", 0, None, 25, None, None, None, None).is_none());
         // Une autre liste n'a jamais de version dans sa clé (lue comme écrite).
         assert_eq!(cle_de_page("recommandes", 0, None, 25, None, None, Some("gog"), Some("2.31")).unwrap().version_exe, None);
+    }
+
+    /// Lot 1.77 : le registre RÉEL 4.157.0 (BodySlide), ses listes de valeurs remplies ou non.
+    fn registre_177(valeurs: bool) -> nr::RegistreOutils {
+        let mut v: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/nexus177/registre-outils-4.157.0.json")).unwrap();
+        if valeurs {
+            v["bodyslide"]["commandes"][0]["arguments"][1]["valeurs"] = serde_json::json!(["CBBE,CBBE Bodies"]);
+            v["bodyslide"]["commandes"][0]["arguments"][5]["valeurs"] = serde_json::json!(["CBBE Curvy"]);
+        }
+        nr::RegistreOutils { outils: vec![serde_json::from_value(v["bodyslide"].clone()).unwrap(), serde_json::from_value(v["ue4ss_palworld"].clone()).unwrap()], ecartes: 0 }
+    }
+
+    fn plan_177() -> nr::ReponsePlan {
+        let v = serde_json::json!({
+            "ok": true, "jeu": "skyrimspecialedition", "mod_id": 1000, "file_id": 1, "etat": "pret", "etat_savoir": "verifie",
+            "revision_savoir": "t", "revision_plan": "p177", "taille_decompressee": 10, "fomod": null, "fichiers": 1, "fichiers_couverts": 1,
+            "avertissements": [{"sorte": "apres_pose", "quand": "installation", "texte": "Une fenêtre BodySlide va s'ouvrir quelques instants."}], "a_la_main": [],
+            "actions": [
+                {"action": "installer_outil", "cle": "bodyslide"},
+                {"action": "xml_valeur", "racine": "outil", "chemin": "Config.xml", "element": "Config/TargetGame", "valeur": "4", "si_absent": "refuser"},
+                {"action": "poser_mod", "regles": [{"depuis": "CalienteTools/", "vers_racine": "data", "vers": "CalienteTools/"}], "ignorer": []},
+                {"action": "executer_outil", "cle": "bodyslide", "commande": "bodyslide_build", "parametres": {"groupes": "CBBE,CBBE Bodies", "preset": "CBBE Curvy"}}
+            ]
+        });
+        nr::lire_plan(&v, "skyrimspecialedition", 1000, 1).unwrap()
+    }
+
+    #[test]
+    fn l_outil_lance_pendant_la_pose_est_dit_dans_l_accord_et_reverifie_contre_le_registre() {
+        let vu = completer_outils(vu_du_plan(plan_177()), Some(&registre_177(true)), None, None);
+        let PlanVu::Pret { construction: Some(c), .. } = &vu else { panic!("{vu:?}") };
+        assert_eq!((c.outil.as_str(), c.duree_max_s, c.copies_octets), ("BodySlide and Outfit Studio", 600, None));
+        let j = serde_json::to_value(&vu).unwrap();
+        assert_eq!(j["construction"], serde_json::json!({"outil": "BodySlide and Outfit Studio", "duree_max_s": 600, "copies_octets": null}));
+        // L'estimation des copies (lecture seule, bac à sable).
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("Data/meshes/a")).unwrap();
+        std::fs::write(d.path().join("Data/meshes/a/corps.nif"), b"12345").unwrap();
+        std::fs::write(d.path().join("Data/meshes/a/corps.dds"), b"ignore").unwrap();
+        let PlanVu::Pret { construction: Some(c), .. } = estimer_construction(vu, d.path()) else { panic!() };
+        assert_eq!(c.copies_octets, Some(5));
+        // Le registre réel d'aujourd'hui (listes VIDES) : la valeur demandée n'y est pas — arrêt avant tout téléchargement.
+        let vu = completer_outils(vu_du_plan(plan_177()), Some(&registre_177(false)), None, None);
+        assert!(matches!(&vu, PlanVu::Arret { cause, .. } if cause == "illisible"), "{vu:?}");
+        // Un message simple quand la construction n'aboutit pas (jamais un code).
+        for c in crate::retours_pose::CODES.iter().filter(|c| c.starts_with("outil_")) {
+            let m = message_construction(c, "BodySlide", None, 0);
+            assert!(m.contains("« BodySlide »") && m.contains("Le mod est posé") && !m.contains("outil_"), "{m}");
+        }
+        // S5 : une défaite incomplète n'est jamais dite « défaite » ; le jeu ouvert non plus.
+        let m = message_construction("outil_echec", "BodySlide", None, 2);
+        assert!(m.contains("certains fichiers (2) n'ont pas pu être remis") && !m.contains("Tout ce qu'il avait fait est défait"), "{m}");
+        let m = message_construction("outil_echec", "BodySlide", Some("jeu_ouvert"), 0);
+        assert!(m.contains("Le jeu a été ouvert") && !m.contains("est défait."), "{m}");
+        // S11 : Frogtend en administrateur.
+        assert!(message_construction("outil_echec", "BodySlide", Some("eleve"), 0).contains("administrateur"));
+        assert!(message_construction("outil_echec", "BodySlide", Some("outil_modifie"), 0).contains("a changé depuis"));
+    }
+
+    /// Le savoir de Skyrim SE pour BodySlide (racine `data`), sur un bac à sable.
+    fn savoir_skyrim(avec_data: bool) -> nr::SavoirNexus {
+        let racines = if avec_data { serde_json::json!([{"nom": "data", "base": "jeu", "chemin": "Data"}]) } else { serde_json::json!([]) };
+        serde_json::from_value(serde_json::json!({
+            "ok": true, "jeu": "skyrimspecialedition", "etat": "verifie", "revision": "t", "exe": {"racine": "jeu", "chemin": "SkyrimSE.exe"},
+            "gestionnaire": "frogtend", "api_graphique": null, "racines": racines, "bases_connues": ["jeu"], "activation": {"format": "aucun"},
+            "arguments_lancement": [], "ne_jamais_ecraser": [], "sauvegardes": ""
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn la_construction_est_resolue_depuis_le_savoir_avant_l_accord_meme_apres_un_409() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("Data/meshes")).unwrap();
+        std::fs::write(d.path().join("SkyrimSE.exe"), b"MZ").unwrap();
+        std::fs::write(d.path().join("Data/meshes/corps.nif"), b"1234").unwrap();
+        let racines = crate::mods::Racines::seulement_jeu(d.path());
+        let garde = d.path().join("Frogtend/mods");
+        let reg = registre_177(true);
+        let vu = || completer_outils(vu_du_plan(plan_177()), Some(&reg), None, None);
+        // Le savoir dit où est le dossier des données : la construction passe, la place des copies est estimée.
+        let ok = construction_avant_l_accord(vu(), &racines, &garde, &savoir_skyrim(true), &reg);
+        assert!(matches!(&ok, PlanVu::Pret { construction: Some(c), .. } if c.copies_octets == Some(4)), "{ok:?}");
+        // S10 : sans la racine `data` (dossier de l'outil introuvable) : arrêt avant tout téléchargement.
+        let ko = construction_avant_l_accord(vu(), &racines, &garde, &savoir_skyrim(false), &reg);
+        assert!(matches!(&ko, PlanVu::Arret { cause, .. } if cause == "illisible"), "{ko:?}");
+        // Le programme du jeu absent n'empêche pas BodySlide (il ne le demande pas) ; un 409 imbriqué est vérifié aussi.
+        let change = PlanVu::PlanChange { detail: "x".into(), nouveau: Box::new(vu()) };
+        let r = construction_avant_l_accord(change, &racines, &garde, &savoir_skyrim(false), &reg);
+        assert!(matches!(&r, PlanVu::PlanChange { nouveau, .. } if matches!(**nouveau, PlanVu::Arret { .. })), "{r:?}");
+        let change = PlanVu::PlanChange { detail: "x".into(), nouveau: Box::new(vu()) };
+        let r = construction_avant_l_accord(change, &racines, &garde, &savoir_skyrim(true), &reg);
+        assert!(matches!(&r, PlanVu::PlanChange { nouveau, .. } if matches!(&**nouveau, PlanVu::Pret { construction: Some(c), .. } if c.copies_octets == Some(4))), "{r:?}");
     }
 }

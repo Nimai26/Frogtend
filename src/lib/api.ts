@@ -679,6 +679,15 @@ export interface PlanPretModPc extends Cles170ModPc {
   reglages?: number;
   /** M3c (contrat 1.63 lot 3) : le mod est un PRESET ReShade (Frogtend le choisit lui-même ; un seul à la fois). */
   preset?: boolean;
+  /** Lot 1.77 : l'outil lancé pendant la pose (BodySlide) — dit dans l'accord ; `null` : aucun. */
+  construction?: ConstructionModPc | null;
+}
+
+/** Lot 1.77 : l'outil lancé pendant la pose : son nom, sa durée maximale (s), la place de ses copies (octets). */
+export interface ConstructionModPc {
+  outil: string;
+  duree_max_s: number;
+  copies_octets: number | null;
 }
 
 /** M2c : le plan d'un fichier de mod, tel que le cœur le rend. */
@@ -691,7 +700,12 @@ export type PlanModPc =
 
 /** M2c : ce que rend une pose (posée, ou le plan a changé depuis l'accord). */
 export type ResultatPoseModPc =
-  | { etat: 'pose'; bilan: { ajoutes: number; remplaces: number; identiques: number } }
+  | {
+      etat: 'pose';
+      bilan: { ajoutes: number; remplaces: number; identiques: number };
+      /** Lot 1.77 : la construction par l'outil n'a pas abouti (le mod est posé, à activer) : le message. */
+      construction?: string | null;
+    }
   | { etat: 'plan_change'; plan: PlanModPc };
 
 // ---- M4a (04/12) : les PACKS de mods d'un jeu PC (contrat 1.64) ----
