@@ -223,12 +223,17 @@
   <header>
     <h1>🛒 Mes boutiques</h1>
     <p class="muted">Les jeux installés de tes boutiques (Steam, Epic, GOG, Ubisoft, Amazon, Xbox, Battle.net) entrent seuls dans ta ludothèque. Ils restent dans ton Frogtend.</p>
+    <!-- 0.287.0 : la date de la liste de Firehouse et ses sources en panne valent pour TOUTES les boutiques. -->
+    {#if listeDu}<p class="muted">{listeDu}</p>{/if}
+    {#each pannes as p (p)}<p class="muted">{p}</p>{/each}
   </header>
 
-  <section class="cx-block">
+  <!-- 0.287.0 (Seb 29/12) : une carte par boutique (Epic, PS Plus, Amazon Prime, Steam, GOG), le même gabarit pour
+       chacune : nom, état de connexion, boutons, puis ses jeux offerts. -->
+  <section class="cx-block boutique" aria-labelledby="boutique-epic">
     <div class="tete">
-      <h2>🎁 Jeux offerts</h2>
-      <span class="muted">Epic Games, cette semaine</span>
+      <h2 id="boutique-epic">🎁 Epic Games</h2>
+      <span class="muted">les jeux offerts de la semaine, ajoutés à ton compte Epic</span>
       <span class="espace"></span>
       {#if etatEpic.etat === 'connecte'}
         <span class="tag ok">✅ Connecté à Epic</span>
@@ -285,8 +290,6 @@
     {:else if sansJeuEpic}
       <p class="muted">{sansJeuEpic}</p>
     {/if}
-    {#if listeDu}<p class="muted">{listeDu}</p>{/if}
-    {#each pannes as p (p)}<p class="muted">{p}</p>{/each}
     {#if aVenirEpic.length}
       <!-- 0.286.0 : les offres à venir et les jeux mystère, à part et sans bouton (rien ne se récupère avant le début). -->
       <h3 class="a-venir">À venir sur Epic</h3>
@@ -295,8 +298,11 @@
       </div>
     {/if}
 
-    <div class="tete psplus">
-      <h3>🎮 PlayStation Plus</h3>
+  </section>
+
+  <section class="cx-block boutique" aria-labelledby="boutique-psplus">
+    <div class="tete">
+      <h2 id="boutique-psplus">🎮 PlayStation Plus</h2>
       <span class="muted">les jeux du mois, ajoutés à ton compte PlayStation (pas à la ludothèque)</span>
       <span class="espace"></span>
       {#if etat.profil.gratuits.connectes.psplus}
@@ -328,7 +334,11 @@
     <!-- Lot C4a : GOG a son propre bloc « Mon compte GOG » (jeu offert + jeux du compte), plus bas. -->
     <!-- Lot LU1 : Amazon Prime, lu sur Luna ; les offres sur leur PAGE à part (décision de Seb, 19/12). La case « tout
          seul » est masquée jusqu'au lot LU2 (son réglage est gardé). -->
+  </section>
+
+  <section class="cx-block boutique">
     <BlocAmazonLuna />
+  </section>
 
     <!-- Seb 21/11 : le compte Steam AVEC les autres comptes (Epic, PS Plus, GOG, Prime), pas sous « Mes jeux installés ». -->
     <!-- Lot C3 : oublier le compte ET le déconnecter du navigateur du profil (pour en changer) ; les jeux restent. Le
@@ -337,14 +347,15 @@
       <button class="btn petit" aria-disabled={steam.oubliEnCours} onclick={oublierSteam}>{steam.oubliEnCours ? 'Déconnexion…' : 'Oublier ce compte'}</button>
     {/snippet}
     <!-- Lot C1 : la connexion à Steam par sa page officielle (clavier et souris : pas dans Taodbox). -->
-    <div class="tete psplus">
-      <h3>🎮 Mon compte Steam</h3>
+  <section class="cx-block boutique" aria-labelledby="boutique-steam">
+    <div class="tete">
+      <h2 id="boutique-steam">🎮 Steam</h2>
       <span class="muted">sur sa page officielle ; ton mot de passe reste chez Steam</span>
       <span class="espace"></span>
       {#if connecteASteam(steam.etat) && connexionSteamExpiree()}
         <!-- Lot C2 : la connexion du navigateur du profil a expiré ; les jeux déjà importés restent. -->
         <span class="tag warn">🔑 Connexion expirée</span>
-        <button class="btn primary" onclick={connexionSteam} disabled={steam.connexionEnCours || steam.oubliEnCours}>{steam.connexionEnCours ? 'Ouverture…' : '🔑 Me reconnecter à Steam'}</button>
+        <button class="btn primary" aria-disabled={steam.connexionEnCours || steam.oubliEnCours} onclick={() => !steam.connexionEnCours && !steam.oubliEnCours && connexionSteam()}>{steam.connexionEnCours ? 'Ouverture…' : '🔑 Me reconnecter à Steam'}</button>
         {@render boutonOublierSteam()}
       {:else if connecteASteam(steam.etat)}
         <span class="tag ok">✅ Connecté à Steam</span>
@@ -353,10 +364,10 @@
         <button class="btn primary" aria-disabled={importSteamEnCours()} onclick={() => !importSteamEnCours() && mettreAJourSteam('main')}>
           {importSteamEnCours() ? 'Lecture…' : '🔄 Mettre à jour mes jeux Steam'}
         </button>
-        <button class="btn petit" onclick={connexionSteam} disabled={steam.connexionEnCours || steam.oubliEnCours}>Changer de compte / se reconnecter</button>
+        <button class="btn petit" aria-disabled={steam.connexionEnCours || steam.oubliEnCours} onclick={() => !steam.connexionEnCours && !steam.oubliEnCours && connexionSteam()}>Changer de compte / se reconnecter</button>
         {@render boutonOublierSteam()}
       {:else}
-        <button class="btn" onclick={connexionSteam} disabled={steam.connexionEnCours || steam.oubliEnCours}>{steam.connexionEnCours ? 'Ouverture…' : '🔑 Se connecter à Steam'}</button>
+        <button class="btn" aria-disabled={steam.connexionEnCours || steam.oubliEnCours} onclick={() => !steam.connexionEnCours && !steam.oubliEnCours && connexionSteam()}>{steam.connexionEnCours ? 'Ouverture…' : '🔑 Se connecter à Steam'}</button>
       {/if}
     </div>
     {#if connecteASteam(steam.etat)}
@@ -371,8 +382,11 @@
          du compte (relus à chaque ouverture de Frogtend, à la main, et juste après la connexion), puis le jeu offert.
          Clavier et souris : pas dans Taodbox. Le bouton de mise à jour garde le focus pendant la lecture (aria-disabled,
          et le gardien ignore le clic). -->
-    <div class="tete psplus">
-      <h3>🟣 {comptesGog.length > 1 ? 'Mes comptes GOG' : 'Mon compte GOG'}</h3>
+  </section>
+
+  <section class="cx-block boutique" aria-labelledby="boutique-gog">
+    <div class="tete">
+      <h2 id="boutique-gog">🟣 GOG</h2>
       <span class="muted">sur sa page officielle ; ton mot de passe reste chez GOG</span>
       <span class="espace"></span>
       <!-- Les boutons GOG gardent le focus quand ils attendent (aria-disabled ; le gardien est dans connexionGog et dans
@@ -395,6 +409,19 @@
         <button class="btn petit" aria-disabled={gogOccupe()} onclick={connexionGog}>Me reconnecter</button>
       {/if}
     </div>
+    <div class="tete sous-ligne offre-gog">
+      <span>🎁 Jeu offert du moment</span>
+      <span class="muted">ajouté à ton compte GOG</span>
+      <span class="espace"></span>
+      <button class="btn primary" aria-disabled={gratuits.boutique !== null || gogOccupe()} onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog', false)}>
+        {gratuits.boutique === 'gog' ? 'En cours…' : '🎁 Récupérer'}
+      </button>
+    </div>
+    <label class="auto">
+      <input type="checkbox" checked={etat.profil.gratuits.gog} onchange={(e) => reglerToutSeul('gog', e.currentTarget.checked)} />
+      Les récupérer tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Note : GOG t’inscrit à sa lettre d’information quand tu prends un jeu offert ; Frogtend ne change pas tes réglages de compte.
+    </label>
+    {#if phraseSuspendu('gog')}<p class="ligne-epic alerte" role="status"><span>{phraseSuspendu('gog')}</span></p>{/if}
     {#if offreGog.length}
       <!-- 0.286.0 : le jeu offert par GOG, d'après la liste de Firehouse (la récupération ne change pas). -->
       <div class="grille offerts">
@@ -444,19 +471,6 @@
       </button>
     </div>
     {/if}
-    <div class="tete sous-ligne">
-      <span>🎁 Jeu offert du moment</span>
-      <span class="muted">ajouté à ton compte GOG</span>
-      <span class="espace"></span>
-      <button class="btn primary" aria-disabled={gratuits.boutique !== null || gogOccupe()} onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog', false)}>
-        {gratuits.boutique === 'gog' ? 'En cours…' : '🎁 Récupérer'}
-      </button>
-    </div>
-    <label class="auto">
-      <input type="checkbox" checked={etat.profil.gratuits.gog} onchange={(e) => reglerToutSeul('gog', e.currentTarget.checked)} />
-      Les récupérer tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Note : GOG t’inscrit à sa lettre d’information quand tu prends un jeu offert ; Frogtend ne change pas tes réglages de compte.
-    </label>
-    {#if phraseSuspendu('gog')}<p class="ligne-epic alerte" role="status"><span>{phraseSuspendu('gog')}</span></p>{/if}
   </section>
 
   <section class="cx-block">
@@ -464,7 +478,7 @@
       <h2>🎮 Mes jeux installés</h2>
       <span class="muted">ils entrent seuls dans ta ludothèque, relus à chaque ouverture de ton profil</span>
       <span class="espace"></span>
-      <button class="btn primary" onclick={relireMaintenant} disabled={boutiquesPc.enCours}>{boutiquesPc.enCours ? 'Lecture…' : '🔄 Relire maintenant'}</button>
+      <button class="btn primary" aria-disabled={boutiquesPc.enCours} onclick={() => !boutiquesPc.enCours && relireMaintenant()}>{boutiquesPc.enCours ? 'Lecture…' : '🔄 Relire maintenant'}</button>
     </div>
     {#if !etat.profil.boutiquesPc.auto}
       <p class="muted">⚠ L’ajout tout seul est coupé pour ton profil (⚙ Options ▸ Comptes ▸ Mes jeux installés).</p>
@@ -487,7 +501,7 @@
         <span class="muted">{libelleCompteSecours(steam.etat)}</span>
         <span class="espace"></span>
         <!-- Connecté par la page : le même import sans clé (jamais la clé demandée à un novice connecté). -->
-        <button class="btn primary" onclick={importerSteam} disabled={importSteamEnCours()}>
+        <button class="btn primary" aria-disabled={importSteamEnCours()} onclick={() => !importSteamEnCours() && importerSteam()}>
           {importSteamEnCours() ? 'Import…' : steam.jeux.length ? '🔄 Mettre à jour' : '⬇ Importer mes jeux Steam'}
         </button>
       </div>
@@ -524,7 +538,7 @@
         <h2>GOG Galaxy</h2>
         <span class="muted">{galaxy.installe ? 'GOG et les boutiques que tu y as reliées' : '⚠ GOG Galaxy n’est pas trouvé sur ce PC'}</span>
         <span class="espace"></span>
-        <button class="btn primary" onclick={importerGalaxy} disabled={galaxy.enCours || !galaxy.installe}>
+        <button class="btn primary" aria-disabled={galaxy.enCours || !galaxy.installe} onclick={() => !galaxy.enCours && galaxy.installe && importerGalaxy()}>
           {galaxy.enCours ? 'Lecture…' : galaxy.jeux.length ? '🔄 Mettre à jour' : '⬇ Lire mes jeux GOG Galaxy'}
         </button>
       </div>
@@ -657,11 +671,17 @@
   .offerts .carte {
     cursor: default;
   }
-  .psplus {
-    margin-top: calc(14 * var(--u));
+  /* 0.287.0 : une carte par boutique ; le nom de la boutique en tête, à la taille des titres de carte. */
+  .boutique h2 {
+    font-size: calc(20 * var(--u));
+    overflow-wrap: anywhere;
   }
-  .psplus h3 {
-    margin: 0;
+  .boutique .tete > .muted {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .offre-gog {
+    margin-top: 0;
   }
   .a-venir {
     margin: 0.75rem 0 0.25rem;

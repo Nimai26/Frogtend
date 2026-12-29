@@ -44,7 +44,7 @@
 </script>
 
 <div class="tete">
-  <h3>📦 Amazon Prime (Luna)</h3>
+  <h2>📦 Amazon Prime (Luna)</h2>
   <span class="muted" data-resume-luna>{resume}</span>
   <span class="espace"></span>
   {#if etat.profil.gratuits.connectes.prime}
@@ -74,10 +74,12 @@
     align-items: center;
     gap: calc(10 * var(--u));
     flex-wrap: wrap;
-    margin-top: calc(14 * var(--u));
   }
-  h3 {
+  /* 0.287.0 : le bloc remplit sa propre carte de 🛒 Boutiques (même taille de titre que les autres boutiques). */
+  h2 {
     margin: 0;
+    font-size: calc(20 * var(--u));
+    overflow-wrap: anywhere;
   }
   .espace {
     flex: 1;

@@ -6,11 +6,27 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const PAGE = readFileSync(resolve(process.cwd(), 'src/routes/boutiques/+page.svelte'), 'utf8').replace(/\r\n/g, '\n');
-const debut = PAGE.indexOf('<h2>🎁 Jeux offerts</h2>');
-const BLOC = PAGE.slice(debut, PAGE.indexOf('<div class="tete psplus">', debut));
+// 0.287.0 : la carte d'Epic (une carte par boutique), jusqu'à la fin de sa section.
+const debut = PAGE.indexOf('<h2 id="boutique-epic">🎁 Epic Games</h2>');
+const BLOC = PAGE.slice(debut, PAGE.indexOf('</section>', debut));
 const lignes = BLOC.split('\n').map((l) => l.trim());
 
 describe('le bloc Epic de 🛒 Boutiques', () => {
+  it('0.287.0 : une carte par boutique, dans l’ordre Epic, PS Plus, Amazon, Steam, GOG', () => {
+    expect(debut).toBeGreaterThan(0);
+    const places = ['boutique-epic', 'boutique-psplus', '<BlocAmazonLuna />', 'boutique-steam', 'boutique-gog', '🎮 Mes jeux installés'].map((r) => PAGE.indexOf(r));
+    expect(places.every((p, i) => p > 0 && (i === 0 || p > places[i - 1])), JSON.stringify(places)).toBe(true);
+    expect(PAGE).not.toContain('class="tete psplus"');
+    // La date de la liste et les pannes : sous l'en-tête de la page, pas dans la carte d'Epic.
+    expect(BLOC).not.toContain('listeDu');
+    expect(PAGE.indexOf('{#if listeDu}')).toBeLessThan(PAGE.indexOf('</header>'));
+    // GOG : le jeu offert, « Récupérer » et sa case avant la liste des comptes.
+    const gog = PAGE.slice(PAGE.indexOf('boutique-gog'));
+    expect(gog.indexOf('🎁 Jeu offert du moment')).toBeLessThan(gog.indexOf('aria-label="Mes comptes GOG"'));
+    expect(gog.indexOf('offreGog as o')).toBeLessThan(gog.indexOf('aria-label="Mes comptes GOG"'));
+    expect(PAGE).not.toMatch(/\sdisabled=/);
+  });
+
   it('un état calculé par etatEpicDuProfil, et ses trois branches dans l’ordre', () => {
     expect(PAGE).toContain('const etatEpic = $derived(etatEpicDuProfil());');
     expect(PAGE).toContain('const alerteEpic = $derived(etatEpic.phrase);');

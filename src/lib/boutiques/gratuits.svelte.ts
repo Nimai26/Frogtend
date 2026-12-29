@@ -338,7 +338,7 @@ export function messageRecolte(b: 'gog', r: Recolte): { texte: string; ton: 'ok'
   const n = NOMS[b];
   switch (r.etat) {
     case 'connexion':
-      return { texte: `🔑 Connecte-toi à ${n} dans la fenêtre ouverte, puis réessaie.`, ton: 'alerte' };
+      return { texte: auCanape() ? messageConnexionAuBureau(n) : `🔑 Connecte-toi à ${n} dans la fenêtre ouverte, puis réessaie.`, ton: 'alerte' };
     case 'aucun':
       return { texte: `${n} : pas de jeu offert en ce moment.`, ton: 'ok' };
     case 'pas_abonne':
@@ -396,7 +396,7 @@ export async function recuperer(b: 'gog', discret: boolean): Promise<IssuePassag
     if (discret && motifReport(e) !== null) return 'reporte';
     // Le profil a changé pendant l'attente : rien n'est dit (le refus concernait l'autre profil).
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
-    dire(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+    { const m = texteEchecClic(e); dire(m.texte, m.ton); }
     return 'echec';
   } finally {
     gratuits.boutique = null;
@@ -912,7 +912,7 @@ export function messagePsPlus(r: RecoltePsPlus): { texte: string; ton: 'ok' | 'a
       if (r.deja) return { texte: `✅ PS Plus : rien de nouveau, ${r.deja > 1 ? `les ${r.deja} jeux du mois sont déjà` : 'le jeu du mois est déjà'} dans ta bibliothèque.`, ton: 'ok' };
       return { texte: `⚠ PS Plus : ${nJeux(r.vus)} ${r.vus > 1 ? 'vus' : 'vu'}, aucun bouton « Ajouter à la bibliothèque » trouvé. Es-tu connecté ? Clique « Se connecter à PlayStation », puis réessaie.`, ton: 'alerte' };
     case 'connexion':
-      return { texte: '🔑 Connecte-toi au PlayStation Store dans la fenêtre ouverte, puis réessaie.', ton: 'alerte' };
+      return { texte: auCanape() ? messageConnexionAuBureau('PlayStation') : '🔑 Connecte-toi au PlayStation Store dans la fenêtre ouverte, puis réessaie.', ton: 'alerte' };
     case 'aucun':
       return { texte: 'ℹ PS Plus : aucun jeu du mois dans la liste pour l’instant. Réessaie plus tard.', ton: 'alerte' };
     default:
@@ -951,7 +951,7 @@ export async function recolterPsPlus(discret: boolean, concept: string | null = 
     if (discret && motifReport(e) !== null) return 'reporte';
     // Le profil a changé pendant l'attente : rien n'est dit (le refus concernait l'autre profil).
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
-    dire(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+    { const m = texteEchecClic(e); dire(m.texte, m.ton); }
     return 'echec';
   } finally {
     gratuits.psplusEnCours = false;
@@ -1020,7 +1020,7 @@ async function obtenirUn(j: JeuOffert, discret: boolean, profil: string): Promis
     if (discret && motifReport(e) !== null) return 'reporte';
     // Le profil a changé pendant l'attente : rien n'est dit (le refus concernait l'autre profil).
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
-    dire(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+    { const m = texteEchecClic(e); dire(m.texte, m.ton); }
     return 'echec';
   } finally {
     gratuits.enCours = null;
@@ -1049,6 +1049,8 @@ async function apresConnexionDemandee(profil: string, delaiReessai = 500) {
   const code = await api.passageOccupe().catch(() => 'illisible');
   if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
   if (connexionRefuseeAuClic(auCanape(), code)) {
+    // 0.287.0 : le clic vient du canapé : la personne le voit tout de suite (aucune fenêtre ne s'ouvre dans Taodbox).
+    if (auCanape()) toast(messageConnexionAuBureau('Epic'), 'alerte');
     toastAuBureau(profil, confirmer ? MESSAGE_EPIC_A_CONFIRMER : MESSAGE_SESSION_EPIC_PERDUE, 'alerte');
     return;
   }
@@ -1136,6 +1138,20 @@ export function motifReport(e: unknown): string | null {
   if (!m.startsWith(PREFIXE_REPORT)) return null;
   const code = m.slice(PREFIXE_REPORT.length);
   return (MOTIFS_REPORT_AUTRES as readonly string[]).includes(code) || (CODES_OCCUPE as readonly string[]).includes(code) ? code : 'inconnu';
+}
+
+/** 0.287.0 : au canapé, une boutique qui demande quelque chose (connexion, vérification) : sa page n'est jamais montrée
+ * (refus « taodbox » du cœur, `passages::sort_de_la_page`). */
+export const MESSAGE_FINIR_AU_BUREAU = '🖥 La boutique n’a pas pu finir toute seule au canapé : regarde depuis le bureau, page 🛒 Boutiques.';
+
+/** 0.287.0 : au canapé, le compte demande une connexion (aucune fenêtre ne s'ouvre dans Taodbox). */
+export function messageConnexionAuBureau(nom: string): string {
+  return `🔑 Connecte-toi à ${nom} depuis le bureau (page 🛒 Boutiques), puis réessaie.`;
+}
+
+/** Le message d'un clic qui a échoué (pur, testé) : le refus « taodbox » se dit en clair, le reste tel quel. */
+export function texteEchecClic(e: unknown): { texte: string; ton: 'alerte' | 'erreur' } {
+  return motifReport(e) === 'taodbox' ? { texte: MESSAGE_FINIR_AU_BUREAU, ton: 'alerte' } : { texte: `Impossible : ${motifDuRefus(e)}`, ton: 'erreur' };
 }
 
 /** Un jour, en secondes. */

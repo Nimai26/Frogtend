@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🛒 Une carte par boutique (0.287.0) — une étape à la fois
+- [ ] 1. Mettre à jour Frogtend, ouvrir 🛒 Boutiques : une carte par boutique, dans l'ordre Epic Games, PlayStation
+      Plus, Amazon Prime, Steam, GOG, puis « Mes jeux installés ». Rien ne déborde à gauche.
+- [ ] 2. PS Plus : cliquer « 🎮 Ajouter » sous Amnesia : « déjà dans ta bibliothèque » ; fermer et rouvrir Frogtend :
+      Amnesia et Dragon Ball restent « ✅ Dans ta bibliothèque ».
+- [ ] 3. Taodbox (manette) : « 🛒 Boutiques » dans la barre ; les cartes Epic, PS Plus, Amazon Prime, GOG ; la croix
+      atteint chaque bouton et chaque case ; « 🎁 Voir les offres Prime » ouvre la page Prime, B revient sur ce bouton,
+      B encore revient sur « 🛒 Boutiques » de la barre.
+- [ ] 4. Taodbox : cocher puis décocher « tout seul » d'Epic à la manette ; au bureau, la case a suivi.
+
 ## 🎁 Jeux offerts servis par Firehouse (0.286.0) — une étape à la fois
 - [x] 1. Mettre à jour Frogtend, ouvrir 🛒 Boutiques : Epic montre le jeu offert du jour (ou « Pas de jeu offert Epic
       en ce moment ») et, à part, « À venir » (jeu mystère) ; PS Plus montre les jeux du mois avec leur jaquette.

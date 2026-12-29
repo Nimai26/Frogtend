@@ -166,7 +166,15 @@ pub fn sort_de_la_page(programme: bool, lanceur: &str, ouvert: Option<&str>, con
         return SortPage::FermerAutreProfil;
     }
     if !programme {
-        return SortPage::Montrer;
+        // 0.287.0 (Seb 29/12 : les boutiques au canapé) : un clic donné DANS Taodbox ne montre jamais une page de
+        // boutique (connexion, captcha, page à finir : clavier et souris) ; elle est fermée, l'interface dit de finir
+        // au bureau. Une partie ne compte pas : un clic vient toujours du bureau ou de Taodbox. Une CONNEXION demandée
+        // rend son bilan (FermerConnexion) : l'interface note le compte déconnecté et dit de se connecter au bureau.
+        return match (reperes().taodbox, connexion) {
+            (false, _) => SortPage::Montrer,
+            (true, true) => SortPage::FermerConnexion,
+            (true, false) => SortPage::FermerOccupe(Occupation::Taodbox),
+        };
     }
     if connexion {
         return SortPage::FermerConnexion;
@@ -369,6 +377,15 @@ mod tests {
         // Un clic : la page se montre, même pendant une partie, même pour une connexion (la personne l'a demandé).
         assert_eq!(sort_de_la_page(false, "seb", Some("seb"), true, partie), SortPage::Montrer);
         assert_eq!(sort_de_la_page(false, "seb", Some("seb"), false, partie), SortPage::Montrer);
+        // 0.287.0 : un clic dans Taodbox : la page n'est jamais montrée ; une connexion rend son bilan (fermée), le reste
+        // un refus « taodbox ».
+        let canape = || Reperes { taodbox: true, ..Reperes::default() };
+        assert_eq!(sort_de_la_page(false, "seb", Some("seb"), true, canape), SortPage::FermerConnexion);
+        assert_eq!(refus_de_la_page(sort_de_la_page(false, "seb", Some("seb"), true, canape), false), Ok(()));
+        assert_eq!(sort_de_la_page(false, "seb", Some("seb"), false, canape), SortPage::FermerOccupe(Occupation::Taodbox));
+        assert_eq!(refus_de_la_page(sort_de_la_page(false, "seb", Some("seb"), false, canape), false), Err("passage-reporte:taodbox".to_string()));
+        assert_eq!(sort_de_la_page(false, "seb", Some("flip"), false, canape), SortPage::FermerAutreProfil);
+        assert_eq!(connexion_ailleurs(SortPage::FermerOccupe(Occupation::Taodbox), true, true), SortPage::FermerOccupe(Occupation::Taodbox));
         // Programmé : jamais une page de connexion, jamais pendant une partie.
         assert_eq!(sort_de_la_page(true, "seb", Some("seb"), true, Reperes::default), SortPage::FermerConnexion);
         assert_eq!(sort_de_la_page(true, "seb", Some("seb"), false, partie), SortPage::FermerOccupe(Occupation::Partie));

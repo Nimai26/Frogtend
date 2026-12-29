@@ -1,5 +1,18 @@
 # Notes de version de Frogtend
 
+## 0.287.0 — 🛒 Une carte par boutique, au bureau et au canapé
+
+- La page 🛒 Boutiques est rangée en **une carte par boutique** : Epic Games, PlayStation Plus, Amazon Prime, Steam,
+  GOG. Chacune montre son état de connexion, ses boutons et ses jeux offerts. Epic a enfin sa propre carte (ses jeux
+  étaient sous le titre général « Jeux offerts »). La date de la liste de Firehouse est en haut de la page, car elle
+  vaut pour toutes les boutiques. Chez GOG, le jeu offert, « Récupérer » et sa case sont ensemble, avant les comptes.
+- **Au canapé** (Taodbox) : le bouton « 🎁 Offres Prime » de la barre devient « 🛒 Boutiques ». La page montre Epic,
+  PS Plus, Amazon Prime et GOG, à la manette : voir les jeux offerts, « Obtenir », « Ajouter », « Récupérer », et les
+  cases « tout seul ». Les connexions aux comptes se font au bureau.
+- Au canapé, aucune fenêtre de boutique ne s'ouvre : si une boutique demande quelque chose (connexion, vérification),
+  Frogtend ferme sa page et te dit de finir au bureau.
+- PS Plus : un jeu ajouté reste « ✅ Dans ta bibliothèque » après une mise à jour ou un redémarrage (il était oublié).
+
 ## 0.286.1 — 🎮 PS Plus : plus de « Connecté » à tort
 
 - Après « Ajouter » sous un jeu PS Plus, Frogtend pouvait afficher « Connecté à PlayStation » alors que tu ne l'étais

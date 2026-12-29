@@ -7,7 +7,7 @@
   import { fenetreOuverte } from '$lib/taodbox/manette.svelte';
 
   function retour() {
-    // Au retour, le focus revient sur « 🎁 Offres Prime » de la barre de Taodbox.
+    // Au retour (0.287.0 : sur la page 🛒 Boutiques du canapé), la sélection revient sur « 🎁 Voir les offres Prime ».
     retenirRetourLuna('taodbox');
     history.back();
   }
