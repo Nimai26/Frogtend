@@ -385,9 +385,10 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **« Sign in » suffit à reconnecter Epic** (Seb, 28/12 15:10) : la fenêtre « Confirmer mon compte Epic » s'est ouverte
   sur la boutique (anglais, « Sign in ») ; un clic sur « Sign in » a reconnecté sans repasser par la carte (Epic se
   souvient du compte). Piste pour la 0.285.0, à comparer avec le relevé de structure de la carte.
-- **Outillage plus rapide (accord de Seb, 29/12, après la 0.285.0)** : essayer et MESURER `cargo-nextest` (installé
-  dans ~/.cargo, ~30 Mo), l'éditeur de liens `rust-lld`, `[profile.dev] debug = "line-tables-only"` ; comparer la durée
-  de `npm run livrer` avant/après. Regrouper plusieurs corrections par version (l'installeur coûte ~15 min).
+- **Outillage plus rapide (accord de Seb, 29/12)** — ✅ MESURÉ le 29/12 : `cargo-nextest` 62 s contre 53 s pour
+  `cargo test` (plus lent sous Windows, non retenu) ; `rust-lld` 27 s contre 27 s (aucun gain, non retenu) ;
+  `debug = "line-tables-only"` déjà en place ; compilation finale LTO thin + 16 unités : 13 min 10 → 5 min 31, exe
+  37,8 Mo au lieu de 34,9 Mo → RETENU (Cargo.toml). Reste : regrouper plusieurs corrections par version.
 - **⚠️ PS Plus : mauvaise catégorie** (Firehouse, 29/12 17:20) : `PAGE_PSPLUS` (catégorie b3915b25…) = 2 603 articles
   en PROMOTION PAYANTE, pas les jeux du mois. Aucun achat possible (le script ne clique que « Ajouter à la
   bibliothèque ») et jamais lancé chez Seb (`psplus: false`, `psplusDernier: 0`). À FAIRE dans la prochaine version :
