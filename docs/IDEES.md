@@ -396,3 +396,8 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   `monthly-games`, servie par Firehouse, `abonnement = essential`) ; ne jamais ouvrir une fiche hors de cette liste.
 - **Question du partage Prime au canapé** (0.286.0) : posée seulement au bureau (🛒 Boutiques), pas sur
   `/boutiques/luna` dans Taodbox ; sans « oui », rien ne part. À ajouter au canapé.
+- **🛒 Boutiques : une rubrique par boutique** (Seb, 29/12, captures de la 0.286.0) : la page n'est pas assez claire.
+  Epic n'a pas de rubrique à lui : ses jeux offerts sont dans la rubrique générale « 🎁 Jeux offerts », alors que
+  PS Plus, Amazon, Steam et GOG ont chacun la leur. À faire : une carte par boutique (Epic, PS Plus, Amazon Prime,
+  Steam, GOG…), chacune avec son en-tête, son état de connexion, ses boutons et ses jeux offerts, bien séparées ;
+  « Mes jeux installés » à part. Même ordre et même forme au canapé (Taodbox). Avis de l'expert UI avant de coder.
