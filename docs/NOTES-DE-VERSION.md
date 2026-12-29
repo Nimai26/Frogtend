@@ -1,5 +1,14 @@
 # Notes de version de Frogtend
 
+## 0.289.1 — 🧊 Frogtend ne peut plus se figer en ouvrant deux fois la même fiche
+
+- Un défaut rare pouvait figer une partie de Frogtend pour toujours : ouvrir la fiche d'un jeu pendant que Frogtend
+  signalait encore son moteur à Firehouse (ou cherchait l'emplacement de ses parties, ou les mettait à l'abri). Il
+  avait figé trois livraisons ; il est corrigé à la racine, avec un test.
+- Même famille de défaut dans le menu en jeu : appuyer deux fois très vite sur « sauvegarde rapide » pouvait laisser
+  une 3e action (chargement, triche) chevaucher la sauvegarde en cours. Corrigé : une seule à la fois, vraiment.
+- Une livraison dont un test se fige s'arrête maintenant toute seule en disant lequel.
+
 ## 0.289.0 — 🎮 Une fiche, plusieurs jeux : les collections Kingdom Hearts (contrat 1.79, partie A)
 
 - Une fiche comme **Kingdom Hearts HD 1.5+2.5 ReMIX** contient quatre jeux (Final Mix, Re:Chain of Memories, II Final

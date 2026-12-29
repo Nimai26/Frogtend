@@ -13321,7 +13321,10 @@ struct DemandeParties((std::path::PathBuf, i64));
 
 impl DemandeParties {
     fn prendre(cle: (std::path::PathBuf, i64)) -> Option<Self> {
-        DEMANDES_PARTIES.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone()).then_some(DemandeParties(cle))
+        // Le verrou est rendu AVANT de construire la garde : avec `then_some`, une garde refusée (déjà en cours) serait
+        // lâchée DANS l'expression, son `Drop` reprenant ce verrou encore tenu → interblocage (tests figés, 0.279.0).
+        let neuve = DEMANDES_PARTIES.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone());
+        neuve.then(|| DemandeParties(cle))
     }
 }
 
@@ -13524,7 +13527,10 @@ pub(crate) async fn attendre_signalements(dossier: &std::path::Path) {
                 None => return,
             }
         };
-        let _ = h.await;
+        // Jamais une attente sans limite : un signalement bloqué fait échouer le test au lieu de le figer.
+        if tokio::time::timeout(std::time::Duration::from_secs(60), h).await.is_err() {
+            panic!("un signalement de moteur n'a pas fini en 60 s");
+        }
     }
 }
 
@@ -13558,7 +13564,10 @@ struct SignalementEnCours((std::path::PathBuf, i64));
 
 impl SignalementEnCours {
     fn prendre(cle: (std::path::PathBuf, i64)) -> Option<Self> {
-        SIGNALEMENTS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone()).then_some(SignalementEnCours(cle))
+        // Le verrou est rendu AVANT de construire la garde : avec `then_some`, une garde refusée (déjà en cours) serait
+        // lâchée DANS l'expression, son `Drop` reprenant ce verrou encore tenu → interblocage (tests figés, 0.279.0).
+        let neuve = SIGNALEMENTS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone());
+        neuve.then(|| SignalementEnCours(cle))
     }
 }
 
@@ -13858,7 +13867,10 @@ struct AbriEnCours((std::path::PathBuf, i64));
 impl AbriEnCours {
     fn prendre(noyau: &Noyau, id: i64) -> Option<Self> {
         let cle = (noyau.dossier.clone(), id);
-        ABRIS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone()).then_some(AbriEnCours(cle))
+        // Le verrou est rendu AVANT de construire la garde : avec `then_some`, une garde refusée (déjà en cours) serait
+        // lâchée DANS l'expression, son `Drop` reprenant ce verrou encore tenu → interblocage (tests figés, 0.279.0).
+        let neuve = ABRIS_EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone());
+        neuve.then(|| AbriEnCours(cle))
     }
 }
 
@@ -23767,6 +23779,52 @@ mod tests_signalement_moteur {
         let j = b.journal_propre();
         assert_eq!(j.matches("jeu 900 : moteur unity signalé à Firehouse : hors ligne").count(), 2, "{j}");
         assert!(j.contains("jeu 900 : moteur unity signalé à Firehouse : retenu"), "{j}");
+    }
+
+    /// Interblocage des livraisons 0.279.0, 0.282.0 et 0.283.0 : une garde « déjà en cours » REFUSÉE (signalement,
+    /// demande de parties, abri) reprenait son verrou dans son `Drop` alors que la prise le tenait encore → le fil figé
+    /// pour toujours, et avec lui tous ceux qui prennent ce verrou. Arrivait quand une 2e ouverture de fiche tombait
+    /// pendant un signalement encore en route (machine chargée). Chaque prise refusée se fait ici dans un fil à part,
+    /// avec une limite : l'ancien code fait échouer le test au lieu de le figer.
+    #[test]
+    fn une_garde_deja_prise_se_refuse_sans_interblocage() {
+        use std::time::Duration;
+        /// La prise refusée, faite dans un fil à part. Figée : la garde déjà tenue n'est jamais lâchée (son `Drop`
+        /// buterait sur le verrou tenu par le fil figé) et le test échoue avec son nom.
+        fn sans_blocage<G, T: Send + 'static>(quoi: &str, garde: G, f: impl FnOnce() -> T + Send + 'static) -> T {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(f());
+            });
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(r) => {
+                    drop(garde);
+                    r
+                }
+                Err(_) => {
+                    std::mem::forget(garde);
+                    panic!("{quoi} : la prise refusée s'est figée (interblocage)")
+                }
+            }
+        }
+        let d = tempfile::tempdir().unwrap();
+        let cle = (d.path().to_path_buf(), 900);
+        // Signalement du moteur.
+        let a = super::SignalementEnCours::prendre(cle.clone()).expect("libre");
+        let c = cle.clone();
+        assert!(sans_blocage("signalement", a, move || super::SignalementEnCours::prendre(c).is_none()), "déjà en cours : refusé");
+        assert!(super::SignalementEnCours::prendre(cle.clone()).is_some(), "rendu à la fin");
+        // Demande des emplacements de parties.
+        let a = super::DemandeParties::prendre(cle.clone()).expect("libre");
+        let c = cle.clone();
+        assert!(sans_blocage("demande de parties", a, move || super::DemandeParties::prendre(c).is_none()));
+        assert!(super::DemandeParties::prendre(cle.clone()).is_some());
+        // Mise à l'abri à la main (clé : le dossier des données du noyau).
+        let n = std::sync::Arc::new(Noyau::nouveau(&d.path().join("app"), Box::new(CoffreMemoire::default())).unwrap());
+        let a = super::AbriEnCours::prendre(&n, 900).expect("libre");
+        let m = n.clone();
+        assert!(sans_blocage("abri", a, move || super::AbriEnCours::prendre(&m, 900).is_none()));
+        assert!(super::AbriEnCours::prendre(&n, 900).is_some());
     }
 
     /// Un nom lu de la forme d'un chemin (un cache abîmé, un lecteur futur) n'est JAMAIS envoyé ; un jeu que le profil ne

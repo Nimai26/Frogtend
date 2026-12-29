@@ -350,6 +350,8 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   **Revu le 27/12 (livraison 0.282.0)** : mêmes tests figés (moteurs + signalement), binaire de test coupé puis
   livraison relancée ; journal `D:\temp-tests-frogtend\livrer-0.282.0-fige.log`. Deux fois en 4 livraisons : à
   traiter dans un prochain lot (après Steam).
+  ✅ **Corrigé en 0.289.1 (30/12)** : auto-interblocage des gardes `SignalementEnCours`, `DemandeParties`, `AbriEnCours`
+  (`then_some` lâchait la garde refusée sous le verrou encore tenu) ; limite par test dans `scripts/tests.mjs`.
 - **Page des offres Prime coupée à gauche** (capture de Seb, 23/12, 0.279.0, skin de Noël) : le texte de la page
   `/boutiques/luna` déborde à gauche de la fenêtre (« es jeux offerts… », « iste lue… », « ien à récupérer… ») ; les
   boutons et la carte aussi sont collés au bord. Marge ou défilement horizontal de la page à vérifier.

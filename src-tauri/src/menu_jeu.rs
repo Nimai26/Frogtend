@@ -577,7 +577,10 @@ impl MenuJeu {
     /// Prend la main pour UNE sauvegarde / un chargement à la fois (le menu et un raccourci manette ne se chevauchent
     /// jamais) ; `None` : une autre est en cours.
     pub fn prendre_etat(&self) -> Option<EtatEnCours<'_>> {
-        (!self.etat_en_cours.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(EtatEnCours(self))
+        // `then` et non `then_some` : avec `then_some`, la garde REFUSÉE était construite puis lâchée, et son `Drop`
+        // rendait la main à la place de celle qui la tenait (une 3e action pouvait alors chevaucher la 1re).
+        let libre = !self.etat_en_cours.swap(true, std::sync::atomic::Ordering::SeqCst);
+        libre.then(|| EtatEnCours(self))
     }
     /// RetroArch : son index de triche courant, après chaque commande envoyée.
     pub fn noter_triche_ra(&self, i: usize) {
@@ -1342,6 +1345,16 @@ mod tests_reglages_recommandes {
 
 #[cfg(test)]
 mod tests {
+    /// Une prise refusée (une sauvegarde rapide déjà en cours) ne doit JAMAIS rendre la main de celle en cours.
+    #[test]
+    fn une_prise_refusee_ne_libere_pas_l_action_en_cours() {
+        let m = super::MenuJeu::default();
+        let premiere = m.prendre_etat().expect("libre");
+        assert!(m.prendre_etat().is_none(), "déjà en cours : refusé");
+        assert!(m.prendre_etat().is_none(), "toujours en cours après un refus");
+        drop(premiere);
+        assert!(m.prendre_etat().is_some(), "rendu à la fin");
+    }
     #[test]
     fn chaque_touche_envoyee_par_le_menu_est_connue() {
         use crate::pilotage::Action::*;
