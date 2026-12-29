@@ -1490,6 +1490,7 @@ describe('0.282.0 : l’issue de la confirmation automatique', () => {
   it('la liste fermée et les textes : un code inconnu compte comme « page inconnue », jamais comme une réussite', () => {
     expect([...ISSUES_CONFIRMATION_EPIC]).toEqual([
       'confirme',
+      'fait_apres_connexion',
       'defi',
       'page_inconnue',
       'plusieurs_comptes',
@@ -1501,10 +1502,12 @@ describe('0.282.0 : l’issue de la confirmation automatique', () => {
       'a_verifier',
       'sans_souvenir',
       'deja_connecte',
+      'pas_reconnecte',
+      'pas_reconnecte_sign_in',
     ]);
     for (const c of ISSUES_CONFIRMATION_EPIC) expect(lireIssueConfirmationEpic(c)).toBe(c);
     for (const v of ['confirmé', '', null, undefined, 1, { k: 'confirme' }, 'CONFIRME']) expect(lireIssueConfirmationEpic(v)).toBe('page_inconnue');
-    expect(PHRASE_CONFIRMATION_EPIC_EN_COURS).toBe('⏳ Frogtend confirme ton compte Epic (une minute et demie au plus).');
+    expect(PHRASE_CONFIRMATION_EPIC_EN_COURS).toBe('⏳ Frogtend confirme ton compte Epic (deux minutes au plus).');
     expect(PREFIXE_ECHEC_CONFIRMATION_EPIC).toBe('⚠ Frogtend n’a pas pu confirmer ton compte tout seul.');
     expect(MESSAGES_ECHEC_CONFIRMATION_EPIC.coupe).toBe(
       '🔑 Frogtend n’a pas pu confirmer ton compte Epic tout seul, deux fois de suite : il attend que tu le fasses toi-même une fois. Va dans 🛒 Boutiques et clique « Confirmer mon compte Epic ».',
@@ -1546,6 +1549,59 @@ describe('0.282.0 : l’issue de la confirmation automatique', () => {
     // Vu déconnecté plus tard : la ligne disparaît ; un autre profil ne la voit jamais.
     etatSimule.profilOuvert = { id: 'flip' };
     expect(reussiteConfirmationEpicDuProfil()).toBe(null);
+  });
+
+  it('0.285.0 : réussie APRÈS « Sign in » : traitée comme une réussite (aucun message, le compte noté connecté)', async () => {
+    aConfirmer();
+    reponses.confirmer = async () => 'fait_apres_connexion';
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(confirmations()).toEqual(['confirmer:seb']);
+    expect(toasts).toEqual([['🎁 1 jeu offert obtenu sur Epic.', undefined]]);
+    expect(profil.gratuits.connectes.epic).toBe(true);
+    expect(profil.gratuits.suspendus.epic).toBe(false);
+    expect(reussiteConfirmationEpicDuProfil()).toMatch(/Frogtend l’a fait tout seul\.$/);
+  });
+
+  it('relecture : « pas reconnecté » a sa cause à part (jamais « délai ») ; la parenthèse « Sign in » seulement s’il a été cliqué', async () => {
+    expect(MESSAGES_ECHEC_CONFIRMATION_EPIC.pas_reconnecte_sign_in).toBe(
+      '🔑 Frogtend a cliqué sur ton compte Epic (puis sur « Sign in »), mais Epic ne t’a pas reconnecté : va dans 🛒 Boutiques et clique « Confirmer mon compte Epic ».',
+    );
+    expect(MESSAGES_ECHEC_CONFIRMATION_EPIC.pas_reconnecte).toBe(
+      '🔑 Frogtend a cliqué sur ton compte Epic, mais Epic ne t’a pas reconnecté : va dans 🛒 Boutiques et clique « Confirmer mon compte Epic ».',
+    );
+    for (const cause of ['pas_reconnecte', 'pas_reconnecte_sign_in'] as const) {
+      oublierVerificationsEpic();
+      toasts.length = 0;
+      appels.length = 0;
+      gratuits.causeConfirmationEpic = null;
+      aConfirmer();
+      reponses.confirmer = async () => cause;
+      reponses.verifier = async () => ({ connecte: false, retenue: null, confirmable: true });
+      demarrerMinuterieGratuits('seb');
+      await tourMaintenant();
+      // La vérification passe d'abord (la boutique a pu se tromper), puis UN message, celui de sa cause.
+      expect(appels, cause).toContain('verifier:true');
+      expect(toasts, cause).toEqual([[MESSAGES_ECHEC_CONFIRMATION_EPIC[cause], 'alerte', { jusquaFermeture: true }]]);
+      expect(causeConfirmationEpicDuProfil()).toBe(cause);
+      expect(etatEpicDuProfil()).toEqual({ etat: 'a_confirmer', phrase: `${PHRASES_ECHEC_CONFIRMATION_EPIC[cause]} ${SUFFIXE_REPRISE_EPIC}` });
+      expect(reussiteConfirmationEpicDuProfil()).toBe(null);
+      await tourMaintenant();
+      expect(confirmations(), cause).toEqual(['confirmer:seb']);
+      expect(toasts.length, cause).toBe(1);
+    }
+    // La vérification dit « connecté » : c'est la réussite, aucun message.
+    oublierVerificationsEpic();
+    toasts.length = 0;
+    appels.length = 0;
+    gratuits.causeConfirmationEpic = null;
+    aConfirmer();
+    reponses.confirmer = async () => 'pas_reconnecte_sign_in';
+    reponses.verifier = async () => ({ connecte: true, retenue: true, confirmable: false });
+    demarrerMinuterieGratuits('seb');
+    await tourMaintenant();
+    expect(toasts.filter((t) => String(t[0]).includes('compte'))).toEqual([]);
+    expect(reussiteConfirmationEpicDuProfil()).toMatch(/Frogtend l’a fait tout seul\.$/);
   });
 
   it('ratée (chaque cause) : UN message au bureau qui reste jusqu’à ce qu’on le ferme, la phrase de sa cause, jamais redemandée', async () => {

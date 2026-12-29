@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.285.0 — 🔑 Epic : Frogtend confirme ton compte tout seul, pour de vrai
+
+- Grâce au relevé du 29/12, Frogtend connaît maintenant la vraie carte de ton compte sur la page « Ravis de vous
+  retrouver » d'Epic. Quand Epic demande de confirmer ton compte, Frogtend clique dessus tout seul, sans mot de passe
+  et sans rien lire de ton compte.
+- Il ne clique que si la carte a exactement la forme relevée et qu'elle est la seule chose cliquable à cet endroit.
+  Jamais « Utiliser un autre compte », « Gérer les comptes » ni un « Continuer… ».
+- Si Epic t'envoie ensuite sur sa boutique sans t'avoir reconnecté, Frogtend clique une fois sur « Sign in »
+  (ta décision du 29/12). Il ne se dit « connecté » que si Epic a vraiment ouvert ta session.
+- Si ça n'a pas pris, un seul message te le dit clairement et te renvoie à « Confirmer mon compte Epic ». L'essai dure
+  deux minutes au plus, jamais pendant une partie ni dans Taodbox.
+
 ## 0.284.0 — 🔑 Epic : Frogtend apprend la vraie page de confirmation
 
 - Le premier essai réel de la confirmation automatique (27/12) n'a rien cliqué : la page d'Epic n'a pas la forme que

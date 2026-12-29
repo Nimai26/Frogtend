@@ -3,7 +3,7 @@
 // SIMULÉE qui imite la page vue chez Seb, toujours APRÈS le relevé dans le même document (comme le cœur) : il clique UNE
 // fois sur la carte, jamais sur « Utiliser un autre compte » ni sur « Gérer les comptes », et refuse au moindre doute.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CLIC, INTERDITS_COMMUNS, interditsRenforces, monter, pageEpic, SCRIPT_CLIC, SCRIPT_RELEVE, squelette } from './epic-confirmation-factice';
+import { boutiqueEpic, carteEpic, CLIC, CONNEXION, INTERDITS_COMMUNS, interditsRenforces, monter, pageEpic, SCRIPT_CLIC, SCRIPT_CONNEXION, SCRIPT_RELEVE, squelette } from './epic-confirmation-factice';
 
 const PREFIXE = 'FROGTEND-CLIC:';
 /** 0.284.0 : l'adresse vue chez Seb le 27/12 au soir (la même page que /id/login). */
@@ -49,13 +49,34 @@ describe('epic-clic.js : il clique sur la carte, une fois', () => {
     expect(recus).toEqual(['carte0']);
   });
 
-  it('une carte en lien, « gérer » glissé entre la carte et « autre compte », un bandeau de cookies : toujours la carte', async () => {
-    const html = pageEpic({ dansLaBoite: '<a href="/id/manage" id="gerer2">Gérer les comptes</a>', enPlus: '<div><button id="refuser">Tout refuser</button></div>' }).replace(
-      /<button id="carte0"([^>]*)>(.*?)<\/button>/,
-      '<a href="/id/login/choisir" id="carte0"$1>$2</a>',
-    );
+  it('« gérer » glissé entre la carte et « autre compte », un bandeau de cookies : toujours la carte', async () => {
+    const html = pageEpic({ enPlus: '<div><button id="refuser">Tout refuser</button></div>' }).replace('<ul class="comptes">', '<a href="/id/manage" id="gerer2">Gérer les comptes</a><ul class="comptes">');
     expect(await cliquer(html)).toEqual({ k: 'clique', d: [] });
     expect(recus).toEqual(['carte0']);
+  });
+
+  it('0.285.0 : la carte EXACTE relevée chez Seb (div de rôle bouton, chevron en image), à switch-account : UN clic, et il BOUILLONNE jusqu’à la racine (là où React écoute)', async () => {
+    const racine: { cible: string; bulle: boolean; reel: boolean }[] = [];
+    const ecouteRacine = (e: Event) => racine.push({ cible: (e.target as HTMLElement).id, bulle: e.bubbles, reel: e.type === 'click' });
+    document.addEventListener('click', ecouteRacine);
+    try {
+      expect(await cliquer(pageEpic(), { url: SWITCH })).toEqual({ k: 'clique', d: [] });
+    } finally {
+      document.removeEventListener('click', ecouteRacine);
+    }
+    expect(clics).toHaveBeenCalledTimes(1);
+    expect((clics.mock.instances[0] as unknown as HTMLElement).getAttribute('role')).toBe('button');
+    expect(recus).toEqual(['carte0']);
+    expect(racine).toEqual([{ cible: 'carte0', bulle: true, reel: true }]);
+    // Aucun texte de la page dans le titre rendu (faux nom, fausse adresse, libellé d'accessibilité).
+    expect(document.title).not.toMatch(/seb|exemple|s\*\*\*|avatar|ravis|utiliser|gérer/i);
+  });
+
+  it('0.285.0 : une carte en LIEN (même forme) : refus, aucun clic (la forme exige un bouton ou un rôle bouton)', async () => {
+    const lien = carteEpic(0).replace('<div role="button" tabindex="0"', '<a href="/id/login/choisir"').replace(/<\/div>$/, '</a>');
+    expect(await cliquer(pageEpic({ cartes: 0 }).replace('<ul class="comptes"></ul>', `<ul class="comptes">${lien}</ul>`), { url: SWITCH })).toEqual({ k: 'refus', d: [] });
+    expect(clics).not.toHaveBeenCalled();
+    expect(recus).toEqual([]);
   });
 
   it('en anglais (non vérifié chez Seb) : la même forme, le même clic', async () => {
@@ -77,7 +98,7 @@ describe('epic-clic.js : il clique sur la carte, une fois', () => {
 
   it('0.284.0 : une carte en div cliquable (ni bouton, ni rôle) : refus, aucun clic (la forme n’est pas élargie)', async () => {
     const html = pageEpic({ cartes: 0 }).replace(
-      '<div class="comptes"></div>',
+      '<ul class="comptes"></ul>',
       '<div class="comptes"><div id="carteDiv" tabindex="0" style="cursor: pointer"><img alt=""><div><p>Seb</p><p>s***@exemple.fr</p></div><svg viewBox="0 0 8 8"></svg></div></div>',
     );
     expect(await cliquer(html, { url: SWITCH })).toEqual({ k: 'refus', d: [] });
@@ -182,7 +203,7 @@ describe('relecture de sécurité (B1, I3, M3, M4) : jamais autre chose que la c
     expect(await cliquer(pageEpic({ cartes: 0, dansLaBoite: '<button id="continuer" type="submit">Continuer</button>' }))).toEqual({ k: 'refus', d: [] });
     sansClic();
     // Même habillé comme une carte (chevron et trois éléments), « Continuer » n'est jamais une carte.
-    const habille = pageEpic({ cartes: 0 }).replace('<div class="comptes"></div>', '<div class="comptes"><button id="continuer"><span>Continuer</span><span></span><span></span><svg viewBox="0 0 8 8"></svg></button></div>');
+    const habille = pageEpic({ cartes: 0 }).replace('<ul class="comptes"></ul>', '<ul class="comptes"><button id="continuer"><span>Continuer</span><span></span><span></span><svg viewBox="0 0 8 8"></svg></button></ul>');
     expect(await cliquer(habille)).toEqual({ k: 'refus', d: [] });
     sansClic();
     // Une vraie carte ET un « Continuer » visible : la page n'est pas celle vue chez Seb.
@@ -202,7 +223,7 @@ describe('relecture de sécurité (B1, I3, M3, M4) : jamais autre chose que la c
   });
 
   it('un « Retour » avec une icône svg seule (sans la forme d’une carte) : refus, aucun clic', async () => {
-    const html = pageEpic({ cartes: 0 }).replace('<div class="comptes"></div>', '<div class="comptes"><button id="retour"><svg viewBox="0 0 8 8"><path d="M0 0"></path></svg></button></div>');
+    const html = pageEpic({ cartes: 0 }).replace('<ul class="comptes"></ul>', '<ul class="comptes"><button id="retour"><svg viewBox="0 0 8 8"><path d="M0 0"></path></svg></button></ul>');
     expect(await cliquer(html)).toEqual({ k: 'refus', d: [] });
     sansClic();
   });
@@ -220,18 +241,35 @@ describe('relecture de sécurité (B1, I3, M3, M4) : jamais autre chose que la c
   });
 
   it('une carte sans chevron (trois éléments, pas de svg) : refus', async () => {
-    const html = pageEpic({ cartes: 0 }).replace('<div class="comptes"></div>', '<div class="comptes"><button id="carte0"><span>a</span><span>b</span><span>c</span></button></div>');
+    const html = pageEpic({ cartes: 0 }).replace('<ul class="comptes"></ul>', '<ul class="comptes"><button id="carte0"><span>a</span><span>b</span><span>c</span></button></ul>');
     expect(await cliquer(html)).toEqual({ k: 'refus', d: [] });
     sansClic();
   });
 
-  it('I3 : un cliquable qui ENVELOPPE « autre compte » ou « gérer » n’est jamais une carte', async () => {
+  it('I3 : un cliquable qui ENVELOPPE « autre compte » ou « gérer » n’est jamais une carte ; 0.285.0 : il compte comme un second cliquable (refus)', async () => {
     const autour = (id: string, cible: RegExp) =>
-      pageEpic().replace(cible, (m) => `<div role="button" id="${id}"><span>x</span><span>y</span><span>a</span><span>b</span><svg viewBox="0 0 8 8"></svg>${m}</div>`);
-    expect(await cliquer(autour('env-autre', /<button id="autre"[^>]*>.*?<\/button>/))).toEqual({ k: 'clique', d: [] });
-    expect(recus).toEqual(['carte0']);
+      pageEpic().replace(cible, (m) => `<div role="button" tabindex="0" id="${id}"><span>x</span><span>y</span><span>a</span><span>b</span><svg viewBox="0 0 8 8"></svg>${m}</div>`);
+    expect(await cliquer(autour('env-autre', /<button id="autre"[^>]*>.*?<\/button>/))).toEqual({ k: 'refus', d: [] });
+    sansClic();
+    // « Gérer » est APRÈS « autre compte » : ce qui l'enveloppe n'est pas entre le titre et lui (ni carte, ni compté).
     expect(await cliquer(autour('env-gerer', /<a id="gerer"[^>]*>.*?<\/a>/))).toEqual({ k: 'clique', d: [] });
     expect(recus).toEqual(['carte0']);
+  });
+
+  it('0.285.0 : variantes de la vraie carte refusées : chevron absent, 2 ou 4 enfants, un lien dedans, « gérer » absent', async () => {
+    const vraie = carteEpic(0);
+    const avec = (carte: string) => pageEpic({ cartes: 0 }).replace('<ul class="comptes"></ul>', `<ul class="comptes">${carte}</ul>`);
+    for (const carte of [
+      vraie.replace(/<img[^>]*>/, ''),
+      vraie.replace('<div class="avatar"></div>', ''),
+      vraie.replace('<div class="avatar"></div>', '<div class="avatar"></div><div></div>'),
+      vraie.replace('<p>s***@exemple.fr</p>', '<p>s***@exemple.fr</p><a href="/x" id="lien">x</a>'),
+    ]) {
+      expect(await cliquer(avec(carte), { url: SWITCH })).toEqual({ k: 'refus', d: [] });
+      sansClic();
+    }
+    expect(await cliquer(pageEpic().replace('<a id="gerer" href="/id/manage">Gérer les comptes</a>', ''), { url: SWITCH })).toEqual({ k: 'refus', d: [] });
+    sansClic();
   });
 
   it('M3 : deux titres (même dans deux langues) : refus', async () => {
@@ -254,15 +292,13 @@ describe('relecture de sécurité (B1, I3, M3, M4) : jamais autre chose que la c
   });
 });
 
-// 0.284.0 (relecture de sécurité I1 e) : les scénarios S1 à S4 du relecteur. La vraie carte de Seb est un div (k = 0
-// mesuré le 27/12) : un k = 1 sur cette page vient forcément d'un AUTRE élément. Chaque scénario est relevé ici ; ses
-// codes sont repris mot pour mot par le test Rust `les_scenarios_s1_a_s4_de_la_relecture`, qui éprouve la décision du
-// cœur garde LEVÉE : S2 refusé par « gérer » (d), S3 et S4 par « Continuer » (c) ; S1 n'est couvert QUE par la garde
-// `FORME_CARTE_VERIFIEE` (aucun clic en 0.284.0).
-describe('relecture de sécurité I1 : les scénarios S1 à S4 (switch-account, vraie carte en div)', () => {
-  const carteDiv = '<div id="vraie" tabindex="0" style="cursor: pointer"><img alt=""><div><p>Seb</p><p>s***@exemple.fr</p></div><svg viewBox="0 0 8 8"></svg></div>';
-  const avec = (intrus: string, o: { sansGerer?: boolean } = {}) => {
-    const html = pageEpic({ cartes: 0 }).replace('<div class="comptes"></div>', `<div class="comptes">${carteDiv}${intrus}</div>`);
+// 0.284.0 (relecture de sécurité I1 e), repris en 0.285.0 : les scénarios S1 à S4 du relecteur, AVEC la vraie carte
+// relevée le 29/12. Chaque scénario est relevé ici ; ses codes sont repris par le test Rust
+// `les_scenarios_s1_a_s4_de_la_relecture` : S1 refusé par l'unicité (u = 2), et S1 seul (sans la vraie carte) par la
+// forme (k = 0) ; S2 par « gérer » ; S3 et S4 par « Continuer ». Aucun clic dans aucun cas.
+describe('relecture de sécurité I1 : les scénarios S1 à S4 (switch-account, vraie carte)', () => {
+  const avec = (intrus: string, o: { sansGerer?: boolean; sansCarte?: boolean } = {}) => {
+    const html = pageEpic({ cartes: o.sansCarte ? 0 : 1, dansLaBoite: intrus });
     return o.sansGerer ? html.replace('<a id="gerer" href="/id/manage">Gérer les comptes</a>', '') : html;
   };
   const relevePuisClic = async (html: string) => {
@@ -270,41 +306,48 @@ describe('relecture de sécurité I1 : les scénarios S1 à S4 (switch-account, 
     // Le relevé a été écrasé par le titre du clic : on relit la signature posée par le relevé (mêmes codes).
     return { clic: k, sig: JSON.parse(String((window as unknown as Record<string, unknown>).__frogtendSignature)) };
   };
-
-  it('S1 « Retour » en lien à icône : relevé k = 1, ct a, b 0, g vrai — couvert SEULEMENT par la garde du cœur', async () => {
-    monter(avec('<a id="retour" href="/id/login"><svg viewBox="0 0 8 8"></svg><span>Retour</span><span></span></a>'), { url: SWITCH });
-    new Function(SCRIPT_RELEVE)();
-    await vi.advanceTimersByTimeAsync(4000);
-    const r = JSON.parse(document.title.slice('FROGTEND-RELEVE:'.length));
-    expect(r).toMatchObject({ c: 'id_login_switch_account', b: 0, k: 1, ct: 'a', cr: ['svg', 'id'], g: true, a: 1, cn: true });
-    // Le script du clic, seul, cliquerait : c'est le cœur qui ne l'injecte jamais (`carte_non_verifiee`, testé en Rust).
-  });
-
-  it('S2 « Gérer vos comptes » à icône, sans le vrai « Gérer les comptes » : g faux, refusé (d), aucun clic', async () => {
-    const { clic, sig } = await relevePuisClic(avec('<button id="gerer3"><svg viewBox="0 0 8 8"></svg><span>Gérer</span><span>vos comptes</span></button>', { sansGerer: true }));
-    expect(sig).toMatchObject({ c: 'id_login_switch_account', k: 1, ct: 'button', g: false });
-    expect(clic).toEqual({ k: 'refus', d: [] });
+  const sansClic = () => {
     expect(clics).not.toHaveBeenCalled();
     expect(recus).toEqual([]);
+  };
+  const S1 = '<a id="retour" href="/id/login"><svg viewBox="0 0 8 8"></svg><span>Retour</span><span></span></a>';
+
+  it('S1 « Retour » en lien à icône, avec la vraie carte : u = 2, refus ; seul : k = 0, refus ; aucun clic', async () => {
+    const { clic, sig } = await relevePuisClic(avec(S1));
+    expect(sig).toMatchObject({ c: 'id_login_switch_account', k: 1, u: 2, ct: 'role', g: true, a: 1, cn: true });
+    expect(clic).toEqual({ k: 'refus', d: [] });
+    sansClic();
+    const seul = await relevePuisClic(avec(S1, { sansCarte: true }));
+    expect(seul.sig).toMatchObject({ k: 0, u: 1, ct: 'aucune' });
+    expect(seul.clic).toEqual({ k: 'refus', d: [] });
+    sansClic();
   });
 
-  it('S3 « Continuer → » d’envoi à icône : compté comme « Continuer » (c), plus une carte ; aucun clic', async () => {
-    monter(avec('<button id="cont" type="submit"><span>Continuer</span><span>→</span><svg viewBox="0 0 8 8"></svg></button>'), { url: SWITCH });
+  it('S2 « Gérer vos comptes » à icône, sans le vrai « Gérer les comptes » : g faux, u = 2, refus, aucun clic', async () => {
+    const { clic, sig } = await relevePuisClic(avec('<button id="gerer3"><svg viewBox="0 0 8 8"></svg><span>Gérer</span><span>vos comptes</span></button>', { sansGerer: true }));
+    expect(sig).toMatchObject({ c: 'id_login_switch_account', k: 1, u: 2, g: false });
+    expect(clic).toEqual({ k: 'refus', d: [] });
+    sansClic();
+  });
+
+  it('S3 « Continuer → » d’envoi à icône : compté comme « Continuer » (b = 1), refus, aucun clic', async () => {
+    const intrus = '<button id="cont" type="submit"><span>Continuer</span><span>→</span><svg viewBox="0 0 8 8"></svg></button>';
+    monter(avec(intrus), { url: SWITCH });
     new Function(SCRIPT_RELEVE)();
     await vi.advanceTimersByTimeAsync(4000);
-    expect(JSON.parse(document.title.slice('FROGTEND-RELEVE:'.length))).toMatchObject({ b: 1, r: ['id', 'submit'], k: 0, ct: 'aucune', g: true });
-    expect((await relevePuisClic(avec('<button id="cont" type="submit"><span>Continuer</span><span>→</span><svg viewBox="0 0 8 8"></svg></button>'))).clic).toEqual({ k: 'refus', d: [] });
-    expect(clics).not.toHaveBeenCalled();
+    expect(JSON.parse(document.title.slice('FROGTEND-RELEVE:'.length))).toMatchObject({ b: 1, r: ['id', 'submit'], k: 1, u: 2, g: true });
+    expect((await relevePuisClic(avec(intrus))).clic).toEqual({ k: 'refus', d: [] });
+    sansClic();
   });
 
-  it('S4 « Continuer en tant que Seb » à icône : compté comme « Continuer » (c), plus une carte ; aucun clic', async () => {
+  it('S4 « Continuer en tant que Seb » à icône : compté comme « Continuer » (b = 1), refus, aucun clic', async () => {
     const intrus = '<button id="cont2"><span>Continuer en tant que Seb</span><span></span><svg viewBox="0 0 8 8"></svg></button>';
     monter(avec(intrus), { url: SWITCH });
     new Function(SCRIPT_RELEVE)();
     await vi.advanceTimersByTimeAsync(4000);
-    expect(JSON.parse(document.title.slice('FROGTEND-RELEVE:'.length))).toMatchObject({ b: 1, r: ['id'], k: 0, ct: 'aucune', g: true });
+    expect(JSON.parse(document.title.slice('FROGTEND-RELEVE:'.length))).toMatchObject({ b: 1, r: ['id'], k: 1, u: 2, g: true });
     expect((await relevePuisClic(avec(intrus))).clic).toEqual({ k: 'refus', d: [] });
-    expect(clics).not.toHaveBeenCalled();
+    sansClic();
   });
 });
 
@@ -348,7 +391,7 @@ describe('epic-clic.js : seulement des formes permises (source)', () => {
     expect(SCRIPT_CLIC.indexOf('  if (!ok) {')).toBeGreaterThan(0);
     expect(SCRIPT_CLIC.indexOf('  if (!ok) {')).toBeLessThan(SCRIPT_CLIC.indexOf('  carte.click();'));
     expect(SCRIPT_CLIC).toContain(
-      "const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));",
+      "const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.cliquables.length === 1 && page.cliquables.at(0) === page.cartes.at(0) && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));",
     );
   });
 
@@ -370,5 +413,176 @@ describe('epic-clic.js : seulement des formes permises (source)', () => {
     expect(CLIC).toContain("if (!window.__frogtendReleve || typeof vue !== 'string') {");
     expect(CLIC).toContain('const signatureIdentique = signature(page) === vue;');
     expect(CLIC).toContain('setTimeout(() => observateur.disconnect(), 10000);');
+  });
+});
+
+// 0.285.0 (Seb 29/12) : le clic « Sign in » de la boutique (epic-reconnaissance.js + epic-connexion.js), seulement si le
+// clic sur la carte n'a pas suffi (le cœur décide quand ; ce script ne fait que revérifier et cliquer UNE fois).
+describe('epic-connexion.js : « Sign in », une fois, sur la seule boutique', () => {
+  const BOUTIQUE = 'https://store.epicgames.com/fr/';
+  const PREFIXE_C = 'FROGTEND-CONNEXION:';
+  const signIn = async (html: string, url = BOUTIQUE, preparer?: () => void) => {
+    monter(html, { url });
+    preparer?.();
+    ecouter();
+    new Function(SCRIPT_CONNEXION)();
+    await vi.advanceTimersByTimeAsync(0);
+    return document.title.startsWith(PREFIXE_C) ? JSON.parse(document.title.slice(PREFIXE_C.length)) : null;
+  };
+  const sansClic = () => {
+    expect(clics).not.toHaveBeenCalled();
+    expect(recus).toEqual([]);
+  };
+
+  it('la boutique non connectée (vue chez Seb le 28/12) : UN clic, sur « Sign in » ; la barre de recherche ne gêne pas', async () => {
+    expect(await signIn(boutiqueEpic())).toEqual({ k: 'clique', d: [], n: 1, o: 'doc' });
+    expect(clics).toHaveBeenCalledTimes(1);
+    expect(recus).toEqual(['signin']);
+    expect(document.title).not.toMatch(/sign|rechercher|jeu|store/i);
+  });
+
+  it('« Se connecter » en bouton, en capitales : reconnu ; un libellé approché ne l’est pas', async () => {
+    expect(await signIn(boutiqueEpic({ signIn: '<button id="sc" style="text-transform: uppercase">SE CONNECTER</button>' }))).toEqual({ k: 'clique', d: [], n: 1, o: 'doc' });
+    expect(recus).toEqual(['sc']);
+    clics.mockClear();
+    for (const l of ['<a href="/x" id="g">Sign in with Google</a>', '<a href="/x" id="g">Sign</a>', '<span id="g">Sign in</span>']) {
+      expect(await signIn(boutiqueEpic({ signIn: l }))).toEqual({ k: 'absent', d: [], n: 0, o: 'absent' });
+      sansClic();
+    }
+  });
+
+  it('deux « Sign in » visibles : aucun clic ; un second caché ne compte pas', async () => {
+    const deux = boutiqueEpic({ enPlus: '<div><a href="/id/login" id="signin2">Sign in</a></div>' });
+    expect(await signIn(deux)).toEqual({ k: 'plusieurs', d: [], n: 2, o: 'doc' });
+    sansClic();
+    expect(await signIn(boutiqueEpic({ enPlus: '<div style="display:none"><a href="/id/login" id="signin2">Sign in</a></div>' }))).toEqual({ k: 'clique', d: [], n: 1, o: 'doc' });
+    expect(recus).toEqual(['signin']);
+  });
+
+  // Relecture m3 : un « Sign in » en rôle de bouton ou de lien (pas une balise button / a) est reconnu aussi.
+  it('« Sign in » en role=button et « Se connecter » en role=link : reconnus, un clic', async () => {
+    for (const [html, id] of [
+      ['<div role="button" tabindex="0" id="rb">Sign in</div>', 'rb'],
+      ['<span role="link" tabindex="0" id="rl">Se connecter</span>', 'rl'],
+    ]) {
+      clics.mockClear();
+      expect(await signIn(boutiqueEpic({ signIn: html })), id).toEqual({ k: 'clique', d: [], n: 1, o: 'doc' });
+      expect(clics).toHaveBeenCalledTimes(1);
+      expect(recus).toEqual([id]);
+    }
+  });
+
+  // Relecture m1 : l'en-tête de la boutique est un composant (<egs-navigation>) ; son « Sign in » peut être dans une
+  // racine fantôme OUVERTE : cherché là aussi, par la même égalité, l'unicité comptée sur le tout.
+  describe('dans une racine fantôme ouverte', () => {
+    let dansOmbre: string[] = [];
+    const ombre = (contenu: string, o: { cache?: boolean; ferme?: boolean } = {}) => () => {
+      const hote = document.createElement('egs-navigation');
+      if (o.cache) hote.setAttribute('style', 'display:none');
+      document.body.prepend(hote);
+      const racine = hote.attachShadow({ mode: o.ferme ? 'closed' : 'open' });
+      racine.innerHTML = contenu;
+      dansOmbre = [];
+      for (const e of racine.querySelectorAll('[id]')) e.addEventListener('click', () => dansOmbre.push(e.id));
+    };
+    const SANS = boutiqueEpic({ signIn: '' });
+    const SIGN_IN_OMBRE = '<nav><div class="droite"><a href="https://www.epicgames.com/id/login" id="sombre"><span>Sign in</span></a></div></nav>';
+
+    it('le seul « Sign in » est dans l’ombre : UN clic, sur lui ; « o » dit « shadow »', async () => {
+      expect(await signIn(SANS, BOUTIQUE, ombre(SIGN_IN_OMBRE))).toEqual({ k: 'clique', d: [], n: 1, o: 'shadow' });
+      expect(clics).toHaveBeenCalledTimes(1);
+      expect(dansOmbre).toEqual(['sombre']);
+      expect(document.title).not.toMatch(/sign/i);
+    });
+
+    it('un élément de premier niveau de la racine peut être le bouton lui-même', async () => {
+      expect(await signIn(SANS, BOUTIQUE, ombre('<button id="sb">SE CONNECTER</button>'))).toEqual({ k: 'clique', d: [], n: 1, o: 'shadow' });
+      expect(dansOmbre).toEqual(['sb']);
+    });
+
+    it('un dans le document ET un dans l’ombre : aucun clic (« mixte ») ; deux dans l’ombre : aucun clic', async () => {
+      expect(await signIn(boutiqueEpic(), BOUTIQUE, ombre(SIGN_IN_OMBRE))).toEqual({ k: 'plusieurs', d: [], n: 2, o: 'mixte' });
+      sansClic();
+      expect(dansOmbre).toEqual([]);
+      expect(await signIn(SANS, BOUTIQUE, ombre(SIGN_IN_OMBRE + '<a href="/x" id="s2">Sign in</a>'))).toEqual({ k: 'plusieurs', d: [], n: 2, o: 'shadow' });
+      sansClic();
+      expect(dansOmbre).toEqual([]);
+    });
+
+    it('un hôte caché, un « Sign in » caché dans l’ombre, un libellé approché, une racine fermée : rien', async () => {
+      for (const prep of [
+        ombre(SIGN_IN_OMBRE, { cache: true }),
+        ombre('<a href="/x" id="sc" style="display:none">Sign in</a>'),
+        ombre('<a href="/x" id="sg">Sign in with Google</a>'),
+        ombre(SIGN_IN_OMBRE, { ferme: true }),
+      ]) {
+        expect(await signIn(SANS, BOUTIQUE, prep)).toEqual({ k: 'absent', d: [], n: 0, o: 'absent' });
+        sansClic();
+        expect(dansOmbre).toEqual([]);
+      }
+      // Le « Sign in » du document reste seul compté quand l'ombre n'en a qu'un caché.
+      expect(await signIn(boutiqueEpic(), BOUTIQUE, ombre('<a href="/x" id="sc" style="display:none">Sign in</a>'))).toEqual({ k: 'clique', d: [], n: 1, o: 'doc' });
+      expect(recus).toEqual(['signin']);
+    });
+
+    it('l’ombre sur un autre hôte : aucun clic', async () => {
+      expect((await signIn(SANS, 'https://www.epicgames.com/id/login', ombre(SIGN_IN_OMBRE)))?.k).toBe('hote');
+      sansClic();
+      expect(dansOmbre).toEqual([]);
+    });
+  });
+
+  it('« Sign in » sur un autre hôte (connexion d’Epic, sosie, autre site) : aucun clic', async () => {
+    // Relecture m2 : un sosie qui FINIT par « store.epicgames.com », et un sous-domaine de la boutique.
+    for (const url of [
+      'https://www.epicgames.com/id/login',
+      'https://store.epicgames.com.evil.com/',
+      'https://evil.com/',
+      'https://epicgames.com/store',
+      'https://evilstore.epicgames.com/',
+      'https://www.store.epicgames.com/',
+    ]) {
+      expect((await signIn(boutiqueEpic(), url))?.k, url).toBe('hote');
+      sansClic();
+    }
+  });
+
+  it('un défi sur la page (mot de passe, code, captcha, adresse) : aucun clic', async () => {
+    for (const [d, html] of [
+      ['mdp', '<input type="password">'],
+      ['code', '<input autocomplete="one-time-code">'],
+      ['hcaptcha', '<iframe src="https://hcaptcha.com/x"></iframe>'],
+      ['email', '<input type="email">'],
+    ]) {
+      expect(await signIn(boutiqueEpic({ enPlus: html }))).toEqual({ k: 'defi', d: [d], n: 1, o: 'doc' });
+      sansClic();
+    }
+  });
+
+  it('une seule fois par document : jamais un second clic', async () => {
+    await signIn(boutiqueEpic());
+    document.title = 'Epic Games';
+    new Function(SCRIPT_CONNEXION)();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clics).toHaveBeenCalledTimes(1);
+    expect(document.title).toBe('Epic Games');
+  });
+
+  it('source : un seul « .click( » sur le seul bouton, après les gardes ; mêmes interdits que le clic de la carte', () => {
+    expect(SCRIPT_CONNEXION.split('.click(').length - 1).toBe(1);
+    const lignes = SCRIPT_CONNEXION.split('\n');
+    const i = lignes.findIndex((l) => l.includes('.click('));
+    expect(lignes[i]).toBe('  bouton.click();');
+    expect(lignes[i - 1]).toBe('  const bouton = boutons.at(0);');
+    for (const g of ["  if (hote() !== 'store') {", '  if (d.length) {', '  if (boutons.length !== 1) {']) expect(SCRIPT_CONNEXION.indexOf(g)).toBeLessThan(SCRIPT_CONNEXION.indexOf('  bouton.click();'));
+    for (const interdit of INTERDITS_COMMUNS) expect(SCRIPT_CONNEXION.includes(interdit), interdit).toBe(false);
+    expect(interditsRenforces(SCRIPT_CONNEXION)).toEqual([]);
+    expect(CONNEXION.includes('location')).toBe(false);
+    expect(SCRIPT_CONNEXION.split('document.title =').length - 1).toBe(1);
+    const sq = squelette(SCRIPT_CONNEXION);
+    expect([...sq.matchAll(/([\w$)\]'/])\s*\[/g)].map((m) => sq.slice(Math.max(0, m.index! - 20), m.index! + 10))).toEqual([]);
+    expect(sq.split('click').length - 1).toBe(1);
+    // Relecture m1 : deux recherches seulement, l'une sur le document, l'autre (relative) dans chaque racine ouverte.
+    expect([...CONNEXION.matchAll(/noeuds\(([^)]*)\)/g)].map((m) => m[1])).toEqual(['X_SE_CONNECTER', 'X_SE_CONNECTER_OMBRE, c']);
   });
 });

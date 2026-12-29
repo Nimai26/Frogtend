@@ -90,8 +90,12 @@ export const MESSAGE_EPIC_A_CONFIRMER =
 
 /** 0.282.0 : les issues de la confirmation automatique rendues par le cœur (`epic_confirmation::ISSUES_INTERFACE`, la
  * MÊME liste fermée, test Rust). */
+// 0.285.0 (Seb 29/12) : « fait_apres_connexion » : la carte n'a pas suffi, « Sign in » de la boutique (un clic) a fait la
+// connexion, prouvée. Relecture : « pas_reconnecte » / « pas_reconnecte_sign_in » : la boutique ne t'a pas reconnecté
+// après le clic sur la carte (sans, ou après, le clic « Sign in ») ; une cause à part, jamais « delai ».
 export const ISSUES_CONFIRMATION_EPIC = [
   'confirme',
+  'fait_apres_connexion',
   'defi',
   'page_inconnue',
   'plusieurs_comptes',
@@ -103,10 +107,20 @@ export const ISSUES_CONFIRMATION_EPIC = [
   'a_verifier',
   'sans_souvenir',
   'deja_connecte',
+  'pas_reconnecte',
+  'pas_reconnecte_sign_in',
 ] as const;
 export type IssueConfirmationEpic = (typeof ISSUES_CONFIRMATION_EPIC)[number];
 /** Les issues qui disent un échec (un message au bureau, une phrase dans la page). */
-export const CAUSES_CONFIRMATION_EPIC = ['defi', 'page_inconnue', 'plusieurs_comptes', 'delai', 'coupe'] as const;
+export const CAUSES_CONFIRMATION_EPIC = [
+  'defi',
+  'page_inconnue',
+  'plusieurs_comptes',
+  'delai',
+  'coupe',
+  'pas_reconnecte',
+  'pas_reconnecte_sign_in',
+] as const;
 export type CauseConfirmationEpic = (typeof CAUSES_CONFIRMATION_EPIC)[number];
 
 /** Le début de la phrase quand Frogtend n'a pas pu confirmer tout seul (page inconnue, délai). */
@@ -119,6 +133,8 @@ export const MESSAGES_ECHEC_CONFIRMATION_EPIC: Record<CauseConfirmationEpic, str
   plusieurs_comptes: '🔑 Epic propose plusieurs comptes : Frogtend ne choisit pas à ta place. Va dans 🛒 Boutiques, clique « Confirmer mon compte Epic », puis choisis le tien.',
   delai: '🔑 Epic n’a pas répondu à temps (connexion à Internet ?). Va dans 🛒 Boutiques et clique « Confirmer mon compte Epic » : en général, un clic sur ton compte suffit.',
   coupe: '🔑 Frogtend n’a pas pu confirmer ton compte Epic tout seul, deux fois de suite : il attend que tu le fasses toi-même une fois. Va dans 🛒 Boutiques et clique « Confirmer mon compte Epic ».',
+  pas_reconnecte: '🔑 Frogtend a cliqué sur ton compte Epic, mais Epic ne t’a pas reconnecté : va dans 🛒 Boutiques et clique « Confirmer mon compte Epic ».',
+  pas_reconnecte_sign_in: '🔑 Frogtend a cliqué sur ton compte Epic (puis sur « Sign in »), mais Epic ne t’a pas reconnecté : va dans 🛒 Boutiques et clique « Confirmer mon compte Epic ».',
 };
 
 /** 0.282.0 : la phrase de la page (à la place de `PHRASE_EPIC_A_CONFIRMER`) après un échec, par cause. */
@@ -128,10 +144,12 @@ export const PHRASES_ECHEC_CONFIRMATION_EPIC: Record<CauseConfirmationEpic, stri
   plusieurs_comptes: '⚠ Epic propose plusieurs comptes. Clique « Confirmer mon compte Epic », puis clique sur le tien (sans mot de passe).',
   delai: `${PREFIXE_ECHEC_CONFIRMATION_EPIC} ${PHRASE_EPIC_A_CONFIRMER.replace(/^⚠ /, '')}`,
   coupe: '⚠ Frogtend ne confirme plus ton compte Epic tout seul (deux essais sans succès). Clique « Confirmer mon compte Epic » ; si Epic demande ton mot de passe ou un code, tape-le toi-même : Frogtend ne voit jamais ni l’un ni l’autre. Ensuite, il le refera tout seul.',
+  pas_reconnecte: '⚠ Frogtend a cliqué sur ton compte Epic, mais Epic ne t’a pas reconnecté. Clique « Confirmer mon compte Epic ».',
+  pas_reconnecte_sign_in: '⚠ Frogtend a cliqué sur ton compte Epic (puis sur « Sign in »), mais Epic ne t’a pas reconnecté. Clique « Confirmer mon compte Epic ».',
 };
 
 /** 0.282.0 : la ligne pendant la confirmation automatique. */
-export const PHRASE_CONFIRMATION_EPIC_EN_COURS = '⏳ Frogtend confirme ton compte Epic (une minute et demie au plus).';
+export const PHRASE_CONFIRMATION_EPIC_EN_COURS = '⏳ Frogtend confirme ton compte Epic (deux minutes au plus).';
 
 /** Une issue reçue du cœur, lue dans la liste fermée (pur, testé) : un code inconnu compte comme « page inconnue »
  * (prudence : un échec, jamais une réussite). */
@@ -1278,11 +1296,12 @@ async function apresConfirmationEpic(profil: string, issue: IssueConfirmationEpi
   const bientot = issue === 'non_tente' || issue === 'interrompu';
   if (!confirmationsTentees.has(profil)) confirmationsTentees.set(profil, bientot ? Date.now() + REESSAI_S * 1000 : Infinity);
   if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return;
-  if (issue === 'confirme') {
+  if (issue === 'confirme' || issue === 'fait_apres_connexion') {
     await reussiteConfirmation(profil);
     return;
   }
-  if (issue === 'a_verifier') {
+  if (issue === 'a_verifier' || issue === 'pas_reconnecte' || issue === 'pas_reconnecte_sign_in') {
+    // Relecture : « pas reconnecté » aussi est revérifié d'abord (la boutique a pu se tromper) ; sinon sa cause à part.
     // Relecture L1 : les cookies de connexion sont apparus mais la boutique s'est tue : la vérification tranche
     // (« connecté » : c'est la réussite). Sinon (contre-relecture), il y a eu un vrai clic et l'épisode est pris : UN
     // message d'échec, celui de la cause « delai ».

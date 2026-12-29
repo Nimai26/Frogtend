@@ -3,7 +3,7 @@
   // ne donne le focus à rien, n'envoie aucun événement, ne lit ni les cookies, ni le stockage de la page, ni AUCUN texte
   // de la page (les libellés fixes sont reconnus par XPath constant, dans la reconnaissance).
   // Il rend UNE ligne par le TITRE de la page, faite de codes d'une liste fermée et de nombres :
-  // « FROGTEND-RELEVE:{"h":…,"c":…,"pl":…,"q":…,"b":…,"r":[…],"d":[…],"l":…,"s":…,"t":…,"k":…,"a":…,"g":…,"cn":…,
+  // « FROGTEND-RELEVE:{"h":…,"c":…,"pl":…,"q":…,"b":…,"r":[…],"d":[…],"l":…,"s":…,"t":…,"k":…,"u":…,"a":…,"g":…,"cn":…,
   // "ct":…,"cr":[…],"v":…,"rs":…,"st":[…],"sn":…} » (le cœur la relit et refuse tout code hors de ses listes ; « st » :
   // la structure du conteneur, codes seulement, 0.284.0). Il pose aussi, dans la
   // page, la SIGNATURE de ce qu'il a vu (codes seulement) : le clic refuse si elle a changé.
@@ -27,9 +27,8 @@
   // Un nœud = UNE chaîne de codes « d<profondeur>:<balise>,r<rôle>,t<0|1>,p<0|1>,s<0|1>,i<0|1>,e<0-9>,l<0|1>,x<0|1>,
   // n<0|1>,o<0|1> » : balise et rôle en listes fermées ; t : tabindex présent et ≥ 0 ; p : curseur « main » calculé ;
   // s : contient un svg ; i : contient une image ; e : enfants éléments (plafond 9) ; l, x, n, o : PRÉSENCE (jamais la
-  // valeur) de aria-label, data-testid, id, et du gestionnaire de clic écrit en attribut (la SEULE fois où le mot anglais
-  // du clic apparaît dans le relevé : une présence d'attribut, épinglée par les tests). Jamais un texte, une classe, une
-  // adresse ni une valeur d'attribut.
+  // valeur) de aria-label, data-testid, id, et du gestionnaire de clic écrit en attribut (0.285.0 : « ecouteEnAttribut »
+  // de la reconnaissance, une présence d'attribut). Jamais un texte, une classe, une adresse ni une valeur d'attribut.
   const NOEUDS_MAX = 40;
   const NOEUDS_COMPTES_MAX = 99;
   const PROFONDEUR_MAX = 8;
@@ -59,7 +58,7 @@
     ',l' + bit(e.hasAttribute('aria-label')) +
     ',x' + bit(e.hasAttribute('data-testid')) +
     ',n' + bit(e.hasAttribute('id')) +
-    ',o' + bit(e.hasAttribute('onclick'));
+    ',o' + bit(ecouteEnAttribut(e));
   const structure = (p) => {
     const st = [];
     let n = 0;
@@ -94,6 +93,7 @@
       s: stable,
       t: codes.t,
       k: codes.k,
+      u: codes.u,
       a: codes.a,
       g: codes.g,
       cn: codes.cn,

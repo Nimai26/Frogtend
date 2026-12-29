@@ -23,11 +23,15 @@
   const signatureIdentique = signature(page) === vue;
   // La carte est à part : ni « autre compte », ni « gérer », ni l'un dans l'autre, et AVANT « autre compte ».
   const aPart = (c) => !!c && !!page.autre && !mele(c, page.autre) && !page.gerer.some((g) => mele(c, g)) && suit(c, page.autre);
-  const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));
+  const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.cliquables.length === 1 && page.cliquables.at(0) === page.cartes.at(0) && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));
   if (!ok) {
     rendre(page.defis.length ? 'defi' : signatureIdentique ? 'refus' : 'change', page.defis);
     return;
   }
+  // 0.285.0 : la vraie carte est un div de rôle bouton (relevé du 29/12), dans une page React. « click() » y envoie UN
+  // événement « click » qui BOUILLONNE jusqu'à la racine de la page, où React écoute (délégation) : c'est ce qui suffit à
+  // ses gestionnaires (épinglé par un test jsdom : un écouteur posé sur la racine le reçoit, venu de la carte). Aucun
+  // événement de souris, de pointeur ou de clavier n'est fabriqué en plus (interdits des tests de source).
   const carte = page.cartes.at(0);
   carte.click();
   rendre('clique', []);

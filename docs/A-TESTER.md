@@ -6,6 +6,14 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔑 Epic : le clic automatique pour de vrai (0.285.0) — une étape à la fois
+- [ ] 1. Mettre à jour Frogtend, case « Les obtenir tout seul » d'Epic cochée, Frogtend ouvert au bureau sans jouer.
+      À la prochaine expiration d'Epic (~8 h après la dernière confirmation) : AUCUNE fenêtre, aucun message ; le bloc
+      Epic redevient « Connecté » avec la ligne grise « … Frogtend l'a fait tout seul ». L'agent lit au journal
+      « confirmation Epic … » (et, si « Sign in » a servi, « où doc/shadow »).
+- [ ] 2. Si ça n'a pas marché : un seul message clair (« … ne t'a pas reconnecté … » ou « page … pas celle que Frogtend
+      connaît ») et « Confirmer mon compte Epic » ; le dire à l'agent.
+
 ## 🔑 Epic : relevé de la vraie page de confirmation (0.284.0) — une étape à la fois
 - [x] 1. Mettre à jour Frogtend, laisser la case « Les obtenir tout seul » d'Epic cochée et Frogtend ouvert au
       bureau. À la prochaine expiration d'Epic (~8 h après la dernière confirmation) : le message « Epic demande de

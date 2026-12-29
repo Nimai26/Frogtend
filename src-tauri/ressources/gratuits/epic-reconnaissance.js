@@ -1,8 +1,9 @@
 // Frogtend — RECONNAISSANCE de la page « choix de compte » d'Epic (0.282.0, décision de Seb du 27/12).
-// Ce fichier est le DÉBUT commun de deux scripts : le cœur le colle devant epic-releve.js (le relevé, qui ne fait que
-// regarder) et devant epic-clic.js (le clic, injecté seulement en phase « clic ») par concat! dans
-// epic_confirmation.rs. Les deux forment chacun UNE fonction (ouverte ici, fermée à la fin de l'autre fichier) : rien
-// n'est déclaré dans la page elle-même.
+// Ce fichier est le DÉBUT commun de trois scripts : le cœur le colle devant epic-releve.js (le relevé, qui ne fait que
+// regarder), devant epic-clic.js (le clic sur la carte, injecté seulement en phase « clic ») et, 0.285.0, devant
+// epic-connexion.js (le clic « Sign in » de la boutique, seulement si la carte n'a pas suffi) par concat! dans
+// epic_confirmation.rs. Chacun forme UNE fonction (ouverte ici, fermée à la fin de l'autre fichier) : rien n'est
+// déclaré dans la page elle-même.
 // AUCUN texte de la page n'est lu ici : ni contenu textuel des nœuds, ni texte rendu, ni valeur, ni attribut libre (ni
 // adresse de lien, ni libellé d'accessibilité). Les libellés FIXES (le titre, « Utiliser un autre compte », « Gérer les comptes », « Continuer ») sont
 // reconnus par des XPath CONSTANTS : le moteur du navigateur compare lui-même, et le script ne reçoit que des nœuds.
@@ -28,10 +29,17 @@
   // « Continuer en tant que… », « Continue ») ; le moteur compare lui-même, aucun texte n'est lu. Les boutons d'envoi
   // du conteneur s'y ajoutent (dans reconnaitre).
   const X_CONTINUER = '//' + CLIQUABLE + '[starts-with(' + NET + ", 'continu')]";
+  // 0.285.0 (Seb 29/12) : « Sign in » de la boutique, cliqué UNE fois seulement si le clic sur la carte n'a pas suffi
+  // (epic-connexion.js) ; en ÉGALITÉ, comme les autres libellés.
+  const X_SE_CONNECTER = '//' + CLIQUABLE + '[' + NET + "='sign in' or " + NET + "='se connecter']";
+  // 0.285.0 (relecture m1) : la MÊME égalité, relative, pour l'intérieur d'une racine fantôme OUVERTE (l'en-tête
+  // <egs-navigation> de la boutique en a peut-être une) : évaluée avec chaque enfant de la racine comme contexte.
+  const X_SE_CONNECTER_OMBRE = 'descendant-or-self::' + CLIQUABLE + '[' + NET + "='sign in' or " + NET + "='se connecter']";
 
-  // Les nœuds d'un XPath CONSTANT (jamais construit avec une donnée de la page), dans l'ordre du document.
-  const noeuds = (x) => {
-    const r = document.evaluate(x, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+  // Les nœuds d'un XPath CONSTANT (jamais construit avec une donnée de la page), dans l'ordre du document ; le contexte
+  // est le document, ou (0.285.0) un ÉLÉMENT d'une racine fantôme ouverte (jamais une donnée).
+  const noeuds = (x, contexte = document) => {
+    const r = document.evaluate(x, contexte, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
     const l = [];
     for (let i = 0; i < r.snapshotLength; i++) l.push(r.snapshotItem(i));
     return l;
@@ -120,12 +128,30 @@
     if (f && f.querySelector(CHAMPS)) return false;
     return !e.hasAttribute('disabled') && e.getAttribute('aria-disabled') !== 'true';
   };
-  // La FORME minimale d'une carte de compte (relecture B1) : son chevron (un svg) ET au moins 3 éléments dedans (avatar,
-  // nom, adresse, chevron), comptés en ÉLÉMENTS, jamais en texte. Les éléments DANS un svg (ses tracés) ne comptent pas
-  // (contre-relecture I-A) : le svg compte pour un. Un « Continuer », un lien « Mot de passe oublié », un « Retour »
-  // (icône seule, icône à plusieurs tracés, icône et libellé) ou un bouton « Accepter » à icône n'ont pas cette forme.
-  const ELEMENTS_MIN = 3;
-  const forme = (e) => !!e.querySelector('svg') && [...e.querySelectorAll('*')].filter((n) => !n.parentElement.closest('svg')).length >= ELEMENTS_MIN;
+  // 0.285.0 : un élément CLIQUABLE, sous toutes ses formes : bouton, lien avec adresse, rôle bouton ou lien, tabindex
+  // écrit et positif ou nul, gestionnaire écrit en attribut (sa PRÉSENCE seulement : la seule fois où le mot anglais du
+  // clic apparaît dans la reconnaissance, une chaîne, épinglée par les tests).
+  const CLIQUABLES = 'button, a[href], [role="button"], [role="link"]';
+  const ecouteEnAttribut = (e) => e.hasAttribute('onclick');
+  const estCliquable = (e) => e.matches(CLIQUABLES) || (e.hasAttribute('tabindex') && e.tabIndex >= 0) || ecouteEnAttribut(e);
+  // 0.285.0 : la FORME de la carte, celle RELEVÉE chez Seb le 29/12 (stricte : mieux vaut ne pas cliquer si Epic change
+  // que cliquer un intrus). Un bouton, ou un élément de rôle bouton qui prend le focus (tabindex ≥ 0) ; jamais un bouton
+  // d'envoi ; exactement 3 enfants éléments (avatar, bloc nom + adresse, chevron) ; le DERNIER contient le chevron (une
+  // image ou un svg) ; l'un des deux premiers a au moins 2 éléments dedans (le bloc nom + adresse), hors tracés d'un svg ;
+  // et RIEN de cliquable ni aucun champ à l'intérieur. Tout se lit en éléments, rôles et présences, jamais en texte.
+  const ENFANTS_CARTE = 3;
+  const BLOC_MIN = 2;
+  const CHEVRON = 'img, svg';
+  const elementsDans = (n) => [...n.querySelectorAll('*')].filter((x) => !x.parentElement.closest('svg'));
+  const forme = (e) => {
+    const base = e.localName === 'button' || (e.matches('[role="button"]') && e.hasAttribute('tabindex') && e.tabIndex >= 0);
+    if (!base || e.matches('[type="submit" i]')) return false;
+    const enfants = [...e.children];
+    if (enfants.length !== ENFANTS_CARTE) return false;
+    if (!enfants.at(-1).querySelector(CHEVRON)) return false;
+    if (!enfants.slice(0, 2).some((n) => elementsDans(n).length >= BLOC_MIN)) return false;
+    return !e.querySelector(CHAMPS) && ![...e.querySelectorAll('*')].some(estCliquable);
+  };
 
   // Ce que la page montre, en NŒUDS (jamais en texte) : le titre et sa langue, « autre compte », « gérer », le
   // conteneur, les cartes (les cliquables du conteneur placés ENTRE le titre et « autre compte », hors « autre compte »,
@@ -150,22 +176,20 @@
         if (visible(e) && !continuer.includes(e) && !mele(e, autre) && !gerer.some((g) => mele(e, g))) continuer.push(e);
       }
     }
-    let cartes = [];
+    // 0.285.0 (unicité) : TOUS les cliquables visibles placés entre le titre et « autre compte », hors « autre compte » et
+    // « gérer » eux-mêmes (et leur intérieur) ; un cliquable qui les ENVELOPPE compte. La carte n'est cliquée que si elle
+    // est le SEUL.
+    let cliquables = [];
     if (conteneur) {
-      cartes = [...conteneur.querySelectorAll('button, a[href], [role="button"], [role="link"]')].filter(
-        (e) =>
-          visible(e) &&
-          !mele(e, autre) &&
-          !gerer.some((g) => mele(e, g)) &&
-          !continuer.some((c) => mele(e, c)) &&
-          !e.matches('a[href*="privacy" i]') &&
-          suit(titre, e) &&
-          suit(e, autre) &&
-          saine(e) &&
-          forme(e),
+      const exclus = [autre, ...gerer];
+      cliquables = [...conteneur.querySelectorAll('*')].filter(
+        (e) => estCliquable(e) && visible(e) && !exclus.some((x) => x === e || x.contains(e)) && suit(titre, e) && suit(e, autre),
       );
     }
-    return { t, titre, autres, autre, gerer, conteneur, cartes, defis: defis(), continuer };
+    const retenues = cliquables.filter(
+      (e) => !mele(e, autre) && !gerer.some((g) => mele(e, g)) && !continuer.some((c) => mele(e, c)) && !e.matches('a[href*="privacy" i]') && saine(e) && forme(e),
+    );
+    return { t, titre, autres, autre, gerer, conteneur, cartes: retenues, cliquables, defis: defis(), continuer };
   };
 
   // La balise de la carte (code) et ses repères (présence seulement : jamais une valeur).
@@ -181,8 +205,11 @@
     if (p.cartes.length !== 1) return r;
     const c = p.cartes.at(0);
     if (c.querySelector('svg')) r.push('svg');
+    if (c.querySelector('img')) r.push('img');
     if (c.hasAttribute('id')) r.push('id');
     if (c.hasAttribute('data-testid')) r.push('testid');
+    // 0.285.0 : le chevron au DERNIER enfant (toujours vrai pour une carte retenue : revérifié par le cœur).
+    if (c.lastElementChild && c.lastElementChild.querySelector(CHEVRON)) r.push('chevron');
     return r;
   };
 
@@ -195,6 +222,7 @@
       pl,
       t: p.t,
       k: Math.min(p.cartes.length, 9),
+      u: Math.min(p.cliquables.length, 9),
       a: Math.min(p.autres.length, 9),
       g: p.gerer.length > 0,
       cn: !!p.conteneur,

@@ -45,11 +45,16 @@ pub const ADRESSE_CONNEXION_EPIC: &str = "https://www.epicgames.com/id/login?red
 pub const PREFIXE_RELEVE: &str = "FROGTEND-RELEVE:";
 /// Le début du titre rendu par le script du clic.
 pub const PREFIXE_CLIC: &str = "FROGTEND-CLIC:";
+/// 0.285.0 : le début du titre rendu par le script « Sign in » de la boutique.
+pub const PREFIXE_CONNEXION: &str = "FROGTEND-CONNEXION:";
 
 /// Le script du relevé : la reconnaissance commune puis le relevé, collés (constant : aucune donnée n'y est ajoutée).
 pub const SCRIPT_RELEVE: &str = concat!(include_str!("../ressources/gratuits/epic-reconnaissance.js"), include_str!("../ressources/gratuits/epic-releve.js"));
 /// Le script du clic : la MÊME reconnaissance puis le clic (constant, injecté une fois, en phase « clic » seulement).
 pub const SCRIPT_CLIC: &str = concat!(include_str!("../ressources/gratuits/epic-reconnaissance.js"), include_str!("../ressources/gratuits/epic-clic.js"));
+/// 0.285.0 (Seb 29/12) : le script « Sign in » de la boutique : la MÊME reconnaissance puis le clic sur « Sign in »
+/// (constant, injecté au plus une fois par épisode, seulement après le clic sur la carte et une boutique « pas connecté »).
+pub const SCRIPT_CONNEXION: &str = concat!(include_str!("../ressources/gratuits/epic-reconnaissance.js"), include_str!("../ressources/gratuits/epic-connexion.js"));
 
 /// « Confirmable » (pur, testé) : le compte est vu NON connecté et « Se souvenir de moi » est là (Epic se souvient du
 /// compte : la page de choix de compte est probable). Illisible ou connecté : faux.
@@ -228,7 +233,7 @@ pub const LANGUES: [&str; 3] = ["fr", "en", "autre"];
 pub const TITRES: [&str; 3] = ["fr", "en", "aucun"];
 /// 0.282.0 : la balise de la carte (code), et ses repères (présence seulement).
 pub const BALISES_CARTE: [&str; 4] = ["button", "a", "role", "aucune"];
-pub const REPERES_CARTE: [&str; 3] = ["svg", "id", "testid"];
+pub const REPERES_CARTE: [&str; 5] = ["svg", "img", "id", "testid", "chevron"];
 /// Le plus grand nombre compté (boutons « Continuer », cartes, « autre compte » ; les scripts plafonnent aussi).
 pub const BOUTONS_MAX: u8 = 9;
 /// La borne du titre rendu (au-delà : refusé). Le relevé le plus long (structure pleine comprise) tient dessous (testé).
@@ -272,6 +277,10 @@ pub struct RelevePage {
     /// Le nombre de cartes de compte (plafonné à 9).
     #[serde(default)]
     pub k: u8,
+    /// 0.285.0 : le nombre de CLIQUABLES visibles (toute forme) entre le titre et « autre compte », hors « autre compte »
+    /// et « gérer » (plafonné à 9) : la carte n'est cliquée que si elle est le seul.
+    #[serde(default)]
+    pub u: u8,
     /// Le nombre de boutons « Utiliser un autre compte » (plafonné à 9).
     #[serde(default)]
     pub a: u8,
@@ -353,6 +362,7 @@ pub fn lire_titre_releve(titre: &str) -> Option<RelevePage> {
         && dans(&LANGUES, &r.l)
         && dans(&TITRES, &r.t)
         && r.k <= BOUTONS_MAX
+        && r.u <= BOUTONS_MAX
         && r.a <= BOUTONS_MAX
         && dans(&BALISES_CARTE, &r.ct)
         && sans_doublon_dans(&REPERES_CARTE, &r.cr)
@@ -383,8 +393,45 @@ pub fn lire_titre_clic(titre: &str) -> Option<RetourClic> {
     (dans(&CLICS, &r.k) && sans_doublon_dans(&DEFIS, &r.d)).then_some(r)
 }
 
+/// 0.285.0 : ce que le script « Sign in » rend (codes et un nombre seulement).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetourConnexion {
+    /// `CONNEXIONS` : cliqué, absent, plusieurs, hôte (pas la boutique), défi.
+    pub k: String,
+    /// Les défis vus (`DEFIS`).
+    pub d: Vec<String>,
+    /// Le nombre de « Sign in » visibles (plafonné à 9).
+    pub n: u8,
+    /// Relecture m1 : où les « Sign in » ont été trouvés (`OU_SIGN_IN` : le document, l'ombre ouverte d'un élément
+    /// comme `<egs-navigation>`, les deux, ou aucun).
+    pub o: String,
+}
+
+/// Les retours possibles du script « Sign in » (liste fermée).
+pub const CONNEXIONS: [&str; 5] = ["clique", "absent", "plusieurs", "hote", "defi"];
+
+/// Relecture m1 : les endroits où un « Sign in » peut avoir été trouvé (liste fermée).
+pub const OU_SIGN_IN: [&str; 4] = ["doc", "shadow", "mixte", "absent"];
+
+/// Lit le titre rendu par le script « Sign in » (pur, testé) : tout code hors liste, ou un titre trop long, est refusé.
+pub fn lire_titre_connexion(titre: &str) -> Option<RetourConnexion> {
+    let json = titre.strip_prefix(PREFIXE_CONNEXION)?;
+    if json.len() > 200 {
+        return None;
+    }
+    let r: RetourConnexion = serde_json::from_str(json).ok()?;
+    (dans(&CONNEXIONS, &r.k) && sans_doublon_dans(&DEFIS, &r.d) && r.n <= BOUTONS_MAX && dans(&OU_SIGN_IN, &r.o)).then_some(r)
+}
+
+/// 0.285.0 : la fenêtre est sur la BOUTIQUE (pure, testée) : `https`, hôte `store.epicgames.com` en égalité stricte,
+/// quel que soit le chemin (préfixe de langue compris). Le seul endroit où « Sign in » peut être cliqué.
+pub fn adresse_boutique(u: &tauri::Url) -> bool {
+    u.scheme() == "https" && u.host_str() == Some(HOTE_BOUTIQUE)
+}
+
 /// Les raisons de ne PAS cliquer (liste fermée, pour le journal et le fichier du relevé).
-pub const PAS_DE_CLIC: [&str; 17] = [
+pub const PAS_DE_CLIC: [&str; 18] = [
     "hote",
     "chemin",
     "prefixe",
@@ -401,29 +448,35 @@ pub const PAS_DE_CLIC: [&str; 17] = [
     "adresse",
     "page_changee",
     "sans_gerer",
-    "carte_non_verifiee",
+    "plusieurs_cliquables",
+    "structure",
 ];
 
-/// 0.284.0 (relecture de sécurité I1) : la FORME de la vraie carte de Seb n'est pas encore connue (un div, k = 0 mesuré
-/// le 27/12) : tout k = 1 d'aujourd'hui ne peut être qu'un AUTRE élément (« Retour », « Gérer… », « Continuer → »).
-/// Tant que cette constante est fausse, AUCUN clic ne part (`carte_non_verifiee`), ni sur /id/login ni sur
-/// switch-account ; le relevé et sa structure s'écrivent quand même. Elle ne passera à vrai qu'avec la forme relevée
-/// (0.285.0), testée.
-pub const FORME_CARTE_VERIFIEE: bool = false;
+/// 0.285.0 : la structure relevée confirme-t-elle la carte (pure, testée) ? Revérification par le cœur, sur des codes
+/// déjà validés : la structure est COMPLÈTE (tous les nœuds décrits), elle porte exactement UN nœud cliquable (balise
+/// bouton ou lien, rôle bouton ou lien, tabindex ≥ 0 ou gestionnaire écrit en attribut ; un lien sans adresse compte :
+/// le doute refuse), et ce nœud a la forme relevée chez Seb le 29/12 : 3 enfants, une image ou un svg dedans.
+pub fn structure_de_la_carte(st: &[String], sn: u8) -> bool {
+    if !structure_valide(st, sn) || usize::from(sn) != st.len() {
+        return false;
+    }
+    let champs = |n: &str| -> Vec<String> { n.split_once(':').map(|(_, r)| r.split(',').map(str::to_string).collect()).unwrap_or_default() };
+    let cliquables: Vec<Vec<String>> = st
+        .iter()
+        .map(|n| champs(n))
+        .filter(|c| c.len() == 11 && (["button", "a"].contains(&c[0].as_str()) || ["rbutton", "rlink"].contains(&c[1].as_str()) || c[2] == "t1" || c[10] == "o1"))
+        .collect();
+    cliquables.len() == 1 && cliquables[0][6] == "e3" && (cliquables[0][4] == "s1" || cliquables[0][5] == "i1")
+}
 
 /// La décision de cliquer (pure, testée), sur la page EXACTE vue chez Seb : hôte www, chemin `/id/login` (ou, 0.284.0,
 /// `/id/login/switch-account` : la même page vue chez Seb le 27/12 au soir, mêmes gardes) sans préfixe de langue, aucun
 /// défi, aucun « Continuer », le titre de la liste fermée dans la langue du document, une page stable et complète, un seul
 /// « autre compte », « Gérer les comptes » reconnu (0.284.0, relecture I1 d), le conteneur, exactement UNE carte (deux
-/// comptes retenus : Frogtend ne choisit pas), et la forme de la carte vérifiée (`FORME_CARTE_VERIFIEE`). `Err` : la
+/// comptes retenus : Frogtend ne choisit pas), 0.285.0 : la carte SEUL cliquable de la zone (`u`), un bouton ou un rôle
+/// bouton avec son chevron (`chevron`), et la structure relevée qui le confirme (`structure_de_la_carte`). `Err` : la
 /// raison (`PAS_DE_CLIC`).
 pub fn cliquable(r: &RelevePage) -> Result<(), &'static str> {
-    cliquable_selon(r, FORME_CARTE_VERIFIEE)
-}
-
-/// La décision (pure, testée), la garde de la forme de la carte en paramètre (les tests la lèvent pour éprouver toutes
-/// les autres gardes) ; elle passe en DERNIER, pour que la cause relevée reste la plus parlante.
-pub fn cliquable_selon(r: &RelevePage, forme_carte_verifiee: bool) -> Result<(), &'static str> {
     if r.h != "www" {
         return Err("hote");
     }
@@ -465,13 +518,16 @@ pub fn cliquable_selon(r: &RelevePage, forme_carte_verifiee: bool) -> Result<(),
     if r.k != 1 {
         return Err("plusieurs_comptes");
     }
-    // Relecture B1 : la carte porte son chevron (`svg`) ; la forme minimale (svg et au moins 3 éléments) est aussi exigée
-    // par le script lui-même.
-    if !dans(&BALISES_CARTE[..3], &r.ct) || !r.cr.iter().any(|c| c == "svg") {
+    // 0.285.0 (unicité) : la carte est le SEUL cliquable entre le titre et « autre compte ».
+    if r.u != 1 {
+        return Err("plusieurs_cliquables");
+    }
+    // 0.285.0 : un bouton ou un rôle bouton (jamais un lien), avec son chevron au dernier enfant (image ou svg).
+    if !dans(&["button", "role"], &r.ct) || !r.cr.iter().any(|c| c == "chevron") {
         return Err("signature");
     }
-    if !forme_carte_verifiee {
-        return Err("carte_non_verifiee");
+    if !structure_de_la_carte(&r.st, r.sn) {
+        return Err("structure");
     }
     Ok(())
 }
@@ -516,12 +572,16 @@ pub fn page_epic(u: &tauri::Url) -> bool {
 pub const ATTENTE_MAX_S: u64 = 45;
 /// L'attente la plus longue après le clic (la boutique, ou un défi).
 pub const APRES_CLIC_MAX_S: u64 = 30;
-/// Le plafond de la tentative entière (relevé, pause, clic, preuve).
-pub const TENTATIVE_MAX_S: u64 = 90;
+/// 0.285.0 : l'attente la plus longue après le clic « Sign in » (la boutique de nouveau, ou un défi).
+pub const APRES_CONNEXION_MAX_S: u64 = 30;
+/// Le plafond de la tentative entière (relevé, pause, clic, preuve ; 0.285.0 : pause et « Sign in » compris).
+pub const TENTATIVE_MAX_S: u64 = 120;
 
 /// La phase de la fenêtre de la confirmation, gardée par le cœur (jamais décidée par la page).
 pub const PHASE_AVANT: u8 = 0;
 pub const PHASE_APRES: u8 = 1;
+/// 0.285.0 : après le clic « Sign in » (mêmes scripts au chargement qu'après le clic sur la carte).
+pub const PHASE_CONNEXION: u8 = 2;
 
 /// Le script qu'une page reçoit à son chargement (liste fermée) : JAMAIS celui du clic (le cœur l'injecte lui-même, une
 /// fois).
@@ -537,7 +597,7 @@ const HOTE_BOUTIQUE: &str = "store.epicgames.com";
 /// la vérification « connecté » sur la boutique seulement, et le relevé ailleurs chez Epic (ses défis comptent).
 pub fn script_a_injecter(phase: u8, url: Option<&tauri::Url>) -> Option<Injection> {
     let u = url.filter(|u| page_epic(u))?;
-    if phase == PHASE_APRES && u.host_str() == Some(HOTE_BOUTIQUE) {
+    if (phase == PHASE_APRES || phase == PHASE_CONNEXION) && u.host_str() == Some(HOTE_BOUTIQUE) {
         return Some(Injection::Verification);
     }
     Some(Injection::Releve)
@@ -550,6 +610,8 @@ pub enum TitreConfirmation {
     Clic(RetourClic),
     /// La boutique (après le clic) : connecté ou pas.
     Boutique(bool),
+    /// 0.285.0 : le retour du script « Sign in ».
+    Connexion(RetourConnexion),
 }
 
 /// Le titre n'est cru QUE sur une page d'Epic, et « connecté » que sur la boutique après le clic (pur, testé).
@@ -561,7 +623,10 @@ pub fn titre_de_la_confirmation(url: Option<&tauri::Url>, titre: &str, phase: u8
     if let Some(c) = lire_titre_clic(titre) {
         return Some(TitreConfirmation::Clic(c));
     }
-    if phase == PHASE_APRES && u.host_str() == Some(HOTE_BOUTIQUE) {
+    if let Some(c) = lire_titre_connexion(titre) {
+        return Some(TitreConfirmation::Connexion(c));
+    }
+    if (phase == PHASE_APRES || phase == PHASE_CONNEXION) && u.host_str() == Some(HOTE_BOUTIQUE) {
         return crate::gratuits::lire_titre(titre).as_ref().and_then(crate::gratuits::compte_epic_vu).map(TitreConfirmation::Boutique);
     }
     None
@@ -617,7 +682,48 @@ pub enum Issue {
     InterrompuApresClic(&'static str),
     /// Relecture l5 : le script du clic n'a pas pu être injecté (aucun clic sûr ; l'épisode reste pris).
     ClicNonInjecte,
+    /// 0.285.0 (Seb 29/12) : clic sur la carte fait, la boutique a dit « pas connecté » (sans les deux cookies apparus) :
+    /// l'étape « Sign in » (au plus un clic). `boutons` : les « Sign in » vus (plafonné à 9) ; `ou` : où (`OU_SIGN_IN`,
+    /// « - » si le script n'a rien dit) ; `clic` : le script a cliqué (`Some(true)`), n'a pas cliqué ou n'a pas été
+    /// injecté (`Some(false)`), ou n'a rien rendu (`None`) ; `issue` : `ISSUES_CONNEXION` ; `defis` : les défis vus.
+    ApresConnexion { boutons: u8, ou: &'static str, clic: Option<bool>, issue: &'static str, defis: Vec<String> },
+    /// Relecture I2 : clic sur la carte fait, les DEUX cookies apparus mais la boutique a dit « pas connecté » : AUCUN
+    /// « Sign in », une revérification courte de la boutique (`REVERIFICATIONS`).
+    Reverifiee(&'static str),
 }
+
+/// Relecture I2 : les issues de la revérification (liste fermée). `fait` : la boutique « connecté » ET les deux cookies
+/// apparus ; `pas_connecte` : toujours pas ; `sans_preuve` : « connecté » sans la preuve des cookies ; `muette` : rien à
+/// temps ; `hors_epic` : navigation hors d'Epic refusée ; `autre_page` : une autre page d'Epic ; `non_rechargee` : la
+/// boutique n'a pas pu être rechargée (la page n'y était plus).
+pub const REVERIFICATIONS: [&str; 7] = ["fait", "pas_connecte", "sans_preuve", "muette", "hors_epic", "autre_page", "non_rechargee"];
+
+/// Relecture m6 : ce que l'étape d'après la carte a fait de « Sign in » (liste fermée, pour le fichier du relevé) :
+/// rien (« » : pas d'étape), cliqué, pas cliqué, inconnu (injecté sans retour), revérification sans clic.
+pub const SIGN_IN: [&str; 5] = ["", "clique", "non_clique", "inconnu", "reverification"];
+
+/// 0.285.0 : les issues de l'étape « Sign in » (liste fermée). `fait` : connexion PROUVÉE après le clic (la boutique
+/// « connecté » ET les deux cookies apparus) ; `defi` : un défi (aucune saisie) ; `retour_carte` : de nouveau la page
+/// « Ravis de vous retrouver » (JAMAIS un second clic sur la carte) ; `pas_connecte` : la boutique, toujours pas
+/// connecté ; `sans_preuve` : la boutique « connecté » sans les deux cookies apparus ; `muette` : rien de sûr à temps ;
+/// `hors_epic` : navigation hors d'Epic refusée ; `absent`, `plusieurs`, `hote` : pas de clic (aucun ou plusieurs
+/// « Sign in », pas la boutique) ; `non_injecte` : le script n'a pas pu partir ; `page_changee`, `adresse` : la page a
+/// changé pendant la pause (pas de clic).
+pub const ISSUES_CONNEXION: [&str; 13] = [
+    "fait",
+    "defi",
+    "retour_carte",
+    "pas_connecte",
+    "sans_preuve",
+    "muette",
+    "hors_epic",
+    "absent",
+    "plusieurs",
+    "hote",
+    "non_injecte",
+    "page_changee",
+    "adresse",
+];
 
 /// Les deux cookies de connexion sont-ils APPARUS (pur) ?
 fn deux_apparus(apparus: &[String]) -> bool {
@@ -635,8 +741,9 @@ pub fn interrompu_apres_clic(i: &Issue) -> Issue {
 }
 
 /// Ce que l'interface reçoit (liste fermée, la même que `ISSUES_CONFIRMATION_EPIC` de gratuits.svelte.ts, testée).
-pub const ISSUES_INTERFACE: [&str; 12] = [
+pub const ISSUES_INTERFACE: [&str; 15] = [
     "confirme",
+    "fait_apres_connexion",
     "defi",
     "page_inconnue",
     "plusieurs_comptes",
@@ -648,6 +755,8 @@ pub const ISSUES_INTERFACE: [&str; 12] = [
     "a_verifier",
     "sans_souvenir",
     "deja_connecte",
+    "pas_reconnecte",
+    "pas_reconnecte_sign_in",
 ];
 
 impl Issue {
@@ -681,7 +790,14 @@ impl Issue {
             Issue::HorsEpicApresClic => "hors_epic_apres_clic",
             Issue::InterrompuApresClic(_) => "interrompu_apres_clic",
             Issue::ClicNonInjecte => "clic_non_injecte",
+            Issue::ApresConnexion { .. } => "apres_connexion",
+            Issue::Reverifiee(_) => "reverifiee",
         }
+    }
+
+    /// 0.285.0 : une RÉUSSITE prouvée (pure) : la carte seule, ou la carte puis « Sign in ».
+    pub fn reussie(&self) -> bool {
+        matches!(self, Issue::Confirme | Issue::ApresConnexion { issue: "fait", .. } | Issue::Reverifiee("fait"))
     }
 
     /// La précision de l'issue (codes seulement) : la raison du « pas de clic », le refus de la page, les défis, ce que la
@@ -696,6 +812,9 @@ impl Issue {
             Issue::SansPreuve { vu: None, .. } => "muette".into(),
             Issue::HorsEpicApresClic => "hors_epic".into(),
             Issue::InterrompuApresClic(c) => (*c).to_string(),
+            Issue::ApresConnexion { issue: "defi", defis, .. } => format!("connexion_defi,{}", liste(defis)),
+            Issue::ApresConnexion { issue, .. } => format!("connexion_{issue}"),
+            Issue::Reverifiee(r) => format!("reverification_{r}"),
             _ => String::new(),
         }
     }
@@ -709,11 +828,24 @@ impl Issue {
     /// - `interrompu` : une interruption APRÈS le clic (l'interface la traite comme `non_tente`) ;
     /// - `a_verifier` : les deux cookies sont apparus mais la boutique s'est tue (jamais un échec : l'interface relance la
     ///   vérification avant de dire quoi que ce soit) ;
-    /// - `sans_souvenir` : « Se souvenir de moi » absent (Epic demandera le mot de passe) ; `deja_connecte` : connecté.
+    /// - `sans_souvenir` : « Se souvenir de moi » absent (Epic demandera le mot de passe) ; `deja_connecte` : connecté ;
+    /// - relecture : `pas_reconnecte` / `pas_reconnecte_sign_in` : la boutique ne t'a pas reconnecté après la carte (sans,
+    ///   ou après, le clic « Sign in ») ; jamais « délai » ; l'interface revérifie avant de le dire.
     pub fn pour_interface(&self) -> &'static str {
         match self {
             Issue::Confirme => "confirme",
-            Issue::DefiApresClic(_) | Issue::PasDeClic("defi") => "defi",
+            // 0.285.0 : la carte puis « Sign in » : réussite prouvée, dite à part ; relecture I3 : la boutique « connecté »
+            // avant tout clic « Sign in » (ou la revérification, I2) : la carte seule a suffi.
+            Issue::ApresConnexion { issue: "fait", clic: Some(true), .. } => "fait_apres_connexion",
+            Issue::ApresConnexion { issue: "fait", .. } | Issue::Reverifiee("fait") => "confirme",
+            Issue::DefiApresClic(_) | Issue::PasDeClic("defi") | Issue::ApresConnexion { issue: "defi", .. } => "defi",
+            // 0.285.0 (constat de Seb du 28/12) : la boutique atteinte mais PAS connecté, avec ou sans « Sign in » : jamais
+            // une réussite. Relecture : une cause à part (jamais « délai »), « Sign in » cliqué ou non ; l'interface
+            // revérifie la connexion avant de le dire.
+            Issue::ApresConnexion { issue: "pas_connecte" | "retour_carte" | "absent" | "plusieurs" | "hote", clic: Some(true), .. } => "pas_reconnecte_sign_in",
+            Issue::ApresConnexion { issue: "pas_connecte" | "retour_carte" | "absent" | "plusieurs" | "hote", .. } => "pas_reconnecte",
+            Issue::SansPreuve { vu: Some(false), apparus } if !deux_apparus(apparus) => "pas_reconnecte",
+            Issue::ApresConnexion { .. } | Issue::Reverifiee(_) | Issue::SansPreuve { vu: Some(false), .. } => "a_verifier",
             Issue::PasDeClic("plusieurs_comptes") => "plusieurs_comptes",
             Issue::SansPreuve { vu: None, apparus } if deux_apparus(apparus) => "a_verifier",
             Issue::PasDeClic("instable") | Issue::Muette | Issue::SansPreuve { .. } => "delai",
@@ -737,7 +869,13 @@ impl Issue {
     /// Un échec compté pour la règle des deux (pur, testé) : défi, page inconnue, plusieurs comptes, et, après le clic,
     /// l'absence de preuve (délai compris). Un « délai » AVANT le clic (page muette ou instable) ne compte pas.
     pub fn echec_compte(&self) -> bool {
-        matches!(self.pour_interface(), "defi" | "page_inconnue" | "plusieurs_comptes") || (matches!(self, Issue::SansPreuve { .. }) && self.pour_interface() == "delai")
+        matches!(self.pour_interface(), "defi" | "page_inconnue" | "plusieurs_comptes")
+            || (matches!(self, Issue::SansPreuve { .. }) && self.pour_interface() == "delai")
+            // 0.285.0 : la boutique a dit « pas connecté » : un échec compté, même rendu « à vérifier ».
+            || matches!(self, Issue::SansPreuve { vu: Some(false), .. })
+            || (matches!(self, Issue::ApresConnexion { .. }) && !self.reussie())
+            // Relecture I2 : la revérification sans la preuve (sauf la boutique muette, comme `SansPreuve` muette).
+            || (matches!(self, Issue::Reverifiee(_)) && !self.reussie() && *self != Issue::Reverifiee("muette"))
     }
 
     /// Une visite a eu lieu (la visite est datée, une page d'Epic a été demandée) : son issue va dans le fichier du
@@ -763,7 +901,7 @@ impl Issue {
 /// nouvelle visite avant une connexion) ; relecture I5 : une page muette ou instable avant le clic compte une muette, et
 /// la deuxième prend l'épisode (jamais un échec de la règle des deux) ; sinon rien à écrire.
 pub fn tentative_apres(t: Tentative, issue: &Issue) -> Option<Tentative> {
-    if *issue == Issue::Confirme {
+    if issue.reussie() {
         return Some(Tentative { derniere: t.derniere, ..Tentative::default() });
     }
     if issue.echec_compte() {
@@ -940,6 +1078,23 @@ pub(crate) trait SuiviReleve {
     fn echeance(&mut self, secondes: u64);
     /// Une tranche de 250 ms.
     async fn attendre(&mut self);
+    /// 0.285.0 : le retour du script « Sign in », s'il est arrivé.
+    fn connexion(&mut self) -> Option<RetourConnexion>;
+    /// 0.285.0 : la page est sur la boutique (`adresse_boutique`).
+    fn adresse_boutique(&self) -> bool;
+    /// 0.285.0 : passe en phase « connexion » puis injecte UNE fois le script « Sign in » ; faux s'il n'a pas pu partir.
+    fn injecter_connexion(&mut self) -> bool;
+    /// 0.285.0 : les noms (et domaines) des cookies d'Epic relus maintenant (jamais une valeur).
+    async fn noms_cookies(&self) -> Option<Vec<(String, String)>>;
+    /// Relecture I2 : recharge la boutique (la même adresse, seulement si la page y est encore) ; faux sinon.
+    fn recharger_boutique(&mut self) -> bool;
+}
+
+/// 0.285.0 : ce qu'une pause précède (le clic sur la carte, ou le clic « Sign in ») : l'adresse exigée diffère.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cible {
+    Carte,
+    Connexion,
 }
 
 /// L'attente du relevé (testée) : le relevé, sinon le premier arrêt vu — hors d'Epic, fenêtre de la personne, autre
@@ -970,7 +1125,7 @@ pub(crate) async fn suivre_releve<S: SuiviReleve>(s: &mut S) -> Issue {
 
 /// Les arrêts relus avant le clic (testés) : la personne (sa fenêtre, « Me reconnecter »), le profil et la partie, la
 /// fenêtre fermée, une navigation hors d'Epic, un NOUVEAU relevé (un autre document), l'adresse.
-pub(crate) async fn arrets_avant_clic<S: SuiviReleve>(s: &mut S) -> Result<(), Issue> {
+pub(crate) async fn arrets_avant_clic<S: SuiviReleve>(s: &mut S, cible: Cible) -> Result<(), Issue> {
     if s.fenetre_de_la_personne() {
         return Err(Issue::FenetreDeLaPersonne);
     }
@@ -986,7 +1141,11 @@ pub(crate) async fn arrets_avant_clic<S: SuiviReleve>(s: &mut S) -> Result<(), I
     if s.releve().is_some() {
         return Err(Issue::PasDeClic("page_changee"));
     }
-    if !s.adresse_de_clic() {
+    let adresse = match cible {
+        Cible::Carte => s.adresse_de_clic(),
+        Cible::Connexion => s.adresse_boutique(),
+    };
+    if !adresse {
         // Relecture l3 : la fenêtre fermée (ou celle de la personne ouverte) entre deux lectures n'est pas une page
         // inconnue : relues avant de conclure.
         if s.fenetre_de_la_personne() {
@@ -1002,12 +1161,12 @@ pub(crate) async fn arrets_avant_clic<S: SuiviReleve>(s: &mut S) -> Result<(), I
 
 /// La pause naturelle avant le clic (testée) : `n` tranches de 250 ms, les arrêts relus AVANT chaque tranche, puis une
 /// dernière fois juste avant le clic (la fenêtre de la personne qui s'ouvre gagne tout de suite).
-pub(crate) async fn attendre_le_delai<S: SuiviReleve>(s: &mut S, n: u32) -> Result<(), Issue> {
+pub(crate) async fn attendre_le_delai<S: SuiviReleve>(s: &mut S, n: u32, cible: Cible) -> Result<(), Issue> {
     for _ in 0..n {
-        arrets_avant_clic(s).await?;
+        arrets_avant_clic(s, cible).await?;
         s.attendre().await;
     }
-    arrets_avant_clic(s).await
+    arrets_avant_clic(s, cible).await
 }
 
 /// Ce que l'attente après le clic a vu (liste fermée).
@@ -1080,6 +1239,202 @@ pub fn issue_apres_clic(vu: Option<bool>, hors_epic: bool, avant: &[String], apr
     Issue::SansPreuve { vu: if hors_epic { None } else { vu }, apparus }
 }
 
+/// 0.285.0 (Seb 29/12) : l'étape « Sign in » est-elle à tenter (pure, testée) ? Seulement APRÈS le clic sur la carte,
+/// quand la BOUTIQUE a dit « pas connecté » (vérification réelle) et que la preuve manque. Relecture I2 : JAMAIS si les
+/// deux cookies de connexion sont apparus (Epic a reconnecté, la boutique est en retard : on la revérifie, sans clic).
+/// Une seule fois : l'appelant ne l'appelle qu'une fois par visite, et la visite ne suit qu'un épisode (le clic sur la
+/// carte le prend).
+pub fn connexion_a_tenter(issue: &Issue) -> bool {
+    matches!(issue, Issue::SansPreuve { vu: Some(false), apparus } if !deux_apparus(apparus))
+}
+
+/// Relecture I2 : la revérification de la boutique est-elle à tenter (pure, testée) ? Après le clic sur la carte, la
+/// boutique « pas connecté » mais les DEUX cookies apparus.
+pub fn reverification_a_tenter(issue: &Issue) -> bool {
+    matches!(issue, Issue::SansPreuve { vu: Some(false), apparus } if deux_apparus(apparus))
+}
+
+/// Relecture I2 : l'attente la plus longue de la revérification (la boutique rechargée).
+pub const REVERIFICATION_MAX_S: u64 = 20;
+
+/// Relecture m6 : ce que l'étape d'après la carte rend : l'issue, les noms des cookies relus à sa fin (le diagnostic
+/// `apres` ; `None` : non relus), et ce qu'elle a fait de « Sign in » (`SIGN_IN`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SecondeEtape {
+    pub issue: Issue,
+    pub apres: Option<Vec<(String, String)>>,
+    pub sign_in: &'static str,
+}
+
+/// Les messages en attente vidés (un relevé, un retour ou un verdict de la boutique d'AVANT ne compte jamais).
+fn vider<S: SuiviReleve>(s: &mut S) {
+    for _ in 0..VIDAGE_MAX {
+        if s.releve().is_none() && s.boutique().is_none() && s.connexion().is_none() && s.clic().is_none() {
+            break;
+        }
+    }
+}
+
+/// Les noms des cookies relus à la fin de l'étape, sauf si la personne a ouvert sa fenêtre (on ne lit rien pendant
+/// qu'elle se connecte) ou si une interruption l'a arrêtée.
+async fn relire_apres<S: SuiviReleve>(s: &mut S, issue: Issue, deja: Option<Vec<(String, String)>>, sign_in: &'static str) -> SecondeEtape {
+    let apres = match deja {
+        Some(l) => Some(l),
+        None if matches!(issue, Issue::InterrompuApresClic(_)) || s.fenetre_de_la_personne() => None,
+        None => s.noms_cookies().await,
+    };
+    SecondeEtape { issue, apres, sign_in }
+}
+
+/// 0.285.0 : l'étape « Sign in » (testée avec un faux), après le clic sur la carte et une boutique « pas connecté » :
+/// les messages en attente vidés, la pause naturelle (`n` tranches, arrêts relus, la boutique exigée ; relecture I3 : la
+/// boutique relue AVANT chaque tranche et avant l'injection : « connecté » → la preuve, SANS injecter), UNE injection
+/// du script « Sign in », puis l'attente (30 s au plus) : la boutique « connecté » → la preuve (les deux cookies
+/// apparus) ; le script n'a pas cliqué → arrêt ; un défi → arrêt ; la page « Ravis de vous retrouver » de nouveau →
+/// arrêt, JAMAIS un second clic sur la carte ; « pas connecté » → arrêt. Jamais un second « Sign in ».
+pub(crate) async fn tenter_la_connexion<S: SuiviReleve>(s: &mut S, n: u32, avant: &[String]) -> SecondeEtape {
+    let (mut boutons, mut ou, mut clic): (u8, &'static str, Option<bool>) = (0, "-", Some(false));
+    let fin = |boutons: u8, ou: &'static str, clic: Option<bool>, issue: &'static str, defis: Vec<String>| Issue::ApresConnexion { boutons, ou, clic, issue, defis };
+    let code = |clic: Option<bool>| match clic {
+        Some(true) => "clique",
+        Some(false) => "non_clique",
+        None => "inconnu",
+    };
+    vider(s);
+    for i in 0..=n {
+        if s.boutique() == Some(true) {
+            let (issue, apres) = preuve_de_la_boutique(s, avant).await;
+            return relire_apres(s, fin(0, ou, clic, issue, vec![]), apres, code(clic)).await;
+        }
+        match arrets_avant_clic(s, Cible::Connexion).await {
+            Ok(()) => {}
+            Err(e) => {
+                let issue = match e {
+                    Issue::PasDeClic("adresse") => fin(0, ou, clic, "adresse", vec![]),
+                    Issue::PasDeClic(_) => fin(0, ou, clic, "page_changee", vec![]),
+                    Issue::HorsEpic => fin(0, ou, clic, "hors_epic", vec![]),
+                    i => interrompu_apres_clic(&i),
+                };
+                return relire_apres(s, issue, None, code(clic)).await;
+            }
+        }
+        if i < n {
+            s.attendre().await;
+        }
+    }
+    if !s.injecter_connexion() {
+        return relire_apres(s, fin(0, ou, clic, "non_injecte", vec![]), None, code(clic)).await;
+    }
+    clic = None;
+    s.echeance(APRES_CONNEXION_MAX_S);
+    let mut refus: Option<(&'static str, Vec<String>)> = None;
+    loop {
+        if let Some(c) = s.connexion() {
+            boutons = c.n.min(BOUTONS_MAX);
+            ou = OU_SIGN_IN.iter().find(|x| **x == c.o).copied().unwrap_or("-");
+            match c.k.as_str() {
+                "clique" => clic = Some(true),
+                k => {
+                    clic = Some(false);
+                    refus = Some((CONNEXIONS.iter().find(|x| **x == k).copied().filter(|x| *x != "clique").unwrap_or("hote"), c.d));
+                }
+            }
+        }
+        // Relecture I3 : la boutique « connecté » passe AVANT tout le reste (la preuve se lit, jamais un clic de plus).
+        match s.boutique() {
+            Some(true) => {
+                let (issue, apres) = preuve_de_la_boutique(s, avant).await;
+                return relire_apres(s, fin(boutons, ou, clic, issue, vec![]), apres, code(clic)).await;
+            }
+            Some(false) if refus.is_none() => return relire_apres(s, fin(boutons, ou, clic, "pas_connecte", vec![]), None, code(clic)).await,
+            _ => {}
+        }
+        if let Some((issue, d)) = refus.take() {
+            let d = if issue == "defi" { d } else { vec![] };
+            return relire_apres(s, fin(boutons, ou, clic, issue, d), None, code(clic)).await;
+        }
+        if let Some(r) = s.releve() {
+            if !r.d.is_empty() {
+                return relire_apres(s, fin(boutons, ou, clic, "defi", r.d), None, code(clic)).await;
+            }
+            if r.t != "aucun" {
+                return relire_apres(s, fin(boutons, ou, clic, "retour_carte", vec![]), None, code(clic)).await;
+            }
+        }
+        if let Some(i) = interruption_apres(s).await {
+            return relire_apres(s, i, None, code(clic)).await;
+        }
+        if s.hors_epic() {
+            return relire_apres(s, fin(boutons, ou, clic, "hors_epic", vec![]), None, code(clic)).await;
+        }
+        if s.ecoulee() {
+            return relire_apres(s, fin(boutons, ou, clic, "muette", vec![]), None, code(clic)).await;
+        }
+        s.attendre().await;
+    }
+}
+
+/// La boutique a dit « connecté » : les noms des cookies relus (sauf si la personne a ouvert sa fenêtre), puis la
+/// preuve (`fait`) ou non (`sans_preuve`).
+async fn preuve_de_la_boutique<S: SuiviReleve>(s: &mut S, avant: &[String]) -> (&'static str, Option<Vec<(String, String)>>) {
+    let apres = if s.fenetre_de_la_personne() { None } else { s.noms_cookies().await };
+    (if preuve_confirmation(avant, &apres, Some(true)) { "fait" } else { "sans_preuve" }, apres)
+}
+
+/// Relecture I1 : les arrêts d'une attente APRÈS le clic (la personne, la partie, le profil, la fenêtre fermée) :
+/// toujours `InterrompuApresClic`.
+async fn interruption_apres<S: SuiviReleve>(s: &mut S) -> Option<Issue> {
+    if s.fenetre_de_la_personne() {
+        return Some(interrompu_apres_clic(&Issue::FenetreDeLaPersonne));
+    }
+    if let Some(i) = s.interruption().await {
+        return Some(interrompu_apres_clic(&Issue::from(i)));
+    }
+    if s.fermee() {
+        return Some(interrompu_apres_clic(&Issue::Fermee));
+    }
+    None
+}
+
+/// Relecture I2 : la revérification (testée avec un faux), quand les deux cookies sont apparus mais que la boutique a
+/// dit « pas connecté » : les messages vidés, la boutique RECHARGÉE (sans aucun clic), puis l'attente (20 s au plus, dans
+/// le plafond de la tentative) : « connecté » → la preuve ; « pas connecté », une autre page, la sortie d'Epic ou rien à
+/// temps → à vérifier, sans clic.
+pub(crate) async fn reverifier_la_boutique<S: SuiviReleve>(s: &mut S, avant: &[String]) -> SecondeEtape {
+    const R: &str = "reverification";
+    vider(s);
+    if !s.recharger_boutique() {
+        return relire_apres(s, Issue::Reverifiee("non_rechargee"), None, R).await;
+    }
+    s.echeance(REVERIFICATION_MAX_S);
+    loop {
+        match s.boutique() {
+            Some(true) => {
+                let (issue, apres) = preuve_de_la_boutique(s, avant).await;
+                return relire_apres(s, Issue::Reverifiee(issue), apres, R).await;
+            }
+            Some(false) => return relire_apres(s, Issue::Reverifiee("pas_connecte"), None, R).await,
+            None => {}
+        }
+        if s.releve().is_some() {
+            return relire_apres(s, Issue::Reverifiee("autre_page"), None, R).await;
+        }
+        if let Some(i) = interruption_apres(s).await {
+            return relire_apres(s, i, None, R).await;
+        }
+        if s.hors_epic() {
+            return relire_apres(s, Issue::Reverifiee("hors_epic"), None, R).await;
+        }
+        if s.ecoulee() {
+            return relire_apres(s, Issue::Reverifiee("muette"), None, R).await;
+        }
+        s.attendre().await;
+    }
+}
+
+/// 0.285.0 : le plus de messages en attente vidés avant l'étape « Sign in » (jamais une boucle sans fin).
+pub const VIDAGE_MAX: u32 = 50;
+
 /// Le bilan d'une confirmation (ce que la commande journalise, range et rend).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bilan {
@@ -1094,14 +1449,16 @@ pub struct Bilan {
     pub avant: Vec<String>,
     /// Le script du clic a été injecté.
     pub clic: bool,
-    /// Les cookies de connexion présents après le clic.
+    /// Les cookies de connexion présents après le clic (relecture m6 : après l'étape suivante, s'il y en a eu une).
     pub apres: Vec<String>,
+    /// Relecture m6 : ce que l'étape d'après la carte a fait de « Sign in » (`SIGN_IN`).
+    pub sign_in: &'static str,
 }
 
 impl Bilan {
     /// Un arrêt avant toute visite.
     pub fn sans_visite(issue: Issue) -> Self {
-        Bilan { issue, visite: false, releve: None, duree_releve_ms: 0, avant: Vec::new(), clic: false, apres: Vec::new() }
+        Bilan { issue, visite: false, releve: None, duree_releve_ms: 0, avant: Vec::new(), clic: false, apres: Vec::new(), sign_in: "" }
     }
 }
 
@@ -1184,6 +1541,21 @@ pub fn journal(profil: &str, issue: &Issue, duree_ms: u128) -> String {
         Issue::HorsEpicApresClic => format!("{debut} : clic fait, puis navigation hors d'Epic refusée, en {duree_ms} ms"),
         Issue::InterrompuApresClic(c) => format!("{debut} : clic fait, puis arrêt ({c}), en {duree_ms} ms"),
         Issue::ClicNonInjecte => format!("{debut} : arrêt (le script du clic n'a pas pu être injecté)"),
+        Issue::ApresConnexion { boutons, ou, clic, issue, defis } => format!(
+            "{debut} : clic fait, boutique pas connectée ; « Sign in » vus {} (où {}), clic {}, résultat {}, défis {}, en {duree_ms} ms",
+            boutons.min(&BOUTONS_MAX),
+            if dans(&OU_SIGN_IN, ou) { ou } else { "-" },
+            match clic {
+                Some(c) => oui(*c),
+                None => "inconnu",
+            },
+            if dans(&ISSUES_CONNEXION, issue) { issue } else { "?" },
+            liste(defis)
+        ),
+        Issue::Reverifiee(r) => format!(
+            "{debut} : clic fait, boutique pas connectée malgré les deux cookies apparus ; revérification sans clic : {}, en {duree_ms} ms",
+            if dans(&REVERIFICATIONS, r) { r } else { "?" }
+        ),
     }
 }
 
@@ -1235,6 +1607,9 @@ pub struct FichierReleve {
     /// 0.282.0 : la connexion a été prouvée.
     #[serde(default)]
     pub preuve: bool,
+    /// Relecture m6 : ce que l'étape d'après la carte a fait de « Sign in » (`SIGN_IN` ; vide : pas d'étape).
+    #[serde(default)]
+    pub sign_in: String,
 }
 
 impl FichierReleve {
@@ -1249,7 +1624,8 @@ impl FichierReleve {
             cause: b.issue.cause(),
             clic: b.clic,
             apres: b.apres.clone(),
-            preuve: b.issue == Issue::Confirme,
+            preuve: b.issue.reussie(),
+            sign_in: if dans(&SIGN_IN, b.sign_in) { b.sign_in.into() } else { String::new() },
         }
     }
 }
@@ -1271,7 +1647,28 @@ mod tests {
         Tentative { episode_tente, derniere, echecs, muettes: 0 }
     }
 
-    /// La page vue chez Seb, relevée (le cas où le clic part).
+    /// 0.285.0 : la STRUCTURE réelle relevée chez Seb le 29/12 (switch-account, codes seulement) : la carte est le div de
+    /// rôle bouton (d2), son chevron une image (d4:img), puis une ligne de texte non cliquable.
+    const STRUCTURE_REELLE: [&str; 12] = [
+        "d1:ul,r-,t0,p0,s0,i1,e1,l0,x0,n0,o0",
+        "d2:div,rbutton,t1,p1,s0,i1,e3,l1,x0,n1,o0",
+        "d3:div,r-,t0,p1,s0,i0,e0,l0,x0,n0,o0",
+        "d3:div,r-,t0,p1,s0,i0,e2,l0,x0,n0,o0",
+        "d4:span,r-,t0,p1,s0,i0,e1,l0,x0,n0,o0",
+        "d5:p,r-,t0,p1,s0,i0,e0,l0,x0,n0,o0",
+        "d4:p,r-,t0,p1,s0,i0,e0,l0,x0,n0,o0",
+        "d3:div,r-,t0,p1,s0,i1,e1,l0,x0,n0,o0",
+        "d4:img,r-,t0,p1,s0,i0,e0,l0,x0,n0,o0",
+        "d1:div,r-,t0,p0,s0,i0,e1,l0,x0,n0,o0",
+        "d2:div,r-,t0,p0,s0,i0,e1,l0,x0,n0,o0",
+        "d3:p,r-,t0,p0,s0,i0,e0,l0,x0,n1,o0",
+    ];
+    fn structure_reelle() -> Vec<String> {
+        STRUCTURE_REELLE.iter().map(|n| n.to_string()).collect()
+    }
+
+    /// La page vue chez Seb, relevée (le cas où le clic part) : 0.285.0, les codes que la 0.285.0 rend sur la vraie
+    /// page (carte de rôle bouton, chevron en image, seule cliquable, structure réelle).
     fn page() -> RelevePage {
         RelevePage {
             h: "www".into(),
@@ -1285,15 +1682,16 @@ mod tests {
             s: true,
             t: "fr".into(),
             k: 1,
+            u: 1,
             a: 1,
             g: true,
             cn: true,
-            ct: "button".into(),
-            cr: vec!["svg".into()],
+            ct: "role".into(),
+            cr: vec!["img".into(), "id".into(), "chevron".into()],
             v: false,
             rs: true,
-            st: vec![],
-            sn: 0,
+            st: structure_reelle(),
+            sn: 12,
         }
     }
 
@@ -1634,6 +2032,390 @@ mod tests {
     }
 
     /// S-I3 : scripts, titres et navigation de la fenêtre de la confirmation, chacun par sa fonction pure.
+
+    // ───────────── 0.285.0 (Seb 29/12) : l'étape « Sign in » ─────────────
+
+    fn rcoo(k: &str, d: &[&str], n: u8, o: &str) -> RetourConnexion {
+        RetourConnexion { k: k.into(), d: d.iter().map(|x| x.to_string()).collect(), n, o: o.into() }
+    }
+    fn rco(k: &str, d: &[&str], n: u8) -> RetourConnexion {
+        rcoo(k, d, n, "doc")
+    }
+    fn etape(f: &mut Faux) -> SecondeEtape {
+        tauri::async_runtime::block_on(tenter_la_connexion(f, 4, &[]))
+    }
+    fn connexion(f: &mut Faux) -> Issue {
+        etape(f).issue
+    }
+    fn reverifier(f: &mut Faux) -> SecondeEtape {
+        tauri::async_runtime::block_on(reverifier_la_boutique(f, &[]))
+    }
+    fn apres_sign_in(boutons: u8, clic: bool, issue: &'static str, defis: &[&str]) -> Issue {
+        Issue::ApresConnexion { boutons, ou: "doc", clic: Some(clic), issue, defis: defis.iter().map(|x| x.to_string()).collect() }
+    }
+    /// L'étape arrêtée AVANT l'injection (aucun « Sign in » vu ni cliqué).
+    fn sans_sign_in(issue: &'static str) -> Issue {
+        Issue::ApresConnexion { boutons: 0, ou: "-", clic: Some(false), issue, defis: vec![] }
+    }
+    fn deux_cookies() -> Option<Vec<(String, String)>> {
+        nd(&[("EPIC_SSO", ".epicgames.com"), ("EPIC_BEARER_TOKEN", ".epicgames.com")])
+    }
+
+    /// Constat de Seb du 28/12 : le clic sur la carte a mené à la boutique NON connectée. La preuve repose sur la
+    /// vérification réelle (la boutique « connecté » ET les deux cookies apparus), jamais sur l'arrivée à la boutique :
+    /// ce cas n'est jamais une réussite, il est compté, et c'est lui SEUL qui ouvre l'étape « Sign in ».
+    #[test]
+    fn la_boutique_atteinte_mais_pas_connecte_n_est_jamais_une_reussite() {
+        let i = issue_apres_clic(Some(false), false, &[], &None);
+        assert_eq!(i, Issue::SansPreuve { vu: Some(false), apparus: vec![] });
+        assert!(!i.reussie());
+        assert_eq!(i.pour_interface(), "pas_reconnecte");
+        assert!(i.echec_compte());
+        assert!(connexion_a_tenter(&i) && !reverification_a_tenter(&i));
+        // Un seul des deux cookies apparu : toujours l'étape « Sign in ».
+        let un = issue_apres_clic(Some(false), false, &[], &nd(&[("EPIC_SSO", ".epicgames.com")]));
+        assert!(connexion_a_tenter(&un) && !reverification_a_tenter(&un));
+        // Relecture I2 : les deux cookies apparus, la boutique encore « pas connecté » : JAMAIS « Sign in », la boutique
+        // revérifiée (sans clic) ; et jamais une réussite.
+        let deux = issue_apres_clic(Some(false), false, &[], &deux_cookies());
+        assert!(!deux.reussie() && !connexion_a_tenter(&deux) && reverification_a_tenter(&deux));
+        assert_eq!(deux.pour_interface(), "a_verifier");
+        // Rien d'autre n'ouvre l'une ou l'autre : connecté, muette, sortie d'Epic, défi, refus, la seconde étape elle-même.
+        for non in [
+            Issue::Confirme,
+            issue_apres_clic(Some(true), false, &[], &None),
+            issue_apres_clic(None, false, &[], &None),
+            issue_apres_clic(None, false, &[], &deux_cookies()),
+            issue_apres_clic(Some(false), true, &[], &None),
+            issue_apres_clic(Some(false), true, &[], &deux_cookies()),
+            Issue::DefiApresClic(vec!["mdp".into()]),
+            Issue::ClicRefuse("refus".into()),
+            Issue::PasDeClic("sans_carte"),
+            apres_sign_in(1, true, "pas_connecte", &[]),
+            Issue::Reverifiee("pas_connecte"),
+        ] {
+            assert!(!connexion_a_tenter(&non) && !reverification_a_tenter(&non), "{non:?}");
+        }
+    }
+
+    #[test]
+    fn le_retour_du_sign_in_ne_passe_que_des_codes_de_la_liste() {
+        let c = |j: &str| lire_titre_connexion(&format!("{PREFIXE_CONNEXION}{j}"));
+        assert_eq!(c(r#"{"k":"clique","d":[],"n":1,"o":"doc"}"#), Some(rco("clique", &[], 1)));
+        assert_eq!(c(r#"{"k":"defi","d":["mdp"],"n":1,"o":"shadow"}"#), Some(rcoo("defi", &["mdp"], 1, "shadow")));
+        for k in CONNEXIONS {
+            for o in OU_SIGN_IN {
+                assert!(c(&format!(r#"{{"k":"{k}","d":[],"n":0,"o":"{o}"}}"#)).is_some(), "{k} {o}");
+            }
+        }
+        for faux in [
+            r#"{"k":"cliqué","d":[],"n":1,"o":"doc"}"#,
+            r#"{"k":"clique","d":["Seb"],"n":1,"o":"doc"}"#,
+            r#"{"k":"clique","d":[],"n":10,"o":"doc"}"#,
+            r#"{"k":"clique","d":[],"n":1,"o":"doc","nom":"x"}"#,
+            r#"{"k":"clique","d":[]}"#,
+            r#"{"k":"clique","d":[],"n":1}"#,
+            r#"{"k":"clique","d":[],"n":1,"o":"ombre"}"#,
+            r#"{"k":"clique","d":[],"n":1,"o":"-"}"#,
+            r#"{"k":"clique","d":["mdp","mdp"],"n":1,"o":"doc"}"#,
+            "x",
+        ] {
+            assert_eq!(c(faux), None, "{faux}");
+        }
+        assert_eq!(lire_titre_connexion(r#"{"k":"clique","d":[],"n":1,"o":"doc"}"#), None, "sans le préfixe");
+        assert_eq!(c(&format!(r#"{{"k":"clique","d":[],"n":1,"o":"doc"{}}}"#, " ".repeat(200))), None, "trop long");
+        // Le titre n'est cru que sur une page d'Epic ; la boutique, crue aussi après « Sign in ».
+        let u = |s: &str| tauri::Url::parse(s).unwrap();
+        let boutique = u("https://store.epicgames.com/fr/");
+        let t = r#"FROGTEND-CONNEXION:{"k":"clique","d":[],"n":1,"o":"doc"}"#;
+        assert_eq!(titre_de_la_confirmation(Some(&boutique), t, PHASE_CONNEXION), Some(TitreConfirmation::Connexion(rco("clique", &[], 1))));
+        assert_eq!(titre_de_la_confirmation(Some(&u("https://evil.com/")), t, PHASE_CONNEXION), None);
+        assert_eq!(titre_de_la_confirmation(Some(&boutique), "FROGTEND:CONNECTE", PHASE_CONNEXION), Some(TitreConfirmation::Boutique(true)));
+        assert_eq!(titre_de_la_confirmation(Some(&boutique), "FROGTEND:CONNEXION", PHASE_CONNEXION), Some(TitreConfirmation::Boutique(false)));
+        assert_eq!(script_a_injecter(PHASE_CONNEXION, Some(&boutique)), Some(Injection::Verification));
+        assert_eq!(script_a_injecter(PHASE_CONNEXION, Some(&u("https://www.epicgames.com/id/login"))), Some(Injection::Releve));
+        assert_eq!(script_a_injecter(PHASE_CONNEXION, Some(&u("https://evil.com/"))), None);
+    }
+
+    /// « Sign in » seulement sur la boutique : hôte en égalité stricte, quel que soit le chemin ou la langue.
+    #[test]
+    fn l_adresse_de_la_boutique_est_exacte() {
+        let u = |s: &str| tauri::Url::parse(s).unwrap();
+        for ok in ["https://store.epicgames.com/en-US/", "https://store.epicgames.com/fr/", "https://store.epicgames.com/", "https://store.epicgames.com/de/p/x?y=1"] {
+            assert!(adresse_boutique(&u(ok)), "{ok}");
+        }
+        for non in [
+            "http://store.epicgames.com/en-US/",
+            "https://www.epicgames.com/id/login",
+            "https://epicgames.com/store",
+            "https://store.epicgames.com.evil.com/",
+            "https://evilstore.epicgames.com/",
+            "https://www.store.epicgames.com/",
+            "https://STORE.epicgames.com.evil/",
+            "about:blank",
+        ] {
+            assert!(!adresse_boutique(&u(non)), "{non}");
+        }
+    }
+
+    /// Les cas de l'étape « Sign in », avec un faux (Seb 29/12).
+    #[test]
+    fn apres_sign_in_les_quatre_issues() {
+        // Connecté → réussite à part (« fait »), la boutique ET les deux cookies.
+        let mut f = Faux { connexion: Some((5, rco("clique", &[], 1))), boutique: Some((8, true)), cookies: deux_cookies(), ecoulee: Some(99), ..Faux::default() };
+        let e = etape(&mut f);
+        let i = e.issue.clone();
+        assert_eq!(i, apres_sign_in(1, true, "fait", &[]));
+        assert!(i.reussie());
+        assert_eq!(i.pour_interface(), "fait_apres_connexion");
+        assert!(!i.echec_compte());
+        assert_eq!(tentative_apres(t(true, 7, 1), &i), Some(t(false, 7, 0)), "la réussite rend l'épisode et remet à zéro");
+        assert_eq!(f.injections, 1);
+        // Relecture m6 : les cookies d'APRÈS « Sign in », et le vrai clic.
+        assert_eq!((e.apres, e.sign_in), (deux_cookies(), "clique"));
+        // La boutique « connecté » sans les deux cookies apparus : pas une réussite.
+        let mut f = Faux { connexion: Some((5, rco("clique", &[], 1))), boutique: Some((8, true)), cookies: nd(&[("EPIC_SSO", ".epicgames.com")]), ecoulee: Some(99), ..Faux::default() };
+        assert_eq!(connexion(&mut f), apres_sign_in(1, true, "sans_preuve", &[]));
+        // La fenêtre de la personne ouverte au moment de relire : les cookies ne sont pas lus, rien n'est prouvé.
+        let mut f = Faux { connexion: Some((5, rco("clique", &[], 1))), boutique: Some((8, true)), cookies: deux_cookies(), personne: Some(8), ecoulee: Some(99), ..Faux::default() };
+        let e = etape(&mut f);
+        assert!(!e.issue.reussie());
+        assert_eq!(e.apres, None, "rien n'est lu pendant que la personne se connecte");
+        // Un défi (mot de passe, code, captcha, adresse, saisie) sur la page suivante : arrêt, rien touché, un message.
+        for d in ["mdp", "code", "hcaptcha", "email", "saisie"] {
+            let mut f = Faux { connexion: Some((5, rco("clique", &[], 1))), releve: Some(9), releve_d: vec![d.into()], boutique: Some((12, true)), ecoulee: Some(99), ..Faux::default() };
+            let i = connexion(&mut f);
+            assert_eq!(i, apres_sign_in(1, true, "defi", &[d]), "{d}");
+            assert_eq!((i.pour_interface(), i.echec_compte()), ("defi", true));
+            assert_eq!(f.tour, 9, "arrêt tout de suite");
+        }
+        // De nouveau « Ravis de vous retrouver » : arrêt, AUCUN second clic sur la carte (aucune injection de plus).
+        let mut f = Faux { connexion: Some((5, rco("clique", &[], 1))), releve: Some(9), boutique: Some((12, true)), ecoulee: Some(99), ..Faux::default() };
+        let i = connexion(&mut f);
+        assert_eq!(i, apres_sign_in(1, true, "retour_carte", &[]));
+        assert_eq!((i.pour_interface(), i.echec_compte(), f.injections), ("pas_reconnecte_sign_in", true, 1));
+        // Une page d'Epic inconnue (titre « aucun », sans défi) : on attend la suite.
+        let mut f = Faux { connexion: Some((5, rco("clique", &[], 1))), releve: Some(9), releve_t: Some("aucun".into()), boutique: Some((12, false)), cookies: nd(&[]), ecoulee: Some(99), ..Faux::default() };
+        // Toujours pas connecté : compté, une cause à part (jamais « délai ») ; jamais un second « Sign in ».
+        let e = etape(&mut f);
+        let i = e.issue.clone();
+        assert_eq!(i, apres_sign_in(1, true, "pas_connecte", &[]));
+        assert_eq!((i.pour_interface(), i.echec_compte(), i.reussie(), f.injections), ("pas_reconnecte_sign_in", true, false, 1));
+        assert!(!connexion_a_tenter(&i) && !reverification_a_tenter(&i), "jamais une seconde étape");
+        assert_eq!((e.apres, e.sign_in), (nd(&[]), "clique"), "les cookies relus après « Sign in », même sans la preuve");
+        // Rien de sûr à temps : muette, à vérifier.
+        assert_eq!(connexion(&mut Faux { connexion: Some((5, rco("clique", &[], 1))), ecoulee: Some(20), ..Faux::default() }), apres_sign_in(1, true, "muette", &[]));
+        assert_eq!(connexion(&mut Faux { connexion: Some((5, rco("clique", &[], 1))), hors: Some(9), ecoulee: Some(20), ..Faux::default() }), apres_sign_in(1, true, "hors_epic", &[]));
+        // Le script injecté n'a jamais répondu : le clic est inconnu (ni oui, ni non).
+        let mut f = Faux { boutique: Some((9, false)), ecoulee: Some(99), ..Faux::default() };
+        let e = etape(&mut f);
+        assert_eq!(e.issue, Issue::ApresConnexion { boutons: 0, ou: "-", clic: None, issue: "pas_connecte", defis: vec![] });
+        assert_eq!((e.issue.pour_interface(), e.sign_in), ("pas_reconnecte", "inconnu"));
+        // Relecture m1 : l'endroit du « Sign in » (l'ombre ouverte) est gardé.
+        let i = connexion(&mut Faux { connexion: Some((5, rcoo("clique", &[], 1, "shadow"))), ecoulee: Some(20), ..Faux::default() });
+        assert_eq!(i, Issue::ApresConnexion { boutons: 1, ou: "shadow", clic: Some(true), issue: "muette", defis: vec![] });
+    }
+
+    /// Relecture I3 : la boutique dit « connecté » pendant la pause, ou juste avant l'injection : la preuve se lit, et
+    /// « Sign in » n'est JAMAIS injecté ; après l'injection, son « connecté » passe avant le retour du script.
+    #[test]
+    fn la_boutique_connectee_avant_le_sign_in_conclut_sans_l_injecter() {
+        // Tour 1 à 3 : pendant la pause ; tour 4 : juste avant l'injection (après la dernière tranche).
+        for tour in [1, 2, 4] {
+            let mut f = Faux { boutique: Some((tour, true)), cookies: deux_cookies(), ecoulee: Some(99), ..Faux::default() };
+            let e = etape(&mut f);
+            assert_eq!(e.issue, sans_sign_in("fait"), "tour {tour}");
+            assert!(e.issue.reussie());
+            assert_eq!(e.issue.pour_interface(), "confirme", "la carte seule a suffi");
+            assert_eq!((f.injections, e.sign_in, e.apres), (0, "non_clique", deux_cookies()));
+        }
+        // « Connecté » sans la preuve : pas une réussite, et toujours aucune injection.
+        let mut f = Faux { boutique: Some((2, true)), cookies: nd(&[("EPIC_SSO", ".epicgames.com")]), ecoulee: Some(99), ..Faux::default() };
+        assert_eq!((connexion(&mut f), f.injections), (sans_sign_in("sans_preuve"), 0));
+        // Un « pas connecté » pendant la pause n'arrête rien (la page le redit) : « Sign in » part.
+        let mut f = Faux { boutique: Some((2, false)), connexion: Some((6, rco("clique", &[], 1))), ecoulee: Some(20), ..Faux::default() };
+        assert_eq!((connexion(&mut f), f.injections), (apres_sign_in(1, true, "muette", &[]), 1));
+        // Après l'injection : « connecté » au même tour qu'un refus du script : la preuve d'abord.
+        let mut f = Faux { connexion: Some((6, rcoo("absent", &[], 0, "absent"))), boutique: Some((6, true)), cookies: deux_cookies(), ecoulee: Some(99), ..Faux::default() };
+        let i = connexion(&mut f);
+        assert_eq!(i, Issue::ApresConnexion { boutons: 0, ou: "absent", clic: Some(false), issue: "fait", defis: vec![] });
+        assert_eq!(i.pour_interface(), "confirme");
+        // Et au même tour que « cliqué » : la réussite après « Sign in ».
+        let mut f = Faux { connexion: Some((6, rco("clique", &[], 1))), boutique: Some((6, true)), cookies: deux_cookies(), ecoulee: Some(99), ..Faux::default() };
+        assert_eq!(connexion(&mut f), apres_sign_in(1, true, "fait", &[]));
+    }
+
+    #[test]
+    fn sign_in_pas_de_clic_au_moindre_doute() {
+        // Deux « Sign in » visibles, aucun, un autre hôte, un défi sur la boutique : le script ne clique pas ; arrêt.
+        for (r, attendu, interface) in [
+            (rco("plusieurs", &[], 2), apres_sign_in(2, false, "plusieurs", &[]), "pas_reconnecte"),
+            (rco("absent", &[], 0), apres_sign_in(0, false, "absent", &[]), "pas_reconnecte"),
+            (rco("hote", &[], 1), apres_sign_in(1, false, "hote", &[]), "pas_reconnecte"),
+            (rco("defi", &["mdp"], 1), apres_sign_in(1, false, "defi", &["mdp"]), "defi"),
+        ] {
+            let mut f = Faux { connexion: Some((5, r)), boutique: Some((8, true)), cookies: deux_cookies(), ecoulee: Some(99), ..Faux::default() };
+            let e = etape(&mut f);
+            assert_eq!(e.issue, attendu);
+            assert!(!e.issue.reussie() && e.issue.echec_compte());
+            assert_eq!((e.issue.pour_interface(), e.sign_in), (interface, "non_clique"));
+            assert_eq!(f.tour, 5, "arrêt dès le refus du script (la boutique d'après n'est pas attendue)");
+        }
+        // Pendant la pause : la page quitte la boutique (« Sign in » sur un autre hôte : jamais injecté).
+        let mut f = Faux { boutique_ko: Some(2), ..Faux::default() };
+        assert_eq!(connexion(&mut f), sans_sign_in("adresse"));
+        assert_eq!(f.injections, 0);
+        let mut f = Faux { releve: Some(3), ..Faux::default() };
+        assert_eq!(connexion(&mut f), sans_sign_in("page_changee"));
+        assert_eq!(f.injections, 0);
+        let mut f = Faux { hors: Some(1), ..Faux::default() };
+        assert_eq!(connexion(&mut f), sans_sign_in("hors_epic"));
+        assert_eq!(f.injections, 0);
+        // La personne, la partie, le profil, la fenêtre : interruption après le clic (jamais compté), aucune injection.
+        for (mut f, code) in [
+            (Faux { personne: Some(2), ..Faux::default() }, "fenetre_de_la_personne"),
+            (Faux { inter: Some((1, Interruption::Occupe(Occupation::Partie))), ..Faux::default() }, "occupe"),
+            (Faux { inter: Some((1, Interruption::AutreProfil)), ..Faux::default() }, "autre_profil"),
+            (Faux { fermee: Some(3), ..Faux::default() }, "fermee"),
+        ] {
+            let e = etape(&mut f);
+            assert_eq!(e.issue, Issue::InterrompuApresClic(code));
+            assert_eq!((f.injections, e.apres, e.sign_in), (0, None, "non_clique"), "{code}");
+        }
+        // Le script n'a pas pu partir.
+        assert_eq!(connexion(&mut Faux { injection_ko: true, ..Faux::default() }), sans_sign_in("non_injecte"));
+        // La pause dure : n tranches avant l'injection (le même délai humain que la carte), l'échéance après.
+        let mut f = Faux { connexion: Some((1, rco("absent", &[], 0))), ecoulee: Some(99), ..Faux::default() };
+        connexion(&mut f);
+        assert_eq!(f.tour, 4);
+        assert_eq!(f.echeances, vec![APRES_CONNEXION_MAX_S]);
+        // Les messages d'AVANT l'étape (un verdict « connecté », un relevé, un retour du clic sur la carte) sont vidés :
+        // jamais pris pour le résultat du « Sign in ».
+        let mut f = Faux { boutique: Some((0, true)), cookies: deux_cookies(), connexion: Some((6, rco("clique", &[], 1))), ecoulee: Some(20), ..Faux::default() };
+        assert_eq!(connexion(&mut f), apres_sign_in(1, true, "muette", &[]));
+        let mut f = Faux { clic: Some((0, RetourClic { k: "clique".into(), d: vec![] })), ecoulee: Some(20), ..Faux::default() };
+        connexion(&mut f);
+        assert!(f.clic.is_none(), "relecture m7 : le canal du clic vidé aussi");
+    }
+
+    /// Relecture I1 : la personne, la partie, le profil ou la fenêtre fermée APRÈS le clic « Sign in » arrêtent
+    /// l'attente : `InterrompuApresClic` (jamais compté), le clic gardé dans le diagnostic, aucun cookie lu.
+    #[test]
+    fn une_interruption_apres_le_sign_in_arrete_l_attente() {
+        for (mut f, code) in [
+            (Faux { connexion: Some((5, rco("clique", &[], 1))), personne: Some(7), ecoulee: Some(99), ..Faux::default() }, "fenetre_de_la_personne"),
+            (Faux { connexion: Some((5, rco("clique", &[], 1))), inter: Some((7, Interruption::Occupe(Occupation::Partie))), ecoulee: Some(99), ..Faux::default() }, "occupe"),
+            (Faux { connexion: Some((5, rco("clique", &[], 1))), inter: Some((7, Interruption::AutreProfil)), ecoulee: Some(99), ..Faux::default() }, "autre_profil"),
+            (Faux { connexion: Some((5, rco("clique", &[], 1))), fermee: Some(7), ecoulee: Some(99), ..Faux::default() }, "fermee"),
+        ] {
+            let e = etape(&mut f);
+            assert_eq!(e.issue, Issue::InterrompuApresClic(code), "{code}");
+            assert_eq!(f.tour, 7, "{code} : arrêt tout de suite");
+            assert_eq!((f.injections, e.apres, e.sign_in), (1, None, "clique"), "{code}");
+            assert!(!e.issue.echec_compte() && !e.issue.reussie());
+            assert_eq!(e.issue.pour_interface(), "interrompu");
+        }
+    }
+
+    /// Relecture I2 : les deux cookies apparus mais la boutique « pas connecté » : la boutique rechargée et relue, SANS
+    /// aucun clic ; « connecté » avec la preuve → réussite (la carte seule) ; sinon à vérifier.
+    #[test]
+    fn la_reverification_ne_clique_jamais() {
+        let mut f = Faux { boutique: Some((3, true)), cookies: deux_cookies(), ecoulee: Some(99), ..Faux::default() };
+        let e = reverifier(&mut f);
+        assert_eq!(e, SecondeEtape { issue: Issue::Reverifiee("fait"), apres: deux_cookies(), sign_in: "reverification" });
+        assert!(e.issue.reussie() && !e.issue.echec_compte());
+        assert_eq!(e.issue.pour_interface(), "confirme");
+        assert_eq!((f.injections, f.recharges, f.echeances.clone()), (0, 1, vec![REVERIFICATION_MAX_S]));
+        for (mut f, attendu, compte) in [
+            (Faux { boutique: Some((3, false)), ecoulee: Some(99), ..Faux::default() }, "pas_connecte", true),
+            (Faux { boutique: Some((3, true)), cookies: nd(&[("EPIC_SSO", ".epicgames.com")]), ecoulee: Some(99), ..Faux::default() }, "sans_preuve", true),
+            (Faux { ecoulee: Some(5), ..Faux::default() }, "muette", false),
+            (Faux { hors: Some(2), ecoulee: Some(99), ..Faux::default() }, "hors_epic", true),
+            (Faux { releve: Some(2), ecoulee: Some(99), ..Faux::default() }, "autre_page", true),
+            (Faux { recharge_ko: true, ..Faux::default() }, "non_rechargee", true),
+        ] {
+            let e = reverifier(&mut f);
+            assert_eq!(e.issue, Issue::Reverifiee(attendu));
+            assert_eq!((e.issue.pour_interface(), e.issue.echec_compte(), e.issue.reussie()), ("a_verifier", compte, false), "{attendu}");
+            assert_eq!((f.injections, e.sign_in), (0, "reverification"), "{attendu}");
+        }
+        // Les verdicts d'AVANT (le « pas connecté » qui a ouvert la revérification) sont vidés.
+        let mut f = Faux { boutique: Some((0, false)), ecoulee: Some(4), ..Faux::default() };
+        assert_eq!(reverifier(&mut f).issue, Issue::Reverifiee("muette"));
+        // Les arrêts : toujours après le clic.
+        for (mut f, code) in [
+            (Faux { personne: Some(2), ecoulee: Some(99), ..Faux::default() }, "fenetre_de_la_personne"),
+            (Faux { inter: Some((2, Interruption::Occupe(Occupation::Partie))), ecoulee: Some(99), ..Faux::default() }, "occupe"),
+            (Faux { inter: Some((2, Interruption::AutreProfil)), ecoulee: Some(99), ..Faux::default() }, "autre_profil"),
+            (Faux { fermee: Some(2), ecoulee: Some(99), ..Faux::default() }, "fermee"),
+        ] {
+            let e = reverifier(&mut f);
+            assert_eq!((e.issue, e.apres), (Issue::InterrompuApresClic(code), None));
+        }
+        for r in REVERIFICATIONS {
+            let i = Issue::Reverifiee(r);
+            assert!(i.cause().chars().all(|x| x.is_ascii_lowercase() || x == '_' || x == ','), "{r}");
+            assert_eq!(i.code(), "reverifiee");
+            assert!(i.ecrit_un_releve());
+            assert!(!journal("p1", &i, 3).contains('?'), "{r}");
+        }
+        assert_eq!(
+            journal("p1", &Issue::Reverifiee("fait"), 9),
+            "confirmation Epic (profil p1) : clic fait, boutique pas connectée malgré les deux cookies apparus ; revérification sans clic : fait, en 9 ms"
+        );
+        assert_eq!(Issue::Reverifiee("pas_connecte").cause(), "reverification_pas_connecte");
+    }
+
+    #[test]
+    fn le_journal_du_sign_in_ne_dit_que_des_codes() {
+        assert_eq!(
+            journal("p1", &apres_sign_in(1, true, "fait", &[]), 20_000),
+            "confirmation Epic (profil p1) : clic fait, boutique pas connectée ; « Sign in » vus 1 (où doc), clic oui, résultat fait, défis aucun, en 20000 ms"
+        );
+        assert_eq!(
+            journal("p1", &apres_sign_in(2, false, "plusieurs", &[]), 5),
+            "confirmation Epic (profil p1) : clic fait, boutique pas connectée ; « Sign in » vus 2 (où doc), clic non, résultat plusieurs, défis aucun, en 5 ms"
+        );
+        assert_eq!(
+            journal("p1", &apres_sign_in(1, true, "defi", &["mdp", "code"]), 5),
+            "confirmation Epic (profil p1) : clic fait, boutique pas connectée ; « Sign in » vus 1 (où doc), clic oui, résultat defi, défis mdp,code, en 5 ms"
+        );
+        assert_eq!(
+            journal("p1", &Issue::ApresConnexion { boutons: 0, ou: "-", clic: None, issue: "muette", defis: vec![] }, 5),
+            "confirmation Epic (profil p1) : clic fait, boutique pas connectée ; « Sign in » vus 0 (où -), clic inconnu, résultat muette, défis aucun, en 5 ms"
+        );
+        for c in ISSUES_CONNEXION {
+            let i = apres_sign_in(1, true, c, &[]);
+            assert!(i.cause().chars().all(|x| x.is_ascii_lowercase() || x == '_' || x == ','), "{c}");
+            assert_eq!(i.code(), "apres_connexion");
+            assert_eq!(i.reussie(), c == "fait", "{c}");
+            assert_eq!(i.echec_compte(), c != "fait", "{c}");
+            assert!(i.ecrit_un_releve());
+            assert!(ISSUES_INTERFACE.contains(&i.pour_interface()));
+        }
+        assert_eq!(apres_sign_in(1, true, "defi", &["mdp"]).cause(), "connexion_defi,mdp");
+        assert_eq!(journal("p1", &apres_sign_in(1, true, "inconnu", &[]), 1), "confirmation Epic (profil p1) : clic fait, boutique pas connectée ; « Sign in » vus 1 (où doc), clic oui, résultat ?, défis aucun, en 1 ms");
+        let bizarre = Issue::ApresConnexion { boutons: 1, ou: "ailleurs", clic: Some(true), issue: "fait", defis: vec![] };
+        assert!(journal("p1", &bizarre, 1).contains("(où -)"));
+    }
+
+    /// Relecture : une connexion qui n'a pas pris a sa cause à part (jamais « délai »), avec ou sans « Sign in ».
+    #[test]
+    fn une_connexion_qui_n_a_pas_pris_n_est_pas_un_delai() {
+        for issue in ["pas_connecte", "retour_carte", "absent", "plusieurs", "hote"] {
+            assert_eq!(apres_sign_in(1, true, issue, &[]).pour_interface(), "pas_reconnecte_sign_in", "{issue}");
+            assert_eq!(apres_sign_in(1, false, issue, &[]).pour_interface(), "pas_reconnecte", "{issue}");
+            assert_eq!(Issue::ApresConnexion { boutons: 0, ou: "-", clic: None, issue, defis: vec![] }.pour_interface(), "pas_reconnecte", "{issue}");
+        }
+        for issue in ["muette", "sans_preuve", "hors_epic", "non_injecte", "page_changee", "adresse"] {
+            assert_eq!(apres_sign_in(1, true, issue, &[]).pour_interface(), "a_verifier", "{issue}");
+        }
+        for i in ISSUES_CONNEXION.iter().map(|c| apres_sign_in(1, true, c, &[])).chain(REVERIFICATIONS.iter().map(|r| Issue::Reverifiee(*r))) {
+            assert_ne!(i.pour_interface(), "delai", "{i:?}");
+        }
+    }
+
     #[test]
     fn scripts_titres_et_navigation_seulement_chez_epic() {
         let u = |s: &str| tauri::Url::parse(s).unwrap();
@@ -1698,33 +2480,28 @@ mod tests {
 
     #[test]
     fn la_decision_de_cliquer_seulement_sur_la_page_vue_chez_seb() {
-        // 0.284.0 : la garde de la forme de la carte LEVÉE (paramètre), pour éprouver toutes les autres gardes.
-        let cliquable = |r: &RelevePage| cliquable_selon(r, true);
         assert_eq!(cliquable(&page()), Ok(()));
         let en = RelevePage { t: "en".into(), l: "en".into(), ..page() };
         assert_eq!(cliquable(&en), Ok(()), "en anglais : la même forme (non vérifié chez Seb)");
+        let id_login = RelevePage { c: "id_login".into(), ..page() };
+        assert_eq!(cliquable(&id_login), Ok(()));
+        // Une carte bouton (jamais vue chez Seb) avec chevron, seule cliquable, structure cohérente : permise.
+        let bouton = RelevePage { ct: "button".into(), cr: vec!["svg".into(), "chevron".into()], st: vec!["d1:button,r-,t0,p1,s1,i0,e3,l0,x0,n0,o0".into()], sn: 1, ..page() };
+        assert_eq!(cliquable(&bouton), Ok(()));
         let cas: Vec<(RelevePage, &str)> = vec![
             (RelevePage { h: "epic".into(), ..page() }, "hote"),
             (RelevePage { h: "store".into(), ..page() }, "hote"),
-            // 0.284.0 : switch-account a les MÊMES gardes que /id/login (un « Continuer » y est toujours refusé).
-            (RelevePage { c: "id_login_switch_account".into(), b: 1, ..page() }, "continuer"),
-            (RelevePage { c: "id_login_switch_account".into(), b: 1, r: vec!["submit".into()], k: 0, ct: "aucune".into(), cr: vec![], ..page() }, "continuer"),
-            (RelevePage { c: "id_login_switch_account".into(), pl: true, ..page() }, "prefixe"),
-            (RelevePage { c: "id_login_switch_account".into(), d: vec!["mdp".into()], ..page() }, "defi"),
-            (RelevePage { c: "id_login_switch_account".into(), h: "store".into(), ..page() }, "hote"),
-            (RelevePage { c: "id_login_switch_account".into(), k: 0, ct: "aucune".into(), cr: vec![], ..page() }, "sans_carte"),
-            (RelevePage { c: "id_login_switch_account".into(), k: 2, ..page() }, "plusieurs_comptes"),
-            (RelevePage { c: "id_login_switch_account".into(), t: "aucun".into(), ..page() }, "titre"),
-            (RelevePage { c: "id_login_switch_account".into(), s: false, ..page() }, "instable"),
-            (RelevePage { c: "id_login_switch_account".into(), a: 2, ..page() }, "autre_compte"),
-            (RelevePage { c: "id_login_switch_account".into(), cn: false, ..page() }, "conteneur"),
-            (RelevePage { c: "id_login_switch_account".into(), cr: vec![], ..page() }, "signature"),
-            (RelevePage { c: "id_autre".into(), ..page() }, "chemin"),
-            (RelevePage { c: "id_login_mfa".into(), ..page() }, "chemin"),
-            (RelevePage { c: "autre".into(), ..page() }, "chemin"),
+            (RelevePage { b: 1, ..page() }, "continuer"),
+            (RelevePage { b: 1, r: vec!["submit".into()], k: 0, ct: "aucune".into(), cr: vec![], ..page() }, "continuer"),
             (RelevePage { pl: true, ..page() }, "prefixe"),
+            (RelevePage { d: vec!["mdp".into()], ..page() }, "defi"),
             (RelevePage { d: vec!["talon".into()], ..page() }, "defi"),
             (RelevePage { d: vec!["saisie".into()], ..page() }, "defi"),
+            (RelevePage { k: 0, ct: "aucune".into(), cr: vec![], ..page() }, "sans_carte"),
+            (RelevePage { k: 0, ..page() }, "sans_carte"),
+            (RelevePage { k: 2, ..page() }, "plusieurs_comptes"),
+            (RelevePage { k: 9, ..page() }, "plusieurs_comptes"),
+            (RelevePage { t: "aucun".into(), ..page() }, "titre"),
             (RelevePage { t: "aucun".into(), s: false, ..page() }, "titre"),
             (RelevePage { t: "en".into(), ..page() }, "langue"),
             (RelevePage { l: "autre".into(), ..page() }, "langue"),
@@ -1732,41 +2509,35 @@ mod tests {
             (RelevePage { rs: false, ..page() }, "instable"),
             (RelevePage { a: 0, ..page() }, "autre_compte"),
             (RelevePage { a: 2, ..page() }, "autre_compte"),
+            (RelevePage { g: false, ..page() }, "sans_gerer"),
             (RelevePage { cn: false, ..page() }, "conteneur"),
-            (RelevePage { k: 0, ..page() }, "sans_carte"),
-            (RelevePage { k: 2, ..page() }, "plusieurs_comptes"),
-            (RelevePage { k: 9, ..page() }, "plusieurs_comptes"),
+            (RelevePage { c: "id_autre".into(), ..page() }, "chemin"),
+            (RelevePage { c: "id_login_mfa".into(), ..page() }, "chemin"),
+            (RelevePage { c: "autre".into(), ..page() }, "chemin"),
+            // 0.285.0 (unicité) : un second cliquable, ou aucun compté.
+            (RelevePage { u: 2, ..page() }, "plusieurs_cliquables"),
+            (RelevePage { u: 9, ..page() }, "plusieurs_cliquables"),
+            (RelevePage { u: 0, ..page() }, "plusieurs_cliquables"),
+            // 0.285.0 : la carte doit être un bouton ou un rôle bouton, avec son chevron.
+            (RelevePage { ct: "a".into(), ..page() }, "signature"),
             (RelevePage { ct: "aucune".into(), ..page() }, "signature"),
-            // Relecture B1 : un « Continuer » visible, ou une carte sans chevron : jamais de clic.
-            (RelevePage { b: 1, ..page() }, "continuer"),
-            (RelevePage { b: 1, k: 0, ct: "aucune".into(), cr: vec![], ..page() }, "continuer"),
             (RelevePage { cr: vec![], ..page() }, "signature"),
-            (RelevePage { cr: vec!["id".into(), "testid".into()], ..page() }, "signature"),
+            (RelevePage { cr: vec!["img".into(), "id".into()], ..page() }, "signature"),
+            (RelevePage { cr: vec!["svg".into(), "id".into(), "testid".into()], ..page() }, "signature"),
+            // 0.285.0 : la structure doit confirmer la carte (complète, un seul nœud cliquable, de la forme relevée).
+            (RelevePage { st: vec![], sn: 0, ..page() }, "structure"),
+            (RelevePage { sn: 13, ..page() }, "structure"),
+            (RelevePage { st: STRUCTURE_REELLE[..11].iter().map(|n| n.to_string()).collect(), sn: 12, ..page() }, "structure"),
         ];
         for (r, attendu) in cas {
             assert_eq!(cliquable(&r), Err(attendu), "{r:?}");
             assert!(PAS_DE_CLIC.contains(&attendu));
         }
-        // La visibilité de la page cachée ne décide pas (relevée seulement) ; « gérer » absent : refus (relecture I1 d).
+        // La visibilité de la page cachée ne décide pas (relevée seulement).
         assert_eq!(cliquable(&RelevePage { v: true, ..page() }), Ok(()));
-        assert_eq!(cliquable(&RelevePage { g: false, ..page() }), Err("sans_gerer"));
-        assert_eq!(cliquable(&RelevePage { c: "id_login_switch_account".into(), g: false, ..page() }), Err("sans_gerer"));
-        // 0.284.0 : switch-account, la même page vue chez Seb (carte bouton, aucun « Continuer ») : le clic part ; la
-        // structure relevée ne décide jamais.
-        assert_eq!(cliquable(&RelevePage { c: "id_login_switch_account".into(), ..page() }), Ok(()));
-        let st = vec!["d1:div,r-,t1,p1,s1,i0,e3,l0,x0,n0,o0".to_string()];
-        assert_eq!(cliquable(&RelevePage { c: "id_login_switch_account".into(), st, sn: 1, ..page() }), Ok(()));
         assert!(!PAS_DE_CLIC.contains(&"continuer_non_gere"));
-        // Relecture I1 : en 0.284.0, AUCUN clic ne part (la forme de la vraie carte n'est pas connue), sur les deux pages ;
-        // la garde passe en dernier (une page sans carte garde sa cause « sans_carte »).
-        assert!(!FORME_CARTE_VERIFIEE);
-        for c in ["id_login", "id_login_switch_account"] {
-            assert_eq!(super::cliquable(&RelevePage { c: c.into(), ..page() }), Err("carte_non_verifiee"));
-        }
-        assert_eq!(super::cliquable(&RelevePage { k: 0, ct: "aucune".into(), cr: vec![], ..page() }), Err("sans_carte"));
-        assert_eq!(super::cliquable(&RelevePage { b: 1, ..page() }), Err("continuer"));
-        assert_eq!(cliquable_selon(&page(), false), Err("carte_non_verifiee"));
-        for c in ["carte_non_verifiee", "sans_gerer"] {
+        assert!(!PAS_DE_CLIC.contains(&"carte_non_verifiee"), "0.285.0 : la garde provisoire est levée");
+        for c in ["sans_gerer", "plusieurs_cliquables", "structure"] {
             assert!(PAS_DE_CLIC.contains(&c));
             // Même message que « page inconnue » (rien n'a été touché ; renvoi au bouton « Confirmer mon compte Epic »).
             assert_eq!(Issue::PasDeClic(c).pour_interface(), "page_inconnue");
@@ -1774,25 +2545,81 @@ mod tests {
         }
     }
 
-    /// 0.284.0 (relecture de sécurité I1 e) : les scénarios S1 à S4, tels que le relevé les rend (codes repris mot pour mot
-    /// du test jsdom « les scénarios S1 à S4 », epic-clic-script.test.ts), sur switch-account avec la vraie carte en div.
-    /// Garde LEVÉE : S2 refusé par « gérer » (d), S3 et S4 par « Continuer » (c) ; S1 n'est couvert que par la garde.
+    /// 0.285.0 : la structure RÉELLE relevée chez Seb le 29/12, entrée telle quelle : valide, et elle confirme la carte ;
+    /// le relevé complet de la vraie page (codes lus dans le titre) est cliquable.
+    #[test]
+    fn la_vraie_page_relevee_le_29_12_est_cliquable() {
+        let st = structure_reelle();
+        assert!(structure_valide(&st, 12));
+        assert!(structure_de_la_carte(&st, 12));
+        let json = format!(
+            r#"{{"h":"www","c":"id_login_switch_account","pl":false,"q":true,"b":0,"r":[],"d":[],"l":"fr","s":true,"t":"fr","k":1,"u":1,"a":1,"g":true,"cn":true,"ct":"role","cr":["img","id","chevron"],"v":false,"rs":true,"st":{},"sn":12}}"#,
+            serde_json::to_string(&st).unwrap()
+        );
+        let r = lire_titre_releve(&format!("{PREFIXE_RELEVE}{json}")).expect("le relevé de la vraie page");
+        assert_eq!(r, RelevePage { c: "id_login_switch_account".into(), ..page() });
+        assert_eq!(cliquable(&r), Ok(()));
+        // Le relevé tel que la 0.284.0 l'a rendu chez Seb (sans carte : le chevron est une image) : jamais cliquable.
+        assert_eq!(cliquable(&RelevePage { k: 0, u: 0, ct: "aucune".into(), cr: vec![], ..page() }), Err("sans_carte"));
+    }
+
+    /// 0.285.0 : la revérification de la carte par la structure, nœud par nœud.
+    #[test]
+    fn la_structure_confirme_une_seule_carte() {
+        let avec = |remplace: &[(usize, &str)], ajoute: &[&str]| {
+            let mut st = structure_reelle();
+            for (i, n) in remplace {
+                st[*i] = n.to_string();
+            }
+            st.extend(ajoute.iter().map(|n| n.to_string()));
+            let sn = u8::try_from(st.len()).unwrap();
+            structure_de_la_carte(&st, sn)
+        };
+        assert!(avec(&[], &[]));
+        // Un second cliquable, sous toutes ses formes : refusé.
+        for intrus in [
+            "d1:a,r-,t0,p1,s1,i0,e2,l0,x0,n1,o0",
+            "d1:button,r-,t0,p1,s1,i0,e1,l0,x0,n0,o0",
+            "d1:div,rbutton,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:span,rlink,t0,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:div,r-,t1,p0,s0,i0,e0,l0,x0,n0,o0",
+            "d1:div,r-,t0,p0,s0,i0,e0,l0,x0,n0,o1",
+        ] {
+            assert!(!avec(&[], &[intrus]), "{intrus}");
+        }
+        // Un cliquable DANS la carte (le chevron devenu un bouton) : deux cliquables.
+        assert!(!avec(&[(7, "d3:button,r-,t0,p1,s0,i1,e1,l0,x0,n0,o0")], &[]));
+        // La carte : 2 ou 4 enfants, ou sans image ni svg : refusée.
+        assert!(!avec(&[(1, "d2:div,rbutton,t1,p1,s0,i1,e2,l1,x0,n1,o0")], &[]));
+        assert!(!avec(&[(1, "d2:div,rbutton,t1,p1,s0,i1,e4,l1,x0,n1,o0")], &[]));
+        assert!(!avec(&[(1, "d2:div,rbutton,t1,p1,s0,i0,e3,l1,x0,n1,o0")], &[]));
+        // Un chevron en svg : permis.
+        assert!(avec(&[(1, "d2:div,rbutton,t1,p1,s1,i0,e3,l1,x0,n1,o0")], &[]));
+        // Une structure incomplète (plus de nœuds comptés que décrits) ou invalide : refusée.
+        assert!(!structure_de_la_carte(&structure_reelle(), 13));
+        assert!(!structure_de_la_carte(&structure_reelle()[..2], 1));
+        let mut faux = structure_reelle();
+        faux[2] = "Seb".into();
+        assert!(!structure_de_la_carte(&faux, 12));
+        assert!(!structure_de_la_carte(&[], 0));
+    }
+
+    /// 0.284.0 (relecture de sécurité I1 e), repris en 0.285.0 : les scénarios S1 à S4, tels que le relevé les rend (codes
+    /// repris du test jsdom « les scénarios S1 à S4 », epic-clic-script.test.ts), sur switch-account avec la VRAIE carte :
+    /// S1 (« Retour » à icône, en lien) refusé par l'unicité, et seul (sans la vraie carte) par la forme ; S2 par « gérer » ;
+    /// S3 et S4 par « Continuer ».
     #[test]
     fn les_scenarios_s1_a_s4_de_la_relecture() {
-        let sw = || RelevePage { c: "id_login_switch_account".into(), ..page() };
-        let s1 = RelevePage { b: 0, k: 1, ct: "a".into(), cr: vec!["svg".into(), "id".into()], g: true, ..sw() };
-        let s2 = RelevePage { k: 1, ct: "button".into(), cr: vec!["svg".into(), "id".into()], g: false, ..sw() };
-        let s3 = RelevePage { b: 1, r: vec!["id".into(), "submit".into()], k: 0, ct: "aucune".into(), cr: vec![], ..sw() };
-        let s4 = RelevePage { b: 1, r: vec!["id".into()], k: 0, ct: "aucune".into(), cr: vec![], ..sw() };
-        assert_eq!(cliquable_selon(&s2, true), Err("sans_gerer"));
-        assert_eq!(cliquable_selon(&s3, true), Err("continuer"));
-        assert_eq!(cliquable_selon(&s4, true), Err("continuer"));
-        // S1 : un « Retour » à icône a la forme d'une carte ; seule la garde de la forme l'arrête (documenté).
-        assert_eq!(cliquable_selon(&s1, true), Ok(()));
-        for s in [&s1, &s2, &s3, &s4] {
-            assert!(cliquable(s).is_err(), "{s:?}");
-        }
-        assert_eq!(cliquable(&s1), Err("carte_non_verifiee"));
+        let s1 = RelevePage { b: 0, k: 1, u: 2, g: true, ..page() };
+        let s1_seul = RelevePage { k: 0, u: 1, ct: "aucune".into(), cr: vec![], ..page() };
+        let s2 = RelevePage { k: 1, u: 2, g: false, ..page() };
+        let s3 = RelevePage { b: 1, r: vec!["id".into(), "submit".into()], k: 1, u: 2, ..page() };
+        let s4 = RelevePage { b: 1, r: vec!["id".into()], k: 1, u: 2, ..page() };
+        assert_eq!(cliquable(&s1), Err("plusieurs_cliquables"));
+        assert_eq!(cliquable(&s1_seul), Err("sans_carte"));
+        assert_eq!(cliquable(&s2), Err("sans_gerer"));
+        assert_eq!(cliquable(&s3), Err("continuer"));
+        assert_eq!(cliquable(&s4), Err("continuer"));
     }
 
     #[test]
@@ -1830,6 +2657,16 @@ mod tests {
         /// Relecture l3 : la fenêtre se dit fermée à partir du N-ième appel de `fermee()` (une course entre deux lectures).
         fermee_apres_appels: Option<u32>,
         appels_fermee: std::cell::Cell<u32>,
+        /// 0.285.0 : le relevé rendu après « Sign in » porte ce titre (« aucun » : une page inconnue).
+        releve_t: Option<String>,
+        connexion: Option<(u32, RetourConnexion)>,
+        boutique_ko: Option<u32>,
+        injection_ko: bool,
+        injections: u32,
+        cookies: Option<Vec<(String, String)>>,
+        /// Relecture I2 : le rechargement de la boutique échoue ; le nombre de rechargements.
+        recharge_ko: bool,
+        recharges: u32,
     }
 
     fn au(t: u32, quand: Option<u32>) -> bool {
@@ -1842,7 +2679,7 @@ mod tests {
                 return None;
             }
             self.releve = None;
-            Some(RelevePage { d: self.releve_d.clone(), ..page() })
+            Some(RelevePage { d: self.releve_d.clone(), t: self.releve_t.clone().unwrap_or_else(|| "fr".into()), ..page() })
         }
         fn clic(&mut self) -> Option<RetourClic> {
             if !au(self.tour, self.clic.as_ref().map(|c| c.0)) {
@@ -1882,6 +2719,26 @@ mod tests {
         async fn attendre(&mut self) {
             self.tour += 1;
         }
+        fn connexion(&mut self) -> Option<RetourConnexion> {
+            if !au(self.tour, self.connexion.as_ref().map(|c| c.0)) {
+                return None;
+            }
+            self.connexion.take().map(|c| c.1)
+        }
+        fn adresse_boutique(&self) -> bool {
+            !au(self.tour, self.boutique_ko)
+        }
+        fn injecter_connexion(&mut self) -> bool {
+            self.injections += 1;
+            !self.injection_ko
+        }
+        async fn noms_cookies(&self) -> Option<Vec<(String, String)>> {
+            self.cookies.clone()
+        }
+        fn recharger_boutique(&mut self) -> bool {
+            self.recharges += 1;
+            !self.recharge_ko
+        }
     }
 
     fn suivre(f: &mut Faux) -> Issue {
@@ -1906,7 +2763,7 @@ mod tests {
     }
 
     fn delai(f: &mut Faux, n: u32) -> Result<(), Issue> {
-        tauri::async_runtime::block_on(attendre_le_delai(f, n))
+        tauri::async_runtime::block_on(attendre_le_delai(f, n, Cible::Carte))
     }
 
     /// La pause : n tranches, les arrêts relus AVANT CHAQUE tranche et juste avant le clic.
@@ -1953,9 +2810,24 @@ mod tests {
             }
             fn echeance(&mut self, _: u64) {}
             async fn attendre(&mut self) {}
+            fn connexion(&mut self) -> Option<RetourConnexion> {
+                None
+            }
+            fn adresse_boutique(&self) -> bool {
+                false
+            }
+            fn injecter_connexion(&mut self) -> bool {
+                false
+            }
+            async fn noms_cookies(&self) -> Option<Vec<(String, String)>> {
+                None
+            }
+            fn recharger_boutique(&mut self) -> bool {
+                false
+            }
         }
         let mut c = Course(std::cell::Cell::new(0));
-        assert_eq!(tauri::async_runtime::block_on(arrets_avant_clic(&mut c)), Err(Issue::FenetreDeLaPersonne));
+        assert_eq!(tauri::async_runtime::block_on(arrets_avant_clic(&mut c, Cible::Carte)), Err(Issue::FenetreDeLaPersonne));
     }
 
     /// Relecture l4 : hors des tests, ce module ne crée jamais de dossier en cascade (seul `gratuits`, par `create_dir`).
@@ -1972,8 +2844,14 @@ mod tests {
     fn les_plafonds_des_attentes() {
         assert_eq!(ATTENTE_MAX_S, 45);
         assert_eq!(APRES_CLIC_MAX_S, 30);
-        assert_eq!(TENTATIVE_MAX_S, 90);
-        assert!(ATTENTE_MAX_S + APRES_CLIC_MAX_S + DELAI_MAX_MS / 1000 + 1 <= TENTATIVE_MAX_S);
+        assert_eq!(APRES_CONNEXION_MAX_S, 30);
+        assert_eq!(TENTATIVE_MAX_S, 120);
+        // 0.285.0 : relevé, pause, clic sur la carte, pause, « Sign in » : tout tient sous le plafond.
+        assert!(ATTENTE_MAX_S + APRES_CLIC_MAX_S + 2 * DELAI_MAX_MS.div_ceil(1000) + APRES_CONNEXION_MAX_S + 1 <= TENTATIVE_MAX_S);
+        // Relecture I2 : relevé, pause, clic sur la carte, revérification : sous le plafond aussi.
+        assert_eq!(REVERIFICATION_MAX_S, 20);
+        assert!(ATTENTE_MAX_S + APRES_CLIC_MAX_S + DELAI_MAX_MS.div_ceil(1000) + REVERIFICATION_MAX_S + 1 <= TENTATIVE_MAX_S);
+        assert_eq!(VIDAGE_MAX, 50);
     }
 
     #[test]
@@ -2067,6 +2945,18 @@ mod tests {
             (Issue::PasDeClic("continuer"), "page_inconnue"),
             (Issue::ClicNonInjecte, "non_tente"),
             (Issue::ConnexionPartielle, "non_tente"),
+            // 0.285.0 : l'étape « Sign in » : la réussite à part, un défi, le reste « à vérifier » (jamais une réussite).
+            (apres_sign_in(1, true, "fait", &[]), "fait_apres_connexion"),
+            (sans_sign_in("fait"), "confirme"),
+            (Issue::Reverifiee("fait"), "confirme"),
+            (apres_sign_in(1, true, "defi", &["mdp"]), "defi"),
+            (apres_sign_in(1, true, "pas_connecte", &[]), "pas_reconnecte_sign_in"),
+            (apres_sign_in(1, true, "retour_carte", &[]), "pas_reconnecte_sign_in"),
+            (apres_sign_in(2, false, "plusieurs", &[]), "pas_reconnecte"),
+            (apres_sign_in(1, true, "muette", &[]), "a_verifier"),
+            (Issue::Reverifiee("pas_connecte"), "a_verifier"),
+            (Issue::SansPreuve { vu: Some(false), apparus: vec![] }, "pas_reconnecte"),
+            (Issue::SansPreuve { vu: Some(false), apparus: vec!["EPIC_SSO".into(), "EPIC_BEARER_TOKEN".into()] }, "a_verifier"),
         ];
         for (i, attendu) in &cas {
             assert_eq!(i.pour_interface(), *attendu, "{i:?}");
@@ -2112,6 +3002,8 @@ mod tests {
             modifie("t", "Ravis de vous retrouver".into()),
             modifie("t", "".into()),
             modifie("k", 10.into()),
+            modifie("u", 10.into()),
+            modifie("cr", serde_json::json!(["chevron", "chevron"])),
             modifie("a", 10.into()),
             modifie("ct", "div".into()),
             modifie("cr", serde_json::json!(["Seb"])),
@@ -2154,6 +3046,7 @@ mod tests {
             s: false,
             t: plus_long(&TITRES),
             k: BOUTONS_MAX,
+            u: BOUTONS_MAX,
             a: BOUTONS_MAX,
             g: false,
             cn: false,
@@ -2243,11 +3136,12 @@ mod tests {
     fn la_ligne_de_la_structure_ne_dit_que_des_codes() {
         let st = vec!["d1:div,r-,t0,p0,s1,i0,e1,l0,x0,n0,o0".to_string(), "d2:div,r-,t1,p1,s1,i1,e4,l0,x0,n0,o0".to_string()];
         let r = RelevePage { k: 0, ct: "aucune".into(), cr: vec![], st, sn: 2, ..page() };
+        let sans = RelevePage { st: vec![], sn: 0, ..page() };
         assert_eq!(
             journal_structure("p1", &r).as_deref(),
             Some("structure de la confirmation Epic (profil p1) : nœuds décrits 2, comptés 2, d1:div,r-,t0,p0,s1,i0,e1,l0,x0,n0,o0 ; d2:div,r-,t1,p1,s1,i1,e4,l0,x0,n0,o0")
         );
-        assert_eq!(journal_structure("p1", &page()).as_deref(), Some("structure de la confirmation Epic (profil p1) : nœuds décrits 0, comptés 0, aucun"));
+        assert_eq!(journal_structure("p1", &sans).as_deref(), Some("structure de la confirmation Epic (profil p1) : nœuds décrits 0, comptés 0, aucun"));
         assert_eq!(journal_structure("p1", &RelevePage { cn: false, ..page() }), None, "sans conteneur : aucune ligne");
         // Un nœud hors de sa forme (jamais arrivé jusque-là : le titre est refusé) ne s'écrirait jamais.
         let r = RelevePage { st: vec!["Seb s***@exemple.fr".into()], sn: 1, ..page() };
@@ -2273,7 +3167,7 @@ mod tests {
     fn le_journal_ne_dit_que_des_codes_et_des_nombres() {
         assert_eq!(
             journal("p1", &Issue::Releve(page()), 3600),
-            "relevé de la confirmation Epic (profil p1) : hôte www, chemin id_login, préfixe de langue non, requête oui, boutons « Continuer » 0, repères aucun, défis aucun, langue fr, page stable oui, titre fr, cartes 1, « autre compte » 1, « gérer » oui, conteneur oui, carte button, repères de la carte svg, page visible non, document complet oui, en 3600 ms"
+            "relevé de la confirmation Epic (profil p1) : hôte www, chemin id_login, préfixe de langue non, requête oui, boutons « Continuer » 0, repères aucun, défis aucun, langue fr, page stable oui, titre fr, cartes 1, « autre compte » 1, « gérer » oui, conteneur oui, carte role, repères de la carte img,id,chevron, page visible non, document complet oui, en 3600 ms"
         );
         assert_eq!(journal("p1", &Issue::Confirme, 9000), "confirmation Epic (profil p1) : clic fait, connexion prouvée (EPIC_SSO, EPIC_BEARER_TOKEN), en 9000 ms");
         assert_eq!(journal("p1", &Issue::PasDeClic("plusieurs_comptes"), 4000), "confirmation Epic (profil p1) : pas de clic (plusieurs_comptes), en 4000 ms");
@@ -2336,6 +3230,7 @@ mod tests {
             avant: vec![],
             clic: true,
             apres: vec!["EPIC_SSO".into()],
+            sign_in: "",
         };
         ecrire_releve(d.path(), &FichierReleve::depuis(&b, 5, 12_000)).unwrap();
         let lu: FichierReleve = serde_json::from_slice(&std::fs::read(fichier_releve(d.path())).unwrap()).unwrap();
@@ -2347,14 +3242,27 @@ mod tests {
                 duree_ms: 12_000,
                 page: Some(structure),
                 avant: vec![],
-                interface: "delai".into(),
+                // 0.285.0 (constat de Seb du 28/12) : la boutique « pas connecté » : jamais une réussite, sa cause à part.
+                interface: "pas_reconnecte".into(),
                 cause: "pas_connecte".into(),
                 clic: true,
                 apres: vec!["EPIC_SSO".into()],
                 preuve: false,
+                sign_in: String::new(),
             }
         );
-        assert!(FichierReleve::depuis(&Bilan { issue: Issue::Confirme, ..b }, 1, 1).preuve);
+        assert!(FichierReleve::depuis(&Bilan { issue: Issue::Confirme, ..b.clone() }, 1, 1).preuve);
+        let fait = apres_sign_in(1, true, "fait", &[]);
+        assert!(FichierReleve::depuis(&Bilan { issue: fait, ..b.clone() }, 1, 1).preuve);
+        let pas = apres_sign_in(1, true, "pas_connecte", &[]);
+        let f = FichierReleve::depuis(&Bilan { issue: pas, sign_in: "clique", ..b.clone() }, 1, 1);
+        assert_eq!((f.preuve, f.issue.as_str(), f.interface.as_str(), f.cause.as_str()), (false, "apres_connexion", "pas_reconnecte_sign_in", "connexion_pas_connecte"));
+        // Relecture m6 : le vrai clic « Sign in » a son champ (codes de `SIGN_IN` seulement).
+        assert_eq!(f.sign_in, "clique");
+        for c in SIGN_IN {
+            assert_eq!(FichierReleve::depuis(&Bilan { sign_in: c, ..b.clone() }, 1, 1).sign_in, c);
+        }
+        assert_eq!(FichierReleve::depuis(&Bilan { sign_in: "Seb", ..b.clone() }, 1, 1).sign_in, "");
         // Le fichier de 0.281.0 se relit (champs nouveaux à leur valeur par défaut, page sans ses repères V2).
         let ancien = r#"{"lu_le":1,"issue":"releve","duree_ms":1688,"page":{"h":"www","c":"id_login","pl":false,"q":true,"b":0,"r":[],"d":[],"l":"fr","s":true},"avant":[]}"#;
         let lu: FichierReleve = serde_json::from_str(ancien).unwrap();
@@ -2374,12 +3282,14 @@ mod tests {
         let reco = include_str!("../ressources/gratuits/epic-reconnaissance.js");
         let releve = include_str!("../ressources/gratuits/epic-releve.js");
         let clic = include_str!("../ressources/gratuits/epic-clic.js");
-        // `concat!(include_str!…)` colle bien les deux fichiers, la reconnaissance la même des deux côtés.
+        let connexion = include_str!("../ressources/gratuits/epic-connexion.js");
+        // `concat!(include_str!…)` colle bien les fichiers, la reconnaissance la même des trois côtés.
         assert_eq!(SCRIPT_RELEVE, format!("{reco}{releve}"));
         assert_eq!(SCRIPT_CLIC, format!("{reco}{clic}"));
+        assert_eq!(SCRIPT_CONNEXION, format!("{reco}{connexion}"));
         assert!(reco.contains("(function () {") && !reco.contains("})();"), "la reconnaissance OUVRE la fonction");
-        assert!(releve.trim_end().ends_with("})();") && clic.trim_end().ends_with("})();"), "chaque suite la FERME");
-        for s in [SCRIPT_RELEVE, SCRIPT_CLIC] {
+        assert!(releve.trim_end().ends_with("})();") && clic.trim_end().ends_with("})();") && connexion.trim_end().ends_with("})();"), "chaque suite la FERME");
+        for s in [SCRIPT_RELEVE, SCRIPT_CLIC, SCRIPT_CONNEXION] {
             for interdit in [
                 "textContent",
                 "innerText",
@@ -2439,16 +3349,26 @@ mod tests {
             assert_eq!(acces_par_crochets(&squelette(s)), Vec::<String>::new());
             // Chaque XPath est une constante X_ du fichier, passée à `noeuds` (le seul `document.evaluate`).
             assert_eq!(s.matches("document.evaluate(").count(), 1);
-            assert!(s.contains("const r = document.evaluate(x, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);"));
+            assert!(s.contains("const r = document.evaluate(x, contexte, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);"));
+            assert!(s.contains("  const noeuds = (x, contexte = document) => {\n"));
+            // Relecture m1 : un contexte autre que le document n'est donné qu'une fois, pour le XPath RELATIF de l'ombre.
+            for (i, _) in s.match_indices("noeuds(") {
+                let suite = &s[i..];
+                let appel = &suite[..suite.find(')').unwrap() + 1];
+                assert!(appel.ends_with("noeuds(X_SE_CONNECTER_OMBRE, c)") || !appel.contains(','), "{appel}");
+            }
             for (i, _) in s.match_indices("noeuds(") {
                 assert!(s[i + "noeuds(".len()..].starts_with("X_"), "noeuds() appelé sans constante X_ : {}", &s[i..(i + 30).min(s.len())]);
             }
             assert_eq!(s.matches("document.title =").count(), 1);
         }
         // Le relevé : aucun clic, son seul titre, une fois par page, ses plafonds. 0.284.0 : le mot n'y apparaît qu'UNE
-        // fois, dans la présence de l'attribut « onclick » de la structure (jamais un appel).
+        // fois, dans la présence de l'attribut « onclick » (0.285.0 : `ecouteEnAttribut` de la reconnaissance, jamais
+        // un appel), reprise par la structure.
         assert_eq!(SCRIPT_RELEVE.matches("click").count(), 1);
-        assert!(releve.contains("    ',o' + bit(e.hasAttribute('onclick'));\n"));
+        assert_eq!(reco.matches("click").count(), 1);
+        assert!(reco.contains("  const ecouteEnAttribut = (e) => e.hasAttribute('onclick');\n"));
+        assert!(releve.contains("    ',o' + bit(ecouteEnAttribut(e));\n"));
         assert!(SCRIPT_RELEVE.contains("document.title = 'FROGTEND-RELEVE:' + JSON.stringify(r);"));
         assert!(releve.contains("if (window.__frogtendReleve) return;") && releve.contains("const PLAFOND_MS = 25000;") && releve.contains("const CALME_MS = 1500;") && releve.contains("const DEBUT_MIN_MS = 3000;"));
         assert!(releve.contains("observateur.observe(document.documentElement, { childList: true, subtree: true });"), "les attributs ne comptent pas");
@@ -2464,7 +3384,7 @@ mod tests {
         assert!(releve.contains("      if (st.length < NOEUDS_MAX) st.push(codeNoeud(e, d));\n"));
         // Le rôle comparé par des sélecteurs constants (jamais lu), et seules des PRÉSENCES d'attributs.
         assert!(releve.contains("    const r = ROLES.find((x) => e.matches('[role=\"' + x + '\"]'));\n"));
-        for a in ["'aria-label'", "'data-testid'", "'id'", "'onclick'", "'tabindex'", "'role'"] {
+        for a in ["'aria-label'", "'data-testid'", "'id'", "'tabindex'", "'role'"] {
             assert!(releve.contains(&format!("e.hasAttribute({a})")), "{a}");
         }
         // Les titres en ÉGALITÉ, sans casse, FR et EN ; « autre compte » en égalité.
@@ -2473,7 +3393,7 @@ mod tests {
         assert!(reco.contains("='utiliser un autre compte' or ") && reco.contains("='use another account']"));
         assert!(reco.contains("translate(translate(., '\u{a0}', ' '), '\" + MAJ + \"', '\" + MIN + \"'))"));
         let xpath: Vec<&str> = reco.lines().filter(|l| ["const X_", "const NET", "const CLIQUABLE", "const MAJ", "const MIN"].iter().any(|d| l.trim_start().starts_with(d))).collect();
-        assert!(xpath.len() >= 7, "{xpath:?}");
+        assert!(xpath.len() >= 8, "{xpath:?}");
         assert!(xpath.iter().all(|l| !l.contains("contains(")), "jamais « contient » dans un XPath");
         // 0.284.0 (relecture I1 c) : « commence par » seulement pour « Continuer » (un refus de plus, jamais un clic).
         assert_eq!(xpath.iter().filter(|l| l.contains("starts-with(")).count(), 1);
@@ -2489,7 +3409,7 @@ mod tests {
         assert_eq!(SCRIPT_CLIC.matches("const carte").count(), 1);
         assert!(SCRIPT_CLIC.find("  if (!ok) {").unwrap() < SCRIPT_CLIC.find("  carte.click();").unwrap());
         assert!(SCRIPT_CLIC.contains(
-            "const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));"
+            "const ok = page.titre !== null && page.autres.length === 1 && page.gerer.length > 0 && page.cartes.length === 1 && page.cliquables.length === 1 && page.cliquables.at(0) === page.cartes.at(0) && page.defis.length === 0 && page.continuer.length === 0 && signatureIdentique && aPart(page.cartes.at(0));"
         ));
         assert!(clic.contains("if (window.__frogtendClic) return;") && clic.contains("if (!window.__frogtendReleve || typeof vue !== 'string') {"));
         assert!(clic.contains("document.title = 'FROGTEND-CLIC:' + JSON.stringify({ k: k, d: d });"));
@@ -2497,13 +3417,29 @@ mod tests {
         // Relecture M3 (J14) : un seul titre retenu, le seul visible.
         assert!(reco.contains("    const unSeul = fr.length + en.length === 1;\n"));
         assert!(reco.contains("    const titre = unSeul ? (fr.length ? fr : en).at(0) : null;\n"));
-        // Relecture B1 : « Continuer » exclu des cartes, et la forme minimale exigée.
-        assert!(reco.contains("          !continuer.some((c) => mele(e, c)) &&\n"));
-        assert!(reco.contains("          saine(e) &&\n          forme(e),\n"));
-        // Contre-relecture I-A : la forme ne compte jamais les éléments DANS un svg (ses tracés), mot pour mot.
-        assert!(reco.contains("  const ELEMENTS_MIN = 3;\n"));
-        assert!(reco.lines().any(|l| l
-            == "  const forme = (e) => !!e.querySelector('svg') && [...e.querySelectorAll('*')].filter((n) => !n.parentElement.closest('svg')).length >= ELEMENTS_MIN;"));
+        // Relecture B1 et 0.285.0 : les cartes sont prises parmi les cliquables de la zone, « Continuer » exclu, la forme
+        // relevée exigée (mot pour mot).
+        assert!(reco.contains("      (e) => !mele(e, autre) && !gerer.some((g) => mele(e, g)) && !continuer.some((c) => mele(e, c)) && !e.matches('a[href*=\"privacy\" i]') && saine(e) && forme(e),\n"));
+        assert!(reco.contains("    const retenues = cliquables.filter(\n"));
+        assert!(reco.contains("        (e) => estCliquable(e) && visible(e) && !exclus.some((x) => x === e || x.contains(e)) && suit(titre, e) && suit(e, autre),\n"));
+        assert!(reco.contains("  const estCliquable = (e) => e.matches(CLIQUABLES) || (e.hasAttribute('tabindex') && e.tabIndex >= 0) || ecouteEnAttribut(e);\n"));
+        assert!(reco.contains("  const CLIQUABLES = 'button, a[href], [role=\"button\"], [role=\"link\"]';\n"));
+        for l in [
+            "  const ENFANTS_CARTE = 3;",
+            "  const BLOC_MIN = 2;",
+            "  const CHEVRON = 'img, svg';",
+            "  const elementsDans = (n) => [...n.querySelectorAll('*')].filter((x) => !x.parentElement.closest('svg'));",
+            "    const base = e.localName === 'button' || (e.matches('[role=\"button\"]') && e.hasAttribute('tabindex') && e.tabIndex >= 0);",
+            "    if (!base || e.matches('[type=\"submit\" i]')) return false;",
+            "    if (enfants.length !== ENFANTS_CARTE) return false;",
+            "    if (!enfants.at(-1).querySelector(CHEVRON)) return false;",
+            "    if (!enfants.slice(0, 2).some((n) => elementsDans(n).length >= BLOC_MIN)) return false;",
+            "    return !e.querySelector(CHAMPS) && ![...e.querySelectorAll('*')].some(estCliquable);",
+        ] {
+            assert!(reco.lines().any(|x| x == l), "forme de la carte : {l}");
+        }
+        // 0.285.0 : le nombre de cliquables est dans la signature (le clic refuse s'il a changé).
+        assert!(reco.contains("      u: Math.min(p.cliquables.length, 9),\n"));
         // Relecture M4 (J13) : la revérification de la carte dans le clic, mot pour mot, et exigée par `ok`.
         assert!(clic.lines().any(|l| l
             == "  const aPart = (c) => !!c && !!page.autre && !mele(c, page.autre) && !page.gerer.some((g) => mele(c, g)) && suit(c, page.autre);"));
@@ -2517,10 +3453,40 @@ mod tests {
                 "const X_AUTRE = '//' + CLIQUABLE + '[' + NET + \"='utiliser un autre compte' or \" + NET + \"='use another account']\";",
                 "const X_GERER = '//' + CLIQUABLE + '[' + NET + \"='gérer les comptes' or \" + NET + \"='manage accounts']\";",
                 "const X_CONTINUER = '//' + CLIQUABLE + '[starts-with(' + NET + \", 'continu')]\";",
+                "const X_SE_CONNECTER = '//' + CLIQUABLE + '[' + NET + \"='sign in' or \" + NET + \"='se connecter']\";",
+                "const X_SE_CONNECTER_OMBRE = 'descendant-or-self::' + CLIQUABLE + '[' + NET + \"='sign in' or \" + NET + \"='se connecter']\";",
             ]
         );
+        // 0.285.0 : le script « Sign in » : un seul `.click(`, sur le seul `bouton`, juste après sa seule affectation,
+        // après la garde de l'hôte (la boutique) et celle du bouton UNIQUE ; une fois par document ; jamais l'adresse.
+        assert_eq!(SCRIPT_CONNEXION.matches(".click(").count(), 1);
+        let lc: Vec<&str> = SCRIPT_CONNEXION.lines().collect();
+        let j = lc.iter().position(|l| l.contains(".click(")).unwrap();
+        assert_eq!(lc[j], "  bouton.click();");
+        assert_eq!(lc[j - 1], "  const bouton = boutons.at(0);");
+        assert_eq!(SCRIPT_CONNEXION.matches("const bouton =").count(), 1);
+        // Relecture m1 : le document ET les racines fantômes ouvertes des éléments visibles ; l'unicité sur l'ensemble.
+        for l in [
+            "  const dansLeDocument = noeuds(X_SE_CONNECTER).filter(visible);\n",
+            "  const hotes = [...document.querySelectorAll('*')].filter((e) => e.shadowRoot && visible(e));\n",
+            "  const dansLesOmbres = hotes.flatMap((e) => [...e.shadowRoot.children].flatMap((c) => noeuds(X_SE_CONNECTER_OMBRE, c))).filter(visible);\n",
+            "  const boutons = [...dansLeDocument, ...dansLesOmbres];\n",
+            "  const o = !boutons.length ? 'absent' : !dansLesOmbres.length ? 'doc' : !dansLeDocument.length ? 'shadow' : 'mixte';\n",
+        ] {
+            assert!(connexion.contains(l), "{l}");
+        }
+        assert_eq!(connexion.matches("noeuds(").count(), 2);
+        for garde in ["  if (hote() !== 'store') {", "  if (d.length) {", "  if (boutons.length !== 1) {"] {
+            assert!(SCRIPT_CONNEXION.find(garde).unwrap() < SCRIPT_CONNEXION.find("  bouton.click();").unwrap(), "{garde}");
+        }
+        assert!(connexion.contains("  const d = defis().filter((x) => x !== 'saisie');\n"));
+        let debut: Vec<&str> = connexion.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).take(2).collect();
+        assert_eq!(debut, ["if (window.__frogtendConnexion) return;", "window.__frogtendConnexion = true;"]);
+        assert!(connexion.contains("    document.title = 'FROGTEND-CONNEXION:' + JSON.stringify({ k: k, d: d, n: n, o: o });\n"));
+        assert!(!connexion.contains("location"), "le script « Sign in » ne touche jamais à l'adresse");
+        assert_eq!(squelette(SCRIPT_CONNEXION).matches("click").count(), 1);
         assert!(reco.contains("  const CLIQUABLE = \"*[self::button or self::a or @role='button' or @role='link']\";"));
-        for s in [SCRIPT_RELEVE, SCRIPT_CLIC] {
+        for s in [SCRIPT_RELEVE, SCRIPT_CLIC, SCRIPT_CONNEXION] {
             for interdit in ["substring(", "string-length(", "string(", "concat(", "setAttribute", "getAttribute(\"", "getAttributeNames", "outerText", "nodeValue", "wholeText"] {
                 assert!(!s.contains(interdit), "interdit : {interdit}");
             }
@@ -2553,7 +3519,7 @@ mod tests {
         }
         // 0.284.0 (relecture de sécurité I2) : ni mise en page, ni texte CSS, ni navigation, ni envoi de formulaire, sous
         // aucune forme (les espaces retirés avant de chercher : « f.submit .call » est vu).
-        for s in [SCRIPT_RELEVE, SCRIPT_CLIC] {
+        for s in [SCRIPT_RELEVE, SCRIPT_CLIC, SCRIPT_CONNEXION] {
             assert_eq!(interdits_renforces(s), Vec::<String>::new());
         }
         assert!(reco.contains("    // Relecture I1 c : tout bouton d'envoi (attribut type=\"submit\" écrit) du conteneur compte comme un « Continuer », sauf\n"));

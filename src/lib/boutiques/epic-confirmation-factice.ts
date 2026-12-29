@@ -13,24 +13,48 @@ export const SCRIPT_RELEVE = RECONNAISSANCE + RELEVE;
 export const CLIC = lire('epic-clic.js');
 /** Le script du clic, comme le cœur (`concat!`). */
 export const SCRIPT_CLIC = RECONNAISSANCE + CLIC;
+export const CONNEXION = lire('epic-connexion.js');
+/** 0.285.0 : le script « Sign in », comme le cœur (`concat!`). */
+export const SCRIPT_CONNEXION = RECONNAISSANCE + CONNEXION;
 const dom = (globalThis as unknown as { jsdom: { reconfigure(o: { url: string }): void } }).jsdom;
 const fenetre = window as unknown as Record<string, unknown>;
 export const ADRESSE = 'https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fstore.epicgames.com%2Fen-US%2F';
 
-/** La page « Ravis de vous retrouver » vue chez Seb (27/12) : une carte du compte retenu (avec chevron), « Utiliser un
- * autre compte » (en capitales par CSS), « Gérer les comptes » ; plus un bandeau de cookies, un en-tête et un pied de
- * page (jamais vus, probables). Le nom et l'adresse du compte sont DANS la carte : jamais lus. */
+/** 0.285.0 : la carte EXACTE relevée chez Seb le 29/12 (structure seulement : le nom et l'adresse sont FAUX) : un div de
+ * rôle bouton, tabindex 0, libellé d'accessibilité et identifiant présents, trois enfants : l'avatar (vide), le bloc nom
+ * + adresse (span > p, p), le chevron (une IMAGE dans un div). Le curseur « main » vient d'une feuille de style. */
+export function carteEpic(i = 0): string {
+  return (
+    `<div role="button" tabindex="0" aria-label="Seb${i} Exemple s***@exemple.fr" id="carte${i}" class="carte">` +
+    `<div class="avatar"></div><div class="noms"><span><p>Seb${i} Exemple</p></span><p>s***@exemple.fr</p></div>` +
+    `<div class="chevron"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Avatar"></div></div>`
+  );
+}
+
+/** Le bloc des comptes vide (pour y poser une autre carte). */
+export const COMPTES_VIDES = '<ul class="comptes"></ul>';
+
+/** La page « Ravis de vous retrouver » vue chez Seb (27/12 et 29/12) : la liste des comptes (ul) et la carte relevée,
+ * puis une ligne de texte non cliquable, « Utiliser un autre compte » (en capitales par CSS), « Gérer les comptes » ;
+ * plus un bandeau de cookies, un en-tête et un pied de page (jamais vus, probables). Le nom et l'adresse du compte sont
+ * DANS la carte : jamais lus. */
 export function pageEpic(o: { cartes?: number; titre?: string; autre?: string; enPlus?: string; dansLaBoite?: string } = {}): string {
-  const carte = (i: number) =>
-    `<button id="carte${i}" data-testid="account-card" class="carte"><span>Seb${i}</span><span>s***@exemple.fr</span><svg viewBox="0 0 8 8"></svg></button>`;
-  const cartes = Array.from({ length: o.cartes ?? 1 }, (_, i) => carte(i)).join('');
-  return `<header><a href="/" id="logo">Epic Games</a><button id="langue">Français</button></header>
+  const cartes = Array.from({ length: o.cartes ?? 1 }, (_, i) => carteEpic(i)).join('');
+  return `<style>.carte, .carte * { cursor: pointer; }</style><header><a href="/" id="logo">Epic Games</a><button id="langue">Français</button></header>
 <div id="cookies"><p>Nous utilisons des cookies.</p><button id="accepter">Accepter</button><a href="/site/fr/privacypolicy">Politique</a></div>
 <main><div class="boite"><div class="tete"><h1>${o.titre ?? 'Ravis de vous retrouver'}</h1></div>
-<div class="comptes">${cartes}</div>${o.dansLaBoite ?? ''}
+<ul class="comptes">${cartes}</ul><div class="mention"><div><p id="mention">Ton compte est mémorisé sur cet appareil.</p></div></div>${o.dansLaBoite ?? ''}
 <button id="autre" style="text-transform: uppercase">${o.autre ?? 'Utiliser un autre compte'}</button>
 <a id="gerer" href="/id/manage">Gérer les comptes</a></div></main>${o.enPlus ?? ''}
 <footer><a href="/site/fr/privacypolicy" id="privee">Confidentialité</a><a href="/help">Aide</a></footer>`;
+}
+
+/** 0.285.0 : la boutique d'Epic vue chez Seb le 28/12 (non connectée) : un « Sign in » dans l'en-tête, une barre de
+ * recherche (un champ ordinaire), des jeux. */
+export function boutiqueEpic(o: { signIn?: string; enPlus?: string } = {}): string {
+  return `<header><a href="/fr/" id="logo">Store</a><input type="search" id="chercher" placeholder="Rechercher">
+${o.signIn ?? '<a href="https://www.epicgames.com/id/login?lang=fr" id="signin"><span>Sign in</span></a>'}</header>
+<main><a href="/fr/p/jeu" id="jeu">Un jeu</a></main>${o.enPlus ?? ''}`;
 }
 
 /** Monte une page (le document « commence » maintenant : `performance.now()` part de 0). */
@@ -42,6 +66,7 @@ export function monter(html: string, o: { url?: string; lang?: string } = {}) {
   delete fenetre.__frogtendReleve;
   delete fenetre.__frogtendSignature;
   delete fenetre.__frogtendClic;
+  delete fenetre.__frogtendConnexion;
   const debut = Date.now();
   vi.spyOn(performance, 'now').mockImplementation(() => Date.now() - debut);
 }

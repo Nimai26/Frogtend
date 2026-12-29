@@ -209,7 +209,7 @@ describe('0.282.0 : la confirmation automatique du compte, montée', () => {
     gratuits.confirmationEpic = 'seb';
     await attendre();
     expect(screen.getByRole('status')).toBe(statut);
-    expect(statut.textContent).toBe('⏳ Frogtend confirme ton compte Epic (une minute et demie au plus).');
+    expect(statut.textContent).toBe('⏳ Frogtend confirme ton compte Epic (deux minutes au plus).');
     for (const nom of [/Confirmer mon compte Epic/, /Tout obtenir/, /Obtenir$/]) {
       const b = bouton(nom);
       expect(b.getAttribute('aria-disabled'), String(nom)).toBe('true');

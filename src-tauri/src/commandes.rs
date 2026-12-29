@@ -9997,6 +9997,9 @@ struct SuiviDeLaConfirmation<'a> {
     releves: std::sync::Mutex<std::sync::mpsc::Receiver<crate::epic_confirmation::RelevePage>>,
     clics: std::sync::Mutex<std::sync::mpsc::Receiver<crate::epic_confirmation::RetourClic>>,
     boutique: std::sync::Mutex<std::sync::mpsc::Receiver<bool>>,
+    // 0.285.0 : le retour du script « Sign in », et la phase (passée à « connexion » juste avant son injection).
+    connexions: std::sync::Mutex<std::sync::mpsc::Receiver<crate::epic_confirmation::RetourConnexion>>,
+    phase: std::sync::Arc<std::sync::atomic::AtomicU8>,
     hors_epic: std::sync::Arc<std::sync::atomic::AtomicBool>,
     plafond: std::time::Instant,
     fin: std::time::Instant,
@@ -10036,6 +10039,25 @@ impl crate::epic_confirmation::SuiviReleve for SuiviDeLaConfirmation<'_> {
     async fn attendre(&mut self) {
         tokio::time::sleep(std::time::Duration::from_millis(crate::epic_confirmation::TRANCHE_MS)).await;
     }
+    fn connexion(&mut self) -> Option<crate::epic_confirmation::RetourConnexion> {
+        self.connexions.lock().ok().and_then(|r| r.try_recv().ok())
+    }
+    fn adresse_boutique(&self) -> bool {
+        self.w.url().ok().is_some_and(|u| crate::epic_confirmation::adresse_boutique(&u))
+    }
+    fn injecter_connexion(&mut self) -> bool {
+        self.phase.store(crate::epic_confirmation::PHASE_CONNEXION, std::sync::atomic::Ordering::SeqCst);
+        self.w.eval(crate::epic_confirmation::SCRIPT_CONNEXION).is_ok()
+    }
+    async fn noms_cookies(&self) -> Option<Vec<(String, String)>> {
+        lire_noms_cookies_epic(self.w).await
+    }
+    fn recharger_boutique(&mut self) -> bool {
+        match self.w.url() {
+            Ok(u) if crate::epic_confirmation::adresse_boutique(&u) => self.w.navigate(u).is_ok(),
+            _ => false,
+        }
+    }
 }
 
 /// La confirmation elle-même (profil, garde et drapeau sont faits par la commande). S-I1 : la fenêtre CACHÉE s'ouvre
@@ -10055,7 +10077,8 @@ async fn confirmation_epic(app: &AppHandle, noyau: &Noyau, profil: &str, dossier
     let (envoi_releve, releves) = std::sync::mpsc::channel::<ec::RelevePage>();
     let (envoi_clic, clics) = std::sync::mpsc::channel::<ec::RetourClic>();
     let (envoi_boutique, boutique) = std::sync::mpsc::channel::<bool>();
-    let envois = std::sync::Mutex::new((envoi_releve, envoi_clic, envoi_boutique));
+    let (envoi_connexion, connexions) = std::sync::mpsc::channel::<ec::RetourConnexion>();
+    let envois = std::sync::Mutex::new((envoi_releve, envoi_clic, envoi_boutique, envoi_connexion));
     let w = tauri::WebviewWindowBuilder::new(app, FENETRE_EPIC_CONFIRMATION, tauri::WebviewUrl::External(vide))
         .title("Epic Games — Frogtend")
         .inner_size(1100.0, 800.0)
@@ -10099,6 +10122,9 @@ async fn confirmation_epic(app: &AppHandle, noyau: &Noyau, profil: &str, dossier
                     Some(TitreConfirmation::Boutique(v)) => {
                         let _ = e.2.send(v);
                     }
+                    Some(TitreConfirmation::Connexion(c)) => {
+                        let _ = e.3.send(c);
+                    }
                     None => {}
                 }
             }
@@ -10114,6 +10140,8 @@ async fn confirmation_epic(app: &AppHandle, noyau: &Noyau, profil: &str, dossier
         releves: std::sync::Mutex::new(releves),
         clics: std::sync::Mutex::new(clics),
         boutique: std::sync::Mutex::new(boutique),
+        connexions: std::sync::Mutex::new(connexions),
+        phase: phase.clone(),
         hors_epic,
         plafond: debut + std::time::Duration::from_secs(ec::TENTATIVE_MAX_S),
         fin: debut,
@@ -10168,7 +10196,7 @@ async fn visiter_et_confirmer(
     if let Err(raison) = ec::cliquable(&r) {
         return Bilan { issue: Issue::PasDeClic(raison), ..bilan };
     }
-    if let Err(i) = ec::attendre_le_delai(s, ec::tranches(ec::delai_humain_ms(rand::random::<u64>()))).await {
+    if let Err(i) = ec::attendre_le_delai(s, ec::tranches(ec::delai_humain_ms(rand::random::<u64>())), ec::Cible::Carte).await {
         return Bilan { issue: i, ..bilan };
     }
     // Le clic est NOTÉ avant l'injection : un plantage juste après compte comme fait (jamais deux clics).
@@ -10193,7 +10221,22 @@ async fn visiter_et_confirmer(
     // se connecte).
     let apres = if s.fenetre_de_la_personne() { None } else { lire_noms_cookies_epic(s.w).await };
     bilan.apres = ec::connexion_avant(&apres);
-    Bilan { issue: ec::issue_apres_clic(vu, hors_epic, &bilan.avant, &apres), ..bilan }
+    let issue = ec::issue_apres_clic(vu, hors_epic, &bilan.avant, &apres);
+    // 0.285.0 (Seb 29/12) : la boutique dit « pas connecté » après le clic sur la carte : UN clic « Sign in » au plus,
+    // après la même pause naturelle (testé dans le module : jamais un second clic, ni sur la carte, ni sur « Sign in »).
+    // Relecture I2 : les deux cookies apparus → la boutique revérifiée, SANS clic.
+    let etape = if ec::connexion_a_tenter(&issue) {
+        ec::tenter_la_connexion(s, ec::tranches(ec::delai_humain_ms(rand::random::<u64>())), &bilan.avant).await
+    } else if ec::reverification_a_tenter(&issue) {
+        ec::reverifier_la_boutique(s, &bilan.avant).await
+    } else {
+        return Bilan { issue, ..bilan };
+    };
+    // Relecture m6 : le diagnostic dit les cookies d'APRÈS la seconde étape, et ce qu'elle a fait de « Sign in ».
+    if etape.apres.is_some() {
+        bilan.apres = ec::connexion_avant(&etape.apres);
+    }
+    Bilan { issue: etape.issue, sign_in: etape.sign_in, ..bilan }
 }
 
 #[cfg(test)]
@@ -10445,7 +10488,7 @@ mod tests_epic_se_souvenir {
             "s.echeance(ec::ATTENTE_MAX_S);",
             "let r = match ec::suivre_releve(s).await {",
             "if let Err(raison) = ec::cliquable(&r) {",
-            "if let Err(i) = ec::attendre_le_delai(s, ec::tranches(ec::delai_humain_ms(rand::random::<u64>()))).await {",
+            "if let Err(i) = ec::attendre_le_delai(s, ec::tranches(ec::delai_humain_ms(rand::random::<u64>())), ec::Cible::Carte).await {",
             "if let Err(i) = ec::noter_clic(dossier) {",
             "phase.store(ec::PHASE_APRES, std::sync::atomic::Ordering::SeqCst);",
             "if s.w.eval(ec::SCRIPT_CLIC).is_err() {",
@@ -10453,7 +10496,14 @@ mod tests_epic_se_souvenir {
             "s.echeance(ec::APRES_CLIC_MAX_S);",
             "let (vu, hors_epic) = match ec::suivre_apres_clic(s).await {",
             "let apres = if s.fenetre_de_la_personne() { None } else { lire_noms_cookies_epic(s.w).await };",
-            "Bilan { issue: ec::issue_apres_clic(vu, hors_epic, &bilan.avant, &apres), ..bilan }",
+            "let issue = ec::issue_apres_clic(vu, hors_epic, &bilan.avant, &apres);",
+            "let etape = if ec::connexion_a_tenter(&issue) {",
+            "ec::tenter_la_connexion(s, ec::tranches(ec::delai_humain_ms(rand::random::<u64>())), &bilan.avant).await",
+            "} else if ec::reverification_a_tenter(&issue) {",
+            "ec::reverifier_la_boutique(s, &bilan.avant).await",
+            "if etape.apres.is_some() {",
+            "bilan.apres = ec::connexion_avant(&etape.apres);",
+            "Bilan { issue: etape.issue, sign_in: etape.sign_in, ..bilan }",
         ];
         let mut avant = 0;
         for l in ordre {
@@ -10464,6 +10514,12 @@ mod tests_epic_se_souvenir {
         }
         assert_eq!(v.matches("navigate(").count(), 1);
         assert_eq!(v.matches("eval(").count(), 1, "UNE injection du clic");
+        // 0.285.0 : « Sign in » : une seule étape par visite, et sa seule injection est dans le suivi (après la phase).
+        assert_eq!(v.matches("ec::tenter_la_connexion(").count(), 1);
+        // Relecture I2 : la revérification, une seule, sans clic ; la boutique rechargée seulement si la page y est.
+        assert_eq!(v.matches("ec::reverifier_la_boutique(").count(), 1);
+        assert_eq!(source.matches("self.w.navigate(u).is_ok()").count(), 3, "le rechargement (et deux fois dans ce test)");
+        assert_eq!(source.matches("self.w.eval(crate::epic_confirmation::SCRIPT_CONNEXION)").count(), 2, "son injection (et ce test)");
         assert_eq!(source.matches("ec::SCRIPT_CLIC").count(), 4, "le clic : sa seule injection (et trois fois dans ce test)");
         // Relecture I1 (R03) : dans TOUT le code du cœur, une seule ligne de code (hors chaînes des tests) nomme
         // `SCRIPT_CLIC` hors de son module, et c'est son injection ; aucun `eval(` du module ne le prend.
@@ -10507,6 +10563,9 @@ mod tests_epic_se_souvenir {
             "self.hors_epic.load(std::sync::atomic::Ordering::SeqCst)",
             "std::time::Instant::now() >= self.fin",
             "self.w.url().ok().is_some_and(|u| crate::epic_confirmation::adresse_de_clic(&u))",
+            "self.w.url().ok().is_some_and(|u| crate::epic_confirmation::adresse_boutique(&u))",
+            "self.phase.store(crate::epic_confirmation::PHASE_CONNEXION, std::sync::atomic::Ordering::SeqCst);",
+            "Ok(u) if crate::epic_confirmation::adresse_boutique(&u) => self.w.navigate(u).is_ok(),",
             "self.fin = (std::time::Instant::now() + std::time::Duration::from_secs(secondes)).min(self.plafond);",
             "tokio::time::sleep(std::time::Duration::from_millis(crate::epic_confirmation::TRANCHE_MS)).await;",
         ] {
