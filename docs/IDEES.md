@@ -385,3 +385,6 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **« Sign in » suffit à reconnecter Epic** (Seb, 28/12 15:10) : la fenêtre « Confirmer mon compte Epic » s'est ouverte
   sur la boutique (anglais, « Sign in ») ; un clic sur « Sign in » a reconnecté sans repasser par la carte (Epic se
   souvient du compte). Piste pour la 0.285.0, à comparer avec le relevé de structure de la carte.
+- **Outillage plus rapide (accord de Seb, 29/12, après la 0.285.0)** : essayer et MESURER `cargo-nextest` (installé
+  dans ~/.cargo, ~30 Mo), l'éditeur de liens `rust-lld`, `[profile.dev] debug = "line-tables-only"` ; comparer la durée
+  de `npm run livrer` avant/après. Regrouper plusieurs corrections par version (l'installeur coûte ~15 min).
