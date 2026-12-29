@@ -14,6 +14,9 @@
       bibliothèque » ; l'agent vérifie au journal qu'une seule fiche a été ouverte.
       ✅ 29/12 18:51 (après connexion PlayStation) : « ajoutes: 1, vus: 1 ». ❌ d'abord : « Connecté » à tort sans
       connexion (barre du Store dessinée tard) → corrigé en 0.286.1.
+      ✅ 0.286.1 (29/12 19:00) : Dragon Ball ajouté (« 1 jeu ajouté ») ; Seb a vérifié sur son compte PlayStation :
+      les jeux y sont. ❌ Amnesia redevenu « Ajouter » après la mise à jour (état en mémoire seulement) → gardé dans
+      le profil dans la version suivante (3110ef7).
 - [x] 3. Bloc Amazon Prime : la question « Partager avec Firehouse… » ; répondre « Oui, partager », puis « 🔄 Relire » :
       l'agent vérifie au journal l'envoi (nombres seulement) et Firehouse ce qu'il a gardé.
       ✅ 29/12 18:53 : « 6 offre(s) envoyée(s), HTTP 200 (6 reçues, 6 gardées) » ; relecture 20 s après : pas d'envoi (heure).
