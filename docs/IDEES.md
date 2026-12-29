@@ -388,3 +388,8 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
 - **Outillage plus rapide (accord de Seb, 29/12, après la 0.285.0)** : essayer et MESURER `cargo-nextest` (installé
   dans ~/.cargo, ~30 Mo), l'éditeur de liens `rust-lld`, `[profile.dev] debug = "line-tables-only"` ; comparer la durée
   de `npm run livrer` avant/après. Regrouper plusieurs corrections par version (l'installeur coûte ~15 min).
+- **⚠️ PS Plus : mauvaise catégorie** (Firehouse, 29/12 17:20) : `PAGE_PSPLUS` (catégorie b3915b25…) = 2 603 articles
+  en PROMOTION PAYANTE, pas les jeux du mois. Aucun achat possible (le script ne clique que « Ajouter à la
+  bibliothèque ») et jamais lancé chez Seb (`psplus: false`, `psplusDernier: 0`). À FAIRE dans la prochaine version :
+  retirer bouton + case PS Plus jusqu'au contrat 1.81 (source publique `playstation.com/fr-fr/ps-plus/whats-new/`, bloc
+  `monthly-games`, servie par Firehouse, `abonnement = essential`) ; ne jamais ouvrir une fiche hors de cette liste.
