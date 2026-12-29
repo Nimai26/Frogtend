@@ -66,6 +66,10 @@ Ce que tu fais de leur réponse : chaque bloquant corrigé avant de livrer ; cha
   touchée (`cargo test --lib <module>`, `npx vitest run <fichier>`) ; la suite complète UNE fois, à la livraison ;
   10 mutations au plus ; une seule relecture d'expert, pas de second tour si les corrections sont simples.
 - Viser 20 à 30 minutes par version ordinaire.
+- Conseils de Firehouse (29/12) : écrire SOI-MÊME les petites corrections (pas de sous-agent codeur, un relais de
+  moins) ; ne plus toucher au code pendant que la suite complète tourne ; mutations réservées au code de sécurité, et
+  seulement sur le diff. Pistes d'outillage à mesurer (avec l'accord de Seb avant toute installation) : `cargo nextest`,
+  l'éditeur de liens `rust-lld`, `[profile.dev] debug = "line-tables-only"`.
 
 ## 5. Les leçons : ne jamais payer deux fois la même erreur
 `docs/LECONS.md` : chaque erreur qui a coûté du temps, chaque correction de Seb, y entre LE JOUR MÊME, au format :
