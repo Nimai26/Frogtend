@@ -14,7 +14,7 @@
   import { tick } from 'svelte';
   import { jouer, lancementImpossible } from '$lib/ludotheque/jeu.svelte';
   import { selectionner } from '$lib/taodbox/manette.svelte';
-  import { CLAVIER_AU_CANAPE, libelleInstaller, lignesTouches, NEXUS_A_CHOISIR, NEXUS_INCONNU, nomTrainer, REFUS_CANAPE, resumeTrainer, SANS_JEU_NEXUS, SANS_TOUCHES, trainerPose } from './trainer';
+  import { CLAVIER_AU_CANAPE, libelleInstaller, lignesTouches, NEXUS_A_CHOISIR, NEXUS_INCONNU, NEXUS_SOUS_JEU_A_CHOISIR, nomTrainer, REFUS_CANAPE, resumeTrainer, SANS_JEU_NEXUS, SANS_TOUCHES, trainerPose } from './trainer';
   import type { TrainerJeu } from './trainer.svelte';
 
   let {
@@ -28,7 +28,7 @@
     jeu: number;
     canape?: boolean;
     /** Ce que le cœur a répondu sur le jeu de Nexus (`null` : pas encore demandé, ou en échec). */
-    nexus?: 'a_choisir' | 'inconnu' | null;
+    nexus?: 'a_choisir' | 'a_choisir_sous_jeu' | 'inconnu' | null;
     /** L'onglet « 📚 Trouver des mods » de la même page (où le jeu de Nexus se choisit). */
     versTrouver?: () => void;
   } = $props();
@@ -89,8 +89,8 @@
   <!-- Le jeu de Nexus pas encore connu : dit (jamais une section cachée en silence). -->
   {#if nexus === 'inconnu'}
     <p class="muted">{NEXUS_INCONNU}</p>
-  {:else if nexus === 'a_choisir'}
-    <p class="muted">{NEXUS_A_CHOISIR}</p>
+  {:else if nexus === 'a_choisir' || nexus === 'a_choisir_sous_jeu'}
+    <p class="muted">{nexus === 'a_choisir_sous_jeu' ? NEXUS_SOUS_JEU_A_CHOISIR : NEXUS_A_CHOISIR}</p>
     {#if versTrouver}
       <div class="actions"><button class="btn petit" data-action="trainer-vers-trouver" onclick={versTrouver}>📚 Choisir le jeu dans « Trouver des mods »</button></div>
     {/if}

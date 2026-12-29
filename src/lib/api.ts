@@ -464,11 +464,26 @@ export interface PreparationTrainer {
   avertissements: AvertissementModPc[];
 }
 
-/** M2c : le jeu de Nexus Mods d'un jeu du PC (`a_choisir` : la personne choisit parmi `candidats`). */
+/** Contrat 1.79 : un jeu de Nexus d'une fiche à plusieurs jeux (une collection), recontrôlé par le cœur. */
+export interface EntreeCollectionPc {
+  domaine: string;
+  /** Texte simple, 80 caractères au plus ; `""` : pas nommé (l'écran prend le titre de la fiche et l'ordre). */
+  sous_titre_fr: string;
+  exe: { racine: string; chemin: string } | null;
+  principal: boolean;
+  etat: 'en_preparation' | 'pret' | 'attente_accord' | 'echec';
+}
+
+/** M2c : le jeu de Nexus Mods d'un jeu du PC (`a_choisir` : la personne choisit parmi `candidats`). Contrat 1.79 :
+ * `a_choisir_sous_jeu` — une fiche à plusieurs jeux sans jeu choisi pour ce profil : la question seule, rien deviné. */
 export interface JeuNexusPc {
-  etat: 'pret' | 'a_choisir' | 'inconnu';
+  etat: 'pret' | 'a_choisir' | 'inconnu' | 'a_choisir_sous_jeu';
   domaine: string | null;
   nom: string | null;
+  /** Contrat 1.79 : les jeux de la fiche (vide : un jeu simple). Le sélecteur ne se montre qu'à partir de deux. */
+  collection?: EntreeCollectionPc[];
+  /** Contrat 1.79 : le jeu de la collection choisi par ce profil (`null` : pas encore choisi). */
+  sous_jeu?: string | null;
   /** Contrat 1.66 : `par` dit comment Firehouse l'a trouvé (`titre`, `titre_reduit` : seulement par le titre). */
   candidats: { domaine: string; nom: string; certitude: string; par?: string | null }[];
   /** Contrat 1.66 : le choix de la personne (jeu Epic) dit à Firehouse — `proposee` ou `etablie`. */
@@ -518,6 +533,8 @@ export interface DemandeModsPc {
   jeu_demande_ecarte?: string | null;
   /** Besoin 72 (facultatif) : pourquoi Firehouse a choisi `jeu` (montré tel quel). */
   jeu_motif?: string | null;
+  /** Contrat 1.79 : les jeux de la fiche, recontrôlés par le cœur (absent : un jeu simple). */
+  jeux_nexus?: EntreeCollectionPc[] | null;
 }
 
 /** M2c : le verdict de compatibilité d'un mod avec la version du jeu (`en_cours` : pas encore calculé, JAMAIS
@@ -2980,10 +2997,10 @@ export const api = {
   ) => appeler<ResultatPoseModPc>('mods_pc_poser', { id, domaine, ...p, suivi }),
   /** M2d : demande à Firehouse de préparer les mods de ce jeu (rien n'est téléchargé sur le PC) ; une demande déjà
    * suivie est rendue telle quelle. */
-  modsPcDemander: (id: number, profil: string | null = null) => appeler<DemandeModsPc>('mods_pc_demander', { id, profil }),
+  modsPcDemander: (id: number, profil: string | null = null, domaine: string | null = null) => appeler<DemandeModsPc>('mods_pc_demander', { id, profil, domaine }),
   /** M2d : la demande gardée pour ce jeu et ce profil (`null` : aucune), relue chez Firehouse au plus une fois par
-   * minute (le cœur tient le rythme). */
-  modsPcDemande: (id: number, profil: string | null = null) => appeler<DemandeModsPc | null>('mods_pc_demande', { id, profil }),
+   * minute (le cœur tient le rythme). Contrat 1.79 : par jeu de Nexus (`domaine` ; `null` : celui retenu par le cœur). */
+  modsPcDemande: (id: number, profil: string | null = null, domaine: string | null = null) => appeler<DemandeModsPc | null>('mods_pc_demande', { id, profil, domaine }),
   /** M4a : les packs de ce jeu visibles par ce profil (⭐ Firehouse, les miens, ceux de la famille). */
   modsPcPacks: (id: number, domaine: string, profil: string | null = null) => appeler<PacksModsPc>('mods_pc_packs', { id, domaine, profil }),
   /** CL-b : les packs GARDÉS pour ce profil (rien n'est demandé à Firehouse) ; `null` : rien de gardé. */

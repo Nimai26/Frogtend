@@ -21589,6 +21589,177 @@ mod tests_parties {
         revoque.assert_hits(1);
     }
 
+    /// Contrat 1.79 (partie A), par le chemin réel de la commande : Kingdom Hearts HD 1.5+2.5 ReMIX acheté sur Steam (sans
+    /// fiche Firehouse) — `/nexus/jeux` le trouve avec certitude HAUTE et sert sa collection RÉELLE (4 jeux). Rien n'est
+    /// deviné : la question seule, sans domaine ; elle se repose sans rien redemander à Firehouse ; un jeu de la collection
+    /// choisi est gardé pour CE profil (et devient le jeu suivi) ; un jeu hors de la collection est refusé ; le programme
+    /// et la version « du jeu » ne viennent que du jeu principal.
+    #[tokio::test]
+    async fn une_collection_kingdom_hearts_se_choisit_jeu_par_jeu_sans_rien_deviner() {
+        let (s, _) = serveur();
+        let kh: serde_json::Value = serde_json::from_str(include_str!("../fixtures/nexus179/jeux-nexus-kh-31851.json")).unwrap();
+        let reponse = json!({"jeux": [{"domaine": "kingdomhearts2finalmix", "nom": "Kingdom Hearts II Final Mix", "certitude": "haute", "jeux_nexus": kh["jeux_nexus"]}]});
+        let jeux = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("steam_appid", "2552430");
+            t.status(200).header("content-type", "application/json").body(reponse.to_string());
+        });
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(&d.path().join("app"), Box::new(CoffreMemoire::default())).unwrap();
+        let p = ouvrir(&n, &s, "Seb").await;
+        let titre = "KINGDOM HEARTS -HD 1.5+2.5 ReMIX-";
+        let id = crate::ludotheque::id_boutique("steam", "2552430");
+        let carte = crate::ludotheque::JeuResume { id, titre: titre.into(), plateforme: "Windows".into(), source: Some("steam".into()), boutique: Some("steam".into()), cle_boutique: Some("2552430".into()), installe: Some(true), ..Default::default() };
+        n.session().await.unwrap().verrou_vivant().unwrap().remplacer_boutique("steam", &[carte]).unwrap();
+        let dossier = d.path().join("Steam").join("KH");
+        std::fs::create_dir_all(&dossier).unwrap();
+        let installation = crate::jeux_pc::Installation {
+            dossier: dossier.to_string_lossy().into(),
+            methode: crate::installation::Methode::Aucune,
+            lanceur: None,
+            fichier_du_jeu: None,
+            installe_le: String::new(),
+            versions: vec![],
+            boutique: Some(crate::jeux_pc::LancementBoutique { source: "steam".into(), cle: "2552430".into() }),
+            extraits: vec![],
+        };
+        n.registre()
+            .ajouter(&crate::jeux_pc::JeuPc {
+                id,
+                version: crate::import_local::VERSION_IMPORTEE,
+                titre: titre.into(),
+                plateforme: "Windows".into(),
+                dossier: d.path().join("app").join("boutiques").to_string_lossy().into(),
+                etat: crate::jeux_pc::Etat::Telecharge,
+                total: 0,
+                fichiers: vec![],
+                message: None,
+                ajoute_le: "1".into(),
+                ajoute_par: "steam".into(),
+                installation: None,
+                temps_jeu: 0,
+                derniere_partie: None,
+            })
+            .unwrap();
+        n.registre().changer_installation(id, Some(&installation)).unwrap();
+        let dp = n.dossier.join("profils").join(&p);
+        let garde = std::sync::Mutex::new(crate::nexus_relais::Garde::default());
+        let jeu = |domaine: Option<&str>| super::mods_pc::jeu_nexus_pour_avec(&n, id, domaine.map(String::from), None, None, false, &garde);
+        // La question seule : aucun domaine, la collection entière (le principal d'abord), rien de choisi.
+        let vu = jeu(None).await.unwrap();
+        assert_eq!((vu.etat, vu.domaine.as_deref(), vu.sous_jeu.as_deref()), ("a_choisir_sous_jeu", None, None));
+        assert_eq!(vu.collection.len(), 4);
+        assert!(vu.collection[0].principal && vu.collection[0].domaine == "kingdomhearts2finalmix");
+        jeux.assert_hits(1);
+        assert_eq!(super::mods_pc::domaine_retenu_du_profil(&dp, id), None, "rien n'est suivi tant que rien n'est choisi");
+        // Relue : la collection gardée suffit, Firehouse n'est pas redemandé.
+        assert_eq!(jeu(None).await.unwrap().etat, "a_choisir_sous_jeu");
+        jeux.assert_hits(1);
+        // Un jeu hors de la collection : refusé, rien de retenu.
+        assert!(matches!(jeu(Some("kingdomhearts3")).await, Err(crate::erreurs::Erreur::Refus(_))));
+        assert_eq!(super::mods_pc::domaine_retenu_du_profil(&dp, id), None);
+        // Le choix de la personne : gardé pour CE profil, et suivi par les mods, les trainers, l'anti-triche.
+        let vu = jeu(Some("kingdomheartsfinalmix")).await.unwrap();
+        assert_eq!((vu.etat, vu.domaine.as_deref(), vu.sous_jeu.as_deref(), vu.nom.as_deref()), ("pret", Some("kingdomheartsfinalmix"), Some("kingdomheartsfinalmix"), Some("Kingdom Hearts Final Mix")));
+        assert_eq!(super::mods_pc::domaine_retenu_du_profil(&dp, id).as_deref(), Some("kingdomheartsfinalmix"));
+        assert_eq!(super::mods_pc::lire_jeu_nexus(&dp, id).map(|g| g.domaine).as_deref(), Some("kingdomheartsfinalmix"));
+        let vu = jeu(None).await.unwrap();
+        assert_eq!((vu.etat, vu.sous_jeu.as_deref(), vu.collection.len()), ("pret", Some("kingdomheartsfinalmix"), 4));
+        jeux.assert_hits(1);
+        // Le programme et la version « du jeu » : seulement ceux du jeu principal.
+        assert!(super::mods_pc::vaut_pour_le_jeu(&dp, id, "kingdomhearts2finalmix"));
+        assert!(!super::mods_pc::vaut_pour_le_jeu(&dp, id, "kingdomheartsfinalmix"));
+        super::mods_pc::retenir_version(&dp, id, "kingdomheartsfinalmix", Some("1.0.0.1".into()));
+        assert!(!super::mods_pc::versions_retenues(&dp).contains_key(&id), "la version d'un autre jeu de la collection n'est pas celle du jeu");
+        super::mods_pc::retenir_version(&dp, id, "kingdomhearts2finalmix", Some("1.0.0.2".into()));
+        assert_eq!(super::mods_pc::versions_retenues(&dp).get(&id).map(String::as_str), Some("1.0.0.2"));
+        // Un autre profil ne voit pas le choix de Seb (rien n'est partagé entre profils).
+        let autre = n.dossier.join("profils").join("autre");
+        assert_eq!(super::mods_pc::domaine_retenu_du_profil(&autre, id), None);
+        // Leçon du 21/12 : l'état envoyé à l'écran est bien celui que l'interface attend.
+        let api = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/api.ts")).unwrap();
+        assert!(api.contains("'pret' | 'a_choisir' | 'inconnu' | 'a_choisir_sous_jeu'"), "JeuNexusPc.etat de l'interface");
+    }
+
+    /// Un jeu Steam rangé dans la ludothèque (installé, sa clé de boutique) : son numéro.
+    async fn jeu_steam_installe(n: &Noyau, d: &std::path::Path, appid: &str, titre: &str) -> i64 {
+        let id = crate::ludotheque::id_boutique("steam", appid);
+        let carte = crate::ludotheque::JeuResume { id, titre: titre.into(), plateforme: "Windows".into(), source: Some("steam".into()), boutique: Some("steam".into()), cle_boutique: Some(appid.into()), installe: Some(true), ..Default::default() };
+        n.session().await.unwrap().verrou_vivant().unwrap().remplacer_boutique("steam", &[carte]).unwrap();
+        let dossier = d.join("Steam").join(appid);
+        std::fs::create_dir_all(&dossier).unwrap();
+        let installation = crate::jeux_pc::Installation {
+            dossier: dossier.to_string_lossy().into(),
+            methode: crate::installation::Methode::Aucune,
+            lanceur: None,
+            fichier_du_jeu: None,
+            installe_le: String::new(),
+            versions: vec![],
+            boutique: Some(crate::jeux_pc::LancementBoutique { source: "steam".into(), cle: appid.into() }),
+            extraits: vec![],
+        };
+        n.registre()
+            .ajouter(&crate::jeux_pc::JeuPc {
+                id,
+                version: crate::import_local::VERSION_IMPORTEE,
+                titre: titre.into(),
+                plateforme: "Windows".into(),
+                dossier: d.join("app").join("boutiques").to_string_lossy().into(),
+                etat: crate::jeux_pc::Etat::Telecharge,
+                total: 0,
+                fichiers: vec![],
+                message: None,
+                ajoute_le: "1".into(),
+                ajoute_par: "steam".into(),
+                installation: None,
+                temps_jeu: 0,
+                derniere_partie: None,
+            })
+            .unwrap();
+        n.registre().changer_installation(id, Some(&installation)).unwrap();
+        id
+    }
+
+    /// Relecture 1.79 (défaut 2) : un KH Steam dont le jeu de Nexus était déjà retenu AVANT 1.79 demande `/nexus/jeux`
+    /// une fois pour apprendre sa collection (la question est alors posée, le retenu ignoré) ; un jeu simple n'est
+    /// demandé qu'une fois, puis son retenu suffit (hors ligne aussi).
+    #[tokio::test]
+    async fn un_jeu_retenu_avant_la_179_apprend_sa_collection_une_fois() {
+        let (s, _) = serveur();
+        let kh: serde_json::Value = serde_json::from_str(include_str!("../fixtures/nexus179/jeux-nexus-kh-31851.json")).unwrap();
+        let reponse = json!({"jeux": [{"domaine": "kingdomhearts2finalmix", "nom": "Kingdom Hearts II Final Mix", "certitude": "haute", "jeux_nexus": kh["jeux_nexus"]}]});
+        let jeux_kh = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("steam_appid", "2552430");
+            t.status(200).header("content-type", "application/json").body(reponse.to_string());
+        });
+        let simple = json!({"jeux": [{"domaine": "batmanarkhamknight", "nom": "Batman: Arkham Knight", "certitude": "haute"}]});
+        let jeux_simple = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/jeux").query_param("steam_appid", "208650");
+            t.status(200).header("content-type", "application/json").body(simple.to_string());
+        });
+        let d = tempfile::tempdir().unwrap();
+        let n = Noyau::nouveau(&d.path().join("app"), Box::new(CoffreMemoire::default())).unwrap();
+        let p = ouvrir(&n, &s, "Seb").await;
+        let id = jeu_steam_installe(&n, d.path(), "2552430", "KINGDOM HEARTS -HD 1.5+2.5 ReMIX-").await;
+        let dp = n.dossier.join("profils").join(&p);
+        // Retenu avant 1.79 (le principal), sans fichier de collection.
+        std::fs::create_dir_all(dp.join("mods-pc")).unwrap();
+        std::fs::write(dp.join("mods-pc").join(format!("{id}.json")), br#"{"domaine": "kingdomhearts2finalmix"}"#).unwrap();
+        let garde = std::sync::Mutex::new(crate::nexus_relais::Garde::default());
+        let vu = super::mods_pc::jeu_nexus_pour_avec(&n, id, None, None, None, false, &garde).await.unwrap();
+        assert_eq!((vu.etat, vu.sous_jeu.as_deref(), vu.collection.len()), ("a_choisir_sous_jeu", None, 4));
+        assert_eq!(super::mods_pc::domaine_retenu_du_profil(&dp, id), None, "le retenu d'avant n'est plus suivi : rien deviné");
+        assert_eq!(super::mods_pc::jeu_nexus_pour_avec(&n, id, None, None, None, false, &garde).await.unwrap().etat, "a_choisir_sous_jeu");
+        jeux_kh.assert_hits(1);
+        // Un jeu simple retenu avant 1.79 : demandé une fois, puis plus jamais.
+        let id2 = jeu_steam_installe(&n, d.path(), "208650", "Batman: Arkham Knight").await;
+        std::fs::write(dp.join("mods-pc").join(format!("{id2}.json")), br#"{"domaine": "batmanarkhamknight"}"#).unwrap();
+        for _ in 0..2 {
+            let vu = super::mods_pc::jeu_nexus_pour_avec(&n, id2, None, None, None, false, &garde).await.unwrap();
+            assert_eq!((vu.etat, vu.domaine.as_deref()), ("pret", Some("batmanarkhamknight")));
+        }
+        jeux_simple.assert_hits(1);
+    }
+
     #[test]
     fn la_recherche_envoie_l_identifiant_de_la_boutique_et_le_nom_du_dossier() {
         assert_eq!(super::ids_de_boutique(Some(("gog", "1423049311"))), [("gog_id", "1423049311".to_string())]);

@@ -96,9 +96,37 @@ pub fn construire_vu(
     }
 }
 
-/// Le domaine Nexus retenu pour ce jeu et ce profil (choisi dans « Tous les mods ») ; aucun : `None`.
+/// Le domaine Nexus retenu pour ce jeu et ce profil (choisi dans « Tous les mods ») ; aucun : `None`. Contrat 1.79 :
+/// pour une collection, le jeu de la collection AFFICHÉ (choisi par la personne ; aucun tant qu'il ne l'est pas).
 fn domaine_retenu(s: &crate::noyau::Session, id: i64) -> Option<String> {
-    super::mods_pc::lire_jeu_nexus(&s.dossier, id).map(|g| g.domaine)
+    super::mods_pc::domaine_suivi(s, id)
+}
+
+/// Contrat 1.79 : le trainer LANCÉ avec le jeu (son domaine) et le réglage « lancer avec le jeu » qui vaut pour lui.
+/// Le domaine rangé avec le réglage n'est suivi que pour une COLLECTION qui le contient encore (le jeu choisi au moment
+/// du réglage) ; sinon (jeu simple, domaine changé depuis : skyrim → skyrimspecialedition), celui que suit le jeu, et
+/// le réglage ne vaut que s'il a été rangé pour lui ou sans domaine (avant 1.79 : toujours valable). Sans domaine suivi :
+/// le réglage tel quel (comme avant 1.79).
+pub(crate) fn lancement_du_trainer(dossier_profil: &std::path::Path, id: i64, collection: &crate::nexus_relais::JeuxNexusControles, suivi: Option<String>) -> (Option<String>, bool) {
+    let range = tr::domaine_avec_le_jeu(dossier_profil, id).filter(|d| collection.multiple() && collection.contient(d));
+    match range.or(suivi) {
+        Some(d) => {
+            let avec = tr::avec_le_jeu_pour(dossier_profil, id, &d);
+            (Some(d), avec)
+        }
+        None => (None, tr::avec_le_jeu(dossier_profil, id)),
+    }
+}
+
+/// [`lancement_du_trainer`] pour le profil ouvert.
+fn lancement(s: &crate::noyau::Session, id: i64) -> (Option<String>, bool) {
+    let c = super::mods_pc::collection_du_jeu(s, id);
+    lancement_du_trainer(&s.dossier, id, &c, domaine_retenu(s, id))
+}
+
+/// Le domaine du trainer lancé avec le jeu ([`lancement_du_trainer`]).
+fn domaine_du_lancement(s: &crate::noyau::Session, id: i64) -> Option<String> {
+    lancement(s, id).0
 }
 
 /// Tout ce que l'écran et le lancement relisent chez Firehouse : la liste, le plan du trainer retenu, le registre.
@@ -165,6 +193,8 @@ pub async fn trainer_etat(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> R
             ..Default::default()
         });
     };
+    // Contrat 1.79 : le réglage vaut pour le jeu de Nexus rangé avec lui (une collection : pas pour ses autres jeux).
+    let avec = tr::avec_le_jeu_pour(&s.dossier, id, &domaine);
     let lu = lire_tout(&s, &j, &domaine).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
@@ -186,7 +216,8 @@ pub async fn trainer_etat(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> R
 #[tauri::command]
 pub async fn trainer_avec_le_jeu(noyau: State<'_, Noyau>, id: i64) -> Resultat<bool> {
     let s = noyau.session().await?;
-    Ok(tr::avec_le_jeu(&s.dossier, id))
+    // Relecture 1.79 : le réglage qui vaut pour le trainer qui serait LANCÉ (jamais un domaine périmé).
+    Ok(lancement(&s, id).1)
 }
 
 /// 🎯 Un trainer de ce jeu est-il installé sur ce PC (lu sur le PC, sans Firehouse) ? Pour montrer « 🎯 Jouer avec le
@@ -194,7 +225,8 @@ pub async fn trainer_avec_le_jeu(noyau: State<'_, Noyau>, id: i64) -> Resultat<b
 #[tauri::command]
 pub async fn trainer_installe(app: AppHandle, noyau: State<'_, Noyau>, id: i64) -> Resultat<bool> {
     let s = noyau.session().await?;
-    let Some(domaine) = domaine_retenu(&s, id) else { return Ok(false) };
+    // Relecture 1.79 : le trainer qui serait lancé (« 🎯 Jouer avec le trainer » le montre, il le lance).
+    let Some(domaine) = domaine_du_lancement(&s, id) else { return Ok(false) };
     let op = outils_pc(&app)?;
     Ok(tauri::async_runtime::spawn_blocking(move || trainer_pose_pour(&op.garde, &domaine)).await.unwrap_or(false))
 }
@@ -210,7 +242,8 @@ pub fn trainer_pose_pour(garde_pc: &std::path::Path, domaine: &str) -> bool {
 #[tauri::command]
 pub async fn trainer_reglage(noyau: State<'_, Noyau>, id: i64, oui: bool) -> Resultat<()> {
     let s = noyau.session().await?;
-    tr::regler_avec_le_jeu(&s.dossier, id, oui)?;
+    // Contrat 1.79 : le jeu de Nexus affiché est rangé avec le réglage (une collection : le trainer de CE jeu).
+    tr::regler_avec_le_jeu_pour(&s.dossier, id, oui, domaine_retenu(&s, id).as_deref())?;
     noyau.journaliser(&format!("trainer du jeu {id} : lancé avec le jeu {}", if oui { "oui" } else { "non" }));
     Ok(())
 }
@@ -330,7 +363,7 @@ pub async fn trainer_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64) 
         return Err(Erreur::Refus("Un trainer se lance seulement avec un jeu PC installé sur ce PC.".into()));
     }
     let s = noyau.session().await?;
-    let domaine = domaine_retenu(&s, id).ok_or_else(|| Erreur::Refus("Frogtend ne sait pas encore à quel jeu de Nexus Mods correspond celui-ci.".into()))?;
+    let domaine = domaine_du_lancement(&s, id).ok_or_else(|| Erreur::Refus("Frogtend ne sait pas encore à quel jeu de Nexus Mods correspond celui-ci.".into()))?;
     let lu = lire_tout(&s, &j, &domaine).await?;
     let cle = lu.liste.choix_lu().ok_or_else(|| Erreur::Refus("Firehouse ne propose aucun trainer pour ce jeu.".into()))?;
     let plan = lu.plan.clone().map_err(Erreur::Refus)?;
@@ -615,5 +648,31 @@ mod tests {
         o2.revision = "autre0000000".into();
         let vu = construire_vu("cyberpunk2077", &liste(ex::TRAINERS_CYBERPUNK), plan(ex::PLAN_CYBERPUNK_PRET, "trainer_1"), Some(&o2), Some(d.path()), Some("bits".into()), false);
         assert_eq!((vu.outil.unwrap().etat.as_str(), vu.probleme_pc.as_deref()), ("mise_a_jour", Some("bits")));
+    }
+
+    /// Relecture 1.79 (défaut 3) : le domaine rangé avec « lancer avec le jeu » n'est suivi que pour une collection qui
+    /// le contient ; un jeu simple dont le domaine a changé lance celui d'aujourd'hui, et le réglage n'y vaut plus.
+    #[test]
+    fn le_trainer_lance_n_est_jamais_celui_d_un_domaine_perime() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let simple = nr::controler_jeux_nexus(None);
+        // Un jeu simple réglé pour skyrim, retenu depuis pour skyrimspecialedition : ni oui, ni le trainer de skyrim.
+        tr::regler_avec_le_jeu_pour(p, 1, true, Some("skyrim")).unwrap();
+        assert_eq!(lancement_du_trainer(p, 1, &simple, Some("skyrimspecialedition".into())), (Some("skyrimspecialedition".into()), false));
+        assert_eq!(lancement_du_trainer(p, 1, &simple, Some("skyrim".into())), (Some("skyrim".into()), true));
+        // Un réglage d'avant 1.79 (sans domaine) reste valable.
+        tr::regler_avec_le_jeu_pour(p, 2, true, None).unwrap();
+        assert_eq!(lancement_du_trainer(p, 2, &simple, Some("skyrimspecialedition".into())), (Some("skyrimspecialedition".into()), true));
+        // Une collection : le jeu rangé avec le réglage, même si un autre est affiché ; plus dans la collection : le suivi.
+        let kh: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/nexus179/jeux-nexus-kh-31851.json")).unwrap();
+        let c = nr::controler_jeux_nexus(Some(&kh["jeux_nexus"]));
+        tr::regler_avec_le_jeu_pour(p, 3, true, Some("kingdomheartsfinalmix")).unwrap();
+        assert_eq!(lancement_du_trainer(p, 3, &c, Some("kingdomhearts2finalmix".into())), (Some("kingdomheartsfinalmix".into()), true));
+        tr::regler_avec_le_jeu_pour(p, 4, true, Some("kingdomhearts3")).unwrap();
+        assert_eq!(lancement_du_trainer(p, 4, &c, Some("kingdomhearts2finalmix".into())), (Some("kingdomhearts2finalmix".into()), false));
+        // Rien de suivi : le réglage tel quel.
+        assert_eq!(lancement_du_trainer(p, 2, &simple, None), (None, true));
+        assert_eq!(lancement_du_trainer(p, 5, &simple, None), (None, false));
     }
 }

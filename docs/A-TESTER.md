@@ -6,6 +6,16 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🎮 Collections Kingdom Hearts (0.289.0) — une étape à la fois
+
+- [ ] 1. Fiche **Kingdom Hearts HD 1.5+2.5 ReMIX** ▸ 🎯 Triches et mods, au bureau. On doit voir seulement
+  « 🎮 Quel jeu de la collection ? » et quatre boutons, aucun enfoncé, aucune liste. Choisis Final Mix : ses mods
+  s'affichent (peut-être aucun pour l'instant).
+- [ ] 2. Même page dans **Taodbox** : la croix passe d'un jeu à l'autre, A choisit. Passe à KH II Final Mix : les
+  onglets Installés et Packs se relisent pour ce jeu.
+- [ ] 3. Ferme puis rouvre Frogtend : ton choix revient. Un autre profil a de nouveau la question.
+- [ ] 4. Un jeu simple (Arkham Knight) : aucune question, tout comme avant.
+
 ## 🧰 BodySlide et UE4SS (0.288.0) — essai AVEC l'agent, quand Firehouse les aura ouverts
 - [ ] 1. (Firehouse ouvre `bodyslide` et `ue4ss_palworld` pour l'essai.) Skyrim SE : poser un mod de corps (CBBE)
       puis une tenue qui demande BodySlide : l'accord annonce la fenêtre BodySlide, la durée maximale, la place des

@@ -131,7 +131,7 @@
   /** Revue TM2 : le jeu de Nexus pas encore retenu (`sans_jeu_nexus`) — la page le demande elle-même au cœur, UNE fois
    * par jeu et profil (le cœur retient le jeu que Firehouse donne avec certitude) ; retenu : le trainer est relu ; à
    * choisir : la personne le choisit dans « 📚 Trouver des mods » ; inconnu : c'est dit. */
-  let nexus = $state<'a_choisir' | 'inconnu' | null>(null);
+  let nexus = $state<'a_choisir' | 'a_choisir_sous_jeu' | 'inconnu' | null>(null);
   let nexusDemande = '';
   $effect(() => {
     const sans = trainer.vu?.etat === 'sans_jeu_nexus';

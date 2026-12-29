@@ -134,6 +134,10 @@ pub struct JeuNexus {
     /// Contrat 1.66 : la boutique du critère (`epic`, `gog`, `steam`), quand le critère la dit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boutique: Option<String>,
+    /// Contrat 1.79 : seulement sur un candidat qui fait partie d'une COLLECTION (plus d'une entrée), tel que reçu
+    /// (relu par [`controler_jeux_nexus`]) — la seule source pour un jeu Steam ou Epic (numéro négatif) sans fiche.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jeux_nexus: Option<Value>,
 }
 
 impl JeuNexus {
@@ -2725,6 +2729,142 @@ pub fn jeu_demande_valable(j: &str) -> bool {
     (1..=60).contains(&j.len()) && j.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Contrat 1.79 (partie A) : `jeux_nexus` — une fiche peut porter PLUSIEURS jeux de Nexus (une collection : Kingdom
+// Hearts HD 1.5+2.5 ReMIX = quatre jeux, chacun ses mods). Servi dans `GET /jeu/{id}`, les demandes (POST et GET) et
+// `GET /nexus/jeux` (seulement sur un candidat de collection). Firehouse contrôle à l'écriture ; Frogtend RECONTRÔLE
+// tout à la lecture (une seule fonction pure, [`controler_jeux_nexus`]) et ne devine jamais rien.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Contrat 1.79 : au plus 12 jeux par fiche (au-delà, Firehouse refuse l'ajout : `collection_pleine`).
+pub const PLAFOND_JEUX_NEXUS: usize = 12;
+/// Contrat 1.79 : `sous_titre_fr` a 80 caractères au plus.
+pub const PLAFOND_SOUS_TITRE: usize = 80;
+
+/// Le programme d'un jeu de la collection : TOUJOURS sous la racine `jeu`, chemin relatif sûr, fini par `.exe`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExeCollection {
+    pub racine: String,
+    pub chemin: String,
+}
+
+/// Un jeu de Nexus d'une fiche, RECONTRÔLÉ par [`controler_jeux_nexus`] (jamais tel que reçu).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntreeCollection {
+    pub domaine: String,
+    /// Texte simple de 80 caractères au plus ; `""` : pas nommé (l'écran prend alors le titre de la fiche et l'ordre).
+    pub sous_titre_fr: String,
+    pub exe: Option<ExeCollection>,
+    pub principal: bool,
+    /// Liste fermée [`ETATS_DEMANDE`] ; hors liste : `en_preparation`.
+    pub etat: String,
+}
+
+/// La collection d'une fiche, contrôlée : les entrées gardées, dans l'ordre servi, et si Firehouse a servi quelque
+/// chose hors du contrat (à journaliser, avec le numéro du jeu seul).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JeuxNexusControles {
+    pub entrees: Vec<EntreeCollection>,
+    pub contrat_non_tenu: bool,
+}
+
+impl JeuxNexusControles {
+    /// Le jeu PRINCIPAL (`None` : aucun — Firehouse n'en a marqué aucun : aucun programme n'est alors rangé).
+    pub fn principal(&self) -> Option<&EntreeCollection> {
+        self.entrees.iter().find(|e| e.principal)
+    }
+    /// Une fiche à PLUSIEURS jeux : la personne choisit le sien (jamais deviné).
+    pub fn multiple(&self) -> bool {
+        self.entrees.len() > 1
+    }
+    pub fn contient(&self, domaine: &str) -> bool {
+        self.entrees.iter().any(|e| e.domaine == domaine)
+    }
+}
+
+/// Un sous-titre servi : texte simple (ni `<` ni `>`, ni caractère de contrôle), 80 caractères au plus, sans blancs
+/// autour ; sinon `None` (l'entrée garde alors `""`).
+fn sous_titre_sur(t: &str) -> Option<String> {
+    let t = t.trim();
+    (t.chars().count() <= PLAFOND_SOUS_TITRE && !t.chars().any(|c| c == '<' || c == '>' || c.is_control())).then(|| t.to_string())
+}
+
+/// Un programme servi : `null`, ou `{racine: "jeu", chemin}` relatif sûr (des `/`, ni `..` ni `:`, déjà sous sa forme
+/// propre) fini par `.exe` — la même règle que les programmes rangés des Mods PC. `Err` : hors du contrat (l'entrée reste,
+/// sans programme).
+fn exe_sur(v: &Value) -> Result<Option<ExeCollection>, ()> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let (Some("jeu"), Some(c)) = (v["racine"].as_str(), v["chemin"].as_str()) else { return Err(()) };
+    let propre = crate::decompression::chemin_sur(c).as_deref() == Some(c) && c.len() <= 260;
+    if !propre || !c.to_ascii_lowercase().ends_with(".exe") {
+        return Err(());
+    }
+    Ok(Some(ExeCollection { racine: "jeu".into(), chemin: c.to_string() }))
+}
+
+/// Contrat 1.79 : `jeux_nexus` tel que reçu (absent, `null` ou autre chose qu'une liste : aucune entrée) → la collection
+/// RECONTRÔLÉE (pur). Une entrée sans domaine valable est écartée ; un domaine déjà vu : la première entrée gardée ; au
+/// plus 12 entrées ; un sous-titre hors règle → `""` ; un programme hors règle → `null` (l'entrée reste) ; un état hors de
+/// la liste fermée → `en_preparation` ; aucun principal → aucun (les jeux restent choisissables, aucun programme rangé) ;
+/// plusieurs → le premier seul. Tout écart est signalé (`contrat_non_tenu`).
+pub fn controler_jeux_nexus(v: Option<&Value>) -> JeuxNexusControles {
+    let mut r = JeuxNexusControles::default();
+    let Some(v) = v.filter(|v| !v.is_null()) else { return r };
+    let Some(liste) = v.as_array() else {
+        r.contrat_non_tenu = true;
+        return r;
+    };
+    let mut principal_vu = false;
+    for e in liste {
+        let Some(domaine) = e["domaine"].as_str().filter(|d| domaine_valable(d)) else {
+            r.contrat_non_tenu = true;
+            continue;
+        };
+        if r.entrees.iter().any(|x| x.domaine == domaine) {
+            r.contrat_non_tenu = true;
+            continue;
+        }
+        if r.entrees.len() >= PLAFOND_JEUX_NEXUS {
+            r.contrat_non_tenu = true;
+            break;
+        }
+        let sous_titre_fr = match e.get("sous_titre_fr") {
+            None | Some(Value::Null) => String::new(),
+            Some(t) => match t.as_str().and_then(sous_titre_sur) {
+                Some(t) => t,
+                None => {
+                    r.contrat_non_tenu = true;
+                    String::new()
+                }
+            },
+        };
+        let exe = exe_sur(e.get("exe").unwrap_or(&Value::Null)).unwrap_or_else(|_| {
+            r.contrat_non_tenu = true;
+            None
+        });
+        let etat = match e["etat"].as_str() {
+            Some(x) if ETATS_DEMANDE.contains(&x) => x.to_string(),
+            _ => {
+                r.contrat_non_tenu = true;
+                "en_preparation".to_string()
+            }
+        };
+        let marque = e["principal"].as_bool() == Some(true);
+        if marque && principal_vu {
+            r.contrat_non_tenu = true;
+        }
+        let principal = marque && !principal_vu;
+        principal_vu |= principal;
+        r.entrees.push(EntreeCollection { domaine: domaine.to_string(), sous_titre_fr, exe, principal, etat });
+    }
+    if !principal_vu && !r.entrees.is_empty() {
+        r.contrat_non_tenu = true;
+    }
+    r
+}
+
 /// Les états d'une demande (contrat 1.62, amendement « à la demande »).
 pub const ETATS_DEMANDE: [&str; 4] = ["en_preparation", "pret", "attente_accord", "echec"];
 
@@ -2756,6 +2896,10 @@ pub struct Demande {
     /// Besoin 72 (facultatif, toléré) : pourquoi Firehouse a choisi `jeu` (montré tel quel dans la proposition).
     #[serde(default)]
     pub jeu_motif: Option<String>,
+    /// Contrat 1.79 : les jeux de Nexus de la fiche, TELS QUE REÇUS (toujours relus par [`controler_jeux_nexus`] ; le
+    /// cœur ne garde et ne montre que la forme contrôlée). Absent : un jeu simple, ou un Firehouse d'avant 1.79.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jeux_nexus: Option<Value>,
 }
 
 /// Une réponse de demande lue et revérifiée (pur) : état connu, `pret` avec un domaine valable, le bon numéro.
@@ -3645,7 +3789,7 @@ mod tests {
 
     #[test]
     fn seul_un_jeu_de_certitude_haute_est_choisi() {
-        let j = |d: &str, c: &str| JeuNexus { domaine: d.into(), nom: d.into(), game_id: None, certitude: c.into(), par: None, boutique: None };
+        let j = |d: &str, c: &str| JeuNexus { domaine: d.into(), nom: d.into(), game_id: None, certitude: c.into(), par: None, boutique: None, jeux_nexus: None };
         assert_eq!(choisir_jeu(&[j("cyberpunk2077", "haute")]).map(|x| x.domaine.as_str()), Some("cyberpunk2077"));
         assert_eq!(choisir_jeu(&[j("xcom2", "moyenne"), j("xcom2wotc", "haute")]).map(|x| x.domaine.as_str()), Some("xcom2wotc"));
         // Seulement « moyenne », deux « haute » différents, un domaine pas valable : on ne choisit pas.
@@ -7067,5 +7211,143 @@ mod tests_175 {
         });
         let c4 = Client::nouveau(&s4.base_url(), "j").unwrap();
         assert!(matches!(Relais::avec(&c4, &g, horloge).outils(None).await.unwrap(), ReponseOutils::Nouveau(_, None)));
+    }
+}
+
+/// Contrat 1.79 (partie A) : `jeux_nexus` recontrôlé à la lecture, sur les exemples RÉELS du contrat (fiche 31851,
+/// Kingdom Hearts HD 1.5+2.5 ReMIX ; jeu 151930, Batman: Arkham Knight) et sur chaque écart possible.
+#[cfg(test)]
+mod tests_179 {
+    use super::*;
+
+    const KH: &str = include_str!("../fixtures/nexus179/jeux-nexus-kh-31851.json");
+    const ARKHAM: &str = include_str!("../fixtures/nexus179/jeux-nexus-arkham-knight-151930.json");
+
+    fn controle(v: Value) -> JeuxNexusControles {
+        controler_jeux_nexus(Some(&v))
+    }
+
+    fn entree(domaine: &str, principal: bool) -> Value {
+        json!({"domaine": domaine, "sous_titre_fr": "", "exe": null, "principal": principal, "etat": "pret"})
+    }
+
+    #[test]
+    fn jeux_nexus_la_collection_reelle_de_kingdom_hearts_passe_telle_quelle() {
+        let v: Value = serde_json::from_str(KH).unwrap();
+        let c = controle(v["jeux_nexus"].clone());
+        assert!(!c.contrat_non_tenu && c.multiple());
+        let d: Vec<&str> = c.entrees.iter().map(|e| e.domaine.as_str()).collect();
+        assert_eq!(d, ["kingdomhearts2finalmix", "kingdomheartsfinalmix", "kingdomheartsrechainofmemories", "kingdomheartsbirthbysleepfinalmix"]);
+        assert_eq!(c.principal().map(|e| e.domaine.as_str()), Some("kingdomhearts2finalmix"));
+        assert_eq!(c.entrees[2].sous_titre_fr, "Kingdom Hearts Re:Chain of Memories");
+        assert_eq!(c.entrees[2].exe, Some(ExeCollection { racine: "jeu".into(), chemin: "KINGDOM HEARTS Re_Chain of Memories.exe".into() }));
+        assert!(c.entrees.iter().all(|e| e.etat == "pret"));
+        assert!(c.contient("kingdomheartsfinalmix") && !c.contient("kingdomhearts3"));
+    }
+
+    #[test]
+    fn jeux_nexus_un_jeu_simple_reel_n_est_pas_une_collection() {
+        let v: Value = serde_json::from_str(ARKHAM).unwrap();
+        let c = controle(v["jeux_nexus"].clone());
+        assert!(!c.contrat_non_tenu && !c.multiple());
+        assert_eq!(c.entrees, vec![EntreeCollection { domaine: "batmanarkhamknight".into(), sous_titre_fr: String::new(), exe: None, principal: true, etat: "pret".into() }]);
+        // Absent ou `null` : rien, sans écart (un Firehouse d'avant 1.79) ; autre chose qu'une liste : rien, écart dit.
+        assert_eq!(controler_jeux_nexus(None), JeuxNexusControles::default());
+        assert_eq!(controle(Value::Null), JeuxNexusControles::default());
+        assert!(controle(json!({"domaine": "x"})).contrat_non_tenu);
+    }
+
+    #[test]
+    fn jeux_nexus_au_plus_douze_entrees_la_premiere_d_un_domaine_gardee() {
+        let mut l: Vec<Value> = (0..14).map(|i| entree(&format!("jeu{i}"), i == 0)).collect();
+        l.insert(3, json!({"domaine": "jeu1", "sous_titre_fr": "Doublon", "exe": null, "principal": false, "etat": "pret"}));
+        let c = controle(Value::Array(l));
+        assert!(c.contrat_non_tenu);
+        assert_eq!(c.entrees.len(), PLAFOND_JEUX_NEXUS);
+        assert_eq!(c.entrees.iter().filter(|e| e.domaine == "jeu1").count(), 1);
+        assert_eq!(c.entrees[1].sous_titre_fr, "", "le premier jeu1 gardé, pas le doublon");
+        // Un domaine qui n'est pas `[a-z0-9]` : l'entrée est écartée.
+        let c = controle(json!([entree("bon", true), entree("Mauvais-Domaine", false), {"sous_titre_fr": "sans domaine"}]));
+        assert!(c.contrat_non_tenu);
+        assert_eq!(c.entrees.len(), 1);
+    }
+
+    #[test]
+    fn jeux_nexus_le_sous_titre_est_un_texte_simple_de_80_caracteres_au_plus() {
+        let st = |t: Value| {
+            let c = controle(json!([{"domaine": "a", "sous_titre_fr": t, "exe": null, "principal": true, "etat": "pret"}]));
+            (c.entrees[0].sous_titre_fr.clone(), c.contrat_non_tenu)
+        };
+        assert_eq!(st(json!("  Kingdom Hearts II  ")), ("Kingdom Hearts II".into(), false));
+        assert_eq!(st(json!("é".repeat(80))), ("é".repeat(80), false), "80 caractères (pas octets) : gardé");
+        assert_eq!(st(json!("é".repeat(81))), (String::new(), true));
+        assert_eq!(st(json!("<b>KH</b>")), (String::new(), true));
+        assert_eq!(st(json!("KH\u{0007}2")), (String::new(), true));
+        assert_eq!(st(json!("KH\nII")), (String::new(), true));
+        assert_eq!(st(json!(12)), (String::new(), true));
+        assert_eq!(st(Value::Null), (String::new(), false));
+    }
+
+    #[test]
+    fn jeux_nexus_un_programme_douteux_devient_null_mais_l_entree_reste() {
+        let exe = |x: Value| {
+            let c = controle(json!([{"domaine": "a", "sous_titre_fr": "", "exe": x, "principal": true, "etat": "pret"}]));
+            assert_eq!(c.entrees.len(), 1, "l'entrée reste");
+            (c.entrees[0].exe.clone(), c.contrat_non_tenu)
+        };
+        assert_eq!(exe(json!({"racine": "jeu", "chemin": "bin/KH.EXE"})), (Some(ExeCollection { racine: "jeu".into(), chemin: "bin/KH.EXE".into() }), false));
+        for douteux in [
+            json!({"racine": "jeu", "chemin": "../hors.exe"}),
+            json!({"racine": "jeu", "chemin": "C:/Windows/x.exe"}),
+            json!({"racine": "jeu", "chemin": "/racine.exe"}),
+            json!({"racine": "jeu", "chemin": "bin//x.exe"}),
+            json!({"racine": "jeu", "chemin": "x.bat"}),
+            json!({"racine": "jeu", "chemin": ""}),
+            json!({"racine": "documents_my_games", "chemin": "x.exe"}),
+            json!({"chemin": "x.exe"}),
+            json!("x.exe"),
+        ] {
+            assert_eq!(exe(douteux.clone()), (None, true), "{douteux}");
+        }
+        assert_eq!(exe(Value::Null), (None, false));
+    }
+
+    #[test]
+    fn jeux_nexus_un_etat_hors_liste_vaut_en_preparation() {
+        let c = controle(json!([
+            {"domaine": "a", "principal": true, "etat": "pret"},
+            {"domaine": "b", "principal": false, "etat": "en_constitution"},
+            {"domaine": "c", "principal": false},
+            {"domaine": "d", "principal": false, "etat": "attente_accord"}
+        ]));
+        assert!(c.contrat_non_tenu);
+        let e: Vec<&str> = c.entrees.iter().map(|e| e.etat.as_str()).collect();
+        assert_eq!(e, ["pret", "en_preparation", "en_preparation", "attente_accord"]);
+    }
+
+    #[test]
+    fn jeux_nexus_aucun_principal_ou_plusieurs_le_premier_seul() {
+        let c = controle(json!([entree("a", false), entree("b", false)]));
+        assert!(c.contrat_non_tenu && c.multiple());
+        assert!(c.principal().is_none(), "aucun principal : aucun programme ne sera rangé");
+        let c = controle(json!([entree("a", false), entree("b", true), entree("c", true)]));
+        assert!(c.contrat_non_tenu);
+        assert_eq!(c.entrees.iter().filter(|e| e.principal).map(|e| e.domaine.as_str()).collect::<Vec<_>>(), ["b"]);
+    }
+
+    #[test]
+    fn jeux_nexus_lu_dans_une_demande_et_un_candidat_sans_rien_refuser() {
+        let d = lire_demande(
+            &serde_json::to_vec(&json!({"demande_id": 7, "etat": "pret", "jeu": "kingdomhearts2finalmix", "jeux_nexus": serde_json::from_str::<Value>(KH).unwrap()["jeux_nexus"]})).unwrap(),
+            Some(7),
+        )
+        .unwrap();
+        assert_eq!(controler_jeux_nexus(d.jeux_nexus.as_ref()).entrees.len(), 4);
+        // Une forme abîmée ne rend jamais la demande illisible : elle donne seulement une collection vide.
+        let d = lire_demande(br#"{"demande_id": 7, "etat": "pret", "jeu": "kh", "jeux_nexus": {"x": 1}}"#, Some(7)).unwrap();
+        assert!(controler_jeux_nexus(d.jeux_nexus.as_ref()).entrees.is_empty());
+        let l: ReponseJeux = serde_json::from_str(r#"{"jeux": [{"domaine": "kingdomhearts2finalmix", "certitude": "haute", "jeux_nexus": [{"domaine": "kingdomhearts2finalmix", "principal": true, "etat": "pret"}, {"domaine": "kingdomheartsfinalmix", "principal": false, "etat": "pret"}]}, {"domaine": "autre", "certitude": "moyenne"}]}"#).unwrap();
+        assert_eq!(controler_jeux_nexus(l.jeux[0].jeux_nexus.as_ref()).entrees.len(), 2);
+        assert!(l.jeux[1].jeux_nexus.is_none(), "un jeu simple ne porte pas le champ");
     }
 }

@@ -533,6 +533,10 @@ pub struct Reglages {
     /// (plus redemandée ; des sauvegardes trouvées un jour sont mises à l'abri normalement).
     #[serde(default)]
     pub sans_sauvegarde: std::collections::BTreeMap<String, bool>,
+    /// Contrat 1.79 : le jeu de Nexus rangé avec « lancer avec le jeu » (`{"<id du jeu>": "<domaine>"}`) — pour une
+    /// collection, le trainer du jeu choisi au moment du réglage. Absent (un réglage d'avant 1.79) : celui affiché.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub domaine_avec_le_jeu: std::collections::BTreeMap<String, String>,
 }
 
 fn fichier_reglages(dossier_profil: &Path) -> PathBuf {
@@ -572,13 +576,39 @@ pub fn regler_sans_sauvegarde(dossier_profil: &Path, id: i64, oui: bool) -> Resu
 
 /// Change le réglage de ce jeu (écriture atomique ; « non » retire la ligne).
 pub fn regler_avec_le_jeu(dossier_profil: &Path, id: i64, oui: bool) -> Resultat<()> {
+    regler_avec_le_jeu_pour(dossier_profil, id, oui, None)
+}
+
+/// Contrat 1.79 : comme [`regler_avec_le_jeu`], avec le jeu de Nexus affiché (`domaine`, valable) rangé avec « oui » ;
+/// « non » retire les deux.
+pub fn regler_avec_le_jeu_pour(dossier_profil: &Path, id: i64, oui: bool, domaine: Option<&str>) -> Resultat<()> {
     let mut r = lire_reglages(dossier_profil);
     if oui {
         r.avec_le_jeu.insert(id.to_string(), true);
+        match domaine.filter(|d| crate::nexus_relais::domaine_valable(d)) {
+            Some(d) => r.domaine_avec_le_jeu.insert(id.to_string(), d.to_string()),
+            None => r.domaine_avec_le_jeu.remove(&id.to_string()),
+        };
     } else {
         r.avec_le_jeu.remove(&id.to_string());
+        r.domaine_avec_le_jeu.remove(&id.to_string());
     }
     ecrire_reglages(dossier_profil, &r)
+}
+
+/// Contrat 1.79 : le jeu de Nexus rangé avec « lancer avec le jeu » (`None` : réglage éteint, ou rangé avant 1.79).
+pub fn domaine_avec_le_jeu(dossier_profil: &Path, id: i64) -> Option<String> {
+    let r = lire_reglages(dossier_profil);
+    if !r.avec_le_jeu.get(&id.to_string()).copied().unwrap_or(false) {
+        return None;
+    }
+    r.domaine_avec_le_jeu.get(&id.to_string()).filter(|d| crate::nexus_relais::domaine_valable(d)).cloned()
+}
+
+/// Contrat 1.79 : le réglage « lancer avec le jeu » vaut-il pour CE jeu de Nexus ? Oui s'il est allumé et rangé pour lui
+/// (ou rangé sans jeu de Nexus, avant 1.79).
+pub fn avec_le_jeu_pour(dossier_profil: &Path, id: i64, domaine: &str) -> bool {
+    avec_le_jeu(dossier_profil, id) && domaine_avec_le_jeu(dossier_profil, id).is_none_or(|d| d == domaine)
 }
 
 fn ecrire_reglages(dossier_profil: &Path, r: &Reglages) -> Resultat<()> {
@@ -1029,6 +1059,16 @@ mod tests {
         assert!(sans_sauvegarde_retenu(d.path(), 12) && avec_le_jeu(d.path(), 12) && !sans_sauvegarde_retenu(d.path(), 13));
         regler_avec_le_jeu(d.path(), 12, false).unwrap();
         assert!(!avec_le_jeu(d.path(), 12) && sans_sauvegarde_retenu(d.path(), 12));
+        // Contrat 1.79 : le jeu de Nexus rangé avec le réglage (une collection : le trainer de CE jeu seulement).
+        regler_avec_le_jeu_pour(d.path(), 14, true, Some("kingdomheartsfinalmix")).unwrap();
+        assert_eq!(domaine_avec_le_jeu(d.path(), 14).as_deref(), Some("kingdomheartsfinalmix"));
+        assert!(avec_le_jeu_pour(d.path(), 14, "kingdomheartsfinalmix") && !avec_le_jeu_pour(d.path(), 14, "kingdomhearts2finalmix"));
+        regler_avec_le_jeu_pour(d.path(), 14, false, Some("kingdomheartsfinalmix")).unwrap();
+        assert_eq!(domaine_avec_le_jeu(d.path(), 14), None);
+        assert!(!avec_le_jeu_pour(d.path(), 14, "kingdomheartsfinalmix"));
+        // Un réglage d'avant 1.79 (sans domaine) vaut pour le jeu affiché, quel qu'il soit.
+        regler_avec_le_jeu(d.path(), 15, true).unwrap();
+        assert!(domaine_avec_le_jeu(d.path(), 15).is_none() && avec_le_jeu_pour(d.path(), 15, "nimportequel"));
         regler_sans_sauvegarde(d.path(), 12, false).unwrap();
         assert!(!sans_sauvegarde_retenu(d.path(), 12));
         std::fs::write(d.path().join("trainers").join("reglages.json"), b"abime").unwrap();

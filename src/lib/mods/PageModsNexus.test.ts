@@ -20,7 +20,8 @@ import recoVisuels170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-
 import tousArchive170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-tous-q-archive-200.json';
 import tousApparence170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-tous-q-archive-apparence-200.json';
 import tousTraductions170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-tous-traductions-200.json';
-import type { JeuNexusPc, ListeModsPc, ModInstalle, ModPcNexus, SavoirModsPc } from '$lib/api';
+import khCollection from '../../../src-tauri/fixtures/nexus179/jeux-nexus-kh-31851.json';
+import type { EntreeCollectionPc, JeuNexusPc, ListeModsPc, ModInstalle, ModPcNexus, SavoirModsPc } from '$lib/api';
 
 const simu = vi.hoisted(() => ({
   enPartie: false,
@@ -104,6 +105,7 @@ vi.mock('$app/state', () => ({
 }));
 
 import PageTrichesEtMods from './PageTrichesEtMods.svelte';
+import ChoixSousJeu from './ChoixSousJeu.svelte';
 import { appliquer } from '$lib/taodbox/manette.svelte';
 import { ATTENTE_SAVOIR, ModsNexusJeu } from './modsNexus.svelte';
 import { estRelectureTropTot, RELECTURE_TROP_TOT, RELECTURE_VERDICTS_MS } from './modsNexus';
@@ -808,7 +810,8 @@ describe('M2d : avertissement de pose et demandes à Firehouse', () => {
     await attendre();
     expect(f.confirmer).toHaveBeenCalledTimes(1);
     expect((f.confirmer.mock.calls[0][1] as { message: string }).message).toContain('Rien n’est téléchargé sur ton PC');
-    expect(f.demander).toHaveBeenCalledWith(12, 'seb');
+    // Contrat 1.79 : sans jeu de Nexus connu, aucun domaine (le cœur prend celui qu'il suit).
+    expect(f.demander).toHaveBeenCalledWith(12, 'seb', null);
     expect(avancement()?.textContent).toBe('⏳ Firehouse prépare les mods… environ 15 min.');
     expect(screen.queryByRole('button', { name: /Demander à Firehouse/ })).toBeNull();
     expect(f.liste).not.toHaveBeenCalled();
@@ -945,7 +948,8 @@ describe('M2d : corrections après revue', () => {
     expect(bandeau.classList.contains('err')).toBe(false);
     await fireEvent.click(within(bandeau).getByRole('button', { name: '🔁 Redemander à Firehouse' }));
     await attendre();
-    expect(f.demander).toHaveBeenCalledWith(12, 'seb');
+    // Contrat 1.79 : la demande de CE jeu de Nexus.
+    expect(f.demander).toHaveBeenCalledWith(12, 'seb', 'kingdomhearts2finalmix');
   });
 
   it('besoin 72 : une demande prête sous un autre jeu de Nexus est PROPOSÉE (jeu_motif tel quel), jamais prise en silence', async () => {
@@ -1804,6 +1808,69 @@ describe('CL (18/12) : moins d’attente à l’ouverture de « 📚 Trouver des
     await attendre();
     expect(lignes()).toHaveLength(0);
     expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.isConnected).toBe(true);
+  });
+});
+
+describe('1.79 A : une fiche à plusieurs jeux de Nexus (Kingdom Hearts HD 1.5+2.5, collection réelle)', () => {
+  const collection = () => copie(khCollection.jeux_nexus) as EntreeCollectionPc[];
+  const boutons = () => [...document.querySelectorAll<HTMLElement>('[data-sous-jeu]')];
+  beforeEach(() => {
+    const c = collection();
+    c[3].etat = 'en_preparation';
+    simu.jeu = { etat: 'a_choisir_sous_jeu', domaine: null, nom: null, candidats: [], collection: c, sous_jeu: null } satisfies JeuNexusPc;
+    f.jeuNexus.mockImplementation(async (_id: number, domaine?: string | null) => {
+      if (!domaine) return structuredClone(simu.jeu);
+      return { ...(structuredClone(simu.jeu) as JeuNexusPc), etat: 'pret', domaine, nom: null, sous_jeu: domaine } satisfies JeuNexusPc;
+    });
+  });
+
+  it('au bureau : la question seule, rien deviné ; un clic choisit le jeu et lit ses mods', async () => {
+    await ouvrir();
+    expect(screen.getByText('🎮 Quel jeu de la collection ?')).toBeTruthy();
+    expect(boutons().map((b) => b.textContent?.trim())).toEqual([
+      '🎮 Kingdom Hearts II Final Mix', '🎮 Kingdom Hearts Final Mix', '🎮 Kingdom Hearts Re:Chain of Memories', '🎮 Kingdom Hearts Birth by Sleep Final Mix',
+    ]);
+    expect(boutons().every((b) => b.getAttribute('aria-pressed') === 'false')).toBe(true);
+    // Aucune liste lue tant que rien n'est choisi, et aucun « disabled » (la manette ne saute pas un jeu grisé).
+    expect(f.liste).not.toHaveBeenCalled();
+    expect(boutons().some((b) => (b as HTMLButtonElement).disabled)).toBe(false);
+    const prepare = boutons()[3];
+    expect(prepare.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(prepare.getAttribute('aria-describedby')!)?.textContent).toContain('Firehouse prépare encore ce jeu');
+    await fireEvent.click(prepare);
+    await attendre();
+    expect(f.jeuNexus.mock.calls.some((c) => c[1])).toBe(false);
+    await fireEvent.click(boutons()[1]);
+    await attendre();
+    expect(f.jeuNexus).toHaveBeenCalledWith(12, 'kingdomheartsfinalmix', 'Kingdom Hearts Final Mix');
+    expect(boutons()[1].getAttribute('aria-pressed')).toBe('true');
+    expect(f.liste.mock.calls.every((c) => c[1] === 'kingdomheartsfinalmix')).toBe(true);
+    expect(f.liste).toHaveBeenCalled();
+  });
+
+  it('deux sélecteurs montés ensemble : jamais deux fois le même id (la question et les phrases désignées)', async () => {
+    const entrees = collection();
+    entrees[3].etat = 'en_preparation';
+    const props = { entrees, choisi: null, titre: 'Kingdom Hearts HD 1.5+2.5', onchoisir: () => {} };
+    render(ChoixSousJeu, { props });
+    render(ChoixSousJeu, { props });
+    const ids = [...document.querySelectorAll('[id]')].map((e) => e.id);
+    expect(ids.length).toBe(4);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const g of screen.getAllByRole('group')) expect(document.getElementById(g.getAttribute('aria-labelledby')!)?.closest('section')).toBe(g.closest('section'));
+  });
+
+  it('au canapé : le premier jeu prêt prend la sélection, A le choisit', async () => {
+    await ouvrir(true);
+    await attendre();
+    const premier = boutons()[0];
+    expect(premier.hasAttribute('data-focus-premier')).toBe(true);
+    premier.focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.jeuNexus).toHaveBeenCalledWith(12, 'kingdomhearts2finalmix', 'Kingdom Hearts II Final Mix');
+    expect(boutons()[0].getAttribute('aria-pressed')).toBe('true');
     expect(document.activeElement?.isConnected).toBe(true);
   });
 });

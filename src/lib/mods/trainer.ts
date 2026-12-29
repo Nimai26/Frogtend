@@ -18,6 +18,8 @@ export const CLAVIER_AU_CANAPE = '⌨ Ses options s’activent au clavier : gard
 export const SANS_JEU_NEXUS = 'Le trainer sera proposé ici une fois le jeu de Nexus Mods choisi, dans « 📚 Trouver des mods ».';
 /** TM2 : Firehouse propose plusieurs jeux de Nexus Mods : la personne choisit (jamais Frogtend), dans « Trouver des mods ». */
 export const NEXUS_A_CHOISIR = 'Firehouse n’est pas sûr du jeu de Nexus Mods qui correspond à celui-ci : choisis-le, et le trainer sera proposé ici.';
+/** Contrat 1.79 (A) : une fiche à plusieurs jeux de Nexus, pas encore choisi par ce profil (jamais deviné). */
+export const NEXUS_SOUS_JEU_A_CHOISIR = 'Ce jeu en contient plusieurs : choisis le tien dans « 📚 Trouver des mods », et son trainer sera proposé ici.';
 /** TM2 : Firehouse ne connaît pas ce jeu sur Nexus Mods : une phrase finale (rien à faire). */
 export const NEXUS_INCONNU = 'Firehouse ne connaît pas ce jeu sur Nexus Mods : pas de trainer pour l’instant.';
 /** Au canapé, un trainer administrateur est refusé, dit AVANT. */

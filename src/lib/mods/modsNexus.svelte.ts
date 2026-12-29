@@ -30,7 +30,7 @@
 // s'affiche tout de suite avec sa date, puis elle est relue ; identique, rien ne bouge ; différente, elle est remplacée
 // en gardant la sélection ; Firehouse injoignable, elle reste, marquée hors ligne. Tant qu'elle n'est pas relue, rien ne
 // s'installe depuis elle. Le savoir n'est JAMAIS servi depuis ce cache.
-import { api, estErreurCoeur, type CategorieModPc, type DemandeModsPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
+import { api, estErreurCoeur, type CategorieModPc, type DemandeModsPc, type EntreeCollectionPc, type ListeModsPc, type ModInstalle, type ModPcNexus, type JeuNexusPc, type SavoirModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, PaginationServeur, SourceMods, VueMods } from '$lib/contenus/sourceMods';
 import { choisir, confirmer, toast } from '$lib/dialogues/fenetres.svelte';
@@ -65,6 +65,9 @@ import {
   RELECTURE_DEMANDE_MS,
   RELECTURE_MIN_MS,
   RELECTURE_VERDICTS_MS,
+  SOUS_JEU_D_ABORD,
+  sousJeuIndisponible,
+  sousJeuxAProposer,
   texteAccordDemande,
   texteDemande,
   texteCorrespondance,
@@ -236,7 +239,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
   }
   /** Une demande prête sous un AUTRE jeu de Nexus que celui retenu : proposé, jamais pris en silence. */
   get domainePropose(): string | null {
-    return domaineProposeParDemande(this.demande, this.domaine);
+    // Contrat 1.79 : jamais pour une collection (le jeu se choisit dans le sélecteur).
+    return domaineProposeParDemande(this.demande, this.domaine, this.sousJeux.length > 0);
   }
   /** Ce que l'écran dit de la demande (avancement, attente de l'accord de Seb, échec) ; `null` : rien. */
   get texteDemande(): string | null {
@@ -339,6 +343,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     if (this.enChargement) return 'Chargement…';
     if (o === 'tous' && this.verificationEnAttente) return VERIFICATION_EN_ATTENTE;
     if (this.jeu?.etat === 'a_choisir') return 'Choisis d’abord le jeu sur Nexus Mods (ci-dessus).';
+    // Contrat 1.79 : une collection sans jeu choisi : la question seule (rien n'est lu ni deviné).
+    if (this.jeu?.etat === 'a_choisir_sous_jeu') return SOUS_JEU_D_ABORD;
     // C2 : sans version parce que la boutique de ce jeu n'est pas encore connue de Firehouse : on dit CELA.
     const b = phraseSavoirBoutique(this.savoir);
     const sansVersion =
@@ -372,8 +378,9 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     return g === this.generation;
   }
 
-  /** Un autre jeu, ou un autre profil : tout est remis à zéro, puis lu. */
-  ouvrir(id: number, titre: string, canape: boolean) {
+  /** Un autre jeu, ou un autre profil : tout est remis à zéro, puis lu. Contrat 1.79 : `jeu`, le jeu de Nexus déjà lu
+   * (un autre jeu de la collection vient d'être choisi) — tout le reste est remis à zéro et relu pour lui. */
+  ouvrir(id: number, titre: string, canape: boolean, jeu?: JeuNexusPc) {
     this.fermer();
     this.generation++;
     this.ouverture++;
@@ -398,7 +405,34 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     this.parOnglet = { recommandes: vide(), essentiels: vide(), tous: vide() };
     this.action = null;
     this.charge = false;
-    void this.lireTout(this.generation);
+    // Contrat 1.79 : le jeu déjà lu reste affiché pendant la relecture (le sélecteur de la collection ne disparaît pas).
+    if (jeu) this.jeu = jeu;
+    void this.lireTout(this.generation, jeu);
+  }
+
+  /** Contrat 1.79 : les jeux de la collection à proposer (vide : un jeu simple, aucun sélecteur). */
+  get sousJeux(): EntreeCollectionPc[] {
+    return sousJeuxAProposer(this.jeu);
+  }
+
+  /** Contrat 1.79 : 🎮 un autre jeu de la collection, choisi par la personne : gardé par le cœur pour ce profil, puis
+   * tout est remis à zéro et relu pour lui (comme une nouvelle ouverture). Rend le jeu de Nexus lu (`null` : rien fait). */
+  async choisirSousJeu(domaine: string): Promise<JeuNexusPc | null> {
+    if (this.bloque) return null;
+    const e = this.sousJeux.find((x) => x.domaine === domaine);
+    if (!e || sousJeuIndisponible(e)) return null;
+    if (this.jeu?.etat === 'pret' && this.jeu.domaine === domaine) return this.jeu;
+    const id = this.id;
+    const o = this.ouverture;
+    try {
+      const j = await api.modsPcJeuNexus(id, domaine, e.sous_titre_fr.trim() || null);
+      if (o !== this.ouverture || id !== this.id) return null;
+      this.ouvrir(id, this.titre, this.canape, j);
+      return j;
+    } catch (x) {
+      toast(`Impossible : ${motifDuRefus(x)}`, 'erreur');
+      return null;
+    }
   }
 
   /** On quitte la page : plus aucune relecture. */
@@ -946,7 +980,8 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
    * suivi s'arrête (jamais rejoué en boucle) ; toute autre erreur : rien (relue au tour suivant). */
   private async lireDemande(): Promise<DemandeModsPc | null> {
     try {
-      return await api.modsPcDemande(this.id, etat.profilOuvert?.id ?? null);
+      // Contrat 1.79 : la demande de CE jeu de Nexus (une collection en a une par jeu ; `null` : celui que suit le cœur).
+      return await api.modsPcDemande(this.id, etat.profilOuvert?.id ?? null, this.domaine);
     } catch (e) {
       if (estErreurCoeur(e) && e.sorte === 'jeton_refuse') this.erreurDemande = motifDuRefus(e);
       return this.demande;
@@ -1023,7 +1058,7 @@ export class ModsNexusJeu implements SourceMods<ModNexusVu>, PaginationServeur {
     if (!oui || o !== this.ouverture || id !== this.id) return;
     this.demandeEnCours = true;
     try {
-      const d = await api.modsPcDemander(id, etat.profilOuvert?.id ?? null);
+      const d = await api.modsPcDemander(id, etat.profilOuvert?.id ?? null, this.domaine);
       if (o !== this.ouverture || !this.vivante(g)) return;
       this.demande = d;
       this.erreurDemande = null;

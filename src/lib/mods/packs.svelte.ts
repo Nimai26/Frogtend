@@ -15,7 +15,7 @@
 // Lot CL (revue) : la liste gardée est lue EN MÊME TEMPS que la vraie (jamais avant) ; hors ligne, la liste est relue
 // toute seule (`RELECTURE_VERDICTS_MS`, jamais pendant une partie) ; un refus qui n'est pas définitif (quota…) laisse la
 // liste gardée, marquée, avec son motif ; le focus qui était dans la liste n'est jamais perdu quand elle change.
-import { api, type PackCompletModsPc, type PackModsPc } from '$lib/api';
+import { api, type JeuNexusPc, type PackCompletModsPc, type PackModsPc } from '$lib/api';
 import { cibleDuFocus } from '$lib/contenus/mods';
 import type { ChoixListe, SourceMods, VueMods } from '$lib/contenus/sourceMods';
 import { confirmer, demander, informer, toast } from '$lib/dialogues/fenetres.svelte';
@@ -45,16 +45,22 @@ export function packsGardesApresRefus(motif: string): string {
 /** Un pack modifié chez Firehouse entre la lecture et le geste. */
 export const PACK_CHANGE_ENTRE_TEMPS = 'Ce pack a changé chez Firehouse entre-temps : la liste est relue, recommence si besoin.';
 
-/** Le jeu de Nexus de ce jeu pour ce profil (`null` : Firehouse n'a pas encore préparé ses mods). */
-async function domaineDuJeu(id: number): Promise<string | null> {
+/** Contrat 1.79 : une collection dont le jeu n'est pas encore choisi : pas de pack tant qu'il ne l'est pas. */
+export const PACKS_SOUS_JEU_D_ABORD = 'Choisis d’abord le jeu de la collection (ci-dessus) : chaque jeu a ses propres packs.';
+
+/** Le jeu de Nexus de ce jeu pour ce profil (`null` : Firehouse n'a pas encore préparé ses mods ; contrat 1.79 : une
+ * collection dont le jeu n'est pas encore choisi — `collection` vrai). */
+async function domaineDuJeu(id: number): Promise<{ domaine: string | null; collection: boolean }> {
   const j = await api.modsPcJeuNexus(id);
-  return j.etat === 'pret' && j.domaine ? j.domaine : null;
+  return { domaine: j.etat === 'pret' && j.domaine ? j.domaine : null, collection: j.etat === 'a_choisir_sous_jeu' };
 }
 
 export class PacksJeu implements SourceMods<PackLigne> {
   id = $state(0);
   titre = $state('');
   domaine = $state<string | null>(null);
+  /** Contrat 1.79 : le jeu de Nexus lu pour ce jeu et ce profil (sa collection pour le sélecteur de la page). */
+  jeuNexus = $state<JeuNexusPc | null>(null);
   packs = $state<PackModsPc[]>([]);
   horsLigne = $state(false);
   /** CL-b : la liste affichée est celle GARDÉE pour ce profil, pas encore relue chez Firehouse (aucune action dessus). */
@@ -139,15 +145,17 @@ export class PacksJeu implements SourceMods<PackLigne> {
   }
 
   /** Un autre jeu, ou un autre profil : tout est remis à zéro (jamais les packs d'un autre profil), puis relu. MS3c :
-   * `domaine`, le jeu de Nexus déjà lu par la page (« Trouver des mods ») : il n'est pas relu. */
-  ouvrir(id: number, titre: string, domaine: string | null = null) {
+   * `domaine`, le jeu de Nexus déjà lu par la page (« Trouver des mods ») : il n'est pas relu. Contrat 1.79 : `jeu`, le
+   * jeu de Nexus déjà lu (un autre jeu de la collection vient d'être choisi). */
+  ouvrir(id: number, titre: string, domaine: string | null = null, jeu: JeuNexusPc | null = null) {
     this.lecture++;
     this.arreterRelecture();
     this.preparationTropLongue = false;
     this.relectureProgrammee = false;
     this.id = id;
     this.titre = titre;
-    this.domaine = domaine;
+    this.jeuNexus = jeu;
+    this.domaine = domaine ?? (jeu?.etat === 'pret' ? jeu.domaine : null);
     this.packs = [];
     this.horsLigne = false;
     this.provisoire = false;
@@ -167,6 +175,7 @@ export class PacksJeu implements SourceMods<PackLigne> {
     this.relectureProgrammee = false;
     this.id = 0;
     this.domaine = null;
+    this.jeuNexus = null;
     this.packs = [];
     this.horsLigne = false;
     this.provisoire = false;
@@ -202,12 +211,19 @@ export class PacksJeu implements SourceMods<PackLigne> {
     const id = this.id;
     this.arreterRelecture();
     try {
-      const d = this.domaine ?? (await domaineDuJeu(id));
-      if (!this.vivante(g)) return;
+      let d = this.domaine;
+      if (!d) {
+        // Le jeu de Nexus de ce jeu pour ce profil (`null` : Firehouse n'a pas encore préparé ses mods ; contrat 1.79 :
+        // une collection dont le jeu n'est pas encore choisi).
+        const j = await api.modsPcJeuNexus(id);
+        if (!this.vivante(g)) return;
+        this.jeuNexus = j;
+        d = j.etat === 'pret' && j.domaine ? j.domaine : null;
+      }
       this.domaine = d;
       if (!d) {
         this.packs = [];
-        this.erreur = SANS_JEU_NEXUS;
+        this.erreur = this.jeuNexus?.etat === 'a_choisir_sous_jeu' ? PACKS_SOUS_JEU_D_ABORD : SANS_JEU_NEXUS;
       } else {
         // CL-b : rien d'affiché encore : les packs gardés pour ce profil, tout de suite, lus EN MÊME TEMPS que la vraie
         // liste (jamais avant elle) ; une vraie réponse arrivée la première passe devant.
@@ -427,9 +443,9 @@ export class PacksJeu implements SourceMods<PackLigne> {
  * montré. `true` : gardé. */
 export async function garderSelectionCommePack(id: number, titre: string, canape: boolean): Promise<boolean> {
   try {
-    const d = await domaineDuJeu(id);
+    const { domaine: d, collection } = await domaineDuJeu(id);
     if (!d) {
-      await informer('📦 Pas encore de pack possible', SANS_JEU_NEXUS);
+      await informer('📦 Pas encore de pack possible', collection ? PACKS_SOUS_JEU_D_ABORD : SANS_JEU_NEXUS);
       return false;
     }
     const propose = nomProposeSelection(titre);

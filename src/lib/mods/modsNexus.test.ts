@@ -4,7 +4,7 @@ import lecture1 from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-tous-l
 import relue from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-tous-relue-compatibilites.json';
 import recommandes from '../../../src-tauri/fixtures/nexus162/mods-cyberpunk-recommandes-4415.json';
 import fiche from '../../../src-tauri/fixtures/nexus162/fiche-cyberpunk-4198-pret-image-4415.json';
-import type { ModInstalle, ModPcNexus, PreparationModPc } from '$lib/api';
+import type { EntreeCollectionPc, ModInstalle, ModPcNexus, PreparationModPc } from '$lib/api';
 import savoirEpic from '../../../src-tauri/fixtures/nexus166/savoir-skyrimse-epic.json';
 import jeuxTitreReduit from '../../../src-tauri/fixtures/nexus166/jeux-titre-reduit.json';
 import {
@@ -420,5 +420,26 @@ describe('CL-b : les premières pages gardées (fonctions pures)', () => {
     for (const s of ['jeton_refuse', 'introuvable', 'refus', 'inutilisable', 'perimee']) expect(firehouseInjoignable({ sorte: s, motif: 'x' })).toBe(false);
     expect(firehouseInjoignable(null)).toBe(false);
     expect(firehouseInjoignable('reseau')).toBe(false);
+  });
+});
+
+describe('1.79 A : le choix du jeu d’une collection (fonctions pures)', async () => {
+  const kh = (await import('../../../src-tauri/fixtures/nexus179/jeux-nexus-kh-31851.json')).default.jeux_nexus as EntreeCollectionPc[];
+  const m = await import('./modsNexus');
+  it('deux jeux au moins font une collection ; un seul (Arkham Knight réel) n’en est pas une', () => {
+    expect(m.sousJeuxAProposer({ etat: 'a_choisir_sous_jeu', domaine: null, nom: null, candidats: [], collection: kh })).toHaveLength(4);
+    expect(m.sousJeuxAProposer({ etat: 'pret', domaine: 'batmanarkhamknight', nom: null, candidats: [], collection: [{ ...kh[0], domaine: 'batmanarkhamknight' }] })).toEqual([]);
+    expect(m.sousJeuxAProposer(null)).toEqual([]);
+  });
+  it('le libellé : le sous-titre de Firehouse, sinon le titre de la fiche et le rang', () => {
+    expect(m.libelleSousJeu(kh[1], 1, 'Kingdom Hearts HD 1.5+2.5')).toBe('Kingdom Hearts Final Mix');
+    expect(m.libelleSousJeu({ ...kh[1], sous_titre_fr: '' }, 1, 'Kingdom Hearts HD 1.5+2.5')).toBe('Kingdom Hearts HD 1.5+2.5 (2)');
+    expect(m.sousJeuIndisponible(kh[0])).toBe(false);
+    expect(m.sousJeuIndisponible({ ...kh[0], etat: 'en_preparation' })).toBe(true);
+  });
+  it('besoin 72 : le dialogue « l’utiliser ? » jamais pour une collection', () => {
+    const d = { etat: 'pret', jeu: 'kingdomheartsfinalmix' } as Parameters<typeof m.domaineProposeParDemande>[0];
+    expect(m.domaineProposeParDemande(d, 'kingdomhearts2finalmix')).toBe('kingdomheartsfinalmix');
+    expect(m.domaineProposeParDemande(d, 'kingdomhearts2finalmix', true)).toBeNull();
   });
 });

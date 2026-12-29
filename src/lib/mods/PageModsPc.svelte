@@ -34,8 +34,13 @@
   // TM2 (16/12) : le lien « 🌐 Plus de mods et correctifs (PCGamingWiki) » (venu de l'ancienne section « Mods » de la page
   // Triches) est en pied de « 📚 Trouver des mods », au bureau seulement (au canapé, le navigateur passerait derrière la
   // télé), avec la copie du jeu PROPOSÉE avant de modder.
+  // Contrat 1.79 (partie A, 29/12) : une fiche à PLUSIEURS jeux de Nexus (une collection : Kingdom Hearts HD 1.5+2.5
+  // ReMIX) — le sélecteur « 🎮 Quel jeu de la collection ? » (`ChoixSousJeu`, le même au bureau et au canapé) en tête des
+  // trois onglets, seulement à partir de deux jeux. Rien n'est deviné : sans choix gardé pour ce profil, la question seule.
+  // Un autre jeu choisi : « Trouver des mods » est remis à zéro et relu pour lui, « Installés » et les Packs relus.
   import { page } from '$app/state';
-  import { adresseVignetteMod, taille } from '$lib/api';
+  import { adresseVignetteMod, api, taille, type JeuNexusPc } from '$lib/api';
+  import ChoixSousJeu from './ChoixSousJeu.svelte';
   import { motifIncomplet, resumeAnciens } from './anciens';
   import type { ModPcVu } from './modsPc';
   import ListeMods from '$lib/contenus/ListeMods.svelte';
@@ -53,7 +58,7 @@
   import { blocVortexEnTete, commandePc, detailPc, estDuPasse, libelleCommandePc, libellePasse, modsSeulement, ouvertureModsPc, resumeDansLeJeu } from './modsPc';
   import { ModsPcJeu } from './modsPc.svelte';
   import { encoreOuvert, lignesRetrait, nb } from './vortex';
-  import { blocsFiche, libelleCompat, mentionsNexus, raisonCompatDansFiche, REPLI_ELEMENT_PACK, type ModNexusVu } from './modsNexus';
+  import { blocsFiche, libelleCompat, mentionsNexus, raisonCompatDansFiche, REPLI_ELEMENT_PACK, sousJeuxAProposer, type ModNexusVu } from './modsNexus';
   import { ModsNexusJeu } from './modsNexus.svelte';
   import { CONSEILLE_PROVISOIRE, garderSelectionCommePack, PacksJeu } from './packs.svelte';
   import { lignePack, MOTIF_PREPARATION, TITRE_CONSEILLE, type PackLigne } from './packs';
@@ -143,6 +148,8 @@
       const cle = `${j}:${p ?? ''}`;
       if (cle !== cleOuverte) {
         cleOuverte = cle;
+        // Contrat 1.79 : jamais la collection (ni le choix) d'un autre jeu ou d'un autre profil.
+        jeuCollection = null;
         // Un autre jeu ou un autre profil : « Tous les mods » repart de zéro (jamais la liste d'un autre profil).
         nx.fermer();
         nxOuverte = false;
@@ -171,6 +178,54 @@
       }
     });
   });
+
+  /** Contrat 1.79 : le dernier jeu de Nexus lu pour ce jeu et ce profil (« Trouver des mods » ou les Packs) : il garde le
+   * sélecteur de la collection à l'écran pendant une relecture (jamais un bouton qui disparaît sous la sélection). */
+  let jeuCollection = $state<JeuNexusPc | null>(null);
+  // Deux effets (le dernier lu l'emporte) : un jeu de Nexus resté d'une ouverture d'avant ne revient jamais (il ne change
+  // plus, donc ne réécrit rien).
+  $effect(() => {
+    const j = nx.jeu;
+    if (j) untrack(() => (jeuCollection = j));
+  });
+  $effect(() => {
+    const j = pk.jeuNexus;
+    if (j) untrack(() => (jeuCollection = j));
+  });
+  const sousJeux = $derived(sousJeuxAProposer(jeuCollection));
+  /** Un autre jeu de la collection est en train d'être retenu. */
+  let sousJeuEnCours = $state(false);
+  const occupeSousJeu = $derived(sousJeuEnCours || ms.bloque || nx.bloque || pk.bloque);
+  /** L'aide de la manette (canapé) : le sélecteur s'y ajoute quand il est là. */
+  const aideSousJeu = $derived(sousJeux.length ? ' · Croix puis A pour choisir le jeu de la collection' : '');
+
+  /** 🎮 Un autre jeu de la collection : gardé par le cœur pour ce profil ; « Trouver des mods » est remis à zéro et relu
+   * pour lui, « Installés » et les Packs sont relus ; la sélection reste sur son bouton (jamais dans le vide). */
+  async function choisirSousJeu(d: string) {
+    if (occupeSousJeu) return;
+    sousJeuEnCours = true;
+    try {
+      let j: JeuNexusPc | null = null;
+      if (nxOuverte && nx.sousJeux.length) j = await nx.choisirSousJeu(d);
+      else {
+        try {
+          j = await api.modsPcJeuNexus(jeu, d, null);
+        } catch (e) {
+          toast(`Impossible : ${motifDuRefus(e)}`, 'erreur');
+        }
+        if (j && nxOuverte) nx.ouvrir(jeu, titre, canape, j);
+      }
+      if (!j) return;
+      jeuCollection = j;
+      if (pkOuverte) pk.ouvrir(jeu, titre, null, j);
+      void ms.relire();
+    } finally {
+      sousJeuEnCours = false;
+    }
+    await tick();
+    const b = document.querySelector<HTMLElement>(`[data-sous-jeu="${d}"]`);
+    if (b && estAffiche(b)) selectionner(b);
+  }
 
   // TM1 : la personne a choisi un des trois onglets dans la barre de la coquille (ou l'adresse l'a demandé) : c'est son
   // choix, jamais défait par une décision de la page.
@@ -738,9 +793,19 @@
       <p class="muted">Frogtend garde de côté tout ce qu’un mod remplace et peut tout retirer.</p>
       <!-- U3 (contrat 1.66) : le choix gardé ici que Firehouse n'a pas reçu : une ligne qui reste. -->
       {#if nx.correspondanceEchec}<p class="bord alerte" role="status">{nx.correspondanceEchec}</p>{/if}
-      <div class="actions"><button class="btn petit" onclick={() => nx.choisirJeu(true)} disabled={nx.bloque}>🔁 Changer de jeu Nexus</button></div>
+      <!-- Contrat 1.79 : une collection change de jeu par le sélecteur en tête, jamais par ce bouton. -->
+      {#if !sousJeux.length}
+        <div class="actions"><button class="btn petit" onclick={() => nx.choisirJeu(true)} disabled={nx.bloque}>🔁 Changer de jeu Nexus</button></div>
+      {/if}
     {/if}
   </section>
+{/snippet}
+
+{#snippet selecteurSousJeu()}
+  <!-- Contrat 1.79 : le jeu de la collection, en tête des trois onglets (bureau et canapé : le même composant). -->
+  {#if sousJeux.length}
+    <ChoixSousJeu entrees={sousJeux} choisi={jeuCollection?.sous_jeu ?? null} {titre} occupe={occupeSousJeu} onchoisir={(d) => void choisirSousJeu(d)} />
+  {/if}
 {/snippet}
 
 {#snippet commandePk(x: PackLigne, c: CtxLigne<PackLigne>)}
@@ -871,7 +936,8 @@
     {canape}
     ouverture={`${jeu}:${profil ?? ''}:packs`}
     placeholder="🔎 Chercher un pack (nom, auteur)…"
-    aide="🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de packs aussi) · A pour choisir, installer ou voir le pack · B pour revenir"
+    aide={`🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de packs aussi) · A pour choisir, installer ou voir le pack${aideSousJeu} · B pour revenir`}
+    selecteur={selecteurSousJeu}
     etat={etatPk}
     entete={entetePk}
     commande={commandePk}
@@ -887,7 +953,8 @@
     {canape}
     ouverture={`${jeu}:${profil ?? ''}:tous`}
     placeholder="🔎 Chercher un mod par son nom…"
-    aide="🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de mods et le tri aussi) · A pour choisir, trier, installer ou lire la fiche · B pour revenir"
+    aide={`🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de mods et le tri aussi) · A pour choisir, trier, installer ou lire la fiche${aideSousJeu} · B pour revenir`}
+    selecteur={selecteurSousJeu}
     etat={etatNx}
     entete={enteteNx}
     pied={piedNx}
@@ -902,7 +969,8 @@
     {canape}
     ouverture={`${jeu}:${profil ?? ''}`}
     placeholder="🔎 Chercher un mod (nom, ce qu’il fait)…"
-    aide={`🎮 LB / RB pour la barre du haut (${possibles ? 'Installés, Trouver des mods, Packs, Triches' : 'Installés, Triches'}) · Croix pour choisir (les sortes de mods aussi) · A pour choisir, agir, déplier ou lire la fiche · B pour revenir`}
+    aide={`🎮 LB / RB pour la barre du haut (${possibles ? 'Installés, Trouver des mods, Packs, Triches' : 'Installés, Triches'}) · Croix pour choisir (les sortes de mods aussi) · A pour choisir, agir, déplier ou lire la fiche${possibles ? aideSousJeu : ''} · B pour revenir`}
+    selecteur={possibles ? selecteurSousJeu : undefined}
     etat={etatPc}
     {outils}
     pied={passe}

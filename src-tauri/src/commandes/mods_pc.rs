@@ -37,6 +37,111 @@ pub fn lire_jeu_nexus(dossier_profil: &std::path::Path, id: i64) -> Option<JeuNe
     serde_json::from_slice::<JeuNexusGarde>(&o).ok().filter(|g| nr::domaine_valable(&g.domaine))
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Contrat 1.79 (partie A) : une fiche à PLUSIEURS jeux de Nexus (une collection). La collection recontrôlée est gardée
+// pour ce profil (`mods-pc/<id>-collection.json`) : elle vient de la fiche gardée (`GET /jeu/{id}`, hors ligne aussi),
+// sinon d'une demande ou d'un candidat de `/nexus/jeux` (la seule source d'un jeu Steam ou Epic, numéro négatif). Le jeu
+// CHOISI par la personne est gardé à part (`mods-pc/<id>-sous-jeu.json`) : jamais deviné ; tant qu'il ne l'est pas,
+// l'écran ne montre que la question. Ce choix devient aussi le jeu de Nexus retenu (`mods-pc/<id>.json`) : tout ce qui
+// se range déjà par domaine (mods posés, listes et packs gardés, manifestes) suit le jeu affiché.
+// ---------------------------------------------------------------------------------------------------------------
+
+fn fichier_collection(dossier_profil: &std::path::Path, id: i64) -> std::path::PathBuf {
+    dossier_profil.join(DOSSIER_JEUX_NEXUS).join(format!("{id}-collection.json"))
+}
+
+fn fichier_sous_jeu(dossier_profil: &std::path::Path, id: i64) -> std::path::PathBuf {
+    dossier_profil.join(DOSSIER_JEUX_NEXUS).join(format!("{id}-sous-jeu.json"))
+}
+
+/// Une note du journal des données de Frogtend depuis un dossier de profil (`<données>/profils/<id>` → `<données>`) :
+/// des identifiants et des nombres seulement.
+fn journaliser_du_profil(dossier_profil: &std::path::Path, texte: &str) {
+    if let Some(donnees) = dossier_profil.parent().filter(|p| p.file_name().is_some_and(|n| n == "profils")).and_then(|p| p.parent()) {
+        crate::noyau::journaliser_dans(donnees, texte);
+    }
+}
+
+/// La collection gardée pour ce jeu et ce profil, RECONTRÔLÉE à chaque lecture (absente, illisible ou trop grosse :
+/// aucune entrée).
+pub(crate) fn collection_gardee(dossier_profil: &std::path::Path, id: i64) -> nr::JeuxNexusControles {
+    let v = lire_borne(&fichier_collection(dossier_profil, id), PLAFOND_PETIT_FICHIER).and_then(|o| serde_json::from_slice::<serde_json::Value>(&o).ok());
+    nr::controler_jeux_nexus(v.as_ref())
+}
+
+/// Garde la collection (déjà contrôlée) pour ce profil, seulement si elle change. Une liste vide ou d'un seul jeu
+/// remplace l'ancienne (rien n'est effacé) : la fiche n'est plus une collection.
+fn garder_collection(s: &crate::noyau::Session, id: i64, c: &nr::JeuxNexusControles) {
+    let f = fichier_collection(&s.dossier, id);
+    if collection_gardee(&s.dossier, id).entrees == c.entrees || (!f.exists() && c.entrees.is_empty()) {
+        return;
+    }
+    let texte = serde_json::to_vec(&c.entrees).unwrap_or_else(|_| b"[]".to_vec());
+    if s.garder_fichier(&f, &texte).is_err() {
+        journaliser_du_profil(&s.dossier, &format!("jeu {id} : collection de jeux Nexus non gardée (écriture impossible)"));
+    }
+}
+
+/// Contrôle `jeux_nexus` reçu pour ce jeu, le journalise s'il ne tient pas le contrat (le numéro du jeu seul), et le
+/// garde pour ce profil quand Firehouse l'a servi (absent : rien ne change).
+pub(crate) fn retenir_collection_recue(s: &crate::noyau::Session, id: i64, recu: Option<&serde_json::Value>) -> Option<nr::JeuxNexusControles> {
+    let recu = recu.filter(|v| !v.is_null())?;
+    let c = nr::controler_jeux_nexus(Some(recu));
+    if c.contrat_non_tenu {
+        journaliser_du_profil(&s.dossier, &format!("jeu {id} : jeux_nexus servi hors contrat (recontrôlé : {} jeu(x) gardé(s))", c.entrees.len()));
+    }
+    garder_collection(s, id, &c);
+    Some(c)
+}
+
+/// La collection de ce jeu pour ce profil : celle de la fiche gardée (jeu de Firehouse, numéro positif ; hors ligne
+/// aussi), sinon celle gardée (une demande, un candidat de `/nexus/jeux`). Une fiche qui la porte la regarde aussi.
+pub(crate) fn collection_du_jeu(s: &crate::noyau::Session, id: i64) -> nr::JeuxNexusControles {
+    if id > 0 {
+        let fiche = s.verrou().fiche(id).ok().flatten();
+        if let Some(c) = fiche.as_ref().and_then(|f| retenir_collection_recue(s, id, f.get("jeux_nexus"))) {
+            return c;
+        }
+    }
+    collection_gardee(&s.dossier, id)
+}
+
+/// Le jeu de la collection choisi par ce profil, seulement s'il en fait (encore) partie.
+pub(crate) fn sous_jeu_choisi(dossier_profil: &std::path::Path, id: i64, c: &nr::JeuxNexusControles) -> Option<String> {
+    let o = lire_borne(&fichier_sous_jeu(dossier_profil, id), PLAFOND_PETIT_FICHIER)?;
+    let v: serde_json::Value = serde_json::from_slice(&o).ok()?;
+    v["domaine"].as_str().filter(|d| nr::domaine_valable(d) && c.contient(d)).map(String::from)
+}
+
+/// Le jeu de Nexus que suivent les mods, les trainers et l'anti-triche pour ce jeu et ce profil : pour une collection,
+/// le jeu CHOISI (aucun tant qu'il ne l'est pas : jamais deviné) ; sinon celui retenu.
+pub(crate) fn domaine_retenu_du_profil(dossier_profil: &std::path::Path, id: i64) -> Option<String> {
+    let c = collection_gardee(dossier_profil, id);
+    if c.multiple() {
+        return sous_jeu_choisi(dossier_profil, id, &c);
+    }
+    lire_jeu_nexus(dossier_profil, id).map(|g| g.domaine)
+}
+
+/// Comme [`domaine_retenu_du_profil`], d'après la collection de la FICHE gardée aussi ([`collection_du_jeu`]) : une
+/// fiche servie avec ses jeux avant toute ouverture de la page des mods n'est jamais prise pour un jeu simple. À
+/// appeler sans tenir le cache (la fiche y est lue).
+pub(crate) fn domaine_suivi(s: &crate::noyau::Session, id: i64) -> Option<String> {
+    let c = collection_du_jeu(s, id);
+    if c.multiple() {
+        return sous_jeu_choisi(&s.dossier, id, &c);
+    }
+    lire_jeu_nexus(&s.dossier, id).map(|g| g.domaine)
+}
+
+/// Contrat 1.79 : ce que lit ce domaine vaut-il pour le JEU entier (programme rangé, version envoyée à la
+/// bibliothèque) ? Oui pour une fiche à un seul jeu ; pour une collection, seulement pour le jeu principal (aucun
+/// principal : jamais).
+pub(crate) fn vaut_pour_le_jeu(dossier_profil: &std::path::Path, id: i64, domaine: &str) -> bool {
+    let c = collection_gardee(dossier_profil, id);
+    !c.multiple() || c.principal().is_some_and(|p| p.domaine == domaine)
+}
+
 /// Un jeu de Nexus proposé à la personne (Firehouse n'en est pas sûr).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct CandidatPc {
@@ -46,6 +151,9 @@ pub struct CandidatPc {
     /// Contrat 1.66 : comment Firehouse l'a trouvé (`titre`, `titre_reduit`… ; `None` : pas dit).
     #[serde(default)]
     pub par: Option<String>,
+    /// Contrat 1.79 : les jeux de la collection de ce candidat, DÉJÀ contrôlés (seulement à partir de deux).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jeux_nexus: Vec<nr::EntreeCollection>,
 }
 
 /// Le jeu de Nexus d'un jeu : `pret` (domaine connu), `a_choisir` (plusieurs possibles : la personne choisit),
@@ -61,12 +169,48 @@ pub struct JeuNexusVu {
     pub correspondance: Option<String>,
     /// Contrat 1.66 : pourquoi le choix n'a pas pu être dit à Firehouse (le choix reste retenu sur ce PC).
     pub correspondance_motif: Option<String>,
+    /// Contrat 1.79 : les jeux de la collection (contrôlés), seulement pour une fiche à plusieurs jeux (sinon vide).
+    pub collection: Vec<nr::EntreeCollection>,
+    /// Contrat 1.79 : le jeu de la collection choisi par ce profil (`None` : pas encore choisi — `a_choisir_sous_jeu`).
+    pub sous_jeu: Option<String>,
+    /// Contrat 1.79 : le `jeux_nexus` reçu avec le jeu choisi par Firehouse (`/nexus/jeux`), tel quel, pour le cœur
+    /// seulement (jamais envoyé à l'écran).
+    #[serde(skip)]
+    jeux_nexus_recu: Option<serde_json::Value>,
 }
 
 impl JeuNexusVu {
     fn pret(g: JeuNexusGarde) -> Self {
         JeuNexusVu { etat: "pret", domaine: Some(g.domaine), nom: g.nom.filter(|n| !n.trim().is_empty()), ..Default::default() }
     }
+
+    /// Contrat 1.79 : une fiche à plusieurs jeux — le jeu choisi (`pret`), sinon la question seule (`a_choisir_sous_jeu`,
+    /// aucun domaine : rien n'est lu ni deviné).
+    fn de_collection(c: &nr::JeuxNexusControles, sous_jeu: Option<String>) -> Self {
+        let nom = sous_jeu.as_deref().and_then(|d| c.entrees.iter().find(|e| e.domaine == d)).map(|e| e.sous_titre_fr.clone()).filter(|n| !n.is_empty());
+        JeuNexusVu {
+            etat: if sous_jeu.is_some() { "pret" } else { "a_choisir_sous_jeu" },
+            domaine: sous_jeu.clone(),
+            nom,
+            collection: c.entrees.clone(),
+            sous_jeu,
+            ..Default::default()
+        }
+    }
+}
+
+/// Contrat 1.79 : retient le jeu de la collection choisi par la personne (il doit en faire partie et être prêt chez
+/// Firehouse) : gardé à part, et devenu le jeu de Nexus retenu pour ce profil.
+fn retenir_sous_jeu(s: &crate::noyau::Session, id: i64, c: &nr::JeuxNexusControles, domaine: &str) -> Resultat<JeuNexusVu> {
+    let e = c.entrees.iter().find(|e| e.domaine == domaine).ok_or_else(|| Erreur::Refus("Ce jeu ne fait pas partie de la collection : rien n'est retenu.".into()))?;
+    if e.etat != "pret" {
+        return Err(Erreur::Refus("Firehouse prépare encore ce jeu : il ne peut pas encore être choisi.".into()));
+    }
+    let disque = || Erreur::Disque("Le choix n'a pas pu être gardé.".into());
+    s.garder_fichier(&fichier_sous_jeu(&s.dossier, id), &serde_json::to_vec(&serde_json::json!({ "domaine": domaine })).map_err(|_| disque())?)?;
+    let g = JeuNexusGarde { domaine: domaine.to_string(), nom: Some(e.sous_titre_fr.clone()).filter(|n| !n.is_empty()) };
+    s.garder_fichier(&fichier_jeu_nexus(&s.dossier, id), &serde_json::to_vec(&g).map_err(|_| disque())?)?;
+    Ok(JeuNexusVu::de_collection(c, Some(domaine.to_string())))
 }
 
 /// Contrat 1.66 : la boutique d'un jeu installé, telle que le contrat la nomme (liste fermée) ; `None` : un jeu de
@@ -195,11 +339,23 @@ pub async fn trouver_jeu_nexus(
     match jeu_nexus_de(relais, j).await? {
         (Some(x), _) => {
             let g = JeuNexusGarde { domaine: x.domaine, nom: Some(x.nom).filter(|n| !n.trim().is_empty()) };
-            Ok((JeuNexusVu::pret(g.clone()), Some(g)))
+            // Contrat 1.79 : un candidat de collection porte ses jeux ; le cœur les garde (`jeu_nexus_pour`).
+            Ok((JeuNexusVu { jeux_nexus_recu: x.jeux_nexus, ..JeuNexusVu::pret(g.clone()) }, Some(g)))
         }
         (None, l) if l.is_empty() => Ok((JeuNexusVu { etat: "inconnu", ..Default::default() }, None)),
         (None, l) => Ok((
-            JeuNexusVu { etat: "a_choisir", candidats: l.into_iter().map(|c| CandidatPc { domaine: c.domaine, nom: c.nom, certitude: c.certitude, par: c.par }).collect(), ..Default::default() },
+            JeuNexusVu {
+                etat: "a_choisir",
+                candidats: l
+                    .into_iter()
+                    .map(|c| {
+                        // Contrat 1.79 : la collection d'un candidat, contrôlée tout de suite (gardée seulement à partir de deux).
+                        let jn = nr::controler_jeux_nexus(c.jeux_nexus.as_ref());
+                        CandidatPc { domaine: c.domaine, nom: c.nom, certitude: c.certitude, par: c.par, jeux_nexus: if jn.multiple() { jn.entrees } else { Vec::new() } }
+                    })
+                    .collect(),
+                ..Default::default()
+            },
             None,
         )),
     }
@@ -232,13 +388,32 @@ pub(crate) async fn jeu_nexus_pour_avec(
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     let fichier = fichier_jeu_nexus(&s.dossier, id);
+    // Contrat 1.79 : la collection de la fiche (gardée, hors ligne aussi) ; pour une fiche à plusieurs jeux, ni les
+    // anciens mods (rangés par jeu seul), ni Firehouse ne choisissent : la personne choisit le sien.
+    let collection = collection_du_jeu(&s, id);
     if let Some(d) = domaine.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()) {
         if !nr::domaine_valable(&d) {
             return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
         }
+        // Un jeu de la collection : c'est le choix du jeu à modifier (jamais dit à Firehouse).
+        if collection.multiple() {
+            let vu = retenir_sous_jeu(&s, id, &collection, &d)?;
+            noyau.journaliser(&format!("jeu {id} : jeu {d} de la collection choisi"));
+            return Ok(vu);
+        }
         let g = JeuNexusGarde { domaine: d, nom: nom.map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && n.len() <= 200) };
+        // Contrat 1.79 : un candidat de collection choisi parmi ceux proposés : sa collection est gardée, puis la
+        // question du jeu à modifier est posée (rien deviné ; le choix du candidat est dit à Firehouse comme avant).
+        let jeux_du_candidat = candidats_proposes(&s.dossier, id).into_iter().find(|c| c.domaine == g.domaine).map(|c| c.jeux_nexus).unwrap_or_default();
+        let du_candidat = Some(nr::controler_jeux_nexus(serde_json::to_value(&jeux_du_candidat).ok().as_ref())).filter(|c| c.multiple());
         s.garder_fichier(&fichier, &serde_json::to_vec(&g).map_err(|_| Erreur::Disque("Le choix n'a pas pu être gardé.".into()))?)?;
-        let mut vu = JeuNexusVu::pret(g.clone());
+        let mut vu = match &du_candidat {
+            Some(c) => {
+                garder_collection(&s, id, c);
+                JeuNexusVu::de_collection(c, None)
+            }
+            None => JeuNexusVu::pret(g.clone()),
+        };
         // Contrat 1.66 : un jeu Epic dont le jeu de Nexus a été CHOISI par la personne parmi des candidats « moyenne » :
         // son choix est dit à Firehouse, UNE fois (jamais rejoué ; un échec ne défait pas le choix gardé ici).
         let proposes = if dire_a_firehouse { candidats_proposes(&s.dossier, id) } else { Vec::new() };
@@ -278,15 +453,50 @@ pub(crate) async fn jeu_nexus_pour_avec(
         }
         return Ok(vu);
     }
+    if collection.multiple() {
+        // Le choix gardé (s'il fait encore partie de la collection), sinon la question seule. Rien n'est demandé à
+        // Firehouse : la collection suffit (hors ligne aussi).
+        return Ok(JeuNexusVu::de_collection(&collection, sous_jeu_choisi(&s.dossier, id, &collection)));
+    }
     let retenu = lire_jeu_nexus(&s.dossier, id);
     let anciens = crate::mods_anciens::lire_cache(&s.dossier, id).map(|a| JeuNexusGarde { domaine: a.domaine, nom: a.nom_jeu });
     let relais = nr::Relais::avec(client_relais(&s)?, garde, nr::maintenant_unix);
-    let (vu, a_retenir) = trouver_jeu_nexus(&relais, &j, retenu, anciens, changer.unwrap_or(false)).await?;
+    let changer = changer.unwrap_or(false);
+    // Contrat 1.79 : un jeu Steam ou Epic (sans fiche) dont le jeu de Nexus était déjà retenu avant 1.79, ou trouvé par
+    // les anciens mods, n'aurait jamais demandé `/nexus/jeux` : Firehouse est interrogé UNE fois pour apprendre s'il
+    // s'agit d'une collection (le fichier de collection, même vide, note que c'est fait). Une collection l'emporte
+    // sur le retenu et les anciens (rien deviné : la question est posée). Un échec (hors ligne…) : réessayé plus tard.
+    if id < 0 && !changer && !fichier_collection(&s.dossier, id).exists() && (retenu.is_some() || anciens.is_some()) {
+        if let Ok((haute, candidats)) = jeu_nexus_de(&relais, &j).await {
+            if s.est_perimee() {
+                return Err(Erreur::Perimee("Le profil a changé.".into()));
+            }
+            let suivi = retenu.as_ref().or(anciens.as_ref()).map(|g| g.domaine.clone());
+            let recu = match haute {
+                Some(x) => x.jeux_nexus,
+                // Plusieurs candidats : seulement la collection de celui qui était suivi.
+                None => candidats.into_iter().find(|c| Some(&c.domaine) == suivi.as_ref()).and_then(|c| c.jeux_nexus),
+            };
+            if let Some(c) = retenir_collection_recue(&s, id, recu.as_ref()).filter(|c| c.multiple()) {
+                noyau.journaliser(&format!("jeu {id} : collection de {} jeux Nexus apprise", c.entrees.len()));
+                return Ok(JeuNexusVu::de_collection(&c, sous_jeu_choisi(&s.dossier, id, &c)));
+            }
+            if !fichier_collection(&s.dossier, id).exists() {
+                let _ = s.garder_fichier(&fichier_collection(&s.dossier, id), b"[]");
+            }
+        }
+    }
+    let (mut vu, a_retenir) = trouver_jeu_nexus(&relais, &j, retenu, anciens, changer).await?;
     if s.est_perimee() {
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     if let Some(g) = a_retenir {
         s.garder_fichier(&fichier, &serde_json::to_vec(&g).map_err(|_| Erreur::Disque("Le choix n'a pas pu être gardé.".into()))?)?;
+    }
+    // Contrat 1.79 : le jeu choisi par Firehouse est un candidat de collection (jeu Steam ou Epic sans fiche) : sa
+    // collection est gardée, et la question du jeu à modifier est posée (rien deviné).
+    if let Some(c) = retenir_collection_recue(&s, id, vu.jeux_nexus_recu.take().as_ref()).filter(|c| c.multiple()) {
+        return Ok(JeuNexusVu::de_collection(&c, sous_jeu_choisi(&s.dossier, id, &c)));
     }
     // Contrat 1.66 : les candidats proposés, gardés pour ce profil (seul un choix parmi eux est dit à Firehouse).
     let fc = fichier_candidats(&s.dossier, id);
@@ -494,8 +704,9 @@ pub(crate) async fn anti_triche_du_domaine(noyau: &Noyau, id: i64, domaine: Opti
     let s = noyau.session().await?;
     let domaine = match domaine {
         Some(d) => d.to_string(),
-        None => match lire_jeu_nexus(&s.dossier, id) {
-            Some(g) => g.domaine,
+        // Contrat 1.79 : pour une collection, le jeu CHOISI (aucun tant qu'il ne l'est pas).
+        None => match domaine_suivi(&s, id) {
+            Some(d) => d,
             None => return Ok(None),
         },
     };
@@ -515,23 +726,59 @@ pub(crate) async fn anti_triche_du_domaine(noyau: &Noyau, id: i64, domaine: Opti
 }
 
 /// La version du programme lue pour (profil, jeu, domaine) : la liste de TOUS les mods et le plan la reprennent sans
-/// relire le savoir à chaque page. Remplie par `mods_pc_savoir`.
-static VERSIONS: std::sync::Mutex<std::collections::BTreeMap<(std::path::PathBuf, i64), (String, Option<String>)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-pub(crate) fn retenir_version(dossier_profil: &std::path::Path, id: i64, domaine: &str, v: Option<String>) {
-    VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).insert((dossier_profil.to_path_buf(), id), (domaine.to_string(), v));
+/// relire le savoir à chaque page. Remplie par `mods_pc_savoir`. Contrat 1.79 : rangée PAR DOMAINE (les jeux d'une
+/// collection ont chacun leur programme). Celle du JEU (fiche à un seul jeu, ou jeu principal d'une collection) — la
+/// seule envoyée à la bibliothèque — se décide À LA LECTURE ([`vaut_pour_le_jeu`] : la collection a pu changer depuis) ;
+/// plusieurs candidates : la dernière lue (`ordre`).
+#[derive(Debug, Clone)]
+struct VersionLue {
+    version: Option<String>,
+    ordre: u64,
 }
 
-/// Contrat 1.65 (bibliothèque PC) : les versions de programme DÉJÀ lues pour les jeux de CE profil (id du jeu →
-/// version), sans rien relire ; vide tant que les Mods PC n'ont rien lu depuis le démarrage.
-pub(crate) fn versions_retenues(dossier_profil: &std::path::Path) -> std::collections::BTreeMap<i64, String> {
-    VERSIONS
+static ORDRE_VERSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+type CleVersion = (std::path::PathBuf, i64, String);
+static VERSIONS: std::sync::Mutex<std::collections::BTreeMap<CleVersion, VersionLue>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+pub(crate) fn retenir_version(dossier_profil: &std::path::Path, id: i64, domaine: &str, v: Option<String>) {
+    // Une seule version « du jeu » : à la lecture, la dernière lue parmi celles qui valent alors pour le jeu (un autre
+    // jeu de Nexus retenu depuis passe devant l'ancienne ; celles des autres jeux d'une collection restent à eux).
+    let mut l = VERSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let ordre = ORDRE_VERSIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    l.insert((dossier_profil.to_path_buf(), id, domaine.to_string()), VersionLue { version: v, ordre });
+}
+
+/// Les versions lues de CE profil qui valent pour le jeu, recalculées maintenant (la dernière lue par jeu). Le verrou
+/// des versions est rendu avant de relire les collections.
+fn versions_du_jeu(dossier_profil: &std::path::Path, seul: Option<i64>) -> std::collections::BTreeMap<i64, Option<String>> {
+    let lues: Vec<(i64, String, VersionLue)> = VERSIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .filter(|((d, _), _)| d == dossier_profil)
-        .filter_map(|((_, id), (_, v))| v.as_ref().map(|v| (*id, v.clone())))
-        .collect()
+        .filter(|((d, i, _), _)| d == dossier_profil && seul.is_none_or(|s| s == *i))
+        .map(|((_, i, x), e)| (*i, x.clone(), e.clone()))
+        .collect();
+    let mut r: std::collections::BTreeMap<i64, (u64, Option<String>)> = Default::default();
+    for (i, x, e) in lues {
+        if vaut_pour_le_jeu(dossier_profil, i, &x) && r.get(&i).is_none_or(|(o, _)| *o < e.ordre) {
+            r.insert(i, (e.ordre, e.version));
+        }
+    }
+    r.into_iter().map(|(i, (_, v))| (i, v)).collect()
+}
+
+/// La version lue « du jeu » pour CE profil (fiche à un seul jeu, ou jeu principal d'une collection) : `None` si
+/// aucune n'a été lue ; `Some(None)` : lue, mais illisible.
+fn version_du_jeu_lue(dossier_profil: &std::path::Path, id: i64) -> Option<Option<String>> {
+    versions_du_jeu(dossier_profil, Some(id)).remove(&id)
+}
+
+/// Contrat 1.65 (bibliothèque PC) : les versions de programme DÉJÀ lues pour les jeux de CE profil (id du jeu →
+/// version), sans rien relire ; vide tant que les Mods PC n'ont rien lu depuis le démarrage. Contrat 1.79 : pour une
+/// collection, seulement celle du jeu principal.
+pub(crate) fn versions_retenues(dossier_profil: &std::path::Path) -> std::collections::BTreeMap<i64, String> {
+    versions_du_jeu(dossier_profil, None).into_iter().filter_map(|(id, v)| v.map(|v| (id, v))).collect()
 }
 
 /// ZR1-f1 (version durable, corrige Skyrim SE) : le fichier, dans le dossier du PROFIL, des programmes de jeu résolus
@@ -580,13 +827,15 @@ pub fn retenir_exe(dossier_profil: &std::path::Path, id: i64, racine: &str, chem
 
 /// Range le programme d'un savoir DÈS qu'il est lu (relecture lancement ZR1-f1, I1 : même si sa version n'a pas pu être
 /// lue tout de suite ; elle sera relue sur lui plus tard). Un échec d'écriture est noté au journal des données de
-/// Frogtend (`<données>/profils/<id>` → `<données>`), avec le numéro du jeu seulement.
-pub(crate) fn retenir_exe_du_savoir(dossier_profil: &std::path::Path, id: i64, s: &nr::SavoirNexus) {
+/// Frogtend (`<données>/profils/<id>` → `<données>`), avec le numéro du jeu seulement. Contrat 1.79 : le programme d'UN
+/// jeu par fiche — pour une collection, seulement celui du savoir du jeu principal (`domaine`, celui du savoir lu).
+pub(crate) fn retenir_exe_du_savoir(dossier_profil: &std::path::Path, id: i64, domaine: &str, s: &nr::SavoirNexus) {
+    if !vaut_pour_le_jeu(dossier_profil, id, domaine) {
+        return;
+    }
     let Some((racine, chemin)) = crate::mods::exe_relatif_du_savoir(s) else { return };
     if retenir_exe(dossier_profil, id, &racine, &chemin).is_err() {
-        if let Some(donnees) = dossier_profil.parent().filter(|p| p.file_name().is_some_and(|n| n == "profils")).and_then(|p| p.parent()) {
-            crate::noyau::journaliser_dans(donnees, &format!("jeu {id} : programme du jeu non rangé (écriture impossible)"));
-        }
+        journaliser_du_profil(dossier_profil, &format!("jeu {id} : programme du jeu non rangé (écriture impossible)"));
     }
 }
 
@@ -597,11 +846,11 @@ pub fn version_durable(dossier_profil: &std::path::Path, j: &crate::jeux_pc::Jeu
         let r = racines_du_jeu(j)?;
         crate::mods::version_par_exe(&r, &e.racine, &e.chemin, &crate::mods::version_produit)
     });
-    lue.or_else(|| VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&(dossier_profil.to_path_buf(), j.id)).and_then(|(_, v)| v.clone()))
+    lue.or_else(|| version_du_jeu_lue(dossier_profil, j.id).flatten())
 }
 
 fn version_retenue(dossier_profil: &std::path::Path, id: i64, domaine: &str) -> Option<Option<String>> {
-    VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&(dossier_profil.to_path_buf(), id)).filter(|(d, _)| d == domaine).map(|(_, v)| v.clone())
+    VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&(dossier_profil.to_path_buf(), id, domaine.to_string())).map(|e| e.version.clone())
 }
 
 /// Les racines d'un jeu installé sur ce PC (pas un jeu d'émulateur), sinon `None`.
@@ -618,7 +867,7 @@ pub(crate) async fn version_du_jeu(s: &crate::noyau::Session, relais: &nr::Relai
     }
     let (savoir, vu) = lire_savoir(relais, domaine, racines_du_jeu(j), boutique_nexus(j).as_deref()).await?;
     retenir_version(&s.dossier, j.id, domaine, vu.version_exe.clone());
-    retenir_exe_du_savoir(&s.dossier, j.id, &savoir);
+    retenir_exe_du_savoir(&s.dossier, j.id, domaine, &savoir);
     Ok(vu.version_exe)
 }
 
@@ -654,7 +903,7 @@ pub async fn mods_pc_savoir(app: AppHandle, noyau: State<'_, Noyau>, id: i64, do
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     retenir_version(&s.dossier, id, &domaine, vu.version_exe.clone());
-    retenir_exe_du_savoir(&s.dossier, id, &savoir_lu);
+    retenir_exe_du_savoir(&s.dossier, id, &domaine, &savoir_lu);
     // U1 : le motif brut de Firehouse n'est ni montré ni journalisé (le journal ne dit que des identifiants) : le jeu, le
     // domaine et la boutique seulement.
     if vu.boutique_inconnue {
@@ -1508,7 +1757,7 @@ pub async fn mods_pc_preparer(app: AppHandle, noyau: State<'_, Noyau>, id: i64, 
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines_du_jeu(&j), boutique_nexus(&j).as_deref()).await?;
     retenir_version(&s.dossier, id, &domaine, savoir.version_exe.clone());
-    retenir_exe_du_savoir(&s.dossier, id, &savoir_brut);
+    retenir_exe_du_savoir(&s.dossier, id, &domaine, &savoir_brut);
     let garde = garde_mods(&j);
     // M3b : jamais deux poseurs — le gestionnaire a changé alors que des mods sont posés par l'autre voie : refusé AVANT
     // tout accord et tout téléchargement (la pose le revérifie, dernier filet).
@@ -2389,7 +2638,7 @@ pub async fn mods_pc_poser(
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = crate::mods::Racines::du_systeme(&dossier);
     let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone()), boutique_nexus(&j).as_deref()).await?;
-    retenir_exe_du_savoir(&s.dossier, id, &savoir);
+    retenir_exe_du_savoir(&s.dossier, id, &domaine, &savoir);
     // Tout jeu PC (Seb, 08/12) : anti-triche connu = accord exigé ; jeu de boutique en ligne ou inconnu = accord aussi.
     // Un élément de pack reprend le risque calculé UNE fois par `mods_pc_pack_debut` (même domaine ; le jeu est tenu
     // par le pack depuis) : ni le dossier du jeu ni `/triche` ne sont relus pour chaque élément.
@@ -2628,19 +2877,61 @@ pub struct DemandeGardee {
     pub lue_le: u64,
 }
 
+/// L'ANCIEN fichier d'une demande (avant 1.79 : une par jeu seul). Jamais effacé : relu tant qu'aucune demande n'a été
+/// gardée pour son jeu de Nexus ([`lire_demande_pour`]).
 fn fichier_demande(dossier_profil: &std::path::Path, id: i64) -> std::path::PathBuf {
     dossier_profil.join(DOSSIER_JEUX_NEXUS).join("demandes").join(format!("{id}.json"))
 }
 
-/// La demande gardée pour ce jeu et ce profil (illisible ou pas valable : `None`).
-pub fn lire_demande_gardee(dossier_profil: &std::path::Path, id: i64) -> Option<DemandeGardee> {
-    let o = std::fs::read(fichier_demande(dossier_profil, id)).ok()?;
+/// Contrat 1.79 : la demande gardée par (profil, jeu, DOMAINE) — `<id>-<domaine>.json` ; sans jeu de Nexus connu,
+/// `<id>-_.json` (« _ » n'est jamais dans un domaine).
+fn fichier_demande_de(dossier_profil: &std::path::Path, id: i64, domaine: Option<&str>) -> std::path::PathBuf {
+    let cle = domaine.filter(|d| nr::domaine_valable(d)).unwrap_or("_");
+    dossier_profil.join(DOSSIER_JEUX_NEXUS).join("demandes").join(format!("{id}-{cle}.json"))
+}
+
+/// Une demande gardée relue (illisible ou pas valable : `None`).
+fn lire_fichier_demande(f: &std::path::Path) -> Option<DemandeGardee> {
+    let o = lire_borne(f, PLAFOND_PETIT_FICHIER)?;
     let g: DemandeGardee = serde_json::from_slice(&o).ok()?;
     let ok = g.demande.demande_id > 0
         && nr::ETATS_DEMANDE.contains(&g.demande.etat.as_str())
         && g.demande.jeu.as_deref().is_none_or(nr::domaine_valable)
         && (g.demande.etat != "pret" || g.demande.jeu.is_some());
     ok.then_some(g)
+}
+
+/// Contrat 1.79 : la demande gardée pour ce jeu, ce profil et ce jeu de Nexus (`None` : sans jeu de Nexus connu).
+/// Migration douce : sans fichier pour ce domaine, l'ANCIEN `<id>.json` vaut pour le domaine qu'il visait — son `jeu`,
+/// sinon le jeu de Nexus retenu (seulement pour une fiche à un seul jeu : dans une collection, rien n'est deviné). Rien
+/// n'est effacé.
+pub fn lire_demande_pour(dossier_profil: &std::path::Path, id: i64, domaine: Option<&str>) -> Option<DemandeGardee> {
+    let f = fichier_demande_de(dossier_profil, id, domaine);
+    if f.exists() {
+        return lire_fichier_demande(&f);
+    }
+    let collection = collection_gardee(dossier_profil, id);
+    let multiple = collection.multiple();
+    // Une demande partie SANS jeu de Nexus connu (`<id>-_.json`), avant que ce jeu ne soit retenu : elle vaut pour ce
+    // domaine si elle n'en vise aucun ou celui-ci (pour une collection : seulement celui-ci, jamais deviné). Sinon la
+    // demande « disparaîtrait » (une 2e partirait, et la garde `pose_automatique: false` laisserait poser).
+    if let Some(d) = domaine {
+        if let Some(sans) = lire_fichier_demande(&fichier_demande_de(dossier_profil, id, None)) {
+            let vise = sans.demande.jeu.as_deref();
+            // Pour une collection, seulement un de SES jeux (jamais un jeu hors d'elle).
+            if (vise == Some(d) && (!multiple || collection.contient(d))) || (vise.is_none() && !multiple) {
+                return Some(sans);
+            }
+        }
+    }
+    let ancienne = lire_fichier_demande(&fichier_demande(dossier_profil, id))?;
+    let origine = ancienne.demande.jeu.clone().or_else(|| (!multiple).then(|| lire_jeu_nexus(dossier_profil, id).map(|g| g.domaine)).flatten());
+    (origine.as_deref() == domaine).then_some(ancienne)
+}
+
+/// La demande gardée pour ce jeu et ce profil, pour le jeu de Nexus qu'il suit ([`domaine_retenu_du_profil`]).
+pub fn lire_demande_gardee(dossier_profil: &std::path::Path, id: i64) -> Option<DemandeGardee> {
+    lire_demande_pour(dossier_profil, id, domaine_retenu_du_profil(dossier_profil, id).as_deref())
 }
 
 /// Une demande encore suivie (relue au plus une fois par minute) : ni `pret`, ni `echec`.
@@ -2685,27 +2976,60 @@ fn launchbox_du_jeu(s: &crate::noyau::Session, id: i64) -> Option<i64> {
     c.identification(id).ok().flatten().and_then(|(statut, lb, ..)| if statut == "exact" || statut == "choisi" { lb } else { None })
 }
 
-/// Une version du programme déjà lue pour ce jeu (n'importe quel jeu de Nexus), sinon `None`.
-fn version_connue(dossier_profil: &std::path::Path, id: i64) -> Option<String> {
-    VERSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&(dossier_profil.to_path_buf(), id)).and_then(|(_, v)| v.clone())
+/// Une version du programme déjà lue pour ce jeu : celle de ce jeu de Nexus, sinon celle « du jeu » (fiche à un seul
+/// jeu, ou jeu principal d'une collection — jamais celle d'un AUTRE jeu de la collection), sinon `None`.
+fn version_connue(dossier_profil: &std::path::Path, id: i64, domaine: Option<&str>) -> Option<String> {
+    if let Some(v) = domaine.and_then(|d| version_retenue(dossier_profil, id, d)).flatten() {
+        return Some(v);
+    }
+    if domaine.is_some_and(|d| !vaut_pour_le_jeu(dossier_profil, id, d)) {
+        return None;
+    }
+    version_du_jeu_lue(dossier_profil, id).flatten()
 }
 
-/// Garde la demande (et, à `pret`, le jeu de Nexus retenu pour ce profil et ce jeu).
-fn garder_demande(s: &crate::noyau::Session, id: i64, d: &nr::Demande, maintenant: u64) -> Resultat<()> {
+/// Garde la demande pour le jeu de Nexus qu'elle suit ([`domaine_retenu_du_profil`]) : voir [`garder_demande_pour`].
+#[cfg(test)]
+fn garder_demande(s: &crate::noyau::Session, id: i64, d: &nr::Demande, maintenant: u64) -> Resultat<nr::Demande> {
+    garder_demande_pour(s, id, domaine_suivi(s, id).as_deref(), d, maintenant)
+}
+
+/// Garde la demande pour (profil, jeu, `domaine`) et rend la demande telle qu'elle est gardée (`jeux_nexus`
+/// recontrôlé : jamais la forme brute). Contrat 1.79 : son `jeux_nexus` devient la collection gardée de ce jeu. À
+/// `pret` :
+/// - une COLLECTION : la demande est aussi notée pour son `jeu` s'il en fait partie (rien n'est retenu ni proposé :
+///   le jeu se choisit dans le sélecteur) ; un `jeu` hors de la collection : rien de retenu ;
+/// - une fiche à un seul jeu (besoin 72) : le jeu de Nexus est retenu seulement si AUCUN ne l'est pour ce profil et ce
+///   jeu, ou si c'est le même (son nom est alors gardé) — un autre choix n'est JAMAIS écrasé en silence : l'écran propose
+///   de l'utiliser ; la demande est aussi notée pour son `jeu` (relue quand il est retenu).
+fn garder_demande_pour(s: &crate::noyau::Session, id: i64, domaine: Option<&str>, d: &nr::Demande, maintenant: u64) -> Resultat<nr::Demande> {
+    let mut d = d.clone();
+    if let Some(c) = retenir_collection_recue(s, id, d.jeux_nexus.as_ref()) {
+        d.jeux_nexus = serde_json::to_value(&c.entrees).ok();
+    }
     let g = DemandeGardee { demande: d.clone(), lue_le: maintenant };
-    s.garder_fichier(&fichier_demande(&s.dossier, id), &serde_json::to_vec(&g).map_err(|_| Erreur::Disque("La demande n'a pas pu être gardée.".into()))?)?;
-    if let (true, Some(domaine)) = (d.etat == "pret", d.jeu.as_ref()) {
-        // Retenu seulement si AUCUN jeu de Nexus ne l'est pour ce profil et ce jeu, ou si c'est le même (son nom est
-        // alors gardé) : un autre choix n'est JAMAIS écrasé en silence — l'écran propose de l'utiliser.
+    let octets = serde_json::to_vec(&g).map_err(|_| Erreur::Disque("La demande n'a pas pu être gardée.".into()))?;
+    s.garder_fichier(&fichier_demande_de(&s.dossier, id, domaine), &octets)?;
+    if let (true, Some(jeu)) = (d.etat == "pret", d.jeu.as_deref()) {
+        let c = collection_gardee(&s.dossier, id);
+        if c.multiple() {
+            if c.contient(jeu) && domaine != Some(jeu) {
+                s.garder_fichier(&fichier_demande_de(&s.dossier, id, Some(jeu)), &octets)?;
+            }
+            return Ok(d);
+        }
         match lire_jeu_nexus(&s.dossier, id) {
-            Some(g) if g.domaine != *domaine => {}
+            Some(g) if g.domaine != jeu => {}
             retenu => {
-                let jg = JeuNexusGarde { domaine: domaine.clone(), nom: retenu.and_then(|g| g.nom) };
+                let jg = JeuNexusGarde { domaine: jeu.to_string(), nom: retenu.and_then(|g| g.nom) };
                 s.garder_fichier(&fichier_jeu_nexus(&s.dossier, id), &serde_json::to_vec(&jg).map_err(|_| Erreur::Disque("Le choix n'a pas pu être gardé.".into()))?)?;
             }
         }
+        if domaine != Some(jeu) {
+            s.garder_fichier(&fichier_demande_de(&s.dossier, id, Some(jeu)), &octets)?;
+        }
     }
-    Ok(())
+    Ok(d)
 }
 
 /// La pose est-elle refusée par la demande gardée pour ce jeu de Nexus (`pret` avec `pose_automatique: false`) ? Le
@@ -2728,25 +3052,42 @@ pub fn pose_refusee_par_demande(g: Option<&DemandeGardee>, domaine: &str) -> Opt
 /// La garde des étapes d'un mod (accord, obtention, plan, téléchargement, pose) : refusée quand Firehouse a dit que
 /// Frogtend ne pose pas seul les mods de ce jeu de Nexus (`pose_automatique: false`), avec son motif tel quel.
 pub(crate) fn refuser_si_pose_manuelle(s: &crate::noyau::Session, id: i64, domaine: &str) -> Resultat<()> {
-    match pose_refusee_par_demande(lire_demande_gardee(&s.dossier, id).as_ref(), domaine) {
+    // Contrat 1.79 : la demande de CE jeu de Nexus (une collection en a une par jeu).
+    match pose_refusee_par_demande(lire_demande_pour(&s.dossier, id, Some(domaine)).as_ref(), domaine) {
         Some(m) => Err(Erreur::Refus(m)),
         None => Ok(()),
     }
 }
 
+/// Contrat 1.79 : le jeu de Nexus d'une demande — celui donné par l'écran (valable ; pour une collection, l'un de ses
+/// jeux), sinon celui que suit ce jeu pour ce profil ([`domaine_retenu_du_profil`] : pour une collection, le jeu choisi).
+fn domaine_de_la_demande(s: &crate::noyau::Session, id: i64, domaine: Option<String>) -> Resultat<Option<String>> {
+    let Some(d) = domaine.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()) else { return Ok(domaine_suivi(s, id)) };
+    if !nr::domaine_valable(&d) {
+        return Err(Erreur::Refus("Ce jeu de Nexus Mods n'a pas un nom valable.".into()));
+    }
+    let c = collection_du_jeu(s, id);
+    if c.multiple() && !c.contient(&d) {
+        return Err(Erreur::Refus("Ce jeu ne fait pas partie de la collection : rien n'est demandé.".into()));
+    }
+    Ok(Some(d))
+}
+
 /// 📨 Demande à Firehouse de préparer les mods de ce jeu (après l'accord simple de la personne ; rien n'est téléchargé
 /// sur le PC). Une demande déjà suivie pour ce jeu et ce profil n'est jamais refaite : elle est rendue telle quelle.
+/// Contrat 1.79 : par jeu de Nexus (`domaine` ; absent : celui que suit ce jeu) — une collection a une demande par jeu.
 #[tauri::command]
-pub async fn mods_pc_demander(noyau: State<'_, Noyau>, id: i64, profil: Option<String>) -> Resultat<nr::Demande> {
+pub async fn mods_pc_demander(noyau: State<'_, Noyau>, id: i64, profil: Option<String>, domaine: Option<String>) -> Resultat<nr::Demande> {
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
-    if let Some(g) = lire_demande_gardee(&s.dossier, id).filter(|g| demande_suivie(&g.demande)) {
+    let domaine = domaine_de_la_demande(&s, id, domaine)?;
+    if let Some(g) = lire_demande_pour(&s.dossier, id, domaine.as_deref()).filter(|g| demande_suivie(&g.demande)) {
         return Ok(g.demande);
     }
-    let mut corps = corps_demande(&j, launchbox_du_jeu(&s, id), version_connue(&s.dossier, id));
-    // Besoin 72 : le jeu de Nexus déjà retenu pour ce profil et ce jeu, s'il y en a un (valable).
-    corps.jeu = lire_jeu_nexus(&s.dossier, id).map(|g| g.domaine).filter(|d| nr::jeu_demande_valable(d));
+    let mut corps = corps_demande(&j, launchbox_du_jeu(&s, id), version_connue(&s.dossier, id, domaine.as_deref()));
+    // Besoin 72 : le jeu de Nexus de la demande, s'il y en a un (valable).
+    corps.jeu = domaine.clone().filter(|d| nr::jeu_demande_valable(d));
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let r = relais.demander(&corps).await;
     if s.est_perimee() {
@@ -2759,7 +3100,7 @@ pub async fn mods_pc_demander(noyau: State<'_, Noyau>, id: i64, profil: Option<S
             return Err(e);
         }
     };
-    garder_demande(&s, id, &d, nr::maintenant_unix())?;
+    let d = garder_demande_pour(&s, id, domaine.as_deref(), &d, nr::maintenant_unix())?;
     noyau.journaliser(&format!("mods nexus du jeu {id} : demande {} envoyée, état {}", d.demande_id, d.etat));
     Ok(d)
 }
@@ -2776,7 +3117,14 @@ pub struct Suivi {
 /// (la personne peut la refaire). 401 (jeton refusé) : l'erreur remonte (l'écran arrête de suivre). Toute autre
 /// erreur : la dernière réponse gardée.
 pub async fn suivre_demande(s: &crate::noyau::Session, relais: &nr::Relais<'_>, id: i64, maintenant: u64) -> Resultat<Suivi> {
-    let Some(g) = lire_demande_gardee(&s.dossier, id) else { return Ok(Suivi { demande: None, avant: None }) };
+    let domaine = domaine_suivi(s, id);
+    suivre_demande_pour(s, relais, id, domaine.as_deref(), maintenant).await
+}
+
+/// Comme [`suivre_demande`], pour la demande de CE jeu de Nexus (contrat 1.79 : une par jeu d'une collection).
+pub async fn suivre_demande_pour(s: &crate::noyau::Session, relais: &nr::Relais<'_>, id: i64, domaine: Option<&str>, maintenant: u64) -> Resultat<Suivi> {
+    let garder_demande = |s: &crate::noyau::Session, id: i64, d: &nr::Demande, t: u64| garder_demande_pour(s, id, domaine, d, t);
+    let Some(g) = lire_demande_pour(&s.dossier, id, domaine) else { return Ok(Suivi { demande: None, avant: None }) };
     if !relire_demande_maintenant(&g, maintenant) {
         return Ok(Suivi { demande: Some(g.demande), avant: None });
     }
@@ -2798,20 +3146,22 @@ pub async fn suivre_demande(s: &crate::noyau::Session, relais: &nr::Relais<'_>, 
             };
         }
     };
-    garder_demande(s, id, &d, maintenant)?;
+    let d = garder_demande(s, id, &d, maintenant)?;
     let avant = (d.etat != g.demande.etat).then(|| g.demande.etat.clone());
     Ok(Suivi { demande: Some(d), avant })
 }
 
 /// 📨 La demande gardée pour ce jeu et ce profil (`None` : aucune), relue chez Firehouse au plus une fois par minute
-/// ([`suivre_demande`]). Sans client vers Firehouse (mode simulé) : la dernière réponse gardée.
+/// ([`suivre_demande`]). Sans client vers Firehouse (mode simulé) : la dernière réponse gardée. Contrat 1.79 : celle du
+/// jeu de Nexus `domaine` (absent : celui que suit ce jeu).
 #[tauri::command]
-pub async fn mods_pc_demande(noyau: State<'_, Noyau>, id: i64, profil: Option<String>) -> Resultat<Option<nr::Demande>> {
+pub async fn mods_pc_demande(noyau: State<'_, Noyau>, id: i64, profil: Option<String>, domaine: Option<String>) -> Resultat<Option<nr::Demande>> {
     noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
-    let Ok(client) = client_relais(&s) else { return Ok(lire_demande_gardee(&s.dossier, id).map(|g| g.demande)) };
-    let r = suivre_demande(&s, &nr::Relais::nouveau(client), id, nr::maintenant_unix()).await?;
+    let domaine = domaine_de_la_demande(&s, id, domaine)?;
+    let Ok(client) = client_relais(&s) else { return Ok(lire_demande_pour(&s.dossier, id, domaine.as_deref()).map(|g| g.demande)) };
+    let r = suivre_demande_pour(&s, &nr::Relais::nouveau(client), id, domaine.as_deref(), nr::maintenant_unix()).await?;
     if let (Some(d), Some(_)) = (&r.demande, &r.avant) {
         noyau.journaliser(&format!("mods nexus du jeu {id} : demande {} → {}", d.demande_id, d.etat));
     }
@@ -2855,11 +3205,11 @@ mod tests {
         let profil = d.path().join("profils").join("seb-1");
         let savoir: nr::SavoirNexus = serde_json::from_str(ex::SAVOIR_CYBERPUNK_4415).unwrap();
         // Aucun programme sur le disque : aucune version lisible, mais le chemin est rangé.
-        retenir_exe_du_savoir(&profil, -31613, &savoir);
+        retenir_exe_du_savoir(&profil, -31613, "cyberpunk2077", &savoir);
         assert_eq!(exes_retenus(&profil)[&-31613], ExeRetenu { racine: "jeu".into(), chemin: "bin/x64/Cyberpunk2077.exe".into() });
         // Une écriture impossible (le provisoire est un dossier) : rien de rangé, une ligne au journal des données.
         std::fs::create_dir_all(profil.join("programmes-des-jeux.json.tmp")).unwrap();
-        retenir_exe_du_savoir(&profil, -42, &savoir);
+        retenir_exe_du_savoir(&profil, -42, "cyberpunk2077", &savoir);
         assert!(!exes_retenus(&profil).contains_key(&-42));
         let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
         assert!(journal.contains("jeu -42 : programme du jeu non rangé (écriture impossible)"), "{journal}");
@@ -3319,7 +3669,7 @@ mod tests {
         let mut sans = jeu("gog", "1");
         sans.installation.as_mut().unwrap().boutique = None;
         assert_eq!(boutique_nexus(&sans), None);
-        let c = |d: &str, cert: &str| CandidatPc { domaine: d.into(), nom: d.into(), certitude: cert.into(), par: Some("titre_reduit".into()) };
+        let c = |d: &str, cert: &str| CandidatPc { domaine: d.into(), nom: d.into(), certitude: cert.into(), par: Some("titre_reduit".into()), jeux_nexus: Vec::new() };
         let proposes = [c("skyrimspecialedition", "moyenne"), c("skyrim", "haute")];
         let corps = correspondance_a_dire(&jeu("epic", APP_SKYRIM), "skyrimspecialedition", &proposes, Some(("ns".into(), "it".into()))).unwrap();
         assert_eq!((corps.boutique.as_str(), corps.id.as_str(), corps.epic_namespace.as_deref(), corps.epic_item.as_deref()), ("epic", APP_SKYRIM, Some("ns"), Some("it")));
@@ -4667,5 +5017,202 @@ mod tests_175 {
         let change = PlanVu::PlanChange { detail: "x".into(), nouveau: Box::new(vu()) };
         let r = construction_avant_l_accord(change, &racines, &garde, &savoir_skyrim(true), &reg);
         assert!(matches!(&r, PlanVu::PlanChange { nouveau, .. } if matches!(&**nouveau, PlanVu::Pret { construction: Some(c), .. } if c.copies_octets == Some(4))), "{r:?}");
+    }
+}
+
+/// Contrat 1.79 (partie A) : tout ce qui se rangeait par jeu seul se range par (profil, jeu, DOMAINE) — demandes (avec la
+/// migration douce de l'ancien fichier, jamais effacé), programme rangé, version « du jeu ».
+#[cfg(test)]
+mod tests_179 {
+    use super::*;
+    use crate::nexus_relais::exemples_162 as ex;
+
+    const KH: &str = include_str!("../../fixtures/nexus179/jeux-nexus-kh-31851.json");
+
+    fn session(dossier: &std::path::Path) -> std::sync::Arc<crate::noyau::Session> {
+        crate::noyau::Session::nouvelle(
+            crate::profils::ProfilVisible { id: "seb".into(), nom: "seb".into(), protege: false },
+            dossier.to_path_buf(),
+            crate::source::Source::Simulee,
+            crate::ludotheque::Cache::en_memoire().unwrap(),
+        )
+    }
+
+    fn collection_kh() -> nr::JeuxNexusControles {
+        let v: serde_json::Value = serde_json::from_str(KH).unwrap();
+        nr::controler_jeux_nexus(Some(&v["jeux_nexus"]))
+    }
+
+    fn pret(jeu: &str, pose: Option<bool>) -> nr::Demande {
+        nr::lire_demande(serde_json::json!({"demande_id": 9, "etat": "pret", "jeu": jeu, "pose_automatique": pose, "pose_motif": null}).to_string().as_bytes(), None).unwrap()
+    }
+
+    #[test]
+    fn une_collection_a_une_demande_par_jeu_et_l_ancienne_vaut_pour_son_domaine() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        garder_collection(&s, 40, &collection_kh());
+        // Une demande d'avant 1.79 (`<id>.json`, par jeu seul) : relue pour SON domaine seulement, jamais effacée.
+        let ancienne = fichier_demande(d.path(), 40);
+        std::fs::create_dir_all(ancienne.parent().unwrap()).unwrap();
+        std::fs::write(&ancienne, serde_json::to_vec(&DemandeGardee { demande: pret("kingdomheartsfinalmix", Some(false)), lue_le: 1 }).unwrap()).unwrap();
+        assert_eq!(lire_demande_pour(d.path(), 40, Some("kingdomheartsfinalmix")).map(|g| g.lue_le), Some(1));
+        assert_eq!(lire_demande_pour(d.path(), 40, Some("kingdomhearts2finalmix")), None);
+        assert_eq!(lire_demande_pour(d.path(), 40, None), None);
+        assert!(matches!(refuser_si_pose_manuelle(&s, 40, "kingdomheartsfinalmix"), Err(Erreur::Refus(_))));
+        assert!(refuser_si_pose_manuelle(&s, 40, "kingdomhearts2finalmix").is_ok(), "la demande d'un jeu ne vaut pas pour un autre");
+        // Une demande pour KH2 : gardée sous son domaine ; dans une collection, aucun jeu de Nexus n'est retenu en silence.
+        garder_demande_pour(&s, 40, Some("kingdomhearts2finalmix"), &pret("kingdomhearts2finalmix", Some(false)), 5).unwrap();
+        assert!(matches!(refuser_si_pose_manuelle(&s, 40, "kingdomhearts2finalmix"), Err(Erreur::Refus(_))));
+        assert_eq!(lire_jeu_nexus(d.path(), 40), None);
+        // Prête pour un AUTRE jeu de la collection : notée pour ce jeu-là (rien retenu, rien proposé).
+        garder_demande_pour(&s, 40, None, &pret("kingdomheartsrechainofmemories", None), 6).unwrap();
+        assert_eq!(lire_demande_pour(d.path(), 40, Some("kingdomheartsrechainofmemories")).map(|g| g.lue_le), Some(6));
+        assert_eq!(lire_jeu_nexus(d.path(), 40), None);
+        // Prête pour un jeu HORS de la collection : rien de retenu, rien de noté pour lui.
+        garder_demande_pour(&s, 40, None, &pret("kingdomhearts3", None), 7).unwrap();
+        assert_eq!(lire_demande_pour(d.path(), 40, Some("kingdomhearts3")), None);
+        assert_eq!(lire_jeu_nexus(d.path(), 40), None);
+        assert!(ancienne.is_file(), "l'ancien fichier n'est jamais effacé");
+        // Le nouveau fichier passe devant l'ancien pour son domaine.
+        garder_demande_pour(&s, 40, Some("kingdomheartsfinalmix"), &pret("kingdomheartsfinalmix", Some(true)), 8).unwrap();
+        assert!(refuser_si_pose_manuelle(&s, 40, "kingdomheartsfinalmix").is_ok());
+    }
+
+    #[test]
+    fn un_jeu_simple_garde_le_besoin_72_et_sa_demande_d_avant() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        // Une demande d'avant 1.79 sans jeu (en préparation) : elle vaut pour le jeu de Nexus retenu.
+        let ancienne = fichier_demande(d.path(), 41);
+        std::fs::create_dir_all(ancienne.parent().unwrap()).unwrap();
+        let en_prep = nr::lire_demande(br#"{"demande_id": 3, "etat": "en_preparation", "estimation_min": 4}"#, None).unwrap();
+        std::fs::write(&ancienne, serde_json::to_vec(&DemandeGardee { demande: en_prep, lue_le: 2 }).unwrap()).unwrap();
+        assert_eq!(lire_demande_gardee(d.path(), 41).map(|g| g.lue_le), Some(2), "aucun jeu retenu : la demande sans jeu");
+        s.garder_fichier(&fichier_jeu_nexus(d.path(), 41), br#"{"domaine": "batmanarkhamknight"}"#).unwrap();
+        assert_eq!(lire_demande_gardee(d.path(), 41).map(|g| g.lue_le), Some(2), "le jeu retenu : la même demande");
+        // Prête sous un AUTRE jeu de Nexus : le retenu n'est jamais écrasé (l'écran propose), la demande se lit des deux.
+        garder_demande_pour(&s, 41, Some("batmanarkhamknight"), &pret("batmanarkhamknightgoty", None), 9).unwrap();
+        assert_eq!(lire_jeu_nexus(d.path(), 41).map(|g| g.domaine).as_deref(), Some("batmanarkhamknight"));
+        assert_eq!(lire_demande_gardee(d.path(), 41).and_then(|g| g.demande.jeu).as_deref(), Some("batmanarkhamknightgoty"));
+        assert!(lire_demande_pour(d.path(), 41, Some("batmanarkhamknightgoty")).is_some());
+        // Sans jeu retenu, une demande prête le retient (comme avant 1.79).
+        garder_demande_pour(&s, 43, None, &pret("batmanarkhamknight", None), 9).unwrap();
+        assert_eq!(lire_jeu_nexus(d.path(), 43).map(|g| g.domaine).as_deref(), Some("batmanarkhamknight"));
+        assert!(lire_demande_gardee(d.path(), 43).is_some());
+    }
+
+    #[test]
+    fn une_demande_partie_sans_jeu_connu_vaut_encore_une_fois_le_jeu_retenu() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        // Jeu inconnu : la demande part sans domaine (`<id>-_.json`), puis Firehouse la sert prête SANS pose automatique.
+        garder_demande_pour(&s, 44, None, &nr::lire_demande(br#"{"demande_id": 3, "etat": "en_preparation"}"#, None).unwrap(), 1).unwrap();
+        // Plus tard, `/nexus/jeux` retient le jeu : la demande sans domaine se relit toujours (jamais une 2e demande).
+        s.garder_fichier(&fichier_jeu_nexus(d.path(), 44), br#"{"domaine": "batmanarkhamknight"}"#).unwrap();
+        assert_eq!(lire_demande_gardee(d.path(), 44).map(|g| g.lue_le), Some(1));
+        // Prête pour ce jeu, sans pose automatique, gardée sans domaine : la garde refuse toujours la pose.
+        let f = fichier_demande_de(d.path(), 44, None);
+        std::fs::write(&f, serde_json::to_vec(&DemandeGardee { demande: pret("batmanarkhamknight", Some(false)), lue_le: 2 }).unwrap()).unwrap();
+        assert!(matches!(refuser_si_pose_manuelle(&s, 44, "batmanarkhamknight"), Err(Erreur::Refus(_))));
+        // Elle visait un AUTRE jeu : elle ne vaut pas pour celui-ci.
+        std::fs::write(&f, serde_json::to_vec(&DemandeGardee { demande: pret("batmanarkhamknightgoty", Some(false)), lue_le: 3 }).unwrap()).unwrap();
+        assert!(refuser_si_pose_manuelle(&s, 44, "batmanarkhamknight").is_ok());
+        // Collection : seulement si elle vise CE jeu (une demande sans jeu ne vaut pour aucun : rien deviné).
+        garder_collection(&s, 45, &collection_kh());
+        let f = fichier_demande_de(d.path(), 45, None);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let en_prep = nr::lire_demande(br#"{"demande_id": 4, "etat": "en_preparation"}"#, None).unwrap();
+        std::fs::write(&f, serde_json::to_vec(&DemandeGardee { demande: en_prep, lue_le: 4 }).unwrap()).unwrap();
+        assert_eq!(lire_demande_pour(d.path(), 45, Some("kingdomheartsfinalmix")), None);
+        std::fs::write(&f, serde_json::to_vec(&DemandeGardee { demande: pret("kingdomheartsfinalmix", Some(false)), lue_le: 5 }).unwrap()).unwrap();
+        assert_eq!(lire_demande_pour(d.path(), 45, Some("kingdomheartsfinalmix")).map(|g| g.lue_le), Some(5));
+        assert_eq!(lire_demande_pour(d.path(), 45, Some("kingdomhearts2finalmix")), None);
+    }
+
+    /// Relecture 1.79 (défaut 4) : le jeu suivi regarde la collection de la FICHE gardée, même avant toute ouverture de
+    /// la page des mods (aucun fichier de collection encore) : jamais le retenu d'avant pris pour un jeu simple.
+    #[test]
+    fn le_jeu_suivi_regarde_la_collection_de_la_fiche_gardee() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        let v: serde_json::Value = serde_json::from_str(KH).unwrap();
+        s.verrou().garder_fiche(31851, &serde_json::json!({"id": 31851, "titre": "KH", "jeux_nexus": v["jeux_nexus"]}), "2026-12-29").unwrap();
+        s.garder_fichier(&fichier_jeu_nexus(d.path(), 31851), br#"{"domaine": "kingdomhearts2finalmix"}"#).unwrap();
+        assert_eq!(domaine_suivi(&s, 31851), None, "rien deviné : la question est posée");
+        std::fs::write(fichier_sous_jeu(d.path(), 31851), br#"{"domaine": "kingdomheartsfinalmix"}"#).unwrap();
+        assert_eq!(domaine_suivi(&s, 31851).as_deref(), Some("kingdomheartsfinalmix"));
+        // Un jeu simple : le retenu, comme avant.
+        s.garder_fichier(&fichier_jeu_nexus(d.path(), 46), br#"{"domaine": "batmanarkhamknight"}"#).unwrap();
+        assert_eq!(domaine_suivi(&s, 46).as_deref(), Some("batmanarkhamknight"));
+    }
+
+    /// Relecture 1.79 (défaut 6) : la version « du jeu » se décide à la LECTURE (la collection a pu changer depuis).
+    #[test]
+    fn la_version_du_jeu_suit_la_collection_d_aujourd_hui() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        // Lue quand le jeu était simple, puis la fiche devient une collection dont ce n'est pas le principal : plus envoyée.
+        retenir_version(d.path(), 47, "kingdomheartsfinalmix", Some("1.1".into()));
+        assert_eq!(versions_retenues(d.path()).get(&47).map(String::as_str), Some("1.1"));
+        garder_collection(&s, 47, &collection_kh());
+        assert_eq!(versions_retenues(d.path()).get(&47), None);
+        assert_eq!(version_du_jeu_lue(d.path(), 47), None);
+        // Lue dans la collection pour un autre jeu, puis la fiche n'a plus qu'un jeu : c'est la version du jeu.
+        garder_collection(&s, 48, &collection_kh());
+        retenir_version(d.path(), 48, "kingdomheartsfinalmix", Some("1.2".into()));
+        assert_eq!(versions_retenues(d.path()).get(&48), None);
+        garder_collection(&s, 48, &nr::controler_jeux_nexus(Some(&serde_json::json!([]))));
+        assert_eq!(versions_retenues(d.path()).get(&48).map(String::as_str), Some("1.2"));
+        // Deux candidates : la dernière lue.
+        retenir_version(d.path(), 48, "kingdomhearts2finalmix", Some("2.0".into()));
+        assert_eq!(versions_retenues(d.path()).get(&48).map(String::as_str), Some("2.0"));
+        assert_eq!(version_retenue(d.path(), 48, "kingdomheartsfinalmix"), Some(Some("1.2".into())), "celle de chaque jeu reste à lui");
+    }
+
+    #[test]
+    fn la_collection_d_une_demande_est_gardee_recontrolee() {
+        let d = tempfile::tempdir().unwrap();
+        let profil = d.path().join("profils").join("seb-1");
+        let s = session(&profil);
+        let v: serde_json::Value = serde_json::from_str(KH).unwrap();
+        let mut liste = v["jeux_nexus"].as_array().unwrap().clone();
+        liste.push(serde_json::json!({"domaine": "<script>", "principal": false, "etat": "pret"}));
+        liste[1]["sous_titre_fr"] = serde_json::json!("<b>KH</b>");
+        let recue = nr::lire_demande(serde_json::json!({"demande_id": 9, "etat": "pret", "jeu": "kingdomhearts2finalmix", "jeux_nexus": liste}).to_string().as_bytes(), None).unwrap();
+        let gardee = garder_demande_pour(&s, -77, Some("kingdomhearts2finalmix"), &recue, 1).unwrap();
+        let c = collection_gardee(&profil, -77);
+        assert_eq!(c.entrees.len(), 4, "l'entrée sans domaine valable est écartée");
+        assert_eq!(c.entrees[1].sous_titre_fr, "", "un sous-titre avec balise devient vide");
+        assert_eq!(nr::controler_jeux_nexus(gardee.jeux_nexus.as_ref()).entrees, c.entrees, "seule la forme contrôlée est rendue et gardée");
+        assert_eq!(lire_demande_pour(&profil, -77, Some("kingdomhearts2finalmix")).unwrap().demande, gardee);
+        let journal = std::fs::read_to_string(d.path().join("journal.txt")).unwrap();
+        assert!(journal.contains("jeu -77 : jeux_nexus servi hors contrat"), "{journal}");
+        assert!(!journal.contains("script") && !journal.contains("KH"), "jamais un texte de Firehouse au journal : {journal}");
+    }
+
+    #[test]
+    fn le_programme_d_une_collection_est_celui_du_jeu_principal() {
+        let d = tempfile::tempdir().unwrap();
+        let profil = d.path().join("profils").join("seb-1");
+        let s = session(&profil);
+        garder_collection(&s, -31, &collection_kh());
+        let savoir: nr::SavoirNexus = serde_json::from_str(ex::SAVOIR_CYBERPUNK_4415).unwrap();
+        retenir_exe_du_savoir(&profil, -31, "kingdomheartsfinalmix", &savoir);
+        assert!(!exes_retenus(&profil).contains_key(&-31), "un autre jeu de la collection ne range rien");
+        retenir_exe_du_savoir(&profil, -31, "kingdomhearts2finalmix", &savoir);
+        assert!(exes_retenus(&profil).contains_key(&-31), "le principal range le programme du jeu");
+        // Aucun principal servi : aucun programme rangé.
+        garder_collection(&s, -32, &nr::controler_jeux_nexus(Some(&serde_json::json!([{"domaine": "a", "principal": false, "etat": "pret"}, {"domaine": "b", "principal": false, "etat": "pret"}]))));
+        retenir_exe_du_savoir(&profil, -32, "a", &savoir);
+        assert!(!exes_retenus(&profil).contains_key(&-32));
+        // Une version d'un autre jeu de la collection n'est jamais envoyée comme celle du jeu (ni pour une demande d'un autre).
+        retenir_version(&profil, -31, "kingdomheartsfinalmix", Some("1.1".into()));
+        assert_eq!(version_connue(&profil, -31, Some("kingdomheartsfinalmix")).as_deref(), Some("1.1"));
+        assert_eq!(version_connue(&profil, -31, Some("kingdomheartsbirthbysleepfinalmix")), None);
+        assert_eq!(version_connue(&profil, -31, None), None);
+        retenir_version(&profil, -31, "kingdomhearts2finalmix", Some("2.2".into()));
+        assert_eq!(version_connue(&profil, -31, None).as_deref(), Some("2.2"));
+        assert_eq!(versions_retenues(&profil).get(&-31).map(String::as_str), Some("2.2"));
     }
 }

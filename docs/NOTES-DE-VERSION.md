@@ -1,5 +1,17 @@
 # Notes de version de Frogtend
 
+## 0.289.0 — 🎮 Une fiche, plusieurs jeux : les collections Kingdom Hearts (contrat 1.79, partie A)
+
+- Une fiche comme **Kingdom Hearts HD 1.5+2.5 ReMIX** contient quatre jeux (Final Mix, Re:Chain of Memories, II Final
+  Mix, Birth by Sleep). L'écran des mods demande maintenant « 🎮 Quel jeu de la collection ? » : chaque jeu a ses
+  propres mods, ses packs, son trainer et sa demande à Firehouse. Frogtend ne choisit jamais à ta place ; ton choix
+  est gardé pour ton profil (chaque personne choisit le sien). Au bureau comme au canapé (croix puis A).
+- Un jeu simple (Arkham Knight, Skyrim…) ne change pas : aucune question.
+- Demander les mods d'un jeu de la collection ne touche que ce jeu ; le programme lancé et la version du jeu restent
+  ceux du jeu principal de la collection.
+- Corrigé au passage : un ancien réglage « trainer avec le jeu » ne peut plus lancer le trainer d'un autre jeu Nexus.
+- Les mods de ton lot Kingdom Hearts (gardés par Firehouse) et les patchs KH viendront dans une prochaine version.
+
 ## 0.288.0 — 🧰 Frogtend lance lui-même BodySlide, et installe UE4SS (contrat 1.77)
 
 - **Encore éteint** : ces deux outils ne seront proposés qu'après un essai fait avec Seb (Firehouse les ouvre ensuite).

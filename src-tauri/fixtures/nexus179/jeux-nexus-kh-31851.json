@@ -1,0 +1,10 @@
+{"jeux_nexus": [
+ {"domaine": "kingdomhearts2finalmix", "sous_titre_fr": "Kingdom Hearts II Final Mix",
+  "exe": {"racine": "jeu", "chemin": "KINGDOM HEARTS II FINAL MIX.exe"}, "principal": true, "etat": "pret"},
+ {"domaine": "kingdomheartsfinalmix", "sous_titre_fr": "Kingdom Hearts Final Mix",
+  "exe": {"racine": "jeu", "chemin": "KINGDOM HEARTS FINAL MIX.exe"}, "principal": false, "etat": "pret"},
+ {"domaine": "kingdomheartsrechainofmemories", "sous_titre_fr": "Kingdom Hearts Re:Chain of Memories",
+  "exe": {"racine": "jeu", "chemin": "KINGDOM HEARTS Re_Chain of Memories.exe"}, "principal": false, "etat": "pret"},
+ {"domaine": "kingdomheartsbirthbysleepfinalmix", "sous_titre_fr": "Kingdom Hearts Birth by Sleep Final Mix",
+  "exe": {"racine": "jeu", "chemin": "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe"}, "principal": false, "etat": "pret"}
+]}

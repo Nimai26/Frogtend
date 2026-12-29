@@ -9,7 +9,9 @@ import {
   type CompatibiliteModPc,
   type ConstructionModPc,
   type DemandeModsPc,
+  type EntreeCollectionPc,
   type FicheModPc,
+  type JeuNexusPc,
   type ListeModsPc,
   type ModInstalle,
   type ModPcNexus,
@@ -1045,9 +1047,44 @@ export function texteEchecPrerequis(nom: string, motif: string): string {
 
 /** Une demande prête dont le jeu de Nexus n'est pas celui retenu pour ce jeu (jamais remplacé en silence) : le jeu
  * proposé, sinon `null`. */
-export function domaineProposeParDemande(d: DemandeModsPc | null | undefined, retenu: string | null): string | null {
+export function domaineProposeParDemande(d: DemandeModsPc | null | undefined, retenu: string | null, collection = false): string | null {
+  // Contrat 1.79 : une fiche à plusieurs jeux n'a JAMAIS ce dialogue (le jeu se choisit dans le sélecteur de la page).
+  if (collection) return null;
   if (!d || d.etat !== 'pret' || !d.jeu || !retenu || d.jeu === retenu) return null;
   return d.jeu;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Contrat 1.79 (partie A) : une fiche à PLUSIEURS jeux de Nexus (Kingdom Hearts HD 1.5+2.5 ReMIX : quatre jeux, chacun
+// ses mods). La personne choisit le sien dans un sélecteur (bureau et canapé, le même) ; rien n'est deviné.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** La question du sélecteur. */
+export const QUESTION_SOUS_JEU = '🎮 Quel jeu de la collection ?';
+/** Ce que la question explique. */
+export const EXPLICATION_SOUS_JEU = 'Les mods ne sont pas les mêmes pour chaque jeu : choisis celui que tu veux modifier.';
+/** Un jeu de la collection que Firehouse prépare encore. */
+export const SOUS_JEU_EN_PREPARATION = '⏳ Firehouse prépare encore ce jeu.';
+/** Pas de liste tant que le jeu de la collection n'est pas choisi. */
+export const SOUS_JEU_D_ABORD = 'Choisis d’abord le jeu de la collection (ci-dessus).';
+
+/** Les jeux de la collection à proposer : seulement à partir de deux (un jeu simple n'a pas de sélecteur). */
+export function sousJeuxAProposer(j: JeuNexusPc | null | undefined): EntreeCollectionPc[] {
+  const c = j?.collection ?? [];
+  return c.length > 1 ? c : [];
+}
+
+/** Le nom d'un jeu de la collection : son sous-titre, sinon le titre de la fiche suivi de sa place (« … (2) »). */
+export function libelleSousJeu(e: EntreeCollectionPc, i: number, titre: string): string {
+  const s = e.sous_titre_fr?.trim();
+  if (s) return s;
+  const t = titre.trim() || 'Jeu';
+  return `${t} (${i + 1})`;
+}
+
+/** Un jeu de la collection qui ne peut pas encore être choisi (Firehouse le prépare encore, ou il est en attente). */
+export function sousJeuIndisponible(e: EntreeCollectionPc): boolean {
+  return e.etat !== 'pret';
 }
 
 /** Le texte de la proposition « Firehouse a préparé « X » : l'utiliser ? », avec `jeu_motif` tel quel s'il est là. */

@@ -741,7 +741,7 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = racines_du_jeu(&j);
     let (savoir_brut, savoir) = lire_savoir(&relais, &domaine, racines.clone(), boutique_nexus(&j).as_deref()).await?;
-    super::mods_pc::retenir_exe_du_savoir(&s.dossier, id, &savoir_brut);
+    super::mods_pc::retenir_exe_du_savoir(&s.dossier, id, &domaine, &savoir_brut);
     if !savoir.utilisable() {
         return Err(Erreur::Refus(savoir.motif_sans_pose()));
     }
@@ -1197,7 +1197,7 @@ pub async fn mods_pc_pack_outils(
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     let racines = crate::mods::Racines::du_systeme(&dossier);
     let (savoir, vu) = lire_savoir(&relais, &domaine, Some(racines.clone()), boutique_nexus(&j).as_deref()).await?;
-    super::mods_pc::retenir_exe_du_savoir(&s.dossier, id, &savoir);
+    super::mods_pc::retenir_exe_du_savoir(&s.dossier, id, &domaine, &savoir);
     if !vu.utilisable() {
         return Err(Erreur::Refus(vu.motif_sans_pose()));
     }
