@@ -15,9 +15,10 @@
       Amnesia et Dragon Ball restent « ✅ Dans ta bibliothèque ».
       ✅ 29/12 (Seb) : « rien de nouveau, déjà dans ta bibliothèque » ; profil : psplusBiblio = 2 jeux ; gardés après
       fermeture et réouverture.
-- [ ] 3. Taodbox (manette) : « 🛒 Boutiques » dans la barre ; les cartes Epic, PS Plus, Amazon Prime, GOG ; la croix
+- [x] 3. Taodbox (manette) : « 🛒 Boutiques » dans la barre ; les cartes Epic, PS Plus, Amazon Prime, GOG ; la croix
       atteint chaque bouton et chaque case ; « 🎁 Voir les offres Prime » ouvre la page Prime, B revient sur ce bouton,
       B encore revient sur « 🛒 Boutiques » de la barre.
+      ✅ 29/12 (Seb) : « Tout fonctionne ».
 - [ ] 4. Taodbox : cocher puis décocher « tout seul » d'Epic à la manette ; au bureau, la case a suivi.
 
 ## 🎁 Jeux offerts servis par Firehouse (0.286.0) — une étape à la fois
