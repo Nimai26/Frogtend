@@ -16,7 +16,6 @@ export const gratuits = $state<{
   enCours: string | null;
   psplusEnCours: boolean;
   psplusConcept: string | null;
-  psplusDansBibliotheque: { profil: string; concepts: string[] } | null;
   boutique: 'gog' | null;
   lectureGog: boolean;
   gogDeconnecte: boolean;
@@ -40,7 +39,6 @@ export const gratuits = $state<{
   // 0.286.0 (Seb 29/12 « avoir les deux ») : le jeu PS Plus ajouté seul en ce moment, et ceux que le bilan a dits
   // « dans ta bibliothèque » (en mémoire, pour CE profil seulement).
   psplusConcept: null,
-  psplusDansBibliotheque: null,
   boutique: null,
   // Lot C4a : une lecture des jeux du compte GOG tourne (`gog.svelte.ts`) : jamais de récupération GOG en même temps
   // (même compte, même navigateur). Ici plutôt que dans `gog.svelte.ts`, qui importe ce module (pas d'import circulaire).
@@ -517,9 +515,11 @@ export function sourcesEnPanne(v: OffresVues | null): string[] {
 
 /** Le jeu PS Plus (concept) a-t-il été vu « dans ta bibliothèque » pour le profil ouvert ? */
 export function psplusDansBibliotheque(concept: string | null): boolean {
-  const d = gratuits.psplusDansBibliotheque;
-  return !!concept && !!d && d.profil === etat.profilOuvert?.id && d.concepts.includes(concept);
+  return !!concept && !!etat.profilOuvert && (etat.profil.gratuits.psplusBiblio ?? []).includes(concept);
 }
+
+/** Combien de jeux PS Plus « dans ta bibliothèque » un profil garde (les plus récents). */
+export const PSPLUS_BIBLIO_MAX = 50;
 
 /** 0.286.0 (relecture de sécurité) : le OUI ou le NON de la personne du profil au partage de la liste Prime. */
 export async function reglerPartagePrime(v: 'oui' | 'non') {
@@ -935,8 +935,9 @@ export async function recolterPsPlus(discret: boolean, concept: string | null = 
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
     // Un seul jeu, ajouté ou déjà là : sa carte dit « Dans ta bibliothèque ».
     if (concept !== null && r.etat === 'faite' && r.ajoutes + r.deja >= 1) {
-      const avant = gratuits.psplusDansBibliotheque?.profil === profil ? gratuits.psplusDansBibliotheque.concepts : [];
-      gratuits.psplusDansBibliotheque = { profil, concepts: [...new Set([...avant, concept])] };
+      // 0.286.2 : gardé dans le profil (oublié à la fermeture avant : Amnesia redevenait « Ajouter »).
+      const avant = (etat.profil.gratuits.psplusBiblio ?? []).filter((c) => c !== concept);
+      await reglerProfil('gratuits.psplusBiblio', [...avant, concept].slice(-PSPLUS_BIBLIO_MAX));
     }
     // 0.286.1 (essai de Seb, 29/12) : une fiche vue SANS aucun bouton d'ajout ni « déjà » ne prouve PAS la connexion
     // (la page d'un compte déconnecté n'a pas ce bouton) : l'état connu est gardé.

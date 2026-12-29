@@ -6,16 +6,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const appels: unknown[][] = [];
 let reponse: unknown = { etat: 'faite', ajoutes: 1, deja: 0, vus: 1 };
-const etatSimule = vi.hoisted(() => ({ profilOuvert: { id: 'seb' } as { id: string } | null, profil: { gratuits: { connectes: { psplus: true } }, boutiquesPc: { possedes: '' } } }));
+const etatSimule = vi.hoisted(() => ({ profilOuvert: { id: 'seb' } as { id: string } | null, profil: { gratuits: { connectes: { psplus: true }, psplusBiblio: [] as string[] }, boutiquesPc: { possedes: '' } } }));
+const ecritures: [string, unknown][] = [];
 vi.mock('$lib/api', () => ({ api: { gratuitsPsPlus: async (...a: unknown[]) => (appels.push(a), reponse) } }));
-vi.mock('$lib/etat.svelte', () => ({ etat: etatSimule, reglerProfil: async () => {} }));
+vi.mock('$lib/etat.svelte', () => ({
+  etat: etatSimule,
+  reglerProfil: async (chemin: string, v: unknown) => {
+    ecritures.push([chemin, v]);
+    if (chemin === 'gratuits.psplusBiblio') etatSimule.profil.gratuits.psplusBiblio = v as string[];
+  },
+}));
 vi.mock('$lib/dialogues/fenetres.svelte', () => ({ toast: () => {}, confirmer: async () => false, fermerToast: () => {} }));
 
-const { etatConnexionPsPlus, gratuits, messagePsPlus, psplusDansBibliotheque, recolterPsPlus } = await import('./gratuits.svelte');
+const { etatConnexionPsPlus, gratuits, messagePsPlus, PSPLUS_BIBLIO_MAX, psplusDansBibliotheque, recolterPsPlus } = await import('./gratuits.svelte');
 
 beforeEach(() => {
   appels.length = 0;
-  gratuits.psplusDansBibliotheque = null;
+  ecritures.length = 0;
+  etatSimule.profil.gratuits.psplusBiblio = [];
   etatSimule.profilOuvert = { id: 'seb' };
   reponse = { etat: 'faite', ajoutes: 1, deja: 0, vus: 1 };
 });
@@ -31,8 +39,26 @@ describe('PS Plus jeu par jeu', () => {
     await recolterPsPlus(false, '217012');
     expect(psplusDansBibliotheque('217012')).toBe(true);
     expect(psplusDansBibliotheque('1')).toBe(false);
+    // Gardé dans les réglages du profil (relus à la prochaine ouverture), pas seulement en mémoire.
+    expect(ecritures).toEqual([['gratuits.psplusBiblio', ['217012']]]);
+    // Un autre profil a ses propres réglages : rien n'y est vu.
     etatSimule.profilOuvert = { id: 'flip' };
+    etatSimule.profil.gratuits.psplusBiblio = [];
     expect(psplusDansBibliotheque('217012')).toBe(false);
+    etatSimule.profilOuvert = null;
+    etatSimule.profil.gratuits.psplusBiblio = ['217012'];
+    expect(psplusDansBibliotheque('217012')).toBe(false);
+  });
+
+  it('0.286.2 : la liste gardée reste courte et sans doublon (essai de Seb, Amnesia oublié)', async () => {
+    etatSimule.profil.gratuits.psplusBiblio = Array.from({ length: PSPLUS_BIBLIO_MAX }, (_, i) => String(i));
+    await recolterPsPlus(false, '3');
+    await recolterPsPlus(false, '999');
+    const l = etatSimule.profil.gratuits.psplusBiblio;
+    expect(l.length).toBe(PSPLUS_BIBLIO_MAX);
+    expect(l.slice(-2)).toEqual(['3', '999']);
+    expect(l.filter((c) => c === '3').length).toBe(1);
+    expect(l).not.toContain('0');
   });
 
   it('rien d’ajouté (aucun bouton, connexion, erreur) : pas de « Dans ta bibliothèque »', async () => {
@@ -41,6 +67,7 @@ describe('PS Plus jeu par jeu', () => {
       await recolterPsPlus(false, '217012');
       expect(psplusDansBibliotheque('217012'), JSON.stringify(r)).toBe(false);
     }
+    expect(ecritures.filter(([c]) => c === 'gratuits.psplusBiblio')).toEqual([]);
   });
 
   it('0.286.1 : une fiche vue sans aucun bouton ne prouve PAS la connexion (essai de Seb, 29/12)', () => {
