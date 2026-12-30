@@ -205,11 +205,23 @@ pub struct SuiviSteam {
     pub change_vu: bool,
     /// Le bit [`BIT_VERIFICATION`] a été vu dans `StateFlags` depuis l'ouverture.
     pub verification_vue: bool,
+    /// Besoin 96 : la taille et la date des fichiers de cible relevées au PREMIER « fini » vu (jamais au clic, qui peut
+    /// venir des heures après) ; c'est ce relevé que la copie compare.
+    pub releve_fini: Option<Vec<pk::ReleveFichier>>,
 }
 
 impl SuiviSteam {
     pub fn nouveau(base: Vec<EmpreinteManifeste>, debut_s: u64) -> Self {
-        SuiviSteam { base, debut_s, change_vu: false, verification_vue: false }
+        SuiviSteam { base, debut_s, change_vu: false, verification_vue: false, releve_fini: None }
+    }
+
+    /// [`SuiviSteam::observer`], et au PREMIER « fini » vu, le relevé des fichiers (`relever`), gardé tel quel ensuite.
+    pub fn observer_avec(&mut self, vu: &[EmpreinteManifeste], maintenant_s: u64, relever: &dyn Fn() -> Vec<pk::ReleveFichier>) -> EtatSuiviSteam {
+        let e = self.observer(vu, maintenant_s);
+        if e == EtatSuiviSteam::Fini && self.releve_fini.is_none() {
+            self.releve_fini = Some(relever());
+        }
+        e
     }
 
     /// Une relecture de l'appmanifest (toutes les 3 s pendant le suivi, et au « C'est fini »).
@@ -243,8 +255,13 @@ impl SuiviSteam {
 /// (le second oui), après [`REPLI_SUIVI_S`] sans vérification vue et le jeu prêt. Expiré : à relancer. Rend VRAI quand
 /// la vérification a été VUE en entier (besoin 96 : seule celle-là fait une référence chez Firehouse).
 pub fn accepter_integrite(suivi: Option<&mut SuiviSteam>, vu: &[EmpreinteManifeste], maintenant_s: u64, forcer: bool) -> Resultat<bool> {
+    accepter_integrite_avec(suivi, vu, maintenant_s, forcer, &Vec::new)
+}
+
+/// [`accepter_integrite`], avec le relevé des fichiers fait au premier « fini » ([`SuiviSteam::observer_avec`]).
+pub fn accepter_integrite_avec(suivi: Option<&mut SuiviSteam>, vu: &[EmpreinteManifeste], maintenant_s: u64, forcer: bool, relever: &dyn Fn() -> Vec<pk::ReleveFichier>) -> Resultat<bool> {
     let Some(s) = suivi else { return Err(Erreur::Refus(STEAM_PAS_VERIFIE.into())) };
-    match s.observer(vu, maintenant_s) {
+    match s.observer_avec(vu, maintenant_s, relever) {
         EtatSuiviSteam::Fini => Ok(true),
         EtatSuiviSteam::Attente { repli_permis: true, .. } if forcer && vu.iter().any(|e| crate::boutiques::steam_pret(e.etat)) => Ok(false),
         EtatSuiviSteam::EnCours { .. } => Err(Erreur::Refus(STEAM_VERIFIE_ENCORE.into())),
@@ -279,26 +296,11 @@ pub fn envoyer_originaux_en_attente(noyau: &Noyau, s: std::sync::Arc<crate::noya
     if !pk::sous_jeu_connu(&domaine) {
         return;
     }
-    static EN_COURS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(PathBuf, String)>>> = std::sync::LazyLock::new(Default::default);
-    let cle = (jeu.clone(), domaine.clone());
-    // Un seul envoi à la fois par sous-jeu (la section peut se rouvrir pendant qu'un envoi lent est en route).
-    if !EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone()) {
-        return;
-    }
-    struct Libere((PathBuf, String));
-    impl Drop for Libere {
-        fn drop(&mut self) {
-            EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
-        }
-    }
     let donnees = noyau.dossier.clone();
     let profil = s.profil.id.clone();
-    // Un 401 ou un 403 : plus aucun envoi pour ce profil jusqu'au prochain démarrage (jamais à chaque ouverture).
-    if INTERDITS.lock().unwrap_or_else(|e| e.into_inner()).contains(&profil) {
-        return;
-    }
+    let Some(libere) = reserver_envoi(&profil, (jeu.clone(), domaine.clone())) else { return };
     tauri::async_runtime::spawn(async move {
-        let _libere = Libere(cle);
+        let _libere = libere;
         let Ok(client) = client_relais(&s) else { return };
         if s.est_perimee() {
             return;
@@ -308,6 +310,30 @@ pub fn envoyer_originaux_en_attente(noyau: &Noyau, s: std::sync::Arc<crate::noya
             INTERDITS.lock().unwrap_or_else(|e| e.into_inner()).insert(profil);
         }
     });
+}
+
+/// Les envois d'empreintes en route, par (jeu, sous-jeu) : un seul à la fois.
+static EN_COURS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(PathBuf, String)>>> = std::sync::LazyLock::new(Default::default);
+
+/// La place d'un envoi en route, rendue à la fin (même sur une panne).
+pub struct EnvoiReserve((PathBuf, String));
+
+impl Drop for EnvoiReserve {
+    fn drop(&mut self) {
+        EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// Réserve l'envoi d'un sous-jeu pour ce profil : `None` si le jeton de CE profil a été refusé (401, 403 : plus rien
+/// pour la session) — testé AVANT de réserver, pour ne jamais bloquer un autre profil — ou si un envoi est déjà en route.
+pub fn reserver_envoi(profil: &str, cle: (PathBuf, String)) -> Option<EnvoiReserve> {
+    if INTERDITS.lock().unwrap_or_else(|e| e.into_inner()).contains(profil) {
+        return None;
+    }
+    if !EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone()) {
+        return None;
+    }
+    Some(EnvoiReserve(cle))
 }
 
 /// Les profils dont le jeton a reçu un 401 ou un 403 pour un envoi d'empreintes (pour cette session de Frogtend).
@@ -1028,7 +1054,10 @@ pub async fn mods_pc_kh_suivre_steam(noyau: State<'_, Noyau>, id: i64, domaine: 
         return Ok(EtatSuiviSteam::Attente { secondes: 0, repli_permis: false });
     }
     let suivi = suivis.get_mut(&cle).ok_or_else(|| Erreur::Refus(STEAM_PAS_VERIFIE.into()))?;
-    Ok(suivi.observer(&vu, secondes()))
+    // Besoin 96 : au premier « fini » vu, la taille et la date des fichiers de cible sont relevées (lecture seule).
+    let dossier = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none()).map(|i| PathBuf::from(&i.dossier));
+    let relever = || dossier.as_deref().map(|d| pk::relever_apres_verification(d, &domaine)).unwrap_or_default();
+    Ok(suivi.observer_avec(&vu, secondes(), &relever))
 }
 
 /// « C'est fini » : la personne a fait vérifier les fichiers du jeu par sa boutique. Refusé si la sorte `patch_kh` n'est
@@ -1052,12 +1081,16 @@ pub async fn mods_pc_kh_integrite(noyau: State<'_, Noyau>, id: i64, domaine: Str
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     patch_ouvert(&s, &relais, &j, &dossier, &domaine, &mod_local).await?;
     let mut par = pk::ParIntegrite::Personne;
+    let mut releve = Vec::new();
     if let Some(appid) = appid_steam(&j) {
         let vu = empreintes_du_jeu(appid).await;
         let cle = (s.profil.id.clone(), id);
         let mut suivis = SUIVIS_STEAM.lock().unwrap_or_else(|e| e.into_inner());
-        if accepter_integrite(suivis.get_mut(&cle), &vu, secondes(), forcer.unwrap_or(false))? {
+        let relever = || pk::relever_apres_verification(&dossier, &domaine);
+        if accepter_integrite_avec(suivis.get_mut(&cle), &vu, secondes(), forcer.unwrap_or(false), &relever)? {
             par = pk::ParIntegrite::Steam;
+            // Le relevé du PREMIER « fini » vu (jamais celui du clic).
+            releve = suivis.get(&cle).and_then(|s| s.releve_fini.clone()).unwrap_or_default();
         }
         suivis.remove(&cle);
     }
@@ -1067,9 +1100,9 @@ pub async fn mods_pc_kh_integrite(noyau: State<'_, Noyau>, id: i64, domaine: Str
     tauri::async_runtime::spawn_blocking(move || {
         let vu = pk::version_du_sous_jeu(&dossier, &d2, steam.flatten());
         let mut ligne = pk::lire_ligne(&dossier, &d2)?.unwrap_or_else(|| pk::nouvelle_ligne(&d2));
-        // Besoin 96 : une vérification Steam vue en entier relève la taille et la date des fichiers à l'instant.
+        // Besoin 96 : une vérification Steam vue en entier, avec le relevé des fichiers fait à son premier « fini ».
         match par {
-            pk::ParIntegrite::Steam => pk::confirmer_integrite_steam(&dossier, &mut ligne, &vu, &quand, secondes()),
+            pk::ParIntegrite::Steam => pk::confirmer_integrite_steam(&dossier, &mut ligne, &vu, &quand, secondes(), releve),
             _ => pk::confirmer_integrite_par(&dossier, &mut ligne, &vu, &quand, secondes(), par, Vec::new()),
         }
     })
@@ -2202,6 +2235,46 @@ mod tests {
         assert_eq!(SuiviSteam::nouveau(base, 0).observer(&[], 3), EtatSuiviSteam::Introuvable);
     }
 
+    /// Besoin 96 (contre-relecture) : le relevé des fichiers se fait au PREMIER « fini » vu, une seule fois ; le clic
+    /// (des heures après) ne le refait pas.
+    #[test]
+    fn le_releve_se_fait_au_premier_fini_et_une_seule_fois() {
+        let base = vec![e(500, 1, 4)];
+        let appels = std::cell::Cell::new(0u32);
+        let releve = |n: u64| vec![pk::ReleveFichier { langue: "Image/en".into(), fichier: "kh2_first.pkg".into(), taille: n, modifie_ms: 1 }];
+        let relever = || { appels.set(appels.get() + 1); releve(appels.get() as u64) };
+        let mut s = SuiviSteam::nouveau(base.clone(), 0);
+        // Pas encore fini : aucun relevé.
+        assert!(matches!(s.observer_avec(&[e(520, 2, 4 | BIT_VERIFICATION)], 3, &relever), EtatSuiviSteam::EnCours { .. }));
+        assert_eq!((appels.get(), s.releve_fini.clone()), (0, None));
+        // Le premier « fini » : relevé.
+        assert_eq!(s.observer_avec(&[e(530, 3, 4)], 6, &relever), EtatSuiviSteam::Fini);
+        assert_eq!((appels.get(), s.releve_fini.clone()), (1, Some(releve(1))));
+        // Les « fini » suivants, puis le clic une heure après : le relevé du premier reste.
+        assert_eq!(s.observer_avec(&[e(530, 3, 4)], 9, &relever), EtatSuiviSteam::Fini);
+        assert!(accepter_integrite_avec(Some(&mut s), &[e(530, 3, 4)], 3_600, false, &relever).unwrap());
+        assert_eq!((appels.get(), s.releve_fini.clone()), (1, Some(releve(1))));
+        // Le repli (aucune vérification vue) ne relève rien.
+        let mut s = SuiviSteam::nouveau(base.clone(), 0);
+        assert!(!accepter_integrite_avec(Some(&mut s), &base, REPLI_SUIVI_S, true, &relever).unwrap());
+        assert_eq!((appels.get(), s.releve_fini), (1, None));
+    }
+
+    /// Contre-relecture : un profil dont le jeton a été refusé ne réserve RIEN — il ne bloque jamais l'envoi d'un autre
+    /// profil pour le même sous-jeu ; et une réservation rendue (fin, panne) libère la place.
+    #[test]
+    fn un_profil_interdit_ne_bloque_pas_un_autre_profil() {
+        let cle = (PathBuf::from("D:/faux/kh-contre-relecture"), "kingdomhearts2finalmix".to_string());
+        INTERDITS.lock().unwrap().insert("profil-interdit-cr".into());
+        assert!(reserver_envoi("profil-interdit-cr", cle.clone()).is_none());
+        assert!(!EN_COURS.lock().unwrap().contains(&cle), "rien de réservé par le profil interdit");
+        let r = reserver_envoi("profil-valable-cr", cle.clone()).expect("l'autre profil envoie");
+        assert!(reserver_envoi("profil-valable-cr", cle.clone()).is_none(), "un seul envoi à la fois");
+        drop(r);
+        assert!(reserver_envoi("profil-valable-cr", cle.clone()).is_some(), "libéré à la fin");
+        INTERDITS.lock().unwrap().remove("profil-interdit-cr");
+    }
+
     /// Les empreintes de l'appmanifest lues dans une bibliothèque Steam (dossier temporaire, jamais celui du PC).
     #[test]
     fn l_appmanifest_est_relu_taille_date_et_etat() {
@@ -2228,7 +2301,11 @@ mod tests {
     fn l_integrite_ne_s_ecrit_que_derriere_le_verrou_et_le_suivi() {
         let c = corps("mods_pc_kh_integrite");
         assert!(avant(c, "patch_ouvert(", "confirmer_integrite_par("), "le verrou avant toute écriture");
-        assert!(avant(c, "accepter_integrite(", "confirmer_integrite_par("), "le suivi Steam avant toute écriture");
+        assert!(avant(c, "accepter_integrite_avec(", "confirmer_integrite_par("), "le suivi Steam avant toute écriture");
+        assert!(avant(c, "accepter_integrite_avec(", "confirmer_integrite_steam("), "le suivi Steam avant toute écriture");
+        // Contre-relecture : le relevé est celui du premier « fini » (gardé dans le suivi), jamais refait au clic.
+        assert!(c.contains("releve_fini.clone()"));
+        assert!(corps("mods_pc_kh_suivre_steam").contains("observer_avec("));
         // Besoin 96 : la reconnaissance par Firehouse, derrière le même verrou, la lecture des références et le jeu
         // occupé, seulement quand la vérification est due.
         let r = corps("mods_pc_kh_reconnaitre");

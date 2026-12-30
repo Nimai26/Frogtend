@@ -88,17 +88,42 @@ fn contenu_pc(o: &[u8]) -> Option<String> {
 /// L'identifiant de CE PC (tiré au hasard la première fois, gardé dans les données de Frogtend). Un fichier vide ou
 /// abîmé (une écriture ratée) est retiré puis réécrit ; un lien, un dossier : `None`, rien n'est envoyé. L'écriture
 /// passe par un provisoire puis un lien dur (jamais un fichier à moitié écrit, jamais l'identifiant d'un autre Frogtend
-/// écrasé : s'il a gagné, le sien est relu).
+/// écrasé : s'il a gagné, le sien est relu) ; là où le lien dur n'existe pas (exFAT, FAT32…), par `create_new`.
 pub fn identifiant_pc(donnees: &Path) -> Option<String> {
+    identifiant_pc_avec(donnees, &|a, b| std::fs::hard_link(a, b))
+}
+
+/// La garde de la lecture et de la réparation de l'identifiant (deux appels en même temps dans ce Frogtend).
+static PC: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Le lien dur n'est pas possible sur ce disque (exFAT, FAT32, dossier redirigé…) : on écrit alors directement.
+fn lien_impossible(e: &std::io::Error) -> bool {
+    // ERROR_INVALID_FUNCTION (1), ERROR_NOT_SUPPORTED (50), ERROR_NOT_SAME_DEVICE (17) : pas de lien dur ici.
+    e.kind() == std::io::ErrorKind::Unsupported || matches!(e.raw_os_error(), Some(1 | 17 | 50))
+}
+
+/// [`identifiant_pc`], le lien dur injecté (les tests simulent un disque qui ne les prend pas).
+fn identifiant_pc_avec(donnees: &Path, lier: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Option<String> {
+    let _g = PC.lock().unwrap_or_else(|x| x.into_inner());
     let f = donnees.join(FICHIER_PC);
     match std::fs::symlink_metadata(&f) {
         Ok(m) if m.is_file() && !crate::garde::est_un_lien(&f) => {
-            if m.len() <= 64 {
-                if let Some(pc) = std::fs::read(&f).ok().and_then(|o| contenu_pc(&o)) {
-                    return Some(pc);
-                }
+            let lire = || -> Option<Vec<u8>> {
+                use std::io::Read;
+                let mut o = Vec::new();
+                std::fs::File::open(&f).ok()?.take(65).read_to_end(&mut o).ok()?;
+                Some(o)
+            };
+            let lu = lire()?;
+            if let Some(pc) = contenu_pc(&lu) {
+                return Some(pc);
             }
-            // Abîmé : retiré (c'est le fichier de Frogtend, jamais celui d'un autre), puis réécrit.
+            // Abîmé : retiré (c'est le fichier de Frogtend) seulement s'il vaut ENCORE ce qui a été lu — jamais un
+            // identifiant écrit entre-temps par un autre Frogtend.
+            let encore = lire()?;
+            if encore != lu {
+                return contenu_pc(&encore);
+            }
             std::fs::remove_file(&f).ok()?;
         }
         Ok(_) => return None,
@@ -110,15 +135,20 @@ pub fn identifiant_pc(donnees: &Path) -> Option<String> {
     rand::thread_rng().fill_bytes(&mut o);
     let pc: String = o.iter().map(|b| format!("{b:02x}")).collect();
     std::fs::create_dir_all(donnees).ok()?;
-    let tmp = donnees.join(format!("{FICHIER_PC}.{pc}.tmp"));
-    let ecrit = (|| -> std::io::Result<()> {
+    let ecrire = |p: &Path| -> std::io::Result<()> {
         use std::io::Write;
-        let mut h = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let mut h = std::fs::OpenOptions::new().write(true).create_new(true).open(p)?;
         h.write_all(pc.as_bytes())?;
         h.sync_all()
-    })();
-    let lie = ecrit.and_then(|_| std::fs::hard_link(&tmp, &f));
+    };
+    let tmp = donnees.join(format!("{FICHIER_PC}.{pc}.tmp"));
+    let lie = ecrire(&tmp).and_then(|_| lier(&tmp, &f));
     let _ = std::fs::remove_file(&tmp);
+    let lie = match lie {
+        // Pas de lien dur sur ce disque : `create_new` et l'écriture directe (jamais par-dessus un fichier là).
+        Err(e) if lien_impossible(&e) => ecrire(&f),
+        r => r,
+    };
     match lie {
         Ok(()) => Some(pc),
         // Un autre Frogtend l'a écrit entre-temps : le sien vaut.
@@ -388,13 +418,15 @@ pub async fn envoyer(client: &crate::firehouse::Client, pc: &str, e: &EnvoiOrigi
 /// Lit la réponse d'une lecture (stricte : la même clé que demandée — `jeu` est le domaine normalisé, comparé sans
 /// tenir compte des majuscules —, des noms du sous-jeu sans doublon, `sure` avec taille et sha, `desaccord` avec des
 /// `null`). Une seule ligne de travers : toute la réponse est refusée.
-pub fn lire_references(v: &Value, domaine: &str, boutique: &str, version_exe: &str, langue: &str) -> Resultat<Vec<Reference>> {
+pub fn lire_references(v: &Value, domaine: &str, boutique: &str, buildid: Option<u64>, version_exe: &str, langue: &str) -> Resultat<Vec<Reference>> {
     let sj = sous_jeu_contrat(domaine).ok_or_else(illisible)?;
     if v["ok"].as_bool() != Some(true)
         || !v["jeu"].as_str().is_some_and(|j| j.eq_ignore_ascii_case(domaine))
         || v["boutique"].as_str() != Some(boutique)
         || v["version_exe"].as_str() != Some(version_exe)
         || v["langue"].as_str() != Some(langue)
+        // L'écho du `buildid` (Firehouse 4.160.1), s'il est là, doit être celui demandé.
+        || (!v["buildid"].is_null() && v["buildid"].as_u64() != buildid)
     {
         return Err(illisible());
     }
@@ -438,7 +470,7 @@ pub async fn references(client: &crate::firehouse::Client, domaine: &str, boutiq
     match b.statut {
         200..=299 => {
             let v: Value = serde_json::from_slice(&b.octets).map_err(|_| illisible())?;
-            lire_references(&v, domaine, boutique, version_exe, langue).map(Some)
+            lire_references(&v, domaine, boutique, buildid, version_exe, langue).map(Some)
         }
         404 => Ok(None),
         st => Err(crate::firehouse::erreur_du_statut(st, &b.octets)),
@@ -575,6 +607,59 @@ mod tests {
         std::fs::create_dir(d2.path().join(FICHIER_PC)).unwrap();
         assert_eq!(identifiant_pc(d2.path()), None);
         assert!(d2.path().join(FICHIER_PC).is_dir());
+    }
+
+    /// Un disque sans lien dur (exFAT, FAT32, dossier redirigé) : l'identifiant s'écrit quand même, directement, sans
+    /// provisoire qui reste ; et un identifiant déjà là n'est JAMAIS écrasé (ni par le lien, ni par le repli).
+    #[test]
+    fn sans_lien_dur_l_identifiant_s_ecrit_directement_sans_jamais_ecraser() {
+        let sans_lien = |_: &Path, _: &Path| -> std::io::Result<()> { Err(std::io::Error::from(std::io::ErrorKind::Unsupported)) };
+        let d = tempfile::tempdir().unwrap();
+        let a = identifiant_pc_avec(d.path(), &sans_lien).unwrap();
+        assert!(pc_sur(&a));
+        assert_eq!(std::fs::read_to_string(d.path().join(FICHIER_PC)).unwrap(), a);
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1, "aucun provisoire");
+        // Code Windows ERROR_NOT_SUPPORTED (50) : même repli.
+        let d3 = tempfile::tempdir().unwrap();
+        let code_50 = |_: &Path, _: &Path| -> std::io::Result<()> { Err(std::io::Error::from_raw_os_error(50)) };
+        assert!(identifiant_pc_avec(d3.path(), &code_50).is_some());
+        // Un autre Frogtend a écrit le sien pendant qu'on tirait : le lieur le dépose AVANT le repli — le sien vaut,
+        // jamais écrasé.
+        let d2 = tempfile::tempdir().unwrap();
+        let autre = "0123456789abcdef0123456789abcdef";
+        let f2 = d2.path().join(FICHIER_PC);
+        let gagne = |_: &Path, _: &Path| -> std::io::Result<()> {
+            std::fs::write(&f2, autre)?;
+            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+        };
+        assert_eq!(identifiant_pc_avec(d2.path(), &gagne).as_deref(), Some(autre));
+        assert_eq!(std::fs::read_to_string(&f2).unwrap(), autre);
+        // Une autre erreur du lien (le fichier est là) : relu, jamais écrasé.
+        let d4 = tempfile::tempdir().unwrap();
+        let f4 = d4.path().join(FICHIER_PC);
+        let deja = |_: &Path, _: &Path| -> std::io::Result<()> {
+            std::fs::write(&f4, autre)?;
+            Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+        };
+        assert_eq!(identifiant_pc_avec(d4.path(), &deja).as_deref(), Some(autre));
+        // Un identifiant valable déjà là : rendu, le lieur n'est même pas appelé.
+        let jamais = |_: &Path, _: &Path| -> std::io::Result<()> { panic!("rien ne s'écrit") };
+        assert_eq!(identifiant_pc_avec(d2.path(), &jamais).as_deref(), Some(autre));
+    }
+
+    /// Deux appels en même temps sur un fichier abîmé : un SEUL identifiant en sort (la lecture et la réparation sont
+    /// sérialisées), le second relit celui du premier.
+    #[test]
+    fn deux_reparations_en_meme_temps_donnent_le_meme_identifiant() {
+        for _ in 0..20 {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::write(d.path().join(FICHIER_PC), "abime").unwrap();
+            let p = d.path().to_path_buf();
+            let fils: Vec<_> = (0..4).map(|_| { let p = p.clone(); std::thread::spawn(move || identifiant_pc(&p)) }).collect();
+            let r: Vec<_> = fils.into_iter().map(|f| f.join().unwrap().unwrap()).collect();
+            assert!(r.iter().all(|x| x == &r[0]), "{r:?}");
+            assert_eq!(std::fs::read_to_string(d.path().join(FICHIER_PC)).unwrap(), r[0]);
+        }
     }
 
     #[tokio::test]
@@ -720,16 +805,45 @@ mod tests {
         assert!(references(&c, "kingdomhearts2finalmix", "steam", None, "1.0.0.10", "en").await.is_err());
     }
 
+    /// Firehouse 4.160.1 renvoie le `buildid` en écho : un autre que celui demandé, et la réponse entière est refusée.
+    #[tokio::test]
+    async fn un_echo_du_buildid_different_est_refuse() {
+        let s = MockServer::start();
+        let ok = json!({"sous_jeu": "kh2", "nom": "kh2_first.pkg", "taille_octets": 123, "sha256": SHA_A, "vu_par": 1, "premier_le": "x", "etat": "sure"});
+        let mut bon = reponse_get(json!([ok.clone()]));
+        bon["buildid"] = json!(19_876_543u64);
+        let mut mauvais = reponse_get(json!([ok]));
+        mauvais["buildid"] = json!(19_876_544u64);
+        let _b = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/kingdomhearts2finalmix/originaux").query_param("buildid", "19876543");
+            t.status(200).json_body(bon.clone());
+        });
+        let _m = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/kingdomhearts2finalmix/originaux").query_param("buildid", "1");
+            t.status(200).json_body(mauvais.clone());
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        assert_eq!(references(&c, "kingdomhearts2finalmix", "steam", Some(19_876_543), "1.0.0.10", "en").await.unwrap().unwrap().len(), 1);
+        assert!(references(&c, "kingdomhearts2finalmix", "steam", Some(1), "1.0.0.10", "en").await.is_err());
+        // Sans écho (Firehouse plus ancien) : lu ; un écho qui n'est pas un nombre : refusé.
+        assert!(lire_references(&reponse_get(json!([])), "kingdomhearts2finalmix", "steam", Some(1), "1.0.0.10", "en").is_ok());
+        let mut texte = reponse_get(json!([]));
+        texte["buildid"] = json!("19876543");
+        assert!(lire_references(&texte, "kingdomhearts2finalmix", "steam", Some(19_876_543), "1.0.0.10", "en").is_err());
+        // Un écho alors qu'on n'en demandait pas : refusé.
+        assert!(lire_references(&bon, "kingdomhearts2finalmix", "steam", None, "1.0.0.10", "en").is_err());
+    }
+
     #[test]
     fn une_reponse_de_lecture_de_travers_est_refusee_en_entier() {
         let ok = json!({"sous_jeu": "kh2", "nom": "kh2_first.pkg", "taille_octets": 123, "sha256": SHA_A, "vu_par": 1, "premier_le": "x", "etat": "sure"});
-        assert!(lire_references(&reponse_get(json!([ok.clone()])), "kingdomhearts2finalmix", "steam", "1.0.0.10", "en").is_ok());
+        assert!(lire_references(&reponse_get(json!([ok.clone()])), "kingdomhearts2finalmix", "steam", Some(19_876_543), "1.0.0.10", "en").is_ok());
         let mut majuscules = reponse_get(json!([ok.clone()]));
         majuscules["jeu"] = json!("KingdomHearts2FinalMix");
-        assert!(lire_references(&majuscules, "kingdomhearts2finalmix", "steam", "1.0.0.10", "en").is_ok());
+        assert!(lire_references(&majuscules, "kingdomhearts2finalmix", "steam", Some(19_876_543), "1.0.0.10", "en").is_ok());
         let mut autre_jeu = reponse_get(json!([ok.clone()]));
         autre_jeu["jeu"] = json!("kingdomheartsfinalmix");
-        assert!(lire_references(&autre_jeu, "kingdomhearts2finalmix", "steam", "1.0.0.10", "en").is_err());
+        assert!(lire_references(&autre_jeu, "kingdomhearts2finalmix", "steam", Some(19_876_543), "1.0.0.10", "en").is_err());
         let mut autre_cle = reponse_get(json!([ok.clone()]));
         autre_cle["version_exe"] = json!("1.0.0.11");
         let mut desaccord_avec_sha = ok.clone();
@@ -748,7 +862,7 @@ mod tests {
             (reponse_get(json!([autre_sous_jeu])), "autre sous-jeu"),
             (reponse_get(json!([etat_inconnu])), "état inconnu"),
         ] {
-            assert!(lire_references(&v, "kingdomhearts2finalmix", "steam", "1.0.0.10", "en").is_err(), "{quoi}");
+            assert!(lire_references(&v, "kingdomhearts2finalmix", "steam", Some(19_876_543), "1.0.0.10", "en").is_err(), "{quoi}");
         }
     }
 

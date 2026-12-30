@@ -814,9 +814,11 @@ pub fn confirmer_integrite_a(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, q
     confirmer_integrite_par(jeu, ligne, vu, quand, maintenant, ParIntegrite::Personne, Vec::new())
 }
 
-/// Besoin 96 : la confirmation d'une vérification Steam VUE en entier, avec le relevé des fichiers fait à l'instant.
-pub fn confirmer_integrite_steam(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, quand: &str, maintenant: u64) -> Resultat<()> {
-    let releve = relever_apres_verification(jeu, &ligne.sous_jeu);
+/// Besoin 96 : la confirmation d'une vérification Steam VUE en entier, avec le relevé des fichiers fait au PREMIER
+/// « fini » vu (`SuiviSteam::observer_avec`) : un fichier changé depuis fera valoir la copie « sur parole ».
+pub fn confirmer_integrite_steam(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, quand: &str, maintenant: u64, releve: Vec<ReleveFichier>) -> Resultat<()> {
+    let mut releve = releve;
+    releve.truncate(RELEVE_INTEGRITE_MAX);
     confirmer_integrite_par(jeu, ligne, vu, quand, maintenant, ParIntegrite::Steam, Vec::new())?;
     if let Some(i) = ligne.integrite.as_mut() {
         i.releve = releve;
@@ -3081,14 +3083,14 @@ mod tests {
         let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
         let mut l = nouvelle_ligne("kingdomhearts2finalmix");
         retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
-        confirmer_integrite_steam(&jeu, &mut l, &vu("100"), "x", maintenant_s()).unwrap();
+        confirmer_integrite_steam(&jeu, &mut l, &vu("100"), "x", maintenant_s(), relever_apres_verification(&jeu, "kingdomhearts2finalmix")).unwrap();
         garder_originaux(&jeu, &mut l, &cibles()[..1], &vu("100")).unwrap();
         assert_eq!(l.originaux_par, Some(Steam));
         confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), Personne, vec![]).unwrap();
         garder_originaux(&jeu, &mut l, &cibles(), &vu("100")).unwrap();
         assert_eq!(l.originaux_par, Some(Personne));
         assert_eq!(lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().unwrap().originaux_par, Some(Personne));
-        confirmer_integrite_steam(&jeu, &mut l, &vu("101"), "x", maintenant_s()).unwrap();
+        confirmer_integrite_steam(&jeu, &mut l, &vu("101"), "x", maintenant_s(), relever_apres_verification(&jeu, "kingdomhearts2finalmix")).unwrap();
         renouveler_originaux(&jeu, &mut l, &cibles(), &vu("101")).unwrap();
         assert_eq!(l.originaux_par, Some(Steam));
     }
@@ -3123,7 +3125,7 @@ mod tests {
         let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth", "kh1_first"]);
         let mut l = nouvelle_ligne("kingdomhearts2finalmix");
         retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
-        confirmer_integrite_steam(&jeu, &mut l, &vu("100"), "x", maintenant_s()).unwrap();
+        confirmer_integrite_steam(&jeu, &mut l, &vu("100"), "x", maintenant_s(), relever_apres_verification(&jeu, "kingdomhearts2finalmix")).unwrap();
         let r = &l.integrite.as_ref().unwrap().releve;
         assert_eq!(r.len(), 4, "les seuls fichiers de KH2 : {r:?}");
         assert!(lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().is_some(), "la ligne se relit avec son relevé");
@@ -3133,7 +3135,7 @@ mod tests {
         let (_d2, jeu2) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
         let mut l2 = nouvelle_ligne("kingdomhearts2finalmix");
         retenir_langue(&jeu2, &mut l2, &["Image/en".into()], &cibles(), "Image/en").unwrap();
-        confirmer_integrite_steam(&jeu2, &mut l2, &vu("100"), "x", maintenant_s()).unwrap();
+        confirmer_integrite_steam(&jeu2, &mut l2, &vu("100"), "x", maintenant_s(), relever_apres_verification(&jeu2, "kingdomhearts2finalmix")).unwrap();
         let f = jeu2.join("Image").join("en").join("kh2_fifth.hed");
         std::fs::OpenOptions::new().write(true).open(&f).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
         garder_originaux(&jeu2, &mut l2, &cibles(), &vu("100")).unwrap();
@@ -3142,6 +3144,43 @@ mod tests {
         let mut forgee = l.clone();
         forgee.integrite = Some(IntegriteConfirmee { buildid: None, le: "x".into(), le_s: 1, par: ParIntegrite::Personne, references: vec![], releve: vec![ReleveFichier { langue: "Image/en".into(), fichier: "kh2_first.pkg".into(), taille: 1, modifie_ms: 1 }] });
         assert!(!ligne_saine(&forgee));
+    }
+
+    /// Besoin 96 (contre-relecture) : le relevé est celui du PREMIER « fini » vu, pas celui du clic. Un fichier qui a
+    /// changé de taille entre les deux, ou absent du relevé : la copie vaut « personne ».
+    #[test]
+    fn le_releve_du_fini_vaut_au_clic_meme_des_heures_apres() {
+        // Le relevé au « fini », puis un fichier qui grandit AVANT le clic : confirmé avec l'ancien relevé → personne.
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        let au_fini = relever_apres_verification(&jeu, "kingdomhearts2finalmix");
+        let f = jeu.join("Image").join("en").join("kh2_fifth.hed");
+        let date = std::fs::metadata(&f).unwrap().modified().unwrap();
+        let h = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+        std::io::Write::write_all(&mut &h, b"x").unwrap();
+        h.set_modified(date).unwrap();
+        drop(h);
+        confirmer_integrite_steam(&jeu, &mut l, &vu("100"), "x", maintenant_s(), au_fini.clone()).unwrap();
+        garder_originaux(&jeu, &mut l, &cibles(), &vu("100")).unwrap();
+        assert_eq!(l.originaux_par, Some(ParIntegrite::Personne), "taille changée depuis le fini, même date");
+        // Un fichier absent du relevé : personne.
+        let (_d2, jeu2) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l2 = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu2, &mut l2, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        let mut incomplet = relever_apres_verification(&jeu2, "kingdomhearts2finalmix");
+        assert_eq!(incomplet.len(), 4);
+        incomplet.retain(|r| r.fichier != "kh2_first.pkg");
+        confirmer_integrite_steam(&jeu2, &mut l2, &vu("100"), "x", maintenant_s(), incomplet).unwrap();
+        garder_originaux(&jeu2, &mut l2, &cibles(), &vu("100")).unwrap();
+        assert_eq!(l2.originaux_par, Some(ParIntegrite::Personne), "absent du relevé");
+        // Aucun relevé (vérification jamais vue « finie ») : personne.
+        let (_d3, jeu3) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l3 = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu3, &mut l3, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        confirmer_integrite_steam(&jeu3, &mut l3, &vu("100"), "x", maintenant_s(), vec![]).unwrap();
+        garder_originaux(&jeu3, &mut l3, &cibles(), &vu("100")).unwrap();
+        assert_eq!(l3.originaux_par, Some(ParIntegrite::Personne), "sans relevé");
     }
 
     /// Besoin 96 : une reconnaissance sans la référence d'un fichier à copier ne copie rien.
