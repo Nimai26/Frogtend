@@ -8,9 +8,10 @@
 
 ## 🧭 Gardés repliés et moins d'avertissements (0.292.0) — une étape à la fois
 
-- [ ] 1. KH ▸ 🎯 Triches et mods ▸ Kingdom Hearts II Final Mix ▸ Trouver des mods : « 📦 Gardés par Firehouse (19) ▾ »
+- [x] 1. KH ▸ 🎯 Triches et mods ▸ Kingdom Hearts II Final Mix ▸ Trouver des mods : « 📦 Gardés par Firehouse (19) ▾ »
       tient sur une ligne, les filtres Recommandés / Essentiels / Tous juste en dessous. Un clic la déplie ; dans
       Taodbox, A la déplie et B (la sélection dedans) la replie, la sélection revient sur la ligne.
+      ✅ 30/12 (Seb, 0.292.0) : une ligne, filtres juste dessous ; « idem Taodbox ».
 - [ ] 2. Un mod d'un jeu de boutique dont Firehouse ne sait rien (ou KH avant son correctif) : « ⬇ Installer » ouvre
       directement l'accord, avec la ligne « ℹ Frogtend ne sait pas si ce jeu se joue en ligne… » ; aucune fenêtre
       « ⚠ Risque de bannissement » avant. Répondre Annuler.
