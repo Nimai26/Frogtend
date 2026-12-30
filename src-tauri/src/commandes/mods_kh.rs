@@ -240,12 +240,13 @@ impl SuiviSteam {
 }
 
 /// « C'est fini » pour un jeu Steam : accepté seulement si le suivi a vu la vérification puis Steam finir ; ou, `forcer`
-/// (le second oui), après [`REPLI_SUIVI_S`] sans vérification vue et le jeu prêt. Expiré : à relancer.
-pub fn accepter_integrite(suivi: Option<&mut SuiviSteam>, vu: &[EmpreinteManifeste], maintenant_s: u64, forcer: bool) -> Resultat<()> {
+/// (le second oui), après [`REPLI_SUIVI_S`] sans vérification vue et le jeu prêt. Expiré : à relancer. Rend VRAI quand
+/// la vérification a été VUE en entier (besoin 96 : seule celle-là fait une référence chez Firehouse).
+pub fn accepter_integrite(suivi: Option<&mut SuiviSteam>, vu: &[EmpreinteManifeste], maintenant_s: u64, forcer: bool) -> Resultat<bool> {
     let Some(s) = suivi else { return Err(Erreur::Refus(STEAM_PAS_VERIFIE.into())) };
     match s.observer(vu, maintenant_s) {
-        EtatSuiviSteam::Fini => Ok(()),
-        EtatSuiviSteam::Attente { repli_permis: true, .. } if forcer && vu.iter().any(|e| crate::boutiques::steam_pret(e.etat)) => Ok(()),
+        EtatSuiviSteam::Fini => Ok(true),
+        EtatSuiviSteam::Attente { repli_permis: true, .. } if forcer && vu.iter().any(|e| crate::boutiques::steam_pret(e.etat)) => Ok(false),
         EtatSuiviSteam::EnCours { .. } => Err(Erreur::Refus(STEAM_VERIFIE_ENCORE.into())),
         EtatSuiviSteam::Introuvable => Err(Erreur::Refus("Steam ne voit plus ce jeu : ouvre Steam, puis réessaie. Rien n'est noté.".into())),
         EtatSuiviSteam::Expire => Err(Erreur::Refus(SUIVI_EXPIRE.into())),
@@ -255,12 +256,61 @@ pub fn accepter_integrite(suivi: Option<&mut SuiviSteam>, vu: &[EmpreinteManifes
 
 static SUIVIS_STEAM: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(String, i64), SuiviSteam>>> = std::sync::LazyLock::new(Default::default);
 
-/// BESOINS-API 96 (pas encore servi par Firehouse) : comparer les fichiers d'origine du jeu à des empreintes de
-/// RÉFÉRENCE servies par Firehouse, la seule preuve qu'ils n'ont jamais été patchés à la main. Point d'entrée laissé en
-/// place, NON BRANCHÉ : `None` = pas de référence, on s'en tient à la vérification de la boutique.
-#[allow(dead_code)]
-pub fn comparer_aux_empreintes_de_reference(_jeu: &Path, _references: &[(String, String)]) -> Option<bool> {
-    None
+/// Besoin 96 (contrat 1.79 § F.9) : la boutique d'un jeu pour les empreintes d'origine. Firehouse 4.159.0 ne sert le
+/// savoir KH que pour STEAM (Epic : 404 `savoir_inconnu`) : un jeu Epic n'envoie ni ne lit rien (« pas de référence »,
+/// la vérification par la boutique comme aujourd'hui).
+pub fn boutique_originaux(steam: bool, _epic: bool) -> Option<&'static str> {
+    steam.then_some("steam")
+}
+
+/// Besoin 96 : les fichiers d'origine voulus pour ce patch (ceux de la ligne et ceux de l'action), reconnus par les
+/// références `sure` de Firehouse ET valant chacun la sienne sur le disque, recalculée à l'instant. `None` : le parcours
+/// d'aujourd'hui (vérification par la boutique).
+pub fn reconnaitre_par_references(jeu: &Path, ligne: &pk::LigneKh, a: &pk::PatcherCollection, refs: &[crate::originaux_kh::Reference]) -> Option<Vec<pk::EmpreinteFichier>> {
+    let langue = ligne.langue.as_deref()?;
+    let voulus = pk::fichiers_de(&cibles_avec(ligne, &a.cibles));
+    let sures = crate::originaux_kh::references_sures(refs, &voulus)?;
+    crate::originaux_kh::fichiers_conformes(jeu, langue, &sures).then_some(sures)
+}
+
+/// Besoin 96 : renvoie (en tâche de fond, jamais bloquant) l'envoi d'empreintes en attente d'un sous-jeu. Reçu, ou
+/// refusé pour de bon (400, 404) : la note est retirée ; une panne : gardée pour la prochaine fois.
+pub fn envoyer_originaux_en_attente(noyau: &Noyau, s: std::sync::Arc<crate::noyau::Session>, jeu: PathBuf, domaine: String) {
+    if !pk::sous_jeu_connu(&domaine) {
+        return;
+    }
+    static EN_COURS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(PathBuf, String)>>> = std::sync::LazyLock::new(Default::default);
+    let cle = (jeu.clone(), domaine.clone());
+    // Un seul envoi à la fois par sous-jeu (la section peut se rouvrir pendant qu'un envoi lent est en route).
+    if !EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).insert(cle.clone()) {
+        return;
+    }
+    struct Libere((PathBuf, String));
+    impl Drop for Libere {
+        fn drop(&mut self) {
+            EN_COURS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        }
+    }
+    let donnees = noyau.dossier.clone();
+    tauri::async_runtime::spawn(async move {
+        let _libere = Libere(cle);
+        let (j2, d2, don2) = (jeu.clone(), domaine.clone(), donnees.clone());
+        let Ok(Some((pc, e))) = tauri::async_runtime::spawn_blocking(move || crate::originaux_kh::envoi_en_attente(&j2, &d2).and_then(|e| Some((crate::originaux_kh::identifiant_pc(&don2)?, e)))).await.map(|x| x.map(Some).unwrap_or(None)) else { return };
+        let Ok(client) = client_relais(&s) else { return };
+        if s.est_perimee() {
+            return;
+        }
+        let issue = crate::originaux_kh::envoyer(client, &pc, &e).await;
+        let texte = match &issue {
+            Ok(crate::originaux_kh::IssueEnvoi::Recu(r)) => format!("patchs KH {domaine} : empreintes d'origine reçues par Firehouse ({r})"),
+            Ok(crate::originaux_kh::IssueEnvoi::Rejete(st)) => format!("patchs KH {domaine} : empreintes d'origine refusées par Firehouse (statut {st})"),
+            Err(x) => format!("patchs KH {domaine} : envoi des empreintes d'origine remis à plus tard (code {})", crate::retours_pose::code_de(x)),
+        };
+        crate::noyau::journaliser_dans(&donnees, &texte);
+        if issue.is_ok() {
+            let _ = tauri::async_runtime::spawn_blocking(move || crate::originaux_kh::envoi_fait(&jeu, &e)).await;
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -582,6 +632,8 @@ pub struct PosePatch<'a> {
     pub relus: &'a [pk::PatchPose],
     pub defauts: &'a [PathBuf],
     pub pret_a_ecrire: &'a dyn Fn() -> bool,
+    /// La boutique du jeu pour les empreintes d'origine (besoin 96 ; `None` : rien n'est noté pour Firehouse).
+    pub boutique: Option<&'a str>,
 }
 
 fn ids_sans(l: &[pk::PatchPose], sauf: &str) -> Vec<String> {
@@ -622,11 +674,21 @@ pub fn poser_patch_bloquant(
             }
         }
     }
-    match pk::etat_originaux(&ligne, &a.cibles, p.vu) {
-        pk::EtatOriginaux::Gardes => {}
-        pk::EtatOriginaux::ACopier { .. } => pk::garder_originaux(p.jeu, &mut ligne, &a.cibles, p.vu)?,
-        pk::EtatOriginaux::VersionChangee => pk::renouveler_originaux(p.jeu, &mut ligne, &a.cibles, p.vu)?,
+    let copie = match pk::etat_originaux(&ligne, &a.cibles, p.vu) {
+        pk::EtatOriginaux::Gardes => false,
+        pk::EtatOriginaux::ACopier { .. } => {
+            pk::garder_originaux(p.jeu, &mut ligne, &a.cibles, p.vu)?;
+            true
+        }
+        pk::EtatOriginaux::VersionChangee => {
+            pk::renouveler_originaux(p.jeu, &mut ligne, &a.cibles, p.vu)?;
+            true
+        }
         pk::EtatOriginaux::IntegriteAVerifier => return Err(Erreur::Refus(pk::INTEGRITE_A_VERIFIER.into())),
+    };
+    if copie {
+        // Les empreintes des originaux à peine gardés, notées pour Firehouse (jamais bloquant).
+        crate::originaux_kh::noter_apres_copie(p.jeu, &ligne, p.boutique);
     }
     let langue = ligne.langue.clone().ok_or_else(|| Erreur::Refus(LANGUE_A_CHOISIR.into()))?;
     pk::verifier_place(p.jeu, place_patch(p.jeu, &langue, &ligne, a, 0, false)?)?;
@@ -806,6 +868,10 @@ pub async fn mods_pc_kh_ouverts(noyau: State<'_, Noyau>, id: i64, domaine: Strin
     let dossier = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none()).map(|i| PathBuf::from(&i.dossier)).filter(|d| d.is_dir());
     let garde = garde_mods(&j);
     let d2 = domaine.clone();
+    // Besoin 96 : un envoi d'empreintes resté en attente repart (en tâche de fond, jamais bloquant).
+    if let Some(d) = &dossier {
+        envoyer_originaux_en_attente(&noyau, s.clone(), d.clone(), domaine.clone());
+    }
     let mut v = tauri::async_runtime::spawn_blocking(move || {
         let mut v = OuvertsKh::default();
         if let Some(e) = dossier.filter(|_| pk::sous_jeu_connu(&d2)).and_then(|d| pk::etat_sous_jeu(&d, &d2).ok()) {
@@ -960,11 +1026,14 @@ pub async fn mods_pc_kh_integrite(noyau: State<'_, Noyau>, id: i64, domaine: Str
     }
     let relais = nr::Relais::nouveau(client_relais(&s)?);
     patch_ouvert(&s, &relais, &j, &dossier, &domaine, &mod_local).await?;
+    let mut par = pk::ParIntegrite::Personne;
     if let Some(appid) = appid_steam(&j) {
         let vu = empreintes_du_jeu(appid).await;
         let cle = (s.profil.id.clone(), id);
         let mut suivis = SUIVIS_STEAM.lock().unwrap_or_else(|e| e.into_inner());
-        accepter_integrite(suivis.get_mut(&cle), &vu, secondes(), forcer.unwrap_or(false))?;
+        if accepter_integrite(suivis.get_mut(&cle), &vu, secondes(), forcer.unwrap_or(false))? {
+            par = pk::ParIntegrite::Steam;
+        }
         suivis.remove(&cle);
     }
     let _travail = super::mods_pc::TravailPc::prendre(&s.dossier, id)?;
@@ -973,12 +1042,90 @@ pub async fn mods_pc_kh_integrite(noyau: State<'_, Noyau>, id: i64, domaine: Str
     tauri::async_runtime::spawn_blocking(move || {
         let vu = pk::version_du_sous_jeu(&dossier, &d2, steam.flatten());
         let mut ligne = pk::lire_ligne(&dossier, &d2)?.unwrap_or_else(|| pk::nouvelle_ligne(&d2));
-        pk::confirmer_integrite(&dossier, &mut ligne, &vu, &quand)
+        pk::confirmer_integrite_par(&dossier, &mut ligne, &vu, &quand, secondes(), par, Vec::new())
     })
     .await
     .map_err(|_| Erreur::Disque("La confirmation s'est arrêtée brutalement.".into()))??;
     noyau.journaliser(&format!("jeu {id} : patchs KH {domaine}, intégrité confirmée{}", if forcer.unwrap_or(false) { " (repli des 10 minutes)" } else { "" }));
     Ok(())
+}
+
+/// 🔎 Besoin 96 (contrat 1.79 § F.9) : AVANT de demander « Vérifier l'intégrité », les empreintes de référence de
+/// Firehouse sont lues ; si CHAQUE fichier d'origine voulu y est `sure` et vaut, sur le disque et recalculé à l'instant,
+/// sa taille et son sha256, la confirmation d'intégrité est notée « par Firehouse » — liée à ces empreintes, que chaque
+/// copie d'original exigera, avec la même durée (6 heures, une seule copie). Sinon (`desaccord`, rien, 404, panne, un
+/// seul écart) : `false`, et le parcours d'aujourd'hui (la vérification par la boutique). Rien n'est noté tant que
+/// l'outil n'est pas ouvert (verrou du registre et plan prêt).
+#[tauri::command]
+pub async fn mods_pc_kh_reconnaitre(noyau: State<'_, Noyau>, id: i64, domaine: String, mod_local: String, profil: Option<String>) -> Resultat<bool> {
+    super::mods_pc::verifier_domaine_pc(&domaine)?;
+    if !pk::sous_jeu_connu(&domaine) {
+        return Err(Erreur::Refus(PAS_POSE.into()));
+    }
+    let s = noyau.session().await?;
+    super::mods_pc::meme_profil(&s, &profil)?;
+    let PourMod { j, dossier, steam, epic, .. } = jeu_pour_un_mod_avec(&noyau, id, false).await?;
+    let Some(boutique) = boutique_originaux(steam.is_some(), epic.is_some()) else { return Ok(false) };
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let a = patch_ouvert(&s, &relais, &j, &dossier, &domaine, &mod_local).await?;
+    if a.sous_jeu != domaine {
+        return Ok(false);
+    }
+    // La clé de la lecture : la FileVersion de l'exe du sous-jeu et la langue (gardée, ou la seule possible).
+    let (d2, a2) = (dossier.clone(), a.clone());
+    let cle = tauri::async_runtime::spawn_blocking(move || -> Option<(String, String)> {
+        let ligne = pk::lire_ligne(&d2, &a2.sous_jeu).ok()?.unwrap_or_else(|| pk::nouvelle_ligne(&a2.sous_jeu));
+        let langue = match pk::choisir_langue(&d2, &a2.choix, &a2.cibles, ligne.langue.as_deref()).ok()? {
+            pk::ChoixLangue::Choisie { langue } => langue,
+            pk::ChoixLangue::AChoisir { .. } => return None,
+        };
+        Some((crate::originaux_kh::version_fichier_du_sous_jeu(&d2, &a2.sous_jeu)?, langue))
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some((version, langue)) = cle else { return Ok(false) };
+    let Some(code) = crate::originaux_kh::code_de(&langue) else { return Ok(false) };
+    let refs = match crate::originaux_kh::references(client_relais(&s)?, &domaine, boutique, &version, code).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return Ok(false),
+        Err(e) => {
+            noyau.journaliser(&format!("jeu {id} : patchs KH {domaine}, empreintes d'origine pas lues (code {})", crate::retours_pose::code_de(&e)));
+            return Ok(false);
+        }
+    };
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    let _travail = super::mods_pc::TravailPc::prendre(&s.dossier, id)?;
+    let _occupe = noyau.occuper_si_libre(id).ok_or_else(|| Erreur::Refus("Le jeu est en cours (partie, téléchargement ou installation) : réessaie après.".into()))?;
+    let (d2, quand) = (dossier.clone(), crate::noyau::maintenant());
+    let reconnu = tauri::async_runtime::spawn_blocking(move || -> Resultat<bool> {
+        let vu = pk::version_du_sous_jeu(&d2, &a.sous_jeu, steam.flatten());
+        let mut ligne = pk::lire_ligne(&d2, &a.sous_jeu)?.unwrap_or_else(|| pk::nouvelle_ligne(&a.sous_jeu));
+        // Seulement quand la vérification est DUE (jamais par-dessus une confirmation fraîche ni des originaux gardés).
+        let due = match pk::etat_originaux(&ligne, &a.cibles, &vu) {
+            pk::EtatOriginaux::IntegriteAVerifier => true,
+            pk::EtatOriginaux::VersionChangee => !integrite_fraiche(&ligne, &vu),
+            _ => false,
+        };
+        // La version relue n'est plus celle de la lecture (le jeu a changé entre-temps) : rien.
+        if !due || crate::originaux_kh::version_fichier_du_sous_jeu(&d2, &a.sous_jeu).as_deref() != Some(version.as_str()) {
+            return Ok(false);
+        }
+        let mut avec_langue = ligne.clone();
+        avec_langue.langue = Some(langue.clone());
+        let Some(sures) = reconnaitre_par_references(&d2, &avec_langue, &a, &refs) else { return Ok(false) };
+        if ligne.langue.is_none() {
+            pk::retenir_langue(&d2, &mut ligne, &a.choix, &a.cibles, &langue)?;
+        }
+        pk::confirmer_integrite_par(&d2, &mut ligne, &vu, &quand, secondes(), pk::ParIntegrite::Firehouse, sures)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| Erreur::Disque("La comparaison des fichiers d'origine s'est arrêtée brutalement.".into()))??;
+    noyau.journaliser(&format!("jeu {id} : patchs KH {domaine}, fichiers d'origine {}", if reconnu { "reconnus par les empreintes de Firehouse" } else { "pas reconnus par Firehouse (vérification par la boutique)" }));
+    Ok(reconnu)
 }
 
 /// « Annuler » pendant ⏳ : arrête le téléchargement suivi (sans effet pendant l'appel de l'outil, qui ne s'interrompt
@@ -1057,6 +1204,7 @@ pub async fn mods_pc_kh_poser(
     };
     let (quand, profil_id, dossier_profil) = (crate::noyau::maintenant(), s.profil.id.clone(), s.dossier.clone());
     let est_steam = steam.is_some();
+    let epic_la = epic.is_some();
     // Le téléchargement du mod (avant toute occupation, comme une pose ordinaire), puis la ligne relue.
     enum Prepare {
         Patch(pk::PatcherCollection, pk::PatchPose, Vec<pk::PatchPose>),
@@ -1115,7 +1263,7 @@ pub async fn mods_pc_kh_poser(
                 let (commun, reserve) = (g2.join("telechargements"), dossier_reserve(&dossier_profil));
                 let archive = |p: &pk::PatchPose| pk::chemin_archive(p, &a.extension, &commun, &profil_id, &reserve);
                 let outil = || pk::outil_pc_intact(&op, pk::CLE_OUTIL);
-                let pose = PosePatch { jeu: &d2, jeu_id: id, action: &a, vu: &vu, nouveau, relus: &relus, defauts: &defauts, pret_a_ecrire: &pret };
+                let pose = PosePatch { jeu: &d2, jeu_id: id, action: &a, vu: &vu, nouveau, relus: &relus, defauts: &defauts, pret_a_ecrire: &pret, boutique: boutique_originaux(est_steam, epic_la) };
                 let fin = poser_patch_bloquant(&pose, abri, &outil, &archive, &crate::mods_construction::LanceurDialogueReel)?;
                 let journal = fin.journal.clone();
                 Ok((resultat_de(fin, est_steam), journal))
@@ -1143,6 +1291,8 @@ pub async fn mods_pc_kh_poser(
         Ok((res, journal)) => noyau.journaliser(&format!("mod local {journal_id} : pose KH {}, jeu {id}, révision {revision_plan} ({})", if res.fait { "faite" } else { "pas faite" }, journal.join(", "))),
         Err(e) => noyau.journaliser(&format!("mod local {journal_id} : pose KH refusée, jeu {id} (code {})", crate::retours_pose::code_de(e))),
     }
+    // Besoin 96 : les empreintes des originaux gardés (même si l'appel n'a pas abouti : la copie est faite AVANT lui).
+    envoyer_originaux_en_attente(&noyau, s.clone(), dossier.clone(), domaine.clone());
     r.map(|(res, _)| res)
 }
 
@@ -1638,7 +1788,7 @@ mod tests {
 
     fn poser(b: &Banc, nouveau: pk::PatchPose, relus: &[pk::PatchPose], f: &FauxOutil) -> Resultat<pk::FinAppel> {
         let pret = || true;
-        let p = PosePatch { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &b.vu, nouveau, relus, defauts: &[], pret_a_ecrire: &pret };
+        let p = PosePatch { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &b.vu, nouveau, relus, defauts: &[], pret_a_ecrire: &pret, boutique: Some("steam") };
         let exe = b.exe.clone();
         poser_patch_bloquant(&p, pk::AbriFait::pour_test(ID), &move || Some(exe.clone()), &|p| pk::chemin_archive(p, ".kh2pcpatch", &b.commun, "seb", &b.reserve), f)
     }
@@ -1854,12 +2004,50 @@ mod tests {
         EmpreinteManifeste { taille, modifie_ms: ms, etat }
     }
 
+    /// Besoin 96 : les fichiers voulus (ligne et action) sont reconnus seulement si CHACUN a une référence `sure` ET la
+    /// vaut sur le disque ; un octet d'écart, un `desaccord`, un fichier sans référence : le parcours d'aujourd'hui.
+    #[test]
+    fn la_reconnaissance_exige_chaque_fichier_sur_et_identique() {
+        let b = banc();
+        let mut l = pk::nouvelle_ligne("kingdomhearts2finalmix");
+        l.langue = Some("Image/en".into());
+        let im = b.jeu.join("Image").join("en");
+        let r = |f: &str| {
+            let p = im.join(f);
+            crate::originaux_kh::Reference { nom: f.into(), sure: Some((std::fs::metadata(&p).unwrap().len(), crate::sauvegarde::empreinte(&p).unwrap())) }
+        };
+        let refs = vec![r("kh2_first.pkg"), r("kh2_first.hed")];
+        let sures = reconnaitre_par_references(&b.jeu, &l, &b.action, &refs).unwrap();
+        assert_eq!(sures.iter().map(|e| e.fichier.as_str()).collect::<Vec<_>>(), ["kh2_first.pkg", "kh2_first.hed"]);
+        // Sans langue : rien.
+        assert_eq!(reconnaitre_par_references(&b.jeu, &pk::nouvelle_ligne("kingdomhearts2finalmix"), &b.action, &refs), None);
+        // Un désaccord, un fichier sans référence : rien.
+        let mut d = refs.clone();
+        d[1].sure = None;
+        assert_eq!(reconnaitre_par_references(&b.jeu, &l, &b.action, &d), None);
+        assert_eq!(reconnaitre_par_references(&b.jeu, &l, &b.action, &refs[..1]), None);
+        // Un octet changé (même taille) : rien.
+        let mut o = std::fs::read(im.join("kh2_first.hed")).unwrap();
+        o[0] ^= 1;
+        std::fs::write(im.join("kh2_first.hed"), &o).unwrap();
+        assert_eq!(reconnaitre_par_references(&b.jeu, &l, &b.action, &refs), None);
+    }
+
+    /// Besoin 96 : seul un jeu Steam envoie ou lit des empreintes d'origine (Firehouse ne sert le savoir KH que pour
+    /// Steam : Epic serait un 404 `savoir_inconnu`).
+    #[test]
+    fn seul_un_jeu_steam_parle_des_originaux_a_firehouse() {
+        assert_eq!(boutique_originaux(true, false), Some("steam"));
+        assert_eq!(boutique_originaux(false, true), None);
+        assert_eq!(boutique_originaux(false, false), None);
+    }
+
     /// « C'est fini » n'est accepté que si l'appmanifest a changé puis Steam a fini ; le repli des 10 minutes demande
     /// `forcer` (le second oui) et le jeu prêt.
     #[test]
     fn c_est_fini_exige_un_changement_vu_de_l_appmanifest() {
         let base = vec![e(500, 1, 4)];
-        let refus = |r: Resultat<()>, m: &str| matches!(r, Err(Erreur::Refus(x)) if x == m);
+        let refus = |r: Resultat<bool>, m: &str| matches!(r, Err(Erreur::Refus(x)) if x == m);
         // Aucun suivi ouvert : refusé.
         assert!(refus(accepter_integrite(None, &base, 10, false), STEAM_PAS_VERIFIE));
         // Rien n'a changé : refusé, même `forcer` avant 10 minutes.
@@ -1868,13 +2056,14 @@ mod tests {
         assert!(refus(accepter_integrite(Some(&mut s), &base, 1_000 + REPLI_SUIVI_S - 1, true), STEAM_PAS_VERIFIE));
         // Le repli : 10 minutes sans changement, second oui.
         assert!(refus(accepter_integrite(Some(&mut s), &base, 1_000 + REPLI_SUIVI_S, false), STEAM_PAS_VERIFIE));
-        assert!(accepter_integrite(Some(&mut s), &base, 1_000 + REPLI_SUIVI_S, true).is_ok());
+        // Besoin 96 : le repli n'est PAS une vérification vue (jamais une référence chez Firehouse).
+        assert_eq!(accepter_integrite(Some(&mut s), &base, 1_000 + REPLI_SUIVI_S, true).unwrap(), false);
         // Steam vérifie (bit 131072) : « en cours », refusé ; puis revenu à 4 : accepté.
         let mut s = SuiviSteam::nouveau(base.clone(), 1_000);
         let verifie = vec![e(520, 2, 4 | 131072)];
         assert_eq!(s.observer(&verifie, 1_003), EtatSuiviSteam::EnCours { secondes: 3 });
         assert!(refus(accepter_integrite(Some(&mut s), &verifie, 1_006, false), STEAM_VERIFIE_ENCORE));
-        assert!(accepter_integrite(Some(&mut s), &[e(530, 3, 4)], 1_009, false).is_ok());
+        assert_eq!(accepter_integrite(Some(&mut s), &[e(530, 3, 4)], 1_009, false).unwrap(), true, "vue en entier");
         // Un changement de taille ou de date seul (le manifeste réécrit), état 4 : JAMAIS « fini » ; seul le repli.
         let mut s = SuiviSteam::nouveau(base.clone(), 0);
         assert!(matches!(s.observer(&[e(510, 9, 4)], 3), EtatSuiviSteam::Attente { repli_permis: false, .. }));
@@ -1922,8 +2111,16 @@ mod tests {
     #[test]
     fn l_integrite_ne_s_ecrit_que_derriere_le_verrou_et_le_suivi() {
         let c = corps("mods_pc_kh_integrite");
-        assert!(avant(c, "patch_ouvert(", "confirmer_integrite("), "le verrou avant toute écriture");
-        assert!(avant(c, "accepter_integrite(", "confirmer_integrite("), "le suivi Steam avant toute écriture");
+        assert!(avant(c, "patch_ouvert(", "confirmer_integrite_par("), "le verrou avant toute écriture");
+        assert!(avant(c, "accepter_integrite(", "confirmer_integrite_par("), "le suivi Steam avant toute écriture");
+        // Besoin 96 : la reconnaissance par Firehouse, derrière le même verrou, la lecture des références et le jeu
+        // occupé, seulement quand la vérification est due.
+        let r = corps("mods_pc_kh_reconnaitre");
+        assert!(avant(r, "patch_ouvert(", "originaux_kh::references("), "le verrou avant toute lecture");
+        assert!(avant(r, "originaux_kh::references(", "occuper_si_libre("));
+        assert!(avant(r, "occuper_si_libre(", "confirmer_integrite_par("));
+        assert!(avant(r, "let due =", "reconnaitre_par_references("));
+        assert!(r.contains("ParIntegrite::Firehouse") && !c.contains("ParIntegrite::Firehouse"), "seule la reconnaissance note « par Firehouse »");
         let p = corps("patch_ouvert");
         assert!(p.contains("plan_ouvert("));
         let o = corps("plan_ouvert");

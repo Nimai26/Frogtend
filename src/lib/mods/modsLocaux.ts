@@ -109,6 +109,12 @@ export function texteSuiviSteam(e: EtatSuiviSteamPc): string {
 export const TROP_TARD_POUR_ANNULER = 'Trop tard pour annuler : l’installation continue.';
 
 /** Le second oui du repli des 10 minutes : le risque, dit. */
+/** Besoin 96 : les fichiers d'origine valent les empreintes de référence de Firehouse. */
+export const RECONNUS_PAR_FIREHOUSE = 'Fichiers d’origine reconnus par Firehouse : pas besoin de vérifier l’intégrité.';
+
+/** Pendant la comparaison (les fichiers d'origine sont relus en entier : plusieurs Go). */
+export const COMPARAISON_EN_COURS = 'Frogtend compare les fichiers d’origine du jeu aux empreintes connues de Firehouse… (quelques minutes pour plusieurs Go)';
+
 export const TEXTE_REPLI =
   'Frogtend n’a vu aucune trace de la vérification de Steam. Si les fichiers du jeu ne sont pas d’origine, la copie gardée sera fausse : retirer les patchs plus tard ne rendrait pas le vrai jeu. Confirme seulement si Steam a bien fini de vérifier.';
 

@@ -14,7 +14,7 @@ import { etat } from '$lib/etat.svelte';
 import { debitConnu, tele } from '$lib/ludotheque/telechargements.svelte';
 import { avecAbriAvant } from '$lib/parties/abriAvant';
 import { aDesEmplacements } from '$lib/parties/parties';
-import { libelleLangue, QUESTION_LANGUE, TEXTE_REPLI, TROP_TARD_POUR_ANNULER, texteAccordKh, texteAccordRetrait, texteAttenteKh, texteSansAnnulation } from './modsLocaux';
+import { COMPARAISON_EN_COURS, libelleLangue, QUESTION_LANGUE, RECONNUS_PAR_FIREHOUSE, TEXTE_REPLI, TROP_TARD_POUR_ANNULER, texteAccordKh, texteAccordRetrait, texteAttenteKh, texteSansAnnulation } from './modsLocaux';
 import { accordModSteam } from './cheatengine';
 import { citer } from './modsNexus';
 import { avecProgres } from './progres.svelte';
@@ -94,8 +94,19 @@ export async function installerModKh(id: number, domaine: string, m: ModLocalPc)
       await informer(titre, p.message);
       return { fait: false };
     }
+    // Besoin 96 : un jeu Steam dont les fichiers d'origine valent les empreintes connues de Firehouse n'a pas besoin de
+    // la vérification (le cœur la note, liée à ces empreintes) ; sinon, rien de changé.
+    if ((p.a_faire.quoi === 'integrite' || p.a_faire.quoi === 'version_changee') && p.a_faire.steam_appid && (await reconnusParFirehouse(id, domaine, m.mod_local, profil))) {
+      toast(RECONNUS_PAR_FIREHOUSE);
+      p = await api.modsPcKhPreparer(id, domaine, m.mod_local, profil);
+      if (p.etat === 'ferme') {
+        await informer(titre, p.message);
+        return { fait: false };
+      }
+    }
     // La vérification des fichiers d'origine est due : elle s'affiche dans la ligne du mod, rien n'est copié ni lancé.
     if (p.a_faire.quoi === 'integrite' || p.a_faire.quoi === 'version_changee') return { fait: false, a_faire: p.a_faire };
+    if (p.a_faire.quoi === 'langue') return { fait: false };
     const a = await accordModSteam(id, !!boutique, domaine);
     if (a === null) return { fait: false };
     const oui = await confirmer(`📦 Installer ${citer(m.nom)} ?`, {
@@ -123,6 +134,19 @@ export async function installerModKh(id: number, domaine: string, m: ModLocalPc)
   } catch (e) {
     toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
     return { fait: false };
+  }
+}
+
+/** Besoin 96 : la comparaison aux empreintes de Firehouse, dans une fenêtre d'attente (les fichiers sont relus). Une
+ * erreur : `false` (le parcours d'aujourd'hui). */
+async function reconnusParFirehouse(id: number, domaine: string, modLocal: string, profil: string | null): Promise<boolean> {
+  const fen = attente('🔎 Fichiers d’origine', { message: COMPARAISON_EN_COURS });
+  try {
+    return await api.modsPcKhReconnaitre(id, domaine, modLocal, profil);
+  } catch {
+    return false;
+  } finally {
+    fen.fermer();
   }
 }
 

@@ -16,6 +16,11 @@
 - [ ] 4. Un 2ᵉ patch, puis retire les deux un par un : après le dernier, Steam « Vérifier » ne trouve rien à réparer.
 - À relever ensemble : ce que Steam écrit pendant une vérification (StateFlags), la forme des restes de
   KHPCPatchManager, et le contenu de `Image\en\backup\` s'il existe déjà chez toi.
+- [ ] 5. (Besoin 96, Firehouse 4.159.0.) Après l'étape 2 avec la vérification Steam VUE jusqu'au bout : l'agent lit au
+  journal « empreintes d'origine reçues par Firehouse (nouvelle) » ; puis, sur un 2ᵉ PC (ou après avoir retiré la
+  ligne de test, avec l'agent), un patch KH2 : la fenêtre « 🔎 Fichiers d'origine » puis « Fichiers d'origine reconnus
+  par Firehouse : pas besoin de vérifier l'intégrité », sans passer par Steam. Avec le repli des 10 minutes : envoyé
+  « aucune » (jamais une référence).
 
 ## 📦 Mods gardés par Firehouse (0.290.0) — une étape à la fois
 

@@ -80,6 +80,7 @@ pub mod mods_outils;
 pub mod mods_xml;
 pub mod mods_construction;
 pub mod patchs_kh;
+pub mod originaux_kh;
 pub mod lua_kh;
 pub mod retours_pose;
 pub mod registre;
@@ -765,6 +766,7 @@ pub fn run() {
             commandes::mods_kh::mods_pc_kh_preparer,
             commandes::mods_kh::mods_pc_kh_langue,
             commandes::mods_kh::mods_pc_kh_integrite,
+            commandes::mods_kh::mods_pc_kh_reconnaitre,
             commandes::mods_kh::mods_pc_kh_poser,
             commandes::mods_kh::mods_pc_kh_retirer,
             commandes::mods_kh::mods_pc_kh_retrait_preparer,

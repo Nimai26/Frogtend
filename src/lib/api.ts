@@ -3060,6 +3060,9 @@ export const api = {
   modsPcKhLangue: (id: number, domaine: string, modLocal: string, langue: string, profil: string | null = null) => appeler<void>('mods_pc_kh_langue', { id, domaine, modLocal, langue, profil }),
   /** Contrat 1.79 B : « C'est fini » — la vérification des fichiers par la boutique, contrôlée par le cœur. */
   modsPcKhIntegrite: (id: number, domaine: string, modLocal: string, forcer = false, profil: string | null = null) => appeler<void>('mods_pc_kh_integrite', { id, domaine, modLocal, forcer, profil }),
+  /** Besoin 96 (contrat 1.79 § F.9) : avant « Vérifier l'intégrité », les fichiers d'origine comparés aux empreintes de
+   * référence de Firehouse (Steam seulement). `true` : reconnus, l'intégrité est notée sans repasser par la boutique. */
+  modsPcKhReconnaitre: (id: number, domaine: string, modLocal: string, profil: string | null = null) => appeler<boolean>('mods_pc_kh_reconnaitre', { id, domaine, modLocal, profil }),
   /** Contrat 1.79 B : le suivi de la vérification Steam (`debut` : juste avant d'ouvrir la vérification ; puis toutes les
    * 3 s). Lecture seule. */
   modsPcKhSuivreSteam: (id: number, domaine: string, modLocal: string, debut: boolean, profil: string | null = null) =>

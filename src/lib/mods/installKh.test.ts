@@ -14,6 +14,7 @@ const f = vi.hoisted(() => ({
   retirer: vi.fn(),
   retraitPreparer: vi.fn(),
   integrite: vi.fn(async (..._a: unknown[]) => {}),
+  reconnaitre: vi.fn(async (..._a: unknown[]) => false),
   suivre: vi.fn(async (..._a: unknown[]) => ({ etat: 'attente', secondes: 0, repli_permis: false })),
   annuler: vi.fn(async (..._a: unknown[]) => true),
   steam: vi.fn(async (..._a: unknown[]) => {}),
@@ -36,6 +37,7 @@ vi.mock('$lib/api', async (original) => ({
     modsPcKhRetirer: (...a: unknown[]) => f.retirer(...a),
     modsPcKhRetraitPreparer: (...a: unknown[]) => f.retraitPreparer(...a),
     modsPcKhIntegrite: (...a: unknown[]) => f.integrite(...a),
+    modsPcKhReconnaitre: (...a: unknown[]) => f.reconnaitre(...a),
     modsPcKhSuivreSteam: (...a: unknown[]) => f.suivre(...a),
     modsPcKhAnnuler: (...a: unknown[]) => f.annuler(...a),
     steamOuvrir: (...a: unknown[]) => f.steam(...a),
@@ -65,7 +67,7 @@ vi.mock('$lib/parties/parties', () => ({ aDesEmplacements: () => true }));
 vi.mock('./cheatengine', () => ({ accordModSteam: (...a: unknown[]) => f.accord(...a) }));
 
 import { cestFiniKh, installerModKh, retirerModKh, verifierAvecSteam } from './installKh';
-import { INTEGRITE_SANS_PREUVE, libelleLangue, TEXTE_REPLI, texteAccordKh, texteDuree, texteIntegrite, texteSuiviSteam } from './modsLocaux';
+import { INTEGRITE_SANS_PREUVE, RECONNUS_PAR_FIREHOUSE, libelleLangue, TEXTE_REPLI, texteAccordKh, texteDuree, texteIntegrite, texteSuiviSteam } from './modsLocaux';
 
 const KH = 31851;
 const KH2 = 'kingdomhearts2finalmix';
@@ -105,6 +107,8 @@ beforeEach(() => {
   f.choisir.mockResolvedValue('Image/dt');
   f.accord.mockResolvedValue({ accepte: false, ligne: null });
   f.integrite.mockResolvedValue(undefined);
+  f.reconnaitre.mockReset();
+  f.reconnaitre.mockResolvedValue(false);
   f.fen = null;
   f.progres = null;
 });
@@ -143,6 +147,35 @@ describe('installerModKh', () => {
     f.preparer.mockResolvedValue({ ...PRET, a_faire: a });
     expect(await installerModKh(KH, KH2, M)).toEqual({ fait: false, a_faire: a });
     expect(f.confirmer).not.toHaveBeenCalled();
+    expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('besoin 96 : fichiers reconnus par Firehouse (Steam) — dit, la préparation relue, puis l’accord comme d’habitude', async () => {
+    const a = { quoi: 'integrite', steam_appid: '2552430', epic: false } as const;
+    f.preparer.mockResolvedValueOnce({ ...PRET, a_faire: a }).mockResolvedValueOnce(PRET);
+    f.reconnaitre.mockResolvedValue(true);
+    f.poser.mockResolvedValue({ fait: true, message: null, ecran: [], a_activer: null });
+    expect(await installerModKh(KH, KH2, M)).toEqual({ fait: true, a_activer: null });
+    expect(f.reconnaitre).toHaveBeenCalledWith(KH, KH2, M.mod_local, 'seb');
+    expect(f.toast).toHaveBeenCalledWith(RECONNUS_PAR_FIREHOUSE);
+    expect(RECONNUS_PAR_FIREHOUSE).toBe('Fichiers d’origine reconnus par Firehouse : pas besoin de vérifier l’intégrité.');
+    expect(f.preparer).toHaveBeenCalledTimes(2);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    expect(f.fen?.fermer).toHaveBeenCalled();
+  });
+
+  it('besoin 96 : pas reconnus, ou une erreur — la vérification reste due ; Epic : Firehouse n’est même pas interrogé', async () => {
+    const a = { quoi: 'integrite', steam_appid: '2552430', epic: false } as const;
+    f.preparer.mockResolvedValue({ ...PRET, a_faire: a });
+    expect(await installerModKh(KH, KH2, M)).toEqual({ fait: false, a_faire: a });
+    f.reconnaitre.mockRejectedValueOnce({ motif: 'panne' });
+    expect(await installerModKh(KH, KH2, M)).toEqual({ fait: false, a_faire: a });
+    expect(f.toast).not.toHaveBeenCalledWith(RECONNUS_PAR_FIREHOUSE);
+    f.reconnaitre.mockClear();
+    const e = { quoi: 'version_changee', steam_appid: null, epic: true } as const;
+    f.preparer.mockResolvedValue({ ...PRET, a_faire: e });
+    expect(await installerModKh(KH, KH2, M)).toEqual({ fait: false, a_faire: e });
+    expect(f.reconnaitre).not.toHaveBeenCalled();
     expect(f.poser).not.toHaveBeenCalled();
   });
 

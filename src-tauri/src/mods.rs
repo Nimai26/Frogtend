@@ -5849,10 +5849,63 @@ pub fn version_produit(_p: &Path) -> Option<String> {
     None
 }
 
+/// Contrat 1.79 § F.9 (besoin 96) : la FileVersion d'un programme en 4 entiers (`1.0.0.10`), lue dans sa structure
+/// FIXE (`VS_FIXEDFILEINFO`, jamais le texte libre de `StringFileInfo`). `None` : pas de ressource de version.
+#[cfg(windows)]
+pub fn version_fichier_fixe(p: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+    let large: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY : tampon à nous, de la taille annoncée par Windows ; le pointeur rendu par VerQueryValueW est vérifié DANS
+    // le tampon, pour toute la taille de la structure, avant d'être lu.
+    unsafe {
+        let n = GetFileVersionInfoSizeW(PCWSTR(large.as_ptr()), None);
+        if n == 0 || n > 16 * 1024 * 1024 {
+            return None;
+        }
+        let mut tampon = vec![0u8; n as usize];
+        GetFileVersionInfoW(PCWSTR(large.as_ptr()), None, n, tampon.as_mut_ptr() as *mut _).ok()?;
+        let racine: Vec<u16> = "\\".encode_utf16().chain(std::iter::once(0)).collect();
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut taille = 0u32;
+        if !VerQueryValueW(tampon.as_ptr() as *const _, PCWSTR(racine.as_ptr()), &mut ptr, &mut taille).as_bool() || ptr.is_null() {
+            return None;
+        }
+        let t = std::mem::size_of::<VS_FIXEDFILEINFO>();
+        let (debut, fin) = (tampon.as_ptr() as usize, tampon.as_ptr() as usize + tampon.len());
+        if (taille as usize) < t || (ptr as usize) < debut || ptr as usize + t > fin {
+            return None;
+        }
+        let f = std::ptr::read_unaligned(ptr as *const VS_FIXEDFILEINFO);
+        if f.dwSignature != 0xFEEF_04BD {
+            return None;
+        }
+        Some(format!("{}.{}.{}.{}", f.dwFileVersionMS >> 16, f.dwFileVersionMS & 0xFFFF, f.dwFileVersionLS >> 16, f.dwFileVersionLS & 0xFFFF))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn version_fichier_fixe(_p: &Path) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Besoin 96 : la FileVersion fixe d'un programme de Windows se lit en 4 entiers ; un fichier sans ressource : rien.
+    #[cfg(windows)]
+    #[test]
+    fn la_version_fixe_d_un_programme_se_lit_en_quatre_entiers() {
+        let k = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("kernel32.dll");
+        let v = version_fichier_fixe(&k).expect("kernel32 a une version");
+        assert!(crate::originaux_kh::version_sure(&v), "{v}");
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("faux.exe"), "MZ faux").unwrap();
+        assert_eq!(version_fichier_fixe(&d.path().join("faux.exe")), None);
+    }
 
     #[test]
     fn ne_jamais_ecraser_un_dossier_protege_tout_ce_qui_est_dessous() {

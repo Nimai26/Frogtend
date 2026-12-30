@@ -398,6 +398,26 @@ pub struct IntegriteConfirmee {
     /// Le même instant en secondes (horloge de Frogtend) : une confirmation de plus de 6 heures ne vaut plus.
     #[serde(default)]
     pub le_s: u64,
+    /// Comment l'intégrité a été confirmée (besoin 96 : seule une vérification Steam VUE fait une référence).
+    #[serde(default)]
+    pub par: ParIntegrite,
+    /// `par` = [`ParIntegrite::Firehouse`] : les empreintes de référence (vérifiées sur le disque à la confirmation) que
+    /// chaque copie d'original EXIGE ensuite ; vide sinon.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<EmpreinteFichier>,
+}
+
+/// Comment l'intégrité des fichiers d'origine a été confirmée (besoin 96).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParIntegrite {
+    /// La parole de la personne : Epic, ou le repli des 10 minutes sans vérification Steam vue.
+    #[default]
+    Personne,
+    /// Une vérification Steam vue en entier (bit « vérification », puis retour à « installé »).
+    Steam,
+    /// Les fichiers valent, à l'octet près, les empreintes de référence de Firehouse (contrat 1.79 § F.9).
+    Firehouse,
 }
 
 /// Une confirmation d'intégrité ne vaut que ce temps (secondes).
@@ -453,6 +473,21 @@ pub struct LigneKh {
     /// jusqu'à la première remise réussie sur la nouvelle version (le seul vrai original si un nouveau était faux).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anciens: Vec<EmpreinteFichier>,
+    /// Besoin 96 : comment l'intégrité a été confirmée pour TOUS les originaux notés (la plus faible quand des copies
+    /// successives diffèrent : la parole de la personne) ; `None` (ligne d'avant) : inconnu, rien n'est envoyé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub originaux_par: Option<ParIntegrite>,
+}
+
+/// Besoin 96 : ce que valent les originaux après une copie faite `par` cette confirmation, sachant ce que valaient ceux
+/// déjà gardés (`avant`, `None` s'il n'y en avait aucun) : jamais plus que la plus faible des deux.
+pub fn par_apres_copie(deja: bool, avant: Option<ParIntegrite>, par: ParIntegrite) -> Option<ParIntegrite> {
+    match (deja, avant) {
+        (false, _) => Some(par),
+        (true, Some(a)) if a == par => Some(par),
+        (true, None) => None,
+        (true, Some(_)) => Some(ParIntegrite::Personne),
+    }
 }
 
 /// Le dossier des patchs de la collection (dans le dossier de Frogtend du jeu, que les mods ne touchent jamais).
@@ -461,7 +496,7 @@ pub fn dossier_collection(jeu: &Path) -> PathBuf {
 }
 
 /// Le dossier d'un sous-jeu (`sous_jeu` connu : sinon `None`).
-fn dossier_sous_jeu(jeu: &Path, sous_jeu: &str) -> Resultat<PathBuf> {
+pub(crate) fn dossier_sous_jeu(jeu: &Path, sous_jeu: &str) -> Resultat<PathBuf> {
     if !sous_jeu_connu(sous_jeu) {
         return Err(Erreur::Refus(LIGNE_ILLISIBLE.into()));
     }
@@ -495,7 +530,9 @@ pub fn ligne_saine(l: &LigneKh) -> bool {
     let court = |s: &Option<String>| s.as_deref().is_none_or(|t| t.len() <= 64 && !t.chars().any(char::is_control));
     sous_jeu_connu(&l.sous_jeu)
         && l.langue.as_deref().is_none_or(|x| LANGUES.contains(&x))
-        && l.integrite.as_ref().is_none_or(|i| court(&i.buildid) && le_sur(&i.le))
+        && l.integrite.as_ref().is_none_or(|i| {
+            court(&i.buildid) && le_sur(&i.le) && empreintes_saines(&i.references) && (i.par == ParIntegrite::Firehouse) == !i.references.is_empty()
+        })
         && court(&l.steam_buildid)
         && court(&l.version_exe)
         && empreintes_saines(&l.originaux)
@@ -681,11 +718,39 @@ pub fn confirmer_integrite(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, qua
 
 /// [`confirmer_integrite`] à l'instant `maintenant` (secondes ; injecté dans les tests).
 pub fn confirmer_integrite_a(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, quand: &str, maintenant: u64) -> Resultat<()> {
-    if !le_sur(quand) || maintenant == 0 {
+    confirmer_integrite_par(jeu, ligne, vu, quand, maintenant, ParIntegrite::Personne, Vec::new())
+}
+
+/// [`confirmer_integrite_a`] en disant COMMENT (besoin 96). `Firehouse` exige ses empreintes de référence (non vides) ;
+/// les autres n'en portent aucune.
+pub fn confirmer_integrite_par(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, quand: &str, maintenant: u64, par: ParIntegrite, references: Vec<EmpreinteFichier>) -> Resultat<()> {
+    if !le_sur(quand) || maintenant == 0 || (par == ParIntegrite::Firehouse) == references.is_empty() {
         return Err(Erreur::Refus(LIGNE_ILLISIBLE.into()));
     }
-    ligne.integrite = Some(IntegriteConfirmee { buildid: vu.buildid.clone(), le: quand.into(), le_s: maintenant });
+    ligne.integrite = Some(IntegriteConfirmee { buildid: vu.buildid.clone(), le: quand.into(), le_s: maintenant, par, references });
     ecrire_ligne(jeu, ligne)
+}
+
+/// Besoin 96 : l'empreinte EXIGÉE pour la copie de ce fichier d'origine — celle de la référence de Firehouse quand
+/// l'intégrité a été reconnue par elle (un fichier sans référence : refus) ; sinon aucune (la boutique fait foi).
+fn exigee(ligne: &LigneKh, fichier: &str) -> Resultat<Option<String>> {
+    match &ligne.integrite {
+        Some(i) if i.par == ParIntegrite::Firehouse => {
+            i.references.iter().find(|r| r.fichier.eq_ignore_ascii_case(fichier)).map(|r| Some(r.sha256.clone())).ok_or_else(|| Erreur::Refus(INTEGRITE_A_VERIFIER.into()))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Une copie refusée parce qu'un fichier ne vaut plus la référence de Firehouse : la confirmation est retirée (il
+/// faudra la vérification de la boutique), la ligne réécrite, et le refus dit de vérifier l'intégrité.
+fn oublier_reconnaissance(jeu: &Path, ligne: &mut LigneKh, e: Erreur) -> Erreur {
+    if ligne.integrite.as_ref().is_some_and(|i| i.par == ParIntegrite::Firehouse) && matches!(&e, Erreur::Refus(m) if m == ORIGINAL_ABIME) {
+        ligne.integrite = None;
+        let _ = ecrire_ligne(jeu, ligne);
+        return Erreur::Refus(INTEGRITE_A_VERIFIER.into());
+    }
+    e
 }
 
 /// La place à annoncer avant la pose : la somme des cibles une fois (la copie des originaux, si elle reste à faire),
@@ -891,13 +956,21 @@ fn garder_originaux_plafonne(jeu: &Path, ligne: &mut LigneKh, cibles: &[String],
     let source = dossier_langue(jeu, &langue);
     let dest = dossier_originaux(jeu, &ligne.sous_jeu, &langue)?;
     std::fs::create_dir_all(&dest)?;
+    let par = ligne.integrite.as_ref().map(|i| i.par).unwrap_or_default();
+    let par_final = par_apres_copie(!ligne.originaux.is_empty(), ligne.originaux_par, par);
     if ligne.originaux.is_empty() {
         ligne.steam_buildid = vu.buildid.clone();
         ligne.version_exe = vu.version_exe.clone();
     }
-    for f in &a_copier {
-        let (sha256, taille) = copier_verifie(&source.join(f), &dest.join(f), None, Ecrasement::Jamais)?;
+    // Besoin 96 : reconnue par Firehouse, chaque fichier doit valoir SA référence (sinon rien de plus n'est copié).
+    let attendus: Vec<Option<String>> = a_copier.iter().map(|f| exigee(ligne, f)).collect::<Resultat<_>>()?;
+    for (f, attendu) in a_copier.iter().zip(attendus) {
+        let (sha256, taille) = match copier_verifie(&source.join(f), &dest.join(f), attendu.as_deref(), Ecrasement::Jamais) {
+            Ok(x) => x,
+            Err(e) => return Err(oublier_reconnaissance(jeu, ligne, e)),
+        };
         ligne.originaux.push(EmpreinteFichier { fichier: f.clone(), taille, sha256 });
+        ligne.originaux_par = par_final;
         ecrire_ligne(jeu, ligne)?;
     }
     ligne.integrite = None;
@@ -1071,9 +1144,14 @@ pub fn renouveler_originaux_a(jeu: &Path, ligne: &mut LigneKh, cibles: &[String]
     std::fs::create_dir_all(&nouveaux)?;
     let source = dossier_langue(jeu, &langue);
     let mut neufs = Vec::with_capacity(fichiers.len());
-    for f in &fichiers {
+    let attendus: Vec<Option<String>> = fichiers.iter().map(|f| exigee(ligne, f)).collect::<Resultat<_>>()?;
+    for (f, attendu) in fichiers.iter().zip(attendus) {
         let dans_le_jeu = source.join(f);
         let sha_actuel = crate::sauvegarde::empreinte(&dans_le_jeu)?;
+        // Besoin 96 : reconnue par Firehouse, le fichier du jeu doit valoir sa référence (rien n'est échangé sinon).
+        if attendu.as_deref().is_some_and(|a| a != sha_actuel) {
+            return Err(oublier_reconnaissance(jeu, ligne, Erreur::Refus(ORIGINAL_ABIME.into())));
+        }
         if ligne.apres.iter().any(|a| a.fichier.eq_ignore_ascii_case(f) && a.sha256 == sha_actuel) {
             return Err(Erreur::Refus(CIBLE_ENCORE_PATCHEE.into()));
         }
@@ -1100,6 +1178,7 @@ pub fn renouveler_originaux_a(jeu: &Path, ligne: &mut LigneKh, cibles: &[String]
         return Err(e.into());
     }
     l.originaux = neufs;
+    l.originaux_par = l.integrite.as_ref().map(|i| i.par);
     l.steam_buildid = vu.buildid.clone();
     l.version_exe = vu.version_exe.clone();
     l.apres.clear();
@@ -2835,6 +2914,125 @@ mod tests {
         let f = jeu3.join("Image").join("en").join("kh1_first.pkg");
         std::fs::OpenOptions::new().write(true).open(&f).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
         assert!(comparer_releves(&avant3, &relever(&jeu3, "Image/en").unwrap(), &cibles()).is_err());
+    }
+
+    /// Les empreintes d'origine des fichiers des cibles, telles que Firehouse les servirait (besoin 96).
+    fn references_du_disque(jeu: &Path, fichiers: &[String]) -> Vec<EmpreinteFichier> {
+        let im = jeu.join("Image").join("en");
+        fichiers.iter().map(|f| EmpreinteFichier { fichier: f.clone(), taille: std::fs::metadata(im.join(f)).unwrap().len(), sha256: crate::sauvegarde::empreinte(&im.join(f)).unwrap() }).collect()
+    }
+
+    /// Besoin 96 : reconnue par Firehouse, la copie EXIGE l'empreinte de référence de chaque fichier ; un octet changé
+    /// depuis la reconnaissance (même taille) : rien de plus n'est copié, la reconnaissance est oubliée, et il faut la
+    /// vérification de la boutique.
+    #[test]
+    fn reconnue_par_firehouse_chaque_copie_exige_la_reference() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let refs = references_du_disque(&jeu, &fichiers_de(&cibles()));
+        let mut l = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), ParIntegrite::Firehouse, refs.clone()).unwrap();
+        assert_eq!(lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().unwrap().integrite.unwrap().par, ParIntegrite::Firehouse);
+        // Un octet changé (même taille) dans le 3e fichier : refus, la confirmation oubliée.
+        let f = jeu.join("Image").join("en").join("kh2_fifth.pkg");
+        let mut o = std::fs::read(&f).unwrap();
+        o[0] ^= 1;
+        std::fs::write(&f, &o).unwrap();
+        assert_eq!(garder_originaux(&jeu, &mut l, &cibles(), &vu("100")).unwrap_err().to_string(), INTEGRITE_A_VERIFIER);
+        assert_eq!(l.integrite, None);
+        assert_eq!(lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().unwrap().integrite, None, "écrit dans la ligne");
+        assert!(!dossier_originaux(&jeu, "kingdomhearts2finalmix", "Image/en").unwrap().join("kh2_fifth.pkg").exists());
+        // Remis à l'identique et reconnu à nouveau : tout est copié, chaque original vaut sa référence.
+        o[0] ^= 1;
+        std::fs::write(&f, &o).unwrap();
+        let mut l = lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().unwrap();
+        l.originaux.clear();
+        let o_dir = dossier_originaux(&jeu, "kingdomhearts2finalmix", "Image/en").unwrap();
+        let _ = std::fs::remove_dir_all(&o_dir);
+        ecrire_ligne(&jeu, &l).unwrap();
+        confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), ParIntegrite::Firehouse, refs.clone()).unwrap();
+        garder_originaux(&jeu, &mut l, &cibles(), &vu("100")).unwrap();
+        assert_eq!(l.originaux, refs);
+        assert_eq!(l.integrite, None, "une seule copie");
+    }
+
+    /// Besoin 96 : les originaux valent la PLUS FAIBLE des confirmations de leurs copies successives (jamais un fichier
+    /// copié sur parole présenté comme vérifié par Steam) ; un renouvellement repart de sa propre confirmation.
+    #[test]
+    fn les_originaux_valent_la_plus_faible_de_leurs_confirmations() {
+        use ParIntegrite::*;
+        assert_eq!(par_apres_copie(false, None, Steam), Some(Steam));
+        assert_eq!(par_apres_copie(true, Some(Steam), Steam), Some(Steam));
+        assert_eq!(par_apres_copie(true, Some(Personne), Steam), Some(Personne));
+        assert_eq!(par_apres_copie(true, Some(Steam), Firehouse), Some(Personne));
+        assert_eq!(par_apres_copie(true, None, Steam), None, "une ligne d'avant : inconnu");
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), Steam, vec![]).unwrap();
+        garder_originaux(&jeu, &mut l, &cibles()[..1], &vu("100")).unwrap();
+        assert_eq!(l.originaux_par, Some(Steam));
+        confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), Personne, vec![]).unwrap();
+        garder_originaux(&jeu, &mut l, &cibles(), &vu("100")).unwrap();
+        assert_eq!(l.originaux_par, Some(Personne));
+        assert_eq!(lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().unwrap().originaux_par, Some(Personne));
+        confirmer_integrite_par(&jeu, &mut l, &vu("101"), "x", maintenant_s(), Steam, vec![]).unwrap();
+        renouveler_originaux(&jeu, &mut l, &cibles(), &vu("101")).unwrap();
+        assert_eq!(l.originaux_par, Some(Steam));
+    }
+
+    /// Besoin 96 : une reconnaissance sans la référence d'un fichier à copier ne copie rien.
+    #[test]
+    fn reconnue_sans_la_reference_d_un_fichier_rien_n_est_copie() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut refs = references_du_disque(&jeu, &fichiers_de(&cibles()));
+        refs.pop();
+        let mut l = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), ParIntegrite::Firehouse, refs).unwrap();
+        assert_eq!(garder_originaux(&jeu, &mut l, &cibles(), &vu("100")).unwrap_err().to_string(), INTEGRITE_A_VERIFIER);
+        assert!(l.originaux.is_empty());
+    }
+
+    /// Besoin 96 : une confirmation « par Firehouse » porte TOUJOURS ses références, les autres jamais ; une ligne qui
+    /// dit le contraire est illisible.
+    #[test]
+    fn par_firehouse_et_references_vont_ensemble() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let refs = references_du_disque(&jeu, &fichiers_de(&cibles()));
+        let mut l = nouvelle_ligne("kingdomhearts2finalmix");
+        assert!(confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), ParIntegrite::Firehouse, vec![]).is_err());
+        assert!(confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), ParIntegrite::Steam, refs.clone()).is_err());
+        assert!(l.integrite.is_none());
+        let mut forgee = nouvelle_ligne("kingdomhearts2finalmix");
+        forgee.integrite = Some(IntegriteConfirmee { buildid: None, le: "x".into(), le_s: 1, par: ParIntegrite::Firehouse, references: vec![] });
+        assert!(!ligne_saine(&forgee));
+        forgee.integrite = Some(IntegriteConfirmee { buildid: None, le: "x".into(), le_s: 1, par: ParIntegrite::Personne, references: refs });
+        assert!(!ligne_saine(&forgee));
+        // Une ligne d'avant (sans `par`) se relit : la parole de la personne.
+        let ancienne: LigneKh = serde_json::from_str(r#"{"sous_jeu":"kingdomhearts2finalmix","integrite":{"buildid":"100","le":"x","le_s":5}}"#).unwrap();
+        assert!(ligne_saine(&ancienne));
+        assert_eq!(ancienne.integrite.unwrap().par, ParIntegrite::Personne);
+    }
+
+    /// Besoin 96 : un renouvellement reconnu par Firehouse exige aussi la référence de chaque fichier du jeu.
+    #[test]
+    fn renouveler_reconnu_par_firehouse_exige_la_reference() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l = ligne_gardee(&jeu);
+        // La mise à jour du jeu change un fichier ; la référence servie est celle d'avant (fausse pour ce fichier).
+        let im = jeu.join("Image").join("en");
+        let refs = references_du_disque(&jeu, &fichiers_de(&cibles()));
+        std::fs::write(im.join("kh2_first.pkg"), "mise à jour 101 kh2_first pkg").unwrap();
+        confirmer_integrite_par(&jeu, &mut l, &vu("101"), "x", maintenant_s(), ParIntegrite::Firehouse, refs).unwrap();
+        assert_eq!(renouveler_originaux(&jeu, &mut l, &cibles(), &vu("101")).unwrap_err().to_string(), INTEGRITE_A_VERIFIER);
+        assert_eq!(l.integrite, None);
+        assert_eq!(l.steam_buildid.as_deref(), Some("100"), "rien n'est échangé");
+        // Avec la bonne référence : renouvelé.
+        let refs = references_du_disque(&jeu, &fichiers_de(&cibles()));
+        confirmer_integrite_par(&jeu, &mut l, &vu("101"), "x", maintenant_s(), ParIntegrite::Firehouse, refs.clone()).unwrap();
+        renouveler_originaux(&jeu, &mut l, &cibles(), &vu("101")).unwrap();
+        assert_eq!(l.originaux, refs);
     }
 
     #[test]
