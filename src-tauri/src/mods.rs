@@ -2614,11 +2614,24 @@ pub struct Controles {
     pub seulement_des_ajouts: bool,
 }
 
-/// I1 : aucune cible n'est un fichier de `ne_jamais_ecraser` (casse ignorée) ; sinon le mod ENTIER est refusé.
+/// Contrat 1.79 B (30/12) : `chemin` (relatif à la base `racine`, séparateur « / ») est-il protégé par une entrée de
+/// `ne_jamais_ecraser` ? Une entrée protège le fichier qu'elle nomme ET, si elle nomme un DOSSIER (KH2 : `{docs_kh,
+/// "Steam"}`, les parties), tout ce qui est dessous. Casse ignorée ; « Steam » ne protège pas « SteamX ». Les savoirs
+/// existants ne nomment que des fichiers : leur sens ne change pas (rien ne peut être « sous » un fichier).
+pub fn protege_par_ne_jamais_ecraser(interdits: &[(String, String)], racine: &str, chemin: &str) -> bool {
+    let x = chemin.to_lowercase();
+    interdits.iter().any(|(b, ch)| {
+        let p = ch.to_lowercase();
+        let p = p.trim_end_matches('/');
+        b == racine && !p.is_empty() && (x == p || x.strip_prefix(p).is_some_and(|reste| reste.starts_with('/')))
+    })
+}
+
+/// I1 : aucune cible n'est un fichier de `ne_jamais_ecraser`, ni sous un dossier de `ne_jamais_ecraser` (casse
+/// ignorée) ; sinon le mod ENTIER est refusé.
 pub fn verifier_ne_jamais_ecraser(cibles: &[Cible], interdits: &[(String, String)]) -> Resultat<()> {
     for c in cibles {
-        let x = c.chemin.to_lowercase();
-        if interdits.iter().any(|(b, ch)| *b == c.racine && ch.to_lowercase() == x) {
+        if protege_par_ne_jamais_ecraser(interdits, &c.racine, &c.chemin) {
             return Err(code("ne_jamais_ecraser", Erreur::Refus(format!("Ce mod remplacerait un fichier d'origine du jeu qu'il ne faut jamais écraser ({}) : rien n'est installé.", c.chemin))));
         }
     }
@@ -2753,7 +2766,7 @@ pub fn installer_regles_controlees(
     }
     // M3a : un fichier de réglages protégé (`ne_jamais_ecraser`) n'est jamais écrit non plus.
     for i in &infos.ini {
-        if controles.ne_jamais_ecraser.iter().any(|(b, c)| *b == i.racine && c.eq_ignore_ascii_case(&i.chemin)) {
+        if protege_par_ne_jamais_ecraser(&controles.ne_jamais_ecraser, &i.racine, &i.chemin) {
             return Err(code("ne_jamais_ecraser", Erreur::Refus("Ce mod voudrait changer un fichier d'origine du jeu qu'il ne faut jamais écraser : rien n'est installé.".into())));
         }
     }
@@ -4911,7 +4924,7 @@ pub(crate) fn resoudre_construction(
     // (seulement à l'outil lui-même) ni protégés par le savoir.
     let cle_outil_m = crate::mods_outils::cle_manifeste_outil(&o.cle);
     let a_un_mod = |rel: &str| installes_dans(garde).into_iter().filter(|m| m.cle != cle_outil_m).any(|m| m.fichiers.iter().any(|p| p.racine == RACINE_JEU && p.chemin.eq_ignore_ascii_case(rel)));
-    let protege = |rel: &str| sv.ne_jamais_ecraser.iter().any(|(b, c)| b == RACINE_JEU && c.eq_ignore_ascii_case(rel));
+    let protege = |rel: &str| protege_par_ne_jamais_ecraser(&sv.ne_jamais_ecraser, RACINE_JEU, rel);
     if prevue.permis().fichiers_outil.iter().any(|f| a_un_mod(f) || protege(f)) {
         return Err(hors());
     }
@@ -5740,6 +5753,31 @@ pub fn version_produit(_p: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn ne_jamais_ecraser_un_dossier_protege_tout_ce_qui_est_dessous() {
+        // KH2 (contrat 1.79 F.1) : `{docs_kh, "Steam"}` résolu sur la base `documents_my_games`.
+        let interdits = vec![(RACINE_MY_GAMES.to_string(), "KINGDOM HEARTS HD 1.5+2.5 ReMIX/Steam".to_string())];
+        let p = |c: &str| protege_par_ne_jamais_ecraser(&interdits, RACINE_MY_GAMES, c);
+        assert!(p("KINGDOM HEARTS HD 1.5+2.5 ReMIX/Steam"), "le dossier lui-même");
+        assert!(p("KINGDOM HEARTS HD 1.5+2.5 ReMIX/Steam/76561198000000000/kh2fm.png"), "dessous");
+        assert!(p("kingdom hearts hd 1.5+2.5 remix/STEAM/x.dat"), "casse ignorée");
+        assert!(!p("KINGDOM HEARTS HD 1.5+2.5 ReMIX/SteamX/x.dat"), "un nom qui commence pareil");
+        assert!(!p("KINGDOM HEARTS HD 1.5+2.5 ReMIX/scripts/kh2/a.lua"), "à côté");
+        assert!(!p("KINGDOM HEARTS HD 1.5+2.5 ReMIX"), "le parent n'est pas protégé");
+        assert!(!protege_par_ne_jamais_ecraser(&interdits, RACINE_JEU, "KINGDOM HEARTS HD 1.5+2.5 ReMIX/Steam/x"), "une autre base");
+        // Les savoirs existants (des FICHIERS) gardent leur sens : le fichier exact, casse ignorée, rien d'autre.
+        let skyrim = vec![(RACINE_JEU.to_string(), "SkyrimSE.exe".to_string()), ("data".to_string(), "Skyrim.esm".to_string())];
+        assert!(protege_par_ne_jamais_ecraser(&skyrim, RACINE_JEU, "skyrimse.EXE"));
+        assert!(protege_par_ne_jamais_ecraser(&skyrim, "data", "Skyrim.esm"));
+        assert!(!protege_par_ne_jamais_ecraser(&skyrim, RACINE_JEU, "SkyrimSE.exe.bak"));
+        assert!(!protege_par_ne_jamais_ecraser(&skyrim, "data", "Skyrim.esm2"));
+        assert!(!protege_par_ne_jamais_ecraser(&skyrim, RACINE_JEU, "Data/Skyrim.esm"));
+        // Par le chemin commun de la pose.
+        let cible = |racine: &str, chemin: &str| Cible { entree: Entree { chemin: chemin.into(), taille: 1 }, racine: racine.into(), chemin: chemin.into() };
+        assert!(verifier_ne_jamais_ecraser(&[cible(RACINE_MY_GAMES, "KINGDOM HEARTS HD 1.5+2.5 ReMIX/Steam/1/a.sav")], &interdits).is_err());
+        assert!(verifier_ne_jamais_ecraser(&[cible(RACINE_MY_GAMES, "KINGDOM HEARTS HD 1.5+2.5 ReMIX/scripts/kh2/a.lua")], &interdits).is_ok());
+    }
 
     /// Le vrai fichier « Fusion Fix » de Firehouse (relevé du 19/10).
     fn fusion() -> Value {

@@ -2164,6 +2164,12 @@ pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
             // Lot 1.77 : lues strictement ici ; revérifiées contre le registre par la pose.
             Some("executer_outil") => r.push(ActionPlan::ExecuterOutil(crate::mods_outils::ExecuterOutil::depuis(a)?)),
             Some("xml_valeur") => r.push(ActionPlan::XmlValeur(crate::mods_xml::XmlValeur::depuis(a)?)),
+            // Contrat 1.79 B, étape 1 : lue STRICTEMENT (une forme hors règles fait refuser le plan entier), puis
+            // refusée tant que le dialogue avec KHPCPatchManager (étape 2) n'existe pas — jamais exécutée.
+            Some("patcher_collection") => {
+                crate::patchs_kh::PatcherCollection::depuis(a)?;
+                return Err(crate::patchs_kh::attend_la_suite());
+            }
             Some(autre) => {
                 // Le nom de l'action seulement s'il est court et sûr (jamais un texte arbitraire).
                 let nom = if autre.len() <= 40 && autre.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { format!(" (« {autre} »)") } else { String::new() };

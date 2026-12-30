@@ -1,0 +1,80 @@
+{
+ "ok": true,
+ "jeu": "kingdomhearts2finalmix",
+ "mod_local": "89238d08e12a3c09",
+ "version": "3.7",
+ "boutique": "steam",
+ "etat": "pret",
+ "etat_savoir": "a_confirmer",
+ "revision_savoir": "2026-12-30.1",
+ "revision_plan": "45f280db",
+ "archive_sha256": "05ac3c8cd40006aa32561fff60a92d803d1cb811b1420ffe7b18ea671fcdcd2d",
+ "taille_decompressee": 26748223312,
+ "fomod": null,
+ "fichiers": 8,
+ "fichiers_couverts": 8,
+ "actions": [
+  {
+   "action": "installer_outil",
+   "cle": "khpcpatchmanager"
+  },
+  {
+   "action": "patcher_collection",
+   "cle": "khpcpatchmanager",
+   "sous_jeu": "kingdomhearts2finalmix",
+   "extension": ".kh2pcpatch",
+   "cibles": [
+    "kh2_first",
+    "kh2_second",
+    "kh2_fifth",
+    "kh2_sixth"
+   ],
+   "patch": {
+    "mod_local": "89238d08e12a3c09",
+    "rang": 1,
+    "depuis": "/api/jeux/v1/nexus/local/89238d08e12a3c09/archive",
+    "taille_octets": 5428061294,
+    "sha256": "05ac3c8cd40006aa32561fff60a92d803d1cb811b1420ffe7b18ea671fcdcd2d"
+   },
+   "dossier_image": {
+    "racine": "jeu",
+    "choix": [
+     "Image/en",
+     "Image/dt"
+    ]
+   },
+   "arguments_fixes": [
+    "-nobackup"
+   ],
+   "question": "please drag your",
+   "succes": "Done!",
+   "echecs": [
+    "Could not find any folder to patch!",
+    "There was an error!",
+    "Error: ",
+    "Exception"
+   ],
+   "delai_max_s": 1800
+  }
+ ],
+ "avertissements": [
+  {
+   "quand": "installation",
+   "sorte": "verification_steam",
+   "texte": "Une vérification des fichiers du jeu par Steam, ou une mise à jour du jeu, défait les patchs : Frogtend les rejoue ensuite."
+  },
+  {
+   "quand": "installation",
+   "sorte": "place",
+   "texte": "Les patchs de textures prennent plusieurs gigaoctets, et Frogtend garde une copie d'origine des fichiers du jeu qu'ils modifient."
+  }
+ ],
+ "touche_parties": false,
+ "touche_parties_motif": "Un patch change les fichiers du jeu, pas tes parties.",
+ "a_la_main": [],
+ "duree_estimee_s": {
+  "min": 519,
+  "max": 2610
+ },
+ "octets_a_transferer": 5429854416
+}

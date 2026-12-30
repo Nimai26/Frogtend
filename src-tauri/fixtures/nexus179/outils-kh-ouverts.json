@@ -1,0 +1,199 @@
+[
+ {
+  "cle": "khpcpatchmanager",
+  "nom": "KHPCPatchManager",
+  "role": "Il applique les patchs de Kingdom Hearts (textures, voix françaises…) aux fichiers du jeu.",
+  "portee": "pc",
+  "version": "1.2.1",
+  "revision": "194f8fa19eb4",
+  "fichier": {
+   "nom_d_origine": "KHPCPatchManager-1.2.1.zip",
+   "taille_octets": 1793122,
+   "sha256": "194f8fa19eb4c8f8011ce77ea585ab41b8e93cc70b7ec22e4d1c3cfb11787e13"
+  },
+  "source": {
+   "sorte": "depot",
+   "url_affichee": "https://github.com/AntonioDePau/KHPCPatchManager"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 9348137,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "duree_estimee_s": {
+   "max": 10,
+   "min": 1
+  },
+  "dll_proxy": [],
+  "avertissements": [
+   {
+    "quand": "installation",
+    "sorte": "verification_steam",
+    "texte": "Une vérification des fichiers du jeu par Steam, ou une mise à jour du jeu, défait les patchs : Frogtend les rejoue ensuite."
+   },
+   {
+    "quand": "installation",
+    "sorte": "place",
+    "texte": "Les patchs de textures prennent plusieurs gigaoctets, et Frogtend garde une copie d'origine des fichiers du jeu qu'ils modifient."
+   }
+  ],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "KHPCPatchManager.exe",
+      "vers_racine": "outil",
+      "vers": "KHPCPatchManager.exe"
+     },
+     {
+      "depuis": "resources/",
+      "vers_racine": "outil",
+      "vers": "resources/"
+     }
+    ],
+    "ignorer": []
+   }
+  ],
+  "requiert": [],
+  "commandes": [],
+  "requis": [
+   "KHPCPatchManager.exe"
+  ]
+ },
+ {
+  "cle": "luabackend_steam",
+  "nom": "LuaBackend (Steam)",
+  "role": "Il permet aux jeux Kingdom Hearts d'ajouter des aides de jeu, des triches et des réglages (scripts Lua).",
+  "portee": "jeu",
+  "version": "lot-seb",
+  "revision": "e4d3eb060932",
+  "fichier": {
+   "nom_d_origine": "LuaBackend-steam.zip",
+   "taille_octets": 283240,
+   "sha256": "e4d3eb060932db5bf081481f2a59fd3a776660c2b7cd49b6f68516bed582280b"
+  },
+  "source": {
+   "sorte": "depot",
+   "url_affichee": "https://github.com/Sirius902/LuaBackend"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 602945,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "duree_estimee_s": {
+   "max": 5,
+   "min": 1
+  },
+  "dll_proxy": [
+   "DBGHELP.dll"
+  ],
+  "avertissements": [
+   {
+    "quand": "installation",
+    "sorte": "antivirus",
+    "texte": "LuaBackend ajoute un fichier au jeu : un antivirus peut le signaler à tort (DBGHELP.dll)."
+   }
+  ],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "DBGHELP.dll",
+      "vers_racine": "jeu",
+      "vers": "DBGHELP.dll"
+     },
+     {
+      "depuis": "lua54.dll",
+      "vers_racine": "jeu",
+      "vers": "lua54.dll"
+     },
+     {
+      "depuis": "LuaBackend.toml",
+      "vers_racine": "jeu",
+      "vers": "LuaBackend.toml"
+     }
+    ],
+    "ignorer": []
+   }
+  ],
+  "requiert": [],
+  "commandes": [],
+  "requis": [
+   "DBGHELP.dll",
+   "lua54.dll",
+   "LuaBackend.toml"
+  ]
+ },
+ {
+  "cle": "luabackend_epic",
+  "nom": "LuaBackend (Epic)",
+  "role": "Il permet aux jeux Kingdom Hearts d'ajouter des aides de jeu, des triches et des réglages (scripts Lua).",
+  "portee": "jeu",
+  "version": "lot-seb",
+  "revision": "ae7b266847d4",
+  "fichier": {
+   "nom_d_origine": "LuaBackend-epic.zip",
+   "taille_octets": 283241,
+   "sha256": "ae7b266847d46d3f111b3ee2cdfc4c6c57dd5ef97ca9f60d5c7b1754708b5e9b"
+  },
+  "source": {
+   "sorte": "depot",
+   "url_affichee": "https://github.com/Sirius902/LuaBackend"
+  },
+  "mods_nexus": [],
+  "place_disque_octets": 602900,
+  "duree_estimee_min": {
+   "max": 1,
+   "min": 1
+  },
+  "duree_estimee_s": {
+   "max": 5,
+   "min": 1
+  },
+  "dll_proxy": [
+   "DBGHELP.dll"
+  ],
+  "avertissements": [
+   {
+    "quand": "installation",
+    "sorte": "antivirus",
+    "texte": "LuaBackend ajoute un fichier au jeu : un antivirus peut le signaler à tort (DBGHELP.dll)."
+   }
+  ],
+  "installation": [
+   {
+    "action": "poser_mod",
+    "regles": [
+     {
+      "depuis": "DBGHELP.dll",
+      "vers_racine": "jeu",
+      "vers": "DBGHELP.dll"
+     },
+     {
+      "depuis": "lua54.dll",
+      "vers_racine": "jeu",
+      "vers": "lua54.dll"
+     },
+     {
+      "depuis": "LuaBackend.toml",
+      "vers_racine": "jeu",
+      "vers": "LuaBackend.toml"
+     }
+    ],
+    "ignorer": []
+   }
+  ],
+  "requiert": [],
+  "commandes": [],
+  "requis": [
+   "DBGHELP.dll",
+   "lua54.dll",
+   "LuaBackend.toml"
+  ]
+ }
+]

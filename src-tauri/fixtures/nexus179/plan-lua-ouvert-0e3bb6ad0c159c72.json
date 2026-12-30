@@ -1,0 +1,45 @@
+{
+ "ok": true,
+ "jeu": "kingdomhearts2finalmix",
+ "mod_local": "0e3bb6ad0c159c72",
+ "version": null,
+ "boutique": "steam",
+ "etat": "pret",
+ "etat_savoir": "a_confirmer",
+ "revision_savoir": "2026-12-30.1",
+ "revision_plan": "8730eddc",
+ "archive_sha256": "304a5b1d8aa824db70024005dd5d25fbb9dd1b41a9dcb4fd311a7090657dea6f",
+ "taille_decompressee": 1030,
+ "fomod": null,
+ "fichiers": 1,
+ "fichiers_couverts": 1,
+ "actions": [
+  {
+   "action": "installer_outil",
+   "cle": "luabackend_steam"
+  },
+  {
+   "action": "poser_fichier",
+   "depuis": "/api/jeux/v1/nexus/local/0e3bb6ad0c159c72/archive",
+   "sha256": "304a5b1d8aa824db70024005dd5d25fbb9dd1b41a9dcb4fd311a7090657dea6f",
+   "taille_octets": 1030,
+   "vers_racine": "scripts_kh2",
+   "vers": "100% Drop Rate.lua"
+  }
+ ],
+ "avertissements": [
+  {
+   "sorte": "dll_deposee",
+   "quand": "installation",
+   "texte": "LuaBackend (Steam) ajoute un fichier au jeu : un antivirus peut le signaler à tort. Il est retiré avec l'outil."
+  }
+ ],
+ "touche_parties": null,
+ "touche_parties_motif": "Un script peut changer ce que le jeu enregistre (argent, objets, niveaux) : garde une sauvegarde avant de l'essayer.",
+ "a_la_main": [],
+ "duree_estimee_s": {
+  "min": 2,
+  "max": 16
+ },
+ "octets_a_transferer": 284270
+}

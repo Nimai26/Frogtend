@@ -1,0 +1,11 @@
+{
+ "404": {
+  "http": 404,
+  "code": "introuvable"
+ },
+ "409": {
+  "http": 409,
+  "code": "plan_change",
+  "plan_etat": "refuse"
+ }
+}

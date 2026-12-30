@@ -15930,7 +15930,7 @@ async fn abriter_avant_mod(noyau: &Noyau, id: i64) -> Resultat<()> {
 /// hors ligne). Un abri de parties qui échoue arrête le mod (`Erreur::AbriImpossible`), sauf « continuer sans abri »
 /// choisi par la personne (alors seules les parties sont laissées ; le dossier d'un jeu de Firehouse est gardé comme
 /// toujours).
-async fn abriter_tout_avant_mod(noyau: &Noyau, id: i64, steam: bool) -> Resultat<()> {
+pub(crate) async fn abriter_tout_avant_mod(noyau: &Noyau, id: i64, steam: bool) -> Resultat<()> {
     let sans_abri = consommer_sans_abri(noyau, id, crate::abri_parties::DECLENCHEUR_AVANT_MOD).await;
     if sans_abri {
         noyau.journaliser(&format!("jeu {id} : mod sans abri des parties (choix de la personne)"));

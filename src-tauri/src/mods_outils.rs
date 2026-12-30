@@ -652,7 +652,7 @@ pub fn texte_argument_sur(t: &str) -> bool {
 }
 
 /// Une phrase du journal : une ligne, 1 à 256 caractères, sans caractère de contrôle (la tabulation non plus).
-fn phrase_sure(t: &str) -> bool {
+pub fn phrase_sure(t: &str) -> bool {
     !t.is_empty() && t.chars().count() <= 256 && !t.chars().any(char::is_control)
 }
 
