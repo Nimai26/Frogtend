@@ -1,5 +1,20 @@
 # Notes de version de Frogtend
 
+## 0.291.0 — 🧩 Patchs Kingdom Hearts et scripts LuaBackend, prêts pour l'essai (contrat 1.79, parties B et C)
+
+- **Encore fermé** : rien ne s'installe tant que Firehouse ne sert pas KHPCPatchManager et LuaBackend, ce qu'il ne fera
+  qu'après un premier essai fait avec Seb (Kingdom Hearts à réinstaller d'abord).
+- Les patchs de ton lot (voix VF, textures HD…) se poseront par KHPCPatchManager, lancé par Frogtend lui-même. Avant :
+  l'accord dit la taille, la place disque (copie d'origine comprise) et la durée ; Frogtend te demande de faire vérifier
+  les fichiers du jeu par Steam (il suit la vérification et passe seul à la suite), puis garde une copie d'origine des
+  fichiers que les patchs modifient. Il ne croit pas le « Done! » de l'outil : il vérifie lui-même chaque fichier.
+  Au moindre échec, les fichiers d'origine reviennent. Retirer le dernier patch remet le jeu d'origine.
+- Les scripts `.lua` se posent un par un dans le dossier des scripts du jeu ; un LuaBackend déjà posé à la main et
+  identique est repris tel quel (jamais effacé), un script à toi n'est jamais touché.
+- Tes parties sont mises à l'abri avant chaque geste ; une coupure de courant est rattrapée au démarrage suivant.
+- Téléchargement suivi (octets, débit, temps restant) avec « Annuler » ; au bureau comme au canapé.
+- Corrigé pour tous les mods : un dossier marqué « ne jamais écraser » protège maintenant tout ce qu'il contient.
+
 ## 0.290.0 — 📦 Les mods de ton lot Kingdom Hearts, gardés par Firehouse (contrat 1.79, partie D)
 
 - Dans l'écran des mods d'un jeu de la collection (ex. KH II Final Mix ▸ Recommandés), une nouvelle section

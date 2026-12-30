@@ -6,6 +6,17 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧩 Patchs KH et scripts (0.291.0) — essai AVEC l'agent, quand KH sera réinstallé et les outils ouverts
+
+- [ ] 1. KH II Final Mix ▸ 📦 Gardés par Firehouse : seules les sortes ouvertes ont un bouton. Ouvre l'accord de
+  « Texture HD KH2 » : taille, place, durée → refuse.
+- [ ] 2. Accepte : la langue est demandée une fois, puis la vérification Steam (Frogtend la suit et passe seul à la
+  suite). Puis la pose (⏳). Lance le jeu à la main : les textures sont là, tes parties aussi.
+- [ ] 3. Un script `.lua` : « à activer » tant que LuaBackend manque ; avec LuaBackend, il marche en jeu.
+- [ ] 4. Un 2ᵉ patch, puis retire les deux un par un : après le dernier, Steam « Vérifier » ne trouve rien à réparer.
+- À relever ensemble : ce que Steam écrit pendant une vérification (StateFlags), la forme des restes de
+  KHPCPatchManager, et le contenu de `Image\en\backup\` s'il existe déjà chez toi.
+
 ## 📦 Mods gardés par Firehouse (0.290.0) — une étape à la fois
 
 - [ ] 1. KH 1.5+2.5 ▸ 🎯 Triches et mods ▸ choisis « Kingdom Hearts II Final Mix » ▸ Recommandés. On doit voir

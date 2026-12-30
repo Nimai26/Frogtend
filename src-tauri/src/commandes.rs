@@ -16,6 +16,8 @@ use tauri_plugin_store::StoreExt;
 
 /// M2c, partie visible (04/12) : les mods de tous les jeux PC servis par Firehouse (contrat 1.62).
 pub mod mods_pc;
+/// Contrat 1.79 B et C (30/12) : les patchs de Kingdom Hearts et les scripts `.lua`, branchés (verrou : registre + plan).
+pub mod mods_kh;
 /// M4a (04/12) : les PACKS de mods d'un jeu PC (contrat 1.64).
 pub mod packs_pc;
 /// M5a (04/12) : les TRAINERS FLiNG d'un jeu PC (contrat 1.63, lot 4a).

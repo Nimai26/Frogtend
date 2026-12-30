@@ -13,7 +13,7 @@ use super::*;
 use crate::nexus_relais as nr;
 
 /// Le dossier, dans celui du profil, où est retenu le jeu de Nexus de chaque jeu (choisi par Firehouse ou la personne).
-const DOSSIER_JEUX_NEXUS: &str = "mods-pc";
+pub(crate) const DOSSIER_JEUX_NEXUS: &str = "mods-pc";
 
 /// La liste de tous les mods compatibles demande la version du jeu : sans elle, dit simplement.
 pub const SANS_VERSION: &str =
@@ -2218,7 +2218,17 @@ pub async fn mods_pc_locaux(noyau: State<'_, Noyau>, id: i64, domaine: String, p
         return Err(Erreur::Perimee("Le profil a changé.".into()));
     }
     let (g, d2) = (garde_mods(&j), domaine.clone());
-    let poses = tauri::async_runtime::spawn_blocking(move || g.map(|g| locaux_poses(&g, &d2)).unwrap_or_default()).await.unwrap_or_default();
+    // Contrat 1.79 B : un patch de Kingdom Hearts posé est dans la LIGNE du sous-jeu (dossier du jeu), pas un manifeste.
+    let jeu = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none()).map(|i| std::path::PathBuf::from(&i.dossier)).filter(|d| d.is_dir());
+    let poses = tauri::async_runtime::spawn_blocking(move || {
+        let mut p = g.map(|g| locaux_poses(&g, &d2)).unwrap_or_default();
+        if let Some(l) = jeu.filter(|_| crate::patchs_kh::sous_jeu_connu(&d2)).and_then(|d| crate::patchs_kh::lire_ligne(&d, &d2).ok().flatten()) {
+            p.extend(l.patchs.into_iter().map(|x| x.mod_local));
+        }
+        p
+    })
+    .await
+    .unwrap_or_default();
     let v = resultat_locaux(&s, &domaine, r, maintenant_ms(), &poses);
     match &v {
         Ok(l) => noyau.journaliser(&format!("mods locaux {domaine} : {} lu(s){}", l.mods.len(), if l.hors_ligne { ", liste gardée (hors ligne)" } else { "" })),

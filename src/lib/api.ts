@@ -736,6 +736,73 @@ export interface ModLocalPc {
   pose: boolean;
 }
 
+/** Contrat 1.79 B et C : ce qui reste à faire par la personne avant la pose d'un patch de Kingdom Hearts. */
+export type AFaireKhPc =
+  | { quoi: 'rien' }
+  /** Les deux langues conviennent : la question est posée une fois, puis gardée pour ce PC. */
+  | { quoi: 'langue'; langues: string[] }
+  /** Avant la première copie des fichiers d'origine : « Vérifier l'intégrité » (Steam : son numéro ; Epic : son lanceur). */
+  | { quoi: 'integrite'; steam_appid: string | null; epic: boolean }
+  /** Le jeu a été mis à jour depuis la copie : la même vérification. */
+  | { quoi: 'version_changee'; steam_appid: string | null; epic: boolean };
+
+/** Contrat 1.79 B et C : un patch KH ou un script prêt pour l'accord. */
+export interface PretKhPc {
+  sorte: string;
+  revision_plan: string;
+  /** Ce qui sera téléchargé (l'archive, et l'outil s'il est à installer). */
+  telechargement_octets: number;
+  /** La place disque nécessaire sur le disque du JEU, copie des fichiers d'origine comprise. */
+  place_octets: number;
+  /** La place sur le disque où va l'archive (la garde), quand ce n'est pas celui du jeu ; sinon 0. */
+  place_garde_octets: number;
+  duree_estimee_s: { min: number; max: number } | null;
+  avertissements: string[];
+  outil: { cle: string; nom: string; revision: string; taille_octets: number; place_octets: number } | null;
+  a_faire: AFaireKhPc;
+  /** Les octets gardés de côté par les patchs de ce jeu (jamais vidés seuls). */
+  restes_octets: number;
+}
+
+/** Contrat 1.79 B et C : la préparation — fermée (le motif tel quel) tant que Firehouse ne sert pas l'outil, ou prête. */
+export type PreparationKhPc = { etat: 'ferme'; message: string } | ({ etat: 'pret' } & PretKhPc);
+
+/** Contrat 1.79 B et C : le bilan d'une pose ou d'un retrait. `ecran` : jamais rempli pour un patch réservé. */
+export interface ResultatKhPc {
+  fait: boolean;
+  message: string | null;
+  ecran: string[];
+  a_activer: string | null;
+}
+
+/** Contrat 1.79 B : le suivi de la vérification Steam (appmanifest relu toutes les 3 s). */
+export type EtatSuiviSteamPc =
+  | { etat: 'attente'; secondes: number; repli_permis: boolean }
+  | { etat: 'en_cours'; secondes: number }
+  | { etat: 'fini' }
+  | { etat: 'introuvable' }
+  /** Plus de 2 heures : à relancer. */
+  | { etat: 'expire' };
+
+/** Contrat 1.79 B : ce que demande le retrait d'un patch avant le oui. */
+export interface RetraitKhPc {
+  rejeu: boolean;
+  a_telecharger_octets: number;
+  duree_estimee_s: { min: number; max: number } | null;
+}
+
+/** Contrat 1.79 B et C : les sortes KH ouvertes par le registre du moment, et l'état des patchs de ce jeu sur ce PC. */
+export interface OuvertsKhPc {
+  patch_kh: boolean;
+  script_lua: boolean;
+  patchs: number;
+  a_rejouer: boolean;
+  interrompu: boolean;
+  restes_octets: number;
+  /** Les `mod_local` des scripts posés qui attendent LuaBackend. */
+  a_activer: string[];
+}
+
 /** Contrat 1.79 partie D : la liste des mods locaux d'un jeu de Nexus (la dernière gardée si Firehouse ne répond pas). */
 export interface LocauxPc {
   mods: ModLocalPc[];
@@ -2984,6 +3051,33 @@ export const api = {
   /** Contrat 1.79 partie D : le plan d'un mod local (une archive prête seulement : sinon refusé sans appel). */
   modsPcLocalPlan: (id: number, domaine: string, modLocal: string, choix: string[] | null, idsRecus: string[], revisionPlan: string | null, profil: string | null = null) =>
     appeler<PlanModPc>('mods_pc_local_plan', { id, domaine, modLocal, choix, idsRecus, revisionPlan, profil }),
+  /** Contrat 1.79 B et C : les sortes KH ouvertes (registre du moment) et l'état des patchs de ce jeu sur ce PC. */
+  modsPcKhOuverts: (id: number, domaine: string, profil: string | null = null) => appeler<OuvertsKhPc>('mods_pc_kh_ouverts', { id, domaine, profil }),
+  /** Contrat 1.79 B et C : la préparation de l'accord d'un patch KH ou d'un script (fermée sans appel au plan si l'outil
+   * n'est pas servi). */
+  modsPcKhPreparer: (id: number, domaine: string, modLocal: string, profil: string | null = null) => appeler<PreparationKhPc>('mods_pc_kh_preparer', { id, domaine, modLocal, profil }),
+  /** Contrat 1.79 B : la langue des fichiers à patcher (`Image/en` ou `Image/dt`), gardée pour ce PC. */
+  modsPcKhLangue: (id: number, domaine: string, modLocal: string, langue: string, profil: string | null = null) => appeler<void>('mods_pc_kh_langue', { id, domaine, modLocal, langue, profil }),
+  /** Contrat 1.79 B : « C'est fini » — la vérification des fichiers par la boutique, contrôlée par le cœur. */
+  modsPcKhIntegrite: (id: number, domaine: string, modLocal: string, forcer = false, profil: string | null = null) => appeler<void>('mods_pc_kh_integrite', { id, domaine, modLocal, forcer, profil }),
+  /** Contrat 1.79 B : le suivi de la vérification Steam (`debut` : juste avant d'ouvrir la vérification ; puis toutes les
+   * 3 s). Lecture seule. */
+  modsPcKhSuivreSteam: (id: number, domaine: string, modLocal: string, debut: boolean, profil: string | null = null) =>
+    appeler<EtatSuiviSteamPc>('mods_pc_kh_suivre_steam', { id, domaine, modLocal, debut, profil }),
+  /** Contrat 1.79 B et C : « Annuler » pendant le téléchargement suivi (sans effet pendant l'appel de l'outil). */
+  modsPcKhAnnuler: (id: number, suivi: number, profil: string | null = null) => appeler<boolean>('mods_pc_kh_annuler', { id, suivi, profil }),
+  /** Contrat 1.79 B : avant le oui d'un retrait — les archives à retélécharger et la durée de l'appel. */
+  modsPcKhRetraitPreparer: (id: number, domaine: string, modLocal: string, profil: string | null = null) => appeler<RetraitKhPc>('mods_pc_kh_retrait_preparer', { id, domaine, modLocal, profil }),
+  /** Contrat 1.79 B et C : pose un patch KH ou un script (après l'accord, à cette révision). */
+  modsPcKhPoser: (
+    id: number,
+    domaine: string,
+    p: { modLocal: string; revisionPlan: string; outilsAcceptes: string[]; risqueAccepte: boolean; profil: string | null },
+    suivi: number,
+  ) => appeler<ResultatKhPc>('mods_pc_kh_poser', { id, domaine, ...p, suivi }),
+  /** Contrat 1.79 B et C : retire un patch KH (la ligne rejouée sans lui) ou un script. */
+  modsPcKhRetirer: (id: number, domaine: string, modLocal: string, p: { telechargementAccepte: number | null; suivi: number | null } = { telechargementAccepte: null, suivi: null }, profil: string | null = null) =>
+    appeler<ResultatKhPc>('mods_pc_kh_retirer', { id, domaine, modLocal, ...p, profil }),
   /** M2c : télécharge l'archive d'un fichier de mod sur le PC (avant l'abri et la pose ; rien n'est écrit dans le jeu)
    * et relit le plan accepté. */
   modsPcTelecharger: (

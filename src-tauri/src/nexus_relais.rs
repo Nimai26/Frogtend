@@ -3177,6 +3177,10 @@ pub struct OutilNexus {
     /// <nom> dans ce jeu »).
     #[serde(default, deserialize_with = "nul_par_defaut", skip_serializing_if = "Vec::is_empty")]
     pub refuser_si_present: Vec<LieuOutil>,
+    /// Lot 1.79 (relecture) : `servi: false`, si Firehouse en publie un un jour, retire l'outil du registre lu
+    /// ([`RegistreOutils::outil`]) — absent : servi.
+    #[serde(default, deserialize_with = "nul_par_defaut", skip_serializing_if = "Option::is_none")]
+    pub servi: Option<bool>,
 }
 
 /// Lot 1.77 : un `{racine, chemin}` d'un outil (racine nommée du savoir, chemin relatif sûr).
@@ -3380,7 +3384,7 @@ where
 impl RegistreOutils {
     /// L'outil de cette clé, s'il est sain.
     pub fn outil(&self, cle: &str) -> Option<&OutilNexus> {
-        self.outils.iter().find(|o| o.cle == cle && o.sain())
+        self.outils.iter().find(|o| o.cle == cle && o.sain() && o.servi != Some(false))
     }
 }
 
