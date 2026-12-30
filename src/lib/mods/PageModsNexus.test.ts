@@ -21,6 +21,7 @@ import tousArchive170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-
 import tousApparence170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-tous-q-archive-apparence-200.json';
 import tousTraductions170 from '../../../src-tauri/fixtures/nexus170/mods-cyberpunk-tous-traductions-200.json';
 import khCollection from '../../../src-tauri/fixtures/nexus179/jeux-nexus-kh-31851.json';
+import khLocaux from '../../../src-tauri/fixtures/nexus179/locaux-kh2fm.json';
 import type { EntreeCollectionPc, JeuNexusPc, ListeModsPc, ModInstalle, ModPcNexus, SavoirModsPc } from '$lib/api';
 
 const simu = vi.hoisted(() => ({
@@ -54,6 +55,9 @@ const f = vi.hoisted(() => ({
   installerPropose: vi.fn(async (..._a: unknown[]) => true),
   /** MS3b : le clavier à la manette (fenêtre maison `saisir`), simulé : rend le texte « tapé ». */
   saisir: vi.fn(async (..._a: unknown[]): Promise<string | null> => null),
+  /** Contrat 1.79 partie D : les mods locaux (aucun d'office) et le plan d'une archive (`inconnu`, comme le réel). */
+  locaux: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ mods: [], garde_le_ms: null, hors_ligne: false })),
+  planLocal: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ etat: 'arret', message: 'Impossible de le dire avant d’avoir vu les fichiers du mod.', cause: 'inconnu' })),
 }));
 
 vi.mock('$lib/api', () => ({
@@ -72,6 +76,8 @@ vi.mock('$lib/api', () => ({
     modsPcDemande: (...a: unknown[]) => f.demande(...a),
     modsPcDemander: (...a: unknown[]) => f.demander(...a),
     modsRisque: (...a: unknown[]) => f.risque(...a),
+    modsPcLocaux: (...a: unknown[]) => f.locaux(...a),
+    modsPcLocalPlan: (...a: unknown[]) => f.planLocal(...a),
   },
 }));
 vi.mock('$lib/reglages/choixDossier', () => ({ choisirDossierAnciensMods: async () => null }));
@@ -95,7 +101,7 @@ vi.mock('$lib/ludotheque/jeu.svelte', () => ({
   installerModPropose: (...a: unknown[]) => f.installerPropose(...a),
 }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: simu.tele }));
-vi.mock('./installNexus', () => ({ installerModNexus: (...a: unknown[]) => f.installer(...a) }));
+vi.mock('./installNexus', () => ({ installerModNexus: (...a: unknown[]) => f.installer(...a), nomParFirehouse: async () => null }));
 vi.mock('$lib/web', () => ({ ouvrirPageWeb: (...a: unknown[]) => f.ouvrirPage(...a) }));
 const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/triches?jeu=12&titre=Cyberpunk') }));
 vi.mock('$app/state', () => ({
@@ -1859,6 +1865,37 @@ describe('1.79 A : une fiche à plusieurs jeux de Nexus (Kingdom Hearts HD 1.5+2
     expect(ids.length).toBe(4);
     expect(new Set(ids).size).toBe(ids.length);
     for (const g of screen.getAllByRole('group')) expect(document.getElementById(g.getAttribute('aria-labelledby')!)?.closest('section')).toBe(g.closest('section'));
+  });
+
+  it('1.79 D : les mods gardés par Firehouse du jeu choisi, relus pour un autre jeu ; au canapé, A sur « ⬆ » ouvre le parcours Nexus', async () => {
+    f.locaux.mockImplementation(async (_id: unknown, d: unknown) =>
+      d === 'kingdomhearts2finalmix' ? { mods: copie(khLocaux.mods).map((m) => ({ ...m, pose: false })), garde_le_ms: 1, hors_ligne: false } : { mods: [], garde_le_ms: null, hors_ligne: false },
+    );
+    await ouvrir(true);
+    // Rien de lu tant que le jeu de la collection n'est pas choisi.
+    expect(f.locaux).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-gardes-firehouse]')).toBeNull();
+    boutons()[0].focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.locaux).toHaveBeenCalledWith(12, 'kingdomhearts2finalmix', 'seb');
+    const section = document.querySelector<HTMLElement>('[data-gardes-firehouse]')!;
+    expect(within(section).getAllByText('MP Cost Reduction')).toHaveLength(2);
+    const installer = section.querySelector<HTMLElement>('[data-local-installer="06bc9a0f9e9c331c"]')!;
+    expect(installer.getAttribute('aria-disabled')).toBe('true');
+    expect(grise(installer) && !(installer as HTMLButtonElement).disabled).toBe(true);
+    const remplacer = section.querySelector<HTMLElement>('[data-local-remplacer="06bc9a0f9e9c331c"]')!;
+    remplacer.focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.installer).toHaveBeenCalledWith(12, 'kingdomhearts2finalmix', { mod_id: 269, nom: 'MP Cost Reduction' }, new Map(), 1109);
+    // Un autre jeu de la collection : sa liste à lui (vide ici), la section s'en va.
+    boutons()[1].focus();
+    appliquer('valider');
+    await attendre();
+    expect(f.locaux).toHaveBeenLastCalledWith(12, 'kingdomheartsfinalmix', 'seb');
+    expect(document.querySelector('[data-gardes-firehouse]')).toBeNull();
+    f.locaux.mockImplementation(async () => ({ mods: [], garde_le_ms: null, hors_ligne: false }));
   });
 
   it('au canapé : le premier jeu prêt prend la sélection, A le choisit', async () => {

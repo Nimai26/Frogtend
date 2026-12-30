@@ -73,7 +73,9 @@ describe('le bloc Epic de 🛒 Boutiques', () => {
   it('aria-disabled, jamais disabled, sur « Tout obtenir » et « Obtenir » ; un gardien empêche le clic', () => {
     expect(BLOC).not.toMatch(/\sdisabled=/);
     expect(BLOC).toContain('onclick={siEpicLibre(siObtentionLibre(siPasDeConfirmation(() => obtenirTout(false))))} aria-disabled={epicAttend || obtentionEnCours || confirmationEpic}>🎁 Tout obtenir</button>');
-    expect(BLOC).toContain('onclick={siObtentionLibre(siPasDeConfirmation(() => obtenir(j, false)))} aria-disabled={obtentionEnCours || confirmationEpic}>');
+    expect(BLOC).toContain('data-obtenir onclick={(e) => siObtentionLibre(siPasDeConfirmation(() => obtenirPuisFocus(j, e.currentTarget)))()} aria-disabled={obtentionEnCours || confirmationEpic}>');
+    // m5 : le focus perdu avec « Obtenir » (devenu « ✅ Dans ta bibliothèque ») va au suivant, sinon sur « Tout obtenir ».
+    expect(PAGE).toContain('(apres[Math.max(i, 0)] ?? boutonToutEpic)?.focus();');
     // 0.282.0 : « Me reconnecter » attend aussi la confirmation automatique.
     expect(BLOC).toContain('aria-disabled={epicAttend || confirmationEpic} onclick={siPasDeConfirmation(meReconnecter)}>');
     expect(PAGE).toContain('if (!confirmationEpic) void f();');

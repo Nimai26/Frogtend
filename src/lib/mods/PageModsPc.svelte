@@ -38,9 +38,14 @@
   // ReMIX) — le sélecteur « 🎮 Quel jeu de la collection ? » (`ChoixSousJeu`, le même au bureau et au canapé) en tête des
   // trois onglets, seulement à partir de deux jeux. Rien n'est deviné : sans choix gardé pour ce profil, la question seule.
   // Un autre jeu choisi : « Trouver des mods » est remis à zéro et relu pour lui, « Installés » et les Packs relus.
+  // Contrat 1.79 (partie D, 30/12) : la section « 📦 Gardés par Firehouse » (`GardesFirehouse`, le même composant au
+  // bureau et au canapé) en tête des Recommandés : les mods LOCAUX du jeu de Nexus affiché (le lot Kingdom Hearts de
+  // Seb), relus quand ce jeu change ; une seule action à la fois sur la page.
   import { page } from '$app/state';
   import { adresseVignetteMod, api, taille, type JeuNexusPc } from '$lib/api';
   import ChoixSousJeu from './ChoixSousJeu.svelte';
+  import GardesFirehouse from './GardesFirehouse.svelte';
+  import { ModsLocauxJeu } from './modsLocaux.svelte';
   import { motifIncomplet, resumeAnciens } from './anciens';
   import type { ModPcVu } from './modsPc';
   import ListeMods from '$lib/contenus/ListeMods.svelte';
@@ -109,12 +114,21 @@
   const idMotifPk = 'mods-pk-motif';
   // MS2 (revue interface) : une seule installation à la fois sur la page (un mod proposé par Firehouse, un mod de Nexus).
   // MS3c : le pack conseillé s'installe aussi depuis « Trouver des mods » : lui aussi, un à la fois.
-  ms.autreAction = () => nx.action !== null || pk.action !== null;
-  nx.autreAction = () => ms.action !== null || pk.action !== null;
-  pk.autreAction = () => ms.action !== null || nx.action !== null;
+  /** Contrat 1.79 partie D : les mods LOCAUX gardés par Firehouse pour le jeu de Nexus affiché. */
+  const lx = new ModsLocauxJeu();
+  lx.apres = () => {
+    void ms.relire();
+    if (nxOuverte) void nx.relire();
+  };
+  ms.autreAction = () => nx.action !== null || pk.action !== null || lx.action !== null;
+  nx.autreAction = () => ms.action !== null || pk.action !== null || lx.action !== null;
+  pk.autreAction = () => ms.action !== null || nx.action !== null || lx.action !== null;
+  lx.autreAction = () => ms.action !== null || nx.action !== null || pk.action !== null;
   // On quitte la page : plus aucune relecture des verdicts.
   $effect(() => () => {
     nx.fermer();
+    // Contrat 1.79 partie D : plus aucun plan de mod local lu en fond.
+    lx.fermer();
     // MS3c : plus aucune relecture du pack conseillé en préparation.
     pk.fermer();
     // « Mes mods » : les fiches en cours de lecture s'arrêtent aussi.
@@ -179,6 +193,14 @@
     });
   });
 
+  // Contrat 1.79 partie D : le jeu de Nexus affiché (le sous-jeu choisi d'une collection) change, ou le jeu cesse d'être
+  // modifiable, ou un autre profil s'ouvre : les mods locaux sont relus pour lui (rien sans jeu de Nexus prêt ; jamais
+  // la liste d'un autre profil, vidée aussitôt).
+  $effect(() => {
+    const [j, d, ok, p] = [jeu, nx.domaine, possibles, profil];
+    untrack(() => void lx.ouvrir(j, ok ? d : null, p));
+  });
+
   /** Contrat 1.79 : le dernier jeu de Nexus lu pour ce jeu et ce profil (« Trouver des mods » ou les Packs) : il garde le
    * sélecteur de la collection à l'écran pendant une relecture (jamais un bouton qui disparaît sous la sélection). */
   let jeuCollection = $state<JeuNexusPc | null>(null);
@@ -195,7 +217,7 @@
   const sousJeux = $derived(sousJeuxAProposer(jeuCollection));
   /** Un autre jeu de la collection est en train d'être retenu. */
   let sousJeuEnCours = $state(false);
-  const occupeSousJeu = $derived(sousJeuEnCours || ms.bloque || nx.bloque || pk.bloque);
+  const occupeSousJeu = $derived(sousJeuEnCours || ms.bloque || nx.bloque || pk.bloque || lx.action !== null);
   /** L'aide de la manette (canapé) : le sélecteur s'y ajoute quand il est là. */
   const aideSousJeu = $derived(sousJeux.length ? ' · Croix puis A pour choisir le jeu de la collection' : '');
 
@@ -614,6 +636,7 @@
        Firehouse restent visibles pendant que Nexus charge ou s'il échoue (ils n'en dépendent pas). -->
   {#if nx.onglet === 'recommandes'}{@render carteConseille(true)}{/if}
   {@render proposesFirehouse()}
+  {#if nx.onglet === 'recommandes'}<GardesFirehouse {lx} />{/if}
 {/snippet}
 
 {#snippet piedNx()}
@@ -953,7 +976,7 @@
     {canape}
     ouverture={`${jeu}:${profil ?? ''}:tous`}
     placeholder="🔎 Chercher un mod par son nom…"
-    aide={`🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de mods et le tri aussi) · A pour choisir, trier, installer ou lire la fiche${aideSousJeu} · B pour revenir`}
+    aide={`🎮 LB / RB pour la barre du haut (Installés, Trouver des mods, Packs, Triches) · Croix pour choisir (les sortes de mods et le tri aussi, les mods gardés par Firehouse compris) · A pour choisir, trier, installer ou lire la fiche${aideSousJeu} · B pour revenir`}
     selecteur={selecteurSousJeu}
     etat={etatNx}
     entete={enteteNx}

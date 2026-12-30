@@ -317,6 +317,8 @@ export interface ModInstalle {
   domaine?: string | null;
   mod_id?: number | null;
   file_id?: number | null;
+  /** Contrat 1.79 partie D : un mod LOCAL gardé par Firehouse (16 hexadécimaux) ; alors `mod_id` est absent. */
+  mod_local?: string | null;
   /** M2c : ce que retirer un mod peut faire aux parties (noté à la pose : lisible hors ligne). */
   sauvegardes?: string | null;
   /** M3a (contrat 1.63) : ce manifeste est celui d'un OUTIL posé par Frogtend (REFramework…), pas d'un mod. */
@@ -714,6 +716,32 @@ export type PlanModPc =
   | { etat: 'arret'; message: string; /** M2d : `a_obtenir`, `refuse`, `a_la_main`, `inconnu`, `autre`, `illisible`, `incompatible`. */ cause?: string }
   | { etat: 'choix_invalide'; detail: string }
   | { etat: 'plan_change'; detail: string; nouveau: PlanModPc };
+
+/** Contrat 1.79 partie D : un mod LOCAL gardé par Firehouse (le lot Kingdom Hearts de Seb), tel que le cœur le rend. */
+export interface ModLocalPc {
+  /** L'identité du mod (16 hexadécimaux) : deux mods du même nom restent deux mods. */
+  mod_local: string;
+  nom: string;
+  version: string | null;
+  /** `archive` (seule sorte posable aujourd'hui), `patch_kh`, `script_lua`, `fichier`, ou une autre. */
+  sorte: string;
+  /** `tous` ou `reserve`. */
+  public: string;
+  /** `pret` ou `en_preparation`. */
+  etat: string;
+  fichier: { url: string; taille_octets: number; sha256: string } | null;
+  /** Le fichier de Nexus qui le remplace (proposé, jamais suivi seul). */
+  remplace_par: { mod_id: number; file_id: number; raison: string | null } | null;
+  /** Posé par Frogtend dans ce jeu. */
+  pose: boolean;
+}
+
+/** Contrat 1.79 partie D : la liste des mods locaux d'un jeu de Nexus (la dernière gardée si Firehouse ne répond pas). */
+export interface LocauxPc {
+  mods: ModLocalPc[];
+  garde_le_ms: number | null;
+  hors_ligne: boolean;
+}
 
 /** M2c : ce que rend une pose (posée, ou le plan a changé depuis l'accord). */
 export type ResultatPoseModPc =
@@ -2951,6 +2979,11 @@ export const api = {
     revisionPlan: string | null,
     profil: string | null = null,
   ) => appeler<PlanModPc>('mods_pc_plan', { id, domaine, modId, fileId, choix, idsRecus, revisionPlan, profil }),
+  /** Contrat 1.79 partie D : les mods LOCAUX du jeu de Nexus `domaine` que ce profil voit (gardés pour lui seul). */
+  modsPcLocaux: (id: number, domaine: string, profil: string | null = null) => appeler<LocauxPc>('mods_pc_locaux', { id, domaine, profil }),
+  /** Contrat 1.79 partie D : le plan d'un mod local (une archive prête seulement : sinon refusé sans appel). */
+  modsPcLocalPlan: (id: number, domaine: string, modLocal: string, choix: string[] | null, idsRecus: string[], revisionPlan: string | null, profil: string | null = null) =>
+    appeler<PlanModPc>('mods_pc_local_plan', { id, domaine, modLocal, choix, idsRecus, revisionPlan, profil }),
   /** M2c : télécharge l'archive d'un fichier de mod sur le PC (avant l'abri et la pose ; rien n'est écrit dans le jeu)
    * et relit le plan accepté. */
   modsPcTelecharger: (
@@ -2968,6 +3001,8 @@ export const api = {
       outilsMaj?: string[];
       /** M4a : un élément d'un pack en cours de pose (le jeu tenu par le pack, ses parties déjà à l'abri). */
       pack?: boolean;
+      /** Contrat 1.79 partie D : un mod LOCAL (alors `modId` et `fileId` ne comptent pas). */
+      modLocal?: string;
     },
     suivi: number,
   ) => appeler<{ etat: 'pret' } | { etat: 'plan_change'; plan: PlanModPc }>('mods_pc_telecharger', { id, domaine, ...p, suivi }),
@@ -2992,6 +3027,8 @@ export const api = {
       outilsMaj?: string[];
       /** M4a : un élément d'un pack en cours de pose (le jeu tenu par le pack, ses parties déjà à l'abri). */
       pack?: boolean;
+      /** Contrat 1.79 partie D : un mod LOCAL (alors `modId` et `fileId` ne comptent pas). */
+      modLocal?: string;
     },
     suivi: number,
   ) => appeler<ResultatPoseModPc>('mods_pc_poser', { id, domaine, ...p, suivi }),

@@ -6,6 +6,19 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 📦 Mods gardés par Firehouse (0.290.0) — une étape à la fois
+
+- [ ] 1. KH 1.5+2.5 ▸ 🎯 Triches et mods ▸ choisis « Kingdom Hearts II Final Mix » ▸ Recommandés. On doit voir
+  « 📦 Gardés par Firehouse (18) » : deux lignes « MP Cost Reduction », les patchs et scripts avec « 🕓 … » sans
+  bouton, « Texture HD KH2 » à 5,1 Go.
+- [ ] 2. « MP Cost Reduction » (Archive 1.1) : « 📦 Installer » grisé avec la raison ; « ⬆ Prendre la nouvelle
+  version » ouvre l'accord du mod Nexus 269 → réponds Annuler : rien ne doit se télécharger.
+- [ ] 3. Même chose dans Taodbox à la manette (croix, A ouvre l'accord, B annule).
+- [ ] 4. 🛒 Boutiques, un jeu Epic à prendre : « Obtenir » → la sélection passe au suivant (ou à « Tout obtenir »).
+  Même essai à la manette dans Taodbox.
+- [ ] 5. (si la page Prime ou Boutiques est encore coupée à gauche) : dis-le-moi tout de suite, on mesure ensemble
+  pendant que tu l'as sous les yeux.
+
 ## 🎮 Collections Kingdom Hearts (0.289.0) — une étape à la fois
 
 - [ ] 1. Fiche **Kingdom Hearts HD 1.5+2.5 ReMIX** ▸ 🎯 Triches et mods, au bureau. On doit voir seulement

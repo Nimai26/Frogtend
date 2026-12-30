@@ -974,9 +974,42 @@ impl<'a> Relais<'a> {
         arret: &AtomicBool,
         progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
     ) -> Resultat<ArchiveObtenue> {
+        self.telecharger_archive_cible(source, domaine, &Cible::Nexus { mod_id, file_id }, None, version_affichee, dossier, arret, progres).await
+    }
+
+    /// Contrat 1.79 partie D : comme [`Relais::telecharger_archive`], pour un fichier de Nexus OU un mod LOCAL. Un mod
+    /// local n'a pas d'`obtenir` : son fichier est déjà chez Firehouse ; sa fiche est relue (`GET /nexus/{jeu}/local/{id}`)
+    /// et son fichier n'est demandé que s'il est `pret`, de sorte `archive`, à SA route (`/nexus/local/{id}/archive`) ;
+    /// même reprise (`.part` et ETag), même `X-Sha256`, même plafond (taille en u64), et le 409 `archive_changee` relit
+    /// la fiche UNE fois. Les fichiers sur le PC sont nommés `local-<id>.*` (jamais confondus avec ceux de Nexus).
+    /// `public_attendu` (un mod local) : le `public` de la liste sur laquelle la personne a dit oui (il a décidé du
+    /// dossier de travail et du nom noté) ; la fiche RELUE en dit un autre : refus [`LOCAL_PUBLIC_CHANGE`], rien n'est
+    /// demandé (jamais une archive devenue réservée dans un dossier commun).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn telecharger_archive_cible(
+        &self,
+        source: &crate::source::Source,
+        domaine: &str,
+        cible: &Cible,
+        public_attendu: Option<&str>,
+        version_affichee: Option<&str>,
+        dossier: &Path,
+        arret: &AtomicBool,
+        progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
+    ) -> Resultat<ArchiveObtenue> {
+        cible.verifier()?;
         let mut deja_relu = false;
         loop {
-            let pret = self.attendre_pret(domaine, mod_id, file_id, version_affichee, arret, progres).await?;
+            let pret = match cible {
+                Cible::Nexus { mod_id, file_id } => self.attendre_pret(domaine, *mod_id, *file_id, version_affichee, arret, progres).await?,
+                Cible::Local { mod_local } => {
+                    let (pret, relu) = self.pret_local(domaine, mod_local).await?;
+                    if public_attendu.is_some_and(|p| p != relu.public) {
+                        return Err(Erreur::Conflit(LOCAL_PUBLIC_CHANGE.into()));
+                    }
+                    pret
+                }
+            };
             let cible = dossier.join(format!("{}.archive", pret.cle));
             let part = dossier.join(format!("{}.part", pret.cle));
             let fichier_etag = dossier.join(format!("{}.etag", pret.cle));
@@ -1190,8 +1223,9 @@ pub fn route_archive(url: &str) -> Option<(String, String)> {
         return None;
     }
     let cle = segments.first()?.to_string();
-    // La clé nomme des fichiers sur le PC : jamais un nom réservé de Windows (« CON », « nul.x »…).
-    if crate::mods::nom_reserve(&cle) {
+    // La clé nomme des fichiers sur le PC : jamais un nom réservé de Windows (« CON », « nul.x »…), jamais le préfixe des
+    // archives des mods LOCAUX (`local-<id>`, contrat 1.79 partie D : deux archives ne partagent jamais un fichier).
+    if crate::mods::nom_reserve(&cle) || cle.to_ascii_lowercase().starts_with("local-") {
         return None;
     }
     Some((url.strip_prefix(crate::firehouse::PREFIXE)?.to_string(), cle))
@@ -1820,6 +1854,9 @@ pub struct PlanNexus {
     pub mod_id: Option<u64>,
     #[serde(default)]
     pub file_id: Option<u64>,
+    /// Contrat 1.79 partie D : le plan d'un mod LOCAL porte son identifiant (16 hexadécimaux), jamais `mod_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_local: Option<String>,
     pub etat: String,
     #[serde(default)]
     pub etat_savoir: Option<String>,
@@ -2517,7 +2554,17 @@ impl<'a> Relais<'a> {
     /// partout (garde 429/504 comprise). Le jeu, le mod et le fichier reçus doivent être ceux demandés.
     #[allow(clippy::too_many_arguments)]
     pub async fn plan(&self, domaine: &str, mod_id: u64, file_id: u64, choix: Option<&[String]>, ids_recus: &[String], revision_plan: Option<&str>, version: &VersionJeu) -> Resultat<ReponsePlan> {
+        self.plan_cible(domaine, &Cible::Nexus { mod_id, file_id }, choix, ids_recus, revision_plan, version).await
+    }
+
+    /// Contrat 1.79 partie D : le plan d'un fichier de Nexus (comme [`Relais::plan`]) OU d'un mod LOCAL gardé par
+    /// Firehouse (`GET /nexus/{jeu}/local/{mod_local}/plan[?choix=…][&revision_plan=…][&boutique=…]` : ni version du
+    /// jeu, ni repli « Firehouse trop ancien » — la route est née après 1.66). Le `mod_local` est revérifié AVANT tout
+    /// appel ; la réponse doit porter le même.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn plan_cible(&self, domaine: &str, cible: &Cible, choix: Option<&[String]>, ids_recus: &[String], revision_plan: Option<&str>, version: &VersionJeu) -> Resultat<ReponsePlan> {
         verifier_domaine(domaine)?;
+        cible.verifier()?;
         let mut p = Vec::new();
         if let Some(choix) = choix {
             if choix.iter().any(|c| !id_choix_sur(c) || !ids_recus.contains(c)) {
@@ -2531,9 +2578,15 @@ impl<'a> Relais<'a> {
             }
             p.push(format!("revision_plan={r}"));
         }
-        p.extend(version.parametres());
+        if matches!(cible, Cible::Nexus { .. }) {
+            p.extend(version.parametres());
+        }
         p.extend(version.parametre_boutique());
-        let route = format!("/{domaine}/mod/{mod_id}/fichier/{file_id}/plan{}", if p.is_empty() { String::new() } else { format!("?{}", p.join("&")) });
+        let parametres = if p.is_empty() { String::new() } else { format!("?{}", p.join("&")) };
+        let route = match cible {
+            Cible::Nexus { mod_id, file_id } => format!("/{domaine}/mod/{mod_id}/fichier/{file_id}/plan{parametres}"),
+            Cible::Local { mod_local } => format!("/{domaine}/local/{mod_local}/plan{parametres}"),
+        };
         let (statut, o, ra) = self.appeler_brut_sauf(reqwest::Method::GET, &route, None, &[400, 409]).await?;
         let v: Value = serde_json::from_slice(&o).unwrap_or(Value::Null);
         // Contrat 1.66 : un plan calculé pour une AUTRE boutique que celle demandée n'est jamais suivi.
@@ -2551,7 +2604,7 @@ impl<'a> Relais<'a> {
                 let detail = v["detail"].as_str().map(str::trim).filter(|d| !d.is_empty()).unwrap_or("le plan a changé").to_string();
                 // Le nouveau plan, de la forme d'un 200 (jeu, mod et fichier revérifiés) ; absent : illisible.
                 let nouveau = v.get("plan").filter(|p| p.is_object()).ok_or_else(|| Erreur::Serveur(REPONSE_ILLISIBLE.into()))?;
-                let nouveau = lire_plan(nouveau, domaine, mod_id, file_id)?;
+                let nouveau = lire_plan_cible(nouveau, domaine, cible)?;
                 if matches!(nouveau, ReponsePlan::PlanChange { .. }) {
                     return Err(Erreur::Serveur(REPONSE_ILLISIBLE.into()));
                 }
@@ -2563,8 +2616,9 @@ impl<'a> Relais<'a> {
             }
             _ => {}
         }
-        let mut r = lire_plan(&v, domaine, mod_id, file_id)?;
-        if let Some(b) = version.boutique.as_deref() {
+        let mut r = lire_plan_cible(&v, domaine, cible)?;
+        // Un mod local : le plan tel quel (son motif est montré tel quel, jamais remplacé par notre phrase).
+        if let (Some(b), Cible::Nexus { .. }) = (version.boutique.as_deref(), cible) {
             let recue = v.get("boutique").and_then(Value::as_str).is_some();
             // C1 : un Firehouse d'avant 1.66 (boutique ignorée) : son plan ne vaut que pour Steam et GOG.
             if !recue && !reponse_sans_boutique_acceptee(b) {
@@ -2932,20 +2986,40 @@ fn nettoyer_images(l: &mut ListeTous, domaine: &str) {
 
 /// Une réponse 200 de la route du plan → sa variante (pur ; vérifie jeu, mod et fichier).
 pub fn lire_plan(v: &Value, domaine: &str, mod_id: u64, file_id: u64) -> Resultat<ReponsePlan> {
+    lire_plan_cible(v, domaine, &Cible::Nexus { mod_id, file_id })
+}
+
+/// Contrat 1.79 partie D : comme [`lire_plan`], pour un fichier de Nexus OU un mod local. Un plan de mod local porte
+/// SON `mod_local` (absent : seulement pour un arrêt) et jamais de `mod_id` ni de `file_id` (un mod local n'en a pas).
+pub fn lire_plan_cible(v: &Value, domaine: &str, cible: &Cible) -> Resultat<ReponsePlan> {
     let illisible = || Erreur::Serveur(REPONSE_ILLISIBLE.into());
     let autre = || Erreur::Serveur("Firehouse a répondu pour un autre mod.".into());
     let etat = v["etat"].as_str().ok_or_else(illisible)?;
     // Présents et différents : jamais. Absents : seulement pour un arrêt (forme non montrée).
     let jeu_ok = v.get("jeu").is_none_or(|j| j.as_str() == Some(domaine));
-    let mod_ok = v.get("mod_id").is_none_or(|m| m.as_u64() == Some(mod_id));
-    let fichier_ok = v.get("file_id").is_none_or(|f| f.as_u64() == Some(file_id));
-    if !(jeu_ok && mod_ok && fichier_ok) {
+    let (mod_ok, fichier_ok, local_ok) = match cible {
+        Cible::Nexus { mod_id, file_id } => (
+            v.get("mod_id").is_none_or(|m| m.as_u64() == Some(*mod_id)),
+            v.get("file_id").is_none_or(|f| f.as_u64() == Some(*file_id)),
+            v.get("mod_local").is_none_or(Value::is_null),
+        ),
+        Cible::Local { mod_local } => (
+            v.get("mod_id").is_none_or(Value::is_null),
+            v.get("file_id").is_none_or(Value::is_null),
+            v.get("mod_local").is_none_or(|m| m.as_str() == Some(mod_local.as_str())),
+        ),
+    };
+    if !(jeu_ok && mod_ok && fichier_ok && local_ok) {
         return Err(autre());
     }
     match etat {
         "pret" | "a_choisir" => {
             let p: PlanNexus = serde_json::from_value(v.clone()).map_err(|_| illisible())?;
-            if p.jeu.as_deref() != Some(domaine) || p.mod_id != Some(mod_id) || p.file_id != Some(file_id) {
+            let meme = match cible {
+                Cible::Nexus { mod_id, file_id } => p.mod_id == Some(*mod_id) && p.file_id == Some(*file_id),
+                Cible::Local { mod_local } => p.mod_local.as_deref() == Some(mod_local.as_str()) && p.mod_id.is_none() && p.file_id.is_none(),
+            };
+            if p.jeu.as_deref() != Some(domaine) || !meme {
                 return Err(autre());
             }
             Ok(if etat == "pret" { ReponsePlan::Pret(p) } else { ReponsePlan::AChoisir(p) })
@@ -3722,6 +3796,248 @@ impl<'a> Relais<'a> {
             return Err(Erreur::Serveur("Firehouse a répondu pour un autre trainer.".into()));
         }
         Ok(plan)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Contrat 1.79 partie D (30/12) : les mods LOCAUX — des fichiers gardés par Firehouse qui ne viennent pas (ou plus) de
+// Nexus (d'abord le lot Kingdom Hearts de Seb). Même forme que les fichiers Nexus gardés, identifiant à part :
+// `mod_local` = 16 hexadécimaux minuscules, JAMAIS dans `mod_id`. Formes des exemples RÉELS de Firehouse 4.157.0
+// (`fixtures/nexus179/locaux-kh2fm.json`, `local-…json`, `plan-…json`). Un mod adulte = 404 pour un non-admin, partout.
+// Seule la sorte `archive` se pose aujourd'hui (`patch_kh` et `script_lua` attendent les parties B et C du contrat).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Le préfixe ADMIS de l'archive d'un mod local (contrat 1.79 E5) : `/api/jeux/v1/nexus/local/{mod_local}/archive`.
+pub const PREFIXE_ARCHIVE_LOCALE: &str = "/api/jeux/v1/nexus/local/";
+
+/// La seule sorte de mod local que Frogtend sait poser (par un plan `pret`).
+pub const SORTE_POSABLE: &str = "archive";
+
+/// Au plus ce nombre de mods locaux lus pour un jeu (le lot KH de Seb en compte 47).
+pub const PLAFOND_LOCAUX: usize = 500;
+
+/// Dit quand l'identifiant d'un mod local n'est pas valable (rien n'est demandé à Firehouse).
+pub const MOD_LOCAL_INVALIDE: &str = "Ce mod gardé par Firehouse n'a pas un identifiant valable : rien n'est demandé.";
+
+/// Un identifiant de mod local : exactement 16 hexadécimaux MINUSCULES (rien d'autre n'entre dans une route ni un nom
+/// de fichier).
+pub fn mod_local_valable(m: &str) -> bool {
+    m.len() == 16 && m.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Ce qu'un plan, une archive ou une pose désigne : un fichier de Nexus, ou un mod LOCAL gardé par Firehouse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cible {
+    Nexus { mod_id: u64, file_id: u64 },
+    Local { mod_local: String },
+}
+
+impl Cible {
+    /// La cible d'une commande : `mod_local` donné → un mod local (revérifié) ; sinon le fichier de Nexus.
+    pub fn de(mod_id: u64, file_id: u64, mod_local: Option<&str>) -> Resultat<Cible> {
+        match mod_local {
+            Some(l) => {
+                let c = Cible::Local { mod_local: l.to_string() };
+                c.verifier()?;
+                Ok(c)
+            }
+            None => Ok(Cible::Nexus { mod_id, file_id }),
+        }
+    }
+
+    /// Un mod local doit avoir un identifiant valable : vérifié AVANT tout appel.
+    pub fn verifier(&self) -> Resultat<()> {
+        match self {
+            Cible::Local { mod_local } if !mod_local_valable(mod_local) => Err(Erreur::Refus(MOD_LOCAL_INVALIDE.into())),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn mod_local(&self) -> Option<&str> {
+        match self {
+            Cible::Local { mod_local } => Some(mod_local),
+            Cible::Nexus { .. } => None,
+        }
+    }
+
+    /// Pour le journal : des identifiants seulement (`nexus kh2/12/34`, `local kh2/06bc…`).
+    pub fn journal(&self, domaine: &str) -> String {
+        match self {
+            Cible::Nexus { mod_id, file_id } => format!("mod nexus {domaine}/{mod_id}/{file_id}"),
+            Cible::Local { mod_local } => format!("mod local {domaine}/{mod_local}"),
+        }
+    }
+}
+
+/// Le fichier d'un mod local (`pret` seulement) : sa route, sa taille (u64 : la Texture HD de KH2 pèse 5 428 061 294
+/// octets) et son sha256.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FichierLocal {
+    pub url: String,
+    pub taille_octets: u64,
+    pub sha256: String,
+}
+
+/// Le fichier de Nexus qui remplace un mod local (proposé seulement : jamais suivi seul).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemplacePar {
+    pub mod_id: u64,
+    pub file_id: u64,
+    #[serde(default)]
+    pub raison: Option<String>,
+}
+
+/// Un mod local (`GET /nexus/{jeu}/locaux`, ou `/nexus/{jeu}/local/{id}`), RECONTRÔLÉ ([`lire_mod_local`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModLocal {
+    pub mod_local: String,
+    pub nom: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    /// `archive`, `patch_kh`, `script_lua`, `fichier` (chaîne ouverte : une autre sorte attend une version future).
+    pub sorte: String,
+    /// `tous` ou `reserve` (adulte : servi aux seuls admins) ; autre chose est lu `reserve` (au plus prudent).
+    pub public: String,
+    /// `pret` ou `en_preparation` (une autre valeur est lue `en_preparation`).
+    pub etat: String,
+    #[serde(default)]
+    pub fichier: Option<FichierLocal>,
+    #[serde(default)]
+    pub remplace_par: Option<RemplacePar>,
+}
+
+impl ModLocal {
+    /// Servi aux seuls admins : jamais dans un cache commun, et son nom n'entre jamais dans le manifeste commun du PC.
+    pub fn reserve(&self) -> bool {
+        self.public != "tous"
+    }
+
+    /// Une sorte que Frogtend sait poser aujourd'hui (par un plan `pret`).
+    pub fn sorte_posable(&self) -> bool {
+        self.sorte == SORTE_POSABLE
+    }
+
+    /// Le fichier est prêt chez Firehouse (empreinte calculée).
+    pub fn fichier_pret(&self) -> bool {
+        self.etat == "pret" && self.fichier.is_some()
+    }
+}
+
+/// Un texte court d'une réponse : sans caractère de contrôle ni balise, borné (`None` : absent, vide ou douteux).
+fn texte_local(v: &Value, max: usize) -> Option<String> {
+    let t = v.as_str()?.trim();
+    (!t.is_empty() && t.chars().count() <= max && !t.chars().any(|c| c.is_control() || c == '<' || c == '>')).then(|| t.to_string())
+}
+
+/// Un élément de la liste (ou la fiche) d'un mod local, recontrôlé : identifiant valable, pour CE jeu, un nom ; un
+/// fichier seulement s'il est complet (adresse, taille en u64 > 0, sha256) ; un `remplace_par` seulement s'il a ses deux
+/// numéros. `None` : l'élément n'est pas pris (forme non tenue).
+pub fn lire_mod_local(v: &Value, domaine: &str) -> Option<ModLocal> {
+    let mod_local = v["mod_local"].as_str().filter(|m| mod_local_valable(m))?.to_string();
+    if v.get("jeu").is_some_and(|j| j.as_str() != Some(domaine)) {
+        return None;
+    }
+    let nom = texte_local(&v["nom"], 200)?;
+    let sorte = v["sorte"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))?.to_string();
+    let public = if v["public"].as_str() == Some("tous") { "tous" } else { "reserve" }.to_string();
+    let fichier = v.get("fichier").filter(|f| !f.is_null()).and_then(|f| serde_json::from_value::<FichierLocal>(f.clone()).ok()).filter(|f| {
+        f.taille_octets > 0 && f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_hexdigit()) && f.url.len() <= 512
+    });
+    let etat = if v["etat"].as_str() == Some("pret") && fichier.is_some() { "pret" } else { "en_preparation" }.to_string();
+    let remplace_par = v.get("remplace_par").filter(|r| !r.is_null()).and_then(|r| {
+        let (m, f) = (r["mod_id"].as_u64().filter(|m| *m > 0)?, r["file_id"].as_u64().filter(|f| *f > 0)?);
+        Some(RemplacePar { mod_id: m, file_id: f, raison: texte_local(&r["raison"], 300) })
+    });
+    Some(ModLocal { mod_local, nom, version: texte_local(&v["version"], 40), sorte, public, etat, fichier: if etat_pret(&v["etat"]) { fichier } else { None }, remplace_par })
+}
+
+fn etat_pret(e: &Value) -> bool {
+    e.as_str() == Some("pret")
+}
+
+/// La liste servie (`{ok, jeu, mods: [...]}`) → les mods locaux recontrôlés (au plus [`PLAFOND_LOCAUX`], sans doublon
+/// d'identifiant : deux mods du même NOM restent deux mods). Une liste pour un autre jeu : refusée.
+pub fn lire_locaux(v: &Value, domaine: &str) -> Resultat<Vec<ModLocal>> {
+    if v.get("jeu").is_some_and(|j| j.as_str() != Some(domaine)) {
+        return Err(Erreur::Serveur(AUTRE_JEU.into()));
+    }
+    let l = v["mods"].as_array().ok_or_else(|| Erreur::Serveur(REPONSE_ILLISIBLE.into()))?;
+    let mut r: Vec<ModLocal> = Vec::new();
+    for m in l.iter().filter_map(|x| lire_mod_local(x, domaine)) {
+        if r.len() >= PLAFOND_LOCAUX {
+            break;
+        }
+        if !r.iter().any(|x| x.mod_local == m.mod_local) {
+            r.push(m);
+        }
+    }
+    Ok(r)
+}
+
+impl FichierPret {
+    /// Le fichier d'un mod local prêt, revérifié : sorte `archive`, adresse EXACTEMENT `/api/jeux/v1/nexus/local/<son
+    /// id>/archive`, taille et sha256 ; clé des fichiers sur le PC : `local-<id>`.
+    pub fn du_local(m: &ModLocal) -> Resultat<FichierPret> {
+        if !mod_local_valable(&m.mod_local) {
+            return Err(Erreur::Refus(MOD_LOCAL_INVALIDE.into()));
+        }
+        if !m.sorte_posable() {
+            return Err(Erreur::Refus(LOCAL_PLUS_TARD.into()));
+        }
+        let f = m.fichier.as_ref().filter(|_| m.etat == "pret").ok_or_else(|| Erreur::Refus(LOCAL_EN_PREPARATION.into()))?;
+        if f.url != format!("{PREFIXE_ARCHIVE_LOCALE}{}/archive", m.mod_local) {
+            return Err(Erreur::Refus("Firehouse a donné une adresse d'archive non admise : rien n'est téléchargé.".into()));
+        }
+        let sha256 = f.sha256.trim().to_ascii_lowercase();
+        if f.taille_octets == 0 || sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Erreur::Serveur("Firehouse a donné une archive qu'on ne peut pas vérifier : rien n'est téléchargé.".into()));
+        }
+        let route = f.url.strip_prefix(crate::firehouse::PREFIXE).ok_or_else(|| Erreur::Refus("Firehouse a donné une adresse d'archive non admise : rien n'est téléchargé.".into()))?.to_string();
+        Ok(FichierPret { route, cle: format!("local-{}", m.mod_local), taille: f.taille_octets, sha256 })
+    }
+}
+
+/// Une sorte que Frogtend ne pose pas encore (`patch_kh`, `script_lua`, toute autre).
+pub const LOCAL_PLUS_TARD: &str = "🕓 Ce mod s'installera dans une prochaine version de Frogtend.";
+
+/// Le fichier n'est pas encore prêt chez Firehouse (`en_preparation`, ou `fichier` null).
+pub const LOCAL_EN_PREPARATION: &str = "⏳ Firehouse prépare ce fichier, réessaie plus tard.";
+
+/// Le `public` relu d'un mod local n'est plus celui de la liste montrée (passé à `reserve`, ou l'inverse).
+pub const LOCAL_PUBLIC_CHANGE: &str = "Ce mod a changé chez Firehouse depuis l'affichage : relis la page. Rien n'est téléchargé.";
+
+/// Un mod local que Firehouse ne sert plus (404 : retiré, ou caché à ce profil).
+pub const LOCAL_INTROUVABLE: &str = "Firehouse ne garde plus ce mod (ou ne le montre pas à ce profil) : rien n'est téléchargé.";
+
+impl<'a> Relais<'a> {
+    /// `GET /nexus/{jeu}/locaux` : les mods locaux que CE jeton voit. `None` : 404 (jeu inconnu ou caché à ce profil).
+    pub async fn locaux(&self, domaine: &str) -> Resultat<Option<Vec<ModLocal>>> {
+        verifier_domaine(domaine)?;
+        match self.appeler_sauf(reqwest::Method::GET, &format!("/{domaine}/locaux"), None, &[404]).await? {
+            Some(o) => lire_locaux(&lire::<Value>(&o)?, domaine).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// `GET /nexus/{jeu}/local/{mod_local}` (identifiant vérifié AVANT tout appel). `None` : 404 (retiré, ou caché).
+    pub async fn mod_local(&self, domaine: &str, mod_local: &str) -> Resultat<Option<ModLocal>> {
+        verifier_domaine(domaine)?;
+        if !mod_local_valable(mod_local) {
+            return Err(Erreur::Refus(MOD_LOCAL_INVALIDE.into()));
+        }
+        let Some(o) = self.appeler_sauf(reqwest::Method::GET, &format!("/{domaine}/local/{mod_local}"), None, &[404]).await? else { return Ok(None) };
+        let m = lire_mod_local(&lire::<Value>(&o)?, domaine).ok_or_else(|| Erreur::Serveur(REPONSE_ILLISIBLE.into()))?;
+        if m.mod_local != mod_local {
+            return Err(Erreur::Serveur("Firehouse a répondu pour un autre mod.".into()));
+        }
+        Ok(Some(m))
+    }
+
+    /// Le fichier prêt d'un mod local, relu chez Firehouse (pour le téléchargement : jamais d'après une liste gardée), et
+    /// la fiche relue (son `public` est comparé à celui de l'accord).
+    async fn pret_local(&self, domaine: &str, mod_local: &str) -> Resultat<(FichierPret, ModLocal)> {
+        let m = self.mod_local(domaine, mod_local).await?.ok_or_else(|| Erreur::Introuvable(LOCAL_INTROUVABLE.into()))?;
+        Ok((FichierPret::du_local(&m)?, m))
     }
 }
 
@@ -7349,5 +7665,299 @@ mod tests_179 {
         let l: ReponseJeux = serde_json::from_str(r#"{"jeux": [{"domaine": "kingdomhearts2finalmix", "certitude": "haute", "jeux_nexus": [{"domaine": "kingdomhearts2finalmix", "principal": true, "etat": "pret"}, {"domaine": "kingdomheartsfinalmix", "principal": false, "etat": "pret"}]}, {"domaine": "autre", "certitude": "moyenne"}]}"#).unwrap();
         assert_eq!(controler_jeux_nexus(l.jeux[0].jeux_nexus.as_ref()).entrees.len(), 2);
         assert!(l.jeux[1].jeux_nexus.is_none(), "un jeu simple ne porte pas le champ");
+    }
+}
+
+/// Contrat 1.79 partie D : les mods LOCAUX, sur les JSON RÉELS de Firehouse 4.157.0 (30/12, profil non admin) et un faux
+/// serveur (jamais le vrai).
+#[cfg(test)]
+mod tests_179d {
+    use super::*;
+    use httpmock::prelude::*;
+
+    const LOCAUX: &str = include_str!("../fixtures/nexus179/locaux-kh2fm.json");
+    const LOCAL_MP: &str = include_str!("../fixtures/nexus179/local-06bc9a0f9e9c331c.json");
+    const PLAN_MP: &str = include_str!("../fixtures/nexus179/plan-06bc9a0f9e9c331c.json");
+    const KH2: &str = "kingdomhearts2finalmix";
+    const MP: &str = "06bc9a0f9e9c331c";
+
+    fn horloge() -> u64 {
+        1_795_618_800
+    }
+
+    fn v(t: &str) -> Value {
+        serde_json::from_str(t).unwrap()
+    }
+
+    fn sha_de(o: &[u8]) -> String {
+        use sha2::Digest;
+        format!("{:x}", sha2::Sha256::digest(o))
+    }
+
+    /// La fiche réelle de MP Cost Reduction, avec le fichier de test à la place du vrai (351 o).
+    fn fiche_mp(o: &[u8]) -> Value {
+        let mut f = v(LOCAL_MP);
+        f["fichier"]["taille_octets"] = json!(o.len());
+        f["fichier"]["sha256"] = json!(sha_de(o));
+        f
+    }
+
+    #[test]
+    fn la_liste_reelle_de_kh2_se_lit_telle_quelle_deux_mods_du_meme_nom_restent_deux() {
+        let l = lire_locaux(&v(LOCAUX), KH2).unwrap();
+        assert_eq!(l.len(), 18);
+        let mp: Vec<&ModLocal> = l.iter().filter(|m| m.nom == "MP Cost Reduction").collect();
+        assert_eq!(mp.len(), 2, "deux mods du même nom : deux lignes (l'identité est mod_local)");
+        assert_ne!(mp[0].mod_local, mp[1].mod_local);
+        let posables: Vec<&str> = l.iter().filter(|m| m.sorte_posable()).map(|m| m.nom.as_str()).collect();
+        assert_eq!(posables, ["MP Cost Reduction", "Videos en Francais (STEAM)"]);
+        assert!(l.iter().all(|m| m.fichier_pret() && !m.reserve()));
+        // La taille en u64 : la Texture HD de KH2 dépasse 2³² octets.
+        let hd = l.iter().find(|m| m.nom == "Texture HD KH2").unwrap();
+        assert_eq!(hd.fichier.as_ref().unwrap().taille_octets, 5_428_061_294);
+        assert!(hd.fichier.as_ref().unwrap().taille_octets > u64::from(u32::MAX));
+        assert_eq!(hd.sorte, "patch_kh");
+        // `remplace_par` : la proposition d'un admin, lue telle quelle (jamais suivie seule).
+        let m = l.iter().find(|m| m.mod_local == MP).unwrap();
+        assert_eq!(m.remplace_par, Some(RemplacePar { mod_id: 269, file_id: 1109, raison: Some("une version plus récente de ce mod chez Nexus le remplace (choisie par un administrateur)".into()) }));
+        assert_eq!(lire_mod_local(&v(LOCAL_MP), KH2).as_ref(), Some(m), "la fiche seule a la forme d'un élément de la liste");
+        // Pour un autre jeu : refusée.
+        assert!(lire_locaux(&v(LOCAUX), "kingdomheartsfinalmix").is_err());
+    }
+
+    #[test]
+    fn un_element_douteux_est_ecarte_ou_ramene_au_plus_prudent() {
+        let base = || v(LOCAL_MP);
+        for (cle, val) in [("mod_local", json!("06BC9A0F9E9C331C")), ("mod_local", json!("06bc9a0f9e9c331")), ("mod_local", json!("../../etc/passwd00")), ("nom", json!("")), ("nom", json!("<b>x</b>")), ("jeu", json!("autre")), ("sorte", json!("Archive"))] {
+            let mut x = base();
+            x[cle] = val.clone();
+            assert!(lire_mod_local(&x, KH2).is_none(), "{cle} = {val}");
+        }
+        // En préparation, ou fichier abîmé : jamais de fichier (rien ne sera demandé).
+        let mut x = base();
+        x["etat"] = json!("en_preparation");
+        let m = lire_mod_local(&x, KH2).unwrap();
+        assert!(!m.fichier_pret() && m.fichier.is_none());
+        let mut x = base();
+        x["fichier"] = Value::Null;
+        assert_eq!(lire_mod_local(&x, KH2).unwrap().etat, "en_preparation");
+        let mut x = base();
+        x["fichier"]["sha256"] = json!("abc");
+        assert!(!lire_mod_local(&x, KH2).unwrap().fichier_pret());
+        // Un public inconnu vaut « réservé » ; un remplace_par incomplet n'est pas pris.
+        let mut x = base();
+        x["public"] = json!("autre");
+        x["remplace_par"] = json!({"mod_id": 269});
+        let m = lire_mod_local(&x, KH2).unwrap();
+        assert!(m.reserve() && m.remplace_par.is_none());
+    }
+
+    #[test]
+    fn le_fichier_d_un_local_n_est_admis_qu_a_sa_propre_route() {
+        let m = lire_mod_local(&v(LOCAL_MP), KH2).unwrap();
+        let p = FichierPret::du_local(&m).unwrap();
+        assert_eq!(p, FichierPret { route: format!("/nexus/local/{MP}/archive"), cle: format!("local-{MP}"), taille: 351, sha256: "18ca120f502872c8962725f03cd6ec8cba6a9ef8ce73162c727eed9a0c8b855e".into() });
+        let avec = |url: &str| {
+            let mut x = v(LOCAL_MP);
+            x["fichier"]["url"] = json!(url);
+            FichierPret::du_local(&lire_mod_local(&x, KH2).unwrap())
+        };
+        for faux in [
+            "/api/jeux/v1/nexus/local/0e3bb6ad0c159c72/archive".to_string(),
+            format!("/api/jeux/v1/nexus/fichier/{MP}/archive"),
+            format!("https://ailleurs.example/api/jeux/v1/nexus/local/{MP}/archive"),
+            format!("/api/jeux/v1/nexus/local/{MP}/archive?x=1"),
+            format!("/api/jeux/v1/nexus/local/{MP}/../archive"),
+        ] {
+            assert!(avec(&faux).is_err(), "{faux}");
+        }
+        // Une sorte qui attend une version future, un fichier en préparation : refusés.
+        let mut x = v(LOCAL_MP);
+        x["sorte"] = json!("patch_kh");
+        assert!(matches!(FichierPret::du_local(&lire_mod_local(&x, KH2).unwrap()), Err(Erreur::Refus(m)) if m == LOCAL_PLUS_TARD));
+        let mut x = v(LOCAL_MP);
+        x["etat"] = json!("en_preparation");
+        assert!(matches!(FichierPret::du_local(&lire_mod_local(&x, KH2).unwrap()), Err(Erreur::Refus(m)) if m == LOCAL_EN_PREPARATION));
+        // Au-delà de 2³² octets : la taille reste exacte (jamais tronquée).
+        let mut x = v(LOCAL_MP);
+        x["fichier"]["taille_octets"] = json!(5_428_061_294u64);
+        assert_eq!(FichierPret::du_local(&lire_mod_local(&x, KH2).unwrap()).unwrap().taille, 5_428_061_294);
+    }
+
+    #[tokio::test]
+    async fn un_identifiant_invalide_est_refuse_avant_tout_appel() {
+        let s = MockServer::start();
+        let tout = s.mock(|w, t| {
+            w.path_contains("/api/jeux/v1/");
+            t.status(200).json_body(json!({"ok": true}));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let d = tempfile::tempdir().unwrap();
+        for faux in ["06BC9A0F9E9C331C", "06bc9a0f9e9c331", "06bc9a0f9e9c331c0", "06bc9a0f9e9c331g", "../06bc9a0f9e9c3", ""] {
+            assert!(matches!(r.mod_local(KH2, faux).await, Err(Erreur::Refus(m)) if m == MOD_LOCAL_INVALIDE), "{faux}");
+            let cible = Cible::Local { mod_local: faux.into() };
+            assert!(matches!(r.plan_cible(KH2, &cible, None, &[], None, &VersionJeu::default()).await, Err(Erreur::Refus(_))), "{faux}");
+            assert!(matches!(r.telecharger_archive_cible(&src, KH2, &cible, None, None, d.path(), &AtomicBool::new(false), &|_, _, _| {}).await, Err(Erreur::Refus(_))), "{faux}");
+            assert!(Cible::de(1, 2, Some(faux)).is_err());
+        }
+        tout.assert_hits(0);
+        assert_eq!(Cible::de(1, 2, None).unwrap(), Cible::Nexus { mod_id: 1, file_id: 2 });
+        assert_eq!(Cible::de(1, 2, Some(MP)).unwrap().journal(KH2), format!("mod local {KH2}/{MP}"));
+        assert!(std::fs::read_dir(d.path()).unwrap().next().is_none(), "rien n'est écrit sur le PC");
+    }
+
+    #[tokio::test]
+    async fn la_liste_un_404_rend_rien_et_le_plan_reel_inconnu_est_un_arret() {
+        let s = MockServer::start();
+        let liste = s.mock(|w, t| {
+            w.method(GET).path(format!("/api/jeux/v1/nexus/{KH2}/locaux"));
+            t.status(200).json_body(v(LOCAUX));
+        });
+        let cache = s.mock(|w, t| {
+            w.method(GET).path("/api/jeux/v1/nexus/kingdomheartsfinalmix/locaux");
+            t.status(404).json_body(json!({"ok": false, "code": "introuvable"}));
+        });
+        let plan = s.mock(|w, t| {
+            w.method(GET).path(format!("/api/jeux/v1/nexus/{KH2}/local/{MP}/plan")).query_param("boutique", "steam");
+            t.status(200).json_body(v(PLAN_MP));
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        assert_eq!(r.locaux(KH2).await.unwrap().map(|l| l.len()), Some(18));
+        assert_eq!(r.locaux("kingdomheartsfinalmix").await.unwrap(), None);
+        let version = VersionJeu { boutique: Some("steam".into()), affichee: Some("1.0".into()), exe: Some("1.0.0.9".into()) };
+        let p = r.plan_cible(KH2, &Cible::Local { mod_local: MP.into() }, None, &[], None, &version).await.unwrap();
+        // Ni version du jeu (route sans elle), ni repli « Firehouse trop ancien » : le plan tel quel.
+        let ReponsePlan::Arret { etat, motif, p170, .. } = p else { panic!("{p:?}") };
+        assert_eq!((etat.as_str(), motif), ("inconnu", None));
+        assert_eq!(p170.touche_parties_motif.as_deref(), Some("Impossible de le dire avant d'avoir vu les fichiers du mod."));
+        liste.assert_hits(1);
+        cache.assert_hits(1);
+        plan.assert_hits(1);
+    }
+
+    #[test]
+    fn un_plan_de_local_doit_porter_le_meme_mod_local_et_jamais_un_mod_id() {
+        let cible = Cible::Local { mod_local: MP.into() };
+        let mut autre = v(PLAN_MP);
+        autre["mod_local"] = json!("0e3bb6ad0c159c72");
+        assert!(lire_plan_cible(&autre, KH2, &cible).is_err());
+        let mut avec_id = v(PLAN_MP);
+        avec_id["mod_id"] = json!(269);
+        assert!(lire_plan_cible(&avec_id, KH2, &cible).is_err());
+        // Un plan prêt sans son mod_local : refusé ; avec : lu.
+        let pret = json!({"jeu": KH2, "etat": "pret", "revision_plan": "r1", "actions": []});
+        assert!(lire_plan_cible(&pret, KH2, &cible).is_err());
+        let mut pret_local = pret.clone();
+        pret_local["mod_local"] = json!(MP);
+        assert!(matches!(lire_plan_cible(&pret_local, KH2, &cible).unwrap(), ReponsePlan::Pret(p) if p.mod_local.as_deref() == Some(MP) && p.mod_id.is_none()));
+        // Un plan de Nexus qui porterait un mod_local : refusé aussi.
+        let mut nexus = pret.clone();
+        nexus["mod_id"] = json!(269);
+        nexus["file_id"] = json!(1109);
+        nexus["mod_local"] = json!(MP);
+        assert!(lire_plan(&nexus, KH2, 269, 1109).is_err());
+    }
+
+    #[test]
+    fn une_cle_nexus_au_prefixe_des_mods_locaux_est_refusee() {
+        for faux in [format!("/api/jeux/v1/nexus/fichier/local-{MP}/archive"), format!("/api/jeux/v1/nexus/fichier/LOCAL-{MP}/archive")] {
+            assert_eq!(route_archive(&faux), None, "{faux}");
+        }
+        assert!(route_archive("/api/jeux/v1/nexus/fichier/localisation-12-1/archive").is_some(), "seul le préfixe exact `local-`");
+    }
+
+    #[tokio::test]
+    async fn un_public_relu_autre_que_celui_de_l_accord_refuse_sans_rien_telecharger() {
+        let o = b"PK\x03\x04 MP Cost Reduction, archive de test".to_vec();
+        let s = MockServer::start();
+        let mut f = fiche_mp(&o);
+        f["public"] = json!("reserve");
+        let fiche = s.mock(|w, t| {
+            w.method(GET).path(format!("/api/jeux/v1/nexus/{KH2}/local/{MP}"));
+            t.status(200).json_body(f.clone());
+        });
+        let jamais = s.mock(|w, t| {
+            w.path_contains("/archive");
+            t.status(200).header("ETag", format!("\"{}\"", sha_de(&o))).header("X-Sha256", sha_de(&o)).header("X-Complet", "1").body(o.clone());
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+        let g = Mutex::new(Garde::default());
+        let d = tempfile::tempdir().unwrap();
+        let e = Relais::avec(&c, &g, horloge).telecharger_archive_cible(&src, KH2, &Cible::Local { mod_local: MP.into() }, Some("tous"), None, d.path(), &AtomicBool::new(false), &|_, _, _| {}).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Conflit(m) if m == LOCAL_PUBLIC_CHANGE), "{e:?}");
+        fiche.assert_hits(1);
+        jamais.assert_hits(0);
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0, "rien d'écrit");
+        // Le même public des deux côtés : reçu.
+        let a = Relais::avec(&c, &g, horloge).telecharger_archive_cible(&src, KH2, &Cible::Local { mod_local: MP.into() }, Some("reserve"), None, d.path(), &AtomicBool::new(false), &|_, _, _| {}).await;
+        assert_eq!(std::fs::read(&a.unwrap().chemin).unwrap(), o);
+        jamais.assert_hits(1);
+    }
+
+    #[tokio::test]
+    async fn l_archive_d_un_local_se_telecharge_verifiee_et_un_409_relit_la_fiche_une_fois() {
+        let o = b"PK\x03\x04 MP Cost Reduction, archive de test".to_vec();
+        let s = MockServer::start();
+        let fiche = s.mock(|w, t| {
+            w.method(GET).path(format!("/api/jeux/v1/nexus/{KH2}/local/{MP}"));
+            t.status(200).json_body(fiche_mp(&o));
+        });
+        let change = s.mock(|w, t| {
+            w.method(GET).path(format!("/api/jeux/v1/nexus/local/{MP}/archive")).matches(|r| r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case("range"))));
+            t.status(409).json_body(json!({"ok": false, "code": "archive_changee"}));
+        });
+        let entier = s.mock(|w, t| {
+            w.method(GET).path(format!("/api/jeux/v1/nexus/local/{MP}/archive")).matches(|r| !r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case("range"))));
+            t.status(200).header("ETag", format!("\"{}\"", sha_de(&o))).header("X-Sha256", sha_de(&o)).header("X-Complet", "1").body(o.clone());
+        });
+        let c = Client::nouveau(&s.base_url(), "j").unwrap();
+        let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+        let g = Mutex::new(Garde::default());
+        let r = Relais::avec(&c, &g, horloge);
+        let d = tempfile::tempdir().unwrap();
+        // Un début reçu d'une archive qui a changé chez Firehouse : 409, la fiche relue UNE fois, l'archive reçue entière.
+        std::fs::write(d.path().join(format!("local-{MP}.part")), b"ANCIEN").unwrap();
+        std::fs::write(d.path().join(format!("local-{MP}.etag")), "\"ancien\"").unwrap();
+        let a = r.telecharger_archive_cible(&src, KH2, &Cible::Local { mod_local: MP.into() }, Some("tous"), None, d.path(), &AtomicBool::new(false), &|_, _, _| {}).await.unwrap();
+        assert_eq!(a.chemin, d.path().join(format!("local-{MP}.archive")));
+        assert_eq!(std::fs::read(&a.chemin).unwrap(), o, "les octets reçus, comptés");
+        assert_eq!((a.taille, a.sha256.clone()), (o.len() as u64, sha_de(&o)));
+        fiche.assert_hits(2);
+        change.assert_hits(1);
+        entier.assert_hits(1);
+        // Un mod qui n'est pas une archive (patch_kh) : la fiche est lue, l'archive jamais demandée.
+        let s2 = MockServer::start();
+        let mut f2 = fiche_mp(&o);
+        f2["sorte"] = json!("patch_kh");
+        s2.mock(|w, t| {
+            w.method(GET).path(format!("/api/jeux/v1/nexus/{KH2}/local/{MP}"));
+            t.status(200).json_body(f2.clone());
+        });
+        let jamais = s2.mock(|w, t| {
+            w.path_contains("/archive");
+            t.status(200).body(o.clone());
+        });
+        let c2 = Client::nouveau(&s2.base_url(), "j").unwrap();
+        let src2 = crate::source::Source::Firehouse(Client::nouveau(&s2.base_url(), "j").unwrap());
+        let d2 = tempfile::tempdir().unwrap();
+        let e = Relais::avec(&c2, &g, horloge).telecharger_archive_cible(&src2, KH2, &Cible::Local { mod_local: MP.into() }, Some("tous"), None, d2.path(), &AtomicBool::new(false), &|_, _, _| {}).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m == LOCAL_PLUS_TARD), "{e:?}");
+        jamais.assert_hits(0);
+        // Un mod qui n'est plus servi (404) : dit, rien n'est demandé.
+        let s3 = MockServer::start();
+        s3.mock(|w, t| {
+            w.method(GET).path(format!("/api/jeux/v1/nexus/{KH2}/local/{MP}"));
+            t.status(404).json_body(json!({"ok": false}));
+        });
+        let c3 = Client::nouveau(&s3.base_url(), "j").unwrap();
+        let src3 = crate::source::Source::Firehouse(Client::nouveau(&s3.base_url(), "j").unwrap());
+        let e = Relais::avec(&c3, &g, horloge).telecharger_archive_cible(&src3, KH2, &Cible::Local { mod_local: MP.into() }, Some("tous"), None, d2.path(), &AtomicBool::new(false), &|_, _, _| {}).await.unwrap_err();
+        assert!(matches!(&e, Erreur::Introuvable(m) if m == LOCAL_INTROUVABLE), "{e:?}");
     }
 }

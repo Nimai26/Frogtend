@@ -46,6 +46,23 @@
   const epicOccupe = $derived(gratuits.enCours !== null || gratuits.toutEpic || reconnexionEpicEnCours() || confirmationEpicEnCoursDuProfil());
 
   let racine = $state<HTMLElement | null>(null);
+  let boutonToutEpic = $state<HTMLButtonElement | null>(null);
+  let grilleEpic = $state<HTMLElement | null>(null);
+
+  /** m5 (relecture de 0.281.0), comme au bureau : « 🎁 Obtenir » réussi devient « ✅ Dans ta bibliothèque » ; la
+   * sélection, perdue avec le bouton, va sur le « Obtenir » suivant (à la même place), sinon sur « 🎁 Tout obtenir ».
+   * Rien ne bouge si elle est ailleurs ou si le bouton est encore là (échec, attente). */
+  async function obtenirPuisSelection(j: (typeof gratuits.liste)[number], bouton: HTMLElement) {
+    const avant = [...(grilleEpic?.querySelectorAll<HTMLElement>('[data-obtenir]') ?? [])];
+    const i = avant.indexOf(bouton);
+    await obtenir(j, false);
+    await tick();
+    if (bouton.isConnected) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return;
+    const apres = [...(grilleEpic?.querySelectorAll<HTMLElement>('[data-obtenir]') ?? [])];
+    selectionner(apres[Math.max(i, 0)] ?? boutonToutEpic);
+  }
 
   onMount(async () => {
     lireGratuits();
@@ -119,14 +136,14 @@
         <h2 id="canape-epic">🎁 Epic Games</h2>
         {@render etatCompte(epicConnecte, 'Epic')}
         <span class="espace"></span>
-        <button class="btn primary" aria-disabled={epicOccupe} onclick={() => !epicOccupe && obtenirTout(false)}>🎁 Tout obtenir</button>
+        <button class="btn primary" bind:this={boutonToutEpic} aria-disabled={epicOccupe} onclick={() => !epicOccupe && obtenirTout(false)}>🎁 Tout obtenir</button>
       </div>
       <label class="auto">
         <input type="checkbox" checked={etat.profil.gratuits.auto} onchange={(e) => reglerToutSeul('epic', e.currentTarget.checked)} />
         Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert au bureau ; jamais pendant une partie ni dans Taodbox).
       </label>
       {#if gratuits.liste.length}
-        <div class="grille">
+        <div class="grille" bind:this={grilleEpic}>
           {#each gratuits.liste as j (j.slug)}
             <div class="carte">
               <span class="image">
@@ -138,7 +155,7 @@
               {#if j.obtenu}
                 <span class="tag ok">✅ Dans ta bibliothèque</span>
               {:else}
-                <button class="btn primary" aria-disabled={epicOccupe} onclick={() => !epicOccupe && obtenir(j, false)}>
+                <button class="btn primary" data-obtenir aria-disabled={epicOccupe} onclick={(e) => !epicOccupe && obtenirPuisSelection(j, e.currentTarget)}>
                   {gratuits.enCours === j.slug ? 'En cours…' : '🎁 Obtenir'}
                 </button>
               {/if}

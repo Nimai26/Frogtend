@@ -513,6 +513,10 @@ pub struct Manifeste {
     pub mod_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_id: Option<u64>,
+    /// Contrat 1.79 partie D : un mod LOCAL gardé par Firehouse (16 hexadécimaux) ; alors `mod_id` et `file_id` sont
+    /// absents (un mod local n'en a jamais).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_local: Option<String>,
     /// M2c : le texte `sauvegardes` du savoir à la pose (ce que le retrait peut faire aux parties en cours).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sauvegardes: Option<String>,
@@ -2294,6 +2298,8 @@ pub struct InfosPose {
     pub domaine: Option<String>,
     pub mod_id: Option<u64>,
     pub file_id: Option<u64>,
+    /// Contrat 1.79 partie D : un mod local (jamais avec `mod_id`).
+    pub mod_local: Option<String>,
     pub sauvegardes: Option<String>,
     /// M3a (contrat 1.63) : l'outil posé (manifeste d'un OUTIL), les outils exigés par le mod, ses clés `ini_cle`
     /// résolues, ses gestes à la main.
@@ -2317,6 +2323,25 @@ pub fn cle_nexus(domaine: &str, mod_id: u64, file_id: u64) -> String {
     let h = sha2::Sha256::digest(format!("nexus|{domaine}|{mod_id}|{file_id}").as_bytes());
     h.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
+
+/// Contrat 1.79 partie D : la clé du manifeste d'un mod LOCAL (domaine, identifiant) : 16 hexadécimaux, stable, jamais
+/// celle d'un fichier de Nexus.
+pub fn cle_local(domaine: &str, mod_local: &str) -> String {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(format!("local|{domaine}|{mod_local}").as_bytes());
+    h.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// La clé du manifeste de la pose demandée (mod local ou fichier de Nexus).
+pub fn cle_de_la_demande(d: &DemandeNexus) -> String {
+    match d.mod_local.as_deref() {
+        Some(l) => cle_local(&d.domaine, l),
+        None => cle_nexus(&d.domaine, d.mod_id, d.file_id),
+    }
+}
+
+/// Le nom noté au manifeste COMMUN du PC à la place de celui d'un mod réservé (adulte) : jamais son vrai nom.
+pub const NOM_RESERVE: &str = "Mod réservé";
 
 fn refus_regles(quoi: &str) -> Erreur {
     Erreur::Refus(format!("Le plan de pose de ce mod n'est pas valable ({quoi}) : rien n'est installé."))
@@ -2752,6 +2777,7 @@ pub fn installer_regles_controlees(
         domaine: infos.domaine.clone(),
         mod_id: infos.mod_id,
         file_id: infos.file_id,
+        mod_local: infos.mod_local.clone(),
         sauvegardes: infos.sauvegardes.clone(),
         outil: infos.outil.clone(),
         outils_requis: infos.outils_requis.clone(),
@@ -2838,6 +2864,9 @@ pub struct DemandeNexus {
     pub domaine: String,
     pub mod_id: u64,
     pub file_id: u64,
+    /// Contrat 1.79 partie D : un mod LOCAL gardé par Firehouse (16 hexadécimaux) ; alors `mod_id` et `file_id` ne
+    /// valent rien (0) et ne sont jamais notés.
+    pub mod_local: Option<String>,
     pub mod_nom: String,
     /// Le nom d'origine du fichier chez Nexus.
     pub fichier: String,
@@ -4271,7 +4300,11 @@ fn installer_plan_nexus_interne(
     if plan.etat != "pret" {
         return Err(Erreur::Refus("Le plan de pose de ce mod n'est pas prêt : rien n'est installé.".into()));
     }
-    if plan.jeu.as_deref() != Some(d.domaine.as_str()) || plan.mod_id != Some(d.mod_id) || plan.file_id != Some(d.file_id) {
+    let meme_mod = match d.mod_local.as_deref() {
+        Some(l) => crate::nexus_relais::mod_local_valable(l) && plan.mod_local.as_deref() == Some(l) && plan.mod_id.is_none() && plan.file_id.is_none(),
+        None => plan.mod_id == Some(d.mod_id) && plan.file_id == Some(d.file_id) && plan.mod_local.is_none(),
+    };
+    if plan.jeu.as_deref() != Some(d.domaine.as_str()) || !meme_mod {
         return Err(refus_regles("un plan pour un autre mod"));
     }
     if plan.revision_savoir.is_none() || plan.revision_savoir != savoir.revision {
@@ -4456,7 +4489,7 @@ fn installer_plan_nexus_interne(
         fichiers_couverts: Some(couverts),
         seulement_des_ajouts: false,
     };
-    let cle = cle_nexus(&d.domaine, d.mod_id, d.file_id);
+    let cle = cle_de_la_demande(d);
     if installes_dans(garde).iter().any(|m| m.cle == cle) {
         return Err(Erreur::Refus("Ce mod est déjà installé.".into()));
     }
@@ -4584,8 +4617,14 @@ fn installer_plan_nexus_interne(
         cle,
         mod_nom: d.mod_nom.clone(),
         fichier: d.fichier.clone(),
-        depot: format!("nexus/{}/{}", d.domaine, d.mod_id),
-        tag: d.file_id.to_string(),
+        depot: match d.mod_local.as_deref() {
+            Some(l) => format!("local/{}/{l}", d.domaine),
+            None => format!("nexus/{}/{}", d.domaine, d.mod_id),
+        },
+        tag: match d.mod_local.as_deref() {
+            Some(l) => l.to_string(),
+            None => d.file_id.to_string(),
+        },
         sha256_archive: sha.clone(),
         quand: d.quand.clone(),
         steam_buildid: d.steam_buildid.clone(),
@@ -4594,8 +4633,9 @@ fn installer_plan_nexus_interne(
         revision_plan: plan.revision_plan.clone(),
         version_jeu: d.version_jeu.clone(),
         domaine: Some(d.domaine.clone()),
-        mod_id: Some(d.mod_id),
-        file_id: Some(d.file_id),
+        mod_id: Some(d.mod_id).filter(|_| d.mod_local.is_none()),
+        file_id: Some(d.file_id).filter(|_| d.mod_local.is_none()),
+        mod_local: d.mod_local.clone(),
         // MS1 (k, Seb 13/12) : un PRESET ReShade ne touche pas aux parties : le texte des parties du jeu n'est pas noté
         // (son retrait ne le dira donc pas).
         sauvegardes: sauvegardes_a_noter(savoir, plan),
@@ -4626,6 +4666,7 @@ fn installer_plan_nexus_interne(
                 domaine: infos.domaine.clone(),
                 mod_id: infos.mod_id,
                 file_id: infos.file_id,
+                mod_local: infos.mod_local.clone(),
                 sauvegardes: infos.sauvegardes.clone(),
                 outils_requis: infos.outils_requis.clone(),
                 a_activer: infos.a_activer.clone(),
@@ -6761,6 +6802,42 @@ mod tests {
         let plugins = local.join("Skyrim Special Edition/plugins.txt");
         std::fs::write(&plugins, PLUGINS_AVANT).unwrap();
         (jeu, plugins, racines)
+    }
+
+    /// Contrat 1.79 partie D : un mod LOCAL posé par un plan prêt est noté au manifeste par `mod_local` (jamais dans
+    /// `mod_id`), sous sa propre clé ; un mod réservé n'y laisse que le libellé neutre ; un plan pour un fichier de Nexus
+    /// ne pose jamais un mod local (ni l'inverse).
+    #[test]
+    fn un_mod_local_est_note_par_mod_local_jamais_par_mod_id() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, _plugins, racines) = bac_skyrim(d.path());
+        let a = d.path().join("local.zip");
+        archive_skyrim(&a);
+        let savoir: SavoirNexus = serde_json::from_value(ex::v(ex::SAVOIR_SKYRIM)).unwrap();
+        let nexus = plan_de(ex::PLAN_SKYRIM_PRET);
+        let local = PlanNexus { mod_id: None, file_id: None, mod_local: Some("06bc9a0f9e9c331c".into()), ..nexus.clone() };
+        let garde = dossier_mods(&jeu);
+        let choix: Vec<String> = local.fomod.as_ref().unwrap().etapes.iter().flat_map(|e| e.choix.iter().filter(|c| c.choisi == Some(true)).map(|c| c.id.clone())).collect();
+        let dm = DemandeNexus { mod_local: Some("06bc9a0f9e9c331c".into()), mod_nom: NOM_RESERVE.into(), choix: Some(choix), ..demande_pour("skyrimspecialedition", 173, 292849, &a, ex::PLAN_SKYRIM_PRET) };
+        // Le plan d'un fichier de Nexus pour une demande de mod local : refusé, rien n'est posé.
+        let e = installer_plan_nexus(&racines, &garde, &a, &savoir, &nexus, &dm, &|_, _, _| {}).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m.contains("autre mod")), "{e:?}");
+        assert!(installes_dans(&garde).is_empty());
+        // Le plan d'un mod local pour une demande de Nexus : refusé aussi.
+        let dn = DemandeNexus { mod_local: None, ..dm.clone() };
+        assert!(installer_plan_nexus(&racines, &garde, &a, &savoir, &local, &dn, &|_, _, _| {}).is_err());
+        installer_plan_nexus(&racines, &garde, &a, &savoir, &local, &dm, &|_, _, _| {}).unwrap();
+        let m = installes_dans(&garde).into_iter().next().unwrap();
+        assert_eq!(m.cle, cle_local("skyrimspecialedition", "06bc9a0f9e9c331c"));
+        assert_ne!(m.cle, cle_nexus("skyrimspecialedition", 173, 292849));
+        assert_eq!((m.mod_id, m.file_id, m.mod_local.as_deref()), (None, None, Some("06bc9a0f9e9c331c")));
+        assert_eq!((m.depot.as_str(), m.tag.as_str()), ("local/skyrimspecialedition/06bc9a0f9e9c331c", "06bc9a0f9e9c331c"));
+        assert_eq!(m.mod_nom, NOM_RESERVE);
+        // Les prérequis de Nexus ne le comptent jamais.
+        assert!(mods_nexus_poses(&garde, "skyrimspecialedition").is_empty());
+        // Le manifeste commun du PC ne contient aucun nom du mod.
+        let brut = std::fs::read_to_string(garde.join(format!("{}.json", m.cle))).unwrap();
+        assert!(!brut.contains("MP Cost") && !brut.contains("Mod 173"), "{brut}");
     }
 
     /// Contre-relecture M2c (I3) : un original à remettre qui n'est plus à l'abri fait refuser le retrait AVANT de toucher à

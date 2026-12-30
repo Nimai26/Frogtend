@@ -11,6 +11,9 @@ const { f } = vi.hoisted(() => ({
     verifier: vi.fn(async (_p: boolean): Promise<unknown> => ({ connecte: null, retenue: null, confirmable: false })),
     confirmable: vi.fn(async (_p: string, _q: boolean): Promise<boolean | null> => null),
     toast: vi.fn(),
+    // m5 : la liste d'Epic (un jeu par défaut) et l'obtention d'un jeu.
+    liste: vi.fn((): unknown[] => [{ boutique: 'epic', slug: 'jeu-a', titre: 'Jeu A', fin: '2026-12-31', image: null, obtenu: false }]),
+    obtenirEpic: vi.fn(async (_s: string, _p: string, _d: boolean): Promise<unknown> => ({ etat: 'obtenu' })),
   },
 }));
 const gratuitsProfil = $state({
@@ -25,7 +28,8 @@ const gratuitsProfil = $state({
 vi.mock('$lib/api', async (original) => ({
   ...(await original<typeof import('$lib/api')>()),
   api: {
-    gratuitsListe: async () => [{ boutique: 'epic', slug: 'jeu-a', titre: 'Jeu A', fin: '2026-12-31', image: null, obtenu: false }],
+    gratuitsListe: async () => f.liste(),
+    gratuitsObtenirEpic: (s: string, p: string, d: boolean) => f.obtenirEpic(s, p, d),
     gratuitsConnexionEpic: (o: number) => f.connexion(o),
     gratuitsVerifierEpic: (p: boolean) => f.verifier(p),
     gratuitsEpicConfirmable: (p: string, q: boolean) => f.confirmable(p, q),
@@ -118,6 +122,8 @@ beforeEach(() => {
   f.toast.mockClear();
   f.verifier.mockReset().mockResolvedValue({ connecte: null, retenue: null, confirmable: false });
   f.confirmable.mockReset().mockResolvedValue(null);
+  f.liste.mockReset().mockImplementation(() => [{ boutique: 'epic', slug: 'jeu-a', titre: 'Jeu A', fin: '2026-12-31', image: null, obtenu: false }]);
+  f.obtenirEpic.mockReset().mockResolvedValue({ etat: 'obtenu' });
 });
 afterEach(() => cleanup());
 
@@ -288,5 +294,53 @@ describe('0.282.0 : la confirmation automatique du compte, montée', () => {
     gratuits.reussiteConfirmationEpic = { profil: 'flip', quand: Date.now() };
     await attendre();
     expect(screen.queryByText(/Frogtend l’a fait tout seul/)).toBe(null);
+  });
+
+  // m5 (relecture de 0.281.0) : « Obtenir » réussi devient « ✅ Dans ta bibliothèque » ; le focus ne tombe jamais sur
+  // le corps de la page.
+  describe('m5 : le focus après « Obtenir »', () => {
+    const deuxJeux = () => [
+      { boutique: 'epic', slug: 'jeu-a', titre: 'Jeu A', fin: '2026-12-31', image: null, obtenu: false },
+      { boutique: 'epic', slug: 'jeu-b', titre: 'Jeu B', fin: '2026-12-31', image: null, obtenu: false },
+    ];
+    const obtenirs = () => screen.getAllByRole('button', { name: /Obtenir$/ });
+
+    it('le premier obtenu : le focus passe au « Obtenir » suivant', async () => {
+      f.liste.mockImplementation(deuxJeux);
+      render(Page);
+      await attendre();
+      const [a] = obtenirs();
+      a.focus();
+      await fireEvent.click(a);
+      await attendre();
+      expect(f.obtenirEpic).toHaveBeenCalledWith('jeu-a', 'seb', false);
+      expect(a.isConnected).toBe(false);
+      expect(screen.getAllByText('✅ Dans ta bibliothèque')).toHaveLength(1);
+      expect(obtenirs()).toHaveLength(1);
+      expect(document.activeElement).toBe(obtenirs()[0]);
+    });
+
+    it('le dernier obtenu : le focus passe à « 🎁 Tout obtenir »', async () => {
+      render(Page);
+      await attendre();
+      const [a] = obtenirs();
+      a.focus();
+      await fireEvent.click(a);
+      await attendre();
+      expect(screen.queryAllByRole('button', { name: /Obtenir$/ })).toHaveLength(0);
+      expect(document.activeElement).toBe(bouton(/Tout obtenir/));
+    });
+
+    it('un échec (le bouton reste) : le focus ne bouge pas', async () => {
+      f.obtenirEpic.mockResolvedValue({ etat: 'erreur' });
+      render(Page);
+      await attendre();
+      const [a] = obtenirs();
+      a.focus();
+      await fireEvent.click(a);
+      await attendre();
+      expect(a.isConnected).toBe(true);
+      expect(document.activeElement).toBe(a);
+    });
   });
 });

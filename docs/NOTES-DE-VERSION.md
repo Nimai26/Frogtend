@@ -1,5 +1,20 @@
 # Notes de version de Frogtend
 
+## 0.290.0 — 📦 Les mods de ton lot Kingdom Hearts, gardés par Firehouse (contrat 1.79, partie D)
+
+- Dans l'écran des mods d'un jeu de la collection (ex. KH II Final Mix ▸ Recommandés), une nouvelle section
+  « 📦 Gardés par Firehouse » montre les mods de ton lot que Firehouse garde pour toi : nom, version, sorte, taille.
+- Les archives se poseront dès que Firehouse saura où les mettre pour ce jeu ; pour l'instant Frogtend le dit
+  honnêtement (« Impossible de le dire avant d'avoir vu les fichiers du mod. »). Les patchs Kingdom Hearts et les
+  scripts affichent « 🕓 Ce mod s'installera dans une prochaine version de Frogtend. », sans bouton.
+- Quand une version plus récente existe sur Nexus Mods (choisie par un administrateur), « ⬆ Prendre la nouvelle
+  version » ouvre l'accord habituel, avec la taille ; rien ne se télécharge avant ton oui.
+- Un mod réservé aux adultes reste dans le dossier de ton profil ; la liste commune du PC n'en montre jamais le nom
+  (« Mod réservé »), et c'est désormais vrai aussi, dans le doute, pour les mods Nexus.
+- Au bureau comme au canapé ; hors ligne, la dernière liste reste visible, sans pose possible.
+- 🛒 Boutiques : après « Obtenir », la sélection passe au jeu suivant (ou à « Tout obtenir ») au lieu de se perdre,
+  au bureau comme à la manette.
+
 ## 0.289.1 — 🧊 Frogtend ne peut plus se figer en ouvrant deux fois la même fiche
 
 - Un défaut rare pouvait figer une partie de Frogtend pour toujours : ouvrir la fiche d'un jeu pendant que Frogtend

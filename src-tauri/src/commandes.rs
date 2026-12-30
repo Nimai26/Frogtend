@@ -16413,7 +16413,18 @@ async fn retirer_mod_depose(
 /// est noté) : `retrait_ok` (code `ligne_disparue` si un réglage n'a pas pu être remis) ou `retrait_echec` (avec son
 /// code). Gardé dans la file du profil, envoyé en fond. Jamais un chemin ni un texte.
 fn noter_retour_retrait(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Session>, m: &crate::mods::Manifeste, r: &Resultat<crate::mods::Retrait>, code_note: Option<&'static str>) {
-    let Some(jeu) = m.domaine.clone() else { return };
+    let Some(retour) = retour_de_retrait(m, r, code_note) else { return };
+    let _ = crate::retours_pose::ajouter(&s.dossier, retour);
+    mods_pc::envoyer_retours_en_fond(app, s);
+}
+
+/// Le retour de retrait à noter pour Firehouse, ou rien : sans domaine Nexus, ou pour un mod LOCAL (contrat 1.79
+/// partie D : aucun retour de pose ni de retrait pour un mod gardé par Firehouse, il n'a pas de `mod_id`).
+fn retour_de_retrait(m: &crate::mods::Manifeste, r: &Resultat<crate::mods::Retrait>, code_note: Option<&'static str>) -> Option<crate::nexus_relais::Retour> {
+    if m.mod_local.is_some() {
+        return None;
+    }
+    let jeu = m.domaine.clone()?;
     let (mod_id, file_id, outil) = match &m.outil {
         Some(o) => (None, None, Some(o.cle.clone())),
         None => (m.mod_id, m.file_id, None),
@@ -16435,8 +16446,24 @@ fn noter_retour_retrait(app: &AppHandle, s: &std::sync::Arc<crate::noyau::Sessio
         code,
         le: crate::mods_outils::iso_utc(crate::nexus_relais::maintenant_unix()),
     };
-    let _ = crate::retours_pose::ajouter(&s.dossier, retour);
-    mods_pc::envoyer_retours_en_fond(app, s);
+    Some(retour)
+}
+
+#[cfg(test)]
+mod tests_179d_retrait {
+    use super::*;
+
+    #[test]
+    fn aucun_retour_de_retrait_pour_un_mod_local() {
+        let nexus = crate::mods::Manifeste { domaine: Some("kingdomhearts2finalmix".into()), mod_id: Some(12), file_id: Some(34), ..Default::default() };
+        let ok: Resultat<crate::mods::Retrait> = Ok(Default::default());
+        let r = retour_de_retrait(&nexus, &ok, None).expect("un mod de Nexus garde son retour");
+        assert_eq!((r.mod_id, r.file_id, r.evenement.as_str()), (Some(12), Some(34), "retrait_ok"));
+        let local = crate::mods::Manifeste { domaine: Some("kingdomhearts2finalmix".into()), mod_local: Some("06bc9a0f9e9c331c".into()), ..Default::default() };
+        assert!(retour_de_retrait(&local, &ok, None).is_none());
+        assert!(retour_de_retrait(&local, &Err(Erreur::Disque("x".into())), None).is_none(), "ni en échec");
+        assert!(retour_de_retrait(&crate::mods::Manifeste::default(), &ok, None).is_none(), "sans domaine : rien");
+    }
 }
 
 // --- Lot M1 (✅ Seb 25/11) : les mods posés par VORTEX (`mods_vortex`) — repérés, diagnostiqués, retirés avec preuve

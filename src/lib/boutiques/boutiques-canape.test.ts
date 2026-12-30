@@ -30,7 +30,7 @@ describe('🛒 Boutiques au canapé', () => {
   it('aria-disabled, jamais disabled ; chaque action a son gardien', () => {
     expect(CANAPE).not.toMatch(/\sdisabled=/);
     expect(CANAPE).toContain('onclick={() => !epicOccupe && obtenirTout(false)}');
-    expect(CANAPE).toContain('onclick={() => !epicOccupe && obtenir(j, false)}');
+    expect(CANAPE).toContain('onclick={(e) => !epicOccupe && obtenirPuisSelection(j, e.currentTarget)}');
     expect(CANAPE).toContain("onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog', false)}");
   });
 
@@ -55,5 +55,13 @@ describe('🛒 Boutiques au canapé', () => {
     expect(messageConnexionAuBureau('PlayStation')).toBe('🔑 Connecte-toi à PlayStation depuis le bureau (page 🛒 Boutiques), puis réessaie.');
     expect(texteEchecClic('passage-reporte:partie').ton).toBe('erreur');
     expect(texteEchecClic('réseau coupé')).toEqual({ texte: 'Impossible : réseau coupé', ton: 'erreur' });
+  });
+
+  it('m5 : « Obtenir » réussi (devenu « ✅ Dans ta bibliothèque ») : la sélection va au suivant ou sur « Tout obtenir », par selectionner()', () => {
+    expect(CANAPE).toMatch(/data-obtenir[^>]*onclick=\{\(e\) => !epicOccupe && obtenirPuisSelection\(j, e\.currentTarget\)\}/);
+    expect(CANAPE).toContain('bind:this={boutonToutEpic}');
+    expect(CANAPE).toContain('<div class="grille" bind:this={grilleEpic}>');
+    expect(CANAPE).toContain('selectionner(apres[Math.max(i, 0)] ?? boutonToutEpic);');
+    expect(CANAPE).not.toMatch(/onfocus/);
   });
 });

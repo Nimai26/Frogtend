@@ -609,12 +609,14 @@ export async function poser(p: Parcours, x: APoser): Promise<boolean> {
 
 /** ⬇ Installe un mod de la liste « Tous les mods » (accord chiffré d'abord). `compatibilite` : le verdict de la liste,
  * dit dans l'accord s'il est douteux. `nomsConnus` : les noms des mods des listes affichées (un prérequis sans fiche
- * est dit par son nom). `true` : posé. */
+ * est dit par son nom). `fileId` (contrat 1.79 partie D, « ⬆ Prendre la nouvelle version » d'un mod gardé par
+ * Firehouse) : le fichier imposé (sinon le principal le plus récent). `true` : posé. */
 export async function installerModNexus(
   id: number,
   domaine: string,
   mod: { mod_id: number; nom: string; compatibilite?: CompatibiliteModPc | null },
   nomsConnus: Map<number, string> = new Map(),
+  fileId: number | null = null,
 ): Promise<boolean> {
   const j = tele.jeux[id];
   if (!j) return false;
@@ -626,7 +628,7 @@ export async function installerModNexus(
   try {
     // MS3a : la préparation D'ABORD — elle ne fait que lire (le plan compris : rien n'est préparé chez Firehouse). Un mod
     // que son plan refuse (ou un prérequis requis refusé) : dit dans une fenêtre à un seul « OK », sans aucun accord.
-    const prep = await api.modsPcPreparer(id, domaine, mod.mod_id, null, profil);
+    const prep = await api.modsPcPreparer(id, domaine, mod.mod_id, fileId, profil);
     if (prep.refus) {
       await informer(`🧩 ${mod.nom}`, prep.refus);
       return false;

@@ -757,6 +757,8 @@ pub fn run() {
             commandes::mods_pc::mods_pc_preparer,
             commandes::mods_pc::mods_pc_obtenir,
             commandes::mods_pc::mods_pc_plan,
+            commandes::mods_pc::mods_pc_locaux,
+            commandes::mods_pc::mods_pc_local_plan,
             commandes::mods_pc::mods_pc_telecharger,
             commandes::mods_pc::lanceur_du_jeu_ouvert,
             commandes::mods_pc::mods_pc_poser,

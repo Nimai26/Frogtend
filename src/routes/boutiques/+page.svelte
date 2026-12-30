@@ -91,6 +91,22 @@
   let boutonChangerEpic = $state<HTMLButtonElement | null>(null);
   let boutonConnecterEpic = $state<HTMLButtonElement | null>(null);
   let boutonConfirmerEpic = $state<HTMLButtonElement | null>(null);
+  let boutonToutEpic = $state<HTMLButtonElement | null>(null);
+  let grilleEpic = $state<HTMLElement | null>(null);
+  /** m5 (relecture de 0.281.0) : « 🎁 Obtenir » réussi devient « ✅ Dans ta bibliothèque » (une étiquette) : le focus,
+   * tombé sur le corps de la page, va sur le « Obtenir » suivant (à la même place), sinon sur « 🎁 Tout obtenir ».
+   * Rien ne bouge si le focus est ailleurs (la personne l'a déplacé) ou si le bouton est encore là (échec, attente). */
+  async function obtenirPuisFocus(j: (typeof gratuits.liste)[number], bouton: HTMLElement) {
+    const avant = [...(grilleEpic?.querySelectorAll<HTMLElement>('[data-obtenir]') ?? [])];
+    const i = avant.indexOf(bouton);
+    await obtenir(j, false);
+    await tick();
+    if (bouton.isConnected) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return;
+    const apres = [...(grilleEpic?.querySelectorAll<HTMLElement>('[data-obtenir]') ?? [])];
+    (apres[Math.max(i, 0)] ?? boutonToutEpic)?.focus();
+  }
   // Pas un `$state` : l'effet ne dépend que du booléen `alerteNonRetenue`.
   let focusApresAlerte = false;
   async function meReconnecter() {
@@ -247,7 +263,7 @@
       {:else}
         <button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>🔑 Se connecter à Epic</button>
       {/if}
-      <button class="btn primary" onclick={siEpicLibre(siObtentionLibre(siPasDeConfirmation(() => obtenirTout(false))))} aria-disabled={epicAttend || obtentionEnCours || confirmationEpic}>🎁 Tout obtenir</button>
+      <button class="btn primary" bind:this={boutonToutEpic} onclick={siEpicLibre(siObtentionLibre(siPasDeConfirmation(() => obtenirTout(false))))} aria-disabled={epicAttend || obtentionEnCours || confirmationEpic}>🎁 Tout obtenir</button>
     </div>
     <!-- Lot LU2b-1 (Seb 22/12) : connecté sans « Se souvenir de moi », la connexion ne tiendra que quelques heures ; ou la
          connexion a expiré, ou Epic demande de confirmer le compte (0.281.0 : une seule ligne, une seule région
@@ -267,7 +283,7 @@
       Les obtenir tout seul (une fois par jour, quand Frogtend est ouvert ; jamais pendant une partie ni dans Taodbox). Si Epic demande de confirmer ton compte, Frogtend le fait aussi tout seul, sans mot de passe ; s’il n’y arrive pas, il te le dit. Si ta connexion expire, aucune page ne s’affiche toute seule.
     </label>
     {#if gratuits.liste.length}
-      <div class="grille offerts">
+      <div class="grille offerts" bind:this={grilleEpic}>
         {#each gratuits.liste as j (j.slug)}
           <div class="carte">
             <span class="image">
@@ -280,7 +296,7 @@
             {#if j.obtenu}
               <span class="tag ok">✅ Dans ta bibliothèque</span>
             {:else}
-              <button class="btn petit primary" onclick={siObtentionLibre(siPasDeConfirmation(() => obtenir(j, false)))} aria-disabled={obtentionEnCours || confirmationEpic}>
+              <button class="btn petit primary" data-obtenir onclick={(e) => siObtentionLibre(siPasDeConfirmation(() => obtenirPuisFocus(j, e.currentTarget)))()} aria-disabled={obtentionEnCours || confirmationEpic}>
                 {gratuits.enCours === j.slug ? (verificationEpic ? '⏳ Vérification du compte…' : 'En cours…') : '🎁 Obtenir'}
               </button>
             {/if}

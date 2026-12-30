@@ -2127,6 +2127,228 @@ pub async fn mods_pc_plan(
     Ok(vu)
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Contrat 1.79 partie D (30/12) : les mods LOCAUX gardés par Firehouse (« 📦 Gardés par Firehouse »). La liste est
+// gardée pour CE profil et CE jeu de Nexus (`mods-pc/locaux/<domaine>.json`, jamais dans un cache commun : un mod
+// réservé n'y est vu que par le profil qui l'a reçu). Un 404 (jeu inconnu ou caché à ce profil) l'efface sans rien
+// dire de plus ; Firehouse injoignable : la dernière liste gardée est montrée, marquée hors ligne (rien ne se pose
+// depuis elle). Seule la sorte `archive` se pose, par un plan `pret` ; toute autre sorte (et un fichier pas encore
+// prêt) est refusée ICI, sans aucun appel. Aucun retour de pose pour un mod local.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Au-delà, la liste gardée n'est ni écrite ni lue (47 mods KH : une dizaine de Ko).
+const LOCAUX_GARDES_MAX: u64 = 1024 * 1024;
+
+/// Le fichier de la liste des mods locaux de `domaine` (déjà vérifié) pour ce profil.
+pub(crate) fn fichier_locaux(dossier_profil: &std::path::Path, domaine: &str) -> std::path::PathBuf {
+    dossier_profil.join(DOSSIER_JEUX_NEXUS).join("locaux").join(format!("{domaine}.json"))
+}
+
+/// La liste gardée, RECONTRÔLÉE à chaque lecture (absente, trop grosse ou illisible : `None`).
+pub(crate) fn lire_locaux_gardes(dossier_profil: &std::path::Path, domaine: &str) -> Option<(Vec<nr::ModLocal>, u64)> {
+    let v: serde_json::Value = serde_json::from_slice(&lire_borne(&fichier_locaux(dossier_profil, domaine), LOCAUX_GARDES_MAX)?).ok()?;
+    let le = v.get("garde_le_ms")?.as_u64()?;
+    Some((nr::lire_locaux(&serde_json::json!({ "mods": v.get("mods")? }), domaine).ok()?, le))
+}
+
+fn garder_locaux(s: &crate::noyau::Session, domaine: &str, mods: &[nr::ModLocal], garde_le_ms: u64) {
+    let Ok(o) = serde_json::to_vec(&serde_json::json!({ "garde_le_ms": garde_le_ms, "mods": mods })) else { return };
+    if o.len() as u64 <= LOCAUX_GARDES_MAX {
+        let _ = s.garder_fichier(&fichier_locaux(&s.dossier, domaine), &o);
+    }
+}
+
+/// Un mod local, tel que l'écran le reçoit (`pose` : posé par Frogtend dans ce jeu).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ModLocalVu {
+    #[serde(flatten)]
+    pub m: nr::ModLocal,
+    pub pose: bool,
+}
+
+/// La liste des mods locaux : reçue (`hors_ligne` faux), ou la dernière gardée quand Firehouse ne répond pas.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LocauxVus {
+    pub mods: Vec<ModLocalVu>,
+    /// Quand la liste montrée a été reçue (millisecondes depuis 1970).
+    pub garde_le_ms: Option<u64>,
+    pub hors_ligne: bool,
+}
+
+/// Ce que devient la lecture de la liste (pur, sauf le fichier du profil) : reçue → gardée ; 404 → effacée, liste vide ;
+/// 401 → effacée, l'erreur remonte ; panne passagère → la dernière liste gardée (sinon l'erreur) ; autre refus → l'erreur.
+pub(crate) fn resultat_locaux(s: &crate::noyau::Session, domaine: &str, r: Resultat<Option<Vec<nr::ModLocal>>>, maintenant: u64, poses: &[String]) -> Resultat<LocauxVus> {
+    let vus = |mods: Vec<nr::ModLocal>| mods.into_iter().map(|m| ModLocalVu { pose: poses.contains(&m.mod_local), m }).collect::<Vec<_>>();
+    match r {
+        Ok(Some(mods)) => {
+            garder_locaux(s, domaine, &mods, maintenant);
+            Ok(LocauxVus { mods: vus(mods), garde_le_ms: Some(maintenant), hors_ligne: false })
+        }
+        Ok(None) => {
+            let _ = std::fs::remove_file(fichier_locaux(&s.dossier, domaine));
+            Ok(LocauxVus { mods: Vec::new(), garde_le_ms: None, hors_ligne: false })
+        }
+        Err(e @ Erreur::JetonRefuse(_)) => {
+            let _ = std::fs::remove_file(fichier_locaux(&s.dossier, domaine));
+            Err(e)
+        }
+        Err(e) if nr::panne_passagere(&e) => match lire_locaux_gardes(&s.dossier, domaine) {
+            Some((mods, le)) => Ok(LocauxVus { mods: vus(mods), garde_le_ms: Some(le), hors_ligne: true }),
+            None => Err(e),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+/// Les mods locaux de `domaine` posés par Frogtend dans ce dossier de garde (manifestes lus).
+pub fn locaux_poses(garde: &std::path::Path, domaine: &str) -> Vec<String> {
+    crate::mods::installes_dans(garde).into_iter().filter(|m| m.etat == "installe" && m.domaine.as_deref() == Some(domaine)).filter_map(|m| m.mod_local).collect()
+}
+
+/// 📦 Les mods locaux du jeu de Nexus `domaine` (le sous-jeu choisi d'une collection) que CE profil voit.
+#[tauri::command]
+pub async fn mods_pc_locaux(noyau: State<'_, Noyau>, id: i64, domaine: String, profil: Option<String>) -> Resultat<LocauxVus> {
+    verifier_domaine_pc(&domaine)?;
+    let j = noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let r = relais.locaux(&domaine).await;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    let (g, d2) = (garde_mods(&j), domaine.clone());
+    let poses = tauri::async_runtime::spawn_blocking(move || g.map(|g| locaux_poses(&g, &d2)).unwrap_or_default()).await.unwrap_or_default();
+    let v = resultat_locaux(&s, &domaine, r, maintenant_ms(), &poses);
+    match &v {
+        Ok(l) => noyau.journaliser(&format!("mods locaux {domaine} : {} lu(s){}", l.mods.len(), if l.hors_ligne { ", liste gardée (hors ligne)" } else { "" })),
+        Err(_) => noyau.journaliser(&format!("mods locaux {domaine} : pas lus")),
+    }
+    v
+}
+
+/// Un retour de pose est-il à noter ? Jamais pour un mod LOCAL (Firehouse refuse un champ inconnu dans `POST
+/// /nexus/retours`), ni pour un refus dû à un état de ce PC (`pas_de_retour`).
+pub(crate) fn retour_de_pose_a_noter(cible: &nr::Cible, suivi: &crate::mods::SuiviPose) -> bool {
+    !suivi.pas_de_retour && matches!(cible, nr::Cible::Nexus { .. })
+}
+
+/// Refusé un mod local dans un pack (jamais servi ainsi).
+pub const LOCAL_DANS_UN_PACK: &str = "Un mod gardé par Firehouse ne s'installe pas dans un pack.";
+
+/// Un mod qui n'est pas (ou plus) dans la liste gardée pour ce profil.
+pub const LOCAL_A_RELIRE: &str = "Ce mod n'est pas dans la liste des mods gardés par Firehouse : relis la page.";
+
+/// Le mod local de la liste gardée pour ce profil, s'il se pose AUJOURD'HUI (sorte `archive`, fichier prêt) ; sinon le
+/// refus, sans AUCUN appel à Firehouse.
+pub(crate) fn local_posable(dossier_profil: &std::path::Path, domaine: &str, mod_local: &str, pack: Option<bool>) -> Resultat<nr::ModLocal> {
+    if !nr::mod_local_valable(mod_local) {
+        return Err(Erreur::Refus(nr::MOD_LOCAL_INVALIDE.into()));
+    }
+    if pack == Some(true) {
+        return Err(Erreur::Refus(LOCAL_DANS_UN_PACK.into()));
+    }
+    let m = lire_locaux_gardes(dossier_profil, domaine).and_then(|(l, _)| l.into_iter().find(|m| m.mod_local == mod_local)).ok_or_else(|| Erreur::Refus(LOCAL_A_RELIRE.into()))?;
+    if !m.sorte_posable() {
+        return Err(Erreur::Refus(nr::LOCAL_PLUS_TARD.into()));
+    }
+    if !m.fichier_pret() {
+        return Err(Erreur::Refus(nr::LOCAL_EN_PREPARATION.into()));
+    }
+    Ok(m)
+}
+
+/// Le dossier de travail d'un téléchargement : celui du jeu (commun au PC), sauf pour un mod local RÉSERVÉ, gardé dans
+/// le dossier du profil (jamais dans un cache commun).
+pub(crate) fn dossier_de_travail(dossier_profil: &std::path::Path, garde: &std::path::Path, local: Option<&nr::ModLocal>) -> std::path::PathBuf {
+    match local {
+        Some(m) if m.reserve() => dossier_profil.join(DOSSIER_JEUX_NEXUS).join("telechargements"),
+        _ => garde.join("telechargements"),
+    }
+}
+
+/// Le nom et le fichier notés au manifeste COMMUN du PC : pour un mod local, le nom de la liste gardée (jamais celui
+/// envoyé par l'écran) et son nom d'origine s'il est connu. Un libellé neutre et AUCUN nom de fichier (il dirait le nom
+/// du mod) dans le doute, comme [`crate::mods::FicheCourte::de`] : un mod local réservé ; un mod de Nexus dont la fiche
+/// n'est pas pour `tous` ; un mod de Nexus SANS fiche lisible posé par un profil ADMIN (lui seul peut recevoir un mod
+/// adulte : un autre profil n'en voit jamais, Firehouse le garantit, et garde donc le nom).
+pub(crate) fn noms_pour_le_manifeste(nom: &str, fichier: &str, nom_d_origine: Option<&str>, local: Option<&nr::ModLocal>, fiche: Option<&nr::FicheNexus>, admin: bool) -> (String, String) {
+    let reserve_nexus = match fiche {
+        Some(f) => f.public.as_deref() != Some("tous"),
+        None => admin,
+    };
+    match local {
+        Some(m) if m.reserve() => (crate::mods::NOM_RESERVE.into(), String::new()),
+        Some(m) => (m.nom.clone(), nom_d_origine.unwrap_or_default().to_string()),
+        None if reserve_nexus => (crate::mods::NOM_RESERVE.into(), String::new()),
+        None => (nom.to_string(), fichier.to_string()),
+    }
+}
+
+/// La fiche relue d'un mod local n'a plus le `public` de la liste gardée : la liste est effacée (relue à l'affichage
+/// suivant ; jamais un nom ou un état d'avant pris pour vrai).
+pub(crate) fn oublier_locaux_si_public_change(dossier_profil: &std::path::Path, domaine: &str, e: &Erreur) {
+    if matches!(e, Erreur::Conflit(m) if m == nr::LOCAL_PUBLIC_CHANGE) {
+        let _ = std::fs::remove_file(fichier_locaux(dossier_profil, domaine));
+    }
+}
+
+/// Un plan de mod local arrêté : le motif de Firehouse TEL QUEL (sinon ce que le plan dit des parties, sinon notre
+/// phrase) — aujourd'hui, tout plan KH est `inconnu` (« Impossible de le dire avant d'avoir vu les fichiers du mod. »).
+pub fn vu_du_plan_local(r: nr::ReponsePlan) -> PlanVu {
+    match r {
+        nr::ReponsePlan::Arret { etat, motif, texte, p170, .. } => {
+            let net = |x: Option<String>| x.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+            let message = net(motif).or_else(|| net(p170.touche_parties_motif)).unwrap_or_else(|| nr::texte_arret(&etat, None, texte.as_deref()));
+            let cause = if CAUSES_ARRET.contains(&etat.as_str()) { etat } else { "autre".into() };
+            PlanVu::Arret { message, cause }
+        }
+        nr::ReponsePlan::PlanChange { detail, nouveau } => PlanVu::PlanChange { detail, nouveau: Box::new(vu_du_plan_local(*nouveau)) },
+        autre => vu_du_plan(autre),
+    }
+}
+
+/// 📦 Le plan d'un mod LOCAL (sorte `archive` et fichier prêt seulement : sinon refusé sans appel). `choix` : TOUS les
+/// choix faits (cumulés) ; `revision_plan` : jamais avec de nouveaux choix.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn mods_pc_local_plan(
+    app: AppHandle,
+    noyau: State<'_, Noyau>,
+    id: i64,
+    domaine: String,
+    mod_local: String,
+    choix: Option<Vec<String>>,
+    ids_recus: Vec<String>,
+    revision_plan: Option<String>,
+    profil: Option<String>,
+) -> Resultat<PlanVu> {
+    verifier_domaine_pc(&domaine)?;
+    let cible = nr::Cible::de(0, 0, Some(&mod_local))?;
+    let j = noyau.jeu_visible(id).await?;
+    let s = noyau.session().await?;
+    meme_profil(&s, &profil)?;
+    refuser_si_pose_manuelle(&s, id, &domaine)?;
+    local_posable(&s.dossier, &domaine, &mod_local, None)?;
+    let relais = nr::Relais::nouveau(client_relais(&s)?);
+    let choix = choix_nets(choix);
+    let version = nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: None };
+    let r = relais.plan_cible(&domaine, &cible, choix.as_deref(), &ids_recus, revision_plan.as_deref(), &version).await?;
+    if s.est_perimee() {
+        return Err(Erreur::Perimee("Le profil a changé.".into()));
+    }
+    let garde = garde_mods(&j);
+    let vu = plan_complete(&s, &relais, vu_du_plan_local(r), garde.as_deref(), outils_pc(&app).ok().map(|o| o.garde).as_deref()).await;
+    // Lot 1.77 (un outil lancé pendant la pose, un XML réglé) : pas pour un mod local.
+    let vu = if plan_construit(&vu) {
+        PlanVu::Arret { message: "Ce mod demande un outil pendant sa pose : Frogtend ne le fait pas encore pour un mod gardé par Firehouse. Rien n'est installé.".into(), cause: "autre".into() }
+    } else {
+        vu
+    };
+    noyau.journaliser(&format!("{} : plan {}", cible.journal(&domaine), journal_plan(&vu)));
+    Ok(vu)
+}
+
 /// Lot 1.77 : un plan prêt (ou celui d'un 409) lance-t-il un outil ou règle-t-il un XML ?
 fn plan_construit(vu: &PlanVu) -> bool {
     match vu {
@@ -2259,13 +2481,33 @@ pub async fn archive_puis_plan(
     arret: &std::sync::atomic::AtomicBool,
     progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
 ) -> Resultat<std::result::Result<(nr::ArchiveObtenue, nr::PlanNexus), PlanVu>> {
-    let archive = relais.telecharger_archive(source, domaine, mod_id, file_id, None, dossier_travail, arret, progres).await?;
-    match relais.plan(domaine, mod_id, file_id, choix, ids_recus, Some(revision_plan), version).await? {
+    archive_puis_plan_cible(relais, source, domaine, &nr::Cible::Nexus { mod_id, file_id }, None, choix, ids_recus, revision_plan, version, dossier_travail, arret, progres).await
+}
+
+/// Contrat 1.79 partie D : comme [`archive_puis_plan`], pour un fichier de Nexus OU un mod LOCAL gardé par Firehouse
+/// (`public_attendu` : celui de la liste de l'accord, revérifié sur la fiche relue).
+#[allow(clippy::too_many_arguments)]
+pub async fn archive_puis_plan_cible(
+    relais: &nr::Relais<'_>,
+    source: &crate::source::Source,
+    domaine: &str,
+    cible: &nr::Cible,
+    public_attendu: Option<&str>,
+    choix: Option<&[String]>,
+    ids_recus: &[String],
+    revision_plan: &str,
+    version: &nr::VersionJeu,
+    dossier_travail: &std::path::Path,
+    arret: &std::sync::atomic::AtomicBool,
+    progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
+) -> Resultat<std::result::Result<(nr::ArchiveObtenue, nr::PlanNexus), PlanVu>> {
+    let archive = relais.telecharger_archive_cible(source, domaine, cible, public_attendu, None, dossier_travail, arret, progres).await?;
+    match relais.plan_cible(domaine, cible, choix, ids_recus, Some(revision_plan), version).await? {
         // M3b : une archive à DÉPOSER (Fluffy) dont le nom d'origine n'est pas connu (reçue avant 0.246, ou nom vide) :
         // reçue de nouveau, UNE fois, pour lire son nom (seulement dans ce cas).
         nr::ReponsePlan::Pret(p) if archive.nom_d_origine.is_none() && plan_depose(&p) => {
             oublier_archive(&archive);
-            let archive = relais.telecharger_archive(source, domaine, mod_id, file_id, None, dossier_travail, arret, progres).await?;
+            let archive = relais.telecharger_archive_cible(source, domaine, cible, public_attendu, None, dossier_travail, arret, progres).await?;
             Ok(Ok((archive, p)))
         }
         nr::ReponsePlan::Pret(p) => Ok(Ok((archive, p))),
@@ -2332,10 +2574,17 @@ pub async fn mods_pc_telecharger(
     outils_acceptes: Option<Vec<String>>,
     outils_maj: Option<Vec<String>>,
     pack: Option<bool>,
+    mod_local: Option<String>,
 ) -> Resultat<ResultatTelechargement> {
     verifier_domaine_pc(&domaine)?;
+    // Contrat 1.79 partie D : un mod local (identifiant revérifié AVANT tout appel), jamais dans un pack.
+    let cible = nr::Cible::de(mod_id, file_id, mod_local.as_deref())?;
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
+    let local = match &cible {
+        nr::Cible::Local { mod_local } => Some(local_posable(&s.dossier, &domaine, mod_local, pack)?),
+        nr::Cible::Nexus { .. } => None,
+    };
     // M4a : pendant la pose d'un pack, le jeu est occupé par le pack lui-même (une seule occupation pour tout).
     let PourMod { j, garde, .. } = jeu_pour_un_mod_avec(&noyau, id, super::packs_pc::pack_exige(&noyau, &s, id, pack)?).await?;
     let _travail = TravailPc::prendre(&s.dossier, id)?;
@@ -2345,7 +2594,11 @@ pub async fn mods_pc_telecharger(
     let choix = choix_nets(choix);
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
-    let r = archive_puis_plan(&relais, &s.source, &domaine, mod_id, file_id, choix.as_deref(), &ids_recus, &revision_plan, &version, &garde.join("telechargements"), &arret, &progres).await;
+    let travail = dossier_de_travail(&s.dossier, &garde, local.as_ref());
+    let r = archive_puis_plan_cible(&relais, &s.source, &domaine, &cible, local.as_ref().map(|m| m.public.as_str()), choix.as_deref(), &ids_recus, &revision_plan, &version, &travail, &arret, &progres).await;
+    if let Err(e) = &r {
+        oublier_locaux_si_public_change(&s.dossier, &domaine, e);
+    }
     let r = match r {
         Ok(Ok((_, plan))) => {
             let (acceptes, maj) = (outils_acceptes.unwrap_or_default(), outils_maj.unwrap_or_default());
@@ -2364,7 +2617,8 @@ pub async fn mods_pc_telecharger(
         Err(e) => Err(e),
     };
     noyau.journaliser(&format!(
-        "mod nexus {domaine}/{mod_id}/{file_id} : archive {}",
+        "{} : archive {}",
+        cible.journal(&domaine),
         match &r {
             Ok(Ok(_)) => "reçue et vérifiée",
             Ok(Err(_)) => "reçue, plan changé (409)",
@@ -2623,10 +2877,18 @@ pub async fn mods_pc_poser(
     outils_acceptes: Option<Vec<String>>,
     outils_maj: Option<Vec<String>>,
     pack: Option<bool>,
+    mod_local: Option<String>,
 ) -> Resultat<ResultatPose> {
     verifier_domaine_pc(&domaine)?;
+    // Contrat 1.79 partie D : un mod local (identifiant revérifié AVANT tout appel), jamais dans un pack.
+    let cible = nr::Cible::de(mod_id, file_id, mod_local.as_deref())?;
+    let jr = cible.journal(&domaine);
     let s = noyau.session().await?;
     meme_profil(&s, &profil)?;
+    let local = match &cible {
+        nr::Cible::Local { mod_local } => Some(local_posable(&s.dossier, &domaine, mod_local, pack)?),
+        nr::Cible::Nexus { .. } => None,
+    };
     // M4a : la pose d'un élément de PACK — le jeu est déjà occupé par le pack (`mods_pc_pack_debut`) et ses parties déjà
     // à l'abri : ni une seconde occupation, ni un second abri. Sans pack tenu par ce profil : refusé.
     let dans_un_pack = super::packs_pc::pack_exige(&noyau, &s, id, pack)?;
@@ -2668,17 +2930,20 @@ pub async fn mods_pc_poser(
     let choix = choix_nets(choix);
     let arret = std::sync::atomic::AtomicBool::new(false);
     let progres = suivi_mod(&app, suivi);
-    let travail = garde.join("telechargements");
-    let r = archive_puis_plan(&relais, &s.source, &domaine, mod_id, file_id, choix.as_deref(), &ids_recus, &revision_plan, &version, &travail, &arret, &progres).await;
+    let travail = dossier_de_travail(&s.dossier, &garde, local.as_ref());
+    let r = archive_puis_plan_cible(&relais, &s.source, &domaine, &cible, local.as_ref().map(|m| m.public.as_str()), choix.as_deref(), &ids_recus, &revision_plan, &version, &travail, &arret, &progres).await;
+    if let Err(e) = &r {
+        oublier_locaux_si_public_change(&s.dossier, &domaine, e);
+    }
     let (archive, plan) = match r {
         Ok(Ok(x)) => x,
         Ok(Err(nouveau)) => {
-            noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : plan changé depuis l'accord (409), rien n'est posé"));
+            noyau.journaliser(&format!("{jr} : plan changé depuis l'accord (409), rien n'est posé"));
             let plan = plan_complete(&s, &relais, nouveau, Some(&garde), outils_pc(&app).ok().map(|o| o.garde).as_deref()).await;
             return Ok(ResultatPose::PlanChange { plan: Box::new(plan) });
         }
         Err(e) => {
-            noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (avant la pose)"));
+            noyau.journaliser(&format!("{jr} non posé, jeu {id} (avant la pose)"));
             return Err(e);
         }
     };
@@ -2691,13 +2956,13 @@ pub async fn mods_pc_poser(
     // Lot 1.77 (S10) : la construction et les réglages XML résolus depuis le savoir et le registre AVANT de télécharger
     // le moindre outil.
     if let Err(e) = verifier_construction_du_plan(&s, &relais, &plan, &racines, &garde, &savoir).await {
-        noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outil à lancer hors règles)"));
+        noyau.journaliser(&format!("{jr} non posé, jeu {id} (outil à lancer hors règles)"));
         return Err(e);
     }
     let (outils, archives_outils) = match outils_pour_la_pose(&s, &relais, &plan, &garde, op.as_ref(), &outils_acceptes.unwrap_or_default(), &maj, &arret, &progres, trainer_refuse.as_deref()).await {
         Ok(x) => x,
         Err(e) => {
-            noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outils pas prêts)"));
+            noyau.journaliser(&format!("{jr} non posé, jeu {id} (outils pas prêts)"));
             return Err(e);
         }
     };
@@ -2706,13 +2971,18 @@ pub async fn mods_pc_poser(
     }
     // M3b : un outil pour tout le PC à poser ou mettre à jour (Fluffy) ne doit pas être ouvert.
     if let Err(e) = outils_pc_fermes(op.as_ref(), &outils) {
-        noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (outil du PC ouvert)"));
+        noyau.journaliser(&format!("{jr} non posé, jeu {id} (outil du PC ouvert)"));
         return Err(e);
     }
     // La fiche française du mod, lue une fois : les noms des prérequis, et son court résumé noté au manifeste (montré
     // dans « Mes mods », même hors ligne). Une fiche illisible ou absente n'empêche jamais la pose.
-    let fiche = relais.fiche(&domaine, mod_id).await.ok().flatten();
+    // Contrat 1.79 partie D : un mod local n'a pas de fiche de Nexus (rien n'est demandé).
+    let fiche = if local.is_some() { None } else { relais.fiche(&domaine, mod_id).await.ok().flatten() };
     let fiche_fr = fiche.as_ref().and_then(crate::mods::FicheCourte::de);
+    // Le manifeste est COMMUN à tous les profils du PC : le nom d'un mod réservé (mod local `reserve`, ou mod de Nexus
+    // dont la fiche dit `adulte`) y est remplacé par un libellé neutre.
+    let admin = noyau.est_admin().await;
+    let (mod_nom, fichier) = noms_pour_le_manifeste(&mod_nom, &fichier, archive.nom_d_origine.as_deref(), local.as_ref(), fiche.as_ref(), admin);
     let noms_prerequis = fiche.and_then(|f| f.prerequis).map(|p| p.nexus.into_iter().map(|x| (x.mod_id, x.nom)).collect()).unwrap_or_default();
     // Lot 1.77 : le nom de l'outil lancé pendant la pose (pour dire une construction qui n'aboutit pas).
     let decrits: Vec<&nr::OutilNexus> = outils.iter().map(|f| &f.outil).collect();
@@ -2752,6 +3022,7 @@ pub async fn mods_pc_poser(
             domaine: domaine.clone(),
             mod_id,
             file_id,
+            mod_local: cible.mod_local().map(String::from),
             mod_nom: mod_nom.trim().chars().take(200).collect(),
             fichier: fichier.trim().chars().take(260).collect(),
             sha256_archive: archive.sha256.clone(),
@@ -2803,26 +3074,26 @@ pub async fn mods_pc_poser(
     }
     match &r {
         Ok(b) => noyau.journaliser(&format!(
-            "mod nexus {domaine}/{mod_id}/{file_id} posé, jeu {id}, révision {revision_plan} ({} ajouté(s), {} remplacé(s) — originaux à l'abri ; {} outil(s) posé(s){})",
+            "{jr} posé, jeu {id}, révision {revision_plan} ({} ajouté(s), {} remplacé(s) — originaux à l'abri ; {} outil(s) posé(s){})",
             b.ajoutes,
             b.remplaces,
             suivi_pose.outils_poses.len(),
             suivi_pose.code_outil.map(|c| format!(" ; construction : {c}{}, {} laissé(s)", suivi_pose.detail_outil.map(|d| format!(" ({d})")).unwrap_or_default(), suivi_pose.laisses_outil)).unwrap_or_default()
         )),
         Err(e) => noyau.journaliser(&format!(
-            "mod nexus {domaine}/{mod_id}/{file_id} non posé, jeu {id} (code {})",
+            "{jr} non posé, jeu {id} (code {})",
             code_ici.or(suivi_pose.code).unwrap_or_else(|| crate::retours_pose::code_de(e))
         )),
     }
     // Ce qui n'a pas pu être défait (clés d'outil et étape) : dit au journal, jamais en silence.
     if !suivi_pose.echecs_defaite.is_empty() {
-        noyau.journaliser(&format!("mod nexus {domaine}/{mod_id}/{file_id} : défaite incomplète ({})", suivi_pose.echecs_defaite.join(", ")));
+        noyau.journaliser(&format!("{jr} : défaite incomplète ({})", suivi_pose.echecs_defaite.join(", ")));
     }
     if suivi_pose.code.is_none() {
         suivi_pose.code = code_ici;
     }
     // M3c : un refus dû à un état de ce PC (un autre preset déjà choisi) n'est pas un retour de pose.
-    if !suivi_pose.pas_de_retour {
+    if retour_de_pose_a_noter(&cible, &suivi_pose) {
         noter_retours_pose(&app, &s, &domaine, mod_id, file_id, &plan, vu.version_exe.clone(), &r, &suivi_pose);
     }
     let construction = suivi_pose.code_outil.map(|c| message_construction(c, &nom_construction, suivi_pose.detail_outil, suivi_pose.laisses_outil));
@@ -4107,10 +4378,11 @@ mod tests {
         // Un autre jeu (PC) ou un autre jeu de Nexus : rien.
         assert!(refuser_si_pose_manuelle(&s, 41, "kingdomhearts2finalmix").is_ok());
         assert!(refuser_si_pose_manuelle(&s, 40, "residentevil42023").is_ok());
-        // Les cinq commandes appellent la garde (accord, obtention, plan, téléchargement, pose).
+        // Les six commandes appellent la garde (accord, obtention, plan, téléchargement, pose ; contrat 1.79 partie D :
+        // le plan d'un mod local).
         let src = include_str!("mods_pc.rs");
         let appel = format!("    refuser_si_pose_manuelle(&s, id, &domaine){};", "?");
-        assert_eq!(src.matches(appel.as_str()).count(), 5);
+        assert_eq!(src.matches(appel.as_str()).count(), 6);
     }
 
     #[test]
@@ -5214,5 +5486,158 @@ mod tests_179 {
         retenir_version(&profil, -31, "kingdomhearts2finalmix", Some("2.2".into()));
         assert_eq!(version_connue(&profil, -31, None).as_deref(), Some("2.2"));
         assert_eq!(versions_retenues(&profil).get(&-31).map(String::as_str), Some("2.2"));
+    }
+}
+
+/// Contrat 1.79 partie D : la liste des mods locaux gardée par profil et par jeu, les sortes posables (refusées sans
+/// appel), le plan réel `inconnu`, le nom du manifeste commun. Sur les JSON RÉELS de Firehouse 4.157.0.
+#[cfg(test)]
+mod tests_179d {
+    use super::*;
+
+    const LOCAUX: &str = include_str!("../../fixtures/nexus179/locaux-kh2fm.json");
+    const PLAN_MP: &str = include_str!("../../fixtures/nexus179/plan-06bc9a0f9e9c331c.json");
+    const KH2: &str = "kingdomhearts2finalmix";
+    const MP: &str = "06bc9a0f9e9c331c";
+    /// « 2.5 Characters-portraits » (patch_kh) et « 100% Drop Rate » (script_lua) de la liste réelle.
+    const PATCH: &str = "0789a0b83107cb6e";
+    const SCRIPT: &str = "0e3bb6ad0c159c72";
+
+    fn session(dossier: &std::path::Path) -> std::sync::Arc<crate::noyau::Session> {
+        crate::noyau::Session::nouvelle(
+            crate::profils::ProfilVisible { id: "seb".into(), nom: "seb".into(), protege: false },
+            dossier.to_path_buf(),
+            crate::source::Source::Simulee,
+            crate::ludotheque::Cache::en_memoire().unwrap(),
+        )
+    }
+
+    fn reelle() -> Vec<nr::ModLocal> {
+        nr::lire_locaux(&serde_json::from_str(LOCAUX).unwrap(), KH2).unwrap()
+    }
+
+    #[test]
+    fn la_liste_est_gardee_par_profil_et_par_jeu_hors_ligne_relue_un_404_l_efface() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        let l = resultat_locaux(&s, KH2, Ok(Some(reelle())), 1_000, &[MP.to_string()]).unwrap();
+        assert_eq!((l.mods.len(), l.hors_ligne, l.garde_le_ms), (18, false, Some(1_000)));
+        assert!(l.mods.iter().find(|m| m.m.mod_local == MP).unwrap().pose);
+        assert_eq!(l.mods.iter().filter(|m| m.pose).count(), 1);
+        let f = fichier_locaux(d.path(), KH2);
+        assert!(f.starts_with(d.path()), "dans le dossier du PROFIL, jamais dans un cache commun");
+        // Firehouse injoignable : la dernière liste gardée, marquée hors ligne.
+        let h = resultat_locaux(&s, KH2, Err(Erreur::Reseau("coupé".into())), 2_000, &[]).unwrap();
+        assert_eq!((h.mods.len(), h.hors_ligne, h.garde_le_ms), (18, true, Some(1_000)));
+        // Un autre jeu de la collection n'a rien de gardé : l'erreur remonte.
+        assert!(resultat_locaux(&s, "kingdomheartsfinalmix", Err(Erreur::Reseau("coupé".into())), 2_000, &[]).is_err());
+        // Un refus qui n'est pas une panne (réponse illisible) : jamais « hors ligne ».
+        assert!(resultat_locaux(&s, KH2, Err(Erreur::Serveur(nr::REPONSE_ILLISIBLE.into())), 2_000, &[]).is_err());
+        // 404 (jeu inconnu ou caché à ce profil) : la liste est effacée, sans rien dire de plus.
+        let vide = resultat_locaux(&s, KH2, Ok(None), 3_000, &[]).unwrap();
+        assert!(vide.mods.is_empty() && !vide.hors_ligne);
+        assert!(!f.exists());
+        assert!(resultat_locaux(&s, KH2, Err(Erreur::Reseau("coupé".into())), 4_000, &[]).is_err(), "plus rien de gardé");
+        // 401 : effacée aussi, l'erreur remonte.
+        resultat_locaux(&s, KH2, Ok(Some(reelle())), 5_000, &[]).unwrap();
+        assert!(matches!(resultat_locaux(&s, KH2, Err(Erreur::JetonRefuse("x".into())), 6_000, &[]), Err(Erreur::JetonRefuse(_))));
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn seule_une_archive_prete_se_pose_les_autres_sortes_sont_refusees_sans_appel() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        // Rien de gardé : à relire (aucun appel ici : la fonction ne parle jamais à Firehouse).
+        assert!(matches!(local_posable(d.path(), KH2, MP, None), Err(Erreur::Refus(m)) if m == LOCAL_A_RELIRE));
+        let mut l = reelle();
+        let texture = l.iter().position(|m| m.nom == "Texture HD KH2").unwrap();
+        l[texture].sorte = "archive".into();
+        l[texture].etat = "en_preparation".into();
+        l[texture].fichier = None;
+        resultat_locaux(&s, KH2, Ok(Some(l.clone())), 1_000, &[]).unwrap();
+        assert_eq!(local_posable(d.path(), KH2, MP, None).unwrap().nom, "MP Cost Reduction");
+        assert!(matches!(local_posable(d.path(), KH2, PATCH, None), Err(Erreur::Refus(m)) if m == nr::LOCAL_PLUS_TARD));
+        assert!(matches!(local_posable(d.path(), KH2, SCRIPT, None), Err(Erreur::Refus(m)) if m == nr::LOCAL_PLUS_TARD));
+        assert!(matches!(local_posable(d.path(), KH2, &l[texture].mod_local, None), Err(Erreur::Refus(m)) if m == nr::LOCAL_EN_PREPARATION));
+        assert!(matches!(local_posable(d.path(), KH2, MP, Some(true)), Err(Erreur::Refus(m)) if m == LOCAL_DANS_UN_PACK));
+        assert!(matches!(local_posable(d.path(), KH2, "06BC9A0F9E9C331C", None), Err(Erreur::Refus(m)) if m == nr::MOD_LOCAL_INVALIDE));
+        // Gardée pour un AUTRE jeu de la collection : pas pour celui-ci.
+        assert!(matches!(local_posable(d.path(), "kingdomheartsfinalmix", MP, None), Err(Erreur::Refus(m)) if m == LOCAL_A_RELIRE));
+    }
+
+    #[test]
+    fn le_plan_reel_inconnu_dit_le_motif_de_firehouse_tel_quel() {
+        let v: serde_json::Value = serde_json::from_str(PLAN_MP).unwrap();
+        let r = nr::lire_plan_cible(&v, KH2, &nr::Cible::Local { mod_local: MP.into() }).unwrap();
+        assert_eq!(vu_du_plan_local(r), PlanVu::Arret { message: "Impossible de le dire avant d'avoir vu les fichiers du mod.".into(), cause: "inconnu".into() });
+        // Un motif servi passe d'abord, tel quel ; rien du tout : notre phrase.
+        let mut m = v.clone();
+        m["motif"] = "Pas de savoir de pose pour ce jeu.".into();
+        let r = nr::lire_plan_cible(&m, KH2, &nr::Cible::Local { mod_local: MP.into() }).unwrap();
+        assert!(matches!(vu_du_plan_local(r), PlanVu::Arret { message, .. } if message == "Pas de savoir de pose pour ce jeu."));
+        let r = nr::lire_plan_cible(&serde_json::json!({"etat": "refuse"}), KH2, &nr::Cible::Local { mod_local: MP.into() }).unwrap();
+        assert!(matches!(vu_du_plan_local(r), PlanVu::Arret { cause, .. } if cause == "refuse"));
+    }
+
+    #[test]
+    fn dans_le_doute_un_mod_de_nexus_est_note_sous_le_libelle_neutre() {
+        let fiche = |p: Option<&str>| nr::FicheNexus { public: p.map(String::from), ..Default::default() };
+        let neutre = (crate::mods::NOM_RESERVE.to_string(), String::new());
+        let nom = ("Un mod".to_string(), "Un mod-12-1.zip".to_string());
+        let n = |f: Option<&nr::FicheNexus>, admin: bool| noms_pour_le_manifeste("Un mod", "Un mod-12-1.zip", None, None, f, admin);
+        // Comme FicheCourte::de : tout ce qui n'est pas `tous` (ado, public absent, casse différente) est réservé.
+        for p in [Some("ado"), Some("Tous"), Some("reserve"), None] {
+            assert_eq!(n(Some(&fiche(p)), false), neutre, "{p:?}");
+        }
+        // Sans fiche lisible : réservé pour un profil admin, son nom pour un autre profil (jamais d'adulte chez lui).
+        assert_eq!(n(None, true), neutre);
+        assert_eq!(n(None, false), nom);
+        assert_eq!(n(Some(&fiche(Some("tous"))), true), nom);
+    }
+
+    #[test]
+    fn un_public_relu_different_efface_la_liste_gardee() {
+        let d = tempfile::tempdir().unwrap();
+        let s = session(d.path());
+        resultat_locaux(&s, KH2, Ok(Some(reelle())), 1_000, &[]).unwrap();
+        let f = fichier_locaux(d.path(), KH2);
+        oublier_locaux_si_public_change(d.path(), KH2, &Erreur::Conflit("autre chose".into()));
+        oublier_locaux_si_public_change(d.path(), KH2, &Erreur::Reseau(nr::LOCAL_PUBLIC_CHANGE.into()));
+        assert!(f.exists(), "une autre erreur ne touche pas la liste");
+        oublier_locaux_si_public_change(d.path(), KH2, &Erreur::Conflit(nr::LOCAL_PUBLIC_CHANGE.into()));
+        assert!(!f.exists());
+        assert!(matches!(local_posable(d.path(), KH2, MP, None), Err(Erreur::Refus(m)) if m == LOCAL_A_RELIRE), "relis la page");
+    }
+
+    #[test]
+    fn aucun_retour_de_pose_pour_un_mod_local() {
+        let local = nr::Cible::Local { mod_local: MP.into() };
+        let nexus = nr::Cible::Nexus { mod_id: 269, file_id: 1109 };
+        let echec = crate::mods::SuiviPose { code: Some("inconnu"), ..Default::default() };
+        assert!(!retour_de_pose_a_noter(&local, &echec));
+        assert!(!retour_de_pose_a_noter(&local, &crate::mods::SuiviPose::default()));
+        assert!(retour_de_pose_a_noter(&nexus, &echec));
+        assert!(!retour_de_pose_a_noter(&nexus, &crate::mods::SuiviPose { pas_de_retour: true, ..Default::default() }));
+    }
+
+    #[test]
+    fn un_mod_reserve_n_entre_jamais_dans_le_cache_commun_ni_sous_son_nom() {
+        let d = tempfile::tempdir().unwrap();
+        let garde = d.path().join("jeu/Frogtend/mods");
+        let mut m = reelle().into_iter().find(|m| m.mod_local == MP).unwrap();
+        assert_eq!(dossier_de_travail(d.path(), &garde, Some(&m)), garde.join("telechargements"));
+        assert_eq!(noms_pour_le_manifeste("Nom venu de l'écran", "x.zip", Some("MP Cost Reduction 1.1.zip"), Some(&m), None, true), ("MP Cost Reduction".into(), "MP Cost Reduction 1.1.zip".into()), "le nom de la liste, jamais celui de l'écran");
+        m.public = "reserve".into();
+        let travail = dossier_de_travail(d.path(), &garde, Some(&m));
+        assert!(travail.starts_with(d.path().join(DOSSIER_JEUX_NEXUS)) && !travail.starts_with(&garde), "dans le dossier du profil");
+        assert_eq!(noms_pour_le_manifeste("MP Cost Reduction", "MP.zip", Some("MP.zip"), Some(&m), None, false), (crate::mods::NOM_RESERVE.into(), String::new()));
+        // Un mod de Nexus dont la fiche dit `adulte` : libellé neutre aussi ; `tous` ou sans fiche : son nom.
+        let fiche = |p: Option<&str>| nr::FicheNexus { public: p.map(String::from), ..Default::default() };
+        let n = |f: Option<&nr::FicheNexus>| noms_pour_le_manifeste("Un mod", "Un mod-12-1.zip", None, None, f, false);
+        assert_eq!(n(Some(&fiche(Some("adulte")))), (crate::mods::NOM_RESERVE.into(), String::new()));
+        assert_eq!(n(Some(&fiche(Some("tous")))), ("Un mod".into(), "Un mod-12-1.zip".into()));
+        assert_eq!(n(None), ("Un mod".into(), "Un mod-12-1.zip".into()), "un profil non admin sans fiche : son nom");
+        assert_eq!(dossier_de_travail(d.path(), &garde, None), garde.join("telechargements"));
     }
 }
