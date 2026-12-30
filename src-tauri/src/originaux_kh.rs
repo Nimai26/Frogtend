@@ -78,36 +78,51 @@ pub fn boutique_sure(b: &str) -> bool {
     matches!(b, "steam" | "epic")
 }
 
-/// L'identifiant de CE PC (tiré au hasard la première fois, gardé dans les données de Frogtend). Illisible ou forgé :
-/// `None` — jamais réécrit par-dessus, rien n'est envoyé.
+/// Le contenu d'un fichier d'identifiant valable : 32 hex, suivi d'un saut de ligne facultatif.
+fn contenu_pc(o: &[u8]) -> Option<String> {
+    let t = std::str::from_utf8(o).ok()?;
+    let t = t.strip_suffix("\r\n").or_else(|| t.strip_suffix('\n')).unwrap_or(t);
+    pc_sur(t).then(|| t.to_string())
+}
+
+/// L'identifiant de CE PC (tiré au hasard la première fois, gardé dans les données de Frogtend). Un fichier vide ou
+/// abîmé (une écriture ratée) est retiré puis réécrit ; un lien, un dossier : `None`, rien n'est envoyé. L'écriture
+/// passe par un provisoire puis un lien dur (jamais un fichier à moitié écrit, jamais l'identifiant d'un autre Frogtend
+/// écrasé : s'il a gagné, le sien est relu).
 pub fn identifiant_pc(donnees: &Path) -> Option<String> {
     let f = donnees.join(FICHIER_PC);
-    let lire = || -> Option<String> {
-        let m = std::fs::symlink_metadata(&f).ok()?;
-        if !m.is_file() || m.len() > 64 {
-            return None;
+    match std::fs::symlink_metadata(&f) {
+        Ok(m) if m.is_file() && !crate::garde::est_un_lien(&f) => {
+            if m.len() <= 64 {
+                if let Some(pc) = std::fs::read(&f).ok().and_then(|o| contenu_pc(&o)) {
+                    return Some(pc);
+                }
+            }
+            // Abîmé : retiré (c'est le fichier de Frogtend, jamais celui d'un autre), puis réécrit.
+            std::fs::remove_file(&f).ok()?;
         }
-        let t = std::fs::read_to_string(&f).ok()?;
-        let t = t.trim();
-        pc_sur(t).then(|| t.to_string())
-    };
-    if std::fs::symlink_metadata(&f).is_ok() {
-        return lire();
+        Ok(_) => return None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
     }
     use rand::RngCore;
     let mut o = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut o);
     let pc: String = o.iter().map(|b| format!("{b:02x}")).collect();
     std::fs::create_dir_all(donnees).ok()?;
-    // `create_new` : un autre Frogtend qui l'a écrit entre-temps gagne (son identifiant est relu).
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&f) {
-        Ok(mut h) => {
-            use std::io::Write;
-            h.write_all(pc.as_bytes()).ok()?;
-            h.sync_all().ok()?;
-            Some(pc)
-        }
-        Err(_) => lire(),
+    let tmp = donnees.join(format!("{FICHIER_PC}.{pc}.tmp"));
+    let ecrit = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut h = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        h.write_all(pc.as_bytes())?;
+        h.sync_all()
+    })();
+    let lie = ecrit.and_then(|_| std::fs::hard_link(&tmp, &f));
+    let _ = std::fs::remove_file(&tmp);
+    match lie {
+        Ok(()) => Some(pc),
+        // Un autre Frogtend l'a écrit entre-temps : le sien vaut.
+        Err(_) => std::fs::read(&f).ok().and_then(|o| contenu_pc(&o)),
     }
 }
 
@@ -119,27 +134,43 @@ pub struct FichierOriginal {
     pub sha256: String,
 }
 
+/// Au plus ce nombre de réponses illisibles avant l'abandon définitif d'un envoi.
+pub const ESSAIS_ILLISIBLES_MAX: u32 = 3;
+
 /// L'envoi des empreintes d'un sous-jeu (sans `pc`, ajouté au départ). Gardé tel quel en attente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvoiOriginaux {
     /// Le domaine Nexus du sous-jeu (la route).
     pub domaine: String,
     pub boutique: String,
+    /// Le buildid Steam de la ligne (Firehouse 4.160.1 : dans la clé) ; toujours là pour Steam.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buildid: Option<u64>,
     pub version_exe: String,
     pub langue: String,
     pub apres_verification: bool,
     pub fichiers: Vec<FichierOriginal>,
+    /// Les réponses 2xx illisibles déjà reçues pour cette note (abandon à [`ESSAIS_ILLISIBLES_MAX`]).
+    #[serde(default)]
+    pub essais_illisibles: u32,
 }
 
 /// L'envoi est-il dans les règles du contrat (sinon : jamais envoyé, jamais gardé) ?
 pub fn envoi_sain(e: &EnvoiOriginaux) -> bool {
     let Some(sj) = sous_jeu_contrat(&e.domaine) else { return false };
     boutique_sure(&e.boutique)
+        && (e.boutique != "steam" || e.buildid.is_some())
+        && e.essais_illisibles < ESSAIS_ILLISIBLES_MAX
         && version_sure(&e.version_exe)
         && matches!(e.langue.as_str(), "en" | "dt")
         && (1..=FICHIERS_MAX).contains(&e.fichiers.len())
         && e.fichiers.iter().all(|f| sous_jeu_du_nom(&f.nom) == Some(sj) && pk::sha_sur(&f.sha256) && f.taille_octets > 0)
         && e.fichiers.iter().enumerate().all(|(i, f)| !e.fichiers[..i].iter().any(|x| x.nom.eq_ignore_ascii_case(&f.nom)))
+}
+
+/// Un buildid Steam lisible (un entier ≥ 0, au plus 20 chiffres).
+pub fn buildid_de(b: Option<&str>) -> Option<u64> {
+    b.filter(|s| (1..=20).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit()))?.parse().ok()
 }
 
 /// Le code court d'une langue de la ligne (`Image/en` → `en`).
@@ -152,16 +183,18 @@ pub fn code_de(langue: &str) -> Option<&'static str> {
 }
 
 /// L'envoi d'après une ligne dont les originaux viennent d'être gardés : `None` si la ligne ne s'y prête pas (langue,
-/// version de l'exe illisible, nom hors du sous-jeu…). `version_fichier` : la FileVersion de l'exe lue au moment de la
-/// copie.
+/// version de l'exe ou buildid illisible, nom hors du sous-jeu…). `version_fichier` : la FileVersion de l'exe lue au
+/// moment de la copie ; le buildid est celui de la LIGNE (contrôlé par `etat_originaux`).
 pub fn envoi_de_la_ligne(ligne: &pk::LigneKh, boutique: &str, version_fichier: Option<&str>, apres_verification: bool) -> Option<EnvoiOriginaux> {
     let e = EnvoiOriginaux {
         domaine: ligne.sous_jeu.clone(),
         boutique: boutique.to_string(),
+        buildid: if boutique == "steam" { Some(buildid_de(ligne.steam_buildid.as_deref())?) } else { None },
         version_exe: version_fichier?.to_string(),
         langue: code_de(ligne.langue.as_deref()?)?.to_string(),
         apres_verification,
         fichiers: ligne.originaux.iter().map(|o| FichierOriginal { nom: o.fichier.clone(), taille_octets: o.taille, sha256: o.sha256.clone() }).collect(),
+        essais_illisibles: 0,
     };
     envoi_sain(&e).then_some(e)
 }
@@ -179,24 +212,37 @@ fn fichier_envoi(jeu: &Path, sous_jeu: &str) -> Resultat<std::path::PathBuf> {
     Ok(pk::dossier_sous_jeu(jeu, sous_jeu)?.join(FICHIER_ENVOI))
 }
 
+/// La garde commune de l'écriture et du retrait des notes d'envoi (la pose qui note, la tâche d'envoi qui retire) :
+/// jamais une note plus récente retirée à la place de celle qui est partie.
+static NOTES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn octets_de(e: &EnvoiOriginaux) -> Resultat<Vec<u8>> {
+    serde_json::to_vec_pretty(e).map_err(|x| Erreur::Disque(x.to_string()))
+}
+
+fn ecrire_note(f: &Path, e: &EnvoiOriginaux) -> Resultat<()> {
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    if crate::garde::est_un_lien(f) {
+        return Err(Erreur::Refus("Envoi des empreintes hors des règles.".into()));
+    }
+    let tmp = f.with_extension("json.tmp");
+    std::fs::write(&tmp, octets_de(e)?)?;
+    std::fs::rename(&tmp, f).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    Ok(())
+}
+
 /// Garde l'envoi en attente (remplace le précédent du sous-jeu : l'envoi est idempotent et vaut pour l'état gardé).
 pub fn noter_envoi(jeu: &Path, e: &EnvoiOriginaux) -> Resultat<()> {
     if !envoi_sain(e) {
         return Err(Erreur::Refus("Envoi des empreintes hors des règles.".into()));
     }
     let f = fichier_envoi(jeu, &e.domaine)?;
-    if let Some(d) = f.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    if crate::garde::est_un_lien(&f) {
-        return Err(Erreur::Refus("Envoi des empreintes hors des règles.".into()));
-    }
-    let tmp = f.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(e).map_err(|x| Erreur::Disque(x.to_string()))?)?;
-    std::fs::rename(&tmp, &f).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })?;
-    Ok(())
+    let _g = NOTES.lock().unwrap_or_else(|x| x.into_inner());
+    ecrire_note(&f, e)
 }
 
 /// L'envoi en attente d'un sous-jeu (illisible, forgé, d'un autre sous-jeu : `None`).
@@ -210,20 +256,44 @@ pub fn envoi_en_attente(jeu: &Path, sous_jeu: &str) -> Option<EnvoiOriginaux> {
     (envoi_sain(&e) && e.domaine == sous_jeu).then_some(e)
 }
 
-/// L'envoi est fait (ou refusé pour de bon) : la note est retirée — seulement si c'est ENCORE celle qui est partie
-/// (une copie plus récente a pu la remplacer entre-temps).
+/// La note est-elle, OCTET POUR OCTET, celle qui est partie ? (sous [`NOTES`])
+fn note_identique(f: &Path, e: &EnvoiOriginaux) -> bool {
+    match (std::fs::read(f), octets_de(e)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// L'envoi est fait (ou refusé pour de bon) : la note est retirée — seulement si c'est ENCORE, octet pour octet, celle
+/// qui est partie (une copie plus récente a pu la remplacer entre-temps ; elle ne s'efface jamais).
 pub fn envoi_fait(jeu: &Path, e: &EnvoiOriginaux) {
-    if envoi_en_attente(jeu, &e.domaine).as_ref() == Some(e) {
-        if let Ok(f) = fichier_envoi(jeu, &e.domaine) {
-            let _ = std::fs::remove_file(f);
-        }
+    let Ok(f) = fichier_envoi(jeu, &e.domaine) else { return };
+    let _g = NOTES.lock().unwrap_or_else(|x| x.into_inner());
+    if note_identique(&f, e) {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+/// Une réponse 2xx illisible : compté dans la note (si c'est encore elle) ; au 3ᵉ, abandon définitif (retirée).
+pub fn envoi_illisible(jeu: &Path, e: &EnvoiOriginaux) {
+    let Ok(f) = fichier_envoi(jeu, &e.domaine) else { return };
+    let _g = NOTES.lock().unwrap_or_else(|x| x.into_inner());
+    if !note_identique(&f, e) {
+        return;
+    }
+    let mut n = e.clone();
+    n.essais_illisibles = n.essais_illisibles.saturating_add(1);
+    if n.essais_illisibles >= ESSAIS_ILLISIBLES_MAX {
+        let _ = std::fs::remove_file(f);
+    } else {
+        let _ = ecrire_note(&f, &n);
     }
 }
 
 /// Note l'envoi après une copie d'originaux. Ce que valent TOUS les originaux notés (`ligne.originaux_par`, la plus
-/// faible confirmation des copies successives) décide : Steam vue → `apres_verification` vrai ; la parole de la personne
-/// → faux ; reconnue par Firehouse ou inconnue → rien (ce n'est pas une nouvelle vérification). Jamais une erreur : un
-/// envoi impossible ne bloque jamais la pose.
+/// faible confirmation des copies successives) décide : Steam vue (et les fichiers copiés inchangés depuis) →
+/// `apres_verification` vrai ; la parole de la personne → faux ; reconnue par Firehouse ou inconnue → rien (ce n'est
+/// pas une nouvelle vérification). Jamais une erreur : un envoi impossible ne bloque jamais la pose.
 pub fn noter_apres_copie(jeu: &Path, ligne: &pk::LigneKh, boutique: Option<&str>) {
     let Some(par) = ligne.originaux_par else { return };
     noter_apres_copie_avec(jeu, ligne, par, boutique, &|| version_fichier_du_sous_jeu(jeu, &ligne.sous_jeu))
@@ -257,6 +327,10 @@ pub enum IssueEnvoi {
     Recu(String),
     /// Refusé pour de bon (400, 404 `savoir_inconnu`) : la note est retirée, jamais renvoyée en boucle.
     Rejete(u16),
+    /// 401 ou 403 : le jeton ne permet pas l'envoi — plus rien pour cette session (la note est gardée).
+    Interdit(u16),
+    /// Une réponse 2xx illisible : comptée dans la note (abandon au 3ᵉ).
+    Illisible,
 }
 
 /// Les références d'un fichier lues chez Firehouse.
@@ -281,32 +355,47 @@ pub fn lire_reponse_envoi(v: &Value, e: &EnvoiOriginaux) -> Resultat<String> {
     Ok(r.to_string())
 }
 
+/// Le corps exact d'un envoi (`buildid` seulement s'il y en a un).
+pub fn corps_envoi(pc: &str, e: &EnvoiOriginaux) -> Value {
+    let mut c = serde_json::json!({
+        "pc": pc, "boutique": e.boutique, "version_exe": e.version_exe, "langue": e.langue,
+        "apres_verification": e.apres_verification, "fichiers": e.fichiers,
+    });
+    if let Some(b) = e.buildid {
+        c["buildid"] = serde_json::json!(b);
+    }
+    c
+}
+
 /// `PUT /nexus/{domaine}/originaux`.
 pub async fn envoyer(client: &crate::firehouse::Client, pc: &str, e: &EnvoiOriginaux) -> Resultat<IssueEnvoi> {
     if !pc_sur(pc) || !envoi_sain(e) {
         return Err(Erreur::Refus("Envoi des empreintes hors des règles.".into()));
     }
-    let corps = serde_json::json!({
-        "pc": pc, "boutique": e.boutique, "version_exe": e.version_exe, "langue": e.langue,
-        "apres_verification": e.apres_verification, "fichiers": e.fichiers,
-    });
-    let octets = serde_json::to_vec(&corps).map_err(|_| Erreur::Disque("Demande impossible à préparer.".into()))?;
+    let octets = serde_json::to_vec(&corps_envoi(pc, e)).map_err(|_| Erreur::Disque("Demande impossible à préparer.".into()))?;
     let b = client.brute(reqwest::Method::PUT, &format!("/nexus/{}/originaux", e.domaine), Some(octets), &[("content-type", "application/json".into())]).await?;
     match b.statut {
-        200..=299 => {
-            let v: Value = serde_json::from_slice(&b.octets).map_err(|_| illisible())?;
-            Ok(IssueEnvoi::Recu(lire_reponse_envoi(&v, e)?))
-        }
+        200..=299 => match serde_json::from_slice::<Value>(&b.octets).ok().and_then(|v| lire_reponse_envoi(&v, e).ok()) {
+            Some(r) => Ok(IssueEnvoi::Recu(r)),
+            None => Ok(IssueEnvoi::Illisible),
+        },
         400 | 404 => Ok(IssueEnvoi::Rejete(b.statut)),
+        401 | 403 => Ok(IssueEnvoi::Interdit(b.statut)),
         st => Err(crate::firehouse::erreur_du_statut(st, &b.octets)),
     }
 }
 
-/// Lit la réponse d'une lecture (stricte : la même clé que demandée, des noms du sous-jeu sans doublon, `sure` avec
-/// taille et sha, `desaccord` avec des `null`). Une seule ligne de travers : toute la réponse est refusée.
+/// Lit la réponse d'une lecture (stricte : la même clé que demandée — `jeu` est le domaine normalisé, comparé sans
+/// tenir compte des majuscules —, des noms du sous-jeu sans doublon, `sure` avec taille et sha, `desaccord` avec des
+/// `null`). Une seule ligne de travers : toute la réponse est refusée.
 pub fn lire_references(v: &Value, domaine: &str, boutique: &str, version_exe: &str, langue: &str) -> Resultat<Vec<Reference>> {
     let sj = sous_jeu_contrat(domaine).ok_or_else(illisible)?;
-    if v["ok"].as_bool() != Some(true) || v["jeu"].as_str() != Some(domaine) || v["boutique"].as_str() != Some(boutique) || v["version_exe"].as_str() != Some(version_exe) || v["langue"].as_str() != Some(langue) {
+    if v["ok"].as_bool() != Some(true)
+        || !v["jeu"].as_str().is_some_and(|j| j.eq_ignore_ascii_case(domaine))
+        || v["boutique"].as_str() != Some(boutique)
+        || v["version_exe"].as_str() != Some(version_exe)
+        || v["langue"].as_str() != Some(langue)
+    {
         return Err(illisible());
     }
     let l = v["references"].as_array().ok_or_else(illisible)?;
@@ -333,15 +422,18 @@ pub fn lire_references(v: &Value, domaine: &str, boutique: &str, version_exe: &s
     Ok(r)
 }
 
-/// `GET /nexus/{domaine}/originaux?boutique=&version_exe=&langue=&sous_jeu=` ; 404 (`savoir_inconnu`, jeu caché) :
-/// `None`.
-pub async fn references(client: &crate::firehouse::Client, domaine: &str, boutique: &str, version_exe: &str, langue: &str) -> Resultat<Option<Vec<Reference>>> {
+/// `GET /nexus/{domaine}/originaux?boutique=&version_exe=&langue=&sous_jeu=[&buildid=]` ; 404 (`savoir_inconnu`, jeu
+/// caché) : `None`. Steam : le buildid est exigé (la clé est exacte chez Firehouse 4.160.1).
+pub async fn references(client: &crate::firehouse::Client, domaine: &str, boutique: &str, buildid: Option<u64>, version_exe: &str, langue: &str) -> Resultat<Option<Vec<Reference>>> {
     let sj = sous_jeu_contrat(domaine).ok_or_else(|| Erreur::Refus("Sous-jeu inconnu.".into()))?;
-    if !boutique_sure(boutique) || !version_sure(version_exe) || !matches!(langue, "en" | "dt") {
+    if !boutique_sure(boutique) || (boutique == "steam" && buildid.is_none()) || !version_sure(version_exe) || !matches!(langue, "en" | "dt") {
         return Err(Erreur::Refus("Lecture des empreintes hors des règles.".into()));
     }
     // Chaque valeur est vérifiée ci-dessus (lettres, chiffres, points) : rien à échapper.
-    let route = format!("/nexus/{domaine}/originaux?boutique={boutique}&version_exe={version_exe}&langue={langue}&sous_jeu={sj}");
+    let mut route = format!("/nexus/{domaine}/originaux?boutique={boutique}&version_exe={version_exe}&langue={langue}&sous_jeu={sj}");
+    if let Some(b) = buildid {
+        route.push_str(&format!("&buildid={b}"));
+    }
     let b = client.brute(reqwest::Method::GET, &route, None, &[]).await?;
     match b.statut {
         200..=299 => {
@@ -400,6 +492,7 @@ mod tests {
         EnvoiOriginaux {
             domaine: "kingdomhearts2finalmix".into(),
             boutique: "steam".into(),
+            buildid: Some(19_876_543),
             version_exe: "1.0.0.10".into(),
             langue: "en".into(),
             apres_verification: true,
@@ -407,6 +500,7 @@ mod tests {
                 FichierOriginal { nom: "kh2_first.pkg".into(), taille_octets: 123, sha256: SHA_A.into() },
                 FichierOriginal { nom: "kh2_first.hed".into(), taille_octets: 45, sha256: SHA_B.into() },
             ],
+            essais_illisibles: 0,
         }
     }
 
@@ -450,18 +544,37 @@ mod tests {
         let mut e = envoi();
         e.langue = "Image/en".into();
         assert!(!envoi_sain(&e), "jamais un chemin");
+        let mut e = envoi();
+        e.buildid = None;
+        assert!(!envoi_sain(&e), "Steam sans buildid");
+        let mut e = envoi();
+        e.essais_illisibles = ESSAIS_ILLISIBLES_MAX;
+        assert!(!envoi_sain(&e));
     }
 
     #[test]
-    fn l_identifiant_du_pc_est_tire_une_fois_et_jamais_reecrit() {
+    fn l_identifiant_du_pc_est_tire_une_fois_et_un_fichier_abime_est_refait() {
         let d = tempfile::tempdir().unwrap();
         let a = identifiant_pc(d.path()).unwrap();
         assert!(pc_sur(&a));
         assert_eq!(identifiant_pc(d.path()).as_deref(), Some(a.as_str()));
-        // Forgé : rien n'est envoyé, et le fichier n'est pas remplacé.
-        std::fs::write(d.path().join(FICHIER_PC), "MACHINE-DE-SEB").unwrap();
-        assert_eq!(identifiant_pc(d.path()), None);
-        assert_eq!(std::fs::read_to_string(d.path().join(FICHIER_PC)).unwrap(), "MACHINE-DE-SEB");
+        // Avec un saut de ligne : relu tel quel.
+        std::fs::write(d.path().join(FICHIER_PC), format!("{a}\n")).unwrap();
+        assert_eq!(identifiant_pc(d.path()).as_deref(), Some(a.as_str()));
+        // Vide ou abîmé (écriture ratée) : retiré puis réécrit, un NOUVEL identifiant valable.
+        for abime in ["", "0f3a9c2e7b1d", "MACHINE-DE-SEB", &format!("{a}x")] {
+            std::fs::write(d.path().join(FICHIER_PC), abime).unwrap();
+            let n = identifiant_pc(d.path()).unwrap();
+            assert!(pc_sur(&n), "{abime:?}");
+            assert_eq!(std::fs::read_to_string(d.path().join(FICHIER_PC)).unwrap(), n);
+        }
+        // Aucun provisoire ne reste.
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+        // Un dossier à sa place : rien (jamais effacé).
+        let d2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d2.path().join(FICHIER_PC)).unwrap();
+        assert_eq!(identifiant_pc(d2.path()), None);
+        assert!(d2.path().join(FICHIER_PC).is_dir());
     }
 
     #[tokio::test]
@@ -469,7 +582,7 @@ mod tests {
         let s = MockServer::start();
         let m = s.mock(|w, t| {
             w.method(PUT).path("/api/jeux/v1/nexus/kingdomhearts2finalmix/originaux").json_body(json!({
-                "pc": PC, "boutique": "steam", "version_exe": "1.0.0.10", "langue": "en", "apres_verification": true,
+                "pc": PC, "boutique": "steam", "buildid": 19_876_543, "version_exe": "1.0.0.10", "langue": "en", "apres_verification": true,
                 "fichiers": [{"nom": "kh2_first.pkg", "taille_octets": 123, "sha256": SHA_A}, {"nom": "kh2_first.hed", "taille_octets": 45, "sha256": SHA_B}]
             }));
             t.status(200).json_body(json!({"ok": true, "recus": 2, "sous_jeu": "kh2", "reference": "nouvelle"}));
@@ -506,6 +619,64 @@ mod tests {
         assert!(envoyer(&c, PC, &e).await.is_err());
     }
 
+    /// 401 et 403 : « interdit » (la note est gardée, plus rien pour la session) ; un 2xx illisible : compté.
+    #[tokio::test]
+    async fn un_401_un_403_et_une_reponse_illisible_ont_leur_issue() {
+        let s = MockServer::start();
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        for (st, attendu) in [(401u16, IssueEnvoi::Interdit(401)), (403, IssueEnvoi::Interdit(403))] {
+            let mut m = s.mock(|w, t| {
+                w.method(PUT).path("/api/jeux/v1/nexus/kingdomhearts2finalmix/originaux");
+                t.status(st);
+            });
+            assert_eq!(envoyer(&c, PC, &envoi()).await.unwrap(), attendu);
+            m.delete();
+        }
+        let _m = s.mock(|w, t| {
+            w.method(PUT).path("/api/jeux/v1/nexus/kingdomhearts2finalmix/originaux");
+            t.status(200).body("pas du json");
+        });
+        assert_eq!(envoyer(&c, PC, &envoi()).await.unwrap(), IssueEnvoi::Illisible);
+    }
+
+    /// Une réponse illisible est comptée dans la note ; au 3ᵉ, la note est retirée (abandon définitif). Une note
+    /// devenue différente entre-temps n'est ni comptée ni retirée.
+    #[test]
+    fn trois_reponses_illisibles_et_l_envoi_est_abandonne() {
+        let d = tempfile::tempdir().unwrap();
+        let e = envoi();
+        noter_envoi(d.path(), &e).unwrap();
+        envoi_illisible(d.path(), &e);
+        let e1 = envoi_en_attente(d.path(), "kingdomhearts2finalmix").unwrap();
+        assert_eq!(e1.essais_illisibles, 1);
+        // L'ancienne version (0 essai) ne correspond plus : rien.
+        envoi_illisible(d.path(), &e);
+        assert_eq!(envoi_en_attente(d.path(), "kingdomhearts2finalmix").unwrap().essais_illisibles, 1);
+        envoi_illisible(d.path(), &e1);
+        let e2 = envoi_en_attente(d.path(), "kingdomhearts2finalmix").unwrap();
+        assert_eq!(e2.essais_illisibles, 2);
+        envoi_illisible(d.path(), &e2);
+        assert_eq!(envoi_en_attente(d.path(), "kingdomhearts2finalmix"), None);
+        assert!(!fichier_envoi(d.path(), "kingdomhearts2finalmix").unwrap().exists());
+    }
+
+    /// Le retrait compare OCTET POUR OCTET : une note réécrite à l'identique en contenu mais différente en octets
+    /// (une autre mise en forme) n'est pas retirée.
+    #[test]
+    fn le_retrait_compare_la_note_octet_pour_octet() {
+        let d = tempfile::tempdir().unwrap();
+        let e = envoi();
+        let f = fichier_envoi(d.path(), "kingdomhearts2finalmix").unwrap();
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, serde_json::to_vec(&e).unwrap()).unwrap();
+        assert_eq!(envoi_en_attente(d.path(), "kingdomhearts2finalmix"), Some(e.clone()));
+        envoi_fait(d.path(), &e);
+        assert!(f.exists(), "autres octets : gardée");
+        noter_envoi(d.path(), &e).unwrap();
+        envoi_fait(d.path(), &e);
+        assert!(!f.exists());
+    }
+
     #[test]
     fn une_reponse_d_envoi_de_travers_est_refusee() {
         let e = envoi();
@@ -528,7 +699,7 @@ mod tests {
     async fn la_lecture_rend_les_references_ou_rien_sur_un_404() {
         let s = MockServer::start();
         let m = s.mock(|w, t| {
-            w.method(GET).path("/api/jeux/v1/nexus/kingdomhearts2finalmix/originaux").query_param("boutique", "steam").query_param("version_exe", "1.0.0.10").query_param("langue", "en").query_param("sous_jeu", "kh2");
+            w.method(GET).path("/api/jeux/v1/nexus/kingdomhearts2finalmix/originaux").query_param("boutique", "steam").query_param("version_exe", "1.0.0.10").query_param("langue", "en").query_param("sous_jeu", "kh2").query_param("buildid", "19876543");
             t.status(200).json_body(reponse_get(json!([
                 {"sous_jeu": "kh2", "nom": "kh2_first.pkg", "taille_octets": 123, "sha256": SHA_A, "vu_par": 2, "premier_le": "2026-12-30T10:00:00+01:00", "etat": "sure"},
                 {"sous_jeu": "kh2", "nom": "kh2_first.hed", "taille_octets": null, "sha256": null, "vu_par": 3, "premier_le": "2026-12-30T10:00:00+01:00", "etat": "desaccord"}
@@ -539,18 +710,26 @@ mod tests {
             t.status(404).json_body(json!({"ok": false, "code": "savoir_inconnu"}));
         });
         let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
-        let r = references(&c, "kingdomhearts2finalmix", "steam", "1.0.0.10", "en").await.unwrap().unwrap();
+        let r = references(&c, "kingdomhearts2finalmix", "steam", Some(19_876_543), "1.0.0.10", "en").await.unwrap().unwrap();
         assert_eq!(r, vec![Reference { nom: "kh2_first.pkg".into(), sure: Some((123, SHA_A.into())) }, Reference { nom: "kh2_first.hed".into(), sure: None }]);
         m.assert();
-        assert_eq!(references(&c, "kingdomheartsfinalmix", "steam", "1.0.0.10", "en").await.unwrap(), None);
+        assert_eq!(references(&c, "kingdomheartsfinalmix", "steam", Some(1), "1.0.0.10", "en").await.unwrap(), None);
         // Une valeur hors des règles ne part jamais.
-        assert!(references(&c, "kingdomhearts2finalmix", "steam", "1.0.0.10&x=1", "en").await.is_err());
+        assert!(references(&c, "kingdomhearts2finalmix", "steam", Some(1), "1.0.0.10&x=1", "en").await.is_err());
+        // Steam sans buildid : rien ne part.
+        assert!(references(&c, "kingdomhearts2finalmix", "steam", None, "1.0.0.10", "en").await.is_err());
     }
 
     #[test]
     fn une_reponse_de_lecture_de_travers_est_refusee_en_entier() {
         let ok = json!({"sous_jeu": "kh2", "nom": "kh2_first.pkg", "taille_octets": 123, "sha256": SHA_A, "vu_par": 1, "premier_le": "x", "etat": "sure"});
         assert!(lire_references(&reponse_get(json!([ok.clone()])), "kingdomhearts2finalmix", "steam", "1.0.0.10", "en").is_ok());
+        let mut majuscules = reponse_get(json!([ok.clone()]));
+        majuscules["jeu"] = json!("KingdomHearts2FinalMix");
+        assert!(lire_references(&majuscules, "kingdomhearts2finalmix", "steam", "1.0.0.10", "en").is_ok());
+        let mut autre_jeu = reponse_get(json!([ok.clone()]));
+        autre_jeu["jeu"] = json!("kingdomheartsfinalmix");
+        assert!(lire_references(&autre_jeu, "kingdomhearts2finalmix", "steam", "1.0.0.10", "en").is_err());
         let mut autre_cle = reponse_get(json!([ok.clone()]));
         autre_cle["version_exe"] = json!("1.0.0.11");
         let mut desaccord_avec_sha = ok.clone();
@@ -640,6 +819,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut l = pk::nouvelle_ligne("kingdomhearts2finalmix");
         l.langue = Some("Image/en".into());
+        l.steam_buildid = Some("42".into());
         l.originaux = vec![pk::EmpreinteFichier { fichier: "kh2_first.pkg".into(), taille: 123, sha256: SHA_A.into() }];
         let v = || Some("1.0.0.10".to_string());
         let attente = || envoi_en_attente(d.path(), "kingdomhearts2finalmix");
@@ -664,9 +844,14 @@ mod tests {
     fn la_ligne_donne_l_envoi_seulement_avec_une_version_lisible() {
         let mut l = pk::nouvelle_ligne("kingdomhearts2finalmix");
         l.langue = Some("Image/en".into());
+        l.steam_buildid = Some("19876543".into());
         l.originaux = vec![pk::EmpreinteFichier { fichier: "kh2_first.pkg".into(), taille: 123, sha256: SHA_A.into() }];
         let e = envoi_de_la_ligne(&l, "steam", Some("1.0.0.10"), true).unwrap();
-        assert_eq!((e.langue.as_str(), e.fichiers.len(), e.apres_verification), ("en", 1, true));
+        assert_eq!((e.langue.as_str(), e.fichiers.len(), e.apres_verification, e.buildid), ("en", 1, true, Some(19_876_543)));
+        // Steam sans buildid lisible : rien.
+        let mut sans = l.clone();
+        sans.steam_buildid = Some("19876543 ".into());
+        assert_eq!(envoi_de_la_ligne(&sans, "steam", Some("1.0.0.10"), true), None);
         assert_eq!(envoi_de_la_ligne(&l, "steam", None, true), None);
         assert_eq!(envoi_de_la_ligne(&l, "steam", Some("1.0.0"), true), None);
         l.langue = None;

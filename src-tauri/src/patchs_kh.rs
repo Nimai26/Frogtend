@@ -405,6 +405,92 @@ pub struct IntegriteConfirmee {
     /// chaque copie d'original EXIGE ensuite ; vide sinon.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<EmpreinteFichier>,
+    /// `par` = [`ParIntegrite::Steam`] : la taille et la date de chaque fichier de cible du sous-jeu, relevées au
+    /// « fini » vu en entier. Une copie ne vaut « vérifiée » que si chaque fichier copié est INCHANGÉ depuis ce relevé
+    /// (sinon : la parole de la personne) — jamais des octets lus des heures après sans le savoir.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub releve: Vec<ReleveFichier>,
+}
+
+/// Un fichier de cible relevé au « fini » d'une vérification Steam (besoin 96).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleveFichier {
+    /// `Image/en` ou `Image/dt`.
+    pub langue: String,
+    pub fichier: String,
+    pub taille: u64,
+    /// La date de modification, en millisecondes depuis 1970.
+    pub modifie_ms: u64,
+}
+
+/// Au plus ce nombre de fichiers relevés.
+pub const RELEVE_INTEGRITE_MAX: usize = 256;
+
+fn date_ms(m: &std::fs::Metadata) -> Option<u64> {
+    m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+}
+
+/// Besoin 96 : relève la taille et la date de chaque fichier de cible de ce sous-jeu (`.pkg`/`.hed` de son préfixe),
+/// dans chaque langue présente. Lecture seule ; un lien : ignoré.
+pub fn relever_apres_verification(jeu: &Path, sous_jeu: &str) -> Vec<ReleveFichier> {
+    let Some(sj) = crate::originaux_kh::sous_jeu_contrat(sous_jeu) else { return vec![] };
+    let mut r = Vec::new();
+    for langue in LANGUES {
+        let d = dossier_langue(jeu, langue);
+        if crate::garde::lien_entre(jeu, &d) {
+            continue;
+        }
+        let Ok(l) = std::fs::read_dir(&d) else { continue };
+        for e in l.flatten() {
+            let nom = e.file_name().to_string_lossy().into_owned();
+            if crate::originaux_kh::sous_jeu_du_nom(&nom) != Some(sj) {
+                continue;
+            }
+            let p = e.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+            if !m.is_file() || crate::garde::est_un_lien(&p) {
+                continue;
+            }
+            if let Some(ms) = date_ms(&m) {
+                r.push(ReleveFichier { langue: langue.to_string(), fichier: nom, taille: m.len(), modifie_ms: ms });
+            }
+        }
+    }
+    r.sort_by(|a, b| (&a.langue, &a.fichier).cmp(&(&b.langue, &b.fichier)));
+    r.truncate(RELEVE_INTEGRITE_MAX);
+    r
+}
+
+/// Le fichier du jeu est-il INCHANGÉ (taille, date) depuis le relevé de la vérification Steam ?
+fn inchange_depuis_releve(i: &IntegriteConfirmee, langue: &str, fichier: &str, p: &Path) -> bool {
+    let Some(r) = i.releve.iter().find(|r| r.langue == langue && r.fichier.eq_ignore_ascii_case(fichier)) else { return false };
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == r.taille && date_ms(&m) == Some(r.modifie_ms))
+}
+
+/// Besoin 96 : ce que vaut une copie faite sous cette confirmation : `Steam` seulement si chaque fichier copié est
+/// inchangé depuis le relevé du « fini » ; sinon la parole de la personne. Les autres confirmations : telles quelles.
+fn par_de_la_copie(ligne: &LigneKh, jeu: &Path, langue: &str, fichiers: &[String]) -> ParIntegrite {
+    match &ligne.integrite {
+        Some(i) if i.par == ParIntegrite::Steam => {
+            let d = dossier_langue(jeu, langue);
+            if !fichiers.is_empty() && fichiers.iter().all(|f| inchange_depuis_releve(i, langue, f, &d.join(f))) {
+                ParIntegrite::Steam
+            } else {
+                ParIntegrite::Personne
+            }
+        }
+        Some(i) => i.par,
+        None => ParIntegrite::Personne,
+    }
+}
+
+/// Besoin 96 : une confirmation « par Firehouse » ne vaut que pour les fichiers dont elle porte la référence ; les
+/// autres confirmations couvrent tout.
+pub fn confirmation_couvre(ligne: &LigneKh, fichiers: &[String]) -> bool {
+    match &ligne.integrite {
+        Some(i) if i.par == ParIntegrite::Firehouse => fichiers.iter().all(|f| i.references.iter().any(|r| r.fichier.eq_ignore_ascii_case(f))),
+        _ => true,
+    }
 }
 
 /// Comment l'intégrité des fichiers d'origine a été confirmée (besoin 96).
@@ -531,7 +617,13 @@ pub fn ligne_saine(l: &LigneKh) -> bool {
     sous_jeu_connu(&l.sous_jeu)
         && l.langue.as_deref().is_none_or(|x| LANGUES.contains(&x))
         && l.integrite.as_ref().is_none_or(|i| {
-            court(&i.buildid) && le_sur(&i.le) && empreintes_saines(&i.references) && (i.par == ParIntegrite::Firehouse) == !i.references.is_empty()
+            court(&i.buildid)
+                && le_sur(&i.le)
+                && empreintes_saines(&i.references)
+                && (i.par == ParIntegrite::Firehouse) == !i.references.is_empty()
+                && (i.par == ParIntegrite::Steam || i.releve.is_empty())
+                && i.releve.len() <= RELEVE_INTEGRITE_MAX
+                && i.releve.iter().all(|r| LANGUES.contains(&r.langue.as_str()) && fichier_cible_sur(&r.fichier))
         })
         && court(&l.steam_buildid)
         && court(&l.version_exe)
@@ -705,7 +797,8 @@ pub fn etat_originaux_a(ligne: &LigneKh, cibles: &[String], vu: &VersionJeu, mai
     }
     // La confirmation ne sert qu'une fois (retirée après chaque copie), pour cette version, et moins de 6 heures.
     match &ligne.integrite {
-        Some(i) if i.buildid == vu.buildid && integrite_fraiche(i, maintenant) => EtatOriginaux::ACopier { fichiers: manquants },
+        // Besoin 96 : reconnue par Firehouse pour d'AUTRES fichiers : à vérifier (la reconnaissance sera retentée).
+        Some(i) if i.buildid == vu.buildid && integrite_fraiche(i, maintenant) && confirmation_couvre(ligne, &manquants) => EtatOriginaux::ACopier { fichiers: manquants },
         _ => EtatOriginaux::IntegriteAVerifier,
     }
 }
@@ -721,13 +814,23 @@ pub fn confirmer_integrite_a(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, q
     confirmer_integrite_par(jeu, ligne, vu, quand, maintenant, ParIntegrite::Personne, Vec::new())
 }
 
+/// Besoin 96 : la confirmation d'une vérification Steam VUE en entier, avec le relevé des fichiers fait à l'instant.
+pub fn confirmer_integrite_steam(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, quand: &str, maintenant: u64) -> Resultat<()> {
+    let releve = relever_apres_verification(jeu, &ligne.sous_jeu);
+    confirmer_integrite_par(jeu, ligne, vu, quand, maintenant, ParIntegrite::Steam, Vec::new())?;
+    if let Some(i) = ligne.integrite.as_mut() {
+        i.releve = releve;
+    }
+    ecrire_ligne(jeu, ligne)
+}
+
 /// [`confirmer_integrite_a`] en disant COMMENT (besoin 96). `Firehouse` exige ses empreintes de référence (non vides) ;
 /// les autres n'en portent aucune.
 pub fn confirmer_integrite_par(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, quand: &str, maintenant: u64, par: ParIntegrite, references: Vec<EmpreinteFichier>) -> Resultat<()> {
     if !le_sur(quand) || maintenant == 0 || (par == ParIntegrite::Firehouse) == references.is_empty() {
         return Err(Erreur::Refus(LIGNE_ILLISIBLE.into()));
     }
-    ligne.integrite = Some(IntegriteConfirmee { buildid: vu.buildid.clone(), le: quand.into(), le_s: maintenant, par, references });
+    ligne.integrite = Some(IntegriteConfirmee { buildid: vu.buildid.clone(), le: quand.into(), le_s: maintenant, par, references, releve: Vec::new() });
     ecrire_ligne(jeu, ligne)
 }
 
@@ -745,7 +848,7 @@ fn exigee(ligne: &LigneKh, fichier: &str) -> Resultat<Option<String>> {
 /// Une copie refusée parce qu'un fichier ne vaut plus la référence de Firehouse : la confirmation est retirée (il
 /// faudra la vérification de la boutique), la ligne réécrite, et le refus dit de vérifier l'intégrité.
 fn oublier_reconnaissance(jeu: &Path, ligne: &mut LigneKh, e: Erreur) -> Erreur {
-    if ligne.integrite.as_ref().is_some_and(|i| i.par == ParIntegrite::Firehouse) && matches!(&e, Erreur::Refus(m) if m == ORIGINAL_ABIME) {
+    if ligne.integrite.as_ref().is_some_and(|i| i.par == ParIntegrite::Firehouse) && matches!(&e, Erreur::Refus(m) if m == ORIGINAL_ABIME || m == INTEGRITE_A_VERIFIER) {
         ligne.integrite = None;
         let _ = ecrire_ligne(jeu, ligne);
         return Erreur::Refus(INTEGRITE_A_VERIFIER.into());
@@ -956,14 +1059,18 @@ fn garder_originaux_plafonne(jeu: &Path, ligne: &mut LigneKh, cibles: &[String],
     let source = dossier_langue(jeu, &langue);
     let dest = dossier_originaux(jeu, &ligne.sous_jeu, &langue)?;
     std::fs::create_dir_all(&dest)?;
-    let par = ligne.integrite.as_ref().map(|i| i.par).unwrap_or_default();
+    let par = par_de_la_copie(ligne, jeu, &langue, &a_copier);
     let par_final = par_apres_copie(!ligne.originaux.is_empty(), ligne.originaux_par, par);
+    // Besoin 96 : reconnue par Firehouse, chaque fichier doit valoir SA référence (sinon rien de plus n'est copié).
+    let attendus: Resultat<Vec<Option<String>>> = a_copier.iter().map(|f| exigee(ligne, f)).collect();
+    let attendus = match attendus {
+        Ok(a) => a,
+        Err(e) => return Err(oublier_reconnaissance(jeu, ligne, e)),
+    };
     if ligne.originaux.is_empty() {
         ligne.steam_buildid = vu.buildid.clone();
         ligne.version_exe = vu.version_exe.clone();
     }
-    // Besoin 96 : reconnue par Firehouse, chaque fichier doit valoir SA référence (sinon rien de plus n'est copié).
-    let attendus: Vec<Option<String>> = a_copier.iter().map(|f| exigee(ligne, f)).collect::<Resultat<_>>()?;
     for (f, attendu) in a_copier.iter().zip(attendus) {
         let (sha256, taille) = match copier_verifie(&source.join(f), &dest.join(f), attendu.as_deref(), Ecrasement::Jamais) {
             Ok(x) => x,
@@ -1144,7 +1251,12 @@ pub fn renouveler_originaux_a(jeu: &Path, ligne: &mut LigneKh, cibles: &[String]
     std::fs::create_dir_all(&nouveaux)?;
     let source = dossier_langue(jeu, &langue);
     let mut neufs = Vec::with_capacity(fichiers.len());
-    let attendus: Vec<Option<String>> = fichiers.iter().map(|f| exigee(ligne, f)).collect::<Resultat<_>>()?;
+    let attendus: Resultat<Vec<Option<String>>> = fichiers.iter().map(|f| exigee(ligne, f)).collect();
+    let attendus = match attendus {
+        Ok(a) => a,
+        Err(e) => return Err(oublier_reconnaissance(jeu, ligne, e)),
+    };
+    let par_neufs = par_de_la_copie(ligne, jeu, &langue, &fichiers);
     for (f, attendu) in fichiers.iter().zip(attendus) {
         let dans_le_jeu = source.join(f);
         let sha_actuel = crate::sauvegarde::empreinte(&dans_le_jeu)?;
@@ -1178,7 +1290,7 @@ pub fn renouveler_originaux_a(jeu: &Path, ligne: &mut LigneKh, cibles: &[String]
         return Err(e.into());
     }
     l.originaux = neufs;
-    l.originaux_par = l.integrite.as_ref().map(|i| i.par);
+    l.originaux_par = Some(par_neufs);
     l.steam_buildid = vu.buildid.clone();
     l.version_exe = vu.version_exe.clone();
     l.apres.clear();
@@ -2969,16 +3081,67 @@ mod tests {
         let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
         let mut l = nouvelle_ligne("kingdomhearts2finalmix");
         retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
-        confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), Steam, vec![]).unwrap();
+        confirmer_integrite_steam(&jeu, &mut l, &vu("100"), "x", maintenant_s()).unwrap();
         garder_originaux(&jeu, &mut l, &cibles()[..1], &vu("100")).unwrap();
         assert_eq!(l.originaux_par, Some(Steam));
         confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), Personne, vec![]).unwrap();
         garder_originaux(&jeu, &mut l, &cibles(), &vu("100")).unwrap();
         assert_eq!(l.originaux_par, Some(Personne));
         assert_eq!(lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().unwrap().originaux_par, Some(Personne));
-        confirmer_integrite_par(&jeu, &mut l, &vu("101"), "x", maintenant_s(), Steam, vec![]).unwrap();
+        confirmer_integrite_steam(&jeu, &mut l, &vu("101"), "x", maintenant_s()).unwrap();
         renouveler_originaux(&jeu, &mut l, &cibles(), &vu("101")).unwrap();
         assert_eq!(l.originaux_par, Some(Steam));
+    }
+
+    /// Besoin 96 (relecture, défaut 1) : une reconnaissance par Firehouse ne couvre que SES fichiers. Un autre mod (une
+    /// autre cible) dans les 6 heures : « à vérifier » (jamais « à copier » puis un refus sans fin) ; un renouvellement
+    /// sans la référence d'un fichier oublie la reconnaissance.
+    #[test]
+    fn une_reconnaissance_ne_couvre_que_ses_fichiers() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let premiere = vec!["kh2_first".to_string()];
+        let refs = references_du_disque(&jeu, &fichiers_de(&premiere));
+        let mut l = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), ParIntegrite::Firehouse, refs.clone()).unwrap();
+        assert!(matches!(etat_originaux(&l, &premiere, &vu("100")), EtatOriginaux::ACopier { .. }));
+        assert_eq!(etat_originaux(&l, &cibles(), &vu("100")), EtatOriginaux::IntegriteAVerifier, "kh2_fifth n'est pas couvert");
+        assert!(confirmation_couvre(&l, &fichiers_de(&premiere)));
+        assert!(!confirmation_couvre(&l, &fichiers_de(&cibles())));
+        // Le renouvellement (mise à jour) : il faudrait kh2_fifth aussi : la reconnaissance est oubliée.
+        let mut g = ligne_gardee(&jeu);
+        confirmer_integrite_par(&jeu, &mut g, &vu("101"), "x", maintenant_s(), ParIntegrite::Firehouse, refs).unwrap();
+        assert_eq!(renouveler_originaux(&jeu, &mut g, &cibles(), &vu("101")).unwrap_err().to_string(), INTEGRITE_A_VERIFIER);
+        assert_eq!(g.integrite, None);
+        assert_eq!(lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().unwrap().integrite, None);
+    }
+
+    /// Besoin 96 (relecture, défaut 2) : « vérifiée par Steam » seulement si chaque fichier copié est INCHANGÉ (taille,
+    /// date) depuis le relevé du « fini » ; un fichier retouché entre-temps : la parole de la personne.
+    #[test]
+    fn verifie_par_steam_seulement_si_les_fichiers_sont_inchanges_depuis_le_fini() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth", "kh1_first"]);
+        let mut l = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu, &mut l, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        confirmer_integrite_steam(&jeu, &mut l, &vu("100"), "x", maintenant_s()).unwrap();
+        let r = &l.integrite.as_ref().unwrap().releve;
+        assert_eq!(r.len(), 4, "les seuls fichiers de KH2 : {r:?}");
+        assert!(lire_ligne(&jeu, "kingdomhearts2finalmix").unwrap().is_some(), "la ligne se relit avec son relevé");
+        garder_originaux(&jeu, &mut l, &cibles(), &vu("100")).unwrap();
+        assert_eq!(l.originaux_par, Some(ParIntegrite::Steam));
+        // Même chose, mais un fichier retouché (même contenu, autre date) après le « fini ».
+        let (_d2, jeu2) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l2 = nouvelle_ligne("kingdomhearts2finalmix");
+        retenir_langue(&jeu2, &mut l2, &["Image/en".into()], &cibles(), "Image/en").unwrap();
+        confirmer_integrite_steam(&jeu2, &mut l2, &vu("100"), "x", maintenant_s()).unwrap();
+        let f = jeu2.join("Image").join("en").join("kh2_fifth.hed");
+        std::fs::OpenOptions::new().write(true).open(&f).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        garder_originaux(&jeu2, &mut l2, &cibles(), &vu("100")).unwrap();
+        assert_eq!(l2.originaux_par, Some(ParIntegrite::Personne));
+        // Un relevé forgé sur une confirmation qui n'est pas Steam : ligne illisible.
+        let mut forgee = l.clone();
+        forgee.integrite = Some(IntegriteConfirmee { buildid: None, le: "x".into(), le_s: 1, par: ParIntegrite::Personne, references: vec![], releve: vec![ReleveFichier { langue: "Image/en".into(), fichier: "kh2_first.pkg".into(), taille: 1, modifie_ms: 1 }] });
+        assert!(!ligne_saine(&forgee));
     }
 
     /// Besoin 96 : une reconnaissance sans la référence d'un fichier à copier ne copie rien.
@@ -3005,9 +3168,9 @@ mod tests {
         assert!(confirmer_integrite_par(&jeu, &mut l, &vu("100"), "x", maintenant_s(), ParIntegrite::Steam, refs.clone()).is_err());
         assert!(l.integrite.is_none());
         let mut forgee = nouvelle_ligne("kingdomhearts2finalmix");
-        forgee.integrite = Some(IntegriteConfirmee { buildid: None, le: "x".into(), le_s: 1, par: ParIntegrite::Firehouse, references: vec![] });
+        forgee.integrite = Some(IntegriteConfirmee { buildid: None, le: "x".into(), le_s: 1, par: ParIntegrite::Firehouse, references: vec![], releve: vec![] });
         assert!(!ligne_saine(&forgee));
-        forgee.integrite = Some(IntegriteConfirmee { buildid: None, le: "x".into(), le_s: 1, par: ParIntegrite::Personne, references: refs });
+        forgee.integrite = Some(IntegriteConfirmee { buildid: None, le: "x".into(), le_s: 1, par: ParIntegrite::Personne, references: refs, releve: vec![] });
         assert!(!ligne_saine(&forgee));
         // Une ligne d'avant (sans `par`) se relit : la parole de la personne.
         let ancienne: LigneKh = serde_json::from_str(r#"{"sous_jeu":"kingdomhearts2finalmix","integrite":{"buildid":"100","le":"x","le_s":5}}"#).unwrap();
