@@ -294,7 +294,7 @@ pub fn fichiers_de(cibles: &[String]) -> Vec<String> {
 }
 
 /// Un fichier ordinaire (jamais un lien ni une jonction), de taille non nulle.
-fn fichier_ordinaire(p: &Path) -> bool {
+pub(crate) fn fichier_ordinaire(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0) && !crate::garde::est_un_lien(p)
 }
 

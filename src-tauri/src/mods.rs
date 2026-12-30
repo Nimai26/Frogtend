@@ -247,8 +247,13 @@ pub struct Entree {
 pub(crate) fn nom_reserve(partie: &str) -> bool {
     let base = partie.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
     let reserves = ["CON", "PRN", "AUX", "NUL"];
+    // COM et LPT suivis d'UN chiffre, y compris les chiffres en exposant ¹ ² ³ (réservés eux aussi par Windows).
+    let numero = |reste: &str| {
+        let mut c = reste.chars();
+        matches!((c.next(), c.next()), (Some(d), None) if d.is_ascii_digit() || matches!(d, '¹' | '²' | '³'))
+    };
     reserves.contains(&base.as_str())
-        || (base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit())
+        || base.strip_prefix("COM").or_else(|| base.strip_prefix("LPT")).is_some_and(numero)
         || partie.ends_with('.')
         || partie.ends_with(' ')
 }
@@ -433,7 +438,7 @@ pub fn base_de_pose(r: &str) -> bool {
 
 /// Hors du dossier du jeu, un fichier est toujours dans un sous-dossier de la base (au moins deux composants), jamais à
 /// la racine même de « My Games » ou d'« AppData\Local ».
-fn profondeur_sure(racine: &str, c: &str) -> bool {
+pub(crate) fn profondeur_sure(racine: &str, c: &str) -> bool {
     racine == RACINE_JEU || c.split('/').count() >= 2
 }
 
@@ -696,7 +701,7 @@ fn manifeste_sain(m: &Manifeste, nom_fichier: &str) -> bool {
         && m.cle.chars().all(|c| c.is_ascii_hexdigit())
         && nom_fichier == format!("{}.json", m.cle)
         && m.bases.keys().all(|r| racine_connue(r))
-        && m.fichiers.iter().all(|p| pose_sure(&p.racine, &p.chemin) && (p.sorte == "ajoute" || p.sorte == "remplace"))
+        && m.fichiers.iter().all(|p| pose_sure(&p.racine, &p.chemin) && (p.sorte == "ajoute" || p.sorte == "remplace" || crate::lua_kh::adoption_saine(m.outil.as_ref().map(|o| o.cle.as_str()), p)))
         && m.dossiers.iter().all(|d| chemin_relatif_sur(RACINE_JEU, d))
         && m.dossiers_hors_jeu.iter().all(|d| base_de_pose(&d.racine) && d.racine != RACINE_JEU && chemin_relatif_sur(&d.racine, &d.chemin))
         && activation_saine
@@ -765,7 +770,7 @@ pub fn installes_dans(garde: &Path) -> Vec<Manifeste> {
     r
 }
 
-fn ecrire_manifeste(garde: &Path, m: &Manifeste) -> Resultat<()> {
+pub(crate) fn ecrire_manifeste(garde: &Path, m: &Manifeste) -> Resultat<()> {
     let f = garde.join(format!("{}.json", m.cle));
     let tmp = garde.join(format!("{}.json.tmp", m.cle));
     std::fs::create_dir_all(garde)?;
@@ -1911,7 +1916,8 @@ pub fn outils_qui_exigent(garde: &Path, cle_outil: &str) -> Vec<Manifeste> {
 
 /// Les mods posés (manifestes de `garde`) qui exigent l'outil `cle_outil`.
 pub fn mods_qui_exigent(garde: &Path, cle_outil: &str) -> Vec<Manifeste> {
-    installes_dans(garde).into_iter().filter(|m| m.outil.is_none() && m.outils_requis.iter().any(|c| c == cle_outil)).collect()
+    // Contrat 1.79 C : LuaBackend est PARTAGÉ par la collection — un script qui exige l'un des deux retient chacun.
+    installes_dans(garde).into_iter().filter(|m| m.outil.is_none() && m.outils_requis.iter().any(|c| c == cle_outil || crate::lua_kh::meme_chargeur(c, cle_outil))).collect()
 }
 
 /// M3a (prudence) : un manifeste que Frogtend ne peut pas croire (illisible ou douteux, donc ignoré ailleurs) mais qui
@@ -1919,12 +1925,12 @@ pub fn mods_qui_exigent(garde: &Path, cle_outil: &str) -> Vec<Manifeste> {
 pub fn exige_par_un_illisible(garde: &Path, cle_outil: &str) -> bool {
     let Ok(l) = std::fs::read_dir(garde) else { return false };
     let lisibles: Vec<String> = installes_dans(garde).into_iter().map(|m| format!("{}.json", m.cle)).collect();
-    let cle = format!("\"{cle_outil}\"");
+    let cles: Vec<String> = if crate::lua_kh::est_luabackend(cle_outil) { crate::lua_kh::CLES_LUABACKEND.iter().map(|c| format!("\"{c}\"")).collect() } else { vec![format!("\"{cle_outil}\"")] };
     l.flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json") && !lisibles.contains(&e.file_name().to_string_lossy().to_string()))
         .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() <= 4 * 1024 * 1024))
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .any(|t| t.contains("outils_requis") && t.contains(&cle))
+        .any(|t| t.contains("outils_requis") && cles.iter().any(|c| t.contains(c)))
 }
 
 /// M3c (prudence) : un manifeste illisible d'OUTIL (`requiert`) qui semble requérir celui-ci.
@@ -2028,8 +2034,9 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
             None => {}
         }
     }
-    // 2. Les chemins : aucun lien ni jonction sous les racines (le fichier d'activation compris).
-    for p in &m.fichiers {
+    // 2. Les chemins : aucun lien ni jonction sous les racines (le fichier d'activation compris). Un fichier ADOPTÉ
+    // (jamais touché) n'est pas regardé.
+    for p in m.fichiers.iter().filter(|p| p.sorte != crate::lua_kh::SORTE_ADOPTE) {
         let b = racines.base_sure(&p.racine)?;
         if crate::garde::lien_entre(b, &b.join(&p.chemin)) {
             return Err(Erreur::Refus("Un dossier du jeu passe par un lien : Frogtend n'y touche pas.".into()));
@@ -2081,8 +2088,8 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     }
     let (xml_a_ecrire, xml_laissees) = preparer_retrait_xml(racines, garde, &m)?;
     // M2c (tout ou rien) : un fichier posé en lecture seule ne pourrait être ni retiré ni remplacé par son original : le
-    // retrait est refusé ICI, avant de toucher à l'activation.
-    for p in &m.fichiers {
+    // retrait est refusé ICI, avant de toucher à l'activation. Un fichier ADOPTÉ (jamais retiré) n'est pas regardé.
+    for p in m.fichiers.iter().filter(|p| p.sorte != crate::lua_kh::SORTE_ADOPTE) {
         let dest = racines.base_sure(&p.racine)?.join(&p.chemin);
         if std::fs::symlink_metadata(&dest).is_ok_and(|x| x.is_file() && x.permissions().readonly()) {
             return Err(code("lecture_seule", Erreur::Refus(format!("Un fichier de ce mod est en lecture seule ({}) : rien n'est retiré. Retire la lecture seule, puis réessaie.", p.chemin))));
@@ -2094,6 +2101,11 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     // de toucher à l'activation.
     let mut empreintes: Vec<Option<String>> = Vec::with_capacity(m.fichiers.len());
     for p in &m.fichiers {
+        // Contrat 1.79 C : un fichier ADOPTÉ n'est jamais lu ni retiré par Frogtend.
+        if p.sorte == crate::lua_kh::SORTE_ADOPTE {
+            empreintes.push(None);
+            continue;
+        }
         let dest = racines.base_sure(&p.racine)?.join(&p.chemin);
         let lisible = dest.is_file() && !std::fs::metadata(&dest).is_ok_and(|x| crate::nuage_steam::en_ligne_seulement(&x));
         // Lot 1.77 (I2) : un fichier du mod que sa construction a réécrit vaudra, une fois son original remis plus bas,
@@ -2158,6 +2170,10 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     let mut remis: Vec<PathBuf> = Vec::new();
     let mut originaux_restants = false;
     for (p, deja_lue) in m.fichiers.iter().zip(empreintes) {
+        // Contrat 1.79 C (F.6-3) : un fichier ADOPTÉ (déjà là avant Frogtend) n'est JAMAIS effacé.
+        if p.sorte == crate::lua_kh::SORTE_ADOPTE {
+            continue;
+        }
         let b = racines.base_sure(&p.racine)?;
         let dest = b.join(&p.chemin);
         let origine = dossier_remplaces(&travail, &p.racine).join(&p.chemin);
@@ -2235,6 +2251,10 @@ fn desinstaller_racines_avec(racines: &Racines, garde: &Path, cle: &str, apres_m
     }
     if !originaux_restants && gardes.is_empty() && !activation_laissee && !ini_garde && xml_laissees == 0 && a_reconstruire == 0 {
         let _ = std::fs::remove_dir_all(&travail);
+    }
+    // Contrat 1.79 C : les fichiers ADOPTÉS restés en place sont notés (un autre LuaBackend le dira clairement).
+    if m.outil.as_ref().is_some_and(|o| crate::lua_kh::est_luabackend(&o.cle)) {
+        crate::lua_kh::noter_adoptes_laisses(garde, &m.fichiers);
     }
     Ok(Retrait { gardes, gardes_racines, laisses_a_la_boutique: laisses, laisses_en_ligne, activation_laissee, lignes_absentes, ini_laissees, a_reconstruire, xml_laissees, ..Default::default() })
 }
@@ -2372,7 +2392,7 @@ fn couvre(m: &str, chemin: &str) -> Option<(usize, Option<String>)> {
 
 /// Le chemin relatif complet d'une racine du savoir et d'un `vers` (revérifié : sûr, jamais `..`, lecteur ni nom
 /// réservé, jamais dans le dossier de Frogtend du jeu).
-fn sous_racine(r: &RacineSavoir, vers: &str) -> Resultat<String> {
+pub(crate) fn sous_racine(r: &RacineSavoir, vers: &str) -> Resultat<String> {
     let vers = vers.strip_suffix('/').unwrap_or(vers);
     let complet = match (r.chemin.is_empty(), vers.is_empty()) {
         (true, true) => String::new(),
@@ -2420,7 +2440,7 @@ fn verifier_racines(racines: &[RacineSavoir]) -> Resultat<()> {
 /// B3 (règle générale confirmée par Firehouse le 04/12) : partout où une racine est attendue, la valeur est un nom de
 /// racine du savoir OU un nom de base (`jeu` → le dossier du jeu, `documents_my_games`, `appdata_local` → le dossier de
 /// la base même).
-fn racine_nommee(racines: &[RacineSavoir], nom: &str) -> Resultat<RacineSavoir> {
+pub(crate) fn racine_nommee(racines: &[RacineSavoir], nom: &str) -> Resultat<RacineSavoir> {
     if racine_connue(nom) {
         return Ok(RacineSavoir { nom: nom.into(), base: nom.into(), chemin: String::new(), outil: None });
     }
@@ -3290,7 +3310,7 @@ fn preparer_outil_pc(op: &OutilsPc, f: &OutilFourni) -> Resultat<(PoserMod, Path
 /// `<garde>/<clé>-maj-<n>/`, le manifeste retiré de la garde) ; ses fichiers RESTENT en place.
 fn garder_pour_mise_a_jour_pc(racines: &Racines, garde: &Path, m: &Manifeste) -> Resultat<AncienOutil> {
     let refus = || Erreur::Refus(outil_pc_modifie(&m.mod_nom));
-    for p in &m.fichiers {
+    for p in m.fichiers.iter().filter(|p| p.sorte != crate::lua_kh::SORTE_ADOPTE) {
         if p.sorte != "ajoute" || p.racine != RACINE_JEU {
             return Err(crate::mods_outils::pas_encore_gere("la mise à jour d'un outil qui remplace des fichiers"));
         }
@@ -3302,7 +3322,7 @@ fn garder_pour_mise_a_jour_pc(racines: &Racines, garde: &Path, m: &Manifeste) ->
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let dossier = garde.join(format!("{}-maj-{n}", m.cle));
     let copier = || -> Resultat<()> {
-        for p in &m.fichiers {
+        for p in m.fichiers.iter().filter(|p| p.sorte != crate::lua_kh::SORTE_ADOPTE) {
             let vers = dossier.join("fichiers").join(&p.chemin);
             if let Some(x) = vers.parent() {
                 std::fs::create_dir_all(x)?;
@@ -3844,7 +3864,7 @@ pub fn installation_de_l_outil(o: &crate::nexus_relais::OutilNexus, savoir: &cra
 /// M3a : un outil prêt à poser — son `installation` (une action `poser_mod`, toutes ses règles vers la base `jeu` :
 /// contrat 1.63 lot 1 ; M3c : suivie de clés `ini_cle`, résolues ici ; `installation_selon` choisie pour ce jeu), ses DLL
 /// « proxy » contrôlées, son archive vérifiée (sha256 recalculé = `fichier.sha256`).
-fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &crate::nexus_relais::SavoirNexus, sv: &SavoirVerifie) -> Resultat<(PoserMod, PathBuf, Vec<IniCible>)> {
+fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &crate::nexus_relais::SavoirNexus, sv: &SavoirVerifie) -> Resultat<(PoserMod, PathBuf, Vec<IniCible>, Vec<Pose>)> {
     use crate::nexus_relais::ActionPlan;
     let o = &f.outil;
     let interdits = &sv.ne_jamais_ecraser;
@@ -3853,7 +3873,9 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &cra
     }
     let installation = installation_de_l_outil(o, savoir, racines)?;
     let actions = crate::nexus_relais::analyser_actions(&installation)?;
-    let (regles, ini) = match actions.split_first() {
+    // Contrat 1.79 C : jamais les deux LuaBackend ensemble (changer de boutique = retirer l'un, installer l'autre).
+    crate::lua_kh::verifier_un_seul_chargeur(garde, &o.cle)?;
+    let (mut regles, ini) = match actions.split_first() {
         Some((ActionPlan::PoserMod(p), reste)) => {
             let mut ini = Vec::new();
             for a in reste {
@@ -3877,7 +3899,7 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &cra
     if !sha.eq_ignore_ascii_case(&o.fichier.sha256) {
         return Err(code("sha_different", Erreur::Conflit("L'archive de l'outil n'est pas celle que Firehouse annonce : rien n'est installé. Réessaie.".into())));
     }
-    let de_frogtend: Vec<String> = installes_dans(garde).into_iter().flat_map(|m| m.fichiers).filter(|p| p.racine == RACINE_JEU).map(|p| p.chemin).collect();
+    let mut de_frogtend: Vec<String> = installes_dans(garde).into_iter().flat_map(|m| m.fichiers).filter(|p| p.racine == RACINE_JEU).map(|p| p.chemin).collect();
     // Un outil n'AJOUTE que des fichiers : jamais un fichier déjà dans le jeu (sauf ceux de sa version posée, retirés
     // avant par sa mise à jour), jamais un fichier protégé par le savoir.
     let entrees = lister(&archive)?;
@@ -3886,6 +3908,15 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &cra
     if o.requis.iter().any(|r| !entrees.iter().any(|e| e.chemin.eq_ignore_ascii_case(r))) {
         return Err(Erreur::Refus(format!("L'archive de « {} » ne contient pas ce que Firehouse annonce : rien n'est installé.", o.nom.trim())));
     }
+    // Contrat 1.79 C (F.6-3) : un fichier de LuaBackend déjà là et IDENTIQUE à l'entrée de l'archive est ADOPTÉ (jamais
+    // réécrit) — AVANT les contrôles des DLL « proxy » et du « fichier déjà là », qui le refuseraient sinon ; un autre
+    // contenu fait refuser l'outil.
+    // Les fichiers que CET outil a déjà adoptés (sa mise à jour) sont revus contre la nouvelle archive.
+    let adoptes_siens: Vec<String> = outil_pose(garde, &o.cle).map(|m| m.fichiers.into_iter().filter(|p| p.sorte == crate::lua_kh::SORTE_ADOPTE).map(|p| p.chemin).collect()).unwrap_or_default();
+    let adoption = crate::lua_kh::adopter(&o.cle, &racines.jeu, garde, &archive, &cibles, &de_frogtend, &adoptes_siens)?;
+    let cibles: Vec<Cible> = cibles.into_iter().filter(|c| !adoption.adopte(c)).collect();
+    de_frogtend.extend(adoption.chemins.iter().cloned());
+    regles.ignorer.extend(adoption.ignorer.iter().cloned());
     // Avenant UE4SS : un autre exemplaire de l'outil déjà là (posé à la main ou par un autre gestionnaire) — jamais
     // remplacé ni doublé. Un lieu illisible : refus.
     for l in &o.refuser_si_present {
@@ -3898,7 +3929,8 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &cra
         let prefixe = format!("{}/", rel.to_lowercase());
         // S9 : « de nous » = seulement les fichiers posés par CET outil (jamais ceux d'un autre mod ou outil).
         let siens_ici: Vec<String> = outil_pose(garde, &o.cle).map(|m| m.fichiers.into_iter().filter(|p| p.racine == RACINE_JEU).map(|p| p.chemin).collect()).unwrap_or_default();
-        let de_nous = base == RACINE_JEU && siens_ici.iter().any(|f| f.eq_ignore_ascii_case(&rel) || f.to_lowercase().starts_with(&prefixe));
+        // Contrat 1.79 C : un fichier ADOPTÉ à l'instant (identique à celui de l'outil) est le sien aussi.
+        let de_nous = base == RACINE_JEU && siens_ici.iter().chain(adoption.chemins.iter()).any(|f| f.eq_ignore_ascii_case(&rel) || f.to_lowercase().starts_with(&prefixe));
         if present && !de_nous {
             return Err(code("chargeur_en_conflit", Erreur::Refus(format!("Il y a déjà un « {} » dans ce jeu, installé sans Frogtend : Frogtend n'en pose pas un deuxième. Rien n'est installé.", o.nom.trim()))));
         }
@@ -3912,7 +3944,7 @@ fn preparer_outil(racines: &Racines, garde: &Path, f: &OutilFourni, savoir: &cra
             return Err(code("ne_jamais_ecraser", Erreur::Refus(OUTIL_REMPLACERAIT.into())));
         }
     }
-    Ok((regles, archive, ini))
+    Ok((regles, archive, ini, adoption.poses))
 }
 
 /// MS1 : un mod nécessaire dit à l'écran — « « Nom » », ou sans nom « un autre mod (son nom n'est pas connu) » : jamais
@@ -3971,6 +4003,7 @@ fn poser_outil(
     archive: &Path,
     ini: &[IniCible],
     ini_herite: &[crate::mods_outils::IniPosee],
+    adoptes: &[Pose],
     d: &DemandeNexus,
     interdits: &[(String, String)],
     racines_savoir: &[RacineSavoir],
@@ -4004,7 +4037,46 @@ fn poser_outil(
         ..Default::default()
     };
     let controles = Controles { ne_jamais_ecraser: interdits.to_vec(), seulement_des_ajouts: true, ..Default::default() };
-    installer_regles_controlees(racines, garde, archive, DECOMPRESSE_MAX, racines_savoir, regles, None, &infos, &controles, progres)
+    if adoptes.is_empty() {
+        return installer_regles_controlees(racines, garde, archive, DECOMPRESSE_MAX, racines_savoir, regles, None, &infos, &controles, progres);
+    }
+    // Contrat 1.79 C : des fichiers ADOPTÉS (déjà là, identiques) — notés `adopte` au manifeste, jamais écrits. Tout
+    // adopté : le manifeste seul. Sinon les autres sont posés, puis les adoptés notés (un échec défait l'outil).
+    let reste = lister(archive)?.iter().any(|e| !regles.ignorer.iter().any(|m| couvre(m, &e.chemin).is_some()));
+    if !reste {
+        // Tout adopté : un seul manifeste, ses fichiers adoptés dedans (relus juste avant).
+        if installes_dans(garde).iter().any(|m| m.cle == infos.cle) {
+            return Err(Erreur::Refus("Ce mod est déjà installé.".into()));
+        }
+        crate::lua_kh::adoptes_intacts(&racines.jeu, adoptes)?;
+        let m = Manifeste {
+            cle: infos.cle.clone(),
+            mod_nom: infos.mod_nom.clone(),
+            fichier: infos.fichier.clone(),
+            depot: infos.depot.clone(),
+            tag: infos.tag.clone(),
+            sha256_archive: infos.sha256_archive.clone(),
+            pose_le: infos.quand.clone(),
+            etat: "installe".into(),
+            steam_buildid: infos.steam_buildid.clone(),
+            version_epic: infos.version_epic.clone(),
+            version_jeu: infos.version_jeu.clone(),
+            domaine: infos.domaine.clone(),
+            outil: infos.outil.clone(),
+            fichiers: adoptes.to_vec(),
+            ..Default::default()
+        };
+        ecrire_manifeste(garde, &m)?;
+        return Ok(Bilan::default());
+    }
+    let bilan = installer_regles_controlees(racines, garde, archive, DECOMPRESSE_MAX, racines_savoir, regles, None, &infos, &controles, progres)?;
+    // Les adoptés relus JUSTE avant d'être notés : changés entre-temps, l'outil est défait.
+    let notes = crate::lua_kh::adoptes_intacts(&racines.jeu, adoptes).and_then(|_| modifier_manifeste(garde, &infos.cle, |m| m.fichiers.extend(adoptes.iter().cloned())));
+    if let Err(e) = notes {
+        let _ = desinstaller_racines_avec(racines, garde, &infos.cle, false, true);
+        return Err(e);
+    }
+    Ok(bilan)
 }
 
 /// M3a : l'ancien outil retiré pour sa mise à jour : ses fichiers et son manifeste sont COPIÉS sur le disque, dans
@@ -4031,6 +4103,10 @@ fn retirer_pour_mise_a_jour(racines: &Racines, garde: &Path, m: &Manifeste) -> R
     let m = &actualiser_fichiers_libres(racines, garde, m)?;
     let refus = || Erreur::Refus("L'outil déjà posé a été modifié depuis : Frogtend ne le met pas à jour. Rien n'est installé.".into());
     for p in &m.fichiers {
+        // Contrat 1.79 C : un fichier ADOPTÉ n'est ni contrôlé, ni copié, ni retiré : il reste en place.
+        if p.sorte == crate::lua_kh::SORTE_ADOPTE {
+            continue;
+        }
         if p.sorte != "ajoute" || p.racine != RACINE_JEU {
             return Err(crate::mods_outils::pas_encore_gere("la mise à jour d'un outil qui remplace des fichiers du jeu"));
         }
@@ -4042,7 +4118,7 @@ fn retirer_pour_mise_a_jour(racines: &Racines, garde: &Path, m: &Manifeste) -> R
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let dossier = garde.join(format!("{}-maj-{n}", m.cle));
     let copier = || -> Resultat<()> {
-        for p in &m.fichiers {
+        for p in m.fichiers.iter().filter(|p| p.sorte != crate::lua_kh::SORTE_ADOPTE) {
             let vers = dossier.join("fichiers").join(&p.chemin);
             if let Some(x) = vers.parent() {
                 std::fs::create_dir_all(x)?;
@@ -4091,6 +4167,10 @@ fn remettre_ancien_outil(racines: &Racines, garde: &Path, dossier: &Path) -> Res
     // remettre le moindre fichier).
     let remise = preparer_remise_reglages(racines, &m.ini)?;
     for p in &m.fichiers {
+        // Contrat 1.79 C : un fichier ADOPTÉ n'a jamais quitté le jeu ; jamais réécrit.
+        if p.sorte == crate::lua_kh::SORTE_ADOPTE {
+            continue;
+        }
         let dest = racines.jeu.join(&p.chemin);
         let src = dossier.join("fichiers").join(&p.chemin);
         if dest.exists() {
@@ -4533,21 +4613,21 @@ fn installer_plan_nexus_interne(
     verifier_ini_a_blanc(racines, garde, &ini)?;
     // Les outils prêts : (outil, besoin, règles, archive, dossier de l'outil de portée `pc`, réglages de l'outil).
     #[allow(clippy::type_complexity)]
-    let mut prets: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf, Option<PathBuf>, Vec<IniCible>)> = Vec::new();
+    let mut prets: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf, Option<PathBuf>, Vec<IniCible>, Vec<Pose>)> = Vec::new();
     for (f, b) in a_faire {
         if b == BesoinOutil::Rien {
             continue;
         }
         let pret = if f.outil.portee == "pc" {
             match d.outils_pc.as_ref() {
-                Some(op) => preparer_outil_pc(op, f).map(|(r, a, dossier)| (r, a, Some(dossier), Vec::new())),
+                Some(op) => preparer_outil_pc(op, f).map(|(r, a, dossier)| (r, a, Some(dossier), Vec::new(), Vec::new())),
                 None => Err(Erreur::Refus(SANS_DOSSIER_OUTILS.into())),
             }
         } else {
-            preparer_outil(racines, garde, f, savoir, &sv).map(|(r, a, ini)| (r, a, None, ini))
+            preparer_outil(racines, garde, f, savoir, &sv).map(|(r, a, ini, adoptes)| (r, a, None, ini, adoptes))
         };
         match pret {
-            Ok((r, a, dossier, ini_outil)) => prets.push((f, b, r, a, dossier, ini_outil)),
+            Ok((r, a, dossier, ini_outil, adoptes)) => prets.push((f, b, r, a, dossier, ini_outil, adoptes)),
             Err(e) => {
                 suivi.outil_en_echec = Some(f.outil.cle.clone());
                 return Err(e);
@@ -4587,7 +4667,7 @@ fn installer_plan_nexus_interne(
         }
         echecs
     };
-    for (f, b, r, a, dossier_pc, ini_outil) in &prets {
+    for (f, b, r, a, dossier_pc, ini_outil, adoptes) in &prets {
         let o = &f.outil;
         if let (Some(dossier), Some(op)) = (dossier_pc, d.outils_pc.as_ref()) {
             // M3b : un outil pour tout le PC (Fluffy), dans son dossier réglé ; sa mise à jour ne supprime rien.
@@ -4606,9 +4686,12 @@ fn installer_plan_nexus_interne(
         }
         // M3c : les clés notées par la version d'avant de l'outil (reprises par sa mise à jour).
         let mut ini_herite: Vec<crate::mods_outils::IniPosee> = Vec::new();
+        // Contrat 1.79 C : les fichiers ADOPTÉS par la version d'avant restent adoptés (reportés, jamais réécrits).
+        let mut adoptes = adoptes.clone();
         if *b == BesoinOutil::MettreAJour {
             let Some(m) = outil_pose(garde, &o.cle) else { continue };
             ini_herite = m.ini.clone();
+            adoptes = crate::lua_kh::reporter_adoptes(&adoptes, &m.fichiers);
             match retirer_pour_mise_a_jour(racines, garde, &m) {
                 Ok(x) => anciens.push(x),
                 Err(e) => {
@@ -4618,7 +4701,7 @@ fn installer_plan_nexus_interne(
                 }
             }
         }
-        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, d, &sv.ne_jamais_ecraser, &sv.racines, progres) {
+        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, &adoptes, d, &sv.ne_jamais_ecraser, &sv.racines, progres) {
             suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
             suivi.outil_en_echec = Some(o.cle.clone());
             return Err(e);
@@ -5526,10 +5609,10 @@ fn installer_outils_seuls_interne(
         a_faire.push((f, b));
     }
     // Ce qui se vérifie sans rien toucher, AVANT le premier outil.
-    let mut prets: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf, Vec<IniCible>)> = Vec::new();
+    let mut prets: Vec<(&OutilFourni, BesoinOutil, PoserMod, PathBuf, Vec<IniCible>, Vec<Pose>)> = Vec::new();
     for (f, b) in a_faire {
         match preparer_outil(racines, garde, f, savoir, &sv) {
-            Ok((r, a, ini)) => prets.push((f, b, r, a, ini)),
+            Ok((r, a, ini, adoptes)) => prets.push((f, b, r, a, ini, adoptes)),
             Err(e) => {
                 suivi.outil_en_echec = Some(f.outil.cle.clone());
                 return Err(e);
@@ -5602,9 +5685,11 @@ fn installer_outils_seuls_interne(
         }
         echecs
     };
-    for (f, b, r, a, ini_outil) in &prets {
+    for (f, b, r, a, ini_outil, adoptes) in &prets {
         let o = &f.outil;
         let mut ini_herite: Vec<crate::mods_outils::IniPosee> = Vec::new();
+        // Contrat 1.79 C : les fichiers ADOPTÉS par la version d'avant restent adoptés (reportés, jamais réécrits).
+        let mut adoptes = adoptes.clone();
         if *b == BesoinOutil::MettreAJour {
             // L'outil à mettre à jour n'est plus posé (retiré entre-temps) : jamais sauté en silence.
             let Some(m) = outil_pose(garde, &o.cle) else {
@@ -5613,6 +5698,7 @@ fn installer_outils_seuls_interne(
                 return Err(Erreur::Refus(format!("« {} » à mettre à jour n'est plus posé dans ce jeu : rien n'est installé. Relance l'installation du pack.", o.nom.trim())));
             };
             ini_herite = m.ini.clone();
+            adoptes = crate::lua_kh::reporter_adoptes(&adoptes, &m.fichiers);
             match retirer_pour_mise_a_jour(racines, garde, &m) {
                 Ok(x) => anciens.push(x),
                 Err(e) => {
@@ -5622,7 +5708,7 @@ fn installer_outils_seuls_interne(
                 }
             }
         }
-        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, d, &sv.ne_jamais_ecraser, &sv.racines, progres) {
+        if let Err(e) = poser_outil(racines, garde, o, r, a, ini_outil, &ini_herite, &adoptes, d, &sv.ne_jamais_ecraser, &sv.racines, progres) {
             suivi.echecs_defaite.extend(defaire_tout(&poses_ici, &anciens));
             suivi.outil_en_echec = Some(o.cle.clone());
             return Err(e);
@@ -9633,6 +9719,277 @@ mod tests_177 {
             ]),
         );
         (jeu.clone(), Racines::seulement_jeu(&jeu), archive, sv, outil)
+    }
+
+    // ---- Contrat 1.79 C : LuaBackend (registre réel « ouvert », adoption, outil partagé) ----
+
+    const REGISTRE_KH: &str = include_str!("../fixtures/nexus179/outils-kh-ouverts.json");
+    const DBGHELP: &[u8] = b"MZ dbghelp luabackend";
+    const LUA54: &[u8] = b"MZ lua54";
+    const TOML_STEAM: &[u8] = b"[kh2]\r\ngame_docs = \"My Games/KINGDOM HEARTS HD 1.5+2.5 ReMIX\"\r\n";
+
+    fn outil_kh(cle: &str) -> Value {
+        serde_json::from_str::<Vec<Value>>(REGISTRE_KH).unwrap().into_iter().find(|o| o["cle"] == cle).unwrap()
+    }
+
+    /// KH (collection) dans un bac à sable, et l'archive de `cle` (zip fabriqué, mêmes noms que le registre réel).
+    fn bac_kh(d: &Path, cle: &str) -> (PathBuf, Racines, crate::nexus_relais::SavoirNexus, OutilFourni) {
+        bac_kh_avec(d, cle, TOML_STEAM, outil_kh(cle))
+    }
+
+    /// `bac_kh` avec le `LuaBackend.toml` de l'archive et l'entrée du registre choisis.
+    fn bac_kh_avec(d: &Path, cle: &str, toml: &[u8], registre: Value) -> (PathBuf, Racines, crate::nexus_relais::SavoirNexus, OutilFourni) {
+        let jeu = d.join("KINGDOM HEARTS -HD 1.5+2.5 ReMIX-");
+        std::fs::create_dir_all(&jeu).unwrap();
+        std::fs::write(jeu.join("KINGDOM HEARTS II FINAL MIX.exe"), b"MZ kh2").unwrap();
+        let ta = d.join(format!("{cle}-{}.zip", registre["revision"].as_str().unwrap_or("")));
+        zip_de(&ta, &[("DBGHELP.dll", DBGHELP), ("lua54.dll", LUA54), ("LuaBackend.toml", toml)]);
+        let outil = fourni(registre, &ta);
+        let sv = savoir("kingdomhearts2finalmix", "KINGDOM HEARTS II FINAL MIX.exe", serde_json::json!([]));
+        (jeu.clone(), Racines::seulement_jeu(&jeu), sv, outil)
+    }
+
+    /// Un plan qui exige `cle` et pose un petit fichier dans le jeu (`mod_id` : son numéro).
+    fn poser_kh(jeu: &Path, racines: &Racines, sv: &crate::nexus_relais::SavoirNexus, outil: OutilFourni, cle: &str, mod_id: u64) -> Resultat<Bilan> {
+        poser_kh_avec(jeu, racines, sv, outil, cle, mod_id, false, &|_, _, _| {})
+    }
+
+    /// `poser_kh` : `maj` (la mise à jour de l'outil acceptée) et le suivi de la pose (`progres`).
+    #[allow(clippy::too_many_arguments)]
+    fn poser_kh_avec(jeu: &Path, racines: &Racines, sv: &crate::nexus_relais::SavoirNexus, outil: OutilFourni, cle: &str, mod_id: u64, maj: bool, progres: &(dyn Fn(&'static str, u64, u64) + Sync)) -> Resultat<Bilan> {
+        let archive = jeu.parent().unwrap().join(format!("mod-{mod_id}.zip"));
+        zip_de(&archive, &[("lisez.txt", b"mod")]);
+        let actions = serde_json::json!([
+            {"action": "installer_outil", "cle": cle},
+            {"action": "poser_mod", "regles": [{"depuis": "lisez.txt", "vers_racine": "jeu", "vers": format!("lisez-{mod_id}.txt")}], "ignorer": []}
+        ]);
+        let p = plan("kingdomhearts2finalmix", mod_id, actions, 1);
+        let mut dm = demande("kingdomhearts2finalmix", mod_id, &archive, vec![outil]);
+        if maj {
+            dm.outils_maj = vec![cle.to_string()];
+        }
+        installer_plan_nexus_avec_lanceur(racines, &dossier_mods(jeu), &archive, sv, &p, &dm, &mut SuiviPose::default(), &FauxOutil::nouveau(jeu), progres)
+    }
+
+    #[test]
+    fn luabackend_le_registre_reel_ouvert_est_accepte_tel_quel() {
+        for cle in crate::lua_kh::CLES_LUABACKEND {
+            let o: crate::nexus_relais::OutilNexus = serde_json::from_value(outil_kh(cle)).unwrap();
+            assert!(o.sain(), "{cle}");
+            assert_eq!((o.portee.as_str(), o.dll_proxy.as_slice(), o.dossier.is_none()), ("jeu", ["DBGHELP.dll".to_string()].as_slice(), true));
+            let a = crate::nexus_relais::analyser_actions(&o.installation).unwrap();
+            let [crate::nexus_relais::ActionPlan::PoserMod(p)] = a.as_slice() else { panic!("{cle}") };
+            assert!(p.regles.iter().all(|r| r.vers_racine == RACINE_JEU) && p.regles.len() == 3);
+        }
+        // Posé par le code de la 1.77, sans assouplissement : ajouté à côté des exe, retiré avec l'outil.
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+        poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap();
+        assert_eq!(std::fs::read(jeu.join("DBGHELP.dll")).unwrap(), DBGHELP);
+        assert!(jeu.join("lua54.dll").is_file() && jeu.join("LuaBackend.toml").is_file());
+        let garde = dossier_mods(&jeu);
+        let m = outil_pose(&garde, "luabackend_steam").unwrap();
+        assert!(m.fichiers.iter().all(|p| p.sorte == "ajoute") && m.fichiers.len() == 3);
+        desinstaller_racines(&racines, &garde, &cle_nexus("kingdomhearts2finalmix", 3000, 1), false).unwrap();
+        desinstaller_racines(&racines, &garde, &crate::mods_outils::cle_manifeste_outil("luabackend_steam"), false).unwrap();
+        assert!(!jeu.join("DBGHELP.dll").exists() && !jeu.join("lua54.dll").exists() && !jeu.join("LuaBackend.toml").exists());
+    }
+
+    #[test]
+    fn luabackend_adopte_les_fichiers_identiques_et_ne_les_efface_jamais() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+        // Posés à la main avant Frogtend, IDENTIQUES à l'archive.
+        std::fs::write(jeu.join("DBGHELP.dll"), DBGHELP).unwrap();
+        std::fs::write(jeu.join("lua54.dll"), LUA54).unwrap();
+        let date = std::fs::metadata(jeu.join("DBGHELP.dll")).unwrap().modified().unwrap();
+        poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap();
+        assert_eq!(std::fs::metadata(jeu.join("DBGHELP.dll")).unwrap().modified().unwrap(), date, "jamais réécrit");
+        let garde = dossier_mods(&jeu);
+        let m = outil_pose(&garde, "luabackend_steam").unwrap();
+        let sorte = |n: &str| m.fichiers.iter().find(|p| p.chemin == n).map(|p| p.sorte.clone());
+        assert_eq!((sorte("DBGHELP.dll"), sorte("lua54.dll"), sorte("LuaBackend.toml")), (Some("adopte".into()), Some("adopte".into()), Some("ajoute".into())));
+        // Le retrait de l'outil SAUTE les adoptés : jamais effacés.
+        desinstaller_racines(&racines, &garde, &cle_nexus("kingdomhearts2finalmix", 3000, 1), false).unwrap();
+        desinstaller_racines(&racines, &garde, &crate::mods_outils::cle_manifeste_outil("luabackend_steam"), false).unwrap();
+        assert_eq!(std::fs::read(jeu.join("DBGHELP.dll")).unwrap(), DBGHELP);
+        assert_eq!(std::fs::read(jeu.join("lua54.dll")).unwrap(), LUA54);
+        assert!(!jeu.join("LuaBackend.toml").exists(), "celui de Frogtend part");
+        assert!(outil_pose(&garde, "luabackend_steam").is_none());
+        // Les TROIS déjà là et identiques : le manifeste seul, rien n'est écrit ni retiré.
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+        for (n, c) in [("DBGHELP.dll", DBGHELP), ("lua54.dll", LUA54), ("LuaBackend.toml", TOML_STEAM)] {
+            std::fs::write(jeu.join(n), c).unwrap();
+        }
+        poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap();
+        let garde = dossier_mods(&jeu);
+        assert!(outil_pose(&garde, "luabackend_steam").unwrap().fichiers.iter().all(|p| p.sorte == "adopte"));
+        desinstaller_racines(&racines, &garde, &cle_nexus("kingdomhearts2finalmix", 3000, 1), false).unwrap();
+        desinstaller_racines(&racines, &garde, &crate::mods_outils::cle_manifeste_outil("luabackend_steam"), false).unwrap();
+        assert!(jeu.join("DBGHELP.dll").is_file() && jeu.join("lua54.dll").is_file() && jeu.join("LuaBackend.toml").is_file());
+    }
+
+    #[test]
+    fn luabackend_un_fichier_different_fait_refuser_et_n_est_jamais_ecrase() {
+        for (n, attendu) in [("DBGHELP.dll", crate::mods_outils::CHARGEUR_EN_CONFLIT), ("lua54.dll", crate::mods_outils::CHARGEUR_EN_CONFLIT), ("LuaBackend.toml", crate::lua_kh::TOML_DIFFERENT)] {
+            let d = tempfile::tempdir().unwrap();
+            let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+            std::fs::write(jeu.join(n), b"autre contenu").unwrap();
+            let e = poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap_err();
+            assert_eq!(e.to_string(), attendu, "{n}");
+            assert_eq!(std::fs::read(jeu.join(n)).unwrap(), b"autre contenu", "{n} jamais écrasé");
+            assert!(installes_dans(&dossier_mods(&jeu)).is_empty(), "{n}");
+        }
+    }
+
+    #[test]
+    fn luabackend_partage_par_la_collection_et_jamais_les_deux() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+        poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap();
+        let garde = dossier_mods(&jeu);
+        // L'autre LuaBackend n'est jamais posé à côté.
+        let (_, _, _, epic) = bac_kh(d.path(), "luabackend_epic");
+        assert_eq!(poser_kh(&jeu, &racines, &sv, epic, "luabackend_epic", 3001).unwrap_err().to_string(), crate::lua_kh::AUTRE_LUABACKEND);
+        assert!(outil_pose(&garde, "luabackend_epic").is_none());
+        // Un script d'un autre sous-jeu, noté pour l'AUTRE clé : il retient aussi celui-ci.
+        desinstaller_racines(&racines, &garde, &cle_nexus("kingdomhearts2finalmix", 3000, 1), false).unwrap();
+        let script = Manifeste { cle: cle_local("kingdomheartsfinalmix", "2222222222222222"), etat: "installe".into(), outils_requis: vec!["luabackend_epic".into()], mod_local: Some("2222222222222222".into()), ..Default::default() };
+        ecrire_manifeste(&garde, &script).unwrap();
+        let cle_outil = crate::mods_outils::cle_manifeste_outil("luabackend_steam");
+        assert_eq!(desinstaller_racines(&racines, &garde, &cle_outil, false).unwrap_err().to_string(), OUTIL_UTILISE);
+        assert!(jeu.join("DBGHELP.dll").is_file());
+        // Illisible mais qui semble l'exiger : retenu aussi.
+        std::fs::remove_file(garde.join(format!("{}.json", script.cle))).unwrap();
+        std::fs::write(garde.join("ffffffffffffffff.json"), br#"{"outils_requis": ["luabackend_epic"], "illisible": "#).unwrap();
+        assert_eq!(desinstaller_racines(&racines, &garde, &cle_outil, false).unwrap_err().to_string(), OUTIL_UTILISE);
+        std::fs::remove_file(garde.join("ffffffffffffffff.json")).unwrap();
+        // Plus aucun script : il part.
+        desinstaller_racines(&racines, &garde, &cle_outil, false).unwrap();
+        assert!(!jeu.join("DBGHELP.dll").exists());
+    }
+
+    fn retirer_kh(racines: &Racines, jeu: &Path, mod_id: u64, cle: &str) {
+        let garde = dossier_mods(jeu);
+        desinstaller_racines(racines, &garde, &cle_nexus("kingdomhearts2finalmix", mod_id, 1), false).unwrap();
+        desinstaller_racines(racines, &garde, &crate::mods_outils::cle_manifeste_outil(cle), false).unwrap();
+    }
+
+    #[test]
+    fn luabackend_adopte_meme_avec_refuser_si_present() {
+        // La fixture réelle, modifiée DANS CE TEST : Firehouse servirait `refuser_si_present: DBGHELP.dll`.
+        let mut v = outil_kh("luabackend_steam");
+        v["refuser_si_present"] = serde_json::json!([{"racine": "jeu", "chemin": "DBGHELP.dll"}]);
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh_avec(d.path(), "luabackend_steam", TOML_STEAM, v.clone());
+        std::fs::write(jeu.join("DBGHELP.dll"), DBGHELP).unwrap();
+        poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap();
+        assert_eq!(outil_pose(&dossier_mods(&jeu), "luabackend_steam").unwrap().fichiers.iter().find(|p| p.chemin == "DBGHELP.dll").unwrap().sorte, "adopte");
+        // Un DBGHELP.dll étranger (Panacea) : toujours refusé.
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh_avec(d.path(), "luabackend_steam", TOML_STEAM, v);
+        std::fs::write(jeu.join("DBGHELP.dll"), b"panacea").unwrap();
+        assert!(poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).is_err());
+        assert_eq!(std::fs::read(jeu.join("DBGHELP.dll")).unwrap(), b"panacea");
+    }
+
+    #[test]
+    fn luabackend_mis_a_jour_garde_ses_adoptes_sans_les_toucher() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+        std::fs::write(jeu.join("DBGHELP.dll"), DBGHELP).unwrap();
+        let date = std::fs::metadata(jeu.join("DBGHELP.dll")).unwrap().modified().unwrap();
+        poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap();
+        // Une nouvelle révision (réglage changé) : mise à jour acceptée.
+        let mut v2 = outil_kh("luabackend_steam");
+        v2["revision"] = serde_json::json!("f00000000002");
+        let (_, _, _, outil2) = bac_kh_avec(d.path(), "luabackend_steam", b"[kh2]\r\n# v2\r\n", v2);
+        poser_kh_avec(&jeu, &racines, &sv, outil2, "luabackend_steam", 3001, true, &|_, _, _| {}).unwrap();
+        let m = outil_pose(&dossier_mods(&jeu), "luabackend_steam").unwrap();
+        assert_eq!(m.outil.as_ref().unwrap().revision, "f00000000002");
+        assert_eq!(m.fichiers.iter().find(|p| p.chemin == "DBGHELP.dll").unwrap().sorte, "adopte", "reporté");
+        assert_eq!(std::fs::read(jeu.join("LuaBackend.toml")).unwrap(), b"[kh2]\r\n# v2\r\n");
+        assert_eq!(std::fs::metadata(jeu.join("DBGHELP.dll")).unwrap().modified().unwrap(), date, "jamais réécrit");
+        assert_eq!(std::fs::read(jeu.join("DBGHELP.dll")).unwrap(), DBGHELP);
+    }
+
+    #[test]
+    fn luabackend_un_adopte_en_lecture_seule_ne_bloque_pas_le_retrait() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+        std::fs::write(jeu.join("DBGHELP.dll"), DBGHELP).unwrap();
+        poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap();
+        let f = jeu.join("DBGHELP.dll");
+        let mut perm = std::fs::metadata(&f).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&f, perm.clone()).unwrap();
+        let r = std::panic::catch_unwind(|| retirer_kh(&racines, &jeu, 3000, "luabackend_steam"));
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&f, perm).unwrap();
+        assert!(r.is_ok(), "l'adopté n'est jamais retiré : sa lecture seule ne compte pas");
+        assert_eq!(std::fs::read(&f).unwrap(), DBGHELP);
+        assert!(!jeu.join("lua54.dll").exists());
+    }
+
+    #[test]
+    fn luabackend_un_adopte_change_pendant_la_pose_fait_tout_defaire() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+        let f = jeu.join("DBGHELP.dll");
+        std::fs::write(&f, DBGHELP).unwrap();
+        let change = |_: &'static str, _: u64, _: u64| {
+            let _ = std::fs::write(jeu.join("DBGHELP.dll"), b"change entre-temps");
+        };
+        let e = poser_kh_avec(&jeu, &racines, &sv, outil, "luabackend_steam", 3000, false, &change).unwrap_err();
+        assert_eq!(e.to_string(), crate::mods_outils::CHARGEUR_EN_CONFLIT);
+        assert!(outil_pose(&dossier_mods(&jeu), "luabackend_steam").is_none(), "l'outil est défait");
+        assert!(!jeu.join("lua54.dll").exists());
+        assert_eq!(std::fs::read(&f).unwrap(), b"change entre-temps", "jamais effacé");
+    }
+
+    #[test]
+    fn luabackend_changer_de_boutique_avec_un_reglage_adopte_le_dit_clairement() {
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, outil) = bac_kh(d.path(), "luabackend_steam");
+        std::fs::write(jeu.join("LuaBackend.toml"), TOML_STEAM).unwrap();
+        poser_kh(&jeu, &racines, &sv, outil, "luabackend_steam", 3000).unwrap();
+        retirer_kh(&racines, &jeu, 3000, "luabackend_steam");
+        assert_eq!(std::fs::read(jeu.join("LuaBackend.toml")).unwrap(), TOML_STEAM, "l'adopté reste");
+        let (_, _, _, epic) = bac_kh_avec(d.path(), "luabackend_epic", b"[kh2]\r\n# epic\r\n", outil_kh("luabackend_epic"));
+        let e = poser_kh(&jeu, &racines, &sv, epic, "luabackend_epic", 3001).unwrap_err();
+        assert_eq!(e.to_string(), crate::lua_kh::TOML_AUTRE_BOUTIQUE);
+        assert_eq!(std::fs::read(jeu.join("LuaBackend.toml")).unwrap(), TOML_STEAM, "jamais touché");
+        // Un réglage étranger (jamais adopté) : le message ordinaire.
+        let d = tempfile::tempdir().unwrap();
+        let (jeu, racines, sv, _) = bac_kh(d.path(), "luabackend_steam");
+        std::fs::write(jeu.join("LuaBackend.toml"), b"le sien").unwrap();
+        let (_, _, _, epic) = bac_kh_avec(d.path(), "luabackend_epic", b"[kh2]\r\n# epic\r\n", outil_kh("luabackend_epic"));
+        assert_eq!(poser_kh(&jeu, &racines, &sv, epic, "luabackend_epic", 3001).unwrap_err().to_string(), crate::lua_kh::TOML_DIFFERENT);
+    }
+
+    #[test]
+    fn un_adopte_n_est_sain_que_pour_luabackend_et_ses_fichiers() {
+        let d = tempfile::tempdir().unwrap();
+        let garde = d.path().join("garde");
+        let adopte = |chemin: &str| Pose { chemin: chemin.into(), sorte: "adopte".into(), sha256_pose: "a".repeat(64), sha256_origine: None, racine: RACINE_JEU.into() };
+        let outil = |cle: &str, chemin: &str| Manifeste {
+            cle: crate::mods_outils::cle_manifeste_outil(cle),
+            etat: "installe".into(),
+            outil: Some(crate::mods_outils::OutilPose { cle: cle.into(), nom: cle.into(), version: "1".into(), revision: "r".into(), sha256: "b".repeat(64), portee: "jeu".into(), requiert: vec![] }),
+            fichiers: vec![adopte(chemin)],
+            ..Default::default()
+        };
+        ecrire_manifeste(&garde, &outil("luabackend_steam", "DBGHELP.dll")).unwrap();
+        ecrire_manifeste(&garde, &outil("luabackend_epic", "autre.dll")).unwrap();
+        ecrire_manifeste(&garde, &outil("reshade", "dxgi.dll")).unwrap();
+        let mut un_mod = outil("luabackend_steam", "lua54.dll");
+        un_mod.cle = "0123456789abcdef".into();
+        un_mod.outil = None;
+        ecrire_manifeste(&garde, &un_mod).unwrap();
+        let lus: Vec<String> = installes_dans(&garde).into_iter().map(|m| m.cle).collect();
+        assert_eq!(lus, [crate::mods_outils::cle_manifeste_outil("luabackend_steam")]);
     }
 
     fn poser_palworld(jeu: &Path, racines: &Racines, archive: &Path, sv: &crate::nexus_relais::SavoirNexus, outil: OutilFourni) -> Resultat<Bilan> {

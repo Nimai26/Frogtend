@@ -2170,6 +2170,11 @@ pub fn analyser_actions(actions: &[Value]) -> Resultat<Vec<ActionPlan>> {
                 crate::patchs_kh::PatcherCollection::depuis(a)?;
                 return Err(crate::patchs_kh::attend_la_suite());
             }
+            // Contrat 1.79 C : lue STRICTEMENT (clés exactes), puis refusée tant que Seb n'a pas ouvert les scripts.
+            Some("poser_fichier") => {
+                crate::lua_kh::PoserFichierSeul::depuis(a, None)?;
+                return Err(crate::lua_kh::attend_la_suite());
+            }
             Some(autre) => {
                 // Le nom de l'action seulement s'il est court et sûr (jamais un texte arbitraire).
                 let nom = if autre.len() <= 40 && autre.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') { format!(" (« {autre} »)") } else { String::new() };
@@ -3027,6 +3032,10 @@ pub fn lire_plan_cible(v: &Value, domaine: &str, cible: &Cible) -> Resultat<Repo
             };
             if p.jeu.as_deref() != Some(domaine) || !meme {
                 return Err(autre());
+            }
+            // Contrat 1.79 C : un `poser_fichier` ne prend que l'archive de CE mod local.
+            if let Cible::Local { mod_local } = cible {
+                crate::lua_kh::verifier_plan_local(&p.actions, mod_local)?;
             }
             Ok(if etat == "pret" { ReponsePlan::Pret(p) } else { ReponsePlan::AChoisir(p) })
         }
