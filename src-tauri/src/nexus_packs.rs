@@ -21,7 +21,13 @@ pub const ELEMENTS_MAX: usize = 100;
 /// Le nom d'un pack : 1 à 80 caractères (contrat 1.64, § 1).
 pub const NOM_MAX: usize = 80;
 /// Les états d'un élément du plan que Frogtend connaît (contrat 1.64, § 4).
-pub const ETATS_ELEMENT: [&str; 5] = ["pret", "a_obtenir", "a_choisir", "refuse", "incompatible"];
+pub const ETATS_ELEMENT: [&str; 6] = ["pret", "a_obtenir", "a_choisir", "refuse", "incompatible", "conflit"];
+/// Besoin 97 (contrat 1.64 § 9) : au plus ce nombre de mods gardés (`garder=`) dans un plan commun.
+pub const GARDER_MAX: usize = 100;
+/// Besoin 97 : un plan commun qui ne vaut pas pour le pack complété demandé (ou un plan simple qui en porte un).
+pub const AVEC_PAS_PRIS: &str = "Firehouse a répondu pour un autre pack de base : rien n'est installé. Réessaie dans un moment.";
+/// Besoin 97 : un pack qui ne complète pas (ou plus) le pack demandé.
+pub const AVEC_PAS_COMPLETE: &str = "Ce pack ne complète plus l'autre pack : relis les packs avant de continuer. Rien n'est installé.";
 
 pub const PAS_L_AUTEUR: &str = "Seul l'auteur de ce pack (ou un admin) peut le changer ou le supprimer. Tu peux le copier dans tes packs.";
 pub const PACK_INTROUVABLE: &str = "Ce pack n'existe plus (ou il ne t'est pas visible).";
@@ -130,6 +136,10 @@ pub struct PackResume {
     /// servi ; toujours `Some([])` quand `adapte.etat` n'est pas `pret` (réponse de Firehouse du 15/12).
     #[serde(default)]
     pub presets_au_choix: Option<Vec<PresetAuChoix>>,
+    /// Besoin 97 (contrat 1.64 § 9 a) : l'identifiant du pack que celui-ci COMPLÈTE (« ⭐ Conseillé (admins) » complète
+    /// « ⭐ Conseillé ») ; `None` : aucun, invisible, ou une forme douteuse (jamais deviné).
+    #[serde(default)]
+    pub complete: Option<String>,
 }
 
 /// MS3c : un mod retiré du pack adapté (aucun équivalent pour cette copie), avec la raison en phrase.
@@ -339,7 +349,15 @@ pub fn lire_resume(v: &Value) -> Option<PackResume> {
     // MS3c : `adapte` et `presets_au_choix` tels que servis ; un preset n'est jamais proposé hors d'un pack `pret`.
     let adapte = lire_adapte(&v["adapte"]);
     let presets_au_choix = lire_presets(&v["presets_au_choix"], &jeu).map(|l| if adapte.as_ref().is_some_and(Adapte::pret) { l } else { Vec::new() });
+    // Besoin 97 : `complete` lu strictement (un identifiant sûr, jamais le pack lui-même) ; sinon aucun.
+    let complete = match &v["complete"] {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+    .filter(|c| pack_id_valable(c) && *c != id);
     Some(PackResume {
+        complete,
         id,
         nom,
         jeu,
@@ -433,6 +451,8 @@ pub struct ElementPlan {
     pub raison: Option<String>,
     /// MS3c (contrat 1.71 § 3) : l'élément est le preset choisi (`?preset=`), en dernier.
     pub preset_choisi: bool,
+    /// Besoin 97 (contrat 1.64 § 9 b) : le ou les packs d'où vient l'élément (plan commun) ; vide : un plan simple.
+    pub packs: Vec<String>,
 }
 
 impl ElementPlan {
@@ -478,6 +498,72 @@ pub struct PlanPack {
     pub a_la_main: Vec<String>,
     pub prerequis_dans_le_pack: Vec<PrerequisDansLePack>,
     pub installable: bool,
+    /// Besoin 97 (contrat 1.64 § 9 b) : le pack de BASE d'un plan commun (`pack_id`, `pack_revision`) ; `None` : un plan
+    /// simple.
+    pub avec: Option<AvecPlan>,
+    /// Besoin 97 (contrat 1.64 § 9 c) : les conflits ENTRE les deux packs, à faire trancher par la personne (vide : aucun).
+    pub conflits: Vec<ConflitPack>,
+}
+
+/// Besoin 97 : le pack de base d'un plan commun, et la révision pour laquelle le plan a été calculé.
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+pub struct AvecPlan {
+    pub pack_id: String,
+    pub pack_revision: String,
+}
+
+/// Besoin 97 : un conflit entre deux éléments des deux packs (leurs numéros `index`, leurs mods, la raison).
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+pub struct ConflitPack {
+    pub elements: [usize; 2],
+    pub mod_ids: [u64; 2],
+    pub raison: String,
+}
+
+/// Besoin 97 : les conflits servis, lus STRICTEMENT — absents (Firehouse d'avant 4.160.0) : aucun ; une entrée douteuse
+/// (numéros hors du plan ou égaux, mods qui ne sont pas ceux des éléments, éléments pas « conflit ») : le plan entier
+/// est illisible (jamais un conflit oublié en silence).
+pub fn lire_conflits(v: &Value, elements: &[ElementPlan]) -> Resultat<Vec<ConflitPack>> {
+    let illisible = || Erreur::Serveur(ILLISIBLE.into());
+    let l = match v {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(l) => l,
+        _ => return Err(illisible()),
+    };
+    if l.len() > ELEMENTS_MAX {
+        return Err(illisible());
+    }
+    let mut r = Vec::new();
+    for c in l {
+        let pos: Vec<usize> = c["elements"].as_array().ok_or_else(illisible)?.iter().map(|x| x.as_u64().map(|n| n as usize)).collect::<Option<_>>().ok_or_else(illisible)?;
+        let mods: Vec<u64> = c["mod_ids"].as_array().ok_or_else(illisible)?.iter().map(Value::as_u64).collect::<Option<_>>().ok_or_else(illisible)?;
+        let ([i, j], [a, b]) = (<[usize; 2]>::try_from(pos).map_err(|_| illisible())?, <[u64; 2]>::try_from(mods).map_err(|_| illisible())?);
+        if i == j || a == 0 || b == 0 || a == b {
+            return Err(illisible());
+        }
+        // Les numéros désignent des éléments du plan (leur `index`), chacun `conflit`, avec CE mod.
+        for (p, m) in [(i, a), (j, b)] {
+            let e = elements.iter().find(|e| e.index == p).ok_or_else(illisible)?;
+            if e.etat != "conflit" || e.mod_id != Some(m) {
+                return Err(illisible());
+            }
+        }
+        r.push(ConflitPack { elements: [i, j], mod_ids: [a, b], raison: texte(&c["raison"], 400).unwrap_or_default() });
+    }
+    Ok(r)
+}
+
+/// Besoin 97 : le paramètre `garder=` (mods gardés après un conflit) — chacun > 0, sans doublon, au plus `GARDER_MAX` ;
+/// sinon refusé sur place (rien ne part).
+pub fn garder_net(garder: &[u64]) -> Resultat<Option<String>> {
+    if garder.is_empty() {
+        return Ok(None);
+    }
+    let mut vus = std::collections::BTreeSet::new();
+    if garder.len() > GARDER_MAX || garder.iter().any(|m| *m == 0 || !vus.insert(*m)) {
+        return Err(Erreur::Refus("Les mods à garder ne sont pas valables : rien n'est installé.".into()));
+    }
+    Ok(Some(garder.iter().map(u64::to_string).collect::<Vec<_>>().join(",")))
 }
 
 impl PlanPack {
@@ -513,6 +599,18 @@ pub fn lire_element_plan(v: &Value, position: usize) -> ElementPlan {
         remplace: lire_remplace(&v["remplace"]),
         raison: texte(&v["raison"], 400),
         preset_choisi: v["preset_choisi"].as_bool() == Some(true),
+        packs: v["packs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| match x {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .filter(|p| pack_id_valable(p))
+            .take(2)
+            .collect(),
         ..Default::default()
     };
     // Q2 : les facultatifs sont un sous-ensemble de `prerequis` (un numéro hors de `prerequis` : ignoré, jamais ajouté).
@@ -595,7 +693,33 @@ pub fn lire_plan_pack(v: &Value, pack_id: &str) -> Resultat<PlanPack> {
         None | Some(Value::Null) => None,
         Some(x) => Some(x.as_str().filter(|r| revision_valable(r)).ok_or_else(|| Erreur::Serveur(ILLISIBLE.into()))?.to_string()),
     };
+    // Besoin 97 : `avec` présent mais douteux : illisible (jamais un faux plan simple).
+    let avec = match v.get("avec") {
+        None | Some(Value::Null) => None,
+        Some(a) => {
+            let id = match &a["pack_id"] {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => return Err(Erreur::Serveur(ILLISIBLE.into())),
+            };
+            let rev = a["pack_revision"].as_str().filter(|r| revision_valable(r)).ok_or_else(|| Erreur::Serveur(ILLISIBLE.into()))?;
+            if !pack_id_valable(&id) || id == pack_id {
+                return Err(Erreur::Serveur(ILLISIBLE.into()));
+            }
+            Some(AvecPlan { pack_id: id, pack_revision: rev.to_string() })
+        }
+    };
+    let conflits = lire_conflits(&v["conflits"], &elements)?;
+    // Un conflit ne vient que d'un plan commun (dans un même pack, le second est `refuse`, § 8 c).
+    if avec.is_none() && (!conflits.is_empty() || elements.iter().any(|e| e.etat == "conflit")) {
+        return Err(Erreur::Serveur(ILLISIBLE.into()));
+    }
+    // Un élément « conflit » sans conflit qui le désigne : illisible (la personne ne pourrait pas le trancher).
+    if elements.iter().any(|e| e.etat == "conflit" && !conflits.iter().any(|c| c.elements.contains(&e.index))) {
+        return Err(Erreur::Serveur(ILLISIBLE.into()));
+    }
     Ok(PlanPack {
+        avec,
         pack_id: pack_id.to_string(),
         pack_revision,
         pack_revision_base,
@@ -613,7 +737,9 @@ pub fn lire_plan_pack(v: &Value, pack_id: &str) -> Resultat<PlanPack> {
         a_la_main: gestes_lus(&v["a_la_main"]),
         prerequis_dans_le_pack,
         // Firehouse dit s'il y a quelque chose à poser ; Frogtend le revérifie sur ce qu'il a lu.
-        installable: v["installable"].as_bool().unwrap_or(false) && elements.iter().any(ElementPlan::a_poser),
+        // Besoin 97 : jamais installable tant qu'un conflit reste à trancher.
+        installable: v["installable"].as_bool().unwrap_or(false) && elements.iter().any(ElementPlan::a_poser) && conflits.is_empty(),
+        conflits,
         elements,
     })
 }
@@ -924,7 +1050,33 @@ impl nr::Relais<'_> {
     /// [`preset_propose`]) part en `&preset=`, seulement avec la boutique ; le plan doit le reprendre en écho
     /// (`preset_choisi`), sinon il n'est jamais suivi. Un 400 `pack_invalide` : notre phrase, une seule question.
     pub async fn pack_plan(&self, domaine: &str, id: &str, version: &nr::VersionJeu, preset: Option<u64>, arret: &(dyn Fn() -> bool + Send + Sync)) -> Resultat<PlanPack> {
+        self.pack_plan_avec(domaine, id, version, preset, None, &[], arret).await
+    }
+
+    /// Besoin 97 (contrat 1.64 § 9 b) : le plan COMMUN d'un pack et du pack qu'il complète (`avec`), avec les mods gardés
+    /// après un conflit (`garder`). Le plan doit reprendre `avec` (même pack de base), sinon il n'est jamais suivi ; un
+    /// plan simple (`avec` absent) qui porte un pack de base non plus.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn pack_plan_avec(
+        &self,
+        domaine: &str,
+        id: &str,
+        version: &nr::VersionJeu,
+        preset: Option<u64>,
+        avec: Option<&str>,
+        garder: &[u64],
+        arret: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Resultat<PlanPack> {
         verifier(domaine, Some(id))?;
+        if let Some(a) = avec {
+            if !pack_id_valable(a) || a == id {
+                return Err(Erreur::Refus(AVEC_PAS_COMPLETE.into()));
+            }
+        }
+        let garder = garder_net(garder)?;
+        if garder.is_some() && avec.is_none() {
+            return Err(Erreur::Refus(AVEC_PAS_COMPLETE.into()));
+        }
         let mut p = version.parametres();
         // Contrat 1.66 : le plan calculé sur le savoir de la boutique du jeu installé.
         p.extend(version.parametre_boutique());
@@ -933,6 +1085,12 @@ impl nr::Relais<'_> {
                 return Err(Erreur::Refus(PRESET_SANS_BOUTIQUE.into()));
             }
             p.push(format!("preset={n}"));
+        }
+        if let Some(a) = avec {
+            p.push(format!("avec={a}"));
+        }
+        if let Some(g) = &garder {
+            p.push(format!("garder={g}"));
         }
         let route = if p.is_empty() { format!("/{domaine}/pack/{id}/plan") } else { format!("/{domaine}/pack/{id}/plan?{}", p.join("&")) };
         let mut attendu = 0u64;
@@ -957,6 +1115,10 @@ impl nr::Relais<'_> {
                 // Revue du contrat (15/12) : aussi un preset servi alors qu'aucun n'a été demandé.
                 if plan.preset_choisi != preset {
                     return Err(Erreur::Serveur(PRESET_PAS_PRIS.into()));
+                }
+                // Besoin 97 : le plan commun vaut pour CE pack de base ; un plan simple n'en porte aucun.
+                if plan.avec.as_ref().map(|x| x.pack_id.as_str()) != avec {
+                    return Err(Erreur::Serveur(AVEC_PAS_PRIS.into()));
                 }
                 return Ok(plan);
             }
@@ -1821,5 +1983,104 @@ mod tests_175 {
         let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
         let gardee: Vec<PackResume> = vec![];
         assert!(matches!(r.packs_si("skyrimspecialedition", None, Some((ETAG, &gardee))).await, Err(Erreur::Introuvable(m)) if m == PACKS_INCONNUS));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests_197 {
+    //! Besoin 97 (contrat 1.64 § 9, Firehouse 4.160.0) : « Installer les deux ». Exemples écrits d'après le texte
+    //! (`fixtures/nexus197/`, pas encore relevés sur le vrai serveur).
+    use super::*;
+
+    pub const PACK_ADMIN: &str = include_str!("../fixtures/nexus197/pack-admin-200.json");
+    pub const PACK_CONSEILLE: &str = include_str!("../fixtures/nexus197/pack-conseille-200.json");
+    pub const PLAN_CONFLIT: &str = include_str!("../fixtures/nexus197/plan-commun-conflit-200.json");
+    pub const PLAN_GARDE: &str = include_str!("../fixtures/nexus197/plan-commun-garde-200.json");
+
+    fn v(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn complete_est_lu_strictement() {
+        let a = lire_pack(&v(PACK_ADMIN)["pack"]).unwrap();
+        assert_eq!(a.resume.complete.as_deref(), Some("conseille"));
+        assert_eq!(lire_pack(&v(PACK_CONSEILLE)["pack"]).unwrap().resume.complete, None);
+        // Une forme douteuse, ou le pack lui-même : aucun (jamais deviné).
+        for x in [json!("../x"), json!("conseille_admin"), json!(true), json!(""), json!({"id": "conseille"})] {
+            let mut p = v(PACK_ADMIN)["pack"].clone();
+            p["complete"] = x.clone();
+            assert_eq!(lire_resume(&p).unwrap().complete, None, "{x}");
+        }
+        // Un numéro sert d'identifiant (comme `id`).
+        let mut p = v(PACK_ADMIN)["pack"].clone();
+        p["complete"] = json!(7);
+        assert_eq!(lire_resume(&p).unwrap().complete.as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn le_plan_commun_avec_un_conflit_n_est_jamais_installable() {
+        let p = lire_plan_pack(&v(PLAN_CONFLIT), "conseille_admin").unwrap();
+        assert_eq!(p.avec, Some(AvecPlan { pack_id: "conseille".into(), pack_revision: "base1rev001".into() }));
+        assert_eq!(p.conflits, vec![ConflitPack { elements: [1, 3], mod_ids: [301, 502], raison: "les deux posent le même fichier".into() }]);
+        assert!(!p.installable);
+        assert_eq!(p.elements[1].etat, "conflit");
+        assert!(!p.elements[1].a_poser(), "un élément en conflit ne se pose pas");
+        assert_eq!(p.elements[0].packs, vec!["conseille".to_string()]);
+        // Même si Firehouse disait « installable », un conflit restant l'interdit.
+        let mut x = v(PLAN_CONFLIT);
+        x["installable"] = json!(true);
+        assert!(!lire_plan_pack(&x, "conseille_admin").unwrap().installable);
+        // Après `garder=` : plus de conflit, installable, le non gardé refusé.
+        let g = lire_plan_pack(&v(PLAN_GARDE), "conseille_admin").unwrap();
+        assert!(g.installable && g.conflits.is_empty());
+        assert_eq!(g.elements[1].etat, "refuse");
+    }
+
+    #[test]
+    fn un_conflit_douteux_rend_le_plan_illisible() {
+        let illisible = |x: &Value| matches!(lire_plan_pack(x, "conseille_admin"), Err(Erreur::Serveur(m)) if m == ILLISIBLE);
+        let avec = |f: &dyn Fn(&mut Value)| {
+            let mut x = v(PLAN_CONFLIT);
+            f(&mut x);
+            x
+        };
+        // Un numéro hors du plan, deux fois le même, un mod qui n'est pas celui de l'élément, un élément pas « conflit ».
+        assert!(illisible(&avec(&|x| x["conflits"][0]["elements"] = json!([1, 9]))));
+        assert!(illisible(&avec(&|x| x["conflits"][0]["elements"] = json!([1, 1]))));
+        assert!(illisible(&avec(&|x| x["conflits"][0]["mod_ids"] = json!([301, 501]))));
+        assert!(illisible(&avec(&|x| x["conflits"][0]["elements"] = json!([0, 3]))));
+        assert!(illisible(&avec(&|x| x["conflits"][0]["mod_ids"] = json!([301]))));
+        // Le bon mod, mais l'élément n'est pas « conflit » (seul ce contrôle le voit).
+        assert!(illisible(&avec(&|x| {
+            for e in x["elements"].as_array_mut().unwrap() {
+                if e["index"] == json!(1) {
+                    e["etat"] = json!("a_obtenir");
+                    e["motif"] = Value::Null;
+                }
+            }
+        })));
+        assert!(illisible(&avec(&|x| x["conflits"] = json!({"a": 1}))));
+        // Un élément « conflit » qu'aucun conflit ne désigne : la personne ne pourrait pas le trancher.
+        assert!(illisible(&avec(&|x| x["conflits"] = json!([]))));
+        // Un plan SIMPLE (sans `avec`) ne porte jamais de conflit ni d'élément « conflit ».
+        assert!(illisible(&avec(&|x| x.as_object_mut().unwrap().remove("avec").map(|_| ()).unwrap())));
+        // Un `avec` douteux : illisible (jamais un faux plan simple).
+        assert!(illisible(&avec(&|x| x["avec"] = json!({"pack_id": "conseille"}))));
+        assert!(illisible(&avec(&|x| x["avec"] = json!({"pack_id": "conseille_admin", "pack_revision": "base1rev001"}))));
+        // Absent (Firehouse d'avant 4.160.0) : aucun conflit, rien d'illisible sur un plan simple.
+        let mut simple = v(include_str!("../fixtures/nexus164/pack-1-plan-200.json"));
+        simple.as_object_mut().unwrap().remove("conflits");
+        assert!(lire_plan_pack(&simple, "1").unwrap().conflits.is_empty());
+    }
+
+    #[test]
+    fn garder_est_verifie_sur_place() {
+        assert_eq!(garder_net(&[]).unwrap(), None);
+        assert_eq!(garder_net(&[502, 7]).unwrap().as_deref(), Some("502,7"));
+        assert!(garder_net(&[0]).is_err());
+        assert!(garder_net(&[5, 5]).is_err());
+        assert!(garder_net(&(1..=101).collect::<Vec<u64>>()).is_err());
+        assert!(garder_net(&(1..=100).collect::<Vec<u64>>()).is_ok());
     }
 }

@@ -1,0 +1,18 @@
+{"ok": true, "etat": "pret", "jeu": "kingdomhearts2finalmix", "boutique": "steam", "pack_id": "conseille_admin",
+ "pack_revision": "adm1rev0001", "avec": {"pack_id": "conseille", "pack_revision": "base1rev001"},
+ "version_jeu_reconnue": null,
+ "elements": [
+  {"index": 0, "sorte": "mod", "mod_id": 269, "nom": "MP Cost Reduction", "packs": ["conseille"], "prerequis": [],
+   "file_id_retenu": 1109, "revision_plan": "r269", "avertissements": [], "a_la_main": [], "etat": "pret", "taille_octets": 576, "outils": []},
+  {"index": 1, "sorte": "mod", "mod_id": 301, "nom": "HD Textures", "packs": ["conseille"], "prerequis": [],
+   "file_id_retenu": 3001, "revision_plan": "r301", "avertissements": [], "a_la_main": [], "etat": "conflit",
+   "motif": "conflit avec l'élément n° 3 (Mod réservé B) : à choisir", "taille_octets": 1000, "outils": []},
+  {"index": 2, "sorte": "mod", "mod_id": 501, "nom": "Mod réservé A", "packs": ["conseille_admin"], "prerequis": [],
+   "file_id_retenu": 5001, "revision_plan": "r501", "avertissements": [], "a_la_main": [], "etat": "pret", "taille_octets": 2000, "outils": []},
+  {"index": 3, "sorte": "mod", "mod_id": 502, "nom": "Mod réservé B", "packs": ["conseille_admin"], "prerequis": [],
+   "file_id_retenu": 5002, "revision_plan": "r502", "avertissements": [], "a_la_main": [], "etat": "conflit",
+   "motif": "conflit avec l'élément n° 2 (HD Textures) : à choisir", "taille_octets": 3000, "outils": []}
+ ],
+ "conflits": [{"elements": [1, 3], "mod_ids": [301, 502], "raison": "les deux posent le même fichier"}],
+ "outils": [], "taille_totale_octets": 6576, "place_disque_octets": 9000, "avertissements": [], "a_la_main": [],
+ "prerequis_dans_le_pack": [], "installable": false}

@@ -25,7 +25,7 @@ import { lancementImpossible } from '$lib/ludotheque/jeu.svelte';
 import { seulementAuBureau } from '$lib/taodbox/canape';
 import { selectionner } from '$lib/taodbox/manette.svelte';
 import { tick } from 'svelte';
-import { installerPack } from './installPack';
+import { installerLesDeux, installerPack } from './installPack';
 import { effaceListeGardee, RELECTURE_VERDICTS_MS } from './modsNexus';
 import { carteConseille, dansOngletPack, indexRecherchePacks, lignesPacks, nomProposeSelection, ONGLETS_PACKS, packConseille, pourquoiVidePacks, texteSelectionGardee, type PackLigne } from './packs';
 
@@ -356,6 +356,23 @@ export class PacksJeu implements SourceMods<PackLigne> {
     return this.une(x.cle, async (d) => {
       await installerPack(this.id, d, x.pack.id, { presets: x.pack.presets_au_choix ?? null });
       // Toujours relu : des mods ont pu être posés même quand rien n'est rendu (un jeton refusé en cours de pose).
+      await this.apres?.();
+    });
+  }
+
+  /** Besoin 97 (contrat 1.64 § 9) : le pack que `x` complète, s'il est dans la liste lue (sinon : pas de « les deux »). */
+  packComplete(x: PackLigne): PackModsPc | null {
+    const c = x.pack.complete;
+    return c ? (this.packs.find((p) => p.id === c) ?? null) : null;
+  }
+
+  /** 📦 Besoin 97 : « Installer les deux » — ce pack ET celui qu'il complète, en un plan commun et UN accord (chaque
+   * conflit entre eux est demandé à la personne). */
+  installerLesDeux(x: PackLigne) {
+    const base = this.packComplete(x);
+    if (!base) return Promise.resolve();
+    return this.une(x.cle, async (d) => {
+      await installerLesDeux(this.id, d, x.pack.id, base.id);
       await this.apres?.();
     });
   }

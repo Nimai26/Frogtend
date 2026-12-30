@@ -20,6 +20,8 @@ const f = vi.hoisted(() => ({
   /** CL-b : les packs gardés pour ce profil (`null` d'office : rien de gardé). */
   gardes: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
   installer: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ poses: ['SkyUI'], deja: [], sautes: [], aActiver: [] })),
+  /** Besoin 97 : « Installer les deux ». */
+  lesDeux: vi.fn(async (..._a: unknown[]): Promise<unknown> => null),
   copier: vi.fn(async (..._a: unknown[]) => ({ ...pack1.pack, id: '3', nom: 'Exemple (copie)', a_moi: true })),
   modifier: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ etat: 'fait', pack: pack1.pack })),
   supprimer: vi.fn(async (..._a: unknown[]) => {}),
@@ -74,7 +76,7 @@ vi.mock('$lib/ludotheque/jeu.svelte', () => ({
   installerModPropose: async () => true,
 }));
 vi.mock('$lib/ludotheque/telechargements.svelte', () => ({ tele: { charge: true, jeux: {} } }));
-vi.mock('./installPack', () => ({ installerPack: (...a: unknown[]) => f.installer(...a) }));
+vi.mock('./installPack', () => ({ installerPack: (...a: unknown[]) => f.installer(...a), installerLesDeux: (...a: unknown[]) => f.lesDeux(...a) }));
 vi.mock('$lib/web', () => ({ ouvrirPageWeb: async () => {} }));
 const adresse = vi.hoisted(() => ({ url: new URL('http://localhost/triches?jeu=12&titre=Skyrim') }));
 vi.mock('$app/state', () => ({
@@ -604,5 +606,58 @@ describe('MS3c : la carte « ⭐ Pack conseillé pour ta copie » (contrat 1.71,
     expect(f.installer).toHaveBeenCalledTimes(1);
     // Une lecture pour « Mes mods », une pour les Recommandés.
     expect(f.installes.mock.calls.length - avant).toBe(2);
+  });
+});
+
+describe('Besoin 97 : « 📦 Installer les deux »', () => {
+  const admin = { ...packsReels.packs[0], id: 'conseille_admin', nom: '⭐ Conseillé (admins)', auteur: { sorte: 'firehouse' }, a_moi: false, complete: 'conseille' };
+  const NOM = '📦 Installer les deux : « ⭐ Conseillé (admins) » et « ⭐ Conseillé par Firehouse »';
+
+  it('au bureau : le bouton sur le pack qui en complète un autre seulement, et il installe les deux', async () => {
+    f.packs.mockImplementation(async () => ({ packs: [...liste(), admin], hors_ligne: false }));
+    await ouvrir();
+    // Aucun autre pack ne porte le bouton.
+    expect(document.querySelectorAll('[data-les-deux]').length).toBe(0);
+    const i = noms().indexOf('⭐ Conseillé (admins)');
+    await fireEvent.click(lignes()[i].querySelector<HTMLElement>('[data-sorte="nom"]')!);
+    await attendre();
+    const b = screen.getByRole('button', { name: NOM });
+    expect(b.hasAttribute('disabled')).toBe(false);
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.lesDeux.mock.calls[0]).toEqual([12, 'skyrimspecialedition', 'conseille_admin', 'conseille']);
+    expect(f.installer).not.toHaveBeenCalled();
+  });
+
+  it('le pack complété absent de la liste (invisible) : pas de bouton', async () => {
+    f.packs.mockImplementation(async () => ({ packs: [...liste().filter((p) => p.id !== 'conseille'), admin], hors_ligne: false }));
+    await ouvrir();
+    const i = noms().indexOf('⭐ Conseillé (admins)');
+    await fireEvent.click(lignes()[i].querySelector<HTMLElement>('[data-sorte="nom"]')!);
+    await attendre();
+    expect(screen.queryByRole('button', { name: /Installer les deux/ })).toBeNull();
+  });
+
+  it('au canapé : le même bouton dans la ligne dépliée (A)', async () => {
+    f.packs.mockImplementation(async () => ({ packs: [...liste(), admin], hors_ligne: false }));
+    await ouvrir(true);
+    await deplier(noms().indexOf('⭐ Conseillé (admins)'));
+    await fireEvent.click(screen.getByRole('button', { name: NOM }));
+    await attendre();
+    expect(f.lesDeux.mock.calls[0]).toEqual([12, 'skyrimspecialedition', 'conseille_admin', 'conseille']);
+  });
+
+  it('hors ligne : le bouton est grisé (aria-disabled) et ne fait rien', async () => {
+    simu.horsLigne = true;
+    f.packs.mockImplementation(async () => ({ packs: [...liste(), admin], hors_ligne: true }));
+    await ouvrir();
+    const i = noms().indexOf('⭐ Conseillé (admins)');
+    await fireEvent.click(lignes()[i].querySelector<HTMLElement>('[data-sorte="nom"]')!);
+    await attendre();
+    const b = screen.getByRole('button', { name: NOM });
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(b);
+    await attendre();
+    expect(f.lesDeux).not.toHaveBeenCalled();
   });
 });

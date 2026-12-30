@@ -14,6 +14,11 @@
 - [ ] 2. Un mod d'un jeu de boutique dont Firehouse ne sait rien (ou KH avant son correctif) : « ⬇ Installer » ouvre
       directement l'accord, avec la ligne « ℹ Frogtend ne sait pas si ce jeu se joue en ligne… » ; aucune fenêtre
       « ⚠ Risque de bannissement » avant. Répondre Annuler.
+- [ ] 3. (Besoin 97, Firehouse 4.160.0.) KH II Final Mix ▸ Trouver des mods ▸ 📦 Packs ▸ « ⭐ Conseillé (admins) » :
+      la phrase « 📦 Il complète « ⭐ Conseillé » » et le bouton « 📦 Installer les deux ». Un clic : si deux mods ne
+      vont pas ensemble, la fenêtre « ⚖ Deux mods ne vont pas ensemble » nomme les deux et la raison ; choisis-en un.
+      Puis UN accord « 📦 Installer « … » et « … » ? » avec la taille totale → réponds Annuler (rien ne se télécharge).
+      Même chose dans Taodbox (croix, A ; B annule).
 
 ## 🧩 Patchs KH et scripts (0.291.0) — essai AVEC l'agent, quand KH sera réinstallé et les outils ouverts
 

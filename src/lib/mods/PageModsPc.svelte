@@ -873,6 +873,7 @@
       {/each}
     </ol>
   {/if}
+  {#if pk.packComplete(x)}<p class="muted">📦 Il complète « {pk.packComplete(x)?.nom} » : « Installer les deux » pose les deux packs avec un seul accord.</p>{/if}
   <div class="actions" role="group" aria-label={`Ce que tu peux faire du pack « ${x.nom} »`}>
     <!-- Un seul bouton, dont le libellé change : le focus ne se perd jamais. -->
     <button class="btn petit" data-contenu={x.cle} aria-expanded={!!pk.contenus[x.pack.id]} onclick={() => {
@@ -882,6 +883,23 @@
       aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}
       >📋 {pk.contenus[x.pack.id] ? 'Masquer le contenu' : 'Voir ce qu’il contient'}</button
     >
+    <!-- Besoin 97 (Seb, 30/12) : un pack qui en complète un autre (« ⭐ Conseillé (admins) » → « ⭐ Conseillé ») s'installe
+         AVEC lui, en un plan commun et UN accord ; chaque conflit entre eux est demandé (même bouton au canapé). -->
+    {#if pk.packComplete(x)}
+      {@const base = pk.packComplete(x)}
+      <button
+        class="btn petit"
+        data-les-deux={x.cle}
+        aria-label={`📦 Installer les deux : « ${x.nom} » et « ${base?.nom ?? ''} »`}
+        onclick={() => {
+          if (pk.bloque || pk.sansAction) return;
+          c.garder([x.cle]);
+          void pk.installerLesDeux(x);
+        }}
+        aria-disabled={pk.bloque || pk.sansAction ? 'true' : undefined}
+        aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}>📦 Installer les deux</button
+      >
+    {/if}
     {#if !x.pack.a_moi}
       <button
         class="btn petit"

@@ -668,6 +668,33 @@ pub struct PlanPackVu {
     pub avertissement_pose: Option<String>,
     /// Contrat 1.66 : les notes des chargeurs du savoir (ex. « prendre le build marqué Epic Games Store »), dites sobrement.
     pub chargeurs_hors_frogtend: Vec<String>,
+    /// Besoin 97 : le pack complété d'un plan commun (`None` : un plan simple).
+    pub avec: Option<AvecVu>,
+    /// Besoin 97 : les conflits entre les deux packs, à faire trancher par la personne (vide : aucun).
+    pub conflits: Vec<ConflitVu>,
+}
+
+/// Besoin 97 : le pack complété d'un plan commun, tel que l'écran le dit.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct AvecVu {
+    pub pack_id: String,
+    pub pack_revision: String,
+    pub nom: String,
+}
+
+/// Besoin 97 : un conflit entre deux éléments (leurs numéros, leurs mods, leurs noms, la raison).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct ConflitVu {
+    pub elements: [usize; 2],
+    pub mod_ids: [u64; 2],
+    pub noms: [String; 2],
+    pub raison: String,
+}
+
+/// Besoin 97 : les conflits du plan, nommés d'après ses éléments (un nom absent : vide, l'écran dit une tournure sans nom).
+pub fn conflits_vus(plan: &np::PlanPack) -> Vec<ConflitVu> {
+    let nom = |i: usize| plan.elements.iter().find(|e| e.index == i).map(|e| e.nom.clone()).unwrap_or_default();
+    plan.conflits.iter().map(|c| ConflitVu { elements: c.elements, mod_ids: c.mod_ids, noms: [nom(c.elements[0]), nom(c.elements[1])], raison: c.raison.clone() }).collect()
 }
 
 /// Saute (`refuse`, avec `motif`) les éléments qui exigent l'outil `cle` (outils du plan prêt, attendus, ou l'outil lui-même).
@@ -683,10 +710,21 @@ pub fn sauter_ceux_qui_exigent(elements: &mut [ElementPlanVu], cle: &str, motif:
 /// Les éléments du plan, complétés : « déjà là » (mods posés par Frogtend, outils posés à la même révision), choix et
 /// fichier épinglé lus dans le pack.
 pub fn elements_vus(plan: &np::PlanPack, pack: &np::Pack, poses: &[u64], outils: &[OutilVu]) -> Vec<ElementPlanVu> {
+    elements_vus_avec(plan, pack, None, poses, outils)
+}
+
+/// Besoin 97 : comme [`elements_vus`], pour un plan COMMUN (`base` : le pack complété). Les numéros du plan commun ne
+/// sont plus ceux d'un des deux packs : l'élément est retrouvé par sa sorte et son mod (ou sa clé d'outil) dans le pack
+/// demandé, sinon dans le pack de base — jamais par sa position.
+pub fn elements_vus_avec(plan: &np::PlanPack, pack: &np::Pack, base: Option<&np::Pack>, poses: &[u64], outils: &[OutilVu]) -> Vec<ElementPlanVu> {
     plan.elements
         .iter()
         .map(|e| {
-            let du_pack = pack.elements.get(e.index).filter(|x| x.sorte == e.sorte && x.mod_id == e.mod_id && x.cle == e.cle);
+            let meme = |x: &&np::ElementPack| x.sorte == e.sorte && x.mod_id == e.mod_id && x.cle == e.cle && (x.mod_id.is_some() || x.cle.is_some());
+            let du_pack = match base {
+                None => pack.elements.get(e.index).filter(|x| x.sorte == e.sorte && x.mod_id == e.mod_id && x.cle == e.cle),
+                Some(b) => pack.elements.iter().find(meme).or_else(|| b.elements.iter().find(meme)),
+            };
             let deja_pose = match e.sorte.as_str() {
                 "mod" => e.mod_id.is_some_and(|m| poses.contains(&m)),
                 "outil" => outils.iter().any(|o| Some(&o.cle) == e.cle.as_ref() && o.etat == "deja_pose"),
@@ -714,15 +752,46 @@ pub async fn nom_du_prerequis(relais: &nr::Relais<'_>, domaine: &str, mod_id: u6
 /// sur place (aucun plan demandé) ; la révision comparée est `pack_revision_base` (réponse Q6 : `pack_revision` change
 /// avec le preset), sinon `pack_revision`.
 pub async fn pack_et_plan(relais: &nr::Relais<'_>, domaine: &str, pack_id: &str, version: &nr::VersionJeu, preset: Option<u64>, arret: &(dyn Fn() -> bool + Send + Sync)) -> Resultat<(np::Pack, np::PlanPack)> {
+    pack_et_plan_avec(relais, domaine, pack_id, version, preset, None, &[], arret).await.map(|(p, _, pl)| (p, pl))
+}
+
+/// Besoin 97 (contrat 1.64 § 9) : comme [`pack_et_plan`], avec le pack COMPLÉTÉ (`avec`) : il doit être le `complete` du
+/// pack lu (sinon refusé, aucun plan demandé) ; il est lu lui aussi, et le plan commun doit valoir pour les DEUX révisions
+/// lues (relu une fois, sinon `Conflit(PACK_CHANGE)`). `garder` : les mods gardés après un conflit.
+#[allow(clippy::too_many_arguments)]
+pub async fn pack_et_plan_avec(
+    relais: &nr::Relais<'_>,
+    domaine: &str,
+    pack_id: &str,
+    version: &nr::VersionJeu,
+    preset: Option<u64>,
+    avec: Option<&str>,
+    garder: &[u64],
+    arret: &(dyn Fn() -> bool + Send + Sync),
+) -> Resultat<(np::Pack, Option<np::Pack>, np::PlanPack)> {
     let boutique = np::boutique_sure(version.boutique.as_deref());
     for _ in 0..2 {
         let (pack, _) = relais.pack_selon(domaine, pack_id, boutique).await?;
         if let Some(n) = preset {
             np::preset_propose(&pack.resume, n)?;
         }
-        let plan = relais.pack_plan(domaine, pack_id, version, preset, arret).await?;
-        if plan.revision_du_pack() == pack.resume.revision {
-            return Ok((pack, plan));
+        let base = match avec {
+            None => None,
+            Some(a) => {
+                if pack.resume.complete.as_deref() != Some(a) {
+                    return Err(Erreur::Refus(np::AVEC_PAS_COMPLETE.into()));
+                }
+                Some(relais.pack_selon(domaine, a, boutique).await?.0)
+            }
+        };
+        let plan = relais.pack_plan_avec(domaine, pack_id, version, preset, avec, garder, arret).await?;
+        let base_a_jour = match (&base, &plan.avec) {
+            (None, None) => true,
+            (Some(b), Some(x)) => x.pack_revision == b.resume.revision,
+            _ => false,
+        };
+        if plan.revision_du_pack() == pack.resume.revision && base_a_jour {
+            return Ok((pack, base, plan));
         }
     }
     Err(Erreur::Conflit(np::PACK_CHANGE.into()))
@@ -732,7 +801,17 @@ pub async fn pack_et_plan(relais: &nr::Relais<'_>, domaine: &str, pack_id: &str,
 /// MS3c : `preset` (l'un des `presets_au_choix` du pack conseillé lu) est posé en dernier élément ; `None` : sans preset.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64, domaine: String, pack_id: String, preset: Option<u64>, profil: Option<String>) -> Resultat<PlanPackVu> {
+pub async fn mods_pc_pack_plan(
+    app: AppHandle,
+    noyau: State<'_, Noyau>,
+    id: i64,
+    domaine: String,
+    pack_id: String,
+    preset: Option<u64>,
+    profil: Option<String>,
+    avec: Option<String>,
+    garder: Option<Vec<u64>>,
+) -> Resultat<PlanPackVu> {
     verifier_domaine_pc(&domaine)?;
     let j = noyau.jeu_visible(id).await?;
     let s = noyau.session().await?;
@@ -750,7 +829,9 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
     super::mods_pc::retenir_parties_du_savoir(&noyau, &s, id, &savoir_brut);
     let version = nr::VersionJeu { boutique: boutique_nexus(&j), affichee: None, exe: savoir.version_exe.clone() };
     let perimee = || s.est_perimee();
-    let (pack, plan) = pack_et_plan(&relais, &domaine, &pack_id, &version, preset, &perimee).await.map_err(|e| {
+    // Besoin 97 : le plan COMMUN avec le pack complété (`avec`), et les mods gardés après un conflit.
+    let garder = garder.unwrap_or_default();
+    let (pack, base, plan) = pack_et_plan_avec(&relais, &domaine, &pack_id, &version, preset, avec.as_deref(), &garder, &perimee).await.map_err(|e| {
         if matches!(e, Erreur::Introuvable(_)) && !s.est_perimee() {
             majer_pack_garde(&s, &domaine, &pack_id, None);
         }
@@ -777,7 +858,7 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
             None => outils_inconnus.push(c.clone()),
         }
     }
-    let mut elements = elements_vus(&plan, &pack, &poses, &outils);
+    let mut elements = elements_vus_avec(&plan, &pack, base.as_ref(), &poses, &outils);
     for c in &outils_inconnus {
         sauter_ceux_qui_exigent(&mut elements, c, "Firehouse ne décrit pas (ou plus) un outil dont il a besoin : il est sauté.");
     }
@@ -832,7 +913,11 @@ pub async fn mods_pc_pack_plan(app: AppHandle, noyau: State<'_, Noyau>, id: i64,
         if plan.preset_choisi.is_some() { ", avec un preset" } else { "" }
     ));
     let a_moi = np::a_moi(&pack.resume, compte_du_profil(&noyau, &s).as_deref());
+    let avec_vu = base.as_ref().zip(plan.avec.as_ref()).map(|(b, x)| AvecVu { pack_id: x.pack_id.clone(), pack_revision: x.pack_revision.clone(), nom: b.resume.nom.clone() });
+    let conflits = conflits_vus(&plan);
     Ok(PlanPackVu {
+        avec: avec_vu,
+        conflits,
         version_pack: pack.resume.version_jeu.as_ref().and_then(|v| v.dite()).map(String::from),
         pack: PackCompletVu::de(pack, a_moi),
         pack_revision: plan.pack_revision.clone(),
@@ -2013,5 +2098,133 @@ mod tests_175 {
         assert!(matches!(e, Erreur::Serveur(ref x) if x == nr::REPONSE_ILLISIBLE), "{e:?}");
         m.assert_hits(2);
         assert_eq!(std::fs::read(fichier_packs(d.path(), "skyrimspecialedition", None)).unwrap(), avant, "ni perdue ni écrasée");
+    }
+}
+
+#[cfg(test)]
+mod tests_197 {
+    //! Besoin 97 (contrat 1.64 § 9, Firehouse 4.160.0) : « 📦 Installer les deux » — le plan COMMUN d'un pack et du pack
+    //! qu'il complète, sur les exemples écrits d'après le texte (`fixtures/nexus197/`).
+    use super::*;
+    use crate::nexus_packs::tests_197::*;
+    use httpmock::prelude::*;
+
+    const BASE: &str = "/api/jeux/v1/nexus/kingdomhearts2finalmix";
+
+    fn version() -> nr::VersionJeu {
+        nr::VersionJeu { boutique: Some("steam".into()), ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn le_plan_commun_lit_les_deux_packs_et_garde_le_choix_de_la_personne() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin"));
+            t.status(200).body(PACK_ADMIN);
+        });
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille"));
+            t.status(200).body(PACK_CONSEILLE);
+        });
+        let garde = s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin/plan")).query_param("avec", "conseille").query_param("garder", "502");
+            t.status(200).body(PLAN_GARDE);
+        });
+        let conflit = s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin/plan")).query_param("avec", "conseille").matches(|r| !r.query_params.as_ref().is_some_and(|q| q.iter().any(|(k, _)| k == "garder")));
+            t.status(200).body(PLAN_CONFLIT);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
+        let (pack, base, plan) = pack_et_plan_avec(&r, "kingdomhearts2finalmix", "conseille_admin", &version(), None, Some("conseille"), &[], &|| false).await.unwrap();
+        assert_eq!(base.as_ref().map(|b| b.resume.id.as_str()), Some("conseille"));
+        assert!(!plan.installable);
+        let vus = conflits_vus(&plan);
+        assert_eq!((vus[0].noms.clone(), vus[0].mod_ids), (["HD Textures".to_string(), "Mod réservé B".to_string()], [301, 502]));
+        conflit.assert_hits(1);
+        // La personne garde « Mod réservé B » : le plan est relu avec `garder=502`.
+        let (_, _, plan2) = pack_et_plan_avec(&r, "kingdomhearts2finalmix", "conseille_admin", &version(), None, Some("conseille"), &[502], &|| false).await.unwrap();
+        assert!(plan2.installable);
+        garde.assert_hits(1);
+        // Les choix enregistrés d'un élément sont retrouvés par son MOD dans le pack d'où il vient (n° 3 du plan commun,
+        // n° 1 du pack admin) — jamais par sa position.
+        let el = elements_vus_avec(&plan2, &pack, base.as_ref(), &[], &[]);
+        assert_eq!(el[3].choix, Some(vec!["0-1".to_string(), "1-0".to_string()]));
+        assert_eq!(el[0].choix, None);
+        // Sans le pack de base, la position aurait désigné un autre élément (aucun choix pour le n° 3).
+        assert_eq!(elements_vus(&plan2, &pack, &[], &[])[3].choix, None);
+    }
+
+    #[tokio::test]
+    async fn un_pack_qui_ne_complete_pas_l_autre_est_refuse_sans_demander_de_plan() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin"));
+            t.status(200).body(PACK_ADMIN);
+        });
+        let plan = s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin/plan"));
+            t.status(200).body(PLAN_CONFLIT);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
+        let e = pack_et_plan_avec(&r, "kingdomhearts2finalmix", "conseille_admin", &version(), None, Some("autre"), &[], &|| false).await.unwrap_err();
+        assert!(matches!(e, Erreur::Refus(ref m) if m == np::AVEC_PAS_COMPLETE), "{e:?}");
+        // `garder` sans pack de base : refusé aussi.
+        let e = pack_et_plan_avec(&r, "kingdomhearts2finalmix", "conseille_admin", &version(), None, None, &[502], &|| false).await.unwrap_err();
+        assert!(matches!(e, Erreur::Refus(_)), "{e:?}");
+        plan.assert_hits(0);
+    }
+
+    #[tokio::test]
+    async fn un_plan_pour_une_autre_revision_du_pack_de_base_est_relu_puis_refuse() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin"));
+            t.status(200).body(PACK_ADMIN);
+        });
+        let mut base = serde_json::from_str::<Value>(PACK_CONSEILLE).unwrap();
+        base["pack"]["revision"] = serde_json::json!("base2rev002");
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille"));
+            t.status(200).json_body(base.clone());
+        });
+        let plan = s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin/plan"));
+            t.status(200).body(PLAN_GARDE);
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
+        let e = pack_et_plan_avec(&r, "kingdomhearts2finalmix", "conseille_admin", &version(), None, Some("conseille"), &[], &|| false).await.unwrap_err();
+        assert!(matches!(e, Erreur::Conflit(ref m) if m == np::PACK_CHANGE), "{e:?}");
+        plan.assert_hits(2);
+    }
+
+    #[tokio::test]
+    async fn un_plan_simple_rendu_a_la_place_du_plan_commun_n_est_jamais_suivi() {
+        let s = MockServer::start();
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin"));
+            t.status(200).body(PACK_ADMIN);
+        });
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille"));
+            t.status(200).body(PACK_CONSEILLE);
+        });
+        // Un Firehouse qui ignore `avec` : un plan sans `avec` (et donc sans conflit).
+        let mut simple = serde_json::from_str::<Value>(PLAN_GARDE).unwrap();
+        simple.as_object_mut().unwrap().remove("avec");
+        s.mock(|w, t| {
+            w.method(GET).path(format!("{BASE}/pack/conseille_admin/plan"));
+            t.status(200).json_body(simple.clone());
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
+        let e = pack_et_plan_avec(&r, "kingdomhearts2finalmix", "conseille_admin", &version(), None, Some("conseille"), &[], &|| false).await.unwrap_err();
+        assert!(matches!(e, Erreur::Serveur(ref m) if m == np::AVEC_PAS_PRIS), "{e:?}");
     }
 }

@@ -1,0 +1,5 @@
+{"ok": true, "pack": {"id": "conseille", "nom": "⭐ Conseillé par Firehouse", "jeu": "kingdomhearts2finalmix",
+ "auteur": {"sorte": "firehouse"}, "partage": "famille", "adulte": false, "version_jeu": null, "complete": null,
+ "elements": [{"sorte": "mod", "mod_id": 269, "file_id": null, "choix": null, "nom": "MP Cost Reduction"},
+              {"sorte": "mod", "mod_id": 301, "file_id": null, "choix": null, "nom": "HD Textures"}],
+ "revision": "base1rev001", "cree_le": null, "maj_le": null}}

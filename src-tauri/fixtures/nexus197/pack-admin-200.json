@@ -1,0 +1,5 @@
+{"ok": true, "pack": {"id": "conseille_admin", "nom": "⭐ Conseillé (admins)", "jeu": "kingdomhearts2finalmix",
+ "auteur": {"sorte": "firehouse"}, "partage": "famille", "adulte": true, "version_jeu": null, "complete": "conseille",
+ "elements": [{"sorte": "mod", "mod_id": 501, "file_id": null, "choix": null, "nom": "Mod réservé A"},
+              {"sorte": "mod", "mod_id": 502, "file_id": null, "choix": "0-1,1-0", "nom": "Mod réservé B"}],
+ "revision": "adm1rev0001", "cree_le": null, "maj_le": null}}

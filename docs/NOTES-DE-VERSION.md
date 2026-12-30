@@ -10,6 +10,10 @@
   jeu se joue en ligne, plus de fenêtre « ⚠ Risque de bannissement » avant d'installer un mod, un pack ou un mod gardé
   par Firehouse : une simple ligne « ℹ » dans l'accord. La fenêtre reste pour un jeu qui se joue en ligne. Cheat Engine
   et les trainers ne changent pas (en attente de ta réponse).
+- **« 📦 Installer les deux »** (ta décision, besoin 97, Firehouse 4.160.0) : sur un pack qui en complète un autre
+  (« ⭐ Conseillé (admins) » → « ⭐ Conseillé »), un bouton pose les deux packs avec UN seul accord, la taille totale
+  comprise. Si deux mods des deux packs ne vont pas ensemble, Frogtend te montre les deux et la raison, et tu choisis
+  celui que tu gardes, à chaque fois. Au bureau et dans Taodbox (croix, A).
 
 ## 0.291.0 — 🧩 Patchs Kingdom Hearts et scripts LuaBackend, prêts pour l'essai (contrat 1.79, parties B et C)
 

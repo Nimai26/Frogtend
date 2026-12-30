@@ -843,6 +843,9 @@ export interface PackModsPc {
   /** MS3c : les presets ReShade au choix (au plus 3, dans l'ordre servi) ; `null`/absent : pas servis ; vide tant que
    * `adapte.etat` n'est pas `pret`. */
   presets_au_choix?: PresetAuChoixPc[] | null;
+  /** Besoin 97 (contrat 1.64 § 9 a) : l'identifiant du pack que celui-ci COMPLÈTE (« ⭐ Conseillé (admins) » complète
+   * « ⭐ Conseillé ») ; `null`/absent : aucun. */
+  complete?: string | null;
 }
 
 /** MS3c : un mod retiré du pack adapté (aucun équivalent pour cette copie), avec sa raison en phrase. */
@@ -928,7 +931,8 @@ export interface ElementPlanPackPc {
   mod_id: number | null;
   cle: string | null;
   nom: string;
-  etat: 'pret' | 'a_obtenir' | 'a_choisir' | 'refuse' | 'incompatible';
+  /** Besoin 97 : `conflit` — en conflit avec un élément de l'autre pack (plan commun), à trancher par la personne. */
+  etat: 'pret' | 'a_obtenir' | 'a_choisir' | 'refuse' | 'incompatible' | 'conflit';
   motif: string | null;
   revision_plan: string | null;
   file_id_retenu: number | null;
@@ -954,6 +958,16 @@ export interface ElementPlanPackPc {
   /** MS3c : un remplaçant du pack adapté (le mod remplacé, et pourquoi). */
   remplace?: RemplacePackPc;
   raison?: string;
+  /** Besoin 97 : le ou les packs d'où vient l'élément (plan commun) ; vide/absent : un plan simple. */
+  packs?: string[];
+}
+
+/** Besoin 97 (contrat 1.64 § 9 c) : un conflit entre deux éléments des deux packs (leurs numéros, mods et noms). */
+export interface ConflitPackPc {
+  elements: [number, number];
+  mod_ids: [number, number];
+  noms: [string, string];
+  raison: string;
 }
 
 /** M4a : le plan d'un pack pour ce PC — l'accord unique. */
@@ -991,6 +1005,10 @@ export interface PlanPackPc {
   avertissement_pose: string | null;
   /** Contrat 1.66 : le nom court des chargeurs que Frogtend ne sait pas installer, dits dans l'accord. */
   chargeurs_hors_frogtend?: string[];
+  /** Besoin 97 : le pack complété d'un plan commun (`null`/absent : un plan simple). */
+  avec?: { pack_id: string; pack_revision: string; nom: string } | null;
+  /** Besoin 97 : les conflits entre les deux packs, à trancher (vide/absent : aucun). */
+  conflits?: ConflitPackPc[];
 }
 
 /** Lot M1 : un mod posé par Vortex — `source` (son dossier dans le dépôt de Vortex) est la clé, jamais montrée. */
@@ -3157,8 +3175,9 @@ export const api = {
   modsPcPackSupprimer: (id: number, domaine: string, packId: string, profil: string | null = null) => appeler<void>('mods_pc_pack_supprimer', { id, domaine, packId, profil }),
   /** M4a : le plan d'un pack pour ce PC (l'accord unique ; rien n'est préparé ni téléchargé). */
   /** MS3c : `preset` (l'un des `presets_au_choix` du pack conseillé lu) posé en dernier élément ; `null` : sans preset. */
-  modsPcPackPlan: (id: number, domaine: string, packId: string, profil: string | null = null, preset: number | null = null) =>
-    appeler<PlanPackPc>('mods_pc_pack_plan', { id, domaine, packId, preset, profil }),
+  /** Besoin 97 : `avec` (le pack complété : plan COMMUN) et `garder` (les mods gardés après un conflit). */
+  modsPcPackPlan: (id: number, domaine: string, packId: string, profil: string | null = null, preset: number | null = null, avec: string | null = null, garder: number[] | null = null) =>
+    appeler<PlanPackPc>('mods_pc_pack_plan', { id, domaine, packId, preset, profil, avec, garder }),
   /** M4a : le début de la pose d'un pack — le jeu occupé et ses parties à l'abri UNE fois pour tout le pack. */
   /** Contrat 1.67 : `domaine` (celui du pack) : le cœur revérifie le risque d'après CE savoir. */
   modsPcPackDebut: (id: number, profil: string | null, risqueAccepte: boolean, domaine: string) =>

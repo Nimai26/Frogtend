@@ -25,7 +25,7 @@
 // MS3c : de l'accord au bilan, UNE fenêtre de progression (« Pack conseillé : 3 sur 10 — SkyUI ») avec « Annuler », qui
 // s'arrête ENTRE deux mods (jamais au milieu d'une pose) — au lieu d'un message par mod.
 // Jamais une boîte native ; tout se fait aussi à la manette (au canapé).
-import { api, estErreurCoeur, type ElementPlanPackPc, type ModInstalle, type OutilModPc, type PlanPackPc, type PresetAuChoixPc } from '$lib/api';
+import { api, estErreurCoeur, type ConflitPackPc, type ElementPlanPackPc, type ModInstalle, type OutilModPc, type PlanPackPc, type PresetAuChoixPc } from '$lib/api';
 import { accord, attente, choisir, confirmer, fermerToast, informer, toast, toastProgres, type Attente } from '$lib/dialogues/fenetres.svelte';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { etat } from '$lib/etat.svelte';
@@ -61,6 +61,35 @@ export const TEXTE_PACK_CHANGE = 'Le pack a changé chez Firehouse pendant l’i
 /** MS3c : la question du preset (avant l'accord). */
 export const TITRE_PRESET = '🎨 Quel style d’image veux-tu ?';
 export const TEXTE_PRESET = 'Un style change les couleurs et la netteté du jeu. Choisis celui qui te plaît, ou garde l’image d’origine. Rien n’est encore téléchargé sur ton PC.';
+/** Besoin 97 (Seb, 30/12 : « me demander à chaque fois ») : la question d'un conflit entre les deux packs. */
+export const TITRE_CONFLIT_DEUX = '⚖ Deux mods ne vont pas ensemble';
+/** Besoin 97 : un conflit apparu APRÈS les choix de la personne (ou plus de conflits qu'annoncé) : arrêt propre. */
+export const TEXTE_CONFLIT_NOUVEAU = 'Un nouveau conflit est apparu entre les deux packs : relance « Installer les deux » pour choisir. Rien n’a été téléchargé sur ton PC.';
+/** Besoin 97 : les choix d'installation d'un plan commun ne sont pas gardés dans un pack (ses numéros sont ceux du plan). */
+export const CHOIX_PAS_GARDES_DEUX = '🧩 Tes choix servent pour cette installation (ils ne sont pas gardés dans les packs quand tu installes les deux).';
+
+/** Besoin 97 : le texte d'un conflit — les deux mods, la raison, et ce que veut dire garder l'un. */
+export function texteConflitDeux(c: ConflitPackPc): string {
+  const [a, b] = c.noms.map((n) => n?.trim() || REPLI_ELEMENT_PACK);
+  return [
+    `${citerNom(a)} et ${citerNom(b)} ne peuvent pas être installés ensemble${c.raison?.trim() ? ` (${c.raison.trim()})` : ''}.`,
+    'Choisis celui que tu gardes : l’autre sera sauté. Rien n’est encore téléchargé sur ton PC.',
+  ].join('\n\n');
+}
+
+/** Besoin 97 : les deux choix d'un conflit (garder l'un ou l'autre), le premier en tête. */
+export function optionsConflitDeux(c: ConflitPackPc): { valeur: number; libelle: string; premier?: boolean }[] {
+  return c.mod_ids.map((m, i) => ({ valeur: m, libelle: `Garder ${citerNom(c.noms[i]?.trim() || REPLI_ELEMENT_PACK)}`, premier: i === 0 }));
+}
+
+const citerNom = (n: string) => `« ${n} »`;
+
+/** Besoin 97 : un plan commun — le pack complété et les mods gardés après un conflit. */
+interface Deux {
+  avec: string;
+  garder: number[];
+}
+
 /** MS3c : la phrase de la fenêtre de progression pendant l'arrêt demandé. */
 export const MESSAGE_ARRET_PACK = 'Frogtend s’arrête après le mod en cours, un instant…';
 
@@ -88,14 +117,14 @@ export interface OptionsPack {
 
 /** L'accord COURT (MS3c) : un seul bouton « ⬇ Installer » (jamais de copie du jeu, Seb 15/12), les cases des facultatifs
  * et de la mise à jour des outils, décochées. Des alertes : le focus d'office sur « Annuler ». `null` : annulé. */
-async function demanderAccord(plan: PlanPackPc, boutique: string | null, antiTriche: string | null, pLanceur: Promise<string | null>, note: string | null = null): Promise<Accord | null> {
+async function demanderAccord(plan: PlanPackPc, boutique: string | null, antiTriche: string | null, pLanceur: Promise<string | null>, note: string | null = null, titre: string | null = null): Promise<Accord | null> {
   const garde = { fichiers: ligneGardeFichiers(boutique), parties: ligneParties(boutique) };
   // Lot LO (Seb, 15/12) : le lanceur de la boutique du jeu, lu dès le début d'`installerPack`, attendu ici.
   const lanceur = await pLanceur;
   const court = accordCourtPack(plan, garde, auCanape(), antiTriche, lanceur);
   // Seb (30/12) : un jeu dont on ne sait rien — une ligne discrète, jamais une alerte (le focus reste sur le oui).
   if (note) court.lignes.push(note);
-  const coches = await accord<number | null>(`📦 Installer « ${plan.pack.nom} » ?`, { ...court, libelleValider: '⬇ Installer', focusAnnuler: court.alertes.length > 0 });
+  const coches = await accord<number | null>(titre ?? `📦 Installer « ${plan.pack.nom} » ?`, { ...court, libelleValider: '⬇ Installer', focusAnnuler: court.alertes.length > 0 });
   if (coches === null) return null;
   const oui = new Set(coches.filter((x): x is number => typeof x === 'number' && x > 0));
   const non = new Set(plan.prerequis_ajoutes.filter((x) => x.facultatif && !oui.has(x.mod_id)).map((x) => x.mod_id));
@@ -146,6 +175,70 @@ export async function installerPack(id: number, domaine: string, packId: string,
   }
 }
 
+/** 📦 Besoin 97 (contrat 1.64 § 9) : « Installer les deux » — le pack `packId` et le pack qu'il complète (`avec`), en UN
+ * plan commun calculé par Firehouse et UN accord. Chaque conflit entre les deux packs est DEMANDÉ à la personne (Seb,
+ * 30/12 : « me demander à chaque fois ») ; le plan est relu avec les mods gardés, au plus autant de fois qu'il y avait de
+ * conflits (un conflit de plus : arrêt propre). Puis le parcours d'un pack, sans rien en retirer. Sans preset : le plan
+ * commun se calcule sur les packs tels quels. Rend le bilan, ou `null` (rien d'installé). */
+export async function installerLesDeux(id: number, domaine: string, packId: string, avec: string, o: OptionsPack = {}): Promise<BilanPack | null> {
+  const j = tele.jeux[id];
+  if (!j) return null;
+  const boutique = j.installation?.boutique?.source ?? null;
+  const pLanceur = lireLanceur(id, boutique);
+  const profil = etat.profilOuvert?.id ?? null;
+  try {
+    const a = await accordModSteam(id, !!boutique, domaine);
+    if (a === null) return null;
+    const garder: number[] = [];
+    const lirePlan = async () => {
+      const t = toastProgres('📦 Firehouse prépare le plan des deux packs…');
+      try {
+        return await api.modsPcPackPlan(id, domaine, packId, profil, null, avec, garder.length ? [...garder] : null);
+      } finally {
+        fermerToast(t);
+      }
+    };
+    let plan = await lirePlan();
+    // Jamais un plan qui ne réunit pas les deux packs demandés (le cœur le vérifie aussi).
+    if (plan.avec?.pack_id !== avec) {
+      await informer(`📦 ${plan.pack.nom}`, TEXTE_CONFLIT_NOUVEAU);
+      return null;
+    }
+    const permis = plan.conflits?.length ?? 0;
+    let tranches = 0;
+    while (plan.conflits?.length) {
+      if (tranches + plan.conflits.length > permis) {
+        await informer(`📦 ${plan.pack.nom}`, TEXTE_CONFLIT_NOUVEAU);
+        return null;
+      }
+      for (const c of plan.conflits) {
+        const garde = await choisir<number>(TITRE_CONFLIT_DEUX, optionsConflitDeux(c), texteConflitDeux(c));
+        if (garde === null) return null;
+        // Seulement l'un des deux mods du conflit (jamais une autre valeur).
+        if (!c.mod_ids.includes(garde)) return null;
+        garder.push(garde);
+        tranches++;
+      }
+      plan = await lirePlan();
+      if (plan.avec?.pack_id !== avec) {
+        await informer(`📦 ${plan.pack.nom}`, TEXTE_CONFLIT_NOUVEAU);
+        return null;
+      }
+    }
+    if (!plan.installable) {
+      await informer(`📦 ${plan.pack.nom}`, texteRienAInstaller(plan));
+      return null;
+    }
+    const titre = `📦 Installer « ${plan.pack.nom} » et « ${plan.avec.nom} » ?`;
+    const accordDonne = await demanderAccord(plan, boutique, a.ligne, pLanceur, a.note, titre);
+    if (!accordDonne) return null;
+    return await installerPackAccepte(id, domaine, packId, plan, profil, a.accepte, accordDonne, null, o.etiquette?.trim() || `${plan.pack.nom} + ${plan.avec.nom}`, { avec, garder });
+  } catch (e) {
+    toast(`Refusé : ${motifDuRefus(e)}`, 'erreur');
+    return null;
+  }
+}
+
 /** Où en est la fenêtre de progression ; `arret` : « Annuler » demandé (on s'arrête entre deux mods). */
 interface SuiviPack {
   arret: boolean;
@@ -175,12 +268,13 @@ async function installerPackAccepte(
   accordDonne: Accord,
   preset: number | null,
   etiquette: string,
+  deux: Deux | null = null,
 ): Promise<BilanPack | null> {
   const suivi: SuiviPack = { arret: false, phase: 'Préparation', i: 0, n: 0, nom: '' };
   const fen = attente(`📦 ${etiquette}`, { message: 'Frogtend prépare l’installation…', surAnnuler: () => (suivi.arret = true), messageArret: MESSAGE_ARRET_PACK });
   let issue: Issue;
   try {
-    issue = await travailPack(id, domaine, packId, plan, profil, risque, accordDonne, preset, etiquette, fen, suivi);
+    issue = await travailPack(id, domaine, packId, plan, profil, risque, accordDonne, preset, etiquette, fen, suivi, deux);
   } finally {
     fen.fermer();
   }
@@ -203,6 +297,7 @@ async function travailPack(
   etiquette: string,
   fen: Attente,
   suivi: SuiviPack,
+  deux: Deux | null = null,
 ): Promise<Issue> {
   const { majOutils } = accordDonne;
   const nomPack = plan.pack.nom;
@@ -271,6 +366,12 @@ async function travailPack(
     surChoix: async (m: ModAParcourir, choix: string[]) => {
       const e = plan.elements.find((x) => x.sorte === 'mod' && x.mod_id === m.mod_id);
       if (!e) return true;
+      // Besoin 97 : dans un plan commun, les numéros sont ceux du plan, pas d'un pack : rien n'est gardé dans un pack.
+      if (deux) {
+        if (!choixNonGardesDits) toast(CHOIX_PAS_GARDES_DEUX);
+        choixNonGardesDits = true;
+        return true;
+      }
       if (!plan.pack.a_moi) {
         if (!choixNonGardesDits) toast('🧩 Ce pack n’est pas à toi : tes choix servent pour cette installation (📋 copie-le dans tes packs pour les garder).');
         choixNonGardesDits = true;
@@ -345,7 +446,8 @@ async function travailPack(
   if (aObtenu) {
     fen.maj(`📦 ${etiquette}`, 'Firehouse revérifie le pack…');
     let refus: string | null = null;
-    const relu = await api.modsPcPackPlan(id, domaine, packId, profil, preset).catch((x) => {
+    // Besoin 97 : un plan commun est relu COMMUN, avec les mêmes mods gardés.
+    const relu = await (deux ? api.modsPcPackPlan(id, domaine, packId, profil, preset, deux.avec, deux.garder.length ? [...deux.garder] : null) : api.modsPcPackPlan(id, domaine, packId, profil, preset)).catch((x) => {
       if (jetonRefuse(x)) throw x;
       // Revue contrat : un REFUS (le preset n'est plus proposé — 400 `pack_invalide` —, le pack refusé) n'est jamais
       // avalé : comme un pack changé, rien n'est posé et l'accord est à redonner. Une panne (réseau…) : le plan fait foi.
@@ -354,6 +456,10 @@ async function travailPack(
     });
     if (refus !== null) return packChange(refus);
     if (relu && !acceptees.has(revisionBase(relu))) return packChange();
+    // Besoin 97 : le pack complété a changé (ou n'est plus réuni), ou un conflit NOUVEAU entre les deux packs : rien
+    // n'est téléchargé, la personne relance pour choisir.
+    if (relu && deux && (relu.avec?.pack_id !== deux.avec || relu.avec?.pack_revision !== plan.avec?.pack_revision)) return packChange();
+    if (relu?.conflits?.length) return { bilan: null, dire: { titre: titreFin, texte: TEXTE_CONFLIT_NOUVEAU } };
     const c = relu ? conflitsNouveaux(plan, relu) : [];
     if (c.length) {
       if (!(await confirmer(`⚠ ${nomPack} : un conflit est apparu`, { message: texteConflitsNouveaux(c), libelleValider: '⬇ Continuer sans eux' }))) return { bilan: null, dire: null };

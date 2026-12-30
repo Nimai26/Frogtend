@@ -128,7 +128,7 @@ vi.mock('./cheatengine', () => ({ accordModSteam: (...a: unknown[]) => f.accordS
 vi.mock('./copieAvantMod', () => ({ proposerCopieAvantMod: (...a: unknown[]) => f.copie(...a), copieAProposer: (...a: unknown[]) => f.copieAProposer(...a) }));
 vi.mock('./progres.svelte', () => ({ avecProgres: (...a: unknown[]) => f.progres(...(a as Parameters<typeof f.progres>)) }));
 
-import { CASE_MAJ_OUTILS, installerPack, TEXTE_PACK_CHANGE, TITRE_PRESET } from './installPack';
+import { CASE_MAJ_OUTILS, CHOIX_PAS_GARDES_DEUX, installerLesDeux, installerPack, TEXTE_CONFLIT_NOUVEAU, TEXTE_PACK_CHANGE, TITRE_CONFLIT_DEUX, TITRE_PRESET } from './installPack';
 import { TEXTE_ARRET_APRES_POSE, TEXTE_ARRET_AVANT_POSE, VALEUR_MAJ_OUTILS } from './packs';
 import packsEpic from '../../../src-tauri/fixtures/nexus171/skyrim-epic-packs-200.json';
 
@@ -953,5 +953,97 @@ describe('MS3c : le pack conseillé adapté à la copie (contrat 1.71)', () => {
     });
     expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
     expect(f.journal).toContain('poser 12604');
+  });
+});
+
+describe('Besoin 97 : « Installer les deux » (contrat 1.64 § 9)', () => {
+  const AVEC = { pack_id: 'conseille', pack_revision: 'base1rev001', nom: 'Le pack conseillé' };
+  const CONFLIT = { elements: [1, 3] as [number, number], mod_ids: [173, 12604] as [number, number], noms: ['Immersive', 'SkyUI'] as [string, string], raison: 'même fichier' };
+  /** Le plan commun : avec un conflit (pas installable), ou sans. */
+  const commun = (conflits: (typeof CONFLIT)[] = []) =>
+    planVu({ avec: AVEC, conflits, installable: conflits.length === 0 }, (l) => {
+      for (const c of conflits) for (const i of c.elements) Object.assign(l[i], { etat: 'conflit', motif: c.raison });
+    });
+
+  it('un conflit est DEMANDÉ, le plan relu avec le mod gardé, puis UN accord qui nomme les deux packs, et la pose', async () => {
+    let n = 0;
+    f.packPlan.mockImplementation(async () => (n++ ? commun() : commun([CONFLIT])));
+    f.choisir.mockImplementation(async () => 12604);
+    const b = await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille');
+    expect(b).not.toBeNull();
+    expect(f.choisir).toHaveBeenCalledTimes(1);
+    expect(f.choisir.mock.calls[0][0]).toBe(TITRE_CONFLIT_DEUX);
+    expect((f.choisir.mock.calls[0][1] as { valeur: number }[]).map((o) => o.valeur)).toEqual([173, 12604]);
+    expect(f.choisir.mock.calls[0][2]).toContain('même fichier');
+    // Le premier plan : commun, sans rien de gardé ; le second : le choix de la personne.
+    expect(f.packPlan.mock.calls[0].slice(4)).toEqual([null, 'conseille', null]);
+    expect(f.packPlan.mock.calls[1].slice(4)).toEqual([null, 'conseille', [12604]]);
+    // La relecture après la préparation (SkyUI à obtenir) : commune, avec le même choix.
+    expect(f.packPlan.mock.calls.at(-1)?.slice(4)).toEqual([null, 'conseille', [12604]]);
+    expect(f.accord).toHaveBeenCalledTimes(1);
+    expect(f.accord.mock.calls[0][0]).toContain('Le pack conseillé');
+    expect(f.journal).toContain('poser 12604');
+  });
+
+  it('« Annuler » pendant un conflit : aucun accord, rien posé', async () => {
+    f.packPlan.mockImplementation(async () => commun([CONFLIT]));
+    f.choisir.mockImplementation(async () => null);
+    expect(await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille')).toBeNull();
+    expect(f.accord).not.toHaveBeenCalled();
+    expect(f.packPlan).toHaveBeenCalledTimes(1);
+  });
+
+  it('une valeur qui n’est aucun des deux mods du conflit : refusée, aucun accord', async () => {
+    let n = 0;
+    f.packPlan.mockImplementation(async () => (n++ ? commun() : commun([CONFLIT])));
+    f.choisir.mockImplementation(async () => 36860);
+    expect(await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille')).toBeNull();
+    // Jamais un plan relu avec un mod que la personne n'a pas pu choisir.
+    expect(f.packPlan).toHaveBeenCalledTimes(1);
+    expect(f.accord).not.toHaveBeenCalled();
+  });
+
+  it('un conflit NOUVEAU au-delà de ceux annoncés : arrêt propre, aucun accord', async () => {
+    let n = 0;
+    const autre = { ...CONFLIT, elements: [0, 2] as [number, number], mod_ids: [102004, 36860] as [number, number] };
+    f.packPlan.mockImplementation(async () => (n++ ? commun([autre]) : commun([CONFLIT])));
+    f.choisir.mockImplementation(async () => 173);
+    expect(await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille')).toBeNull();
+    expect(f.choisir).toHaveBeenCalledTimes(1);
+    expect(f.packPlan).toHaveBeenCalledTimes(2);
+    expect(f.informer.mock.calls.at(-1)?.[1]).toBe(TEXTE_CONFLIT_NOUVEAU);
+    expect(f.accord).not.toHaveBeenCalled();
+  });
+
+  it('un plan qui ne réunit pas les deux packs (sans `avec`, ou un autre) : aucun accord', async () => {
+    f.packPlan.mockImplementation(async () => planVu());
+    expect(await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille')).toBeNull();
+    f.packPlan.mockImplementation(async () => planVu({ avec: { ...AVEC, pack_id: 'autre' } }));
+    expect(await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille')).toBeNull();
+    expect(f.accord).not.toHaveBeenCalled();
+  });
+
+  it('les choix d’installation ne sont jamais gardés dans un pack quand on installe les deux', async () => {
+    f.packPlan.mockImplementation(async () => commun());
+    expect(await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille')).not.toBeNull();
+    expect(f.noterChoix).not.toHaveBeenCalled();
+    expect(f.toast).toHaveBeenCalledWith(CHOIX_PAS_GARDES_DEUX);
+    expect(f.journal).toContain('poser 173');
+  });
+
+  it('la relecture après la préparation rend un conflit : rien téléchargé ni posé', async () => {
+    let n = 0;
+    f.packPlan.mockImplementation(async () => (n++ ? commun([CONFLIT]) : commun()));
+    expect(await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille')).toBeNull();
+    expect(f.journal.some((x) => x.startsWith('telecharger') || x.startsWith('poser'))).toBe(false);
+    expect(f.informer.mock.calls.at(-1)?.[1]).toBe(TEXTE_CONFLIT_NOUVEAU);
+  });
+
+  it('la relecture rend une autre révision du pack complété : rien posé, l’accord à redonner', async () => {
+    let n = 0;
+    f.packPlan.mockImplementation(async () => (n++ ? planVu({ avec: { ...AVEC, pack_revision: 'base1rev002' }, conflits: [] }) : commun()));
+    expect(await installerLesDeux(12, 'skyrimspecialedition', '1', 'conseille')).toBeNull();
+    expect(f.journal.some((x) => x.startsWith('poser'))).toBe(false);
+    expect(f.informer.mock.calls.at(-1)?.[1]).toBe(TEXTE_PACK_CHANGE);
   });
 });
