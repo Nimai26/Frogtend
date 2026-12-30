@@ -12,6 +12,9 @@
   mod ne se posait pas — deux mises à l'abri (tes parties, puis celles du nuage Steam) tombaient dans la même seconde.
   Désormais la seconde prend simplement le nom suivant : les deux abris sont faits, aucun n'en écrase un autre, et
   chaque copie reste vérifiée fichier par fichier.
+- **Les scripts et les patchs de Kingdom Hearts s'installent** (ton essai de « 100% Drop Rate ») : après ton oui,
+  Frogtend répondait « Ce mod s'installera dans une prochaine version », car son téléchargement n'acceptait que les
+  archives. Il prend maintenant un script ou un patch quand Firehouse le sert bien comme tel.
 
 ## 0.292.0
 

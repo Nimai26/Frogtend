@@ -1303,7 +1303,7 @@ pub async fn mods_pc_kh_poser(
         }
         ActionKh::Script(a) => {
             let cible = nr::Cible::Local { mod_local: mod_local.clone() };
-            let recu = relais.telecharger_archive_cible(&s.source, &domaine, &cible, Some(&local.public), None, &travail, &arret.drapeau, &progres).await?;
+            let recu = relais.telecharger_archive_de_sorte(&s.source, &domaine, &cible, SORTE_SCRIPT, Some(&local.public), None, &travail, &arret.drapeau, &progres).await?;
             if recu.taille != a.taille_octets || !recu.sha256.eq_ignore_ascii_case(&a.sha256) {
                 return Err(crate::mods::code("sha_different", Erreur::Conflit(lua_kh::SCRIPT_RECU_DIFFERENT.into())));
             }

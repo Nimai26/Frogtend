@@ -2310,7 +2310,7 @@ pub async fn telecharger_patch(
         return Ok(deja);
     }
     let cible = crate::nexus_relais::Cible::Local { mod_local: p.mod_local.clone() };
-    let a = relais.telecharger_archive_cible(source, domaine, &cible, Some(&local.public), None, &dossier, arret, progres).await?;
+    let a = relais.telecharger_archive_de_sorte(source, domaine, &cible, crate::commandes::mods_kh::SORTE_PATCH, Some(&local.public), None, &dossier, arret, progres).await?;
     if a.taille != p.taille_octets || !a.sha256.eq_ignore_ascii_case(&p.sha256) {
         return Err(crate::mods::code("plan_change", Erreur::Conflit(NOUVEL_ACCORD.into())));
     }

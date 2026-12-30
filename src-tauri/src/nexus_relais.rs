@@ -1008,13 +1008,31 @@ impl<'a> Relais<'a> {
         arret: &AtomicBool,
         progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
     ) -> Resultat<ArchiveObtenue> {
+        self.telecharger_archive_de_sorte(source, domaine, cible, SORTE_POSABLE, public_attendu, version_affichee, dossier, arret, progres).await
+    }
+
+    /// Comme [`Relais::telecharger_archive_cible`], pour un mod local de la sorte `sorte_locale` (voie KH : `patch_kh`
+    /// ou `script_lua`, seulement après le verrou du registre et un plan prêt ; la fiche relue doit porter cette sorte).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn telecharger_archive_de_sorte(
+        &self,
+        source: &crate::source::Source,
+        domaine: &str,
+        cible: &Cible,
+        sorte_locale: &str,
+        public_attendu: Option<&str>,
+        version_affichee: Option<&str>,
+        dossier: &Path,
+        arret: &AtomicBool,
+        progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
+    ) -> Resultat<ArchiveObtenue> {
         cible.verifier()?;
         let mut deja_relu = false;
         loop {
             let pret = match cible {
                 Cible::Nexus { mod_id, file_id } => self.attendre_pret(domaine, *mod_id, *file_id, version_affichee, arret, progres).await?,
                 Cible::Local { mod_local } => {
-                    let (pret, relu) = self.pret_local(domaine, mod_local).await?;
+                    let (pret, relu) = self.pret_local(domaine, mod_local, sorte_locale).await?;
                     if public_attendu.is_some_and(|p| p != relu.public) {
                         return Err(Erreur::Conflit(LOCAL_PUBLIC_CHANGE.into()));
                     }
@@ -3840,8 +3858,12 @@ impl<'a> Relais<'a> {
 /// Le préfixe ADMIS de l'archive d'un mod local (contrat 1.79 E5) : `/api/jeux/v1/nexus/local/{mod_local}/archive`.
 pub const PREFIXE_ARCHIVE_LOCALE: &str = "/api/jeux/v1/nexus/local/";
 
-/// La seule sorte de mod local que Frogtend sait poser (par un plan `pret`).
+/// La seule sorte de mod local que Frogtend pose par la voie ordinaire (par un plan `pret`).
 pub const SORTE_POSABLE: &str = "archive";
+
+/// Les sortes dont l'archive peut être téléchargée : `archive` (voie ordinaire), `patch_kh` et `script_lua` (voie KH,
+/// seulement après le verrou du registre et un plan prêt).
+pub const SORTES_TELECHARGEABLES: [&str; 3] = [SORTE_POSABLE, "patch_kh", "script_lua"];
 
 /// Au plus ce nombre de mods locaux lus pour un jeu (le lot KH de Seb en compte 47).
 pub const PLAFOND_LOCAUX: usize = 500;
@@ -4008,10 +4030,17 @@ impl FichierPret {
     /// Le fichier d'un mod local prêt, revérifié : sorte `archive`, adresse EXACTEMENT `/api/jeux/v1/nexus/local/<son
     /// id>/archive`, taille et sha256 ; clé des fichiers sur le PC : `local-<id>`.
     pub fn du_local(m: &ModLocal) -> Resultat<FichierPret> {
+        Self::du_local_de_sorte(m, SORTE_POSABLE)
+    }
+
+    /// Comme [`FichierPret::du_local`], pour la sorte ATTENDUE par l'appelant (`archive`, ou `patch_kh` / `script_lua`
+    /// pour la voie KH, qui a déjà vérifié que le registre ouvre la sorte) : la fiche RELUE doit porter exactement cette
+    /// sorte (une sorte changée chez Firehouse depuis l'accord : refus, rien n'est téléchargé).
+    pub fn du_local_de_sorte(m: &ModLocal, sorte_attendue: &str) -> Resultat<FichierPret> {
         if !mod_local_valable(&m.mod_local) {
             return Err(Erreur::Refus(MOD_LOCAL_INVALIDE.into()));
         }
-        if !m.sorte_posable() {
+        if !SORTES_TELECHARGEABLES.contains(&sorte_attendue) || m.sorte != sorte_attendue {
             return Err(Erreur::Refus(LOCAL_PLUS_TARD.into()));
         }
         let f = m.fichier.as_ref().filter(|_| m.etat == "pret").ok_or_else(|| Erreur::Refus(LOCAL_EN_PREPARATION.into()))?;
@@ -4065,9 +4094,9 @@ impl<'a> Relais<'a> {
 
     /// Le fichier prêt d'un mod local, relu chez Firehouse (pour le téléchargement : jamais d'après une liste gardée), et
     /// la fiche relue (son `public` est comparé à celui de l'accord).
-    async fn pret_local(&self, domaine: &str, mod_local: &str) -> Resultat<(FichierPret, ModLocal)> {
+    async fn pret_local(&self, domaine: &str, mod_local: &str, sorte: &str) -> Resultat<(FichierPret, ModLocal)> {
         let m = self.mod_local(domaine, mod_local).await?.ok_or_else(|| Erreur::Introuvable(LOCAL_INTROUVABLE.into()))?;
-        Ok((FichierPret::du_local(&m)?, m))
+        Ok((FichierPret::du_local_de_sorte(&m, sorte)?, m))
     }
 }
 
@@ -7928,6 +7957,52 @@ mod tests_179d {
         let a = Relais::avec(&c, &g, horloge).telecharger_archive_cible(&src, KH2, &Cible::Local { mod_local: MP.into() }, Some("reserve"), None, d.path(), &AtomicBool::new(false), &|_, _, _| {}).await;
         assert_eq!(std::fs::read(&a.unwrap().chemin).unwrap(), o);
         jamais.assert_hits(1);
+    }
+
+    /// Essai KH de Seb (30/12, 0.292.0) : un script (`script_lua`) ou un patch (`patch_kh`) ouvert passait l'accord,
+    /// puis son téléchargement refusait toute sorte autre qu'`archive` (« prochaine version »). La voie KH demande la
+    /// sorte ATTENDUE : reçue si la fiche relue porte exactement cette sorte ; une autre sorte relue, ou une sorte
+    /// inconnue : refus, l'archive jamais demandée.
+    #[tokio::test]
+    async fn la_voie_kh_telecharge_un_script_ou_un_patch_de_la_sorte_attendue_seulement() {
+        let o = b"-- 100% Drop Rate, script de test".to_vec();
+        for sorte in ["script_lua", "patch_kh"] {
+            let s = MockServer::start();
+            let mut f = fiche_mp(&o);
+            f["sorte"] = json!(sorte);
+            let fiche = s.mock(|w, t| {
+                w.method(GET).path(format!("/api/jeux/v1/nexus/{KH2}/local/{MP}"));
+                t.status(200).json_body(f.clone());
+            });
+            let archive = s.mock(|w, t| {
+                w.method(GET).path(format!("/api/jeux/v1/nexus/local/{MP}/archive"));
+                t.status(200).header("ETag", format!("\"{}\"", sha_de(&o))).header("X-Sha256", sha_de(&o)).header("X-Complet", "1").body(o.clone());
+            });
+            let c = Client::nouveau(&s.base_url(), "j").unwrap();
+            let src = crate::source::Source::Firehouse(Client::nouveau(&s.base_url(), "j").unwrap());
+            let g = Mutex::new(Garde::default());
+            let r = Relais::avec(&c, &g, horloge);
+            let cible = Cible::Local { mod_local: MP.into() };
+            let rien = |_: &'static str, _: u64, _: u64| {};
+            // La voie ordinaire (archive) refuse toujours une sorte KH.
+            let d = tempfile::tempdir().unwrap();
+            let e = r.telecharger_archive_cible(&src, KH2, &cible, Some("tous"), None, d.path(), &AtomicBool::new(false), &rien).await.unwrap_err();
+            assert!(matches!(&e, Erreur::Refus(m) if m == LOCAL_PLUS_TARD), "{sorte} : {e:?}");
+            // Une autre sorte attendue que celle relue, ou une sorte hors liste : refus.
+            let autre = if sorte == "patch_kh" { "script_lua" } else { "patch_kh" };
+            for attendue in [autre, "outil", ""] {
+                let e = r.telecharger_archive_de_sorte(&src, KH2, &cible, attendue, Some("tous"), None, d.path(), &AtomicBool::new(false), &rien).await.unwrap_err();
+                assert!(matches!(&e, Erreur::Refus(m) if m == LOCAL_PLUS_TARD), "{sorte}/{attendue} : {e:?}");
+            }
+            archive.assert_hits(0);
+            assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0, "rien d'écrit");
+            // La sorte attendue : reçue, vérifiée.
+            let a = r.telecharger_archive_de_sorte(&src, KH2, &cible, sorte, Some("tous"), None, d.path(), &AtomicBool::new(false), &rien).await.unwrap();
+            assert_eq!(std::fs::read(&a.chemin).unwrap(), o, "{sorte}");
+            assert_eq!((a.taille, a.sha256.clone()), (o.len() as u64, sha_de(&o)));
+            archive.assert_hits(1);
+            fiche.assert_hits(5);
+        }
     }
 
     #[tokio::test]
