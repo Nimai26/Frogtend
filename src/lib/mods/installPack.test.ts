@@ -287,6 +287,19 @@ describe('lot LO : le lanceur de la boutique ouvert (prévenir seulement)', () =
     expect(accordVu().focusAnnuler).toBe(true);
   });
 
+  it('Seb 30/12 — un jeu dont on ne sait rien : la note dans les lignes de l’accord du pack, jamais en alerte', async () => {
+    const note = 'ℹ Frogtend ne sait pas si ce jeu se joue en ligne : dans le doute, joue hors ligne tant que le mod est là.';
+    f.accordSteam.mockImplementationOnce(async () => ({ accepte: true, ligne: null, note }));
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(accordVu().lignes).toContain(note);
+    expect(accordVu().alertes).not.toContain(note);
+    // La note n'ajoute aucune alerte : les mêmes que sans elle.
+    const avec = accordVu().alertes.length;
+    f.accord.mockClear();
+    expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
+    expect(accordVu().alertes).toHaveLength(avec);
+  });
+
   it('un jeu sans boutique ne cherche pas de lanceur ; la commande en échec : l’accord sans la ligne', async () => {
     expect(await installerPack(12, 'skyrimspecialedition', '1')).not.toBeNull();
     expect(f.lanceur).not.toHaveBeenCalled();

@@ -38,7 +38,7 @@ vi.mock('./installKh', () => ({
 }));
 
 import GardesFirehouse from './GardesFirehouse.svelte';
-import { ModsLocauxJeu, SUIVI_STEAM_MS } from './modsLocaux.svelte';
+import { ModsLocauxJeu, oublierDeplisGardes, SUIVI_STEAM_MS } from './modsLocaux.svelte';
 import { BOUTON_C_EST_FINI, BOUTON_CONFIRMER_QUAND_MEME, BOUTON_VERIFIER_STEAM, LIGNE_A_REJOUER, LOCAL_PLUS_TARD, SCRIPT_A_ACTIVER } from './modsLocaux';
 
 const KH = 31851;
@@ -56,12 +56,15 @@ async function ouvrir(l: LocauxPc) {
   const lx = new ModsLocauxJeu();
   render(GardesFirehouse, { lx });
   await lx.ouvrir(KH, KH2);
+  // Seb (30/12) : la section est repliée par défaut ; ces essais regardent son contenu, dépliée.
+  lx.deplie = true;
   await tick();
   return lx;
 }
 const ligne = (id: string) => document.querySelector<HTMLElement>(`li[data-local="${id}"]`)!;
 
 beforeEach(() => {
+  oublierDeplisGardes();
   for (const x of Object.values(f)) x.mockReset();
   f.plan.mockResolvedValue({ etat: 'arret', message: 'inconnu', cause: 'inconnu' });
   f.ouverts.mockResolvedValue(FERMES);

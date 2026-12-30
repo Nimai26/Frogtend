@@ -6,6 +6,15 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧭 Gardés repliés et moins d'avertissements (0.292.0) — une étape à la fois
+
+- [ ] 1. KH ▸ 🎯 Triches et mods ▸ Kingdom Hearts II Final Mix ▸ Trouver des mods : « 📦 Gardés par Firehouse (19) ▾ »
+      tient sur une ligne, les filtres Recommandés / Essentiels / Tous juste en dessous. Un clic la déplie ; dans
+      Taodbox, A la déplie et B (la sélection dedans) la replie, la sélection revient sur la ligne.
+- [ ] 2. Un mod d'un jeu de boutique dont Firehouse ne sait rien (ou KH avant son correctif) : « ⬇ Installer » ouvre
+      directement l'accord, avec la ligne « ℹ Frogtend ne sait pas si ce jeu se joue en ligne… » ; aucune fenêtre
+      « ⚠ Risque de bannissement » avant. Répondre Annuler.
+
 ## 🧩 Patchs KH et scripts (0.291.0) — essai AVEC l'agent, quand KH sera réinstallé et les outils ouverts
 
 - [ ] 1. KH II Final Mix ▸ 📦 Gardés par Firehouse : seules les sortes ouvertes ont un bouton. Ouvre l'accord de

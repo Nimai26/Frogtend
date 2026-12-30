@@ -650,6 +650,8 @@ export async function installerModNexus(
     // Lot LO (Seb, 15/12) : le lanceur de la boutique du jeu, lu dès le début (`pLanceur`), attendu ici.
     const lanceur = await pLanceur;
     const court = accordCourtNexus(mod.nom, prep, garde, auCanape(), a.ligne, douteux, lanceur);
+    // Seb (30/12) : un jeu dont on ne sait rien — une ligne discrète, jamais une alerte (le focus reste sur le oui).
+    if (a.note) court.lignes.push(a.note);
     // Des alertes (anti-triche, gestes, précautions…) : le focus d'office va sur « Annuler », jamais sur le oui.
     const coches = await accord<number | null>(`🧩 Installer « ${mod.nom} » ?`, { ...court, libelleValider: '⬇ Télécharger et installer', focusAnnuler: court.alertes.length > 0 });
     if (coches === null) return false;

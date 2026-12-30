@@ -1862,6 +1862,8 @@ export async function installerModPropose(id: number, m: ModJeu): Promise<boolea
     `Taille : ${taille(f.taille)}, téléchargé depuis la page de l’auteur (GitHub).`,
     ...avertissements(f),
     ligneAntiTriche(a.ligne),
+    // Seb (30/12) : un jeu dont on ne sait rien — une ligne discrète, plus de fenêtre.
+    a.note ?? '',
     ligneGardeDeCote(boutique),
     ligneLanceur(lanceur),
   ]

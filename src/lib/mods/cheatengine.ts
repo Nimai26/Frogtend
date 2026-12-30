@@ -47,7 +47,13 @@ export type DecisionMod =
   | { sorte: 'refus'; titre: string; message: string }
   | { sorte: 'avertir'; titre: string; message: string }
   /** Seb, 08/12 : un anti-triche connu — permis, sans fenêtre de plus : `ligne` est dite dans l'accord de pose. */
-  | { sorte: 'anti_triche'; ligne: string };
+  | { sorte: 'anti_triche'; ligne: string }
+  /** Seb, 30/12 : un jeu de boutique dont on ne sait RIEN — plus de fenêtre « Risque de bannissement » (perturbante pour
+   * les débutants) : une ligne discrète dans l'accord de pose (`ligne`, jamais en alerte). */
+  | { sorte: 'note'; ligne: string };
+
+/** Seb (30/12) : la ligne discrète de l'accord d'un mod quand on ne sait pas si le jeu se joue en ligne. */
+export const NOTE_RISQUE_INCONNU = 'ℹ Frogtend ne sait pas si ce jeu se joue en ligne : dans le doute, joue hors ligne tant que le mod est là.';
 
 /** Le nom de secours du cœur pour un anti-triche sans nom (`ANTI_TRICHE_SANS_NOM`) : jamais dit entre parenthèses. */
 const SANS_NOM = 'un anti-triche';
@@ -67,29 +73,35 @@ function phraseAntiTriche(r: RisqueTriche, sujet: 'mods' | 'triche' = 'mods'): s
  * - un refus du cœur (aucun aujourd'hui : un dossier trop grand pose la question, Seb 08/12) : dit tel quel, AVANT ;
  * - un anti-triche connu (Seb, 08/12) : permis, la phrase du cœur (`anti_triche_texte`) dans l'accord de pose — une
  *   seule ligne, même si le jeu se joue aussi en ligne ;
- * - un jeu de boutique en ligne ou inconnu : « Risque de bannissement », comme avant ; hors boutique, rien. */
+ * - un jeu de boutique qui se joue en ligne (CONNU) : « Risque de bannissement », comme avant ;
+ * - un jeu de boutique dont on ne sait rien (Seb, 30/12 : « virer le plus possible ces avertissements ») : plus de
+ *   fenêtre, une ligne discrète dans l'accord (`NOTE_RISQUE_INCONNU`) ; hors boutique, rien. */
 export function decisionModSteam(r: RisqueTriche, boutique: boolean): DecisionMod {
   if (r.refus?.trim()) return { sorte: 'refus', titre: '🧩 Pas de mod pour ce jeu', message: r.refus.trim() };
   if (r.anti_triche) return { sorte: 'anti_triche', ligne: phraseAntiTriche(r) };
-  if (boutique && (r.en_ligne || r.inconnu))
+  if (boutique && r.en_ligne)
     return {
       sorte: 'avertir',
       titre: '⚠ Risque de bannissement',
-      message: `${r.en_ligne ? 'Ce jeu se joue aussi en ligne.' : 'Frogtend ne sait pas si ce jeu se joue en ligne ou s’il a un anti-triche.'} Un mod dans un jeu en ligne peut faire bannir ton compte. Si tu continues, joue seul, hors ligne, tant que le mod est là.`,
+      message: 'Ce jeu se joue aussi en ligne. Un mod dans un jeu en ligne peut faire bannir ton compte. Si tu continues, joue seul, hors ligne, tant que le mod est là.',
     };
+  if (boutique && r.inconnu) return { sorte: 'note', ligne: NOTE_RISQUE_INCONNU };
   return { sorte: 'libre' };
 }
 
 /** Ce que l'accord d'un mod passe au cœur (`accepte`) et la ligne anti-triche à dire dans l'accord de pose (`ligne`,
- * `null` : aucune). */
+ * `null` : aucune ; dite en ALERTE). `note` (Seb, 30/12) : la ligne discrète d'un jeu dont on ne sait rien, dite parmi
+ * les lignes ordinaires de l'accord (jamais en alerte, le focus reste sur le oui) ; le oui de l'accord vaut alors
+ * l'acceptation du risque (`accepte`, comme le « Continuer quand même » d'avant). */
 export interface AccordMod {
   accepte: boolean;
   ligne: string | null;
+  note: string | null;
 }
 
 /** Avant un mod dans un jeu PC (de boutique ou non) : `null` = on n'installe pas ; sinon l'accord à passer au cœur et
- * la ligne anti-triche de l'accord de pose. Le risque illisible : pour un jeu de boutique, « inconnu » (la question
- * d'avant) ; hors boutique, libre et sans ligne (le cœur revérifie à la pose). Un jeton refusé (401) : dit, et rien ne
+ * la ligne anti-triche de l'accord de pose. Le risque illisible : pour un jeu de boutique, « inconnu » (la ligne
+ * discrète) ; hors boutique, libre et sans ligne (le cœur revérifie à la pose). Un jeton refusé (401) : dit, et rien ne
  * s'installe. Un anti-triche : `accepte` vaut le oui donné dans l'accord de pose, qui porte la ligne. `domaine` : le
  * domaine de Nexus qui sera posé (« Tous les mods », packs) — l'écran lit alors le même savoir que la pose. */
 export async function accordModSteam(id: number, boutique: boolean, domaine: string | null = null): Promise<AccordMod | null> {
@@ -108,9 +120,11 @@ export async function accordModSteam(id: number, boutique: boolean, domaine: str
     await informer(d.titre, d.message);
     return null;
   }
-  if (d.sorte === 'anti_triche') return { accepte: true, ligne: d.ligne };
-  if (d.sorte === 'avertir') return (await confirmer(d.titre, { message: d.message, libelleValider: 'Continuer quand même', danger: true })) ? { accepte: true, ligne: null } : null;
-  return { accepte: false, ligne: null };
+  if (d.sorte === 'anti_triche') return { accepte: true, ligne: d.ligne, note: null };
+  if (d.sorte === 'note') return { accepte: true, ligne: null, note: d.ligne };
+  if (d.sorte === 'avertir')
+    return (await confirmer(d.titre, { message: d.message, libelleValider: 'Continuer quand même', danger: true })) ? { accepte: true, ligne: null, note: null } : null;
+  return { accepte: false, ligne: null, note: null };
 }
 
 /** Avant de brancher Cheat Engine sur le jeu `id` : `null` = on ne lance pas ; sinon l'accord à passer au cœur. Si le

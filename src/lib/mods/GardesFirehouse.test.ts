@@ -23,7 +23,7 @@ vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' } } }));
 vi.mock('./installLocal', () => ({ installerModLocal: (...a: unknown[]) => f.installer(...a), prendreNouvelleVersion: (...a: unknown[]) => f.nouvelle(...a) }));
 
 import GardesFirehouse from './GardesFirehouse.svelte';
-import { ModsLocauxJeu } from './modsLocaux.svelte';
+import { ModsLocauxJeu, oublierDeplisGardes } from './modsLocaux.svelte';
 import { LOCAL_PLUS_TARD } from './modsLocaux';
 
 const KH = 31851;
@@ -39,12 +39,15 @@ async function ouvrir(l: LocauxPc) {
   const lx = new ModsLocauxJeu();
   render(GardesFirehouse, { lx });
   await lx.ouvrir(KH, KH2);
+  // Seb (30/12) : la section est repliée par défaut ; ces essais regardent son contenu, dépliée.
+  lx.deplie = true;
   await tick();
   return lx;
 }
 const ligne = (id: string) => document.querySelector<HTMLElement>(`li[data-local="${id}"]`)!;
 
 beforeEach(() => {
+  oublierDeplisGardes();
   for (const x of Object.values(f)) x.mockReset();
   f.plan.mockResolvedValue(INCONNU);
   f.installer.mockResolvedValue(true);
@@ -53,6 +56,43 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('📦 Gardés par Firehouse', () => {
+  it('Seb 30/12 : repliée par défaut, dépliée d’un clic, gardée par jeu pour la session ; forcée pendant une action', async () => {
+    f.locaux.mockResolvedValue(liste());
+    const lx = new ModsLocauxJeu();
+    render(GardesFirehouse, { lx });
+    await lx.ouvrir(KH, KH2);
+    await tick();
+    const b = () => document.querySelector<HTMLElement>('[data-gardes-basculer]')!;
+    // Le titre garde son nom exact (la flèche n'est pas lue) ; aucune ligne tant que c'est replié.
+    expect(screen.getByRole('heading', { name: '📦 Gardés par Firehouse (18)' })).toBeTruthy();
+    expect(b().getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelectorAll('li[data-local]')).toHaveLength(0);
+    await fireEvent.click(b());
+    expect(b().getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelectorAll('li[data-local]')).toHaveLength(18);
+    // Un autre jeu de Nexus : replié (son dépli à lui) ; revenu sur KH II : déplié (la session s'en souvient).
+    await lx.ouvrir(KH, 'kingdomheartsfinalmix');
+    await tick();
+    expect(b().getAttribute('aria-expanded')).toBe('false');
+    await lx.ouvrir(KH, KH2);
+    await tick();
+    expect(b().getAttribute('aria-expanded')).toBe('true');
+    // Repliée par la personne, puis une action en cours : dépliée de force, la ligne-bouton grisée (jamais disabled).
+    await fireEvent.click(b());
+    expect(b().getAttribute('aria-expanded')).toBe('false');
+    lx.action = MP;
+    await tick();
+    expect(b().getAttribute('aria-expanded')).toBe('true');
+    expect(b().getAttribute('aria-disabled')).toBe('true');
+    expect((b() as HTMLButtonElement).disabled).toBe(false);
+    await fireEvent.click(b());
+    expect(document.querySelectorAll('li[data-local]')).toHaveLength(18);
+    lx.action = null;
+    await tick();
+    expect(b().getAttribute('aria-expanded')).toBe('false');
+    expect(lx.deplie).toBe(false);
+  });
+
   it('une ligne par mod_local : deux « MP Cost Reduction », les patchs et scripts sans bouton', async () => {
     await ouvrir(liste());
     expect(f.locaux).toHaveBeenCalledWith(KH, KH2, 'seb');

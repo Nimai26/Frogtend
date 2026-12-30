@@ -21,7 +21,7 @@ const f = vi.hoisted(() => ({
   informer: vi.fn(async (..._a: unknown[]) => {}),
   toast: vi.fn(),
   fomod: vi.fn(),
-  accordSteam: vi.fn(async (..._a: unknown[]): Promise<{ accepte: boolean; ligne: string | null } | null> => ({ accepte: false, ligne: null })),
+  accordSteam: vi.fn(async (..._a: unknown[]): Promise<{ accepte: boolean; ligne: string | null; note?: string | null } | null> => ({ accepte: false, ligne: null })),
   copie: vi.fn(async (..._a: unknown[]) => true),
   abri: vi.fn(async (_id: number, _op: string, faire: () => Promise<unknown>) => {
     f.ordre.push('abri');
@@ -350,6 +350,19 @@ describe('installer un mod servi par Firehouse', () => {
     expect(f.accordSteam).toHaveBeenCalledWith(12, false, 'cyberpunk2077');
     const accord = (f.confirmer.mock.calls[0][1] as { message: string }).message;
     expect(accord.split('\n').filter((l) => l.includes('anti-triche'))).toEqual([`🛡 ${phrase}`]);
+    expect(f.poser.mock.calls[0][2]).toMatchObject({ risqueAccepte: true });
+  });
+
+  it('Seb 30/12 — un jeu dont on ne sait rien : la note dans les LIGNES de l’accord, jamais en alerte (le focus reste sur le oui)', async () => {
+    const note = 'ℹ Frogtend ne sait pas si ce jeu se joue en ligne : dans le doute, joue hors ligne tant que le mod est là.';
+    f.accordSteam.mockResolvedValueOnce({ accepte: true, ligne: null, note });
+    f.preparer.mockResolvedValue(prep(107, 1));
+    f.plan.mockResolvedValue(pret('r'));
+    expect(await installerModNexus(12, 'cyberpunk2077', { mod_id: 107, nom: 'CET' })).toBe(true);
+    expect(f.accords[0].lignes).toContain(note);
+    expect(f.accords[0].alertes ?? []).not.toContain(note);
+    expect(f.accords[0].focusAnnuler).toBe(false);
+    // Le oui de l'accord vaut l'acceptation du risque (comme le « Continuer quand même » d'avant).
     expect(f.poser.mock.calls[0][2]).toMatchObject({ risqueAccepte: true });
   });
 

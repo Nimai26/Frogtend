@@ -10,6 +10,9 @@
   // « 🗑 Retirer » une fois posés, la vérification des fichiers due dite en une phrase (« 🛠 Vérifier avec Steam »,
   // « ✅ C'est fini »), « ⏳ » pendant la pose (jamais de pourcentage), le motif d'un échec en mots simples.
   import { auCanape } from '$lib/taodbox/canape';
+  import { getContext } from 'svelte';
+  import { selectionner } from '$lib/taodbox/manette.svelte';
+  import { CLE_ECHAP_TM, estAffiche, type EchapTM } from './pageTriches';
   import {
     BOUTON_C_EST_FINI,
     BOUTON_CONFIRMER_QUAND_MEME,
@@ -36,12 +39,56 @@
 
   let { lx }: { lx: ModsLocauxJeu } = $props();
   const idHorsLigne = 'mods-gardes-hors-ligne';
+
+  // Seb (30/12) : la section est REPLIÉE par défaut — une ligne-bouton « 📦 Gardés par Firehouse (N) ▾ » (aria-expanded ;
+  // un bouton et non <details> : la croix de la manette n'atteint pas <summary>, même motif que les anciens mods). Un
+  // clic ou A déplie ; Échap / B replie quand la sélection est dedans (l'unique écouteur de la coquille), puis la
+  // sélection revient sur la ligne-bouton. Elle reste dépliée pendant une action, un geste KH dû ou un échec à lire.
+  let section = $state<HTMLElement | null>(null);
+  let bouton = $state<HTMLButtonElement | null>(null);
+
+  function basculer() {
+    if (lx.deplieForce) return;
+    lx.deplie = !lx.deplie;
+  }
+
+  function replierDepuisDedans(): boolean {
+    if (!lx.deplie || lx.deplieForce || !estAffiche(section)) return false;
+    const actif = document.activeElement;
+    if (!actif || actif === bouton || !section?.contains(actif)) return false;
+    lx.deplie = false;
+    if (auCanape()) selectionner(bouton);
+    else bouton?.focus();
+    return true;
+  }
+
+  const echapTM = getContext<EchapTM | undefined>(CLE_ECHAP_TM);
+  $effect(() => {
+    if (!echapTM) return;
+    return echapTM.brancher({ echap: () => replierDepuisDedans() });
+  });
 </script>
 
 {#if lx.mods.length || lx.erreur}
-  <section class="gardes" aria-labelledby="mods-gardes-titre" data-gardes-firehouse>
-    <h2 class="sous-titre" id="mods-gardes-titre">{TITRE_GARDES}{#if lx.mods.length}{` (${nb(lx.mods.length)})`}{/if}</h2>
+  <section class="gardes" aria-labelledby="mods-gardes-titre" data-gardes-firehouse bind:this={section}>
+    {#if lx.mods.length}
+      <h2 class="sous-titre" id="mods-gardes-titre">
+        <button
+          class="btn petit replier"
+          bind:this={bouton}
+          data-gardes-basculer
+          aria-expanded={lx.ouverte}
+          aria-controls="mods-gardes-contenu"
+          aria-disabled={lx.deplieForce ? 'true' : undefined}
+          onclick={basculer}>{`${TITRE_GARDES} (${nb(lx.mods.length)})`}<span aria-hidden="true">{lx.ouverte ? ' ▴' : ' ▾'}</span></button
+        >
+      </h2>
+    {:else}
+      <h2 class="sous-titre" id="mods-gardes-titre">{TITRE_GARDES}</h2>
+    {/if}
     {#if lx.erreur}<p class="muted" data-gardes-erreur>⚠ {lx.erreur}</p>{/if}
+    <div class="contenu" id="mods-gardes-contenu" hidden={!lx.ouverte}>
+    {#if lx.ouverte}
     {#if lx.horsLigne && lx.gardeLe !== null}<p class="muted" id={idHorsLigne}>{ligneHorsLigneLocaux(lx.gardeLe)}</p>{/if}
     {#if lx.kh?.interrompu}<p data-kh-interrompu>{LIGNE_INTERROMPUE}</p>{/if}
     {#if lx.kh?.a_rejouer}<p data-kh-a-rejouer>{LIGNE_A_REJOUER}</p>{/if}
@@ -160,6 +207,8 @@
         </li>
       {/each}
     </ul>
+    {/if}
+    </div>
   </section>
 {/if}
 
@@ -174,6 +223,17 @@
   }
   .sous-titre {
     font-size: calc(14 * var(--u));
+  }
+  .contenu {
+    display: grid;
+    gap: calc(6 * var(--u));
+  }
+  .contenu[hidden] {
+    display: none;
+  }
+  .replier {
+    font-size: inherit;
+    font-weight: inherit;
   }
   .gardes-liste {
     list-style: none;

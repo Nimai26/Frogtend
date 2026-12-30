@@ -132,6 +132,19 @@ describe('le parcours d’installation d’un mod local', () => {
     expect(f.abri).toHaveBeenCalledWith(KH, 'avant_mod', expect.any(Function));
   });
 
+  it('Seb 30/12 — un jeu dont on ne sait rien : la note dans l’accord, sans fenêtre de plus ; le focus reste sur le oui', async () => {
+    const note = 'ℹ Frogtend ne sait pas si ce jeu se joue en ligne : dans le doute, joue hors ligne tant que le mod est là.';
+    f.accord.mockResolvedValueOnce({ accepte: true, ligne: null, note });
+    f.plan.mockResolvedValueOnce(pret());
+    const m = un('Videos en Francais (STEAM)');
+    expect(await installerModLocal(KH, KH2, m)).toBe(true);
+    expect(f.confirmer).toHaveBeenCalledTimes(1);
+    const o = f.confirmer.mock.calls[0][1] as { message: string; focusAnnuler?: boolean };
+    expect(o.message).toContain(note);
+    expect(o.focusAnnuler).toBe(false);
+    expect(f.poser).toHaveBeenCalledWith(KH, KH2, expect.objectContaining({ risqueAccepte: true }), 7);
+  });
+
   it('la personne dit non : rien n’est téléchargé', async () => {
     f.plan.mockResolvedValueOnce(pret());
     f.confirmer.mockResolvedValueOnce(false);

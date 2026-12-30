@@ -110,7 +110,8 @@ export async function installerModKh(id: number, domaine: string, m: ModLocalPc)
     const a = await accordModSteam(id, !!boutique, domaine);
     if (a === null) return { fait: false };
     const oui = await confirmer(`📦 Installer ${citer(m.nom)} ?`, {
-      message: [texteAccordKh(m, p, debitConnu()), a.ligne ?? ''].filter(Boolean).join('\n\n'),
+      // Seb (30/12) : la note d'un jeu dont on ne sait rien, discrète (le focus reste sur le oui).
+      message: [texteAccordKh(m, p, debitConnu()), a.ligne ?? a.note ?? ''].filter(Boolean).join('\n\n'),
       libelleValider: '⬇ Télécharger et installer',
       focusAnnuler: !!a.ligne,
     });

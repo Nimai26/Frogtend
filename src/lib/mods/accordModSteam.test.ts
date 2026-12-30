@@ -49,7 +49,7 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
 }));
 vi.mock('$lib/parties/abriAvant', () => ({ avecAbriAvant: async () => undefined }));
 
-import { accordCheatEngine, accordModSteam, decisionModSteam } from './cheatengine';
+import { accordCheatEngine, accordModSteam, decisionModSteam, NOTE_RISQUE_INCONNU } from './cheatengine';
 
 beforeEach(() => {
   f.journal = [];
@@ -64,39 +64,40 @@ beforeEach(() => {
 describe('Contrat 1.67 : l’anti-triche du savoir avant un mod PC', () => {
   it('Cyberpunk 2077 (« aucun ») : aucune question, la pose est libre', async () => {
     f.mods = { anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null };
-    expect(await accordModSteam(12, true)).toEqual({ accepte: false, ligne: null });
+    expect(await accordModSteam(12, true)).toEqual({ accepte: false, ligne: null, note: null });
     expect(f.journal).toEqual(['mods_risque']);
   });
 
-  it('XCOM 2 (« inconnu ») ou Firehouse d’avant 1.67 : la question d’avant (jeu de boutique)', async () => {
+  it('Seb 30/12 — XCOM 2 (« inconnu ») ou Firehouse d’avant 1.67 (jeu de boutique) : AUCUNE fenêtre, la ligne discrète pour l’accord', async () => {
     f.mods = { anti_triche: null, en_ligne: null, inconnu: true, anti_triche_texte: null };
-    expect(await accordModSteam(12, true)).toEqual({ accepte: true, ligne: null });
-    expect(f.journal).toEqual(['mods_risque', 'question ⚠ Risque de bannissement']);
-    // Sans le cœur (erreur) : inconnu, la question aussi ; un non = rien.
+    expect(await accordModSteam(12, true)).toEqual({ accepte: true, ligne: null, note: NOTE_RISQUE_INCONNU });
+    expect(f.journal).toEqual(['mods_risque']);
+    // Sans le cœur (erreur) : inconnu, la même ligne, aucune fenêtre (le « non » de la fenêtre d'avant n'existe plus).
     f.journal = [];
     f.mods = null;
     f.oui = false;
-    expect(await accordModSteam(12, true)).toBeNull();
-    expect(f.journal).toEqual(['mods_risque', 'question ⚠ Risque de bannissement']);
+    expect(await accordModSteam(12, true)).toEqual({ accepte: true, ligne: null, note: NOTE_RISQUE_INCONNU });
+    expect(f.journal).toEqual(['mods_risque']);
+    expect(NOTE_RISQUE_INCONNU.startsWith('ℹ')).toBe(true);
   });
 
   it('hors boutique (Seb, 08/12) : inconnu, en ligne ou le cœur illisible ne posent aucune question', async () => {
     f.mods = { anti_triche: null, en_ligne: 'true', inconnu: true, anti_triche_texte: null };
-    expect(await accordModSteam(12, false)).toEqual({ accepte: false, ligne: null });
+    expect(await accordModSteam(12, false)).toEqual({ accepte: false, ligne: null, note: null });
     f.mods = null;
-    expect(await accordModSteam(12, false)).toEqual({ accepte: false, ligne: null });
+    expect(await accordModSteam(12, false)).toEqual({ accepte: false, ligne: null, note: null });
     expect(f.journal).toEqual(['mods_risque', 'mods_risque']);
   });
 
-  it('un jeton refusé (401) : dit, aucune question, rien ne s’installe ; une autre erreur : la question d’avant', async () => {
+  it('un jeton refusé (401) : dit, aucune question, rien ne s’installe ; une autre erreur : inconnu, la ligne discrète', async () => {
     f.erreur = { sorte: 'jeton_refuse', motif: 'Firehouse ne reconnaît plus cet appareil.' };
     expect(await accordModSteam(12, true)).toBeNull();
     expect(f.journal).toEqual(['mods_risque']);
     expect(f.toasts).toEqual(['Firehouse ne reconnaît plus cet appareil.']);
     f.journal = [];
     f.erreur = { sorte: 'reseau', motif: 'Firehouse ne répond pas.' };
-    expect(await accordModSteam(12, true)).toEqual({ accepte: true, ligne: null });
-    expect(f.journal).toEqual(['mods_risque', 'question ⚠ Risque de bannissement']);
+    expect(await accordModSteam(12, true)).toEqual({ accepte: true, ligne: null, note: NOTE_RISQUE_INCONNU });
+    expect(f.journal).toEqual(['mods_risque']);
     // Hors boutique, le 401 est dit aussi.
     f.erreur = { sorte: 'jeton_refuse', motif: 'Firehouse ne reconnaît plus cet appareil.' };
     expect(await accordModSteam(12, false)).toBeNull();
@@ -106,14 +107,14 @@ describe('Contrat 1.67 : l’anti-triche du savoir avant un mod PC', () => {
     for (const boutique of [true, false]) {
       f.journal = [];
       f.mods = { anti_triche: 'Easy Anti-Cheat', en_ligne: 'true', inconnu: false, anti_triche_texte: PHRASE };
-      expect(await accordModSteam(12, boutique)).toEqual({ accepte: true, ligne: PHRASE });
+      expect(await accordModSteam(12, boutique)).toEqual({ accepte: true, ligne: PHRASE, note: null });
       expect(f.journal).toEqual(['mods_risque']);
     }
   });
 
   it('le domaine qui sera posé : le cœur lit SON savoir (l’écran dit ce que la pose dira)', async () => {
     f.mods = { anti_triche: 'BattlEye', en_ligne: null, inconnu: false, anti_triche_texte: null };
-    expect(await accordModSteam(12, false, 'eldenring')).toEqual({ accepte: true, ligne: 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.' });
+    expect(await accordModSteam(12, false, 'eldenring')).toEqual({ accepte: true, ligne: 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.', note: null });
     expect(f.journal).toEqual(['mods_risque eldenring']);
   });
 
@@ -130,9 +131,9 @@ describe('Contrat 1.67 : l’anti-triche du savoir avant un mod PC', () => {
     expect(f.messages).toEqual([refus]);
   });
 
-  it('un jeu en ligne selon Firehouse malgré « aucun » (le cœur garde la question) : la question', async () => {
+  it('un jeu en ligne selon Firehouse malgré « aucun » (le cœur garde la question) : la fenêtre reste (risque CONNU)', async () => {
     f.mods = { anti_triche: null, en_ligne: 'true', inconnu: false, anti_triche_texte: null };
-    expect(await accordModSteam(12, true)).toEqual({ accepte: true, ligne: null });
+    expect(await accordModSteam(12, true)).toEqual({ accepte: true, ligne: null, note: null });
     expect(f.journal).toEqual(['mods_risque', 'question ⚠ Risque de bannissement']);
     expect(f.messages[0]).toContain('se joue aussi en ligne');
   });

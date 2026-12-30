@@ -25,7 +25,7 @@ const f = vi.hoisted(() => ({
   fen: null as Fen | null,
   progres: null as null | { surProgres?: (p: { etape: string }) => void },
   abri: vi.fn(async (_id: unknown, _q: unknown, fn: () => Promise<unknown>, _o?: unknown) => fn()),
-  accord: vi.fn(async (..._a: unknown[]) => ({ accepte: false, ligne: null }) as { accepte: boolean; ligne: string | null } | null),
+  accord: vi.fn(async (..._a: unknown[]) => ({ accepte: false, ligne: null }) as { accepte: boolean; ligne: string | null; note?: string | null } | null),
   pendant: null as null | (() => void),
 }));
 vi.mock('$lib/api', async (original) => ({
@@ -177,6 +177,18 @@ describe('installerModKh', () => {
     expect(await installerModKh(KH, KH2, M)).toEqual({ fait: false, a_faire: e });
     expect(f.reconnaitre).not.toHaveBeenCalled();
     expect(f.poser).not.toHaveBeenCalled();
+  });
+
+  it('Seb 30/12 — un jeu dont on ne sait rien : la note dans l’accord, le focus sur le oui, le risque accepté par ce oui', async () => {
+    const note = 'ℹ Frogtend ne sait pas si ce jeu se joue en ligne : dans le doute, joue hors ligne tant que le mod est là.';
+    f.accord.mockResolvedValueOnce({ accepte: true, ligne: null, note });
+    f.preparer.mockResolvedValue(PRET);
+    f.poser.mockResolvedValue({ fait: true, message: null, ecran: [], a_activer: null });
+    expect(await installerModKh(KH, KH2, M)).toEqual({ fait: true, a_activer: null });
+    const o = f.confirmer.mock.calls[0][1] as { message: string; focusAnnuler?: boolean };
+    expect(o.message).toContain(note);
+    expect(o.focusAnnuler).toBe(false);
+    expect(f.poser).toHaveBeenCalledWith(KH, KH2, expect.objectContaining({ risqueAccepte: true }), 7);
   });
 
   it('prêt : accord chiffré (durée du téléchargement au débit mesuré, pas d’annulation pendant l’outil), puis la pose suivie', async () => {

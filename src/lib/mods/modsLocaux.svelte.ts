@@ -21,6 +21,20 @@ export const SUIVI_STEAM_MS = 3_000;
 /** Au plus ce nombre de plans lus en fond par liste (le lot KH n'a que deux archives). */
 const PLANS_MAX = 10;
 
+/** Seb (30/12) : la section « Gardés par Firehouse » est REPLIÉE par défaut (elle repoussait les filtres tout en bas).
+ * Le dépli est gardé pour la session, par profil et par jeu (clé `cleDepliGardes`), jamais sur le disque. */
+const deplisGardes = $state<Record<string, boolean>>({});
+
+/** La clé du dépli d'une liste : le profil, la carte et le jeu de Nexus (le sous-jeu d'une collection compris). */
+export function cleDepliGardes(lx: Pick<ModsLocauxJeu, 'profil' | 'id' | 'domaine'>): string {
+  return `${lx.profil ?? ''}|${lx.id}|${lx.domaine ?? ''}`;
+}
+
+/** Pour les tests : oublie les déplis de la session. */
+export function oublierDeplisGardes() {
+  for (const k of Object.keys(deplisGardes)) delete deplisGardes[k];
+}
+
 export class ModsLocauxJeu {
   id = $state(0);
   domaine = $state<string | null>(null);
@@ -54,6 +68,32 @@ export class ModsLocauxJeu {
   /** Un patch KH ou un script, dont la sorte est ouverte par Firehouse. */
   estKh(m: ModLocalPc): boolean {
     return sorteKh(m.sorte) && etatLocal(m, this.kh) === 'posable';
+  }
+
+  /** La section dépliée par la personne (pour la session, ce profil et ce jeu). */
+  get deplie(): boolean {
+    return deplisGardes[cleDepliGardes(this)] === true;
+  }
+  set deplie(v: boolean) {
+    deplisGardes[cleDepliGardes(this)] = v;
+  }
+
+  /** La section reste dépliée quoi qu'il arrive : une action ou une vérification Steam en cours, un geste KH à
+   * faire ou interrompu, un échec à lire (jamais caché derrière un repli). */
+  get deplieForce(): boolean {
+    return (
+      this.action !== null ||
+      Object.keys(this.suiviSteam).length > 0 ||
+      Object.keys(this.aFaire).length > 0 ||
+      Object.keys(this.echec).length > 0 ||
+      !!this.kh?.interrompu ||
+      !!this.kh?.a_rejouer
+    );
+  }
+
+  /** Ce qui s'affiche : déplié par la personne, ou forcé. */
+  get ouverte(): boolean {
+    return this.deplie || this.deplieForce;
   }
 
   get bloque(): boolean {

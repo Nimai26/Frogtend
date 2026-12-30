@@ -1,5 +1,16 @@
 # Notes de version de Frogtend
 
+## 0.292.0 (en préparation)
+
+- **« 📦 Gardés par Firehouse » replié** (remarque de Seb) : la section ne repousse plus les filtres (Recommandés,
+  Essentiels, Tous) tout en bas. Une seule ligne « 📦 Gardés par Firehouse (19) ▾ » : un clic, ou A à la manette, la
+  déplie ; Échap ou B la replie quand tu es dedans. Frogtend s'en souvient pour ce jeu jusqu'à sa fermeture. Pendant une
+  installation ou une vérification en cours, elle reste ouverte.
+- **Moins d'avertissements de bannissement** (Seb : « perturbant pour les débutants ») : quand Frogtend ne sait pas si un
+  jeu se joue en ligne, plus de fenêtre « ⚠ Risque de bannissement » avant d'installer un mod, un pack ou un mod gardé
+  par Firehouse : une simple ligne « ℹ » dans l'accord. La fenêtre reste pour un jeu qui se joue en ligne. Cheat Engine
+  et les trainers ne changent pas (en attente de ta réponse).
+
 ## 0.291.0 — 🧩 Patchs Kingdom Hearts et scripts LuaBackend, prêts pour l'essai (contrat 1.79, parties B et C)
 
 - **Encore fermé** : rien ne s'installe tant que Firehouse ne sert pas KHPCPatchManager et LuaBackend, ce qu'il ne fera

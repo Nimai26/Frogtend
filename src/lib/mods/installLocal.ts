@@ -45,7 +45,8 @@ export async function installerModLocal(id: number, domaine: string, m: ModLocal
     if (a === null) return false;
     const gestes = gestesApresPose(plan);
     const oui = await confirmer(`📦 Installer ${citer(m.nom)} ?`, {
-      message: texteAccordLocal(m, ligneGardeDeCote(boutique, plan.touche_parties ?? null, plan.touche_parties_motif ?? null), a.ligne, gestes),
+      // Seb (30/12) : la note d'un jeu dont on ne sait rien, à la place de la ligne anti-triche (le focus reste sur le oui).
+      message: texteAccordLocal(m, ligneGardeDeCote(boutique, plan.touche_parties ?? null, plan.touche_parties_motif ?? null), a.ligne ?? a.note, gestes),
       libelleValider: '⬇ Télécharger et installer',
       focusAnnuler: !!a.ligne,
     });

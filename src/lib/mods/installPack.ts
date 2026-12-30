@@ -88,11 +88,13 @@ export interface OptionsPack {
 
 /** L'accord COURT (MS3c) : un seul bouton « ⬇ Installer » (jamais de copie du jeu, Seb 15/12), les cases des facultatifs
  * et de la mise à jour des outils, décochées. Des alertes : le focus d'office sur « Annuler ». `null` : annulé. */
-async function demanderAccord(plan: PlanPackPc, boutique: string | null, antiTriche: string | null, pLanceur: Promise<string | null>): Promise<Accord | null> {
+async function demanderAccord(plan: PlanPackPc, boutique: string | null, antiTriche: string | null, pLanceur: Promise<string | null>, note: string | null = null): Promise<Accord | null> {
   const garde = { fichiers: ligneGardeFichiers(boutique), parties: ligneParties(boutique) };
   // Lot LO (Seb, 15/12) : le lanceur de la boutique du jeu, lu dès le début d'`installerPack`, attendu ici.
   const lanceur = await pLanceur;
   const court = accordCourtPack(plan, garde, auCanape(), antiTriche, lanceur);
+  // Seb (30/12) : un jeu dont on ne sait rien — une ligne discrète, jamais une alerte (le focus reste sur le oui).
+  if (note) court.lignes.push(note);
   const coches = await accord<number | null>(`📦 Installer « ${plan.pack.nom} » ?`, { ...court, libelleValider: '⬇ Installer', focusAnnuler: court.alertes.length > 0 });
   if (coches === null) return null;
   const oui = new Set(coches.filter((x): x is number => typeof x === 'number' && x > 0));
@@ -135,7 +137,7 @@ export async function installerPack(id: number, domaine: string, packId: string,
       await informer(`📦 ${plan.pack.nom}`, texteRienAInstaller(plan));
       return null;
     }
-    const accordDonne = await demanderAccord(plan, boutique, a.ligne, pLanceur);
+    const accordDonne = await demanderAccord(plan, boutique, a.ligne, pLanceur, a.note);
     if (!accordDonne) return null;
     return await installerPackAccepte(id, domaine, packId, plan, profil, risque, accordDonne, preset, o.etiquette?.trim() || plan.pack.nom);
   } catch (e) {

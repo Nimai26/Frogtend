@@ -4,11 +4,14 @@ import xcom from '../../../src-tauri/fixtures/simule/triche-steam-xcom2.json';
 import { decisionCheatEngine, decisionModSteam } from './cheatengine';
 
 describe('Un mod dans un jeu PC (lot B3 ; Seb, 08/12)', () => {
-  it('un anti-triche : permis avec sa ligne (une seule, même en ligne) ; jeu de boutique en ligne ou inconnu : avertir ; sans risque : libre', () => {
+  it('un anti-triche : permis avec sa ligne (une seule, même en ligne) ; jeu de boutique en ligne : avertir ; inconnu (Seb 30/12) : une note ; sans risque : libre', () => {
     const phrase = 'Ce jeu a un anti-triche (BattlEye) : les mods sont à réserver au jeu hors ligne.';
     expect(decisionModSteam({ anti_triche: gta.en_ligne.anticheat, en_ligne: 'true', inconnu: false, anti_triche_texte: phrase }, true)).toEqual({ sorte: 'anti_triche', ligne: phrase });
     expect(decisionModSteam({ anti_triche: null, en_ligne: xcom.en_ligne.online, inconnu: false }, true).sorte).toBe('avertir');
-    expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: true }, true).sorte).toBe('avertir');
+    expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: true }, true).sorte).toBe('note');
+    // En ligne ET inconnu : le risque connu l'emporte (la fenêtre).
+    expect(decisionModSteam({ anti_triche: null, en_ligne: 'true', inconnu: true }, true).sorte).toBe('avertir');
+    expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: true }, false).sorte).toBe('libre');
     expect(decisionModSteam({ anti_triche: null, en_ligne: null, inconnu: false }, true).sorte).toBe('libre');
   });
   it('un anti-triche sans phrase du cœur : jamais une ligne vide — la phrase avec les noms, sans parenthèses sans nom', () => {

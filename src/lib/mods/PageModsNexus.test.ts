@@ -115,6 +115,7 @@ import ChoixSousJeu from './ChoixSousJeu.svelte';
 import { appliquer } from '$lib/taodbox/manette.svelte';
 import { ATTENTE_SAVOIR, ModsNexusJeu } from './modsNexus.svelte';
 import { estRelectureTropTot, RELECTURE_TROP_TOT, RELECTURE_VERDICTS_MS } from './modsNexus';
+import { oublierDeplisGardes } from './modsLocaux.svelte';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -151,6 +152,7 @@ const avancement = () => document.querySelector<HTMLElement>('p[aria-live][tabin
 const noms = () => lignes().map((l) => l.querySelector('[data-sorte="nom"]')?.textContent?.trim());
 
 beforeEach(() => {
+  oublierDeplisGardes();
   simu.enPartie = false;
   simu.poses = [];
   simu.proposes = [];
@@ -1880,6 +1882,15 @@ describe('1.79 A : une fiche à plusieurs jeux de Nexus (Kingdom Hearts HD 1.5+2
     await attendre();
     expect(f.locaux).toHaveBeenCalledWith(12, 'kingdomhearts2finalmix', 'seb');
     const section = document.querySelector<HTMLElement>('[data-gardes-firehouse]')!;
+    // Seb (30/12) : repliée par défaut — une ligne-bouton avec le nombre, aucune ligne ; A la déplie.
+    const bascule = section.querySelector<HTMLElement>('[data-gardes-basculer]')!;
+    expect(bascule.getAttribute('aria-expanded')).toBe('false');
+    expect(bascule.textContent).toContain('📦 Gardés par Firehouse (18)');
+    expect(within(section).queryAllByText('MP Cost Reduction')).toHaveLength(0);
+    bascule.focus();
+    appliquer('valider');
+    await attendre();
+    expect(bascule.getAttribute('aria-expanded')).toBe('true');
     expect(within(section).getAllByText('MP Cost Reduction')).toHaveLength(2);
     const installer = section.querySelector<HTMLElement>('[data-local-installer="06bc9a0f9e9c331c"]')!;
     expect(installer.getAttribute('aria-disabled')).toBe('true');
@@ -1889,6 +1900,19 @@ describe('1.79 A : une fiche à plusieurs jeux de Nexus (Kingdom Hearts HD 1.5+2
     appliquer('valider');
     await attendre();
     expect(f.installer).toHaveBeenCalledWith(12, 'kingdomhearts2finalmix', { mod_id: 269, nom: 'MP Cost Reduction' }, new Map(), 1109);
+    // B, la sélection dans la section : elle se replie, la sélection revient sur la ligne-bouton ; la page reste.
+    const back = vi.mocked(history.back);
+    back.mockClear();
+    section.querySelector<HTMLElement>('[data-local-remplacer="06bc9a0f9e9c331c"]')!.focus();
+    appliquer('retour');
+    await attendre();
+    expect(bascule.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(bascule);
+    expect(back).not.toHaveBeenCalled();
+    // Rouverte, puis le sous-jeu changé et revenu : le dépli de la session est gardé pour ce jeu.
+    appliquer('valider');
+    await attendre();
+    expect(bascule.getAttribute('aria-expanded')).toBe('true');
     // Un autre jeu de la collection : sa liste à lui (vide ici), la section s'en va.
     boutons()[1].focus();
     appliquer('valider');
