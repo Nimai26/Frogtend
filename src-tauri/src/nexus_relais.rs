@@ -573,6 +573,17 @@ pub fn etag_valable(e: &str) -> bool {
     !e.is_empty() && e.len() <= ETAG_MAX && e.bytes().all(|o| (0x21..=0x7e).contains(&o))
 }
 
+/// 0.293.0 : la version de Frogtend qui LIT les réponses gardées sur le disque avec leur ETag. Un ETag désigne la réponse
+/// SERVIE, pas ce qu'une version de Frogtend en a retenu : une liste gardée par une version qui ne lisait pas encore un
+/// champ (le `complete` des packs, besoin 97) serait confirmée par chaque 304 sans ce champ. Une réponse gardée par une
+/// AUTRE version est donc relue en entier (jamais `If-None-Match`) ; hors ligne, elle reste montrée telle quelle.
+pub const LU_PAR: &str = env!("CARGO_PKG_VERSION");
+
+/// L'ETag gardé à renvoyer : valable ([`etag_valable`]) ET rangé par CETTE version ([`LU_PAR`]) ; sinon aucun.
+pub fn etag_de_ce_programme(etag: Option<String>, lu_par: Option<&str>) -> Option<String> {
+    etag.filter(|e| etag_valable(e)).filter(|_| lu_par == Some(LU_PAR))
+}
+
 /// Deux ETag désignent-ils la même réponse ? Comparés à la lettre, le préfixe faible `W/` mis à part (contrat 1.75 § 2 :
 /// un intermédiaire qui compresse peut l'ajouter).
 pub fn meme_etag(a: &str, b: &str) -> bool {

@@ -1057,7 +1057,7 @@ pub struct ListeGardee {
 pub(crate) fn garder_premiere_page(s: &crate::noyau::Session, domaine: &str, cle: &CleListe, l: &nr::ListeTous, garde_le_ms: u64, etag: Option<&str>) {
     let Ok(liste) = serde_json::to_value(l) else { return };
     let etag = etag.filter(|e| nr::etag_valable(e));
-    let Ok(octets) = serde_json::to_vec(&serde_json::json!({ "garde_le_ms": garde_le_ms, "liste": liste, "etag": etag })) else { return };
+    let Ok(octets) = serde_json::to_vec(&serde_json::json!({ "garde_le_ms": garde_le_ms, "liste": liste, "etag": etag, "lu_par": nr::LU_PAR })) else { return };
     if octets.len() > LISTE_GARDEE_MAX {
         return;
     }
@@ -1081,7 +1081,8 @@ fn lire_page_et_etag(dossier_profil: &std::path::Path, domaine: &str, cle: &CleL
     if !liste.get("mods").is_some_and(|m| m.is_array()) {
         return None;
     }
-    let etag = v.get("etag").and_then(|e| e.as_str()).filter(|e| nr::etag_valable(e)).map(String::from);
+    // 0.293.0 : un ETag rangé par une autre version de Frogtend n'est pas renvoyé (la page est relue en entier).
+    let etag = nr::etag_de_ce_programme(v.get("etag").and_then(|e| e.as_str()).map(String::from), v.get("lu_par").and_then(|e| e.as_str()));
     Some((ListeGardee { liste, garde_le_ms: v.get("garde_le_ms")?.as_u64()? }, etag))
 }
 
@@ -1471,6 +1472,9 @@ impl OutilVu {
 pub struct RegistreGarde {
     pub etag: Option<String>,
     pub registre: nr::RegistreOutils,
+    /// 0.293.0 : la version de Frogtend qui a lu ce registre ([`nr::LU_PAR`]) ; une autre : l'ETag n'est pas renvoyé.
+    #[serde(default)]
+    pub lu_par: Option<String>,
 }
 
 fn fichier_registre(dossier_profil: &std::path::Path) -> std::path::PathBuf {
@@ -1521,7 +1525,7 @@ pub async fn registre_outils(s: &crate::noyau::Session, relais: &nr::Relais<'_>)
 /// `registre_outils`, d'après le dossier du profil (tests : un dossier temporaire).
 pub async fn registre_du_profil(dossier_profil: &std::path::Path, perimee: impl Fn() -> bool, relais: &nr::Relais<'_>) -> Resultat<nr::RegistreOutils> {
     let garde = registre_garde(dossier_profil);
-    match relais.outils(garde.as_ref().and_then(|g| g.etag.as_deref())).await? {
+    match relais.outils(garde.as_ref().and_then(|g| nr::etag_de_ce_programme(g.etag.clone(), g.lu_par.as_deref())).as_deref()).await? {
         nr::ReponseOutils::Inchange => match garde {
             Some(g) => Ok(g.registre),
             // Un 304 sans registre gardé (jamais attendu : l'ETag vient du fichier) : relu en entier.
@@ -1532,7 +1536,7 @@ pub async fn registre_du_profil(dossier_profil: &std::path::Path, perimee: impl 
         },
         nr::ReponseOutils::Nouveau(r, etag) => {
             if !perimee() {
-                garder_registre(dossier_profil, &RegistreGarde { etag, registre: r.clone() });
+                garder_registre(dossier_profil, &RegistreGarde { etag, registre: r.clone(), lu_par: Some(nr::LU_PAR.into()) });
             }
             Ok(r)
         }
@@ -4604,6 +4608,13 @@ mod tests {
         oublier_registre(&a);
         registre_du_profil(&a, || false, &r).await.unwrap();
         premier.assert_hits(4);
+        // 0.293.0 : un registre gardé par une autre version de Frogtend est relu en entier (jamais `If-None-Match`).
+        let mut g = registre_garde(&a).unwrap();
+        assert_eq!(g.lu_par.as_deref(), Some(nr::LU_PAR));
+        g.lu_par = Some("0.0.1".into());
+        garder_registre(&a, &g);
+        registre_du_profil(&a, || false, &r).await.unwrap();
+        assert_eq!((premier.hits(), ensuite.hits()), (5, 1), "relu en entier");
     }
 
     /// 0.246.1 : le registre gardé (`outils.json`) garde sa forme ; un ancien fichier portant une entrée illisible reste
@@ -4613,7 +4624,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let a = d.path().join("profil-a");
         let r5: nr::RegistreOutils = serde_json::from_str(ex3::REGISTRE_D5A).unwrap();
-        garder_registre(&a, &RegistreGarde { etag: Some("\"e\"".into()), registre: r5.clone() });
+        garder_registre(&a, &RegistreGarde { etag: Some("\"e\"".into()), registre: r5.clone(), lu_par: Some(nr::LU_PAR.into()) });
         let brut: serde_json::Value = serde_json::from_slice(&std::fs::read(fichier_registre(&a)).unwrap()).unwrap();
         assert_eq!(brut["etag"], "\"e\"");
         assert_eq!(brut["registre"]["outils"].as_array().unwrap().len(), 2);
@@ -5118,6 +5129,15 @@ mod tests_175 {
         // Une page d'avant ZR1-f2 (sans champ `etag`) : relue en entier, jamais revalidée.
         std::fs::write(&f, serde_json::to_vec(&serde_json::json!({"garde_le_ms": 1, "liste": page()})).unwrap()).unwrap();
         assert_eq!(lire_premiere_page_etag(d.path(), "cyberpunk2077", &cle("recommandes")), None);
+        // 0.293.0 : un ETag rangé par une autre version de Frogtend (ou sans version) n'est jamais renvoyé ; la page reste
+        // montrée hors ligne.
+        for lu_par in [serde_json::Value::Null, serde_json::json!("0.0.1")] {
+            std::fs::write(&f, serde_json::to_vec(&serde_json::json!({"garde_le_ms": 1, "liste": page(), "etag": ETAG, "lu_par": lu_par})).unwrap()).unwrap();
+            assert_eq!(lire_premiere_page_etag(d.path(), "cyberpunk2077", &cle("recommandes")), None, "{lu_par}");
+            assert!(lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes")).is_some());
+        }
+        std::fs::write(&f, serde_json::to_vec(&serde_json::json!({"garde_le_ms": 1, "liste": page(), "etag": ETAG, "lu_par": nr::LU_PAR})).unwrap()).unwrap();
+        assert_eq!(lire_premiere_page_etag(d.path(), "cyberpunk2077", &cle("recommandes")), Some((ETAG.to_string(), page())));
         assert!(lire_premiere_page(d.path(), "cyberpunk2077", &cle("recommandes")).is_some());
     }
 

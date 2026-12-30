@@ -1,5 +1,13 @@
 # Notes de version de Frogtend
 
+## 0.293.0 (en préparation)
+
+- **« 📦 Installer les deux » apparaît enfin** (ton essai de Kingdom Hearts) : la liste des packs gardée par une
+  version précédente de Frogtend, qui ne lisait pas encore le lien entre « ⭐ Conseillé (admins) » et « ⭐ Conseillé »,
+  était confirmée telle quelle par Firehouse à chaque ouverture (« rien n'a changé »), et le bouton ne venait jamais.
+  Désormais une liste, une page de mods ou le registre des outils gardés par une autre version sont relus en entier
+  une fois après une mise à jour.
+
 ## 0.292.0
 
 - **« 📦 Gardés par Firehouse » replié** (remarque de Seb) : la section ne repousse plus les filtres (Recommandés,

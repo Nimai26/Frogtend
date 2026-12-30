@@ -72,6 +72,10 @@ struct FichierPacks {
     packs: Vec<np::PackResume>,
     #[serde(default)]
     ecartes: usize,
+    /// 0.293.0 : la version de Frogtend qui a lu cette liste ([`nr::LU_PAR`]) ; une autre (ou absente) : l'ETag n'est pas
+    /// renvoyé, la liste est relue en entier (un champ appris depuis n'est jamais masqué par un 304).
+    #[serde(default)]
+    lu_par: Option<String>,
 }
 
 fn lire_liste_gardee_etag(f: &std::path::Path) -> Option<ListePacksGardee> {
@@ -83,7 +87,7 @@ fn lire_liste_gardee_etag(f: &std::path::Path) -> Option<ListePacksGardee> {
         return Some(ListePacksGardee { etag: None, packs, ecartes: 0 });
     }
     let l: FichierPacks = serde_json::from_slice(&o).ok()?;
-    Some(ListePacksGardee { etag: l.etag.filter(|e| nr::etag_valable(e)), packs: l.packs, ecartes: l.ecartes })
+    Some(ListePacksGardee { etag: nr::etag_de_ce_programme(l.etag, l.lu_par.as_deref()), packs: l.packs, ecartes: l.ecartes })
 }
 
 fn lire_liste_gardee(f: &std::path::Path) -> Option<Vec<np::PackResume>> {
@@ -95,7 +99,7 @@ fn lire_liste_gardee(f: &std::path::Path) -> Option<Vec<np::PackResume>> {
 /// puis renommé. Un ETag pas valable n'est jamais écrit. Un échec (disque plein, session remplacée) n'écrit rien.
 fn ecrire_liste_gardee(s: &crate::noyau::Session, f: &std::path::Path, l: &ListePacksGardee) {
     let etag = l.etag.as_deref().filter(|e| nr::etag_valable(e)).map(String::from);
-    if let Ok(o) = serde_json::to_vec(&FichierPacks { etag, packs: l.packs.clone(), ecartes: l.ecartes }) {
+    if let Ok(o) = serde_json::to_vec(&FichierPacks { etag, packs: l.packs.clone(), ecartes: l.ecartes, lu_par: Some(nr::LU_PAR.into()) }) {
         let _ = s.garder_fichier(f, &o);
     }
 }
@@ -2226,5 +2230,62 @@ mod tests_197 {
         let r = nr::Relais::avec(&c, &g, || 1_795_618_800).avec_seconde(std::time::Duration::from_millis(1));
         let e = pack_et_plan_avec(&r, "kingdomhearts2finalmix", "conseille_admin", &version(), None, Some("conseille"), &[], &|| false).await.unwrap_err();
         assert!(matches!(e, Erreur::Serveur(ref m) if m == np::AVEC_PAS_PRIS), "{e:?}");
+    }
+
+    /// 0.293.0, défaut vu chez Seb (30/12) : la liste des packs de KH II gardée par une version qui ne lisait pas encore
+    /// `complete` (besoin 97), avec l'ETag de Firehouse. Chaque 304 la confirmait : `complete` restait nul et « 📦
+    /// Installer les deux » n'apparaissait jamais. Une liste gardée par une AUTRE version est relue en entier (jamais
+    /// `If-None-Match`), puis rangée avec `complete` ; la suivante, de cette version, est revalidée par un 304.
+    #[tokio::test]
+    async fn une_liste_gardee_par_une_autre_version_est_relue_et_complete_n_est_plus_perdu() {
+        use super::tests::sess;
+        const ETAG: &str = "\"e8d91c39d2a4e33cae08e9a9\"";
+        let servie = serde_json::json!({"ok": true, "packs": [
+            {"id": "conseille", "nom": "Conseillé par Firehouse", "jeu": "kingdomhearts2finalmix", "auteur": {"sorte": "firehouse"},
+             "partage": "famille", "revision": "d2182c7f841f", "nb_elements": 15,
+             "adapte": {"boutique": "steam", "etat": "pret", "motif": null, "retires": []}, "presets_au_choix": [], "complete": null},
+            {"id": "conseille_admin", "nom": "Conseillé (admins)", "jeu": "kingdomhearts2finalmix", "auteur": {"sorte": "firehouse"},
+             "partage": "famille", "adulte": true, "revision": "83dcbc4fcd01", "nb_elements": 2, "complete": "conseille"}]});
+        let d = tempfile::tempdir().unwrap();
+        // Le fichier tel que chez Seb : l'ETag de la réponse, `complete` nul, aucune version de lecture.
+        let mut vieille = np::lire_packs(&servie).unwrap().0;
+        vieille[1].complete = None;
+        let f = fichier_packs(d.path(), "kingdomhearts2finalmix", Some("steam"));
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, serde_json::to_vec(&serde_json::json!({"etag": ETAG, "packs": vieille, "ecartes": 0})).unwrap()).unwrap();
+        let s = MockServer::start();
+        let route = format!("{BASE}/packs");
+        let inm = s.mock(|w, t| {
+            w.method(GET).path(&route).query_param("boutique", "steam").header("if-none-match", ETAG);
+            t.status(304).header("ETag", ETAG);
+        });
+        let entiere = s.mock(|w, t| {
+            w.method(GET).path(&route).query_param("boutique", "steam").matches(|r| !r.headers.as_ref().is_some_and(|h| h.iter().any(|(k, _)| k.eq_ignore_ascii_case("if-none-match"))));
+            t.status(200).header("ETag", ETAG).json_body(servie.clone());
+        });
+        let c = crate::firehouse::Client::nouveau(&s.base_url(), "j").unwrap();
+        let g = std::sync::Mutex::new(nr::Garde::default());
+        let r = nr::Relais::avec(&c, &g, || 1_795_618_800);
+        let complete_vue = |l: &[np::PackResume]| {
+            let v = serde_json::to_value(vus(l.to_vec(), None)).unwrap();
+            v[1]["complete"].clone()
+        };
+        let lu = packs_du_profil(&sess(d.path()), &r, "kingdomhearts2finalmix", Some("steam")).await.unwrap();
+        assert_eq!((inm.hits(), entiere.hits()), (0, 1), "relue en entier, sans If-None-Match");
+        assert_eq!(complete_vue(&lu.packs), "conseille", "la liste rendue à l'écran");
+        let gardee = packs_gardes_etag(d.path(), "kingdomhearts2finalmix", Some("steam")).unwrap();
+        assert_eq!((gardee.packs[1].complete.as_deref(), gardee.etag.as_deref()), (Some("conseille"), Some(ETAG)), "la liste gardée");
+        let brut: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!(brut["lu_par"], nr::LU_PAR);
+        // La suivante (gardée par cette version) : revalidée par un 304, `complete` toujours là.
+        let lu = packs_du_profil(&sess(d.path()), &r, "kingdomhearts2finalmix", Some("steam")).await.unwrap();
+        assert_eq!((inm.hits(), entiere.hits()), (1, 1));
+        assert_eq!(complete_vue(&lu.packs), "conseille");
+        // Une version de lecture différente : relue en entier aussi.
+        let mut v = brut.clone();
+        v["lu_par"] = serde_json::json!("0.292.0-autre");
+        std::fs::write(&f, serde_json::to_vec(&v).unwrap()).unwrap();
+        packs_du_profil(&sess(d.path()), &r, "kingdomhearts2finalmix", Some("steam")).await.unwrap();
+        assert_eq!((inm.hits(), entiere.hits()), (1, 2));
     }
 }
