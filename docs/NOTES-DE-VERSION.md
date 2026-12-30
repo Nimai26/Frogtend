@@ -7,7 +7,6 @@
   était confirmée telle quelle par Firehouse à chaque ouverture (« rien n'a changé »), et le bouton ne venait jamais.
   Désormais une liste, une page de mods ou le registre des outils gardés par une autre version sont relus en entier
   une fois après une mise à jour.
-
 - **Tes parties d'abord, sans faux échec** (ton essai de Kingdom Hearts) : en installant un mod d'un jeu Steam, la
   fenêtre « 🛟 Tes parties d'abord » disait « Un abri de ce jeu vient d'être fait : réessaie dans une seconde », et le
   mod ne se posait pas — deux mises à l'abri (tes parties, puis celles du nuage Steam) tombaient dans la même seconde.
