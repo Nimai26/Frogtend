@@ -1,6 +1,6 @@
 # Notes de version de Frogtend
 
-## 0.293.0 (en préparation)
+## 0.293.0
 
 - **« 📦 Installer les deux » apparaît enfin** (ton essai de Kingdom Hearts) : la liste des packs gardée par une
   version précédente de Frogtend, qui ne lisait pas encore le lien entre « ⭐ Conseillé (admins) » et « ⭐ Conseillé »,

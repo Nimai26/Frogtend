@@ -6,6 +6,13 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🔧 Scripts KH, « Installer les deux », abris (0.293.0) — une étape à la fois
+
+- [ ] 1. KH II ▸ Gardés par Firehouse ▸ « 100% Drop Rate » ▸ Installer : l'accord annonce LuaBackend ; après le oui,
+      le script s'installe (plus de « prochaine version »), sans fenêtre « un abri vient d'être fait ». L'agent vérifie
+      lui-même les fichiers posés.
+- [ ] 2. KH II ▸ Packs : « ⭐ Conseillé (admins) » montre « 📦 Installer les deux ».
+
 ## 🧭 Gardés repliés et moins d'avertissements (0.292.0) — une étape à la fois
 
 - [x] 1. KH ▸ 🎯 Triches et mods ▸ Kingdom Hearts II Final Mix ▸ Trouver des mods : « 📦 Gardés par Firehouse (19) ▾ »
