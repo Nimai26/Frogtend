@@ -455,9 +455,18 @@ pub fn poser_script_lua(
     if poses.iter().any(|m| m.cle == cle) {
         return Err(Erreur::Refus("Ce script est déjà posé.".into()));
     }
+    // Essai KH de Seb (30/12) : le MÊME script (taille et sha256 du plan) déjà là, pas posé par Frogtend, est ADOPTÉ :
+    // rien n'est écrit, et le manifeste ne note AUCUN fichier (le retrait ne l'effacera jamais : il n'est pas à nous).
+    let mut deja_identique = false;
     if std::fs::symlink_metadata(&dest).is_ok() {
         let a_nous = poses.iter().any(|m| m.fichiers.iter().any(|p| p.racine == r.base && p.chemin.eq_ignore_ascii_case(&chemin)));
-        return Err(crate::mods::code("ne_jamais_ecraser", Erreur::Refus(if a_nous { SCRIPT_D_UN_AUTRE_MOD } else { SCRIPT_DEJA_LA }.into())));
+        deja_identique = !a_nous
+            && crate::patchs_kh::fichier_ordinaire(&dest)
+            && std::fs::metadata(&dest).is_ok_and(|m| m.len() == a.taille_octets)
+            && crate::sauvegarde::empreinte(&dest).is_ok_and(|x| x.eq_ignore_ascii_case(&a.sha256));
+        if !deja_identique {
+            return Err(crate::mods::code("ne_jamais_ecraser", Erreur::Refus(if a_nous { SCRIPT_D_UN_AUTRE_MOD } else { SCRIPT_DEJA_LA }.into())));
+        }
     }
     let recu_ok = crate::patchs_kh::fichier_ordinaire(recu)
         && std::fs::metadata(recu).is_ok_and(|m| m.len() == a.taille_octets)
@@ -467,6 +476,7 @@ pub fn poser_script_lua(
     }
     // Les dossiers manquants, créés et notés (retirés au retrait s'ils redeviennent vides).
     let mut crees: Vec<String> = Vec::new();
+    if !deja_identique {
     let parties: Vec<&str> = chemin.split('/').collect();
     for k in 1..parties.len() {
         let rel = parties[..k].join("/");
@@ -519,6 +529,7 @@ pub fn poser_script_lua(
         defaire_dossiers(&crees);
         return Err(e);
     }
+    }
     let a_activer = luabackend_pose(garde).is_none().then_some(A_ACTIVER_LUABACKEND);
     let hors_jeu = r.base != crate::mods::RACINE_JEU;
     let m = crate::mods::Manifeste {
@@ -530,7 +541,11 @@ pub fn poser_script_lua(
         sha256_archive: a.sha256.to_ascii_lowercase(),
         pose_le: s.quand.into(),
         etat: "installe".into(),
-        fichiers: vec![Pose { chemin: chemin.clone(), sorte: "ajoute".into(), sha256_pose: a.sha256.to_ascii_lowercase(), sha256_origine: None, racine: r.base.clone() }],
+        fichiers: if deja_identique {
+            Vec::new()
+        } else {
+            vec![Pose { chemin: chemin.clone(), sorte: "ajoute".into(), sha256_pose: a.sha256.to_ascii_lowercase(), sha256_origine: None, racine: r.base.clone() }]
+        },
         // Les dossiers créés sont notés au niveau de la COLLECTION ([`dossiers_crees`]), pas dans ce seul script.
         bases: if hors_jeu { [(r.base.clone(), base.to_string_lossy().to_string())].into_iter().collect() } else { Default::default() },
         revision_plan: s.revision_plan.map(String::from),
@@ -541,11 +556,14 @@ pub fn poser_script_lua(
         ..Default::default()
     };
     if let Err(e) = crate::mods::ecrire_manifeste(garde, &m) {
-        // Sans manifeste, le script ne serait plus reconnu : retiré (il vaut notre empreinte, posé à l'instant).
-        if crate::sauvegarde::empreinte(&dest).is_ok_and(|x| x.eq_ignore_ascii_case(&a.sha256)) {
+        // Sans manifeste, le script ne serait plus reconnu : retiré (il vaut notre empreinte, posé à l'instant) —
+        // jamais un script adopté (il était là avant).
+        if !deja_identique && crate::sauvegarde::empreinte(&dest).is_ok_and(|x| x.eq_ignore_ascii_case(&a.sha256)) {
             let _ = std::fs::remove_file(&dest);
         }
-        defaire_dossiers(&crees);
+        for d in crees.iter().rev() {
+            let _ = std::fs::remove_dir(base.join(d));
+        }
         return Err(e);
     }
     if !crees.is_empty() {
@@ -791,6 +809,11 @@ mod tests {
         std::fs::create_dir_all(&b.scripts).unwrap();
         std::fs::write(b.scripts.join("100% Drop Rate.lua"), b"-- le sien").unwrap();
         assert_eq!(poser(&b, &a).unwrap_err().to_string(), SCRIPT_DEJA_LA);
+        // Même taille, autre contenu : refusé aussi (seule l'empreinte exacte adopte).
+        let n = a.taille_octets as usize;
+        std::fs::write(b.scripts.join("100% Drop Rate.lua"), vec![b'x'; n]).unwrap();
+        assert_eq!(poser(&b, &a).unwrap_err().to_string(), SCRIPT_DEJA_LA);
+        std::fs::write(b.scripts.join("100% Drop Rate.lua"), b"-- le sien").unwrap();
         assert_eq!(std::fs::read(b.scripts.join("100% Drop Rate.lua")).unwrap(), b"-- le sien");
         assert!(crate::mods::installes_dans(&b.garde).is_empty());
         // Posé par un AUTRE mod de Frogtend : refusé aussi (sa raison).
@@ -800,6 +823,30 @@ mod tests {
         a2.mod_local = "1111111111111111".into();
         assert_eq!(poser(&b, &a2).unwrap_err().to_string(), SCRIPT_D_UN_AUTRE_MOD);
         assert!(p.chemin.is_file());
+    }
+
+    /// Essai KH de Seb (30/12) : « 100% Drop Rate » déjà dans ses scripts, octet pour octet celui de Firehouse. Il est
+    /// adopté (le mod est noté posé), jamais réécrit, et le retrait ne l'efface pas (il était là avant).
+    #[test]
+    fn script_identique_deja_la_est_adopte_sans_rien_ecrire_et_garde_au_retrait() {
+        let b = bac();
+        let a = recevoir(&b);
+        std::fs::create_dir_all(&b.scripts).unwrap();
+        let dest = b.scripts.join("100% Drop Rate.lua");
+        std::fs::copy(&b.recu, &dest).unwrap();
+        let avant = std::fs::metadata(&dest).unwrap().modified().unwrap();
+        let p = poser(&b, &a).unwrap();
+        assert_eq!(p.chemin, dest);
+        assert_eq!(std::fs::metadata(&dest).unwrap().modified().unwrap(), avant, "jamais réécrit");
+        let m = crate::mods::installes_dans(&b.garde);
+        let m = m.iter().find(|m| m.mod_local.as_deref() == Some(ML)).expect("noté posé");
+        assert!(m.fichiers.is_empty(), "aucun fichier à nous : {:?}", m.fichiers);
+        assert_eq!(m.outils_requis, vec!["luabackend_steam".to_string()]);
+        let r = retirer_script_lua(&b.racines, &b.garde, &m.cle).unwrap();
+        assert!(r.laisse.is_none());
+        assert_eq!(std::fs::read(&dest).unwrap(), std::fs::read(&b.recu).unwrap(), "le sien reste après le retrait");
+        assert!(crate::mods::installes_dans(&b.garde).iter().all(|x| x.mod_local.as_deref() != Some(ML)));
+        assert_eq!(std::fs::read_dir(&b.scripts).unwrap().count(), 1, "aucun provisoire laissé");
     }
 
     #[test]

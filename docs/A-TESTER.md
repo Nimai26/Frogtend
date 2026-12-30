@@ -11,6 +11,8 @@
 - [ ] 1. KH II ▸ Gardés par Firehouse ▸ « 100% Drop Rate » ▸ Installer : l'accord annonce LuaBackend ; après le oui,
       le script s'installe (plus de « prochaine version »), sans fenêtre « un abri vient d'être fait ». L'agent vérifie
       lui-même les fichiers posés.
+      ❌ en 0.293.0 : « un script du même nom est déjà là » (le sien, identique) — LuaBackend posé quand même.
+      0.293.1 : un script identique est repris tel quel ; à refaire.
 - [ ] 2. KH II ▸ Packs : « ⭐ Conseillé (admins) » montre « 📦 Installer les deux ».
 
 ## 🧭 Gardés repliés et moins d'avertissements (0.292.0) — une étape à la fois

@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.293.1
+
+- **Un script déjà dans tes scripts, identique, est repris tel quel** (ton essai de « 100% Drop Rate ») : Frogtend
+  refusait de l'installer parce qu'un fichier du même nom était déjà là — c'était exactement le même, octet pour octet.
+  Il est maintenant noté comme installé sans rien réécrire, et le retirer depuis Frogtend ne l'effacera jamais (il
+  était à toi avant). Un fichier du même nom mais différent reste, lui, laissé tel quel, avec un refus.
+
 ## 0.293.0
 
 - **« 📦 Installer les deux » apparaît enfin** (ton essai de Kingdom Hearts) : la liste des packs gardée par une
