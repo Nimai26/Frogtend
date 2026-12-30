@@ -19,6 +19,8 @@
       vont pas ensemble, la fenêtre « ⚖ Deux mods ne vont pas ensemble » nomme les deux et la raison ; choisis-en un.
       Puis UN accord « 📦 Installer « … » et « … » ? » avec la taille totale → réponds Annuler (rien ne se télécharge).
       Même chose dans Taodbox (croix, A ; B annule).
+- [ ] 4. 🛒 Boutiques ▸ GOG ▸ « 🎁 Récupérer » (Anna's Quest, si encore offert) : la page reste cachée, le jeu est
+      ajouté (« 🎁 1 jeu récupéré »), sans page d'accueil de GOG ouverte. (Ton compte : c'est toi qui cliques.)
 
 ## 🧩 Patchs KH et scripts (0.291.0) — essai AVEC l'agent, quand KH sera réinstallé et les outils ouverts
 

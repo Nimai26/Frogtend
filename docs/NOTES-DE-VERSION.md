@@ -1,6 +1,6 @@
 # Notes de version de Frogtend
 
-## 0.292.0 (en préparation)
+## 0.292.0
 
 - **« 📦 Gardés par Firehouse » replié** (remarque de Seb) : la section ne repousse plus les filtres (Recommandés,
   Essentiels, Tous) tout en bas. Une seule ligne « 📦 Gardés par Firehouse (19) ▾ » : un clic, ou A à la manette, la
@@ -14,6 +14,15 @@
   (« ⭐ Conseillé (admins) » → « ⭐ Conseillé »), un bouton pose les deux packs avec UN seul accord, la taille totale
   comprise. Si deux mods des deux packs ne vont pas ensemble, Frogtend te montre les deux et la raison, et tu choisis
   celui que tu gardes, à chaque fois. Au bureau et dans Taodbox (croix, A).
+- **Jeu offert GOG réparé** (ton essai d'Anna's Quest) : GOG a refait son site, et Frogtend croyait ton compte
+  déconnecté (il t'ouvrait la page d'accueil de GOG). Il lit maintenant la connexion comme pour tes jeux GOG. La
+  récupération automatique ne part plus que si Firehouse annonce un jeu offert GOG en cours : jamais de fenêtre GOG
+  qui s'ouvre toute seule un jour sans jeu offert.
+- **Patchs KH : tes fichiers d'origine reconnus par Firehouse** (besoin 96, ton accord du 30/12) : après une
+  vérification de Steam vue en entier, Frogtend envoie à Firehouse les empreintes de tes fichiers d'origine (noms,
+  tailles, empreintes ; un numéro tiré au hasard pour le PC, jamais un chemin ni un nom). Sur un autre PC, des fichiers
+  identiques octet pour octet n'ont plus besoin de « Vérifier l'intégrité ». Dans le doute, rien ne change. (Toujours
+  fermé jusqu'à notre essai des patchs.)
 
 ## 0.291.0 — 🧩 Patchs Kingdom Hearts et scripts LuaBackend, prêts pour l'essai (contrat 1.79, parties B et C)
 
