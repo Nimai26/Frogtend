@@ -20,8 +20,11 @@
       vont pas ensemble, la fenêtre « ⚖ Deux mods ne vont pas ensemble » nomme les deux et la raison ; choisis-en un.
       Puis UN accord « 📦 Installer « … » et « … » ? » avec la taille totale → réponds Annuler (rien ne se télécharge).
       Même chose dans Taodbox (croix, A ; B annule).
-- [ ] 4. 🛒 Boutiques ▸ GOG ▸ « 🎁 Récupérer » (Anna's Quest, si encore offert) : la page reste cachée, le jeu est
+- [x] 4. 🛒 Boutiques ▸ GOG ▸ « 🎁 Récupérer » (Anna's Quest, si encore offert) : la page reste cachée, le jeu est
       ajouté (« 🎁 1 jeu récupéré »), sans page d'accueil de GOG ouverte. (Ton compte : c'est toi qui cliques.)
+      ✅ 30/12 17:40 (Seb, 0.292.0) : « un jeu récupéré » (journal : 1 obtenu, état faite). Remarque UI de Seb : le bouton
+      « Récupérer » est loin du jeu (tout à droite) → sous la carte du jeu, et la carte dit ensuite « ✅ Dans ta bibliothèque » (PLAN).
+      ❌ Bouton « Installer les deux » absent : Firehouse sert `complete: null` sur conseille_admin (KH2) → signalé.
 
 ## 🧩 Patchs KH et scripts (0.291.0) — essai AVEC l'agent, quand KH sera réinstallé et les outils ouverts
 
