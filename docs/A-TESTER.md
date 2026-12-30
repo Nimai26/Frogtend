@@ -49,10 +49,11 @@
       entre-temps (normal). ❌ Avant l'accord, « ⚠ Risque de bannissement » à tort (anti-triche KH inconnu chez Firehouse) → Firehouse 4.160.1 + fenêtre retirée quand on ne sait pas (0.292.0).
 - [x] 3. Même chose dans Taodbox à la manette (croix, A ouvre l'accord, B annule).
       ✅ 30/12 (Seb) : « C'est tout bon » ; le focus revient sur « ⬆ Prendre la nouvelle version ».
-- [ ] 4. 🛒 Boutiques, un jeu Epic à prendre : « Obtenir » → la sélection passe au suivant (ou à « Tout obtenir »).
+- [x] 4. 🛒 Boutiques, un jeu Epic à prendre : « Obtenir » → la sélection passe au suivant (ou à « Tout obtenir »).
   Même essai à la manette dans Taodbox.
       ⏸ 30/12 (Seb) : aucun jeu Epic à prendre (The Survivalists déjà obtenu) → à refaire après 17 h (Mystery Game 15).
       Vu : « 🎁 Tout obtenir » reste vert alors qu'il n'y a rien à prendre (à regarder).
+      ✅ 30/12 17:10 (Seb, bureau) : Another Crab's Treasure obtenu, « ça a fonctionné ». Manette : à refaire au prochain jeu Epic (31/12 17 h).
 - [ ] 5. (si la page Prime ou Boutiques est encore coupée à gauche) : dis-le-moi tout de suite, on mesure ensemble
   pendant que tu l'as sous les yeux.
 
