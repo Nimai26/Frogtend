@@ -408,3 +408,8 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   nom), lisibles par les autres profils du PC. Suffisant, ou faut-il cacher aussi l'empreinte (au prix de ne plus
   pouvoir vérifier ce patch depuis un autre profil) ? Et : les originaux KH sont gardés dans `<jeu>\Frogtend\patchs_kh\`
   (ta décision du 22/12) et non dans les données de Frogtend (ta règle du 21/10) — à confirmer.
+- **🔎 Taodbox : recherche, tri et filtres (Seb, 30/12)** : « c'est pénible dans Taodbox il n'y a pas de recherche, pas de
+  choix de tri ou de filtre » — il n'a pas retrouvé KH (installé) dans la grille Windows, longue, où les jeux installés
+  passent avant les « À installer ». À faire à la manette : recherche par le clavier virtuel (comme « Trouver des mods »
+  au canapé), tri (nom, récemment joué, ajouté), filtres (installés / à installer, boutique). Avis de l'expert UI avant
+  de coder. À caser après le lot en cours, avant la bêta si Seb le veut.
