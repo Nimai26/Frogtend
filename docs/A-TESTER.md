@@ -45,7 +45,8 @@
 - [x] 2. Même page dans **Taodbox** : la croix passe d'un jeu à l'autre, A choisit. Passe à KH II Final Mix : les
   onglets Installés et Packs se relisent pour ce jeu.
       ✅ 30/12 (Seb) : « ça fonctionne bien » (choix repris du bureau, KH II choisi à la manette). Question de Seb sur le pack admin → PLAN.
-- [ ] 3. Ferme puis rouvre Frogtend : ton choix revient. Un autre profil a de nouveau la question.
+- [x] 3. Ferme puis rouvre Frogtend : ton choix revient. Un autre profil a de nouveau la question.
+      ✅ 30/12 (Seb) : « Oui c'est bon » (choix revenu après réouverture).
 - [x] 4. Un jeu simple (Arkham Knight) : aucune question, tout comme avant.
       ✅ 30/12 (Seb, 0.291.0) : Installés, Trouver des mods (pack conseillé Steam, 2 597 mods), Packs, Triches ; aucune question.
 
