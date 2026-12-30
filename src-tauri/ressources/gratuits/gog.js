@@ -14,19 +14,25 @@
       // 0.292.0 (essai de Seb, 30/12) : la nouvelle page de GOG n'a plus le menu du compte d'avant (tout finissait en
       // « connexion » alors que le compte était connecté). La connexion se lit comme pour la bibliothèque
       // (gog-jeux.js) : `/userData.json`, dont SEUL le booléen `isLoggedIn` est lu (jamais un nom ni une adresse).
-      const connecte = async () => {
+      // « oui » (connecté), « non » (GOG dit déconnecté : isLoggedIn faux, ou 401/403), sinon « ? » (réseau, 429, 5xx,
+      // page qui n'est pas du JSON) : seul « non » vaut « connexion », le reste est une erreur (jamais un compte noté
+      // déconnecté à tort).
+      const connexion = async () => {
         try {
           const r = await fetch('/userData.json', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
-          if (!r.ok) return false;
+          if (r.status === 401 || r.status === 403) return 'non';
+          if (!r.ok) return '?';
           const u = await r.json();
-          return !!u && typeof u === 'object' && u.isLoggedIn === true;
+          if (!u || typeof u !== 'object' || typeof u.isLoggedIn !== 'boolean') return '?';
+          return u.isLoggedIn === true ? 'oui' : 'non';
         } catch (e) {
-          return false;
+          return '?';
         }
       };
-      let ok = false;
-      for (let i = 0; i < 10 && !(ok = await connecte()); i++) await pause(1000);
-      if (!ok) return dire({ etat: 'connexion' });
+      let vu = '?';
+      for (let i = 0; i < 10 && (vu = await connexion()) === '?'; i++) await pause(1000);
+      if (vu === 'non') return dire({ etat: 'connexion' });
+      if (vu !== 'oui') return dire({ etat: 'erreur', motif: 'GOG ne répond pas (compte illisible)' });
       // La bannière (facultative : la nouvelle page peut ne plus l'avoir) ne sert qu'à nommer le jeu ; le jeu offert
       // est déjà annoncé par Firehouse, et l'adresse officielle /giveaway/claim dit elle-même s'il n'y en a plus.
       await pause(1500);
@@ -37,10 +43,12 @@
       const titre = (m && (m[1] || m[2])) || entete.trim().slice(0, 80);
       const r = await fetch('/giveaway/claim', { credentials: 'same-origin', cache: 'no-store' });
       const texte = (await r.text()).trim();
-      if (texte === '{}') return dire({ etat: 'faite', obtenus: [titre || 'le jeu offert de GOG'], deja: 0 });
-      let message = texte;
+      if (texte === '{}' && r.ok) return dire({ etat: 'faite', obtenus: [titre || 'le jeu offert de GOG'], deja: 0 });
+      // Le motif montré : le seul `message` du JSON de GOG, sinon le statut (jamais un morceau de page brute).
+      let message = 'réponse inattendue de GOG (statut ' + r.status + ')';
       try {
-        message = JSON.parse(texte).message || texte;
+        const j = JSON.parse(texte);
+        if (j && typeof j.message === 'string') message = j.message;
       } catch (e) {}
       if (message === 'Already claimed') return dire({ etat: 'faite', obtenus: [], deja: 1, titres_deja: titre ? [titre] : [] });
       if (message === 'Unauthorized' || r.status === 401) return dire({ etat: 'connexion' });

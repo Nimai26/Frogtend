@@ -13,7 +13,9 @@ const profil = {
   gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: true, gogDernier: 0, prime: true, primeDernier: 0, connectes: { epic: false, gog: false, prime: true, psplus: false }, essais: { epic: 0, psplus: 0, gog: 0 }, suspendus: { epic: false, psplus: false, gog: false } },
 };
 vi.mock('$lib/api', () => ({
-  api: { gratuitsRecuperer: (b: string) => recuperer(b), gratuitsListe: async () => [], passageOccupe: async () => null },
+  api: { gratuitsRecuperer: (b: string) => recuperer(b), gratuitsListe: async () => [], passageOccupe: async () => null,
+    // 0.292.0 : un passage GOG programmé ne part que si Firehouse annonce un jeu offert GOG en cours.
+    gratuitsOffres: async () => ({ offres: [{ boutique: 'gog', a_venir: false }], releve_le: null, recue_le: 0, echec: false, sources: {} }) },
 }));
 vi.mock('$lib/etat.svelte', () => ({
   etat: { profil, pc: { firehouse: { simule: false } }, profilOuvert: { id: 'seb' } },

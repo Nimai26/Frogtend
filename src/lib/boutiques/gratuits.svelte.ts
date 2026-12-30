@@ -378,6 +378,20 @@ export async function recuperer(b: 'gog', discret: boolean): Promise<IssuePassag
   }
   const profil = etat.profilOuvert?.id;
   if (!profil) return 'reporte';
+  // 0.292.0 (relecture du 30/12) : la page de GOG ne montre plus toujours sa bannière ; en programmé, la récupération
+  // ne part que si Firehouse annonce un jeu offert GOG EN COURS (sinon jamais d'appel à GOG : pas de fenêtre montrée
+  // un jour sans jeu offert). Liste de Firehouse pas encore lue : reporté.
+  if (discret && b === 'gog') {
+    // La liste GARDÉE (aucun réseau), relue ici : la chaîne ne passe pas toujours par la relecture d'Epic avant.
+    try {
+      gratuits.offres = (await api.gratuitsOffres?.()) ?? gratuits.offres;
+    } catch {
+      // Gardée telle quelle.
+    }
+    if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
+    if (!gratuits.offres) return 'reporte';
+    if (!offresGog(gratuits.offres.offres ?? []).length) return 'fait';
+  }
   const dire = parleur(discret, profil);
   gratuits.boutique = b;
   try {

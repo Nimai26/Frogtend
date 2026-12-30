@@ -46,6 +46,11 @@ const { appels, reglages, toasts, profil, etatSimule, occupeCoeur, reponses, sur
 
 vi.mock('$lib/api', () => ({
   api: {
+    // 0.292.0 : la liste de Firehouse annonce un jeu offert GOG en cours (un passage GOG programmé la suit).
+    gratuitsOffres: async () => ({
+      offres: [{ boutique: 'gog', titre: 'Un jeu GOG', ids: { epic_slug: null, epic_namespace: null, gog_slug: null, ps_concept_id: null }, url: null, debut: null, fin: null, fin_approx: false, jaquette: null, type: 'jeu', recuperation: 'compte', boutique_cible: null, abonnement: null, plateformes: [], a_venir: false, coffre: false }],
+      releve_le: null, recue_le: 0, echec: false, sources: {},
+    }),
     gratuitsListe: async () => {
       appels.push('liste');
       return reponses.liste.map((j) => ({ ...j }));
@@ -199,6 +204,11 @@ const vider = async () => {
 };
 const jeu = (slug: string) => ({ boutique: 'epic', titre: slug, slug, fin: '', image: null, obtenu: false });
 
+const OFFRE_GOG = {
+  boutique: 'gog' as const, titre: 'Un jeu GOG', ids: { epic_slug: null, epic_namespace: null, gog_slug: null, ps_concept_id: null }, url: null, debut: null, fin: null,
+  fin_approx: false, jaquette: null, type: 'jeu' as const, recuperation: 'compte' as const, boutique_cible: null, abonnement: null, plateformes: [], a_venir: false, coffre: false,
+};
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(T0);
@@ -225,6 +235,8 @@ beforeEach(() => {
   reponses.verifier = async () => ({ connecte: null, retenue: null });
   oublierVerificationsEpic();
   gratuits.enCours = null;
+  // 0.292.0 : un passage GOG programmé ne part que si Firehouse annonce un jeu offert GOG en cours.
+  gratuits.offres = { offres: [OFFRE_GOG], releve_le: null, recue_le: 0, echec: false, sources: {} };
   // 0.281.0 : l'état Epic vu (expiré, à confirmer) ne passe jamais d'un test à l'autre.
   gratuits.epicExpiree = null;
   gratuits.epicConfirmable = null;
@@ -379,6 +391,33 @@ describe('toastAuBureau', () => {
     occupeInterface = false;
     montrerToastsEnAttente();
     expect(toasts).toEqual([[`${PREFIXE_GARDE}${MESSAGE_SESSION_EPIC_PERDUE}`, 'alerte', { jusquaFermeture: true }]]);
+  });
+});
+
+describe('0.292.0 : un passage GOG programmé suit la liste de Firehouse', () => {
+  it('aucun jeu offert GOG en cours : rien n’est demandé à GOG, le jour est fait', async () => {
+    let appels = 0;
+    reponses.gog = async () => {
+      appels++;
+      return { etat: 'faite', obtenus: ['A'], deja: 0, a_finir: 0 };
+    };
+    const { api } = await import('$lib/api');
+    const avant = api.gratuitsOffres;
+    const servie = { offres: [{ ...OFFRE_GOG, a_venir: true }, { ...OFFRE_GOG, boutique: 'epic' as const }], releve_le: null, recue_le: 0, echec: false, sources: {} };
+    (api as { gratuitsOffres: unknown }).gratuitsOffres = async () => servie;
+    try {
+      // La liste GARDÉE est relue avant le passage (même si l'interface en avait une plus ancienne avec GOG).
+      expect(await recuperer('gog', true)).toBe('fait');
+      (api as { gratuitsOffres: unknown }).gratuitsOffres = async () => null;
+      gratuits.offres = null;
+      expect(await recuperer('gog', true)).toBe('reporte');
+    } finally {
+      (api as { gratuitsOffres: unknown }).gratuitsOffres = avant;
+    }
+    expect(appels).toBe(0);
+    // Un clic de la personne part toujours (sa décision).
+    expect(await recuperer('gog', false)).toBe('fait');
+    expect(appels).toBe(1);
   });
 });
 
