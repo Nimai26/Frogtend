@@ -896,6 +896,8 @@ impl ExecuterOutil {
         }
         let cle = match o.get("cle") {
             None | Some(Value::Null) => None,
+            // Contrat 1.79 B : KHPCPatchManager n'est lancé QUE par `patcher_collection` (jamais `executer_outil`).
+            Some(Value::String(c)) if c.eq_ignore_ascii_case(crate::patchs_kh::CLE_OUTIL) => return Err(refus()),
             Some(Value::String(c)) if cle_outil_sure(c) => Some(c.clone()),
             Some(_) => return Err(refus()),
         };
@@ -1573,6 +1575,18 @@ mod tests {
             a[k] = v.clone();
             assert!(ExecuterOutil::depuis(&a).is_err(), "{k} = {v}");
         }
+    }
+
+    #[test]
+    fn executer_outil_ne_lance_jamais_khpcpatchmanager() {
+        for c in ["khpcpatchmanager", "KHPCPatchManager"] {
+            let mut a = action_bodyslide();
+            a["cle"] = json!(c);
+            assert!(ExecuterOutil::depuis(&a).is_err(), "{c} : seul patcher_collection le lance");
+        }
+        let mut a = action_bodyslide();
+        a["cle"] = json!("bodyslide");
+        assert!(ExecuterOutil::depuis(&a).is_ok());
     }
 
     #[test]

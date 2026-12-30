@@ -177,6 +177,251 @@ fn lancer_dans_un_job(_programme: &Path, _arguments: &[OsString], _dossier: &Pat
     FinOutil::Impossible
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Contrat 1.79 partie B, étape 2 : le lanceur À DIALOGUE (KHPCPatchManager pose une question sur son entrée standard,
+// puis attend une ligne vide à la fin). Même modèle que le lanceur ci-dessus : sans shell, sans élévation, créé suspendu
+// ET sans fenêtre, dans un Job `KILL_ON_JOB_CLOSE`, PID tenu (jamais pris pour le jeu), délai fermé par
+// `TerminateJobObject`. Sa sortie et ses erreurs sont lues chacune dans son fil, plafonnées ; l'entrée reste ouverte.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// D'où vient un morceau de ce qu'écrit l'outil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flux {
+    Sortie,
+    Erreurs,
+}
+
+/// Ce que l'écoute demande au lanceur après un morceau reçu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reponse {
+    /// Écrire ces octets sur l'entrée standard de l'outil.
+    Ecrire(Vec<u8>),
+    /// Arrêter l'outil tout de suite (le Job est fermé).
+    Arreter,
+}
+
+/// Lit ce qu'écrit l'outil, morceau par morceau (une question peut arriver SANS fin de ligne).
+pub trait Ecoute {
+    fn recu(&mut self, flux: Flux, octets: &[u8]) -> Vec<Reponse>;
+}
+
+/// Comment un dialogue s'est terminé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinDialogue {
+    /// Le programme s'est terminé de lui-même (son code de sortie n'est jamais lu : toujours 0 chez KHPCPatchManager).
+    Fini,
+    /// Le délai est passé : le Job a été fermé.
+    Delai,
+    /// L'écoute a demandé l'arrêt : le Job a été fermé.
+    Arrete,
+    /// Il a écrit plus que le plafond : le Job a été fermé.
+    TropDeSortie,
+    /// Windows demande l'élévation (740) : jamais faite.
+    Eleve,
+    /// Pas lancé (programme introuvable, Job impossible, test…).
+    Impossible,
+}
+
+/// Ce qu'un outil écrit au plus, par flux (au-delà : arrêt).
+pub const SORTIE_MAX_OCTETS: u64 = 16 * 1024 * 1024;
+
+/// Le lancement d'un outil à dialogue et l'état du jeu (simulés dans les tests).
+pub trait LanceurDialogue: Sync {
+    /// Lance `programme` avec `arguments` (jamais par un shell), dossier courant `dossier`, attend au plus `delai` ;
+    /// chaque morceau écrit par l'outil passe par `ecoute`, dont les réponses sont jouées aussitôt.
+    fn lancer(&self, programme: &Path, arguments: &[OsString], dossier: &Path, delai: Duration, ecoute: &mut dyn Ecoute) -> FinDialogue;
+    /// Un programme lancé depuis le dossier du jeu (hors outils de Frogtend en cours) ?
+    fn jeu_ouvert(&self, jeu: &Path) -> bool;
+    /// Frogtend tourne-t-il en administrateur ? (L'outil hériterait de ces droits : jamais lancé alors.)
+    fn frogtend_eleve(&self) -> bool;
+}
+
+/// Le lanceur à dialogue réel (Windows).
+pub struct LanceurDialogueReel;
+
+impl LanceurDialogue for LanceurDialogueReel {
+    fn lancer(&self, programme: &Path, arguments: &[OsString], dossier: &Path, delai: Duration, ecoute: &mut dyn Ecoute) -> FinDialogue {
+        // Jamais un vrai programme dans un test.
+        if cfg!(test) {
+            return FinDialogue::Impossible;
+        }
+        dialoguer_dans_un_job(programme, arguments, dossier, delai, ecoute)
+    }
+
+    fn jeu_ouvert(&self, jeu: &Path) -> bool {
+        if cfg!(test) {
+            return false;
+        }
+        !crate::lancement::processus_du_dossier(jeu).is_empty()
+    }
+
+    fn frogtend_eleve(&self) -> bool {
+        crate::clavier::frogtend_eleve()
+    }
+}
+
+/// Un morceau lu par un fil de lecture.
+enum Morceau {
+    Octets(Flux, Vec<u8>),
+    /// Le plafond du flux est dépassé.
+    Trop,
+}
+
+/// Lit `r` par morceaux dans son propre fil (plafond [`SORTIE_MAX_OCTETS`]) et les envoie au fil principal.
+fn lire_dans_un_fil(mut r: impl std::io::Read + Send + 'static, flux: Flux, tx: std::sync::mpsc::Sender<Morceau>) {
+    std::thread::spawn(move || {
+        let mut tampon = [0u8; 4096];
+        let mut total = 0u64;
+        loop {
+            match r.read(&mut tampon) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    total = total.saturating_add(n as u64);
+                    if total > SORTIE_MAX_OCTETS {
+                        let _ = tx.send(Morceau::Trop);
+                        break;
+                    }
+                    if tx.send(Morceau::Octets(flux, tampon[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Joue les réponses de l'écoute ; `true` : arrêt demandé.
+fn jouer(reponses: Vec<Reponse>, entree: &mut Option<std::process::ChildStdin>) -> bool {
+    use std::io::Write;
+    for r in reponses {
+        match r {
+            Reponse::Ecrire(o) => {
+                if let Some(s) = entree.as_mut() {
+                    if s.write_all(&o).and_then(|_| s.flush()).is_err() {
+                        *entree = None;
+                    }
+                }
+            }
+            Reponse::Arreter => return true,
+        }
+    }
+    false
+}
+
+/// L'attente d'un dialogue : à CHAQUE tour (un morceau reçu compris), le délai restant est recalculé — c'est lui qui
+/// borne l'attente du prochain morceau — puis la fin du programme est demandée (`fini`). Un outil qui écrit sans arrêt
+/// ne repousse donc jamais le délai.
+fn attendre_la_fin(rx: &std::sync::mpsc::Receiver<Morceau>, delai: Duration, ecoute: &mut dyn Ecoute, entree: &mut Option<std::process::ChildStdin>, fini: &mut dyn FnMut() -> Option<FinDialogue>) -> FinDialogue {
+    use std::sync::mpsc::RecvTimeoutError;
+    let debut = std::time::Instant::now();
+    loop {
+        let reste = delai.saturating_sub(debut.elapsed());
+        if reste.is_zero() {
+            return FinDialogue::Delai;
+        }
+        let pas = reste.min(Duration::from_millis(100));
+        match rx.recv_timeout(pas) {
+            Ok(Morceau::Octets(f, o)) => {
+                if jouer(ecoute.recu(f, &o), entree) {
+                    return FinDialogue::Arrete;
+                }
+            }
+            Ok(Morceau::Trop) => return FinDialogue::TropDeSortie,
+            Err(RecvTimeoutError::Timeout) => {}
+            // Les deux fils ont fini (tubes fermés) : on attend la fin du programme sans tourner à vide.
+            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(pas),
+        }
+        if let Some(f) = fini() {
+            return f;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn dialoguer_dans_un_job(programme: &Path, arguments: &[OsString], dossier: &Path, delai: Duration, ecoute: &mut dyn Ecoute) -> FinDialogue {
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::*;
+    const CREATE_SUSPENDED: u32 = 0x4;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const ERREUR_ELEVATION: i32 = 740;
+    // `Command` : CreateProcessW, sans shell, sans élévation ; chaque argument passé séparément ; suspendu ET sans
+    // fenêtre dans UN SEUL `creation_flags` (un second appel remplacerait le premier).
+    let mut enfant = match std::process::Command::new(programme)
+        .args(arguments)
+        .current_dir(dossier)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Ok(e) => e,
+        Err(e) if e.raw_os_error() == Some(ERREUR_ELEVATION) => return FinDialogue::Eleve,
+        Err(_) => return FinDialogue::Impossible,
+    };
+    let abandon = |enfant: &mut std::process::Child| {
+        let _ = enfant.kill();
+        let _ = enfant.wait();
+        FinDialogue::Impossible
+    };
+    // SAFETY: appels Win32 sur des handles valides (le job vient d'être créé ; l'enfant vit, suspendu) ; la structure est
+    // initialisée à zéro puis remplie ; le handle du job est fermé une seule fois, plus bas.
+    let job = unsafe {
+        let Ok(j) = CreateJobObjectW(None, None) else { return abandon(&mut enfant) };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let regle = SetInformationJobObject(j, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32);
+        if regle.is_err() || AssignProcessToJobObject(j, HANDLE(enfant.as_raw_handle())).is_err() {
+            let _ = CloseHandle(j);
+            return abandon(&mut enfant);
+        }
+        j
+    };
+    let _tenu = PidTenu::tenir(enfant.id());
+    let (tx, rx) = std::sync::mpsc::channel::<Morceau>();
+    if let Some(s) = enfant.stdout.take() {
+        lire_dans_un_fil(s, Flux::Sortie, tx.clone());
+    }
+    if let Some(s) = enfant.stderr.take() {
+        lire_dans_un_fil(s, Flux::Erreurs, tx.clone());
+    }
+    drop(tx);
+    let mut entree = enfant.stdin.take();
+    let fin = if !crate::cheatengine::relancer_fil_principal(enfant.id()) {
+        FinDialogue::Impossible
+    } else {
+        let mut fini = || match enfant.try_wait() {
+            Ok(Some(_)) => Some(FinDialogue::Fini),
+            Ok(None) => None,
+            Err(_) => Some(FinDialogue::Impossible),
+        };
+        attendre_la_fin(&rx, delai, ecoute, &mut entree, &mut fini)
+    };
+    // SAFETY: handle du job valide, fermé une seule fois ; `TerminateJobObject` ferme TOUT ce que l'outil a lancé.
+    unsafe {
+        let _ = TerminateJobObject(job, 1);
+        let _ = CloseHandle(job);
+    }
+    drop(entree);
+    let _ = enfant.wait();
+    // Ce qui restait dans les tubes (la dernière ligne écrite juste avant la fin) : lu, sans plus rien écrire.
+    if fin == FinDialogue::Fini {
+        let limite = std::time::Instant::now() + Duration::from_secs(2);
+        while let Ok(Morceau::Octets(f, o)) = rx.recv_timeout(limite.saturating_duration_since(std::time::Instant::now())) {
+            let _ = ecoute.recu(f, &o);
+        }
+    }
+    fin
+}
+
+#[cfg(not(windows))]
+fn dialoguer_dans_un_job(_programme: &Path, _arguments: &[OsString], _dossier: &Path, _delai: Duration, _ecoute: &mut dyn Ecoute) -> FinDialogue {
+    FinDialogue::Impossible
+}
+
 /// Un fichier vu dans l'instantané : taille et date (nanosecondes depuis 1970).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vu {
@@ -975,5 +1220,142 @@ pub(crate) mod tests {
         assert!(pids_outils().contains(&123_456));
         drop(_t);
         assert!(!pids_outils().contains(&123_456));
+    }
+
+    #[test]
+    fn lanceur_dialogue_reel_ne_lance_rien_dans_un_test() {
+        struct Rien;
+        impl Ecoute for Rien {
+            fn recu(&mut self, _f: Flux, _o: &[u8]) -> Vec<Reponse> {
+                panic!("rien ne doit être lu");
+            }
+        }
+        let exe = std::env::current_exe().unwrap();
+        let d = exe.parent().unwrap();
+        assert_eq!(LanceurDialogueReel.lancer(&exe, &[], d, Duration::from_secs(1), &mut Rien), FinDialogue::Impossible);
+        assert!(!LanceurDialogueReel.jeu_ouvert(d));
+    }
+
+    #[test]
+    fn dialogue_un_outil_qui_ecrit_sans_arret_ne_repousse_pas_le_delai() {
+        struct Compte(usize);
+        impl Ecoute for Compte {
+            fn recu(&mut self, _f: Flux, _o: &[u8]) -> Vec<Reponse> {
+                self.0 += 1;
+                Vec::new()
+            }
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Un faux outil bavard : un morceau toutes les 5 ms pendant 5 s (jamais fini de lui-même).
+        let bavard = std::thread::spawn(move || {
+            let debut = std::time::Instant::now();
+            while debut.elapsed() < Duration::from_secs(5) {
+                if tx.send(Morceau::Octets(Flux::Sortie, b"ligne\r\n".to_vec())).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let mut e = Compte(0);
+        let debut = std::time::Instant::now();
+        let fin = attendre_la_fin(&rx, Duration::from_millis(300), &mut e, &mut None, &mut || None);
+        let duree = debut.elapsed();
+        drop(rx);
+        let _ = bavard.join();
+        assert_eq!(fin, FinDialogue::Delai);
+        assert!(duree < Duration::from_secs(2), "délai repoussé : {duree:?}");
+        assert!(e.0 > 0, "les morceaux sont lus pendant l'attente");
+        // La fin du programme est vue même pendant un flot continu.
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..1000 {
+            tx.send(Morceau::Octets(Flux::Sortie, b"x".to_vec())).unwrap();
+        }
+        let mut n = 0;
+        let fin = attendre_la_fin(&rx, Duration::from_secs(30), &mut Compte(0), &mut None, &mut || {
+            n += 1;
+            (n == 3).then_some(FinDialogue::Fini)
+        });
+        assert_eq!(fin, FinDialogue::Fini);
+    }
+
+    /// La variable qui fait de l'exécutable des tests un faux outil à dialogue (test manuel ci-dessous seulement).
+    const FAUX_DIALOGUE: &str = "FROGTEND_FAUX_OUTIL_DIALOGUE";
+
+    /// L'ENFANT du test manuel : pose la question sans fin de ligne, relit la réponse, écrit « Done! » puis attend une
+    /// ligne vide (comme KHPCPatchManager). Ne fait rien sans la variable.
+    #[test]
+    #[ignore]
+    fn enfant_faux_outil_a_dialogue() {
+        use std::io::{BufRead, Write};
+        if std::env::var_os(FAUX_DIALOGUE).is_none() {
+            return;
+        }
+        let mut o = std::io::stdout();
+        write!(o, "please drag your ").unwrap();
+        o.flush().unwrap();
+        let mut l = String::new();
+        std::io::stdin().lock().read_line(&mut l).unwrap();
+        writeln!(o, "\nrecu [{}]", l.trim_end()).unwrap();
+        eprintln!("sur les erreurs");
+        writeln!(o, "Done!").unwrap();
+        o.flush().unwrap();
+        let mut fin = String::new();
+        std::io::stdin().lock().read_line(&mut fin).unwrap();
+    }
+
+    /// Test MANUEL du vrai lanceur à dialogue (Job, tubes, entrée ouverte, délai) : l'exécutable des tests relancé en
+    /// enfant (comme `sept_z`). Jamais dans la suite (`--ignored`, à la main, `--test-threads=1`).
+    #[test]
+    #[ignore]
+    fn lanceur_dialogue_reel_sur_l_executable_des_tests() {
+        if std::env::var_os(FAUX_DIALOGUE).is_some() {
+            return;
+        }
+        struct E {
+            lu: Vec<u8>,
+            erreurs: bool,
+            question: bool,
+            done: bool,
+        }
+        impl Ecoute for E {
+            fn recu(&mut self, f: Flux, o: &[u8]) -> Vec<Reponse> {
+                if f == Flux::Erreurs {
+                    self.erreurs = true;
+                    return Vec::new();
+                }
+                self.lu.extend_from_slice(o);
+                let t = String::from_utf8_lossy(&self.lu).into_owned();
+                let mut r = Vec::new();
+                if !self.question && t.contains("please drag your") {
+                    self.question = true;
+                    r.push(Reponse::Ecrire(b"C:\\Jeux\\KH\\Image\\en\r\n".to_vec()));
+                }
+                if !self.done && t.contains("Done!") {
+                    self.done = true;
+                    r.push(Reponse::Ecrire(b"\r\n".to_vec()));
+                }
+                r
+            }
+        }
+        std::env::set_var(FAUX_DIALOGUE, "1");
+        let exe = std::env::current_exe().unwrap();
+        let args: Vec<OsString> = ["mods_construction::tests::enfant_faux_outil_a_dialogue", "--exact", "--ignored", "--nocapture"].iter().map(OsString::from).collect();
+        let mut e = E { lu: Vec::new(), erreurs: false, question: false, done: false };
+        let fin = dialoguer_dans_un_job(&exe, &args, exe.parent().unwrap(), Duration::from_secs(60), &mut e);
+        std::env::remove_var(FAUX_DIALOGUE);
+        assert_eq!(fin, FinDialogue::Fini);
+        assert!(e.question && e.done && e.erreurs);
+        assert!(String::from_utf8_lossy(&e.lu).contains("recu [C:\\Jeux\\KH\\Image\\en]"));
+        // Sans réponse, le délai ferme le Job.
+        std::env::set_var(FAUX_DIALOGUE, "1");
+        struct Muet;
+        impl Ecoute for Muet {
+            fn recu(&mut self, _f: Flux, _o: &[u8]) -> Vec<Reponse> {
+                Vec::new()
+            }
+        }
+        let fin = dialoguer_dans_un_job(&exe, &args, exe.parent().unwrap(), Duration::from_secs(3), &mut Muet);
+        std::env::remove_var(FAUX_DIALOGUE);
+        assert_eq!(fin, FinDialogue::Delai);
     }
 }

@@ -15931,7 +15931,48 @@ async fn abriter_avant_mod(noyau: &Noyau, id: i64) -> Resultat<()> {
 /// choisi par la personne (alors seules les parties sont laissées ; le dossier d'un jeu de Firehouse est gardé comme
 /// toujours).
 pub(crate) async fn abriter_tout_avant_mod(noyau: &Noyau, id: i64, steam: bool) -> Resultat<()> {
-    let sans_abri = consommer_sans_abri(noyau, id, crate::abri_parties::DECLENCHEUR_AVANT_MOD).await;
+    abriter_tout_selon(noyau, id, steam, ChoixSansAbri::Consommer).await
+}
+
+/// Le choix « continuer sans abri » de la personne : il vaut pour une action qu'elle VIENT de demander (consommé), jamais
+/// pour une reprise automatique (contrat 1.79 B : la reprise des patchs de Kingdom Hearts au démarrage).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChoixSansAbri {
+    Consommer,
+    Jamais,
+}
+
+/// Le choix vaut-il pour cette opération ? `consommer` n'est appelé (le choix n'est pris) que pour `Consommer`.
+pub(crate) async fn sans_abri_selon<F: std::future::Future<Output = bool>>(choix: ChoixSansAbri, consommer: impl FnOnce() -> F) -> bool {
+    match choix {
+        ChoixSansAbri::Consommer => consommer().await,
+        ChoixSansAbri::Jamais => false,
+    }
+}
+
+#[cfg(test)]
+mod tests_sans_abri_reprise {
+    use super::*;
+
+    #[test]
+    fn reprise_ne_consomme_jamais_le_choix_sans_abri() {
+        let pris = std::sync::atomic::AtomicBool::new(false);
+        let consommer = || async {
+            pris.store(true, std::sync::atomic::Ordering::Relaxed);
+            true
+        };
+        // Reprise automatique : le choix n'est ni pris ni suivi (les parties sont mises à l'abri).
+        assert!(!tauri::async_runtime::block_on(sans_abri_selon(ChoixSansAbri::Jamais, consommer)));
+        assert!(!pris.load(std::sync::atomic::Ordering::Relaxed), "le choix reste pour l'action de la personne");
+        // Action demandée par la personne : le choix est consommé.
+        assert!(tauri::async_runtime::block_on(sans_abri_selon(ChoixSansAbri::Consommer, consommer)));
+        assert!(pris.load(std::sync::atomic::Ordering::Relaxed));
+    }
+}
+
+/// [`abriter_tout_avant_mod`], le choix « sans abri » consommé ou jamais.
+pub(crate) async fn abriter_tout_selon(noyau: &Noyau, id: i64, steam: bool, choix: ChoixSansAbri) -> Resultat<()> {
+    let sans_abri = sans_abri_selon(choix, || consommer_sans_abri(noyau, id, crate::abri_parties::DECLENCHEUR_AVANT_MOD)).await;
     if sans_abri {
         noyau.journaliser(&format!("jeu {id} : mod sans abri des parties (choix de la personne)"));
     }
@@ -16184,6 +16225,42 @@ pub async fn mods_installes(app: AppHandle, noyau: State<'_, Noyau>, id: i64) ->
     let op = outils_pc(&app).ok();
     let dossier = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none()).map(|i| std::path::PathBuf::from(&i.dossier)).filter(|d| d.is_dir());
     let occupe = noyau.utilise(id);
+    // Contrat 1.79 B : un geste interrompu sur les patchs de Kingdom Hearts (coupure pendant une remise ou un appel de
+    // KHPCPatchManager) est repris ici aussi, là où les constructions interrompues sont défaites — les parties d'abord à
+    // l'abri, puis les cibles remises depuis l'original vérifié ; RIEN n'est lancé.
+    // Une seule tentative par session et par jeu (ou après un nouveau geste interrompu) : cet écran est relu à chaque
+    // affichage, l'abri des parties n'est jamais refait à chaque fois — mais une reprise UTILE n'est jamais perdue : la
+    // tentative n'est notée qu'une fois le jeu occupé, et oubliée si l'abri échoue ou si le jeu est (ou s'ouvre) ouvert.
+    if let Some(d) = dossier.clone().filter(|d| reprise_permise(&j, d, occupe) && !crate::patchs_kh::sous_jeux_interrompus(d).is_empty()) {
+        let signature = crate::patchs_kh::signature_interruptions(&d);
+        let steam = j.installation.as_ref().and_then(|i| i.boutique.as_ref()).is_some_and(|b| b.source == "steam");
+        let buildid = buildid_steam(&j);
+        let j2 = j.clone();
+        let noyau_r = &noyau;
+        let journal = crate::patchs_kh::tenter_reprise(
+            id,
+            &signature,
+            || noyau_r.occuper_si_libre(id),
+            // Jamais le choix « continuer sans abri » : abri impossible → la marque reste, rien n'est remis.
+            || crate::patchs_kh::AbriFait::pour_reprise(noyau_r, id, steam),
+            |abri| async move {
+                tauri::async_runtime::spawn_blocking(move || {
+                    // La version de chaque sous-jeu : buildid Steam ET version de son programme (hors Steam aussi).
+                    let version = |s: &str| crate::patchs_kh::version_du_sous_jeu(&d, s, buildid.clone());
+                    // Le jeu revérifié fermé (boutique prête, aucun programme du dossier) APRÈS l'abri, avant chaque
+                    // sous-jeu, chaque copie et chaque renommage ; notre propre occupation ne compte pas.
+                    let libre = || reprise_permise(&j2, &d, false);
+                    crate::patchs_kh::reprendre_tout(&d, id, &version, &libre, abri)
+                })
+                .await
+                .ok()
+            },
+        )
+        .await;
+        if let Some(journal) = journal.filter(|j| !j.is_empty()) {
+            noyau.journaliser(&format!("jeu {id} : patchs KH {}", journal.join(", ")));
+        }
+    }
     let (l, echecs) = tauri::async_runtime::spawn_blocking(move || {
         // M3a : une mise à jour d'outil abandonnée par une coupure est remise d'abord (échecs au journal) — seulement si
         // le jeu peut être écrit À L'INSTANT (sinon elle attend : le retrait la fait aussi, après ses vérifications).

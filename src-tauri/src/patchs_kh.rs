@@ -1,6 +1,8 @@
 //! Contrat 1.79 partie B (30/12), ÉTAPE 1 : les patchs de Kingdom Hearts (`.kh2pcpatch`…) — l'ORIGINAL GARDÉ et la
-//! LIGNE des patchs, sans lancer aucun programme. Le dialogue avec KHPCPatchManager (étape 2) et LuaBackend (étape 3)
-//! viendront après : l'action `patcher_collection` est lue strictement, puis REFUSÉE (« attend la suite »).
+//! LIGNE des patchs, sans lancer aucun programme. ÉTAPE 2 : le dialogue avec KHPCPatchManager ([`appeler_ligne`], par
+//! le lanceur à dialogue de `mods_construction`), la relecture des plans avant de rejouer, l'archive d'un patch et la
+//! reprise au démarrage — rien n'est encore ouvert : l'action `patcher_collection` est lue strictement, puis REFUSÉE
+//! (« attend la suite ») tant que Seb ne l'a pas essayée avec nous. LuaBackend (étape 3) viendra après.
 //!
 //! Règles (contrat figé F.2/F.3, forme RÉELLE de Firehouse 4.158.1 — `fixtures/nexus179/plan-patch-kh2-ouvert-…json` —,
 //! conditions de Seb du 22/12) :
@@ -362,6 +364,14 @@ pub struct PatchPose {
     pub taille_octets: u64,
     /// L'identifiant du profil qui l'a posé (son archive est chez lui s'il est réservé).
     pub profil: String,
+    /// Le patch est RÉSERVÉ (public autre que `tous`) : aucune ligne d'écran n'est rendue pour un appel de la ligne.
+    /// Absent (ligne écrite avant ce champ) : réservé, par prudence.
+    #[serde(default = "vrai")]
+    pub reserve: bool,
+}
+
+fn vrai() -> bool {
+    true
 }
 
 /// La place des patchs de la ligne (somme des `taille_octets`), pour [`place_necessaire`].
@@ -580,9 +590,9 @@ pub fn ligne_apres_remplacement(patchs: &[PatchPose], ancien: &str, nouveau: Pat
     ligne_apres_ajout(&sans, nouveau)
 }
 
-/// Le patch de la ligne servi par ce plan, posé par ce profil.
-pub fn patch_pose(p: &PatchServi, profil: &str) -> PatchPose {
-    PatchPose { mod_local: p.mod_local.clone(), rang: p.rang, sha256: p.sha256.clone(), taille_octets: p.taille_octets, profil: profil.into() }
+/// Le patch de la ligne servi par ce plan, posé par ce profil ; `reserve` : le `public` du mod local n'est pas `tous`.
+pub fn patch_pose(p: &PatchServi, profil: &str, reserve: bool) -> PatchPose {
+    PatchPose { mod_local: p.mod_local.clone(), rang: p.rang, sha256: p.sha256.clone(), taille_octets: p.taille_octets, profil: profil.into(), reserve }
 }
 
 /// Les arguments d'UN appel avec toute la ligne : `-nobackup`, puis chaque archive dans l'ordre de la ligne (jamais le
@@ -797,6 +807,12 @@ pub enum Ecrasement {
 /// exigée, contrôlée AVANT le renommage. `Ecrasement::Jamais` : une destination déjà là fait refuser. Rend (empreinte,
 /// taille). Sur tout échec, le provisoire est retiré et `dest` n'est pas touché.
 pub fn copier_verifie(source: &Path, dest: &Path, attendu: Option<&str>, ecrasement: Ecrasement) -> Resultat<(String, u64)> {
+    copier_verifie_si(source, dest, attendu, ecrasement, &|| true)
+}
+
+/// [`copier_verifie`], avec `libre` revérifié JUSTE avant le renommage (le jeu a pu s'ouvrir pendant la copie) : faux,
+/// refus [`JEU_OUVERT`], le provisoire est retiré et `dest` n'est pas touché.
+fn copier_verifie_si(source: &Path, dest: &Path, attendu: Option<&str>, ecrasement: Ecrasement, libre: &dyn Fn() -> bool) -> Resultat<(String, u64)> {
     if ecrasement == Ecrasement::Jamais && std::fs::symlink_metadata(dest).is_ok() {
         return Err(Erreur::Refus(ORIGINAUX_INCONNUS.into()));
     }
@@ -833,6 +849,9 @@ pub fn copier_verifie(source: &Path, dest: &Path, attendu: Option<&str>, ecrasem
         // Relu juste avant le renommage : une destination apparue entre-temps n'est jamais écrasée.
         if ecrasement == Ecrasement::Jamais && std::fs::symlink_metadata(dest).is_ok() {
             return Err(Erreur::Refus(ORIGINAUX_INCONNUS.into()));
+        }
+        if !libre() {
+            return Err(Erreur::Refus(JEU_OUVERT.into()));
         }
         std::fs::rename(&tmp, dest)?;
         Ok((sha, n))
@@ -1188,6 +1207,14 @@ impl AbriFait {
         Ok(AbriFait { jeu_id })
     }
 
+    /// Pour la REPRISE automatique (au démarrage) : le même abri, mais le choix « continuer sans abri » n'est JAMAIS
+    /// consommé (il vaut pour une action que la personne vient de demander). Abri impossible : pas de preuve, la marque
+    /// reste, rien n'est remis (le prochain geste de la personne le dira : [`GESTE_A_REPRENDRE`]).
+    pub async fn pour_reprise(noyau: &crate::noyau::Noyau, jeu_id: i64, steam: bool) -> Resultat<Self> {
+        crate::commandes::abriter_tout_selon(noyau, jeu_id, steam, crate::commandes::ChoixSansAbri::Jamais).await?;
+        Ok(AbriFait { jeu_id })
+    }
+
     /// Le jeu dont les parties sont à l'abri.
     pub fn jeu_id(&self) -> i64 {
         self.jeu_id
@@ -1398,8 +1425,18 @@ fn preparer_remise(jeu: &Path, ligne: &LigneKh, vu: &VersionJeu, forcee: bool) -
 
 /// Remet chaque cible ; l'empreinte de l'original est contrôlée AVANT le renommage (jamais un fichier faux à sa place).
 fn faire_remise(r: &Remise) -> Resultat<usize> {
+    faire_remise_si(r, &|| true)
+}
+
+/// [`faire_remise`] pour la reprise : `libre` (le jeu fermé, sa boutique prête) revérifié juste avant CHAQUE copie et
+/// juste avant CHAQUE renommage d'une cible — le contrôle des empreintes a pu durer des minutes. Faux : refus
+/// [`JEU_OUVERT`], la marque reste (la reprise sera retentée).
+fn faire_remise_si(r: &Remise, libre: &dyn Fn() -> bool) -> Resultat<usize> {
     for (copie, cible, sha) in &r.a_remettre {
-        copier_verifie(copie, cible, Some(sha), Ecrasement::Permis)?;
+        if !libre() {
+            return Err(Erreur::Refus(JEU_OUVERT.into()));
+        }
+        copier_verifie_si(copie, cible, Some(sha), Ecrasement::Permis, libre)?;
     }
     Ok(r.a_remettre.len())
 }
@@ -1472,8 +1509,9 @@ fn date_s(t: std::io::Result<std::time::SystemTime>) -> Option<u64> {
 /// Retire du dossier du jeu les restes d'un geste interrompu, en les DÉPLAÇANT dans `restes/` (jamais effacés) :
 /// - dans `Image/<langue>/` : un nom NOUVEAU (absent des noms relevés avant le geste) ET de la forme
 ///   `<cible>_<horodate>.*` (ou un provisoire de Frogtend d'une cible) ET daté après la marque ;
-/// - dans `backup/` : ce que KHPCPatchManager y a mis pendant NOTRE appel — un nom absent de ceux relevés avant, daté
-///   après la marque, qui commence par une cible. Un fichier présent avant la marque reste (et bloque toujours) ;
+/// - dans `backup/` : ce que KHPCPatchManager y a mis pendant NOTRE appel, reconnu par le NOM seul — absent des noms
+///   relevés avant la marque, et qui commence par une cible. Pas de condition de date : l'outil y DÉPLACE l'original,
+///   qui garde sa date d'origine. Un fichier présent avant la marque reste (et bloque toujours) ;
 /// - `backup/` lui-même, seulement s'il n'existait pas avant, s'il est daté après la marque ET vide.
 ///
 /// Rend (retirés, laissés).
@@ -1483,8 +1521,8 @@ pub fn nettoyer_restes(jeu: &Path, sous_jeu: &str, etat: &EtatGeste) -> (usize, 
         return (0, 0);
     }
     let (mut retires, mut laisses) = (0, 0);
-    let mut deplacer = |p: &Path, m: &std::fs::Metadata, nouveau: bool| {
-        let apres_marque = date_s(m.modified()).is_some_and(|d| d >= etat.debut_s);
+    let mut deplacer = |p: &Path, m: &std::fs::Metadata, nouveau: bool, dater: bool| {
+        let apres_marque = !dater || date_s(m.modified()).is_some_and(|d| d >= etat.debut_s);
         if nouveau && m.is_file() && !crate::garde::est_un_lien(p) && apres_marque && deplacer_dans_restes(jeu, sous_jeu, etat.debut_s, p).is_ok() {
             retires += 1;
         } else {
@@ -1500,7 +1538,7 @@ pub fn nettoyer_restes(jeu: &Path, sous_jeu: &str, etat: &EtatGeste) -> (usize, 
             let nouveau = !etat.noms_avant.iter().any(|n| n.eq_ignore_ascii_case(&nom));
             let p = e.path();
             let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
-            deplacer(&p, &m, nouveau);
+            deplacer(&p, &m, nouveau, true);
         }
     }
     let backup = image.join("backup");
@@ -1514,7 +1552,8 @@ pub fn nettoyer_restes(jeu: &Path, sous_jeu: &str, etat: &EtatGeste) -> (usize, 
                 let nouveau = !etat.noms_backup_avant.iter().any(|n| n.eq_ignore_ascii_case(&nom));
                 let p = e.path();
                 let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
-                deplacer(&p, &m, nouveau);
+                // Le nom seul : un original DÉPLACÉ dans backup/ par l'outil garde sa date d'origine.
+                deplacer(&p, &m, nouveau, false);
             }
         }
     }
@@ -1537,6 +1576,14 @@ pub fn nettoyer_restes(jeu: &Path, sous_jeu: &str, etat: &EtatGeste) -> (usize, 
 /// Version inconnue ou changée, original abîmé : refus, la marque reste (rien n'est perdu). Sans état lisible :
 /// remise faite, aucun reste retiré.
 pub fn reprendre_apres_coupure(jeu: &Path, jeu_id: i64, ligne: &mut LigneKh, vu: &VersionJeu, abri: AbriFait) -> Resultat<Reprise> {
+    reprendre_un(jeu, jeu_id, ligne, vu, &abri, &|| true)
+}
+
+/// [`reprendre_apres_coupure`] avec une preuve d'abri prêtée (la reprise de TOUS les sous-jeux d'un même jeu, d'un
+/// seul abri : [`reprendre_tout`]).
+/// `libre` : le jeu peut-il être écrit À L'INSTANT — revérifié avant chaque copie et chaque renommage d'une cible, et
+/// avant de déplacer les restes (faux : refus [`JEU_OUVERT`], la marque reste).
+fn reprendre_un(jeu: &Path, jeu_id: i64, ligne: &mut LigneKh, vu: &VersionJeu, abri: &AbriFait, libre: &dyn Fn() -> bool) -> Resultat<Reprise> {
     let etat = lire_etat(jeu, &ligne.sous_jeu);
     if ligne.en_cours.is_none() && etat.is_none() {
         return Ok(Reprise::default());
@@ -1548,7 +1595,10 @@ pub fn reprendre_apres_coupure(jeu: &Path, jeu_id: i64, ligne: &mut LigneKh, vu:
     if !ligne.originaux.is_empty() {
         reparer_originaux(jeu, ligne)?;
         let r = preparer_remise(jeu, ligne, vu, true)?;
-        bilan.remis = faire_remise(&r)?;
+        bilan.remis = faire_remise_si(&r, libre)?;
+    }
+    if !libre() {
+        return Err(Erreur::Refus(JEU_OUVERT.into()));
     }
     if let Some(e) = &etat {
         let (r, l) = nettoyer_restes(jeu, &ligne.sous_jeu, e);
@@ -1559,6 +1609,828 @@ pub fn reprendre_apres_coupure(jeu: &Path, jeu_id: i64, ligne: &mut LigneKh, vu:
     ligne.a_rejouer = !ligne.patchs.is_empty();
     effacer_marque(jeu, ligne)?;
     Ok(bilan)
+}
+
+/// Les sous-jeux de ce jeu dont un geste a été interrompu (marque dans la ligne, ou état écrit).
+pub fn sous_jeux_interrompus(jeu: &Path) -> Vec<String> {
+    EXTENSIONS
+        .iter()
+        .map(|(_, s)| *s)
+        .filter(|s| matches!(lire_ligne(jeu, s), Ok(Some(l)) if l.en_cours.is_some()) || lire_etat(jeu, s).is_some())
+        .map(String::from)
+        .collect()
+}
+
+/// Au démarrage (là où les constructions interrompues sont défaites) : chaque geste interrompu sur les patchs de ce jeu
+/// est repris, d'un seul abri ; RIEN n'est lancé. Rend le journal (identifiants et nombres seulement).
+/// `version` : la version vue de chaque sous-jeu ([`version_du_sous_jeu`]) ; `libre` : le jeu peut-il être écrit À
+/// L'INSTANT (fermé, boutique prête) — revérifié juste avant CHAQUE geste, l'abri ayant pu durer.
+pub fn reprendre_tout(jeu: &Path, jeu_id: i64, version: &dyn Fn(&str) -> VersionJeu, libre: &dyn Fn() -> bool, abri: AbriFait) -> BilanReprise {
+    let mut bilan = BilanReprise::default();
+    let journal = &mut bilan.journal;
+    for s in sous_jeux_interrompus(jeu) {
+        if !libre() {
+            journal.push(format!("{s} reprise jeu ouvert, marque gardee"));
+            bilan.a_retenter = true;
+            continue;
+        }
+        let vu = &version(&s);
+        let mut l = match lire_ligne(jeu, &s) {
+            Ok(Some(l)) => l,
+            Ok(None) => nouvelle_ligne(&s),
+            Err(_) => {
+                journal.push(format!("{s} reprise ligne illisible"));
+                continue;
+            }
+        };
+        match reprendre_un(jeu, jeu_id, &mut l, vu, &abri, libre) {
+            Ok(b) => journal.push(format!("{s} reprise remis {} retires {} laisses {}", b.remis, b.retires, b.laisses)),
+            // Le jeu ouvert PENDANT la reprise : la marque reste, la reprise sera retentée (jamais perdue).
+            Err(Erreur::Refus(m)) if m == JEU_OUVERT => {
+                journal.push(format!("{s} reprise jeu ouvert, marque gardee"));
+                bilan.a_retenter = true;
+            }
+            Err(_) => journal.push(format!("{s} reprise refusee")),
+        }
+    }
+    bilan
+}
+
+/// Le bilan de [`reprendre_tout`] : le journal (identifiants et nombres) et `a_retenter` — un sous-jeu n'a pas pu être
+/// repris parce que le jeu était (ou s'est) ouvert : la tentative est oubliée, la reprise revient à l'affichage suivant.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BilanReprise {
+    pub journal: Vec<String>,
+    pub a_retenter: bool,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// ÉTAPE 2 (contrat F.3, étapes 4 à 6) : l'appel de KHPCPatchManager, par le lanceur à dialogue
+// (`mods_construction::LanceurDialogue`). Rien de tout cela n'est ouvert à la personne : l'action `patcher_collection`
+// reste refusée dans le plan (`attend_la_suite`) tant que Seb ne l'a pas essayée avec nous.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Frogtend tourne en administrateur : l'outil hériterait de ces droits.
+pub const FROGTEND_ADMIN: &str = "Frogtend tourne en administrateur : il ne lance pas l'outil des patchs avec ces droits. Relance Frogtend normalement. Rien n'est fait.";
+
+/// Le jeu est ouvert.
+pub const JEU_OUVERT: &str = "Le jeu est ouvert : ferme-le avant de poser les patchs. Rien n'est fait.";
+
+/// L'outil n'est plus celui que Frogtend a installé.
+pub const OUTIL_MODIFIE: &str = "L'outil des patchs (KHPCPatchManager) n'est plus celui que Frogtend a installé, ou un autre programme est à côté de lui : il n'est pas lancé. Réinstalle-le depuis « Mes mods ».";
+
+/// Le dossier à donner à l'outil n'est pas en caractères simples.
+pub const CHEMIN_NON_ASCII: &str = "Le chemin du dossier du jeu contient des lettres accentuées ou des caractères spéciaux : l'outil des patchs ne saurait pas le lire. Rien n'est fait. Déplace le jeu dans un dossier au nom simple (sans accents).";
+
+/// Un patch de la ligne n'est plus servi à ce profil (404 ou refus) : message NEUTRE.
+pub const PATCH_INDISPONIBLE: &str = "Un patch de ce jeu n'est plus disponible pour ce profil : la ligne de patchs n'est pas rejouée. Rien n'est changé.";
+
+/// Un patch de la ligne a changé chez Firehouse : nouvel accord.
+pub const NOUVEL_ACCORD: &str = "Un patch de ce jeu a changé chez Firehouse depuis ton accord : relis ce qui sera posé avant de dire oui. Rien n'est changé.";
+
+/// L'appel n'a pas abouti (les fichiers d'origine sont remis).
+pub const APPEL_ECHOUE: &str = "La pose des patchs n'a pas abouti : les fichiers d'origine du jeu sont remis.";
+
+/// Un fichier hors des cibles a changé, pour un jeu qui n'est pas de Steam (jamais parler de Steam à un jeu Epic).
+pub const FICHIER_HORS_CIBLES_AUTRE: &str = "Un fichier du jeu que ce patch ne devait pas toucher a changé : Frogtend s'arrête. Fais vérifier les fichiers du jeu par sa boutique (dans Epic : « Gérer » puis « Vérifier »).";
+
+/// Le jeu a été ouvert pendant la préparation.
+pub const JEU_OUVERT_PENDANT: &str = "Le jeu a été ouvert pendant la préparation des patchs : rien n'est lancé, les fichiers d'origine sont remis.";
+
+/// Le message d'un code d'échec de [`FinAppel`] ; `steam` : le jeu est un jeu Steam.
+pub fn message_echec(code: &str, steam: bool) -> &'static str {
+    match code {
+        "outil_modifie" => OUTIL_MODIFIE,
+        "hors_cibles" if steam => FICHIER_HORS_CIBLES,
+        "hors_cibles" => FICHIER_HORS_CIBLES_AUTRE,
+        "eleve" => FROGTEND_ADMIN,
+        "jeu_ouvert" => JEU_OUVERT_PENDANT,
+        _ => APPEL_ECHOUE,
+    }
+}
+
+/// Le programme de chaque sous-jeu, à la racine de la collection (sa `ProductVersion` dit la version du jeu hors
+/// Steam). À confirmer sur le dossier de Seb au premier essai.
+pub fn exe_du_sous_jeu(sous_jeu: &str) -> Option<&'static str> {
+    match sous_jeu {
+        "kingdomheartsfinalmix" => Some("KINGDOM HEARTS FINAL MIX.exe"),
+        "kingdomhearts2finalmix" => Some("KINGDOM HEARTS II FINAL MIX.exe"),
+        "kingdomheartsbirthbysleepfinalmix" => Some("KINGDOM HEARTS Birth by Sleep FINAL MIX.exe"),
+        "kingdomheartsrechainofmemories" => Some("KINGDOM HEARTS Re_Chain of Memories.exe"),
+        _ => None,
+    }
+}
+
+/// La version d'un sous-jeu vue maintenant : le buildid Steam (s'il y en a un) ET la version de son programme (lue sans
+/// l'exécuter ; un lien : inconnue).
+pub fn version_du_sous_jeu(jeu: &Path, sous_jeu: &str, buildid: Option<String>) -> VersionJeu {
+    let version_exe = exe_du_sous_jeu(sous_jeu).map(|e| jeu.join(e)).filter(|p| !crate::garde::lien_entre(jeu, p) && fichier_ordinaire(p)).and_then(|p| crate::mods::version_produit(&p));
+    VersionJeu { buildid, version_exe }
+}
+
+/// Les reprises déjà tentées dans cette session de Frogtend : jeu → signature des gestes interrompus.
+static REPRISES_TENTEES: std::sync::Mutex<std::collections::BTreeMap<i64, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// La signature des gestes interrompus d'un jeu : par sous-jeu, le CONTENU de son état (`en_cours.json`) et la marque de
+/// sa ligne — jamais une date ni une taille de `ligne.json`, qu'une reprise refusée peut réécrire (la réparation des
+/// originaux) sans que le geste interrompu ait changé. Elle change seulement si un NOUVEAU geste est interrompu.
+pub fn signature_interruptions(jeu: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    sous_jeux_interrompus(jeu)
+        .iter()
+        .map(|s| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            fichier_etat(jeu, s).ok().filter(|f| std::fs::metadata(f).is_ok_and(|m| m.len() <= 4 * 1024 * 1024)).and_then(|f| std::fs::read(f).ok()).hash(&mut h);
+            let marque = lire_ligne(jeu, s).ok().flatten().and_then(|l| l.en_cours).map(|g| format!("{g:?}"));
+            format!("{s}:{:016x}:{:?}", h.finish(), marque)
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// La reprise de ce jeu a-t-elle déjà été tentée dans cette session avec cette signature ?
+pub fn reprise_deja_tentee(jeu_id: i64, signature: &str) -> bool {
+    REPRISES_TENTEES.lock().map(|t| t.get(&jeu_id).is_some_and(|s| s == signature)).unwrap_or(true)
+}
+
+fn noter_reprise(jeu_id: i64, signature: &str) {
+    if let Ok(mut t) = REPRISES_TENTEES.lock() {
+        t.insert(jeu_id, signature.to_string());
+    }
+}
+
+fn oublier_reprise(jeu_id: i64) {
+    if let Ok(mut t) = REPRISES_TENTEES.lock() {
+        t.remove(&jeu_id);
+    }
+}
+
+/// Le déroulé d'une reprise au démarrage (`mods_installes`, appelé à chaque affichage) : tentée qu'UNE fois par session
+/// et par jeu (ou de nouveau si la signature change), jamais un abri des parties à chaque affichage — MAIS une reprise
+/// utile n'est jamais perdue. La tentative n'est notée qu'APRÈS l'occupation du jeu (`occuper`) ; elle est OUBLIÉE (la
+/// reprise revient à l'affichage suivant) si l'abri échoue, si la reprise s'arrête, ou si le jeu était ou s'est ouvert
+/// (`a_retenter`). Rend le journal, ou `None` si rien n'est tenté.
+pub async fn tenter_reprise<G, FA, FR>(jeu_id: i64, signature: &str, occuper: impl FnOnce() -> Option<G>, abriter: impl FnOnce() -> FA, reprendre: impl FnOnce(AbriFait) -> FR) -> Option<Vec<String>>
+where
+    FA: std::future::Future<Output = Resultat<AbriFait>>,
+    FR: std::future::Future<Output = Option<BilanReprise>>,
+{
+    if reprise_deja_tentee(jeu_id, signature) {
+        return None;
+    }
+    let _occupe = occuper()?;
+    // Relu une fois occupé : une autre voie a pu la tenter entre-temps.
+    if reprise_deja_tentee(jeu_id, signature) {
+        return None;
+    }
+    noter_reprise(jeu_id, signature);
+    let abri = match abriter().await {
+        Ok(a) => a,
+        Err(_) => {
+            oublier_reprise(jeu_id);
+            return Some(vec!["patchs reprise sans abri, rien n'est remis".into()]);
+        }
+    };
+    match reprendre(abri).await {
+        Some(b) => {
+            if b.a_retenter {
+                oublier_reprise(jeu_id);
+            }
+            Some(b.journal)
+        }
+        None => {
+            oublier_reprise(jeu_id);
+            Some(vec!["patchs reprise arretee".into()])
+        }
+    }
+}
+
+/// La taille de `restes/` d'un sous-jeu (jamais nettoyé seul : l'interface proposera de le vider, avec un accord). Les
+/// liens ne sont pas suivis ; plafonné en nombre d'entrées.
+pub fn taille_restes(jeu: &Path, sous_jeu: &str) -> u64 {
+    let Ok(d) = dossier_sous_jeu(jeu, sous_jeu) else { return 0 };
+    let mut pile = vec![d.join("restes")];
+    let (mut total, mut vus) = (0u64, 0usize);
+    while let Some(d) = pile.pop() {
+        if crate::garde::est_un_lien(&d) {
+            continue;
+        }
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            vus += 1;
+            if vus > RELEVE_MAX {
+                return total;
+            }
+            let p = e.path();
+            match std::fs::symlink_metadata(&p) {
+                Ok(m) if m.is_dir() && !crate::garde::est_un_lien(&p) => pile.push(p),
+                Ok(m) if m.is_file() => total = total.saturating_add(m.len()),
+                _ => {}
+            }
+        }
+    }
+    total
+}
+
+/// L'état des patchs d'un sous-jeu sur ce PC (pour l'interface : nombres seulement, jamais un nom de patch).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct EtatSousJeu {
+    pub sous_jeu: String,
+    pub patchs: usize,
+    pub a_rejouer: bool,
+    pub interrompu: bool,
+    /// Les octets gardés dans `restes/` (à vider plus tard, avec un accord).
+    pub restes_octets: u64,
+}
+
+/// L'état d'un sous-jeu (ligne illisible : refus).
+pub fn etat_sous_jeu(jeu: &Path, sous_jeu: &str) -> Resultat<EtatSousJeu> {
+    let l = lire_ligne(jeu, sous_jeu)?.unwrap_or_else(|| nouvelle_ligne(sous_jeu));
+    Ok(EtatSousJeu { sous_jeu: sous_jeu.into(), patchs: l.patchs.len(), a_rejouer: l.a_rejouer, interrompu: l.en_cours.is_some() || lire_etat(jeu, sous_jeu).is_some(), restes_octets: taille_restes(jeu, sous_jeu) })
+}
+
+/// Au plus ce nombre de lignes d'écran rendues après un échec.
+pub const LIGNES_ECRAN_MAX: usize = 12;
+
+/// Une ligne d'écran rendue, au plus (caractères).
+pub const LIGNE_ECRAN_MAX: usize = 240;
+
+/// Une ligne sans fin de ligne n'est gardée qu'à ce plafond (octets) : au-delà, elle est lue comme une ligne.
+const EN_COURS_MAX: usize = 64 * 1024;
+
+/// Le dialogue avec KHPCPatchManager (contrat F.3 étape 5) : la QUESTION est cherchée dans le tampon, sans attendre de
+/// fin de ligne (« please drag your » s'affiche sans retour à la ligne) ; la première fois, le chemin absolu du dossier
+/// choisi est écrit, puis `\r\n` ; une seconde fois (l'outil n'a pas reconnu le dossier et redemande), arrêt. Dès la
+/// réussite (« Done! ») ou un échec écrit, une ligne vide libère le `ReadLine` final. Les dernières lignes d'écran sont
+/// gardées (plafonnées), jamais journalisées.
+pub struct Conversation {
+    question: Vec<u8>,
+    succes: String,
+    echecs: Vec<String>,
+    reponse: Vec<u8>,
+    en_cours: [Vec<u8>; 2],
+    /// Le nombre de fois où la question a été posée.
+    pub questions: u32,
+    /// La ligne de réussite a été lue.
+    pub succes_vu: bool,
+    /// Une ligne contient l'un des échecs.
+    pub echec_vu: bool,
+    libere: bool,
+    ecran: std::collections::VecDeque<String>,
+}
+
+fn chercher(tampon: &[u8], motif: &[u8]) -> Option<usize> {
+    if motif.is_empty() || tampon.len() < motif.len() {
+        return None;
+    }
+    tampon.windows(motif.len()).position(|w| w == motif)
+}
+
+impl Conversation {
+    /// `dossier` : le chemin absolu du dossier choisi, déjà vérifié par [`chemin_repondable`].
+    pub fn new(question: &str, succes: &str, echecs: &[String], dossier: &[u8]) -> Self {
+        let mut reponse = dossier.to_vec();
+        reponse.extend_from_slice(b"\r\n");
+        Conversation { question: question.as_bytes().to_vec(), succes: succes.into(), echecs: echecs.to_vec(), reponse, en_cours: [Vec::new(), Vec::new()], questions: 0, succes_vu: false, echec_vu: false, libere: false, ecran: Default::default() }
+    }
+
+    fn noter(&mut self, texte: &str) {
+        if self.echecs.iter().any(|e| texte.contains(e.as_str())) {
+            self.echec_vu = true;
+        }
+        if texte.contains(self.succes.as_str()) {
+            self.succes_vu = true;
+        }
+    }
+
+    fn ligne(&mut self, octets: &[u8]) {
+        let t = String::from_utf8_lossy(octets).into_owned();
+        self.noter(&t);
+        let propre: String = t.chars().filter(|c| !c.is_control()).take(LIGNE_ECRAN_MAX).collect();
+        if !propre.trim().is_empty() {
+            self.ecran.push_back(propre);
+            while self.ecran.len() > LIGNES_ECRAN_MAX {
+                self.ecran.pop_front();
+            }
+        }
+    }
+
+    /// À la fin du programme : ce qui restait sans fin de ligne est lu comme une ligne.
+    pub fn finir(&mut self) {
+        for i in 0..2 {
+            let reste = std::mem::take(&mut self.en_cours[i]);
+            if !reste.is_empty() {
+                self.ligne(&reste);
+            }
+        }
+    }
+
+    /// Les dernières lignes d'écran (plafonnées).
+    pub fn ecran(&self) -> Vec<String> {
+        self.ecran.iter().cloned().collect()
+    }
+}
+
+impl crate::mods_construction::Ecoute for Conversation {
+    fn recu(&mut self, flux: crate::mods_construction::Flux, octets: &[u8]) -> Vec<crate::mods_construction::Reponse> {
+        use crate::mods_construction::{Flux, Reponse};
+        let i = if flux == Flux::Sortie { 0 } else { 1 };
+        let mut r = Vec::new();
+        self.en_cours[i].extend_from_slice(octets);
+        // 1. La question, dans le tampon (sans fin de ligne).
+        while let Some(p) = chercher(&self.en_cours[i], &self.question) {
+            self.questions += 1;
+            self.en_cours[i].drain(..p + self.question.len());
+            if self.questions > 1 {
+                r.push(Reponse::Arreter);
+                return r;
+            }
+            r.push(Reponse::Ecrire(self.reponse.clone()));
+        }
+        // 2. Les lignes finies.
+        while let Some(p) = self.en_cours[i].iter().position(|b| *b == b'\n') {
+            let l: Vec<u8> = self.en_cours[i].drain(..=p).collect();
+            self.ligne(&l);
+        }
+        // 3. Une ligne sans fin trop longue : lue comme une ligne (la fin, qui peut commencer une question, est gardée).
+        if self.en_cours[i].len() > EN_COURS_MAX {
+            let garde = self.question.len().min(self.en_cours[i].len());
+            let coupe = self.en_cours[i].len() - garde;
+            let l: Vec<u8> = self.en_cours[i].drain(..coupe).collect();
+            self.ligne(&l);
+        }
+        // 4. La réussite ou un échec écrit SANS fin de ligne.
+        let partiel = String::from_utf8_lossy(&self.en_cours[i]).into_owned();
+        self.noter(&partiel);
+        if (self.succes_vu || self.echec_vu) && !self.libere {
+            self.libere = true;
+            r.push(Reponse::Ecrire(b"\r\n".to_vec()));
+        }
+        r
+    }
+}
+
+/// Le chemin à écrire sur l'entrée de l'outil : absolu, en ASCII imprimable seulement (l'outil lit sa console dans la
+/// page de code de Windows : un accent n'y arriverait pas intact). Sinon `None` : refus AVANT l'appel.
+pub fn chemin_repondable(p: &Path) -> Option<Vec<u8>> {
+    let s = p.to_str()?;
+    (p.is_absolute() && !s.is_empty() && s.bytes().all(|b| (0x20..=0x7e).contains(&b))).then(|| s.as_bytes().to_vec())
+}
+
+/// Le programme d'un outil de portée `pc` (dans SON dossier du dossier des outils), s'il est EXACTEMENT celui que
+/// Frogtend a posé : un seul `.exe` noté au manifeste, à la racine de son dossier, qui vaut son empreinte ; et aucun
+/// autre programme ni réglage de chargement (`.dll`, `.exe`, `.asi`, `.config`, sous-dossiers compris) que ceux du
+/// manifeste, inchangés. Aucun lien.
+pub fn programme_intact(dossier: &Path, fichiers: &[crate::mods::Pose]) -> Option<PathBuf> {
+    if !dossier.is_absolute() || crate::garde::est_un_lien(dossier) || !dossier.is_dir() {
+        return None;
+    }
+    let a_lui = |rel: &str| fichiers.iter().find(|p| p.racine == crate::mods::RACINE_JEU && p.chemin.eq_ignore_ascii_case(rel));
+    let intact = |rel: &str| {
+        a_lui(rel).is_some_and(|p| {
+            let f = dossier.join(rel);
+            !crate::garde::lien_entre(dossier, &f) && fichier_ordinaire(&f) && crate::sauvegarde::empreinte(&f).is_ok_and(|s| s.eq_ignore_ascii_case(&p.sha256_pose))
+        })
+    };
+    let exes: Vec<&crate::mods::Pose> = fichiers.iter().filter(|p| p.racine == crate::mods::RACINE_JEU && p.chemin.to_ascii_lowercase().ends_with(".exe")).collect();
+    let [exe] = exes.as_slice() else { return None };
+    if exe.chemin.contains(['/', '\\']) || !intact(&exe.chemin) {
+        return None;
+    }
+    let mut pile = vec![dossier.to_path_buf()];
+    let mut vus = 0usize;
+    while let Some(d) = pile.pop() {
+        for e in std::fs::read_dir(&d).ok()? {
+            let p = e.ok()?.path();
+            vus += 1;
+            if vus > RELEVE_MAX || crate::garde::est_un_lien(&p) {
+                return None;
+            }
+            let m = std::fs::symlink_metadata(&p).ok()?;
+            if m.is_dir() {
+                pile.push(p);
+                continue;
+            }
+            let rel = p.strip_prefix(dossier).ok()?.to_string_lossy().replace('\\', "/");
+            // `.dll`, `.exe`, `.asi` (EXTENSIONS_PROGRAMME) ET `.config` : un `KHPCPatchManager.exe.config` déposé à côté
+            // peut rediriger le chargement de .NET.
+            if (crate::mods::est_un_programme(&rel) || rel.to_ascii_lowercase().ends_with(".config")) && !intact(&rel) {
+                return None;
+            }
+        }
+    }
+    Some(dossier.join(&exe.chemin))
+}
+
+/// Les empreintes des programmes (`.exe`) de KHPCPatchManager tel que Frogtend l'a installé pour le PC (son manifeste
+/// d'outil) : aucune si l'outil n'est pas installé.
+pub fn empreintes_khpcpatchmanager(op: Option<&crate::mods::OutilsPc>) -> Vec<String> {
+    op.and_then(|op| crate::mods::outil_pose(&op.garde, CLE_OUTIL))
+        .map(|m| m.fichiers.iter().filter(|p| p.chemin.to_ascii_lowercase().ends_with(".exe")).map(|p| p.sha256_pose.to_ascii_lowercase()).collect())
+        .unwrap_or_default()
+}
+
+/// Ce programme vaut-il KHPCPatchManager (une de ses empreintes) ? Jamais lancé ailleurs que par `patcher_collection`.
+pub fn programme_de_khpcpatchmanager(programme: &Path, empreintes: &[String]) -> bool {
+    !empreintes.is_empty() && fichier_ordinaire(programme) && crate::sauvegarde::empreinte(programme).is_ok_and(|s| empreintes.iter().any(|e| e.eq_ignore_ascii_case(&s)))
+}
+
+/// [`programme_intact`] pour l'outil `cle` installé pour tout le PC (manifeste dans la garde des outils du PC).
+pub fn outil_pc_intact(op: &crate::mods::OutilsPc, cle: &str) -> Option<PathBuf> {
+    let m = crate::mods::outil_pose(&op.garde, cle).filter(|m| m.etat == "installe")?;
+    let dossier = op.dossier_de(cle).ok()?;
+    programme_intact(&dossier, &m.fichiers)
+}
+
+/// Le nom de l'archive d'un patch sur le PC (celui du téléchargement d'un mod local : `local-<id>.archive`).
+pub fn nom_archive(p: &PatchPose) -> String {
+    format!("local-{}.archive", p.mod_local)
+}
+
+/// Le nom de l'archive PASSÉE à l'outil : `local-<id><extension servie>` (`local-<id>.kh2pcpatch`) — KHPCPatchManager
+/// reconnaît un patch à son extension. Une extension hors de la liste fermée : `None`.
+pub fn nom_patch(p: &PatchPose, extension: &str) -> Option<String> {
+    sous_jeu_de(extension).map(|_| format!("local-{}{extension}", p.mod_local))
+}
+
+/// L'archive est-elle celle du patch (fichier ordinaire, taille et empreinte) ?
+pub fn archive_verifiee(chemin: &Path, p: &PatchPose) -> bool {
+    fichier_ordinaire(chemin) && std::fs::metadata(chemin).is_ok_and(|m| m.len() == p.taille_octets) && crate::sauvegarde::empreinte(chemin).is_ok_and(|s| s.eq_ignore_ascii_case(&p.sha256))
+}
+
+/// L'archive d'un patch pour le profil ouvert : dans le dossier COMMUN du jeu, ou — seulement pour un patch posé par
+/// CE profil — dans son dossier réservé. Vérifiée (taille, empreinte) ; sinon `None` (refus neutre de rejouer).
+pub fn chemin_archive(p: &PatchPose, extension: &str, commun: &Path, profil_ouvert: &str, dossier_reserve: &Path) -> Option<PathBuf> {
+    let nom = nom_patch(p, extension)?;
+    let mut c = vec![commun.join(&nom)];
+    if p.profil == profil_ouvert {
+        c.push(dossier_reserve.join(&nom));
+    }
+    c.into_iter().find(|x| x.is_absolute() && archive_verifiee(x, p))
+}
+
+/// Après le téléchargement : l'archive reçue (`local-<id>.archive`), vérifiée, est RENOMMÉE `local-<id><extension>` à
+/// côté (même disque : aucune copie). Rend le nouveau chemin.
+pub fn renommer_en_patch(recue: &Path, p: &PatchPose, extension: &str) -> Resultat<PathBuf> {
+    let nom = nom_patch(p, extension).ok_or_else(hors_regles)?;
+    if recue.file_name().and_then(|n| n.to_str()) != Some(nom_archive(p).as_str()) || !archive_verifiee(recue, p) {
+        return Err(crate::mods::code("plan_change", Erreur::Conflit(NOUVEL_ACCORD.into())));
+    }
+    let dest = recue.with_file_name(nom);
+    std::fs::rename(recue, &dest)?;
+    if !archive_verifiee(&dest, p) {
+        return Err(crate::mods::code("plan_change", Erreur::Conflit(NOUVEL_ACCORD.into())));
+    }
+    // Les fichiers de Frogtend laissés par le téléchargement à côté (`local-<id>.nom`, `local-<id>.etag`) : de CET id
+    // seulement, et seulement des fichiers ordinaires (jamais un lien ni un dossier).
+    for ext in ["nom", "etag"] {
+        let f = recue.with_extension(ext);
+        if fichier_ordinaire(&f) {
+            let _ = std::fs::remove_file(&f);
+        }
+    }
+    Ok(dest)
+}
+
+/// Télécharge l'archive d'un patch par la route du mod local (`depuis`), avec reprise et contrôle de l'empreinte ; un
+/// patch RÉSERVÉ va dans le dossier du profil. L'archive reçue doit être celle de la ligne (taille, empreinte) : sinon
+/// nouvel accord. (Aujourd'hui `sorte_posable` refuse encore `patch_kh` : rien n'est téléchargé avant l'ouverture.)
+#[allow(clippy::too_many_arguments)]
+pub async fn telecharger_patch(
+    relais: &crate::nexus_relais::Relais<'_>,
+    source: &crate::source::Source,
+    domaine: &str,
+    p: &PatchPose,
+    extension: &str,
+    local: &crate::nexus_relais::ModLocal,
+    dossier_profil: &Path,
+    garde: &Path,
+    arret: &std::sync::atomic::AtomicBool,
+    progres: &(dyn Fn(&'static str, u64, u64) + Send + Sync),
+) -> Resultat<PathBuf> {
+    if local.mod_local != p.mod_local {
+        return Err(hors_regles());
+    }
+    let dossier = crate::commandes::mods_pc::dossier_de_travail(dossier_profil, garde, Some(local));
+    // Déjà reçue et renommée (un appel précédent) : gardée si elle vaut encore taille et empreinte.
+    let deja = dossier.join(nom_patch(p, extension).ok_or_else(hors_regles)?);
+    if archive_verifiee(&deja, p) {
+        return Ok(deja);
+    }
+    let cible = crate::nexus_relais::Cible::Local { mod_local: p.mod_local.clone() };
+    let a = relais.telecharger_archive_cible(source, domaine, &cible, Some(&local.public), None, &dossier, arret, progres).await?;
+    if a.taille != p.taille_octets || !a.sha256.eq_ignore_ascii_case(&p.sha256) {
+        return Err(crate::mods::code("plan_change", Erreur::Conflit(NOUVEL_ACCORD.into())));
+    }
+    renommer_en_patch(&a.chemin, p, extension)
+}
+
+/// Le rang d'un patch posé, d'après son plan RELU (`Cible::Local`, sans téléchargement) : 404 ou plan arrêté → refus
+/// NEUTRE de rejouer ; 409 `plan_change`, ou un patch servi qui n'est plus le même (identifiant, empreinte) → nouvel
+/// accord ; 401 et toute autre erreur remontent telles quelles (tout s'arrête). Le rang relu l'emporte.
+pub fn rang_relu(p: &PatchPose, r: Resultat<crate::nexus_relais::ReponsePlan>) -> Resultat<u64> {
+    use crate::nexus_relais::ReponsePlan;
+    let plan = match r {
+        Ok(ReponsePlan::Pret(plan)) => plan,
+        Ok(ReponsePlan::PlanChange { .. }) => return Err(crate::mods::code("plan_change", Erreur::Conflit(NOUVEL_ACCORD.into()))),
+        Ok(_) | Err(Erreur::Introuvable(_)) => return Err(Erreur::Refus(PATCH_INDISPONIBLE.into())),
+        Err(e) => return Err(e),
+    };
+    if plan.mod_local.as_deref() != Some(p.mod_local.as_str()) {
+        return Err(Erreur::Refus(PATCH_INDISPONIBLE.into()));
+    }
+    let a = plan.actions.iter().find(|a| a.get("action").and_then(Value::as_str) == Some("patcher_collection")).ok_or_else(|| Erreur::Refus(PATCH_INDISPONIBLE.into()))?;
+    let servi = PatcherCollection::depuis(a)?.patch;
+    if servi.mod_local != p.mod_local || !servi.sha256.eq_ignore_ascii_case(&p.sha256) || servi.taille_octets != p.taille_octets {
+        return Err(crate::mods::code("plan_change", Erreur::Conflit(NOUVEL_ACCORD.into())));
+    }
+    Ok(servi.rang)
+}
+
+/// Relit le plan de CHAQUE patch posé (dans l'ordre de la ligne, `lire(mod_local)`), avant de rejouer ; la première
+/// erreur arrête tout (un 401 n'appelle plus rien). Rend la ligne avec les rangs relus, réordonnée.
+pub async fn relire_ligne<F, Fut>(patchs: &[PatchPose], mut lire: F) -> Resultat<Vec<PatchPose>>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Resultat<crate::nexus_relais::ReponsePlan>>,
+{
+    let mut r = Vec::with_capacity(patchs.len());
+    for p in patchs {
+        let rang = rang_relu(p, lire(p.mod_local.clone()).await)?;
+        r.push(PatchPose { rang, ..p.clone() });
+    }
+    ordonner(&mut r);
+    Ok(r)
+}
+
+/// [`relire_ligne`] chez Firehouse (`GET /nexus/{jeu}/local/{mod_local}/plan`).
+pub async fn relire_ligne_chez(relais: &crate::nexus_relais::Relais<'_>, domaine: &str, patchs: &[PatchPose], version: &crate::nexus_relais::VersionJeu) -> Resultat<Vec<PatchPose>> {
+    relire_ligne(patchs, |m| {
+        let c = crate::nexus_relais::Cible::Local { mod_local: m };
+        async move { relais.plan_cible(domaine, &c, None, &[], None, version).await }
+    })
+    .await
+}
+
+/// Une autre installation est à un emplacement que KHPCPatchManager cherche de lui-même (F.2, lignes 430-455).
+pub const AUTRE_INSTALLATION: &str = "Une autre installation de Kingdom Hearts est à l'emplacement par défaut : KHPCPatchManager pourrait la patcher à la place. Rien n'est fait.";
+
+/// La racine Epic que l'outil cherche de lui-même.
+pub const EPIC_PAR_DEFAUT: &str = r"C:\Program Files\Epic Games\KH_1.5_2.5";
+
+/// Le dossier Steam par défaut (en plus des bibliothèques connues).
+pub const STEAM_PAR_DEFAUT: &str = r"C:\Program Files (x86)\Steam";
+
+/// Le dossier du jeu dans une bibliothèque Steam.
+pub const DOSSIER_STEAM_KH: &str = "KINGDOM HEARTS -HD 1.5+2.5 ReMIX-";
+
+/// Les dossiers que KHPCPatchManager essaie de lui-même : `<epic>\Image\{en,dt}` et, sous chaque bibliothèque Steam,
+/// `steamapps\common\KINGDOM HEARTS -HD 1.5+2.5 ReMIX-\Image\{en,dt}`. Pur : les racines sont données.
+pub fn candidats_par_defaut(epic: &Path, bibliotheques_steam: &[PathBuf]) -> Vec<PathBuf> {
+    let mut racines = vec![epic.to_path_buf()];
+    racines.extend(bibliotheques_steam.iter().map(|b| b.join("steamapps").join("common").join(DOSSIER_STEAM_KH)));
+    racines.iter().flat_map(|r| ["en", "dt"].map(|l| r.join("Image").join(l))).collect()
+}
+
+/// [`candidats_par_defaut`] de CE PC (Epic par défaut ; Steam par défaut, le Steam installé et ses bibliothèques).
+/// Jamais dans un test.
+pub fn candidats_du_systeme() -> Vec<PathBuf> {
+    let mut b = vec![PathBuf::from(STEAM_PAR_DEFAUT)];
+    if let Some(s) = crate::boutiques::dossier_steam() {
+        b.extend(crate::boutiques::bibliotheques_steam(&s));
+        b.push(s);
+    }
+    candidats_par_defaut(Path::new(EPIC_PAR_DEFAUT), &b)
+}
+
+/// AVANT l'appel : un dossier par défaut qui existe et n'appartient pas à NOTRE jeu (chemins canoniques) → refus
+/// [`AUTRE_INSTALLATION`]. Rend `true` si le SEUL dossier par défaut existant est celui choisi (`image`) : l'outil le
+/// trouvera seul et peut ne pas poser la question. (L'autre langue de notre jeu, à côté, n'est pas une autre
+/// installation : l'outil en trouve alors deux et pose la question.)
+pub fn verifier_defauts(jeu: &Path, image: &Path, candidats: &[PathBuf]) -> Resultat<bool> {
+    let introuvable = || Erreur::Refus(LANGUE_INTROUVABLE.into());
+    let notre = std::fs::canonicalize(image).map_err(|_| introuvable())?;
+    let racine = std::fs::canonicalize(jeu).map_err(|_| introuvable())?;
+    let mut existants = Vec::new();
+    for c in candidats {
+        if !std::fs::metadata(c).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let x = std::fs::canonicalize(c).map_err(|_| Erreur::Refus(AUTRE_INSTALLATION.into()))?;
+        if x != notre && !x.starts_with(&racine) {
+            return Err(Erreur::Refus(AUTRE_INSTALLATION.into()));
+        }
+        if !existants.contains(&x) {
+            existants.push(x);
+        }
+    }
+    Ok(existants == [notre])
+}
+
+/// Ce que demande un appel.
+pub struct DemandeAppel<'a> {
+    pub jeu: &'a Path,
+    pub jeu_id: i64,
+    /// L'action relue (question, réussite, échecs, délai, cibles du patch servi).
+    pub action: &'a PatcherCollection,
+    pub vu: &'a VersionJeu,
+    /// Les dossiers que l'outil cherche de lui-même ([`candidats_du_systeme`] ; injectés dans les tests).
+    pub defauts: &'a [PathBuf],
+    /// Le jeu peut-il être écrit À L'INSTANT (boutique prête : `steam_pret_a_ecrire`…) ? Revérifié juste avant la marque
+    /// et juste avant le lancement (avec `jeu_ouvert` du lanceur).
+    pub pret_a_ecrire: &'a dyn Fn() -> bool,
+}
+
+/// Le bilan d'un appel (commencé : la marque a été écrite).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct FinAppel {
+    pub reussi: bool,
+    /// Le code d'échec ([`message_echec`]).
+    pub code: Option<&'static str>,
+    /// Les dernières lignes de l'écran de l'outil (échec seulement ; jamais pour un patch réservé ; jamais journalisées).
+    pub ecran: Vec<String>,
+    pub remis: usize,
+    pub retires: usize,
+    pub laisses: usize,
+    /// La remise n'a pas pu se faire : la marque reste (la reprise la refera).
+    pub marque_gardee: bool,
+    /// Pour le journal : identifiants et nombres seulement.
+    pub journal: Vec<String>,
+}
+
+/// Échec après la marque : les cibles remises depuis l'original vérifié, les restes déplacés dans `restes/`, la marque
+/// retirée (gardée si la remise n'a pas pu se faire).
+fn echouer(jeu: &Path, ligne: &mut LigneKh, vu: &VersionJeu, etat: &EtatGeste, code: &'static str, ecran: Vec<String>) -> FinAppel {
+    let mut f = FinAppel { code: Some(code), ecran, ..Default::default() };
+    f.journal.push(format!("{} appel {code}", ligne.sous_jeu));
+    match preparer_remise(jeu, ligne, vu, true).and_then(|r| faire_remise(&r)) {
+        Ok(n) => f.remis = n,
+        Err(_) => {
+            f.marque_gardee = true;
+            f.journal.push(format!("{} remise impossible, marque gardee", ligne.sous_jeu));
+            return f;
+        }
+    }
+    (f.retires, f.laisses) = nettoyer_restes(jeu, &ligne.sous_jeu, etat);
+    ligne.apres.clear();
+    ligne.a_rejouer = !ligne.patchs.is_empty();
+    if effacer_marque(jeu, ligne).is_err() {
+        f.marque_gardee = true;
+    }
+    f.journal.push(format!("{} remis {} retires {} laisses {}", ligne.sous_jeu, f.remis, f.retires, f.laisses));
+    f
+}
+
+/// Le code d'une fin de dialogue qui n'est pas une fin normale.
+fn code_de_fin(fin: crate::mods_construction::FinDialogue, c: &Conversation) -> Option<&'static str> {
+    use crate::mods_construction::FinDialogue as F;
+    match fin {
+        F::Fini => None,
+        F::Arrete if c.questions > 1 => Some("question_reposee"),
+        F::Arrete => Some("arrete"),
+        F::Delai => Some("delai"),
+        F::TropDeSortie => Some("trop_de_sortie"),
+        F::Eleve => Some("eleve"),
+        F::Impossible => Some("plantage"),
+    }
+}
+
+/// Le verdict après la fin du programme (contrat F.3 étape 6) : « Done! » lu, aucun échec écrit, la question posée UNE
+/// fois, chaque cible `.pkg`/`.hed` présente et non vide, aucun `<cible>_<horodate>.*` restant, aucun fichier hors des
+/// cibles changé depuis le relevé d'avant.
+fn verdict(jeu: &Path, langue: &str, cibles: &[String], avant: &Releve, c: &Conversation, au_defaut: bool) -> Option<&'static str> {
+    if c.echec_vu {
+        return Some("echec_ecrit");
+    }
+    if !c.succes_vu {
+        return Some("pas_de_succes");
+    }
+    // Notre dossier, seul à l'emplacement par défaut : l'outil le trouve sans demander (contrôlé ensuite : cibles,
+    // relevé, et au moins une cible changée).
+    if c.questions != 1 && !(c.questions == 0 && au_defaut) {
+        return Some("question_absente");
+    }
+    let image = dossier_langue(jeu, langue);
+    if !fichiers_de(cibles).iter().all(|f| fichier_ordinaire(&image.join(f))) {
+        return Some("cible_absente");
+    }
+    let restes = std::fs::read_dir(&image).map(|l| l.flatten().any(|e| reste_de_l_outil(&e.file_name().to_string_lossy(), cibles))).unwrap_or(true);
+    if restes {
+        return Some("restes");
+    }
+    match relever(jeu, langue) {
+        Ok(apres) if comparer_releves(avant, &apres, cibles).is_ok() => None,
+        _ => Some("hors_cibles"),
+    }
+}
+
+/// L'APPEL de KHPCPatchManager avec toute la ligne (contrat F.3, étapes 4 à 6), jeu fermé, preuve d'abri de CE jeu :
+/// - avant (rien n'est écrit si l'un échoue : refus) : Frogtend pas en administrateur, jeu fermé, réparation des
+///   originaux, originaux gardés pour la version vue, `backup/` sans cible, chemin du dossier en ASCII, outil intact,
+///   archives vérifiées (arguments : `-nobackup` puis chaque archive par rang croissant, jamais le dossier du jeu),
+///   cibles = leur empreinte « après » ou l'original, relevé de `Image/<langue>` ;
+/// - la MARQUE, puis la remise des cibles depuis l'original, puis l'outil revérifié JUSTE avant, puis l'appel (dossier
+///   courant = celui de l'outil, délai ≤ 1800 s) ;
+/// - réussite (voir [`verdict`], contrôlé APRÈS la fin du programme : plus rien ne peut bouger) : empreintes « après »
+///   notées, restes (dont `backup/` neuf et vide) retirés, marque retirée, anciens originaux retirés s'il en reste ;
+/// - échec, délai, plantage : [`echouer`] (cibles remises, restes dans `restes/`, dernières lignes de l'écran).
+pub fn appeler_ligne(
+    d: &DemandeAppel,
+    ligne: &mut LigneKh,
+    abri: AbriFait,
+    outil: &dyn Fn() -> Option<PathBuf>,
+    archive: &dyn Fn(&PatchPose) -> Option<PathBuf>,
+    lanceur: &dyn crate::mods_construction::LanceurDialogue,
+) -> Resultat<FinAppel> {
+    let (jeu, vu) = (d.jeu, d.vu);
+    if abri.jeu_id != d.jeu_id {
+        return Err(Erreur::Refus(ABRI_AUTRE_JEU.into()));
+    }
+    if ligne.sous_jeu != d.action.sous_jeu {
+        return Err(hors_regles());
+    }
+    if lanceur.frogtend_eleve() {
+        return Err(crate::mods::code("outil_echec", Erreur::Refus(FROGTEND_ADMIN.into())));
+    }
+    let libre = || !lanceur.jeu_ouvert(jeu) && (d.pret_a_ecrire)();
+    if !libre() {
+        return Err(Erreur::Refus(JEU_OUVERT.into()));
+    }
+    // L'extension servie doit être celle du sous-jeu : chaque archive passée à l'outil porte CETTE extension.
+    let extension = d.action.extension.as_str();
+    if sous_jeu_de(extension) != Some(ligne.sous_jeu.as_str()) {
+        return Err(hors_regles());
+    }
+    let archive_du_patch = |p: &PatchPose| archive(p).filter(|a| nom_patch(p, extension).is_some_and(|n| a.file_name().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case(&n))));
+    reparer_originaux(jeu, ligne)?;
+    // Les cibles de l'appel : celles de toute la ligne (originaux gardés) et celles du patch servi.
+    let mut cibles = cibles_de(ligne);
+    for c in &d.action.cibles {
+        if !cibles.iter().any(|x| x.eq_ignore_ascii_case(c)) {
+            cibles.push(c.clone());
+        }
+    }
+    let etat = preparer_appel(jeu, ligne, &cibles, vu)?;
+    let image = dossier_langue(jeu, &etat.langue);
+    let reponse = chemin_repondable(&image).ok_or_else(|| Erreur::Refus(CHEMIN_NON_ASCII.into()))?;
+    let au_defaut = verifier_defauts(jeu, &image, d.defauts)?;
+    let programme = outil().ok_or_else(|| crate::mods::code("outil_echec", Erreur::Refus(OUTIL_MODIFIE.into())))?;
+    let dossier_outil = programme.parent().filter(|p| p.is_dir()).map(Path::to_path_buf).ok_or_else(|| crate::mods::code("outil_echec", Erreur::Refus(OUTIL_MODIFIE.into())))?;
+    let arguments = arguments_ligne(&ligne.patchs, archive_du_patch)?;
+    let remise = preparer_remise(jeu, ligne, vu, false)?;
+    let avant = relever(jeu, &etat.langue)?;
+    // Le jeu revérifié JUSTE avant le premier geste (la préparation a pu durer).
+    if !libre() {
+        return Err(Erreur::Refus(JEU_OUVERT.into()));
+    }
+    ecrire_marque(jeu, ligne, &etat)?;
+    // Désormais tout échec remet les cibles depuis l'original.
+    if faire_remise(&remise).is_err() {
+        return Ok(echouer(jeu, ligne, vu, &etat, "remise", Vec::new()));
+    }
+    // Juste avant le lancement : l'outil, les archives (taille ET empreinte) et le jeu, revérifiés après la remise.
+    if outil().as_deref() != Some(programme.as_path()) {
+        return Ok(echouer(jeu, ligne, vu, &etat, "outil_modifie", Vec::new()));
+    }
+    if arguments_ligne(&ligne.patchs, archive_du_patch).ok().as_ref() != Some(&arguments) {
+        return Ok(echouer(jeu, ligne, vu, &etat, "archive_changee", Vec::new()));
+    }
+    if !libre() {
+        return Ok(echouer(jeu, ligne, vu, &etat, "jeu_ouvert", Vec::new()));
+    }
+    let mut c = Conversation::new(&d.action.question, &d.action.succes, &d.action.echecs, &reponse);
+    let delai = std::time::Duration::from_secs(d.action.delai_max_s.clamp(1, DELAI_PATCH_MAX_S));
+    let fin = lanceur.lancer(&programme, &arguments, &dossier_outil, delai, &mut c);
+    c.finir();
+    // Un patch réservé dans la ligne : aucune ligne d'écran rendue (décidé ICI, d'après la ligne).
+    let ecran = if ligne.patchs.iter().any(|p| p.reserve) { Vec::new() } else { c.ecran() };
+    if let Some(code) = code_de_fin(fin, &c).or_else(|| verdict(jeu, &etat.langue, &cibles, &avant, &c, au_defaut)) {
+        return Ok(echouer(jeu, ligne, vu, &etat, code, ecran));
+    }
+    let mut apres = Vec::new();
+    for f in fichiers_de(&cibles) {
+        let p = image.join(&f);
+        match (std::fs::metadata(&p), crate::sauvegarde::empreinte(&p)) {
+            (Ok(m), Ok(sha256)) => apres.push(EmpreinteFichier { fichier: f, taille: m.len(), sha256 }),
+            _ => return Ok(echouer(jeu, ligne, vu, &etat, "empreinte", ecran)),
+        }
+    }
+    // DANS TOUS LES CAS (question posée ou non) : au moins une cible doit différer de son original, sinon rien n'a été
+    // patché et rien n'est noté posé. Jugement accepté pour cette version (contre-relecture du 30/12) : il porte sur
+    // TOUTE la ligne rejouée, pas sur chaque patch — un patch de la ligne qui ne change rien (ou dont l'effet est
+    // recouvert par un suivant) passe, du moment que la ligne entière change au moins une cible.
+    if apres.iter().all(|a| ligne.originaux.iter().any(|o| o.fichier.eq_ignore_ascii_case(&a.fichier) && o.sha256 == a.sha256)) {
+        return Ok(echouer(jeu, ligne, vu, &etat, "aucun_changement", ecran));
+    }
+    let mut fin = FinAppel { reussi: true, ..Default::default() };
+    (fin.retires, fin.laisses) = nettoyer_restes(jeu, &ligne.sous_jeu, &etat);
+    ligne.apres = apres;
+    ligne.a_rejouer = false;
+    effacer_marque(jeu, ligne)?;
+    if !ligne.anciens.is_empty() && retirer_anciens(jeu, ligne).is_err() {
+        fin.journal.push(format!("{} anciens laisses", ligne.sous_jeu));
+    }
+    fin.journal.push(format!("{} appel reussi patchs {} retires {} laisses {}", ligne.sous_jeu, ligne.patchs.len(), fin.retires, fin.laisses));
+    Ok(fin)
 }
 
 #[cfg(test)]
@@ -1769,8 +2641,12 @@ mod tests {
 
     /// Un faux jeu : `Image/en` (et `Image/dt` si demandé) avec les `.pkg`/`.hed` de petite taille.
     fn faux_jeu(langues: &[&str], cibles: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        faux_jeu_nomme("KINGDOM HEARTS -HD 1.5+2.5 ReMIX-", langues, cibles)
+    }
+
+    fn faux_jeu_nomme(nom: &str, langues: &[&str], cibles: &[&str]) -> (tempfile::TempDir, PathBuf) {
         let d = tempfile::tempdir().unwrap();
-        let jeu = d.path().join("KINGDOM HEARTS -HD 1.5+2.5 ReMIX-");
+        let jeu = d.path().join(nom);
         for l in langues {
             let im = jeu.join("Image").join(l);
             std::fs::create_dir_all(&im).unwrap();
@@ -1815,7 +2691,7 @@ mod tests {
             let p = im.join(&f);
             l.apres.push(EmpreinteFichier { fichier: f, taille: std::fs::metadata(&p).unwrap().len(), sha256: crate::sauvegarde::empreinte(&p).unwrap() });
         }
-        l.patchs = vec![PatchPose { mod_local: ML1.into(), rang: 1, sha256: sha('a'), taille_octets: 10, profil: "p1".into() }];
+        l.patchs = vec![PatchPose { mod_local: ML1.into(), rang: 1, sha256: sha('a'), taille_octets: 10, profil: "p1".into(), reserve: false }];
         ecrire_ligne(jeu, l).unwrap();
     }
 
@@ -2253,13 +3129,13 @@ mod tests {
     // ----- 5. La ligne -----
 
     fn pp(m: &str, rang: u64, profil: &str) -> PatchPose {
-        PatchPose { mod_local: m.into(), rang, sha256: sha('b'), taille_octets: 100 + rang, profil: profil.into() }
+        PatchPose { mod_local: m.into(), rang, sha256: sha('b'), taille_octets: 100 + rang, profil: profil.into(), reserve: false }
     }
 
     #[test]
     fn ligne_la_place_des_patchs_est_la_somme_de_la_ligne() {
         let p = PatcherCollection::depuis(&action()).unwrap();
-        let l = ligne_apres_ajout(&[pp(ML1, 2, "p1")], patch_pose(&p.patch, "p1")).unwrap();
+        let l = ligne_apres_ajout(&[pp(ML1, 2, "p1")], patch_pose(&p.patch, "p1", false)).unwrap();
         assert_eq!(patchs_octets(&l), 102 + 5_428_061_294);
         assert_eq!(place_necessaire(&[10, 30], patchs_octets(&l), false), 60 + 102 + 5_428_061_294);
     }
@@ -2474,6 +3350,8 @@ mod tests {
         let im = jeu.join("Image").join("en");
         // Pendant NOTRE appel, KHPCPatchManager a mis l'original dans backup/ : reconnu, déplacé dans restes/.
         std::fs::write(im.join("backup").join("kh2_first.pkg"), "original déplacé").unwrap();
+        // Un DÉPLACEMENT garde la date d'origine du fichier (bien avant la marque) : reconnu par le nom seul.
+        std::fs::OpenOptions::new().write(true).open(im.join("backup").join("kh2_first.pkg")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(365 * 86400)).unwrap();
         let b = reprendre_apres_coupure(&jeu, ID, &mut l, &vu("100"), abri()).unwrap();
         assert!(!im.join("backup").exists(), "backup/ vidé puis retiré : il ne bloque plus");
         assert!(verifier_backup(&jeu, "Image/en", &cibles()).is_ok());
@@ -2560,5 +3438,944 @@ mod tests {
         assert!(!reste_de_l_outil("kh2_first_20261230101500.txt", &c));
         assert!(provisoire_de_frogtend("kh2_first.hed.frogtend-tmp", &c));
         assert!(!provisoire_de_frogtend("autre.pkg.frogtend-tmp", &c));
+    }
+
+    // ----- Étape 2 : le dialogue, l'outil, les archives, la relecture, l'appel (FAUX KHPCPatchManager scripté) -----
+
+    use crate::mods_construction::{Ecoute, FinDialogue, Flux, LanceurDialogue, Reponse};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    fn conv() -> Conversation {
+        let a = PatcherCollection::depuis(&action()).unwrap();
+        Conversation::new(&a.question, &a.succes, &a.echecs, b"D:\\Jeux\\KH\\Image\\en")
+    }
+
+    #[test]
+    fn dialogue_la_question_sans_fin_de_ligne_recoit_le_dossier_une_fois() {
+        let mut c = conv();
+        // Coupée en deux morceaux, sans fin de ligne : reconnue dans le tampon.
+        assert!(c.recu(Flux::Sortie, b"If you want to patch KH1, KH2, Recom or BBS, please dr").is_empty());
+        assert_eq!(c.recu(Flux::Sortie, b"ag your Image folder here: "), vec![Reponse::Ecrire(b"D:\\Jeux\\KH\\Image\\en\r\n".to_vec())]);
+        assert_eq!(c.questions, 1);
+        // Redemandée (dossier refusé par l'outil) : arrêt.
+        assert_eq!(c.recu(Flux::Sortie, b"\r\nplease drag your Image folder here: "), vec![Reponse::Arreter]);
+        assert_eq!(c.questions, 2);
+    }
+
+    #[test]
+    fn dialogue_done_libere_le_readline_une_seule_fois_et_les_echecs_sont_lus_partout() {
+        let mut c = conv();
+        // « Done! » sans fin de ligne : la ligne vide part tout de suite, une seule fois.
+        assert_eq!(c.recu(Flux::Sortie, b"Done!"), vec![Reponse::Ecrire(b"\r\n".to_vec())]);
+        assert!(c.succes_vu && !c.echec_vu);
+        assert!(c.recu(Flux::Sortie, b"\r\nDone!\r\n").is_empty());
+        // Un échec écrit sur la sortie d'erreurs compte aussi.
+        let mut c = conv();
+        assert_eq!(c.recu(Flux::Erreurs, b"System.Exception: boom\r\n"), vec![Reponse::Ecrire(b"\r\n".to_vec())]);
+        assert!(c.echec_vu && !c.succes_vu);
+        let mut c = conv();
+        c.recu(Flux::Sortie, b"Error: disque");
+        c.finir();
+        assert!(c.echec_vu);
+        assert_eq!(c.ecran(), ["Error: disque"]);
+    }
+
+    #[test]
+    fn dialogue_l_ecran_est_plafonne_et_sans_caractere_de_controle() {
+        let mut c = conv();
+        for i in 0..20 {
+            c.recu(Flux::Sortie, format!("ligne {i}\x07\r\n").as_bytes());
+        }
+        c.recu(Flux::Sortie, format!("{}\n", "x".repeat(1000)).as_bytes());
+        let e = c.ecran();
+        assert_eq!(e.len(), LIGNES_ECRAN_MAX);
+        assert_eq!(e[0], "ligne 9");
+        assert_eq!(e.last().unwrap().chars().count(), LIGNE_ECRAN_MAX);
+        assert!(e.iter().all(|l| !l.chars().any(char::is_control)));
+        // Une sortie sans fin de ligne énorme : lue par morceaux, jamais gardée en entier.
+        let mut c = conv();
+        c.recu(Flux::Sortie, &vec![b'y'; EN_COURS_MAX + 10]);
+        assert!(c.en_cours[0].len() <= c.question.len());
+    }
+
+    #[test]
+    fn chemin_repondable_seulement_absolu_et_ascii() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(chemin_repondable(&dir.path().join("KH").join("Image").join("en")).is_some());
+        assert!(chemin_repondable(&dir.path().join("Jeux é").join("Image")).is_none(), "accent");
+        assert!(chemin_repondable(Path::new("Image/en")).is_none(), "relatif");
+        assert!(chemin_repondable(&dir.path().join("a\u{7}b")).is_none(), "contrôle");
+    }
+
+    fn pose(chemin: &str, f: &Path) -> crate::mods::Pose {
+        crate::mods::Pose { chemin: chemin.into(), sorte: "ajoute".into(), sha256_pose: crate::sauvegarde::empreinte(f).unwrap(), sha256_origine: None, racine: crate::mods::RACINE_JEU.into() }
+    }
+
+    #[test]
+    fn outil_intact_seulement_son_exe_et_ses_fichiers() {
+        let d = tempfile::tempdir().unwrap();
+        let o = d.path().join("khpcpatchmanager");
+        std::fs::create_dir_all(o.join("resources")).unwrap();
+        std::fs::write(o.join("KHPCPatchManager.exe"), "MZ outil").unwrap();
+        std::fs::write(o.join("resources").join("kh2.txt"), "liste").unwrap();
+        let mut p = vec![pose("KHPCPatchManager.exe", &o.join("KHPCPatchManager.exe")), pose("resources/kh2.txt", &o.join("resources").join("kh2.txt"))];
+        assert_eq!(programme_intact(&o, &p), Some(o.join("KHPCPatchManager.exe")));
+        // `resources\*.txt` réécrit par l'outil : pas un programme, il ne compte pas.
+        std::fs::write(o.join("resources").join("kh2.txt"), "réécrit").unwrap();
+        assert!(programme_intact(&o, &p).is_some());
+        // Une DLL déposée à côté (même dans un sous-dossier) : refus.
+        std::fs::write(o.join("resources").join("version.dll"), "MZ").unwrap();
+        assert!(programme_intact(&o, &p).is_none());
+        std::fs::remove_file(o.join("resources").join("version.dll")).unwrap();
+        // L'exe modifié : refus.
+        std::fs::write(o.join("KHPCPatchManager.exe"), "MZ autre").unwrap();
+        assert!(programme_intact(&o, &p).is_none());
+        std::fs::write(o.join("KHPCPatchManager.exe"), "MZ outil").unwrap();
+        // Deux exe notés : on ne sait pas lequel lancer.
+        std::fs::write(o.join("autre.exe"), "MZ").unwrap();
+        p.push(pose("autre.exe", &o.join("autre.exe")));
+        assert!(programme_intact(&o, &p).is_none());
+        assert!(programme_intact(Path::new("relatif"), &p[..1]).is_none());
+    }
+
+    #[test]
+    fn outil_intact_un_config_depose_a_cote_fait_refuser() {
+        let d = tempfile::tempdir().unwrap();
+        let o = d.path().join("khpcpatchmanager");
+        std::fs::create_dir_all(&o).unwrap();
+        std::fs::write(o.join("KHPCPatchManager.exe"), "MZ outil").unwrap();
+        let mut p = vec![pose("KHPCPatchManager.exe", &o.join("KHPCPatchManager.exe"))];
+        // Un `.exe.config` qui n'est pas de l'outil (redirection du chargement de .NET) : refus.
+        std::fs::write(o.join("KHPCPatchManager.exe.config"), "<configuration/>").unwrap();
+        assert!(programme_intact(&o, &p).is_none());
+        // Noté au manifeste et inchangé : accepté ; modifié ensuite : refus.
+        p.push(pose("KHPCPatchManager.exe.config", &o.join("KHPCPatchManager.exe.config")));
+        assert!(programme_intact(&o, &p).is_some());
+        std::fs::write(o.join("KHPCPatchManager.exe.config"), "<configuration><runtime/></configuration>").unwrap();
+        assert!(programme_intact(&o, &p).is_none());
+    }
+
+    #[test]
+    fn archive_d_un_patch_reserve_seulement_pour_son_profil() {
+        let d = tempfile::tempdir().unwrap();
+        let (commun, reserve) = (d.path().join("commun"), d.path().join("reserve"));
+        std::fs::create_dir_all(&commun).unwrap();
+        std::fs::create_dir_all(&reserve).unwrap();
+        let p0 = PatchPose { mod_local: ML1.into(), rang: 1, sha256: String::new(), taille_octets: 0, profil: "p1".into(), reserve: false };
+        let f = reserve.join(nom_patch(&p0, ".kh2pcpatch").unwrap());
+        std::fs::write(&f, "archive").unwrap();
+        let p = PatchPose { sha256: crate::sauvegarde::empreinte(&f).unwrap(), taille_octets: 7, ..p0 };
+        assert_eq!(chemin_archive(&p, ".kh2pcpatch", &commun, "p1", &reserve), Some(f.clone()));
+        assert_eq!(chemin_archive(&p, ".kh2pcpatch", &commun, "p2", &reserve), None, "réservée à un autre profil");
+        assert_eq!(chemin_archive(&PatchPose { sha256: sha('c'), ..p.clone() }, ".kh2pcpatch", &commun, "p1", &reserve), None, "empreinte");
+        assert_eq!(chemin_archive(&PatchPose { taille_octets: 8, ..p.clone() }, ".kh2pcpatch", &commun, "p1", &reserve), None, "taille");
+        // Dans le dossier commun : pour tous les profils.
+        std::fs::rename(&f, commun.join(nom_patch(&p, ".kh2pcpatch").unwrap())).unwrap();
+        assert_eq!(chemin_archive(&p, ".kh2pcpatch", &commun, "p2", &reserve), Some(commun.join(nom_patch(&p, ".kh2pcpatch").unwrap())));
+    }
+
+    // ----- La relecture des plans -----
+
+    const MP: &str = "89238d08e12a3c09";
+
+    fn pose_du_plan(rang: u64) -> PatchPose {
+        PatchPose { mod_local: MP.into(), rang, sha256: "05ac3c8cd40006aa32561fff60a92d803d1cb811b1420ffe7b18ea671fcdcd2d".into(), taille_octets: 5_428_061_294, profil: "p1".into(), reserve: false }
+    }
+
+    fn plan_pret(v: Value) -> crate::nexus_relais::ReponsePlan {
+        crate::nexus_relais::ReponsePlan::Pret(serde_json::from_value(v).unwrap())
+    }
+
+    /// Le plan réel, pour un autre mod local (`mod_local`, `patch`, `depuis` réécrits) au rang `rang`.
+    fn plan_autre(m: &str, rang: u64) -> Value {
+        let mut v = plan_ouvert();
+        v["mod_local"] = json!(m);
+        for a in v["actions"].as_array_mut().unwrap() {
+            if a["action"] == "patcher_collection" {
+                a["patch"]["mod_local"] = json!(m);
+                a["patch"]["depuis"] = json!(route_archive(m));
+                a["patch"]["rang"] = json!(rang);
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn relecture_le_rang_relu_l_emporte_et_les_refus_sont_neutres() {
+        use crate::nexus_relais::ReponsePlan;
+        assert_eq!(rang_relu(&pose_du_plan(7), Ok(plan_pret(plan_ouvert()))).unwrap(), 1);
+        // 404 (retiré, ou caché à ce profil) et plan arrêté : refus neutre.
+        for r in [Err(Erreur::Introuvable("x".into())), Ok(ReponsePlan::ChoixInvalide("x".into()))] {
+            assert!(matches!(rang_relu(&pose_du_plan(1), r), Err(Erreur::Refus(m)) if m == PATCH_INDISPONIBLE));
+        }
+        // Le plan d'un autre mod : refus neutre.
+        assert!(matches!(rang_relu(&pose_du_plan(1), Ok(plan_pret(plan_autre(ML1, 1)))), Err(Erreur::Refus(m)) if m == PATCH_INDISPONIBLE));
+        // 409 plan_change, ou une autre archive servie : nouvel accord.
+        let change = ReponsePlan::PlanChange { detail: "x".into(), nouveau: Box::new(plan_pret(plan_ouvert())) };
+        let (r, code) = crate::mods::avec_code(|| rang_relu(&pose_du_plan(1), Ok(change)));
+        assert!(matches!(r, Err(Erreur::Conflit(m)) if m == NOUVEL_ACCORD));
+        assert_eq!(code, Some("plan_change"));
+        assert!(matches!(rang_relu(&PatchPose { sha256: sha('d'), ..pose_du_plan(1) }, Ok(plan_pret(plan_ouvert()))), Err(Erreur::Conflit(m)) if m == NOUVEL_ACCORD));
+        // 401 : remonte tel quel.
+        assert!(matches!(rang_relu(&pose_du_plan(1), Err(Erreur::JetonRefuse("j".into()))), Err(Erreur::JetonRefuse(_))));
+    }
+
+    #[test]
+    fn relecture_de_la_ligne_reordonne_et_s_arrete_au_premier_401() {
+        let x = PatchPose { mod_local: ML1.into(), rang: 1, ..pose_du_plan(1) };
+        let ligne = vec![x.clone(), pose_du_plan(5)];
+        let r = tauri::async_runtime::block_on(relire_ligne(&ligne, |m| async move { Ok(if m == ML1 { plan_pret(plan_autre(ML1, 3)) } else { plan_pret(plan_ouvert()) }) })).unwrap();
+        assert_eq!(r.iter().map(|p| (p.mod_local.as_str(), p.rang)).collect::<Vec<_>>(), [(MP, 1), (ML1, 3)]);
+        let appels = std::sync::atomic::AtomicUsize::new(0);
+        let e = tauri::async_runtime::block_on(relire_ligne(&ligne, |_| {
+            appels.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            async { Err(Erreur::JetonRefuse("j".into())) }
+        }))
+        .unwrap_err();
+        assert!(matches!(e, Erreur::JetonRefuse(_)));
+        assert_eq!(appels.load(std::sync::atomic::Ordering::Relaxed), 1, "tout s'arrête au premier 401");
+    }
+
+    // ----- L'appel -----
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Scenario {
+        Reussi,
+        Exception,
+        QuestionDeuxFois,
+        Delai,
+        Plantage,
+        Restes,
+        HorsCibles,
+        SansQuestion,
+        CibleManquante,
+        RienFait,
+    }
+
+    /// Un faux KHPCPatchManager : la question en deux morceaux SANS fin de ligne ; le dossier reçu doit contenir
+    /// `kh2_first.pkg` (sinon il redemande, comme le vrai) ; puis ce que fait le vrai avec `-nobackup` (original dans
+    /// `backup\`, sortie `<cible>_<horodate>`, original effacé, sortie renommée), puis « Done! ».
+    struct FauxKh {
+        scenario: Scenario,
+        appel: Mutex<Option<(PathBuf, Vec<OsString>, PathBuf)>>,
+        recu: Mutex<Vec<u8>>,
+        eleve: bool,
+        ouvert: bool,
+        /// Le dossier par défaut qu'il trouverait seul (scénario `SansQuestion`).
+        defaut: Option<PathBuf>,
+    }
+
+    impl FauxKh {
+        fn new(scenario: Scenario) -> Self {
+            FauxKh { scenario, appel: Mutex::new(None), recu: Mutex::new(Vec::new()), eleve: false, ouvert: false, defaut: None }
+        }
+
+        fn appele(&self) -> bool {
+            self.appel.lock().unwrap().is_some()
+        }
+
+        /// Écrit `o` ; `true` : l'écoute demande l'arrêt.
+        fn dire(&self, e: &mut dyn Ecoute, o: &[u8]) -> bool {
+            let mut arret = false;
+            for r in e.recu(Flux::Sortie, o) {
+                match r {
+                    Reponse::Ecrire(b) => self.recu.lock().unwrap().extend(b),
+                    Reponse::Arreter => arret = true,
+                }
+            }
+            arret
+        }
+    }
+
+    impl LanceurDialogue for FauxKh {
+        fn lancer(&self, programme: &Path, arguments: &[OsString], dossier: &Path, _delai: Duration, e: &mut dyn Ecoute) -> FinDialogue {
+            *self.appel.lock().unwrap() = Some((programme.into(), arguments.to_vec(), dossier.into()));
+            let im = if self.scenario == Scenario::SansQuestion {
+                // Un seul dossier à l'emplacement par défaut : le vrai le patche sans rien demander.
+                match self.defaut.clone() {
+                    Some(im) => im,
+                    None => return if self.dire(e, b"Done!\r\n") { FinDialogue::Arrete } else { FinDialogue::Fini },
+                }
+            } else {
+                if self.dire(e, b"If you want to patch KH1, KH2, Recom or BBS, please dr") || self.dire(e, b"ag your Image folder here: ") {
+                    return FinDialogue::Arrete;
+                }
+                let recu = String::from_utf8(self.recu.lock().unwrap().clone()).unwrap();
+                let Some(im) = recu.strip_suffix("\r\n").map(PathBuf::from) else { return FinDialogue::Delai };
+                if !im.join("kh2_first.pkg").is_file() || self.scenario == Scenario::QuestionDeuxFois {
+                    return if self.dire(e, b"\r\nIf you want to patch KH1, KH2, Recom or BBS, please drag your Image folder here: ") { FinDialogue::Arrete } else { FinDialogue::Delai };
+                }
+                im
+            };
+            match self.scenario {
+                Scenario::Delai => {
+                    std::fs::write(im.join("kh2_first.pkg"), "à moitié").unwrap();
+                    return FinDialogue::Delai;
+                }
+                Scenario::Plantage => {
+                    std::fs::write(im.join("kh2_first_20261230101500.pkg"), "sortie").unwrap();
+                    std::fs::remove_file(im.join("kh2_first.pkg")).unwrap();
+                    return FinDialogue::Fini;
+                }
+                Scenario::RienFait => {
+                    // Question posée et lue, « Done! », mais aucun fichier n'a changé.
+                    return if self.dire(e, b"Done!\r\n") { FinDialogue::Arrete } else { FinDialogue::Fini };
+                }
+                _ => {}
+            }
+            let backup = im.join("backup");
+            std::fs::create_dir_all(&backup).unwrap();
+            for c in cibles() {
+                for x in ["pkg", "hed"] {
+                    let f = format!("{c}.{x}");
+                    std::fs::rename(im.join(&f), backup.join(&f)).unwrap();
+                    let sortie = im.join(format!("{c}_20261230101500.{x}"));
+                    std::fs::write(&sortie, format!("patché {f}")).unwrap();
+                    std::fs::remove_file(backup.join(&f)).unwrap();
+                    std::fs::rename(&sortie, im.join(&f)).unwrap();
+                }
+            }
+            match self.scenario {
+                Scenario::Restes => std::fs::write(im.join("kh2_first_20261230101501.pkg"), "reste").unwrap(),
+                Scenario::HorsCibles => std::fs::write(im.join("kh2_third.pkg"), "touché par l'outil").unwrap(),
+                Scenario::CibleManquante => std::fs::write(im.join("kh2_fifth.hed"), "").unwrap(),
+                Scenario::Exception => {
+                    self.dire(e, b"System.Exception: boom\r\n   at KHPCPatchManager.Main()\r\n");
+                }
+                _ => {}
+            }
+            self.dire(e, b"Done!\r\n");
+            FinDialogue::Fini
+        }
+
+        fn jeu_ouvert(&self, _jeu: &Path) -> bool {
+            self.ouvert
+        }
+
+        fn frogtend_eleve(&self) -> bool {
+            self.eleve
+        }
+    }
+
+    struct Banc {
+        d: tempfile::TempDir,
+        jeu: PathBuf,
+        ligne: LigneKh,
+        action: PatcherCollection,
+        exe: PathBuf,
+        commun: PathBuf,
+        reserve: PathBuf,
+        /// Les dossiers par défaut injectés (aucun : jamais les vrais chemins du PC).
+        defauts: Vec<PathBuf>,
+    }
+
+    /// Un jeu aux originaux gardés, une ligne de deux patchs (ML1 rang 2 dans le dossier commun, ML2 rang 1 dans le
+    /// dossier réservé du profil p1), l'outil dans son dossier.
+    fn banc_nomme(nom: &str) -> Banc {
+        let (d, jeu) = faux_jeu_nomme(nom, &["en"], &["kh2_first", "kh2_fifth"]);
+        let mut ligne = ligne_gardee(&jeu);
+        let (commun, reserve) = (d.path().join("telechargements"), d.path().join("profil").join("telechargements"));
+        let mut patchs = Vec::new();
+        for (m, rang, dossier) in [(ML1, 2, &commun), (ML2, 1, &reserve)] {
+            std::fs::create_dir_all(dossier).unwrap();
+            let p0 = PatchPose { mod_local: m.into(), rang, sha256: String::new(), taille_octets: 0, profil: "p1".into(), reserve: false };
+            let f = dossier.join(nom_patch(&p0, ".kh2pcpatch").unwrap());
+            std::fs::write(&f, format!("archive {m}")).unwrap();
+            patchs.push(PatchPose { sha256: crate::sauvegarde::empreinte(&f).unwrap(), taille_octets: std::fs::metadata(&f).unwrap().len(), ..p0 });
+        }
+        ligne.patchs = patchs;
+        ecrire_ligne(&jeu, &ligne).unwrap();
+        let outil = d.path().join("outils").join("khpcpatchmanager");
+        std::fs::create_dir_all(&outil).unwrap();
+        let exe = outil.join("KHPCPatchManager.exe");
+        std::fs::write(&exe, "MZ faux").unwrap();
+        let mut action = PatcherCollection::depuis(&action()).unwrap();
+        action.cibles = cibles();
+        Banc { d, jeu, ligne, action, exe, commun, reserve, defauts: Vec::new() }
+    }
+
+    fn banc() -> Banc {
+        banc_nomme("KINGDOM HEARTS -HD 1.5+2.5 ReMIX-")
+    }
+
+    fn appeler(b: &mut Banc, faux: &FauxKh, outil: &dyn Fn() -> Option<PathBuf>, reserve: bool) -> Resultat<FinAppel> {
+        let (commun, res) = (b.commun.clone(), b.reserve.clone());
+        let archive = move |p: &PatchPose| chemin_archive(p, ".kh2pcpatch", &commun, "p1", &res);
+        let v = vu("100");
+        let defauts = b.defauts.clone();
+        if reserve {
+            b.ligne.patchs[0].reserve = true;
+        }
+        appeler_ligne(&DemandeAppel { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &v, defauts: &defauts, pret_a_ecrire: &|| true }, &mut b.ligne, abri(), outil, &archive, faux)
+    }
+
+    fn appeler_simple(b: &mut Banc, faux: &FauxKh) -> FinAppel {
+        let exe = b.exe.clone();
+        appeler(b, faux, &move || Some(exe.clone()), false).unwrap()
+    }
+
+    /// Après un échec : les cibles valent l'original, la marque est retirée, la ligne est « à rejouer ».
+    fn remis_a_l_origine(b: &Banc) {
+        for f in fichiers_de(&cibles()) {
+            let (c, x) = f.split_once('.').unwrap();
+            assert_eq!(contenu(&b.jeu, &f), format!("origine en {c} {x}"), "{f}");
+        }
+        assert!(lire_etat(&b.jeu, "kingdomhearts2finalmix").is_none());
+        let l = lire_ligne(&b.jeu, "kingdomhearts2finalmix").unwrap().unwrap();
+        assert!(l.en_cours.is_none() && l.apres.is_empty() && l.a_rejouer);
+    }
+
+    fn restes_deplaces(b: &Banc) -> Vec<String> {
+        let r = dossier_collection(&b.jeu).join("kingdomhearts2finalmix").join("restes");
+        let mut v = Vec::new();
+        for e in std::fs::read_dir(r).into_iter().flatten().flatten() {
+            for f in std::fs::read_dir(e.path()).unwrap().flatten() {
+                v.push(f.file_name().to_string_lossy().into_owned());
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn appel_reussi_pose_la_ligne_et_note_les_empreintes() {
+        let mut b = banc();
+        let faux = FauxKh::new(Scenario::Reussi);
+        let f = appeler_simple(&mut b, &faux);
+        assert!(f.reussi && f.code.is_none(), "{f:?}");
+        // Les arguments : `-nobackup`, puis les archives par rang croissant (ML2 rang 1, puis ML1 rang 2) ; le dossier
+        // courant = celui de l'outil ; jamais le dossier du jeu.
+        let (programme, args, dossier) = faux.appel.lock().unwrap().clone().unwrap();
+        assert_eq!(programme, b.exe);
+        assert_eq!(dossier, b.exe.parent().unwrap());
+        assert_eq!(args, [OsString::from("-nobackup"), b.reserve.join(format!("local-{ML2}.kh2pcpatch")).into(), b.commun.join(format!("local-{ML1}.kh2pcpatch")).into()]);
+        let jeu = b.jeu.to_string_lossy().to_string();
+        assert!(args.iter().all(|a| !a.to_string_lossy().starts_with(&jeu)));
+        // Le dossier écrit sur l'entrée, puis la ligne vide après « Done! ».
+        let image = b.jeu.join("Image").join("en");
+        assert_eq!(String::from_utf8(faux.recu.lock().unwrap().clone()).unwrap(), format!("{}\r\n\r\n", image.display()));
+        assert_eq!(contenu(&b.jeu, "kh2_first.pkg"), "patché kh2_first.pkg");
+        assert!(!image.join("backup").exists(), "backup/ neuf et vide retiré");
+        let l = lire_ligne(&b.jeu, "kingdomhearts2finalmix").unwrap().unwrap();
+        assert!(l.en_cours.is_none() && !l.a_rejouer && l.apres.len() == 4);
+        assert!(l.apres.iter().any(|a| a.fichier == "kh2_fifth.hed" && a.sha256 == crate::sauvegarde::empreinte(&image.join("kh2_fifth.hed")).unwrap()));
+        assert!(lire_etat(&b.jeu, "kingdomhearts2finalmix").is_none());
+        // Le journal : identifiants et nombres seulement (aucun chemin, aucune ligne d'écran).
+        assert!(f.journal.iter().all(|j| j.bytes().all(|c| c.is_ascii_alphanumeric() || b" ,_".contains(&c))), "{:?}", f.journal);
+        assert!(f.ecran.is_empty());
+    }
+
+    #[test]
+    fn appel_done_mais_une_exception_est_un_echec() {
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::Exception));
+        assert_eq!((f.reussi, f.code), (false, Some("echec_ecrit")));
+        remis_a_l_origine(&b);
+        assert!(f.ecran.iter().any(|l| l.contains("System.Exception: boom")), "{:?}", f.ecran);
+        assert!(f.journal.iter().all(|j| !j.contains("boom")), "jamais une ligne d'écran au journal");
+    }
+
+    #[test]
+    fn appel_d_un_patch_reserve_ne_rend_aucune_ligne_d_ecran() {
+        let mut b = banc();
+        let exe = b.exe.clone();
+        let f = appeler(&mut b, &FauxKh::new(Scenario::Exception), &move || Some(exe.clone()), true).unwrap();
+        assert_eq!(f.code, Some("echec_ecrit"));
+        assert!(f.ecran.is_empty());
+        remis_a_l_origine(&b);
+    }
+
+    #[test]
+    fn appel_question_posee_deux_fois_arrete_tout() {
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::QuestionDeuxFois));
+        assert_eq!(f.code, Some("question_reposee"));
+        remis_a_l_origine(&b);
+    }
+
+    #[test]
+    fn appel_sans_question_est_un_echec() {
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::SansQuestion));
+        assert_eq!(f.code, Some("question_absente"));
+        remis_a_l_origine(&b);
+    }
+
+    #[test]
+    fn appel_delai_depasse_remet_l_origine() {
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::Delai));
+        assert_eq!(f.code, Some("delai"));
+        remis_a_l_origine(&b);
+    }
+
+    #[test]
+    fn appel_plantage_remet_l_origine_et_deplace_les_restes() {
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::Plantage));
+        assert_eq!(f.code, Some("pas_de_succes"));
+        remis_a_l_origine(&b);
+        assert!(!b.jeu.join("Image").join("en").join("kh2_first_20261230101500.pkg").exists());
+        assert!(restes_deplaces(&b).contains(&"kh2_first_20261230101500.pkg".to_string()), "déplacé, jamais effacé");
+    }
+
+    #[test]
+    fn appel_avec_des_restes_est_un_echec() {
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::Restes));
+        assert_eq!(f.code, Some("restes"));
+        remis_a_l_origine(&b);
+        assert!(restes_deplaces(&b).contains(&"kh2_first_20261230101501.pkg".to_string()));
+    }
+
+    #[test]
+    fn appel_qui_touche_un_fichier_hors_des_cibles_est_un_echec() {
+        let mut b = banc();
+        std::fs::write(b.jeu.join("Image").join("en").join("kh2_third.pkg"), "origine").unwrap();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::HorsCibles));
+        assert_eq!(f.code, Some("hors_cibles"));
+        assert_eq!(message_echec("hors_cibles", true), FICHIER_HORS_CIBLES);
+        remis_a_l_origine(&b);
+    }
+
+    #[test]
+    fn defauts_les_candidats_suivent_les_racines_donnees() {
+        let c = candidats_par_defaut(Path::new(r"E:\Epic\KH"), &[PathBuf::from(r"F:\Bib")]);
+        assert_eq!(
+            c,
+            [
+                PathBuf::from(r"E:\Epic\KH\Image\en"),
+                PathBuf::from(r"E:\Epic\KH\Image\dt"),
+                PathBuf::from(r"F:\Bib\steamapps\common\KINGDOM HEARTS -HD 1.5+2.5 ReMIX-\Image\en"),
+                PathBuf::from(r"F:\Bib\steamapps\common\KINGDOM HEARTS -HD 1.5+2.5 ReMIX-\Image\dt"),
+            ]
+        );
+    }
+
+    #[test]
+    fn defauts_une_autre_installation_refuse_et_la_notre_seule_est_reconnue() {
+        let (d, jeu) = faux_jeu(&["en", "dt"], &["kh2_first"]);
+        let image = jeu.join("Image").join("en");
+        let bib = d.path().join("Bib");
+        let autre = candidats_par_defaut(&d.path().join("Epic"), std::slice::from_ref(&bib));
+        // Rien n'existe aux emplacements par défaut.
+        assert!(!verifier_defauts(&jeu, &image, &autre).unwrap());
+        // Une autre installation dans une bibliothèque Steam : refus.
+        std::fs::create_dir_all(&autre[2]).unwrap();
+        assert!(matches!(verifier_defauts(&jeu, &image, &autre), Err(Erreur::Refus(m)) if m == AUTRE_INSTALLATION));
+        // Notre dossier seul (chemin écrit autrement : comparé canonique) : l'outil peut ne pas demander.
+        let detour = jeu.join("Image").join("dt").join("..").join("en");
+        assert!(verifier_defauts(&jeu, &image, &[detour.clone()]).unwrap());
+        // Notre dossier ET l'autre langue de notre jeu : l'outil en trouve deux et demandera.
+        assert!(!verifier_defauts(&jeu, &image, &[detour, jeu.join("Image").join("dt")]).unwrap());
+    }
+
+    #[test]
+    fn appel_refuse_si_une_autre_installation_est_a_l_emplacement_par_defaut() {
+        let mut b = banc();
+        let autre = b.d.path().join("Epic").join("Image").join("en");
+        std::fs::create_dir_all(&autre).unwrap();
+        b.defauts = vec![autre];
+        let faux = FauxKh::new(Scenario::Reussi);
+        let exe = b.exe.clone();
+        assert!(matches!(appeler(&mut b, &faux, &move || Some(exe.clone()), false), Err(Erreur::Refus(m)) if m == AUTRE_INSTALLATION));
+        assert!(!faux.appele() && lire_etat(&b.jeu, "kingdomhearts2finalmix").is_none());
+    }
+
+    #[test]
+    fn appel_sans_question_admis_si_notre_jeu_est_seul_a_l_emplacement_par_defaut() {
+        let mut b = banc();
+        let image = b.jeu.join("Image").join("en");
+        b.defauts = vec![image.clone()];
+        let faux = FauxKh { defaut: Some(image), ..FauxKh::new(Scenario::SansQuestion) };
+        let f = appeler_simple(&mut b, &faux);
+        assert!(f.reussi, "{f:?}");
+        assert_eq!(contenu(&b.jeu, "kh2_first.pkg"), "patché kh2_first.pkg");
+        // Sans question ET sans aucune cible changée : rien ne prouve que notre dossier a été patché.
+        let mut b = banc();
+        b.defauts = vec![b.jeu.join("Image").join("en")];
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::SansQuestion));
+        assert_eq!(f.code, Some("aucun_changement"));
+        remis_a_l_origine(&b);
+    }
+
+    #[test]
+    fn appel_question_posee_mais_rien_de_change_n_est_jamais_note_pose() {
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::RienFait));
+        assert_eq!((f.reussi, f.code), (false, Some("aucun_changement")));
+        remis_a_l_origine(&b);
+        assert!(lire_ligne(&b.jeu, "kingdomhearts2finalmix").unwrap().unwrap().apres.is_empty(), "rien n'est noté posé");
+    }
+
+    #[test]
+    fn appel_les_archives_portent_l_extension_servie() {
+        // Une archive au nom de téléchargement (`.archive`) n'est jamais passée à l'outil.
+        let mut b = banc();
+        let (commun, res) = (b.commun.clone(), b.reserve.clone());
+        for p in &b.ligne.patchs {
+            let dossier = if p.mod_local == ML1 { &commun } else { &res };
+            std::fs::rename(dossier.join(nom_patch(p, ".kh2pcpatch").unwrap()), dossier.join(nom_archive(p))).unwrap();
+        }
+        let faux = FauxKh::new(Scenario::Reussi);
+        let v = vu("100");
+        let exe = b.exe.clone();
+        let (c2, r2) = (commun.clone(), res.clone());
+        let archive = move |p: &PatchPose| Some(if p.mod_local == ML1 { c2.join(nom_archive(p)) } else { r2.join(nom_archive(p)) });
+        let e = appeler_ligne(&DemandeAppel { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &v, defauts: &[], pret_a_ecrire: &|| true }, &mut b.ligne, abri(), &move || Some(exe.clone()), &archive, &faux).unwrap_err();
+        assert!(matches!(e, Erreur::Refus(_)));
+        assert!(!faux.appele());
+        // Le renommage après le téléchargement : vérifié, puis `local-<id>.kh2pcpatch` à côté.
+        let p = b.ligne.patchs.iter().find(|p| p.mod_local == ML1).unwrap().clone();
+        let recue = commun.join(nom_archive(&p));
+        assert!(renommer_en_patch(&recue, &PatchPose { sha256: sha('e'), ..p.clone() }, ".kh2pcpatch").is_err(), "empreinte");
+        assert!(recue.exists());
+        assert!(renommer_en_patch(&recue, &p, ".zip").is_err(), "extension hors liste");
+        // Les fichiers laissés par le téléchargement : ceux de CET id partent, jamais ceux d'un autre.
+        for f in [format!("local-{ML1}.nom"), format!("local-{ML1}.etag"), format!("local-{ML2}.nom"), format!("local-{ML2}.etag")] {
+            std::fs::write(commun.join(f), "x").unwrap();
+        }
+        let n = renommer_en_patch(&recue, &p, ".kh2pcpatch").unwrap();
+        assert_eq!(n, commun.join(format!("local-{ML1}.kh2pcpatch")));
+        assert!(archive_verifiee(&n, &p) && !recue.exists());
+        assert!(!commun.join(format!("local-{ML1}.nom")).exists() && !commun.join(format!("local-{ML1}.etag")).exists());
+        assert!(commun.join(format!("local-{ML2}.nom")).exists() && commun.join(format!("local-{ML2}.etag")).exists());
+        // L'extension d'un autre sous-jeu (archives bien nommées pour elle) : refus avant tout.
+        let mut b = banc();
+        b.action.extension = ".kh1pcpatch".into();
+        let (commun, res) = (b.commun.clone(), b.reserve.clone());
+        for p in &b.ligne.patchs {
+            let dossier = if p.mod_local == ML1 { &commun } else { &res };
+            std::fs::copy(dossier.join(nom_patch(p, ".kh2pcpatch").unwrap()), dossier.join(nom_patch(p, ".kh1pcpatch").unwrap())).unwrap();
+        }
+        let faux = FauxKh::new(Scenario::Reussi);
+        let exe = b.exe.clone();
+        let e = appeler_ligne(&DemandeAppel { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &v, defauts: &[], pret_a_ecrire: &|| true }, &mut b.ligne, abri(), &move || Some(exe.clone()), &move |p| chemin_archive(p, ".kh1pcpatch", &commun, "p1", &res), &faux);
+        assert!(e.is_err());
+        assert!(!faux.appele());
+    }
+
+    #[test]
+    fn appel_archive_changee_apres_la_remise_n_est_pas_lancee() {
+        let mut b = banc();
+        let (commun, res) = (b.commun.clone(), b.reserve.clone());
+        let n = std::cell::Cell::new(0);
+        // Les deux premières lectures (préparation) passent ; la revérification d'après la remise voit l'archive changée.
+        let archive = move |p: &PatchPose| {
+            n.set(n.get() + 1);
+            if n.get() > 2 {
+                for d in [&commun, &res] {
+                    let f = d.join(nom_patch(p, ".kh2pcpatch").unwrap());
+                    if f.exists() {
+                        std::fs::write(&f, "autre!!!!!!!!!!").unwrap();
+                    }
+                }
+            }
+            chemin_archive(p, ".kh2pcpatch", &commun, "p1", &res)
+        };
+        let faux = FauxKh::new(Scenario::Reussi);
+        let v = vu("100");
+        let exe = b.exe.clone();
+        let f = appeler_ligne(&DemandeAppel { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &v, defauts: &[], pret_a_ecrire: &|| true }, &mut b.ligne, abri(), &move || Some(exe.clone()), &archive, &faux).unwrap();
+        assert_eq!(f.code, Some("archive_changee"));
+        assert!(!faux.appele());
+        remis_a_l_origine(&b);
+    }
+
+    #[test]
+    fn appel_jeu_ouvert_apres_la_remise_n_est_pas_lance() {
+        let mut b = banc();
+        let n = std::cell::Cell::new(0);
+        // Libre au début et juste avant la marque ; ouvert juste avant le lancement.
+        let pret = move || {
+            n.set(n.get() + 1);
+            n.get() < 3
+        };
+        let (commun, res) = (b.commun.clone(), b.reserve.clone());
+        let faux = FauxKh::new(Scenario::Reussi);
+        let v = vu("100");
+        let exe = b.exe.clone();
+        let f = appeler_ligne(&DemandeAppel { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &v, defauts: &[], pret_a_ecrire: &pret }, &mut b.ligne, abri(), &move || Some(exe.clone()), &move |p| chemin_archive(p, ".kh2pcpatch", &commun, "p1", &res), &faux).unwrap();
+        assert_eq!(f.code, Some("jeu_ouvert"));
+        assert_eq!(message_echec("jeu_ouvert", true), JEU_OUVERT_PENDANT);
+        assert!(!faux.appele());
+        remis_a_l_origine(&b);
+        // Ouvert juste avant la marque : refus, rien n'est écrit.
+        let mut b = banc();
+        let n = std::cell::Cell::new(0);
+        let pret = move || {
+            n.set(n.get() + 1);
+            n.get() < 2
+        };
+        let (commun, res) = (b.commun.clone(), b.reserve.clone());
+        let exe = b.exe.clone();
+        let e = appeler_ligne(&DemandeAppel { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &v, defauts: &[], pret_a_ecrire: &pret }, &mut b.ligne, abri(), &move || Some(exe.clone()), &move |p| chemin_archive(p, ".kh2pcpatch", &commun, "p1", &res), &faux);
+        assert!(matches!(e, Err(Erreur::Refus(m)) if m == JEU_OUVERT));
+        assert!(lire_etat(&b.jeu, "kingdomhearts2finalmix").is_none());
+    }
+
+    #[test]
+    fn appel_le_message_hors_cibles_suit_la_boutique() {
+        assert_eq!(message_echec("hors_cibles", true), FICHIER_HORS_CIBLES);
+        assert_eq!(message_echec("hors_cibles", false), FICHIER_HORS_CIBLES_AUTRE);
+        assert!(!FICHIER_HORS_CIBLES_AUTRE.contains("Steam"));
+    }
+
+    #[test]
+    fn appel_la_ligne_decide_des_lignes_d_ecran() {
+        // Aucun patch réservé : l'écran est rendu ; une ligne relue d'avant ce champ : réservée par prudence.
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::Exception));
+        assert!(!f.ecran.is_empty());
+        let p: PatchPose = serde_json::from_value(json!({"mod_local": ML1, "rang": 1, "sha256": sha('a'), "taille_octets": 1, "profil": "p1"})).unwrap();
+        assert!(p.reserve);
+    }
+
+    #[test]
+    fn version_du_sous_jeu_lit_aussi_le_programme() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first"]);
+        // Pas de programme : version de l'exe inconnue, buildid gardé.
+        assert_eq!(version_du_sous_jeu(&jeu, "kingdomhearts2finalmix", Some("7".into())), VersionJeu { buildid: Some("7".into()), version_exe: None });
+        assert_eq!(exe_du_sous_jeu("kingdomhearts2finalmix"), Some("KINGDOM HEARTS II FINAL MIX.exe"));
+        assert_eq!(exe_du_sous_jeu("autre"), None);
+        // Une DLL de Windows COPIÉE dans le temporaire sous le nom du sous-jeu (seule lecture du dossier système, comme
+        // le test de `mods::version_produit`) : sa version est lue, sans l'exécuter.
+        let exe = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32").join("kernel32.dll");
+        std::fs::copy(&exe, jeu.join("KINGDOM HEARTS II FINAL MIX.exe")).unwrap();
+        let v = version_du_sous_jeu(&jeu, "kingdomhearts2finalmix", None);
+        assert!(v.version_exe.is_some(), "le programme copié porte une version");
+        assert_eq!(v.version_exe, crate::mods::version_produit(&jeu.join("KINGDOM HEARTS II FINAL MIX.exe")));
+    }
+
+    #[test]
+    fn reprise_tentee_une_fois_par_session_ou_apres_un_changement() {
+        let id = 987_654_321;
+        let fini = || async { Some(BilanReprise { journal: vec!["x".into()], a_retenter: false }) };
+        let tenter = |sig: &str, id: i64| tauri::async_runtime::block_on(tenter_reprise(id, sig, || Some(()), || async { Ok(AbriFait::pour_test(id)) }, |_| fini()));
+        assert!(tenter("a", id).is_some());
+        assert!(tenter("a", id).is_none(), "déjà tentée : ni abri ni reprise");
+        assert!(tenter("b", id).is_some(), "nouveau geste interrompu");
+        assert!(tenter("a", id + 1).is_some(), "un autre jeu");
+        // La signature change avec un nouveau geste interrompu.
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l = ligne_gardee(&jeu);
+        assert_eq!(signature_interruptions(&jeu), "");
+        couper_pendant_l_appel(&jeu, &mut l);
+        assert!(signature_interruptions(&jeu).starts_with("kingdomhearts2finalmix:"));
+    }
+
+    #[test]
+    fn reprise_utile_jamais_perdue() {
+        use std::cell::Cell;
+        let id = 987_654_400;
+        let abris = Cell::new(0);
+        let abriter = || {
+            abris.set(abris.get() + 1);
+            async { Ok(AbriFait::pour_test(id)) }
+        };
+        let bloc = |occ: bool, abri_ok: bool, a_retenter: bool, arret: bool| {
+            tauri::async_runtime::block_on(tenter_reprise(
+                id,
+                "s",
+                || occ.then_some(()),
+                || {
+                    abris.set(abris.get() + 1);
+                    async move { if abri_ok { Ok(AbriFait::pour_test(id)) } else { Err(Erreur::Refus("abri".into())) } }
+                },
+                |_| async move { (!arret).then(|| BilanReprise { journal: vec![], a_retenter }) },
+            ))
+        };
+        // Le jeu occupé ailleurs : rien n'est noté, la reprise revient.
+        assert!(bloc(false, true, false, false).is_none());
+        assert_eq!(abris.get(), 0);
+        // L'abri échoue : oubliée, retentée à l'affichage suivant.
+        assert!(bloc(true, false, false, false).is_some());
+        // Le jeu était (ou s'est) ouvert : oubliée.
+        assert!(bloc(true, true, true, false).is_some());
+        // La reprise s'est arrêtée : oubliée.
+        assert!(bloc(true, true, false, true).is_some());
+        assert_eq!(abris.get(), 3);
+        // Faite : notée, plus jamais d'abri pour la même signature.
+        assert!(tauri::async_runtime::block_on(tenter_reprise(id, "s", || Some(()), abriter, |_| async { Some(BilanReprise::default()) })).is_some());
+        assert!(tauri::async_runtime::block_on(tenter_reprise(id, "s", || Some(()), abriter, |_| async { Some(BilanReprise::default()) })).is_none());
+        assert_eq!(abris.get(), 4);
+    }
+
+    #[test]
+    fn reprise_refusee_ne_change_pas_la_signature() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l = ligne_gardee(&jeu);
+        simuler_patch(&jeu, &mut l, "patché");
+        couper_pendant_l_appel(&jeu, &mut l);
+        // Une réparation des originaux réécrit la ligne (anciens notés sans dossier), puis la version a changé : refus.
+        l.anciens = l.originaux.clone();
+        ecrire_ligne(&jeu, &l).unwrap();
+        let avant = signature_interruptions(&jeu);
+        let lu = std::fs::read(dossier_collection(&jeu).join("kingdomhearts2finalmix").join("ligne.json")).unwrap();
+        let id = 987_654_500;
+        let essai = || {
+            tauri::async_runtime::block_on(tenter_reprise(id, &signature_interruptions(&jeu), || Some(()), || async { Ok(AbriFait::pour_test(id)) }, |a| async {
+                Some(reprendre_tout(&jeu, id, &|_| vu("101"), &|| true, a))
+            }))
+        };
+        let j = essai().unwrap();
+        assert!(j[0].contains("refusee"), "{j:?}");
+        assert_ne!(std::fs::read(dossier_collection(&jeu).join("kingdomhearts2finalmix").join("ligne.json")).unwrap(), lu, "la ligne a bien été réécrite");
+        assert_eq!(signature_interruptions(&jeu), avant, "même geste interrompu");
+        assert!(essai().is_none(), "affichage suivant : ni abri ni nouvelle tentative");
+    }
+
+    #[test]
+    fn reprise_revoit_le_jeu_avant_chaque_copie_et_chaque_renommage() {
+        use std::cell::Cell;
+        let im = |jeu: &Path| jeu.join("Image").join("en");
+        // Le jeu s'ouvre une fois la première cible remise : la suivante n'est même pas copiée.
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l = ligne_gardee(&jeu);
+        simuler_patch(&jeu, &mut l, "patché");
+        couper_pendant_l_appel(&jeu, &mut l);
+        let vu_provisoire = Cell::new(false);
+        let libre = || {
+            let ouvert = std::fs::read_to_string(im(&jeu).join("kh2_first.pkg")).is_ok_and(|t| t == "origine en kh2_first pkg");
+            if ouvert && std::fs::read_dir(im(&jeu)).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".frogtend-tmp") && e.file_name() != "kh2_fifth.pkg.frogtend-tmp") {
+                vu_provisoire.set(true);
+            }
+            !ouvert
+        };
+        let b = reprendre_tout(&jeu, ID, &|_| vu("100"), &libre, abri());
+        assert!(b.a_retenter && b.journal[0].contains("jeu ouvert"), "{b:?}");
+        assert!(!vu_provisoire.get(), "aucune copie commencée une fois le jeu ouvert");
+        assert_eq!(contenu(&jeu, "kh2_first.hed"), "patché kh2_first.hed", "la cible suivante n'est pas touchée");
+        assert_eq!(sous_jeux_interrompus(&jeu), ["kingdomhearts2finalmix"], "la marque reste");
+        // Le jeu s'ouvre PENDANT la copie de la première cible : elle n'est pas renommée.
+        let (_d2, jeu2) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l2 = ligne_gardee(&jeu2);
+        simuler_patch(&jeu2, &mut l2, "patché");
+        couper_pendant_l_appel(&jeu2, &mut l2);
+        std::fs::remove_file(im(&jeu2).join("kh2_fifth.pkg.frogtend-tmp")).unwrap();
+        let libre2 = || !im(&jeu2).join("kh2_first.pkg.frogtend-tmp").exists();
+        let b2 = reprendre_tout(&jeu2, ID, &|_| vu("100"), &libre2, abri());
+        assert!(b2.a_retenter, "{b2:?}");
+        assert_eq!(contenu(&jeu2, "kh2_first.pkg"), "à moitié", "jamais renommée jeu ouvert");
+        assert!(!im(&jeu2).join("kh2_first.pkg.frogtend-tmp").exists(), "le provisoire est retiré");
+        assert_eq!(sous_jeux_interrompus(&jeu2), ["kingdomhearts2finalmix"]);
+    }
+
+    #[test]
+    fn reprise_attend_si_le_jeu_est_ouvert_apres_l_abri() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l = ligne_gardee(&jeu);
+        simuler_patch(&jeu, &mut l, "patché");
+        couper_pendant_l_appel(&jeu, &mut l);
+        let j = reprendre_tout(&jeu, ID, &|_| vu("100"), &|| false, abri());
+        assert!(j.a_retenter);
+        let j = j.journal;
+        assert!(j[0].contains("jeu ouvert"), "{j:?}");
+        assert_eq!(contenu(&jeu, "kh2_first.pkg"), "à moitié", "rien touché");
+        assert_eq!(sous_jeux_interrompus(&jeu), ["kingdomhearts2finalmix"], "la marque reste");
+    }
+
+    #[test]
+    fn restes_comptes_jamais_nettoyes() {
+        let mut b = banc();
+        assert_eq!(etat_sous_jeu(&b.jeu, "kingdomhearts2finalmix").unwrap().restes_octets, 0);
+        appeler_simple(&mut b, &FauxKh::new(Scenario::Plantage));
+        let e = etat_sous_jeu(&b.jeu, "kingdomhearts2finalmix").unwrap();
+        assert_eq!(e.restes_octets, "sortie".len() as u64);
+        assert!(e.a_rejouer && !e.interrompu && e.patchs == 2);
+        assert_eq!(restes_deplaces(&b), ["kh2_first_20261230101500.pkg"], "gardé");
+    }
+
+    #[test]
+    fn appel_done_mais_une_cible_vide_est_un_echec() {
+        let mut b = banc();
+        let f = appeler_simple(&mut b, &FauxKh::new(Scenario::CibleManquante));
+        assert_eq!(f.code, Some("cible_absente"));
+        remis_a_l_origine(&b);
+    }
+
+    #[test]
+    fn appel_refuse_un_jeu_ouvert_sans_rien_ecrire() {
+        let mut b = banc();
+        let faux = FauxKh { ouvert: true, ..FauxKh::new(Scenario::Reussi) };
+        let exe = b.exe.clone();
+        assert!(matches!(appeler(&mut b, &faux, &move || Some(exe.clone()), false), Err(Erreur::Refus(m)) if m == JEU_OUVERT));
+        assert!(!faux.appele() && lire_etat(&b.jeu, "kingdomhearts2finalmix").is_none());
+    }
+
+    #[test]
+    fn appel_outil_modifie_juste_avant_n_est_pas_lance() {
+        let mut b = banc();
+        let faux = FauxKh::new(Scenario::Reussi);
+        let n = std::cell::Cell::new(0);
+        let exe = b.exe.clone();
+        // Intact à la préparation, modifié au contrôle d'avant le lancement.
+        let outil = move || {
+            n.set(n.get() + 1);
+            (n.get() == 1).then(|| exe.clone())
+        };
+        let f = appeler(&mut b, &faux, &outil, false).unwrap();
+        assert_eq!(f.code, Some("outil_modifie"));
+        assert!(!faux.appele());
+        remis_a_l_origine(&b);
+        // Modifié dès la préparation : refus, rien n'est écrit.
+        let mut b = banc();
+        let e = appeler(&mut b, &faux, &|| None, false).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m == OUTIL_MODIFIE));
+        assert!(lire_etat(&b.jeu, "kingdomhearts2finalmix").is_none() && b.ligne.en_cours.is_none());
+    }
+
+    #[test]
+    fn appel_refuse_un_chemin_non_ascii_avant_tout() {
+        let mut b = banc_nomme("Kingdom Hearts édition");
+        let faux = FauxKh::new(Scenario::Reussi);
+        let e = appeler(&mut b, &faux, &|| Some(PathBuf::from("inutile")), false).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m == CHEMIN_NON_ASCII), "{e:?}");
+        assert!(!faux.appele());
+        assert!(lire_etat(&b.jeu, "kingdomhearts2finalmix").is_none());
+        let _ = &b.d;
+    }
+
+    #[test]
+    fn appel_refuse_frogtend_administrateur_et_un_abri_d_un_autre_jeu() {
+        let mut b = banc();
+        let faux = FauxKh { eleve: true, ..FauxKh::new(Scenario::Reussi) };
+        let exe = b.exe.clone();
+        assert!(matches!(appeler(&mut b, &faux, &move || Some(exe.clone()), false), Err(Erreur::Refus(m)) if m == FROGTEND_ADMIN));
+        assert!(!faux.appele());
+        let faux = FauxKh::new(Scenario::Reussi);
+        let (commun, res) = (b.commun.clone(), b.reserve.clone());
+        let v = vu("100");
+        let e = appeler_ligne(&DemandeAppel { jeu: &b.jeu, jeu_id: ID, action: &b.action, vu: &v, defauts: &[], pret_a_ecrire: &|| true }, &mut b.ligne, AbriFait::pour_test(ID + 1), &|| None, &move |p| chemin_archive(p, ".kh2pcpatch", &commun, "p1", &res), &faux).unwrap_err();
+        assert_eq!(e.to_string(), ABRI_AUTRE_JEU);
+        assert!(!faux.appele());
+    }
+
+    #[test]
+    fn appel_refuse_une_archive_absente_sans_rien_ecrire() {
+        let mut b = banc();
+        std::fs::remove_file(b.reserve.join(format!("local-{ML2}.kh2pcpatch"))).unwrap();
+        let faux = FauxKh::new(Scenario::Reussi);
+        let exe = b.exe.clone();
+        let e = appeler(&mut b, &faux, &move || Some(exe.clone()), false).unwrap_err();
+        assert!(matches!(&e, Erreur::Refus(m) if m == PATCH_AUTRE_PROFIL));
+        assert!(!faux.appele() && lire_etat(&b.jeu, "kingdomhearts2finalmix").is_none());
+    }
+
+    #[test]
+    fn reprise_au_demarrage_reprend_chaque_geste_interrompu_sans_rien_lancer() {
+        let (_d, jeu) = faux_jeu(&["en"], &["kh2_first", "kh2_fifth"]);
+        let mut l = ligne_gardee(&jeu);
+        simuler_patch(&jeu, &mut l, "patché");
+        assert!(sous_jeux_interrompus(&jeu).is_empty());
+        couper_pendant_l_appel(&jeu, &mut l);
+        assert_eq!(sous_jeux_interrompus(&jeu), ["kingdomhearts2finalmix"]);
+        let j = reprendre_tout(&jeu, ID, &|_| vu("100"), &|| true, abri());
+        assert!(!j.a_retenter);
+        let j = j.journal;
+        assert_eq!(j.len(), 1);
+        assert!(j[0].starts_with("kingdomhearts2finalmix reprise remis "), "{j:?}");
+        assert_eq!(contenu(&jeu, "kh2_first.pkg"), "origine en kh2_first pkg");
+        assert!(sous_jeux_interrompus(&jeu).is_empty());
     }
 }

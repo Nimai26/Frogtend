@@ -4853,6 +4853,9 @@ pub(crate) struct ConstructionPrevue {
     pub dossier_rel: String,
     pub exe_jeu: Option<PathBuf>,
     pub dossier_data: Option<PathBuf>,
+    /// Contrat 1.79 B : les empreintes du programme de KHPCPatchManager installé par Frogtend — un outil dont le programme
+    /// les vaut n'est jamais lancé par `executer_outil`, quelle que soit sa clé.
+    pub empreintes_interdites: Vec<String>,
 }
 
 impl ConstructionPrevue {
@@ -4897,6 +4900,10 @@ pub(crate) fn resoudre_construction(
         .collect();
     let [f] = candidats.as_slice() else { return Err(hors()) };
     let o = &f.outil;
+    // Contrat 1.79 B : KHPCPatchManager (même sans `cle` dans l'action) n'est lancé que par `patcher_collection`.
+    if o.cle.eq_ignore_ascii_case(crate::patchs_kh::CLE_OUTIL) {
+        return Err(hors());
+    }
     if o.portee != "jeu" {
         return Err(crate::mods_outils::pas_encore_gere("un outil pour tout le PC lancé pendant la pose"));
     }
@@ -4915,7 +4922,12 @@ pub(crate) fn resoudre_construction(
         dossier_rel,
         exe_jeu: programme_du_jeu(savoir, racines),
         dossier_data: racine_nommee(&sv.racines, RACINE_DATA).ok().filter(|r| r.base == RACINE_JEU).map(|r| racines.jeu.join(&r.chemin)),
+        empreintes_interdites: crate::patchs_kh::empreintes_khpcpatchmanager(d.outils_pc.as_ref()),
     };
+    // Contrat 1.79 B : un programme déjà là qui VAUT KHPCPatchManager (par son empreinte) : refus, quelle que soit la clé.
+    if crate::patchs_kh::programme_de_khpcpatchmanager(&racines.jeu.join(prevue.programme_rel()), &prevue.empreintes_interdites) {
+        return Err(hors());
+    }
     let sur = |p: &str| chemin_relatif_sur(RACINE_JEU, p) && profondeur_sure(RACINE_JEU, p);
     if !prevue.programme_rel().to_ascii_lowercase().ends_with(".exe") || !sur(&prevue.programme_rel()) || !sur(&prevue.journal_rel()) || !prevue.permis().fichiers_outil.iter().all(|f| sur(f)) {
         return Err(hors());
@@ -5178,7 +5190,9 @@ pub(crate) fn construire(racines: &Racines, garde: &Path, cle: &str, c: &Constru
         return fin;
     }
     let programme = jeu.join(c.programme_rel());
-    if crate::garde::lien_entre(jeu, &programme) || !programme.is_file() || !outil_intact(racines, garde, c) {
+    // Contrat 1.79 B : jamais KHPCPatchManager (reconnu par son empreinte), quelle que soit la clé de l'outil.
+    let interdit = || crate::patchs_kh::programme_de_khpcpatchmanager(&programme, &c.empreintes_interdites);
+    if crate::garde::lien_entre(jeu, &programme) || !programme.is_file() || !outil_intact(racines, garde, c) || interdit() {
         pas_lance("outil_echec", Some("outil_modifie"), &mut fin);
         return fin;
     }
@@ -5235,7 +5249,7 @@ pub(crate) fn construire(racines: &Racines, garde: &Path, cle: &str, c: &Constru
         }
     }
     // N3 : l'outil revérifié JUSTE avant le lancement (la préparation a pu durer des minutes).
-    if crate::garde::lien_entre(jeu, &programme) || !programme.is_file() || !outil_intact(racines, garde, c) {
+    if crate::garde::lien_entre(jeu, &programme) || !programme.is_file() || !outil_intact(racines, garde, c) || interdit() {
         fin.code = Some("outil_echec");
         defaire_construction(racines, garde, cle, &etat, &gestes, &mut fin);
         fin.detail = Some("outil_modifie");
@@ -9731,6 +9745,60 @@ mod tests_177 {
         poser_autre(&b, 1001, &a2, actions_bodyslide("CBBE,CBBE Bodies"), 1, &f, &mut suivi).unwrap();
         assert_eq!(suivi.detail_outil, Some("outil_modifie"));
         assert!(f.recu.lock().unwrap().is_empty());
+    }
+
+    /// Des outils du PC où KHPCPatchManager est installé avec, pour programme, `programme` (son contenu).
+    fn outils_pc_avec_kh(d: &Path, programme: &[u8]) -> OutilsPc {
+        let op = OutilsPc { dossier: d.join("outils"), garde: d.join("garde-pc") };
+        std::fs::write(d.join("kh.exe"), programme).unwrap();
+        let m = Manifeste {
+            cle: crate::mods_outils::cle_manifeste_outil(crate::patchs_kh::CLE_OUTIL),
+            etat: "installe".into(),
+            outil: Some(crate::mods_outils::OutilPose {
+                cle: crate::patchs_kh::CLE_OUTIL.into(),
+                nom: "KHPCPatchManager".into(),
+                version: "1.2.1".into(),
+                revision: "194f8fa19eb4".into(),
+                sha256: "194f8fa19eb4c8f8011ce77ea585ab41b8e93cc70b7ec22e4d1c3cfb11787e13".into(),
+                portee: "pc".into(),
+                requiert: vec![],
+            }),
+            fichiers: vec![Pose { chemin: "KHPCPatchManager.exe".into(), sorte: "ajoute".into(), sha256_pose: crate::sauvegarde::empreinte(&d.join("kh.exe")).unwrap(), sha256_origine: None, racine: RACINE_JEU.into() }],
+            ..Default::default()
+        };
+        ecrire_manifeste(&op.garde, &m).unwrap();
+        assert_eq!(crate::patchs_kh::empreintes_khpcpatchmanager(Some(&op)).len(), 1);
+        op
+    }
+
+    #[test]
+    fn executer_outil_ne_lance_jamais_khpcpatchmanager_reconnu_par_son_empreinte() {
+        // Le programme de l'outil (`BodySlide.exe`) VAUT KHPCPatchManager : au lancement (posé dans ce même plan).
+        let b = bac_skyrim(true);
+        let op = outils_pc_avec_kh(b._d.path(), b"MZ bodyslide");
+        let p = plan("skyrimspecialedition", 1000, actions_bodyslide("CBBE,CBBE Bodies"), 1);
+        let dm = DemandeNexus { outils_pc: Some(op.clone()), ..demande("skyrimspecialedition", 1000, &b.archive, vec![b.outil.clone()]) };
+        let f = faux(&b.jeu, JOURNAL_OK);
+        let mut suivi = SuiviPose::default();
+        installer_plan_nexus_avec_lanceur(&b.racines, &b.garde, &b.archive, &b.sv, &p, &dm, &mut suivi, &f, &|_, _, _| {}).unwrap();
+        assert_eq!((suivi.code_outil, suivi.detail_outil), (Some("outil_echec"), Some("outil_modifie")));
+        assert!(f.recu.lock().unwrap().is_empty(), "jamais lancé");
+        // Déjà là à la résolution : le plan entier est refusé.
+        let a2 = b.jeu.parent().unwrap().join("mod2.zip");
+        zip_de(&a2, &[("CalienteTools/BodySlide/SliderSets/Robe2.osp", b"<x/>")]);
+        let p2 = plan("skyrimspecialedition", 1001, actions_bodyslide("CBBE,CBBE Bodies"), 1);
+        let dm2 = DemandeNexus { outils_pc: Some(op), ..demande("skyrimspecialedition", 1001, &a2, vec![b.outil.clone()]) };
+        let f2 = faux(&b.jeu, JOURNAL_OK);
+        assert!(installer_plan_nexus_avec_lanceur(&b.racines, &b.garde, &a2, &b.sv, &p2, &dm2, &mut SuiviPose::default(), &f2, &|_, _, _| {}).is_err());
+        assert!(f2.recu.lock().unwrap().is_empty());
+        // Témoin : un autre KHPCPatchManager (autre empreinte) ne gêne pas BodySlide.
+        let t = bac_skyrim(true);
+        let op_t = outils_pc_avec_kh(t._d.path(), b"MZ autre programme");
+        let dm_t = DemandeNexus { outils_pc: Some(op_t), ..demande("skyrimspecialedition", 1000, &t.archive, vec![t.outil.clone()]) };
+        let ft = faux(&t.jeu, JOURNAL_OK);
+        let mut st = SuiviPose::default();
+        installer_plan_nexus_avec_lanceur(&t.racines, &t.garde, &t.archive, &t.sv, &plan("skyrimspecialedition", 1000, actions_bodyslide("CBBE,CBBE Bodies"), 1), &dm_t, &mut st, &ft, &|_, _, _| {}).unwrap();
+        assert!(!ft.recu.lock().unwrap().is_empty(), "lancé : {:?}", st.detail_outil);
     }
 
     #[test]
