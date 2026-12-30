@@ -42,8 +42,9 @@
   s'affichent (peut-être aucun pour l'instant).
       ✅ 30/12 (Seb, 0.291.0, carte Steam) : la question et 4 boutons ; Final Mix montre ses 4 mods gardés par Firehouse.
       ❌ d'abord : carte Steam non reliée (Firehouse ne lisait pas son rapprochement des bibliothèques PC) → corrigé côté Firehouse (4.159.1), pour tous les jeux.
-- [ ] 2. Même page dans **Taodbox** : la croix passe d'un jeu à l'autre, A choisit. Passe à KH II Final Mix : les
+- [x] 2. Même page dans **Taodbox** : la croix passe d'un jeu à l'autre, A choisit. Passe à KH II Final Mix : les
   onglets Installés et Packs se relisent pour ce jeu.
+      ✅ 30/12 (Seb) : « ça fonctionne bien » (choix repris du bureau, KH II choisi à la manette). Question de Seb sur le pack admin → PLAN.
 - [ ] 3. Ferme puis rouvre Frogtend : ton choix revient. Un autre profil a de nouveau la question.
 - [x] 4. Un jeu simple (Arkham Knight) : aucune question, tout comme avant.
       ✅ 30/12 (Seb, 0.291.0) : Installés, Trouver des mods (pack conseillé Steam, 2 597 mods), Packs, Triches ; aucune question.
