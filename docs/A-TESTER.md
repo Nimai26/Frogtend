@@ -33,7 +33,8 @@
   version » ouvre l'accord du mod Nexus 269 → réponds Annuler : rien ne doit se télécharger.
       ✅ 30/12 (Seb) : accord du mod Nexus (576 o, parties à l'abri), Annuler → rien téléchargé. « Installer » pas grisé : plan prêt chez Firehouse
       entre-temps (normal). ❌ Avant l'accord, « ⚠ Risque de bannissement » à tort (anti-triche KH inconnu chez Firehouse) → Firehouse 4.160.1 + fenêtre retirée quand on ne sait pas (0.292.0).
-- [ ] 3. Même chose dans Taodbox à la manette (croix, A ouvre l'accord, B annule).
+- [x] 3. Même chose dans Taodbox à la manette (croix, A ouvre l'accord, B annule).
+      ✅ 30/12 (Seb) : « C'est tout bon » ; le focus revient sur « ⬆ Prendre la nouvelle version ».
 - [ ] 4. 🛒 Boutiques, un jeu Epic à prendre : « Obtenir » → la sélection passe au suivant (ou à « Tout obtenir »).
   Même essai à la manette dans Taodbox.
 - [ ] 5. (si la page Prime ou Boutiques est encore coupée à gauche) : dis-le-moi tout de suite, on mesure ensemble
