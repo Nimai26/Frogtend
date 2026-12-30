@@ -24,9 +24,11 @@
 
 ## 📦 Mods gardés par Firehouse (0.290.0) — une étape à la fois
 
-- [ ] 1. KH 1.5+2.5 ▸ 🎯 Triches et mods ▸ choisis « Kingdom Hearts II Final Mix » ▸ Recommandés. On doit voir
+- [x] 1. KH 1.5+2.5 ▸ 🎯 Triches et mods ▸ choisis « Kingdom Hearts II Final Mix » ▸ Recommandés. On doit voir
   « 📦 Gardés par Firehouse (18) » : deux lignes « MP Cost Reduction », les patchs et scripts avec « 🕓 … » sans
   bouton, « Texture HD KH2 » à 5,1 Go.
+      ✅ 30/12 (Seb) : 19 gardés (un de plus chez Firehouse), deux MP Cost Reduction, Texture HD KH2 5,1 Go, patchs « 🕓 ».
+      Remarque de Seb : la section est AU-DESSUS des filtres (Recommandés tout en bas) → repliée par défaut (PLAN, 30/12).
 - [ ] 2. « MP Cost Reduction » (Archive 1.1) : « 📦 Installer » grisé avec la raison ; « ⬆ Prendre la nouvelle
   version » ouvre l'accord du mod Nexus 269 → réponds Annuler : rien ne doit se télécharger.
 - [ ] 3. Même chose dans Taodbox à la manette (croix, A ouvre l'accord, B annule).
