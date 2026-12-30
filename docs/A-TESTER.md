@@ -37,9 +37,11 @@
 
 ## 🎮 Collections Kingdom Hearts (0.289.0) — une étape à la fois
 
-- [ ] 1. Fiche **Kingdom Hearts HD 1.5+2.5 ReMIX** ▸ 🎯 Triches et mods, au bureau. On doit voir seulement
+- [x] 1. Fiche **Kingdom Hearts HD 1.5+2.5 ReMIX** ▸ 🎯 Triches et mods, au bureau. On doit voir seulement
   « 🎮 Quel jeu de la collection ? » et quatre boutons, aucun enfoncé, aucune liste. Choisis Final Mix : ses mods
   s'affichent (peut-être aucun pour l'instant).
+      ✅ 30/12 (Seb, 0.291.0, carte Steam) : la question et 4 boutons ; Final Mix montre ses 4 mods gardés par Firehouse.
+      ❌ d'abord : carte Steam non reliée (Firehouse ne lisait pas son rapprochement des bibliothèques PC) → corrigé côté Firehouse (4.159.1), pour tous les jeux.
 - [ ] 2. Même page dans **Taodbox** : la croix passe d'un jeu à l'autre, A choisit. Passe à KH II Final Mix : les
   onglets Installés et Packs se relisent pour ce jeu.
 - [ ] 3. Ferme puis rouvre Frogtend : ton choix revient. Un autre profil a de nouveau la question.
