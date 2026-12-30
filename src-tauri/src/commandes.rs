@@ -14015,7 +14015,8 @@ async fn abriter_parties_par(
             }
             None => crate::abri_parties::abriter_par(&mut plan, &abris, id, &quand, &profil.id, declencheur, None),
         }
-        .map(|_| quand);
+        // La date de l'abri POSÉ (la seconde suivante si un autre abri de ce jeu a pris celle-ci).
+        .map(|fin| fin.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(quand));
         (r, plan)
     })
     .await
@@ -22860,6 +22861,26 @@ pub(crate) mod tests_abri_auto {
         let b = super::abriter_auto(&n, &d, sans_windows, &|_| {}).await.unwrap();
         assert_eq!(b.etat, EtatAbriAuto::Fait);
         assert!(std::fs::read_dir(&occupe).unwrap().next().is_none(), "le dossier déjà là n'est jamais touché");
+    }
+
+    /// Incident KH du 30/12 : un abri à la main dont la seconde est déjà prise (un autre abri de ce jeu) réussit à la
+    /// seconde suivante, et la date rendue à l'interface est celle de l'abri POSÉ, jamais celle demandée.
+    #[tokio::test]
+    async fn un_abri_a_la_main_dans_une_seconde_prise_dit_sa_vraie_date() {
+        let (_d, n, _profil, _sav, abris) = pc().await;
+        // Les dix secondes à partir de maintenant sont prises (le test ne dépend pas de l'instant où il tourne).
+        let t: u64 = crate::noyau::maintenant().parse().unwrap();
+        for k in 0..10 {
+            std::fs::create_dir_all(abris.join("110").join((t + k).to_string())).unwrap();
+        }
+        let f = super::abriter_parties_par(&n, 110, true, None, ap::DECLENCHEUR_MAIN, sans_windows).await.unwrap();
+        let date = f.date.unwrap();
+        let poses: Vec<String> = abris_finis(&abris).into_iter().filter(|q| ap::lire_fiche(&abris.join("110").join(q)).is_some()).collect();
+        assert_eq!(poses, [date.clone()], "la date dite est celle du dossier posé");
+        assert!(date.parse::<u64>().unwrap() >= t + 10);
+        for k in 0..10 {
+            assert!(std::fs::read_dir(abris.join("110").join((t + k).to_string())).unwrap().next().is_none(), "les dossiers déjà là ne sont jamais touchés");
+        }
     }
 
     /// Un mod d'un jeu Steam, hors ligne et sans Steam sur ce PC : les emplacements du lot S1 (cache) sont mis à l'abri.

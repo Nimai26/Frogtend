@@ -826,14 +826,16 @@ pub fn deja_a_l_abri(abris_du_jeu: &Path, marque: &str, plan: &Plan, profil: &st
 /// Lot S2 : la fiche de l'abri (`<quand>.json`, à côté) dit le profil propriétaire (`profil`, celui de la session) et
 /// les emplacements hors du nuage (chemins NON résolus) ; elle est écrite avant que l'abri prenne son nom.
 pub fn abriter(plan: &Plan, marque: &str, abris: &Path, id: i64, quand: &str, profil: &str) -> Resultat<PathBuf> {
-    let fin = abris.join(id.to_string()).join(quand);
+    // Incident KH du 30/12 : un autre abri de ce jeu dans la même seconde (l'abri à part, puis celui-ci) — la seconde
+    // suivante libre, jamais un refus ni un écrasement (`poser_avec_fiche` revérifie avant de poser).
+    let quand = crate::abri_parties::quand_libre(&abris.join(id.to_string()), quand).ok_or_else(crate::abri_parties::refus_nom_pris)?;
+    let fin = abris.join(id.to_string()).join(&quand);
     if fin.exists() {
-        return Err(Erreur::Refus("Un abri de ce jeu vient d'être fait : réessaie dans une seconde.".into()));
+        return Err(crate::abri_parties::refus_nom_pris());
     }
-    let tmp = abris.join(".frogtend-en-cours").join(format!("{id}-{quand}"));
-    if tmp.exists() {
-        std::fs::remove_dir_all(&tmp)?;
-    }
+    // Un provisoire propre à CETTE copie : jamais celui d'une autre, même au même instant (avant : `<id>-<quand>`,
+    // vidé s'il existait — celui d'une copie en cours dans la même seconde aurait pu partir).
+    let tmp = crate::abri_parties::provisoire(abris, id, &quand);
     let r = (|| -> Resultat<()> {
         for f in &plan.fichiers {
             let cible = tmp.join(&f.relatif);
@@ -1020,6 +1022,32 @@ mod tests {
         let abris = d.path().join("Abris");
         assert!(abriter(&plan, "m1", &abris, -7, "100", "p1").is_err());
         assert!(!abris.join("-7").exists() && !abris.join(".frogtend-en-cours").exists());
+    }
+
+    /// Incident KH du 30/12 : deux abris du nuage dans la même seconde — le second prend la seconde suivante (avant :
+    /// refusé, et le mod ne se posait pas) ; le premier n'est jamais touché ; un provisoire d'une autre copie, laissé là,
+    /// n'est jamais vidé.
+    #[test]
+    fn deux_abris_du_nuage_dans_la_meme_seconde_reussissent() {
+        let d = tempfile::tempdir().unwrap();
+        let s = d.path().join("s");
+        std::fs::write(&s, b"un").unwrap();
+        let plan = Plan { fichiers: vec![AMettre { source: s.clone(), relatif: "nuage-steam/remote/s".into(), taille: 2, sha: sha_de(b"un") }], octets: 2, ..Default::default() };
+        let abris = d.path().join("Abris");
+        let autre = abris.join(".frogtend-en-cours").join("-7-100");
+        std::fs::create_dir_all(&autre).unwrap();
+        std::fs::write(autre.join("x"), b"copie d'une autre").unwrap();
+        let a = abriter(&plan, "m1", &abris, -7, "100", "p1").unwrap();
+        let fiche_a = std::fs::read(abris.join("-7").join("100.json")).unwrap();
+        std::fs::write(&s, b"deux").unwrap();
+        let plan2 = Plan { fichiers: vec![AMettre { source: s, relatif: "nuage-steam/remote/s".into(), taille: 4, sha: sha_de(b"deux") }], octets: 4, ..Default::default() };
+        let b = abriter(&plan2, "m1", &abris, -7, "100", "p1").unwrap();
+        assert_eq!((a.clone(), b.clone()), (abris.join("-7").join("100"), abris.join("-7").join("101")));
+        assert_eq!(std::fs::read(a.join("nuage-steam").join("remote").join("s")).unwrap(), b"un", "le premier n'est jamais écrasé");
+        assert_eq!(std::fs::read(abris.join("-7").join("100.json")).unwrap(), fiche_a);
+        assert_eq!(std::fs::read(b.join("nuage-steam").join("remote").join("s")).unwrap(), b"deux");
+        assert!(deja_a_l_abri(&abris.join("-7"), "m1", &plan2, "p1"), "le plus récent est bien le second");
+        assert_eq!(std::fs::read(autre.join("x")).unwrap(), b"copie d'une autre", "le provisoire d'une autre copie reste");
     }
 
     #[test]

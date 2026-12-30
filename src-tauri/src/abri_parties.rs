@@ -713,7 +713,7 @@ pub fn reservees(racine: &Path) -> Reservees {
 pub fn poser_avec_fiche(tmp: &Path, fin: &Path, fiche: &FicheAbri) -> Resultat<()> {
     let f = fichier_fiche(fin).ok_or_else(|| Erreur::Disque("Le nom de l'abri est invalide.".into()))?;
     if f.exists() || fin.exists() {
-        return Err(Erreur::Refus("Un abri de ce jeu vient d'être fait : réessaie dans une seconde.".into()));
+        return Err(refus_nom_pris());
     }
     for x in &fiche.fichiers {
         if std::fs::symlink_metadata(tmp.join(&x.relatif)).map(|m| m.is_file() && m.len() == x.taille).ok() != Some(true) {
@@ -733,8 +733,29 @@ pub fn poser_avec_fiche(tmp: &Path, fin: &Path, fiche: &FicheAbri) -> Resultat<(
     Ok(())
 }
 
+/// Le nom LIBRE d'un nouvel abri dans `abris_du_jeu` (`<abris>/<id>/`), à partir de `quand` (incident KH du 30/12 :
+/// l'abri à part, puis celui du nuage Steam de la pose, dans la même seconde — le second refusait). `quand` s'il est
+/// libre ; sinon la seconde suivante libre (un nombre, lu comme toutes les dates d'abri) ; un `quand` qui n'est pas un
+/// nombre prend un suffixe (`-2`, `-3`…). Jamais le nom d'un abri, de sa fiche ou d'une fiche provisoire déjà là (même
+/// un lien cassé compte) : rien n'est jamais écrasé. `None` : rien de libre dans les 1000 suivants.
+pub fn quand_libre(abris_du_jeu: &Path, quand: &str) -> Option<String> {
+    let la = |p: PathBuf| std::fs::symlink_metadata(p).is_ok();
+    let pris = |q: &str| la(abris_du_jeu.join(q)) || la(abris_du_jeu.join(format!("{q}.json"))) || la(abris_du_jeu.join(format!("{q}.json.provisoire")));
+    let essai = |k: u64| match quand.parse::<u64>() {
+        Ok(n) => n.checked_add(k).map(|x| x.to_string()),
+        Err(_) if k == 0 => Some(quand.to_string()),
+        Err(_) => Some(format!("{quand}-{}", k + 1)),
+    };
+    (0..1000u64).filter_map(essai).find(|q| !pris(q))
+}
+
+/// Le refus d'un abri dont aucun nom n'est libre (`quand_libre` n'a rien trouvé, ou pris entre-temps).
+pub(crate) fn refus_nom_pris() -> Erreur {
+    Erreur::Refus("Un abri de ce jeu vient d'être fait : réessaie dans une seconde.".into())
+}
+
 /// Un nom de dossier provisoire propre à CETTE mise à l'abri (jamais partagé avec une autre, même au même instant).
-fn provisoire(abris: &Path, id: i64, quand: &str) -> PathBuf {
+pub(crate) fn provisoire(abris: &Path, id: i64, quand: &str) -> PathBuf {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     abris.join(".frogtend-en-cours").join(format!("main-{id}-{quand}-{}-{n}", std::process::id()))
@@ -799,9 +820,12 @@ pub(crate) fn abriter_avec_place(
     place: &dyn Fn(&Path) -> Option<u64>,
 ) -> Resultat<PathBuf> {
     let declencheur = if declencheur_connu(declencheur) { declencheur } else { DECLENCHEUR_MAIN };
+    // Le nom pris (un autre abri dans la même seconde) : la seconde suivante libre, jamais un refus ni un écrasement.
+    let quand = quand_libre(&abris.join(id.to_string()), quand).ok_or_else(refus_nom_pris)?;
+    let quand = quand.as_str();
     let fin = abris.join(id.to_string()).join(quand);
     if fin.exists() || fichier_fiche(&fin).is_some_and(|f| f.exists()) {
-        return Err(Erreur::Refus("Un abri de ce jeu vient d'être fait : réessaie dans une seconde.".into()));
+        return Err(refus_nom_pris());
     }
     let a_copier = plan.octets() + if rapatriement.is_some() { plan.octets_en_ligne() } else { 0 };
     let il_faut = a_copier.saturating_add(crate::jeux_pc::MARGE_LIBRE);
@@ -2176,8 +2200,10 @@ mod tests {
         assert!(!deja_a_l_abri(&sources, "p1", &plan), "une partie a changé");
         abriter(&mut plan, &abris, -7, "1001", "p1", None).unwrap();
         assert!(deja_a_l_abri(&sources, "p1", &planifier(&l, &BTreeSet::new())));
-        // Le même instant : jamais écrasé.
-        assert!(matches!(abriter(&mut planifier(&l, &BTreeSet::new()), &abris, -7, "1001", "p1", None), Err(Erreur::Refus(_))));
+        // Le même instant : jamais écrasé — posé à la seconde suivante (incident KH du 30/12 : avant, refusé).
+        let avant = std::fs::read(fichier_fiche(&abris.join("-7").join("1001")).unwrap()).unwrap();
+        assert_eq!(abriter(&mut planifier(&l, &BTreeSet::new()), &abris, -7, "1001", "p1", None).unwrap(), abris.join("-7").join("1002"));
+        assert_eq!(std::fs::read(fichier_fiche(&abris.join("-7").join("1001")).unwrap()).unwrap(), avant, "la fiche de l'abri de cet instant reste telle quelle");
         assert_eq!(std::fs::read(abris.join("-7").join("1000").join("emplacements").join(cle_chemin(r"%USERPROFILE%\Saved Games\Jeu", "dossier")).join("Slot1").join("partie.sav")).unwrap(), b"partie1", "l'ancien abri reste tel quel");
     }
 
@@ -2682,5 +2708,114 @@ mod tests {
         let e = plan.emplacements.iter().find(|e| e.dossier == low).unwrap();
         assert_eq!((e.echec, plan.fichiers_en_ligne()), (Some(Echec::TropGros), 0));
         let _ = en_ligne(&low.join("b.save"), false);
+    }
+}
+
+/// Incident KH du 30/12 (0.292.0) : deux abris du même jeu dans la même seconde (l'abri à part fait à l'accord d'un mod,
+/// puis celui du nuage Steam fait par la pose) — le second refusait « réessaie dans une seconde » et le mod ne se
+/// posait pas. Désormais les deux réussissent, chacun sous son propre nom, sans jamais rien écraser.
+#[cfg(test)]
+mod tests_meme_seconde {
+    use super::*;
+
+    fn lieu(d: &Path) -> Emplacement {
+        Emplacement { chemin: r"%USERPROFILE%\Documents\My Games\Jeu".into(), nature: "dossier".into(), dossier: d.to_path_buf(), filtre: None, identifiant: None }
+    }
+
+    /// Le contenu d'un abri (chemin relatif → octets) et sa fiche, pour prouver qu'il n'a pas bougé.
+    fn photo(fin: &Path) -> (Vec<(String, Vec<u8>)>, Vec<u8>) {
+        let mut l = Vec::new();
+        let mut pile = vec![fin.to_path_buf()];
+        while let Some(d) = pile.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                if e.path().is_dir() {
+                    pile.push(e.path());
+                } else {
+                    l.push((e.path().strip_prefix(fin).unwrap().to_string_lossy().to_string(), std::fs::read(e.path()).unwrap()));
+                }
+            }
+        }
+        l.sort();
+        (l, std::fs::read(fichier_fiche(fin).unwrap()).unwrap())
+    }
+
+    #[test]
+    fn le_nom_libre_ne_prend_jamais_un_nom_deja_la() {
+        let d = tempfile::tempdir().unwrap();
+        let j = d.path().join("7");
+        assert_eq!(quand_libre(&j, "100").as_deref(), Some("100"), "libre (le dossier du jeu n'existe même pas)");
+        std::fs::create_dir_all(j.join("100")).unwrap();
+        assert_eq!(quand_libre(&j, "100").as_deref(), Some("101"), "un abri");
+        std::fs::write(j.join("101.json"), b"{}").unwrap();
+        assert_eq!(quand_libre(&j, "100").as_deref(), Some("102"), "une fiche seule compte aussi");
+        std::fs::write(j.join("102.json.provisoire"), b"{}").unwrap();
+        assert_eq!(quand_libre(&j, "100").as_deref(), Some("103"), "une fiche provisoire aussi");
+        assert_eq!(quand_libre(&j, "99").as_deref(), Some("99"), "une seconde libre plus tôt reste la sienne");
+        std::fs::create_dir_all(j.join("q")).unwrap();
+        assert_eq!(quand_libre(&j, "q").as_deref(), Some("q-2"), "un nom qui n'est pas une date : un suffixe");
+        assert_eq!(quand_libre(&j, &u64::MAX.to_string()).as_deref(), Some(u64::MAX.to_string().as_str()));
+        std::fs::create_dir_all(j.join(u64::MAX.to_string())).unwrap();
+        assert_eq!(quand_libre(&j, &u64::MAX.to_string()), None, "jamais un débordement");
+    }
+
+    /// Le parcours de l'incident : l'abri d'emplacements (à part), puis l'abri du nuage Steam, puis encore un abri
+    /// d'emplacements — tous à la MÊME seconde : les trois réussissent, aucun ne touche le précédent, et la liste les
+    /// montre tous.
+    #[test]
+    fn trois_abris_du_meme_jeu_dans_la_meme_seconde_reussissent_tous() {
+        let d = tempfile::tempdir().unwrap();
+        let saves = d.path().join("Documents").join("My Games").join("Jeu");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("1.sav"), b"partie").unwrap();
+        let abris = d.path().join("Abris");
+        let t = "1798649586";
+        let mut plan = planifier(&[lieu(&saves)], &Default::default(), "");
+        let a = abriter_avec_place(&mut plan, &abris, -61, t, "p1", DECLENCHEUR_AVANT_MOD, None, &|_| None).unwrap();
+        assert_eq!(a, abris.join("-61").join(t));
+        let avant = photo(&a);
+        // Le nuage Steam de la pose (un autre fichier), même seconde.
+        let s = d.path().join("remote").join("s");
+        std::fs::create_dir_all(s.parent().unwrap()).unwrap();
+        std::fs::write(&s, b"nuage").unwrap();
+        let sha = crate::nuage_steam::sha1(&s).unwrap();
+        let nuage = crate::nuage_steam::Plan { fichiers: vec![AMettre { source: s.clone(), relatif: "nuage-steam/remote/s".into(), taille: 5, sha }], octets: 5, ..Default::default() };
+        let b = crate::nuage_steam::abriter(&nuage, "m1", &abris, -61, t, "p1").unwrap();
+        assert_eq!(b, abris.join("-61").join("1798649587"), "la seconde suivante");
+        assert_eq!(std::fs::read(b.join("nuage-steam").join("remote").join("s")).unwrap(), b"nuage", "copie vérifiée et posée");
+        assert_eq!(lire_fiche(&b).unwrap().sorte, SORTE_NUAGE_STEAM);
+        assert_eq!(photo(&a), avant, "le premier abri n'est jamais touché");
+        // Encore un abri d'emplacements, toujours la même seconde demandée.
+        let avant_b = photo(&b);
+        let mut plan = planifier(&[lieu(&saves)], &Default::default(), "");
+        let c = abriter_avec_place(&mut plan, &abris, -61, t, "p1", DECLENCHEUR_AVANT_MOD, None, &|_| None).unwrap();
+        assert_eq!(c, abris.join("-61").join("1798649588"));
+        assert_eq!(std::fs::read(c.join(&lire_fiche(&c).unwrap().fichiers[0].relatif)).unwrap(), b"partie");
+        assert_eq!((photo(&a), photo(&b)), (avant, avant_b), "aucun abri précédent n'est touché");
+        let vus = lister(&[abris.join("-61")], "p1", Some("m1"));
+        assert_eq!(vus.iter().map(|v| v.date.as_str()).collect::<Vec<_>>(), ["1798649588", "1798649587", t]);
+        assert!(!abris.join(".frogtend-en-cours").exists(), "rien de provisoire laissé");
+    }
+
+    /// Un nom pris PENDANT la copie (une autre mise à l'abri l'a posé entre-temps) : la pose refuse, sans rien écraser —
+    /// le dernier rempart reste en place.
+    #[test]
+    fn un_nom_pris_pendant_la_copie_n_est_jamais_ecrase() {
+        let d = tempfile::tempdir().unwrap();
+        let tmp = d.path().join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("a"), b"neuf").unwrap();
+        let fin = d.path().join("7").join("100");
+        std::fs::create_dir_all(&fin).unwrap();
+        std::fs::write(fin.join("a"), b"ancien").unwrap();
+        let fiche = FicheAbri::nouvelle(SORTE_EMPLACEMENTS, "p1", vec![], &[AMettre { source: PathBuf::new(), relatif: "a".into(), taille: 4, sha: String::new() }], 0, 0);
+        assert!(poser_avec_fiche(&tmp, &fin, &fiche).is_err());
+        assert_eq!(std::fs::read(fin.join("a")).unwrap(), b"ancien");
+        assert!(!d.path().join("7").join("100.json").exists() && tmp.join("a").exists());
+        // Une fiche seule déjà là (son dossier pas encore posé) : jamais remplacée par la nôtre.
+        let fin = d.path().join("7").join("200");
+        std::fs::write(d.path().join("7").join("200.json"), b"fiche d'un autre").unwrap();
+        assert!(poser_avec_fiche(&tmp, &fin, &fiche).is_err());
+        assert_eq!(std::fs::read(d.path().join("7").join("200.json")).unwrap(), b"fiche d'un autre");
+        assert!(!fin.exists() && tmp.join("a").exists());
     }
 }

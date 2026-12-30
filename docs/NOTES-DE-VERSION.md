@@ -8,6 +8,12 @@
   Désormais une liste, une page de mods ou le registre des outils gardés par une autre version sont relus en entier
   une fois après une mise à jour.
 
+- **Tes parties d'abord, sans faux échec** (ton essai de Kingdom Hearts) : en installant un mod d'un jeu Steam, la
+  fenêtre « 🛟 Tes parties d'abord » disait « Un abri de ce jeu vient d'être fait : réessaie dans une seconde », et le
+  mod ne se posait pas — deux mises à l'abri (tes parties, puis celles du nuage Steam) tombaient dans la même seconde.
+  Désormais la seconde prend simplement le nom suivant : les deux abris sont faits, aucun n'en écrase un autre, et
+  chaque copie reste vérifiée fichier par fichier.
+
 ## 0.292.0
 
 - **« 📦 Gardés par Firehouse » replié** (remarque de Seb) : la section ne repousse plus les filtres (Recommandés,
