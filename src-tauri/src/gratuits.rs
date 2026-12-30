@@ -1626,6 +1626,10 @@ mod tests {
         assert_eq!(lire_titre_recolte("GOG.com"), None);
         // Les scripts n'agissent que sur la page officielle, et GOG passe par l'adresse officielle de récupération.
         assert!(SCRIPT_GOG.contains("location.hostname !== 'www.gog.com'") && SCRIPT_GOG.contains("'/giveaway/claim'"));
+        // 0.292.0 (essai de Seb, 30/12) : la nouvelle page de GOG n'a plus `#menuUsername` ; la connexion se lit par
+        // `/userData.json` (le seul booléen `isLoggedIn`), et « Unauthorized » de la récupération veut dire « connexion ».
+        assert!(!SCRIPT_GOG.contains("#menuUsername") && SCRIPT_GOG.contains("'/userData.json'") && SCRIPT_GOG.contains("u.isLoggedIn === true"));
+        assert!(SCRIPT_GOG.contains("'Unauthorized'") && SCRIPT_GOG.contains("'Giveaway has ended'") && !SCRIPT_GOG.contains("username"));
         // Lot LU1 : plus de script Prime périmé ; Amazon passe par Luna (`SCRIPT_LUNA`).
         assert!(boutique_offerte("gog").is_some() && boutique_offerte("prime").is_none() && boutique_offerte("epic").is_none());
     }
