@@ -38,7 +38,8 @@
 - [ ] 2. Même page dans **Taodbox** : la croix passe d'un jeu à l'autre, A choisit. Passe à KH II Final Mix : les
   onglets Installés et Packs se relisent pour ce jeu.
 - [ ] 3. Ferme puis rouvre Frogtend : ton choix revient. Un autre profil a de nouveau la question.
-- [ ] 4. Un jeu simple (Arkham Knight) : aucune question, tout comme avant.
+- [x] 4. Un jeu simple (Arkham Knight) : aucune question, tout comme avant.
+      ✅ 30/12 (Seb, 0.291.0) : Installés, Trouver des mods (pack conseillé Steam, 2 597 mods), Packs, Triches ; aucune question.
 
 ## 🧰 BodySlide et UE4SS (0.288.0) — essai AVEC l'agent, quand Firehouse les aura ouverts
 - [ ] 1. (Firehouse ouvre `bodyslide` et `ue4ss_palworld` pour l'essai.) Skyrim SE : poser un mod de corps (CBBE)
