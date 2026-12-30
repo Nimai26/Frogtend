@@ -403,7 +403,7 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   PS Plus, Amazon, Steam et GOG ont chacun la leur. À faire : une carte par boutique (Epic, PS Plus, Amazon Prime,
   Steam, GOG…), chacune avec son en-tête, son état de connexion, ses boutons et ses jeux offerts, bien séparées ;
   « Mes jeux installés » à part. Même ordre et même forme au canapé (Taodbox). Avis de l'expert UI avant de coder.
-- **❓ Question pour Seb (patchs KH, 30/12)** : la liste des patchs posés sur un jeu est COMMUNE au PC (les fichiers du jeu le
+- **✅ Répondu par Seb le 30/12 : suffisant, et originaux confirmés dans `<jeu>\Frogtend\patchs_kh\`** — ~~Question pour Seb (patchs KH, 30/12)~~ : la liste des patchs posés sur un jeu est COMMUNE au PC (les fichiers du jeu le
   sont). Pour un patch réservé aux adultes posé par un admin, elle garde son identifiant et son empreinte (jamais son
   nom), lisibles par les autres profils du PC. Suffisant, ou faut-il cacher aussi l'empreinte (au prix de ne plus
   pouvoir vérifier ce patch depuis un autre profil) ? Et : les originaux KH sont gardés dans `<jeu>\Frogtend\patchs_kh\`
