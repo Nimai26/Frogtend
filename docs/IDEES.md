@@ -413,3 +413,9 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   passent avant les « À installer ». À faire à la manette : recherche par le clavier virtuel (comme « Trouver des mods »
   au canapé), tri (nom, récemment joué, ajouté), filtres (installés / à installer, boutique). Avis de l'expert UI avant
   de coder. À caser après le lot en cours, avant la bêta si Seb le veut.
+- **☁ Fichier « en ligne seulement » (OneDrive) : proposer de le rapatrier (essai KH, 30/12)** : un mod qui remplacerait
+  un fichier « en ligne seulement » est refusé (juste : Frogtend ne met jamais de côté ce qu'il ne peut pas lire). Mieux
+  pour un novice : proposer, après un accord, de rapatrier CE fichier (ou son dossier) puis de reprendre, pour tous les
+  jeux. Cas réel : `Documents\My Games\KINGDOM HEARTS HD 1.5+2.5 ReMIX\scripts\` (vieux scripts de 2025, sous OneDrive).
+- **🏷 Deux versions d'un même mod gardé (Seb, 30/12)** : « MP Cost Reduction » apparaît deux fois (archive 1.1 et script)
+  sans dire ce qui les distingue → demander à Firehouse un libellé parlant (« version script, avec LuaBackend »…).
