@@ -8,11 +8,16 @@
 
 ## 🔧 Scripts KH, « Installer les deux », abris (0.293.0) — une étape à la fois
 
-- [ ] 1. KH II ▸ Gardés par Firehouse ▸ « 100% Drop Rate » ▸ Installer : l'accord annonce LuaBackend ; après le oui,
+- [x] 1. KH II ▸ Gardés par Firehouse ▸ « 100% Drop Rate » ▸ Installer : l'accord annonce LuaBackend ; après le oui,
       le script s'installe (plus de « prochaine version »), sans fenêtre « un abri vient d'être fait ». L'agent vérifie
       lui-même les fichiers posés.
       ❌ en 0.293.0 : « un script du même nom est déjà là » (le sien, identique) — LuaBackend posé quand même.
       0.293.1 : un script identique est repris tel quel ; à refaire.
+      ✅ 31/12 (Seb, 0.293.1) : « est installé », script adopté sans rien écrire. Essai KH complet vérifié par
+      l'agent (empreintes) : patch FixSoraCrownSteam posé puis retiré (12 fichiers kh2 identiques à l'origine),
+      script retiré (le fichier de Seb reste), MP Cost Reduction retiré (0 fichier), LuaBackend retiré (racine du jeu
+      identique à avant l'essai). Défauts vus : le suivi de la vérification Steam ne voit jamais la fin (repli des
+      10 min) ; pas de « Retirer » sur la carte d'un gardé posé de sorte archive (il est dans 🧩 Installés).
 - [ ] 2. KH II ▸ Packs : « ⭐ Conseillé (admins) » montre « 📦 Installer les deux ».
 
 ## 🧭 Gardés repliés et moins d'avertissements (0.292.0) — une étape à la fois

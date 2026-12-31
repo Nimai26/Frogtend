@@ -474,3 +474,10 @@ Rust `APropose` en `snake_case`), et l'interface attendait `a_proposer`. Les tes
 chacun utilisait SON nom (fixtures TypeScript écrites à la main). Toute valeur de texte qui traverse de Rust vers
 l'interface (énumération, état) a un test Rust qui relit le type de `src/lib/api.ts` et compare les noms sérialisés
 (modèle : `les_etats_envoyes_sont_ceux_de_l_interface`, options_lancement.rs).
+
+## Steam n'écrit jamais le bit « vérification » dans l'appmanifest (30/12/2026, essai KH)
+Relu toutes les 2 s pendant toute une vérification des fichiers : `StateFlags` est resté à "4". Le fichier n'a été
+réécrit qu'à la fin. Le suivi de Frogtend, fondé sur ce bit, n'a donc rien vu, et Seb a dû passer par « Confirmer
+quand même ». La source fiable est `<Steam>\logs\content_log.txt` : « Start validating appID X », puis
+« scheduler finished : removed from schedule (result No Error…) ». À faire en 0.294.0. Avant de suivre l'état d'un
+programme tiers, mesurer ce qu'il écrit vraiment pendant l'opération.
