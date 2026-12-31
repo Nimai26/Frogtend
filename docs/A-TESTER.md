@@ -18,7 +18,8 @@
       script retiré (le fichier de Seb reste), MP Cost Reduction retiré (0 fichier), LuaBackend retiré (racine du jeu
       identique à avant l'essai). Défauts vus : le suivi de la vérification Steam ne voit jamais la fin (repli des
       10 min) ; pas de « Retirer » sur la carte d'un gardé posé de sorte archive (il est dans 🧩 Installés).
-- [ ] 2. KH II ▸ Packs : « ⭐ Conseillé (admins) » montre « 📦 Installer les deux ».
+- [x] 2. KH II ▸ Packs : « ⭐ Conseillé (admins) » montre « 📦 Installer les deux ».
+      ✅ 31/12 (Seb) : présent dans le panneau de droite une fois le pack choisi ; à mettre aussi sur sa ligne (0.294.0).
 
 ## 🧭 Gardés repliés et moins d'avertissements (0.292.0) — une étape à la fois
 

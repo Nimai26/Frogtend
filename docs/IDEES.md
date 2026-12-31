@@ -419,3 +419,4 @@ extensions retenues par Seb iraient dans SON zip (Firehouse les distribue), apr�
   jeux. Cas réel : `Documents\My Games\KINGDOM HEARTS HD 1.5+2.5 ReMIX\scripts\` (vieux scripts de 2025, sous OneDrive).
 - **🏷 Deux versions d'un même mod gardé (Seb, 30/12)** : « MP Cost Reduction » apparaît deux fois (archive 1.1 et script)
   sans dire ce qui les distingue → demander à Firehouse un libellé parlant (« version script, avec LuaBackend »…).
+- **0.294.0 (Seb, 31/12)** : « 📦 Installer les deux » aussi sur la ligne du pack dans la liste, pas seulement dans le panneau de droite (Seb ne l'a pas trouvé sans aide). Même chose au canapé.
