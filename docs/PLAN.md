@@ -2085,7 +2085,22 @@ Une collection peut être énorme et répartie sur plusieurs disques :
 
 Les emplacements sont **propres au PC**, pas au profil, puisque les disques appartiennent à la machine.
 
-## À venir chez Firehouse : contrat jeux 1.82 (annoncé le 31/12, accord de Seb)
+## Contrat jeux 1.82 : `jeu_id` (annoncé le 31/12, LIVRÉ par Firehouse 4.169.0 le 31/12 à 23:38 ; accord de Seb)
+
+> Texte complet : `docs/frogtend/PROJET-CONTRAT-1.82-NOTRE-BASE.md`, à lire par l'API docs. Le résumé suit.
+> - `jeu_id` est servi dans chaque ligne du catalogue, dans `/jeu/{media_id}` (`jeu.jeu_id`), dans `/base/{launchbox_id}`
+>   et dans `/identifier` (résultats et candidats). Il suit les fusions de jeux.
+> - Nouvelles routes : `GET /base/jeu/{jeu_id}` et `/base/jeu/{jeu_id}/media/{type}`. Un numéro absorbé par une fusion
+>   répond le jeu gardé, avec `renvoi_de` (l'ancien numéro). Un numéro inconnu, annulé ou caché répond le même 404.
+> - `POST /demandes {jeu_id}` :
+>   - si le jeu a un numéro LaunchBox, la demande suit le chemin habituel ;
+>   - si une fiche visible existe déjà, la réponse est `{ok:false, deja:true, media_id}` ;
+>   - sans numéro LaunchBox ni fiche, la réponse est 400 ;
+>   - si le jeu est caché ou absent, la réponse est un 403 neutre.
+> - `POST /nexus/demandes` accepte aussi `jeu_id` : 404 si le jeu est caché, 400 si ce n'est pas un nombre.
+> - Les anciennes clés restent acceptées, sans date de retrait.
+> - ⚠ Il faudra UNE synchronisation complète du catalogue (sans `depuis`) à la mise à jour de Frogtend. Sans elle, les
+>   lignes qui n'ont pas changé n'apporteront jamais leur `jeu_id`.
 
 - Le `jeu_id` de la base de Firehouse devient la clé stable d'un jeu. Il sera servi partout, avec une nouvelle
   route `GET /base/jeu/{jeu_id}` qui répond 404 de la même façon partout.
