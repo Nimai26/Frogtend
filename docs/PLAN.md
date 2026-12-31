@@ -2085,6 +2085,17 @@ Une collection peut être énorme et répartie sur plusieurs disques :
 
 Les emplacements sont **propres au PC**, pas au profil, puisque les disques appartiennent à la machine.
 
+## À venir chez Firehouse : contrat jeux 1.82 (annoncé le 31/12, accord de Seb)
+
+- Le `jeu_id` de la base de Firehouse devient la clé stable d'un jeu. Il sera servi partout, avec une nouvelle
+  route `GET /base/jeu/{jeu_id}` qui répond 404 de la même façon partout.
+- `launchbox_id` reste servi comme alias, mais il peut valoir null. Les anciens appels qui passent par
+  `launchbox_id` restent acceptés pendant la transition.
+- Ce qu'il faudra faire dans Frogtend à la livraison :
+  - garder `jeu_id` comme clé ;
+  - pour l'identification d'un jeu importé, utiliser `/base/jeu/{jeu_id}` quand il n'y a pas de `launchbox_id` (un « exact » sans `launchbox_id` est ignoré aujourd'hui) ;
+  - demander un jeu sans `launchbox_id` : `POST /demandes` et `/nexus/demandes` accepteront `{jeu_id}` ou `{launchbox_id}`, l'un ou l'autre suffit (Firehouse l'a confirmé le 31/12).
+
 ## Questions ouvertes pour Seb
 
 - (la liste « Personnalisation » est validée le 29/09)
