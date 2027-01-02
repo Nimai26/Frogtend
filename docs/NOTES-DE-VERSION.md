@@ -1,5 +1,12 @@
 # Notes de version de Frogtend
 
+## 0.294.0 (en préparation)
+
+- **Cheat Engine : moins d'avertissements** (ta réponse du 02/01) : quand Frogtend ne sait pas si un jeu se joue en
+  ligne, plus de fenêtre « ⚠ Risque de bannissement » avant de brancher Cheat Engine. Une petite note ℹ s'affiche sans
+  rien bloquer. La fenêtre reste pour un jeu qui se joue en ligne ou qui a un anti-triche. Les trainers, eux,
+  n'avaient déjà pas de fenêtre dans ce cas.
+
 ## 0.293.1
 
 - **Un script déjà dans tes scripts, identique, est repris tel quel** (ton essai de « 100% Drop Rate ») : Frogtend

@@ -2085,6 +2085,14 @@ Une collection peut être énorme et répartie sur plusieurs disques :
 
 Les emplacements sont **propres au PC**, pas au profil, puisque les disques appartiennent à la machine.
 
+## Décision de Seb du 02/01/2027 : moins d'avertissements aussi pour Cheat Engine
+
+- Il a répondu « oui si possible pour moins d'avertissement ». Comme pour les mods depuis le 30/12, un jeu dont on ne
+  sait pas s'il se joue en ligne ne montre plus la fenêtre « ⚠ Risque de bannissement » avant de brancher Cheat Engine :
+  une simple note ℹ s'affiche, sans bloquer. La fenêtre reste pour un jeu connu pour se jouer en ligne ou pour un jeu
+  qui a un anti-triche. Les trainers n'avaient pas de fenêtre pour un jeu inconnu : ils ne changent pas. (0.294.0)
+- Epic au canapé : Seb a récupéré le jeu du 31/12 autrement. L'essai à la manette attend le prochain jeu offert.
+
 ## Contrat jeux 1.82 : `jeu_id` (annoncé le 31/12, LIVRÉ par Firehouse 4.169.0 le 31/12 à 23:38 ; accord de Seb)
 
 > Texte complet : `docs/frogtend/PROJET-CONTRAT-1.82-NOTRE-BASE.md`, à lire par l'API docs. Le résumé suit.

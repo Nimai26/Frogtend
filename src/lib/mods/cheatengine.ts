@@ -19,7 +19,13 @@ export const QUESTION_SANS_SAUVEGARDE =
 export type DecisionCheatEngine =
   | { sorte: 'libre' }
   | { sorte: 'refus'; titre: string; message: string }
-  | { sorte: 'avertir'; titre: string; message: string };
+  | { sorte: 'avertir'; titre: string; message: string }
+  /** Seb, 02/01 (« oui si possible pour moins d'avertissement ») : un jeu dont on ne sait RIEN — plus de fenêtre, une
+   * note discrète (toast d'information) ; le branchement vaut acceptation du risque. */
+  | { sorte: 'note'; ligne: string };
+
+/** Seb (02/01) : la note discrète de Cheat Engine quand on ne sait pas si le jeu se joue en ligne. */
+export const NOTE_RISQUE_INCONNU_CE = 'ℹ Frogtend ne sait pas si ce jeu se joue en ligne : dans le doute, triche hors ligne.';
 
 /** Ce qu'on dit à la personne d'après le risque rendu par le cœur (Seb, 09/12 : un anti-triche connu pose la question
  * « ⚠ Risque de bannissement », comme pour les mods, avec la phrase propre à Cheat Engine). Un refus du cœur (aucun
@@ -32,12 +38,14 @@ export function decisionCheatEngine(r: RisqueTriche): DecisionCheatEngine {
       titre: '⚠ Risque de bannissement',
       message: `${phraseAntiTriche(r, 'triche')} Si l’anti-triche voit Cheat Engine, ton compte peut être bloqué pour de bon. Si tu continues, joue seul.`,
     };
-  if (r.en_ligne || r.inconnu)
+  if (r.en_ligne)
     return {
       sorte: 'avertir',
       titre: '⚠ Risque de bannissement',
-      message: `${r.en_ligne ? 'Ce jeu se joue aussi en ligne.' : 'Frogtend ne sait pas si ce jeu se joue en ligne ou s’il a un anti-triche.'} Tricher dans un jeu en ligne peut faire bannir ton compte. Si tu continues, joue seul, hors ligne.`,
+      message: 'Ce jeu se joue aussi en ligne. Tricher dans un jeu en ligne peut faire bannir ton compte. Si tu continues, joue seul, hors ligne.',
     };
+  // Seb, 02/01 : un risque INCONNU n'ouvre plus de fenêtre (comme les mods depuis le 30/12) : une note discrète.
+  if (r.inconnu) return { sorte: 'note', ligne: NOTE_RISQUE_INCONNU_CE };
   return { sorte: 'libre' };
 }
 
@@ -128,8 +136,8 @@ export async function accordModSteam(id: number, boutique: boolean, domaine: str
 }
 
 /** Avant de brancher Cheat Engine sur le jeu `id` : `null` = on ne lance pas ; sinon l'accord à passer au cœur. Si le
- * risque n'a pas pu être lu, c'est « inconnu » : l'avertissement est posé (le cœur revérifie). Un anti-triche connu :
- * la même question (Seb, 09/12). */
+ * risque n'a pas pu être lu, c'est « inconnu » : depuis le 02/01 (Seb), une note discrète, sans fenêtre (le cœur
+ * revérifie). Un anti-triche connu ou un jeu en ligne : la question « ⚠ Risque de bannissement » (Seb, 09/12). */
 export async function accordCheatEngine(id: number): Promise<boolean | null> {
   let r: RisqueTriche;
   try {
@@ -145,12 +153,17 @@ export async function accordCheatEngine(id: number): Promise<boolean | null> {
   if (d.sorte === 'avertir') {
     return (await confirmer(d.titre, { message: d.message, libelleValider: '🧰 Brancher quand même', danger: true })) ? true : null;
   }
+  if (d.sorte === 'note') {
+    // Le clic sur « Brancher » vaut acceptation du risque inconnu (le cœur l'exige) ; la note est dite sans bloquer.
+    toast(d.ligne, 'neutre');
+    return true;
+  }
   return false;
 }
 
 /** Avant de brancher Cheat Engine sur le jeu `id` (bureau et canapé : le même parcours que le trainer, à la manette
  * comme à la souris — que des fenêtres maison) :
- * 1. le risque (`accordCheatEngine` : anti-triche, en ligne ou inconnu = « ⚠ Risque de bannissement ») ;
+ * 1. le risque (`accordCheatEngine` : anti-triche ou en ligne = « ⚠ Risque de bannissement » ; inconnu = une note) ;
  * 2. les parties à l'abri (« 🛟 Tes parties d'abord… », déclencheur `avant_cheatengine`), sans question si elles le
  *    sont ; un échec : la fenêtre maison habituelle (Réessayer, Continuer sans abri, Annuler) ;
  * 3. aucune sauvegarde trouvée : « Brancher Cheat Engine quand même ? » (focus sur Annuler ; la réponse est retenue

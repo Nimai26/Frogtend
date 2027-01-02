@@ -49,7 +49,7 @@ vi.mock('$lib/dialogues/fenetres.svelte', () => ({
 }));
 vi.mock('$lib/parties/abriAvant', () => ({ avecAbriAvant: async () => undefined }));
 
-import { accordCheatEngine, accordModSteam, decisionModSteam, NOTE_RISQUE_INCONNU } from './cheatengine';
+import { accordCheatEngine, accordModSteam, decisionModSteam, NOTE_RISQUE_INCONNU, NOTE_RISQUE_INCONNU_CE } from './cheatengine';
 
 beforeEach(() => {
   f.journal = [];
@@ -138,10 +138,19 @@ describe('Contrat 1.67 : l’anti-triche du savoir avant un mod PC', () => {
     expect(f.messages[0]).toContain('se joue aussi en ligne');
   });
 
-  it('Cheat Engine : l’écran suit SON risque (`cheatengine_risque`, qui lit lui-même le savoir) — inconnu pour lui : la question', async () => {
+  it('Cheat Engine : l’écran suit SON risque (`cheatengine_risque`) — inconnu pour lui (Seb 02/01) : aucune fenêtre, une note, accepté', async () => {
     f.mods = { anti_triche: null, en_ligne: null, inconnu: false, anti_triche_texte: null };
     expect(await accordCheatEngine(12)).toBe(true);
+    expect(f.journal).toEqual(['cheatengine_risque']);
+    expect(f.toasts).toEqual([NOTE_RISQUE_INCONNU_CE]);
+  });
+
+  it('Cheat Engine : un jeu en ligne garde la question ; non : rien ne se branche', async () => {
+    f.ce = { anti_triche: null, en_ligne: 'true', inconnu: false };
+    f.oui = false;
+    expect(await accordCheatEngine(12)).toBeNull();
     expect(f.journal).toEqual(['cheatengine_risque', 'question ⚠ Risque de bannissement']);
+    expect(f.toasts).toEqual([]);
   });
 
   it('Cheat Engine : un anti-triche n’est plus un refus (Seb, 09/12) — la question, avec sa phrase ; non : rien', async () => {

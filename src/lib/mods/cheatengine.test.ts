@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import gta from '../../../src-tauri/fixtures/simule/triche-steam-gta5.json';
 import xcom from '../../../src-tauri/fixtures/simule/triche-steam-xcom2.json';
-import { decisionCheatEngine, decisionModSteam } from './cheatengine';
+import { decisionCheatEngine, decisionModSteam, NOTE_RISQUE_INCONNU_CE } from './cheatengine';
 
 describe('Un mod dans un jeu PC (lot B3 ; Seb, 08/12)', () => {
   it('un anti-triche : permis avec sa ligne (une seule, même en ligne) ; jeu de boutique en ligne : avertir ; inconnu (Seb 30/12) : une note ; sans risque : libre', () => {
@@ -70,12 +70,13 @@ describe('Cheat Engine sur un jeu (Seb, 21/10 ; 09/12)', () => {
   it('un refus du cœur se dit tel quel', () => {
     expect(decisionCheatEngine({ anti_triche: null, en_ligne: null, inconnu: false, refus: 'Non.' })).toEqual({ sorte: 'refus', titre: '🧰 Pas de Cheat Engine pour ce jeu', message: 'Non.' });
   });
-  it('avertit pour un jeu en ligne ou inconnu', () => {
+  it('avertit pour un jeu en ligne ; inconnu (Seb 02/01) : une note, plus de fenêtre ; en ligne ET inconnu : la fenêtre', () => {
     const d = decisionCheatEngine({ anti_triche: null, en_ligne: xcom.en_ligne.online, inconnu: false });
     expect(d.sorte).toBe('avertir');
     expect(d.sorte === 'avertir' && d.message).toContain('se joue aussi en ligne');
-    const i = decisionCheatEngine({ anti_triche: null, en_ligne: null, inconnu: true });
-    expect(i.sorte === 'avertir' && i.message).toContain('ne sait pas');
+    expect(decisionCheatEngine({ anti_triche: null, en_ligne: null, inconnu: true })).toEqual({ sorte: 'note', ligne: NOTE_RISQUE_INCONNU_CE });
+    expect(decisionCheatEngine({ anti_triche: null, en_ligne: 'true', inconnu: true }).sorte).toBe('avertir');
+    expect(decisionCheatEngine({ anti_triche: 'BattlEye', en_ligne: null, inconnu: true }).sorte).toBe('avertir');
   });
   it('laisse faire un jeu sans risque connu', () => {
     expect(decisionCheatEngine({ anti_triche: null, en_ligne: null, inconnu: false }).sorte).toBe('libre');
