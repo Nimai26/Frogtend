@@ -185,6 +185,9 @@ export interface ReglagesProfil {
     /** 0.286.2 (essai de Seb, 29/12) : les jeux PS Plus (identifiants de concept) vus « dans ta bibliothèque » par
      * ce profil, gardés d'une ouverture à l'autre (50 au plus, les plus récents). */
     psplusBiblio: string[];
+    /** 0.294.0 (Seb, 30/12) : les jeux offerts GOG (slug GOG, sinon titre) vus récupérés ou « déjà dans ta
+     * bibliothèque » par ce profil (50 au plus, les plus récents) : leur carte dit « ✅ Dans ta bibliothèque ». */
+    gogBiblio: string[];
   };
   /** L'import automatique (lot A, ✅ Seb 18/11) : les jeux INSTALLÉS des boutiques de ce PC entrent seuls dans la
    * ludothèque, relus à chaque ouverture du profil (coché d'office ; ⚙ Options ▸ Comptes). `possedes` (lot B, ✅ Seb
@@ -254,7 +257,7 @@ export const DEFAUTS_PROFIL: ReglagesProfil = {
     plateformesMasquees: [],
     fondsTaodbox: true,
   },
-  gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: false, gogDernier: 0, prime: false, primeDernier: 0, connectes: { epic: false, gog: false, prime: false, psplus: false }, essais: { epic: 0, psplus: 0, gog: 0 }, suspendus: { epic: false, psplus: false, gog: false }, partagePrime: '', psplusBiblio: [] },
+  gratuits: { auto: false, derniere: 0, psplus: false, psplusDernier: 0, gog: false, gogDernier: 0, prime: false, primeDernier: 0, connectes: { epic: false, gog: false, prime: false, psplus: false }, essais: { epic: 0, psplus: 0, gog: 0 }, suspendus: { epic: false, psplus: false, gog: false }, partagePrime: '', psplusBiblio: [], gogBiblio: [] },
   boutiquesPc: { auto: true, possedes: '' },
   commandes: {},
   figer: [],

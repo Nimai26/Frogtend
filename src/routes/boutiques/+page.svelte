@@ -28,6 +28,8 @@
     phraseListeDu,
     phraseListeEpic,
     psplusDansBibliotheque,
+    gogDansBibliotheque,
+    resteAObtenir,
     sourcesEnPanne,
     obtenir,
     obtenirTout,
@@ -223,6 +225,16 @@
   {/if}
 {/snippet}
 
+{#snippet gogAction(o: OffreGratuite)}
+  {#if gogDansBibliotheque(o)}
+    <span class="tag ok">✅ Dans ta bibliothèque</span>
+  {:else}
+    <button class="btn petit primary" data-recuperer-gog aria-disabled={gratuits.boutique !== null || gogOccupe()} onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog', false)}>
+      {gratuits.boutique === 'gog' ? 'En cours…' : '🎁 Récupérer'}
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet carteOffre(o: OffreGratuite, action?: import('svelte').Snippet<[OffreGratuite]>)}
   <div class="carte">
     <span class="image">
@@ -263,7 +275,8 @@
       {:else}
         <button class="btn" bind:this={boutonConnecterEpic} aria-disabled={epicOccupe} onclick={siEpicInoccupe(connexionEpic)}>🔑 Se connecter à Epic</button>
       {/if}
-      <button class="btn primary" bind:this={boutonToutEpic} onclick={siEpicLibre(siObtentionLibre(siPasDeConfirmation(() => obtenirTout(false))))} aria-disabled={epicAttend || obtentionEnCours || confirmationEpic}>🎁 Tout obtenir</button>
+      <!-- Seb (30/12) : vert seulement s'il reste un jeu à obtenir. -->
+      <button class="btn" class:primary={resteAObtenir(gratuits.liste)} data-tout-epic bind:this={boutonToutEpic} onclick={siEpicLibre(siObtentionLibre(siPasDeConfirmation(() => obtenirTout(false))))} aria-disabled={epicAttend || obtentionEnCours || confirmationEpic}>🎁 Tout obtenir</button>
     </div>
     <!-- Lot LU2b-1 (Seb 22/12) : connecté sans « Se souvenir de moi », la connexion ne tiendra que quelques heures ; ou la
          connexion a expiré, ou Epic demande de confirmer le compte (0.281.0 : une seule ligne, une seule région
@@ -425,13 +438,11 @@
         <button class="btn petit" aria-disabled={gogOccupe()} onclick={connexionGog}>Me reconnecter</button>
       {/if}
     </div>
+    <!-- Seb (30/12) : le bouton « 🎁 Récupérer » est SOUS la carte du jeu offert (il était loin du jeu), « ✅ Dans ta
+         bibliothèque » une fois pris, et absent quand GOG n'offre rien. -->
     <div class="tete sous-ligne offre-gog">
       <span>🎁 Jeu offert du moment</span>
-      <span class="muted">ajouté à ton compte GOG</span>
-      <span class="espace"></span>
-      <button class="btn primary" aria-disabled={gratuits.boutique !== null || gogOccupe()} onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog', false)}>
-        {gratuits.boutique === 'gog' ? 'En cours…' : '🎁 Récupérer'}
-      </button>
+      <span class="muted">{offreGog.length ? 'ajouté à ton compte GOG' : 'pas de jeu offert GOG en ce moment'}</span>
     </div>
     <label class="auto">
       <input type="checkbox" checked={etat.profil.gratuits.gog} onchange={(e) => reglerToutSeul('gog', e.currentTarget.checked)} />
@@ -441,7 +452,7 @@
     {#if offreGog.length}
       <!-- 0.286.0 : le jeu offert par GOG, d'après la liste de Firehouse (la récupération ne change pas). -->
       <div class="grille offerts">
-        {#each offreGog as o, i (i)}{@render carteOffre(o)}{/each}
+        {#each offreGog as o, i (i)}{@render carteOffre(o, gogAction)}{/each}
       </div>
     {/if}
     {#if comptesGog.length}

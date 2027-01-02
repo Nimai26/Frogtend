@@ -19,6 +19,11 @@
 - **L'avertissement antivirus d'un outil n'est dit qu'une fois** : l'accord d'un script KH ne redit plus « un
   antivirus peut signaler le fichier de LuaBackend » quand LuaBackend est déjà installé. Il reste dit quand l'outil
   est à installer.
+- **Jeu offert GOG : le bouton sous le jeu** (ta remarque) : « 🎁 Récupérer » est maintenant sous la carte du jeu
+  offert, et devient « ✅ Dans ta bibliothèque » une fois le jeu pris (Frogtend s'en souvient). Quand GOG n'offre
+  rien, il n'y a pas de bouton. Même chose dans Taodbox.
+- **Epic : « 🎁 Tout obtenir » n'est plus vert quand tout est déjà pris** : il reste là, mais n'est mis en avant que
+  s'il reste un jeu à obtenir.
 
 ## 0.293.1
 

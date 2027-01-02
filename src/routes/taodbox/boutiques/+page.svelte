@@ -21,6 +21,8 @@
     phraseListeDu,
     phraseListeEpic,
     psplusDansBibliotheque,
+    gogDansBibliotheque,
+    resteAObtenir,
     reconnexionEpicEnCours,
     recolterPsPlus,
     recuperer,
@@ -112,6 +114,17 @@
   </div>
 {/snippet}
 
+{#snippet gogAction(o: OffreGratuite)}
+  <!-- Seb (30/12) : comme au bureau — sous la carte du jeu, « ✅ Dans ta bibliothèque » une fois pris. -->
+  {#if gogDansBibliotheque(o)}
+    <span class="tag ok">✅ Dans ta bibliothèque</span>
+  {:else}
+    <button class="btn primary" data-recuperer-gog aria-disabled={gratuits.boutique !== null || gogOccupe()} onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog', false)}>
+      {gratuits.boutique === 'gog' ? 'En cours…' : '🎁 Récupérer'}
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet psplusAction(o: OffreGratuite)}
   {#if psplusDansBibliotheque(o.ids.ps_concept_id)}
     <span class="tag ok">✅ Dans ta bibliothèque</span>
@@ -136,7 +149,8 @@
         <h2 id="canape-epic">🎁 Epic Games</h2>
         {@render etatCompte(epicConnecte, 'Epic')}
         <span class="espace"></span>
-        <button class="btn primary" bind:this={boutonToutEpic} aria-disabled={epicOccupe} onclick={() => !epicOccupe && obtenirTout(false)}>🎁 Tout obtenir</button>
+        <!-- Seb (30/12) : vert seulement s'il reste un jeu à obtenir. -->
+        <button class="btn" class:primary={resteAObtenir(gratuits.liste)} data-tout-epic bind:this={boutonToutEpic} aria-disabled={epicOccupe} onclick={() => !epicOccupe && obtenirTout(false)}>🎁 Tout obtenir</button>
       </div>
       <label class="auto">
         <input type="checkbox" checked={etat.profil.gratuits.auto} onchange={(e) => reglerToutSeul('epic', e.currentTarget.checked)} />
@@ -205,10 +219,6 @@
       <div class="tete">
         <h2 id="canape-gog">🟣 GOG</h2>
         {@render etatCompte(connectes.gog, 'GOG')}
-        <span class="espace"></span>
-        <button class="btn primary" aria-disabled={gratuits.boutique !== null || gogOccupe()} onclick={() => gratuits.boutique === null && !gogOccupe() && recuperer('gog', false)}>
-          {gratuits.boutique === 'gog' ? 'En cours…' : '🎁 Récupérer le jeu offert'}
-        </button>
       </div>
       <label class="auto">
         <input type="checkbox" checked={etat.profil.gratuits.gog} onchange={(e) => reglerToutSeul('gog', e.currentTarget.checked)} />
@@ -216,7 +226,7 @@
       </label>
       {#if offreGog.length}
         <div class="grille">
-          {#each offreGog as o, i (i)}{@render carteOffre(o)}{/each}
+          {#each offreGog as o, i (i)}{@render carteOffre(o, gogAction)}{/each}
         </div>
       {:else}
         <p class="muted">Pas de jeu offert GOG en ce moment.</p>

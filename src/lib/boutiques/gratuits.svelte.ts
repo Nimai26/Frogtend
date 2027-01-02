@@ -399,6 +399,15 @@ export async function recuperer(b: 'gog', discret: boolean): Promise<IssuePassag
     // Le profil a changé pendant l'attente : rien n'est retenu ni dit (jamais à un autre profil).
     if (!toujoursLeMeme(profil, etat.profilOuvert?.id)) return 'reporte';
     if (b === 'gog') gratuits.gogDeconnecte = r.etat === 'connexion';
+    // Seb (30/12) : le jeu offert du moment récupéré, ou déjà là — sa carte dit « ✅ Dans ta bibliothèque », gardé
+    // dans le profil (50 au plus).
+    if (b === 'gog' && gogPrisPar(r)) {
+      const cles = offresGog(gratuits.offres?.offres ?? []).map(cleOffreGog);
+      if (cles.length) {
+        const avant = (etat.profil.gratuits.gogBiblio ?? []).filter((c) => !cles.includes(c));
+        await reglerProfil('gratuits.gogBiblio', [...avant, ...cles].slice(-PSPLUS_BIBLIO_MAX));
+      }
+    }
     await noterConnexion(b, r.etat, profil);
     const issue = issueRecolte(r);
     // En programmé, une connexion expirée n'ouvre aucune page : la chaîne le dit une fois (MESSAGES_SUSPENDU).
@@ -530,6 +539,26 @@ export function sourcesEnPanne(v: OffresVues | null): string[] {
 /** Le jeu PS Plus (concept) a-t-il été vu « dans ta bibliothèque » pour le profil ouvert ? */
 export function psplusDansBibliotheque(concept: string | null): boolean {
   return !!concept && !!etat.profilOuvert && (etat.profil.gratuits.psplusBiblio ?? []).includes(concept);
+}
+
+/** Seb (30/12) : « 🎁 Tout obtenir » n'est mis en avant (vert) que s'il reste un jeu Epic à obtenir (pur, testé). */
+export function resteAObtenir(liste: Pick<JeuOffert, 'obtenu'>[]): boolean {
+  return liste.some((j) => !j.obtenu);
+}
+
+/** La clé d'un jeu offert GOG : son slug GOG, sinon son titre (pur, testé). */
+export function cleOffreGog(o: OffreGratuite): string {
+  return (o.ids.gog_slug ?? '').trim() || o.titre.trim();
+}
+
+/** Le jeu offert GOG a-t-il été vu récupéré (ou déjà là) pour le profil ouvert ? */
+export function gogDansBibliotheque(o: OffreGratuite): boolean {
+  return !!etat.profilOuvert && (etat.profil.gratuits.gogBiblio ?? []).includes(cleOffreGog(o));
+}
+
+/** Un passage GOG dit-il que le jeu offert est dans le compte (récupéré, ou déjà là) ? (pur, testé) */
+export function gogPrisPar(r: Recolte): boolean {
+  return r.etat === 'faite' && r.obtenus.length + r.deja >= 1;
 }
 
 /** Combien de jeux PS Plus « dans ta bibliothèque » un profil garde (les plus récents). */
