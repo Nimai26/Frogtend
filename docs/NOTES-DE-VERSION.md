@@ -13,6 +13,9 @@
   reste possible après 10 minutes, comme avant.
 - **« 🗑 Retirer » sur la carte d'un mod gardé posé** (ta remarque sur « MP Cost Reduction ») : le même retrait que dans
   « 🧩 Installés » (accord, parties mises à l'abri), au bureau et dans Taodbox.
+- **« 📦 Installer les deux » sur la ligne du pack** (tu ne le trouvais pas) : « ⭐ Conseillé (admins) » porte
+  directement ce bouton dans la liste des packs, à la place de « Installer ce pack ». Pour l'installer seul, ouvre sa
+  fiche : « 📦 Installer ce pack seul ». Même chose dans Taodbox.
 
 ## 0.293.1
 

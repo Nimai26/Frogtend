@@ -832,23 +832,28 @@
 {/snippet}
 
 {#snippet commandePk(x: PackLigne, c: CtxLigne<PackLigne>)}
-  <!-- M4a : installer le pack (accord unique d'abord) ; grisé hors ligne ou pendant une action (motif en tête). -->
+  <!-- M4a : installer le pack (accord unique d'abord) ; grisé hors ligne ou pendant une action (motif en tête).
+       Seb (31/12) : un pack qui en complète un autre porte « 📦 Installer les deux » SUR SA LIGNE (il ne le trouvait pas
+       dans le panneau de droite) ; « Installer ce pack seul » reste dans sa fiche. Un seul bouton par ligne : la
+       navigation au clavier et à la manette ne change pas. -->
+  {@const base = pk.packComplete(x)}
   <button
     class="btn petit"
     data-commande
     data-sorte="commande"
+    data-les-deux={base ? x.cle : undefined}
     tabindex={c.tab(x, 'commande')}
-    aria-label={`📦 Installer ce pack : ${x.nom}`}
+    aria-label={base ? `📦 Installer les deux : « ${x.nom} » et « ${base.nom} »` : `📦 Installer ce pack : ${x.nom}`}
     aria-describedby={pk.ligneListe ? idMotifPk : undefined}
     aria-disabled={pk.bloque || pk.sansAction ? 'true' : undefined}
     onclick={() => {
       // Lot CL (U5) : grisé mais focalisable (la manette ne le saute pas) ; refusé ici (et par la source).
       if (pk.bloque || pk.sansAction) return;
       c.garder([x.cle]);
-      void pk.installer(x);
+      void (base ? pk.installerLesDeux(x) : pk.installer(x));
     }}
     onfocus={() => c.surFocus(x, 'commande')}
-    onkeydown={(e) => c.surTouche(e, x, 'commande')}>📦 Installer ce pack</button
+    onkeydown={(e) => c.surTouche(e, x, 'commande')}>{base ? '📦 Installer les deux' : '📦 Installer ce pack'}</button
   >
 {/snippet}
 
@@ -873,7 +878,7 @@
       {/each}
     </ol>
   {/if}
-  {#if pk.packComplete(x)}<p class="muted">📦 Il complète « {pk.packComplete(x)?.nom} » : « Installer les deux » pose les deux packs avec un seul accord.</p>{/if}
+  {#if pk.packComplete(x)}<p class="muted">📦 Il complète « {pk.packComplete(x)?.nom} » : « Installer les deux », sur sa ligne, pose les deux packs avec un seul accord.</p>{/if}
   <div class="actions" role="group" aria-label={`Ce que tu peux faire du pack « ${x.nom} »`}>
     <!-- Un seul bouton, dont le libellé change : le focus ne se perd jamais. -->
     <button class="btn petit" data-contenu={x.cle} aria-expanded={!!pk.contenus[x.pack.id]} onclick={() => {
@@ -886,18 +891,18 @@
     <!-- Besoin 97 (Seb, 30/12) : un pack qui en complète un autre (« ⭐ Conseillé (admins) » → « ⭐ Conseillé ») s'installe
          AVEC lui, en un plan commun et UN accord ; chaque conflit entre eux est demandé (même bouton au canapé). -->
     {#if pk.packComplete(x)}
-      {@const base = pk.packComplete(x)}
+      <!-- Seb (31/12) : « Installer les deux » est sur la ligne du pack ; ici, l'installer SEUL. -->
       <button
         class="btn petit"
-        data-les-deux={x.cle}
-        aria-label={`📦 Installer les deux : « ${x.nom} » et « ${base?.nom ?? ''} »`}
+        data-seul={x.cle}
+        aria-label={`📦 Installer ce pack seul : ${x.nom}`}
         onclick={() => {
           if (pk.bloque || pk.sansAction) return;
           c.garder([x.cle]);
-          void pk.installerLesDeux(x);
+          void pk.installer(x);
         }}
         aria-disabled={pk.bloque || pk.sansAction ? 'true' : undefined}
-        aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}>📦 Installer les deux</button
+        aria-describedby={pk.sansAction && pk.ligneListe ? idMotifPk : undefined}>📦 Installer ce pack seul</button
       >
     {/if}
     {#if !x.pack.a_moi}

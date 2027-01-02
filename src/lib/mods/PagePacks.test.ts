@@ -613,20 +613,32 @@ describe('Besoin 97 : « 📦 Installer les deux »', () => {
   const admin = { ...packsReels.packs[0], id: 'conseille_admin', nom: '⭐ Conseillé (admins)', auteur: { sorte: 'firehouse' }, a_moi: false, complete: 'conseille' };
   const NOM = '📦 Installer les deux : « ⭐ Conseillé (admins) » et « ⭐ Conseillé par Firehouse »';
 
-  it('au bureau : le bouton sur le pack qui en complète un autre seulement, et il installe les deux', async () => {
+  it('au bureau (Seb 31/12) : le bouton SUR LA LIGNE du pack qui en complète un autre, seulement, et il installe les deux', async () => {
     f.packs.mockImplementation(async () => ({ packs: [...liste(), admin], hors_ligne: false }));
     await ouvrir();
-    // Aucun autre pack ne porte le bouton.
-    expect(document.querySelectorAll('[data-les-deux]').length).toBe(0);
+    // Sur sa ligne, sans rien choisir d'abord ; aucun autre pack ne porte le bouton.
     const i = noms().indexOf('⭐ Conseillé (admins)');
-    await fireEvent.click(lignes()[i].querySelector<HTMLElement>('[data-sorte="nom"]')!);
-    await attendre();
-    const b = screen.getByRole('button', { name: NOM });
+    const tous = [...document.querySelectorAll('[data-les-deux]')];
+    expect(tous).toHaveLength(1);
+    expect(lignes()[i].contains(tous[0])).toBe(true);
+    const b = within(lignes()[i]).getByRole('button', { name: NOM });
     expect(b.hasAttribute('disabled')).toBe(false);
     await fireEvent.click(b);
     await attendre();
     expect(f.lesDeux.mock.calls[0]).toEqual([12, 'skyrimspecialedition', 'conseille_admin', 'conseille']);
     expect(f.installer).not.toHaveBeenCalled();
+  });
+
+  it('Seb 31/12 : la fiche du pack garde « 📦 Installer ce pack seul », qui n’installe que lui', async () => {
+    f.packs.mockImplementation(async () => ({ packs: [...liste(), admin], hors_ligne: false }));
+    await ouvrir();
+    const i = noms().indexOf('⭐ Conseillé (admins)');
+    await fireEvent.click(lignes()[i].querySelector<HTMLElement>('[data-sorte="nom"]')!);
+    await attendre();
+    await fireEvent.click(screen.getByRole('button', { name: '📦 Installer ce pack seul : ⭐ Conseillé (admins)' }));
+    await attendre();
+    expect(f.installer).toHaveBeenCalledTimes(1);
+    expect(f.lesDeux).not.toHaveBeenCalled();
   });
 
   it('le pack complété absent de la liste (invisible) : pas de bouton', async () => {
