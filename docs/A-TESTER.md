@@ -6,6 +6,21 @@
 > ⏸ Séance du 29/10 arrêtée (batterie de la manette) : bouton Xbox fait ; REPRENDRE aux triches (0.141.0), étape
 > « fiche de Super Mario World ▸ 🎯 Triches et mods ».
 
+## 🧹 Moins d'avertissements, Steam, GOG (0.294.0) — une étape à la fois
+
+- [ ] 1. 🛒 Boutiques ▸ bloc GOG : le jeu offert du moment (s'il y en a un) a « 🎁 Récupérer » SOUS sa carte ; plus de
+      bouton dans la tête du bloc. Sans jeu offert : « pas de jeu offert GOG en ce moment », aucun bouton. Un jeu déjà
+      pris (après un Récupérer) : « ✅ Dans ta bibliothèque ». Même chose dans Taodbox ▸ 🛒 Boutiques.
+- [ ] 2. 🛒 Boutiques ▸ Epic : quand tous les jeux offerts sont « ✅ Dans ta bibliothèque », « 🎁 Tout obtenir » n'est
+      plus vert (il reste cliquable). Même chose dans Taodbox.
+- [ ] 3. KH ▸ Triches et mods ▸ Kingdom Hearts II Final Mix ▸ 📦 Packs : la ligne « ⭐ Conseillé (admins) » porte
+      « 📦 Installer les deux » (ne pas cliquer) ; sa fiche (panneau de droite) propose « 📦 Installer ce pack seul ».
+- [ ] 4. (Plus tard, avec l'agent.) Cheat Engine sur un jeu dont Frogtend ne sait pas s'il se joue en ligne : plus de
+      fenêtre « ⚠ Risque de bannissement », une note ℹ en bas de l'écran.
+- [ ] 5. (Au prochain patch KH.) « 🛠 Vérifier avec Steam » : « ⏳ Steam vérifie… » puis « ✅ Steam a fini » tout seul,
+      sans attendre 10 minutes. L'agent vérifie le journal.
+- [ ] 6. (Au prochain mod gardé de sorte archive posé.) « 🗑 Retirer » sur sa carte dans « 📦 Gardés par Firehouse ».
+
 ## 🔧 Scripts KH, « Installer les deux », abris (0.293.0) — une étape à la fois
 
 - [x] 1. KH II ▸ Gardés par Firehouse ▸ « 100% Drop Rate » ▸ Installer : l'accord annonce LuaBackend ; après le oui,

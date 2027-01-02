@@ -1,6 +1,6 @@
 # Notes de version de Frogtend
 
-## 0.294.0 (en préparation)
+## 0.294.0
 
 - **Cheat Engine : moins d'avertissements** (ta réponse du 02/01) : quand Frogtend ne sait pas si un jeu se joue en
   ligne, plus de fenêtre « ⚠ Risque de bannissement » avant de brancher Cheat Engine. Une petite note ℹ s'affiche sans
