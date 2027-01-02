@@ -168,9 +168,75 @@ pub const REPLI_SUIVI_S: u64 = 600;
 /// Un suivi ouvert depuis plus de 2 heures expire : il faut relancer la vérification.
 pub const SUIVI_EXPIRE_S: u64 = 7_200;
 
-/// Le bit « vérification en cours » de `StateFlags` (EAppState de SteamKit, 131072). ⚠ NON VÉRIFIÉ chez Steam : s'il
-/// n'est jamais vu, le suivi ne dit jamais « fini » et seul le repli des 10 minutes (second oui) reste possible.
+/// Le bit « vérification en cours » de `StateFlags` (EAppState de SteamKit, 131072). ⚠ MESURÉ le 30/12 (essai KH) :
+/// Steam ne l'écrit JAMAIS dans l'appmanifest pendant une vérification (relu toutes les 2 s : toujours « 4 »). Gardé au
+/// cas où une autre version de Steam l'écrirait ; la source fiable est son journal (`logs\content_log.txt`, ci-dessous).
 pub const BIT_VERIFICATION: u64 = 131_072;
+
+/// Au plus ce qu'on lit du journal de Steam à chaque relecture (toutes les 3 s) : une vérification y écrit quelques
+/// lignes ; au-delà, on reprend à la relecture suivante.
+pub const JOURNAL_STEAM_MAX: u64 = 1024 * 1024;
+
+/// Ce que le journal de contenu de Steam (`<Steam>\logs\content_log.txt`) dit d'un jeu. Lignes réelles relevées le
+/// 30/12 (KH, appid 2552430) :
+/// `[2026-12-30 19:20:46] Start validating appID 2552430 on BuildID 15194255`, puis
+/// `[2026-12-30 19:22:35] AppID 2552430 scheduler finished : removed from schedule (result No Error, state 0xc)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvenementJournalSteam {
+    /// « Start validating appID X » : la vérification commence.
+    Debut,
+    /// « AppID X scheduler finished : … (result …) » : Steam a fini ; `ok` seulement pour « No Error ».
+    Fin { ok: bool },
+}
+
+/// Les événements du jeu `appid` dans des lignes du journal de Steam (seulement des lignes COMPLÈTES). L'horodatage
+/// n'est pas lu (heure locale) : seul l'ordre compte, et seules les lignes écrites APRÈS l'ouverture du suivi sont lues.
+pub fn evenements_journal_steam(texte: &str, appid: &str) -> Vec<EvenementJournalSteam> {
+    let debut = format!("Start validating appID {appid} ");
+    let fin = format!("AppID {appid} scheduler finished :");
+    texte
+        .lines()
+        .filter_map(|l| {
+            let corps = l.split_once("] ").map(|(_, c)| c).unwrap_or(l);
+            if corps.starts_with(&debut) {
+                Some(EvenementJournalSteam::Debut)
+            } else if corps.starts_with(&fin) {
+                Some(EvenementJournalSteam::Fin { ok: corps.contains("(result No Error") })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// La taille actuelle du journal de Steam (`None` : absent) : la position d'où le suivi lira.
+pub fn position_journal_steam(journal: &Path) -> Option<u64> {
+    std::fs::metadata(journal).ok().filter(|m| m.is_file()).map(|m| m.len())
+}
+
+/// Ce que Steam a ajouté à son journal depuis `pos` : les événements de `appid` et la nouvelle position (jusqu'à la
+/// dernière ligne COMPLÈTE). Un journal plus court qu'avant (Steam l'a recommencé) : relu depuis le début. Lecture seule.
+pub fn lire_journal_steam(journal: &Path, pos: u64, appid: &str) -> (Vec<EvenementJournalSteam>, u64) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Some(taille) = position_journal_steam(journal) else { return (Vec::new(), pos) };
+    let depart = if taille < pos { 0 } else { pos };
+    if taille == depart {
+        return (Vec::new(), depart);
+    }
+    let Ok(mut f) = std::fs::File::open(journal) else { return (Vec::new(), pos) };
+    let mut tampon = Vec::new();
+    if f.seek(SeekFrom::Start(depart)).is_err() || f.take(JOURNAL_STEAM_MAX).read_to_end(&mut tampon).is_err() {
+        return (Vec::new(), pos);
+    }
+    let Some(fin) = tampon.iter().rposition(|&o| o == b'\n') else { return (Vec::new(), depart) };
+    let texte = String::from_utf8_lossy(&tampon[..=fin]);
+    (evenements_journal_steam(&texte, appid), depart + fin as u64 + 1)
+}
+
+/// Le journal de contenu de Steam.
+pub fn chemin_journal_steam(dossier_steam: &Path) -> PathBuf {
+    dossier_steam.join("logs").join("content_log.txt")
+}
 
 /// Le suivi a expiré.
 pub const SUIVI_EXPIRE: &str = "Le suivi de la vérification a expiré (plus de 2 heures) : relance « Vérifier avec Steam ». Rien n'est noté.";
@@ -208,11 +274,51 @@ pub struct SuiviSteam {
     /// Besoin 96 : la taille et la date des fichiers de cible relevées au PREMIER « fini » vu (jamais au clic, qui peut
     /// venir des heures après) ; c'est ce relevé que la copie compare.
     pub releve_fini: Option<Vec<pk::ReleveFichier>>,
+    /// Le journal de Steam dit qu'une vérification a commencé et n'a pas encore fini.
+    pub journal_en_cours: bool,
+    /// Le journal de Steam et la position d'où le relire (sa taille à l'ouverture du suivi) ; `None` : pas de journal.
+    pub journal: Option<(PathBuf, u64)>,
 }
 
 impl SuiviSteam {
     pub fn nouveau(base: Vec<EmpreinteManifeste>, debut_s: u64) -> Self {
-        SuiviSteam { base, debut_s, change_vu: false, verification_vue: false, releve_fini: None }
+        SuiviSteam { base, debut_s, change_vu: false, verification_vue: false, releve_fini: None, journal_en_cours: false, journal: None }
+    }
+
+    /// Le suivi lira aussi le journal de Steam `chemin`, seulement ce qui y sera écrit APRÈS maintenant.
+    pub fn avec_journal(mut self, chemin: PathBuf) -> Self {
+        self.journal = position_journal_steam(&chemin).map(|p| (chemin, p));
+        self
+    }
+
+    /// Relit ce que Steam a ajouté à son journal pour `appid` depuis la dernière fois (lecture seule).
+    pub fn relire_journal(&mut self, appid: &str) {
+        let Some((chemin, pos)) = self.journal.clone() else { return };
+        let (evts, p) = lire_journal_steam(&chemin, pos, appid);
+        self.journal = Some((chemin, p));
+        self.noter_journal(&evts);
+    }
+
+    /// Ce que le journal de Steam a dit depuis la relecture d'avant (dans l'ordre) : un début vaut vérification vue (en
+    /// cours) ; une fin « No Error » la termine ; une fin en erreur l'annule (la personne relance « Vérifier avec
+    /// Steam », ou passe par le repli des 10 minutes) — jamais un « fini » sur une vérification ratée.
+    pub fn noter_journal(&mut self, evts: &[EvenementJournalSteam]) {
+        for e in evts {
+            match e {
+                EvenementJournalSteam::Debut => {
+                    self.verification_vue = true;
+                    self.journal_en_cours = true;
+                }
+                EvenementJournalSteam::Fin { ok } if self.journal_en_cours => {
+                    self.journal_en_cours = false;
+                    if !ok {
+                        self.verification_vue = false;
+                    }
+                }
+                // Une fin sans début vu depuis l'ouverture (une autre tâche de Steam) : ignorée.
+                EvenementJournalSteam::Fin { .. } => {}
+            }
+        }
     }
 
     /// [`SuiviSteam::observer`], et au PREMIER « fini » vu, le relevé des fichiers (`relever`), gardé tel quel ensuite.
@@ -240,7 +346,9 @@ impl SuiviSteam {
             self.verification_vue = true;
         }
         let installes: Vec<&EmpreinteManifeste> = vu.iter().filter(|e| crate::boutiques::steam_installe(e.etat)).collect();
-        let pret = !installes.is_empty() && installes.iter().all(|e| crate::boutiques::steam_pret(e.etat));
+        // Le journal dit encore « en cours » : jamais « fini », même si l'appmanifest paraît prêt (Steam ne le réécrit
+        // qu'à la fin).
+        let pret = !installes.is_empty() && installes.iter().all(|e| crate::boutiques::steam_pret(e.etat)) && !self.journal_en_cours;
         match (self.verification_vue, pret) {
             (true, true) => EtatSuiviSteam::Fini,
             (true, false) => EtatSuiviSteam::EnCours { secondes },
@@ -1046,14 +1154,18 @@ pub async fn mods_pc_kh_suivre_steam(noyau: State<'_, Noyau>, id: i64, domaine: 
         let relais = nr::Relais::nouveau(client_relais(&s)?);
         patch_ouvert(&s, &relais, &j, &dossier, &domaine, &mod_local).await?;
     }
-    let vu = empreintes_du_jeu(appid).await;
+    let vu = empreintes_du_jeu(appid.clone()).await;
     let cle = (s.profil.id.clone(), id);
     let mut suivis = SUIVIS_STEAM.lock().unwrap_or_else(|e| e.into_inner());
     if debut {
-        suivis.insert(cle, SuiviSteam::nouveau(vu, secondes()));
+        // Le journal de Steam (seule trace fiable d'une vérification, mesuré le 30/12) : lu depuis sa taille actuelle.
+        let journal = crate::boutiques::dossier_steam().map(|d| chemin_journal_steam(&d));
+        let suivi = SuiviSteam::nouveau(vu, secondes());
+        suivis.insert(cle, match journal { Some(c) => suivi.avec_journal(c), None => suivi });
         return Ok(EtatSuiviSteam::Attente { secondes: 0, repli_permis: false });
     }
     let suivi = suivis.get_mut(&cle).ok_or_else(|| Erreur::Refus(STEAM_PAS_VERIFIE.into()))?;
+    suivi.relire_journal(&appid);
     // Besoin 96 : au premier « fini » vu, la taille et la date des fichiers de cible sont relevées (lecture seule).
     let dossier = j.installation.as_ref().filter(|i| i.fichier_du_jeu.is_none()).map(|i| PathBuf::from(&i.dossier));
     let relever = || dossier.as_deref().map(|d| pk::relever_apres_verification(d, &domaine)).unwrap_or_default();
@@ -1083,10 +1195,13 @@ pub async fn mods_pc_kh_integrite(noyau: State<'_, Noyau>, id: i64, domaine: Str
     let mut par = pk::ParIntegrite::Personne;
     let mut releve = Vec::new();
     if let Some(appid) = appid_steam(&j) {
-        let vu = empreintes_du_jeu(appid).await;
+        let vu = empreintes_du_jeu(appid.clone()).await;
         let cle = (s.profil.id.clone(), id);
         let mut suivis = SUIVIS_STEAM.lock().unwrap_or_else(|e| e.into_inner());
         let relever = || pk::relever_apres_verification(&dossier, &domaine);
+        if let Some(suivi) = suivis.get_mut(&cle) {
+            suivi.relire_journal(&appid);
+        }
         if accepter_integrite_avec(suivis.get_mut(&cle), &vu, secondes(), forcer.unwrap_or(false), &relever)? {
             par = pk::ParIntegrite::Steam;
             // Le relevé du PREMIER « fini » vu (jamais celui du clic).
@@ -2258,6 +2373,82 @@ mod tests {
         let mut s = SuiviSteam::nouveau(base.clone(), 0);
         assert!(!accepter_integrite_avec(Some(&mut s), &base, REPLI_SUIVI_S, true, &relever).unwrap());
         assert_eq!((appels.get(), s.releve_fini), (1, None));
+    }
+
+    /// Les lignes RÉELLES du journal de Steam pendant la vérification de KH (30/12, appid 2552430), avec celles d'un
+    /// autre jeu et d'une autre tâche autour.
+    const JOURNAL_KH: &str = "[2026-12-30 19:20:46] Start validating appID 2552430 on BuildID 15194255
+[2026-12-30 19:20:46] AppID 2552430 scheduler update : Priority First, not played for 66775848 seconds, update disabled for 0 seconds
+[2026-12-30 19:20:46] AppID 2552430 App update changed : Running Update,Verifying Installed,
+[2026-12-30 19:21:00] Start validating appID 25524300 on BuildID 1
+[2026-12-30 19:21:01] AppID 620 scheduler finished : removed from schedule (result No Error, state 0xc)
+[2026-12-30 19:22:35] AppID 2552430 App update changed : None
+[2026-12-30 19:22:35] AppID 2552430 scheduler finished : removed from schedule (result No Error, state 0xc)
+";
+
+    /// Mesure du 30/12 : l'appmanifest reste à « 4 » pendant toute la vérification ; seul le journal de Steam la voit.
+    #[test]
+    fn le_journal_de_steam_voit_la_verification_que_l_appmanifest_tait() {
+        use EvenementJournalSteam::*;
+        assert_eq!(evenements_journal_steam(JOURNAL_KH, "2552430"), vec![Debut, Fin { ok: true }]);
+        assert_eq!(evenements_journal_steam(JOURNAL_KH, "620"), vec![Fin { ok: true }]);
+        assert_eq!(evenements_journal_steam("[x] AppID 1 scheduler finished : removed from schedule (result Disk Write Failure, state 0x4)", "1"), vec![Fin { ok: false }]);
+        let base = vec![e(500, 1, 4)];
+        // Le journal dit « début » : en cours, refusé, même si l'appmanifest est « prêt ».
+        let mut s = SuiviSteam::nouveau(base.clone(), 0);
+        s.noter_journal(&[Debut]);
+        assert_eq!(s.observer(&base, 3), EtatSuiviSteam::EnCours { secondes: 3 });
+        assert!(matches!(accepter_integrite(Some(&mut s), &base, 6, false), Err(Erreur::Refus(m)) if m == STEAM_VERIFIE_ENCORE));
+        // Puis « No Error » : fini, et c'est une vérification VUE en entier (besoin 96).
+        s.noter_journal(&[Fin { ok: true }]);
+        assert_eq!(s.observer(&base, 9), EtatSuiviSteam::Fini);
+        assert!(accepter_integrite(Some(&mut s), &base, 12, false).unwrap());
+        // Une fin en erreur : jamais « fini », retour à l'attente (relancer, ou le repli).
+        let mut s = SuiviSteam::nouveau(base.clone(), 0);
+        s.noter_journal(&[Debut, Fin { ok: false }]);
+        assert!(matches!(s.observer(&base, 3), EtatSuiviSteam::Attente { .. }));
+        // Une fin sans début (une autre tâche de Steam) : ignorée.
+        let mut s = SuiviSteam::nouveau(base.clone(), 0);
+        s.noter_journal(&[Fin { ok: true }]);
+        assert!(matches!(s.observer(&base, 3), EtatSuiviSteam::Attente { .. }));
+        // Une vérification ratée puis relancée et réussie : fini.
+        s.noter_journal(&[Debut, Fin { ok: false }, Debut, Fin { ok: true }]);
+        assert_eq!(s.observer(&base, 6), EtatSuiviSteam::Fini);
+    }
+
+    /// Le journal est lu seulement APRÈS l'ouverture du suivi, par lignes complètes ; recommencé par Steam : relu du début.
+    #[test]
+    fn le_journal_de_steam_est_lu_depuis_l_ouverture_par_lignes_completes() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let steam = d.path();
+        std::fs::create_dir_all(steam.join("logs")).unwrap();
+        let j = chemin_journal_steam(steam);
+        // Une ancienne vérification réussie, AVANT l'ouverture : jamais comptée.
+        std::fs::write(&j, JOURNAL_KH).unwrap();
+        let base = vec![e(500, 1, 4)];
+        let mut s = SuiviSteam::nouveau(base.clone(), 0).avec_journal(j.clone());
+        s.relire_journal("2552430");
+        assert!(matches!(s.observer(&base, 3), EtatSuiviSteam::Attente { .. }), "l'ancienne vérification n'est pas lue");
+        // Steam commence : une ligne complète, puis une ligne coupée au milieu (pas encore lue).
+        let mut f = std::fs::OpenOptions::new().append(true).open(&j).unwrap();
+        write!(f, "[2026-12-31 10:00:00] Start validating appID 2552430 on BuildID 15194255\n[2026-12-31 10:01:00] AppID 2552430 scheduler fin").unwrap();
+        s.relire_journal("2552430");
+        assert_eq!(s.observer(&base, 6), EtatSuiviSteam::EnCours { secondes: 6 });
+        write!(f, "ished : removed from schedule (result No Error, state 0xc)\n").unwrap();
+        drop(f);
+        s.relire_journal("2552430");
+        assert_eq!(s.observer(&base, 9), EtatSuiviSteam::Fini);
+        // Steam recommence son journal (plus court qu'avant) : relu depuis le début.
+        let mut s = SuiviSteam::nouveau(base.clone(), 0).avec_journal(j.clone());
+        std::fs::write(&j, "[2026-12-31 11:00:00] Start validating appID 2552430 on BuildID 1\n").unwrap();
+        s.relire_journal("2552430");
+        assert_eq!(s.observer(&base, 3), EtatSuiviSteam::EnCours { secondes: 3 });
+        // Pas de journal : rien ne change (le suivi par l'appmanifest et le repli restent).
+        let mut s = SuiviSteam::nouveau(base.clone(), 0).avec_journal(steam.join("logs/absent.txt"));
+        assert_eq!(s.journal, None);
+        s.relire_journal("2552430");
+        assert!(matches!(s.observer(&base, 3), EtatSuiviSteam::Attente { .. }));
     }
 
     /// Contre-relecture : un profil dont le jeton a été refusé ne réserve RIEN — il ne bloque jamais l'envoi d'un autre

@@ -13,11 +13,16 @@ const f = vi.hoisted(() => ({
   plan: vi.fn(),
   installer: vi.fn(async (..._a: unknown[]) => true),
   nouvelle: vi.fn(async (..._a: unknown[]) => true),
+  installes: vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []),
+  retirerPose: vi.fn(async (..._a: unknown[]) => true),
+  toast: vi.fn(),
 }));
 vi.mock('$lib/api', async (original) => ({
   ...(await original<typeof import('$lib/api')>()),
-  api: { modsPcLocaux: (...a: unknown[]) => f.locaux(...a), modsPcLocalPlan: (...a: unknown[]) => f.plan(...a) },
+  api: { modsPcLocaux: (...a: unknown[]) => f.locaux(...a), modsPcLocalPlan: (...a: unknown[]) => f.plan(...a), modsInstalles: (...a: unknown[]) => f.installes(...a) },
 }));
+vi.mock('$lib/ludotheque/jeu.svelte', () => ({ retirerModPose: (...a: unknown[]) => f.retirerPose(...a) }));
+vi.mock('$lib/dialogues/fenetres.svelte', async (original) => ({ ...(await original<typeof import('$lib/dialogues/fenetres.svelte')>()), toast: (...a: unknown[]) => f.toast(...a) }));
 vi.mock('$lib/dialogues/messages', () => ({ motifDuRefus: (e: unknown) => (e as { motif?: string })?.motif ?? 'refusé' }));
 vi.mock('$lib/etat.svelte', () => ({ etat: { profilOuvert: { id: 'seb' } } }));
 vi.mock('./installLocal', () => ({ installerModLocal: (...a: unknown[]) => f.installer(...a), prendreNouvelleVersion: (...a: unknown[]) => f.nouvelle(...a) }));
@@ -52,6 +57,8 @@ beforeEach(() => {
   f.plan.mockResolvedValue(INCONNU);
   f.installer.mockResolvedValue(true);
   f.nouvelle.mockResolvedValue(true);
+  f.installes.mockResolvedValue([]);
+  f.retirerPose.mockResolvedValue(true);
 });
 afterEach(() => cleanup());
 
@@ -162,6 +169,37 @@ describe('📦 Gardés par Firehouse', () => {
     expect(f.installer).toHaveBeenCalledWith(KH, KH2, expect.objectContaining({ mod_local: VIDEOS }));
     expect(apres).toHaveBeenCalledTimes(1);
     expect(f.locaux).toHaveBeenCalledTimes(2);
+  });
+
+  it('Seb 31/12 : une archive gardée POSÉE a « 🗑 Retirer » sur sa carte — le retrait de « Installés », sur SON manifeste', async () => {
+    const l = liste();
+    l.mods = l.mods.map((m) => (m.mod_local === MP && m.sorte === 'archive' ? { ...m, pose: true } : m));
+    const lx = await ouvrir(l);
+    const apres = vi.fn();
+    lx.apres = apres;
+    const mp = { cle: 'm-90e0', mod_local: MP, domaine: KH2, etat: 'installe', mod_nom: 'MP Cost Reduction' };
+    // Un autre jeu, ou un manifeste interrompu du même mod : jamais pris pour lui.
+    f.installes.mockResolvedValue([{ ...mp, cle: 'autre', domaine: 'kingdomheartsfinalmix' }, { ...mp, cle: 'coupe', etat: 'interrompu' }, mp]);
+    const b = within(ligne(MP)).getByRole('button', { name: '🗑 Retirer : MP Cost Reduction' });
+    expect(b.getAttribute('aria-disabled')).toBeNull();
+    // (La relecture rend encore la liste « posé », pour l'essai suivant.)
+    f.locaux.mockResolvedValueOnce(l);
+    await fireEvent.click(b);
+    await tick();
+    await tick();
+    expect(f.retirerPose).toHaveBeenCalledTimes(1);
+    expect(f.retirerPose).toHaveBeenCalledWith(KH, expect.objectContaining({ cle: 'm-90e0' }));
+    expect(apres).toHaveBeenCalledTimes(1);
+    expect(f.locaux).toHaveBeenCalledTimes(2);
+    // Plus noté comme posé : rien n'est retiré, c'est dit, la liste relue.
+    f.retirerPose.mockClear();
+    f.installes.mockResolvedValue([]);
+    f.locaux.mockResolvedValueOnce(l);
+    await fireEvent.click(within(ligne(MP)).getByRole('button', { name: '🗑 Retirer : MP Cost Reduction' }));
+    await tick();
+    await tick();
+    expect(f.retirerPose).not.toHaveBeenCalled();
+    expect(f.toast).toHaveBeenCalledWith('Ce mod n’est plus noté comme posé : la liste va être relue.', 'alerte');
   });
 
   it('pas de jeu de Nexus, ou une liste vide (404 effacé par le cœur) : aucune section', async () => {

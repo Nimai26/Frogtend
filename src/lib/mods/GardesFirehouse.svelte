@@ -115,6 +115,19 @@
                   void lx.retirer(m);
                 }}>{BOUTON_RETIRER_KH}</button
               >
+            {:else if m.pose}
+              <!-- Seb (31/12) : un mod gardé posé (archive) se retire aussi depuis sa carte, comme dans « 🧩 Installés ». -->
+              <button
+                class="btn petit"
+                data-local-retirer={m.mod_local}
+                aria-label={`${BOUTON_RETIRER_KH} : ${m.nom}`}
+                aria-describedby={`local-detail-${m.mod_local}`}
+                aria-disabled={lx.bloque ? 'true' : undefined}
+                onclick={() => {
+                  if (lx.bloque) return;
+                  void lx.retirerPose(m);
+                }}>{BOUTON_RETIRER_KH}</button
+              >
             {:else if e === 'posable' && !m.pose}
               <button
                 class="btn petit"

@@ -6,6 +6,13 @@
   ligne, plus de fenêtre « ⚠ Risque de bannissement » avant de brancher Cheat Engine. Une petite note ℹ s'affiche sans
   rien bloquer. La fenêtre reste pour un jeu qui se joue en ligne ou qui a un anti-triche. Les trainers, eux,
   n'avaient déjà pas de fenêtre dans ce cas.
+- **Vérification Steam : Frogtend voit enfin quand Steam a fini** (ton essai KH) : Steam n'écrit pas la vérification là
+  où Frogtend la cherchait, d'où l'attente sans fin et le « Confirmer quand même ». Frogtend lit maintenant le journal
+  de Steam (seulement les lignes écrites après ton clic, et seulement pour ce jeu) : « ⏳ Steam vérifie… » puis
+  « ✅ Steam a fini » tout seul. Une vérification ratée n'est jamais prise pour une réussite. La confirmation par toi
+  reste possible après 10 minutes, comme avant.
+- **« 🗑 Retirer » sur la carte d'un mod gardé posé** (ta remarque sur « MP Cost Reduction ») : le même retrait que dans
+  « 🧩 Installés » (accord, parties mises à l'abri), au bureau et dans Taodbox.
 
 ## 0.293.1
 

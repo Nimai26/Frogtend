@@ -10,6 +10,8 @@ import { api, type AFaireKhPc, type EtatSuiviSteamPc, type ModLocalPc, type Ouve
 import { auCanape } from '$lib/taodbox/canape';
 import { motifDuRefus } from '$lib/dialogues/messages';
 import { etat } from '$lib/etat.svelte';
+import { toast } from '$lib/dialogues/fenetres.svelte';
+import { retirerModPose } from '$lib/ludotheque/jeu.svelte';
 import { cestFiniKh, installerModKh, retirerModKh, verifierAvecSteam } from './installKh';
 import { installerModLocal, prendreNouvelleVersion } from './installLocal';
 import { firehouseInjoignable } from './modsNexus';
@@ -318,6 +320,24 @@ export class ModsLocauxJeu {
       this.suiviSteam = suivis;
       await this.installer(m);
     }
+  }
+
+  /** 🗑 Retire un mod gardé (archive) posé par Frogtend, depuis sa carte (Seb, 31/12 : « il n'y a pas retirer ») : le
+   * même retrait que dans « 🧩 Installés » (accord, parties à l'abri), sur le manifeste posé pour ce mod local. */
+  async retirerPose(m: ModLocalPc) {
+    const d = this.domaine;
+    if (!d || !m.pose || sorteKh(m.sorte) || this.bloque) return;
+    this.action = m.mod_local;
+    try {
+      const poses = await api.modsInstalles(this.id).catch(() => null);
+      const inst = poses?.find((x) => x.mod_local === m.mod_local && x.domaine === d && x.etat === 'installe');
+      if (!inst) {
+        toast('Ce mod n’est plus noté comme posé : la liste va être relue.', 'alerte');
+      } else if (await retirerModPose(this.id, inst)) this.apres();
+    } finally {
+      this.action = null;
+    }
+    await this.relire();
   }
 
   async prendreNouvelle(m: ModLocalPc) {
