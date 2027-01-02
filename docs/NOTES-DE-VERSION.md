@@ -16,6 +16,9 @@
 - **« 📦 Installer les deux » sur la ligne du pack** (tu ne le trouvais pas) : « ⭐ Conseillé (admins) » porte
   directement ce bouton dans la liste des packs, à la place de « Installer ce pack ». Pour l'installer seul, ouvre sa
   fiche : « 📦 Installer ce pack seul ». Même chose dans Taodbox.
+- **L'avertissement antivirus d'un outil n'est dit qu'une fois** : l'accord d'un script KH ne redit plus « un
+  antivirus peut signaler le fichier de LuaBackend » quand LuaBackend est déjà installé. Il reste dit quand l'outil
+  est à installer.
 
 ## 0.293.1
 

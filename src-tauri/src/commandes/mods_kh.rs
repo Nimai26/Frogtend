@@ -525,6 +525,9 @@ pub struct PlanKh {
     pub revision_plan: String,
     /// Les textes des avertissements du plan (dits dans l'accord).
     pub avertissements: Vec<String>,
+    /// Ceux qui parlent du FICHIER que l'outil dépose (« antivirus », « dll_deposee ») : dits seulement quand l'outil est
+    /// à installer (Seb, 31/12 : l'avertissement antivirus de LuaBackend redit alors qu'il était déjà posé).
+    pub avertissements_outil: Vec<String>,
     /// `duree_estimee_s` du plan.
     pub duree: Option<nr::DureeEstimee>,
 }
@@ -542,6 +545,11 @@ fn ferme() -> Erreur {
 /// `[installer_outil {cle}, patcher_collection | poser_fichier]`, l'action qui va avec la sorte, son outil, l'archive
 /// de CE mod local (identifiant, taille, empreinte de la liste gardée). Un plan `refuse` : fermé (« prochaine
 /// version ») ; un autre arrêt : son motif ; toute autre forme : refus du plan entier, rien n'est téléchargé.
+/// Un avertissement qui parle du fichier déposé par l'outil (même idée que `ideeAvertissement` de l'interface).
+pub fn avertissement_de_l_outil(sorte: &str) -> bool {
+    matches!(sorte, "antivirus" | "dll_deposee")
+}
+
 pub fn analyser_plan_kh(r: &nr::ReponsePlan, m: &nr::ModLocal, registre: &nr::RegistreOutils) -> Resultat<PlanKh> {
     outil_servi(&m.sorte, registre).ok_or_else(ferme)?;
     let p = match r {
@@ -598,8 +606,10 @@ pub fn analyser_plan_kh(r: &nr::ReponsePlan, m: &nr::ModLocal, registre: &nr::Re
         }
         _ => return Err(ferme()),
     };
-    let avertissements = nr::avertissements_lus(&p.avertissements).into_iter().map(|a| a.texte).filter(|t| !t.trim().is_empty()).collect();
-    Ok(PlanKh { cle_outil: cle.into(), action, revision_plan, avertissements, duree: p.p170.duree_estimee_s.clone() })
+    let (outil, autres): (Vec<_>, Vec<_>) =
+        nr::avertissements_lus(&p.avertissements).into_iter().filter(|a| !a.texte.trim().is_empty()).partition(|a| avertissement_de_l_outil(&a.sorte));
+    let textes = |l: Vec<nr::AvertissementFh>| l.into_iter().map(|a| a.texte).collect::<Vec<_>>();
+    Ok(PlanKh { cle_outil: cle.into(), action, revision_plan, avertissements: textes(autres), avertissements_outil: textes(outil), duree: p.p170.duree_estimee_s.clone() })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -768,7 +778,8 @@ pub fn preparer_kh(jeu: &Path, plan: &PlanKh, m: &nr::ModLocal, vu: &pk::Version
         place_octets: place.saturating_add(outil_place),
         place_garde_octets: if meme_disque { 0 } else { sur_la_garde.saturating_add(outil_o) },
         duree_estimee_s: plan.duree.clone(),
-        avertissements: plan.avertissements.clone(),
+        // L'outil déjà posé (rien à installer) : son fichier est déjà là, l'avertissement antivirus n'est pas redit.
+        avertissements: plan.avertissements.iter().chain(if outil.is_some() { plan.avertissements_outil.iter() } else { [].iter() }).cloned().collect(),
         outil,
         a_faire,
         restes_octets: restes,
@@ -2562,6 +2573,31 @@ mod tests {
         for c in ["mods_pc_kh_poser", "mods_pc_kh_retirer", "mods_pc_kh_preparer"] {
             assert!(corps(c).contains("id_journal("), "{c}");
         }
+    }
+
+    /// Seb (31/12) : l'avertissement antivirus du fichier déposé par LuaBackend n'est dit que si l'outil est À INSTALLER ;
+    /// déjà posé, l'accord du script ne le redit pas. Les autres avertissements restent toujours.
+    #[test]
+    fn l_avertissement_antivirus_n_est_dit_que_si_l_outil_est_a_installer() {
+        let d = tempfile::tempdir().unwrap();
+        let l = liste_gardee(d.path());
+        let m = le(&l, SCRIPT);
+        let mut pp = analyser_plan_kh(&plan(LUA_OUVERT), &m, &ouverts()).unwrap();
+        assert!(pp.avertissements.is_empty());
+        assert_eq!(pp.avertissements_outil.len(), 1);
+        assert!(pp.avertissements_outil[0].contains("antivirus"));
+        let jeu = d.path().join("jeu");
+        let vu = pk::VersionJeu::default();
+        let outil = || Some(OutilKhVu { cle: "luabackend_steam".into(), nom: "LuaBackend (Steam)".into(), revision: "r".into(), taille_octets: 1, place_octets: 1 });
+        let deja_pose = preparer_kh(&jeu, &pp, &m, &vu, true, None, None, false, true).unwrap();
+        assert!(deja_pose.avertissements.is_empty(), "outil déjà posé : rien sur l'antivirus");
+        let a_installer = preparer_kh(&jeu, &pp, &m, &vu, true, outil(), None, false, true).unwrap();
+        assert_eq!(a_installer.avertissements, pp.avertissements_outil);
+        // Un autre avertissement du plan reste dit dans les deux cas, en premier.
+        pp.avertissements.push("Autre chose.".into());
+        assert_eq!(preparer_kh(&jeu, &pp, &m, &vu, true, None, None, false, true).unwrap().avertissements, vec!["Autre chose.".to_string()]);
+        assert_eq!(preparer_kh(&jeu, &pp, &m, &vu, true, outil(), None, false, true).unwrap().avertissements.len(), 2);
+        assert!(avertissement_de_l_outil("antivirus") && avertissement_de_l_outil("dll_deposee") && !avertissement_de_l_outil("place"));
     }
 
     /// La place : le disque du jeu et celui de la garde annoncés à part quand ils diffèrent ; contrôlée avant tout
